@@ -3803,121 +3803,211 @@ export const Fnb14StewardingOeAndRinseScreen: FC = () => {
 // 11 Screens: SPA-01, SPA-05, SPA-06, SPA-07, SPA-08, SPA-09, SPA-10, SPA-11, SPA-12, SPA-13, GX-04
 // ============================================================================
 
-// 17. SPA-01: 4D Multi-Venue Spa & Treatment Scheduling Gantt (WORKSPACE)
+// 17. SPA-01: 4D Multi-Venue Spa & Treatment Scheduling Gantt (WORKSPACE — Atelier v2 Showcase)
 export const Spa01ThermalGanttScreen: FC = () => {
   return (
-    <div data-testid="screen-SPA-01" className="dept-screen-wrapper">
-      <CanonicalScreenHeader
-        screenCode="SPA-01"
-        screenTitle="4D Multi-Venue Spa & Treatment Scheduling Gantt"
-        departmentNumber={11}
-        departmentName="Wellness, Thermal Spa, Hammam & Private Family Bath Suites (Aile Banyoları)"
-        competitorBenchmark="Book4Time / TAC / ElektraWeb *Spa*"
-        formFactor="WORKSPACE"
-        targetRoles="Spa Receptionist, Spa Dir, Concierge"
-        operationalSummary="Pivotable Gantt (by Cabin, Therapist, or Equipment), shaded turnaround buffer tails, Couples / Multi-Therapist booking, Walk-In Day-Pass folio & Pre-Paid Wristband Top-Up/Refund, and Package Allowance drawdown."
-      />
-      {/* Interactive 5D Thermal & Aile Banyosu Visual Gantt Canvas (Bespoke SPA-01 Canvas) */}
-      <section
-        data-testid="spa-01-interactive-gantt"
-        className="p-4 bg-slate-900/90 border border-slate-700 rounded-lg space-y-3 overflow-x-auto"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
+    <div data-testid="screen-SPA-01" className="dept-screen-wrapper v2-canvas">
+      {/* Atelier v2 Compact Single-Row Command Hero */}
+      <header className="v2-hero">
+        <div className="v2-hero-heading">
+          <div className="v2-eyebrow-row">
+            <span className="v2-code-pill">SPA-01</span>
+            <span className="v2-status-pill v2-status-pill--ok">
+              <span aria-hidden="true">●</span> GIST Overlap Lock Active
+            </span>
+            <span className="v2-status-pill v2-status-pill--warn">
+              <span aria-hidden="true">◔</span> 25m Hydro-Sanitization Enforced
+            </span>
+          </div>
+          <h1 className="v2-hero-title">Thermal Spa &amp; Aile Banyosu Schedule</h1>
+          <p className="v2-hero-subtitle">
+            5D multi-venue cabin, therapist &amp; private thermal bath Gantt with automated drain, UV/ozone, and refill buffers.
+          </p>
+        </div>
+
+        <div className="v2-action-bar">
+          <button
+            type="button"
+            data-action="complete-25m-turnaround"
+            data-screen-code="SPA-01"
+            data-cabin-code="CABIN-01"
+            className="v2-btn"
+          >
+            ✓ Complete 25m Turnaround
+          </button>
+          <button
+            type="button"
+            data-action="book-5d-spa-slot"
+            data-screen-code="SPA-01"
+            data-cabin-code="CABIN-01"
+            className="v2-btn v2-btn--primary"
+          >
+            + Book 5D Spa Slot
+          </button>
+        </div>
+      </header>
+
+      {/* Atelier v2 4-Tile Thermal KPI Strip */}
+      <section className="v2-kpi-grid" aria-label="Thermal Spa Live Metrics">
+        <div className="v2-kpi-card">
+          <span className="v2-kpi-label">Active Thermal Suites</span>
+          <span className="v2-kpi-value">3 / 3</span>
+          <span className="v2-kpi-meta">Sultan · Hürrem · Köroğlu</span>
+        </div>
+        <div className="v2-kpi-card">
+          <span className="v2-kpi-label">Open Slots Today</span>
+          <span className="v2-kpi-value">6</span>
+          <span className="v2-kpi-meta">Click any green block to book</span>
+        </div>
+        <div className="v2-kpi-card">
+          <span className="v2-kpi-label">25m Sanitization Queue</span>
+          <span className="v2-kpi-value">3</span>
+          <span className="v2-kpi-meta">Drain · UV/Ozone · Geothermal refill</span>
+        </div>
+        <div className="v2-kpi-card">
+          <span className="v2-kpi-label">Natural Spring Temp</span>
+          <span className="v2-kpi-value">40.5°C</span>
+          <span className="v2-kpi-meta">pH 7.3 · Free Cl 1.85 ppm</span>
+        </div>
+      </section>
+
+      {/* Hero Interactive 5D Scheduling Gantt (Sticky Semantic Responsive Table) */}
+      <section data-testid="spa-01-interactive-gantt" className="v2-panel">
+        <div className="v2-panel-head">
           <div>
-            <h3 className="text-sm font-semibold text-slate-100">
-              5D Thermal Cabin &amp; Aile Banyosu Live Scheduling Gantt
-            </h3>
-            <p className="text-xs text-slate-400">
-              Click any green slot to book via PostgreSQL GIST lock (`book-5d-spa-slot`), or amber buffer to complete 25m hydro-sanitization (`complete-25m-turnaround`).
+            <h2 className="v2-panel-title">5D Thermal Cabin &amp; Aile Banyosu Live Gantt</h2>
+            <p className="v2-panel-desc">
+              Green slots book immediately via PostgreSQL GIST lock; amber buffers complete the 25-minute sanitization turnaround.
             </p>
           </div>
-          <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-sky-300">
-            25m Drain/UV/Refill Buffer Enforced
-          </span>
+          <div className="v2-eyebrow-row">
+            <span className="v2-status-pill v2-status-pill--ok"><span aria-hidden="true">+</span> Available</span>
+            <span className="v2-status-pill v2-status-pill--warn"><span aria-hidden="true">✓</span> 25m Sanitize</span>
+            <span className="v2-status-pill"><span aria-hidden="true">●</span> Booked</span>
+          </div>
         </div>
-        <table className="w-full min-w-[720px] text-left text-xs border-collapse">
-          <thead>
-            <tr className="border-b border-slate-700 text-slate-400 font-mono">
-              <th className="py-2 pr-3">Thermal Cabin / Suite</th>
-              <th className="py-2 px-2">10:00 – 11:00</th>
-              <th className="py-2 px-2">11:30 – 12:30</th>
-              <th className="py-2 px-2">13:00 – 14:00</th>
-              <th className="py-2 px-2">14:30 – 15:30</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-800">
-            {[
-              {
-                cabin: 'CABIN-01',
-                label: 'Sultan Aile Banyosu #1 (40.5°C)',
-                slots: [
-                  { time: '10:00', state: 'BOOKED', guest: 'Selin Kaya (Suite 402)' },
-                  { time: '11:30', state: 'CLEANING', guest: '25m Hydro-Sanitize' },
-                  { time: '13:00', state: 'AVAILABLE', guest: 'Book Slot' },
-                  { time: '14:30', state: 'AVAILABLE', guest: 'Book Slot' },
-                ],
-              },
-              {
-                cabin: 'CABIN-02',
-                label: 'Hürrem VIP Termal Havuz (39.0°C)',
-                slots: [
-                  { time: '10:00', state: 'AVAILABLE', guest: 'Book Slot' },
-                  { time: '11:30', state: 'BOOKED', guest: 'Mehmet Demir (Villa 308)' },
-                  { time: '13:00', state: 'CLEANING', guest: '25m Hydro-Sanitize' },
-                  { time: '14:30', state: 'AVAILABLE', guest: 'Book Slot' },
-                ],
-              },
-              {
-                cabin: 'CABIN-03',
-                label: 'Köroğlu Hammam Suite #3 (41.0°C)',
-                slots: [
-                  { time: '10:00', state: 'CLEANING', guest: '25m Hydro-Sanitize' },
-                  { time: '11:30', state: 'AVAILABLE', guest: 'Book Slot' },
-                  { time: '13:00', state: 'AVAILABLE', guest: 'Book Slot' },
-                  { time: '14:30', state: 'BOOKED', guest: 'FTR Clinic Group #4' },
-                ],
-              },
-            ].map((row) => (
-              <tr key={row.cabin} data-testid={`gantt-row-${row.cabin}`}>
-                <td className="py-2 pr-3 font-medium text-slate-200 whitespace-nowrap">{row.label}</td>
-                {row.slots.map((slot) => (
-                  <td key={`${row.cabin}-${slot.time}`} className="py-2 px-2">
-                    {slot.state === 'AVAILABLE' ? (
-                      <button
-                        type="button"
-                        data-action="book-5d-spa-slot"
-                        data-screen-code="SPA-01"
-                        data-cabin-code={row.cabin}
-                        data-slot-time={slot.time}
-                        className="w-full px-2 py-1.5 rounded bg-emerald-950/60 hover:bg-emerald-900/80 border border-emerald-600/60 text-emerald-200 font-mono text-[11px]"
-                      >
-                        + {slot.guest} ({slot.time})
-                      </button>
-                    ) : slot.state === 'CLEANING' ? (
-                      <button
-                        type="button"
-                        data-action="complete-25m-turnaround"
-                        data-screen-code="SPA-01"
-                        data-cabin-code={row.cabin}
-                        data-slot-time={slot.time}
-                        className="w-full px-2 py-1.5 rounded bg-amber-950/60 hover:bg-amber-900/80 border border-amber-500/60 text-amber-200 font-mono text-[11px]"
-                      >
-                        ✓ {slot.guest}
-                      </button>
-                    ) : (
-                      <div className="px-2 py-1.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono text-[11px] truncate">
-                        {slot.guest}
-                      </div>
-                    )}
-                  </td>
-                ))}
+
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="5D Thermal Cabin Scheduling Gantt"
+          className="v2-table-region"
+        >
+          <table className="v2-table">
+            <thead>
+              <tr>
+                <th scope="col">Thermal Cabin / Suite</th>
+                <th scope="col">10:00 – 11:00</th>
+                <th scope="col">11:30 – 12:30</th>
+                <th scope="col">13:00 – 14:00</th>
+                <th scope="col">14:30 – 15:30</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {[
+                {
+                  cabin: 'CABIN-01',
+                  label: 'Sultan Aile Banyosu #1',
+                  temp: '40.5°C',
+                  slots: [
+                    { time: '10:00', state: 'BOOKED', guest: 'Selin Kaya · Suite 402' },
+                    { time: '11:30', state: 'CLEANING', guest: '25m Hydro-Sanitize' },
+                    { time: '13:00', state: 'AVAILABLE', guest: 'Book 13:00' },
+                    { time: '14:30', state: 'AVAILABLE', guest: 'Book 14:30' },
+                  ],
+                },
+                {
+                  cabin: 'CABIN-02',
+                  label: 'Hürrem VIP Termal Havuz',
+                  temp: '39.0°C',
+                  slots: [
+                    { time: '10:00', state: 'AVAILABLE', guest: 'Book 10:00' },
+                    { time: '11:30', state: 'BOOKED', guest: 'Mehmet Demir · Villa 308' },
+                    { time: '13:00', state: 'CLEANING', guest: '25m Hydro-Sanitize' },
+                    { time: '14:30', state: 'AVAILABLE', guest: 'Book 14:30' },
+                  ],
+                },
+                {
+                  cabin: 'CABIN-03',
+                  label: 'Köroğlu Hammam Suite #3',
+                  temp: '41.0°C',
+                  slots: [
+                    { time: '10:00', state: 'CLEANING', guest: '25m Hydro-Sanitize' },
+                    { time: '11:30', state: 'AVAILABLE', guest: 'Book 11:30' },
+                    { time: '13:00', state: 'AVAILABLE', guest: 'Book 13:00' },
+                    { time: '14:30', state: 'BOOKED', guest: 'FTR Clinic Group #4' },
+                  ],
+                },
+              ].map((row) => (
+                <tr key={row.cabin} data-testid={`gantt-row-${row.cabin}`}>
+                  <th scope="row">
+                    <div>{row.label}</div>
+                    <div style="font-size:11px;font-weight:500;color:var(--v2-text-muted);font-family:var(--font-mono);">
+                      {row.cabin} · {row.temp}
+                    </div>
+                  </th>
+                  {row.slots.map((slot) => (
+                    <td key={`${row.cabin}-${slot.time}`}>
+                      {slot.state === 'AVAILABLE' ? (
+                        <button
+                          type="button"
+                          data-action="book-5d-spa-slot"
+                          data-screen-code="SPA-01"
+                          data-cabin-code={row.cabin}
+                          data-slot-time={slot.time}
+                          className="v2-slot-btn v2-slot-btn--available"
+                        >
+                          <span aria-hidden="true">+</span> {slot.guest}
+                        </button>
+                      ) : slot.state === 'CLEANING' ? (
+                        <button
+                          type="button"
+                          data-action="complete-25m-turnaround"
+                          data-screen-code="SPA-01"
+                          data-cabin-code={row.cabin}
+                          data-slot-time={slot.time}
+                          className="v2-slot-btn v2-slot-btn--cleaning"
+                        >
+                          <span aria-hidden="true">✓</span> {slot.guest}
+                        </button>
+                      ) : (
+                        <div className="v2-slot-booked" title={slot.guest}>
+                          <span aria-hidden="true">●</span> {slot.guest}
+                        </div>
+                      )}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </section>
-      <DepartmentHubScreens />
-      <CanonicalScreenFooter departmentNumber={11} screenCode="SPA-01" />
+
+      {/* Progressive Disclosure: Secondary Hubs & Statutory RPC Controls (content-first-noise-reduction) */}
+      <details className="v2-disclosure">
+        <summary>Department Operations Hub (Spa, Housekeeping, F&amp;B &amp; Clinical Panels)</summary>
+        <div className="v2-disclosure-body">
+          <DepartmentHubScreens />
+        </div>
+      </details>
+
+      <details className="v2-disclosure">
+        <summary>Advanced RPC Forms, Drawers &amp; Benchmark Metadata (SPA-01)</summary>
+        <div className="v2-disclosure-body">
+          <CanonicalScreenHeader
+            screenCode="SPA-01"
+            screenTitle="4D Multi-Venue Spa & Treatment Scheduling Gantt"
+            departmentNumber={11}
+            departmentName="Wellness, Thermal Spa, Hammam & Private Family Bath Suites (Aile Banyoları)"
+            competitorBenchmark="Book4Time / TAC / ElektraWeb *Spa*"
+            formFactor="WORKSPACE"
+            targetRoles="Spa Receptionist, Spa Dir, Concierge"
+            operationalSummary="Pivotable Gantt (by Cabin, Therapist, or Equipment), shaded turnaround buffer tails, Couples / Multi-Therapist booking, Walk-In Day-Pass folio & Pre-Paid Wristband Top-Up/Refund, and Package Allowance drawdown."
+          />
+          <CanonicalScreenFooter departmentNumber={11} screenCode="SPA-01" />
+        </div>
+      </details>
     </div>
   );
 };

@@ -762,21 +762,28 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       : 'Today';
 
   return (
-    <div data-testid="pms-01-tape-chart" className="tape-chart-container pms-screen">
-        <header className="tape-chart-header">
-          <div className="title-row">
-            <h1>PMS-01: 500+ Unit Virtualized Lock-Off Tape Chart & Room Rack</h1>
-            <span className="subtitle">High-Density Room Matrix with Orthogonal FO x HK State Engine</span>
+    <div data-testid="pms-01-tape-chart" className="tape-chart-container pms-screen v2-canvas">
+      {/* Atelier v2 Compact Single-Row Command Hero */}
+      <header className="v2-hero">
+        <div className="v2-hero-heading">
+          <div className="v2-eyebrow-row">
+            <span className="v2-code-pill">PMS-01</span>
+            <span className="v2-status-pill v2-status-pill--ok">
+              <span aria-hidden="true">●</span> Orthogonal FO × HK Live
+            </span>
           </div>
+          <h1 className="v2-hero-title">PMS-01: 500+ Unit Virtualized Lock-Off Tape Chart &amp; Room Rack</h1>
+          <p className="v2-hero-subtitle">
+            Room rack with orthogonal FO × HK housekeeping readiness and instant reservation quoting.
+          </p>
+        </div>
 
-          {/* Date Horizon Navigation Bar */}
-          <div
-            data-testid="tape-horizon-controls"
-            className="tape-horizon-controls flex flex-wrap items-center gap-2 py-1.5"
-          >
+        {/* Date Horizon Segmented Control + Primary Actions */}
+        <div data-testid="tape-horizon-controls" className="v2-action-bar">
+          <div className="v2-segmented" role="group" aria-label="Tape chart date horizon">
             <button
               type="button"
-              className="btn btn-secondary btn-sm"
+              className="v2-btn v2-btn--sm"
               data-action="tape-pan-prev"
               data-delta-days="-7"
               data-testid="tape-pan-prev-btn"
@@ -785,7 +792,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
             </button>
             <button
               type="button"
-              className="btn btn-secondary btn-sm font-mono"
+              className="v2-btn v2-btn--sm font-mono"
               data-action="tape-pan-today"
               data-testid="tape-horizon-range-label"
             >
@@ -793,76 +800,91 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
             </button>
             <button
               type="button"
-              className="btn btn-secondary btn-sm"
+              className="v2-btn v2-btn--sm"
               data-action="tape-pan-next"
               data-delta-days="7"
               data-testid="tape-pan-next-btn"
             >
               Next 7d ▶
             </button>
+          </div>
+          <button
+            type="button"
+            className="v2-btn"
+            data-action="open-guest-profile-modal"
+            data-testid="tape-open-guest-profile-btn"
+          >
+            Edit Guest Profile &amp; Sharers
+          </button>
+          <button
+            type="button"
+            className="v2-btn"
+            data-action="open-group-rooming-modal"
+            data-testid="pms-group-rooming-import-btn"
+          >
+            Group Rooming List Import
+          </button>
+          <button
+            type="button"
+            className="v2-btn v2-btn--primary"
+            data-action="open-look-to-book-modal"
+            data-testid="pms-look-to-book-btn"
+          >
+            + Look-to-Book Quote
+          </button>
+        </div>
+      </header>
+
+      {/* Atelier v2 4-Tile KPI Signal Strip (Container-Aware) */}
+      <section className="v2-kpi-grid" data-testid="pms-look-to-book-panel" aria-label="Front Office Key Metrics">
+        <div className="v2-kpi-card">
+          <span className="v2-kpi-label">Ready Lock-Off Units</span>
+          <span className="v2-kpi-value">{inspectedReadyCount}</span>
+          <span className="v2-kpi-meta">Inspected &amp; immediately assignable</span>
+        </div>
+        <div className="v2-kpi-card">
+          <span className="v2-kpi-label">Live 8-Step Gross Quote</span>
+          <span className="v2-kpi-value">
+            {formatDecimalTryDisplay(liveSampleQuote.step8GrossFolioTotal.amount)} TRY
+          </span>
+          <span className="v2-kpi-meta">
+            Matrah {formatDecimalTryDisplay(liveSampleQuote.step5NetAccommodationBase.amount)} + {liveKvPctLabel}% KV + 10% KDV
+          </span>
+        </div>
+        <div className="v2-kpi-card">
+          <span className="v2-kpi-label">Occupied / Sold</span>
+          <span className="v2-kpi-value">
+            {effectiveSoldCount} / {totalSellableUnits}
+          </span>
+          <span className="v2-kpi-meta">
+            RevPAR {formatDecimalTryDisplay(liveRevParDec)} TRY · Child Cohort Active
+          </span>
+        </div>
+        <div className="v2-kpi-card">
+          <span className="v2-kpi-label">Quick Desk Actions</span>
+          <div className="v2-action-bar" style="margin-top:4px;">
             <button
               type="button"
-              className="btn btn-primary btn-sm"
-              data-action="open-guest-profile-modal"
-              data-testid="tape-open-guest-profile-btn"
-            >
-              Edit Guest Profile &amp; Sharers
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
+              className="v2-btn v2-btn--sm v2-btn--primary"
               data-action="open-look-to-book-modal"
-              data-testid="pms-look-to-book-btn"
+              data-testid="pms-01-open-look-to-book-btn"
             >
-              + Look-to-Book Quote (Rezervasyon Kartı)
+              Instant Book
             </button>
             <button
               type="button"
-              className="btn btn-secondary btn-sm"
+              className="v2-btn v2-btn--sm"
               data-action="open-group-rooming-modal"
-              data-testid="pms-group-rooming-import-btn"
+              data-testid="pms-01-open-group-import-btn"
             >
-              Group Rooming List Import
+              B2B Import
             </button>
           </div>
+        </div>
+      </section>
 
-          {/* Unified ElektraWeb-Style Look-to-Book Availability & Group Rooming Importer Bar */}
-          <div
-            data-testid="pms-look-to-book-panel"
-            className="pms-look-to-book-panel flex flex-wrap items-center justify-between gap-2 p-2.5 my-1.5 rounded bg-slate-900 border border-slate-700 text-xs"
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold text-slate-100">
-                Rezervasyon Kartı &amp; Look-to-Book Availability Engine:
-              </span>
-              <span className="font-mono text-slate-300 px-2 py-0.5 rounded bg-slate-800 border border-slate-700">
-                Lock-Off DAG Free: {inspectedReadyCount} Ready Units
-              </span>
-              <span className="font-mono text-slate-300 px-2 py-0.5 rounded bg-slate-800 border border-slate-700">
-                8-Step Tax Quote: {formatDecimalTryDisplay(liveSampleQuote.step5NetAccommodationBase.amount)} TRY Matrah + {liveKvPctLabel}% KV + 10% KDV = {formatDecimalTryDisplay(liveSampleQuote.step8GrossFolioTotal.amount)} TRY
-              </span>
-              <span className="font-mono text-slate-300 px-2 py-0.5 rounded bg-slate-800 border border-slate-700">
-                Child Cohort (0–215m): Active
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                className="btn btn-primary btn-xs"
-                data-action="open-look-to-book-modal"
-                data-testid="pms-01-open-look-to-book-btn"
-              >
-                Search Availability &amp; Instant Book
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                data-action="open-group-rooming-modal"
-                data-testid="pms-01-open-group-import-btn"
-              >
-                Bulk Group Rooming Import (B2B/MICE)
-              </button>
-            </div>
+      <header className="tape-chart-header" style="background:transparent;border:none;padding:0;">
+        <div>
           </div>
 
           {/* Live Synchronizer Telemetry */}
@@ -2127,92 +2149,86 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
   const windows: readonly FolioWindowDefinition[] = props.windows ?? derivedWindows;
 
   return (
-    <div data-testid="pms-05-folio-studio" className="folio-studio-container pms-screen">
-      <header className="folio-header">
-        <div className="title-row flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1>PMS-05: Multi-VKN Split Folio Studio (1 Window = 1 Seller VKN)</h1>
-            <span className="subtitle">Turkish Statutory Hospitality Tax Waterfall & UBL-TR e-Fatura Isolation</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              data-testid="pms-05-split-transfer-btn"
-              data-action="open-folio-split-modal"
-              data-folio-id="FOL-001"
-              className="btn btn-secondary"
-            >
-              Split / Transfer Folio Line
-            </button>
-            <button
-              type="button"
-              data-testid="post-folio-charge-btn"
-              data-action="post-folio-charge"
-              data-folio-id="FOL-001"
-              className="btn btn-primary"
-            >
-              Post New Charge / Split Routing
-            </button>
-          </div>
-        </div>
-
-        {/* GİB e-Fatura Readiness Badge */}
-        <div data-testid="gib-efatura-badge" className="gib-badge">
-          <span className="gib-icon font-mono font-bold">[GİB] </span>
-          <span>GİB E-FATURA READY: VKN Verified, UBL-TR 1.2.1 Canonical XML Staged, ETTN Locked</span>
-        </div>
-
-        {/* Payer & Seller VKN Routing Mode Selector Bar */}
-        <div
-          data-testid="pms-05-payer-vkn-routing-bar"
-          className="mt-3 p-3 bg-slate-900 border border-slate-700 rounded-lg flex flex-wrap items-center justify-between gap-3 text-xs"
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-bold text-slate-100">Same-VKN Multi-Payer Routing:</span>
-            <span className="font-mono px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-slate-200">
-              Win 1: Agency Master [Hotel VKN] · Win 2: Guest Extras [Hotel VKN]
+    <div data-testid="pms-05-folio-studio" className="folio-studio-container pms-screen v2-canvas">
+      {/* Atelier v2 Stripe-Grade Financial Header */}
+      <header className="v2-hero">
+        <div className="v2-hero-heading">
+          <div className="v2-eyebrow-row">
+            <span className="v2-code-pill">PMS-05</span>
+            <span data-testid="gib-efatura-badge" className="v2-status-pill v2-status-pill--ok">
+              <span aria-hidden="true">✓</span> GİB e-Fatura Ready · UBL-TR 1.2.1 · ETTN Locked
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-bold text-slate-100">Multi-Entity VKN Routing:</span>
-            <span className="font-mono px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-slate-300">
-              Win 3: FTR Clinic VKN · Win 4: Devremülk HOA VKN
-            </span>
-          </div>
+          <h1 className="v2-hero-title">Multi-VKN Split Folio &amp; Cashiering</h1>
+          <p className="v2-hero-subtitle">
+            Strict 1 Window = 1 Seller VKN tax isolation with instant split-tender settlement and statutory UBL-TR invoicing.
+          </p>
         </div>
 
-        {/* Cashier Payment, Tender & Checkout Settlement Workbench */}
-        <div
-          data-testid="pms-05-payment-settlement-bar"
-          className="mt-2 p-3 bg-slate-900 border border-slate-700 rounded-lg flex flex-wrap items-center justify-between gap-3 text-xs"
-        >
-          <div className="text-slate-200 font-mono">
-            Cashier Tender &amp; Checkout Settlement Workbench (CASH_TRY · CREDIT_CARD_EFT_POS · FX_CURRENCY_TCMB · CITY_LEDGER_CARI)
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              data-testid="pms-05-settle-payment-btn"
-              data-action="open-folio-payment-modal"
-              data-folio-id="FOL-001"
-              data-window-number={activeWinId}
-              className="btn btn-primary btn-sm"
-            >
-              Settle Cash / EFT-POS / FX / Cari
-            </button>
-            <button
-              type="button"
-              data-testid="pms-05-void-rebate-btn"
-              data-action="open-folio-void-modal"
-              data-folio-id="FOL-001"
-              data-window-number={activeWinId}
-              className="btn btn-secondary btn-sm"
-            >
-              Rebate / Void Line (Reason Required)
-            </button>
-          </div>
+        <div className="v2-action-bar" data-testid="pms-05-payment-settlement-bar">
+          <button
+            type="button"
+            data-testid="pms-05-split-transfer-btn"
+            data-action="open-folio-split-modal"
+            data-folio-id="FOL-001"
+            className="v2-btn"
+          >
+            Split / Transfer Folio Line
+          </button>
+          <button
+            type="button"
+            data-testid="post-folio-charge-btn"
+            data-action="post-folio-charge"
+            data-folio-id="FOL-001"
+            className="v2-btn"
+          >
+            + Post Charge
+          </button>
+          <button
+            type="button"
+            data-testid="pms-05-void-rebate-btn"
+            data-action="open-folio-void-modal"
+            data-folio-id="FOL-001"
+            data-window-number={activeWinId}
+            className="v2-btn"
+          >
+            Rebate / Void Line (Reason Required)
+          </button>
+          <button
+            type="button"
+            data-testid="pms-05-settle-payment-btn"
+            data-action="open-folio-payment-modal"
+            data-folio-id="FOL-001"
+            data-window-number={activeWinId}
+            className="v2-btn v2-btn--primary"
+          >
+            Settle Cash / EFT-POS / FX / Cari
+          </button>
         </div>
       </header>
+
+      {/* Progressive Disclosure for Multi-VKN Routing Rules (content-first-noise-reduction) */}
+      <details className="v2-disclosure" data-testid="pms-05-payer-vkn-routing-bar">
+        <summary>Same-VKN Multi-Payer Routing &amp; Multi-Entity VKN Routing (4 Legal Entities)</summary>
+        <div className="v2-disclosure-body v2-kpi-grid">
+          <div className="v2-kpi-card">
+            <span className="v2-kpi-label">Same-VKN Multi-Payer</span>
+            <span className="v2-kpi-meta">Win 1: Agency Master [Hotel VKN] · Win 2: Guest Extras [Hotel VKN]</span>
+          </div>
+          <div className="v2-kpi-card">
+            <span className="v2-kpi-label">Win 3: FTR Clinic VKN</span>
+            <span className="v2-kpi-meta">Medical Clinic VKN · KDVK 13/l 0% KDV Eligible</span>
+          </div>
+          <div className="v2-kpi-card">
+            <span className="v2-kpi-label">Win 4: Devremülk HOA VKN</span>
+            <span className="v2-kpi-meta">Site Yönetimi VKN · Aidat &amp; Retail Outlets</span>
+          </div>
+          <div className="v2-kpi-card">
+            <span className="v2-kpi-label">Statutory Rule</span>
+            <span className="v2-kpi-meta">1 Window = 1 Seller VKN Strict Isolation</span>
+          </div>
+        </div>
+      </details>
 
       {/* 4 Folio Windows with Legal Entity VKN Headers & Itemized Posting Ledger Lines */}
       {windows.length === 0 && (
