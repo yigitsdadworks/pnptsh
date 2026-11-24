@@ -2322,7 +2322,9 @@ export class EdgeHttpRpcGateway {
         const resKey = String(payload['reservationId'] ?? payload['pnrCode'] ?? '');
         const unitKey = String(payload['unitId'] ?? payload['assignedUnitId'] ?? payload['roomNumber'] ?? '');
         if (!resKey || !unitKey) return { repositoryInvoked: 'noop', procedurePath };
+        const stayKey = String(payload['stayId'] ?? `${resKey}:${unitKey}`);
         await this.canonicalRepos.reservations.assignStayOccupant(tenantUuid, {
+          stayId: toDeterministicUuid('stay', `${tenantId}:${stayKey}`),
           sellerVknId: vknUuid,
           reservationId: toDeterministicUuid('reservation', `${tenantId}:${resKey}`),
           unitId: toDeterministicUuid('unit', `${tenantId}:${unitKey}`),

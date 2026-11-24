@@ -170,6 +170,8 @@ export class CanonicalReservationRepository {
            $10::uuid, $11, $12,
            $13, $14::date, NOW()
          )
+         ON CONFLICT (stay_id) DO UPDATE SET
+           occupant_status = EXCLUDED.occupant_status
          RETURNING stay_id, tenant_id, seller_vkn_id, unit_id,
                    arrival_date::text, departure_date::text, reservation_id, profile_id,
                    completed_months_at_ref, target_folio_window_id,
