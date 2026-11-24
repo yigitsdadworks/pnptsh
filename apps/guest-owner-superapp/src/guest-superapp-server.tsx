@@ -676,10 +676,13 @@ export function renderGuestSuperAppDocumentHtml(options: {
   activePath: string;
   activeTabOverride?: 'DIGITAL_KEY' | 'THERMAL_SPA' | 'FOLIO_CHECKOUT' | 'OWNER_PORTAL' | 'ALL' | undefined;
   activeSubView?: 'OVERVIEW' | 'RCI_EXCHANGE' | 'GENERAL_ASSEMBLY' | undefined;
+  sessionRole?: 'guest' | 'owner' | 'staff' | undefined;
   tenantId?: string | undefined;
   store?: LiveGuestOwnerSuperAppStore | undefined;
 }): string {
   const tenantId = options.tenantId ?? 'default-tenant';
+  const sessionRole = options.sessionRole ?? 'staff';
+  const allowOwnerUi = sessionRole !== 'guest';
   const store = options.store ?? getLiveGuestOwnerSuperAppStore(tenantId);
   const rawPath = options.activePath || '/';
   const [pathOnly, queryPart] = rawPath.split('?');
@@ -760,15 +763,21 @@ export function renderGuestSuperAppDocumentHtml(options: {
           <a href="/guest" class={`nav-link ${path === '/guest' || activeTab === 'DIGITAL_KEY' ? 'active' : ''}`} data-testid="nav-link-guest">
             Guest Key &amp; Spa
           </a>
-          <a href="/owner-portal" class={`nav-link ${path === '/owner-portal' && activeSubView === 'OVERVIEW' ? 'active' : ''}`} data-testid="nav-link-owner">
-            Devremülk Portal
-          </a>
-          <a href="/rci-exchange" class={`nav-link ${path === '/rci-exchange' || activeSubView === 'RCI_EXCHANGE' ? 'active' : ''}`} data-testid="nav-link-rci">
-            RCI Spacebank
-          </a>
-          <a href="/general-assembly" class={`nav-link ${path === '/general-assembly' || activeSubView === 'GENERAL_ASSEMBLY' ? 'active' : ''}`} data-testid="nav-link-assembly">
-            Genel Kurul Voting
-          </a>
+          {allowOwnerUi && (
+            <a href="/owner-portal" class={`nav-link ${path === '/owner-portal' && activeSubView === 'OVERVIEW' ? 'active' : ''}`} data-testid="nav-link-owner">
+              Devremülk Portal
+            </a>
+          )}
+          {allowOwnerUi && (
+            <a href="/rci-exchange" class={`nav-link ${path === '/rci-exchange' || activeSubView === 'RCI_EXCHANGE' ? 'active' : ''}`} data-testid="nav-link-rci">
+              RCI Spacebank
+            </a>
+          )}
+          {allowOwnerUi && (
+            <a href="/general-assembly" class={`nav-link ${path === '/general-assembly' || activeSubView === 'GENERAL_ASSEMBLY' ? 'active' : ''}`} data-testid="nav-link-assembly">
+              Genel Kurul Voting
+            </a>
+          )}
           <button
             type="button"
             class="nav-link"
@@ -783,13 +792,15 @@ export function renderGuestSuperAppDocumentHtml(options: {
 
       {/* Main Screen */}
       <GuestAndOwnerSuperAppScreen
-        activeTab={activeTab}
-        activeSubView={activeSubView}
+        activeTab={allowOwnerUi ? activeTab : activeTab === 'OWNER_PORTAL' ? 'DIGITAL_KEY' : activeTab}
+        activeSubView={allowOwnerUi ? activeSubView : 'OVERVIEW'}
+        sessionRole={sessionRole}
         tenantId={tenantId}
         liveState={store}
       />
 
-      {/* Collapsible Statutory RPC Test Workstations & Custom Payload Inspector Drawer */}
+      {/* Collapsible Statutory RPC Test Workstations & Custom Payload Inspector Drawer (Staff/Owner only) */}
+      {allowOwnerUi && (
       <details class="inspector-drawer" data-testid="superapp-inspector-drawer">
         <summary class="inspector-drawer-summary">
           <span>Statutory Verification Workstations &amp; Custom Payload Inspector (Law 634 KMK / GVK Art. 94 / BLE Key)</span>
@@ -855,6 +866,7 @@ export function renderGuestSuperAppDocumentHtml(options: {
           </div>
         </section>
       </details>
+      )}
     </div>
   );
 
@@ -4740,12 +4752,30 @@ export function createGuestOwnerSuperAppServer(
           res.end();
           return;
         }
+        const sessionRole: 'guest' | 'owner' | 'staff' = staffAuthValid
+          ? 'staff'
+          : ownerTokenCheck.valid
+            ? 'owner'
+            : 'guest';
+
+        if (
+          sessionRole === 'guest' &&
+          (pathname === '/owner-portal' || pathname === '/rci-exchange' || pathname === '/general-assembly')
+        ) {
+          res.writeHead(302, {
+            Location: '/guest',
+            'Cache-Control': 'no-store',
+          });
+          res.end();
+          return;
+        }
+
         const rawTabParam = parsedUrl.searchParams.get('tab')?.toUpperCase();
         const activeTabOverride =
           rawTabParam === 'DIGITAL_KEY' ||
           rawTabParam === 'THERMAL_SPA' ||
           rawTabParam === 'FOLIO_CHECKOUT' ||
-          rawTabParam === 'OWNER_PORTAL' ||
+          (rawTabParam === 'OWNER_PORTAL' && sessionRole !== 'guest') ||
           rawTabParam === 'ALL'
             ? rawTabParam
             : undefined;
@@ -4753,6 +4783,7 @@ export function createGuestOwnerSuperAppServer(
         const html = renderGuestSuperAppDocumentHtml({
           activePath: pathname,
           activeTabOverride,
+          sessionRole,
           tenantId,
           store,
         });

@@ -962,6 +962,24 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       });
       expect(guestLiveRes.status).toBe(200);
 
+      // Guest session MUST NOT see Devremülk/RCI/Genel Kurul UI or access owner HTML routes
+      for (const ownerOnlyPath of ['/owner-portal', '/rci-exchange', '/general-assembly']) {
+        const guestOwnerRedirect = await fetch(`${baseUrl}${ownerOnlyPath}?tenantId=${tenantId}`, {
+          headers: { cookie: guestCookiePair },
+          redirect: 'manual',
+        });
+        expect(guestOwnerRedirect.status).toBe(302);
+        expect(guestOwnerRedirect.headers.get('location')).toBe('/guest');
+      }
+      const guestHtml = await (
+        await fetch(`${baseUrl}/guest?tenantId=${tenantId}`, { headers: { cookie: guestCookiePair } })
+      ).text();
+      expect(guestHtml).not.toContain('data-testid="nav-link-owner"');
+      expect(guestHtml).not.toContain('data-testid="nav-link-rci"');
+      expect(guestHtml).not.toContain('data-testid="nav-link-assembly"');
+      expect(guestHtml).not.toContain('data-testid="tab-owner-portal"');
+      expect(guestHtml).not.toContain('data-testid="app-06-owner-portal"');
+
       // 3. Seed Devremülk Co-Owner Credential in panoptesh_iam.owner_credential
       await upsertOwnerCredentialAsync(pgDriver, {
         ownerId,

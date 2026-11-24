@@ -399,6 +399,7 @@ export interface GuestAndOwnerSuperAppScreenProps {
   readonly roomNumber?: string;
   readonly activeTab?: 'DIGITAL_KEY' | 'THERMAL_SPA' | 'FOLIO_CHECKOUT' | 'OWNER_PORTAL' | 'ALL';
   readonly activeSubView?: 'OVERVIEW' | 'RCI_EXCHANGE' | 'GENERAL_ASSEMBLY' | undefined;
+  readonly sessionRole?: 'guest' | 'owner' | 'staff' | undefined;
   readonly bleUnlockStatus?: 'READY' | 'BROADCASTING' | 'UNLOCKED' | 'ERROR';
   readonly bleKeyToken?: string;
   readonly bathSlots?: readonly GuestBathSlotOption[];
@@ -422,6 +423,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
   roomNumber,
   activeTab = 'ALL',
   activeSubView = 'OVERVIEW',
+  sessionRole = 'staff',
   bleUnlockStatus = 'READY',
   bleKeyToken,
   bathSlots = DEFAULT_BATH_SLOTS,
@@ -755,19 +757,21 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
             >
               Live Folio &amp; Checkout
             </a>
-            <a
-              href="/owner-portal"
-              data-testid="tab-owner-portal"
-              data-tab-target="OWNER_PORTAL"
-              class={`superapp-tab-btn ${activeTab === 'OWNER_PORTAL' && !isGeneralAssemblyView && !isRciExchangeView ? 'active' : ''}`}
-            >
-              Devremülk Co-Owner Portal
-            </a>
+            {sessionRole !== 'guest' && (
+              <a
+                href="/owner-portal"
+                data-testid="tab-owner-portal"
+                data-tab-target="OWNER_PORTAL"
+                class={`superapp-tab-btn ${activeTab === 'OWNER_PORTAL' && !isGeneralAssemblyView && !isRciExchangeView ? 'active' : ''}`}
+              >
+                Devremülk Co-Owner Portal
+              </a>
+            )}
           </nav>
         </header>
 
         {/* PROMOTED SUBVIEW A: /general-assembly — Private-Banking Shareholder Proxy Ballot Console */}
-        {isGeneralAssemblyView && (
+        {sessionRole !== 'guest' && isGeneralAssemblyView && (
           <section
             data-testid="general-assembly-promoted-console"
             class="superapp-card assembly-promoted-card"
@@ -828,7 +832,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
         )}
 
         {/* PROMOTED SUBVIEW B: /rci-exchange — RCI Spacebank & Deeded Weeks Exchange Console */}
-        {isRciExchangeView && (
+        {sessionRole !== 'guest' && isRciExchangeView && (
           <section
             data-testid="rci-exchange-promoted-console"
             class="superapp-card rci-promoted-card"
@@ -1085,7 +1089,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
         )}
 
         {/* 5. APP-06..08: Devremülk Co-Owner Portal */}
-        {(showAll || activeTab === 'OWNER_PORTAL') && (
+        {sessionRole !== 'guest' && (showAll || activeTab === 'OWNER_PORTAL') && (
           <section data-testid="app-06-owner-portal" class="superapp-card owner-portal-card">
             <div class="card-header">
               <div>
@@ -1315,9 +1319,10 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
               </div>
 
               {/* Subpanel B: Owner Tapu Deeds (when not promoted to /rci-exchange top) */}
-              {!isRciExchangeView && liveDeedsSubpanelNode}
+              {sessionRole !== 'guest' && !isRciExchangeView && liveDeedsSubpanelNode}
 
-              {/* Subpanel C: Aidat Mahsup Statements */}
+              {/* Subpanel C: Aidat Mahsup Statements (Owner/Staff only) */}
+              {sessionRole !== 'guest' && (
               <div class="live-subpanel" data-testid="superapp-live-mahsup-panel">
                 <h4>
                   Law 193 GVK Art. 70 &amp; 94 Aidat Mahsup Statements ({store.aidatMahsupStatements.length})
@@ -1359,9 +1364,10 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                   ))}
                 </div>
               </div>
+              )}
 
-              {/* Subpanel D: General Assembly Ballots (when not promoted to /general-assembly top) */}
-              {!isGeneralAssemblyView && liveBallotsSubpanelNode}
+              {/* Subpanel D: General Assembly Ballots (Owner/Staff only) */}
+              {sessionRole !== 'guest' && !isGeneralAssemblyView && liveBallotsSubpanelNode}
             </div>
           </div>
         </section>
