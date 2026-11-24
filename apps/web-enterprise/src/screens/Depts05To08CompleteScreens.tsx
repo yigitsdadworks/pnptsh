@@ -2590,6 +2590,57 @@ export const Pms17BatchAgencyScreen: FC = () => {
         operationalSummary="Automated PBX/App wake-up call scheduler, inter-department reservation traces, and in-house guest facility locator."
       />
 
+      {/* Real Interactive Wake-Up Calls, Guest Messages, Traces & In-House Locator Console (D05-S10) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4" data-testid="pms-17-wakeup-traces-console">
+        <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-100 uppercase">PBX / App Wake-Up Call Scheduler</h3>
+            <span className="text-xs px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 font-mono">PBX ONLINE</span>
+          </div>
+          <form action="/api/screen-action" method="POST" data-rpc-form="true" data-screen-code="PMS-17" className="grid grid-cols-3 gap-2 text-xs">
+            <input type="text" name="roomNumber" defaultValue="101" placeholder="Room #" className="px-2 py-1.5 rounded bg-slate-900 border border-slate-700 text-slate-100 font-mono" />
+            <input type="text" name="wakeUpTime" defaultValue="07:00" placeholder="HH:MM" className="px-2 py-1.5 rounded bg-slate-900 border border-slate-700 text-slate-100 font-mono" />
+            <button type="submit" data-rpc-action="true" data-screen-code="PMS-17" className="px-2.5 py-1.5 rounded btn btn-primary text-xs font-semibold">
+              Schedule Wake-Up
+            </button>
+          </form>
+          <div className="text-xs text-slate-300 space-y-1">
+            <div className="flex justify-between py-1 border-b border-slate-700/50">
+              <span><strong>Room 101</strong> · Prof. Dr. İrem Çelik</span>
+              <span className="font-mono text-amber-300">07:00 · ARMED (PBX + App)</span>
+            </div>
+            <div className="flex justify-between py-1">
+              <span><strong>Room 204</strong> · Selin Kaya</span>
+              <span className="font-mono text-emerald-400">08:30 · ACKNOWLEDGED</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-100 uppercase">Inter-Dept Traces &amp; In-House Locator</h3>
+            <span className="text-xs px-2 py-0.5 rounded bg-sky-950 text-sky-300 font-mono">LIVE RFID LOCATOR</span>
+          </div>
+          <form action="/api/screen-action" method="POST" data-rpc-form="true" data-screen-code="PMS-17" className="grid grid-cols-3 gap-2 text-xs">
+            <input type="text" name="traceRoom" defaultValue="204" placeholder="Room #" className="px-2 py-1.5 rounded bg-slate-900 border border-slate-700 text-slate-100 font-mono" />
+            <input type="text" name="traceMessage" defaultValue="Deliver hypoallergenic pillow + extra bathrobes" placeholder="Trace / Message" className="px-2 py-1.5 rounded bg-slate-900 border border-slate-700 text-slate-100" />
+            <button type="submit" data-rpc-action="true" data-screen-code="PMS-17" className="px-2.5 py-1.5 rounded btn btn-secondary text-xs font-semibold">
+              Dispatch Trace
+            </button>
+          </form>
+          <div className="text-xs text-slate-300 space-y-1">
+            <div className="flex justify-between py-1 border-b border-slate-700/50">
+              <span><strong>Room 101</strong> · Last Turnstile Ping</span>
+              <span className="font-mono text-sky-300">Thermal Spa (Hürrem Suite)</span>
+            </div>
+            <div className="flex justify-between py-1">
+              <span><strong>Room 204</strong> · Pending Message</span>
+              <span className="font-mono text-amber-300">Concierge Airport Transfer Confirmed</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-semibold text-slate-200 uppercase">

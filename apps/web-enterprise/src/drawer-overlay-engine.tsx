@@ -186,6 +186,7 @@ const cancellationPolicyDrawerSchema = z
     freeCancelHoursBeforeArrival: z.coerce.number().int().min(0).max(720),
     depositPct: z.coerce.number().min(0).max(100),
     noShowPenaltyNights: z.coerce.number().int().min(0).max(14),
+    noShowKvExempt: z.enum(['true', 'false']).optional(),
     entityId: z.string().trim().min(1).optional(),
   })
   .strict();
@@ -206,6 +207,8 @@ const groupDisplacementDrawerSchema = z
     requestedRooms: z.coerce.number().int().min(1).max(1000),
     offeredAdrTry: tryAmountStringSchema,
     displacedTransientAdrTry: tryAmountStringSchema,
+    ancillaryFnbSpaTry: tryAmountStringSchema.optional(),
+    cporPerRoomTry: tryAmountStringSchema.optional(),
     entityId: z.string().trim().min(1).optional(),
   })
   .strict();
@@ -216,6 +219,7 @@ const childAgeBracketDrawerSchema = z
     maxCompletedMonths: z.coerce.number().int().min(0).max(215),
     supplementTry: tryAmountStringSchema,
     discountPct: z.coerce.number().min(0).max(100),
+    ageEvaluationPolicy: z.enum(['CHECK_IN_DATE', 'BOOKING_DATE']).optional(),
     entityId: z.string().trim().min(1).optional(),
   })
   .strict();
@@ -299,6 +303,7 @@ const wristbandEncoderDrawerSchema = z
     wristbandUid: z.string().trim().min(4),
     topUpAmountTry: tryAmountStringSchema,
     offlineCapTry: tryAmountStringSchema,
+    accountingTreatment: z.enum(['ADVANCE_340_TAX_EXEMPT', 'DIRECT_REVENUE']).optional(),
     entityId: z.string().trim().min(1).optional(),
   })
   .strict();
@@ -609,13 +614,41 @@ const b2bExtranetPcoDrawerSchema = z
   })
   .strict();
 
+const fin03TaxReturnDrawerSchema = z
+  .object({
+    kvRateRule: z.enum(['1%_MAY_DEC_2026', '2%_STANDARD']),
+    tgaRateRule: z.enum(['0.25%_THERMAL_HEALTH', '0.50%_STANDARD']),
+    periodCode: z.string().trim().min(1),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const fin13ApTevkifatDrawerSchema = z
+  .object({
+    vendorVkn: z.string().trim().min(10).max(11),
+    apInvoiceGrossTry: tryAmountStringSchema,
+    kdvTevkifatRate: z.enum(['NONE', '5/10', '7/10', '9/10']),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const spa04bForeignGopDrawerSchema = z
+  .object({
+    insurerName: z.string().trim().min(1),
+    gopReferenceNo: z.string().trim().min(1),
+    insurerCoveredPct: z.coerce.number().min(0).max(100),
+    patientCopayTry: tryAmountStringSchema,
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
 export const STRICT_DOMAIN_DRAWER_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = {
   'PMS-05': folioFinancialDrawerSchema,
   'PMS-05-SPL': folioFinancialDrawerSchema,
   'PMS-05-HIST': folioFinancialDrawerSchema,
   'PMS-06': cashierShiftClosureDrawerSchema,
-  'FIN-03': folioFinancialDrawerSchema,
-  'FIN-13': folioFinancialDrawerSchema,
+  'FIN-03': fin03TaxReturnDrawerSchema,
+  'FIN-13': fin13ApTevkifatDrawerSchema,
   'FIN-15': folioFinancialDrawerSchema,
   'FIN-16': folioFinancialDrawerSchema,
   'FIN-07-KF': kurFarkiDrawerSchema,
@@ -626,7 +659,7 @@ export const STRICT_DOMAIN_DRAWER_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>
   'TS-13': timeshareTourDrawerSchema,
   'TS-14': timeshareTourDrawerSchema,
   'SPA-04': medical13lDossierDrawerSchema,
-  'SPA-04B': medical13lDossierDrawerSchema,
+  'SPA-04B': spa04bForeignGopDrawerSchema,
   'MED-01': medical13lDossierDrawerSchema,
   'MED-02': medical13lDossierDrawerSchema,
   'MED-03': medical13lDossierDrawerSchema,
@@ -1340,14 +1373,38 @@ export function resolveDrawerScreenToRpc(drawerCode: string): {
   if (norm === 'PMS-04') {
     return { router: 'wristbandWallet', procedure: 'topUpWristbandBalance' };
   }
+  if (norm === 'PMS-12-POL') {
+    return { router: 'rmsRateGrid', procedure: 'upsertCancellationPolicy' };
+  }
+  if (norm === 'OPS-08') {
+    return { router: 'hkEffortCredit', procedure: 'logLoanItemCustody' };
+  }
+  if (norm === 'OPS-05-LEG') {
+    return { router: 'cmmsAndLegionella', procedure: 'recordLegionellaLog' };
+  }
+  if (norm === 'SPA-08') {
+    return { router: 'cmmsAndLegionella', procedure: 'recordLegionellaLog' };
+  }
   if (norm === 'TS-12') {
     return { router: 'hoaAidatAndAssembly', procedure: 'castGeneralAssemblyArsaPayiVote' };
+  }
+  if (norm === 'TS-11') {
+    return { router: 'hoaAidatAndAssembly', procedure: 'postMonthlyAidatAssessment' };
   }
   if (norm === 'SPA-04' || norm === 'SPA-04B') {
     return { router: 'ftrClinic13l', procedure: 'approveKdvk13lExemption' };
   }
-  if (norm === 'OPS-05-LEG') {
-    return { router: 'cmmsAndLegionella', procedure: 'createMaintenanceWorkOrder' };
+  if (norm === 'FIN-03' || norm === 'FIN-03-REC' || norm === 'FIN-11-TAX') {
+    return { router: 'kurFarkiSettlement', procedure: 'exportTaxReturnToLogo' };
+  }
+  if (norm === 'FIN-13' || norm === 'FIN-16') {
+    return { router: 'cityLedgerAr', procedure: 'generateBatchAgencyInvoice' };
+  }
+  if (norm === 'EXEC-13') {
+    return { router: 'step7IntelligenceAndGodView', procedure: 'getOmniscientGodViewFrame' };
+  }
+  if (norm === 'SEC-06') {
+    return { router: 'securityGateAnprMuster', procedure: 'assignSafeDepositBox' };
   }
   if (norm === 'SEC-02') {
     return { router: 'securityGateAnprMuster', procedure: 'logGateVehiclePassage' };
@@ -1381,6 +1438,37 @@ export function getDrawerDomainFields(
         { name: 'wristbandUid', label: 'MIFARE DESFire Wristband UID', type: 'text', defaultValue: 'WB-MIFARE-304' },
         { name: 'topUpAmountTry', label: 'Cashless Top-Up Amount (TRY)', type: 'text', defaultValue: '1500.00' },
         { name: 'offlineCapTry', label: 'Offline Sector Spend Cap (TRY)', type: 'text', defaultValue: '2500.00' },
+        { name: 'accountingTreatment', label: 'TDHP Accounting Treatment', type: 'select', defaultValue: 'ADVANCE_340_TAX_EXEMPT', options: ['ADVANCE_340_TAX_EXEMPT', 'DIRECT_REVENUE'] },
+      );
+      break;
+    case 'PMS-06-CLS':
+      extraFields.push(
+        { name: 'shiftId', label: 'Cashier Shift ID', type: 'text', defaultValue: 'SHIFT-FO-20261124-A' },
+        { name: 'openingFloatTry', label: 'Opening Float (TRY)', type: 'text', defaultValue: '5000.00' },
+        { name: 'countedCashTry', label: 'Physical Counted Cash (TRY)', type: 'text', defaultValue: '14250.00' },
+        { name: 'blindDropEnvelopeId', label: 'Blind Drop Seal / Envelope ID', type: 'text', defaultValue: 'DROP-ENV-2026-881' },
+      );
+      break;
+    case 'SPA-04B':
+      extraFields.push(
+        { name: 'insurerName', label: 'Foreign Insurer / Assistance Co.', type: 'text', defaultValue: 'Allianz Worldwide Care DE' },
+        { name: 'gopReferenceNo', label: 'Guarantee of Payment (GOP) Ref', type: 'text', defaultValue: 'GOP-DE-2026-9941' },
+        { name: 'insurerCoveredPct', label: 'Insurer Covered Portion (%)', type: 'text', defaultValue: '80' },
+        { name: 'patientCopayTry', label: 'Patient Personal Co-Pay (TRY)', type: 'text', defaultValue: '6400.00' },
+      );
+      break;
+    case 'FIN-03':
+      extraFields.push(
+        { name: 'kvRateRule', label: 'Effective-Dated Konaklama Vergisi', type: 'select', defaultValue: '1%_MAY_DEC_2026', options: ['1%_MAY_DEC_2026', '2%_STANDARD'] },
+        { name: 'tgaRateRule', label: 'TGA Statutory Rate Tier', type: 'select', defaultValue: '0.25%_THERMAL_HEALTH', options: ['0.25%_THERMAL_HEALTH', '0.50%_STANDARD'] },
+        { name: 'periodCode', label: 'Tax Return Period (YYYY-MM)', type: 'text', defaultValue: '2026-11' },
+      );
+      break;
+    case 'FIN-13':
+      extraFields.push(
+        { name: 'vendorVkn', label: 'Vendor VKN (10 Digits)', type: 'text', defaultValue: '1234567890' },
+        { name: 'apInvoiceGrossTry', label: 'AP Invoice Gross (TRY)', type: 'text', defaultValue: '42500.00' },
+        { name: 'kdvTevkifatRate', label: 'KDV Tevkifatı Withholding Ratio', type: 'select', defaultValue: '5/10', options: ['NONE', '5/10', '7/10', '9/10'] },
       );
       break;
     case 'PMS-16':
@@ -1478,8 +1566,6 @@ export function getDrawerDomainFields(
     case 'PMS-05':
     case 'PMS-05-SPL':
     case 'PMS-05-HIST':
-    case 'FIN-03':
-    case 'FIN-13':
     case 'FIN-15':
     case 'FIN-16':
       extraFields.push(
@@ -1566,7 +1652,6 @@ export function getDrawerDomainFields(
       );
       break;
     case 'SPA-04':
-    case 'SPA-04B':
       extraFields.push(
         {
           name: 'hasPassportBioScan',
@@ -1889,6 +1974,7 @@ export function getDrawerDomainFields(
         { name: 'freeCancelHoursBeforeArrival', label: 'Free Cancel Window (Hours)', type: 'text', defaultValue: '48' },
         { name: 'depositPct', label: 'Advance Deposit (%)', type: 'text', defaultValue: '20' },
         { name: 'noShowPenaltyNights', label: 'No-Show Penalty (Nights)', type: 'text', defaultValue: '1' },
+        { name: 'noShowKvExempt', label: 'KV-Exempt No-Show Penalty (TR Law)', type: 'select', defaultValue: 'true', options: ['true', 'false'] },
       );
       break;
     case 'PMS-12-CAL':
@@ -1905,6 +1991,8 @@ export function getDrawerDomainFields(
         { name: 'requestedRooms', label: 'Requested Room-Nights', type: 'text', defaultValue: '45' },
         { name: 'offeredAdrTry', label: 'Offered Group ADR (TRY)', type: 'text', defaultValue: '6200.00' },
         { name: 'displacedTransientAdrTry', label: 'Displaced Transient ADR (TRY)', type: 'text', defaultValue: '7400.00' },
+        { name: 'ancillaryFnbSpaTry', label: 'Expected F&B + Thermal Spa Spend / Room (TRY)', type: 'text', defaultValue: '1850.00' },
+        { name: 'cporPerRoomTry', label: 'CPOR — Cost Per Occupied Room (TRY)', type: 'text', defaultValue: '920.00' },
       );
       break;
     case 'PMS-12-AGE':
@@ -1913,6 +2001,7 @@ export function getDrawerDomainFields(
         { name: 'maxCompletedMonths', label: 'Max Child Completed Months (0–215)', type: 'text', defaultValue: '143' },
         { name: 'supplementTry', label: 'Family Supplement (TRY)', type: 'text', defaultValue: '1250.00' },
         { name: 'discountPct', label: 'Child Tariff Discount (%)', type: 'text', defaultValue: '50' },
+        { name: 'ageEvaluationPolicy', label: 'Age Evaluation Date Policy', type: 'select', defaultValue: 'CHECK_IN_DATE', options: ['CHECK_IN_DATE', 'BOOKING_DATE'] },
       );
       break;
     case 'PMS-02-DEP':

@@ -4850,14 +4850,14 @@ export const Fin13ApInvoiceQueueDrawer: FC = () => {
             <div className="text-slate-400">Excludes F&amp;B and extra service charges</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
-            <span className="text-slate-400">2% Konaklama Vergisi (Accommodation Tax)</span>
-            <div className="font-mono font-bold text-emerald-400 mt-1">85000.00 TRY</div>
+            <span className="text-slate-400">Effective-Dated Konaklama Vergisi (1% May–Dec 2026 / 2% Std)</span>
+            <div className="font-mono font-bold text-emerald-400 mt-1">42500.00 TRY (1%) / 85000.00 TRY (2%)</div>
             <div className="text-slate-400">GİB Declaration Due: 26th of month</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
-            <span className="text-slate-400">0.50% TGA (Tourism Promotion Agency)</span>
-            <div className="font-mono font-bold text-slate-100 mt-1">21250.00 TRY</div>
-            <div className="text-slate-400">Law 7183 statutory monthly levy</div>
+            <span className="text-slate-400">0.25% Thermal/Health TGA (0.50% Standard Tier)</span>
+            <div className="font-mono font-bold text-slate-100 mt-1">10625.00 TRY (0.25% Thermal) / 21250.00 TRY (0.50% Std)</div>
+            <div className="text-slate-400">Law 7183 statutory monthly levy (excludes FTR clinic &amp; HOA Aidat)</div>
           </div>
         </div>
       </div>

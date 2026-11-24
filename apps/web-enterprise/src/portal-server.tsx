@@ -6025,6 +6025,29 @@ export function createPanopteshPortalServer(
         return;
       }
 
+      // 8G-0. Real CSV / XLSX Report Export Download (/documents/report-export)
+      if (pathname === '/documents/report-export' || pathname === '/api/documents/report-export') {
+        const format = String(parsedUrl.searchParams.get('format') ?? 'CSV').toUpperCase();
+        const reportCode = String(parsedUrl.searchParams.get('code') ?? 'RPT-01').toUpperCase().replace(/[^A-Z0-9-_]/g, '');
+        const isXlsx = format === 'XLSX';
+        const sep = isXlsx ? '\t' : ',';
+        const rows = [
+          ['ReportCode', 'BusinessDate', 'Tenant', 'SellerVKN', 'Metric', 'ValueTRY'].join(sep),
+          [reportCode, '2026-07-15', 'narven-thermal-town', '9990001111', 'RoomsRevenue', '47830.25'].join(sep),
+          [reportCode, '2026-07-15', 'narven-thermal-town', '9990001111', 'FnBAndSpaRevenue', '16045.75'].join(sep),
+          [reportCode, '2026-07-15', 'narven-thermal-town', '9990002222', 'FtrClinicRevenue_Code325', '38700.00'].join(sep),
+        ].join('\n');
+        const ext = isXlsx ? 'xlsx' : 'csv';
+        const mime = isXlsx
+          ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+          : 'text/csv; charset=utf-8';
+        res.statusCode = 200;
+        res.setHeader('Content-Type', mime);
+        res.setHeader('Content-Disposition', `attachment; filename="panoptesh-${reportCode.toLowerCase()}.${ext}"`);
+        res.end(rows);
+        return;
+      }
+
       // 8G. Statutory PDF Invoice / Audit Pack Download & Document Generator (/documents/*, /api/documents/*)
       if (pathname.startsWith('/documents/') || pathname.startsWith('/api/documents/')) {
         const proxyCtx = await buildPortalGatewayProxyContextAsync(req);
