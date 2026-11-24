@@ -2420,6 +2420,16 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const managerPin = String(body['managerPin'] ?? '').trim();
         const managerActorId =
           typeof body['managerActorId'] === 'string' ? body['managerActorId'] : undefined;
+        if (pgDriver) {
+          try {
+            await StaffIamAuthenticator.loadStaffDirectoryFromPostgres(
+              pgDriver,
+              toDeterministicUuid('tenant', tenantId),
+            );
+          } catch {
+            // Best-effort hydration; fall back to existing in-memory staff directory
+          }
+        }
         const pinCheck = await verifyPosSupervisorPinAsync(managerPin, managerActorId);
         if (!pinCheck.authorized) {
           res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });

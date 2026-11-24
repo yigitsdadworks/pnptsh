@@ -408,6 +408,8 @@ export interface GuestAndOwnerSuperAppScreenProps {
   readonly activeTab?: 'DIGITAL_KEY' | 'THERMAL_SPA' | 'FOLIO_CHECKOUT' | 'OWNER_PORTAL' | 'ALL';
   readonly activeSubView?: 'OVERVIEW' | 'RCI_EXCHANGE' | 'GENERAL_ASSEMBLY' | undefined;
   readonly sessionRole?: 'guest' | 'owner' | 'staff' | undefined;
+  readonly authenticatedSubjectId?: string | undefined;
+  readonly authenticatedDisplayName?: string | undefined;
   readonly bleUnlockStatus?: 'READY' | 'BROADCASTING' | 'UNLOCKED' | 'ERROR';
   readonly bleKeyToken?: string;
   readonly bathSlots?: readonly GuestBathSlotOption[];
@@ -432,6 +434,8 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
   activeTab = 'ALL',
   activeSubView = 'OVERVIEW',
   sessionRole = 'staff',
+  authenticatedSubjectId,
+  authenticatedDisplayName,
   bleUnlockStatus = 'READY',
   bleKeyToken,
   bathSlots = DEFAULT_BATH_SLOTS,
@@ -470,17 +474,33 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
     .subtract(Money.from(rentalPayout.operatorFeeTry, 'TRY'))
     .amount.toFixed(2);
 
-  const heroTitleText = isGeneralAssemblyView
-    ? `General Assembly Proxy Ballot — ${guestName}`
-    : isRciExchangeView
-      ? `RCI Spacebank & Week Exchange — ${guestName}`
-      : `Welcome, ${guestName}`;
+  const effectiveGuestName = authenticatedDisplayName || guestName;
+  const effectiveReservationId =
+    sessionRole === 'guest' && authenticatedSubjectId
+      ? authenticatedSubjectId
+      : (latestCheckIn?.reservationId ?? 'RES-NRV-ARRIVAL-01');
+  const effectiveOwnerId =
+    sessionRole === 'owner' && authenticatedSubjectId
+      ? authenticatedSubjectId
+      : 'OWNER-AYDIN-01';
 
-  const heroSubtitleText = isGeneralAssemblyView
-    ? 'Law 634 KMK Art. 31 Statutory Shareholder Governance · Double-Majority Quorum & Proxy Voting Console'
-    : isRciExchangeView
-      ? 'Law 634 KMK Art. 59 Deeded 15-Day Period Exchange · RCI Global Spacebank Trading Power Statement'
-      : 'VIP Guest & Law 634 KMK Co-Owner Concierge · Balneotherapy & Private-Banking Tapu Statement';
+  const heroTitleText =
+    sessionRole === 'guest'
+      ? `Welcome, ${effectiveGuestName}`
+      : isGeneralAssemblyView
+        ? `General Assembly Proxy Ballot — ${effectiveGuestName}`
+        : isRciExchangeView
+          ? `RCI Spacebank & Week Exchange — ${effectiveGuestName}`
+          : `Welcome, ${effectiveGuestName}`;
+
+  const heroSubtitleText =
+    sessionRole === 'guest'
+      ? 'VIP Resort Guest Concierge · Kale Kilit BLE Key, Thermal Spa & Live Room Folio'
+      : isGeneralAssemblyView
+        ? 'Law 634 KMK Art. 31 Statutory Shareholder Governance · Double-Majority Quorum & Proxy Voting Console'
+        : isRciExchangeView
+          ? 'Law 634 KMK Art. 59 Deeded 15-Day Period Exchange · RCI Global Spacebank Trading Power Statement'
+          : 'Law 634 KMK Devremülk Co-Owner Concierge · Balneotherapy & Private-Banking Tapu Statement';
 
   // Reusable RCI Spacebank Card (promoted on /rci-exchange, embedded in Owner Portal grid otherwise)
   const rciSpacebankPanelNode: VNode = (
@@ -514,7 +534,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
         data-testid="rci-deposit-btn"
         data-action="superapp-rci-deposit"
         data-deed-id="DEED-KMK-AYDIN-303-P10"
-        data-owner-id="OWNER-AYDIN-01"
+        data-owner-id={effectiveOwnerId}
         data-unit="VILLA-303"
         data-period="10"
         data-days="15"
@@ -604,7 +624,8 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
             data-action="superapp-assembly-vote"
             data-vote="KABUL"
             data-resolution="AGENDA-2027-THERMAL-FACILITY"
-            data-voter="OWNER-AYDIN-01"
+            data-voter={effectiveOwnerId}
+            data-owner-id={effectiveOwnerId}
             data-arsa-payi="1/24"
             class="btn btn-vote-kabul"
           >
@@ -615,7 +636,8 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
             data-action="superapp-assembly-vote"
             data-vote="RED"
             data-resolution="AGENDA-2027-THERMAL-FACILITY"
-            data-voter="OWNER-AYDIN-01"
+            data-voter={effectiveOwnerId}
+            data-owner-id={effectiveOwnerId}
             data-arsa-payi="1/24"
             class="btn btn-vote-red"
           >
@@ -626,7 +648,8 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
             data-action="superapp-assembly-vote"
             data-vote="CEKIMSER"
             data-resolution="AGENDA-2027-THERMAL-FACILITY"
-            data-voter="OWNER-AYDIN-01"
+            data-voter={effectiveOwnerId}
+            data-owner-id={effectiveOwnerId}
             data-arsa-payi="1/24"
             class="btn btn-vote-cekimser"
           >
@@ -715,20 +738,24 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
               {' · '}
               <span class="metric-sub">2% KV &amp; 10% KDV Verified</span>
             </div>
-            <div class="hero-metric-box">
-              <span class="metric-label">DEVREMÜLK TAPU PERIOD</span>
-              {' · '}
-              <span class="metric-value font-mono">{tapuSummary.periodCode} (Week {tapuSummary.weekNumber})</span>
-              {' · '}
-              <span class="metric-sub">{tapuSummary.deededShare}</span>
-            </div>
-            <div class="hero-metric-box">
-              <span class="metric-label">STATUTORY LAND SHARE</span>
-              {' · '}
-              <span class="metric-value font-mono">{tapuSummary.arsaPayi}</span>
-              {' · '}
-              <span class="metric-sub">TKGM Official Registry</span>
-            </div>
+            {sessionRole !== 'guest' && (
+              <div class="hero-metric-box">
+                <span class="metric-label">DEVREMÜLK TAPU PERIOD</span>
+                {' · '}
+                <span class="metric-value font-mono">{tapuSummary.periodCode} (Week {tapuSummary.weekNumber})</span>
+                {' · '}
+                <span class="metric-sub">{tapuSummary.deededShare}</span>
+              </div>
+            )}
+            {sessionRole !== 'guest' && (
+              <div class="hero-metric-box">
+                <span class="metric-label">STATUTORY LAND SHARE</span>
+                {' · '}
+                <span class="metric-value font-mono">{tapuSummary.arsaPayi}</span>
+                {' · '}
+                <span class="metric-sub">TKGM Official Registry</span>
+              </div>
+            )}
           </div>
 
           {/* Interactive SuperApp Tabs Bar */}
@@ -739,7 +766,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
               data-tab-target="ALL"
               class={`superapp-tab-btn ${activeTab === 'ALL' ? 'active' : ''}`}
             >
-              All Concierge &amp; Owner Views
+              {sessionRole === 'guest' ? 'All Stay Services' : 'All Concierge & Owner Views'}
             </a>
             <a
               href="/guest"
@@ -909,8 +936,9 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                   data-testid="ble-unlock-btn"
                   data-action="superapp-ble-unlock"
                   data-room={effectiveRoom}
-                  data-guest={guestName}
-                  data-reservation="RES-402-LIVE"
+                  data-guest={effectiveGuestName}
+                  data-reservation={effectiveReservationId}
+                  data-reservation-id={effectiveReservationId}
                   class="btn btn-unlock-key"
                   onClick={onUnlockKaleKilit}
                 >
@@ -1088,9 +1116,9 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     type="button"
                     data-testid="express-checkout-btn"
                     data-action="superapp-express-checkout"
-                    data-reservation-id={latestCheckIn?.reservationId ?? 'RES-NRV-ARRIVAL-01'}
+                    data-reservation-id={effectiveReservationId}
+                    data-guest-name={effectiveGuestName}
                     data-room-number={effectiveRoom}
-                    data-guest-name={guestName}
                     data-payment-method="SAVED_VCC_TOKEN"
                     data-total={effectiveFolioBalanceTry}
                     class="btn btn-express-checkout"
@@ -1206,6 +1234,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                   <button
                     type="button"
                     data-action="superapp-aidat-mahsup"
+                    data-owner-id={effectiveOwnerId}
                     data-gross="70000.00"
                     data-aidat={aidatLedger.remainingBalanceTry}
                     class="btn btn-owner-action"
@@ -1262,6 +1291,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     <button
                       type="button"
                       data-action="superapp-aidat-mahsup"
+                      data-owner-id={effectiveOwnerId}
                       data-gross={effectiveOwnerGrossShareTry}
                       data-aidat={aidatLedger.annualDuesDueTry}
                       class="btn btn-owner-action"

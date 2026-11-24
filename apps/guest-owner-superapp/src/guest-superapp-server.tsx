@@ -688,6 +688,8 @@ export function renderGuestSuperAppDocumentHtml(options: {
   activeTabOverride?: 'DIGITAL_KEY' | 'THERMAL_SPA' | 'FOLIO_CHECKOUT' | 'OWNER_PORTAL' | 'ALL' | undefined;
   activeSubView?: 'OVERVIEW' | 'RCI_EXCHANGE' | 'GENERAL_ASSEMBLY' | undefined;
   sessionRole?: 'guest' | 'owner' | 'staff' | undefined;
+  authenticatedSubjectId?: string | undefined;
+  authenticatedDisplayName?: string | undefined;
   tenantId?: string | undefined;
   store?: LiveGuestOwnerSuperAppStore | undefined;
 }): string {
@@ -806,6 +808,8 @@ export function renderGuestSuperAppDocumentHtml(options: {
         activeTab={allowOwnerUi ? activeTab : activeTab === 'OWNER_PORTAL' ? 'DIGITAL_KEY' : activeTab}
         activeSubView={allowOwnerUi ? activeSubView : 'OVERVIEW'}
         sessionRole={sessionRole}
+        authenticatedSubjectId={options.authenticatedSubjectId}
+        authenticatedDisplayName={options.authenticatedDisplayName}
         tenantId={tenantId}
         liveState={store}
       />
@@ -4839,10 +4843,55 @@ export function createGuestOwnerSuperAppServer(
                   ),
                 };
 
+        let authenticatedSubjectId: string | undefined;
+        let authenticatedDisplayName: string | undefined;
+        if (sessionRole === 'guest' && guestTokenCheck.subjectId) {
+          authenticatedSubjectId = guestTokenCheck.subjectId;
+          if (pgDriver) {
+            try {
+              const tenantUuid = toDeterministicUuid('tenant', tenantId);
+              const gRes = await pgDriver.withTenantTransaction(tenantUuid, async (tx) =>
+                tx.query<{ first_name: string; last_name: string }>(
+                  `SELECT gp.first_name, gp.last_name
+                     FROM public.reservation_master rm
+                     JOIN public.golden_profile gp ON gp.profile_id = rm.primary_profile_id
+                    WHERE rm.tenant_id = $1::uuid AND UPPER(rm.pnr_code) = UPPER($2)
+                    LIMIT 1`,
+                  [tenantUuid, guestTokenCheck.subjectId],
+                ),
+              );
+              const gRow = gRes.rows[0];
+              if (gRow) authenticatedDisplayName = `${gRow.first_name} ${gRow.last_name}`.trim();
+            } catch {
+              // Fall back to in-memory store check-in match
+            }
+          }
+          if (!authenticatedDisplayName) {
+            const ciMatch = store.mobileCheckIns.find((c) => c.reservationId === guestTokenCheck.subjectId);
+            if (ciMatch) authenticatedDisplayName = ciMatch.guestName;
+          }
+        } else if (sessionRole === 'owner' && ownerTokenCheck.subjectId) {
+          authenticatedSubjectId = ownerTokenCheck.subjectId;
+          if (pgDriver) {
+            try {
+              await ensureOwnerCredentialSchemaAsync(pgDriver);
+              const oRes = await pgDriver.query<{ full_name: string }>(
+                `SELECT full_name FROM panoptesh_iam.owner_credential WHERE owner_id = $1 AND tenant_id = $2 LIMIT 1`,
+                [ownerTokenCheck.subjectId, tenantId],
+              );
+              if (oRes.rows[0]?.full_name) authenticatedDisplayName = oRes.rows[0].full_name;
+            } catch {
+              // Ignore lookup error
+            }
+          }
+        }
+
         const html = renderGuestSuperAppDocumentHtml({
           activePath: pathname,
           activeTabOverride,
           sessionRole,
+          authenticatedSubjectId,
+          authenticatedDisplayName,
           tenantId,
           store: scopedStore,
         });
