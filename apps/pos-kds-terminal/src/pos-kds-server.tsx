@@ -823,23 +823,32 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           for (const row of canonical.openChecks) {
             const exists = store.openChecks.some((c) => c.checkId === row.checkId);
             if (!exists) {
-              store.openChecks.push({
+              const hydratedCheck: LivePosCheck = {
                 checkId: row.checkId,
                 tableCode: row.tableCode,
                 outletCode: row.outletCode,
-                waiterName: row.waiterName,
+                sellerVkn: row.sellerVkn,
                 covers: row.guestCoverCount,
                 status:
                   row.settlementTender === 'SETTLED_ROOM_CHARGE'
                     ? 'SETTLED_ROOM_CHARGE'
-                    : row.settlementTender === 'SETTLED_OKC_CARD'
-                      ? 'SETTLED_OKC_CARD'
+                    : row.settlementTender === 'SETTLED_OKC_CARD' ||
+                        row.settlementTender === 'SETTLED_OKC_FISCAL'
+                      ? 'SETTLED_OKC_FISCAL'
                       : 'OPEN',
-                openedAtIso: new Date().toISOString(),
-                items: row.items,
+                items: row.items.map((it) => ({
+                  lineId: it.lineId,
+                  code: it.code,
+                  name: it.name,
+                  quantity: it.quantity,
+                  unitPriceTry: it.unitPriceTry,
+                  grossTry: it.grossTry,
+                  kdvPercent: it.kdvPercent,
+                })),
                 totalTry: row.totalTry,
                 totalTryFormatted: `${row.totalTry} TRY`,
-              } as unknown as LivePosCheck);
+              };
+              store.openChecks.push(hydratedCheck);
             }
           }
           store.checks = store.openChecks;
