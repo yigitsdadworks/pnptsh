@@ -88,6 +88,7 @@ import {
 } from '@panoptesh/domain';
 import {
   DOMAIN_ROUTER_REGISTRY,
+  resolveRegisteredProcedureDef,
   CanonicalDomainRouterKey,
   executeEdgeRpcCall,
   IdempotencyStore,
@@ -8902,18 +8903,28 @@ export class EdgeHttpRpcGateway {
       scopeContext = (req.body as Record<string, unknown>).scopeContext as PolicyEvaluationContext;
     }
 
-    const procDef = routerDef.procedures[procedure];
+    const procDef = resolveRegisteredProcedureDef(router, procedure);
+    if (!procDef) {
+      return {
+        status: 404,
+        headers: { 'content-type': 'application/json' },
+        body: {
+          error: 'UNREGISTERED_PROCEDURE',
+          message: `Procedure '${router}.${procedure}' is not registered in DOMAIN_ROUTER_REGISTRY or EXTENDED_PROCEDURE_DEFINITIONS`,
+        },
+      };
+    }
     const callType: RpcCallType =
       req.method === 'GET'
         ? 'QUERY'
-        : ((req.body as Record<string, unknown>)?.callType as RpcCallType) ?? procDef?.callType ?? 'MUTATION';
+        : ((req.body as Record<string, unknown>)?.callType as RpcCallType) ?? procDef.callType;
 
     const inputData =
       req.body && typeof req.body === 'object' && 'input' in req.body
         ? ((req.body as Record<string, unknown>).input as Record<string, unknown>)
         : ((req.body as Record<string, unknown>) ?? {});
 
-    const permissionKey = procDef?.defaultPermissionKey ?? routerDef.defaultPermissionKey;
+    const permissionKey = procDef.permissionKey ?? procDef.defaultPermissionKey;
 
     const tenantId =
       req.headers['x-tenant-id'] ??

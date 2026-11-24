@@ -624,5 +624,78 @@ describe('Plan 01 (Wave 26): Kernel ABAC Fail-Closed & Edge Gateway Security Har
       expect(resolvedSpoof.actor).toBeUndefined();
       expect(resolvedSpoof.errorResponse?.status).toBe(401);
     });
+
+    it('enforces 100% handler-to-permission parity and blocks Sworn CPA (YMM) read-only auditors from all extended mutation RPCs', async () => {
+      const { DOMAIN_ROUTER_HANDLERS } = await import('../routers/domain-router-handlers.js');
+      const { resolveRegisteredProcedureDef } = await import('../routers/domain-routers.js');
+      const { ACTION_REGISTRY } = await import('@panoptesh/kernel');
+
+      // 1. Every live handler in DOMAIN_ROUTER_HANDLERS MUST resolve to an explicit registered ProcedureDefinition
+      for (const [routerKey, handlers] of Object.entries(DOMAIN_ROUTER_HANDLERS)) {
+        for (const procName of Object.keys(handlers)) {
+          const def = resolveRegisteredProcedureDef(routerKey as any, procName);
+          expect(def, `Missing ProcedureDefinition for ${routerKey}.${procName}`).toBeDefined();
+          const permKey = def!.permissionKey ?? def!.defaultPermissionKey;
+          const actionDef = ACTION_REGISTRY.get(permKey);
+          expect(actionDef, `Missing ACTION_REGISTRY entry for ${permKey}`).toBeDefined();
+          if (def!.callType === 'MUTATION') {
+            expect(
+              actionDef!.mode,
+              `Mutation ${routerKey}.${procName} downgraded to READ_ONLY (${permKey})`,
+            ).not.toBe('READ_ONLY');
+          }
+        }
+      }
+
+      // 2. A Sworn CPA (YMM) read-only auditor MUST receive 403 DENIED_YMM_READ_ONLY_VIOLATION
+      //    on all 10 previously downgraded mutation RPCs!
+      const ymmAuditor: ActorContext = {
+        id: 'actor-ymm-auditor-999',
+        roleCode: 'D01_GENERAL_MANAGER',
+        roleIndex: 2,
+        isActive: true,
+        sgkVerified: true,
+        isReadonlyYmmAuditor: true,
+        auditorAccessUntil: new Date(Date.now() + 86_400_000).toISOString(),
+        allowedVknIds: ['9990001111'],
+      };
+      const downgradedProcs = [
+        'rmsRateGrid.upsertCancellationPolicy',
+        'hkEffortCredit.logLoanItemCustody',
+        'cmmsAndLegionella.recordLegionellaLog',
+        'pmsTapeChart.moveOrResizeTapeChartReservation',
+        'folioBilling.splitTransferFolioLine',
+        'wmsFefoAndButchery.depleteFefoLot',
+        'reservationCrs.syncIysConsentLedger',
+        'b2bTourOperator.verifyAgencyProformaFiyatKontrol',
+        'timeshareTourCark.issueOpcTourGiftVoucher',
+        'hoaAidatAndAssembly.castGeneralAssemblyArsaPayiVote',
+        'securityGateAnprMuster.assignSafeDepositBox',
+      ];
+      for (const pathKey of downgradedProcs) {
+        const res = await gateway.handleRpcRequest({
+          method: 'POST',
+          path: `/trpc/${pathKey}`,
+          headers: {
+            ...signedHeadersFor(ymmAuditor),
+            'x-idempotency-key': `ymm-deny-${pathKey}`,
+          },
+          body: { input: {} },
+        });
+        expect(res.status, `YMM auditor was NOT blocked on ${pathKey}`).toBe(403);
+        const bodyObj = res.body as Record<string, unknown>;
+        expect(bodyObj.error ?? bodyObj.reason).toBe('DENIED_YMM_READ_ONLY_VIOLATION');
+      }
+
+      // 3. Unregistered procedure MUST fail closed with 404 UNREGISTERED_PROCEDURE
+      const unregRes = await gateway.handleRpcRequest({
+        method: 'POST',
+        path: '/trpc/pmsTapeChart.nonExistentBackdoorMutation',
+        headers: signedHeadersFor(activeActor),
+        body: { input: {} },
+      });
+      expect(unregRes.status).toBe(404);
+      expect((unregRes.body as Record<string, unknown>).error).toBe('UNREGISTERED_PROCEDURE');
+    });
   });
 });

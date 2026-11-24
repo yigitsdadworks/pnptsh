@@ -305,7 +305,7 @@ export const DOMAIN_ROUTER_REGISTRY: Record<CanonicalDomainRouterKey, DomainRout
       assignRoomAllocation: {
         procedureName: 'assignRoomAllocation',
         callType: 'MUTATION',
-        defaultPermissionKey: 'FO_UNIT_MATCH',
+        defaultPermissionKey: 'FO_CHECKIN_EXECUTE',
         description: 'Assigns reservation to a clean physical room unit respecting lock-off constraints',
       },
     },
@@ -330,7 +330,7 @@ export const DOMAIN_ROUTER_REGISTRY: Record<CanonicalDomainRouterKey, DomainRout
       createReservationBooking: {
         procedureName: 'createReservationBooking',
         callType: 'MUTATION',
-        defaultPermissionKey: 'FO_RESERVATION_READ',
+        defaultPermissionKey: 'FO_CHECKIN_EXECUTE',
         description: 'Creates or updates guaranteed CRS reservation',
       },
     },
@@ -1076,6 +1076,127 @@ Object.defineProperty(DOMAIN_ROUTER_REGISTRY, 'frontDeskGrid', {
   configurable: true,
 });
 
+/**
+ * Extended canonical mutation procedure definitions for live handlers in `DOMAIN_ROUTER_HANDLERS`
+ * that extend beyond the 31×2=62 core manifest in `DOMAIN_ROUTER_REGISTRY`.
+ * Every entry carries an explicit `callType: 'MUTATION'` and `mode: 'EXECUTE'` `defaultPermissionKey`
+ * so `handleTrpc` and `authorizeProcedure` NEVER downgrade mutations to a router's `READ_ONLY`
+ * default permission key (blocking YMM read-only isolation bypasses).
+ */
+export const EXTENDED_PROCEDURE_DEFINITIONS: Readonly<Record<string, ProcedureDefinition>> = {
+  'pmsTapeChart.moveOrResizeTapeChartReservation': {
+    procedureName: 'moveOrResizeTapeChartReservation',
+    callType: 'MUTATION',
+    defaultPermissionKey: 'FO_CHECKIN_EXECUTE',
+    description: 'Moves or resizes a reservation on the Tape Chart with GiST overlap & Lock-Off DAG checks',
+  },
+  'reservationCrs.syncIysConsentLedger': {
+    procedureName: 'syncIysConsentLedger',
+    callType: 'MUTATION',
+    defaultPermissionKey: 'FO_CHECKIN_EXECUTE',
+    description: 'Synchronizes guest İYS commercial communication consent ledger',
+  },
+  'folioBilling.splitTransferFolioLine': {
+    procedureName: 'splitTransferFolioLine',
+    callType: 'MUTATION',
+    defaultPermissionKey: 'FO_FOLIO_POST',
+    description: 'Splits and transfers a folio ledger line across windows enforcing 1 Window = 1 VKN',
+  },
+  'rmsRateGrid.upsertCancellationPolicy': {
+    procedureName: 'upsertCancellationPolicy',
+    callType: 'MUTATION',
+    defaultPermissionKey: 'RMS_CANCELLATION_POLICY_UPSERT',
+    description: 'Upserts RMS cancellation policy tier in canonical PostgreSQL',
+  },
+  'b2bTourOperator.verifyAgencyProformaFiyatKontrol': {
+    procedureName: 'verifyAgencyProformaFiyatKontrol',
+    callType: 'MUTATION',
+    defaultPermissionKey: 'FO_FOLIO_POST',
+    description: 'Verifies and reconciles B2B tour operator proforma invoice against contracted rates',
+  },
+  'kurFarkiSettlement.exportTaxReturnToLogo': {
+    procedureName: 'exportTaxReturnToLogo',
+    callType: 'MUTATION',
+    defaultPermissionKey: 'FIN_REBATE_POST',
+    description: 'Exports statutory KDV/Konaklama tax return voucher to Logo REST ERP outbox',
+  },
+  'timeshareTourCark.issueOpcTourGiftVoucher': {
+    procedureName: 'issueOpcTourGiftVoucher',
+    callType: 'MUTATION',
+    defaultPermissionKey: 'TS_CONTRACT_EXECUTE',
+    description: 'Issues OPC tour gift voucher and records Çark sales attribution',
+  },
+  'hoaAidatAndAssembly.castGeneralAssemblyArsaPayiVote': {
+    procedureName: 'castGeneralAssemblyArsaPayiVote',
+    callType: 'MUTATION',
+    defaultPermissionKey: 'TS_CONTRACT_EXECUTE',
+    description: 'Casts KMK Art. 31 arsa-payı weighted general assembly vote enforcing 1/3 cap',
+  },
+  'wmsFefoAndButchery.depleteFefoLot': {
+    procedureName: 'depleteFefoLot',
+    callType: 'MUTATION',
+    defaultPermissionKey: 'WMS_PO_RECEIVE',
+    description: 'Depletes FEFO warehouse physical stock lot and appends movement ledger entry',
+  },
+  'hkEffortCredit.logLoanItemCustody': {
+    procedureName: 'logLoanItemCustody',
+    callType: 'MUTATION',
+    defaultPermissionKey: 'HK_LOAN_ITEM_CUSTODY_LOG',
+    description: 'Logs guest loan-item custody issue or return in housekeeping',
+  },
+  'cmmsAndLegionella.recordLegionellaLog': {
+    procedureName: 'recordLegionellaLog',
+    callType: 'MUTATION',
+    defaultPermissionKey: 'CMMS_LEGIONELLA_LOG_RECORD',
+    description: 'Records Ministry of Health thermal hot-water Legionella temperature & energy log',
+  },
+  'securityGateAnprMuster.assignSafeDepositBox': {
+    procedureName: 'assignSafeDepositBox',
+    callType: 'MUTATION',
+    defaultPermissionKey: 'SEC_SAFE_DEPOSIT_BOX_ASSIGN',
+    description: 'Assigns dual-custody hotel safe deposit box to an active guest stay',
+  },
+  'hrDenklestirmeAndSgk.dispatchTroncToPayroll': {
+    procedureName: 'dispatchTroncToPayroll',
+    callType: 'MUTATION',
+    defaultPermissionKey: 'EXEC_TOGGLE_MUTATE',
+    description: 'Dispatches calculated Tronc tip-pool distribution batch to Logo Bordro Plus payroll',
+  },
+  'hrDenklestirmeAndSgk.lockMonthlyPuantaj': {
+    procedureName: 'lockMonthlyPuantaj',
+    callType: 'MUTATION',
+    defaultPermissionKey: 'EXEC_TOGGLE_MUTATE',
+    description: 'Locks monthly Law 4857 Denkleştirme & PDKS puantaj period for payroll export',
+  },
+  'hrDenklestirmeAndSgk.dispatchSgkEgirisBatch': {
+    procedureName: 'dispatchSgkEgirisBatch',
+    callType: 'MUTATION',
+    defaultPermissionKey: 'EXEC_TOGGLE_MUTATE',
+    description: 'Dispatches pre-shift SGK İşe Giriş compliance batch to SGK portal outbox',
+  },
+  'execGovernanceMakerChecker.executeKvkkCryptoShred': {
+    procedureName: 'executeKvkkCryptoShred',
+    callType: 'MUTATION',
+    defaultPermissionKey: 'EXEC_TOGGLE_MUTATE',
+    description: 'Executes Law 6698 KVKK right-to-be-forgotten DEK crypto-shredding and PII anonymization',
+  },
+};
+
+export function resolveRegisteredProcedureDef(
+  routerKey: CanonicalDomainRouterKey,
+  procedure: string,
+): ProcedureDefinition | undefined {
+  const routerDef = DOMAIN_ROUTER_REGISTRY[routerKey];
+  if (!routerDef) return undefined;
+  const canonicalProcName = resolveCanonicalProcedureName(routerKey, procedure);
+  return (
+    routerDef.procedures[procedure] ??
+    routerDef.procedures[canonicalProcName] ??
+    EXTENDED_PROCEDURE_DEFINITIONS[`${routerKey}.${procedure}`] ??
+    EXTENDED_PROCEDURE_DEFINITIONS[`${routerKey}.${canonicalProcName}`]
+  );
+}
+
 // =============================================================================
 // Deterministic RPC Dispatcher: executeEdgeRpcCall
 // =============================================================================
@@ -1106,8 +1227,7 @@ export function authorizeProcedure(request: EdgeRpcRequest<any>): AuthorizeProce
     };
   }
 
-  const canonicalProcName = resolveCanonicalProcedureName(routerKey, request.procedure);
-  const procedureDef = routerDef.procedures[request.procedure] ?? routerDef.procedures[canonicalProcName];
+  const procedureDef = resolveRegisteredProcedureDef(routerKey, request.procedure);
 
   // When procedureDef has an explicit permissionKey, enforce anti-spoofing
   if (procedureDef?.permissionKey) {
