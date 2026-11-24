@@ -65,7 +65,7 @@ export interface SignedSessionTokenPayload {
   readonly maxApprovalLimitTry?: string | undefined;
   readonly issuedAtIso: string;
   readonly expiresAtIso: string;
-  readonly authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE';
+  readonly authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE' | 'SCRYPT_PIN_AND_BADGE';
   readonly [key: string]: unknown;
 }
 
@@ -987,7 +987,9 @@ export function verifyStaffBadgeSwitch(
       jti: randomUUID(),
       issuedAtIso,
       expiresAtIso,
-      authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',
+      authMethod: constantTimeTargetHash.startsWith('scrypt$')
+        ? 'SCRYPT_PIN_AND_BADGE'
+        : 'PBKDF2_SHA256_PIN_AND_BADGE',
     },
     overrideSecret,
   );
@@ -1138,7 +1140,9 @@ export async function verifyStaffBadgeSwitchAsync(
       jti: randomUUID(),
       issuedAtIso,
       expiresAtIso,
-      authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',
+      authMethod: constantTimeTargetHash.startsWith('scrypt$')
+        ? 'SCRYPT_PIN_AND_BADGE'
+        : 'PBKDF2_SHA256_PIN_AND_BADGE',
     },
     overrideSecret,
   );

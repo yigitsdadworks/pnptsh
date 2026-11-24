@@ -164,8 +164,28 @@ export class StationSessionBinder {
     };
   }
 
+  private static readonly DUMMY_SCRYPT_SALT = 'station_binder_constant_time_dummy_salt';
+  private static readonly DUMMY_SCRYPT_HASH = crypto
+    .scryptSync('0000', 'station_binder_constant_time_dummy_salt', 32, { N: 16384, r: 8, p: 1 })
+    .toString('hex');
+
   static hashPin(salt: string, pin: string): string {
-    return crypto.pbkdf2Sync(pin, salt, 100_000, 32, 'sha256').toString('hex');
+    return crypto.scryptSync(pin, salt, 32, { N: 16384, r: 8, p: 1 }).toString('hex');
+  }
+
+  private static verifyPinAsync(salt: string, pin: string, storedHex: string): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      crypto.scrypt(pin, salt, 32, { N: 16384, r: 8, p: 1 }, (err, derivedKey) => {
+        if (err) {
+          resolve(false);
+          return;
+        }
+        const storedBuf = Buffer.from(storedHex, 'hex');
+        resolve(
+          derivedKey.length === storedBuf.length && crypto.timingSafeEqual(derivedKey, storedBuf),
+        );
+      });
+    });
   }
 
   registerStaff(staff: {
@@ -211,6 +231,11 @@ export class StationSessionBinder {
 
     const staff = this.staffRegistry.get(badgeUid);
     if (!staff) {
+      await StationSessionBinder.verifyPinAsync(
+        StationSessionBinder.DUMMY_SCRYPT_SALT,
+        pin,
+        StationSessionBinder.DUMMY_SCRYPT_HASH,
+      );
       return {
         success: false,
         stationId: this.stationId,
@@ -220,12 +245,8 @@ export class StationSessionBinder {
       };
     }
 
-    const testHashBuf = Buffer.from(StationSessionBinder.hashPin(staff.pinSalt, pin), 'hex');
-    const storedHashBuf = Buffer.from(staff.pinHash, 'hex');
-    if (
-      testHashBuf.length !== storedHashBuf.length ||
-      !crypto.timingSafeEqual(testHashBuf, storedHashBuf)
-    ) {
+    const pinValid = await StationSessionBinder.verifyPinAsync(staff.pinSalt, pin, staff.pinHash);
+    if (!pinValid) {
       const nextCount = (lockState?.count ?? 0) + 1;
       this.failedPinAttempts.set(badgeUid, {
         count: nextCount,

@@ -75,7 +75,7 @@ describe('@panoptesh/kernel — StaffIamAuthenticator & Cryptographic PIN/Sessio
     expect(verifiedToken.payload!['actorId']).toBe('ACTOR-FIN-CONTROLLER-01');
     expect(verifiedToken.payload!['roleCode']).toBe('FINANCIAL_CONTROLLER');
     expect(verifiedToken.payload!['stationId']).toBe('STATION-FIN-01');
-    expect(verifiedToken.payload!['authMethod']).toBe('PBKDF2_SHA256_PIN_AND_BADGE');
+    expect(verifiedToken.payload!['authMethod']).toBe('SCRYPT_PIN_AND_BADGE');
   });
 
   it('rejects mismatched physical badgeUidHex with BADGE_UID_MISMATCH (no caller overwrite)', () => {

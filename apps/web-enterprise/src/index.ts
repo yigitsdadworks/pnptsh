@@ -188,6 +188,12 @@ export class EnterpriseWorkspaceRouter {
     });
   }
 
+  private static readonly DUMMY_BADGE_SALT = 'enterprise_portal_constant_time_dummy_salt';
+  private static readonly DUMMY_BADGE_HASH = hashStaffPinScrypt(
+    '0000',
+    'enterprise_portal_constant_time_dummy_salt',
+  );
+
   private failedPinAttempts: Map<string, { count: number; lockedUntilMs: number }> = new Map();
 
   /**
@@ -210,6 +216,11 @@ export class EnterpriseWorkspaceRouter {
 
     const operator = this.terminalOperators.get(badgeUid);
     if (!operator) {
+      await verifyPinHashConstantTimeAsync(
+        pin,
+        EnterpriseWorkspaceRouter.DUMMY_BADGE_SALT,
+        EnterpriseWorkspaceRouter.DUMMY_BADGE_HASH,
+      );
       const durationMs = performance.now() - start;
       return {
         success: false,
