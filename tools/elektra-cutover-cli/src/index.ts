@@ -8,6 +8,7 @@
  */
 
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { Money, Decimal } from '@panoptesh/kernel';
 import { getSharedPostgresPoolDriver, toDeterministicUuid } from '@panoptesh/db';
@@ -687,11 +688,50 @@ export class OvernightBetaCutoverRunbookExecutor {
       logoKbsHeartbeatPass: params.logoKbsHeartbeatPass,
     });
 
-    const journalId = `cutover-${params.tenantId}-${Date.now()}`;
+    const cutoverRunUuid = randomUUID().slice(0, 12);
+    const journalId = `cutover-${params.tenantId}-${cutoverRunUuid}`;
     await driver.query(
       `SELECT set_config('app.current_tenant_id', $1, false)`,
       [params.tenantId],
     );
+    // Persist each cutover runbook step (Steps 1–9: shift freeze, AI scheduler quiesce toggle,
+    // master ingest, in-house folio/KBS adoption, TB proof, Go/No-Go, channel flip, morning sign-off)
+    // as a durable PostgreSQL checkpoint row in panoptesh_runtime.mutation_journal.
+    for (let stepIdx = 0; stepIdx < runbookResult.steps.length; stepIdx += 1) {
+      const step = runbookResult.steps[stepIdx]!;
+      const stepJournalId = `${journalId}-step-${String(stepIdx + 1).padStart(2, '0')}`;
+      await driver.query(
+        `INSERT INTO panoptesh_runtime.mutation_journal (
+           journal_id, tenant_id, vkn_id, revision, procedure_path, payload_summary_json
+         ) VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+         ON CONFLICT (journal_id) DO NOTHING`,
+        [
+          stepJournalId,
+          params.tenantId,
+          params.vknId,
+          stepIdx + 1,
+          `cutover.step.${step.stepName}`,
+          JSON.stringify({
+            clockTime: step.clockTime,
+            stepName: step.stepName,
+            status: step.status,
+            details: step.details,
+            inFlightHoldQueueActive:
+              step.stepName === 'SHIFT_FREEZE_AND_IN_FLIGHT_QUEUE'
+                ? true
+                : step.stepName === 'FLIP_IBE_AND_CHANNEL_MANAGER_MASTER'
+                  ? false
+                  : this.inFlightHoldQueueActive,
+            elektraWebWriteAccess:
+              step.stepName === 'FLIP_IBE_AND_CHANNEL_MANAGER_MASTER' ||
+              step.stepName === 'MORNING_OPERATIONS_SIGN_OFF'
+                ? false
+                : true,
+            adminPolicyToggles: runbookResult.adminPolicyToggles,
+          }),
+        ],
+      );
+    }
     await driver.query(
       `INSERT INTO panoptesh_runtime.mutation_journal (
          journal_id, tenant_id, vkn_id, revision, procedure_path, payload_summary_json
@@ -712,6 +752,8 @@ export class OvernightBetaCutoverRunbookExecutor {
           livePgLedgerVarianceTry,
           livePgLedgerBalanced: livePgVarianceAbsKurus === 0n,
           adminPolicyToggles: runbookResult.adminPolicyToggles,
+          inFlightHoldQueueActive: this.inFlightHoldQueueActive,
+          elektraWebWriteAccess: this.elektraWebWriteAccess,
           stepsCount: runbookResult.steps.length,
           stepAuditEvidence: runbookResult.steps.map((s) => ({
             stepName: s.stepName,

@@ -386,6 +386,27 @@ const zeroMatchGates = [
       path.join(REPO_ROOT, 'apps/web-enterprise/src/screens/PMSScreens.tsx'),
     ],
   },
+  {
+    id: 'R15.SEC1',
+    desc: 'Zero hardcoded HK-MAID-12 / Ayse Yilmaz actor fallbacks in Staff Mobile PWA server routes',
+    pattern: String.raw`Ayşe Yılmaz \(HK-MAID-12\)|mObj\['actorId'\] \|\| 'HK-MAID-12'|body\['reportedByStaffId'\] \|\| 'HK-MAID-12'|assignedMaidId \?\? 'HK-MAID-12'`,
+    roots: [path.join(REPO_ROOT, 'apps/staff-mobile-pwa/src/staff-pwa-server.tsx')],
+  },
+  {
+    id: 'R15.MATH2',
+    desc: 'Zero IEEE-754 Number(dep.*) or Number(lotQuantityUpdates.*) float BOM cost/quantity writes in POS KDS server',
+    pattern: String.raw`Number\(dep\.|Number\(lotQuantityUpdates`,
+    roots: [path.join(REPO_ROOT, 'apps/pos-kds-terminal/src/pos-kds-server.tsx')],
+  },
+  {
+    id: 'R15.AUTH5',
+    desc: 'Zero distinct BADGE_NOT_RECOGNIZED enumeration reasons in POS terminal or Station USB Bridge',
+    pattern: String.raw`BADGE_NOT_RECOGNIZED`,
+    roots: [
+      path.join(REPO_ROOT, 'apps/pos-kds-terminal/src/index.ts'),
+      path.join(REPO_ROOT, 'apps/station-usb-bridge/src/index.ts'),
+    ],
+  },
 ];
 
 const minCountGates = [
