@@ -272,4 +272,14 @@ describe('Round 5 Live-PostgreSQL SQL Schema & Hardware Frame Verification', () 
     expect(rpt22Rows[0]?.['patientFullName']).toBe('Hans Mueller');
     expect(rpt22Rows[0]?.['countryOfResidence']).toBe('DE');
   });
+
+  it('11. Round 9: hydrateSolverCalibrationFromPostgresAsync executes valid live PG SQL and returns POSTGRES_EMPIRICAL_BASELINE', async () => {
+    const { hydrateSolverCalibrationFromPostgresAsync } = await import(
+      '../apps/edge-api-server/src/solvers/hospitality-models-m01-to-m20.js'
+    );
+    const baseline = await hydrateSolverCalibrationFromPostgresAsync('narven-r9-calibration-test');
+    expect(baseline.source).toBe('POSTGRES_EMPIRICAL_BASELINE');
+    expect(typeof baseline.empiricalNoShowRate).toBe('number');
+    expect(baseline.empiricalAvgAdrTry).toMatch(/^\d+\.\d{2}$/);
+  });
 });

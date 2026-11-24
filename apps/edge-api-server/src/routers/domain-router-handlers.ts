@@ -3542,7 +3542,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         fxInvoiced: '36.50',
         fxSettledOrTcmbMark: '37.00',
         statutoryKdvRate: new Decimal('0.10'),
-        statutoryKvRate: new Decimal('0.02'),
+        statutoryKvRate: new Decimal('0.01'),
         stdCostAtQuoteTry: Money.from('120000.00', 'TRY'),
         currentStdCostAtQuotedVolTry: Money.from('125000.00', 'TRY'),
         stdCostAtBilledVolTry: Money.from('114000.00', 'TRY'),

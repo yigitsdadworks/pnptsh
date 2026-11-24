@@ -12,8 +12,10 @@
 import {
   createHash,
   createHmac,
+  pbkdf2,
   pbkdf2Sync,
   randomUUID,
+  scrypt,
   scryptSync,
   timingSafeEqual,
 } from 'node:crypto';
@@ -107,9 +109,13 @@ const REVOKED_OR_BAD_PINS: ReadonlySet<string> = new Set([
   'REVOKED_PIN',
 ]);
 
+const DERIVED_SESSION_HMAC_KEY_CACHE = new Map<string, Buffer>();
+
 /**
  * Derives the 256-bit HMAC key for staff session tokens strictly from configured secret
  * (`overrideSecret` or `PANOPTESH_SESSION_HMAC_SECRET`). Fails closed if unset.
+ * Deterministic scrypt output is memoized per secret so repeated token mint/verify calls
+ * do not stall the Node.js event loop.
  */
 export function resolveDerivedSessionHmacKey(overrideSecret?: string): Buffer {
   const configuredSecret =
@@ -119,7 +125,14 @@ export function resolveDerivedSessionHmacKey(overrideSecret?: string): Buffer {
       'SESSION_HMAC_SECRET_NOT_CONFIGURED: PANOPTESH_SESSION_HMAC_SECRET (>= 16 chars) must be configured before signing or verifying staff sessions',
     );
   }
-  return scryptSync(configuredSecret.trim(), SESSION_HMAC_SALT, 32);
+  const trimmed = configuredSecret.trim();
+  const cached = DERIVED_SESSION_HMAC_KEY_CACHE.get(trimmed);
+  if (cached) {
+    return cached;
+  }
+  const derived = scryptSync(trimmed, SESSION_HMAC_SALT, 32);
+  DERIVED_SESSION_HMAC_KEY_CACHE.set(trimmed, derived);
+  return derived;
 }
 
 /**
@@ -260,6 +273,60 @@ export function verifyPinHashConstantTime(
   if (candidateDigest.length !== expectedBuffer.length) {
     const fallbackBuf = Buffer.alloc(candidateDigest.length);
     timingSafeEqual(candidateDigest, fallbackBuf);
+    return false;
+  }
+  return timingSafeEqual(candidateDigest, expectedBuffer);
+}
+
+/**
+ * Non-blocking async constant-time PIN verification off the main Node.js event loop
+ * using libuv worker threads (`crypto.scrypt` / `crypto.pbkdf2`).
+ */
+export async function verifyPinHashConstantTimeAsync(
+  candidatePin: string,
+  pinSalt: string,
+  expectedPinHashHex: string,
+): Promise<boolean> {
+  if (expectedPinHashHex.startsWith('scrypt$')) {
+    const parts = expectedPinHashHex.split('$');
+    if (parts.length !== 5) return false;
+    const N = Number.parseInt(parts[1] ?? '', 10);
+    const r = Number.parseInt(parts[2] ?? '', 10);
+    const p = Number.parseInt(parts[3] ?? '', 10);
+    const expectedHex = parts[4] ?? '';
+    if (!Number.isFinite(N) || N < 16384 || !Number.isFinite(r) || !Number.isFinite(p)) {
+      return false;
+    }
+    const expectedBuf = Buffer.from(expectedHex, 'hex');
+    const candidateBuf = await new Promise<Buffer>((resolve, reject) => {
+      scrypt(candidatePin, pinSalt, expectedBuf.length || 32, { N, r, p }, (err, key) => {
+        if (err) reject(err);
+        else resolve(key);
+      });
+    });
+    if (candidateBuf.length !== expectedBuf.length) {
+      timingSafeEqual(candidateBuf, Buffer.alloc(candidateBuf.length));
+      return false;
+    }
+    return timingSafeEqual(candidateBuf, expectedBuf);
+  }
+
+  const candidateDigest = await new Promise<Buffer>((resolve, reject) => {
+    pbkdf2(
+      candidatePin,
+      pinSalt,
+      PBKDF2_ITERATIONS,
+      PBKDF2_KEYLEN_BYTES,
+      PBKDF2_DIGEST,
+      (err, key) => {
+        if (err) reject(err);
+        else resolve(key);
+      },
+    );
+  });
+  const expectedBuffer = Buffer.from(expectedPinHashHex, 'hex');
+  if (candidateDigest.length !== expectedBuffer.length) {
+    timingSafeEqual(candidateDigest, Buffer.alloc(candidateDigest.length));
     return false;
   }
   return timingSafeEqual(candidateDigest, expectedBuffer);

@@ -2425,26 +2425,33 @@ export async function hydrateSolverCalibrationFromPostgresAsync(
     }
   }
 
-  try {
-    const driver = getSharedPostgresPoolDriver();
-    const tenantUuid = toDeterministicUuid('tenant', tenantId);
-    let observedReservationsCount = 0;
-    let observedHkTasksCount = 0;
-    let observedPosChecksCount = 0;
-    let observedSpaBookingsCount = 0;
-    let empiricalNoShowRate = 0.04;
-    let empiricalAvgAdrTry = '4500.00';
+  const driver = getSharedPostgresPoolDriver();
+  const tenantUuid = toDeterministicUuid('tenant', tenantId);
+  let observedReservationsCount = 0;
+  let observedHkTasksCount = 0;
+  let observedPosChecksCount = 0;
+  let observedSpaBookingsCount = 0;
+  let empiricalNoShowRate = 0.04;
+  let empiricalAvgAdrTry = '4500.00';
 
+  try {
     await driver.withTenantTransaction(tenantUuid, async (client) => {
       const resAgg = await client.query<{
         total_cnt: number;
         noshow_cnt: number;
-        avg_adr: string;
       }>(
         `SELECT COUNT(*)::int AS total_cnt,
-                COUNT(*) FILTER (WHERE status = 'NO_SHOW')::int AS noshow_cnt,
-                COALESCE(AVG(agreed_total_try), 4500.00)::numeric(18,2)::text AS avg_adr
+                COUNT(*) FILTER (WHERE reservation_status = 'NO_SHOW')::int AS noshow_cnt
            FROM public.reservation_master
+          WHERE tenant_id = $1::uuid`,
+        [tenantUuid],
+      );
+      const adrAgg = await client.query<{ avg_adr: string }>(
+        `SELECT COALESCE(
+                  AVG(net_amount_try) FILTER (WHERE is_revenue = true AND entry_direction = 'C'),
+                  4500.00
+                )::numeric(18,2)::text AS avg_adr
+           FROM public.folio_ledger_entry
           WHERE tenant_id = $1::uuid`,
         [tenantUuid],
       );
@@ -2466,8 +2473,8 @@ export async function hydrateSolverCalibrationFromPostgresAsync(
       if (observedReservationsCount > 0) {
         empiricalNoShowRate =
           Math.round((noShowCnt / observedReservationsCount) * 10000) / 10000;
-        empiricalAvgAdrTry = resAgg.rows[0]?.avg_adr ?? '4500.00';
       }
+      empiricalAvgAdrTry = adrAgg.rows[0]?.avg_adr ?? '4500.00';
       observedHkTasksCount = Number(hkAgg.rows[0]?.cnt ?? 0);
       observedPosChecksCount = Number(posAgg.rows[0]?.cnt ?? 0);
       observedSpaBookingsCount = Number(spaAgg.rows[0]?.cnt ?? 0);
@@ -2485,7 +2492,12 @@ export async function hydrateSolverCalibrationFromPostgresAsync(
       onnxModelDir,
       discoveredOnnxModels,
     };
-  } catch {
+  } catch (err) {
+    // Never swallow SQL schema/column errors (PostgreSQL 42xxx class); rethrow immediately.
+    const pgCode = (err as { code?: string } | null)?.code;
+    if (typeof pgCode === 'string' && pgCode.startsWith('42')) {
+      throw err;
+    }
     return {
       tenantId,
       source: 'DETERMINISTIC_FALLBACK',
