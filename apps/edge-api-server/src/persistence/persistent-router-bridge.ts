@@ -827,6 +827,12 @@ export class DurableHospitalitySagaOrchestrator {
       const pciVaultUrl = process.env['PANOPTESH_PCI_VAULT_URL']?.trim();
       let secondAuthCode: string;
       if (pciVaultUrl) {
+        const rawPciToken = (secondTender as unknown as Record<string, unknown>)?.['pciToken'];
+        if (typeof rawPciToken !== 'string' || rawPciToken.trim().length === 0) {
+          throw new Error(
+            'PCI_TOKEN_REQUIRED_FOR_SECOND_TENDER: secondTender.pciToken is required when PANOPTESH_PCI_VAULT_URL is configured.',
+          );
+        }
         const pciRes = await fetch(`${pciVaultUrl.replace(/\/+$/, '')}/api/pci/authorize-and-charge`, {
           method: 'POST',
           headers: {
@@ -836,7 +842,7 @@ export class DurableHospitalitySagaOrchestrator {
               : {}),
           },
           body: JSON.stringify({
-            token: (secondTender as unknown as Record<string, unknown>)?.['pciToken'] ?? `tok_${sagaId}`,
+            token: rawPciToken.trim(),
             amount: secondTender !== undefined ? secondTender.amount.amount.toFixed(2) : '0.00',
             currency: 'TRY',
             merchantTransactionRef: sagaId,

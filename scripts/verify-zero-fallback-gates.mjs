@@ -346,6 +346,18 @@ const zeroMatchGates = [
     pattern: String.raw`rpc:\$\{tenantId\}:\$\{procedurePath\}:\$\{Date\.now\(\)\}`,
     roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src/http-rpc-gateway.ts')],
   },
+  {
+    id: 'R13.SUPERAPP1',
+    desc: 'Zero unsafe "as unknown as (typeof store.mobileCheckIns)" cast in apps/guest-owner-superapp/src/guest-superapp-server.tsx',
+    pattern: String.raw`as unknown as \(typeof store\.mobileCheckIns\)`,
+    roots: [path.join(REPO_ROOT, 'apps/guest-owner-superapp/src/guest-superapp-server.tsx')],
+  },
+  {
+    id: 'R13.PCI1',
+    desc: 'Zero synthetic tok_${sagaId} PCI token fallback in apps/edge-api-server/src/persistence/persistent-router-bridge.ts',
+    pattern: String.raw`tok_\$\{sagaId\}`,
+    roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src/persistence/persistent-router-bridge.ts')],
+  },
 ];
 
 const minCountGates = [
@@ -516,6 +528,13 @@ const minCountGates = [
     pattern: String.raw`subject_encryption_keys`,
     roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src/routers/domain-router-handlers.ts')],
     min: 1,
+  },
+  {
+    id: 'R13.AUTH4',
+    desc: 'Pre-computed DUMMY_SCRYPT_HASH closes unknown-badge timing oracle in TouchPosTerminalController (>= 2)',
+    pattern: String.raw`DUMMY_SCRYPT_HASH`,
+    roots: [path.join(REPO_ROOT, 'apps/pos-kds-terminal/src/index.ts')],
+    min: 2,
   },
 ];
 

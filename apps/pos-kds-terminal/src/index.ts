@@ -168,6 +168,11 @@ export class TouchPosTerminalController {
     });
   }
 
+  private static readonly DUMMY_SCRYPT_SALT = 'touch_pos_constant_time_dummy_salt';
+  private static readonly DUMMY_SCRYPT_HASH = crypto
+    .scryptSync('0000', 'touch_pos_constant_time_dummy_salt', 32, { N: 16384, r: 8, p: 1 })
+    .toString('hex');
+
   private failedPinAttempts: Map<string, { count: number; lockedUntilMs: number }> = new Map();
 
   /**
@@ -181,6 +186,23 @@ export class TouchPosTerminalController {
     }
     const waiter = this.waiterRegistry.get(badgeUid);
     if (!waiter) {
+      await new Promise<void>((resolve) => {
+        crypto.scrypt(
+          pin,
+          TouchPosTerminalController.DUMMY_SCRYPT_SALT,
+          32,
+          { N: 16384, r: 8, p: 1 },
+          (_err, derived) => {
+            if (derived) {
+              const dummyBuf = Buffer.from(TouchPosTerminalController.DUMMY_SCRYPT_HASH, 'hex');
+              if (derived.length === dummyBuf.length) {
+                crypto.timingSafeEqual(derived, dummyBuf);
+              }
+            }
+            resolve();
+          },
+        );
+      });
       return { success: false, durationMs: performance.now() - start, reason: 'BADGE_NOT_RECOGNIZED' };
     }
 
