@@ -471,7 +471,7 @@ export class HardwareAndCutoverClusterController {
         stayId: input.stayId,
         reservationId: `RES-${input.stayId}`,
         unitId: input.primaryDoorAddr,
-        guestName: 'Narven Thermal Guest',
+        guestName: 'Hotel Guest',
         checkInAt: new Date().toISOString(),
         kbsStatus: 'DISPATCHED_EGM',
         folioId: folioWindowId,
@@ -502,7 +502,7 @@ export class HardwareAndCutoverClusterController {
     resortDb.wristbands.set(input.cardUid, {
       wristbandUid: input.cardUid,
       stayId: input.stayId,
-      guestName: existingStay?.guestName ?? 'Narven Thermal Guest',
+      guestName: existingStay?.guestName ?? 'Hotel Guest',
       ageCategory: 'ADULT',
       balanceTryString: dailySpendCap.amount.toFixed(2),
       chargeLimitTryString: dailySpendCap.amount.toFixed(2),
@@ -748,7 +748,7 @@ export class HardwareAndCutoverClusterController {
       '/api/gmp3/pair-and-print',
       {
         terminalId,
-        cashierId: 'POS-CASHIER-01',
+        cashierId: '',
         receiptNumber: Date.now() % 100000,
         items: itemsPayload,
         tenders: [
@@ -878,7 +878,7 @@ export class HardwareAndCutoverClusterController {
     }
 
     cutoverRunSequence += 1;
-    const runId = `CUTOVER-NARVEN-${cutoverRunSequence}`;
+    const runId = `CUTOVER-${cutoverRunSequence}`;
     const executedAt = new Date();
     const executedAtIso = executedAt.toISOString();
 

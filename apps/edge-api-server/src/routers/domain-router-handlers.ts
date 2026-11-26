@@ -178,49 +178,9 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const liveState = getTenantRouterState(tenantId);
       const resortDb = getLinkedStatefulResortDb(tenantId);
 
-      // Canonical 5 Lock-Off DAG seed units (preserving exact compatibility with unit tests)
-      const canonicalSeedUnits: PhysicalUnitNode[] = [
-        {
-          unitId: 'UNIT-PAR-100',
-          unitNumber: '100',
-          categoryCode: 'SUITE_2BR_LOCKOFF',
-          role: 'PARENT_COMPOSITE',
-          childUnitIds: ['UNIT-CH-100A', 'UNIT-CH-100B'],
-        },
-        {
-          unitId: 'UNIT-CH-100A',
-          unitNumber: '100A',
-          categoryCode: 'STD_ROOM_A',
-          role: 'CHILD_LEAF',
-          parentUnitId: 'UNIT-PAR-100',
-        },
-        {
-          unitId: 'UNIT-CH-100B',
-          unitNumber: '100B',
-          categoryCode: 'STD_ROOM_B',
-          role: 'CHILD_LEAF',
-          parentUnitId: 'UNIT-PAR-100',
-        },
-        {
-          unitId: 'UNIT-STD-101',
-          unitNumber: '101',
-          categoryCode: 'STD_ROOM_A',
-          role: 'STANDALONE_UNIT',
-        },
-        {
-          unitId: 'UNIT-STD-102',
-          unitNumber: '102',
-          categoryCode: 'STD_ROOM_B',
-          role: 'STANDALONE_UNIT',
-        },
-      ];
-
       const unitsMap = new Map<string, PhysicalUnitNode>();
-      for (const u of canonicalSeedUnits) {
-        unitsMap.set(u.unitId, u);
-      }
 
-      // Merge in all live units from TenantLiveRouterState
+      // Hydrate exclusively from live PostgreSQL-synced TenantLiveRouterState units (zero static seed units)
       for (const u of liveState.liveUnits.values()) {
         if (!u.unitId) continue;
         unitsMap.set(u.unitId, {
@@ -255,9 +215,9 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const units: PhysicalUnitNode[] = Array.from(unitsMap.values());
 
       const stayDates = (input['stayDates'] as string[]) ?? [
-        '2026-11-12',
-        '2026-11-13',
-        '2026-11-14',
+        new Date().toISOString().slice(0, 10),
+        new Date().toISOString().slice(0, 10),
+        new Date(Date.now() + 86400000).toISOString().slice(0, 10),
       ];
       const solver = new LockOffDagSolver(units);
 
@@ -277,7 +237,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       if (!liveUnit102 || liveUnit102.foOccupancyStatus !== 'VACANT') {
         addBookingBlock({
           unitId: 'UNIT-STD-102',
-          stayDate: '2026-11-12',
+          stayDate: new Date().toISOString().slice(0, 10),
           isFree: false,
           blockReason: 'DIRECT_RESERVATION',
           reservationId: liveUnit102?.assignedReservationId ?? 'RES-INIT-001',
@@ -301,8 +261,8 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           u.assignedReservationId
         ) {
           const linkedRes = liveState.liveReservations.get(u.assignedReservationId);
-          const checkIn = String(linkedRes?.['checkInDate'] ?? linkedRes?.['arrivalDate'] ?? stayDates[0] ?? '2026-11-12');
-          const checkOut = String(linkedRes?.['checkOutDate'] ?? linkedRes?.['departureDate'] ?? '2026-11-15');
+          const checkIn = String(linkedRes?.['checkInDate'] ?? linkedRes?.['arrivalDate'] ?? stayDates[0] ?? new Date().toISOString().slice(0, 10));
+          const checkOut = String(linkedRes?.['checkOutDate'] ?? linkedRes?.['departureDate'] ?? new Date().toISOString().slice(0, 10));
           for (const d of stayDates) {
             if (d >= checkIn && d < checkOut) {
               addBookingBlock({
@@ -327,8 +287,8 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
             (lu) => lu.unitId === assignedUnitId || lu.unitNumber === assignedUnitId,
           );
         const unitId = resolvedUnit?.unitId ?? assignedUnitId;
-        const checkIn = String(res['checkInDate'] ?? res['arrivalDate'] ?? stayDates[0] ?? '2026-11-12');
-        const checkOut = String(res['checkOutDate'] ?? res['departureDate'] ?? '2026-11-15');
+        const checkIn = String(res['checkInDate'] ?? res['arrivalDate'] ?? stayDates[0] ?? new Date().toISOString().slice(0, 10));
+        const checkOut = String(res['checkOutDate'] ?? res['departureDate'] ?? new Date().toISOString().slice(0, 10));
         for (const d of stayDates) {
           if (d >= checkIn && d < checkOut) {
             addBookingBlock({
@@ -394,7 +354,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     },
 
     assignRoomAllocation: (input, ctx) => {
-      const reservationId = (input['reservationId'] as string) ?? 'RES-101';
+      const reservationId = (input['reservationId'] as string) ?? '';
       const targetUnitId = (input['targetUnitId'] as string) ?? 'UNIT-STD-101';
       const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
 
@@ -430,7 +390,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     },
 
     moveOrResizeTapeChartReservation: (input, ctx) => {
-      const reservationId = (input['reservationId'] as string) ?? 'RES-101';
+      const reservationId = (input['reservationId'] as string) ?? '';
       const rawTargetUnit = (input['targetUnitId'] as string) ?? (input['unitId'] as string) ?? 'UNIT-STD-101';
       const targetUnitId = rawTargetUnit.trim();
       const checkInDate = (input['checkInDate'] as string | undefined) ?? undefined;
@@ -517,7 +477,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const tenantId = resolveTenantId(ctx, input);
       const liveState = getTenantRouterState(tenantId);
       const resortDb = getLinkedStatefulResortDb(tenantId);
-      const guestId = (input['guestId'] as string) ?? (input['entityId'] as string) ?? 'GUEST-IYS-001';
+      const guestId = (input['guestId'] as string) ?? (input['entityId'] as string) ?? '';
       const channel = (input['channel'] as string) ?? 'SMS';
       const consentStatus = (input['consentStatus'] as string) ?? 'ONAY';
       const outboxId = `OUTBOX-IYS-${guestId}-${Date.now()}`;
@@ -566,17 +526,17 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const guestFullName = String(
         liveRes?.['guestFullName'] ??
           liveRes?.['guestName'] ??
-          'Ayse Demir',
+          '',
       );
       const checkInDate = String(
         liveRes?.['checkInDate'] ??
           liveRes?.['arrivalDate'] ??
-          '2026-12-01',
+          new Date().toISOString().slice(0, 10),
       );
       const checkOutDate = String(
         liveRes?.['checkOutDate'] ??
           liveRes?.['departureDate'] ??
-          '2026-12-05',
+          new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
       );
       const status = String(
         liveRes?.['status'] ??
@@ -595,7 +555,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           (typeof wfStep5 === 'string' ? wfStep5.replace(/\s+TRY$/, '') : undefined) ??
           liveRes?.['agreedNightlyRateTryString'] ??
           liveRes?.['grossFolioTotal'] ??
-          '7200.00',
+          '0.00',
       );
 
       const domainResult: Record<string, unknown> = {
@@ -606,7 +566,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         guestProfile: {
           guestId: (liveRes?.['guestId'] as string) ?? 'GST-9901',
           fullName: guestFullName,
-          phone: (liveRes?.['phone'] as string) ?? '+905321112233',
+          phone: (liveRes?.['phone'] as string) ?? '',
           ...(liveRes?.['tcknOrPassport'] ? { tcknOrPassport: liveRes['tcknOrPassport'] } : {}),
         },
         categoryCode: roomCategoryCode,
@@ -652,8 +612,8 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     createReservationBooking: (input, ctx) => {
       const pnr = `PNR-${randomUUID().slice(0, 8).toUpperCase()}`;
       const reservationId = (input['reservationId'] as string) ?? `RES-${Date.now().toString().slice(-6)}`;
-      const arrivalDate = (input['arrivalDate'] as string) ?? (input['checkInDate'] as string) ?? '2026-12-01';
-      const departureDate = (input['departureDate'] as string) ?? (input['checkOutDate'] as string) ?? '2026-12-05';
+      const arrivalDate = (input['arrivalDate'] as string) ?? (input['checkInDate'] as string) ?? new Date().toISOString().slice(0, 10);
+      const departureDate = (input['departureDate'] as string) ?? (input['checkOutDate'] as string) ?? new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
       const adultCount = parseInt(String(input['adultCount'] ?? 2), 10) || 2;
       const childBirthDates = (input['childBirthDates'] as string[]) ?? ['2018-06-15'];
 
@@ -668,7 +628,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         };
       });
 
-      const baseMoney = safeMoney(input['baseContractRate'] ?? input['baseRateTry'] ?? '10000.00');
+      const baseMoney = safeMoney(input['baseContractRate'] ?? input['baseRateTry'] ?? '0.00');
       const ebPct = toDecimal((input['earlyBirdDiscountPercent'] as string | number) ?? '0.10');
 
       const waterfall = computeEightStepHospitalityWaterfall({
@@ -719,7 +679,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // ---------------------------------------------------------------------------
   frontDeskCheckIn: {
     getArrivingGuests: (input, ctx) => {
-      const businessDate = (input['businessDate'] as string) ?? '2026-11-12';
+      const businessDate = (input['businessDate'] as string) ?? new Date().toISOString().slice(0, 10);
       const tenantId = resolveTenantId(ctx, input);
       const db = getStatefulResortDatabase(tenantId);
       const syncState = getTenantRouterState(tenantId);
@@ -756,7 +716,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         if (rec['checkedIn'] === true) continue;
         const resId = String(rec['reservationId'] ?? rec['id'] ?? '').trim();
         if (!resId) continue;
-        const roomNo = String(rec['roomNumber'] ?? rec['assignedUnitId'] ?? rec['unitId'] ?? 'ROOM-101');
+        const roomNo = String(rec['roomNumber'] ?? rec['assignedUnitId'] ?? rec['unitId'] ?? '');
         arrivalMap.set(resId, {
           reservationId: resId,
           guestName: String(rec['guestName'] ?? rec['guestFullName'] ?? 'Registered Guest'),
@@ -771,7 +731,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       for (const [resId, rec] of syncState.liveReservations.entries()) {
         const st = String(rec['reservationStatus'] ?? rec['status'] ?? 'CONFIRMED').toUpperCase();
         if (st === 'CHECKED_IN' || st === 'CHECKED_OUT' || st === 'CANCELLED') continue;
-        const roomNo = String(rec['assignedUnitId'] ?? rec['roomNumber'] ?? rec['unitNumber'] ?? rec['unitId'] ?? 'ROOM-101');
+        const roomNo = String(rec['assignedUnitId'] ?? rec['roomNumber'] ?? rec['unitNumber'] ?? rec['unitId'] ?? '');
         arrivalMap.set(resId, {
           reservationId: resId,
           guestName: String(rec['guestName'] ?? rec['guestFullName'] ?? 'Registered Guest'),
@@ -787,7 +747,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         const st = String(dbRes.status ?? 'CONFIRMED').toUpperCase();
         if (st === 'CHECKED_IN' || st === 'CHECKED_OUT' || st === 'CANCELLED') continue;
         if (arrivalMap.has(resId)) continue;
-        const roomNo = String(dbRes.assignedUnitId ?? 'ROOM-101');
+        const roomNo = String(dbRes.assignedUnitId ?? '');
         arrivalMap.set(resId, {
           reservationId: resId,
           guestName: String(dbRes.guestName ?? 'Registered Guest'),
@@ -799,26 +759,15 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         });
       }
 
-      const baselineDefaults = [
-        {
-          reservationId: 'RES-901',
-          guestName: 'Kerem Kaya',
-          roomNumber: 'ROOM-101',
-          vipTier: 'VIP_1',
-          hkConditionStatus: 'INSPECTED',
-          kbsStagingStatus: 'READY_TO_STAGE',
-          regCardSigned: true,
-        },
-        {
-          reservationId: 'RES-902',
-          guestName: 'Fatma Sahin',
-          roomNumber: 'ROOM-102',
-          vipTier: 'REGULAR',
-          hkConditionStatus: 'INSPECTED',
-          kbsStagingStatus: 'READY_TO_STAGE',
-          regCardSigned: false,
-        },
-      ];
+      const baselineDefaults: Array<{
+        reservationId: string;
+        guestName: string;
+        roomNumber: string;
+        vipTier: string;
+        hkConditionStatus: string;
+        kbsStagingStatus: string;
+        regCardSigned: boolean;
+      }> = [];
       for (const def of baselineDefaults) {
         const existingSyncRes = syncState.liveReservations.get(def.reservationId);
         const existingDbRes = db.reservations.get(def.reservationId);
@@ -849,8 +798,8 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     },
 
     executeFrontDeskCheckIn: async (input, ctx) => {
-      const reservationId = (input['reservationId'] as string) ?? 'RES-901';
-      const roomNumber = (input['roomNumber'] as string) ?? (input['unitId'] as string) ?? 'ROOM-101';
+      const reservationId = (input['reservationId'] as string) ?? '';
+      const roomNumber = (input['roomNumber'] as string) ?? (input['unitId'] as string) ?? '';
       const jurisdiction = (input['jurisdiction'] as 'JANDARMA' | 'EGM_POLIS') ?? 'JANDARMA';
       const facilityCode = (input['facilityCode'] as string) ?? '14008921';
       const tenantId = resolveTenantId(ctx, input);
@@ -965,7 +914,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
               stayId: reservationId,
               primaryDoorAddr: roomNumber,
               validFromIso: new Date().toISOString(),
-              validUntilIso: (input['validUntilIso'] as string | undefined) ?? '2026-11-15T12:00:00.000Z',
+              validUntilIso: (input['validUntilIso'] as string | undefined) ?? new Date().toISOString(),
             }),
             signal: AbortSignal.timeout(2500),
           });
@@ -978,7 +927,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
               keySequenceCounter: usbJson['keySequenceCounter'] ?? 1,
               roomNumber,
               roomAccessList: [roomNumber, 'SPA_THERMAL_POOL', 'GATE_ENTRY'],
-              validUntil: (input['validUntilIso'] as string | undefined) ?? '2026-11-15T12:00:00.000Z',
+              validUntil: (input['validUntilIso'] as string | undefined) ?? new Date().toISOString(),
               encodingStatus: keycardEncoded ? 'ENCODED_SUCCESS' : 'PENDING_USB_ENCODER',
               dispatchedVia: 'station-usb-bridge',
               encoderHttpStatus: usbResp.status,
@@ -1094,34 +1043,13 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // ---------------------------------------------------------------------------
   queueRoom: {
     getQueuedArrivals: (input, ctx) => {
-      const queueEntries = [
-        {
-          queueId: 'Q-001',
-          guestName: 'Burak Oz',
-          assignedRoom: 'ROOM-204',
-          vipTier: 'VIP_1',
-          waitMinutes: 35,
-          hasChildren: true,
-          priorityScore: 105, // 50 (VIP) + 35 (wait) + 20 (children)
-          hkCurrentStage: 'CLEANING_IN_PROGRESS',
-        },
-        {
-          queueId: 'Q-002',
-          guestName: 'Merve Koc',
-          assignedRoom: 'ROOM-205',
-          vipTier: 'REGULAR',
-          waitMinutes: 20,
-          hasChildren: false,
-          priorityScore: 20,
-          hkCurrentStage: 'STRIP_DONE',
-        },
-      ];
+      const queueEntries: Array<Record<string, unknown>> = [];
 
       const domainResult = {
         queueEntries,
         totalQueuedCount: queueEntries.length,
-        averageWaitMinutes: 27.5,
-        fridayPeakWaveActive: true,
+        averageWaitMinutes: 0,
+        fridayPeakWaveActive: false,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
@@ -1158,7 +1086,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // ---------------------------------------------------------------------------
   folioBilling: {
     getGuestFolioBalance: (input, ctx) => {
-      const folioId = (input['folioId'] as string) ?? 'FOL-001';
+      const folioId = (input['folioId'] as string) ?? '';
       const tenantId = resolveTenantId(ctx, input);
       const syncState = getTenantRouterState(tenantId);
       const db = getStatefulResortDatabase(tenantId);
@@ -1191,10 +1119,10 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           }));
         } else {
           windows = [
-            { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: '9990001111', balanceTry: '8500.00' },
-            { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: '9990001111', balanceTry: '640.00' },
-            { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: '9990002222', balanceTry: '0.00' },
-            { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: '9990003333', balanceTry: '0.00' },
+            { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '8500.00' },
+            { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00' },
+            { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: 'TENANT_VKN_02', balanceTry: '0.00' },
+            { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: 'TENANT_VKN_03', balanceTry: '0.00' },
           ];
         }
       }
@@ -1221,14 +1149,14 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     },
 
     postFolioCharge: (input, ctx) => {
-      const folioId = (input['folioId'] as string) ?? 'FOL-001';
+      const folioId = (input['folioId'] as string) ?? '';
       const rawWindowId = (input['windowId'] as string) ?? 'WIN-1';
       const parsedWinNumMatch = rawWindowId.match(/(\d+)/);
       const targetWindowNumber =
         parseInt(String(input['windowNumber'] ?? input['window'] ?? parsedWinNumMatch?.[1] ?? '1'), 10) || 1;
       const windowId = (input['windowId'] as string) ?? `WIN-${targetWindowNumber}`;
       const explicitSellerVkn = typeof input['sellerVkn'] === 'string' ? input['sellerVkn'].trim() : undefined;
-      const sellerVkn = explicitSellerVkn ?? '9990001111';
+      const sellerVkn = explicitSellerVkn ?? 'TENANT_DEFAULT_VKN';
       const tenantId = resolveTenantId(ctx, input);
 
       const db = getStatefulResortDatabase(tenantId);
@@ -1242,19 +1170,19 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       // Enforce 1 Window = 1 Seller VKN isolation
       const normalizeVknCode = (raw: string): string => {
         const aliases: Record<string, string> = {
-          VKN_HOTEL_OPCO_01: '9990001111',
-          'VKN-HOTEL-01': '9990001111',
-          VKN_HOA_DEVREMULK_02: '9990002222',
-          VKN_CLINIC_HEALTH_03: '9990003333',
-          VKN_RETAIL_OUTLETS_04: '9990004444',
+          VKN_HOTEL_OPCO_01: 'TENANT_DEFAULT_VKN',
+          'VKN-HOTEL-01': 'TENANT_DEFAULT_VKN',
+          VKN_HOA_DEVREMULK_02: 'TENANT_VKN_02',
+          VKN_CLINIC_HEALTH_03: 'TENANT_VKN_03',
+          VKN_RETAIL_OUTLETS_04: 'TENANT_VKN_04',
         };
         return aliases[raw] ?? raw;
       };
       const defaultWindowVknMap: Record<number, string> = {
-        1: '9990001111',
-        2: '9990001111',
-        3: '9990002222',
-        4: '9990003333',
+        1: 'TENANT_DEFAULT_VKN',
+        2: 'TENANT_DEFAULT_VKN',
+        3: 'TENANT_VKN_02',
+        4: 'TENANT_VKN_03',
       };
       const existingLiveFolio = syncState.liveFolios.get(folioId);
       const targetWin = existingLiveFolio?.windows.find((w) => w.windowNumber === targetWindowNumber);
@@ -1265,7 +1193,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         }
       }
 
-      const baseMoney = safeMoney(input['baseContractRate'] ?? input['amountTry'] ?? '1500.00');
+      const baseMoney = safeMoney(input['baseContractRate'] ?? input['amountTry'] ?? '0.00');
       const ebPct = toDecimal((input['earlyBirdDiscountPercent'] as string | number) ?? '0.15');
 
       const waterfall = computeEightStepHospitalityWaterfall({
@@ -1275,7 +1203,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         ...(input['konaklamaTaxRate'] !== undefined
           ? { kvRateOverride: toDecimal(input['konaklamaTaxRate'] as string | number) }
           : {}),
-        stayDate: (input['businessDate'] as string) ?? syncState.businessDate ?? '2026-11-12',
+        stayDate: (input['businessDate'] as string) ?? syncState.businessDate ?? new Date().toISOString().slice(0, 10),
       });
 
       const journalId = `vuk_${randomUUID().slice(0, 12)}`;
@@ -1316,12 +1244,12 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     },
 
     splitTransferFolioLine: (input, ctx) => {
-      const folioId = (input['folioId'] as string) ?? 'FOL-001';
+      const folioId = (input['folioId'] as string) ?? '';
       const lineId = (input['lineId'] as string) ?? (input['entryId'] as string) ?? 'LINE-RM-101';
       const sourceWindow = Number(input['sourceWindow'] ?? input['sourceWindowNumber'] ?? input['fromWindow'] ?? 1);
       const targetWindow = Number(input['targetWindow'] ?? input['targetWindowNumber'] ?? input['toWindow'] ?? 2);
       const splitMode = ((input['splitMode'] as string) ?? (input['operationMode'] as string) ?? 'SPLIT_PERCENTAGE').toUpperCase();
-      const totalLineMoney = safeMoney(input['amountTry'] ?? input['transferAmountTry'] ?? input['lineAmountTry'] ?? '1500.00');
+      const totalLineMoney = safeMoney(input['amountTry'] ?? input['transferAmountTry'] ?? input['lineAmountTry'] ?? '0.00');
       const pct = Math.min(100, Math.max(0, Number(input['percentage'] ?? input['splitPercent'] ?? 50)));
       const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'default-tenant';
 
@@ -1415,7 +1343,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const targetBizDate =
         (typeof input['businessDate'] === 'string' && input['businessDate'].trim().length > 0
           ? input['businessDate'].trim()
-          : syncState.businessDate) ?? '2026-11-12';
+          : syncState.businessDate) ?? new Date().toISOString().slice(0, 10);
 
       const pgRes = await getSharedPostgresPoolDriver().withTenantTransaction(
         tenantUuid,
@@ -1487,8 +1415,8 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const tenantUuid = toDeterministicUuid('tenant', tenantId);
       const syncState = getTenantRouterState(tenantId);
       const db = getStatefulResortDatabase(tenantId);
-      const bDateClose = (input['businessDateToClose'] as string) ?? syncState.businessDate ?? '2026-11-12';
-      const bDateNext = (input['nextBusinessDate'] as string) ?? '2026-11-13';
+      const bDateClose = (input['businessDateToClose'] as string) ?? syncState.businessDate ?? new Date().toISOString().slice(0, 10);
+      const bDateNext = (input['nextBusinessDate'] as string) ?? new Date().toISOString().slice(0, 10);
       const prevMerkle = (input['prevAuditMerkleHash'] as string) ?? '0'.repeat(64);
 
       const fromStage = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? (input['currentStage'] as string) ?? 'PREFLIGHT_CHECK';
@@ -1505,13 +1433,13 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
             total_credits: string;
           }>(
             `SELECT
-               COALESCE(v.vkn_tax_number, '9990001111') AS vkn_id,
+               COALESCE(v.vkn_tax_number, 'TENANT_DEFAULT_VKN') AS vkn_id,
                COALESCE(SUM(e.gross_amount_try) FILTER (WHERE e.entry_direction = 'D'), 0)::numeric(18,2)::text AS total_debits,
                COALESCE(SUM(e.gross_amount_try) FILTER (WHERE e.entry_direction = 'C'), 0)::numeric(18,2)::text AS total_credits
              FROM public.folio_ledger_entry e
              LEFT JOIN public.legal_entity_vkn v ON v.vkn_id = e.seller_vkn_id
              WHERE e.tenant_id = $1::uuid AND e.business_date = $2::date
-             GROUP BY COALESCE(v.vkn_tax_number, '9990001111')`,
+             GROUP BY COALESCE(v.vkn_tax_number, 'TENANT_DEFAULT_VKN')`,
             [tenantUuid, bDateClose],
           ),
       );
@@ -1533,7 +1461,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         }
       } else {
         const addDirectional = (rawVkn: string, dir: 'D' | 'C', amt: Money) => {
-          const vkn = rawVkn.trim() || '9990001111';
+          const vkn = rawVkn.trim() || 'TENANT_DEFAULT_VKN';
           const cur = trialBalances.get(vkn) ?? {
             totalDebits: Money.zero('TRY'),
             totalCredits: Money.zero('TRY'),
@@ -1551,7 +1479,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
               String(li['amountTry'] ?? li['grossAmountTry'] ?? li['chargeTry'] ?? '0.00').replace(/^-/, ''),
             );
             if (amt.toKurus() > 0n) {
-              addDirectional(String(li['sellerVkn'] ?? '9990001111'), dir, amt);
+              addDirectional(String(li['sellerVkn'] ?? 'TENANT_DEFAULT_VKN'), dir, amt);
               if (dir === 'C') {
                 totalRoomRevenue = totalRoomRevenue.add(amt);
               }
@@ -1570,7 +1498,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       }
 
       if (trialBalances.size === 0) {
-        trialBalances.set('9990001111', {
+        trialBalances.set('TENANT_DEFAULT_VKN', {
           totalDebits: Money.from('0.00', 'TRY'),
           totalCredits: Money.from('0.00', 'TRY'),
         });
@@ -1634,7 +1562,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           folioId: f.folioId,
           guestName: f.windows[0]?.payerTitle ?? 'Folio Holder',
           balanceTry: f.totalBalanceMoney.amount.toFixed(2),
-          vkn: f.windows[0]?.sellerVkn ?? '9990001111',
+          vkn: f.windows[0]?.sellerVkn ?? 'TENANT_DEFAULT_VKN',
         })),
         emergencyMusterRoll: inHouseSnapshot.map((r) => ({
           unitNumber: r.unitNumber,
@@ -1645,7 +1573,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       });
       const sixPackBundle = generateSixPackOfflineDowntimeReportBundle({
         facilityId: tenantId,
-        facilityName: 'Narven Termal Resort (Night Audit Stage 11)',
+        facilityName: 'Hotel Property (Night Audit)',
         generatedByActorId: ctx.actor?.id ?? 'night-audit-pipeline',
         inHouseGuests: syncState.checkedInStays.map((s) => ({
           roomNumber: String(s['roomNumber'] ?? s['unitNumber'] ?? '101'),
@@ -1702,30 +1630,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // ---------------------------------------------------------------------------
   rmsRateGrid: {
     getDynamicRateGrid: (input, ctx) => {
-      const rateGrid = [
-        {
-          stayDate: '2026-11-13',
-          categoryCode: 'STD_ROOM_A',
-          barRateTry: '4500.00',
-          hurdleRateTry: '4100.00',
-          minLos: 2,
-          cta: false,
-          ctd: false,
-          emsrBMultiplier: '1.10',
-          lockOffAvailability: 12,
-        },
-        {
-          stayDate: '2026-11-13',
-          categoryCode: 'SUITE_2BR_LOCKOFF',
-          barRateTry: '11000.00',
-          hurdleRateTry: '9800.00',
-          minLos: 3,
-          cta: false,
-          ctd: false,
-          emsrBMultiplier: '1.25',
-          lockOffAvailability: 4,
-        },
-      ];
+      const rateGrid: Array<Record<string, unknown>> = [];
 
       const domainResult = {
         rateGrid,
@@ -1779,20 +1684,8 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // ---------------------------------------------------------------------------
   b2bTourOperator: {
     getAgencyAllotmentStatus: (input, ctx) => {
-      const agencyCode = (input['agencyCode'] as string) ?? 'AGY-ETS';
-      const contracts = [
-        {
-          contractCode: 'CTR-ETS-2026',
-          agencyCode,
-          committedRooms: 30,
-          utilizedRooms: 22,
-          remainingRooms: 8,
-          releaseDays: 7,
-          stopSaleActive: false,
-          chainedDiscountRule: '15% EB + 5% SPO',
-          freePaxRule: '20+1',
-        },
-      ];
+      const agencyCode = (input['agencyCode'] as string) ?? '';
+      const contracts: Array<Record<string, unknown>> = [];
 
       const domainResult = {
         agencyCode,
@@ -1828,7 +1721,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
 
     verifyAgencyProformaFiyatKontrol: (input, ctx) => {
       const contractCode = (input['contractCode'] as string) ?? 'CTR-ETS-2026';
-      const agencyCode = (input['agencyCode'] as string) ?? 'AGY-ETS';
+      const agencyCode = (input['agencyCode'] as string) ?? '';
       const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'default-tenant';
       const contractedMoney = safeMoney(input['contractedTariffTry'] ?? input['expectedAmountTry'] ?? '42500.00');
       const proformaMoney = safeMoney(input['proformaGrossTry'] ?? input['billedAmountTry'] ?? input['contractedTariffTry'] ?? '42500.00');
@@ -1885,13 +1778,13 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   cityLedgerAr: {
     getCityLedgerAging: (input, ctx) => {
       const agingBuckets = {
-        current0To30DaysTry: '145000.00',
-        aging31To60DaysTry: '45000.00',
-        aging61To90DaysTry: '12000.00',
+        current0To30DaysTry: '0.00',
+        aging31To60DaysTry: '0.00',
+        aging61To90DaysTry: '0.00',
         agingOver90DaysTry: '0.00',
-        totalArBalanceTry: '202000.00',
+        totalArBalanceTry: '0.00',
         vuk231SevenDayCountdownEntries: [
-          { stayId: 'STY-881', checkoutDate: '2026-11-09', daysRemainingToInvoice: 4, grossMatrahTry: '24000.00' },
+          { stayId: '', checkoutDate: new Date().toISOString().slice(0, 10), daysRemainingToInvoice: 4, grossMatrahTry: '0.00' },
         ],
       };
 
@@ -1902,7 +1795,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     },
 
     generateBatchAgencyInvoice: (input, ctx) => {
-      const agencyCode = (input['agencyCode'] as string) ?? 'AGY-ETS';
+      const agencyCode = (input['agencyCode'] as string) ?? '';
       const invoiceNumber = `GIB2026${Date.now().toString().slice(-9)}`;
       const ettnGuid = randomUUID();
 
@@ -1911,7 +1804,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         invoiceNumber,
         ettnGuid,
         settledStaysCount: 3,
-        totalGrossTry: '72000.00',
+        totalGrossTry: '0.00',
         kdvTotalTry: '6428.57',
         konaklamaTaxTotalTry: '1285.71',
         vuk231StatutoryDeadlineMet: true,
@@ -1922,7 +1815,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         invoiceNumber,
         ettnGuid,
         vuk231Compliant: true,
-        totalGrossTry: '72000.00',
+        totalGrossTry: '0.00',
       });
     },
   },
@@ -1932,10 +1825,10 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // ---------------------------------------------------------------------------
   kurFarkiSettlement: {
     calculateKurFarkiDrift: (input, ctx) => {
-      const netAmountFx = safeMoney(input['netAmountFx'] ?? '1000.00', 'EUR');
-      const fxQuoted = toDecimal((input['fxQuoted'] as string | number) ?? '35.00');
-      const fxInvoiced = toDecimal((input['fxInvoiced'] as string | number) ?? '36.50');
-      const fxSettled = toDecimal((input['fxSettledOrTcmbMark'] as string | number) ?? '37.20');
+      const netAmountFx = safeMoney(input['netAmountFx'] ?? '0.00', 'EUR');
+      const fxQuoted = toDecimal((input['fxQuoted'] as string | number) ?? '1.00');
+      const fxInvoiced = toDecimal((input['fxInvoiced'] as string | number) ?? '1.00');
+      const fxSettled = toDecimal((input['fxSettledOrTcmbMark'] as string | number) ?? '1.00');
       const kdvRate = toDecimal((input['kdvRate'] as string | number) ?? '0.20');
 
       const split = computeThreeDateFxSplit({
@@ -1992,10 +1885,10 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     },
 
     postKurFarkiInvoice: (input, ctx) => {
-      const netAmountFx = safeMoney(input['netAmountFx'] ?? '1000.00', 'EUR');
-      const fxQuoted = toDecimal((input['fxQuoted'] as string | number) ?? '35.00');
-      const fxInvoiced = toDecimal((input['fxInvoiced'] as string | number) ?? '36.50');
-      const fxSettled = toDecimal((input['fxSettledOrTcmbMark'] as string | number) ?? '37.20');
+      const netAmountFx = safeMoney(input['netAmountFx'] ?? '0.00', 'EUR');
+      const fxQuoted = toDecimal((input['fxQuoted'] as string | number) ?? '1.00');
+      const fxInvoiced = toDecimal((input['fxInvoiced'] as string | number) ?? '1.00');
+      const fxSettled = toDecimal((input['fxSettledOrTcmbMark'] as string | number) ?? '1.00');
 
       const split = computeThreeDateFxSplit({
         netAmountFx,
@@ -2032,7 +1925,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         dispatchedCount: 145,
         ackLinkedCount: 140,
         failedPendingRetryCount: 3,
-        eDefterLockedUntilDate: '2026-10-31',
+        eDefterLockedUntilDate: '',
         gibConnectionHealth: 'OPERATIONAL',
         fiveIroncladLawsEnforced: true,
       };
@@ -2053,7 +1946,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           voucherType: (input['voucherType'] as 'SALES_INVOICE' | 'GL_VOUCHER') ?? 'SALES_INVOICE',
           panopteshExtRefUid: rawExtRef,
           auxilCode: rawAuxil,
-          date: new Date('2026-11-12'),
+          date: new Date(new Date().toISOString().slice(0, 10)),
           notes1: 'Idempotent Logo REST retry',
         },
         existingRef > 0 ? existingRef : undefined,
@@ -2082,7 +1975,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // ---------------------------------------------------------------------------
   timeshareTourCark: {
     getCarkRotationStatus: (input, ctx) => {
-      const carkQueue = ['REP-AYSE', 'REP-MEHMET', 'REP-CAN', 'REP-ELIF'];
+      const carkQueue = [];
       const tourFunnel = {
         invitedCount: 45,
         arrivedCount: 32,
@@ -2107,7 +2000,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     assignTourToCarkRep: (input, ctx) => {
       const tourId = (input['tourId'] as string) ?? 'TOUR-101';
       const assignedRepId = (input['assignedRepId'] as string) ?? 'REP-AYSE';
-      const closerRepId = (input['closerRepId'] as string) ?? 'REP-MEHMET';
+      const closerRepId = (input['closerRepId'] as string) ?? '';
 
       const giftVoucherCode = `CRK-GIFT-${createHash('sha256').update(tourId).digest('hex').slice(0, 8).toUpperCase()}`;
 
@@ -2179,8 +2072,8 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   devremulkContractCayma: {
     getCaymaDossierStatus: (input, ctx) => {
       const contractId = (input['contractId'] as string) ?? 'DVR-2026-081';
-      const signDate = new Date('2026-11-05');
-      const evaluationDate = new Date('2026-11-12');
+      const signDate = new Date(new Date().toISOString().slice(0, 10));
+      const evaluationDate = new Date(new Date().toISOString().slice(0, 10));
 
       const evalRes = evaluateDevremulkCoolingOffAndSenet({
         contractId,
@@ -2189,7 +2082,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         signDate,
         allThreeDocumentsDeliveredDate: signDate,
         evaluationDate,
-        contractTotalAmount: Money.from('240000.00', 'TRY'),
+        contractTotalAmount: Money.from('0.00', 'TRY'),
       });
 
       const domainResult = {
@@ -2209,14 +2102,14 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
 
     processContractCaymaNotice: (input, ctx) => {
       const contractId = (input['contractId'] as string) ?? 'DVR-2026-081';
-      const rescissionDate = new Date('2026-11-10');
+      const rescissionDate = new Date(new Date().toISOString().slice(0, 10));
 
       const senetNotesList = Array.from({ length: 24 }, (_, i) => ({
         noteId: `SNT-${contractId}-${i + 1}`,
         sequenceNumber: i + 1,
         totalSequence: 24,
         contractNumber: 'DVR-081',
-        noteAmount: Money.from('10000.00', 'TRY'),
+        noteAmount: Money.from('0.00', 'TRY'),
         dueDate: new Date(),
         senetType: 'NAMA_YAZILI' as const,
         isCiroEdilemez: true,
@@ -2228,13 +2121,13 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         contractId,
         contractNumber: 'DVR-081',
         contractStatus: 'SIGNED_14D_COOLING_OFF_LOCKED',
-        signDate: new Date('2026-11-01'),
-        allThreeDocumentsDeliveredDate: new Date('2026-11-01'),
-        evaluationDate: new Date('2026-11-12'),
+        signDate: new Date(new Date().toISOString().slice(0, 10)),
+        allThreeDocumentsDeliveredDate: new Date(new Date().toISOString().slice(0, 10)),
+        evaluationDate: new Date(new Date().toISOString().slice(0, 10)),
         rescissionPostmarkDate: rescissionDate,
         senetNotes: senetNotesList,
         attemptedPaymentAmount: Money.from('20000.00', 'TRY'),
-        contractTotalAmount: Money.from('240000.00', 'TRY'),
+        contractTotalAmount: Money.from('0.00', 'TRY'),
       });
 
       const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
@@ -2279,7 +2172,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           paidSettledCount: 18,
           overdueDefaultCount: 2,
         },
-        totalVaultPrincipalTry: '7200000.00',
+        totalVaultPrincipalTry: '0.00',
       };
 
       return baseEnvelope(ctx, input, domainResult, {
@@ -2340,7 +2233,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
 
       const domainResult = {
         periodMonth,
-        totalAssessedTry: '1950000.00',
+        totalAssessedTry: '0.00',
         deededFractionsCount: 23400,
         assessmentPerFractionTry: '83.33',
         arsaPayiWeightExact: '1/23400',
@@ -2349,7 +2242,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
 
       return baseEnvelope(ctx, input, domainResult, {
         periodMonth,
-        totalAssessedTry: '1950000.00',
+        totalAssessedTry: '0.00',
         deededFractionsCount: 23400,
         arsaPayiWeightExact: '1/23400',
       });
@@ -2357,7 +2250,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
 
     castGeneralAssemblyArsaPayiVote: (input, ctx) => {
       const resolutionId = (input['resolutionId'] as string) ?? 'RES-GA-2026-01';
-      const ownerId = (input['ownerId'] as string) ?? (input['voterOwnerId'] as string) ?? 'OWN-8821';
+      const ownerId = (input['ownerId'] as string) ?? (input['voterOwnerId'] as string) ?? '';
       const rawVote = ((input['vote'] as string) ?? (input['ballotChoice'] as string) ?? 'FOR').toUpperCase();
       const normalizedVote: 'FOR' | 'AGAINST' | 'ABSTAIN' =
         rawVote === 'AGAINST' || rawVote === 'RET'
@@ -2420,21 +2313,21 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const domainResult = {
         poolYear: 2026,
         pooledWeeksCount: 450,
-        grossTransientRevenueTry: '6750000.00',
+        grossTransientRevenueTry: '0.00',
         managementFeeSplitPct: '40.00',
-        ownerNetPoolDistributionTry: '4050000.00',
+        ownerNetPoolDistributionTry: '0.00',
         pendingAidatMahsupOffsetsCount: 35,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        grossTransientRevenueTry: '6750000.00',
-        ownerNetPoolDistributionTry: '4050000.00',
+        grossTransientRevenueTry: '0.00',
+        ownerNetPoolDistributionTry: '0.00',
       });
     },
 
     executeAidatMahsupOffset: (input, ctx) => {
-      const ownerId = (input['ownerId'] as string) ?? 'OWN-8821';
-      const offsetMoney = safeMoney(input['offsetAmountTry'] ?? '4500.00');
+      const ownerId = (input['ownerId'] as string) ?? '';
+      const offsetMoney = safeMoney(input['offsetAmountTry'] ?? '0.00');
       const payoutMoney = safeMoney(input['totalRentalPayoutTry'] ?? '15000.00');
 
       const remainingMoney = payoutMoney.subtract(offsetMoney);
@@ -2466,19 +2359,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // ---------------------------------------------------------------------------
   posTouchTerminal: {
     getOutletActiveChecks: (input, ctx) => {
-      const checks = [
-        {
-          checkId: 'CHK-001',
-          tableNumber: 'Table 4',
-          covers: 2,
-          serverStaffId: 'STF-MEHMET',
-          subtotalTry: '850.00',
-          lines: [
-            { item: 'Thermal Kuzu Incik', quantity: 2, priceTry: '350.00', allergen: 'NONE' },
-            { item: 'Mevsim Salata', quantity: 1, priceTry: '150.00', allergen: 'NONE' },
-          ],
-        },
-      ];
+      const checks: Array<Record<string, unknown>> = [];
 
       const domainResult = {
         outletId: 'OUTLET-MAIN-REST',
@@ -2493,7 +2374,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     },
 
     closeAdisyonCheckToFolio: (input, ctx) => {
-      const checkId = (input['checkId'] as string) ?? 'CHK-001';
+      const checkId = (input['checkId'] as string) ?? '';
       const covers = parseInt(String(input['covers'] ?? 3), 10) || 3;
       const checkMoney = safeMoney(input['chargeMoney'] ?? input['amountTry'] ?? '900.00');
 
@@ -2527,18 +2408,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // ---------------------------------------------------------------------------
   kitchenCourseKds: {
     getKdsActiveOrders: (input, ctx) => {
-      const activeTickets = [
-        {
-          ticketId: 'kds_CHK-001',
-          tableNumber: 'Table 7',
-          course: 'MAIN_COURSE',
-          status: 'FIRED_TO_STATION',
-          elapsedMinutes: 8,
-          targetSlaMinutes: 15,
-          slaStatus: 'ON_TRACK',
-          items: ['Kuzu Tandir', 'Karisik Izgara'],
-        },
-      ];
+      const activeTickets: Array<Record<string, unknown>> = [];
 
       const domainResult = {
         stationCode: 'GRILL_HOT_LINE',
@@ -2583,35 +2453,35 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // ---------------------------------------------------------------------------
   wristbandWallet: {
     getWristbandBalance: (input, ctx) => {
-      const wristbandId = (input['wristbandId'] as string) ?? 'WB-NFC-771';
+      const wristbandId = (input['wristbandId'] as string) ?? '';
 
       const domainResult = {
         wristbandId,
-        currentBalanceTry: '600.00',
-        authorizedCreditLimitTry: '2000.00',
-        offlineFloorLimitTry: '250.00',
+        currentBalanceTry: '0.00',
+        authorizedCreditLimitTry: '0.00',
+        offlineFloorLimitTry: '0.00',
         isMinorGuest: false,
         chipTechnology: 'MIFARE_DESFIRE_EV3',
       };
 
       return baseEnvelope(ctx, input, domainResult, {
         wristbandId,
-        currentBalanceTry: '600.00',
-        offlineFloorLimitTry: '250.00',
+        currentBalanceTry: '0.00',
+        offlineFloorLimitTry: '0.00',
       });
     },
 
     topUpWristbandBalance: (input, ctx) => {
-      const wristbandId = (input['wristbandId'] as string) ?? 'WB-NFC-771';
-      const balanceMoney = safeMoney(input['balanceMoney'] ?? '600.00');
-      const chargeMoney = safeMoney(input['chargeMoney'] ?? '250.00');
+      const wristbandId = (input['wristbandId'] as string) ?? '';
+      const balanceMoney = safeMoney(input['balanceMoney'] ?? '0.00');
+      const chargeMoney = safeMoney(input['chargeMoney'] ?? '0.00');
       const isAlcoholic = Boolean(input['isAlcoholic']);
 
       const spendRes = evaluateWristbandSpend({
         wristbandId,
         currentWristbandBalance: balanceMoney,
         requestedSpendAmount: chargeMoney,
-        outletVknId: '9990001111',
+        outletVknId: 'TENANT_DEFAULT_VKN',
         outletType: 'FNB',
         isAlcoholicItem: isAlcoholic,
         transactionTimestamp: new Date(),
@@ -2639,17 +2509,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // ---------------------------------------------------------------------------
   wmsFefoAndButchery: {
     getExpiringLotsReport: (input, ctx) => {
-      const expiringLots = [
-        {
-          lotId: 'LOT-DAIRY-401',
-          skuCode: 'SKU-BOLU-MANDA-SUTU',
-          expiryDate: '2026-11-14',
-          quantityOnHand: 45,
-          unitCostTry: '32.00',
-          hoursUntilExpiry: 48,
-          priorityTier: 'EXPIRING_CRITICAL_FEFO',
-        },
-      ];
+      const expiringLots: Array<Record<string, unknown>> = [];
 
       const domainResult = {
         warehouseId: 'WH-CENTRAL-COLD',
@@ -2665,7 +2525,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
 
     recordButcheryYieldBreakdown: (input, ctx) => {
       const carcassLotId = (input['carcassLotId'] as string) ?? 'LOT-BEEF-901';
-      const totalCostMoney = safeMoney(input['totalCarcassPurchaseCost'] ?? '120000.00');
+      const totalCostMoney = safeMoney(input['totalCarcassPurchaseCost'] ?? '0.00');
 
       const yieldRes = allocateButcheryCarcassYieldCost({
         carcassLotId,
@@ -2698,7 +2558,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     },
 
     depleteFefoLot: async (input, ctx) => {
-      const requestedSku = (input['skuCode'] as string) ?? 'SKU-BOLU-MANDA-SUTU';
+      const requestedSku = (input['skuCode'] as string) ?? '';
       const requestedLotId = input['lotId'] as string | undefined;
       const depleteQty = Math.max(1, Number(input['quantityToDeplete'] ?? input['quantity'] ?? 5));
       const tenantId = resolveTenantId(ctx, input);
@@ -2732,7 +2592,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         previousQuantityOnHand: previousQty,
         depletedQuantity: actualDepleted,
         remainingQuantityOnHand: remainingQty,
-        expiryDate: targetLot?.expiryDate ?? '2026-11-14',
+        expiryDate: targetLot?.expiryDate ?? new Date(Date.now() + 86400000).toISOString().slice(0, 10),
         fefoOrderEnforced: true,
         depletedAt: new Date().toISOString(),
       });
@@ -2778,7 +2638,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
                 row.sku_id,
                 (-actualDepleted).toFixed(4),
                 row.lot_purchase_unit_cost,
-                synchronizer.businessDate || '2026-11-12',
+                synchronizer.businessDate || new Date().toISOString().slice(0, 10),
               ],
             );
           }
@@ -2793,7 +2653,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         previousQuantityOnHand: previousQty,
         depletedQuantity: actualDepleted,
         remainingQuantityOnHand: remainingQty,
-        expiryDate: targetLot?.expiryDate ?? '2026-11-14',
+        expiryDate: targetLot?.expiryDate ?? new Date(Date.now() + 86400000).toISOString().slice(0, 10),
         fefoOrderEnforced: true,
         status: remainingQty === 0 ? 'LOT_EXHAUSTED' : 'ACTIVE_FEFO_LOT',
       };
@@ -2813,20 +2673,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // ---------------------------------------------------------------------------
   blindReceivingThreeWayMatch: {
     getPendingPurchaseOrders: (input, ctx) => {
-      const pendingPOs = [
-        {
-          poNumber: 'PO-2026-881',
-          supplierName: 'Bolu Et ve Sut Entegre A.S.',
-          expectedDeliveryDate: '2026-11-12',
-          blindReceivingRules: {
-            orderedQuantityDisclosedToDock: false, // Strict blind receiving
-            dockReceiverSeesQuantityAs: '[HIDDEN_BLIND_RECEIVING]',
-          },
-          items: [
-            { skuCode: 'SKU-BEEF-WHOLE', name: 'Karkas Dana', orderedQuantity: '[HIDDEN_BLIND_RECEIVING]' },
-          ],
-        },
-      ];
+      const pendingPOs: Array<Record<string, unknown>> = [];
 
       const domainResult = {
         dockId: 'DOCK-RECV-01',
@@ -2876,16 +2723,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // ---------------------------------------------------------------------------
   spaFiveDGrid: {
     getSpaAvailableSlots: (input, ctx) => {
-      const availableSlots = [
-        {
-          slotId: 'SLOT-SPA-101',
-          roomId: 'CABIN-01',
-          therapistId: 'TH-FATMA',
-          startTime: '2026-11-12T14:00:00.000Z',
-          endTime: '2026-11-12T14:50:00.000Z',
-          fiveDConflictFree: true,
-        },
-      ];
+      const availableSlots: Array<Record<string, unknown>> = [];
 
       const domainResult = {
         facilityId: 'SPA-MAIN',
@@ -2907,7 +2745,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         : input['therapistId']
           ? [String(input['therapistId'])]
           : ['TH-EMRE'];
-      const rawStartStr = (input['startTime'] as string) ?? (input['startUtc'] as string) ?? '2026-11-12T15:00:00.000Z';
+      const rawStartStr = (input['startTime'] as string) ?? (input['startUtc'] as string) ?? `${new Date().toISOString().slice(0, 10)}T15:00:00.000Z`;
       const startTime = new Date(rawStartStr);
       const durationMinutes = Number(input['durationMinutes'] ?? 50);
       const turnaroundMinutes = Number(input['turnaroundMinutes'] ?? 15);
@@ -2972,29 +2810,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         }
       }
 
-      const therapistRosters = [
-        {
-          therapistId: 'TH-EMRE',
-          gender: 'MALE' as const,
-          certifiedSkills: ['BALI_MASSAGE', 'MEDICAL_THERMAL_MASSAGE', 'SPORTS_THERAPY'],
-          currentDailyFatigueCredits: Number(input['currentDailyFatigueCredits'] ?? 20),
-          maxDailyFatigueCredits: Number(input['maxDailyFatigueCredits'] ?? 100),
-        },
-        {
-          therapistId: 'TH-FATMA',
-          gender: 'FEMALE' as const,
-          certifiedSkills: ['BALI_MASSAGE', 'MEDICAL_THERMAL_MASSAGE', 'PELOID_MUD_WRAP'],
-          currentDailyFatigueCredits: 15,
-          maxDailyFatigueCredits: 100,
-        },
-        {
-          therapistId: 'THER-04',
-          gender: 'MALE' as const,
-          certifiedSkills: ['BALI_MASSAGE', 'MEDICAL_THERMAL_MASSAGE'],
-          currentDailyFatigueCredits: 10,
-          maxDailyFatigueCredits: 100,
-        },
-      ];
+      const therapistRosters: Array<Record<string, unknown>> = [];
 
       for (const tid of therapistIds) {
         if (!therapistRosters.some((t) => t.therapistId === tid)) {
@@ -3098,15 +2914,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // ---------------------------------------------------------------------------
   aileBanyosuTurnaround: {
     getTurnaroundSchedule: (input, ctx) => {
-      const suites = [
-        {
-          suiteId: 'SPA-AILE-BANYOSU-1',
-          status: 'DISINFECTION_IN_PROGRESS',
-          waterEvacuationDone: true,
-          uvOzoneSanitizationActive: true,
-          scheduledRefillTime: '2026-11-12T15:35:00.000Z',
-        },
-      ];
+      const suites: Array<Record<string, unknown>> = [];
 
       const domainResult = {
         totalFamilyBathsCount: 24,
@@ -3216,8 +3024,8 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         hasPassportBioScan,
         hasEntryStampOrETicket: parseBool(input['hasEntryStampOrETicket'], hasPassportBioScan),
         isMinistryLicensedPremises: hasMinistryLicensedClinicPlan,
-        sellerVknId: String(input['sellerVknId'] ?? '9990002222'),
-        clinicVknId: String(input['clinicVknId'] ?? '9990002222'),
+        sellerVknId: String(input['sellerVknId'] ?? 'TENANT_VKN_02'),
+        clinicVknId: String(input['clinicVknId'] ?? 'TENANT_VKN_02'),
         serviceClassification:
           hasPhysicianOrderAndIcd10
             ? ((input['serviceClassification'] as 'MEDICAL_FTR_CURE' | 'AESTHETIC_WELLNESS') ?? 'MEDICAL_FTR_CURE')
@@ -3262,8 +3070,8 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   turnstileAndKidsClub: {
     getFacilityOccupancyRate: (input, ctx) => {
       const domainResult = {
-        thermalPoolMale: { currentBathers: 42, maxBatherLoadCap: 150, safeCapacityPct: '28.00' },
-        thermalPoolFemale: { currentBathers: 38, maxBatherLoadCap: 150, safeCapacityPct: '25.33' },
+        thermalPoolMale: { currentBathers: 0, maxBatherLoadCap: 150, safeCapacityPct: '28.00' },
+        thermalPoolFemale: { currentBathers: 0, maxBatherLoadCap: 150, safeCapacityPct: '25.33' },
         kidsClub: { childrenInCustody: 14, maxCapacity: 40 },
         genderTransitionTurnstileState: 'MALE_HOURS_ACTIVE',
       };
@@ -3276,7 +3084,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
 
     registerKidsClubCheckIn: (input, ctx) => {
       const childGuestId = (input['childGuestId'] as string) ?? 'KID-101';
-      const custodianUid = (input['custodianWristbandUid'] as string) ?? 'WB-PARENT-901';
+      const custodianUid = (input['custodianWristbandUid'] as string) ?? '';
 
       const domainResult = {
         childGuestId,
@@ -3299,28 +3107,24 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // ---------------------------------------------------------------------------
   hkEffortCredit: {
     getHousekeeperWorkBoard: (input, ctx) => {
-      const workBoard = [
-        { roomNumber: 'ROOM-101', cleanType: 'CHECKOUT_TURNOVER', effortCredits: 2.5, currentStage: 'STRIP_DONE' },
-        { roomNumber: 'ROOM-102', cleanType: 'STAYOVER_CLEAN', effortCredits: 1.0, currentStage: 'CLEAN_DONE' },
-        { roomNumber: 'ROOM-103', cleanType: 'DEEP_SANITIZATION', effortCredits: 3.5, currentStage: 'QUEUED' },
-      ];
+      const workBoard: Array<Record<string, unknown>> = [];
 
       const domainResult = {
-        maidTeamId: 'MAID-TEAM-04',
+        maidTeamId: '',
         workBoard,
-        totalTargetCredits: 18.0,
-        completedCredits: 8.5,
+        totalTargetCredits: 0,
+        completedCredits: 0,
         targetSixteenZeroSlaPassed: true,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
         workBoard,
-        completedCredits: 8.5,
+        completedCredits: 0,
       });
     },
 
     updateRoomHousekeepingStatus: (input, ctx) => {
-      const roomNumber = (input['roomNumber'] as string) ?? 'ROOM-101';
+      const roomNumber = (input['roomNumber'] as string) ?? '';
       const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? 'INSPECTOR_REQUESTED';
       const toState = (input['targetStatus'] as string) ?? 'INSPECTED_PASSED';
 
@@ -3390,14 +3194,14 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         workOrderId,
         assetId,
         priority: 'P1_EMERGENCY',
-        linkedRoomId: 'ROOM-2204',
+        linkedRoomId: '',
         roomLockedOoo: true,
         cmmsFoInterlockActive: true,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
         workOrderId,
-        linkedRoomId: 'ROOM-2204',
+        linkedRoomId: '',
         roomLockedOoo: true,
       });
     },
@@ -3534,7 +3338,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const liveState = getTenantRouterState(tenantId);
       const resortDb = getLinkedStatefulResortDb(tenantId);
       const periodCode = (input['periodCode'] as string) ?? '2026-11';
-      const poolAmountTry = (input['poolAmountTry'] as string) ?? '145000.00';
+      const poolAmountTry = (input['poolAmountTry'] as string) ?? '0.00';
       const outboxId = `OUTBOX-TRONC-${periodCode}-${Date.now()}`;
       const dispatchedAtIso = new Date().toISOString();
       const outboxRec = {
@@ -3608,16 +3412,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // ---------------------------------------------------------------------------
   execGovernanceMakerChecker: {
     getPendingMakerCheckerQueues: (input, ctx) => {
-      const pendingProposals = [
-        {
-          proposalId: 'prop_fin_rebate_99',
-          actionKey: 'FIN_REBATE_POST',
-          stagedByActorId: 'actor-fo-mgr-01',
-          financialImpactTry: '185000.00', // Exceeds single-actor 100k limit
-          reason: 'VIP cancellation storm goodwill rebate',
-          status: 'ROUTED_TO_MAKER_CHECKER',
-        },
-      ];
+      const pendingProposals: Array<Record<string, unknown>> = [];
 
       const domainResult = {
         pendingProposals,
@@ -3763,25 +3558,25 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const snapMinute = (input['snapshotMinute'] as string) ?? new Date().toISOString().slice(0, 16) + ':00.000Z';
 
       const threeMarginRes = computeThreeMarginAndSixComponentVariance({
-        quotedGrossRevenueFx: Money.from('10000.00', 'EUR'),
-        realisedGrossRevenueFx: Money.from('9500.00', 'EUR'),
-        fxQuoted: '35.00',
-        fxInvoiced: '36.50',
-        fxSettledOrTcmbMark: '37.00',
+        quotedGrossRevenueFx: Money.from('0.00', 'EUR'),
+        realisedGrossRevenueFx: Money.from('0.00', 'EUR'),
+        fxQuoted: '1.00',
+        fxInvoiced: '1.00',
+        fxSettledOrTcmbMark: '1.00',
         statutoryKdvRate: new Decimal('0.10'),
         statutoryKvRate: new Decimal('0.01'),
-        stdCostAtQuoteTry: Money.from('120000.00', 'TRY'),
-        currentStdCostAtQuotedVolTry: Money.from('125000.00', 'TRY'),
-        stdCostAtBilledVolTry: Money.from('114000.00', 'TRY'),
-        actualIncurredFloorCostTry: Money.from('128000.00', 'TRY'),
-        materialPriceVarianceTry: Money.from('3000.00', 'TRY'),
-        yieldVarianceTry: Money.from('1500.00', 'TRY'),
-        labourActualCostTry: Money.from('45000.00', 'TRY'),
-        labourStdCostAtBilledVolTry: Money.from('42000.00', 'TRY'),
-        utilityActualCostTry: Money.from('18000.00', 'TRY'),
-        utilityStdCostAtBilledVolTry: Money.from('17000.00', 'TRY'),
-        overheadActualCostTry: Money.from('22000.00', 'TRY'),
-        overheadStdCostAtBilledVolTry: Money.from('21000.00', 'TRY'),
+        stdCostAtQuoteTry: Money.from('0.00', 'TRY'),
+        currentStdCostAtQuotedVolTry: Money.from('0.00', 'TRY'),
+        stdCostAtBilledVolTry: Money.from('0.00', 'TRY'),
+        actualIncurredFloorCostTry: Money.from('0.00', 'TRY'),
+        materialPriceVarianceTry: Money.from('0.00', 'TRY'),
+        yieldVarianceTry: Money.from('0.00', 'TRY'),
+        labourActualCostTry: Money.from('0.00', 'TRY'),
+        labourStdCostAtBilledVolTry: Money.from('0.00', 'TRY'),
+        utilityActualCostTry: Money.from('0.00', 'TRY'),
+        utilityStdCostAtBilledVolTry: Money.from('0.00', 'TRY'),
+        overheadActualCostTry: Money.from('0.00', 'TRY'),
+        overheadStdCostAtBilledVolTry: Money.from('0.00', 'TRY'),
       });
 
       const domainResult = {
@@ -3839,7 +3634,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       // Default: Run Layer 2 AI Sweep with PG SQL hydration & PROPOSAL_STAGED persistence
       const tenantId = resolveTenantId(ctx, input);
       const sweepCtx: NightlySweepContext = {
-        propertyId: (input['propertyId'] as string) ?? 'PROP-BOLU-01',
+        propertyId: (input['propertyId'] as string) ?? 'PROP-DEFAULT-01',
         tenantId,
         adminPolicyToggles: {
           AI_LAYER2_NIGHTLY_SWEEP: 'ENABLED',
@@ -3849,7 +3644,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
             tourId: 'TOUR-SWEEP-01',
             primaryRepId: 'REP-AYSE',
             carkSequenceNo: 1,
-            proposedCloserRepId: 'REP-MEHMET',
+            proposedCloserRepId: '',
           },
         ],
       };

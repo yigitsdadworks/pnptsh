@@ -71,100 +71,35 @@ export interface DevremulkRentalPayoutSummary {
 }
 
 // ============================================================================
-// Default Luxury Narven Thermal Town Datasets
+// Default Empty Guest & Co-Owner Datasets (Hydrated from PostgreSQL)
 // ============================================================================
 
-export const DEFAULT_BATH_SLOTS: readonly GuestBathSlotOption[] = [
-  {
-    slotId: 'SLOT-BATH-10',
-    bathName: 'Sultan Aile Banyosu #1',
-    slotTime: '10:00 - 11:30',
-    thermalTempCelsius: '41.5',
-    capacityPersons: 4,
-    priceTry: '1200.00',
-    isAvailable: true,
-    mineralProfile: 'NaHCO₃ Geothermal Spring',
-    amenities: ['Private Travertine Pool', 'Hydro-Massage Jets', 'Turkish Hamam Kurna'],
-  },
-  {
-    slotId: 'SLOT-BATH-14',
-    bathName: 'Hürrem VIP Termal Havuz',
-    slotTime: '14:00 - 15:30',
-    thermalTempCelsius: '42.0',
-    capacityPersons: 6,
-    priceTry: '1800.00',
-    isAvailable: true,
-    mineralProfile: 'High-Mineral Balneotherapy',
-    amenities: ['Private Travertine Pool', 'Steam Sauna Suite', 'Herbal Tea Lounge'],
-  },
-  {
-    slotId: 'SLOT-BATH-18',
-    bathName: 'Köroğlu Çamlık Private Cabana #3',
-    slotTime: '18:00 - 19:30',
-    thermalTempCelsius: '39.5',
-    capacityPersons: 4,
-    priceTry: '1550.00',
-    isAvailable: true,
-    mineralProfile: 'Pine Forest Panorama Thermal',
-    amenities: ['Forest View Jacuzzi', 'Hydro-Massage Jets', 'Private Relaxation Deck'],
-  },
-];
+export const DEFAULT_BATH_SLOTS: readonly GuestBathSlotOption[] = [];
 
-export const DEFAULT_FOLIO_CHARGES: readonly GuestFolioChargeItem[] = [
-  {
-    date: '2026-11-10',
-    outlet: 'Thermal Suite 402 Stay',
-    description: 'Luxury Geothermal Suite Nightly Supplement (2% KV + 10% KDV)',
-    netAmountTry: '1200.00',
-    category: 'Accommodation',
-    taxNote: '2% KV + 10% KDV',
-    authorizedByCredential: 'BLE Digital Key #402',
-    authorizedByPerson: 'Primary Room Guest',
-  },
-  {
-    date: '2026-11-10',
-    outlet: 'Thermal Spa & Hamam',
-    description: 'Kese-Köpük Masajı & Aile Banyosu (2 Pax)',
-    netAmountTry: '1600.00',
-    category: 'Thermal Spa',
-    taxNote: '20% KDV Verified',
-    authorizedByCredential: 'MIFARE Wristband #WB-402-A',
-    authorizedByPerson: 'Primary Room Guest',
-  },
-  {
-    date: '2026-11-11',
-    outlet: 'Sedir A La Carte',
-    description: 'Gala Yemeği & Bolu Mengen Kuzu Kapama (Window 1)',
-    netAmountTry: '1250.00',
-    category: 'F&B Dining',
-    taxNote: '10% KDV Verified',
-    authorizedByCredential: 'MIFARE Wristband #WB-402-B',
-    authorizedByPerson: 'Registered Room Companion',
-  },
-];
+export const DEFAULT_FOLIO_CHARGES: readonly GuestFolioChargeItem[] = [];
 
 export const DEFAULT_TAPU_SUMMARY: DevremulkTapuSummary = {
-  periodCode: 'DÖNEM-K-24',
-  weekNumber: 24,
-  deededShare: '1/24 Müstakil Tapu Payı (15 Gün)',
-  arsaPayi: '1/10800 Arsa Payı',
+  periodCode: '—',
+  weekNumber: 0,
+  deededShare: '—',
+  arsaPayi: '—',
   tapuStatus: 'VERIFIED_OFFICIAL',
 };
 
 export const DEFAULT_AIDAT_LEDGER: DevremulkAidatLedger = {
-  fiscalYear: 2026,
-  annualDuesDueTry: '25000.00',
-  paidDuesTry: '14500.00',
-  remainingBalanceTry: '10500.00',
-  latePenaltyPercent: '5.0%',
+  fiscalYear: new Date().getUTCFullYear(),
+  annualDuesDueTry: '0.00',
+  paidDuesTry: '0.00',
+  remainingBalanceTry: '0.00',
+  latePenaltyPercent: '0.0%',
 };
 
 export const DEFAULT_RENTAL_PAYOUT: DevremulkRentalPayoutSummary = {
-  grossIncomeTry: '100000.00',
-  operatorFeeTry: '30000.00',
-  stopajWithholdingTry: '14000.00',
-  netPayoutTry: '31000.00',
-  settlementStatus: 'SETTLED',
+  grossIncomeTry: '0.00',
+  operatorFeeTry: '0.00',
+  stopajWithholdingTry: '0.00',
+  netPayoutTry: '0.00',
+  settlementStatus: 'PENDING_SETTLEMENT',
 };
 
 // ============================================================================
@@ -277,71 +212,15 @@ function createInitialStore(tenantId: string): LiveGuestOwnerSuperAppStore {
   const store: LiveGuestOwnerSuperAppStore = {
     tenantId,
     revision: 0,
-    mobileCheckIns: [
-      {
-        reservationId: 'RES-88219-IREM',
-        guestName: 'Prof. Dr. İrem Çelik',
-        unitNumber: 'Thermal Suite 402',
-        bleKeyTokenId: null,
-        status: 'PENDING_FRONT_DESK_ENCODER',
-        checkInTimeIso: '2026-11-12T14:00:00.000Z',
-      },
-    ],
-    ownerTapuDeeds: [
-      {
-        deedId: 'DEED-KMK-AYDIN-303-P10',
-        ownerId: 'OWNER-AYDIN-01',
-        unitNumber: 'VILLA-303',
-        annualPeriodNumber: 10,
-        periodDurationDays: 15,
-        unitShare: '1/24',
-        arsaPayi: '1/10800',
-        rciSpacebankStatus: 'HOME_RESORT',
-        registeredAtIso: '2026-01-15T10:00:00.000Z',
-      },
-      {
-        deedId: 'DEED-KMK-IREM-402-P24',
-        ownerId: 'OWNER-IREM-402',
-        unitNumber: 'Thermal Suite 402',
-        annualPeriodNumber: 24,
-        periodDurationDays: 15,
-        unitShare: '1/24',
-        arsaPayi: '1/10800',
-        rciSpacebankStatus: 'OWNED_ACTIVE',
-        registeredAtIso: '2026-02-01T10:00:00.000Z',
-      },
-    ],
-    aidatMahsupStatements: [
-      {
-        statementId: 'MAHSUP-INIT-001',
-        ownerId: 'OWNER-AYDIN-01',
-        grossRentalShareTry: '70000.00',
-        stopajWithholding20PctTry: '14000.00',
-        netAfterTaxTry: '56000.00',
-        aidatOffsetTry: '25000.00',
-        netPayoutTry: '31000.00',
-        giderPusulasiDocNo: 'GP-MAHSUP-INIT-001',
-        muhtasarCode: '041',
-        settledAtIso: '2026-10-31T18:00:00.000Z',
-      },
-    ],
-    assemblyBallots: [
-      {
-        ballotId: 'BAL-INIT-001',
-        resolutionId: 'AGENDA-2026-BUDGET',
-        voterOwnerId: 'OWNER-AYDIN-01',
-        EffectiveVotesCount: 1,
-        cappedAtOneThird: false,
-        boardIbraExcluded: false,
-        vote: 'KABUL',
-        votedAtIso: '2026-11-01T10:00:00.000Z',
-      },
-    ],
+    mobileCheckIns: [],
+    ownerTapuDeeds: [],
+    aidatMahsupStatements: [],
+    assemblyBallots: [],
     bathBookings: [],
     outboxEvents: [],
-    folioBalanceTry: '4050.00',
-    folioItems: DEFAULT_FOLIO_CHARGES.map((item) => ({ ...item })),
-    reservationStatus: 'CHECKED_IN_BLE_ISSUED',
+    folioBalanceTry: '0.00',
+    folioItems: [],
+    reservationStatus: 'NONE',
     maxConcurrentHeaderRefills: 4,
     reset() {
       const fresh = createInitialStore(tenantId);
@@ -420,6 +299,12 @@ export interface GuestAndOwnerSuperAppScreenProps {
   readonly aidatLedger?: DevremulkAidatLedger;
   readonly rciExchangeStatus?: string;
   readonly rentalPayout?: DevremulkRentalPayoutSummary;
+  readonly agendaItems?: readonly {
+    readonly agendaCode: string;
+    readonly resolutionTitle: string;
+    readonly quorumRequirement: string;
+    readonly resolutionStatus: string;
+  }[];
   readonly liveState?: unknown | undefined;
   readonly tenantId?: string | undefined;
   readonly onUnlockKaleKilit?: () => void;
@@ -428,8 +313,8 @@ export interface GuestAndOwnerSuperAppScreenProps {
 }
 
 export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> = ({
-  guestName = 'Prof. Dr. İrem Çelik',
-  roomUnitCode = 'Thermal Suite 402',
+  guestName = 'Guest',
+  roomUnitCode = 'Unassigned',
   roomNumber,
   activeTab = 'ALL',
   activeSubView = 'OVERVIEW',
@@ -444,8 +329,9 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
   folioBalanceTry,
   tapuSummary = DEFAULT_TAPU_SUMMARY,
   aidatLedger = DEFAULT_AIDAT_LEDGER,
-  rciExchangeStatus = 'HIGH_THERMAL Season Deposited • Matched with RCI Whistler Alpine Lodge',
+  rciExchangeStatus = 'No Active Exchange',
   rentalPayout = DEFAULT_RENTAL_PAYOUT,
+  agendaItems = [],
   liveState,
   tenantId,
   onUnlockKaleKilit,
@@ -459,7 +345,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
 
   const effectiveRoom = roomNumber ?? roomUnitCode;
   const effectiveFolioCharges = folioCharges ?? store.folioItems ?? DEFAULT_FOLIO_CHARGES;
-  const effectiveFolioBalanceTry = folioBalanceTry ?? folioOutstandingBalanceTry ?? store.folioBalanceTry ?? '4050.00';
+  const effectiveFolioBalanceTry = folioBalanceTry ?? folioOutstandingBalanceTry ?? store.folioBalanceTry ?? '0.00';
   const latestCheckIn = store.mobileCheckIns[store.mobileCheckIns.length - 1];
   const activeBleToken = bleKeyToken ?? latestCheckIn?.bleKeyTokenId ?? 'PENDING_FRONT_DESK_ENCODER';
   const latestMahsup = store.aidatMahsupStatements[store.aidatMahsupStatements.length - 1];
@@ -478,11 +364,11 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
   const effectiveReservationId =
     sessionRole === 'guest' && authenticatedSubjectId
       ? authenticatedSubjectId
-      : (latestCheckIn?.reservationId ?? 'RES-NRV-ARRIVAL-01');
+      : (latestCheckIn?.reservationId ?? '');
   const effectiveOwnerId =
     sessionRole === 'owner' && authenticatedSubjectId
       ? authenticatedSubjectId
-      : 'OWNER-AYDIN-01';
+      : '';
 
   const heroTitleText =
     sessionRole === 'guest'
@@ -503,20 +389,12 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
           : 'Law 634 KMK Devremülk Co-Owner Concierge · Balneotherapy & Private-Banking Tapu Statement';
 
   const primaryOwnerDeed =
-    store.ownerTapuDeeds.find((d) => d.ownerId === effectiveOwnerId) ??
-    (effectiveOwnerId === 'OWNER-AYDIN-01'
-      ? {
-          deedId: 'DEED-KMK-AYDIN-303-P10',
-          unitCode: 'VILLA-303',
-          periodNumber: 10,
-          periodDurationDays: 15,
-        }
-      : {
-          deedId: `DEED-KMK-${effectiveOwnerId.replace(/^OWNER-/i, '').replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 8)}-P10`,
-          unitCode: 'VILLA-308',
-          periodNumber: 10,
-          periodDurationDays: 15,
-        });
+    store.ownerTapuDeeds.find((d) => d.ownerId === effectiveOwnerId) ?? {
+      deedId: '—',
+      unitCode: '—',
+      periodNumber: 0,
+      periodDurationDays: 0,
+    };
 
   // Reusable RCI Spacebank Card (promoted on /rci-exchange, embedded in Owner Portal grid otherwise)
   const rciSpacebankPanelNode: VNode = (
@@ -524,7 +402,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
       <div class="panel-header-row">
         <span class="tkgm-crest">RCI GLOBAL SPACEBANK NETWORK</span>
         <span class="badge badge-verified" data-testid="rci-quota-badge">
-          RED HIGH_THERMAL · 28 TP Points
+          RED HIGH_THERMAL · {rciExchangeStatus}
         </span>
       </div>
       <h4>RCI Spacebank &amp; Week Exchange</h4>
@@ -632,17 +510,17 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
       {/* Quick 1-Click General Assembly Voting Bar */}
       <div class="assembly-quick-vote-bar" data-testid="assembly-quick-vote-bar">
         <span class="quick-vote-label font-mono">
-          Quick Vote (AGENDA-2027-THERMAL-FACILITY · Arsa Payı 1/24):
+          Quick Vote (AGENDA-ITEM-1 · Deed Share Weight):
         </span>
         <div class="quick-vote-buttons">
           <button
             type="button"
             data-action="superapp-assembly-vote"
             data-vote="KABUL"
-            data-resolution="AGENDA-2027-THERMAL-FACILITY"
+            data-resolution="AGENDA-ITEM-1"
             data-voter={effectiveOwnerId}
             data-owner-id={effectiveOwnerId}
-            data-arsa-payi="1/24"
+            data-arsa-payi={tapuSummary.arsaPayi}
             class="btn btn-vote-kabul"
           >
             ✓ KABUL
@@ -651,10 +529,10 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
             type="button"
             data-action="superapp-assembly-vote"
             data-vote="RED"
-            data-resolution="AGENDA-2027-THERMAL-FACILITY"
+            data-resolution="AGENDA-ITEM-1"
             data-voter={effectiveOwnerId}
             data-owner-id={effectiveOwnerId}
-            data-arsa-payi="1/24"
+            data-arsa-payi={tapuSummary.arsaPayi}
             class="btn btn-vote-red"
           >
             ✕ RED
@@ -663,10 +541,10 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
             type="button"
             data-action="superapp-assembly-vote"
             data-vote="CEKIMSER"
-            data-resolution="AGENDA-2027-THERMAL-FACILITY"
+            data-resolution="AGENDA-ITEM-1"
             data-voter={effectiveOwnerId}
             data-owner-id={effectiveOwnerId}
-            data-arsa-payi="1/24"
+            data-arsa-payi={tapuSummary.arsaPayi}
             class="btn btn-vote-cekimser"
           >
             ◯ CEKIMSER
@@ -724,10 +602,10 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
         <header class="superapp-header superapp-hero" data-testid="superapp-header">
           <div class="hero-top-row">
             <span class="resort-campus-badge">
-              NARVEN THERMAL TOWN &amp; DEVREMÜLK RESORT · BOLU GEOTHERMAL CAMPUS
+              PANOPTESH HOSPITALITY · GUEST &amp; CO-OWNER PORTAL
             </span>
             <span class="spring-status-pill" data-testid="geothermal-spring-pill">
-              41.8°C NaHCO₃ Mineral Spring Active
+              Thermal Mineral Spring Active
             </span>
           </div>
 
@@ -849,30 +727,24 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     </tr>
                   </thead>
                   <tbody>
-                    <tr>
-                      <td class="font-mono font-bold">
-                        AGENDA-2027-THERMAL-FACILITY — Geothermal Balneotherapy Wing Expansion
-                      </td>
-                      <td>Law 634 KMK Art. 31/1 (1/3 Single-Owner Voting Cap)</td>
-                      <td class="font-mono">Double Majority (&gt;50% Headcount &amp; Arsa Payı)</td>
-                      <td class="text-right font-mono">Active Ballot Below (KABUL / RED / CEKIMSER)</td>
-                    </tr>
-                    <tr>
-                      <td class="font-mono font-bold">
-                        AGENDA-2026-BOARD-FINANCIAL-DISCHARGE — Annual Board Financial Discharge (İbra)
-                      </td>
-                      <td>Law 634 KMK Art. 31/3 (Board Member Conflict Exclusion)</td>
-                      <td class="font-mono">Independent Co-Owner Majority</td>
-                      <td class="text-right font-mono">Conflict Filter Enforced</td>
-                    </tr>
-                    <tr>
-                      <td class="font-mono font-bold">
-                        AGENDA-2026-BUDGET — 2026 Fiscal Year HOA Aidat &amp; Thermal Maintenance Tariff
-                      </td>
-                      <td>Law 634 KMK Art. 20 &amp; Art. 31/4 (5% Proxy Representation Cap)</td>
-                      <td class="font-mono">Ratified · 1/10,800 Arsa Payı Weighted</td>
-                      <td class="text-right font-mono">RATIFIED (KABUL)</td>
-                    </tr>
+                    {agendaItems.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} class="text-slate-400">
+                          No HOA General Assembly agenda items configured in PostgreSQL (<code>hoa_assembly_agenda_item</code>).
+                        </td>
+                      </tr>
+                    ) : (
+                      agendaItems.map((item) => (
+                        <tr key={item.agendaCode}>
+                          <td class="font-mono font-bold">
+                            {item.agendaCode} — {item.resolutionTitle}
+                          </td>
+                          <td>Law 634 KMK Art. 31 Statutory Governance</td>
+                          <td class="font-mono">{item.quorumRequirement}</td>
+                          <td class="text-right font-mono">{item.resolutionStatus}</td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -929,7 +801,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                   <span class="key-icon font-mono">BLE</span>
                 </div>
                 <div class="key-details">
-                  <span class="key-resort-tag">NARVEN THERMAL TOWN · VIP ACCESS CREDENTIAL</span>
+                  <span class="key-resort-tag">PANOPTESH HOSPITALITY · VIP ACCESS CREDENTIAL</span>
                   {' · '}
                   <span class="assigned-unit font-bold">{effectiveRoom}</span>
                   {' · '}
@@ -1219,7 +1091,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
 
                   <div class="aidat-progress-wrap">
                     <div class="aidat-progress-bar">
-                      <div class="aidat-progress-fill" style="width: 58%;" />
+                      <div class="aidat-progress-fill" style={`width: ${Number(aidatLedger.annualDuesDueTry || 0) > 0 ? Math.min(100, Math.round((Number(aidatLedger.paidDuesTry || 0) / Number(aidatLedger.annualDuesDueTry || 1)) * 100)) : 0}%;`} />
                     </div>
                     <span class="aidat-progress-caption font-mono">
                       Paid: {aidatLedger.paidDuesTry} TRY / Assessed: {aidatLedger.annualDuesDueTry} TRY
@@ -1251,7 +1123,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     type="button"
                     data-action="superapp-aidat-mahsup"
                     data-owner-id={effectiveOwnerId}
-                    data-gross="70000.00"
+                    data-gross={effectiveOwnerGrossShareTry}
                     data-aidat={aidatLedger.remainingBalanceTry}
                     class="btn btn-owner-action"
                   >

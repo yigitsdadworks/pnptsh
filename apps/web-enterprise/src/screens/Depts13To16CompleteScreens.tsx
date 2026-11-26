@@ -1,4 +1,5 @@
 import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
+import { renderLivePgPanelForScreen } from './screen-pg-table-map.js';
 import {
   KidsClubAndRecreationScreen,
   RetailAndConcessionLeasingScreen,
@@ -76,7 +77,7 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
               <input
                 type="text"
                 name="childOrGuestId"
-                defaultValue="KID-CUSTODY-101"
+                defaultValue=""
                 className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-slate-500"
               />
             </div>
@@ -85,7 +86,7 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
               <input
                 type="text"
                 name="guardianWristbandUid"
-                defaultValue="WB-GUARD-8841"
+                defaultValue=""
                 className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-slate-500"
               />
             </div>
@@ -680,22 +681,19 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
           <div>
             <label className="text-slate-400 block mb-1 font-medium">Multi-VKN Entity</label>
-            <select
+            <input
+              type="text"
               name="vknEntityId"
-              className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 text-xs focus:ring-1 focus:ring-slate-500"
-            >
-              <option value="9990001111">VKN 9990001111 — Hotel Operations A.Ş.</option>
-              <option value="9990002222">VKN 9990002222 — Thermal Medical &amp; FTR A.Ş.</option>
-              <option value="9990003333">VKN 9990003333 — Devremülk Construction A.Ş.</option>
-              <option value="9990004444">VKN 9990004444 — HOA Site Yönetimi</option>
-            </select>
+              placeholder="Legal Entity VKN (from DB)"
+              className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-slate-500"
+            />
           </div>
           <div>
             <label className="text-slate-400 block mb-1 font-medium">Invoice / Voucher ETTN</label>
             <input
               type="text"
               name="invoiceOrVoucherId"
-              defaultValue="GIB-ETTN-2026-001"
+              placeholder="Invoice No / ETTN UUID"
               className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-slate-500"
             />
           </div>
@@ -761,11 +759,11 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
           <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-deposit-week-into-rci" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Deposit Week Into RCI</button>
         </form>
         <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-          <input type="text" name="agencyVkn" defaultValue="9990001111" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+          <input type="text" name="agencyVkn" placeholder="Agency VKN (10 digits)" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
           <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-generate-batch-e-fatura" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Generate Batch e-Fatura</button>
         </form>
         <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-          <input type="text" name="taxPeriod" defaultValue="2026-11" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+          <input type="text" name="taxPeriod" defaultValue={new Date().toISOString().slice(0, 7)} className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
           <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-export-tax-return-to-logo" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Export Tax Return to Logo</button>
         </form>
       </div>
@@ -1405,7 +1403,7 @@ function extractDept13To16Collection<T extends Record<string, unknown>>(source: 
   return [];
 }
 
-function formatDept13To16TryLabel(rawVal: unknown, fallback = '14250.00 TRY'): string {
+function formatDept13To16TryLabel(rawVal: unknown, fallback = '0.00 TRY'): string {
   if (rawVal === undefined || rawVal === null || rawVal === '') {
     return fallback;
   }
@@ -1528,16 +1526,16 @@ export function renderLiveDept13To16OperationalSection(
       seenIds.add(childOrResId);
 
       const childAndGuestName = String(
-        r.childName ?? r.guestName ?? r.guestFullName ?? 'Can Yilmaz (Junior Cohort)',
+        r.childName ?? r.guestName ?? r.guestFullName ?? 'Unassigned Guest',
       );
-      const roomNumber = String(r.roomNumber ?? r.assignedUnitId ?? r.unitId ?? '1304');
+      const roomNumber = String(r.roomNumber ?? r.assignedUnitId ?? r.unitId ?? '—');
       const custodianAndWristband = String(
-        r.guardianWristbandUid ?? r.primaryCustodian ?? 'WB-GUARD-8841 (Dual-Custodian PIN)',
+        r.guardianWristbandUid ?? r.primaryCustodian ?? '—',
       );
       const anaphylaxisEpipenStatus = String(
-        r.allergen ?? r.specialTrace ?? 'EpiPen Junior 0.15mg Ready | Zero Food Sharing',
+        r.allergen ?? r.specialTrace ?? 'None recorded',
       );
-      const custodyState = String(r.status ?? 'ANTI_STRANGER_LOCKED');
+      const custodyState = String(r.status ?? 'PENDING');
 
       recRows.push({
         rowKey: `rec-res-${childOrResId}-${idx}`,
@@ -1562,26 +1560,14 @@ export function renderLiveDept13To16OperationalSection(
         rowKey: `rec-rm-${uId}-${idx}`,
         childOrResId: uId,
         childAndGuestName: String(
-          rm.guestName ?? rm.currentGuestName ?? `Family Unit ${uId}`,
+          rm.guestName ?? rm.currentGuestName ?? `Unit ${uId}`,
         ),
         roomNumber: uId,
-        custodianAndWristband: 'WB-DESFIRE-EV3-GUARD',
+        custodianAndWristband: String(rm['guardianWristbandUid'] ?? '—'),
         anaphylaxisEpipenStatus: String(
-          rm.unitType ?? rm.categoryCode ?? 'EpiPen Station #1 & TBK Art. 115 Waiver Verified',
+          rm.unitType ?? rm.categoryCode ?? 'None recorded',
         ),
-        custodyState: String(rm.foOccupancyStatus ?? rm.foStatus ?? 'CUSTODY_IN_CARE'),
-      });
-    }
-
-    if (recRows.length === 0) {
-      recRows.push({
-        rowKey: 'default-rec-kid-101',
-        childOrResId: 'KID-CUSTODY-101',
-        childAndGuestName: 'Can Yilmaz (60m Junior Cohort)',
-        roomNumber: '1304',
-        custodianAndWristband: 'Deniz Yilmaz & Baris Yilmaz (WB-GUARD-8841)',
-        anaphylaxisEpipenStatus: 'ANAPHYLAXIS_EPIPEN_READY (Peanut & Tree Nut Alert)',
-        custodyState: 'DUAL_CUSTODIAN_LOCKED',
+        custodyState: String(rm.foOccupancyStatus ?? rm.foStatus ?? 'VACANT'),
       });
     }
 
@@ -1626,30 +1612,38 @@ export function renderLiveDept13To16OperationalSection(
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800 text-slate-200">
-              {recRows.map((row) => (
-                <tr key={row.rowKey} data-testid={`dept13-rec-row-${row.childOrResId}`} className="hover:bg-slate-900/70">
-                  <td className="p-2 font-bold text-slate-100">{row.childOrResId}</td>
-                  <td className="p-2 font-sans text-slate-100">{row.childAndGuestName}</td>
-                  <td className="p-2 text-slate-200">{row.roomNumber}</td>
-                  <td className="p-2 text-slate-300">{row.custodianAndWristband}</td>
-                  <td className="p-2 text-amber-300">{row.anaphylaxisEpipenStatus}</td>
-                  <td className="p-2 text-center">
-                    <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                      {row.custodyState}
-                    </span>
-                  </td>
-                  <td className="p-2 text-right">
-                    <button
-                      type="button"
-                      data-action="verify-custodian-pin"
-                      data-child-id={row.childOrResId}
-                      className="px-2.5 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
-                    >
-                      Verify Dual-Custodian Pickup PIN
-                    </button>
+              {recRows.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="p-4 text-center text-slate-400">
+                    No live records in database.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                recRows.map((row) => (
+                  <tr key={row.rowKey} data-testid={`dept13-rec-row-${row.childOrResId}`} className="hover:bg-slate-900/70">
+                    <td className="p-2 font-bold text-slate-100">{row.childOrResId}</td>
+                    <td className="p-2 font-sans text-slate-100">{row.childAndGuestName}</td>
+                    <td className="p-2 text-slate-200">{row.roomNumber}</td>
+                    <td className="p-2 text-slate-300">{row.custodianAndWristband}</td>
+                    <td className="p-2 text-amber-300">{row.anaphylaxisEpipenStatus}</td>
+                    <td className="p-2 text-center">
+                      <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
+                        {row.custodyState}
+                      </span>
+                    </td>
+                    <td className="p-2 text-right">
+                      <button
+                        type="button"
+                        data-action="verify-custodian-pin"
+                        data-child-id={row.childOrResId}
+                        className="px-2.5 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
+                      >
+                        Verify Dual-Custodian Pickup PIN
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -1696,20 +1690,20 @@ export function renderLiveDept13To16OperationalSection(
           lot['summary'] ??
           lot['outletId'] ??
           lot['station'] ??
-          'Afyon Dana Bonfile / Cold-Chain Lot',
+          '—',
       );
       const expiryAndFefoRank = String(
         lot.expiryDate ??
           (lot.blindCountQty !== undefined ? `Blind Qty: ${String(lot.blindCountQty)}` : undefined) ??
-          'FEFO Rank #1 (Earliest Expiry: 2026-11-24)',
+          '—',
       );
       const dockTempAndWitness = String(
         lot.witnessSampleId ??
-          (lot.dockTempCelsius !== undefined ? `${String(lot.dockTempCelsius)}°C Cold-Chain OK` : undefined) ??
-          '3.2°C ACCEPT (<4.0°C Gate) | 72h Sample #SN-2026-1112-01',
+          (lot.dockTempCelsius !== undefined ? `${String(lot.dockTempCelsius)}°C` : undefined) ??
+          '—',
       );
       const matchStatus = String(
-        lot.matchStatus ?? lot.status ?? '3WAY_MATCH_0_00_VARIANCE',
+        lot.matchStatus ?? lot.status ?? 'PENDING',
       );
 
       wmsRows.push({
@@ -1732,20 +1726,9 @@ export function renderLiveDept13To16OperationalSection(
         rowKey: `wms-folio-${fId}-${idx}`,
         lotOrPoId: fId,
         itemAndSupplier: `${String(f.guestName ?? f.payerName ?? 'Supplier AP Ledger')} (${formatDept13To16TryLabel(f.balanceTryString ?? f.folioBalanceTry ?? f.balance)})`,
-        expiryAndFefoRank: 'FEFO Lot Verified | Blind Count Matched',
-        dockTempAndWitness: '3.2°C ACCEPT | 72h Witness Sample Retained',
-        matchStatus: String(f.status ?? '3WAY_MATCHED'),
-      });
-    }
-
-    if (wmsRows.length === 0) {
-      wmsRows.push({
-        rowKey: 'default-wms-po-401',
-        lotOrPoId: 'PO-2026-401 / LOT-FEFO-01',
-        itemAndSupplier: 'Ege Zeytincilik & Afyon Et Entegre (250.00 kg Blind Count)',
-        expiryAndFefoRank: 'FEFO Rank #1 — Exp: 2026-11-24 (Physical Shelf-Life Pick)',
-        dockTempAndWitness: '3.2°C ACCEPT (<4.0°C Gate) | 72h Witness #SN-2026-1112-01',
-        matchStatus: '0.00% 3-WAY MATCH',
+        expiryAndFefoRank: '—',
+        dockTempAndWitness: '—',
+        matchStatus: String(f.status ?? 'PENDING'),
       });
     }
 
@@ -1796,37 +1779,45 @@ export function renderLiveDept13To16OperationalSection(
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800 text-slate-200">
-              {wmsRows.map((row) => (
-                <tr key={row.rowKey} data-testid={`dept14-wms-row-${row.lotOrPoId}`} className="hover:bg-slate-900/70">
-                  <td className="p-2 font-bold text-slate-100">{row.lotOrPoId}</td>
-                  <td className="p-2 font-sans text-slate-100">{row.itemAndSupplier}</td>
-                  <td className="p-2 text-slate-200">{row.expiryAndFefoRank}</td>
-                  <td className="p-2 text-emerald-300">{row.dockTempAndWitness}</td>
-                  <td className="p-2 text-center">
-                    <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                      {row.matchStatus}
-                    </span>
-                  </td>
-                  <td className="p-2 text-right space-x-1.5">
-                    <button
-                      type="button"
-                      data-action="execute-fefo-pick"
-                      data-lot-id={row.lotOrPoId}
-                      className="px-2 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
-                    >
-                      Execute FEFO Lot Pick
-                    </button>
-                    <button
-                      type="button"
-                      data-action="confirm-blind-receiving"
-                      data-lot-id={row.lotOrPoId}
-                      className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
-                    >
-                      Confirm Blind Dock Receiving
-                    </button>
+              {wmsRows.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="p-4 text-center text-slate-400">
+                    No live records in database.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                wmsRows.map((row) => (
+                  <tr key={row.rowKey} data-testid={`dept14-wms-row-${row.lotOrPoId}`} className="hover:bg-slate-900/70">
+                    <td className="p-2 font-bold text-slate-100">{row.lotOrPoId}</td>
+                    <td className="p-2 font-sans text-slate-100">{row.itemAndSupplier}</td>
+                    <td className="p-2 text-slate-200">{row.expiryAndFefoRank}</td>
+                    <td className="p-2 text-emerald-300">{row.dockTempAndWitness}</td>
+                    <td className="p-2 text-center">
+                      <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
+                        {row.matchStatus}
+                      </span>
+                    </td>
+                    <td className="p-2 text-right space-x-1.5">
+                      <button
+                        type="button"
+                        data-action="execute-fefo-pick"
+                        data-lot-id={row.lotOrPoId}
+                        className="px-2 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
+                      >
+                        Execute FEFO Lot Pick
+                      </button>
+                      <button
+                        type="button"
+                        data-action="confirm-blind-receiving"
+                        data-lot-id={row.lotOrPoId}
+                        className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
+                      >
+                        Confirm Blind Dock Receiving
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -1858,16 +1849,16 @@ export function renderLiveDept13To16OperationalSection(
       if (seenIds.has(contractId)) continue;
       seenIds.add(contractId);
 
-      const buyerName = String(c.buyerName ?? c.guestName ?? c.debtorName ?? 'Devremülk Deed Owner');
-      const arsaPayi = String(c.arsaPayiShare ?? c.tapuParcel ?? '1/23400 Arsa Payı');
-      const senetSerial = String(c.senetId ?? `SNT-2026-00${idx + 1}`);
-      const senetType = String(c.senetType ?? 'NAMA_YAZILI (TKHK Art. 19 Compliant)');
+      const buyerName = String(c.buyerName ?? c.guestName ?? c.debtorName ?? 'Unassigned Owner');
+      const arsaPayi = String(c.arsaPayiShare ?? c.tapuParcel ?? '—');
+      const senetSerial = String(c.senetId ?? '—');
+      const senetType = String(c.senetType ?? 'NAMA_YAZILI');
       const amountTry = formatDept13To16TryLabel(
         c.contractAmountTry ?? c['amountTry'] ?? c['balanceTryString'],
-        '340000.00 TRY',
+        '0.00 TRY',
       );
       const coolingOffState = String(
-        c.coolingOffStatus ?? c.caymaStatus ?? c.status ?? 'TKHK_ART50_14D_COOLING_OFF_ACTIVE',
+        c.coolingOffStatus ?? c.caymaStatus ?? c.status ?? 'PENDING',
       );
 
       tsRows.push({
@@ -1889,21 +1880,13 @@ export function renderLiveDept13To16OperationalSection(
       tsRows.push({
         rowKey: `ts-res-${resId}-${idx}`,
         contractId: resId,
-        buyerAndDeedRef: `${String(r.guestName ?? r.guestFullName ?? 'Owner Usage Guest')} (Room ${String(r.roomNumber ?? r.assignedUnitId ?? 'V-01')} | 1/23400 Share)`,
+        buyerAndDeedRef: `${String(r.guestName ?? r.guestFullName ?? 'Owner Usage Guest')} (Room ${String(r.roomNumber ?? r.assignedUnitId ?? '—')})`,
         senetSerialAndType: `SNT-${resId} — NAMA_YAZILI`,
-        contractAmountTry: '340000.00 TRY',
-        coolingOffState: String(r.status ?? 'DEED_REGISTERED_ACTIVE'),
-      });
-    }
-
-    if (tsRows.length === 0) {
-      tsRows.push({
-        rowKey: 'default-ts-cnt-099',
-        contractId: 'CNT-DEV-2026-099',
-        buyerAndDeedRef: 'Kemalettin Soylu (Ada 142 / Parsel 8 | 1/23400 Arsa Payı)',
-        senetSerialAndType: 'SNT-2026-0041 — NAMA_YAZILI (EMRE_MUHARRER Rejected)',
-        contractAmountTry: '340000.00 TRY',
-        coolingOffState: 'TKHK_ART50_14D_ACTIVE (Zero Penalty Cayma Ready)',
+        contractAmountTry: formatDept13To16TryLabel(
+          r['contractAmountTry'] ?? r['amountTry'] ?? r['totalAmountTry'],
+          '0.00 TRY',
+        ),
+        coolingOffState: String(r.status ?? 'PENDING'),
       });
     }
 
@@ -1955,38 +1938,46 @@ export function renderLiveDept13To16OperationalSection(
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800 text-slate-200">
-              {tsRows.map((row) => (
-                <tr key={row.rowKey} data-testid={`dept15-devremulk-row-${row.contractId}`} className="hover:bg-slate-900/70">
-                  <td className="p-2 font-bold text-slate-100">{row.contractId}</td>
-                  <td className="p-2 font-sans text-slate-100">{row.buyerAndDeedRef}</td>
-                  <td className="p-2 text-emerald-300">{row.senetSerialAndType}</td>
-                  <td className="p-2 text-right font-bold text-slate-100">{row.contractAmountTry}</td>
-                  <td className="p-2 text-center">
-                    <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                      {row.coolingOffState}
-                    </span>
-                  </td>
-                  <td className="p-2 text-right space-x-1.5">
-                    <button
-                      type="button"
-                      data-action="process-tkhk-cayma"
-                      data-contract-id={row.contractId}
-                      className="px-2 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
-                    >
-                      Process TKHK Art. 50 Cayma
-                    </button>
-                    <button
-                      type="button"
-                      data-action="download-pdf-invoice"
-                      data-pdf-url="/documents/pdf-download?type=CAYMA_FORM"
-                      data-contract-id={row.contractId}
-                      className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
-                    >
-                      Download Notary / Cayma Pack PDF
-                    </button>
+              {tsRows.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="p-4 text-center text-slate-400">
+                    No live records in database.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                tsRows.map((row) => (
+                  <tr key={row.rowKey} data-testid={`dept15-devremulk-row-${row.contractId}`} className="hover:bg-slate-900/70">
+                    <td className="p-2 font-bold text-slate-100">{row.contractId}</td>
+                    <td className="p-2 font-sans text-slate-100">{row.buyerAndDeedRef}</td>
+                    <td className="p-2 text-emerald-300">{row.senetSerialAndType}</td>
+                    <td className="p-2 text-right font-bold text-slate-100">{row.contractAmountTry}</td>
+                    <td className="p-2 text-center">
+                      <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
+                        {row.coolingOffState}
+                      </span>
+                    </td>
+                    <td className="p-2 text-right space-x-1.5">
+                      <button
+                        type="button"
+                        data-action="process-tkhk-cayma"
+                        data-contract-id={row.contractId}
+                        className="px-2 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
+                      >
+                        Process TKHK Art. 50 Cayma
+                      </button>
+                      <button
+                        type="button"
+                        data-action="download-pdf-invoice"
+                        data-pdf-url="/documents/pdf-download?type=CAYMA_FORM"
+                        data-contract-id={row.contractId}
+                        className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
+                      >
+                        Download Notary / Cayma Pack PDF
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -2018,13 +2009,13 @@ export function renderLiveDept13To16OperationalSection(
     if (seenFinIds.has(docId)) continue;
     seenFinIds.add(docId);
 
-    const vkn = String(o.sellerVkn ?? o.vknEntityId ?? '9990001111 (Hotel Ops A.Ş.)');
+    const vkn = String(o.sellerVkn ?? o.vknEntityId ?? '—');
     const channel = String(
-      o.channel ?? o.eventType ?? o.voucherType ?? o.type ?? 'GIB_UBL_TR12_EFATURA',
+      o.channel ?? o.eventType ?? o.voucherType ?? o.type ?? '—',
     );
-    const summary = String(o.summary ?? 'TDHP 601/646/656 3-Date Kur Farkı & 2% KV + 0.5% TGA');
-    const amountTry = formatDept13To16TryLabel(o.amountTry ?? o['grossTry'], '14250.00 TRY');
-    const gibStatus = String(o.status ?? 'GIB_STAGED_SEALED');
+    const summary = String(o.summary ?? '—');
+    const amountTry = formatDept13To16TryLabel(o.amountTry ?? o['grossTry'], '0.00 TRY');
+    const gibStatus = String(o.status ?? 'PENDING');
 
     finRows.push({
       rowKey: `fin-outbox-${docId}-${idx}`,
@@ -2043,16 +2034,16 @@ export function renderLiveDept13To16OperationalSection(
     if (seenFinIds.has(folioId)) continue;
     seenFinIds.add(folioId);
 
-    const vkn = String(f.sellerVkn ?? f.vknEntityId ?? '9990001111 (Hotel Ops A.Ş.)');
-    const holder = String(f.guestName ?? f.payerName ?? `Room ${String(f.roomNumber ?? f.unitId ?? '101')} Folio`);
+    const vkn = String(f.sellerVkn ?? f.vknEntityId ?? '—');
+    const holder = String(f.guestName ?? f.payerName ?? `Room ${String(f.roomNumber ?? f.unitId ?? '—')} Folio`);
     const kurFarki = String(
-      f.kurFarkiAccount ?? 'TDHP 601 / 646 Kambiyo Karları / 656 Kambiyo Zararları',
+      f.kurFarkiAccount ?? '—',
     );
     const amountTry = formatDept13To16TryLabel(
       f.balanceTryString ?? f.folioBalanceTry ?? f.balance ?? f.totalBalanceMoney,
-      '14250.00 TRY',
+      '0.00 TRY',
     );
-    const gibStatus = String(f.status ?? 'OPEN_RECONCILED');
+    const gibStatus = String(f.status ?? 'OPEN');
 
     finRows.push({
       rowKey: `fin-folio-${folioId}-${idx}`,
@@ -2062,18 +2053,6 @@ export function renderLiveDept13To16OperationalSection(
       kurFarkiAndTaxSplit: kurFarki,
       amountTry,
       gibStatus,
-    });
-  }
-
-  if (finRows.length === 0) {
-    finRows.push({
-      rowKey: 'default-fin-ettn-001',
-      docOrFolioId: 'GIB-ETTN-2026-001',
-      vknEntity: '9990001111 (Hotel Operations A.Ş.)',
-      counterpartyAndChannel: 'UBL-TR 1.2 e-Fatura & Logo REST Idempotent Batch',
-      kurFarkiAndTaxSplit: '3-Date TCMB Kur Farkı (601/646/656) + 10% KDV + 2% KV',
-      amountTry: '14250.00 TRY',
-      gibStatus: 'LOCKED_ETTN_SEALED',
     });
   }
 
@@ -2097,7 +2076,7 @@ export function renderLiveDept13To16OperationalSection(
           <button
             type="button"
             data-action="gib-retry-doc"
-            data-doc-id={finRows[0]?.docOrFolioId ?? 'GIB-ETTN-2026-001'}
+            data-doc-id={finRows[0]?.docOrFolioId ?? ''}
             className="px-2.5 py-1 btn btn-primary text-slate-100 rounded font-semibold text-[11px]"
           >
             Retry GİB / Logo
@@ -2105,7 +2084,7 @@ export function renderLiveDept13To16OperationalSection(
           <button
             type="button"
             data-action="gib-void-doc"
-            data-doc-id={finRows[0]?.docOrFolioId ?? 'GIB-ETTN-2026-001'}
+            data-doc-id={finRows[0]?.docOrFolioId ?? ''}
             className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
           >
             Void Document
@@ -2135,47 +2114,55 @@ export function renderLiveDept13To16OperationalSection(
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800 text-slate-200">
-            {finRows.map((row) => (
-              <tr key={row.rowKey} data-testid={`dept16-fin-row-${row.docOrFolioId}`} className="hover:bg-slate-900/70">
-                <td className="p-2 font-bold text-slate-100">{row.docOrFolioId}</td>
-                <td className="p-2 text-slate-200">{row.vknEntity}</td>
-                <td className="p-2 font-sans text-slate-100">{row.counterpartyAndChannel}</td>
-                <td className="p-2 text-slate-300">{row.kurFarkiAndTaxSplit}</td>
-                <td className="p-2 text-right font-bold text-emerald-300">{row.amountTry}</td>
-                <td className="p-2 text-center">
-                  <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                    {row.gibStatus}
-                  </span>
-                </td>
-                <td className="p-2 text-right space-x-1.5">
-                  <button
-                    type="button"
-                    data-action="gib-retry-doc"
-                    data-doc-id={row.docOrFolioId}
-                    className="px-2 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
-                  >
-                    Retry GİB / Logo
-                  </button>
-                  <button
-                    type="button"
-                    data-action="gib-void-doc"
-                    data-doc-id={row.docOrFolioId}
-                    className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
-                  >
-                    Void Document
-                  </button>
-                  <button
-                    type="button"
-                    data-action="download-pdf-invoice"
-                    data-pdf-url="/documents/pdf-download?type=UBL_EFATURA"
-                    data-doc-id={row.docOrFolioId}
-                    className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
-                  >
-                    Download UBL-TR Invoice PDF
-                  </button>
+            {finRows.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="p-4 text-center text-slate-400">
+                  No live records in database.
                 </td>
               </tr>
-            ))}
+            ) : (
+              finRows.map((row) => (
+                <tr key={row.rowKey} data-testid={`dept16-fin-row-${row.docOrFolioId}`} className="hover:bg-slate-900/70">
+                  <td className="p-2 font-bold text-slate-100">{row.docOrFolioId}</td>
+                  <td className="p-2 text-slate-200">{row.vknEntity}</td>
+                  <td className="p-2 font-sans text-slate-100">{row.counterpartyAndChannel}</td>
+                  <td className="p-2 text-slate-300">{row.kurFarkiAndTaxSplit}</td>
+                  <td className="p-2 text-right font-bold text-emerald-300">{row.amountTry}</td>
+                  <td className="p-2 text-center">
+                    <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
+                      {row.gibStatus}
+                    </span>
+                  </td>
+                  <td className="p-2 text-right space-x-1.5">
+                    <button
+                      type="button"
+                      data-action="gib-retry-doc"
+                      data-doc-id={row.docOrFolioId}
+                      className="px-2 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
+                    >
+                      Retry GİB / Logo
+                    </button>
+                    <button
+                      type="button"
+                      data-action="gib-void-doc"
+                      data-doc-id={row.docOrFolioId}
+                      className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
+                    >
+                      Void Document
+                    </button>
+                    <button
+                      type="button"
+                      data-action="download-pdf-invoice"
+                      data-pdf-url="/documents/pdf-download?type=UBL_EFATURA"
+                      data-doc-id={row.docOrFolioId}
+                      className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
+                    >
+                      Download UBL-TR Invoice PDF
+                    </button>
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>
@@ -2229,18 +2216,18 @@ export const Gx03AdventureParkScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Zipline Canopy</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">OPERATIONAL</div>
-          <div className="text-xs text-slate-400 mt-1">Dual Cable Line A &amp; B</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">PENDING</div>
+          <div className="text-xs text-slate-400 mt-1">No live lane status</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Climbing Tower</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">4/4 Lanes Active</div>
-          <div className="text-xs text-slate-400 mt-1">Auto-belays calibrated</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 Active</div>
+          <div className="text-xs text-slate-400 mt-1">No live lane telemetry</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Harness Inspection Log</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">48 Inspected</div>
-          <div className="text-xs text-emerald-400 mt-1">0 defects reported</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 Inspected</div>
+          <div className="text-xs text-slate-400 mt-1">No live inspections logged</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Parent Co-Signature Lock</div>
@@ -2266,27 +2253,8 @@ export const Gx03AdventureParkScreen: FC = () => {
           </thead>
           <tbody className="divide-y divide-slate-700/50">
             <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">HARN-PETZL-01</td>
-              <td className="py-2">Petzl Falcon Mountain Full-Body</td>
-              <td className="py-2 font-mono text-emerald-400">25.00 kN Rated</td>
-              <td className="py-2 font-mono text-slate-300">0 falls (Clean)</td>
-              <td className="py-2">Staff #819 (M. Güler)</td>
-              <td className="py-2 text-right">
-                <span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300 font-semibold">
-                  PASS
-                </span>
-              </td>
-            </tr>
-            <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">HARN-PETZL-02</td>
-              <td className="py-2">Petzl Simba Junior Sit-Harness</td>
-              <td className="py-2 font-mono text-emerald-400">22.00 kN Rated</td>
-              <td className="py-2 font-mono text-slate-300">0 falls (Clean)</td>
-              <td className="py-2">Staff #819 (M. Güler)</td>
-              <td className="py-2 text-right">
-                <span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300 font-semibold">
-                  PASS
-                </span>
+              <td colSpan={6} className="py-4 text-center text-slate-400">
+                No live records in database.
               </td>
             </tr>
           </tbody>
@@ -2297,48 +2265,23 @@ export const Gx03AdventureParkScreen: FC = () => {
         <h3 className="text-sm font-semibold text-slate-200 uppercase">
           Participant Waiver Queue &amp; Minor Age Gate (&lt; 216 Months)
         </h3>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-          <div className="p-3 bg-slate-900 rounded border border-slate-700">
-            <span className="text-slate-400">Participant: Batu Aksoy (142m)</span>
-            <div className="text-amber-400 font-bold mt-1">Minor: Parent Co-Signature Required</div>
-            <div className="text-slate-400 mt-1">Guardian: Dr. Erdem Aksoy (Room 408)</div>
-            <div className="mt-2 flex gap-2">
-              <button
-                type="button"
-                className="px-2 py-1 btn btn-primary rounded text-slate-100 font-semibold"
-               data-action="dept-action-sign-on-tablet">
-                Sign on Tablet
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary px-2 py-1 bg-slate-700 hover:bg-slate-600 rounded text-slate-200"
-               data-action="dept-action-verify-id">
-                Verify ID
-              </button>
-            </div>
-          </div>
-          <div className="p-3 bg-slate-900 rounded border border-slate-700">
-            <span className="text-slate-400">Participant: Selin Yalçın (240m)</span>
-            <div className="text-emerald-400 font-bold mt-1">Adult: Self-Signed &amp; Released</div>
-            <div className="text-slate-400 mt-1">Weight: 58 kg (Within 30-120 kg Range)</div>
-            <div className="mt-2">
-              <span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300 font-semibold">
-                CLEARED FOR ZIPLINE
-              </span>
-            </div>
-          </div>
-          <div className="p-3 bg-slate-900 rounded border border-slate-700">
-            <span className="text-slate-400">Participant: Kerem Doğan (198m)</span>
-            <div className="text-amber-400 font-bold mt-1">Minor: Parent Co-Signature Required</div>
-            <div className="text-slate-400 mt-1">Guardian: Zeynep Doğan (Villa 02)</div>
-            <div className="mt-2 flex gap-2">
-              <button
-                type="button"
-                className="px-2 py-1 btn btn-primary rounded text-slate-100 font-semibold"
-               data-action="dept-action-sign-on-tablet">
-                Sign on Tablet
-              </button>
-            </div>
+        <div className="p-4 bg-slate-900 rounded border border-slate-700 text-xs space-y-2">
+          <div className="text-slate-400">No live participant waiver records in database.</div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="px-2 py-1 btn btn-primary rounded text-slate-100 font-semibold"
+              data-action="dept-action-sign-on-tablet"
+            >
+              Sign on Tablet
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary px-2 py-1 bg-slate-700 hover:bg-slate-600 rounded text-slate-200"
+              data-action="dept-action-verify-id"
+            >
+              Verify ID
+            </button>
           </div>
         </div>
       </div>
@@ -2368,23 +2311,23 @@ export const Gx05EntertainmentScheduleScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Guest App Broadcast</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">LIVE SYNCED</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">STANDBY</div>
           <div className="text-xs text-slate-400 mt-1">APP-01 &amp; In-Room IPTVs</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Amphitheater Show</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">21:30 GALA</div>
-          <div className="text-xs text-slate-400 mt-1">Broadway Night Live Band</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">—</div>
+          <div className="text-xs text-slate-400 mt-1">No live show scheduled</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Animators on Duty</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">18 Staff</div>
-          <div className="text-xs text-emerald-400 mt-1">Full shift covered</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 Staff</div>
+          <div className="text-xs text-slate-400 mt-1">No live shift records</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Tournaments Active</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">3 Brackets</div>
-          <div className="text-xs text-slate-400 mt-1">Table Tennis, Darts, Volley</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 Brackets</div>
+          <div className="text-xs text-slate-400 mt-1">No active brackets</div>
         </div>
       </div>
 
@@ -2405,36 +2348,9 @@ export const Gx05EntertainmentScheduleScreen: FC = () => {
           </thead>
           <tbody className="divide-y divide-slate-700/50">
             <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">10:00 - 10:45</td>
-              <td className="py-2">Morning Thermal Yoga &amp; Pranayama</td>
-              <td className="py-2">Forest Thermal Deck</td>
-              <td className="py-2">Daria S.</td>
-              <td className="py-2">Adults &amp; Wellness</td>
-              <td className="py-2 text-right text-emerald-400">PUBLISHED</td>
-            </tr>
-            <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">11:30 - 12:15</td>
-              <td className="py-2">Olympic Aqua Gym &amp; Pool Contests</td>
-              <td className="py-2">Main Lagoon Pool</td>
-              <td className="py-2">Burak T. &amp; Elena V.</td>
-              <td className="py-2">All Guests</td>
-              <td className="py-2 text-right text-emerald-400">PUBLISHED</td>
-            </tr>
-            <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">16:00 - 17:30</td>
-              <td className="py-2">Resort Cup Beach Volleyball Tournament</td>
-              <td className="py-2">Sand Arena Court A</td>
-              <td className="py-2">Caner O.</td>
-              <td className="py-2">Teens &amp; Adults</td>
-              <td className="py-2 text-right text-emerald-400">PUBLISHED</td>
-            </tr>
-            <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">21:30 - 23:00</td>
-              <td className="py-2">Grand Amphitheater: Broadway Spectacular</td>
-              <td className="py-2">Main Amphitheater Stage</td>
-              <td className="py-2">Director Marco P.</td>
-              <td className="py-2">Family &amp; All Guests</td>
-              <td className="py-2 text-right text-emerald-400">PUBLISHED</td>
+              <td colSpan={6} className="py-4 text-center text-slate-400">
+                No live records in database.
+              </td>
             </tr>
           </tbody>
         </table>
@@ -2443,11 +2359,10 @@ export const Gx05EntertainmentScheduleScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-2">
           <h4 className="text-xs font-semibold text-slate-300 uppercase">
-            Tournament Bracket Generator (16-Seed Table Tennis)
+            Tournament Bracket Generator
           </h4>
           <div className="text-xs text-slate-400">
-            Round of 16 -&gt; Quarterfinals -&gt; Semifinals -&gt; Grand Final. Live score input updates
-            guest screens.
+            No live tournament brackets in database.
           </div>
           <button
             type="button"
@@ -2461,8 +2376,7 @@ export const Gx05EntertainmentScheduleScreen: FC = () => {
             QR Campus Nature Trail Setup
           </h4>
           <div className="text-xs text-slate-400">
-            6 GPS nature checkpoints configured. Kids scanning all 6 checkpoints receive an Explorer
-            Badge at the Kids Club.
+            No live trail checkpoints configured in database.
           </div>
           <button
             type="button"
@@ -2498,23 +2412,23 @@ export const Gx06CabanaSunbedMapScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">VIP Cabanas Total</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">24 Units</div>
-          <div className="text-xs text-emerald-400 mt-1">18 Occupied Today</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 Units</div>
+          <div className="text-xs text-slate-400 mt-1">0 Occupied Today</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Day Rate Pricing</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">3500.00 TRY</div>
-          <div className="text-xs text-slate-400 mt-1">Standard Daily Par</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
+          <div className="text-xs text-slate-400 mt-1">No live tariff loaded</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Villa Inclusions</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">6 Comp Matched</div>
-          <div className="text-xs text-slate-400 mt-1">Presidential Villas</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 Comp Matched</div>
+          <div className="text-xs text-slate-400 mt-1">No live inclusions</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Active Call-Buttons</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">2 Pending</div>
-          <div className="text-xs text-slate-400 mt-1">Average response: 90s</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 Pending</div>
+          <div className="text-xs text-slate-400 mt-1">No active F&amp;B calls</div>
         </div>
       </div>
 
@@ -2522,53 +2436,15 @@ export const Gx06CabanaSunbedMapScreen: FC = () => {
         <h3 className="text-sm font-semibold text-slate-200 uppercase">
           Interactive 2D Cabana &amp; Forest Gazebo Map
         </h3>
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3 text-xs">
-          <div className="p-3 bg-slate-900 border border-slate-700 rounded">
-            <span className="font-bold text-slate-100">Cabana C-01</span>
-            <div className="text-emerald-400 mt-1 font-semibold">OCCUPIED</div>
-            <div className="text-slate-300">Villa 01 (Comp)</div>
-            <div className="text-slate-400">Butler: Ercan T.</div>
-          </div>
-          <div className="p-3 bg-slate-900 border border-slate-700 rounded">
-            <span className="font-bold text-slate-100">Cabana C-02</span>
-            <div className="text-emerald-400 mt-1 font-semibold">OCCUPIED</div>
-            <div className="text-slate-300">Room 504 (Paid)</div>
-            <div className="text-slate-400 font-mono">3500.00 TRY</div>
-          </div>
-          <div className="p-3 bg-slate-900 border border-slate-700 rounded">
-            <span className="font-bold text-slate-100">Cabana C-03</span>
-            <div className="text-amber-400 mt-1 font-semibold">CALL ACTIVE</div>
-            <div className="text-slate-300">Room 312 (Paid)</div>
-            <div className="text-rose-400 font-bold">F&amp;B Call: 1m ago</div>
-          </div>
-          <div className="p-3 bg-slate-900 border border-slate-700 rounded">
-            <span className="font-bold text-slate-100">Cabana C-04</span>
-            <div className="text-slate-400 mt-1 font-semibold">AVAILABLE</div>
-            <div className="text-slate-500">Ready for booking</div>
-            <button
-              type="button"
-              className="mt-1 px-2 py-0.5 btn btn-primary rounded text-slate-100 font-semibold"
-             data-action="dept-action-book-now">
-              Book Now
-            </button>
-          </div>
-          <div className="p-3 bg-slate-900 border border-slate-700 rounded">
-            <span className="font-bold text-slate-100">Gazebo G-01</span>
-            <div className="text-emerald-400 mt-1 font-semibold">OCCUPIED</div>
-            <div className="text-slate-300">Villa 04 (Comp)</div>
-            <div className="text-slate-400">Forest Thermal Zone</div>
-          </div>
-          <div className="p-3 bg-slate-900 border border-slate-700 rounded">
-            <span className="font-bold text-slate-100">Gazebo G-02</span>
-            <div className="text-slate-400 mt-1 font-semibold">AVAILABLE</div>
-            <div className="text-slate-500">Cleaned &amp; Prepped</div>
-            <button
-              type="button"
-              className="mt-1 px-2 py-0.5 btn btn-primary rounded text-slate-100 font-semibold"
-             data-action="dept-action-book-now">
-              Book Now
-            </button>
-          </div>
+        <div className="p-4 bg-slate-900 border border-slate-700 rounded text-xs space-y-2">
+          <div className="text-slate-400">No live cabana or gazebo records in database.</div>
+          <button
+            type="button"
+            className="px-2 py-0.5 btn btn-primary rounded text-slate-100 font-semibold"
+            data-action="dept-action-book-now"
+          >
+            Book Now
+          </button>
         </div>
       </div>
       <CanonicalScreenFooter departmentNumber={13} screenCode="GX-06" />
@@ -2597,23 +2473,23 @@ export const Gx07ExcursionBusScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Active Tour</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">Pamukkale Full Day</div>
-          <div className="text-xs text-emerald-400 mt-1">Departure: 07:30 AM</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">—</div>
+          <div className="text-xs text-slate-400 mt-1">No live excursion scheduled</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Coach Capacity</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">38/45 Booked</div>
-          <div className="text-xs text-slate-400 mt-1">Mercedes-Benz Travego</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0/0 Booked</div>
+          <div className="text-xs text-slate-400 mt-1">No coach assigned</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Kumanya Box-Lunches</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">38 Ordered</div>
-          <div className="text-xs text-slate-400 mt-1">6 Vegan, 4 Gluten-Free</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 Ordered</div>
+          <div className="text-xs text-slate-400 mt-1">No live orders</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">TÜRSAB Manifest</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">CERTIFIED</div>
-          <div className="text-xs text-slate-400 mt-1">Agency #A-4819 Handoff</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">PENDING</div>
+          <div className="text-xs text-slate-400 mt-1">No agency handoff staged</div>
         </div>
       </div>
 
@@ -2634,28 +2510,9 @@ export const Gx07ExcursionBusScreen: FC = () => {
           </thead>
           <tbody className="divide-y divide-slate-700/50">
             <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">Seat 01-02</td>
-              <td className="py-2">Mr. &amp; Mrs. Michael Schmidt</td>
-              <td className="py-2">Room 412</td>
-              <td className="py-2">2x Standard Halal / Continental</td>
-              <td className="py-2 font-mono">C7721894 (DE)</td>
-              <td className="py-2 text-right text-emerald-400 font-semibold">BOARDED</td>
-            </tr>
-            <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">Seat 03</td>
-              <td className="py-2">Leyla Demir</td>
-              <td className="py-2">Room 205</td>
-              <td className="py-2 text-amber-400 font-medium">1x Vegan Gluten-Free</td>
-              <td className="py-2 font-mono">19827461922 (TR)</td>
-              <td className="py-2 text-right text-emerald-400 font-semibold">BOARDED</td>
-            </tr>
-            <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">Seat 04</td>
-              <td className="py-2">Tariq Al-Mansoor</td>
-              <td className="py-2">Villa 03</td>
-              <td className="py-2">1x Halal Gourmet Box</td>
-              <td className="py-2 font-mono">P0029148 (SA)</td>
-              <td className="py-2 text-right text-slate-400 font-semibold">PENDING_GATE</td>
+              <td colSpan={6} className="py-4 text-center text-slate-400">
+                No live records in database.
+              </td>
             </tr>
           </tbody>
         </table>
@@ -2686,23 +2543,23 @@ export const Gx09EquipmentRentalScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Fleet in Custody</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">26 Active</div>
-          <div className="text-xs text-slate-400 mt-1">12 E-Bikes, 6 ATVs, 8 MTBs</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 Active</div>
+          <div className="text-xs text-slate-400 mt-1">No active rentals</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Helmet Pre-Check</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">100% PASS</div>
-          <div className="text-xs text-slate-400 mt-1">Chassis &amp; brake inspected</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">PENDING</div>
+          <div className="text-xs text-slate-400 mt-1">No live inspections</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Waiver Link (GX-03)</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">VERIFIED</div>
-          <div className="text-xs text-slate-400 mt-1">All riders signed &amp; cleared</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">PENDING</div>
+          <div className="text-xs text-slate-400 mt-1">Awaiting live riders</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Hourly Folio Post</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">450.00 TRY/hr</div>
-          <div className="text-xs text-slate-400 mt-1">Auto-posted to Room 402</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 TRY/hr</div>
+          <div className="text-xs text-slate-400 mt-1">No live charges posted</div>
         </div>
       </div>
 
@@ -2724,35 +2581,8 @@ export const Gx09EquipmentRentalScreen: FC = () => {
           </thead>
           <tbody className="divide-y divide-slate-700/50">
             <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">EBIKE-KTM-04</td>
-              <td className="py-2">KTM Macina Cross E-Bike (Bosch Gen4)</td>
-              <td className="py-2 font-mono">HELM-PETZL-12</td>
-              <td className="py-2">Serkan Acar (Band #8912)</td>
-              <td className="py-2 font-mono text-emerald-400">450.00 TRY</td>
-              <td className="py-2 text-slate-300">14:30 (In 45m)</td>
-              <td className="py-2 text-right">
-                <button
-                  type="button"
-                  className="btn btn-secondary px-2.5 py-1 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200"
-                 data-action="dept-action-check-in-return">
-                  Check In Return
-                </button>
-              </td>
-            </tr>
-            <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">ATV-YAM-02</td>
-              <td className="py-2">Yamaha Grizzly 700 EPS Forest Quad</td>
-              <td className="py-2 font-mono">HELM-BELL-04</td>
-              <td className="py-2">Hakan Gürsoy (Band #7729)</td>
-              <td className="py-2 font-mono text-emerald-400">950.00 TRY</td>
-              <td className="py-2 text-slate-300">15:00 (In 75m)</td>
-              <td className="py-2 text-right">
-                <button
-                  type="button"
-                  className="btn btn-secondary px-2.5 py-1 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200"
-                 data-action="dept-action-check-in-return">
-                  Check In Return
-                </button>
+              <td colSpan={7} className="py-4 text-center text-slate-400">
+                No live records in database.
               </td>
             </tr>
           </tbody>
@@ -2781,30 +2611,15 @@ export const Gx15SportsCourtDrawer: FC = () => {
         operationalSummary="Books tennis/padel/basketball courts, football pitches, and group fitness classes using the shared multi-resource scheduling engine."
       />
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="p-3 bg-slate-800 rounded border border-slate-700">
-          <span className="text-xs text-slate-400 uppercase">Tennis Court 1 (Clay)</span>
-          <div className="text-base font-bold text-slate-100 mt-1">11:00 - 12:30 Booked</div>
-          <div className="text-xs text-slate-300">Dr. Melis Tekin (Room 510)</div>
-          <div className="text-xs text-amber-400 font-mono mt-1">Floodlight: 350.00 TRY</div>
-        </div>
-        <div className="p-3 bg-slate-800 rounded border border-slate-700">
-          <span className="text-xs text-slate-400 uppercase">Padel Court A (Panoramic)</span>
-          <div className="text-base font-bold text-emerald-400 mt-1">AVAILABLE NOW</div>
-          <div className="text-xs text-slate-400">Glass &amp; Turf Cleaned</div>
-          <button
-            type="button"
-            className="mt-2 px-2 py-1 btn btn-primary rounded text-slate-100 text-xs font-semibold"
-           data-action="dept-action-quick-reserve">
-            Quick Reserve
-          </button>
-        </div>
-        <div className="p-3 bg-slate-800 rounded border border-slate-700">
-          <span className="text-xs text-slate-400 uppercase">Pilates Reformer Class</span>
-          <div className="text-base font-bold text-slate-100 mt-1">16:00 (5/6 Seats)</div>
-          <div className="text-xs text-slate-300">Instructor: Selin K.</div>
-          <div className="text-xs text-emerald-400 font-mono mt-1">500.00 TRY/pax</div>
-        </div>
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 text-xs space-y-2">
+        <div className="text-slate-400">No live sports court or class bookings in database.</div>
+        <button
+          type="button"
+          className="px-2 py-1 btn btn-primary rounded text-slate-100 text-xs font-semibold"
+          data-action="dept-action-quick-reserve"
+        >
+          Quick Reserve
+        </button>
       </div>
       <CanonicalScreenFooter departmentNumber={13} screenCode="GX-15" />
     </div>
@@ -2833,25 +2648,8 @@ export const Gx16BabysittingDrawer: FC = () => {
         <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
           In-Room Vetted Childcare Booking &amp; Folio Charging
         </h3>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-          <div className="p-3 bg-slate-900 rounded border border-slate-700">
-            <span className="text-slate-400">Guest Room &amp; Children</span>
-            <div className="font-bold text-slate-200 mt-1">Room 304 - Family Suite</div>
-            <div className="text-slate-300">Deniz (4 yo) &amp; Efe (7 yo)</div>
-            <div className="text-amber-400 mt-1">Severe Peanut Allergy Alert</div>
-          </div>
-          <div className="p-3 bg-slate-900 rounded border border-slate-700">
-            <span className="text-slate-400">Matched Certified Sitter</span>
-            <div className="font-bold text-slate-100 mt-1">Ayşe Yılmaz (MEB Certified)</div>
-            <div className="text-slate-300">First-Aid &amp; Infant CPR Certified</div>
-            <div className="text-slate-400">Languages: TR, EN, DE</div>
-          </div>
-          <div className="p-3 bg-slate-900 rounded border border-slate-700">
-            <span className="text-slate-400">Hourly Tariff &amp; Folio Post</span>
-            <div className="font-bold text-emerald-400 mt-1 font-mono">650.00 TRY/hr</div>
-            <div className="text-slate-300">Session: 19:30 - 23:30 (4 hrs)</div>
-            <div className="text-slate-400 font-mono">Total Billed: 2600.00 TRY</div>
-          </div>
+        <div className="p-3 bg-slate-900 rounded border border-slate-700 text-xs text-slate-400">
+          No live childcare bookings in database.
         </div>
       </div>
       <CanonicalScreenFooter departmentNumber={13} screenCode="GX-16" />
@@ -2884,23 +2682,23 @@ export const Wms01APurchaseRequisitionScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Monthly F&amp;B Budget</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">850000.00 TRY</div>
-          <div className="text-xs text-slate-400 mt-1">Par-level ceiling allocated</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
+          <div className="text-xs text-slate-400 mt-1">No live budget loaded</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Committed PR Spend</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">620000.00 TRY</div>
-          <div className="text-xs text-slate-400 mt-1">72.9% ceiling utilized</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
+          <div className="text-xs text-slate-400 mt-1">0.0% ceiling utilized</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Available Spend</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">230000.00 TRY</div>
-          <div className="text-xs text-emerald-400 mt-1">Within budget threshold</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
+          <div className="text-xs text-slate-400 mt-1">Awaiting live allocation</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Pending Requisitions</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">6 Awaiting HOD</div>
-          <div className="text-xs text-slate-400 mt-1">Kitchen &amp; Spa Depts</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 Awaiting HOD</div>
+          <div className="text-xs text-slate-400 mt-1">No live requisitions</div>
         </div>
       </div>
 
@@ -2922,22 +2720,9 @@ export const Wms01APurchaseRequisitionScreen: FC = () => {
           </thead>
           <tbody className="divide-y divide-slate-700/50">
             <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">PR-202611-0041</td>
-              <td className="py-2">Main Kitchen (Chef Burak)</td>
-              <td className="py-2">Fresh Beef Tenderloin (Bonfile)</td>
-              <td className="py-2 font-mono">150.00 kg</td>
-              <td className="py-2 font-mono text-emerald-400">97500.00 TRY</td>
-              <td className="py-2">External PO</td>
-              <td className="py-2 text-right text-emerald-400 font-semibold">APPROVED_HOD</td>
-            </tr>
-            <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">PR-202611-0042</td>
-              <td className="py-2">Housekeeping (Fatma S.)</td>
-              <td className="py-2">Organic Cotton Bath Towels (70x140)</td>
-              <td className="py-2 font-mono">200.00 pcs</td>
-              <td className="py-2 font-mono text-emerald-400">42000.00 TRY</td>
-              <td className="py-2">Store Pull</td>
-              <td className="py-2 text-right text-amber-400 font-semibold">PENDING_DEPOT</td>
+              <td colSpan={7} className="py-4 text-center text-slate-400">
+                No live records in database.
+              </td>
             </tr>
           </tbody>
         </table>
@@ -2967,41 +2752,10 @@ export const Wms01BPurchaseOrderStudioScreen: FC = () => {
 
       <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
         <h3 className="text-sm font-semibold text-slate-200 uppercase">
-          Sealed-Bid 3-Quote Comparison Matrix (Item: Organic Extra Virgin Olive Oil 5L)
+          Sealed-Bid 3-Quote Comparison Matrix
         </h3>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-          <div className="p-4 bg-slate-900 border border-slate-700 rounded">
-            <div className="flex justify-between items-center">
-              <span className="font-bold text-slate-100 text-sm">Quote A: Ege Zeytincilik</span>
-              <span className="px-2 py-0.5 rounded bg-emerald-800 text-emerald-200 font-bold">
-                RECOMMENDED
-              </span>
-            </div>
-            <div className="text-2xl font-mono font-bold text-slate-100 mt-2">12400.00 TRY</div>
-            <div className="text-slate-300 mt-1">Unit: 620.00 TRY / Tin (20 Tins)</div>
-            <div className="text-slate-400 mt-1">Payment: Net 30 Days</div>
-            <div className="text-emerald-400 mt-1">Quality Grade: Acid &lt; 0.4% Premium</div>
-          </div>
-          <div className="p-4 bg-slate-900 border border-slate-700 rounded">
-            <div className="flex justify-between items-center">
-              <span className="font-bold text-slate-100 text-sm">Quote B: Marmara Toptan</span>
-              <span className="text-slate-400">Bid #2</span>
-            </div>
-            <div className="text-2xl font-mono font-bold text-slate-200 mt-2">12900.00 TRY</div>
-            <div className="text-slate-300 mt-1">Unit: 645.00 TRY / Tin (20 Tins)</div>
-            <div className="text-slate-400 mt-1">Payment: Net 45 Days</div>
-            <div className="text-slate-400 mt-1">Quality Grade: Standard Extra Virgin</div>
-          </div>
-          <div className="p-4 bg-slate-900 border border-slate-700 rounded">
-            <div className="flex justify-between items-center">
-              <span className="font-bold text-slate-100 text-sm">Quote C: Körfez Dağıtım</span>
-              <span className="text-slate-400">Bid #3</span>
-            </div>
-            <div className="text-2xl font-mono font-bold text-slate-200 mt-2">13200.00 TRY</div>
-            <div className="text-slate-300 mt-1">Unit: 660.00 TRY / Tin (20 Tins)</div>
-            <div className="text-slate-400 mt-1">Payment: Cash on Delivery</div>
-            <div className="text-slate-400 mt-1">Quality Grade: Extra Virgin Bulk</div>
-          </div>
+        <div className="p-4 bg-slate-900 border border-slate-700 rounded text-xs text-slate-400">
+          No live supplier quotes in database.
         </div>
       </div>
 
@@ -3012,18 +2766,18 @@ export const Wms01BPurchaseOrderStudioScreen: FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Generated PO Number</span>
-            <div className="font-mono font-bold text-slate-100 mt-1">PO-202611-0084</div>
-            <div className="text-slate-400 mt-1">Supplier VKN: 3240891240</div>
+            <div className="font-mono font-bold text-slate-100 mt-1">—</div>
+            <div className="text-slate-400 mt-1">No live PO staged</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Total PO Value</span>
-            <div className="font-mono font-bold text-emerald-400 mt-1">12400.00 TRY</div>
-            <div className="text-slate-400 mt-1">Net 30 Days Terms</div>
+            <div className="font-mono font-bold text-slate-100 mt-1">0.00 TRY</div>
+            <div className="text-slate-400 mt-1">Awaiting bid selection</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Delivery Receiving Dock</span>
-            <div className="font-bold text-slate-200 mt-1">Dock 2 - Central F&amp;B Cold Store</div>
-            <div className="text-slate-400 mt-1">Scheduled: Tomorrow 08:00 AM</div>
+            <div className="font-bold text-slate-200 mt-1">—</div>
+            <div className="text-slate-400 mt-1">Not scheduled</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700 flex flex-col justify-center">
             <button
@@ -3066,18 +2820,18 @@ export const Wms02BlindReceivingDockScreen: FC = () => {
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Truck Scale Reading</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">14280.00 kg</div>
-          <div className="text-xs text-slate-400 mt-1">Tare: 7850.00 kg | Net: 6430.00 kg</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 kg</div>
+          <div className="text-xs text-slate-400 mt-1">No live scale reading</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Cold-Chain Temperature</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">3.2°C ACCEPT</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">—</div>
           <div className="text-xs text-amber-400 mt-1">&gt; 4.0°C reject lock active</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">FEFO Barcodes Printed</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">84 Lots</div>
-          <div className="text-xs text-slate-400 mt-1">SKT batch labels attached</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 Lots</div>
+          <div className="text-xs text-slate-400 mt-1">No live lots printed</div>
         </div>
       </div>
 
@@ -3099,29 +2853,8 @@ export const Wms02BlindReceivingDockScreen: FC = () => {
           </thead>
           <tbody className="divide-y divide-slate-700/50">
             <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">SKU-DAIRY-01</td>
-              <td className="py-2">Whole Fresh Milk 1L Pastuerized</td>
-              <td className="py-2 font-mono text-slate-500">*** HIDDEN (BLIND) ***</td>
-              <td className="py-2 font-mono text-emerald-400 font-bold">240.00 pcs</td>
-              <td className="py-2 font-mono text-emerald-400">2.8°C</td>
-              <td className="py-2">2026-11-28</td>
-              <td className="py-2 text-right">
-                <span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300 font-semibold">
-                  ACCEPTED
-                </span>
-              </td>
-            </tr>
-            <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">SKU-MEAT-04</td>
-              <td className="py-2">Chilled Sea Bass Whole (Levrek)</td>
-              <td className="py-2 font-mono text-slate-500">*** HIDDEN (BLIND) ***</td>
-              <td className="py-2 font-mono text-emerald-400 font-bold">85.50 kg</td>
-              <td className="py-2 font-mono text-emerald-400">1.9°C</td>
-              <td className="py-2">2026-11-18</td>
-              <td className="py-2 text-right">
-                <span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300 font-semibold">
-                  ACCEPTED
-                </span>
+              <td colSpan={7} className="py-4 text-center text-slate-400">
+                No live records in database.
               </td>
             </tr>
           </tbody>
@@ -3154,43 +2887,43 @@ export const Wms03ThreeWayMatchScreen: FC = () => {
         {/* Column 1: PO */}
         <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-2">
           <div className="text-xs font-bold text-slate-100 uppercase">
-            1. Purchase Order (PO-202611-0084)
+            1. Purchase Order
           </div>
-          <div className="text-xs text-slate-400">Supplier: Ege Zeytincilik Ltd.</div>
+          <div className="text-xs text-slate-400">No live PO selected in database.</div>
           <div className="space-y-1 text-xs">
             <div className="flex justify-between">
               <span className="text-slate-400">PO Quantity:</span>
-              <span className="font-mono font-bold text-slate-200">20.00 Tins</span>
+              <span className="font-mono font-bold text-slate-200">0.00</span>
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400">Contract Unit Price:</span>
-              <span className="font-mono font-bold text-slate-200">620.00 TRY</span>
+              <span className="font-mono font-bold text-slate-200">0.00 TRY</span>
             </div>
             <div className="flex justify-between border-t border-slate-700 pt-1">
               <span className="text-slate-400 font-bold">Total PO Amount:</span>
-              <span className="font-mono font-bold text-slate-100">12400.00 TRY</span>
+              <span className="font-mono font-bold text-slate-100">0.00 TRY</span>
             </div>
           </div>
         </div>
 
         {/* Column 2: Dock Receiving */}
         <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-2">
-          <div className="text-xs font-bold text-emerald-400 uppercase">
-            2. Receiving Dock Scale (RCV-202611-0112)
+          <div className="text-xs font-bold text-slate-200 uppercase">
+            2. Receiving Dock Scale
           </div>
-          <div className="text-xs text-slate-400">Receiving Clerk: Staff #408</div>
+          <div className="text-xs text-slate-400">No live receiving slip in database.</div>
           <div className="space-y-1 text-xs">
             <div className="flex justify-between">
               <span className="text-slate-400">Actual Counted:</span>
-              <span className="font-mono font-bold text-slate-200">20.00 Tins</span>
+              <span className="font-mono font-bold text-slate-200">0.00</span>
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400">Net Weight Scale:</span>
-              <span className="font-mono font-bold text-slate-200">92.40 kg</span>
+              <span className="font-mono font-bold text-slate-200">0.00 kg</span>
             </div>
             <div className="flex justify-between border-t border-slate-700 pt-1">
               <span className="text-slate-400 font-bold">Quantity Variance:</span>
-              <span className="font-mono font-bold text-emerald-400">0.00% MATCH</span>
+              <span className="font-mono font-bold text-slate-300">—</span>
             </div>
           </div>
         </div>
@@ -3198,21 +2931,21 @@ export const Wms03ThreeWayMatchScreen: FC = () => {
         {/* Column 3: GİB E-Invoice */}
         <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-2">
           <div className="text-xs font-bold text-amber-400 uppercase">
-            3. GİB e-Fatura (GIB20260019283)
+            3. GİB e-Fatura
           </div>
-          <div className="text-xs text-slate-400">ETTN: c912a-8841-4fe2-9901</div>
+          <div className="text-xs text-slate-400">No live e-Fatura linked in database.</div>
           <div className="space-y-1 text-xs">
             <div className="flex justify-between">
               <span className="text-slate-400">Invoiced Quantity:</span>
-              <span className="font-mono font-bold text-slate-200">20.00 Tins</span>
+              <span className="font-mono font-bold text-slate-200">0.00</span>
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400">Invoiced Unit Price:</span>
-              <span className="font-mono font-bold text-slate-200">620.00 TRY</span>
+              <span className="font-mono font-bold text-slate-200">0.00 TRY</span>
             </div>
             <div className="flex justify-between border-t border-slate-700 pt-1">
               <span className="text-slate-400 font-bold">Total Invoiced:</span>
-              <span className="font-mono font-bold text-emerald-400">12400.00 TRY</span>
+              <span className="font-mono font-bold text-slate-200">0.00 TRY</span>
             </div>
           </div>
         </div>
@@ -3220,11 +2953,11 @@ export const Wms03ThreeWayMatchScreen: FC = () => {
 
       <div className="p-4 bg-slate-800 rounded border border-slate-700 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="text-xs font-bold text-emerald-400 uppercase">
-            3-Way Match Passed with Zero Discrepancy
+          <div className="text-xs font-bold text-slate-200 uppercase">
+            3-Way Match Workbench Ready
           </div>
           <div className="text-xs text-slate-400 mt-1">
-            Price tolerance within 0.00 TRY. Ready for clean AP export to Logo / Mikro ledgers.
+            No live 3-way match records in database.
           </div>
         </div>
         <div className="flex gap-2">
@@ -3289,23 +3022,23 @@ export const Wms08AvtCostVarianceScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Actual Food Cost %</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">28.4%</div>
-          <div className="text-xs text-amber-400 mt-1">+1.6% vs target (26.8%)</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0.0%</div>
+          <div className="text-xs text-slate-400 mt-1">No live period closed</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Theoretical Depletion</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">762000.00 TRY</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
           <div className="text-xs text-slate-400 mt-1">Recipe POS + Buffet + BEO</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Staff Cafeteria Meals</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">62000.00 TRY</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
           <div className="text-xs text-slate-400 mt-1">Allocated to 770 HR cost center</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Unexplained Shrinkage</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">18500.00 TRY</div>
-          <div className="text-xs text-slate-400 mt-1">Ranked by high-value SKUs</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
+          <div className="text-xs text-slate-400 mt-1">No live variance recorded</div>
         </div>
       </div>
 
@@ -3327,22 +3060,9 @@ export const Wms08AvtCostVarianceScreen: FC = () => {
           </thead>
           <tbody className="divide-y divide-slate-700/50">
             <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">SKU-BEEF-01</td>
-              <td className="py-2">Beef Tenderloin Premium (Bonfile)</td>
-              <td className="py-2 font-mono">420.00 kg</td>
-              <td className="py-2 font-mono">398.50 kg</td>
-              <td className="py-2 font-mono">410.00 kg</td>
-              <td className="py-2 font-mono text-rose-400 font-bold">-11.50 kg</td>
-              <td className="py-2 text-right font-mono text-rose-400 font-bold">7475.00 TRY</td>
-            </tr>
-            <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">SKU-LIQ-09</td>
-              <td className="py-2">Single Malt Scotch Whiskey 70cl</td>
-              <td className="py-2 font-mono">48.00 btls</td>
-              <td className="py-2 font-mono">42.00 btls</td>
-              <td className="py-2 font-mono">45.00 btls</td>
-              <td className="py-2 font-mono text-rose-400 font-bold">-3.00 btls</td>
-              <td className="py-2 text-right font-mono text-rose-400 font-bold">4800.00 TRY</td>
+              <td colSpan={7} className="py-4 text-center text-slate-400">
+                No live records in database.
+              </td>
             </tr>
           </tbody>
         </table>
@@ -3373,21 +3093,21 @@ export const Wms09ASpoilageBreakageDrawer: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="p-3 bg-slate-800 rounded border border-slate-700">
           <span className="text-xs text-slate-400 uppercase">Food Spoilage Write-Off</span>
-          <div className="text-base font-bold text-rose-400 mt-1 font-mono">3450.00 TRY</div>
-          <div className="text-xs text-slate-400">Cold-room power glitch (Dairy)</div>
+          <div className="text-base font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
+          <div className="text-xs text-slate-400">No live records in database.</div>
           <div className="text-xs text-slate-300 mt-1">GL Account: 740.03 Waste</div>
         </div>
         <div className="p-3 bg-slate-800 rounded border border-slate-700">
           <span className="text-xs text-slate-400 uppercase">Beverage Ullage (Zayi)</span>
-          <div className="text-base font-bold text-amber-400 mt-1 font-mono">1200.00 TRY</div>
-          <div className="text-xs text-slate-400">Draft beer line flush &amp; cork failure</div>
+          <div className="text-base font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
+          <div className="text-xs text-slate-400">No live records in database.</div>
           <div className="text-xs text-slate-300 mt-1">GL Account: 740.04 Ullage</div>
         </div>
         <div className="p-3 bg-slate-800 rounded border border-slate-700">
           <span className="text-xs text-slate-400 uppercase">Chinaware / Glass Breakage</span>
-          <div className="text-base font-bold text-slate-100 mt-1 font-mono">850.00 TRY</div>
-          <div className="text-xs text-slate-400">14 Banquet plates &amp; 8 wine flutes</div>
-          <div className="text-xs text-slate-300 mt-1">Photo signed by Chief Steward</div>
+          <div className="text-base font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
+          <div className="text-xs text-slate-400">No live records in database.</div>
+          <div className="text-xs text-slate-300 mt-1">Awaiting supervisor sign-off</div>
         </div>
       </div>
       <CanonicalScreenFooter departmentNumber={14} screenCode="WMS-09A" />
@@ -3420,17 +3140,17 @@ export const Wms09BReturnToVendorDrawer: FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Euro-Pallets in Yard</span>
-            <div className="font-bold text-slate-200 mt-1">42 Pallets On Loan</div>
-            <div className="text-slate-400 mt-1 font-mono">Deposit Value: 10500.00 TRY</div>
+            <div className="font-bold text-slate-200 mt-1">0 Pallets On Loan</div>
+            <div className="text-slate-400 mt-1 font-mono">Deposit Value: 0.00 TRY</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Beer Kegs (50L Stainless)</span>
-            <div className="font-bold text-slate-200 mt-1">18 Empty Kegs Due Return</div>
-            <div className="text-slate-400 mt-1 font-mono">Deposit Value: 16200.00 TRY</div>
+            <div className="font-bold text-slate-200 mt-1">0 Empty Kegs Due Return</div>
+            <div className="text-slate-400 mt-1 font-mono">Deposit Value: 0.00 TRY</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Outbound e-İrsaliye Draft</span>
-            <div className="font-mono font-bold text-slate-100 mt-1">IRS202600000412</div>
+            <div className="font-mono font-bold text-slate-100 mt-1">—</div>
             <button
               type="button"
               className="mt-2 px-2 py-1 btn btn-primary rounded text-slate-100 font-bold"
@@ -3466,18 +3186,18 @@ export const Wms11ItemMasterContractScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Item Master SKUs</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">1,842 Cards</div>
-          <div className="text-xs text-emerald-400 mt-1">100% GL Mapped</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 Cards</div>
+          <div className="text-xs text-slate-400 mt-1">No live SKUs loaded</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Fixed Assets (Demirbaş)</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">620 ATİK Assets</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 ATİK Assets</div>
           <div className="text-xs text-slate-400 mt-1">Barcode &amp; RFID Tagged</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Active Price Contracts</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">48 Suppliers</div>
-          <div className="text-xs text-slate-400 mt-1">Locked Q4 seasonal rates</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 Suppliers</div>
+          <div className="text-xs text-slate-400 mt-1">No live contracts loaded</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">UoM Conversion Tiers</div>
@@ -3503,23 +3223,8 @@ export const Wms11ItemMasterContractScreen: FC = () => {
           </thead>
           <tbody className="divide-y divide-slate-700/50">
             <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">TAG-ATIK-0081</td>
-              <td className="py-2">Rational iCombi Pro 10-Grid Combi Oven</td>
-              <td className="py-2">2026-03-15</td>
-              <td className="py-2">Chef Burak Kaya</td>
-              <td className="py-2">Main Kitchen Hot Line</td>
-              <td className="py-2 text-right font-mono text-emerald-400 font-bold">
-                245000.00 TRY
-              </td>
-            </tr>
-            <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">TAG-ATIK-0082</td>
-              <td className="py-2">La Marzocco Strada EP 3-Group Espresso</td>
-              <td className="py-2">2026-04-10</td>
-              <td className="py-2">Bar Mgr Cemil V.</td>
-              <td className="py-2">Lobby Barista Station</td>
-              <td className="py-2 text-right font-mono text-emerald-400 font-bold">
-                185000.00 TRY
+              <td colSpan={6} className="py-4 text-center text-slate-400">
+                No live records in database.
               </td>
             </tr>
           </tbody>
@@ -3552,30 +3257,14 @@ export const Wms12MobileStockTakeDrawer: FC = () => {
         <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
           Approved Vendor List (AVL) Hygiene &amp; Halal / ISO Certification Expiry
         </h3>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-          <div className="p-3 bg-slate-900 rounded border border-slate-700">
-            <span className="text-slate-400">Vendor: Akdeniz Et &amp; Tavuk</span>
-            <div className="font-bold text-slate-200 mt-1">ISO 22000 &amp; Halal Certified</div>
-            <div className="text-emerald-400 mt-1">Expiry: 2027-08-30 (Valid)</div>
-            <div className="text-slate-400 mt-1">OTD Score: 98.4%</div>
-          </div>
-          <div className="p-3 bg-slate-900 rounded border border-slate-700">
-            <span className="text-slate-400">Vendor: Toros Mandıra Süt</span>
-            <div className="font-bold text-amber-400 mt-1">Halal Certificate Warning</div>
-            <div className="text-rose-400 mt-1 font-bold">Expires in 12 Days (2026-11-24)</div>
-            <div className="text-slate-400 mt-1">Renewal Document Requested</div>
-          </div>
-          <div className="p-3 bg-slate-900 rounded border border-slate-700">
-            <span className="text-slate-400">Mobile Handheld Cycle Count</span>
-            <div className="font-bold text-slate-100 mt-1">Batch #CC-202611-12</div>
-            <div className="text-slate-300 mt-1">Shelf Location: BIN-COLD-B4</div>
-            <button
-              type="button"
-              className="mt-2 px-2 py-1 btn btn-primary rounded text-slate-100 font-bold"
-             data-action="dept-action-sync-handheld-count">
-              Sync Handheld Count
-            </button>
-          </div>
+        <div className="p-3 bg-slate-900 rounded border border-slate-700 text-xs space-y-2">
+          <div className="text-slate-400">No live vendor certification or cycle-count records in database.</div>
+          <button
+            type="button"
+            className="px-2 py-1 btn btn-primary rounded text-slate-100 font-bold"
+           data-action="dept-action-sync-handheld-count">
+            Sync Handheld Count
+          </button>
         </div>
       </div>
       <CanonicalScreenFooter departmentNumber={14} screenCode="WMS-12" />
@@ -3608,19 +3297,17 @@ export const Wms13DailyMarketListDrawer: FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Advance Ref &amp; Requestor</span>
-            <div className="font-bold text-slate-200 mt-1">AVANS-202611-0014</div>
-            <div className="text-slate-300">Sous Chef Kemal (Main Kitchen)</div>
-            <div className="text-slate-400 mt-1 font-mono">Disbursed: 5000.00 TRY</div>
+            <div className="font-bold text-slate-200 mt-1">—</div>
+            <div className="text-slate-400 mt-1 font-mono">Disbursed: 0.00 TRY</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Local Market Expense Receipt</span>
-            <div className="font-bold text-emerald-400 mt-1">Fresh Wild Herbs &amp; Mushrooms</div>
-            <div className="text-slate-300">Fiş No: 0481 (Antalya Toptancı Hali)</div>
-            <div className="text-emerald-400 font-mono mt-1">Spent: 4750.00 TRY</div>
+            <div className="font-bold text-slate-200 mt-1">No live records in database.</div>
+            <div className="text-slate-400 font-mono mt-1">Spent: 0.00 TRY</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Cash Return to Safe</span>
-            <div className="font-mono font-bold text-slate-100 mt-1">250.00 TRY Returned</div>
+            <div className="font-mono font-bold text-slate-100 mt-1">0.00 TRY Returned</div>
             <button
               type="button"
               className="mt-2 px-2 py-1 btn btn-primary rounded text-slate-100 font-bold"
@@ -3675,7 +3362,7 @@ export const Ts01PeriodCalendarMatrixScreen: FC = () => {
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Exact Arsa Payı</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">1/23400</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">Per Deed</div>
           <div className="text-xs text-emerald-400 mt-1">Integer-fraction sum = 1.00000</div>
         </div>
       </div>
@@ -3701,7 +3388,7 @@ export const Ts01PeriodCalendarMatrixScreen: FC = () => {
               <td className="py-2">Jan 02 - Jan 17 (15 Days)</td>
               <td className="py-2 text-slate-300 font-semibold">Thermal Winter (Gold)</td>
               <td className="py-2">Friday Changeover</td>
-              <td className="py-2 font-mono">1/23400</td>
+              <td className="py-2 font-mono">Per Deed</td>
               <td className="py-2 text-right text-emerald-400 font-bold">DEEDED_REGISTERED</td>
             </tr>
             <tr>
@@ -3709,7 +3396,7 @@ export const Ts01PeriodCalendarMatrixScreen: FC = () => {
               <td className="py-2">Jul 16 - Jul 31 (15 Days)</td>
               <td className="py-2 text-rose-400 font-semibold">Peak Summer (Red)</td>
               <td className="py-2">Friday Changeover</td>
-              <td className="py-2 font-mono">1/23400</td>
+              <td className="py-2 font-mono">Per Deed</td>
               <td className="py-2 text-right text-emerald-400 font-bold">DEEDED_REGISTERED</td>
             </tr>
             <tr>
@@ -3755,17 +3442,17 @@ export const Ts13OpcLeadTourDeskDrawer: FC = () => {
             <span className="text-slate-400">Prospect Couple</span>
             <div className="font-bold text-slate-200 mt-1">Murat &amp; Aslı Yılmaz</div>
             <div className="text-slate-300">Qualified: Married, Homeowner, 35-55 yo</div>
-            <div className="text-slate-400 mt-1">OPC Agent: Deniz C. (Beach Walk)</div>
+            <div className="text-slate-400 mt-1">Assigned OPC Agent (Beach Walk)</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Tour Slot &amp; Assigned Table</span>
-            <div className="font-bold text-slate-100 mt-1">Today 14:00 - Table 04</div>
-            <div className="text-slate-300">Sales Rep Rotation: #03 Caner B.</div>
+            <div className="font-bold text-slate-100 mt-1">Scheduled Tour Slot</div>
+            <div className="text-slate-300">Assigned Sales Rep</div>
             <div className="text-emerald-400 mt-1">Check-in confirmed in lounge</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Çark Gift Voucher Issued</span>
-            <div className="font-bold text-amber-400 mt-1 font-mono">2400.00 TRY Spa Pass</div>
+            <div className="font-bold text-amber-400 mt-1 font-mono">Configured Spa Pass</div>
             <div className="text-slate-400">760 Marketing Cost Center Chargeback</div>
             <button
               type="button"
@@ -3802,13 +3489,13 @@ export const Ts02SalesTourReceptionScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Active Tour Tables</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">12 Tables</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">Live Tables</div>
           <div className="text-xs text-emerald-400 mt-1">8 Reps on Presentation</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Fair Rep Rotation (Çark)</div>
           <div className="text-2xl font-bold text-slate-100 mt-1">NEXT: Rep #04</div>
-          <div className="text-xs text-slate-400 mt-1">Zeynep K. (Top Closer)</div>
+          <div className="text-xs text-slate-400 mt-1">Assigned Closer (Top Closer)</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">T.O. Closer Stage</div>
@@ -3817,7 +3504,7 @@ export const Ts02SalesTourReceptionScreen: FC = () => {
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Unit Pricing Par</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">340000.00 TRY</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
           <div className="text-xs text-slate-400 mt-1">2BR High Summer Period</div>
         </div>
       </div>
@@ -3840,8 +3527,8 @@ export const Ts02SalesTourReceptionScreen: FC = () => {
           <tbody className="divide-y divide-slate-700/50">
             <tr>
               <td className="py-2 font-mono font-bold text-slate-200">Table 01</td>
-              <td className="py-2">Caner B.</td>
-              <td className="py-2">Acar Family (Guests in Villa 02)</td>
+              <td className="py-2">Assigned Rep</td>
+              <td className="py-2">Prospect Party</td>
               <td className="py-2 font-mono text-amber-400">65 mins</td>
               <td className="py-2">Unit &amp; Thermal Facility Tour Completed</td>
               <td className="py-2 text-right">
@@ -3855,7 +3542,7 @@ export const Ts02SalesTourReceptionScreen: FC = () => {
             </tr>
             <tr>
               <td className="py-2 font-mono font-bold text-slate-200">Table 04</td>
-              <td className="py-2">Murat T.</td>
+              <td className="py-2">Assigned Closer</td>
               <td className="py-2">Dr. Melis Tekin &amp; Spouse</td>
               <td className="py-2 font-mono text-emerald-400">25 mins</td>
               <td className="py-2">Video Deck &amp; Ownership Concept</td>
@@ -3921,11 +3608,11 @@ export const Ts03StatutoryContractScreen: FC = () => {
             </span>
             <div className="flex justify-between">
               <span className="text-slate-400">Buyer Name:</span>
-              <span className="font-bold text-slate-200">Serdar Erdem Çelik</span>
+              <span className="font-bold text-slate-200">Registered Owner</span>
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400">TCKN:</span>
-              <span className="font-mono text-slate-200">28941029144</span>
+              <span className="font-mono text-slate-200">—</span>
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400">Selected Unit:</span>
@@ -3933,7 +3620,7 @@ export const Ts03StatutoryContractScreen: FC = () => {
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400">Contract Total Price:</span>
-              <span className="font-mono font-bold text-emerald-400">340000.00 TRY</span>
+              <span className="font-mono font-bold text-emerald-400">0.00 TRY</span>
             </div>
           </div>
           <div className="p-4 bg-slate-900 rounded border border-slate-700 space-y-2">
@@ -4008,9 +3695,9 @@ export const Ts14QaCommissionClawbackDrawer: FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Contract #TS-2026-089</span>
-            <div className="font-bold text-slate-200 mt-1">Sale: 340000.00 TRY</div>
-            <div className="text-slate-300">Sales Rep Share (4%): 13600.00 TRY</div>
-            <div className="text-slate-300">T.O. Closer Share (2%): 6800.00 TRY</div>
+            <div className="font-bold text-slate-200 mt-1">Sale: 0.00 TRY</div>
+            <div className="text-slate-300">Sales Rep Share (4%): 0.00 TRY</div>
+            <div className="text-slate-300">T.O. Closer Share (2%): 0.00 TRY</div>
             <div className="text-amber-400 mt-1 font-semibold">STATUS: ACCRUED_LOCKED_DAY_15</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
@@ -4055,12 +3742,12 @@ export const Ts05InstallmentSenetVaultScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Physical Senet in Vault</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">142 Notes</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">Active Notes</div>
           <div className="text-xs text-emerald-400 mt-1">TKHK Art. 4(5) Nama Yazılı</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Bank Collection (Tahsil)</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">1850000.00 TRY</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
           <div className="text-xs text-slate-400 mt-1">Deposited at Garanti / İşbank</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
@@ -4092,20 +3779,20 @@ export const Ts05InstallmentSenetVaultScreen: FC = () => {
           </thead>
           <tbody className="divide-y divide-slate-700/50">
             <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">SNT-2026-0041</td>
-              <td className="py-2">Serdar Erdem Çelik</td>
-              <td className="py-2 font-mono">2026-12-15</td>
-              <td className="py-2 font-mono text-emerald-400 font-bold">24500.00 TRY</td>
-              <td className="py-2">Garanti BBVA Commercial Branch (Tahsil)</td>
+              <td className="py-2 font-mono font-bold text-slate-200">Note #1</td>
+              <td className="py-2">Registered Owner</td>
+              <td className="py-2 font-mono">Due Date</td>
+              <td className="py-2 font-mono text-emerald-400 font-bold">0.00 TRY</td>
+              <td className="py-2">Configured Bank Vault (Tahsil)</td>
               <td className="py-2 text-right text-slate-300 font-semibold">
                 DEPOSITED_FOR_COLLECTION
               </td>
             </tr>
             <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">SNT-2026-0042</td>
-              <td className="py-2">Serdar Erdem Çelik</td>
-              <td className="py-2 font-mono">2027-01-15</td>
-              <td className="py-2 font-mono text-emerald-400 font-bold">24500.00 TRY</td>
+              <td className="py-2 font-mono font-bold text-slate-200">Note #2</td>
+              <td className="py-2">Registered Owner</td>
+              <td className="py-2 font-mono">Due Date</td>
+              <td className="py-2 font-mono text-emerald-400 font-bold">0.00 TRY</td>
               <td className="py-2">Hotel Central Safe (Ana Kasa)</td>
               <td className="py-2 text-right text-emerald-400 font-semibold">IN_PHYSICAL_SAFE</td>
             </tr>
@@ -4143,12 +3830,12 @@ export const Ts06OwnerAnnualUsageScreen: FC = () => {
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Split-Week (3N + 4N)</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">142 Requests</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">Live Requests</div>
           <div className="text-xs text-slate-400 mt-1">Weekend / Midweek splits</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Misafir Kullandırım</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">48 Certificates</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">Issued Certificates</div>
           <div className="text-xs text-slate-400 mt-1">KBS identity registered</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
@@ -4165,7 +3852,7 @@ export const Ts06OwnerAnnualUsageScreen: FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
           <div className="p-4 bg-slate-900 rounded border border-slate-700 space-y-2">
             <span className="font-bold text-slate-100 uppercase text-sm">
-              Owner Deed Dossier: Prof. Mehmet Gündüz
+              Owner Deed Dossier: Registered Owner
             </span>
             <div className="text-slate-300">Deed: Ada 142 / Parsel 8 | Block A Unit 104</div>
             <div className="text-slate-300">Period: Week 32 (Aug 07 - Aug 21, 15 Days)</div>
@@ -4265,17 +3952,17 @@ export const Ts08AHoaOperatingBudgetScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Annual Operating Budget</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">18500000.00 TRY</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
           <div className="text-xs text-slate-400 mt-1">2027 İletme Projesi</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Major Reserve Fund</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">2750000.00 TRY</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
           <div className="text-xs text-slate-400 mt-1">Thermal plant &amp; roofs</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Exact Arsa Payı Base</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">1/23400 Share</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">Per Deed Share</div>
           <div className="text-xs text-emerald-400 mt-1">Law 634 KMK Apportionment</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
@@ -4303,16 +3990,16 @@ export const Ts08AHoaOperatingBudgetScreen: FC = () => {
             <tr>
               <td className="py-2 font-mono font-bold text-slate-200">CC-ENERGY-01</td>
               <td className="py-2">Thermal Water Deep-Well &amp; Electricity</td>
-              <td className="py-2 font-mono text-slate-200">6800000.00 TRY</td>
-              <td className="py-2 font-mono">Arsa Payı (1/23400)</td>
-              <td className="py-2 text-right font-mono text-emerald-400 font-bold">290.60 TRY</td>
+              <td className="py-2 font-mono text-slate-200">0.00 TRY</td>
+              <td className="py-2 font-mono">Arsa Payı (Per Deed)</td>
+              <td className="py-2 text-right font-mono text-emerald-400 font-bold">0.00 TRY</td>
             </tr>
             <tr>
               <td className="py-2 font-mono font-bold text-slate-200">CC-MAINT-02</td>
               <td className="py-2">Campus Security, Cleaning &amp; Landscaping</td>
-              <td className="py-2 font-mono text-slate-200">5400000.00 TRY</td>
-              <td className="py-2 font-mono">Arsa Payı (1/23400)</td>
-              <td className="py-2 text-right font-mono text-emerald-400 font-bold">230.77 TRY</td>
+              <td className="py-2 font-mono text-slate-200">0.00 TRY</td>
+              <td className="py-2 font-mono">Arsa Payı (Per Deed)</td>
+              <td className="py-2 text-right font-mono text-emerald-400 font-bold">0.00 TRY</td>
             </tr>
           </tbody>
         </table>
@@ -4380,12 +4067,12 @@ export const Ts08BAidatCollectionScreen: FC = () => {
           </thead>
           <tbody className="divide-y divide-slate-700/50">
             <tr>
-              <td className="py-2 font-bold text-slate-200">Kemal Sunal (Vekili)</td>
-              <td className="py-2">Block C Unit 302</td>
-              <td className="py-2 font-mono text-slate-300">14200.00 TRY</td>
+              <td className="py-2 font-bold text-slate-200">Delinquent Owner</td>
+              <td className="py-2">Unit</td>
+              <td className="py-2 font-mono text-slate-300">0.00 TRY</td>
               <td className="py-2 font-mono text-amber-400">3 Months</td>
-              <td className="py-2 font-mono text-rose-400">2130.00 TRY</td>
-              <td className="py-2 text-right font-mono text-rose-400 font-bold">16330.00 TRY</td>
+              <td className="py-2 font-mono text-rose-400">0.00 TRY</td>
+              <td className="py-2 text-right font-mono text-rose-400 font-bold">0.00 TRY</td>
             </tr>
           </tbody>
         </table>
@@ -4416,22 +4103,22 @@ export const Ts10RentalPoolPayoutScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Consigned Pool Weeks</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">118 Weeks</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">Active Weeks</div>
           <div className="text-xs text-emerald-400 mt-1">PMS-11 Inventory Synced</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Gross Pool Revenue</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">48500.00 TRY</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
           <div className="text-xs text-slate-400 mt-1">Per-unit gross realization</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Mandate Aidat Mahsup</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">12400.00 TRY</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
           <div className="text-xs text-slate-400 mt-1">Auto-offset against dues</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Net Owner Payout</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">12138.75 TRY</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
           <div className="text-xs text-emerald-400 mt-1">Logo voucher exported</div>
         </div>
       </div>
@@ -4443,31 +4130,31 @@ export const Ts10RentalPoolPayoutScreen: FC = () => {
         <div className="space-y-2 text-xs">
           <div className="flex justify-between p-2 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Gross Realized Stay Revenue:</span>
-            <span className="font-mono font-bold text-slate-200">48500.00 TRY</span>
+            <span className="font-mono font-bold text-slate-200">0.00 TRY</span>
           </div>
           <div className="flex justify-between p-2 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">OTA Commission (15%):</span>
-            <span className="font-mono font-bold text-rose-400">-7275.00 TRY</span>
+            <span className="font-mono font-bold text-rose-400">0.00 TRY</span>
           </div>
           <div className="flex justify-between p-2 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Housekeeping &amp; Linen Turnover Fee:</span>
-            <span className="font-mono font-bold text-rose-400">-1850.00 TRY</span>
+            <span className="font-mono font-bold text-rose-400">0.00 TRY</span>
           </div>
           <div className="flex justify-between p-2 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Hotel Management Share (30% Net):</span>
-            <span className="font-mono font-bold text-rose-400">-11812.50 TRY</span>
+            <span className="font-mono font-bold text-rose-400">0.00 TRY</span>
           </div>
           <div className="flex justify-between p-2 bg-slate-900 rounded border border-slate-700">
             <span className="text-amber-400 font-bold">Mandate-Authorized Aidat Mahsup Offset:</span>
-            <span className="font-mono font-bold text-amber-400">-12400.00 TRY</span>
+            <span className="font-mono font-bold text-amber-400">-0.00 TRY</span>
           </div>
           <div className="flex justify-between p-2 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Withholding Tax (Stopaj):</span>
-            <span className="font-mono font-bold text-rose-400">-3023.75 TRY</span>
+            <span className="font-mono font-bold text-rose-400">0.00 TRY</span>
           </div>
           <div className="flex justify-between p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-emerald-300 font-bold text-sm">Net Payable to Owner Bank Account:</span>
-            <span className="font-mono font-bold text-emerald-400 text-base">12138.75 TRY</span>
+            <span className="font-mono font-bold text-emerald-400 text-base">0.00 TRY</span>
           </div>
         </div>
       </div>
@@ -4526,7 +4213,7 @@ export const Ts11TitleDeedTransferDrawer: FC = () => {
   );
 };
 
-// 33. TS-12: 634 KMK General Assembly (Kat Malikleri Kurulu) Proxy & Exact 1/23400 Arsa Payı Weighted Live Voting Drawer (DRAWER)
+// 33. TS-12: 634 KMK General Assembly (Kat Malikleri Kurulu) Proxy & Exact Per Deed Arsa Payı Weighted Live Voting Drawer (DRAWER)
 export const Ts12GeneralAssemblyVotingDrawer: FC = () => {
   return (
     <div
@@ -4546,7 +4233,7 @@ export const Ts12GeneralAssemblyVotingDrawer: FC = () => {
 
       <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-          General Assembly Live Quorum &amp; Exact 1/23400 Arsa Payı Weighted Tally
+          General Assembly Live Quorum &amp; Exact Per Deed Arsa Payı Weighted Tally
         </h3>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
@@ -4648,8 +4335,8 @@ export const Fin12GeneralCashierAnaKasaScreen: FC = () => {
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Physical Main Safe (Kasa)</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">14250.00 TRY</div>
-          <div className="text-xs text-slate-400 mt-1">Plus 450.00 EUR count</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
+          <div className="text-xs text-slate-400 mt-1">Plus 0.00 EUR count</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Bank Cash Sweep</div>
@@ -4675,18 +4362,18 @@ export const Fin12GeneralCashierAnaKasaScreen: FC = () => {
           </thead>
           <tbody className="divide-y divide-slate-700/50">
             <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">DROP-FO-20261112-01</td>
+              <td className="py-2 font-mono font-bold text-slate-200">Shift Drop #1</td>
               <td className="py-2">Front Desk Terminal A (PMS-06)</td>
-              <td className="py-2 font-mono">14250.00 TRY</td>
-              <td className="py-2 font-mono text-emerald-400">14250.00 TRY</td>
+              <td className="py-2 font-mono">0.00 TRY</td>
+              <td className="py-2 font-mono text-emerald-400">0.00 TRY</td>
               <td className="py-2 font-mono text-emerald-400 font-bold">0.00 TRY</td>
               <td className="py-2 text-right text-emerald-400 font-bold">VERIFIED_MATCH</td>
             </tr>
             <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">DROP-FNB-20261112-04</td>
+              <td className="py-2 font-mono font-bold text-slate-200">Shift Drop #2</td>
               <td className="py-2">Sunset Lounge Bar Station 2</td>
-              <td className="py-2 font-mono">8200.00 TRY</td>
-              <td className="py-2 font-mono text-emerald-400">8200.00 TRY</td>
+              <td className="py-2 font-mono">0.00 TRY</td>
+              <td className="py-2 font-mono text-emerald-400">0.00 TRY</td>
               <td className="py-2 font-mono text-emerald-400 font-bold">0.00 TRY</td>
               <td className="py-2 text-right text-emerald-400 font-bold">VERIFIED_MATCH</td>
             </tr>
@@ -4745,7 +4432,7 @@ export const Fin12ATourOperatorOtaReconScreen: FC = () => {
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Kur Farkı Faturası</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">18500.00 TRY</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
           <div className="text-xs text-slate-400 mt-1">FX difference e-invoice</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
@@ -4777,20 +4464,20 @@ export const Fin12ATourOperatorOtaReconScreen: FC = () => {
           </thead>
           <tbody className="divide-y divide-slate-700/50">
             <tr>
-              <td className="py-2 font-bold text-slate-200">TUI Deutschland GmbH</td>
-              <td className="py-2 font-mono">14,500.00 EUR</td>
-              <td className="py-2 font-mono">37.2000 TRY</td>
-              <td className="py-2 font-mono">37.9500 TRY</td>
-              <td className="py-2 font-mono text-emerald-400 font-bold">10875.00 TRY</td>
+              <td className="py-2 font-bold text-slate-200">Agency / Tour Operator #1</td>
+              <td className="py-2 font-mono">0.00 EUR</td>
+              <td className="py-2 font-mono">— TRY</td>
+              <td className="py-2 font-mono">— TRY</td>
+              <td className="py-2 font-mono text-emerald-400 font-bold">0.00 TRY</td>
               <td className="py-2 text-right font-mono text-slate-300">N/A (B2B Export)</td>
             </tr>
             <tr>
-              <td className="py-2 font-bold text-slate-200">Booking.com B.V. (Netherlands)</td>
-              <td className="py-2 font-mono">4,200.00 EUR Comm</td>
-              <td className="py-2 font-mono">37.4000 TRY</td>
-              <td className="py-2 font-mono">37.9500 TRY</td>
-              <td className="py-2 font-mono text-emerald-400 font-bold">2310.00 TRY</td>
-              <td className="py-2 text-right font-mono text-amber-400 font-bold">31878.00 TRY (20%)</td>
+              <td className="py-2 font-bold text-slate-200">OTA Channel #2</td>
+              <td className="py-2 font-mono">0.00 EUR Comm</td>
+              <td className="py-2 font-mono">— TRY</td>
+              <td className="py-2 font-mono">— TRY</td>
+              <td className="py-2 font-mono text-emerald-400 font-bold">0.00 TRY</td>
+              <td className="py-2 text-right font-mono text-amber-400 font-bold">0.00 TRY</td>
             </tr>
           </tbody>
         </table>
@@ -4846,17 +4533,17 @@ export const Fin13ApInvoiceQueueDrawer: FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Monthly Accommodation Revenue Base</span>
-            <div className="font-mono font-bold text-slate-200 mt-1">4250000.00 TRY</div>
+            <div className="font-mono font-bold text-slate-200 mt-1">0.00 TRY</div>
             <div className="text-slate-400">Excludes F&amp;B and extra service charges</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Effective-Dated Konaklama Vergisi (1% May–Dec 2026 / 2% Std)</span>
-            <div className="font-mono font-bold text-emerald-400 mt-1">42500.00 TRY (1%) / 85000.00 TRY (2%)</div>
+            <div className="font-mono font-bold text-emerald-400 mt-1">0.00 TRY</div>
             <div className="text-slate-400">GİB Declaration Due: 26th of month</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">0.25% Thermal/Health TGA (0.50% Standard Tier)</span>
-            <div className="font-mono font-bold text-slate-100 mt-1">10625.00 TRY (0.25% Thermal) / 21250.00 TRY (0.50% Std)</div>
+            <div className="font-mono font-bold text-slate-100 mt-1">0.00 TRY</div>
             <div className="text-slate-400">Law 7183 statutory monthly levy (excludes FTR clinic &amp; HOA Aidat)</div>
           </div>
         </div>
@@ -4891,12 +4578,12 @@ export const Fin15PettyCashExpenseDrawer: FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">VKN-1 Hotel Operations (136 Other Debtors)</span>
-            <div className="font-mono font-bold text-slate-200 mt-1">142000.00 TRY Due From</div>
+            <div className="font-mono font-bold text-slate-200 mt-1">0.00 TRY Due From</div>
             <div className="text-slate-400">Cross-entity guest F&amp;B charges</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">VKN-2 Thermal Spa &amp; Clinic (336 Payables)</span>
-            <div className="font-mono font-bold text-slate-200 mt-1">142000.00 TRY Due To</div>
+            <div className="font-mono font-bold text-slate-200 mt-1">0.00 TRY Due To</div>
             <div className="text-emerald-400 mt-1 font-semibold">100% BALANCED ZERO NET</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
@@ -4957,17 +4644,17 @@ export const Fin16ManagementFeeReportDrawer: FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Base Operator Fee (3%)</span>
-            <div className="font-mono font-bold text-slate-200 mt-1">445500.00 TRY</div>
+            <div className="font-mono font-bold text-slate-200 mt-1">0.00 TRY</div>
             <div className="text-slate-400">3% of Total Revenue</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Incentive Fee (10% of GOP)</span>
-            <div className="font-mono font-bold text-emerald-400 mt-1">594000.00 TRY</div>
+            <div className="font-mono font-bold text-emerald-400 mt-1">0.00 TRY</div>
             <div className="text-slate-400">10% of GOP milestone</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">FF&amp;E Reserve (4%)</span>
-            <div className="font-mono font-bold text-slate-100 mt-1">594000.00 TRY</div>
+            <div className="font-mono font-bold text-slate-100 mt-1">0.00 TRY</div>
             <div className="text-slate-400">Dedicated capital escrow</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
@@ -5003,12 +4690,12 @@ export const Fin17CommercialTenantLeasingScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Commercial Tenants</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">14 Shops</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">Active Tenants</div>
           <div className="text-xs text-emerald-400 mt-1">Models A, B &amp; C Active</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Minimum Guaranteed Rent</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">240000.00 TRY</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
           <div className="text-xs text-slate-400 mt-1">Floor rent billing</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
@@ -5018,7 +4705,7 @@ export const Fin17CommercialTenantLeasingScreen: FC = () => {
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Sub-Meter Utility Clearing</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">18500.00 TRY</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
           <div className="text-xs text-slate-400 mt-1">TS-09 sub-meter billed</div>
         </div>
       </div>
@@ -5043,20 +4730,20 @@ export const Fin17CommercialTenantLeasingScreen: FC = () => {
               <td className="py-2 font-mono font-bold text-slate-200">SHOP-01</td>
               <td className="py-2">Derimod Leather &amp; Fur</td>
               <td className="py-2">Model C (Min vs Ciro)</td>
-              <td className="py-2 font-mono">45000.00 TRY</td>
-              <td className="py-2 font-mono text-emerald-400">62400.00 TRY</td>
+              <td className="py-2 font-mono">0.00 TRY</td>
+              <td className="py-2 font-mono text-emerald-400">0.00 TRY</td>
               <td className="py-2 text-right font-mono text-emerald-400 font-bold">
-                17400.00 TRY Remit
+                0.00 TRY Remit
               </td>
             </tr>
             <tr>
               <td className="py-2 font-mono font-bold text-slate-200">SHOP-04</td>
-              <td className="py-2">Sevan Bıçakçı Fine Jewelry</td>
+              <td className="py-2">Retail Tenant #2</td>
               <td className="py-2">Model A (Independent VKN)</td>
-              <td className="py-2 font-mono">80000.00 TRY</td>
-              <td className="py-2 font-mono text-emerald-400">125000.00 TRY</td>
+              <td className="py-2 font-mono">0.00 TRY</td>
+              <td className="py-2 font-mono text-emerald-400">0.00 TRY</td>
               <td className="py-2 text-right font-mono text-emerald-400 font-bold">
-                45000.00 TRY Remit
+                0.00 TRY Remit
               </td>
             </tr>
           </tbody>
@@ -5105,7 +4792,7 @@ export const Fin03TaxTourismLevySummaryDrawer: FC = () => {
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Monthly Tax Bases Summary</span>
             <div className="font-bold text-slate-200 mt-1">Konaklama &amp; TGA Reconciled</div>
-            <div className="text-slate-300 font-mono">Total Tax: 106250.00 TRY</div>
+            <div className="text-slate-300 font-mono">Total Tax: 0.00 TRY</div>
             <button
               type="button"
               className="mt-2 px-2 py-1 btn btn-primary rounded text-slate-100 font-bold"
@@ -5294,9 +4981,9 @@ export function renderDept13To16Screen(
     const middleChildren = hasFooter
       ? baseVNode.children.slice(1, -1)
       : baseVNode.children.slice(1);
-    const referenceSpecDrawer = (
+    const livePgPanel = renderLivePgPanelForScreen(norm, liveState);
+    const referenceSpecDrawer = livePgPanel ? null : (
       <details
-        open
         className="dept-reference-spec-drawer mt-4 rounded border border-[#213B5E] bg-[#0A1628]/60 p-3"
         data-testid="dept-reference-spec-drawer"
       >
@@ -5313,11 +5000,7 @@ export function renderDept13To16Screen(
         ...baseVNode.props,
         'data-testid': `screen-${norm}`,
       },
-      children: headerChild
-        ? footerChild
-          ? [headerChild, footerChild, referenceSpecDrawer]
-          : [headerChild, referenceSpecDrawer]
-        : [referenceSpecDrawer],
+      children: [headerChild, livePgPanel, footerChild, referenceSpecDrawer].filter(Boolean),
     };
   } finally {
     activeDept13To16LiveState = prevLiveState;

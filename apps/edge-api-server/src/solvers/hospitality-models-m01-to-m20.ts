@@ -169,7 +169,7 @@ export const HOSPITALITY_AI_MODEL_CATALOGUE: readonly HospitalityAiModelDefiniti
   },
   {
     modelId: 'M13',
-    name: 'Bolu Winter Building HVAC Thermal-Mass RC-Decay Pre-Heat Optimizer',
+    name: 'Winter Building HVAC Thermal-Mass RC-Decay Pre-Heat Optimizer',
     optimizationTarget: 'Pre-heat/pre-cool lead time Delta t from setback temperature to occupied comfort target via RC thermal decay',
     executionTier: 'CLOUD_FRONTIER_COHORT',
     mathematicalFormulation: 'First-Order RC Thermal Decay Exponential Differential Model',
@@ -581,7 +581,7 @@ export interface M05OpcTourCloserOutput {
 }
 export function solveM05OpcTourCloserAssistPairing(input?: Partial<M05OpcTourCloserInput>): M05OpcTourCloserOutput {
   const tours = input?.tours ?? [
-    { tourId: 'TOUR-101', primaryRepId: 'REP-AHMET', carkSequenceNo: 1, guestPartySize: 3 },
+    { tourId: '', primaryRepId: '', carkSequenceNo: 0, guestPartySize: 0 },
     { tourId: 'TOUR-102', primaryRepId: 'REP-FATMA', carkSequenceNo: 2, guestPartySize: 4 },
   ];
   const closers = input?.availableClosers ?? [
@@ -944,7 +944,7 @@ export interface M11SenetDefaultHazardOutput {
   readonly recommendedAction: 'STANDARD_INVOICE' | 'GENTLE_REMINDER' | 'STATUTORY_CURE_NOTICE_30D' | 'LEGAL_ICRA_ACCELERATION';
 }
 export function solveM11PromissorySenetDefaultCoxHazard(input?: Partial<M11SenetDefaultHazardInput>): M11SenetDefaultHazardOutput {
-  const senetId = input?.senetId ?? 'SNT-2026-8812';
+  const senetId = input?.senetId ?? '';
   const dti = input?.debtorDtiRatio ?? 0.52;
   const lateDays = input?.priorLateDaysCount ?? 45;
   const unpaidCount = input?.consecutiveUnpaidInstallmentsCount ?? 2;
@@ -1059,7 +1059,7 @@ export interface M13HvacThermalRcOutput {
   readonly estimatedEnergyConsumptionKWh: number;
 }
 export function solveM13HvacThermalRcDecayPreCooling(input?: Partial<M13HvacThermalRcInput>): M13HvacThermalRcOutput {
-  const unitId = input?.unitId ?? 'VILLA-401';
+  const unitId = input?.unitId ?? '';
   const tCurrent = input?.currentTempCelsius ?? 14.5;
   const tTarget = input?.targetComfortTempCelsius ?? 22.5;
   const tEnv = input?.outdoorAmbientTempCelsius ?? 1.5;
@@ -1375,7 +1375,7 @@ export interface M18SupplierZScoreOutput {
   readonly recommendedAuditGate: 'PASS_3WAY_MATCH' | 'HOLD_FOR_PURCHASING_AUDIT';
 }
 export function solveM18SupplierLeadTimeAndPriceDriftZScore(input?: Partial<M18SupplierZScoreInput>): M18SupplierZScoreOutput {
-  const supId = input?.supplierId ?? 'SUP-MEAT-BOLU';
+  const supId = input?.supplierId ?? 'SUP-LOCAL-01';
   const sku = input?.itemSku ?? 'SKU-BEEF-RIBEYE';
   const histLag = input?.historicalLeadTimeDays ?? [2, 3, 2, 4, 3, 2, 3, 3, 4, 2];
   const histPrice = input?.historicalUnitPricesTry ?? [520, 525, 530, 520, 525, 535, 520, 530];
@@ -2300,7 +2300,7 @@ export async function hydrateSweepContextFromPostgresAsync(
   }
 
   return {
-    propertyId: baseContext.propertyId ?? 'PROP-BOLU-01',
+    propertyId: baseContext.propertyId ?? 'PROP-DEFAULT-01',
     tenantId,
     adminPolicyToggles: baseContext.adminPolicyToggles ?? { AI_LAYER2_NIGHTLY_SWEEP: 'ENABLED' },
     ...(baseContext.sweepTimestamp !== undefined ? { sweepTimestamp: baseContext.sweepTimestamp } : {}),

@@ -217,7 +217,7 @@ function closeServer(server) {
  */
 export async function startPanopteshAlphaCluster(options = {}) {
   const useEphemeralPorts = Boolean(options.useEphemeralPorts);
-  const autoSeedNarven = options.autoSeedNarven !== false;
+  const autoSeedNarven = options.autoSeedNarven === true;
   const host = options.host ?? '127.0.0.1';
   const silent = options.silent ?? useEphemeralPorts;
   const tenantId = options.tenantId ?? 'default-tenant';
@@ -656,7 +656,7 @@ if (invokedFilePath && currentFilePath === invokedFilePath) {
 
   startPanopteshAlphaCluster({
     useEphemeralPorts: useEphemeral,
-    autoSeedNarven: !noSeed,
+    autoSeedNarven: process.argv.includes('--seed-demo'),
     silent: false,
   })
     .then(async (cluster) => {

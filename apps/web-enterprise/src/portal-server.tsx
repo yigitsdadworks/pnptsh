@@ -73,6 +73,7 @@ const verifyActorSessionSignature =
 const verifyBridgeEventSignature =
   KernelNamespace.verifyBridgeEventSignature ?? directVerifyBridgeEventSignature;
 const canEvaluateAbac = KernelNamespace.can;
+const mintSignedSessionToken = KernelNamespace.mintSignedSessionToken;
 import {
   renderToHtml,
   UniversalScreenWorkspace,
@@ -155,6 +156,25 @@ import { renderDept05To08Screen } from './screens/Depts05To08CompleteScreens.js'
 import { renderDept09To12Screen } from './screens/Depts09To12CompleteScreens.js';
 import { renderDept13To16Screen } from './screens/Depts13To16CompleteScreens.js';
 import { renderDept17To20Screen } from './screens/Depts17To20CompleteScreens.js';
+import {
+  refreshLivePgSnapshot,
+  getFacilityTopologyRepo,
+  getDynamicDomainTableRepo,
+  getOtaChannelManagerRepo,
+  getRmsRateCalendarRepo,
+  getReservationLifecycleRepo,
+  getCoreFolioNightAuditRepo,
+  getCoreHkCmmsRepo,
+  getCoreStaffIamRepo,
+  getCorePmsOpsRepo,
+  getExternalIntegrationHubRepo,
+  getCachedLivePgSnapshot,
+} from './live-pg-cache.js';
+import {
+  LiveFolioBillingPanel,
+  LiveNightAuditPanel,
+  LiveExpressCheckInPanel,
+} from './screens/LiveCorePmsSpinePanels.js';
 import {
   DRAWER_TO_PARENT_WORKSPACE_MAP,
   WorkspaceQuickDrawersStrip,
@@ -248,13 +268,49 @@ export function resolveDedicatedScreenVNode(
       return <TapeChartScreen {...({ liveState: liveSnapshot } as any)} />;
 
     case 'PMS-03':
-      return <ExpressCheckInScreen {...({ liveState: liveSnapshot } as any)} />;
+      return (
+        <div>
+          <LiveExpressCheckInPanel liveState={liveSnapshot} />
+          <details className="mt-4 bg-slate-900/50 border border-slate-800 rounded p-2">
+            <summary className="text-[11px] font-mono text-slate-400 cursor-pointer">
+              Legacy Express Check-In Workstation Controls
+            </summary>
+            <div className="mt-2">
+              <ExpressCheckInScreen {...({ liveState: liveSnapshot } as any)} />
+            </div>
+          </details>
+        </div>
+      );
 
     case 'PMS-05':
-      return <NWindowFolioScreen {...({ liveState: liveSnapshot } as any)} />;
+      return (
+        <div>
+          <LiveFolioBillingPanel liveState={liveSnapshot} />
+          <details className="mt-4 bg-slate-900/50 border border-slate-800 rounded p-2">
+            <summary className="text-[11px] font-mono text-slate-400 cursor-pointer">
+              Legacy N-Window Folio Controls
+            </summary>
+            <div className="mt-2">
+              <NWindowFolioScreen {...({ liveState: liveSnapshot } as any)} />
+            </div>
+          </details>
+        </div>
+      );
 
     case 'PMS-10':
-      return <NightAuditScreen {...({ liveState: liveSnapshot } as any)} />;
+      return (
+        <div>
+          <LiveNightAuditPanel liveState={liveSnapshot} />
+          <details className="mt-4 bg-slate-900/50 border border-slate-800 rounded p-2">
+            <summary className="text-[11px] font-mono text-slate-400 cursor-pointer">
+              Legacy Night Audit Controls
+            </summary>
+            <div className="mt-2">
+              <NightAuditScreen {...({ liveState: liveSnapshot } as any)} />
+            </div>
+          </details>
+        </div>
+      );
 
     // Executive Command Wall
     case 'EXEC-01':
@@ -349,6 +405,7 @@ export interface PanopteshUnifiedPortalAppProps {
   readonly searchQuery?: string | undefined;
   readonly actor?: ActorContext | undefined;
   readonly isWanPartitioned?: boolean | undefined;
+  readonly partitionDurationMinutes?: number | undefined;
   readonly pendingOutboxTxCount?: number | undefined;
   readonly drawerId?: string | undefined;
   readonly entityId?: string | undefined;
@@ -419,6 +476,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
   searchQuery,
   actor = PORTAL_GUEST_READ_ONLY_ACTOR,
   isWanPartitioned = false,
+  partitionDurationMinutes = 0,
   pendingOutboxTxCount = 0,
   drawerId,
   entityId,
@@ -582,7 +640,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
           <span class="live-dot"></span>
           <span class="operator-id" data-testid="operator-id">{actor.id}</span>
           <span class="operator-role" data-testid="operator-role">[{actor.roleCode}]</span>
-          <span class="station-chip">STATION-01</span>
+          <span class="station-chip">{actor.stationId || 'PORTAL'}</span>
         </div>
       </header>
 
@@ -592,8 +650,8 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
         <div data-testid="portal-wan-status-bar" class="wan-banner-container">
           <WanPartitionAmberBanner
             isPartitioned={Boolean(isWanPartitioned)}
-            partitionDurationMinutes={isWanPartitioned ? 42 : 0}
-            edgeAutonomousLeaseRemainingMinutes={isWanPartitioned ? 138 : 720}
+            partitionDurationMinutes={isWanPartitioned ? partitionDurationMinutes : 0}
+            edgeAutonomousLeaseRemainingMinutes={isWanPartitioned ? Math.max(0, 720 - partitionDurationMinutes) : 720}
             pendingOutboxTxCount={pendingOutboxTxCount}
             bannerTone={isWanPartitioned ? 'AMBER_PARTITION_ACTIVE' : 'NORMAL'}
           />
@@ -916,6 +974,7 @@ export interface RenderPortalDocumentOptions {
   readonly query?: string | undefined;
   readonly actor?: ActorContext | undefined;
   readonly isWanPartitioned?: boolean | undefined;
+  readonly partitionDurationMinutes?: number | undefined;
   readonly pendingOutboxTxCount?: number | undefined;
   readonly drawerId?: string | undefined;
   readonly entityId?: string | undefined;
@@ -933,6 +992,7 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       searchQuery={options.query}
       actor={options.actor}
       isWanPartitioned={options.isWanPartitioned}
+      partitionDurationMinutes={options.partitionDurationMinutes}
       pendingOutboxTxCount={options.pendingOutboxTxCount}
       drawerId={options.drawerId}
       entityId={options.entityId}
@@ -2584,6 +2644,60 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
     });
 
     // Form submission for form[data-rpc-form="true"] is handled uniformly by hospitality-client-runtime.ts
+    document.addEventListener('submit', async function (e) {
+      var pgForm = e.target && e.target.closest ? e.target.closest('form[data-pg-crud-form="true"]') : null;
+      if (!pgForm) return;
+      e.preventDefault();
+      var endpoint = pgForm.getAttribute('data-pg-endpoint') || pgForm.getAttribute('action');
+      if (!endpoint) return;
+      var fd = new FormData(pgForm);
+      var payload = {};
+      fd.forEach(function (v, k) { payload[k] = v; });
+      pgForm.querySelectorAll('input[type="checkbox"]').forEach(function (cb) {
+        payload[cb.name] = Boolean(cb.checked);
+      });
+      var btn = pgForm.querySelector('button[type="submit"]');
+      if (btn) btn.disabled = true;
+      try {
+        var resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        var data = await resp.json().catch(function () { return {}; });
+        if (!resp.ok || data.ok === false) {
+          alert('PostgreSQL Error: ' + (data.message || data.error || resp.statusText));
+          if (btn) btn.disabled = false;
+          return;
+        }
+        window.location.reload();
+      } catch (err) {
+        alert('Request failed: ' + String(err));
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    document.addEventListener('click', async function (e) {
+      var delBtn = e.target && e.target.closest ? e.target.closest('button[data-pg-delete-url]') : null;
+      if (!delBtn) return;
+      e.preventDefault();
+      var delUrl = delBtn.getAttribute('data-pg-delete-url');
+      if (!delUrl) return;
+      delBtn.disabled = true;
+      try {
+        var resp = await fetch(delUrl, { method: 'DELETE' });
+        var data = await resp.json().catch(function () { return {}; });
+        if (!resp.ok || data.ok === false) {
+          alert('PostgreSQL Delete Error: ' + (data.message || data.error || resp.statusText));
+          delBtn.disabled = false;
+          return;
+        }
+        window.location.reload();
+      } catch (err) {
+        alert('Delete failed: ' + String(err));
+        delBtn.disabled = false;
+      }
+    });
   </script>
   ${renderHospitalityClientScriptTag('web-enterprise')}
 </body>
@@ -2959,6 +3073,7 @@ export function createPanopteshPortalServer(
 
   // Portal-scoped Offline & WAN-Partition State Store
   let isWanPartitioned = false;
+  let wanPartitionStartedAtMs: number | null = null;
   let syncRevision = 1;
   const offlineQueue: QueuedOfflineHlcMutation[] = [];
   let unresolvedConflicts: ConflictRecord[] = [];
@@ -3053,6 +3168,27 @@ export function createPanopteshPortalServer(
           ? rawUnitId
           : `UNIT-${roomDigits}`;
 
+        const hkNorm = newCondition.toUpperCase().includes('OOO')
+          ? 'OUT_OF_ORDER'
+          : newCondition.toUpperCase().includes('DIRTY')
+            ? 'DIRTY'
+            : newCondition.toUpperCase().includes('CLEAN') && !newCondition.toUpperCase().includes('INSPECT')
+              ? 'CLEAN'
+              : 'INSPECTED';
+        const pgSnapHk = getCachedLivePgSnapshot(tenantId);
+        const matchedPgUnit = pgSnapHk?.facilityTopology.units.find(
+          (u) =>
+            u.unit_id === rawUnitId ||
+            u.unit_number.toUpperCase() === rawRoomNumber.toUpperCase() ||
+            u.unit_number.toUpperCase() === roomDigits.toUpperCase(),
+        );
+        if (matchedPgUnit) {
+          void getReservationLifecycleRepo()
+            .updateUnitHousekeepingStatus(tenantId, matchedPgUnit.unit_id, hkNorm)
+            .then(() => refreshLivePgSnapshot(tenantId))
+            .catch(() => {});
+        }
+
         // Update any matching existing unit in synchronizer.state.units
         let matchedSyncUnit = false;
         for (const [key, unit] of synchronizer.state.units.entries()) {
@@ -3125,7 +3261,7 @@ export function createPanopteshPortalServer(
         // Also update HK task board
         const taskId = `HK-TASK-${roomDigits}`;
         const attendantId = String(
-          payload['assignedMaidId'] ?? roomObj['assignedMaidId'] ?? 'HK-MAID-NRV-12',
+          payload['assignedMaidId'] ?? roomObj['assignedMaidId'] ?? 'UNASSIGNED_ATTENDANT',
         );
         resortDb.hkTaskBoard.set(taskId, {
           taskId,
@@ -3153,7 +3289,7 @@ export function createPanopteshPortalServer(
             ? (payload['posting'] as Record<string, unknown>)
             : payload;
         const postingId = String(postingObj['postingId'] ?? payload['postingId'] ?? `MB-${incoming.eventId}`);
-        const roomNumber = String(postingObj['roomNumber'] ?? payload['roomNumber'] ?? '101');
+        const roomNumber = String(postingObj['roomNumber'] ?? payload['roomNumber'] ?? '');
         const itemCode = String(
           postingObj['itemCode'] ?? payload['itemCode'] ?? postingObj['itemName'] ?? payload['itemName'] ?? 'MB-WATER',
         );
@@ -3165,13 +3301,27 @@ export function createPanopteshPortalServer(
             payload['amountTryFormatted'] ??
             payload['totalTryFormatted'] ??
             payload['amountTry'] ??
-            '45.00',
+            '0.00',
         );
         const amountFormatted = amountMoney.amount.toFixed(2);
+        const minibarAmtNum = Number(amountFormatted);
+        if (minibarAmtNum > 0) {
+          const cleanRoom = roomNumber.replace(/^UNIT-[A-Z0-9]+-/i, '').replace(/^ROOM\s*/i, '').split(/\s+/)[0] || roomNumber;
+          void getCoreFolioNightAuditRepo()
+            .postPosRoomChargeByUnit(tenantId, {
+              unitNumber: cleanRoom,
+              trxCode: 'MINIBAR',
+              grossAmountTry: minibarAmtNum,
+              description: itemLabel,
+              referenceNo: postingId,
+            })
+            .then(() => refreshLivePgSnapshot(tenantId))
+            .catch(() => {});
+        }
         const targetFolioId =
           String(payload['folioId'] ?? '') ||
           Array.from(synchronizer.state.liveFolios.keys())[0] ||
-          'FOL-001';
+          '';
 
         const lineRecord: Record<string, unknown> = {
           lineId: postingId,
@@ -3193,7 +3343,7 @@ export function createPanopteshPortalServer(
 
         const existingFolio =
           synchronizer.state.liveFolios.get(targetFolioId) ??
-          synchronizer.state.liveFolios.get('FOL-001');
+          synchronizer.state.liveFolios.get('');
         if (existingFolio) {
           existingFolio.lineItems.push(lineRecord);
           existingFolio.totalBalanceMoney = existingFolio.totalBalanceMoney.add(amountMoney);
@@ -3216,7 +3366,7 @@ export function createPanopteshPortalServer(
               {
                 windowNumber: 2,
                 purpose: 'W2_PERSONAL_EXTRAS',
-                sellerVkn: '9990001111',
+                sellerVkn: 'TENANT_DEFAULT_VKN',
                 balanceTry: amountFormatted,
                 lineItems: [
                   {
@@ -3336,8 +3486,8 @@ export function createPanopteshPortalServer(
           typeof payload['ticket'] === 'object' && payload['ticket'] !== null
             ? (payload['ticket'] as Record<string, unknown>)
             : payload;
-        const ticketId = String(ticketObj['ticketId'] ?? payload['ticketId'] ?? 'VALET-101');
-        const plateNumber = String(ticketObj['plateNumber'] ?? payload['plateNumber'] ?? '34 VR 8812');
+        const ticketId = String(ticketObj['ticketId'] ?? payload['ticketId'] ?? `VALET-${incoming.eventId}`);
+        const plateNumber = String(ticketObj['plateNumber'] ?? payload['plateNumber'] ?? '');
         const valetStatus = String(ticketObj['status'] ?? payload['status'] ?? 'DELIVERED');
         resortDb.securityGateLogs.push({
           logId: ticketId,
@@ -3361,7 +3511,7 @@ export function createPanopteshPortalServer(
           typeof payload['check'] === 'object' && payload['check'] !== null
             ? (payload['check'] as Record<string, unknown>)
             : payload;
-        const checkId = String(checkObj['checkId'] ?? payload['checkId'] ?? 'CHK-POS-01');
+        const checkId = String(checkObj['checkId'] ?? payload['checkId'] ?? '');
         const outletId = String(
           checkObj['outletCode'] ??
             checkObj['outletId'] ??
@@ -3374,13 +3524,13 @@ export function createPanopteshPortalServer(
             checkObj['tableNo'] ??
             payload['tableCode'] ??
             payload['tableNo'] ??
-            'Table 14',
+            '',
         );
         const grossMoney = parseMoneyAmountSafe(
           checkObj['totalTryFormatted'] ??
             payload['totalTryFormatted'] ??
             payload['unitPriceTry'] ??
-            '850.00',
+            '0.00',
         );
         const grossStr = grossMoney.amount.toFixed(2);
         resortDb.posChecks.set(checkId, {
@@ -3408,9 +3558,9 @@ export function createPanopteshPortalServer(
             ? (payload['ticket'] as Record<string, unknown>)
             : payload;
         const ticketId = String(ticketObj['ticketId'] ?? payload['ticketId'] ?? 'TKT-POS-01');
-        const checkId = String(ticketObj['checkId'] ?? payload['checkId'] ?? 'CHK-POS-01');
+        const checkId = String(ticketObj['checkId'] ?? payload['checkId'] ?? '');
         const tableNo = String(
-          ticketObj['tableCode'] ?? ticketObj['tableNo'] ?? payload['tableCode'] ?? 'Table 14',
+          ticketObj['tableCode'] ?? ticketObj['tableNo'] ?? payload['tableCode'] ?? '',
         );
         const stationCode = String(
           ticketObj['station'] ?? ticketObj['stationCode'] ?? payload['station'] ?? 'KDS-HOT-LINE',
@@ -3454,8 +3604,8 @@ export function createPanopteshPortalServer(
         const existingDbTicket = resortDb.kdsTickets.get(ticketId);
         resortDb.kdsTickets.set(ticketId, {
           ticketId,
-          checkId: String(ticketObj['checkId'] ?? existingDbTicket?.checkId ?? 'CHK-POS-01'),
-          tableNo: String(ticketObj['tableCode'] ?? existingDbTicket?.tableNo ?? 'Table 14'),
+          checkId: String(ticketObj['checkId'] ?? existingDbTicket?.checkId ?? ''),
+          tableNo: String(ticketObj['tableCode'] ?? existingDbTicket?.tableNo ?? ''),
           stationCode: String(ticketObj['station'] ?? existingDbTicket?.stationCode ?? 'KDS-HOT-LINE'),
           activeCourseNo: existingDbTicket?.activeCourseNo ?? 1,
           courseState: 'SERVED',
@@ -3475,7 +3625,7 @@ export function createPanopteshPortalServer(
 
       case 'STAFF_CMMS_WORK_ORDER_CREATED': {
         const workOrderId = String(payload['workOrderId'] ?? `WO-CMMS-${incoming.eventId}`);
-        const rawUnit = String(payload['roomNumber'] ?? payload['unitId'] ?? '304');
+        const rawUnit = String(payload['roomNumber'] ?? payload['unitId'] ?? '');
         const unitShort = rawUnit.replace(/^UNIT-[A-Z0-9]+-/i, '').replace(/^ROOM\s*/i, '').trim();
         const severity = String(payload['severity'] ?? 'URGENT').toUpperCase();
         const description = String(payload['description'] ?? 'Mobile CMMS work order');
@@ -3504,6 +3654,23 @@ export function createPanopteshPortalServer(
             }
           }
         }
+        const pgSnapCmms = getCachedLivePgSnapshot(tenantId);
+        const matchedCmmsUnit = pgSnapCmms?.facilityTopology.units.find(
+          (u) =>
+            u.unit_id === rawUnit ||
+            u.unit_number.toUpperCase() === unitShort.toUpperCase() ||
+            u.unit_number.toUpperCase() === rawUnit.toUpperCase(),
+        );
+        void getCoreHkCmmsRepo()
+          .createWorkOrder(tenantId, {
+            unitId: matchedCmmsUnit?.unit_id ?? null,
+            assetQrCode: String(payload['defectCategory'] ?? 'MOBILE_CMMS'),
+            woPriority: severity === 'OOO_BLOCKING' || severity === 'EMERGENCY' ? 'EMERGENCY' : 'HIGH',
+            holdClassification: severity === 'OOO_BLOCKING' ? 'OOO' : 'OOS',
+            issueDescription: description,
+          })
+          .then(() => refreshLivePgSnapshot(tenantId))
+          .catch(() => {});
         break;
       }
 
@@ -3511,7 +3678,7 @@ export function createPanopteshPortalServer(
         const bookingId = String(payload['bookingId'] ?? `SPA-${incoming.eventId}`);
         const suiteName = String(payload['suiteName'] ?? payload['bathSuiteId'] ?? 'Thermal Bath');
         const slotWindow = String(payload['slotWindow'] ?? '14:00-15:00');
-        const chargedMoney = parseMoneyAmountSafe(payload['chargedTry'] ?? '1550.00');
+        const chargedMoney = parseMoneyAmountSafe(payload['chargedTry'] ?? '0.00');
         const chargedFormatted = chargedMoney.amount.toFixed(2);
         synchronizer.state.liveSpaBookings.unshift({
           bookingId,
@@ -3519,7 +3686,7 @@ export function createPanopteshPortalServer(
           suiteName,
           slotTime: slotWindow,
           guestName: String(payload['guestName'] ?? 'SuperApp Guest'),
-          roomNumber: String(payload['roomNumber'] ?? '402'),
+          roomNumber: String(payload['roomNumber'] ?? ''),
           amountTry: chargedFormatted,
           status: 'BOOKED',
           createdAtIso: occurredAtIso,
@@ -3528,7 +3695,7 @@ export function createPanopteshPortalServer(
           lineId: bookingId,
           entryId: bookingId,
           code: 'SPA-BATH',
-          folioId: 'FOL-001',
+          folioId: '',
           windowNumber: 2,
           postingDate: synchronizer.state.businessDate,
           departmentCode: 'THERMAL_SPA',
@@ -3539,7 +3706,7 @@ export function createPanopteshPortalServer(
         };
         synchronizer.state.livePostedLineItems.push(spaLine);
         const primaryFolio =
-          synchronizer.state.liveFolios.get('FOL-001') ??
+          synchronizer.state.liveFolios.get('') ??
           synchronizer.state.liveFolios.get('FOLIO-1001');
         if (primaryFolio) {
           primaryFolio.lineItems.push(spaLine);
@@ -3565,7 +3732,7 @@ export function createPanopteshPortalServer(
           typeof payload['check'] === 'object' && payload['check'] !== null
             ? (payload['check'] as Record<string, unknown>)
             : payload;
-        const checkId = String(checkObj['checkId'] ?? payload['checkId'] ?? 'CHK-POS-01');
+        const checkId = String(checkObj['checkId'] ?? payload['checkId'] ?? '');
         const settlementType = String(
           payload['settlementType'] ?? checkObj['status'] ?? payload['status'] ?? 'SETTLED_ROOM_CHARGE',
         );
@@ -3574,7 +3741,7 @@ export function createPanopteshPortalServer(
           payload['settledTryFormatted'] ??
             checkObj['totalTryFormatted'] ??
             existingDbCheck?.grossTotalTryString ??
-            '850.00',
+            '0.00',
         );
         const grossFormatted = grossMoney.amount.toFixed(2);
         const dbStatus = settlementType.toUpperCase().includes('ROOM')
@@ -3582,8 +3749,8 @@ export function createPanopteshPortalServer(
           : 'SETTLED';
         resortDb.posChecks.set(checkId, {
           checkId,
-          outletId: existingDbCheck?.outletId ?? 'OUTLET-NRV-REST-01',
-          tableNo: existingDbCheck?.tableNo ?? 'Table 14',
+          outletId: existingDbCheck?.outletId ?? '',
+          tableNo: existingDbCheck?.tableNo ?? '',
           status: dbStatus,
           grossTotalTryString: grossFormatted,
           items: existingDbCheck?.items ?? [],
@@ -3598,10 +3765,25 @@ export function createPanopteshPortalServer(
           settledAtIso: occurredAtIso,
         });
         if (dbStatus === 'POSTED_TO_FOLIO') {
-          const targetFolioId = String(payload['folioId'] ?? 'FOL-001');
+          const posRoomRaw = String(payload['roomNumber'] ?? checkObj['roomNumber'] ?? '').trim();
+          const posAmtNum = Number(grossFormatted);
+          if (posRoomRaw && posAmtNum > 0) {
+            const cleanPosUnit = posRoomRaw.replace(/^UNIT-[A-Z0-9]+-/i, '').replace(/^ROOM\s*/i, '').split(/\s+/)[0] || posRoomRaw;
+            void getCoreFolioNightAuditRepo()
+              .postPosRoomChargeByUnit(tenantId, {
+                unitNumber: cleanPosUnit,
+                trxCode: 'FNB_POS',
+                grossAmountTry: posAmtNum,
+                description: `POS Room Charge (${checkId})`,
+                referenceNo: checkId,
+              })
+              .then(() => refreshLivePgSnapshot(tenantId))
+              .catch(() => {});
+          }
+          const targetFolioId = String(payload['folioId'] ?? '');
           const targetFolio =
             synchronizer.state.liveFolios.get(targetFolioId) ??
-            synchronizer.state.liveFolios.get('FOL-001') ??
+            synchronizer.state.liveFolios.get('') ??
             synchronizer.state.liveFolios.get('FOLIO-1001');
           const posLineId = `POS-${checkId}-${incoming.eventId.slice(-6)}`;
           const posLine: Record<string, unknown> = {
@@ -3644,17 +3826,17 @@ export function createPanopteshPortalServer(
             ? (payload['checkIn'] as Record<string, unknown>)
             : payload;
         const reservationId = String(
-          checkInObj['reservationId'] ?? payload['reservationId'] ?? 'RES-NRV-ARRIVAL-01',
+          checkInObj['reservationId'] ?? payload['reservationId'] ?? `RES-${incoming.eventId}`,
         );
         const guestName = String(
-          checkInObj['guestName'] ?? payload['guestName'] ?? 'Prof. Dr. İrem Çelik',
+          checkInObj['guestName'] ?? payload['guestName'] ?? 'Registered Guest',
         );
         const unitNumber = String(
           checkInObj['unitNumber'] ??
             payload['unitNumber'] ??
             checkInObj['roomNumber'] ??
             payload['roomNumber'] ??
-            'Thermal Suite 402',
+            '',
         );
         const bleKeyTokenId = String(
           checkInObj['bleKeyTokenId'] ??
@@ -3671,15 +3853,21 @@ export function createPanopteshPortalServer(
           resortDb.reservations.set(reservationId, {
             reservationId,
             guestName,
-            checkInDate: synchronizer.state.businessDate,
-            checkOutDate: '2026-11-15',
-            categoryCode: 'SUITE_THERMAL',
+            checkInDate: synchronizer.state.businessDate || new Date().toISOString().slice(0, 10),
+            checkOutDate: String(
+              checkInObj['checkOutDate'] ??
+                payload['checkOutDate'] ??
+                new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
+            ),
+            categoryCode: String(checkInObj['categoryCode'] ?? payload['categoryCode'] ?? 'SUITE_THERMAL'),
             assignedUnitId: unitNumber,
             status: 'CHECKED_IN',
-            ratePlanCode: 'BAR_FLEX',
-            agreedNightlyRateTryString: '4500.00',
+            ratePlanCode: String(checkInObj['ratePlanCode'] ?? payload['ratePlanCode'] ?? 'BAR_FLEX'),
+            agreedNightlyRateTryString: String(
+              checkInObj['agreedNightlyRateTryString'] ?? payload['agreedNightlyRateTryString'] ?? '0.00',
+            ),
             childAges: [],
-            vipTier: 'VIP_GOLD',
+            vipTier: String(checkInObj['vipTier'] ?? payload['vipTier'] ?? 'STANDARD') as 'STANDARD' | 'VIP_GOLD' | 'VIP_PLATINUM',
           });
         }
 
@@ -3735,10 +3923,10 @@ export function createPanopteshPortalServer(
               ? (payload['deed'] as Record<string, unknown>)
               : payload;
           const deedId = String(
-            deedObj['deedId'] ?? payload['deedId'] ?? payload['contractId'] ?? 'DEED-KMK-NRV-301-P10',
+            deedObj['deedId'] ?? payload['deedId'] ?? payload['contractId'] ?? '',
           );
-          const ownerId = String(deedObj['ownerId'] ?? payload['ownerId'] ?? 'OWNER-NRV-301');
-          const unitNumber = String(deedObj['unitNumber'] ?? payload['unitNumber'] ?? 'VILLA-301');
+          const ownerId = String(deedObj['ownerId'] ?? payload['ownerId'] ?? '');
+          const unitNumber = String(deedObj['unitNumber'] ?? payload['unitNumber'] ?? '');
           const weekNo =
             parseInt(
               String(deedObj['annualPeriodNumber'] ?? payload['annualPeriodNumber'] ?? '10'),
@@ -3773,7 +3961,7 @@ export function createPanopteshPortalServer(
           const statementId = String(
             stmtObj['statementId'] ?? payload['statementId'] ?? `MAHSUP-${incoming.eventId}`,
           );
-          const ownerId = String(stmtObj['ownerId'] ?? payload['ownerId'] ?? 'OWNER-NRV-301');
+          const ownerId = String(stmtObj['ownerId'] ?? payload['ownerId'] ?? '');
           synchronizer.state.liveRentalPoolOffsets.push({
             ...stmtObj,
             statementId,
@@ -3782,12 +3970,12 @@ export function createPanopteshPortalServer(
           });
           resortDb.hoaAidatLedgers.set(statementId, {
             ledgerId: statementId,
-            unitId: 'VILLA-301',
+            unitId: String(stmtObj['unitId'] ?? payload['unitId'] ?? ''),
             ownerName: ownerId,
             arsaPayiWeight: 1,
-            aidatDueTryString: String(stmtObj['aidatOffsetTry'] ?? '25000.00'),
-            rentalPoolCreditTryString: String(stmtObj['netAfterTaxTry'] ?? '56000.00'),
-            netPayableTryString: String(stmtObj['netPayoutTry'] ?? '31000.00'),
+            aidatDueTryString: String(stmtObj['aidatOffsetTry'] ?? '0.00'),
+            rentalPoolCreditTryString: String(stmtObj['netAfterTaxTry'] ?? '0.00'),
+            netPayableTryString: String(stmtObj['netPayoutTry'] ?? '0.00'),
           });
         } else {
           const ballotObj =
@@ -3810,7 +3998,7 @@ export function createPanopteshPortalServer(
           });
           resortDb.hoaAidatLedgers.set(ballotId, {
             ledgerId: ballotId,
-            unitId: 'VILLA-301',
+            unitId: String(ballotObj['unitId'] ?? payload['unitId'] ?? ''),
             ownerName: voterOwnerId,
             arsaPayiWeight: 1,
             aidatDueTryString: '0.00',
@@ -4742,7 +4930,79 @@ export function createPanopteshPortalServer(
           return;
         }
 
-        // 1b. Hydrate staff directory dynamically from PostgreSQL public.iam_staff_user when actor not yet cached
+        // 1b. Authenticate directly against PostgreSQL public.iam_staff_user (scrypt PIN)
+        try {
+          const pgStaffUser = await getCoreStaffIamRepo().authenticateStaff('default-tenant', {
+            username: resolvedActorId || undefined,
+            badgeUidHex: requestedBadge,
+            pinCode: resolvedPinCode,
+          });
+          if (pgStaffUser) {
+            let roleMeta: ReturnType<typeof KernelNamespace.getRoleByCode> | undefined;
+            try {
+              roleMeta = KernelNamespace.getRoleByCode(pgStaffUser.role_code as never);
+            } catch {
+              roleMeta = KernelNamespace.getRoleByCode('GENERAL_MANAGER');
+            }
+            const tenantVkns = await getFacilityTopologyRepo()
+              .listTenantVknNumbers('default-tenant')
+              .catch(() => [] as string[]);
+            const nowMs = Date.now();
+            const pgToken = mintSignedSessionToken(
+              {
+                actorId: pgStaffUser.username,
+                roleCode: (roleMeta?.roleCode ?? 'GENERAL_MANAGER') as never,
+                roleIndex: roleMeta?.roleIndex ?? 2,
+                allowedVknIds: tenantVkns,
+                allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-SPA-01', 'OUTLET-BAR-01'],
+                sgkVerified: true,
+                stationId: resolvedStationId,
+                jti: globalThis.crypto.randomUUID(),
+                issuedAtIso: new Date(nowMs).toISOString(),
+                expiresAtIso: new Date(nowMs + 8 * 3600_000).toISOString(),
+                authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',
+                ttlSeconds: 8 * 3600,
+              },
+              hmacSecret,
+            );
+            const cookieVal = pgToken.startsWith('panoptesh_session=') ? pgToken : `panoptesh_session=${pgToken}`;
+            res.writeHead(200, {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Set-Cookie': `${cookieVal}; Path=/; HttpOnly; SameSite=Lax`,
+            });
+            res.end(
+              JSON.stringify({
+                ok: true,
+                authenticated: true,
+                switched: true,
+                authSource: 'POSTGRESQL_IAM_STAFF_USER',
+                actorId: pgStaffUser.username,
+                fullName: pgStaffUser.full_name,
+                roleCode: pgStaffUser.role_code,
+              }),
+            );
+            return;
+          }
+        } catch {
+          // Fall through to legacy staff directory verification unless disabled in production
+        }
+        if (
+          process.env['PANOPTESH_DISABLE_LEGACY_STAFF_FALLBACK'] === 'true' ||
+          process.env['NODE_ENV'] === 'production'
+        ) {
+          res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              authenticated: false,
+              error: 'INVALID_POSTGRES_STAFF_CREDENTIALS',
+              message: 'Legacy in-memory staff fallback is disabled in production mode.',
+            }),
+          );
+          return;
+        }
+
+        // 1c. Hydrate staff directory dynamically from PostgreSQL public.iam_staff_user when actor not yet cached
         if (!getStaffDirectoryMember(resolvedActorId)) {
           try {
             const pgDriver = getSharedPostgresPoolDriver();
@@ -5039,7 +5299,7 @@ export function createPanopteshPortalServer(
             router,
             procedure,
             targetScreens: ['FNB-02', 'PMS-05'],
-            checkId: payload['checkId'] ?? 'CHK-FNB-01',
+            checkId: payload['checkId'] ?? '',
             tableNumber: payload['tableNumber'] ?? 'T-10',
             covers: payload['covers'] ?? 2,
             timestamp: new Date().toISOString(),
@@ -5063,7 +5323,7 @@ export function createPanopteshPortalServer(
             router,
             procedure,
             targetScreens: ['PMS-01', 'PMS-07'],
-            roomNumber: payload['roomNumber'] ?? 'ROOM-101',
+            roomNumber: payload['roomNumber'] ?? '',
             condition: 'INSPECTED',
             timestamp: new Date().toISOString(),
             rpcResult: gwRes.body,
@@ -5226,6 +5486,7 @@ export function createPanopteshPortalServer(
         } else {
           isWanPartitioned = !isWanPartitioned;
         }
+        wanPartitionStartedAtMs = isWanPartitioned ? (wanPartitionStartedAtMs ?? Date.now()) : null;
         syncRevision += 1;
 
         const tenantId =
@@ -5483,6 +5744,7 @@ export function createPanopteshPortalServer(
         offlineQueue.length = 0;
         unresolvedConflicts = [...reconciliation.conflictsDetected];
         isWanPartitioned = false;
+        wanPartitionStartedAtMs = null;
         syncRevision += 1;
 
         const seqId = wsSeqCounter++;
@@ -5540,7 +5802,7 @@ export function createPanopteshPortalServer(
         const eventType =
           simSubpath === 'run-24h-operational-day'
             ? 'SIMULATION_24H_CYCLE_COMPLETED'
-            : 'NARVEN_RESORT_SEEDED';
+            : 'DEMO_RESORT_SEEDED';
         gateway.sseHub.publish('god-view-telemetry', eventType, {
           ws_seq_id: seqId,
           simulationRoute: simSubpath,
@@ -5822,11 +6084,15 @@ export function createPanopteshPortalServer(
           const synchronizer = getRouterStateSynchronizer(tenantId);
           const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
           const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+          const nowUtc = new Date();
+          const defaultYear = nowUtc.getUTCFullYear();
+          const defaultMonth = nowUtc.getUTCMonth() + 1;
+          const defaultDay = nowUtc.getUTCDate();
           const shiftIso = (iso: string, delta: number): string => {
             const parts = iso.split('-');
-            const y = parseInt(parts[0] || '2026', 10) || 2026;
-            const m = (parseInt(parts[1] || '7', 10) || 7) - 1;
-            const d = parseInt(parts[2] || '14', 10) || 14;
+            const y = parseInt(parts[0] || String(defaultYear), 10) || defaultYear;
+            const m = (parseInt(parts[1] || String(defaultMonth), 10) || defaultMonth) - 1;
+            const d = parseInt(parts[2] || String(defaultDay), 10) || defaultDay;
             const dt = new Date(Date.UTC(y, m, d) + delta * 86400000);
             const yyyy = String(dt.getUTCFullYear());
             const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
@@ -5837,14 +6103,14 @@ export function createPanopteshPortalServer(
             const sP = startIso.split('-');
             const eP = endIso.split('-');
             const sMs = Date.UTC(
-              parseInt(sP[0] || '2026', 10) || 2026,
-              (parseInt(sP[1] || '7', 10) || 7) - 1,
-              parseInt(sP[2] || '14', 10) || 14,
+              parseInt(sP[0] || String(defaultYear), 10) || defaultYear,
+              (parseInt(sP[1] || String(defaultMonth), 10) || defaultMonth) - 1,
+              parseInt(sP[2] || String(defaultDay), 10) || defaultDay,
             );
             const eMs = Date.UTC(
-              parseInt(eP[0] || '2026', 10) || 2026,
-              (parseInt(eP[1] || '7', 10) || 7) - 1,
-              parseInt(eP[2] || '14', 10) || 14,
+              parseInt(eP[0] || String(defaultYear), 10) || defaultYear,
+              (parseInt(eP[1] || String(defaultMonth), 10) || defaultMonth) - 1,
+              parseInt(eP[2] || String(defaultDay), 10) || defaultDay,
             );
             return parseInt(String((eMs - sMs) / 86400000), 10) || 0;
           };
@@ -5853,12 +6119,12 @@ export function createPanopteshPortalServer(
             const p = iso.split('-');
             const dt = new Date(
               Date.UTC(
-                parseInt(p[0] || '2026', 10) || 2026,
-                (parseInt(p[1] || '7', 10) || 7) - 1,
-                parseInt(p[2] || '14', 10) || 14,
+                parseInt(p[0] || String(defaultYear), 10) || defaultYear,
+                (parseInt(p[1] || String(defaultMonth), 10) || defaultMonth) - 1,
+                parseInt(p[2] || String(defaultDay), 10) || defaultDay,
               ),
             );
-            const label = `${months[dt.getUTCMonth()] ?? 'Jul'} ${String(dt.getUTCDate()).padStart(2, '0')} ${weekdays[dt.getUTCDay()] ?? 'Tue'}`;
+            const label = `${months[dt.getUTCMonth()] ?? months[nowUtc.getUTCMonth()]} ${String(dt.getUTCDate()).padStart(2, '0')} ${weekdays[dt.getUTCDay()] ?? weekdays[nowUtc.getUTCDay()]}`;
             return { date: iso, label, occPct: '0%' };
           });
           const endDateExclusive = shiftIso(startDateParam, daysCount);
@@ -6029,13 +6295,36 @@ export function createPanopteshPortalServer(
       if (pathname === '/documents/report-export' || pathname === '/api/documents/report-export') {
         const format = String(parsedUrl.searchParams.get('format') ?? 'CSV').toUpperCase();
         const reportCode = String(parsedUrl.searchParams.get('code') ?? 'RPT-01').toUpperCase().replace(/[^A-Z0-9-_]/g, '');
+        const reportTenantId = parsedUrl.searchParams.get('tenantId') || 'default-tenant';
+        const synchronizer = getRouterStateSynchronizer(reportTenantId);
+        const exportBizDate = synchronizer.state.businessDate || new Date().toISOString().slice(0, 10);
+        let roomsRev = Money.zero('TRY');
+        let fnbAndSpaRev = Money.zero('TRY');
+        let ftrClinicRev = Money.zero('TRY');
+        for (const item of synchronizer.state.livePostedLineItems) {
+          const dept = String(item['departmentCode'] ?? item['code'] ?? '').toUpperCase();
+          const amt = parseMoneyAmountSafe(item['grossTryString'] ?? item['amountTry'] ?? '0.00');
+          if (dept.includes('FTR') || dept.includes('CLINIC') || dept.includes('MEDICAL')) {
+            ftrClinicRev = ftrClinicRev.add(amt);
+          } else if (
+            dept.includes('FNB') ||
+            dept.includes('SPA') ||
+            dept.includes('MINIBAR') ||
+            dept.includes('POS') ||
+            dept.includes('RESTAURANT')
+          ) {
+            fnbAndSpaRev = fnbAndSpaRev.add(amt);
+          } else {
+            roomsRev = roomsRev.add(amt);
+          }
+        }
         const isXlsx = format === 'XLSX';
         const sep = isXlsx ? '\t' : ',';
         const rows = [
           ['ReportCode', 'BusinessDate', 'Tenant', 'SellerVKN', 'Metric', 'ValueTRY'].join(sep),
-          [reportCode, new Date().toISOString().slice(0, 10), 'narven-thermal-town', '9990001111', 'RoomsRevenue', '47830.25'].join(sep),
-          [reportCode, new Date().toISOString().slice(0, 10), 'narven-thermal-town', '9990001111', 'FnBAndSpaRevenue', '16045.75'].join(sep),
-          [reportCode, new Date().toISOString().slice(0, 10), 'narven-thermal-town', '9990002222', 'FtrClinicRevenue_Code325', '38700.00'].join(sep),
+          [reportCode, exportBizDate, reportTenantId, 'HOTEL_VKN', 'RoomsRevenue', roomsRev.amount.toFixed(2)].join(sep),
+          [reportCode, exportBizDate, reportTenantId, 'HOTEL_VKN', 'FnBAndSpaRevenue', fnbAndSpaRev.amount.toFixed(2)].join(sep),
+          [reportCode, exportBizDate, reportTenantId, 'CLINIC_VKN', 'FtrClinicRevenue_Code325', ftrClinicRev.amount.toFixed(2)].join(sep),
         ].join('\n');
         const ext = isXlsx ? 'xlsx' : 'csv';
         const mime = isXlsx
@@ -6086,7 +6375,7 @@ export function createPanopteshPortalServer(
             const sellerVkn = searchParams.get('vkn') || 'VKN_HOTEL_OPCO_01';
             const tenantId = searchParams.get('tenantId') || 'default-tenant';
             const synchronizer = getRouterStateSynchronizer(tenantId);
-            const bizDate = synchronizer.state.businessDate || '2026-11-12';
+            const bizDate = synchronizer.state.businessDate || new Date().toISOString().slice(0, 10);
             const filename =
               docType === 'NIGHT_AUDIT_PACK'
                 ? `panoptesh-night-audit-pack-${bizDate}.pdf`
@@ -6183,6 +6472,899 @@ export function createPanopteshPortalServer(
         return;
       }
 
+      // 8C. Admin Facility Topology CRUD API (Buildings -> Rooms/Flats -> Categories -> Lock-Offs)
+      if (pathname.startsWith('/api/admin/facility/')) {
+        const proxyCtx = await buildPortalGatewayProxyContextAsync(req);
+        if (proxyCtx.errorStatus) {
+          res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(proxyCtx.errorBody));
+          return;
+        }
+        const subpath = pathname.slice('/api/admin/facility/'.length);
+        const body =
+          req.method === 'GET' || req.method === 'DELETE'
+            ? {}
+            : ((await parseRequestBody(req)) as Record<string, unknown>);
+        const tenantId =
+          (typeof body['tenantId'] === 'string' && body['tenantId']) ||
+          searchParams.get('tenantId') ||
+          'default-tenant';
+        const repo = getFacilityTopologyRepo();
+
+        try {
+          if (req.method === 'GET' && subpath === 'topology') {
+            const topology = await repo.getFullTopologySnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, topology }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'property-profile') {
+            const profile = await repo.getPropertyProfile(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, profile }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'property-profile') {
+            const profile = await repo.updatePropertyProfile(tenantId, {
+              campusName: body['campusName'] ? String(body['campusName']) : undefined,
+              propertyAddress: body['propertyAddress'] !== undefined ? String(body['propertyAddress'] || '') || null : undefined,
+              city: body['city'] !== undefined ? String(body['city'] || '') || null : undefined,
+              countryIso2: body['countryIso2'] ? String(body['countryIso2']) : undefined,
+              phone: body['phone'] !== undefined ? String(body['phone'] || '') || null : undefined,
+              email: body['email'] !== undefined ? String(body['email'] || '') || null : undefined,
+              timezone: body['timezone'] ? String(body['timezone']) : undefined,
+              defaultCheckinTime: body['defaultCheckinTime'] ? String(body['defaultCheckinTime']) : undefined,
+              defaultCheckoutTime: body['defaultCheckoutTime'] ? String(body['defaultCheckoutTime']) : undefined,
+            });
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, profile }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'buildings') {
+            const building = await repo.createBuilding(tenantId, {
+              blockCode: String(body['blockCode'] ?? body['block_code'] ?? ''),
+              blockName: String(body['blockName'] ?? body['block_name'] ?? ''),
+              blockType: String(body['blockType'] ?? body['block_type'] ?? 'HOTEL'),
+              kbsAuthorityType: String(body['kbsAuthorityType'] ?? body['kbs_authority_type'] ?? 'JANDARMA'),
+              kbsTesisKodu: body['kbsTesisKodu'] ? String(body['kbsTesisKodu']) : null,
+            });
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, building }));
+            return;
+          }
+          if (req.method === 'DELETE' && subpath.startsWith('buildings/')) {
+            const blockId = decodeURIComponent(subpath.slice('buildings/'.length));
+            const deleted = await repo.deleteBuilding(tenantId, blockId);
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, deleted }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'categories') {
+            const category = await repo.createCategory(tenantId, {
+              categoryCode: String(body['categoryCode'] ?? body['category_code'] ?? ''),
+              categoryNameTr: String(body['categoryNameTr'] ?? body['category_name_tr'] ?? ''),
+              isCompositeParent: Boolean(body['isCompositeParent']),
+              baseOccupancyAdults: Number(body['baseOccupancyAdults'] ?? 2),
+              maxAdults: Number(body['maxAdults'] ?? 4),
+              maxChildren: Number(body['maxChildren'] ?? 2),
+              maxInfants: Number(body['maxInfants'] ?? 1),
+            });
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, category }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'units') {
+            const unit = await repo.createUnit(tenantId, {
+              unitNumber: String(body['unitNumber'] ?? body['unit_number'] ?? ''),
+              blockId: String(body['blockId'] ?? body['block_id'] ?? ''),
+              categoryId: body['categoryId'] ? String(body['categoryId']) : null,
+              floorNumber: Number(body['floorNumber'] ?? body['floor_number'] ?? 1),
+              hkSectionCode: String(body['hkSectionCode'] ?? body['hk_section_code'] ?? 'F1'),
+              kaleLockDoorAddr: body['kaleLockDoorAddr'] ? String(body['kaleLockDoorAddr']) : null,
+              isWheelchairAccessible: Boolean(body['isWheelchairAccessible']),
+            });
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, unit }));
+            return;
+          }
+          if (req.method === 'DELETE' && subpath.startsWith('units/')) {
+            const unitId = decodeURIComponent(subpath.slice('units/'.length));
+            const deleted = await repo.deleteUnit(tenantId, unitId);
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, deleted }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'lock-off') {
+            const edge = await repo.createLockOffEdge(
+              tenantId,
+              String(body['parentUnitId'] ?? body['parent_unit_id'] ?? ''),
+              String(body['childUnitId'] ?? body['child_unit_id'] ?? ''),
+              body['connectingDoorId'] ? String(body['connectingDoorId']) : undefined,
+            );
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, edge }));
+            return;
+          }
+          res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'UNKNOWN_FACILITY_ADMIN_ROUTE' }));
+          return;
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'FACILITY_ADMIN_ERROR', message: (err as Error).message }));
+          return;
+        }
+      }
+
+      // 8D. Live PostgreSQL Domain Table CRUD API (/api/domain/records/:tableKey[/:id])
+      if (pathname.startsWith('/api/domain/records/')) {
+        const proxyCtx = await buildPortalGatewayProxyContextAsync(req);
+        if (proxyCtx.errorStatus) {
+          res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(proxyCtx.errorBody));
+          return;
+        }
+        const parts = pathname.slice('/api/domain/records/'.length).split('/').filter(Boolean);
+        const tableKey = decodeURIComponent(parts[0] ?? '');
+        const recordId = parts[1] ? decodeURIComponent(parts[1]) : undefined;
+        const body =
+          req.method === 'GET' || req.method === 'DELETE'
+            ? {}
+            : ((await parseRequestBody(req)) as Record<string, unknown>);
+        const tenantId =
+          (typeof body['tenantId'] === 'string' && body['tenantId']) ||
+          searchParams.get('tenantId') ||
+          'default-tenant';
+        const repo = getDynamicDomainTableRepo();
+
+        try {
+          if (req.method === 'GET' && tableKey) {
+            const rows = await repo.listRows(tenantId, tableKey, 200);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, tableKey, rows }));
+            return;
+          }
+          if (req.method === 'POST' && tableKey) {
+            const row = await repo.insertRow(tenantId, tableKey, body);
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, tableKey, row }));
+            return;
+          }
+          if (req.method === 'DELETE' && tableKey && recordId) {
+            const deleted = await repo.deleteRow(tenantId, tableKey, recordId);
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, tableKey, deleted }));
+            return;
+          }
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'INVALID_DOMAIN_CRUD_REQUEST' }));
+          return;
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'DOMAIN_CRUD_ERROR', message: (err as Error).message }));
+          return;
+        }
+      }
+
+      // 8E. Live OTA Channel Manager API (/api/ota/state, /api/ota/sku-mappings, /api/ota/push-ari, /api/ota/webhook/reservation-ingest)
+      if (pathname.startsWith('/api/ota/')) {
+        const proxyCtx = await buildPortalGatewayProxyContextAsync(req);
+        if (proxyCtx.errorStatus) {
+          res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(proxyCtx.errorBody));
+          return;
+        }
+        const subpath = pathname.slice('/api/ota/'.length);
+        const body =
+          req.method === 'GET' || req.method === 'DELETE'
+            ? {}
+            : ((await parseRequestBody(req)) as Record<string, unknown>);
+        const tenantId =
+          (typeof body['tenantId'] === 'string' && body['tenantId']) ||
+          searchParams.get('tenantId') ||
+          'default-tenant';
+        const otaRepo = getOtaChannelManagerRepo();
+
+        try {
+          if (req.method === 'GET' && subpath === 'state') {
+            const [connections, skuMappings] = await Promise.all([
+              otaRepo.listConnections(tenantId),
+              otaRepo.listSkuMappings(tenantId),
+            ]);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, connections, skuMappings }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'sku-mappings') {
+            const mapping = await otaRepo.upsertSkuMapping(tenantId, {
+              channelId: String(body['channelId'] ?? body['channel_id'] ?? ''),
+              categoryId: String(body['categoryId'] ?? body['category_id'] ?? ''),
+              ratePlanId: String(body['ratePlanId'] ?? body['rate_plan_id'] ?? ''),
+              externalRoomCode: String(body['externalRoomCode'] ?? body['external_room_code'] ?? ''),
+              externalRateCode: String(body['externalRateCode'] ?? body['external_rate_code'] ?? ''),
+              rateMultiplierPct: Number(body['rateMultiplierPct'] ?? body['rate_multiplier_pct'] ?? 100),
+            });
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, mapping }));
+            return;
+          }
+          if (req.method === 'DELETE' && subpath.startsWith('sku-mappings/')) {
+            const mappingId = decodeURIComponent(subpath.slice('sku-mappings/'.length));
+            const deleted = await otaRepo.deleteSkuMapping(tenantId, mappingId);
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, deleted }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'push-ari') {
+            const channelId = String(body['channelId'] ?? body['channel_id'] ?? '');
+            const pushResult = await otaRepo.pushAriInventoryUpdate(tenantId, channelId);
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, pushResult }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'webhook/reservation-ingest') {
+            const channelCode = String(body['channelCode'] ?? body['channel_code'] ?? '').trim();
+            const externalRoomCode = String(body['externalRoomCode'] ?? body['external_room_code'] ?? '').trim();
+            const externalRateCode = String(body['externalRateCode'] ?? body['external_rate_code'] ?? '').trim();
+            const otaBookingRef = String(body['otaBookingRef'] ?? body['externalBookingId'] ?? `OTA-${Date.now()}`).trim();
+            const mapping = await otaRepo.resolveInboundSkuMapping(tenantId, channelCode, externalRoomCode, externalRateCode);
+            if (!mapping) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'OTA_SKU_MAPPING_NOT_FOUND',
+                  message: `No channel_sku_mapping found for ${channelCode} / room=${externalRoomCode} / rate=${externalRateCode}`,
+                }),
+              );
+              return;
+            }
+            const gwRes = await gateway.handleRpcRequest({
+              method: 'POST',
+              path: '/api/pms/look-to-book-quote',
+              headers: proxyCtx.headers,
+              body: {
+                tenantId,
+                reservationId: otaBookingRef,
+                checkInDate: body['checkInDate'],
+                checkOutDate: body['checkOutDate'],
+                adults: Number(body['adults'] ?? 2),
+                roomCategory: mapping.category_code,
+                ratePlanCode: mapping.rate_plan_code,
+                boardBasis: String(body['boardBasis'] ?? 'BB'),
+                guestName: String(body['guestName'] ?? 'OTA Guest'),
+                guestFirstName: String(body['guestFirstName'] ?? ''),
+                guestLastName: String(body['guestLastName'] ?? ''),
+                citizenshipCountry: String(body['citizenshipCountry'] ?? 'DE'),
+                tcknOrPassport: String(body['tcknOrPassport'] ?? ''),
+                guestEmail: String(body['guestEmail'] ?? ''),
+                guestPhone: String(body['guestPhone'] ?? ''),
+                paymentMethod: 'AGENCY_VOUCHER',
+                specialRequests: `OTA ${mapping.channel_code} #${otaBookingRef}`,
+                bookNow: true,
+              },
+            });
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(gwRes.status, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: gwRes.status >= 200 && gwRes.status < 300,
+                otaChannel: mapping.channel_code,
+                mappedCategory: mapping.category_code,
+                mappedRatePlan: mapping.rate_plan_code,
+                booking: gwRes.body,
+              }),
+            );
+            return;
+          }
+          res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'UNKNOWN_OTA_ROUTE' }));
+          return;
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'OTA_ENGINE_ERROR', message: (err as Error).message }));
+          return;
+        }
+      }
+
+      // 8F. Core PMS Spine Live PostgreSQL API (/api/core-pms/rates/*, /guests, /reservations/*, /housekeeping/unit-status)
+      if (pathname.startsWith('/api/core-pms/')) {
+        const proxyCtx = await buildPortalGatewayProxyContextAsync(req);
+        if (proxyCtx.errorStatus) {
+          res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(proxyCtx.errorBody));
+          return;
+        }
+        const subpath = pathname.slice('/api/core-pms/'.length);
+        const body =
+          req.method === 'GET' || req.method === 'DELETE'
+            ? {}
+            : ((await parseRequestBody(req)) as Record<string, unknown>);
+        const tenantId =
+          (typeof body['tenantId'] === 'string' && body['tenantId']) ||
+          searchParams.get('tenantId') ||
+          'default-tenant';
+        const rateRepo = getRmsRateCalendarRepo();
+        const resRepo = getReservationLifecycleRepo();
+
+        try {
+          if (req.method === 'GET' && subpath === 'rates/grid') {
+            const rows = await rateRepo.listDailyRates(tenantId, {
+              ratePlanId: searchParams.get('ratePlanId') ?? undefined,
+              categoryId: searchParams.get('categoryId') ?? undefined,
+              startDate: searchParams.get('startDate') ?? undefined,
+              endDate: searchParams.get('endDate') ?? undefined,
+            });
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, rows }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'rates/bulk-upsert') {
+            const result = await rateRepo.bulkUpsertDailyRates(tenantId, {
+              ratePlanId: String(body['ratePlanId'] ?? body['rate_plan_id'] ?? ''),
+              categoryId: String(body['categoryId'] ?? body['category_id'] ?? ''),
+              startDate: String(body['startDate'] ?? body['start_date'] ?? ''),
+              endDate: String(body['endDate'] ?? body['end_date'] ?? ''),
+              singleRate: Number(body['singleRate'] ?? body['single_rate'] ?? 0),
+              doubleRate: Number(body['doubleRate'] ?? body['double_rate'] ?? 0),
+              extraAdultRate: Number(body['extraAdultRate'] ?? body['extra_adult_rate'] ?? 0),
+              bidHurdlePrice: Number(body['bidHurdlePrice'] ?? body['bid_hurdle_price'] ?? 0),
+              stopSell: body['stopSell'] === true || body['stopSell'] === 'true' || body['stopSell'] === 'on',
+              closedToArrival: body['closedToArrival'] === true || body['closedToArrival'] === 'true' || body['closedToArrival'] === 'on',
+              closedToDeparture: body['closedToDeparture'] === true || body['closedToDeparture'] === 'true' || body['closedToDeparture'] === 'on',
+              minLosNights: Number(body['minLosNights'] ?? body['min_los_nights'] ?? 1),
+              maxLosNights: Number(body['maxLosNights'] ?? body['max_los_nights'] ?? 30),
+            });
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...result }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'guests') {
+            const rows = await resRepo.listProfiles(tenantId, searchParams.get('q') ?? undefined);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, rows }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'guests') {
+            const profile = await resRepo.upsertProfile(tenantId, {
+              firstName: String(body['firstName'] ?? body['first_name'] ?? ''),
+              lastName: String(body['lastName'] ?? body['last_name'] ?? ''),
+              citizenshipCountry: String(body['citizenshipCountry'] ?? body['citizenship_country'] ?? 'TR'),
+              tcknOrPassport: body['tcknOrPassport'] ? String(body['tcknOrPassport']) : null,
+              mobilePhoneE164: body['mobilePhoneE164'] ? String(body['mobilePhoneE164']) : null,
+              emailAddress: body['emailAddress'] ? String(body['emailAddress']) : null,
+              birthDate: body['birthDate'] ? String(body['birthDate']) : null,
+              vipLoyaltyTier: String(body['vipLoyaltyTier'] ?? 'CLASSIC'),
+            });
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, profile }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'reservations') {
+            const rows = await resRepo.listReservations(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, rows }));
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('reservations/') && subpath.endsWith('/modify')) {
+            const resId = decodeURIComponent(subpath.slice('reservations/'.length, -'/modify'.length));
+            const reservation = await resRepo.modifyReservation(tenantId, resId, {
+              arrivalDate: body['arrivalDate'] ? String(body['arrivalDate']) : undefined,
+              departureDate: body['departureDate'] ? String(body['departureDate']) : undefined,
+              assignedUnitId: body['assignedUnitId'] ? String(body['assignedUnitId']) : undefined,
+            });
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, reservation }));
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('reservations/') && subpath.endsWith('/status')) {
+            const resId = decodeURIComponent(subpath.slice('reservations/'.length, -'/status'.length));
+            const nextStatus = String(body['status'] ?? body['nextStatus'] ?? '').trim().toUpperCase() as
+              | 'CHECKED_IN'
+              | 'CHECKED_OUT'
+              | 'CANCELLED'
+              | 'NO_SHOW';
+            const waivePenalty =
+              body['waivePenalty'] === true ||
+              body['waivePenalty'] === 'true' ||
+              body['waivePenalty'] === 'on';
+            let autoPenaltyTry: number | undefined =
+              body['cancellationPenaltyTry'] !== undefined ? Number(body['cancellationPenaltyTry']) : undefined;
+            let autoCancelReason: string | undefined = body['cancellationReason']
+              ? String(body['cancellationReason'])
+              : undefined;
+            if (nextStatus === 'CANCELLED') {
+              if (waivePenalty) {
+                autoPenaltyTry = 0;
+                autoCancelReason = autoCancelReason
+                  ? `${autoCancelReason} (Penalty waived by representative)`
+                  : 'Penalty waived by representative';
+              } else if (autoPenaltyTry === undefined) {
+                const evalPol = await getExternalIntegrationHubRepo()
+                  .evaluateCancellationPolicyPenalty(tenantId, resId)
+                  .catch(() => null);
+                if (evalPol) {
+                  autoPenaltyTry = Number(evalPol.computedPenaltyTry);
+                  autoCancelReason = autoCancelReason || evalPol.reasonSummary;
+                }
+              }
+            }
+            const reservation = await resRepo.transitionReservationStatus(tenantId, resId, nextStatus, {
+              tcknOrPassport: body['tcknOrPassport'] ? String(body['tcknOrPassport']) : undefined,
+              cancellationReason: autoCancelReason,
+              cancellationPenaltyTry: autoPenaltyTry,
+            });
+            if (nextStatus === 'CANCELLED' && !waivePenalty && (autoPenaltyTry ?? 0) > 0) {
+              await getCoreFolioNightAuditRepo()
+                .postFolioCharge(tenantId, {
+                  reservationId: reservation.reservation_id,
+                  windowNumber: 1,
+                  trxCode: 'CANCEL_PENALTY',
+                  grossAmountTry: autoPenaltyTry!,
+                  applyAccommodationTax: false,
+                  description: autoCancelReason || `Cancellation penalty (${reservation.pnr_code})`,
+                  referenceNo: reservation.pnr_code,
+                })
+                .catch(() => {});
+            }
+            const opsRepo = getCorePmsOpsRepo();
+            await opsRepo.recordAuditEvent(tenantId, {
+              actorId: proxyCtx.actor?.actorId,
+              departmentCode: 'FO',
+              screenCode: 'PMS-02',
+              actionType: `RESERVATION_${nextStatus}`,
+              aggregateType: 'RESERVATION',
+              aggregateId: reservation.reservation_id,
+              reasonCode: body['cancellationReason'] ? String(body['cancellationReason']) : null,
+              diffPayload: { pnrCode: reservation.pnr_code, nextStatus },
+            }).catch(() => {});
+            if (nextStatus === 'CANCELLED') {
+              await opsRepo.enqueueTemplateMessage(tenantId, {
+                recipientProfileId: reservation.primary_profile_id,
+                templateCode: 'CANCELLATION_NOTICE',
+                localeCode: reservation.guest_citizenship === 'TR' ? 'tr' : 'en',
+                channelType: 'EMAIL',
+                originScreenCode: 'PMS-02',
+                variables: {
+                  pnr: reservation.pnr_code,
+                  guest_name: `${reservation.guest_first_name} ${reservation.guest_last_name}`.trim(),
+                  arrival_date: reservation.arrival_date,
+                  departure_date: reservation.departure_date,
+                  unit_number: reservation.unit_number ?? '',
+                  total_try: reservation.agreed_total_try,
+                },
+              }).catch(() => {});
+            }
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, reservation }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'housekeeping/unit-status') {
+            const unitId = String(body['unitId'] ?? body['unit_id'] ?? '');
+            const hkStatus = String(body['hkConditionStatus'] ?? body['hk_condition_status'] ?? 'INSPECTED')
+              .trim()
+              .toUpperCase() as 'INSPECTED' | 'CLEAN' | 'DIRTY' | 'OUT_OF_ORDER';
+            const unit = await resRepo.updateUnitHousekeepingStatus(tenantId, unitId, hkStatus);
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, unit }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'folio/charge') {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const entry = await folioRepo.postFolioCharge(tenantId, {
+              reservationId: String(body['reservationId'] ?? body['reservation_id'] ?? ''),
+              windowNumber: Number(body['windowNumber'] ?? 1),
+              trxCode: String(body['trxCode'] ?? body['trx_code'] ?? 'ROOM_CHARGE'),
+              grossAmountTry: Number(body['grossAmountTry'] ?? body['amountTry'] ?? 0),
+              applyAccommodationTax:
+                body['applyAccommodationTax'] === true ||
+                body['applyAccommodationTax'] === 'true' ||
+                /ROOM|ACCOM/i.test(String(body['trxCode'] ?? '')),
+              description: body['description'] ? String(body['description']) : null,
+              referenceNo: body['referenceNo'] ? String(body['referenceNo']) : null,
+            });
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, entry }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'folio/payment') {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const entry = await folioRepo.postFolioPayment(tenantId, {
+              reservationId: String(body['reservationId'] ?? body['reservation_id'] ?? ''),
+              windowNumber: Number(body['windowNumber'] ?? 1),
+              tenderCode: String(body['tenderCode'] ?? body['tender_code'] ?? 'CREDIT_CARD'),
+              amountTry: Number(body['amountTry'] ?? body['amount_try'] ?? 0),
+              description: body['description'] ? String(body['description']) : null,
+              referenceNo: body['referenceNo'] ? String(body['referenceNo']) : null,
+            });
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, entry }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'night-audit/rollover') {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const preCheck = await folioRepo.getNightAuditPreCheck(tenantId);
+            const forceRollover = body['forceRollover'] === true || body['forceRollover'] === 'true' || body['forceRollover'] === 'on';
+            if (!preCheck.canRolloverCleanly && !forceRollover) {
+              res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'NIGHT_AUDIT_PRECHECK_BLOCKED',
+                  message: `Pre-audit blocked: ${preCheck.unresolvedDueIns.length} Due-Ins, ${preCheck.unresolvedDueOuts.length} Due-Outs, ${preCheck.inHouseMissingRates.length} In-House missing rates for ${preCheck.currentBusinessDate}. Resolve or check Force Rollover.`,
+                  preCheck,
+                }),
+              );
+              return;
+            }
+            const result = await folioRepo.executeNightAuditRollover(tenantId);
+            await getCorePmsOpsRepo().recordAuditEvent(tenantId, {
+              actorId: proxyCtx.actor?.actorId,
+              departmentCode: 'FIN',
+              screenCode: 'PMS-10',
+              actionType: 'NIGHT_AUDIT_ROLLOVER',
+              aggregateType: 'NIGHT_AUDIT',
+              aggregateId: result.auditRun.audit_run_id,
+              diffPayload: {
+                closedBusinessDate: result.closedBusinessDate,
+                nextBusinessDate: result.nextBusinessDate,
+                roomChargesPostedCount: result.roomChargesPostedCount,
+                totalRoomRevenuePostedTry: result.totalRoomRevenuePostedTry,
+              },
+            }).catch(() => {});
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...result }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'night-audit/pre-check') {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const preCheck = await folioRepo.getNightAuditPreCheck(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, preCheck }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'night-audit/set-business-date') {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const nextDate = await folioRepo.setBusinessDate(tenantId, String(body['businessDate'] ?? ''));
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, businessDate: nextDate }));
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('folio/entries/') && subpath.endsWith('/reverse')) {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const entryId = decodeURIComponent(subpath.slice('folio/entries/'.length, -'/reverse'.length));
+            const result = await folioRepo.reverseFolioEntry(tenantId, entryId);
+            await getCorePmsOpsRepo().recordAuditEvent(tenantId, {
+              actorId: proxyCtx.actor?.actorId,
+              departmentCode: 'FIN',
+              screenCode: 'PMS-05',
+              actionType: 'FOLIO_ENTRY_REVERSED',
+              aggregateType: 'FOLIO_LEDGER',
+              aggregateId: entryId,
+              diffPayload: { reversalBatchId: result.reversalBatchId },
+            }).catch(() => {});
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...result }));
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('folio/entries/') && subpath.endsWith('/transfer')) {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const entryId = decodeURIComponent(subpath.slice('folio/entries/'.length, -'/transfer'.length));
+            const targetWin = Number(body['targetWindowNumber'] ?? 2);
+            const result = await folioRepo.transferFolioEntryToWindow(tenantId, entryId, targetWin);
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...result }));
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('folio/') && subpath.endsWith('/issue-invoice')) {
+            const resId = decodeURIComponent(subpath.slice('folio/'.length, -'/issue-invoice'.length));
+            const opsRepo = getCorePmsOpsRepo();
+            const docType = String(body['documentType'] ?? 'E_ARSIV').toUpperCase() as 'E_ARSIV' | 'E_FATURA' | 'PROFORMA';
+            const invoice = await opsRepo.issueFolioInvoice(tenantId, {
+              reservationId: resId,
+              windowNumber: Number(body['windowNumber'] ?? 1),
+              documentType: docType,
+            });
+            await opsRepo.recordAuditEvent(tenantId, {
+              actorId: proxyCtx.actor?.actorId,
+              departmentCode: 'FIN',
+              screenCode: 'PMS-05',
+              actionType: 'FOLIO_INVOICE_ISSUED',
+              aggregateType: 'E_DOCUMENT_INVOICE',
+              aggregateId: invoice.invoice_id,
+              diffPayload: { reservationId: resId, invoiceNo: invoice.gib_invoice_number, docType },
+            }).catch(() => {});
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, invoice }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'audit-events') {
+            const rows = await getCorePmsOpsRepo().listAuditEvents(tenantId, 100);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, rows }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'messages/outbox') {
+            const rows = await getCorePmsOpsRepo().listOutboundMessages(tenantId, 100);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, rows }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'messages/outbox/dispatch') {
+            const summary = await getExternalIntegrationHubRepo().dispatchPendingOutboxBatch(tenantId);
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...summary }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'integrations/credentials') {
+            const rows = await getExternalIntegrationHubRepo().listMaskedCredentials(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, rows }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'integrations/credentials') {
+            const cred = await getExternalIntegrationHubRepo().upsertEncryptedCredential(tenantId, {
+              integrationCode: String(body['integrationCode'] ?? body['integration_code'] ?? ''),
+              providerName: String(body['providerName'] ?? body['provider_name'] ?? ''),
+              environmentMode: String(body['environmentMode'] ?? 'SANDBOX').toUpperCase() as 'SANDBOX' | 'PRODUCTION',
+              endpointUrl: body['endpointUrl'] ? String(body['endpointUrl']) : null,
+              accountOrMerchantId: body['accountOrMerchantId'] ? String(body['accountOrMerchantId']) : null,
+              secretPlaintext: body['secretPlaintext'] ? String(body['secretPlaintext']) : null,
+              connectionStatus: body['connectionStatus']
+                ? (String(body['connectionStatus']).toUpperCase() as 'UNCONFIGURED' | 'CONFIGURED' | 'VERIFIED' | 'ERROR')
+                : undefined,
+            });
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, credential: cred }));
+            return;
+          }
+          if (req.method === 'GET' && subpath.startsWith('reservations/') && subpath.endsWith('/reg-card')) {
+            const resId = decodeURIComponent(subpath.slice('reservations/'.length, -'/reg-card'.length));
+            const reg = await getExternalIntegrationHubRepo().getRegistrationCardData(tenantId, resId);
+            const propLine = [reg.propertyAddress, reg.city, reg.phone, reg.email].filter(Boolean).join(' · ');
+            const regHtml = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Registration Card ${reg.pnrCode}</title><style>body{font-family:system-ui,sans-serif;padding:32px;max-width:780px;margin:auto;color:#0f172a}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0;padding:16px;border:1px solid #cbd5e1;border-radius:8px}.sig{margin-top:40px;display:flex;justify-content:space-between}.sig div{width:44%;border-top:1px solid #334155;padding-top:6px;font-size:12px}</style></head><body><h1>${reg.campusName} — Guest Registration Card</h1>${propLine ? `<p style="margin-top:-8px;color:#475569;font-size:12px">${propLine}</p>` : ''}<div class="grid"><div><strong>PNR:</strong> ${reg.pnrCode}</div><div><strong>Room:</strong> ${reg.blockName ? reg.blockName + ' · ' : ''}${reg.unitNumber || 'UNASSIGNED'}</div><div><strong>Guest Name:</strong> ${reg.guestFirstName} ${reg.guestLastName}</div><div><strong>Citizenship / ID:</strong> ${reg.citizenshipCountry} · ${reg.tcknOrPassport || 'PENDING'}</div><div><strong>Birth Date:</strong> ${reg.birthDate || '—'}</div><div><strong>Phone / Email:</strong> ${reg.mobilePhone || '—'} / ${reg.guestEmail || '—'}</div><div><strong>Arrival / Departure:</strong> ${reg.arrivalDate} → ${reg.departureDate}</div><div><strong>Guests / Board:</strong> ${reg.adultCount}A / ${reg.childCount}C · ${reg.boardBasisCode}</div><div><strong>Agreed Total:</strong> ${reg.agreedTotalTry} TRY</div><div><strong>Guarantee:</strong> ${reg.paymentGuaranteeMethod}</div><div><strong>Check-In / Out Policy:</strong> ${reg.defaultCheckinTime} / ${reg.defaultCheckoutTime}</div><div><strong>Special Requests:</strong> ${reg.specialRequests || '—'}</div></div><p style="font-size:11px;color:#475569"><strong>KVKK &amp; 1774 Identity Reporting Notice:</strong> Guest identity information is processed in compliance with Law No. 6698 (KVKK) and reported to Emniyet / Jandarma KBS pursuant to Law No. 1774.</p><div class="sig"><div>Guest Signature</div><div>Front Desk Representative</div></div><p style="margin-top:24px"><button onclick="window.print()">Print / Save Registration Card</button></p></body></html>`;
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end(regHtml);
+            return;
+          }
+          if (req.method === 'GET' && subpath.startsWith('reservations/') && subpath.endsWith('/kbs-xml')) {
+            const resId = decodeURIComponent(subpath.slice('reservations/'.length, -'/kbs-xml'.length));
+            const xml = await getExternalIntegrationHubRepo().buildKbsXmlPreview(tenantId, resId);
+            res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8' });
+            res.end(xml);
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'attachments/upload') {
+            const saved = await getExternalIntegrationHubRepo().uploadGuestAttachment(tenantId, {
+              reservationId: body['reservationId'] ? String(body['reservationId']) : null,
+              profileId: body['profileId'] ? String(body['profileId']) : null,
+              documentType: body['documentType'] ? String(body['documentType']) : 'PASSPORT_SCAN',
+              fileName: String(body['fileName'] ?? 'document.pdf'),
+              mimeType: body['mimeType'] ? String(body['mimeType']) : 'application/pdf',
+              contentBase64: String(body['contentBase64'] ?? ''),
+              signedByGuest: body['signedByGuest'] === true || body['signedByGuest'] === 'true',
+            });
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, attachment: saved }));
+            return;
+          }
+          if (req.method === 'GET' && subpath.startsWith('attachments/') && subpath.endsWith('/download')) {
+            const attId = decodeURIComponent(subpath.slice('attachments/'.length, -'/download'.length));
+            const fileData = await getExternalIntegrationHubRepo().readGuestAttachmentBinary(tenantId, attId);
+            res.writeHead(200, {
+              'Content-Type': fileData.mimeType,
+              'Content-Disposition': `inline; filename="${fileData.fileName}"`,
+            });
+            res.end(fileData.buffer);
+            return;
+          }
+          if (req.method === 'GET' && subpath.startsWith('invoices/') && subpath.endsWith('/ubl-xml')) {
+            const invId = decodeURIComponent(subpath.slice('invoices/'.length, -'/ubl-xml'.length));
+            const xml = await getExternalIntegrationHubRepo().buildGibUblTrXmlPreview(tenantId, invId);
+            res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8' });
+            res.end(xml);
+            return;
+          }
+          if (req.method === 'GET' && subpath.startsWith('folio/') && subpath.endsWith('/statement')) {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const resId = decodeURIComponent(subpath.slice('folio/'.length, -'/statement'.length));
+            const stmt = await folioRepo.getPrintableFolioStatementData(tenantId, resId);
+            const rowsHtml = stmt.entries
+              .map(
+                (e) =>
+                  `<tr><td>${e.business_date}</td><td>${e.trx_code}${e.description ? `<div style="color:#475569;font-size:11px">${e.description}</div>` : ''}${e.reference_no ? `<div style="color:#64748b;font-size:10px">Ref: ${e.reference_no}</div>` : ''}</td><td style="text-align:right">${e.net_amount_try}</td><td style="text-align:right">${e.konaklama_tax_amt_try}</td><td style="text-align:right">${e.kdv_amount_try}</td><td style="text-align:right">${e.debit_amount_try}</td><td style="text-align:right">${e.credit_amount_try}</td></tr>`,
+              )
+              .join('');
+            const propLine = [stmt.propertyAddress, stmt.city, stmt.phone, stmt.email].filter(Boolean).join(' · ');
+            const htmlDoc = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Folio Statement ${stmt.pnrCode}</title><style>body{font-family:system-ui,sans-serif;padding:32px;max-width:860px;margin:auto;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{border-bottom:1px solid #cbd5e1;padding:8px;font-size:13px}th{background:#f1f5f9;text-align:left}.tot{font-weight:700;font-size:15px}</style></head><body><h1>${stmt.campusName} — Folio Statement</h1>${propLine ? `<p style="margin-top:-8px;color:#475569;font-size:12px">${propLine}</p>` : ''}<p><strong>PNR:</strong> ${stmt.pnrCode} &nbsp;|&nbsp; <strong>Guest:</strong> ${stmt.guestName} (${stmt.guestTcknOrPassport || 'N/A'}) &nbsp;|&nbsp; <strong>Room:</strong> ${stmt.blockName ? stmt.blockName + ' · ' : ''}${stmt.unitNumber || '—'}<br><strong>Stay:</strong> ${stmt.arrivalDate} → ${stmt.departureDate}</p><table><thead><tr><th>Date</th><th>Code / Description</th><th style="text-align:right">Net</th><th style="text-align:right">Konaklama 2%</th><th style="text-align:right">KDV 10%</th><th style="text-align:right">Debit</th><th style="text-align:right">Credit</th></tr></thead><tbody>${rowsHtml || '<tr><td colspan="7">No entries</td></tr>'}</tbody></table><div style="margin-top:20px;text-align:right"><div>Total Net: ${stmt.totalNetTry} TRY · Konaklama (2%): ${stmt.totalKonaklamaTry} TRY · KDV (10%): ${stmt.totalKdvTry} TRY</div><div>Total Debits: ${stmt.totalDebitsTry} TRY · Total Credits: ${stmt.totalCreditsTry} TRY</div><div class="tot" style="margin-top:6px">Balance Due: ${stmt.balanceDueTry} TRY</div></div><p style="margin-top:24px"><button onclick="window.print()">Print / Save PDF</button></p></body></html>`;
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end(htmlDoc);
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('reservations/') && subpath.endsWith('/occupants')) {
+            const resId = decodeURIComponent(subpath.slice('reservations/'.length, -'/occupants'.length));
+            const occ = await resRepo.addStayOccupant(tenantId, resId, {
+              firstName: String(body['firstName'] ?? ''),
+              lastName: String(body['lastName'] ?? ''),
+              citizenshipCountry: String(body['citizenshipCountry'] ?? 'TR'),
+              tcknOrPassport: body['tcknOrPassport'] ? String(body['tcknOrPassport']) : null,
+              mobilePhoneE164: body['mobilePhoneE164'] ? String(body['mobilePhoneE164']) : null,
+            });
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, occupant: occ }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'staff') {
+            const staffRepo = getCoreStaffIamRepo();
+            const rows = await staffRepo.listStaffUsers(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, rows }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'staff') {
+            const staffRepo = getCoreStaffIamRepo();
+            const user = await staffRepo.upsertStaffUser(tenantId, {
+              username: String(body['username'] ?? ''),
+              fullName: String(body['fullName'] ?? ''),
+              roleCode: String(body['roleCode'] ?? 'FRONT_DESK'),
+              departmentNo: Number(body['departmentNo'] ?? 5),
+              mifareBadgeUidHex: body['mifareBadgeUidHex'] ? String(body['mifareBadgeUidHex']) : null,
+              pinCode: body['pinCode'] ? String(body['pinCode']) : undefined,
+              supervisorOverrideCap: Number(body['supervisorOverrideCap'] ?? 0),
+              isActive: body['isActive'] !== false && body['isActive'] !== 'false',
+            });
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, user }));
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('staff/') && subpath.endsWith('/active')) {
+            const staffRepo = getCoreStaffIamRepo();
+            const userId = decodeURIComponent(subpath.slice('staff/'.length, -'/active'.length));
+            const isActive = body['isActive'] === true || body['isActive'] === 'true';
+            const user = await staffRepo.setStaffActive(tenantId, userId, isActive);
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, user }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'management/flash') {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const flash = await folioRepo.getLiveManagementFlash(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, flash }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'pos/post-room-charge') {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const posted = await folioRepo.postPosRoomChargeByUnit(tenantId, {
+              unitNumber: String(body['unitNumber'] ?? body['roomNumber'] ?? ''),
+              trxCode: String(body['trxCode'] ?? 'FNB_POS'),
+              grossAmountTry: Number(body['grossAmountTry'] ?? body['amountTry'] ?? 0),
+              description: body['description'] ? String(body['description']) : null,
+              referenceNo: body['referenceNo'] ? String(body['referenceNo']) : null,
+            });
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...posted }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'guest-portal/stay') {
+            const pnr = (searchParams.get('pnr') ?? '').trim();
+            const allRes = await resRepo.listReservations(tenantId, 200);
+            const found = allRes.find((r) => r.pnr_code.toUpperCase() === pnr.toUpperCase());
+            if (!found) {
+              res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'PNR_NOT_FOUND' }));
+              return;
+            }
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const statement = await folioRepo.getPrintableFolioStatementData(tenantId, found.reservation_id);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, reservation: found, statement }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'guest-portal/rates') {
+            const rows = await rateRepo.listDailyRates(tenantId, {
+              startDate: searchParams.get('startDate') ?? undefined,
+              endDate: searchParams.get('endDate') ?? undefined,
+              limit: 60,
+            });
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, rows: rows.filter((r) => !r.stop_sell) }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'hk/tasks') {
+            const hkRepo = getCoreHkCmmsRepo();
+            const task = await hkRepo.createHkTask(tenantId, {
+              unitId: String(body['unitId'] ?? body['unit_id'] ?? ''),
+              taskType: String(body['taskType'] ?? 'DEPARTURE_CLEAN'),
+              effortCredits: Number(body['effortCredits'] ?? 1.0),
+              notes: body['notes'] ? String(body['notes']) : null,
+            });
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, task }));
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('hk/tasks/') && subpath.endsWith('/advance')) {
+            const hkRepo = getCoreHkCmmsRepo();
+            const taskId = decodeURIComponent(subpath.slice('hk/tasks/'.length, -'/advance'.length));
+            const nextStatus = String(body['nextStatus'] ?? 'INSPECTED').trim().toUpperCase() as
+              | 'IN_PROGRESS'
+              | 'CLEAN'
+              | 'INSPECTED';
+            const task = await hkRepo.advanceHkTaskStatus(tenantId, taskId, nextStatus);
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, task }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'cmms/work-orders') {
+            const hkRepo = getCoreHkCmmsRepo();
+            const workOrder = await hkRepo.createWorkOrder(tenantId, {
+              unitId: body['unitId'] ? String(body['unitId']) : null,
+              assetQrCode: body['assetQrCode'] ? String(body['assetQrCode']) : null,
+              woPriority: String(body['woPriority'] ?? 'HIGH'),
+              holdClassification: String(body['holdClassification'] ?? 'OOO').toUpperCase() as 'NONE' | 'OOS' | 'OOO',
+              issueDescription: body['issueDescription'] ? String(body['issueDescription']) : null,
+            });
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, workOrder }));
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('cmms/work-orders/') && subpath.endsWith('/complete')) {
+            const hkRepo = getCoreHkCmmsRepo();
+            const woId = decodeURIComponent(subpath.slice('cmms/work-orders/'.length, -'/complete'.length));
+            const workOrder = await hkRepo.completeWorkOrder(
+              tenantId,
+              woId,
+              body['resolutionNotes'] ? String(body['resolutionNotes']) : null,
+            );
+            await refreshLivePgSnapshot(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, workOrder }));
+            return;
+          }
+          res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'UNKNOWN_CORE_PMS_ROUTE' }));
+          return;
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'CORE_PMS_ERROR', message: (err as Error).message }));
+          return;
+        }
+      }
+
       // 9. Interactive HTML Portal (/ or /portal) — Redirect unauthenticated browser requests to /login
       if (pathname === '/' || pathname === '/portal') {
         const resolved = await resolveRequestActorAsync(req);
@@ -6212,10 +7394,16 @@ export function createPanopteshPortalServer(
         const drawerParam = searchParams.get('drawer') ?? searchParams.get('drawerId') ?? undefined;
         const entityIdParam = searchParams.get('entityId') ?? searchParams.get('entity') ?? undefined;
         const tenantParam = searchParams.get('tenantId') ?? 'default-tenant';
+        await refreshLivePgSnapshot(tenantParam);
         const effectiveWanPartition =
           isWanPartitioned ||
           searchParams.get('wanPartition') === 'true' ||
           searchParams.get('isWanPartitioned') === 'true';
+
+        const partitionMinutes =
+          effectiveWanPartition && wanPartitionStartedAtMs !== null
+            ? Math.max(0, Math.floor((Date.now() - wanPartitionStartedAtMs) / 60000))
+            : 0;
 
         const html = renderPortalDocumentHtml({
           screenId: screenParam,
@@ -6223,6 +7411,7 @@ export function createPanopteshPortalServer(
           query: queryParam,
           actor: reqActor,
           isWanPartitioned: effectiveWanPartition,
+          partitionDurationMinutes: partitionMinutes,
           pendingOutboxTxCount: offlineQueue.length,
           drawerId: drawerParam,
           entityId: entityIdParam,

@@ -10,3 +10,26 @@ export * from './revenue-b2b-banquet-repository.js';
 export * from './guest-experience-hk-repository.js';
 export * from './engineering-spa-wellness-repository.js';
 export * from './hr-security-b2b-repository.js';
+export * from './facility-topology-repository.js';
+export * from './dynamic-domain-table-repository.js';
+export * from './ota-channel-manager-repository.js';
+export * from './rms-rate-calendar-repository.js';
+export * from './reservation-lifecycle-repository.js';
+export {
+  CoreFolioAndNightAuditRepository,
+  type FolioSummaryRow,
+  type FolioLedgerEntryRow as CoreFolioLedgerEntryRow,
+  type NightAuditRunRow as CoreNightAuditRunRow,
+  type NightAuditRolloverResult,
+  type NightAuditPreCheckReport,
+  type PrintableFolioStatement,
+  type LiveManagementFlashReport,
+} from './core-folio-night-audit-repository.js';
+export {
+  CoreHkAndCmmsRepository,
+  type HkCleaningTaskRow as CoreHkCleaningTaskRow,
+  type CmmsWorkOrderRow as CoreCmmsWorkOrderRow,
+} from './core-hk-cmms-repository.js';
+export * from './core-staff-iam-repository.js';
+export * from './core-pms-operations-repository.js';
+export * from './external-integration-adapters.js';

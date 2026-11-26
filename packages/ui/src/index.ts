@@ -387,25 +387,25 @@ export class NWindowFolioViewModel {
       windowId: 1,
       windowLabel: 'Window 1: Accommodation & Package F&B',
       assignedSellerVkn: 'VKN_HOTEL_OPCO_01',
-      assignedSellerTitle: 'Narven Otelcilik A.Ş.',
+      assignedSellerTitle: 'Hotel Operations Entity',
     });
     this.registerWindow({
       windowId: 2,
       windowLabel: 'Window 2: Timeshare HOA & Dues',
       assignedSellerVkn: 'VKN_HOA_DEVREMULK_02',
-      assignedSellerTitle: 'Narven Termal Devremülk İşletme Koop.',
+      assignedSellerTitle: 'Owner / HOA Entity',
     });
     this.registerWindow({
       windowId: 3,
       windowLabel: 'Window 3: Thermal Clinic & Health Tourism',
       assignedSellerVkn: 'VKN_CLINIC_HEALTH_03',
-      assignedSellerTitle: 'Narven Termal Sağlık ve Medikal Ltd.',
+      assignedSellerTitle: 'Wellness & Clinic Entity',
     });
     this.registerWindow({
       windowId: 4,
       windowLabel: 'Window 4: Retail & External Outlets',
       assignedSellerVkn: 'VKN_RETAIL_OUTLETS_04',
-      assignedSellerTitle: 'Narven Ticari İşletmeler A.Ş.',
+      assignedSellerTitle: 'Commercial Outlets Entity',
     });
   }
 
@@ -461,9 +461,10 @@ export class NWindowFolioViewModel {
     }
 
     // Execute 8-Step Hospitality Waterfall using statutory date-resolved Konaklama Vergisi
+    const resolvedKdvRate = (items[0] as { kdvRate?: Decimal } | undefined)?.kdvRate ?? new Decimal('0.10');
     const waterfallResult = computeEightStepHospitalityWaterfall({
       baseContractRate: grossTotal,
-      kdvRate: new Decimal('0.10'), // Standard 10% accommodation/F&B KDV
+      kdvRate: resolvedKdvRate,
       stayDate,
     });
 

@@ -1471,9 +1471,9 @@ export async function startStationUsbBridgeDaemon(
             ? body.lockOffConnectingDoors.map((d) => String(d))
             : [],
           validFromIso:
-            typeof body.validFromIso === 'string' ? body.validFromIso : '2026-11-16T14:00:00Z',
+            typeof body.validFromIso === 'string' ? body.validFromIso : new Date().toISOString(),
           validUntilIso:
-            typeof body.validUntilIso === 'string' ? body.validUntilIso : '2026-11-20T12:00:00Z',
+            typeof body.validUntilIso === 'string' ? body.validUntilIso : new Date(Date.now() + 3 * 86400000).toISOString(),
           keySequenceCounter:
             typeof body.keySequenceCounter === 'number' ? body.keySequenceCounter : 1,
           overridePreviousGuestKeys:
@@ -1612,8 +1612,8 @@ export async function startStationUsbBridgeDaemon(
               lockOffConnectingDoors: Array.isArray(parsedCmd?.lockOffConnectingDoors)
                 ? parsedCmd.lockOffConnectingDoors.map((d) => String(d))
                 : [],
-              validFromIso: '2026-11-16T14:00:00Z',
-              validUntilIso: '2026-11-20T12:00:00Z',
+              validFromIso: new Date().toISOString(),
+              validUntilIso: new Date(Date.now() + 3 * 86400000).toISOString(),
               keySequenceCounter:
                 typeof parsedCmd?.keySequenceCounter === 'number' ? parsedCmd.keySequenceCounter : 1,
               overridePreviousGuestKeys: true,

@@ -293,8 +293,8 @@ export class LivePostgresWriteThroughAdapter {
     tenantCode: string,
     businessDate: string,
   ): Promise<{ blockId: string; categoryId: string; defaultProfileId: string }> {
-    const blockId = toDeterministicUuid('campus_block', `${tenantCode}:MAIN`);
-    const categoryId = toDeterministicUuid('unit_category', `${tenantCode}:STD`);
+    let blockId = toDeterministicUuid('campus_block', `${tenantCode}:MAIN`);
+    let categoryId = toDeterministicUuid('unit_category', `${tenantCode}:STD`);
     const defaultProfileId = toDeterministicUuid('golden_profile', `${tenantCode}:PRIMARY`);
     const vknDigits = toDeterministicUuid('vkn_num', `${tenantCode}:${vknUuid}`)
       .replace(/[^0-9]/g, '')
@@ -329,9 +329,14 @@ export class LivePostgresWriteThroughAdapter {
       `INSERT INTO public.campus_building_block (
          block_id, tenant_id, block_code, block_name, block_type, kbs_authority_type
        ) VALUES ($1::uuid, $2::uuid, 'MAIN', 'Main Campus Block', 'HOTEL_TOWER', 'EGM_POLIS')
-       ON CONFLICT (block_id) DO NOTHING`,
+       ON CONFLICT DO NOTHING`,
       [blockId, tenantUuid],
     );
+    const existingBlk = await client.query<{ block_id: string }>(
+      `SELECT block_id FROM public.campus_building_block WHERE tenant_id = $1::uuid ORDER BY block_code = 'MAIN' DESC LIMIT 1`,
+      [tenantUuid],
+    );
+    if (existingBlk.rows[0]?.block_id) blockId = existingBlk.rows[0].block_id;
 
     await client.query(
       `INSERT INTO public.unit_category (
@@ -339,9 +344,14 @@ export class LivePostgresWriteThroughAdapter {
          base_occupancy_adults, max_adults, max_children, max_infants,
          hk_stayover_credits, hk_departure_credits, overbooking_buffer_qty, edge_offline_lease_pct
        ) VALUES ($1::uuid, $2::uuid, 'STD', 'Standard Room', false, 2, 3, 2, 1, 1.0, 1.5, 0, 20.0)
-       ON CONFLICT (category_id) DO NOTHING`,
+       ON CONFLICT DO NOTHING`,
       [categoryId, tenantUuid],
     );
+    const existingCat = await client.query<{ category_id: string }>(
+      `SELECT category_id FROM public.unit_category WHERE tenant_id = $1::uuid ORDER BY category_code = 'STD' DESC LIMIT 1`,
+      [tenantUuid],
+    );
+    if (existingCat.rows[0]?.category_id) categoryId = existingCat.rows[0].category_id;
 
     await client.query(
       `INSERT INTO public.golden_profile (
@@ -418,7 +428,7 @@ export class LivePostgresWriteThroughAdapter {
                'SEC-1', $7::uuid, true,
                $8, $9, false, false, 'EDGE_PRIMARY'
              )
-             ON CONFLICT (unit_id) DO UPDATE SET
+             ON CONFLICT (tenant_id, unit_number) DO UPDATE SET
                fo_occupancy_status = EXCLUDED.fo_occupancy_status,
                hk_condition_status = EXCLUDED.hk_condition_status`,
             [unitUuid, tenantUuid, vknUuid, safeUnitNumber, blockId, floorNum, categoryId, foStatus.slice(0, 32), hkStatus.slice(0, 32)],
@@ -452,8 +462,8 @@ export class LivePostgresWriteThroughAdapter {
                'DIRECT_WEB', $6::date, $7::date,
                false, false, $8, $9::uuid, NOW()
              )
-             ON CONFLICT (reservation_id) DO UPDATE SET
-               assigned_unit_id = EXCLUDED.assigned_unit_id,
+             ON CONFLICT (tenant_id, pnr_code) DO UPDATE SET
+               assigned_unit_id = COALESCE(EXCLUDED.assigned_unit_id, public.reservation_master.assigned_unit_id),
                reservation_status = EXCLUDED.reservation_status`,
             [
               resUuid,

@@ -153,381 +153,18 @@ export interface PosMenuItemTile {
   readonly isAlcoholic?: boolean;
 }
 
-export const DEFAULT_POS_MENU_ITEMS: readonly PosMenuItemTile[] = [
-  {
-    code: 'PLU-101',
-    name: 'Kıymalı Narven Pidesi',
-    category: 'Anatolian Grill',
-    priceTry: '250.00',
-    kdvPercent: 10,
-    courseNumber: 1,
-    station: 'KDS-HOT-LINE',
-  },
-  {
-    code: 'PLU-102',
-    name: 'Bolu Mengen Kuzu İncik',
-    category: 'Anatolian Grill',
-    priceTry: '580.00',
-    kdvPercent: 10,
-    courseNumber: 2,
-    station: 'KDS-HOT-LINE',
-  },
-  {
-    code: 'PLU-103',
-    name: 'Abant Alabalık Güveç',
-    category: 'Anatolian Grill',
-    priceTry: '480.00',
-    kdvPercent: 10,
-    courseNumber: 2,
-    station: 'KDS-HOT-LINE',
-  },
-  {
-    code: 'PLU-104',
-    name: 'Jeotermal Mineral Detox İksiri',
-    category: 'Thermal Detox & Spa',
-    priceTry: '160.00',
-    kdvPercent: 10,
-    courseNumber: 1,
-    station: 'KDS-COLD-BAR',
-  },
-  {
-    code: 'PLU-105',
-    name: 'Ege Zeytinyağlı Enginar Kalbi',
-    category: 'Thermal Detox & Spa',
-    priceTry: '220.00',
-    kdvPercent: 10,
-    courseNumber: 1,
-    station: 'KDS-GARDE-MANGER',
-  },
-  {
-    code: 'PLU-106',
-    name: 'Afyon Kaymaklı Ekmek Kadayıfı',
-    category: 'Desserts & Tea',
-    priceTry: '210.00',
-    kdvPercent: 10,
-    courseNumber: 2,
-    station: 'KDS-PASTRY',
-  },
-  {
-    code: 'PLU-107',
-    name: 'Közde Bolu Çam Balı & Ihlamur',
-    category: 'Desserts & Tea',
-    priceTry: '120.00',
-    kdvPercent: 10,
-    courseNumber: 2,
-    station: 'KDS-PASTRY',
-  },
-  {
-    code: 'PLU-108',
-    name: 'Yeni Rakı Ala 35cl (TAPDK 18+)',
-    category: 'Anatolian Grill',
-    priceTry: '650.00',
-    kdvPercent: 20,
-    courseNumber: 1,
-    station: 'KDS-BAR',
-    isAlcoholic: true,
-  },
-];
+export const DEFAULT_POS_MENU_ITEMS: readonly PosMenuItemTile[]  = [];
 
-export const DEFAULT_POS_CHECK_LINES: readonly PosOrderLine[] = [
-  {
-    lineId: 'LINE-101',
-    plu: {
-      pluId: 'PLU_PIDE_101',
-      code: 'PLU-101',
-      name: 'Kıymalı Narven Pidesi',
-      unitPrice: Money.from('250.00', 'TRY'),
-      taxCategory: 'FOOD_NON_ALCOHOLIC_10',
-      kdvPercent: 10,
-      isAlcoholic: false,
-      sellerVkn: 'VKN_HOTEL_OPCO_01',
-      departmentCode: 2,
-    },
-    quantity: 2,
-    lineGross: Money.from('500.00', 'TRY'),
-    lineKdv: Money.from('45.45', 'TRY'),
-  },
-  {
-    lineId: 'LINE-102',
-    plu: {
-      pluId: 'PLU_KUZU_102',
-      code: 'PLU-102',
-      name: 'Bolu Mengen Kuzu İncik',
-      unitPrice: Money.from('580.00', 'TRY'),
-      taxCategory: 'FOOD_NON_ALCOHOLIC_10',
-      kdvPercent: 10,
-      isAlcoholic: false,
-      sellerVkn: 'VKN_HOTEL_OPCO_01',
-      departmentCode: 2,
-    },
-    quantity: 1,
-    lineGross: Money.from('580.00', 'TRY'),
-    lineKdv: Money.from('52.73', 'TRY'),
-  },
-  {
-    lineId: 'LINE-103',
-    plu: {
-      pluId: 'PLU_DETOX_104',
-      code: 'PLU-104',
-      name: 'Jeotermal Mineral Detox İksiri',
-      unitPrice: Money.from('160.00', 'TRY'),
-      taxCategory: 'FOOD_NON_ALCOHOLIC_10',
-      kdvPercent: 10,
-      isAlcoholic: false,
-      sellerVkn: 'VKN_HOTEL_OPCO_01',
-      departmentCode: 2,
-    },
-    quantity: 2,
-    lineGross: Money.from('320.00', 'TRY'),
-    lineKdv: Money.from('29.09', 'TRY'),
-  },
-];
+export const DEFAULT_POS_CHECK_LINES: readonly PosOrderLine[]  = [];
 
-export const DEFAULT_KDS_TICKETS: readonly PosKdsTicket[] = [
-  {
-    ticketId: 'TKT-201',
-    checkId: 'CHK-101',
-    tableNumber: '14 (Panorama Terrace)',
-    waiterEmployeeId: 'W-104',
-    items: [
-      {
-        checkLineId: 'CL-201-1',
-        pluName: 'Kıymalı Narven Pidesi',
-        quantity: 2,
-        stationCode: 'Hot Grill',
-        courseIndex: 1,
-      },
-      {
-        checkLineId: 'CL-201-2',
-        pluName: 'Bolu Mengen Kuzu İncik',
-        quantity: 2,
-        stationCode: 'Hot Grill',
-        courseIndex: 2,
-      },
-    ],
-    state: 'FIRED_TO_STATION',
-    createdAt: new Date('2026-06-15T18:10:00Z'),
-    isExperiment: false,
-    isReconstructed: false,
-  },
-  {
-    ticketId: 'TKT-202',
-    checkId: 'CHK-102',
-    tableNumber: '04 (Thermal Lounge)',
-    waiterEmployeeId: 'W-108',
-    items: [
-      {
-        checkLineId: 'CL-202-1',
-        pluName: 'Abant Alabalık Güveç',
-        quantity: 2,
-        stationCode: 'Hot Grill',
-        courseIndex: 2,
-      },
-      {
-        checkLineId: 'CL-202-2',
-        pluName: 'Ege Zeytinyağlı Enginar Kalbi',
-        quantity: 2,
-        stationCode: 'Cold Garde Manger',
-        courseIndex: 1,
-      },
-    ],
-    state: 'PREP_IN_PROGRESS',
-    createdAt: new Date('2026-06-15T18:02:00Z'),
-    isExperiment: false,
-    isReconstructed: false,
-  },
-  {
-    ticketId: 'TKT-203',
-    checkId: 'CHK-103',
-    tableNumber: 'CAB-02 (VIP Cabana)',
-    waiterEmployeeId: 'W-112',
-    items: [
-      {
-        checkLineId: 'CL-203-1',
-        pluName: 'Afyon Kaymaklı Ekmek Kadayıfı',
-        quantity: 4,
-        stationCode: 'Pastry & Thermal Bar',
-        courseIndex: 3,
-      },
-    ],
-    state: 'HOLD_COURSE',
-    createdAt: new Date('2026-06-15T17:52:00Z'),
-    isExperiment: false,
-    isReconstructed: false,
-  },
-];
+export const DEFAULT_KDS_TICKETS: readonly PosKdsTicket[]  = [];
 
-export const DEFAULT_BUFFET_PANS: readonly BuffetPanState[] = [
-  {
-    panId: 'PAN-GN-01',
-    foodItemName: 'Ana Sıcak (Braised Beef)',
-    panStandardType: 'GN_1_1_DEEP',
-    tareWeightKg: 1.84,
-    currentNetWeightKg: 4.2,
-    initialIssuedWeightKg: 12.0,
-    replenishmentThresholdKg: 3.0,
-  },
-  {
-    panId: 'PAN-GN-02',
-    foodItemName: 'Bolu Mengen Cevizli Erişte',
-    panStandardType: 'GN_1_1_DEEP',
-    tareWeightKg: 1.84,
-    currentNetWeightKg: 6.8,
-    initialIssuedWeightKg: 10.0,
-    replenishmentThresholdKg: 2.5,
-  },
-  {
-    panId: 'PAN-GN-03',
-    foodItemName: 'Zeytinyağlı Yaprak Sarma',
-    panStandardType: 'GN_1_2_SHALLOW',
-    tareWeightKg: 1.1,
-    currentNetWeightKg: 3.9,
-    initialIssuedWeightKg: 5.0,
-    replenishmentThresholdKg: 1.2,
-  },
-];
+export const DEFAULT_BUFFET_PANS: readonly BuffetPanState[]  = [];
 
 function createInitialPosKdsStore(): LivePosKdsStore {
-  const openChecks: LivePosCheck[] = [
-    {
-      checkId: 'CHK-101',
-      tableCode: 'Table 14 (Terrace)',
-      outletCode: 'OUTLET_FNB_BAR_01',
-      sellerVkn: 'VKN_HOTEL_OPCO_01',
-      covers: 4,
-      status: 'OPEN',
-      totalTry: '900.00',
-      totalTryFormatted: '900.00 TRY',
-      voidCompEntries: [],
-      items: [
-        {
-          lineId: 'L-1',
-          name: 'Kıymalı Narven Pidesi',
-          quantity: 1,
-          unitPriceTry: '250.00',
-          grossTry: '250.00 TRY',
-          kdvPercent: 10,
-        },
-        {
-          lineId: 'L-2',
-          name: 'Yeni Rakı 35cl',
-          quantity: 1,
-          unitPriceTry: '650.00',
-          grossTry: '650.00 TRY',
-          kdvPercent: 20,
-        },
-      ],
-    },
-    {
-      checkId: 'CHK-102',
-      tableCode: 'Table 08 (Garden)',
-      outletCode: 'OUTLET_FNB_BAR_01',
-      sellerVkn: 'VKN_HOTEL_OPCO_01',
-      covers: 2,
-      status: 'FIRED',
-      totalTry: '500.00',
-      totalTryFormatted: '500.00 TRY',
-      voidCompEntries: [],
-      items: [
-        {
-          lineId: 'L-3',
-          name: 'Kıymalı Narven Pidesi',
-          quantity: 2,
-          unitPriceTry: '250.00',
-          grossTry: '500.00 TRY',
-          kdvPercent: 10,
-        },
-      ],
-    },
-  ];
-
-  const kdsTickets: LiveKdsTicket[] = [
-    {
-      ticketId: 'TKT-101',
-      checkId: 'CHK-102',
-      tableCode: 'Table 08 (Garden)',
-      courseNumber: 1,
-      station: 'KDS-HOT-LINE',
-      status: 'FIRED',
-      items: [
-        {
-          itemId: 'ITM-1',
-          name: 'Kıymalı Narven Pidesi',
-          quantity: 2,
-          courseIndex: 1,
-        },
-      ],
-    },
-    {
-      ticketId: 'TKT-102',
-      checkId: 'CHK-101',
-      tableCode: 'Table 14 (Terrace)',
-      courseNumber: 2,
-      station: 'KDS-HOT-LINE',
-      status: 'HOLD',
-      items: [
-        {
-          itemId: 'ITM-2',
-          name: 'Kuzu İncik (Lamb Shank)',
-          quantity: 2,
-          courseIndex: 2,
-        },
-      ],
-    },
-  ];
-
-  const fefoLots: LivePosFefoLot[] = [
-    {
-      lotId: 'LOT-DAIRY-401',
-      skuCode: 'SKU-BOLU-MANDA-SUTU',
-      ingredientName: 'Bolu Manda Sütü & Kaymak',
-      unit: 'KG',
-      quantityOnHand: '45.000',
-      expiryDateIso: '2026-11-28T00:00:00Z',
-      receivedDateIso: '2026-11-10T08:00:00Z',
-      unitCostTry: '32.00',
-    },
-    {
-      lotId: 'LOT-LAMB-503',
-      skuCode: 'SKU-MENGEN-KUZU-INCIK',
-      ingredientName: 'Bolu Mengen Kuzu İncik',
-      unit: 'KG',
-      quantityOnHand: '60.000',
-      expiryDateIso: '2026-11-26T00:00:00Z',
-      receivedDateIso: '2026-11-11T08:00:00Z',
-      unitCostTry: '390.00',
-    },
-    {
-      lotId: 'LOT-BEEF-501',
-      skuCode: 'SKU-DANA-KIYMA',
-      ingredientName: 'Dana Döş Kıyma',
-      unit: 'KG',
-      quantityOnHand: '50.000',
-      expiryDateIso: '2026-11-25T00:00:00Z',
-      receivedDateIso: '2026-11-12T08:00:00Z',
-      unitCostTry: '340.00',
-    },
-    {
-      lotId: 'LOT-TROUT-504',
-      skuCode: 'SKU-ABANT-ALABALIK',
-      ingredientName: 'Abant Alabalık',
-      unit: 'KG',
-      quantityOnHand: '35.000',
-      expiryDateIso: '2026-11-24T00:00:00Z',
-      receivedDateIso: '2026-11-12T07:00:00Z',
-      unitCostTry: '240.00',
-    },
-    {
-      lotId: 'LOT-GENERAL-506',
-      skuCode: 'SKU-GENEL-MUTFAK-SARF',
-      ingredientName: 'Genel Mutfak & İçecek Sarf Stoğu',
-      unit: 'UNIT',
-      quantityOnHand: '500.000',
-      expiryDateIso: '2027-06-30T00:00:00Z',
-      receivedDateIso: '2026-11-01T08:00:00Z',
-      unitCostTry: '28.00',
-    },
-  ];
+  const openChecks: LivePosCheck[] = [];
+  const kdsTickets: LiveKdsTicket[] = [];
+  const fefoLots: LivePosFefoLot[] = [];
 
   return {
     revision: 1,
@@ -585,23 +222,17 @@ export interface TouchPosTerminalScreenProps {
   readonly tenantId?: string;
 }
 
-const FLOOR_PLAN_TABLES = [
-  { code: 'TBL-12', checkId: 'CHK-101', label: 'TBL-12 Panorama Terrace', covers: 4, courseStatus: 'COURSE 1 FIRED', tone: 'emerald' },
-  { code: 'TBL-04', checkId: 'CHK-102', label: 'TBL-04 Thermal Lounge', covers: 2, courseStatus: 'COURSE 2 HOLD', tone: 'amber' },
-  { code: 'CAB-02', checkId: 'CHK-103', label: 'CAB-02 VIP Cabana', covers: 6, courseStatus: 'OPEN • VIP AI', tone: 'sky' },
-] as const;
-
 export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
   terminalId = 'POS-TERM-01',
-  waiterName = 'Ahmet Yılmaz',
-  waiterBadgeId = 'W-104',
-  activeTable = 'Table 14 (Terrace)',
-  coverCount = 4,
+  waiterName = 'Unassigned Operator',
+  waiterBadgeId = '—',
+  activeTable,
+  coverCount,
   menuItems = DEFAULT_POS_MENU_ITEMS,
   orderLines,
   offlineFloorLimitTry = '250.00',
   isAdultZone = true,
-  wristbandUid = 'NFC-EV3-9981-TEST',
+  wristbandUid = '',
   gmp3FiscalStatus = 'READY',
   splitMode = 'NONE',
   onAddMenuItem,
@@ -617,15 +248,18 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
   const liveStore = (liveState as LivePosKdsStore | undefined) ?? getLivePosKdsStore(tenantId);
   const activeChecks = liveStore.openChecks ?? liveStore.checks ?? [];
   const primaryCheck = activeChecks[0];
-  const primaryCheckId = primaryCheck?.checkId ?? 'CHK-101';
+  const activeRoomCode = (liveStore.livePgDiningTables?.[0]?.table_number ?? "");
+  const primaryCheckId = primaryCheck?.checkId ?? '';
+  const resolvedActiveTable = activeTable ?? primaryCheck?.tableCode ?? 'No Active Table';
+  const resolvedCoverCount = coverCount ?? primaryCheck?.covers ?? 0;
 
   const derivedLinesFromLiveCheck: readonly PosOrderLine[] =
     primaryCheck && Array.isArray(primaryCheck.items) && primaryCheck.items.length > 0
       ? primaryCheck.items.map((it, idx) => {
-          const cleanUnitPrice = String(it.unitPriceTry || '250.00').replace(/[^0-9.-]/g, '') || '250.00';
+          const cleanUnitPrice = String(it.unitPriceTry || '0.00').replace(/[^0-9.-]/g, '') || '0.00';
           const unitPrice = Money.from(cleanUnitPrice, 'TRY');
           const cleanGross =
-            String(it.grossTry || it.unitPriceTry || '250.00').replace(/[^0-9.-]/g, '') ||
+            String(it.grossTry || it.unitPriceTry || '0.00').replace(/[^0-9.-]/g, '') ||
             unitPrice.multiply(it.quantity || 1).amount.toFixed(2);
           const lineGross = Money.from(cleanGross, 'TRY');
           const kdvPercent = (it.kdvPercent === 1 || it.kdvPercent === 20 ? it.kdvPercent : 10) as 1 | 10 | 20;
@@ -650,7 +284,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
             lineKdv,
           };
         })
-      : DEFAULT_POS_CHECK_LINES;
+      : [];
 
   const effectiveOrderLines: readonly PosOrderLine[] = orderLines ?? derivedLinesFromLiveCheck;
 
@@ -702,7 +336,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
               Waiter: {waiterName} ({waiterBadgeId})
             </span>
             <span class="table-badge badge badge-blue" data-testid="active-table-badge">
-              {activeTable} • {coverCount} Covers
+              {resolvedActiveTable} • {resolvedCoverCount} Covers
             </span>
             <button
               type="button"
@@ -748,20 +382,24 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                 data-testid="pos-interactive-floorplan"
                 class="flex flex-wrap items-center gap-2"
               >
-                {FLOOR_PLAN_TABLES.map((tbl) => (
-                  <button
-                    key={tbl.code}
-                    type="button"
-                    data-testid={`pos-floor-table-${tbl.code}`}
-                    data-table-select={tbl.code}
-                    data-table-code={tbl.label}
-                    data-check-id={tbl.checkId}
-                    data-covers={String(tbl.covers)}
-                    class={`badge badge-${tbl.tone === 'emerald' ? 'green' : tbl.tone === 'amber' ? 'amber' : 'blue'} font-mono cursor-pointer`}
-                  >
-                    {tbl.label} ({tbl.covers}p · {tbl.courseStatus})
-                  </button>
-                ))}
+                {activeChecks.length === 0 ? (
+                  <span class="badge font-mono text-slate-400">No open floor tables in live store</span>
+                ) : (
+                  activeChecks.map((chk) => (
+                    <button
+                      key={chk.checkId}
+                      type="button"
+                      data-testid={`pos-floor-table-${chk.checkId}`}
+                      data-table-select={chk.tableCode}
+                      data-table-code={chk.tableCode}
+                      data-check-id={chk.checkId}
+                      data-covers={String(chk.covers)}
+                      class={`badge badge-${chk.status === 'FIRED' ? 'green' : chk.status === 'OPEN' ? 'amber' : 'blue'} font-mono cursor-pointer`}
+                    >
+                      {chk.tableCode} ({chk.covers}p · {chk.status})
+                    </button>
+                  ))
+                )}
                 <span class="badge badge-checks-count font-mono">
                   {activeChecks.length} checks active
                 </span>
@@ -835,7 +473,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                         class="btn btn-sm btn-primary flex-1"
                         data-action="pos-settle-check"
                         data-check-id={chk.checkId}
-                        data-room="101"
+                        data-room={activeRoomCode || ""}
                         data-room-number="101"
                         data-tender-type="ROOM_CHARGE"
                       >
@@ -882,7 +520,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   class="pos-menu-tile text-left"
                   data-action="pos-add-item"
                   data-check-id={primaryCheckId}
-                  data-table-code={activeTable}
+                  data-table-code={resolvedActiveTable}
                   data-item-code={item.code}
                   data-item-name={item.name}
                   data-price={item.priceTry}
@@ -918,7 +556,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   class="btn btn-sm btn-secondary"
                   data-action="pos-fire-course"
                   data-check-id={primaryCheckId}
-                  data-table-code={activeTable}
+                  data-table-code={resolvedActiveTable}
                   data-course="1"
                   data-course-number="1"
                 >
@@ -929,7 +567,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   class="btn btn-sm btn-secondary"
                   data-action="pos-fire-course"
                   data-check-id={primaryCheckId}
-                  data-table-code={activeTable}
+                  data-table-code={resolvedActiveTable}
                   data-course="2"
                   data-course-number="2"
                 >
@@ -941,7 +579,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   class="btn btn-sm btn-primary"
                   data-action="pos-fire-course"
                   data-check-id={primaryCheckId}
-                  data-table-code={activeTable}
+                  data-table-code={resolvedActiveTable}
                   data-course="1"
                   onClick={onSendOrder}
                 >
@@ -1024,12 +662,12 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   data-testid="pos-manager-void-btn"
                   data-action="pos-void-or-comp-item"
                   data-check-id={primaryCheckId}
-                  data-item-code="PLU-101"
-                  data-item-name="Kıymalı Narven Pidesi"
-                  data-amount-try="250.00"
+                  data-item-code={menuItems[0]?.code ?? ""}
+                  data-item-name={menuItems[0]?.name ?? ""}
+                  data-amount-try={menuItems[0]?.priceTry ?? "0.00"}
                   class="btn btn-sm btn-secondary font-mono"
                 >
-                  Manager Void / Comp Item (-250.00 TRY)
+                  Manager Void / Comp Item
                 </button>
               </div>
             </div>
@@ -1042,7 +680,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                 <div>
                   <h3 class="text-sm font-bold text-slate-100">Active Check ({effectiveOrderLines.length} items)</h3>
                   <span data-testid="pos-active-check-meta" class="text-xs text-slate-400 font-mono">
-                    {primaryCheckId} · {activeTable} · Seller VKN: VKN_HOTEL_OPCO_01
+                    {primaryCheckId || 'NO_CHECK'} · {resolvedActiveTable} · Seller VKN: {primaryCheck?.sellerVkn ?? 'VKN_HOTEL_OPCO_01'}
                   </span>
                 </div>
                 <div class="split-controls">
@@ -1052,7 +690,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     data-action="pos-split-check"
                     data-check-id={primaryCheckId}
                     data-split-mode="BY_SEAT"
-                    data-split-count={String(coverCount)}
+                    data-split-count={String(Math.max(1, resolvedCoverCount))}
                     class={`btn btn-sm btn-split btn-secondary ${splitMode === 'SEAT' ? 'active' : ''}`}
                     onClick={onSplitBySeat}
                   >
@@ -1092,7 +730,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                           <div class="line-details flex flex-col">
                             <span class="line-name font-semibold text-slate-100">{line.plu.name}</span>
                             <span class="line-tax-cat text-xs text-slate-400 font-mono">
-                              {line.plu.code} · KDV %{line.plu.kdvPercent} · Seat {(idx % coverCount) + 1}
+                              {line.plu.code} · KDV %{line.plu.kdvPercent} · Seat {(idx % Math.max(1, resolvedCoverCount)) + 1}
                             </span>
                           </div>
                         </div>
@@ -1162,11 +800,11 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     data-action="pos-split-check"
                     data-check-id={primaryCheckId}
                     data-split-mode="BY_SEAT"
-                    data-split-count={String(coverCount)}
+                    data-split-count={String(Math.max(1, resolvedCoverCount))}
                     class="btn btn-sm btn-secondary"
                     onClick={onSplitBySeat}
                   >
-                    Split by Seat ({coverCount}p)
+                    Split by Seat ({Math.max(1, resolvedCoverCount)}p)
                   </button>
                   <button
                     type="button"
@@ -1261,7 +899,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     class="btn btn-sm btn-primary"
                     data-action="pos-settle-check"
                     data-check-id={primaryCheckId}
-                    data-room="101"
+                    data-room={activeRoomCode || ""}
                     data-wristband-id={wristbandUid}
                     data-tender-type="ROOM_CHARGE"
                     onClick={() => {
@@ -1269,7 +907,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                       onWristbandTap?.(wristbandUid);
                     }}
                   >
-                    Charge to Room Folio (101)
+                    Charge to Room Folio
                   </button>
                   <button
                     type="button"
@@ -1323,12 +961,9 @@ export interface CoursePacedKdsScreenProps {
 export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
   stationCode = 'KDS-HOT-LINE',
   tickets,
-  eightySixItems = [
-    { pluName: 'Kuzu İncik (Lamb Shank)', remainingPortions: 3 },
-    { pluName: 'Levrek Buğulama', remainingPortions: 0 },
-  ],
-  buffetPans = DEFAULT_BUFFET_PANS,
-  turnstileHeadcount = 214,
+  eightySixItems = [],
+  buffetPans = [],
+  turnstileHeadcount = 0,
   onBumpTicket,
   liveState,
   tenantId,
@@ -1336,36 +971,32 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
   const liveStore = (liveState as LivePosKdsStore | undefined) ?? getLivePosKdsStore(tenantId);
   const liveTickets = liveStore.kdsTickets ?? liveStore.tickets ?? [];
 
-  const baseTickets = tickets ?? DEFAULT_KDS_TICKETS;
-  const baseTicketIds = new Set(baseTickets.map((t) => t.ticketId));
-  const mergedLiveTickets: PosKdsTicket[] = liveTickets
-    .filter((lt) => !baseTicketIds.has(lt.ticketId))
-    .map((lt) => ({
-      ticketId: lt.ticketId,
-      checkId: lt.checkId,
-      tableNumber: lt.tableCode.replace(/^Table\s+/i, ''),
-      waiterEmployeeId: 'W-104',
-      items: lt.items.map((it, idx) => ({
-        checkLineId: it.itemId || `CL-${lt.ticketId}-${idx + 1}`,
-        pluName: it.name,
-        quantity: it.quantity || 1,
-        stationCode: lt.station || stationCode,
-        courseIndex: it.courseIndex ?? lt.courseNumber ?? 1,
-      })),
-      state:
-        lt.status === 'HOLD'
-          ? 'HOLD_COURSE'
-          : lt.status === 'PLATED'
-            ? 'EXPO_READY'
-            : lt.status === 'BUMPED'
-              ? 'TABLE_DELIVERED'
-              : 'FIRED_TO_STATION',
-      createdAt: lt.firedAtIso ? new Date(lt.firedAtIso) : new Date('2026-06-15T18:10:00Z'),
-      isExperiment: false,
-      isReconstructed: false,
-    }));
+  const mergedLiveTickets: PosKdsTicket[] = liveTickets.map((lt) => ({
+    ticketId: lt.ticketId,
+    checkId: lt.checkId,
+    tableNumber: lt.tableCode.replace(/^Table\s+/i, ''),
+    waiterEmployeeId: '—',
+    items: lt.items.map((it, idx) => ({
+      checkLineId: it.itemId || `CL-${lt.ticketId}-${idx + 1}`,
+      pluName: it.name,
+      quantity: it.quantity || 1,
+      stationCode: lt.station || stationCode,
+      courseIndex: it.courseIndex ?? lt.courseNumber ?? 1,
+    })),
+    state:
+      lt.status === 'HOLD'
+        ? 'HOLD_COURSE'
+        : lt.status === 'PLATED'
+          ? 'EXPO_READY'
+          : lt.status === 'BUMPED'
+            ? 'TABLE_DELIVERED'
+            : 'FIRED_TO_STATION',
+    createdAt: lt.firedAtIso ? new Date(lt.firedAtIso) : new Date(),
+    isExperiment: false,
+    isReconstructed: false,
+  }));
 
-  const effectiveTickets: readonly PosKdsTicket[] = tickets ? tickets : [...baseTickets, ...mergedLiveTickets];
+  const effectiveTickets: readonly PosKdsTicket[] = tickets ?? mergedLiveTickets;
 
   return (
     <div data-testid="fnb-02-kds-board" class="kds-board-container">
@@ -1449,7 +1080,12 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
                       class={`sla-countdown-badge badge font-mono ${slaBadgeClass}`}
                     >
                       <span data-testid={`kds-sla-badge-${ticket.ticketId}`}>
-                        SLA: 08:30 ({slaStatus})
+                        SLA: {(() => {
+                          const elapsedSec = Math.max(0, Math.floor((Date.now() - ticket.createdAt.getTime()) / 1000));
+                          const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
+                          const ss = String(elapsedSec % 60).padStart(2, '0');
+                          return `${mm}:${ss}`;
+                        })()} ({slaStatus})
                       </span>
                     </span>
                   </div>
@@ -1566,7 +1202,11 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
               </div>
               <div class="flex items-center gap-2">
                 <span class="pan-recommendation badge badge-amber">
-                  M03: Switch to Shallow GN 1/2 in 18 min
+                  {buffetPans.some((p) => p.currentNetWeightKg <= p.replenishmentThresholdKg)
+                    ? 'M03: Replenish / Switch Low GN Pan'
+                    : buffetPans.length > 0
+                      ? `M03: ${buffetPans.length} GN Pans Monitored`
+                      : 'M03: No Live GN Telemetry'}
                 </span>
                 <span data-testid="turnstile-headcount-badge" class="headcount-badge badge badge-blue font-mono">
                   Turnstile Headcount: {turnstileHeadcount} Guests

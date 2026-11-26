@@ -34,6 +34,8 @@ import { buildGibEAdisyonUblXml } from '@panoptesh/connector-tr-statutory';
 import {
   LivePostgresWriteThroughAdapter,
   getSharedPostgresPoolDriver,
+  FacilityTopologyRepository,
+  CorePmsOperationsRepository,
   toDeterministicUuid,
   ensureSisterAppBaselineTx,
   loadPosKdsCanonicalStateAsync,
@@ -166,7 +168,7 @@ export function buildFiscalAdisyonPdfBuffer(params: {
 }): Buffer {
   const { checkId, tableCode, sellerVkn, totalFormatted, items, subChecks } = params;
   const headerText = encodeTurkishWinAnsiPdfText(
-    `NARVEN PANORAMA TERMAL RESTORAN - MALI ADISYON FISI (${checkId})`,
+    `PANOPTESH HOTEL RESTAURANT - MALI ADISYON FISI (${checkId})`,
   );
   const metaText = encodeTurkishWinAnsiPdfText(
     `Masa: ${tableCode} | VKN: ${sellerVkn} | Toplam: ${totalFormatted} | OKC GMP-3`,
@@ -174,7 +176,7 @@ export function buildFiscalAdisyonPdfBuffer(params: {
   const itemSummary = encodeTurkishWinAnsiPdfText(
     items.length > 0
       ? items.map((it) => `${it.quantity}x ${it.name} (${it.grossTry})`).join(' | ')
-      : '1x Kiymali Narven Pidesi (250.00 TRY) | 1x Kuzu Incik (580.00 TRY)',
+      : 'Order Item',
   );
   const splitSummary = encodeTurkishWinAnsiPdfText(
     subChecks && subChecks.length > 0
@@ -261,16 +263,16 @@ function resolvePosBomRecipeIngredients(
 ): Array<{ skuCode: string; unit: string; qtyPerPortion: string }> {
   const normalized = itemName.toLowerCase();
   if (normalized.includes('pide')) {
-    return [{ skuCode: 'SKU-DANA-KIYMA', unit: 'KG', qtyPerPortion: '0.180' }];
+    return [{ skuCode: 'SKU-BEEF-01', unit: 'KG', qtyPerPortion: '0.180' }];
   }
   if (normalized.includes('kuzu') || normalized.includes('incik') || normalized.includes('kapama')) {
-    return [{ skuCode: 'SKU-MENGEN-KUZU-INCIK', unit: 'KG', qtyPerPortion: '0.420' }];
+    return [{ skuCode: 'SKU-MAIN-MEAT-01', unit: 'KG', qtyPerPortion: '0.420' }];
   }
   if (normalized.includes('alabal') || normalized.includes('balik')) {
-    return [{ skuCode: 'SKU-ABANT-ALABALIK', unit: 'KG', qtyPerPortion: '0.350' }];
+    return [{ skuCode: 'SKU-FISH-01', unit: 'KG', qtyPerPortion: '0.350' }];
   }
   if (normalized.includes('kaday') || normalized.includes('sut') || normalized.includes('süt')) {
-    return [{ skuCode: 'SKU-BOLU-MANDA-SUTU', unit: 'KG', qtyPerPortion: '0.150' }];
+    return [{ skuCode: '', unit: 'KG', qtyPerPortion: '0.150' }];
   }
   return [{ skuCode: 'SKU-GENEL-MUTFAK-SARF', unit: 'UNIT', qtyPerPortion: '1.000' }];
 }
@@ -547,7 +549,7 @@ function renderPosDocumentHtml(
 <body>
   <nav class="top-nav">
     <div class="brand">
-      <span>Narven Panorama Thermal Restaurant &amp; Pool Bar • Terminal POS-01</span>
+      <span>Panoptesh Main Restaurant &amp; Pool Bar • Terminal POS-01</span>
       <span class="badge badge-green font-mono">GMP3 ÖKC ONLINE • TLS 1.3</span>
     </div>
     <div class="nav-links">
@@ -602,8 +604,8 @@ function renderPosDocumentHtml(
 
         var tblEl = target.closest('[data-table-select]');
         if (tblEl && !target.closest('button[data-action]') && !target.closest('a[href]')) {
-          var tableCode = tblEl.getAttribute('data-table-code') || tblEl.getAttribute('data-table-select') || 'Table 14 (Terrace)';
-          var checkId = tblEl.getAttribute('data-check-id') || 'CHK-101';
+          var tableCode = tblEl.getAttribute('data-table-code') || tblEl.getAttribute('data-table-select') || '';
+          var checkId = tblEl.getAttribute('data-check-id') || '';
           var covers = tblEl.getAttribute('data-covers') || '4';
           var badgeEl = document.querySelector('[data-testid="active-table-badge"]');
           if (badgeEl) {
@@ -685,7 +687,7 @@ function renderPosDocumentHtml(
         if (splitBtn) {
           ev.preventDefault();
           if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
-          var chkId = splitBtn.getAttribute('data-check-id') || 'CHK-101';
+          var chkId = splitBtn.getAttribute('data-check-id') || '';
           var mode = splitBtn.getAttribute('data-split-mode') || 'EQUAL_N_WAYS';
           var selectEl = document.querySelector('[data-testid="pos-split-count-select"]');
           var countVal = (selectEl && selectEl.value) ? parseInt(String(selectEl.value), 10) : (parseInt(String(splitBtn.getAttribute('data-split-count') || '3'), 10) || 3);
@@ -728,10 +730,10 @@ function renderPosDocumentHtml(
         if (voidBtn) {
           ev.preventDefault();
           if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
-          var vChkId = voidBtn.getAttribute('data-check-id') || 'CHK-101';
+          var vChkId = voidBtn.getAttribute('data-check-id') || '';
           var vItemCode = voidBtn.getAttribute('data-item-code') || 'PLU-101';
-          var vItemName = voidBtn.getAttribute('data-item-name') || 'Kıymalı Narven Pidesi';
-          var vAmountTry = voidBtn.getAttribute('data-amount-try') || '250.00';
+          var vItemName = voidBtn.getAttribute('data-item-name') || 'Menu Item';
+          var vAmountTry = voidBtn.getAttribute('data-amount-try') || '0.00';
           var opSelect = document.querySelector('[data-testid="pos-void-operation-select"]');
           var pinInput = document.querySelector('[data-testid="pos-manager-pin-input"]');
           var reasonInput = document.querySelector('[data-testid="pos-void-reason-input"]');
@@ -822,11 +824,25 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
   let pgHydratePromise: Promise<void> | null = null;
 
   async function ensurePosHydratedFromPostgres(): Promise<void> {
-    if (!pgDriver || pgHydratedOnce) return;
+    if (!pgDriver) return;
     if (!pgHydratePromise) {
       pgHydratePromise = (async () => {
         const store = getLivePosKdsStore(tenantId);
-        const canonical = await loadPosKdsCanonicalStateAsync(pgDriver, tenantId);
+        const [canonical, topo, posCatalog] = await Promise.all([
+          loadPosKdsCanonicalStateAsync(pgDriver, tenantId).catch(() => ({ openChecks: [] })),
+          new FacilityTopologyRepository(pgDriver).getFullTopologySnapshot(tenantId).catch(() => null),
+          new CorePmsOperationsRepository(pgDriver).listPosMenuAndTables(tenantId).catch(() => ({ menuItems: [], diningTables: [] })),
+        ]);
+        if (topo && topo.units.length > 0) {
+          (store as unknown as Record<string, unknown>)['livePgUnits'] = topo.units.map((u) => ({
+            unitId: u.unit_id,
+            unitNumber: u.unit_number,
+            blockName: u.block_name,
+            occupancyStatus: u.fo_occupancy_status,
+          }));
+        }
+        (store as unknown as Record<string, unknown>)['livePgMenuItems'] = posCatalog.menuItems;
+        (store as unknown as Record<string, unknown>)['livePgDiningTables'] = posCatalog.diningTables;
         if (canonical.openChecks.length > 0) {
           for (const row of canonical.openChecks) {
             const exists = store.openChecks.some((c) => c.checkId === row.checkId);
@@ -1108,7 +1124,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const body = await parseRequestBody(req);
         const store = getLivePosKdsStore(tenantId);
         const checkId = String(body['checkId'] || `CHK-${Date.now().toString(36).toUpperCase()}`);
-        const tableCode = String(body['tableCode'] || 'Table 14 (Terrace)');
+        const tableCode = String(body['tableCode'] || '');
         const outletCode = String(body['outletCode'] || 'OUTLET_FNB_BAR_01');
         const sellerVkn = String(body['sellerVkn'] || 'VKN_HOTEL_OPCO_01');
         const covers =
@@ -1159,9 +1175,9 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         if (shouldValidatePlu) {
           const posController = new TouchPosTerminalController('POS-TERM-01');
           const cleanPriceForPlu =
-            String(body['unitPriceTry'] || '250.00')
+            String(body['unitPriceTry'] || '0.00')
               .replace(/[^0-9.-]/g, '')
-              .trim() || '250.00';
+              .trim() || '0.00';
           const effectiveKdv = (isNaN(parsedKdv) ? (isAlcoholic ? 20 : 10) : parsedKdv) as 1 | 10 | 20;
           const taxCat = (body['taxCategory'] ||
             (isAlcoholic || effectiveKdv === 20
@@ -1206,7 +1222,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             outletId: outletCode,
             outletName: outletCode,
             sellerVkn,
-            sellerTitle: 'Narven Otelcilik A.Ş.',
+            sellerTitle: 'Hotel Operator Entity',
             isTapdkAlcoholLicensed,
             isProhibitedAlcoholZone: isAlcoholFreeZone,
           };
@@ -1235,9 +1251,9 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           : [];
         if (items.length === 0 && body['itemName']) {
           const cleanUnitPrice =
-            String(body['unitPriceTry'] || '250.00')
+            String(body['unitPriceTry'] || '0.00')
               .replace(/[^0-9.-]/g, '')
-              .trim() || '250.00';
+              .trim() || '0.00';
           const lineMoney = Money.from(cleanUnitPrice, 'TRY').multiply(itemQty);
           const kdvVal = !isNaN(parsedKdv) && (parsedKdv === 1 || parsedKdv === 10 || parsedKdv === 20)
             ? parsedKdv
@@ -1265,7 +1281,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           fallbackFormatted: string,
         ): Money => {
           if (checkItems.length === 0) {
-            const cleanFb = fallbackFormatted.replace(/[^0-9.-]/g, '').trim() || '350.00';
+            const cleanFb = fallbackFormatted.replace(/[^0-9.-]/g, '').trim() || '0.00';
             return Money.from(cleanFb, 'TRY');
           }
           let sum = Money.zero('TRY');
@@ -1290,7 +1306,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
         const fallbackTotalFormatted = String(
           body['totalTryFormatted'] ||
-            (body['unitPriceTry'] ? `${body['unitPriceTry']} TRY` : '350.00 TRY'),
+            (body['unitPriceTry'] ? `${body['unitPriceTry']} TRY` : '0.00 TRY'),
         );
 
         const existingIdx = store.openChecks.findIndex((c) => c.checkId === checkId);
@@ -1339,7 +1355,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, '2026-11-12');
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, new Date().toISOString().slice(0, 10));
             const tableUuid = toDeterministicUuid(`pos_table:${baseline.tenantUuid}`, check.tableCode);
             const tableNumber = check.tableCode.slice(0, 16) || 'T-01';
             const posCheckUuid = toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, check.checkId);
@@ -1369,7 +1385,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 baseline.staffUserUuid,
                 tableUuid,
                 baseline.folioWindowUuid,
-                '2026-11-12',
+                new Date().toISOString().slice(0, 10),
                 Math.max(1, check.covers),
               ],
             );
@@ -1383,7 +1399,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                       code: 'PLU-FNB-001',
                       name: String(body['itemName'] || `Adisyon ${check.checkId}`),
                       quantity: 1,
-                      unitPriceTry: check.totalTry ?? '350.00',
+                      unitPriceTry: check.totalTry ?? '0.00',
                       grossTry: check.totalTryFormatted,
                       kdvPercent: 10,
                     },
@@ -1487,7 +1503,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
       if (pathname === '/api/pos/fire-course' && method === 'POST') {
         const body = await parseRequestBody(req);
         const store = getLivePosKdsStore(tenantId);
-        const checkId = String(body['checkId'] || store.openChecks[0]?.checkId || 'CHK-101');
+        const checkId = String(body['checkId'] || store.openChecks[0]?.checkId || '');
         const tableCode = String(
           body['tableCode'] ||
             store.openChecks.find((c) => c.checkId === checkId)?.tableCode ||
@@ -1499,7 +1515,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             : parseInt(String(body['courseNumber'] ?? '1'), 10) || 1;
         const station = String(body['station'] || 'KDS-HOT-LINE');
         const ticketId = String(body['ticketId'] || `TKT-${Date.now().toString(36).toUpperCase()}`);
-        const itemName = String(body['itemName'] || 'Kıymalı Narven Pidesi');
+        const itemName = String(body['itemName'] || 'Menu Item');
 
         let items: LiveKdsTicketItem[] = Array.isArray(body['items'])
           ? (body['items'] as LiveKdsTicketItem[])
@@ -1570,7 +1586,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, '2026-11-12');
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, new Date().toISOString().slice(0, 10));
             const posCheckUuid = toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
             const kdsLineUuid = toDeterministicUuid(`kds_line:${baseline.tenantUuid}`, ticketId);
             const stationCode = station.slice(0, 24) || 'KDS-HOT-LINE';
@@ -1580,13 +1596,13 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                  pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id, business_date, guest_cover_count
                ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, 2)
                ON CONFLICT (pos_check_id) DO NOTHING`,
-              [posCheckUuid, baseline.tenantUuid, baseline.profitCenterUuid, baseline.vknUuid, baseline.staffUserUuid, '2026-11-12'],
+              [posCheckUuid, baseline.tenantUuid, baseline.profitCenterUuid, baseline.vknUuid, baseline.staffUserUuid, new Date().toISOString().slice(0, 10)],
             );
 
             await client.query(
               `INSERT INTO public.pos_check_line (
                  check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no, quantity, unit_price_try, net_payable_try
-               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 1, $6, 1.000, 250.00, 250.00)
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 1, $6, 1.000, 0.00, 0.00)
                ON CONFLICT (check_line_id) DO NOTHING`,
               [kdsLineUuid, baseline.tenantUuid, baseline.vknUuid, posCheckUuid, baseline.pluUuid, Math.max(1, courseNumber)],
             );
@@ -1647,21 +1663,21 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
       if (pathname === '/api/pos/settle-check' && method === 'POST') {
         const body = await parseRequestBody(req);
         const store = getLivePosKdsStore(tenantId);
-        const checkId = String(body['checkId'] || store.openChecks[0]?.checkId || 'CHK-101');
+        const checkId = String(body['checkId'] || store.openChecks[0]?.checkId || '');
         const settlementType = String(
           body['tenderType'] || body['settlementType'] || body['status'] || 'ROOM_CHARGE',
         );
         const tenderType = String(body['tenderType'] || settlementType);
-        const wristbandId = String(body['wristbandId'] || 'WB-MIFARE-304');
+        const wristbandId = String(body['wristbandId'] || '');
         const roomNumber = String(body['roomNumber'] || '304');
-        const folioId = String(body['folioId'] || 'FOL-104');
+        const folioId = String(body['folioId'] || '');
         const waiterEmployeeId = authenticatedActor?.id ?? 'UNASSIGNED';
 
         const existingIdx = store.openChecks.findIndex((c) => c.checkId === checkId);
         const existingChk = existingIdx >= 0 ? store.openChecks[existingIdx]! : undefined;
         const sellerVkn = String(body['sellerVkn'] || existingChk?.sellerVkn || 'VKN_HOTEL_OPCO_01');
         const outletCode = String(body['outletCode'] || existingChk?.outletCode || 'OUTLET_FNB_BAR_01');
-        const tableCode = String(body['tableCode'] || existingChk?.tableCode || 'Table 14 (Terrace)');
+        const tableCode = String(body['tableCode'] || existingChk?.tableCode || '');
 
         const newStatus: PosCheckStatus =
           settlementType === 'SETTLED_OKC_FISCAL' ||
@@ -1725,7 +1741,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           }
         } else {
           const fallbackGross = parseCleanMoneyAmount(
-            body['settledTryFormatted'] || body['amountTry'] || existingChk?.totalTryFormatted || '350.00',
+            body['settledTryFormatted'] || body['amountTry'] || existingChk?.totalTryFormatted || '0.00',
             '350.00',
           );
           const kdvDec = fallbackGross.amount.minus(fallbackGross.amount.dividedBy('1.10'));
@@ -1849,7 +1865,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           outletId: outletCode,
           outletName: outletCode,
           sellerVkn,
-          sellerTitle: 'Narven Otelcilik A.Ş.',
+          sellerTitle: 'Hotel Operator Entity',
           isTapdkAlcoholLicensed: true,
           isProhibitedAlcoholZone: false,
         };
@@ -2001,7 +2017,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, '2026-11-12');
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, new Date().toISOString().slice(0, 10));
             const posCheckUuid = toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, candidateChk.checkId);
             const okcReceiptNo = settlementSummary.fiscalReceiptNumber
               ? settlementSummary.fiscalReceiptNumber.slice(0, 32)
@@ -2019,7 +2035,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 baseline.vknUuid,
                 baseline.staffUserUuid,
                 baseline.folioWindowUuid,
-                '2026-11-12',
+                new Date().toISOString().slice(0, 10),
                 Math.max(1, candidateChk.covers),
               ],
             );
@@ -2144,7 +2160,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 `INSERT INTO public.wms_depot_physical_lot (
                    lot_id, tenant_id, seller_vkn_id, depot_id, sku_id, lot_allergen_mask,
                    received_date, expiry_date_skt, qty_on_hand_stock_uom, lot_purchase_unit_cost
-                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '00000000000000', '2026-11-12'::date, '2026-12-31'::date, $6::numeric(18,4), $7::numeric(18,4))
+                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '00000000000000', CURRENT_DATE, (CURRENT_DATE + INTERVAL '180 days')::date, $6::numeric(18,4), $7::numeric(18,4))
                  ON CONFLICT (lot_id) DO UPDATE SET
                    qty_on_hand_stock_uom = EXCLUDED.qty_on_hand_stock_uom`,
                 [
@@ -2172,7 +2188,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   negQty,
                   new Decimal(dep.movingWeightedAverageCostTry || '10').toFixed(4),
                   new Decimal(dep.depletedQty || '0').abs().toFixed(4),
-                  '2026-11-12',
+                  new Date().toISOString().slice(0, 10),
                 ],
               );
             }
@@ -2197,7 +2213,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 rawKdvPct >= 15 ? 20 : rawKdvPct >= 5 ? 10 : rawKdvPct >= 1 ? 1 : 0;
               if (grossDec.gt(0)) {
                 await insertBalancedFolioDoubleEntryTx(client, baseline, {
-                  businessDate: '2026-11-12',
+                  businessDate: new Date().toISOString().slice(0, 10),
                   netAmountTry: netDec.toFixed(2),
                   kdvRatePct: effectiveKdvRatePct,
                   kdvAmountTry: kdvDec.toFixed(2),
@@ -2281,7 +2297,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
       if (pathname === '/api/pos/split-check' && method === 'POST') {
         const body = await parseRequestBody(req);
         const store = getLivePosKdsStore(tenantId);
-        const checkId = String(body['checkId'] || store.openChecks[0]?.checkId || 'CHK-101');
+        const checkId = String(body['checkId'] || store.openChecks[0]?.checkId || '');
         const rawMode = String(body['splitMode'] || 'EQUAL_N_WAYS').toUpperCase();
         const splitMode: 'EQUAL_N_WAYS' | 'BY_SEAT' | 'BY_ITEM' =
           rawMode === 'BY_SEAT' || rawMode === 'SEAT'
@@ -2296,7 +2312,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             body['amountTry'] ||
             body['totalTryFormatted'] ||
             chk?.totalTryFormatted ||
-            '1400.00 TRY',
+            '0.00 TRY',
         );
         const cleanTotalStr = rawTotalCandidate.replace(/[^0-9.-]/g, '').trim() || '1400.00';
         const originalMoney = Money.from(cleanTotalStr, 'TRY');
@@ -2348,7 +2364,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           } else {
             chk = {
               checkId,
-              tableCode: String(body['tableCode'] || 'Table 14 (Terrace)'),
+              tableCode: String(body['tableCode'] || ''),
               outletCode: String(body['outletCode'] || 'OUTLET_FNB_BAR_01'),
               sellerVkn: String(body['sellerVkn'] || 'VKN_HOTEL_OPCO_01'),
               covers: subChecks.length,
@@ -2374,7 +2390,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, '2026-11-12');
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, new Date().toISOString().slice(0, 10));
             const posCheckUuid = toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
 
             await client.query(
@@ -2390,7 +2406,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 baseline.vknUuid,
                 baseline.staffUserUuid,
                 baseline.folioWindowUuid,
-                '2026-11-12',
+                new Date().toISOString().slice(0, 10),
                 Math.max(1, subChecks.length),
               ],
             );
@@ -2472,13 +2488,13 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         }
 
         const store = getLivePosKdsStore(tenantId);
-        const checkId = String(body['checkId'] || store.openChecks[0]?.checkId || 'CHK-101');
+        const checkId = String(body['checkId'] || store.openChecks[0]?.checkId || '');
         const itemCode = body['itemCode'] ? String(body['itemCode']) : undefined;
-        const itemName = String(body['itemName'] || 'Kıymalı Narven Pidesi');
+        const itemName = String(body['itemName'] || 'Menu Item');
         const rawAmountStr =
-          String(body['amountTry'] || '250.00')
+          String(body['amountTry'] || '0.00')
             .replace(/[^0-9.-]/g, '')
-            .trim() || '250.00';
+            .trim() || '0.00';
         const deductedMoney = Money.from(rawAmountStr, 'TRY');
         const deductedTry = deductedMoney.amount.toFixed(2);
         const rawOp = String(body['operation'] || 'MANAGER_VOID').toUpperCase();
@@ -2523,7 +2539,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           if (!existingChk) {
             existingChk = {
               checkId,
-              tableCode: String(body['tableCode'] || 'Table 14 (Terrace)'),
+              tableCode: String(body['tableCode'] || ''),
               outletCode: String(body['outletCode'] || 'OUTLET_FNB_BAR_01'),
               sellerVkn: String(body['sellerVkn'] || 'VKN_HOTEL_OPCO_01'),
               covers: 4,
@@ -2550,7 +2566,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, '2026-11-12');
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, new Date().toISOString().slice(0, 10));
             const posCheckUuid = toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
             const originalLineUuid = toDeterministicUuid(
               `pos_line:${baseline.tenantUuid}`,
@@ -2569,7 +2585,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 baseline.vknUuid,
                 baseline.staffUserUuid,
                 baseline.folioWindowUuid,
-                '2026-11-12',
+                new Date().toISOString().slice(0, 10),
               ],
             );
 
@@ -2665,12 +2681,12 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
       if (pathname === '/api/pos/adisyon-pdf' && method === 'GET') {
         const store = getLivePosKdsStore(tenantId);
         const checkId = String(
-          parsedUrl.searchParams.get('checkId') || store.openChecks[0]?.checkId || 'CHK-101',
+          parsedUrl.searchParams.get('checkId') || store.openChecks[0]?.checkId || '',
         );
         const chk = store.openChecks.find((c) => c.checkId === checkId) ?? store.openChecks[0];
-        const tableCode = chk?.tableCode ?? 'Table 14 (Terrace)';
+        const tableCode = chk?.tableCode ?? '';
         const sellerVkn = chk?.sellerVkn ?? 'VKN_HOTEL_OPCO_01';
-        const totalFormatted = chk?.totalTryFormatted ?? '1400.00 TRY';
+        const totalFormatted = chk?.totalTryFormatted ?? '0.00 TRY';
 
         const pdfBuffer = buildFiscalAdisyonPdfBuffer({
           checkId,
@@ -2695,7 +2711,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
       if (pathname === '/api/kds/bump-ticket' && method === 'POST') {
         const body = await parseRequestBody(req);
         const store = getLivePosKdsStore(tenantId);
-        const ticketId = String(body['ticketId'] || store.kdsTickets[0]?.ticketId || 'TKT-101');
+        const ticketId = String(body['ticketId'] || store.kdsTickets[0]?.ticketId || '');
         const nowIso = new Date().toISOString();
 
         const existingTicket = store.kdsTickets.find((t) => t.ticketId === ticketId);
@@ -2710,8 +2726,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             }
           : {
               ticketId,
-              checkId: String(body['checkId'] || 'CHK-101'),
-              tableCode: String(body['tableCode'] || 'Table 14 (Terrace)'),
+              checkId: String(body['checkId'] || ''),
+              tableCode: String(body['tableCode'] || ''),
               courseNumber: 1,
               station: String(body['station'] || 'KDS-HOT-LINE'),
               status: 'BUMPED',
@@ -2737,7 +2753,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, '2026-11-12');
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, new Date().toISOString().slice(0, 10));
             const posCheckUuid = toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, ticket.checkId);
             const kdsLineUuid = toDeterministicUuid(`kds_line:${baseline.tenantUuid}`, ticket.ticketId);
             const stationCode = ticket.station.slice(0, 24) || 'KDS-HOT-LINE';
@@ -2747,13 +2763,13 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                  pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id, business_date, guest_cover_count
                ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, 2)
                ON CONFLICT (pos_check_id) DO NOTHING`,
-              [posCheckUuid, baseline.tenantUuid, baseline.profitCenterUuid, baseline.vknUuid, baseline.staffUserUuid, '2026-11-12'],
+              [posCheckUuid, baseline.tenantUuid, baseline.profitCenterUuid, baseline.vknUuid, baseline.staffUserUuid, new Date().toISOString().slice(0, 10)],
             );
 
             await client.query(
               `INSERT INTO public.pos_check_line (
                  check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no, quantity, unit_price_try, net_payable_try
-               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 1, $6, 1.000, 250.00, 250.00)
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 1, $6, 1.000, 0.00, 0.00)
                ON CONFLICT (check_line_id) DO NOTHING`,
               [kdsLineUuid, baseline.tenantUuid, baseline.vknUuid, posCheckUuid, baseline.pluUuid, Math.max(1, ticket.courseNumber)],
             );
@@ -2876,10 +2892,20 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
       if ((pathname === '/' || pathname === '/pos') && method === 'GET') {
         if (!(await requirePosSsrAuth())) return;
         const store = getLivePosKdsStore(tenantId);
+        const liveMenuTiles = (store.livePgMenuItems ?? []).map((m) => ({
+          code: m.plu_code,
+          name: m.item_name_tr,
+          category: (m.kds_station_code === 'COLD_BAR' ? 'Thermal Detox & Spa' : m.kds_station_code === 'PASTRY' ? 'Desserts & Tea' : 'Anatolian Grill') as 'Anatolian Grill' | 'Thermal Detox & Spa' | 'Desserts & Tea',
+          priceTry: Number(m.sale_price_try || 0).toFixed(2),
+          kdvPercent: (m.tax_type_code === 'KDV_20' ? 20 : m.tax_type_code === 'KDV_1' ? 1 : 10) as 1 | 10 | 20,
+          courseNumber: 1 as 1 | 2 | 3,
+          station: m.kds_station_code || 'KDS-HOT-LINE',
+        }));
         const posVNode = h(TouchPosTerminalScreen, {
           terminalId: 'POS-TERM-01',
           tenantId,
           liveState: store,
+          menuItems: liveMenuTiles,
         });
 
         const posFormsHtml = `
@@ -2892,7 +2918,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               </div>
               <div class="form-group">
                 <label for="tableCode">Table</label>
-                <input id="tableCode" name="tableCode" value="Table 14 (Terrace)" />
+                <input id="tableCode" name="tableCode" value="" placeholder="Table Code" />
               </div>
               <div class="form-group">
                 <label for="covers">Covers</label>
@@ -2900,7 +2926,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               </div>
               <div class="form-group">
                 <label for="itemName">Item Name</label>
-                <input id="itemName" name="itemName" value="Kuzu İncik (Lamb Shank)" />
+                <input id="itemName" name="itemName" value="" placeholder="Menu Item Name" />
               </div>
               <div class="form-group">
                 <label for="unitPriceTry">Unit Price (TRY)</label>

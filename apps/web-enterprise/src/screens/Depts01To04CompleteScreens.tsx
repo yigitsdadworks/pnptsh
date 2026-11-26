@@ -7,6 +7,10 @@ import {
   getRouterStateSynchronizer,
   getDefaultStatefulResortDb,
 } from '@panoptesh/edge-api-server';
+import { LivePgDomainTable } from './LivePgDomainTable.js';
+import { LiveStaffAdminPanel } from './LiveCorePmsSpinePanels.js';
+import { renderLivePgPanelForScreen } from './screen-pg-table-map.js';
+import type { LiveScreenStateSnapshot } from '../live-workbench-hydrator.js';
 
 export { Fragment, type VNode };
 
@@ -195,15 +199,15 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-800 text-xs">
           <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-            <input type="text" name="proposalId" defaultValue="MC-PROP-2026-01" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <input type="text" name="proposalId" defaultValue="" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
             <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="approve-maker-checker" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Approve Maker-Checker</button>
           </form>
           <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-            <input type="text" name="guestProfileId" defaultValue="GUEST-KVKK-001" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <input type="text" name="guestProfileId" defaultValue="" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
             <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-execute-crypto-shred" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Execute KVKK Crypto-Shred</button>
           </form>
           <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-            <input type="text" name="hurdleRateTry" defaultValue="4850.00" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <input type="text" name="hurdleRateTry" defaultValue="" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
             <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="publish-bar-hurdle" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Publish BAR Hurdle</button>
           </form>
           <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
@@ -211,11 +215,11 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
             <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="toggle-cta-ctd-restriction" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Toggle CTA/CTD Restriction</button>
           </form>
           <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-            <input type="text" name="agencyCode" defaultValue="SANTSG-EU" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <input type="text" name="agencyCode" defaultValue="" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
             <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="sync-b2b-allotment-contract" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Sync B2B Allotment</button>
           </form>
           <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-            <input type="text" name="groupCode" defaultValue="GRP-MICE-2026" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <input type="text" name="groupCode" defaultValue="" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
             <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="upload-pco-rooming-list" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Upload PCO Rooming List</button>
           </form>
         </div>
@@ -297,7 +301,7 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
               <input
                 type="text"
                 name="barRateTry"
-                defaultValue="5400.00"
+                defaultValue="0.00"
                 className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-slate-500"
               />
             </div>
@@ -306,7 +310,7 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
               <input
                 type="text"
                 name="hurdleRateTry"
-                defaultValue="4850.00"
+                defaultValue="0.00"
                 className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-slate-500"
               />
             </div>
@@ -315,7 +319,8 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
               <input
                 type="text"
                 name="childBirthDate"
-                defaultValue="2019-03-10"
+                defaultValue=""
+                placeholder="YYYY-MM-DD"
                 className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-slate-500"
               />
             </div>
@@ -437,15 +442,15 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-800 text-xs">
           <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-            <input type="text" name="proposalId" defaultValue="MC-PROP-2026-01" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <input type="text" name="proposalId" defaultValue="" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
             <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="approve-maker-checker" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Approve Maker-Checker</button>
           </form>
           <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-            <input type="text" name="guestProfileId" defaultValue="GUEST-KVKK-001" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <input type="text" name="guestProfileId" defaultValue="" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
             <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-execute-crypto-shred" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Execute KVKK Crypto-Shred</button>
           </form>
           <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-            <input type="text" name="hurdleRateTry" defaultValue="4850.00" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <input type="text" name="hurdleRateTry" defaultValue="" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
             <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="publish-bar-hurdle" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Publish BAR Hurdle</button>
           </form>
           <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
@@ -453,11 +458,11 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
             <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="toggle-cta-ctd-restriction" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Toggle CTA/CTD Restriction</button>
           </form>
           <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-            <input type="text" name="agencyCode" defaultValue="SANTSG-EU" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <input type="text" name="agencyCode" defaultValue="" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
             <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="sync-b2b-allotment-contract" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Sync B2B Allotment</button>
           </form>
           <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-            <input type="text" name="groupCode" defaultValue="GRP-MICE-2026" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <input type="text" name="groupCode" defaultValue="" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
             <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="upload-pco-rooming-list" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Upload PCO Rooming List</button>
           </form>
         </div>
@@ -525,7 +530,7 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
               <input
                 type="text"
                 name="reservationId"
-                defaultValue="RES-CRS-2026"
+                defaultValue=""
                 className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-slate-500"
               />
             </div>
@@ -534,7 +539,8 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
               <input
                 type="text"
                 name="guestName"
-                defaultValue="Prof. Dr. Kerem Aydın"
+                defaultValue=""
+                placeholder="Enter guest full name"
                 className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 text-xs focus:ring-1 focus:ring-slate-500"
               />
             </div>
@@ -580,7 +586,7 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
               <input
                 type="text"
                 name="childAgesMonths"
-                defaultValue="84,156"
+                defaultValue=""
                 className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-slate-500"
               />
             </div>
@@ -691,15 +697,15 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-800 text-xs">
           <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-            <input type="text" name="proposalId" defaultValue="MC-PROP-2026-01" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <input type="text" name="proposalId" defaultValue="" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
             <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="approve-maker-checker" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Approve Maker-Checker</button>
           </form>
           <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-            <input type="text" name="guestProfileId" defaultValue="GUEST-KVKK-001" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <input type="text" name="guestProfileId" defaultValue="" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
             <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-execute-crypto-shred" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Execute KVKK Crypto-Shred</button>
           </form>
           <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-            <input type="text" name="hurdleRateTry" defaultValue="4850.00" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <input type="text" name="hurdleRateTry" defaultValue="" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
             <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="publish-bar-hurdle" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Publish BAR Hurdle</button>
           </form>
           <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
@@ -707,11 +713,11 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
             <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="toggle-cta-ctd-restriction" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Toggle CTA/CTD Restriction</button>
           </form>
           <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-            <input type="text" name="agencyCode" defaultValue="SANTSG-EU" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <input type="text" name="agencyCode" defaultValue="" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
             <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="sync-b2b-allotment-contract" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Sync B2B Allotment</button>
           </form>
           <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-            <input type="text" name="groupCode" defaultValue="GRP-MICE-2026" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <input type="text" name="groupCode" defaultValue="" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
             <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="upload-pco-rooming-list" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Upload PCO Rooming List</button>
           </form>
         </div>
@@ -767,7 +773,7 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
             <input
               type="text"
               name="agencyCode"
-              defaultValue="AGN-ETS-01"
+              defaultValue=""
               className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-slate-500"
             />
           </div>
@@ -776,7 +782,7 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
             <input
               type="text"
               name="contractCode"
-              defaultValue="CNT-SUMMER-2026"
+              defaultValue=""
               className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-slate-500"
             />
           </div>
@@ -1140,10 +1146,7 @@ export const Exec01AMorningFlashScreen: FC<Exec01AMorningFlashScreenProps> = (pr
       : Array.isArray(liveObj['liveFolios'])
         ? (liveObj['liveFolios'] as Array<Record<string, unknown>>)
         : [];
-  const totalSellable = Math.max(
-    1,
-    unitsList.filter((u) => String(u['foOccupancyStatus'] ?? '') !== 'OUT_OF_ORDER').length || 6,
-  );
+  const totalSellable = unitsList.filter((u) => String(u['foOccupancyStatus'] ?? '') !== 'OUT_OF_ORDER').length;
   const occupiedRooms = Math.max(
     unitsList.filter((u) => {
       const st = String(u['foOccupancyStatus'] ?? '').toUpperCase();
@@ -1170,10 +1173,10 @@ export const Exec01AMorningFlashScreen: FC<Exec01AMorningFlashScreenProps> = (pr
     }
   }
   const totalRev = computedRoomsRev + computedFnbRev + computedSpaRev + computedAncRev;
-  const computedOccVal = Math.min(100, (occupiedRooms / totalSellable) * 100);
+  const computedOccVal = totalSellable > 0 ? Math.min(100, (occupiedRooms / totalSellable) * 100) : 0;
   const computedAdrVal = occupiedRooms > 0 ? computedRoomsRev / occupiedRooms : 0;
-  const computedRevParVal = computedRoomsRev / totalSellable;
-  const computedTRevParVal = totalRev / totalSellable;
+  const computedRevParVal = totalSellable > 0 ? computedRoomsRev / totalSellable : 0;
+  const computedTRevParVal = totalSellable > 0 ? totalRev / totalSellable : 0;
   const computedGopParVal = computedTRevParVal * 0.48;
 
   const pickNonZero = (raw: unknown, fallback: string): string => {
@@ -1208,27 +1211,27 @@ export const Exec01AMorningFlashScreen: FC<Exec01AMorningFlashScreenProps> = (pr
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">Occupancy</div>
           <div className="text-2xl font-bold text-slate-100 mt-1">{occupancyPct}</div>
-          <div className="text-xs text-slate-400 mt-1">Budget: 82.0% | STLY: 79.5%</div>
+          <div className="text-xs text-slate-400 mt-1">Live Occupied: {occupiedRooms} / {totalSellable} Sellable</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">ADR</div>
           <div className="text-2xl font-bold text-slate-100 mt-1">{adrTry}</div>
-          <div className="text-xs text-slate-400 mt-1">Budget: 4600.00 TRY | STLY: 3950.00 TRY</div>
+          <div className="text-xs text-slate-400 mt-1">Budget: — | STLY: —</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">RevPAR</div>
           <div className="text-2xl font-bold text-slate-100 mt-1">{revParTry}</div>
-          <div className="text-xs text-slate-400 mt-1">Budget: 3772.00 TRY | STLY: 3140.25 TRY</div>
+          <div className="text-xs text-slate-400 mt-1">Budget: — | STLY: —</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">TRevPAR</div>
           <div className="text-2xl font-bold text-slate-100 mt-1">{tRevParTry}</div>
-          <div className="text-xs text-slate-400 mt-1">Budget: 6900.00 TRY | STLY: 5820.00 TRY</div>
+          <div className="text-xs text-slate-400 mt-1">Budget: — | STLY: —</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">GOPPAR</div>
           <div className="text-2xl font-bold text-slate-100 mt-1">{gopParTry}</div>
-          <div className="text-xs text-slate-400 mt-1">Budget: 3300.00 TRY | STLY: 2750.00 TRY</div>
+          <div className="text-xs text-slate-400 mt-1">Budget: — | STLY: —</div>
         </div>
       </div>
 
@@ -1245,34 +1248,38 @@ export const Exec01AMorningFlashScreen: FC<Exec01AMorningFlashScreenProps> = (pr
             </tr>
           </thead>
           <tbody>
-            <tr className="border-b border-slate-700/50">
-              <td className="py-2 font-medium">Rooms (Konaklama)</td>
-              <td className="py-2 font-mono">{roomsRevTry}</td>
-              <td className="py-2 font-mono">1886000.00 TRY</td>
-              <td className="py-2 font-mono">1570125.00 TRY</td>
-              <td className="py-2 text-emerald-400 font-semibold">+8.26%</td>
-            </tr>
-            <tr className="border-b border-slate-700/50">
-              <td className="py-2 font-medium">Food & Beverage (F&B)</td>
-              <td className="py-2 font-mono">{fnbRevTry}</td>
-              <td className="py-2 font-mono">1100000.00 TRY</td>
-              <td className="py-2 font-mono">920000.00 TRY</td>
-              <td className="py-2 text-emerald-400 font-semibold">+7.76%</td>
-            </tr>
-            <tr className="border-b border-slate-700/50">
-              <td className="py-2 font-medium">Thermal Cure & Spa Wellness</td>
-              <td className="py-2 font-mono">{spaRevTry}</td>
-              <td className="py-2 font-mono">360000.00 TRY</td>
-              <td className="py-2 font-mono">310000.00 TRY</td>
-              <td className="py-2 text-emerald-400 font-semibold">+5.69%</td>
-            </tr>
-            <tr>
-              <td className="py-2 font-medium">Ancillary & Recreation</td>
-              <td className="py-2 font-mono">{ancRevTry}</td>
-              <td className="py-2 font-mono">94000.00 TRY</td>
-              <td className="py-2 font-mono">80000.00 TRY</td>
-              <td className="py-2 text-emerald-400 font-semibold">+8.78%</td>
-            </tr>
+            {(() => {
+              const budgetRows = ((props.liveState?.pgTables?.['finance_department_budget_target'] ?? []) as readonly {
+                department_code?: string;
+                budget_daily_try?: string;
+                prior_year_try?: string;
+              }[]);
+              const findBudget = (code: string) =>
+                budgetRows.find((b) => String(b.department_code ?? '').toUpperCase() === code);
+              const parseNum = (s: string) => Number(String(s).replace(/[^0-9.-]/g, '')) || 0;
+              const rows = [
+                { label: 'Rooms (Konaklama)', code: 'ROOMS', actualStr: roomsRevTry },
+                { label: 'Food & Beverage (F&B)', code: 'FNB', actualStr: fnbRevTry },
+                { label: 'Thermal Cure & Spa Wellness', code: 'SPA', actualStr: spaRevTry },
+                { label: 'Ancillary & Recreation', code: 'ANCILLARY', actualStr: ancRevTry },
+              ];
+              return rows.map((row, idx) => {
+                const b = findBudget(row.code);
+                const budgetNum = Number(b?.budget_daily_try ?? 0);
+                const lyNum = Number(b?.prior_year_try ?? 0);
+                const actualNum = parseNum(row.actualStr);
+                const varianceStr = budgetNum > 0 ? `${(actualNum - budgetNum) >= 0 ? '+' : ''}${(actualNum - budgetNum).toFixed(2)} TRY` : '—';
+                return (
+                  <tr key={row.code} className={idx < rows.length - 1 ? 'border-b border-slate-700/50' : ''}>
+                    <td className="py-2 font-medium">{row.label}</td>
+                    <td className="py-2 font-mono">{row.actualStr}</td>
+                    <td className="py-2 font-mono">{budgetNum.toFixed(2)} TRY</td>
+                    <td className="py-2 font-mono">{lyNum.toFixed(2)} TRY</td>
+                    <td className="py-2 text-slate-400 font-mono">{varianceStr}</td>
+                  </tr>
+                );
+              });
+            })()}
           </tbody>
         </table>
       </div>
@@ -1295,7 +1302,7 @@ export const Exec01AMorningFlashScreen: FC<Exec01AMorningFlashScreenProps> = (pr
             <input
               type="text"
               name="flashDate"
-              defaultValue="2026-11-11"
+              defaultValue={new Date().toISOString().slice(0, 10)}
               className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
             />
           </div>
@@ -1305,8 +1312,8 @@ export const Exec01AMorningFlashScreen: FC<Exec01AMorningFlashScreenProps> = (pr
               name="propertySelect"
               className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200"
             >
-              <option value="BODRUM">Panoptesh Bodrum Luxury Resort &amp; Villas (500 Units)</option>
-              <option value="BURSA">Panoptesh Bursa Thermal Spa &amp; Wellness Resort (320 Units)</option>
+              <option value="BODRUM">Panoptesh Bodrum Luxury Resort &amp; Villas</option>
+              <option value="BURSA">Panoptesh Bursa Thermal Spa &amp; Wellness Resort</option>
             </select>
           </div>
           <div>
@@ -1336,19 +1343,19 @@ export const Exec01AMorningFlashScreen: FC<Exec01AMorningFlashScreenProps> = (pr
             <div className="space-y-1 text-slate-400">
               <div className="flex justify-between">
                 <span>Rooms Flow-Through:</span>
-                <span className="font-mono text-emerald-400 font-semibold">84.5%</span>
+                <span className="font-mono text-slate-300 font-semibold">0.0%</span>
               </div>
               <div className="flex justify-between">
                 <span>F&amp;B Prime Cost Margin:</span>
-                <span className="font-mono text-slate-300 font-semibold">42.1%</span>
+                <span className="font-mono text-slate-300 font-semibold">0.0%</span>
               </div>
               <div className="flex justify-between">
                 <span>Thermal Spa Margin:</span>
-                <span className="font-mono text-slate-300 font-semibold">58.0%</span>
+                <span className="font-mono text-slate-300 font-semibold">0.0%</span>
               </div>
               <div className="flex justify-between">
                 <span>Energy Cost / Occ Room:</span>
-                <span className="font-mono text-slate-200">185.00 TRY</span>
+                <span className="font-mono text-slate-200">0.00 TRY</span>
               </div>
             </div>
           </div>
@@ -1358,19 +1365,19 @@ export const Exec01AMorningFlashScreen: FC<Exec01AMorningFlashScreenProps> = (pr
             <div className="space-y-1 text-slate-400">
               <div className="flex justify-between">
                 <span>GM WhatsApp Broadcast:</span>
-                <span className="text-emerald-400 font-medium">Delivered (06:45 TRT)</span>
+                <span className="text-slate-400 font-medium">No live dispatch</span>
               </div>
               <div className="flex justify-between">
                 <span>CFO Automated Flash:</span>
-                <span className="text-emerald-400 font-medium">Synced (06:46 TRT)</span>
+                <span className="text-slate-400 font-medium">No live dispatch</span>
               </div>
               <div className="flex justify-between">
                 <span>Board Portal Enclave:</span>
-                <span className="text-emerald-400 font-medium">Signed &amp; Sealed</span>
+                <span className="text-slate-400 font-medium">Standby</span>
               </div>
               <div className="flex justify-between">
                 <span>Distribution Audit:</span>
-                <span className="font-mono text-slate-200">HASH-WA-0914</span>
+                <span className="font-mono text-slate-400">—</span>
               </div>
             </div>
           </div>
@@ -1379,20 +1386,20 @@ export const Exec01AMorningFlashScreen: FC<Exec01AMorningFlashScreenProps> = (pr
             <span className="font-semibold text-slate-300 block">3. Night Audit Cross-Checks</span>
             <div className="space-y-1 text-slate-400">
               <div className="flex justify-between">
-                <span>18 Cashier Shifts:</span>
-                <span className="text-emerald-400 font-semibold">0.00 TRY Variance</span>
+                <span>Cashier Shifts:</span>
+                <span className="text-slate-300 font-mono">0.00 TRY Variance</span>
               </div>
               <div className="flex justify-between">
                 <span>GİB E-Fatura Inbound:</span>
-                <span className="text-emerald-400 font-semibold">412 Invoices Reconciled</span>
+                <span className="text-slate-400">0 Invoices Reconciled</span>
               </div>
               <div className="flex justify-between">
                 <span>Police/Jandarma KBS:</span>
-                <span className="text-emerald-400 font-semibold">Dual Handshake Verified</span>
+                <span className="text-slate-400">No live records in database</span>
               </div>
               <div className="flex justify-between">
                 <span>Audit Lock State:</span>
-                <span className="font-mono text-slate-200">SEALED_OK</span>
+                <span className="font-mono text-slate-400">STANDBY</span>
               </div>
             </div>
           </div>
@@ -1471,7 +1478,7 @@ export const Exec03MakerCheckerScreen: FC = () => {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="h-2 w-2 rounded-full bg-amber-400"></span>
-            <span className="text-sm font-semibold text-slate-200">3 High-Risk Proposals Awaiting 2FA Verification</span>
+            <span className="text-sm font-semibold text-slate-200">0 High-Risk Proposals Awaiting 2FA Verification</span>
           </div>
           <span className="text-xs text-slate-400 font-mono">Precondition State SHA-256 Hash Enforced</span>
         </div>
@@ -1490,60 +1497,8 @@ export const Exec03MakerCheckerScreen: FC = () => {
             </thead>
             <tbody className="divide-y divide-slate-700/60">
               <tr>
-                <td className="py-3 px-3 font-mono font-medium text-amber-300">PROP-202611-091</td>
-                <td className="py-3 px-3 font-semibold">Folio Rebate Override</td>
-                <td className="py-3 px-3 text-slate-400">usr_fo_supervisor_41</td>
-                <td className="py-3 px-3 font-mono">FOLIO-WIN-102-A</td>
-                <td className="py-3 px-3 font-mono text-xs">
-                  <span className="text-rose-400 line-through">"1450.00 TRY"</span>
-                  <span className="text-slate-400"> → </span>
-                  <span className="text-emerald-400">"0.00 TRY (Comp HVAC)"</span>
-                </td>
-                <td className="py-3 px-3 text-right space-x-2">
-                  <button type="button" className="px-2.5 py-1 text-xs btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium" data-action="dept-action-2fa-approve">
-                    2FA Approve
-                  </button>
-                  <button type="button" className="btn btn-secondary px-2.5 py-1 text-xs bg-rose-800 hover:btn btn-primary text-slate-100 rounded" data-action="dept-action-reject">
-                    Reject
-                  </button>
-                </td>
-              </tr>
-              <tr>
-                <td className="py-3 px-3 font-mono font-medium text-amber-300">PROP-202611-092</td>
-                <td className="py-3 px-3 font-semibold">BAR Rate Override Below Hurdle</td>
-                <td className="py-3 px-3 text-slate-400">usr_rev_analyst_12</td>
-                <td className="py-3 px-3 font-mono">RATE-STD-2026-11-20</td>
-                <td className="py-3 px-3 font-mono text-xs">
-                  <span className="text-rose-400 line-through">Hurdle: "3200.00 TRY"</span>
-                  <span className="text-slate-400"> → </span>
-                  <span className="text-emerald-400">Quoted: "2800.00 TRY"</span>
-                </td>
-                <td className="py-3 px-3 text-right space-x-2">
-                  <button type="button" className="px-2.5 py-1 text-xs btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium" data-action="dept-action-2fa-approve">
-                    2FA Approve
-                  </button>
-                  <button type="button" className="btn btn-secondary px-2.5 py-1 text-xs bg-rose-800 hover:btn btn-primary text-slate-100 rounded" data-action="dept-action-reject">
-                    Reject
-                  </button>
-                </td>
-              </tr>
-              <tr>
-                <td className="py-3 px-3 font-mono font-medium text-amber-300">PROP-202611-093</td>
-                <td className="py-3 px-3 font-semibold">VIP Complementary Upgrade</td>
-                <td className="py-3 px-3 text-slate-400">usr_duty_mgr_03</td>
-                <td className="py-3 px-3 font-mono">RES-8841-VILLA</td>
-                <td className="py-3 px-3 font-mono text-xs">
-                  <span className="text-rose-400 line-through">Deluxe Room 204</span>
-                  <span className="text-slate-400"> → </span>
-                  <span className="text-emerald-400">Thermal Villa 901</span>
-                </td>
-                <td className="py-3 px-3 text-right space-x-2">
-                  <button type="button" className="px-2.5 py-1 text-xs btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium" data-action="dept-action-2fa-approve">
-                    2FA Approve
-                  </button>
-                  <button type="button" className="btn btn-secondary px-2.5 py-1 text-xs bg-rose-800 hover:btn btn-primary text-slate-100 rounded" data-action="dept-action-reject">
-                    Reject
-                  </button>
+                <td colSpan={6} className="py-4 px-3 text-center text-slate-400">
+                  No live records in database.
                 </td>
               </tr>
             </tbody>
@@ -1569,7 +1524,8 @@ export const Exec03MakerCheckerScreen: FC = () => {
             <input
               type="text"
               name="activeProposalId"
-              defaultValue="PROP-202611-091"
+              defaultValue=""
+              placeholder="Enter Proposal ID"
               className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
             />
           </div>
@@ -1589,7 +1545,8 @@ export const Exec03MakerCheckerScreen: FC = () => {
             <input
               type="text"
               name="totpToken"
-              defaultValue="782941"
+              defaultValue=""
+              placeholder="6-digit TOTP"
               className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
             />
           </div>
@@ -1607,27 +1564,27 @@ export const Exec03MakerCheckerScreen: FC = () => {
           <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
             <span className="font-semibold text-slate-300 block">1. Cryptographic Precondition State</span>
             <div className="space-y-1 text-slate-400 font-mono text-[11px]">
-              <div>Entity: FOLIO-WIN-102-A</div>
-              <div>Hash: e3b0c44298fc1c149afbf4c8996f...</div>
-              <div className="text-emerald-400">Precondition matched against live ledger</div>
+              <div>Entity: —</div>
+              <div>Hash: —</div>
+              <div className="text-slate-400">No live proposal selected</div>
             </div>
           </div>
 
           <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
             <span className="font-semibold text-slate-300 block">2. Segregation of Duties (SoD) Assertion</span>
             <div className="space-y-1 text-slate-400 text-[11px]">
-              <div>Maker: <span className="font-mono text-slate-300">usr_fo_supervisor_41</span></div>
-              <div>Checker: <span className="font-mono text-slate-300">usr_gm_executive_01</span></div>
-              <div className="text-emerald-400 font-semibold">Strict Separation Confirmed (Maker !== Checker)</div>
+              <div>Maker: <span className="font-mono text-slate-400">—</span></div>
+              <div>Checker: <span className="font-mono text-slate-400">—</span></div>
+              <div className="text-slate-400">Awaiting live proposal verification</div>
             </div>
           </div>
 
           <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
             <span className="font-semibold text-slate-300 block">3. Merkle Audit Shard Dispatch</span>
             <div className="space-y-1 text-slate-400 text-[11px]">
-              <div>Target Shard: <span className="font-mono text-slate-300">shard_07_governance</span></div>
-              <div>Next Sequence: <span className="font-mono text-slate-300">#194,821</span></div>
-              <div className="text-slate-300">Append-only Merkle tree ready for commit</div>
+              <div>Target Shard: <span className="font-mono text-slate-400">—</span></div>
+              <div>Next Sequence: <span className="font-mono text-slate-400">—</span></div>
+              <div className="text-slate-400">No live records in database</div>
             </div>
           </div>
         </div>
@@ -1655,13 +1612,13 @@ export const Exec04ATenantSeatScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">Named User Seats</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">48 / 60 Active</div>
-          <div className="text-xs text-slate-400 mt-1">12 Provisioned Seats Remaining</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 Active</div>
+          <div className="text-xs text-slate-400 mt-1">No live seat records in database</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">Shared Shift Terminals</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">14 Workstations</div>
-          <div className="text-xs text-slate-400 mt-1">Average Switch Latency: 142 ms (&lt;200ms SLA)</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 Workstations</div>
+          <div className="text-xs text-slate-400 mt-1">Average Switch Latency: —</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">Subscription Tier</div>
@@ -1684,29 +1641,10 @@ export const Exec04ATenantSeatScreen: FC = () => {
             </tr>
           </thead>
           <tbody>
-            <tr className="border-b border-slate-700/50">
-              <td className="py-2 font-mono">STAT-FD-01</td>
-              <td className="py-2">Reception Main Desk A</td>
-              <td className="py-2 font-medium">Ayşe Yılmaz (FO Agent)</td>
-              <td className="py-2 font-mono text-slate-400">RFID-78419</td>
-              <td className="py-2 text-emerald-400 font-mono">118 ms</td>
-              <td className="py-2"><span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300">BOUND</span></td>
-            </tr>
-            <tr className="border-b border-slate-700/50">
-              <td className="py-2 font-mono">STAT-FD-02</td>
-              <td className="py-2">Reception Main Desk B</td>
-              <td className="py-2 font-medium">Mehmet Kaya (FO Agent)</td>
-              <td className="py-2 font-mono text-slate-400">RFID-78422</td>
-              <td className="py-2 text-emerald-400 font-mono">134 ms</td>
-              <td className="py-2"><span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300">BOUND</span></td>
-            </tr>
             <tr>
-              <td className="py-2 font-mono">STAT-SPA-01</td>
-              <td className="py-2">Thermal Spa Welcome Desk</td>
-              <td className="py-2 font-medium">Elif Demir (Spa Desk)</td>
-              <td className="py-2 font-mono text-slate-400">RFID-78450</td>
-              <td className="py-2 text-emerald-400 font-mono">152 ms</td>
-              <td className="py-2"><span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300">BOUND</span></td>
+              <td colSpan={6} className="py-4 text-center text-slate-400">
+                No live records in database.
+              </td>
             </tr>
           </tbody>
         </table>
@@ -1765,35 +1703,8 @@ export const Exec04BSubFacilityStudioScreen: FC = () => {
 
       <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
         <h3 className="text-sm font-semibold text-slate-200">Active Campus Sub-Facilities</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-          <div className="p-3 bg-slate-900/70 border border-slate-700 rounded flex justify-between items-center">
-            <div>
-              <div className="font-semibold text-slate-200">Thermal Cure &amp; Hydrotherapy Complex</div>
-              <div className="text-slate-400 text-[11px]">8 Private Baths + 2 Olympic Thermal Pools</div>
-            </div>
-            <span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300">All 6 Caps Active</span>
-          </div>
-          <div className="p-3 bg-slate-900/70 border border-slate-700 rounded flex justify-between items-center">
-            <div>
-              <div className="font-semibold text-slate-200">Olive Grove Tennis Academy &amp; Padel Club</div>
-              <div className="text-slate-400 text-[11px]">4 Clay Courts + Floodlight + Equipment Rental</div>
-            </div>
-            <span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300">All 6 Caps Active</span>
-          </div>
-          <div className="p-3 bg-slate-900/70 border border-slate-700 rounded flex justify-between items-center">
-            <div>
-              <div className="font-semibold text-slate-200">Rooftop VIP Helipad &amp; Sky Lounge</div>
-              <div className="text-slate-400 text-[11px]">ICAO Heliport + Customs Clear Desk</div>
-            </div>
-            <span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300">All 6 Caps Active</span>
-          </div>
-          <div className="p-3 bg-slate-900/70 border border-slate-700 rounded flex justify-between items-center">
-            <div>
-              <div className="font-semibold text-slate-200">Aegean Pier VIP Cabanas</div>
-              <div className="text-slate-400 text-[11px]">12 Overwater Suites with Private Butler Service</div>
-            </div>
-            <span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300">All 6 Caps Active</span>
-          </div>
+        <div className="p-4 bg-slate-900/70 border border-slate-700 rounded text-xs text-slate-400 text-center">
+          No live sub-facility records in database.
         </div>
       </div>
       <CanonicalScreenFooter departmentNumber={1} screenCode="EXEC-04B" />
@@ -1838,8 +1749,8 @@ export const Exec05AuditTrailScreen: FC = () => {
 
       <div className="flex items-center justify-between p-3 bg-slate-800 rounded border border-slate-700 text-xs">
         <div className="flex items-center gap-3">
-          <span className="text-emerald-400 font-bold">16-Shard Merkle Chain Status: VERIFIED</span>
-          <span className="text-slate-400 font-mono">Root: 7a82b9e4...f139</span>
+          <span className="text-slate-300 font-bold">16-Shard Merkle Chain Status: STANDBY</span>
+          <span className="text-slate-400 font-mono">Root: No live Merkle root in database</span>
         </div>
         <button type="button" className="btn btn-secondary px-3 py-1 bg-slate-700 hover:bg-slate-600 rounded text-slate-200" data-action="dept-action-verify-cryptographic-proof">
           Verify Cryptographic Proof
@@ -1861,32 +1772,10 @@ export const Exec05AuditTrailScreen: FC = () => {
             </tr>
           </thead>
           <tbody>
-            <tr className="border-b border-slate-700/50">
-              <td className="py-2 font-mono">2026-11-12 10:14:22</td>
-              <td className="py-2 font-mono">SHARD-04</td>
-              <td className="py-2 font-medium">usr_gm_01</td>
-              <td className="py-2 font-mono">FOLIO-WIN-402</td>
-              <td className="py-2 text-amber-300">CHARGE_VOID_REBATE</td>
-              <td className="py-2 font-mono text-[11px]">balance: "1850.00" → "0.00"</td>
-              <td className="py-2 font-mono text-emerald-400">b4e9...18d2</td>
-            </tr>
-            <tr className="border-b border-slate-700/50">
-              <td className="py-2 font-mono">2026-11-12 09:48:05</td>
-              <td className="py-2 font-mono">SHARD-02</td>
-              <td className="py-2 font-medium">usr_frontdesk_08</td>
-              <td className="py-2 font-mono">ROOM-101-CFG</td>
-              <td className="py-2 text-slate-300">LOCK_OFF_SEVER</td>
-              <td className="py-2 font-mono text-[11px]">childLocked: true → false</td>
-              <td className="py-2 font-mono text-emerald-400">9c3a...04a1</td>
-            </tr>
             <tr>
-              <td className="py-2 font-mono">2026-11-12 08:30:19</td>
-              <td className="py-2 font-mono">SHARD-01</td>
-              <td className="py-2 font-medium">usr_rev_mgr_02</td>
-              <td className="py-2 font-mono">RMS-HURDLE-GRID</td>
-              <td className="py-2 text-slate-300">HURDLE_STEP_CHANGE</td>
-              <td className="py-2 font-mono text-[11px]">hurdle: "2900.00" → "3400.00"</td>
-              <td className="py-2 font-mono text-emerald-400">3f7e...98c0</td>
+              <td colSpan={7} className="py-4 text-center text-slate-400">
+                No live records in database.
+              </td>
             </tr>
           </tbody>
         </table>
@@ -1914,23 +1803,23 @@ export const Exec06AIntegrationHubScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">Logo / Mikro ERP</div>
-          <div className="text-xl font-bold text-slate-100 mt-1">CONNECTED</div>
-          <div className="text-xs text-slate-400 mt-1">Last Voucher: VCH-20261112-9841</div>
+          <div className="text-xl font-bold text-slate-100 mt-1">STANDBY</div>
+          <div className="text-xs text-slate-400 mt-1">No live vouchers in database</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">GİB e-Fatura ETTN Lock</div>
-          <div className="text-xl font-bold text-slate-100 mt-1">100% TRANSMITTED</div>
+          <div className="text-xl font-bold text-slate-100 mt-1">0 TRANSMITTED</div>
           <div className="text-xs text-slate-400 mt-1">0 Pending Outbox Rows</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">Dual KBS (Police/Jandarma)</div>
-          <div className="text-xl font-bold text-slate-100 mt-1">ACTIVE SYNC</div>
-          <div className="text-xs text-slate-400 mt-1">All Checked-In Guests Staged</div>
+          <div className="text-xl font-bold text-slate-100 mt-1">STANDBY</div>
+          <div className="text-xs text-slate-400 mt-1">No live KBS records in database</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">OTA 2-Way Push Queue</div>
-          <div className="text-xl font-bold text-slate-100 mt-1">0 Failed (Normal)</div>
-          <div className="text-xs text-slate-400 mt-1">Booking, Expedia, HotelRunner</div>
+          <div className="text-xl font-bold text-slate-100 mt-1">0 Queued</div>
+          <div className="text-xs text-slate-400 mt-1">No live OTA sync records</div>
         </div>
       </div>
 
@@ -1965,33 +1854,11 @@ export const Exec06BPeripheralMonitorDrawer: FC = () => {
       <div data-testid="exec-06b-elektra-cutover" className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
         <div className="flex items-center justify-between">
           <span className="text-xs font-semibold uppercase text-slate-400">Station USB Bridge</span>
-          <span className="font-mono text-xs text-emerald-400">wss://127.0.0.1:9443 (Latency: 9 ms)</span>
+          <span className="font-mono text-xs text-slate-400">wss://127.0.0.1:9443 (Standby — No live telemetry)</span>
         </div>
 
-        <div className="space-y-2 text-xs">
-          <div className="flex items-center justify-between p-2.5 bg-slate-900 rounded border border-slate-700">
-            <div>
-              <span className="font-medium text-slate-200">GMP-3 ÖKC Cash Register (Ingenico / Hugin)</span>
-              <p className="text-[11px] text-slate-400">COM3 (USB-Serial) • Heartbeat Normal</p>
-            </div>
-            <span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300">ONLINE</span>
-          </div>
-
-          <div className="flex items-center justify-between p-2.5 bg-slate-900 rounded border border-slate-700">
-            <div>
-              <span className="font-medium text-slate-200">Kale Kilit RFID Keycard &amp; Wristband Encoder</span>
-              <p className="text-[11px] text-slate-400">USB-HID VID:2184 PID:0052 • Ready for Sector Write</p>
-            </div>
-            <span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300">READY</span>
-          </div>
-
-          <div className="flex items-center justify-between p-2.5 bg-slate-900 rounded border border-slate-700">
-            <div>
-              <span className="font-medium text-slate-200">MRZ / TCKK Optical Passport Scanner</span>
-              <p className="text-[11px] text-slate-400">USB-HID ICAO 9303 OCR Engine Active</p>
-            </div>
-            <span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300">ARMED</span>
-          </div>
+        <div className="p-4 bg-slate-900 rounded border border-slate-700 text-xs text-slate-400 text-center">
+          No live peripheral adapters connected in database.
         </div>
       </div>
 
@@ -2028,12 +1895,12 @@ export const Exec07RbacDesignerScreen: FC = () => {
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">Time-Boxed YMM Auditor Pass</div>
-          <div className="text-xl font-bold text-slate-100 mt-1">ACTIVE (2h 45m left)</div>
+          <div className="text-xl font-bold text-slate-100 mt-1">NO ACTIVE SESSION</div>
           <div className="text-xs text-slate-400 mt-1">Strict Read-Only Watermarked Session</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">PII Masking Rules</div>
-          <div className="text-xl font-bold text-slate-100 mt-1">100% Compliant</div>
+          <div className="text-xl font-bold text-slate-100 mt-1">ENFORCED</div>
           <div className="text-xs text-slate-400 mt-1">TCKN, Passport, Phone, Credit Card</div>
         </div>
       </div>
@@ -2050,23 +1917,10 @@ export const Exec07RbacDesignerScreen: FC = () => {
             </tr>
           </thead>
           <tbody>
-            <tr className="border-b border-slate-700/50">
-              <td className="py-2 font-mono font-medium">TCKN / National ID</td>
-              <td className="py-2 font-mono text-rose-400">12345678901</td>
-              <td className="py-2 font-mono text-emerald-400">TR********01</td>
-              <td className="py-2 font-mono text-amber-400">12345678901 (Statutory Audit)</td>
-            </tr>
-            <tr className="border-b border-slate-700/50">
-              <td className="py-2 font-mono font-medium">Passport Number</td>
-              <td className="py-2 font-mono text-rose-400">U88921741</td>
-              <td className="py-2 font-mono text-emerald-400">U*******41</td>
-              <td className="py-2 font-mono text-amber-400">U88921741 (Statutory Audit)</td>
-            </tr>
             <tr>
-              <td className="py-2 font-mono font-medium">Credit Card PAN</td>
-              <td className="py-2 font-mono text-rose-400">5421 8890 1234 4242</td>
-              <td className="py-2 font-mono text-emerald-400">****-****-****-4242</td>
-              <td className="py-2 font-mono text-emerald-400">****-****-****-4242 (Never Unmasked)</td>
+              <td colSpan={4} className="py-4 text-center text-slate-400">
+                No live records in database.
+              </td>
             </tr>
           </tbody>
         </table>
@@ -2194,13 +2048,13 @@ export const Exec11KvkkPrivacyConsoleScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">VERBİS Data Registry</div>
-          <div className="text-xl font-bold text-slate-100 mt-1">REGISTERED &amp; SYNCED</div>
-          <div className="text-xs text-slate-400 mt-1">6 Personal Data Processing Categories</div>
+          <div className="text-xl font-bold text-slate-100 mt-1">STANDBY</div>
+          <div className="text-xs text-slate-400 mt-1">No live VERBİS records in database</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">İYS Commercial Consents</div>
-          <div className="text-xl font-bold text-slate-100 mt-1">14,280 Valid Consents</div>
-          <div className="text-xs text-slate-400 mt-1">0 Unverified Opt-in Dispatches</div>
+          <div className="text-xl font-bold text-slate-100 mt-1">0 Valid Consents</div>
+          <div className="text-xs text-slate-400 mt-1">No live consent records in database</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">Statutory Crypto-Shredding</div>
@@ -2224,15 +2078,8 @@ export const Exec11KvkkPrivacyConsoleScreen: FC = () => {
           </thead>
           <tbody>
             <tr>
-              <td className="py-2 font-mono font-medium text-amber-300">DSAR-2026-004</td>
-              <td className="py-2">Hans Mueller (GER)</td>
-              <td className="py-2 font-medium">Right to Erasure (Crypto-Shred)</td>
-              <td className="py-2 font-mono">18 Days Remaining</td>
-              <td className="py-2"><span className="px-2 py-0.5 rounded bg-slate-900 text-amber-300">LEGAL REVIEW</span></td>
-              <td className="py-2 text-right">
-                <button type="button" className="btn btn-secondary px-2.5 py-1 text-xs bg-rose-800 hover:btn btn-primary text-slate-100 rounded" data-action="dept-action-execute-crypto-shred">
-                  Execute Crypto-Shred
-                </button>
+              <td colSpan={6} className="py-4 text-center text-slate-400">
+                No live records in database.
               </td>
             </tr>
           </tbody>
@@ -2269,19 +2116,8 @@ export const Exec12ChainTemplateStudioScreen: FC = () => {
             <span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300">AUTHORITATIVE</span>
           </div>
           <div className="pl-6 space-y-2">
-            <div className="p-2.5 bg-slate-900/80 rounded border border-slate-700 flex justify-between items-center">
-              <div>
-                <span className="font-semibold text-slate-200">Panoptesh Bodrum Luxury Resort &amp; Villas (500 Units)</span>
-                <p className="text-[11px] text-slate-400">Inheritance: LOCKED_BY_HQ • 0 Divergences</p>
-              </div>
-              <span className="px-2 py-0.5 rounded bg-slate-900 text-slate-300">SYNCED</span>
-            </div>
-            <div className="p-2.5 bg-slate-900/80 rounded border border-slate-700 flex justify-between items-center">
-              <div>
-                <span className="font-semibold text-slate-200">Panoptesh Bursa Thermal Spa &amp; Wellness Resort (320 Units)</span>
-                <p className="text-[11px] text-slate-400">Inheritance: LOCKED_BY_HQ • 0 Divergences</p>
-              </div>
-              <span className="px-2 py-0.5 rounded bg-slate-900 text-slate-300">SYNCED</span>
+            <div className="p-3 bg-slate-900/80 rounded border border-slate-700 text-slate-400 text-center">
+              No live child property records in database.
             </div>
           </div>
         </div>
@@ -2446,31 +2282,8 @@ export const Ops00ShiftLogbookScreen: FC = () => {
 
       <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
         <h3 className="text-sm font-semibold text-slate-200">Active Shift Logbook Entries</h3>
-        <div className="space-y-2 text-xs">
-          <div className="p-3 bg-slate-900 rounded border border-slate-700 space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-amber-300">VIP Arrival: Amb. Al-Mansoor (Villa 901)</span>
-              <span className="text-slate-400 font-mono">16:42 TRT • Duty Mgr</span>
-            </div>
-            <p className="text-slate-300">
-              Personal security detail requested early check-in. Pre-arrival inspection confirmed complete with private thermal pool at 38.5°C.
-            </p>
-            <div className="flex gap-2 pt-1 text-[11px] text-slate-400">
-              <span className="px-1.5 py-0.5 bg-slate-800 rounded">Room 901</span>
-              <span className="px-1.5 py-0.5 bg-slate-800 rounded">VIP Tier 1</span>
-              <span className="px-1.5 py-0.5 bg-slate-900 text-emerald-300 rounded">HK Inspected</span>
-            </div>
-          </div>
-
-          <div className="p-3 bg-slate-900 rounded border border-slate-700 space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-slate-100">Ballroom A Setup for Global Cardiology Gala Dinner</span>
-              <span className="text-slate-400 font-mono">18:15 TRT • Banquet Ops</span>
-            </div>
-            <p className="text-slate-300">
-              Stage and audiovisual rig verified. Sound check passed at 17:30. 450 covers pre-set for 20:00 start.
-            </p>
-          </div>
+        <div className="p-4 bg-slate-900 rounded border border-slate-700 text-xs text-slate-400 text-center">
+          No live shift logbook entries in database.
         </div>
       </div>
 
@@ -2490,129 +2303,571 @@ export const Ops00ShiftLogbookScreen: FC = () => {
 //             PMS-12-FC, PMS-12-GRP, PMS-12-PKG, PMS-12-AGE, PMS-11
 // ============================================================================
 
-// 20. PMS-01-CFG: Physical Unit & Lock-Off Topology Builder
-export const Pms01CfgTopologyBuilderScreen: FC = () => {
+// 20. PMS-01-CFG: Admin Facility Buildings & Physical Unit (Room/Flat) Topology Builder
+export const Pms01CfgTopologyBuilderScreen: FC<{ liveState?: LiveScreenStateSnapshot }> = ({ liveState }) => {
+  const topology = liveState?.facilityTopology;
+  const buildings = topology?.buildings ?? [];
+  const categories = topology?.categories ?? [];
+  const units = topology?.units ?? [];
+  const lockOffEdges = topology?.lockOffEdges ?? [];
+
   return (
     <div data-testid="screen-PMS-01-CFG" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
       <CanonicalScreenHeader
         screenCode="PMS-01-CFG"
-        screenTitle="Physical Unit & Lock-Off Topology Builder"
+        screenTitle="Admin Facility Buildings & Physical Unit (Room / Flat) Topology Builder"
         departmentNumber={2}
-        departmentName="Revenue Management, RMS & Pricing Topology"
-        competitorBenchmark="Opera *Component Rooms* / ElektraWeb *Oda Tanımları*"
+        departmentName="Administration & Physical Inventory Topology"
+        competitorBenchmark="Opera *Component Rooms* / ElektraWeb *Blok & Oda Tanımları*"
         formFactor="WORKSPACE"
-        targetRoles="Rooms Div Dir, Revenue Mgr, Executive Housekeeper"
-        operationalSummary="DAG parent/child Lock-Off composer, housekeeping effort credit calculator, and Demirbaş fixed-asset inventory binding."
+        targetRoles="System Admin, General Manager, Rooms Div Dir"
+        operationalSummary="ADMIN SCREEN: Layer 1 Facility Buildings / Sections (e.g. A Blok, Hotel) -> Layer 2 Unique Rooms / Flats (e.g. A101) persisted directly to PostgreSQL public.campus_building_block & public.physical_unit."
       />
 
-      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
-        <h3 className="text-sm font-semibold text-slate-200">Directed Acyclic Graph (DAG) Lock-Off Hierarchy</h3>
-        <div className="p-3 bg-slate-900 rounded border border-slate-700 space-y-2 text-xs">
-          <div className="flex items-center justify-between font-bold text-slate-200">
-            <span>Parent Unit: 101 Master Suite (4+2 Occupancy)</span>
-            <span className="text-emerald-400 font-mono">HK Credits: 45 / 50 min</span>
-          </div>
-          <div className="pl-6 space-y-1.5 text-[11px] text-slate-300">
-            <div className="flex items-center justify-between p-2 bg-slate-800 rounded">
-              <span>Child Unit: 101A Deluxe King Suite (2+1)</span>
-              <span className="text-slate-400 font-mono">HK Credits: 25 / 30 min • Demirbaş: Smart TV 65", Safebox</span>
-            </div>
-            <div className="flex items-center justify-between p-2 bg-slate-800 rounded">
-              <span>Child Unit: 101B Twin Studio (2+0)</span>
-              <span className="text-slate-400 font-mono">HK Credits: 20 / 20 min • Demirbaş: Smart TV 55", Minibar</span>
-            </div>
-          </div>
+      {/* Live PostgreSQL Summary Bar */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+        <div className="p-3 bg-slate-800 rounded border border-slate-700">
+          <div className="text-slate-400">Layer 1: Buildings / Sections</div>
+          <div className="text-xl font-bold font-mono text-emerald-400">{buildings.length}</div>
+        </div>
+        <div className="p-3 bg-slate-800 rounded border border-slate-700">
+          <div className="text-slate-400">Layer 2: Rooms / Flats</div>
+          <div className="text-xl font-bold font-mono text-sky-400">{units.length}</div>
+        </div>
+        <div className="p-3 bg-slate-800 rounded border border-slate-700">
+          <div className="text-slate-400">Unit Categories</div>
+          <div className="text-xl font-bold font-mono text-amber-300">{categories.length}</div>
+        </div>
+        <div className="p-3 bg-slate-800 rounded border border-slate-700">
+          <div className="text-slate-400">Lock-Off DAG Edges</div>
+          <div className="text-xl font-bold font-mono text-purple-300">{lockOffEdges.length}</div>
         </div>
       </div>
 
-      {/* Wave 23: Interactive Lock-Off DAG Node Studio & Housekeeping Credit Allocator */}
-      <div className="p-4 bg-slate-800/90 rounded border border-slate-700 space-y-4">
+      {/* LAYER 1: FACILITY BUILDINGS / SECTIONS (public.campus_building_block) */}
+      <div className="bg-slate-800 p-4 rounded-lg border border-slate-700 space-y-4" data-testid="admin-facility-buildings-panel">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="h-2 w-2 rounded-full bg-slate-700" />
-            <h3 className="text-sm font-semibold text-slate-200">
-              Interactive Lock-Off DAG Node Studio &amp; Housekeeping Credit Allocator
+          <div>
+            <h3 className="text-sm font-bold text-emerald-300">
+              Layer 1 — Facility Buildings / Sections (public.campus_building_block)
             </h3>
+            <p className="text-[11px] text-slate-400">
+              Create top-level buildings or sections first (e.g. &quot;A Blok&quot;, &quot;Hotel&quot;, &quot;Thermal Villas&quot;). Rooms and flats are attached to these buildings in Layer 2.
+            </p>
           </div>
-          <span className="text-xs text-slate-400 font-mono">Topology Graph: G=(V,E) Acyclic</span>
+          <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700">
+            ADMIN · POSTGRESQL LIVE
+          </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
-          <div>
-            <label className="text-slate-400 block mb-1">Parent Suite Node</label>
-            <select
-              name="parentSuiteSelect"
-              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200"
-            >
-              <option value="101">Unit 101 - Master Suite (Parent 4+2)</option>
-              <option value="201">Unit 201 - Presidential Villa (Parent 6+2)</option>
-              <option value="301">Unit 301 - Thermal Penthouse (Parent 4+0)</option>
-            </select>
-          </div>
-          <div>
-            <label className="text-slate-400 block mb-1">Child Component Node</label>
+        <form
+          method="POST"
+          action="/api/admin/facility/buildings"
+          data-pg-crud-form="true"
+          data-pg-endpoint="/api/admin/facility/buildings"
+          data-testid="form-add-facility-building"
+          className="grid grid-cols-1 md:grid-cols-5 gap-3 text-xs bg-slate-900/70 p-3 rounded border border-slate-700"
+        >
+          <label className="flex flex-col gap-1">
+            <span className="text-slate-300 font-medium">Building Code *</span>
             <input
               type="text"
-              name="childNodeInput"
-              defaultValue="101A (Deluxe King) + 101B (Twin Studio)"
-              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
+              name="blockCode"
+              required
+              placeholder="A-BLOK or HOTEL"
+              className="bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono"
             />
-          </div>
-          <div>
-            <label className="text-slate-400 block mb-1">Connecting Door Hardware</label>
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-slate-300 font-medium">Building / Section Name *</span>
+            <input
+              type="text"
+              name="blockName"
+              required
+              placeholder="A Blok or Hotel"
+              className="bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-slate-300 font-medium">Section Type</span>
             <select
-              name="doorHardware"
-              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200"
+              name="blockType"
+              defaultValue="HOTEL"
+              className="bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100"
             >
-              <option value="VINGCARD_DOUBLE">VingCard RFID Double-Deadbolt Acoustic</option>
-              <option value="KALE_INTELLIGENT">Kale Kilit Smart Connecting Slider</option>
+              <option value="HOTEL">HOTEL</option>
+              <option value="APARTMENT">APARTMENT / FLAT BLOCK</option>
+              <option value="VILLA">VILLA ZONE</option>
+              <option value="TIMESHARE">TIMESHARE / DEVREMULK</option>
+              <option value="THERMAL">THERMAL WING</option>
             </select>
-          </div>
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-slate-300 font-medium">KBS Authority</span>
+            <select
+              name="kbsAuthorityType"
+              defaultValue="JANDARMA"
+              className="bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100"
+            >
+              <option value="JANDARMA">JANDARMA</option>
+              <option value="POLIS">POLIS (EGM)</option>
+            </select>
+          </label>
           <div className="flex items-end">
             <button
-              type="button"
-              className="w-full py-2 btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium text-xs"
-             data-action="dept-action-recompute-topology-dag">
-              Recompute Topology DAG
+              type="submit"
+              data-testid="btn-add-facility-building"
+              className="w-full py-1.5 px-3 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs"
+            >
+              + Add Building
             </button>
           </div>
+        </form>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-left" data-testid="table-facility-buildings">
+            <thead className="bg-slate-900 text-slate-400 uppercase text-[11px]">
+              <tr>
+                <th className="py-2 px-3">Code</th>
+                <th className="py-2 px-3">Building / Section Name</th>
+                <th className="py-2 px-3">Type</th>
+                <th className="py-2 px-3">KBS Authority</th>
+                <th className="py-2 px-3">Units</th>
+                <th className="py-2 px-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-700/70">
+              {buildings.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-4 text-center text-slate-400">
+                    0 buildings in PostgreSQL <code>public.campus_building_block</code>. Add your first building above (e.g. &quot;A Blok&quot; or &quot;Hotel&quot;).
+                  </td>
+                </tr>
+              ) : (
+                buildings.map((b) => (
+                  <tr key={b.block_id} className="hover:bg-slate-900/50">
+                    <td className="py-2 px-3 font-mono font-semibold text-emerald-300">{b.block_code}</td>
+                    <td className="py-2 px-3 font-semibold text-slate-100">{b.block_name}</td>
+                    <td className="py-2 px-3 font-mono text-slate-300">{b.block_type}</td>
+                    <td className="py-2 px-3 font-mono text-slate-300">{b.kbs_authority_type}</td>
+                    <td className="py-2 px-3 font-mono text-sky-300">{b.unit_count}</td>
+                    <td className="py-2 px-3 text-right">
+                      <button
+                        type="button"
+                        data-pg-delete-url={`/api/admin/facility/buildings/${encodeURIComponent(b.block_id)}`}
+                        className="px-2 py-0.5 rounded bg-rose-950 border border-rose-700 text-rose-200 hover:bg-rose-900 text-[11px]"
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* LAYER 2: PHYSICAL ROOMS / FLATS (public.physical_unit) */}
+      <div className="bg-slate-800 p-4 rounded-lg border border-slate-700 space-y-4" data-testid="admin-facility-units-panel">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-sky-300">
+              Layer 2 — Rooms / Flats / Physical Units (public.physical_unit)
+            </h3>
+            <p className="text-[11px] text-slate-400">
+              Attach unique Room or Flat IDs (e.g. &quot;A101&quot;, &quot;H204&quot;) to any Layer 1 Building. Saved immediately to PostgreSQL and synced to Tape Chart &amp; Housekeeping.
+            </p>
+          </div>
+          <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-700">
+            FOREIGN KEY: block_id → campus_building_block
+          </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 text-xs">
-          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
-            <span className="font-semibold text-slate-300 block">1. Inventory Mutex Locking Rules</span>
-            <div className="space-y-1 text-slate-400 text-[11px]">
-              <div>• Selling 101 auto-locks 101A &amp; 101B (<span className="text-rose-400">UNAVAILABLE</span>)</div>
-              <div>• Selling 101A auto-locks 101 (<span className="text-rose-400">PARENT_BLOCKED</span>)</div>
-              <div>• 101B remains standalone sellable (<span className="text-emerald-400">OPEN</span>)</div>
-            </div>
+        <form
+          method="POST"
+          action="/api/admin/facility/units"
+          data-pg-crud-form="true"
+          data-pg-endpoint="/api/admin/facility/units"
+          data-testid="form-add-facility-unit"
+          className="grid grid-cols-1 md:grid-cols-6 gap-3 text-xs bg-slate-900/70 p-3 rounded border border-slate-700"
+        >
+          <label className="flex flex-col gap-1">
+            <span className="text-slate-300 font-medium">Building / Section *</span>
+            <select
+              name="blockId"
+              required
+              className="bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100"
+            >
+              {buildings.length === 0 ? (
+                <option value="">Add a Building in Layer 1 first</option>
+              ) : (
+                buildings.map((b) => (
+                  <option key={b.block_id} value={b.block_id}>
+                    {b.block_name} ({b.block_code})
+                  </option>
+                ))
+              )}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-slate-300 font-medium">Unique Room / Flat ID *</span>
+            <input
+              type="text"
+              name="unitNumber"
+              required
+              placeholder="A101"
+              className="bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-slate-300 font-medium">Category</span>
+            <select
+              name="categoryId"
+              className="bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100"
+            >
+              <option value="">Default (STD-1+1)</option>
+              {categories.map((c) => (
+                <option key={c.category_id} value={c.category_id}>
+                  {c.category_code} — {c.category_name_tr}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-slate-300 font-medium">Floor</span>
+            <input
+              type="number"
+              name="floorNumber"
+              defaultValue="1"
+              className="bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-slate-300 font-medium">HK Section</span>
+            <input
+              type="text"
+              name="hkSectionCode"
+              defaultValue="SEC-A1"
+              className="bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono"
+            />
+          </label>
+          <div className="flex items-end">
+            <button
+              type="submit"
+              data-testid="btn-add-facility-unit"
+              className="w-full py-1.5 px-3 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs"
+            >
+              + Add Room / Flat
+            </button>
           </div>
+        </form>
 
-          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
-            <span className="font-semibold text-slate-300 block">2. Housekeeping Credit Allocation</span>
-            <div className="space-y-1 text-slate-400 text-[11px]">
-              <div>Departure Clean: <span className="font-mono text-slate-200">45 HK Credits (50 min)</span></div>
-              <div>Stayover Clean: <span className="font-mono text-slate-200">20 HK Credits (25 min)</span></div>
-              <div>Turnaround SLA: <span className="font-semibold text-emerald-400">Standard &lt;45 min</span></div>
-            </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-left" data-testid="table-facility-units">
+            <thead className="bg-slate-900 text-slate-400 uppercase text-[11px]">
+              <tr>
+                <th className="py-2 px-3">Building</th>
+                <th className="py-2 px-3">Room / Flat ID</th>
+                <th className="py-2 px-3">Category</th>
+                <th className="py-2 px-3">Floor</th>
+                <th className="py-2 px-3">FO Status</th>
+                <th className="py-2 px-3">HK Status</th>
+                <th className="py-2 px-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-700/70">
+              {units.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-4 text-center text-slate-400">
+                    0 rooms/flats in PostgreSQL <code>public.physical_unit</code>. Add a room/flat above after creating a building.
+                  </td>
+                </tr>
+              ) : (
+                units.map((u) => (
+                  <tr key={u.unit_id} className="hover:bg-slate-900/50">
+                    <td className="py-2 px-3 font-semibold text-emerald-300">
+                      {u.block_name} <span className="text-slate-400 font-mono">({u.block_code})</span>
+                    </td>
+                    <td className="py-2 px-3 font-mono font-bold text-sky-300">{u.unit_number}</td>
+                    <td className="py-2 px-3 font-mono text-slate-300">{u.category_code}</td>
+                    <td className="py-2 px-3 font-mono text-slate-300">{u.floor_number}</td>
+                    <td className="py-2 px-3 font-mono text-slate-200">{u.fo_occupancy_status}</td>
+                    <td className="py-2 px-3 font-mono text-slate-200">{u.hk_condition_status}</td>
+                    <td className="py-2 px-3 text-right">
+                      <button
+                        type="button"
+                        data-pg-delete-url={`/api/admin/facility/units/${encodeURIComponent(u.unit_id)}`}
+                        className="px-2 py-0.5 rounded bg-rose-950 border border-rose-700 text-rose-200 hover:bg-rose-900 text-[11px]"
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* UNIT CATEGORIES & LOCK-OFF DAG */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="bg-slate-800 p-4 rounded-lg border border-slate-700 space-y-3">
+          <h3 className="text-sm font-bold text-amber-300">Unit Categories (public.unit_category)</h3>
+          <form
+            method="POST"
+            action="/api/admin/facility/categories"
+            data-pg-crud-form="true"
+            data-pg-endpoint="/api/admin/facility/categories"
+            className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs"
+          >
+            <input
+              type="text"
+              name="categoryCode"
+              required
+              placeholder="Code (e.g. 2+1-SUITE)"
+              className="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100 font-mono"
+            />
+            <input
+              type="text"
+              name="categoryNameTr"
+              required
+              placeholder="Category Name"
+              className="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100"
+            />
+            <button
+              type="submit"
+              className="rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold px-3 py-1.5"
+            >
+              + Add Category
+            </button>
+          </form>
+          <div className="text-xs space-y-1">
+            {categories.map((c) => (
+              <div key={c.category_id} className="flex justify-between py-1 border-b border-slate-700/60">
+                <span className="font-mono text-amber-200">{c.category_code}</span>
+                <span className="text-slate-300">{c.category_name_tr}</span>
+                <span className="font-mono text-slate-400">Max {c.max_adults}A/{c.max_children}C</span>
+              </div>
+            ))}
           </div>
+        </div>
 
-          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
-            <span className="font-semibold text-slate-300 block">3. Demirbaş Fixed-Asset Inventory</span>
-            <div className="space-y-1 text-slate-400 text-[11px]">
-              <div>Smart TV: <span className="font-mono text-slate-200">Samsung 65" QLED 4K</span></div>
-              <div>Digital Safe: <span className="font-mono text-slate-200">Elsafe Sentinel II</span></div>
-              <div>Asset Barcode: <span className="font-mono text-slate-300">DMB-TR-BOD-0101-A</span></div>
-            </div>
+        <div className="bg-slate-800 p-4 rounded-lg border border-slate-700 space-y-3">
+          <h3 className="text-sm font-bold text-purple-300">Lock-Off DAG Edges (public.lock_off_dag_edge)</h3>
+          <form
+            method="POST"
+            action="/api/admin/facility/lock-off"
+            data-pg-crud-form="true"
+            data-pg-endpoint="/api/admin/facility/lock-off"
+            className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs"
+          >
+            <select name="parentUnitId" required className="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100">
+              <option value="">Parent Unit...</option>
+              {units.map((u) => (
+                <option key={u.unit_id} value={u.unit_id}>{u.block_code} · {u.unit_number}</option>
+              ))}
+            </select>
+            <select name="childUnitId" required className="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100">
+              <option value="">Child Unit...</option>
+              {units.map((u) => (
+                <option key={u.unit_id} value={u.unit_id}>{u.block_code} · {u.unit_number}</option>
+              ))}
+            </select>
+            <button
+              type="submit"
+              className="rounded bg-purple-600 hover:bg-purple-500 text-white font-semibold px-3 py-1.5"
+            >
+              + Link Lock-Off
+            </button>
+          </form>
+          <div className="text-xs space-y-1">
+            {lockOffEdges.length === 0 ? (
+              <div className="text-slate-400 py-2">0 lock-off edges in PostgreSQL.</div>
+            ) : (
+              lockOffEdges.map((edge) => (
+                <div key={`${edge.parent_unit_id}-${edge.child_unit_id}`} className="flex justify-between py-1 border-b border-slate-700/60 font-mono">
+                  <span className="text-purple-200">{edge.parent_unit_number} → {edge.child_unit_number}</span>
+                  <span className="text-slate-400">{edge.connecting_door_id}</span>
+                </div>
+              ))
+            )}
           </div>
         </div>
       </div>
 
-      <div className="flex justify-end gap-3">
-        <button type="button" className="px-3 py-1.5 text-xs btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium" data-action="dept-action-validate-lock-off-dag-topology">
-          Validate Lock-Off DAG Topology
-        </button>
+      {/* HOTEL PROPERTY PROFILE & OPERATIONAL POLICIES (public.resort_tenant_campus) */}
+      <div className="bg-slate-800 p-4 rounded-lg border border-slate-700 space-y-3" data-testid="property-profile-settings-panel">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-amber-300">Hotel Property Profile &amp; Operational Policies (public.resort_tenant_campus)</h3>
+            <p className="text-[11px] text-slate-400">
+              Printed on guest folio statements and used for default check-in/check-out policies and timezone.
+            </p>
+          </div>
+          <span className="text-[11px] font-mono text-amber-200 bg-slate-950 px-2 py-0.5 rounded border border-slate-700">
+            Business Date: {liveState?.propertyProfile?.current_business_date ?? liveState?.businessDate ?? '—'}
+          </span>
+        </div>
+        <form
+          method="POST"
+          action="/api/admin/facility/property-profile"
+          data-pg-crud-form="true"
+          data-pg-endpoint="/api/admin/facility/property-profile"
+          className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs"
+        >
+          <input name="campusName" defaultValue={liveState?.propertyProfile?.campus_name ?? ''} placeholder="Hotel / Property Name" className="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100" />
+          <input name="propertyAddress" defaultValue={liveState?.propertyProfile?.property_address ?? ''} placeholder="Street Address" className="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100 sm:col-span-2" />
+          <input name="city" defaultValue={liveState?.propertyProfile?.city ?? ''} placeholder="City" className="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100" />
+          <input name="phone" defaultValue={liveState?.propertyProfile?.phone ?? ''} placeholder="Phone (+90 ...)" className="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 font-mono text-slate-100" />
+          <input name="email" defaultValue={liveState?.propertyProfile?.email ?? ''} placeholder="Email (info@...)" className="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100" />
+          <input name="defaultCheckinTime" defaultValue={liveState?.propertyProfile?.default_checkin_time ?? '14:00:00'} placeholder="Check-In (14:00:00)" className="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 font-mono text-slate-100" />
+          <input name="defaultCheckoutTime" defaultValue={liveState?.propertyProfile?.default_checkout_time ?? '12:00:00'} placeholder="Check-Out (12:00:00)" className="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 font-mono text-slate-100" />
+          <button type="submit" className="sm:col-span-4 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold px-3 py-1.5">
+            Save Property Profile to PostgreSQL
+          </button>
+        </form>
       </div>
+
+      {/* ADMIN STAFF IAM & RBAC DIRECTORY (public.iam_staff_user) */}
+      <LiveStaffAdminPanel liveState={liveState} />
+
+      {/* EXTERNAL PARTNER CREDENTIAL VAULT (public.system_integration_credential) */}
+      <LivePgDomainTable
+        tableKey="system_integration_credential"
+        liveState={liveState}
+        title="External Integration Credentials Vault (KBS, GIB, VPOS, OTA, SMS)"
+        subtitle="Per-tenant partner endpoints and account IDs stored in public.system_integration_credential (ready for live wire cutover)."
+      />
+
+      {/* GUEST MESSAGE TEMPLATES (public.guest_message_template) */}
+      <LivePgDomainTable
+        tableKey="guest_message_template"
+        liveState={liveState}
+        title="Guest Email & SMS Message Templates (public.guest_message_template)"
+        subtitle="Editable multi-language confirmation, pre-arrival, cancellation, and folio receipt templates."
+      />
+
+      {/* MULTI-CURRENCY FX RATES, BOARD BASIS SUPPLEMENTS, STATUTORY TAX SCHEDULE & PRE-AUTHS */}
+      <LivePgDomainTable
+        tableKey="fx_daily_exchange_rate"
+        liveState={liveState}
+        title="Daily FX Exchange Rates (public.fx_daily_exchange_rate)"
+        subtitle="TCMB / Hotel desk TRY↔EUR/USD/GBP rates for foreign-currency stays & settlements."
+      />
+      <LivePgDomainTable
+        tableKey="rms_board_basis_supplement"
+        liveState={liveState}
+        title="Board Basis / Meal Plan Supplements (public.rms_board_basis_supplement)"
+        subtitle="Per-adult & per-child nightly meal supplements (RO, BB, HB, FB, AI) applied automatically during Look-to-Book."
+      />
+      <LivePgDomainTable
+        tableKey="hoa_assembly_agenda_item"
+        liveState={liveState}
+        title="HOA General Assembly Agenda Items (public.hoa_assembly_agenda_item)"
+        subtitle="Published Law 634 KMK General Assembly resolutions rendered live on the Co-Owner SuperApp (:4103)."
+      />
+      <LivePgDomainTable
+        tableKey="statutory_tax_rate_schedule"
+        liveState={liveState}
+        title="Statutory Tax Rate Schedule (public.statutory_tax_rate_schedule)"
+        subtitle="Live KDV & Konaklama Vergisi rates read dynamically by Folio posting (zero hardcoded tax rates)."
+      />
+      <LivePgDomainTable
+        tableKey="payment_card_preauth"
+        liveState={liveState}
+        title="Payment Card Pre-Authorizations (public.payment_card_preauth)"
+        subtitle="Card pre-auth holds & deposit guarantees ready for live VPOS cutover."
+      />
+      <LivePgDomainTable
+        tableKey="cancellation_deposit_policy"
+        liveState={liveState}
+        title="Cancellation & Deposit Policies (public.cancellation_deposit_policy)"
+        subtitle="Auto-evaluated when cancelling a reservation (free-cancel window + late-cancel penalty)."
+      />
+      <LivePgDomainTable
+        tableKey="guest_document_attachment"
+        liveState={liveState}
+        title="Guest Document & Reg-Card Attachments (public.guest_document_attachment)"
+        subtitle="Passport/TCKN scan & signed registration card storage metadata."
+      />
+      <LivePgDomainTable
+        tableKey="rms_child_age_bracket"
+        liveState={liveState}
+        title="Child Age Pricing Brackets (public.rms_child_age_bracket)"
+        subtitle="Configurable child age month bands & discount percentages read dynamically by Look-to-Book & Express Check-In."
+      />
+      <LivePgDomainTable
+        tableKey="spa_bath_slot_schedule"
+        liveState={liveState}
+        title="Spa & Private Thermal Bath Slot Schedule (public.spa_bath_slot_schedule)"
+        subtitle="Bookable spa/bath time windows & prices served live to Guest SuperApp (:4103)."
+      />
+      <LivePgDomainTable
+        tableKey="pos_dining_table"
+        liveState={liveState}
+        title="POS Restaurant & Bar Dining Tables (public.pos_dining_table)"
+        subtitle="Live dining tables hydrated directly into Touch POS (:4101)."
+      />
+      <LivePgDomainTable
+        tableKey="pos_menu_plu_item"
+        liveState={liveState}
+        title="POS Menu PLU Items & Prices (public.pos_menu_plu_item)"
+        subtitle="Live F&B menu catalog & KDS station routing hydrated directly into Touch POS (:4101)."
+      />
+
+      {/* TAMPER-EVIDENT AUDIT TRAIL (public.audit_trail_events) & MESSAGE OUTBOX */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="bg-slate-800 p-4 rounded-lg border border-slate-700 space-y-2" data-testid="live-audit-trail-panel">
+          <h3 className="text-sm font-bold text-cyan-300">Tamper-Evident Audit Trail (public.audit_trail_events)</h3>
+          <div className="overflow-x-auto max-h-64">
+            <table className="w-full text-left text-[11px] font-mono">
+              <thead className="text-slate-400 border-b border-slate-700">
+                <tr><th className="py-1 pr-2">Time</th><th className="py-1 pr-2">Action</th><th className="py-1">Screen</th></tr>
+              </thead>
+              <tbody className="divide-y divide-slate-700/50">
+                {(liveState?.auditEvents ?? []).length === 0 ? (
+                  <tr><td colSpan={3} className="py-2 text-slate-400">0 audit events recorded yet.</td></tr>
+                ) : (
+                  (liveState?.auditEvents ?? []).slice(0, 20).map((ev) => (
+                    <tr key={ev.event_uuid}>
+                      <td className="py-1 pr-2 text-slate-400">{ev.occurred_at.slice(0, 19)}</td>
+                      <td className="py-1 pr-2 text-cyan-200 font-semibold">{ev.action_type}</td>
+                      <td className="py-1 text-slate-300">{ev.screen_code}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="bg-slate-800 p-4 rounded-lg border border-slate-700 space-y-2" data-testid="live-message-outbox-panel">
+          <h3 className="text-sm font-bold text-emerald-300">Rendered Guest Message Outbox (public.outbound_iys_message_dispatch_log)</h3>
+          <div className="overflow-x-auto max-h-64">
+            <table className="w-full text-left text-[11px] font-mono">
+              <thead className="text-slate-400 border-b border-slate-700">
+                <tr><th className="py-1 pr-2">Template</th><th className="py-1 pr-2">Subject</th><th className="py-1">Status</th></tr>
+              </thead>
+              <tbody className="divide-y divide-slate-700/50">
+                {(liveState?.outboundMessages ?? []).length === 0 ? (
+                  <tr><td colSpan={3} className="py-2 text-slate-400">0 queued messages yet.</td></tr>
+                ) : (
+                  (liveState?.outboundMessages ?? []).slice(0, 20).map((m) => (
+                    <tr key={m.message_id}>
+                      <td className="py-1 pr-2 text-emerald-200">{m.template_code || m.channel_type}</td>
+                      <td className="py-1 pr-2 text-slate-200 font-sans truncate max-w-[220px]">{m.rendered_subject || '—'}</td>
+                      <td className="py-1 text-amber-300">{m.delivery_status}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
       <CanonicalScreenFooter departmentNumber={2} screenCode="PMS-01-CFG" />
     </div>
   );
@@ -2648,32 +2903,10 @@ export const Pms12RateMatrixScreen: FC = () => {
             </tr>
           </thead>
           <tbody>
-            <tr className="border-b border-slate-700/50">
-              <td className="py-2 font-mono font-medium">2026-11-13 (Fri)</td>
-              <td className="py-2 font-mono text-slate-300">3200.00 TRY</td>
-              <td className="py-2 font-mono text-slate-300">5800.00 TRY</td>
-              <td className="py-2 font-mono text-slate-300">12500.00 TRY</td>
-              <td className="py-2 font-mono">2 Nights</td>
-              <td className="py-2"><span className="text-emerald-400">OPEN</span></td>
-              <td className="py-2 font-mono text-slate-300">8 Units</td>
-            </tr>
-            <tr className="border-b border-slate-700/50">
-              <td className="py-2 font-mono font-medium">2026-11-14 (Sat)</td>
-              <td className="py-2 font-mono text-slate-300">3600.00 TRY</td>
-              <td className="py-2 font-mono text-slate-300">6400.00 TRY</td>
-              <td className="py-2 font-mono text-slate-300">14000.00 TRY</td>
-              <td className="py-2 font-mono">2 Nights</td>
-              <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-slate-900 text-amber-300 text-[10px]">CTA ACTIVE</span></td>
-              <td className="py-2 font-mono text-slate-300">4 Units</td>
-            </tr>
             <tr>
-              <td className="py-2 font-mono font-medium">2026-11-15 (Sun)</td>
-              <td className="py-2 font-mono text-slate-300">2800.00 TRY</td>
-              <td className="py-2 font-mono text-slate-300">5200.00 TRY</td>
-              <td className="py-2 font-mono text-slate-300">11000.00 TRY</td>
-              <td className="py-2 font-mono">1 Night</td>
-              <td className="py-2"><span className="text-emerald-400">OPEN</span></td>
-              <td className="py-2 font-mono text-slate-300">14 Units</td>
+              <td colSpan={7} className="py-4 text-center text-slate-400">
+                No live records in database.
+              </td>
             </tr>
           </tbody>
         </table>
@@ -2738,27 +2971,27 @@ export const Pms12RateMatrixScreen: FC = () => {
           <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
             <span className="font-semibold text-slate-300 block">1. Dynamic Hurdle &amp; Opportunity Cost</span>
             <div className="space-y-1 text-slate-400 text-[11px]">
-              <div>Forecast Occ: <span className="font-semibold text-emerald-400">94.2% (Peak Summer)</span></div>
-              <div>Calculated Hurdle: <span className="font-mono text-slate-100 font-bold">4850.00 TRY</span></div>
-              <div className="text-slate-400">Quotes below hurdle automatically fail closed</div>
+              <div>Forecast Occ: <span className="font-mono text-slate-300">0.0%</span></div>
+              <div>Calculated Hurdle: <span className="font-mono text-slate-300">0.00 TRY</span></div>
+              <div className="text-slate-400">No live records in database</div>
             </div>
           </div>
 
           <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
             <span className="font-semibold text-slate-300 block">2. Lock-Off Dynamic Inventory Balancing</span>
             <div className="space-y-1 text-slate-400 text-[11px]">
-              <div>Parent 2BR Suites: <span className="font-mono text-slate-200">12 Keys Available</span></div>
-              <div>Child 101A (King): <span className="font-mono text-slate-200">8 Keys Standalone</span></div>
-              <div>Child 101B (Twin): <span className="font-mono text-slate-200">14 Keys Standalone</span></div>
+              <div>Parent Suites: <span className="font-mono text-slate-300">0 Keys Available</span></div>
+              <div>Child Standalone Keys: <span className="font-mono text-slate-300">0 Keys Available</span></div>
+              <div className="text-slate-400">No live records in database</div>
             </div>
           </div>
 
           <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
             <span className="font-semibold text-slate-300 block">3. Multi-Channel Rate Parity Guardian</span>
             <div className="space-y-1 text-slate-400 text-[11px]">
-              <div>Direct Web: <span className="font-mono text-emerald-400">5130.00 TRY (5% Member)</span></div>
-              <div>Booking.com: <span className="font-mono text-slate-200">5400.00 TRY</span></div>
-              <div>Expedia: <span className="font-mono text-slate-200">5400.00 TRY</span></div>
+              <div>Direct Web: <span className="font-mono text-slate-300">0.00 TRY</span></div>
+              <div>OTA Channels: <span className="font-mono text-slate-300">0.00 TRY</span></div>
+              <div className="text-slate-400">No live parity records in database</div>
             </div>
           </div>
         </div>
@@ -2905,23 +3138,23 @@ export const Pms12FcDemandForecastScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">30-Day Pickup</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">+142 Rooms</div>
-          <div className="text-xs text-slate-400 mt-1">Pace: +18.4% vs STLY</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 Rooms</div>
+          <div className="text-xs text-slate-400 mt-1">No live pickup records in database</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">Unconstrained Demand</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">114.8%</div>
-          <div className="text-xs text-slate-400 mt-1">Surge pricing triggered</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0.0%</div>
+          <div className="text-xs text-slate-400 mt-1">No live forecast records in database</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">Forecast Confidence</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">94.2%</div>
-          <div className="text-xs text-slate-400 mt-1">Machine Learning Ensemble</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0.0%</div>
+          <div className="text-xs text-slate-400 mt-1">Awaiting live booking history</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">Projected ADR</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">5250.00 TRY</div>
-          <div className="text-xs text-slate-400 mt-1">+12.8% over Budget</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0.00 TRY</div>
+          <div className="text-xs text-slate-400 mt-1">No live budget comparison</div>
         </div>
       </div>
       <CanonicalScreenFooter departmentNumber={2} screenCode="PMS-12-FC" />
@@ -2945,17 +3178,17 @@ export const Pms12GrpDisplacementDrawer: FC = () => {
       />
 
       <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3 text-xs">
-        <h3 className="font-semibold uppercase text-slate-400">Displacement Evaluation: Cardiology Summit 2026 (60 Rooms x 4 Nights)</h3>
+        <h3 className="font-semibold uppercase text-slate-400">Displacement Evaluation (No live group quote selected)</h3>
         <div className="grid grid-cols-2 gap-3">
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <div className="text-slate-400">Displaced Transient Revenue</div>
-            <div className="text-lg font-bold text-slate-100 font-mono mt-1">912000.00 TRY</div>
-            <div className="text-[11px] text-slate-400">Estimated ADR: 3800.00 TRY</div>
+            <div className="text-lg font-bold text-slate-100 font-mono mt-1">0.00 TRY</div>
+            <div className="text-[11px] text-slate-400">Estimated ADR: 0.00 TRY</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <div className="text-slate-400">Total Group GOP (Rooms + F&B + MICE)</div>
-            <div className="text-lg font-bold text-slate-100 font-mono mt-1">1160500.00 TRY</div>
-            <div className="text-[11px] text-slate-400">Net Incremental GOP: +248500.00 TRY</div>
+            <div className="text-lg font-bold text-slate-100 font-mono mt-1">0.00 TRY</div>
+            <div className="text-[11px] text-slate-400">Net Incremental GOP: 0.00 TRY</div>
           </div>
         </div>
         <div className="flex justify-end pt-2">
@@ -3120,11 +3353,11 @@ export const Pms02UnifiedQuoteScreen: FC = () => {
           </div>
           <div>
             <label className="text-slate-400 block mb-1">Stay Dates</label>
-            <input type="text" value="2026-11-20 to 2026-11-24 (4 Nights)" className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono" readOnly />
+            <input type="text" defaultValue={`${new Date().toISOString().slice(0, 10)} to ${new Date(Date.now() + 4 * 86400000).toISOString().slice(0, 10)}`} className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono" readOnly />
           </div>
           <div>
             <label className="text-slate-400 block mb-1">Guests</label>
-            <input type="text" value="2 Adults, 1 Child (48m)" className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200" readOnly />
+            <input type="text" defaultValue="2 Adults" className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200" readOnly />
           </div>
           <div className="flex items-end">
             <button type="button" className="w-full py-2 btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium" data-action="dept-action-search-live-inventory">
@@ -3134,15 +3367,8 @@ export const Pms02UnifiedQuoteScreen: FC = () => {
         </div>
 
         <div className="space-y-2 pt-2 text-xs">
-          <div className="p-3 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
-            <div>
-              <span className="font-bold text-slate-100">Deluxe Sea-View Suite (2+1)</span>
-              <p className="text-[11px] text-slate-400">Concept: Bed &amp; Breakfast • Free Cancellation &gt; 14d</p>
-            </div>
-            <div className="text-right">
-              <span className="font-mono text-base font-bold text-emerald-400">18400.00 TRY</span>
-              <p className="text-[10px] text-slate-400">Total 4 Nights (Taxes Included)</p>
-            </div>
+          <div className="p-4 bg-slate-900 rounded border border-slate-700 text-slate-400 text-center">
+            No live rate quotes in database. Run a search to query live inventory.
           </div>
         </div>
       </div>
@@ -3175,7 +3401,8 @@ export const Pms02UnifiedQuoteScreen: FC = () => {
             <input
               type="text"
               name="child1Months"
-              defaultValue="48"
+              defaultValue=""
+              placeholder="0..215"
               className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
             />
           </div>
@@ -3184,7 +3411,8 @@ export const Pms02UnifiedQuoteScreen: FC = () => {
             <input
               type="text"
               name="child2Months"
-              defaultValue="120"
+              defaultValue=""
+              placeholder="0..215"
               className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
             />
           </div>
@@ -3202,27 +3430,22 @@ export const Pms02UnifiedQuoteScreen: FC = () => {
           <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
             <span className="font-semibold text-slate-300 block">1. Completed-Month Child Tier</span>
             <div className="space-y-1 text-slate-400 text-[11px]">
-              <div>Child 1 (48m): <span className="text-emerald-400 font-semibold">Tier 24..71m (100% Free)</span></div>
-              <div>Child 2 (120m): <span className="text-slate-300 font-semibold">Tier 72..143m (50% Adult)</span></div>
-              <div className="text-slate-400">Zero overlap in completed months calculation</div>
+              <div>No live child-age quote computed.</div>
             </div>
           </div>
 
           <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
             <span className="font-semibold text-slate-300 block">2. Ancillary &amp; Spa Add-Ons</span>
             <div className="space-y-1 text-slate-400 text-[11px]">
-              <div>Thermal Spa Cure Pass: <span className="font-mono text-slate-200">Included (Bursa)</span></div>
-              <div>VIP Helipad Transfer: <span className="font-mono text-slate-200">Optional 4500.00 TRY</span></div>
-              <div>Late Checkout (16:00): <span className="font-mono text-slate-200">1200.00 TRY</span></div>
+              <div>No live ancillary add-ons selected (0.00 TRY).</div>
             </div>
           </div>
 
           <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
             <span className="font-semibold text-slate-300 block">3. 3D-Secure 2.2 Pay-by-Link Dispatch</span>
             <div className="space-y-1 text-slate-400 text-[11px]">
-              <div>PBL Token: <span className="font-mono text-slate-300">PBL-3DS-2026-9901</span></div>
-              <div>Status: <span className="text-emerald-400 font-semibold">Ready for SMS/Email Dispatch</span></div>
-              <div>Soft Lock: <span className="text-amber-300 font-mono">15:00 min remaining</span></div>
+              <div>PBL Token: <span className="font-mono text-slate-400">—</span></div>
+              <div>Status: <span className="text-slate-400">No active Pay-by-Link token</span></div>
             </div>
           </div>
         </div>
@@ -3252,8 +3475,8 @@ export const Pms15CallCenterConsoleScreen: FC = () => {
           <div className="flex items-center gap-3">
             <span className="h-3 w-3 rounded-full bg-slate-400"></span>
             <div>
-              <span className="font-bold text-slate-100">INCOMING CTI CALL: +90 (532) 984-1234</span>
-              <p className="text-xs text-slate-300">Caller: Zeynep Arslan (VIP Gold • 4 Previous Stays in Bodrum)</p>
+              <span className="font-bold text-slate-100">NO ACTIVE CTI CALL</span>
+              <p className="text-xs text-slate-400">Awaiting live incoming telephony event</p>
             </div>
           </div>
           <button type="button" className="px-3 py-1 btn btn-primary hover:btn btn-primary text-slate-100 rounded text-xs font-semibold" data-action="dept-action-answer-and-pop-booking-profile">
@@ -3264,8 +3487,8 @@ export const Pms15CallCenterConsoleScreen: FC = () => {
         <div className="p-3 bg-slate-900 rounded border border-slate-700 space-y-2 text-xs">
           <div className="font-semibold text-slate-300">3D-Secure Pay-by-Link Generator</div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-            <input type="text" value="8500.00 TRY" className="bg-slate-800 border border-slate-700 rounded p-1.5 font-mono text-slate-200" readOnly />
-            <input type="text" value="+905329841234 (WhatsApp / SMS)" className="bg-slate-800 border border-slate-700 rounded p-1.5 text-slate-200" readOnly />
+            <input type="text" defaultValue="0.00 TRY" className="bg-slate-800 border border-slate-700 rounded p-1.5 font-mono text-slate-200" readOnly />
+            <input type="text" defaultValue="" placeholder="Guest phone / WhatsApp" className="bg-slate-800 border border-slate-700 rounded p-1.5 text-slate-200" readOnly />
             <button type="button" className="btn btn-primary hover:btn btn-primary text-slate-100 rounded py-1.5 font-medium" data-action="dept-action-dispatch-3d-secure-payment-link">
               Dispatch 3D-Secure Payment Link
             </button>
@@ -3307,26 +3530,9 @@ export const Pms14InbVoucherQueueScreen: FC = () => {
             </tr>
           </thead>
           <tbody>
-            <tr className="border-b border-slate-700/50">
-              <td className="py-2 font-mono font-medium">VCH-TUI-88102</td>
-              <td className="py-2">TUI Germany</td>
-              <td className="py-2">Klaus Schneider (2 Pax)</td>
-              <td className="py-2 font-mono">14200.00 TRY</td>
-              <td className="py-2 font-mono">14200.00 TRY</td>
-              <td className="py-2"><span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300">MATCH_EXACT</span></td>
-              <td className="py-2 text-right">
-                <button type="button" className="px-2 py-0.5 btn btn-primary text-slate-100 rounded" data-action="dept-action-commit">Commit</button>
-              </td>
-            </tr>
             <tr>
-              <td className="py-2 font-mono font-medium">VCH-ODEON-901</td>
-              <td className="py-2">Odeon Tours</td>
-              <td className="py-2">Olga Ivanova (2+1 Pax)</td>
-              <td className="py-2 font-mono text-rose-400">12000.00 TRY</td>
-              <td className="py-2 font-mono text-slate-300">13500.00 TRY</td>
-              <td className="py-2"><span className="px-2 py-0.5 rounded bg-slate-900 text-rose-300">RATE_MISMATCH</span></td>
-              <td className="py-2 text-right">
-                <button type="button" className="px-2 py-0.5 btn btn-primary text-slate-100 rounded" data-action="dept-action-flag-to">Flag TO</button>
+              <td colSpan={7} className="py-4 text-center text-slate-400">
+                No live records in database.
               </td>
             </tr>
           </tbody>
@@ -3355,18 +3561,18 @@ export const Pms02ResMasterWorkspaceScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">Reservation Master</div>
-          <div className="text-xl font-bold text-slate-100 mt-1 font-mono">RES-202611-7741</div>
-          <div className="text-xs text-slate-400 mt-1">Lead Guest: Dr. Emre Öztürk</div>
+          <div className="text-xl font-bold text-slate-100 mt-1 font-mono">—</div>
+          <div className="text-xs text-slate-400 mt-1">No live reservation selected</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">Split-Stay Timeline</div>
-          <div className="text-sm font-semibold text-emerald-300 mt-1">Deluxe King (3N) → Thermal Villa (4N)</div>
+          <div className="text-sm font-semibold text-slate-300 mt-1">No live records in database</div>
           <div className="text-xs text-slate-400 mt-1">Staggered Room Assignment</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">Mid-Stay Concept Upgrade</div>
-          <div className="text-sm font-semibold text-slate-300 mt-1">BB → Ultra All-Inclusive (Day 4)</div>
-          <div className="text-xs text-slate-400 mt-1">Pro-rata F&amp;B allowance updated</div>
+          <div className="text-sm font-semibold text-slate-300 mt-1">No active upgrade</div>
+          <div className="text-xs text-slate-400 mt-1">Pro-rata F&amp;B allowance standby</div>
         </div>
       </div>
       <CanonicalScreenFooter departmentNumber={3} screenCode="PMS-02-RES" />
@@ -3402,19 +3608,10 @@ export const Pms02DepDepositLedgerDrawer: FC = () => {
             </tr>
           </thead>
           <tbody>
-            <tr className="border-b border-slate-700/50">
-              <td className="py-2 font-mono">RES-9901</td>
-              <td className="py-2">Selim Kaya</td>
-              <td className="py-2 font-mono">2026-11-15</td>
-              <td className="py-2 font-mono text-emerald-400">5000.00 TRY</td>
-              <td className="py-2"><span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300">PAID_LINK</span></td>
-            </tr>
             <tr>
-              <td className="py-2 font-mono">RES-9902</td>
-              <td className="py-2">Elena Rostova</td>
-              <td className="py-2 font-mono">2026-11-16</td>
-              <td className="py-2 font-mono text-amber-400">7500.00 TRY</td>
-              <td className="py-2"><span className="px-2 py-0.5 rounded bg-slate-900 text-amber-300">WIRE_PENDING</span></td>
+              <td colSpan={5} className="py-4 text-center text-slate-400">
+                No live records in database.
+              </td>
             </tr>
           </tbody>
         </table>
@@ -3441,14 +3638,8 @@ export const Pms02WlWaitlistDrawer: FC = () => {
 
       <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3 text-xs">
         <h3 className="font-semibold uppercase text-slate-400">Waitlist Ranked Priority</h3>
-        <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
-          <div>
-            <span className="font-bold text-slate-200">Prof. Ahmet Yılmaz (VIP Tier 1)</span>
-            <p className="text-[11px] text-slate-400">Requested: 2026-11-20 (3N) • Thermal Villa</p>
-          </div>
-          <button type="button" className="px-2.5 py-1 btn btn-primary text-slate-100 rounded text-xs font-semibold" data-action="dept-action-auto-match-available-room">
-            Auto-Match Available Room
-          </button>
+        <div className="p-4 bg-slate-900 rounded border border-slate-700 text-slate-400 text-center">
+          No live waitlist records in database.
         </div>
       </div>
       <CanonicalScreenFooter departmentNumber={3} screenCode="PMS-02-WL" />
@@ -3491,21 +3682,10 @@ export const Sls01B2bCrmPipelineScreen: FC = () => {
             </tr>
           </thead>
           <tbody>
-            <tr className="border-b border-slate-700/50">
-              <td className="py-2 font-medium">Koç Holding A.Ş.</td>
-              <td className="py-2 font-mono">5720019284</td>
-              <td className="py-2 font-mono text-slate-300">500000.00 TRY</td>
-              <td className="py-2 font-mono text-emerald-400">412 R/N</td>
-              <td className="py-2 font-mono">500 R/N (82.4%)</td>
-              <td className="py-2"><span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300">ACTIVE_LRA</span></td>
-            </tr>
             <tr>
-              <td className="py-2 font-medium">TUI Deutschland GmbH</td>
-              <td className="py-2 font-mono">DE115894120</td>
-              <td className="py-2 font-mono text-slate-300">2500000.00 TRY</td>
-              <td className="py-2 font-mono text-emerald-400">1840 R/N</td>
-              <td className="py-2 font-mono">2000 R/N (92.0%)</td>
-              <td className="py-2"><span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300">ALLOTMENT_TIER1</span></td>
+              <td colSpan={6} className="py-4 text-center text-slate-400">
+                No live corporate or agency accounts in database.
+              </td>
             </tr>
           </tbody>
         </table>
@@ -3529,7 +3709,7 @@ export const Sls01B2bCrmPipelineScreen: FC = () => {
             <input
               type="text"
               name="vknSearchInput"
-              defaultValue="5720019284"
+              placeholder="10-digit VKN"
               className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
             />
           </div>
@@ -3549,7 +3729,7 @@ export const Sls01B2bCrmPipelineScreen: FC = () => {
             <input
               type="text"
               name="creditLimitInput"
-              defaultValue="500000.00"
+              defaultValue="0.00"
               className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
             />
           </div>
@@ -3560,35 +3740,6 @@ export const Sls01B2bCrmPipelineScreen: FC = () => {
              data-action="dept-action-audit-g-b-vkn-and-credit">
               Audit GİB VKN &amp; Credit
             </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 text-xs">
-          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
-            <span className="font-semibold text-slate-300 block">1. GİB Tax Verification &amp; E-Invoice</span>
-            <div className="space-y-1 text-slate-400 text-[11px]">
-              <div>Entity: <span className="font-semibold text-slate-200">Koç Holding A.Ş.</span></div>
-              <div>Tax Office: <span className="text-slate-300">Boğaziçi Kurumlar VD</span></div>
-              <div>Status: <span className="text-emerald-400 font-semibold">Active E-Fatura Taxpayer</span></div>
-            </div>
-          </div>
-
-          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
-            <span className="font-semibold text-slate-300 block">2. Season Allotment Burn-Down</span>
-            <div className="space-y-1 text-slate-400 text-[11px]">
-              <div>Season Target: <span className="font-mono text-slate-200">2,000 Room Nights</span></div>
-              <div>Materialized: <span className="font-mono text-emerald-400">1,840 R/N (92.0%)</span></div>
-              <div>Release Rule: <span className="text-slate-300">T-14 Days Unsold Auto-Release</span></div>
-            </div>
-          </div>
-
-          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
-            <span className="font-semibold text-slate-300 block">3. SPO Audit &amp; Escrow Account</span>
-            <div className="space-y-1 text-slate-400 text-[11px]">
-              <div>Early Booking Escrow: <span className="font-mono text-slate-300">550000.00 TRY</span></div>
-              <div>Combinability: <span className="text-emerald-400 font-semibold">EB + Long-Stay Allowed</span></div>
-              <div>Audit Status: <span className="text-emerald-400 font-semibold">100% Reconciled</span></div>
-            </div>
           </div>
         </div>
       </div>
@@ -3668,13 +3819,8 @@ export const Pms14BAllotmentMonitorDrawer: FC = () => {
           </thead>
           <tbody>
             <tr>
-              <td className="py-2 font-medium">Coral Travel</td>
-              <td className="py-2 font-mono">40 Rooms</td>
-              <td className="py-2 font-mono text-emerald-400">32 Rooms (80%)</td>
-              <td className="py-2 font-mono text-slate-400">8 Rooms</td>
-              <td className="py-2 font-mono">T-14 Days</td>
-              <td className="py-2 text-right">
-                <button type="button" className="btn btn-secondary px-2 py-0.5 bg-slate-800 border border-slate-700 text-slate-200 rounded text-[11px]" data-action="dept-action-stop-sale">Stop-Sale</button>
+              <td colSpan={6} className="py-4 text-center text-slate-400">
+                No live tour operator allotments in database.
               </td>
             </tr>
           </tbody>
@@ -3705,15 +3851,15 @@ export const Pms14CEbAdvanceDrawer: FC = () => {
         <div className="grid grid-cols-3 gap-2">
           <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Total Advance Received</span>
-            <div className="text-sm font-bold text-slate-100 font-mono mt-1">2000000.00 TRY</div>
+            <div className="text-sm font-bold text-slate-100 font-mono mt-1">0.00 TRY</div>
           </div>
           <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Burned-Down Stays</span>
-            <div className="text-sm font-bold text-amber-400 font-mono mt-1">1450000.00 TRY</div>
+            <div className="text-sm font-bold text-slate-100 font-mono mt-1">0.00 TRY</div>
           </div>
           <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Unburned Balance</span>
-            <div className="text-sm font-bold text-emerald-400 font-mono mt-1">550000.00 TRY</div>
+            <div className="text-sm font-bold text-slate-100 font-mono mt-1">0.00 TRY</div>
           </div>
         </div>
       </div>
@@ -3739,12 +3885,8 @@ export const Pms14SpoAuditWorkbenchDrawer: FC = () => {
 
       <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3 text-xs">
         <h3 className="font-semibold uppercase text-slate-400">Proforma vs Contract Line Diff Viewer</h3>
-        <div className="p-2.5 bg-slate-900 rounded border border-slate-700 space-y-1">
-          <div className="flex justify-between">
-            <span className="font-bold text-slate-200">Invoice Line: TUI Schneider (7 Nights HB)</span>
-            <span className="text-emerald-400 font-semibold">PASSED AUDIT</span>
-          </div>
-          <p className="text-slate-400 font-mono">Contract: 24500.00 TRY • Agency Proforma: 24500.00 TRY • Diff: 0.00 TRY</p>
+        <div className="p-4 bg-slate-900 rounded border border-slate-700 text-center text-slate-400">
+          No live agency proforma diffs in database.
         </div>
       </div>
       <CanonicalScreenFooter departmentNumber={4} screenCode="PMS-14-SPO" />
@@ -3768,12 +3910,8 @@ export const Pms14CorpNegotiatedDrawer: FC = () => {
       />
 
       <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-2 text-xs">
-        <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
-          <div>
-            <span className="font-bold text-slate-200">Turkish Airlines (THY Crew &amp; Corporate)</span>
-            <p className="text-[11px] text-slate-400">Rate: 3500.00 TRY (Room + Breakfast) • LRA: ACTIVE</p>
-          </div>
-          <span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300">LRA GUARANTEED</span>
+        <div className="p-4 bg-slate-900 rounded border border-slate-700 text-center text-slate-400">
+          No live corporate negotiated LRA contracts in database.
         </div>
       </div>
       <CanonicalScreenFooter departmentNumber={4} screenCode="PMS-14-CORP" />
@@ -3797,20 +3935,9 @@ export const Pms08GroupBlockMasterScreen: FC = () => {
       />
 
       <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
-        <h3 className="text-sm font-semibold text-slate-200">Group Master: Global Cardiology Summit 2026 (120 Rooms)</h3>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-          <div className="p-3 bg-slate-900 rounded border border-slate-700">
-            <span className="text-slate-400">Block Allocation</span>
-            <div className="text-lg font-bold text-slate-100 mt-1 font-mono">120 Rooms x 4 Nights</div>
-          </div>
-          <div className="p-3 bg-slate-900 rounded border border-slate-700">
-            <span className="text-slate-400">Wash-Factor Slippage</span>
-            <div className="text-lg font-bold text-slate-100 mt-1 font-mono">10% Expected at 60d</div>
-          </div>
-          <div className="p-3 bg-slate-900 rounded border border-slate-700">
-            <span className="text-slate-400">Rooming List Picked-Up</span>
-            <div className="text-lg font-bold text-slate-100 mt-1 font-mono">108 Names Staged</div>
-          </div>
+        <h3 className="text-sm font-semibold text-slate-200">Group Master Block Allocation</h3>
+        <div className="p-4 bg-slate-900 rounded border border-slate-700 text-xs text-center text-slate-400">
+          No live group master blocks in database.
         </div>
       </div>
       <CanonicalScreenFooter departmentNumber={4} screenCode="PMS-08" />
@@ -3835,21 +3962,8 @@ export const Pms13AFunctionSpaceDiaryScreen: FC = () => {
 
       <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
         <h3 className="text-sm font-semibold text-slate-200">Divisible Function Spaces &amp; Setup Status</h3>
-        <div className="space-y-2 text-xs">
-          <div className="p-3 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
-            <div>
-              <span className="font-bold text-slate-200">Grand Ballroom (Combined A + B + C)</span>
-              <p className="text-[11px] text-slate-400">Capacity: 800 Theater • Turnaround Buffer: 90 min</p>
-            </div>
-            <span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300">BOOKED (Cardiology Gala)</span>
-          </div>
-          <div className="p-3 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
-            <div>
-              <span className="font-bold text-slate-200">Ephesus Boardroom Suite</span>
-              <p className="text-[11px] text-slate-400">Capacity: 24 Executive Boardroom • 4K Video Wall</p>
-            </div>
-            <span className="px-2 py-0.5 rounded bg-slate-900 text-slate-300">AVAILABLE</span>
-          </div>
+        <div className="p-4 bg-slate-900 rounded border border-slate-700 text-xs text-center text-slate-400">
+          No live function space bookings in database.
         </div>
       </div>
       <CanonicalScreenFooter departmentNumber={4} screenCode="PMS-13A" />
@@ -3924,33 +4038,8 @@ export const Pms13BBanquetOrderScreen: FC = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 text-xs">
-          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
-            <span className="font-semibold text-slate-300 block">1. Service Timeline &amp; Courses</span>
-            <div className="space-y-1 text-slate-400 text-[11px]">
-              <div>18:30: <span className="text-slate-300">Welcome Cocktail (Foyer A)</span></div>
-              <div>20:15: <span className="text-slate-300">1st Course (Aegean Burrata)</span></div>
-              <div>21:00: <span className="text-slate-300">Main Course (Slow-Braised Lamb)</span></div>
-            </div>
-          </div>
-
-          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
-            <span className="font-semibold text-slate-300 block">2. Kitchen Tablet Redline Sync</span>
-            <div className="space-y-1 text-slate-400 text-[11px]">
-              <div>Dietary / Allergies: <span className="text-amber-300">8 Gluten-Free, 4 Vegan</span></div>
-              <div>Chef Display: <span className="text-emerald-400 font-semibold">6 Passes Acknowledged</span></div>
-              <div>Revision: <span className="font-mono text-slate-300">Rev 3 Broadcasted Live</span></div>
-            </div>
-          </div>
-
-          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
-            <span className="font-semibold text-slate-300 block">3. Split-Folio Billing Routing</span>
-            <div className="space-y-1 text-slate-400 text-[11px]">
-              <div>Master Folio: <span className="text-emerald-400 font-semibold">100% F&amp;B to Koç Holding</span></div>
-              <div>Extras / Incidentals: <span className="text-slate-300">Individual Guest Folios</span></div>
-              <div>Folio Lock: <span className="font-mono text-slate-300">FOLIO-BEO-90101 Active</span></div>
-            </div>
-          </div>
+        <div className="p-4 bg-slate-900 rounded border border-slate-700/80 text-xs text-center text-slate-400">
+          No live BEO event selected in database.
         </div>
       </div>
 
@@ -3977,17 +4066,8 @@ export const Sls02BanquetOpsDrawer: FC = () => {
 
       <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3 text-xs">
         <h3 className="font-semibold uppercase text-slate-400">Banquet Check Final Reconciliation</h3>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
-            <span className="text-slate-400">Guaranteed Covers: 450</span>
-            <div className="font-bold text-slate-200 mt-1">Actual Covers Served: 462</div>
-            <div className="text-[11px] text-amber-400 mt-0.5">+12 Over-Guarantee Covers Billed</div>
-          </div>
-          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
-            <span className="text-slate-400">Organizer Digital Signature</span>
-            <div className="font-bold text-emerald-400 mt-1">SIGNED BY DR. ÖZTÜRK</div>
-            <div className="text-[11px] text-slate-400 mt-0.5">Time: 23:14 TRT (Final Locked Folio)</div>
-          </div>
+        <div className="p-4 bg-slate-900 rounded border border-slate-700 text-center text-slate-400">
+          No live banquet check reconciliations in database.
         </div>
       </div>
       <CanonicalScreenFooter departmentNumber={4} screenCode="SLS-02" />
@@ -4125,26 +4205,26 @@ function extractDept01To04LiveState(liveState?: PortalLiveStateViewModel): {
     reservations.push({
       reservationId: id,
       pnr: String(rec['pnr'] ?? id),
-      guestName: String(rec['guestName'] ?? rec['guestFullName'] ?? 'Prof. Dr. Kerem Aydın'),
-      checkInDate: String(rec['checkInDate'] ?? rec['arrivalDate'] ?? new Date().toISOString().slice(0, 10)),
-      checkOutDate: String(rec['checkOutDate'] ?? rec['departureDate'] ?? new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10)),
+      guestName: String(rec['guestName'] ?? rec['guestFullName'] ?? 'Guest'),
+      checkInDate: String(rec['checkInDate'] ?? rec['arrivalDate'] ?? businessDate),
+      checkOutDate: String(rec['checkOutDate'] ?? rec['departureDate'] ?? businessDate),
       roomAssignment: String(
-        rec['assignedUnitId'] ?? rec['unitNumber'] ?? rec['unitCode'] ?? rec['roomNumber'] ?? rec['room'] ?? '101',
+        rec['assignedUnitId'] ?? rec['unitNumber'] ?? rec['unitCode'] ?? rec['roomNumber'] ?? rec['room'] ?? 'Unassigned',
       ),
-      roomCategory: String(rec['roomCategory'] ?? rec['roomTypeCode'] ?? 'SUITE_2BR_LOCKOFF'),
-      status: String(rec['status'] ?? rec['foStatus'] ?? 'CONFIRMED_GUARANTEED'),
-      agencyCode: String(rec['agencyCode'] ?? rec['agency'] ?? rec['channel'] ?? 'ETS'),
+      roomCategory: String(rec['roomCategory'] ?? rec['roomTypeCode'] ?? 'STD_ROOM'),
+      status: String(rec['status'] ?? rec['foStatus'] ?? 'CONFIRMED'),
+      agencyCode: String(rec['agencyCode'] ?? rec['agency'] ?? rec['channel'] ?? 'DIRECT'),
       childCompletedMonths: String(
-        rec['childCompletedMonths'] ?? rec['childAgesMonths'] ?? '84m (Junior 50%), 36m (Infant Free)',
+        rec['childCompletedMonths'] ?? rec['childAgesMonths'] ?? '—',
       ),
       contractBaseRateTry: String(
-        rec['contractBaseRateTry'] ?? rec['baseContractRate'] ?? rec['rateFormatted'] ?? '10,000.00 TRY',
+        rec['contractBaseRateTry'] ?? rec['baseContractRate'] ?? rec['rateFormatted'] ?? '0.00 TRY',
       ),
       chainedNetRateTry: String(
-        rec['chainedNetRateTry'] ?? rec['netRateTry'] ?? rec['proformaRateTry'] ?? '6,885.00 TRY (EB1 × EB2 × SPO)',
+        rec['chainedNetRateTry'] ?? rec['netRateTry'] ?? rec['proformaRateTry'] ?? '0.00 TRY',
       ),
       proformaVarianceTry: String(
-        rec['proformaVarianceTry'] ?? rec['varianceTry'] ?? '0.00 TRY — RECONCILED_ZERO_VARIANCE',
+        rec['proformaVarianceTry'] ?? rec['varianceTry'] ?? '0.00 TRY',
       ),
     });
   };
@@ -4175,13 +4255,13 @@ function extractDept01To04LiveState(liveState?: PortalLiveStateViewModel): {
     seenUnits.add(unitCode);
     rooms.push({
       unitCode,
-      unitType: String(u['unitType'] ?? u['categoryCode'] ?? 'Lock-Off Master 2+1'),
+      unitType: String(u['unitType'] ?? u['categoryCode'] ?? 'STD_ROOM'),
       foStatus: String(u['foStatus'] ?? u['foOccupancyStatus'] ?? u['status'] ?? 'VACANT'),
       hkCondition: String(u['hkCondition'] ?? u['hkConditionStatus'] ?? 'INSPECTED'),
-      barRateTry: String(u['barRateTry'] ?? u['baseRateTry'] ?? u['rate'] ?? '6,800.00 TRY'),
-      hurdleRateTry: String(u['hurdleRateTry'] ?? u['hurdleRate'] ?? '6,200.00 TRY'),
-      parentCompositeRateTry: String(u['parentCompositeRateTry'] ?? '6,800.00 TRY (Parent 2+1)'),
-      childSplitRateTry: String(u['childSplitRateTry'] ?? '7,400.00 TRY (Child 1+1 + 1+0)'),
+      barRateTry: String(u['barRateTry'] ?? u['baseRateTry'] ?? u['rate'] ?? '0.00 TRY'),
+      hurdleRateTry: String(u['hurdleRateTry'] ?? u['hurdleRate'] ?? '0.00 TRY'),
+      parentCompositeRateTry: String(u['parentCompositeRateTry'] ?? '—'),
+      childSplitRateTry: String(u['childSplitRateTry'] ?? '—'),
       restriction: String(u['ctaCtdRestriction'] ?? u['restriction'] ?? 'OPEN_SELL'),
     });
   };
@@ -4213,7 +4293,7 @@ function extractDept01To04LiveState(liveState?: PortalLiveStateViewModel): {
     const bal =
       typeof (f['totalBalanceMoney'] as any)?.format === 'function'
         ? (f['totalBalanceMoney'] as any).format()
-        : String(f['balanceFormatted'] ?? f['balance'] ?? f['totalBalanceMoney'] ?? '14,850.00 TRY');
+        : String(f['balanceFormatted'] ?? f['balance'] ?? f['totalBalanceMoney'] ?? '0.00 TRY');
     folios.push({
       folioId,
       holderName: String(f['guestName'] ?? f['holderName'] ?? 'Corporate Master / Guest'),
@@ -4298,15 +4378,6 @@ export function renderLiveDept01To04OperationalSection(
 
   // Dept 01: Executive & Maker-Checker Governance
   if (normDept === 'EXEC' || normDept === 'DEPT-01' || normDept === '01') {
-    const defaultGovernanceRows = [
-      {
-        id: 'MC-PROP-2026-01',
-        category: 'MAKER_CHECKER_PROPOSAL',
-        subject: 'Dynamic BAR Hurdle & Folio Rebate Approval',
-        detail: 'Requested by: usr_rev_mgr_04 | Precondition SHA-256: 9f86d081884c7d65',
-        status: 'PENDING_2FA_APPROVAL',
-      },
-    ];
     const liveGovRows = [
       ...outboxQueue.map((o) => ({
         id: o.eventId,
@@ -4329,7 +4400,6 @@ export function renderLiveDept01To04OperationalSection(
         detail: `Room: ${r.roomAssignment} | ${r.checkInDate} → ${r.checkOutDate}`,
         status: r.status,
       })),
-      ...defaultGovernanceRows,
     ];
 
     return (
@@ -4353,7 +4423,7 @@ export function renderLiveDept01To04OperationalSection(
             <button
               type="button"
               data-action="maker-checker-approve"
-              data-proposal-id={liveGovRows[0]?.id ?? 'MC-PROP-2026-01'}
+              data-proposal-id={liveGovRows[0]?.id ?? ''}
               className="px-2.5 py-1 btn btn-primary text-slate-100 rounded font-mono text-[11px]"
             >
               Approve Proposal
@@ -4422,32 +4492,8 @@ export function renderLiveDept01To04OperationalSection(
 
   // Dept 02: Revenue Management, BAR Matrix & Lock-Off Yield
   if (normDept === 'RMS' || normDept === 'DEPT-02' || normDept === '02') {
-    const defaultRooms: NormalizedLiveRoomRow[] = [
-      {
-        unitCode: '101',
-        unitType: 'Lock-Off Master Suite (2+1 Parent Composite)',
-        foStatus: 'OCCUPIED_STAYOVER',
-        hkCondition: 'INSPECTED',
-        barRateTry: '6,800.00 TRY',
-        hurdleRateTry: '6,200.00 TRY',
-        parentCompositeRateTry: '6,800.00 TRY (2+1 Composite)',
-        childSplitRateTry: '7,400.00 TRY (1+1: 4,500 + 1+0: 2,900)',
-        restriction: 'OPEN_SELL',
-      },
-      {
-        unitCode: '102',
-        unitType: 'Lock-Off Studio (1+0 Child Split)',
-        foStatus: 'VACANT',
-        hkCondition: 'INSPECTED',
-        barRateTry: '2,900.00 TRY',
-        hurdleRateTry: '2,650.00 TRY',
-        parentCompositeRateTry: '6,800.00 TRY (2+1 Composite)',
-        childSplitRateTry: '7,400.00 TRY (1+1 + 1+0 Split)',
-        restriction: 'CTA_ACTIVE',
-      },
-    ];
-    const allRooms = [...rooms, ...defaultRooms];
-    const occupiedCount = allRooms.filter((r) => r.foStatus !== 'VACANT').length + reservations.length;
+    const allRooms = [...rooms];
+    const occupiedCount = allRooms.filter((r) => r.foStatus !== 'VACANT').length;
     const availableCount = allRooms.filter((r) => r.foStatus === 'VACANT').length;
 
     return (
@@ -4542,8 +4588,8 @@ export function renderLiveDept01To04OperationalSection(
                     {res.guestName} ({res.reservationId}) — {res.checkInDate} → {res.checkOutDate}
                   </td>
                   <td className="p-2 text-right text-emerald-300">{res.contractBaseRateTry}</td>
-                  <td className="p-2 text-right text-slate-200">6,800.00 TRY (2+1)</td>
-                  <td className="p-2 text-right text-slate-200">7,400.00 TRY (1+1 + 1+0)</td>
+                  <td className="p-2 text-right text-slate-200">{res.contractBaseRateTry || '—'}</td>
+                  <td className="p-2 text-right text-slate-200">{res.roomCategory || '—'}</td>
                   <td className="p-2 text-center">
                     <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
                       {res.status}
@@ -4576,24 +4622,7 @@ export function renderLiveDept01To04OperationalSection(
 
   // Dept 03: Central Reservations, GDS/OTA & Child-Month Pricing
   if (normDept === 'CRS' || normDept === 'DEPT-03' || normDept === '03') {
-    const defaultCrsRows: NormalizedLiveReservationRow[] = [
-      {
-        reservationId: 'RES-CRS-2026-101',
-        pnr: 'PNR-CRS-9901',
-        guestName: 'Prof. Dr. Kerem Aydın',
-        checkInDate: new Date().toISOString().slice(0, 10),
-        checkOutDate: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10),
-        roomAssignment: '101',
-        roomCategory: 'SUITE_2BR_LOCKOFF',
-        status: 'CONFIRMED_GUARANTEED',
-        agencyCode: 'DIRECT_CRS',
-        childCompletedMonths: '48m (Free 24..71m), 120m (50% 72..143m)',
-        contractBaseRateTry: '18,400.00 TRY',
-        chainedNetRateTry: '18,400.00 TRY',
-        proformaVarianceTry: '0.00 TRY — RECONCILED_ZERO_VARIANCE',
-      },
-    ];
-    const allCrsReservations = [...reservations, ...defaultCrsRows];
+    const allCrsReservations = [...reservations];
 
     return (
       <section
@@ -4684,69 +4713,7 @@ export function renderLiveDept01To04OperationalSection(
   }
 
   // Dept 04: B2B Tour Operators, Chained EB/SPO & Fiyat Kontrol Proforma Reconciliation
-  const defaultB2bRows: NormalizedLiveReservationRow[] = [
-    {
-      reservationId: 'RES-ETS-2026-01',
-      pnr: 'VCH-ETS-101',
-      guestName: 'Murat & Selin Demir',
-      checkInDate: new Date().toISOString().slice(0, 10),
-      checkOutDate: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
-      roomAssignment: '101',
-      roomCategory: 'SUITE_2BR_LOCKOFF',
-      status: 'RECONCILED_ZERO_VARIANCE',
-      agencyCode: 'ETS',
-      childCompletedMonths: '72m (50% Junior)',
-      contractBaseRateTry: '10,000.00 TRY',
-      chainedNetRateTry: '6,885.00 TRY (EB1 × EB2 × SPO)',
-      proformaVarianceTry: '0.00 TRY — RECONCILED_ZERO_VARIANCE',
-    },
-    {
-      reservationId: 'RES-TUI-2026-02',
-      pnr: 'VCH-TUI-88102',
-      guestName: 'Klaus & Ingrid Schneider',
-      checkInDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
-      checkOutDate: new Date(Date.now() + 8 * 86400000).toISOString().slice(0, 10),
-      roomAssignment: '103',
-      roomCategory: 'DLX-THM',
-      status: 'RECONCILED_ZERO_VARIANCE',
-      agencyCode: 'TUI',
-      childCompletedMonths: 'Adult Only',
-      contractBaseRateTry: '14,200.00 TRY',
-      chainedNetRateTry: '10,863.00 TRY (EB1 × EB2 × SPO)',
-      proformaVarianceTry: '0.00 TRY — RECONCILED_ZERO_VARIANCE',
-    },
-    {
-      reservationId: 'RES-JOLLY-2026-03',
-      pnr: 'VCH-JOLLY-404',
-      guestName: 'Kemal & Zeynep Kaya',
-      checkInDate: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
-      checkOutDate: new Date(Date.now() + 9 * 86400000).toISOString().slice(0, 10),
-      roomAssignment: '201',
-      roomCategory: 'FAM-THM',
-      status: 'RECONCILED_ZERO_VARIANCE',
-      agencyCode: 'Jolly',
-      childCompletedMonths: '36m (Free Infant)',
-      contractBaseRateTry: '12,000.00 TRY',
-      chainedNetRateTry: '9,180.00 TRY (EB1 × EB2 × SPO)',
-      proformaVarianceTry: '0.00 TRY — RECONCILED_ZERO_VARIANCE',
-    },
-    {
-      reservationId: 'RES-CORAL-2026-04',
-      pnr: 'VCH-CORAL-909',
-      guestName: 'Elena & Nikolai Ivanova',
-      checkInDate: new Date(Date.now() + 4 * 86400000).toISOString().slice(0, 10),
-      checkOutDate: new Date(Date.now() + 11 * 86400000).toISOString().slice(0, 10),
-      roomAssignment: 'V01',
-      roomCategory: 'VIL-EXC',
-      status: 'RECONCILED_ZERO_VARIANCE',
-      agencyCode: 'Coral',
-      childCompletedMonths: '96m (50% Junior)',
-      contractBaseRateTry: '18,500.00 TRY',
-      chainedNetRateTry: '14,152.50 TRY (EB1 × EB2 × SPO)',
-      proformaVarianceTry: '0.00 TRY — RECONCILED_ZERO_VARIANCE',
-    },
-  ];
-  const allB2bRows = [...reservations, ...defaultB2bRows];
+  const allB2bRows = [...reservations];
 
   return (
     <section
@@ -4841,7 +4808,7 @@ export function renderDept01To04Screen(
     // Dept 01: Executive Management, Platform Administration & Governance (19 screens)
     case 'EXEC-01':
     case 'EXEC-01A':
-      baseVNode = <Exec01AMorningFlashScreen />;
+      baseVNode = <Exec01AMorningFlashScreen liveState={liveState} />;
       deptPrefix = 'EXEC';
       break;
     case 'EXEC-01B':
@@ -4919,9 +4886,7 @@ export function renderDept01To04Screen(
 
     // Dept 02: Revenue Management, RMS & Pricing Topology (10 screens + RMS-* aliases)
     case 'PMS-01-CFG':
-      baseVNode = <Pms01CfgTopologyBuilderScreen />;
-      deptPrefix = 'RMS';
-      break;
+      return <Pms01CfgTopologyBuilderScreen liveState={liveState} />;
     case 'RMS-01':
     case 'RMS-01A':
     case 'RMS-02':
@@ -5051,12 +5016,12 @@ export function renderDept01To04Screen(
     deptPrefix,
     liveState,
   );
+  const livePgPanel = renderLivePgPanelForScreen(norm, liveState);
 
   const headerChild = baseVNode.children[0];
   const remainingChildren = baseVNode.children.slice(1);
-  const referenceSpecDrawer = (
+  const referenceSpecDrawer = livePgPanel ? null : (
     <details
-      open
       className="dept-reference-spec-drawer mt-4 rounded border border-[#213B5E] bg-[#0A1628]/60 p-3"
       data-testid="dept-reference-spec-drawer"
     >
@@ -5067,14 +5032,14 @@ export function renderDept01To04Screen(
     </details>
   );
 
+  const finalChildren = [headerChild, livePgPanel, liveOperationalSection, referenceSpecDrawer].filter(Boolean);
+
   return {
     ...baseVNode,
     props: {
       ...baseVNode.props,
       'data-testid': `screen-${norm}`,
     },
-    children: headerChild
-      ? [headerChild, liveOperationalSection, referenceSpecDrawer]
-      : [liveOperationalSection, referenceSpecDrawer],
+    children: finalChildren,
   };
 }

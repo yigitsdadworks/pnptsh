@@ -39,6 +39,10 @@ import { compileStructuredPdf14Binary } from '@panoptesh/domain';
 import {
   LivePostgresWriteThroughAdapter,
   getSharedPostgresPoolDriver,
+  ReservationLifecycleRepository,
+  CoreFolioAndNightAuditRepository,
+  RmsRateCalendarRepository,
+  CorePmsOperationsRepository,
   toDeterministicUuid,
   ensureSisterAppBaselineTx,
   loadSuperAppCanonicalStateAsync,
@@ -90,7 +94,7 @@ export interface GuestOwnerSuperAppServerOptions {
   readonly onCrossAppMutation?: ((event: CrossAppMutationPayload) => void | Promise<void>) | undefined;
 }
 
-const SUPERAPP_BUSINESS_DATE = '2026-11-12';
+const SUPERAPP_BUSINESS_DATE = new Date().toISOString().slice(0, 10);
 
 function toShortSuperAppKey(raw: string, maxLen: number): string {
   const clean = raw.trim() || 'DEFAULT';
@@ -127,9 +131,13 @@ async function persistThermalBathBookingTx(
   const endWithTurnaround = parsed?.endWithTurnaroundMinutes ?? 715;
   const endTreatment = parsed?.endMinutes ?? 690;
 
-  const apptStartIso = new Date(Date.UTC(2026, 10, 12, 0, startMinutes)).toISOString();
-  const treatmentEndIso = new Date(Date.UTC(2026, 10, 12, 0, endTreatment)).toISOString();
-  const apptEndIso = new Date(Date.UTC(2026, 10, 12, 0, endWithTurnaround)).toISOString();
+  const nowUtc = new Date();
+  const y = nowUtc.getUTCFullYear();
+  const m = nowUtc.getUTCMonth();
+  const d = nowUtc.getUTCDate();
+  const apptStartIso = new Date(Date.UTC(y, m, d, 0, startMinutes)).toISOString();
+  const treatmentEndIso = new Date(Date.UTC(y, m, d, 0, endTreatment)).toISOString();
+  const apptEndIso = new Date(Date.UTC(y, m, d, 0, endWithTurnaround)).toISOString();
   const spaBookingUuid = toDeterministicUuid(`spa:${baseline.tenantUuid}`, params.bookingId);
   const suiteTherapistUuid = toDeterministicUuid(`therapist:${baseline.tenantUuid}`, params.bathSuiteId);
 
@@ -590,9 +598,9 @@ export type GuestOwnerSuperAppServer = http.Server;
 // ============================================================================
 
 export const PWA_MANIFEST_CONTENT = {
-  name: 'Narven Guest & Devremülk Co-Owner SuperApp',
-  short_name: 'NarvenSuperApp',
-  description: 'Narven Termal Resort Guest BLE Digital Key, Thermal Spa Booker & Devremülk Co-Owner Portal PWA',
+  name: 'Panoptesh Guest & Co-Owner SuperApp',
+  short_name: 'PanopteshSuperApp',
+  description: 'Panoptesh Resort Guest BLE Digital Key, Thermal Spa Booker & Devremülk Co-Owner Portal PWA',
   start_url: '/',
   display: 'standalone',
   background_color: '#0A1628',
@@ -611,14 +619,14 @@ export const PWA_MANIFEST_CONTENT = {
   ],
 };
 
-export const SERVICE_WORKER_JS_CONTENT = `// Narven Guest & Devremülk Co-Owner SuperApp Service Worker (v2 — network-only for authenticated HTML & APIs)
+export const SERVICE_WORKER_JS_CONTENT = `// Panoptesh Guest & Co-Owner SuperApp Service Worker (v2 — network-only for authenticated HTML & APIs)
 // Caching static manifest and resort maps only; never caches authenticated HTML pages or user PII
-const CACHE_NAME = 'narven-superapp-v2';
+const CACHE_NAME = 'panoptesh-superapp-v2';
 const OFFLINE_URLS = [
   '/manifest.webmanifest',
   '/certificates/owner-tapu-deed-kmk-634',
   '/credentials/ble-room-key-token',
-  '/maps/narven-thermal-resort-map'
+  '/maps/campus-resort-map'
 ];
 
 self.addEventListener('install', (event) => {
@@ -753,10 +761,10 @@ export function renderGuestSuperAppDocumentHtml(options: {
       <header class="superapp-top-shell" data-testid="superapp-top-shell">
         <div class="superapp-brand-bar">
           <div class="superapp-emblem-group">
-            <span class="superapp-emblem-crest font-mono" aria-hidden="true">NRV</span>
+            <span class="superapp-emblem-crest font-mono" aria-hidden="true">PNT</span>
             <div class="superapp-emblem-titles">
-              <div class="superapp-emblem-title">NARVEN THERMAL TOWN &amp; RESORT</div>
-              <div class="superapp-emblem-subtitle">Bolu Geothermal Wellness Sanctuary &amp; Private Co-Owner Concierge</div>
+              <div class="superapp-emblem-title">PANOPTESH HOSPITALITY RESORT</div>
+              <div class="superapp-emblem-subtitle">Guest Concierge &amp; Private Co-Owner Portal</div>
             </div>
           </div>
           <div class="superapp-sync-pills">
@@ -804,15 +812,122 @@ export function renderGuestSuperAppDocumentHtml(options: {
       </header>
 
       {/* Main Screen */}
-      <GuestAndOwnerSuperAppScreen
-        activeTab={allowOwnerUi ? activeTab : activeTab === 'OWNER_PORTAL' ? 'DIGITAL_KEY' : activeTab}
-        activeSubView={allowOwnerUi ? activeSubView : 'OVERVIEW'}
-        sessionRole={sessionRole}
-        authenticatedSubjectId={options.authenticatedSubjectId}
-        authenticatedDisplayName={options.authenticatedDisplayName}
-        tenantId={tenantId}
-        liveState={store}
-      />
+      {(() => {
+        const pgSnap = (store as unknown as Record<string, unknown>)['livePgSuperAppSnapshot'] as
+          | {
+              spaSlots?: readonly {
+                slot_id: string;
+                slot_code: string;
+                bath_name: string;
+                time_window_label: string;
+                duration_minutes: number;
+                price_try: string;
+                thermal_temp_c: string;
+              }[];
+              deedContracts?: readonly {
+                contract_no: string;
+                annual_period_no: number;
+                period_nights: number;
+                tapu_unit_share_num: number;
+                tapu_unit_share_den: number;
+                contract_status: string;
+              }[];
+              aidatAccruals?: readonly {
+                due_date: string;
+                principal_amount_try: string;
+                paid_principal_try: string;
+              }[];
+              rentalPayouts?: readonly {
+                gross_room_revenue_try: string;
+                operator_mgmt_share_try: string;
+                gvk_stopaj_amount_try: string;
+                net_bank_payout_try: string;
+              }[];
+              agendaItems?: readonly {
+                agenda_code: string;
+                resolution_title: string;
+                quorum_requirement: string;
+                resolution_status: string;
+              }[];
+            }
+          | undefined;
+
+        const liveBathSlots = (pgSnap?.spaSlots ?? []).map((s) => ({
+          slotId: s.slot_code,
+          bathName: s.bath_name,
+          slotTime: s.time_window_label,
+          thermalTempCelsius: s.thermal_temp_c,
+          capacityPersons: 4,
+          priceTry: Number(s.price_try || 0).toFixed(2),
+          isAvailable: true,
+          mineralProfile: 'Geothermal Mineral Spring',
+          amenities: ['Private Thermal Suite'],
+        }));
+
+        const firstDeed = pgSnap?.deedContracts?.[0];
+        const liveTapuSummary = firstDeed
+          ? {
+              periodCode: `PERIOD-${firstDeed.annual_period_no} (${firstDeed.contract_no})`,
+              weekNumber: firstDeed.annual_period_no,
+              deededShare: `${firstDeed.tapu_unit_share_num}/${firstDeed.tapu_unit_share_den} (${firstDeed.period_nights} Nights)`,
+              arsaPayi: `${firstDeed.tapu_unit_share_num}/${firstDeed.tapu_unit_share_den}`,
+              tapuStatus: firstDeed.contract_status as 'VERIFIED_OFFICIAL',
+            }
+          : undefined;
+
+        const aidatList = pgSnap?.aidatAccruals ?? [];
+        const liveAidatLedger =
+          aidatList.length > 0
+            ? (() => {
+                const due = aidatList.reduce((acc, a) => acc + Number(a.principal_amount_try || 0), 0);
+                const paid = aidatList.reduce((acc, a) => acc + Number(a.paid_principal_try || 0), 0);
+                return {
+                  fiscalYear: Number((aidatList[0]?.due_date ?? '').slice(0, 4)) || new Date().getUTCFullYear(),
+                  annualDuesDueTry: due.toFixed(2),
+                  paidDuesTry: paid.toFixed(2),
+                  remainingBalanceTry: Math.max(0, due - paid).toFixed(2),
+                  latePenaltyPercent: due > 0 ? `${((aidatList.reduce((acc, a) => acc + Number((a as Record<string, unknown>)["simple_delay_comp_try"] || 0), 0) / due) * 100).toFixed(1)}%` : '0.0%',
+                };
+              })()
+            : undefined;
+
+        const firstPayout = pgSnap?.rentalPayouts?.[0];
+        const liveRentalPayout = firstPayout
+          ? {
+              grossIncomeTry: Number(firstPayout.gross_room_revenue_try || 0).toFixed(2),
+              operatorFeeTry: Number(firstPayout.operator_mgmt_share_try || 0).toFixed(2),
+              stopajWithholdingTry: Number(firstPayout.gvk_stopaj_amount_try || 0).toFixed(2),
+              netPayoutTry: Number(firstPayout.net_bank_payout_try || 0).toFixed(2),
+              settlementStatus: 'SETTLED' as const,
+            }
+          : undefined;
+
+        const liveAgendaItems = (pgSnap?.agendaItems ?? []).map((a) => ({
+          agendaCode: a.agenda_code,
+          resolutionTitle: a.resolution_title,
+          quorumRequirement: a.quorum_requirement,
+          resolutionStatus: a.resolution_status,
+        }));
+
+        const firstCheckIn = store.mobileCheckIns[0];
+        return (
+          <GuestAndOwnerSuperAppScreen
+            activeTab={allowOwnerUi ? activeTab : activeTab === 'OWNER_PORTAL' ? 'DIGITAL_KEY' : activeTab}
+            activeSubView={allowOwnerUi ? activeSubView : 'OVERVIEW'}
+            sessionRole={sessionRole}
+            authenticatedSubjectId={options.authenticatedSubjectId}
+            authenticatedDisplayName={options.authenticatedDisplayName}
+            roomUnitCode={firstCheckIn?.unitNumber ?? 'Unassigned'}
+            bathSlots={liveBathSlots}
+            {...(liveTapuSummary ? { tapuSummary: liveTapuSummary } : {})}
+            {...(liveAidatLedger ? { aidatLedger: liveAidatLedger } : {})}
+            {...(liveRentalPayout ? { rentalPayout: liveRentalPayout } : {})}
+            agendaItems={liveAgendaItems}
+            tenantId={tenantId}
+            liveState={store}
+          />
+        );
+      })()}
 
       {/* Collapsible Statutory RPC Test Workstations & Custom Payload Inspector Drawer (Staff/Owner only) */}
       {allowOwnerUi && (
@@ -892,7 +1007,7 @@ export function renderGuestSuperAppDocumentHtml(options: {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Narven Guest &amp; Devremülk Co-Owner SuperApp</title>
+  <title>Panoptesh Guest &amp; Co-Owner SuperApp</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="theme-color" content="#060D1A" />
   <style>
@@ -1209,18 +1324,18 @@ ${getHospitalityClientStyles()}
     if (bathBtn) {
       ev.preventDefault();
       var bds = bathBtn.dataset || {};
-      var slotLabel = bds.suiteName || bds.bathName || bds.slotTime || bds.facilityName || bathBtn.getAttribute('data-testid') || 'Sultan Aile Banyosu #1';
+      var slotLabel = bds.suiteName || bds.bathName || bds.slotTime || bds.facilityName || bathBtn.getAttribute('data-testid') || '';
       postJson('/api/superapp/book-thermal-bath', {
         bathSuiteId: bds.bathSuiteId || bds.slotId || 'SLOT-BATH-10',
         suiteName: slotLabel,
         slotWindow: bds.slotWindow || bds.slotTime || '10:00 - 11:30',
-        guestName: bds.guestName || 'Prof. Dr. İrem Çelik',
-        roomNumber: bds.roomNumber || 'Thermal Suite 402',
-        priceTry: bds.priceTry || bds.price || '1200.00',
+        guestName: bds.guestName || 'Guest',
+        roomNumber: bds.roomNumber || 'Unassigned',
+        priceTry: bds.priceTry || bds.price || '0.00',
         guestsCount: parseInt(bds.guestsCount || '4', 10) || 4
       }).then(function(res) {
         var rData = (res && res.data) || {};
-        bathBtn.textContent = 'Reserved · 25m Turnaround (' + (rData.updatedFolioBalanceTry || '5250.00') + ' TRY)';
+        bathBtn.textContent = 'Reserved · 25m Turnaround (' + (rData.updatedFolioBalanceTry || '0.00') + ' TRY)';
         bathBtn.style.background = '#142F2B';
         bathBtn.style.color = '#76D1AE';
         var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');
@@ -1244,9 +1359,9 @@ ${getHospitalityClientStyles()}
       var tokenInput = document.querySelector('#express-checkout-payment-token');
       var suppliedToken = cds.paymentToken || (tokenInput && tokenInput.value) || '';
       postJson('/api/superapp/express-checkout', {
-        reservationId: cds.reservationId || 'RES-NRV-ARRIVAL-01',
-        roomNumber: cds.roomNumber || 'Thermal Suite 402',
-        guestName: cds.guestName || 'Prof. Dr. İrem Çelik',
+        reservationId: cds.reservationId || '',
+        roomNumber: cds.roomNumber || 'Unassigned',
+        guestName: cds.guestName || 'Guest',
         paymentMethod: cds.paymentMethod || 'SAVED_VCC_TOKEN',
         paymentToken: suppliedToken,
         requestEArsivInvoice: true
@@ -1293,11 +1408,11 @@ ${getHospitalityClientStyles()}
             var bds = bathBtn.dataset || {};
             var payload = {
               bathSuiteId: bds.bathSuiteId || bds.slotId || 'SLOT-BATH-10',
-              suiteName: bds.suiteName || bds.bathName || 'Sultan Aile Banyosu #1',
+              suiteName: bds.suiteName || bds.bathName || '',
               slotWindow: bds.slotWindow || bds.slotTime || '10:00 - 11:30',
-              guestName: bds.guestName || 'Prof. Dr. İrem Çelik',
-              roomNumber: bds.roomNumber || 'Thermal Suite 402',
-              priceTry: bds.priceTry || bds.price || '1200.00',
+              guestName: bds.guestName || 'Guest',
+              roomNumber: bds.roomNumber || 'Unassigned',
+              priceTry: bds.priceTry || bds.price || '0.00',
               guestsCount: parseInt(bds.guestsCount || '4', 10) || 4,
             };
 
@@ -1376,9 +1491,9 @@ ${getHospitalityClientStyles()}
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
-                reservationId: cds2.reservationId || 'RES-NRV-ARRIVAL-01',
-                roomNumber: cds2.roomNumber || 'Thermal Suite 402',
-                guestName: cds2.guestName || 'Prof. Dr. İrem Çelik',
+                reservationId: cds2.reservationId || '',
+                roomNumber: cds2.roomNumber || 'Unassigned',
+                guestName: cds2.guestName || 'Guest',
                 paymentMethod: cds2.paymentMethod || 'SAVED_VCC_TOKEN',
                 paymentToken: cds2.paymentToken || (tokEl && tokEl.value) || '',
                 requestEArsivInvoice: true,
@@ -1452,7 +1567,7 @@ ${getHospitalityClientStyles()}
                 var objectUrl = URL.createObjectURL(blob);
                 var link = document.createElement('a');
                 link.href = objectUrl;
-                link.download = 'narven-superapp-' + pdfType.toLowerCase() + '.pdf';
+                link.download = 'panoptesh-superapp-' + pdfType.toLowerCase() + '.pdf';
                 document.body.appendChild(link);
                 link.click();
                 link.remove();
@@ -1564,7 +1679,7 @@ export function buildSuperAppStatementPdf14(
   const latestMahsup = store.aidatMahsupStatements[store.aidatMahsupStatements.length - 1];
 
   const titleByType: Record<string, string> = {
-    GUEST_FOLIO: 'NARVEN THERMAL TOWN & RESORT - ITEMIZED GUEST FOLIO & E-ARSIV STATEMENT',
+    GUEST_FOLIO: 'PANOPTESH HOTEL & RESORT - ITEMIZED GUEST FOLIO & E-ARSIV STATEMENT',
     GIDER_PUSULASI_041:
       'VUK ART. 234 GIDER PUSULASI & GVK ART. 94 (CODE 041) 20% STOPAJ STATEMENT',
     TAPU_DEED_SUMMARY:
@@ -1575,7 +1690,7 @@ export function buildSuperAppStatementPdf14(
 
   const title =
     titleByType[normalizedType] ??
-    `NARVEN THERMAL TOWN & RESORT - OFFICIAL SUPERAPP STATEMENT (${normalizedType})`;
+    `PANOPTESH HOTEL & RESORT - OFFICIAL SUPERAPP STATEMENT (${normalizedType})`;
 
   const lines: string[] = [
     `Document Type: ${normalizedType} | Tenant: ${store.tenantId} | Revision: #${store.revision}`,
@@ -1710,26 +1825,46 @@ export function createGuestOwnerSuperAppServer(
   }
 
   async function ensureSuperAppHydratedFromPostgres(activeTenantId: string): Promise<void> {
-    if (!pgDriver || hydratedTenants.has(activeTenantId)) return;
+    if (!pgDriver) return;
     let p = hydratePromises.get(activeTenantId);
     if (!p) {
       p = (async () => {
         const store = getLiveGuestOwnerSuperAppStore(activeTenantId);
-        const canonical = await loadSuperAppCanonicalStateAsync(pgDriver, activeTenantId);
-        for (const ci of canonical.checkIns) {
-          if (!store.mobileCheckIns.some((m) => m.reservationId === ci.reservationId)) {
-            store.mobileCheckIns.push({
-              reservationId: ci.reservationId,
-              guestName: ci.guestName,
-              unitNumber: ci.unitNumber,
-              status: 'PENDING_FRONT_DESK_ENCODER',
-              bleKeyTokenId: null,
-              checkInTimeIso: new Date().toISOString(),
-            });
+        const [canonical, pgReservations, pgSuperAppSnap] = await Promise.all([
+          loadSuperAppCanonicalStateAsync(pgDriver, activeTenantId).catch(() => ({ checkIns: [], netLedgerChargesTry: '0' })),
+          new ReservationLifecycleRepository(pgDriver).listReservations(activeTenantId, 100).catch(() => []),
+          new CorePmsOperationsRepository(pgDriver).getGuestSuperAppLiveSnapshot(activeTenantId).catch(() => null),
+        ]);
+        if (pgSuperAppSnap) {
+          (store as unknown as Record<string, unknown>)['livePgSuperAppSnapshot'] = pgSuperAppSnap;
+        }
+        if (pgReservations.length > 0) {
+          store.mobileCheckIns = pgReservations
+            .filter((r) => r.reservation_status === 'CONFIRMED' || r.reservation_status === 'CHECKED_IN')
+            .map((r) => ({
+              reservationId: r.pnr_code,
+              guestName: `${r.guest_first_name} ${r.guest_last_name}`.trim(),
+              unitNumber: r.unit_number || 'UNASSIGNED',
+              status: r.reservation_status === 'CHECKED_IN' ? 'BLE_KEY_ISSUED' : 'PENDING_FRONT_DESK_ENCODER',
+              bleKeyTokenId: r.reservation_status === 'CHECKED_IN' ? `BLE-${r.pnr_code}` : null,
+              checkInTimeIso: r.created_at,
+            }));
+        } else {
+          for (const ci of canonical.checkIns) {
+            if (!store.mobileCheckIns.some((m) => m.reservationId === ci.reservationId)) {
+              store.mobileCheckIns.push({
+                reservationId: ci.reservationId,
+                guestName: ci.guestName,
+                unitNumber: ci.unitNumber,
+                status: 'PENDING_FRONT_DESK_ENCODER',
+                bleKeyTokenId: null,
+                checkInTimeIso: new Date().toISOString(),
+              });
+            }
           }
         }
         const netChargesDec = new Decimal(canonical.netLedgerChargesTry || '0');
-        if (netChargesDec.gt(0)) {
+        if (netChargesDec.gt(0) && !hydratedTenants.has(activeTenantId)) {
           const baseBalDec = new Decimal(store.folioBalanceTry || '0');
           store.folioBalanceTry = baseBalDec.plus(netChargesDec).toFixed(2);
         }
@@ -1897,7 +2032,9 @@ export function createGuestOwnerSuperAppServer(
         pathname === '/api/superapp/auth/guest-login' ||
         pathname === '/api/superapp/auth/owner-login' ||
         pathname === '/api/superapp/auth/owner-reset-password' ||
-        pathname === '/api/superapp/auth/logout';
+        pathname === '/api/superapp/auth/logout' ||
+        pathname === '/api/superapp/pg-rates' ||
+        pathname === '/api/superapp/pg-spa-slots';
       const isChangePasswordRoute = pathname === '/api/superapp/auth/owner-change-password';
 
       if (pathname.startsWith('/api/') && !isPublicSuperAppAuthRoute) {
@@ -2384,7 +2521,7 @@ export function createGuestOwnerSuperAppServer(
                     tempPassword,
                     expiresAtIso,
                     expiresInMinutes: OWNER_TEMP_PASSWORD_TTL_MINUTES,
-                    messageTr: `Narven Devremülk geçici şifreniz: ${tempPassword}. İlk girişte yeni şifre belirlemeniz zorunludur (30 dk geçerlidir).`,
+                    messageTr: `Panoptesh Devremülk geçici şifreniz: ${tempPassword}. İlk girişte yeni şifre belirlemeniz zorunludur (30 dk geçerlidir).`,
                   }),
                 ],
               );
@@ -2646,6 +2783,68 @@ export function createGuestOwnerSuperAppServer(
         await ensureSuperAppHydratedFromPostgres(tenantId);
       }
 
+      // 3b. Live PostgreSQL Guest Rates, Spa Bath Slots & Stay Endpoints (Direct DB Spine)
+      if (pathname === '/api/superapp/pg-spa-slots' && req.method === 'GET') {
+        try {
+          const opsRepo = new CorePmsOperationsRepository(getSharedPostgresPoolDriver());
+          const slots = await opsRepo.listSpaBathSlots(tenantId);
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true, source: 'POSTGRESQL_SPA_BATH_SLOT_SCHEDULE', slots }));
+          return;
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'PG_SPA_SLOTS_ERROR', message: (err as Error).message }));
+          return;
+        }
+      }
+
+      if (pathname === '/api/superapp/pg-rates' && req.method === 'GET') {
+        try {
+          const rateRepo = new RmsRateCalendarRepository(getSharedPostgresPoolDriver());
+          const rows = await rateRepo.listDailyRates(tenantId, {
+            startDate: parsedUrl.searchParams.get('startDate') ?? undefined,
+            endDate: parsedUrl.searchParams.get('endDate') ?? undefined,
+            limit: 60,
+          });
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true, source: 'POSTGRESQL_RMS_RATE_GRID', rows: rows.filter((r) => !r.stop_sell) }));
+          return;
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'PG_RATES_ERROR', message: (err as Error).message }));
+          return;
+        }
+      }
+
+      if (pathname === '/api/superapp/pg-stay' && req.method === 'GET') {
+        try {
+          const requestedPnr = (parsedUrl.searchParams.get('pnr') ?? guestTokenCheck.subjectId ?? '').trim();
+          if (!staffAuthValid && guestTokenCheck.subjectId && requestedPnr.toUpperCase() !== guestTokenCheck.subjectId.toUpperCase()) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'SUBJECT_IDOR_FORBIDDEN' }));
+            return;
+          }
+          const driver = getSharedPostgresPoolDriver();
+          const resRepo = new ReservationLifecycleRepository(driver);
+          const folioRepo = new CoreFolioAndNightAuditRepository(driver);
+          const allRes = await resRepo.listReservations(tenantId, 200);
+          const found = allRes.find((r) => r.pnr_code.toUpperCase() === requestedPnr.toUpperCase());
+          if (!found) {
+            res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'PNR_NOT_FOUND' }));
+            return;
+          }
+          const statement = await folioRepo.getPrintableFolioStatementData(tenantId, found.reservation_id);
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true, source: 'POSTGRESQL_CORE_PMS', reservation: found, statement }));
+          return;
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'PG_STAY_ERROR', message: (err as Error).message }));
+          return;
+        }
+      }
+
       // 4. Live State JSON Telemetry (GET /api/superapp/live-state) — Strict Subject Scoping (Anti-IDOR)
       if (pathname === '/api/superapp/live-state' && req.method === 'GET') {
         const requestedGuestId =
@@ -2807,7 +3006,7 @@ export function createGuestOwnerSuperAppServer(
           (!staffAuthValid && guestTokenCheck.subjectId) ||
           String(body.reservationId || `RES-${Date.now()}-${Math.floor(Math.random() * 1000)}`);
         const guestName = String(body.guestName ?? '').trim();
-        const unitNumber = String(body.unitNumber || body.roomNumber || 'Thermal Suite 402');
+        const unitNumber = String(body.unitNumber || body.roomNumber || 'Unassigned');
         const roomNumber = String(body.roomNumber || unitNumber);
 
         // KBS Law 1774 identity verification: NEVER mint mobile check-in keys for unverified anonymous identities
@@ -3153,7 +3352,7 @@ export function createGuestOwnerSuperAppServer(
         const ownerId =
           (!staffAuthValid && ownerTokenCheck.subjectId) ||
           String(body.ownerId || body.ownerName || 'OWNER-AYDIN-01');
-        const unitNumber = String(body.unitNumber || 'VILLA-303');
+        const unitNumber = String(body.unitNumber || '');
         const annualPeriodNumber =
           body.annualPeriodNumber !== undefined
             ? typeof body.annualPeriodNumber === 'number'
@@ -3169,8 +3368,8 @@ export function createGuestOwnerSuperAppServer(
               unitNumber,
               annualPeriodNumber,
               periodDurationDays: rawDuration,
-              unitShare: '1/24',
-              arsaPayi: '1/10800',
+              unitShare: String(body.unitShare || ''),
+              arsaPayi: String(body.arsaPayi || ''),
               rciSpacebankStatus: 'DEPOSITED_RCI',
               registeredAtIso: new Date().toISOString(),
             };
@@ -3210,7 +3409,7 @@ export function createGuestOwnerSuperAppServer(
                ) VALUES (
                  $1::uuid, $2::uuid, $3::uuid, $4, 'KMK_634_DEED_MIN_15D'::timeshare_legal_regime_enum,
                  $5::uuid, $6, $7, $8::uuid, 240000.00,
-                 '2026-11-01T10:00:00Z'::timestamptz, '2026-11-15T10:00:00Z'::timestamptz, 'DEPOSITED_RCI'
+                 new Date().toISOString()::timestamptz, new Date(Date.now() + 14 * 86400000).toISOString()::timestamptz, 'DEPOSITED_RCI'
                )
                ON CONFLICT (tenant_id, contract_no) DO UPDATE SET
                  contract_status = 'DEPOSITED_RCI'
@@ -3291,7 +3490,7 @@ export function createGuestOwnerSuperAppServer(
         const ownerId =
           (!staffAuthValid && ownerTokenCheck.subjectId) ||
           String(body.ownerId || 'OWNER-AYDIN-01');
-        const unitCode = String(body.unitCode || body.unitNumber || 'VILLA-303');
+        const unitCode = String(body.unitCode || body.unitNumber || '');
 
         let grossOwnerShareMoney: Money;
         if (body.grossRentalShareTry !== undefined) {
@@ -3501,7 +3700,7 @@ export function createGuestOwnerSuperAppServer(
           }
         }
         const ballotId = String(body.ballotId || `BAL-${Date.now()}-${Math.floor(Math.random() * 1000)}`);
-        const resolutionId = String(body.resolutionId || body.agendaItemId || 'AGENDA-2027-THERMAL-FACILITY');
+        const resolutionId = String(body.resolutionId || body.agendaItemId || '');
         const voterOwnerId =
           (!staffAuthValid && ownerTokenCheck.subjectId) ||
           String(body.voterOwnerId || body.voterName || body.ownerId || 'OWNER-01');
@@ -3729,11 +3928,11 @@ export function createGuestOwnerSuperAppServer(
           (!staffAuthValid && guestTokenCheck.subjectId) ||
           (body.reservationId ? String(body.reservationId) : undefined);
         const bathSuiteId = String(body.bathSuiteId || body.slotId || body.facilityId || 'SLOT-BATH-10');
-        const suiteName = String(body.suiteName || body.bathName || body.facilityName || 'Sultan Aile Banyosu #1');
+        const suiteName = String(body.suiteName || body.bathName || body.facilityName || '');
         const slotWindow = String(body.slotWindow || body.slotTime || '10:00 - 11:30');
-        const guestName = String(body.guestName || 'Prof. Dr. İrem Çelik');
-        const roomNumber = String(body.roomNumber || body.unitNumber || 'Thermal Suite 402');
-        const rawPriceStr = String(body.priceTry || body.price || '1200.00');
+        const guestName = String(body.guestName || 'Guest');
+        const roomNumber = String(body.roomNumber || body.unitNumber || 'Unassigned');
+        const rawPriceStr = String(body.priceTry || body.price || '0.00');
         const guestsCount =
           typeof body.guestsCount === 'number'
             ? body.guestsCount
@@ -3935,7 +4134,7 @@ export function createGuestOwnerSuperAppServer(
         res.writeHead(200, {
           'Content-Type': 'application/pdf',
           'X-Panoptesh-Pdf-Encoding': 'WINANSI_TR_ISO8859_9_DIFFERENCES',
-          'Content-Disposition': `attachment; filename="narven-superapp-${docType.toLowerCase()}.pdf"`,
+          'Content-Disposition': `attachment; filename="panoptesh-superapp-${docType.toLowerCase()}.pdf"`,
           'Content-Length': String(pdfBuffer.length),
         });
         res.end(pdfBuffer);
@@ -3980,12 +4179,12 @@ export function createGuestOwnerSuperAppServer(
           body.suiteName ||
             body.bathName ||
             body.facilityName ||
-            'Aile Banyosu #1 — Abant Mineralli Özel Havuz',
+            'Private Thermal Bath Suite',
         );
         const slotWindow = String(body.slotWindow || body.slotTime || '14:00 – 15:30');
-        const guestName = String(body.guestName || 'Prof. Dr. İrem Çelik');
-        const roomNumber = String(body.roomNumber || body.unitNumber || 'Thermal Suite 402');
-        const rawPriceStr = String(body.priceTry || body.price || '1200.00');
+        const guestName = String(body.guestName || 'Guest');
+        const roomNumber = String(body.roomNumber || body.unitNumber || 'Unassigned');
+        const rawPriceStr = String(body.priceTry || body.price || '0.00');
         const guestsCount =
           typeof body.guestsCount === 'number'
             ? body.guestsCount
@@ -4182,17 +4381,17 @@ export function createGuestOwnerSuperAppServer(
           String(
             body.reservationId ||
               store.mobileCheckIns[store.mobileCheckIns.length - 1]?.reservationId ||
-              'RES-NRV-ARRIVAL-01',
+              '',
           );
         const roomNumber = String(
           body.roomNumber ||
             store.mobileCheckIns[store.mobileCheckIns.length - 1]?.unitNumber ||
-            'Thermal Suite 402',
+            'Unassigned',
         );
         const guestName = String(
           body.guestName ||
             store.mobileCheckIns[store.mobileCheckIns.length - 1]?.guestName ||
-            'Prof. Dr. İrem Çelik',
+            'Guest',
         );
         const rawPaymentMethod = String(body.paymentMethod || 'SAVED_VCC_TOKEN').toUpperCase();
         const allowedPaymentMethods = new Set([
@@ -4578,7 +4777,7 @@ export function createGuestOwnerSuperAppServer(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Narven Guest & Devremülk Co-Owner Portal — Sign In</title>
+  <title>Panoptesh Guest & Co-Owner Portal — Sign In</title>
   <style>
     body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #060D1A; color: #F1F5F9; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
     .card { width: 100%; max-width: 480px; background: #0E1B30; border: 1px solid #1E3252; border-radius: 16px; padding: 28px; box-shadow: 0 24px 48px rgba(0,0,0,0.45); }
@@ -4601,7 +4800,7 @@ export function createGuestOwnerSuperAppServer(
 </head>
 <body>
   <div class="card" data-testid="superapp-auth-card">
-    <h1>Narven Thermal Resort SuperApp</h1>
+    <h1>Panoptesh Guest & Co-Owner SuperApp</h1>
     <p class="sub">${isForceChange ? 'First-Login Security: Please set a new personal password to activate your Devremülk session.' : 'Sign in as a Hotel Guest (PNR) or Devremülk Co-Owner (Email/TCKN + Password).'}</p>
     ${
       isForceChange
@@ -4625,7 +4824,7 @@ export function createGuestOwnerSuperAppServer(
     <div class="panel active" id="panel-owner" data-testid="superapp-owner-login-panel">
       <form id="form-owner-login">
         <label for="owner-id">Email, TCKN, or Owner ID</label>
-        <input id="owner-id" name="identifier" type="text" placeholder="OWNER-AYDIN-01 or owner@narven.com" required />
+        <input id="owner-id" name="identifier" type="text" placeholder="Owner ID or email" required />
         <label for="owner-pw">Password</label>
         <input id="owner-pw" name="password" type="password" required autocomplete="current-password" />
         <button class="submit" type="submit">Sign In to Devremülk Portal</button>
@@ -4634,16 +4833,16 @@ export function createGuestOwnerSuperAppServer(
     <div class="panel" id="panel-guest" data-testid="superapp-guest-login-panel">
       <form id="form-guest-login">
         <label for="guest-pnr">Reservation PNR</label>
-        <input id="guest-pnr" name="pnr" type="text" placeholder="RES-88219-IREM" required />
+        <input id="guest-pnr" name="pnr" type="text" placeholder="Reservation PNR" required />
         <label for="guest-last">Guest Last Name</label>
-        <input id="guest-last" name="lastName" type="text" placeholder="Çelik" required />
+        <input id="guest-last" name="lastName" type="text" placeholder="Last Name" required />
         <button class="submit" type="submit">Access Stay & Digital Key</button>
       </form>
     </div>
     <div class="panel" id="panel-reset" data-testid="superapp-owner-reset-panel">
       <form id="form-owner-reset">
         <label for="reset-phone">Registered Mobile Phone Number</label>
-        <input id="reset-phone" name="phoneNumber" type="tel" placeholder="+90 532 555 01 99" required />
+        <input id="reset-phone" name="phoneNumber" type="tel" placeholder="+90 5XX XXX XX XX" required />
         <button class="submit" type="submit">Send Temporary Password via SMS</button>
       </form>
       <p class="hint">If the phone number matches your registered Devremülk co-owner profile, a one-time temporary password will be dispatched via SMS. You will be asked to choose a new password on your first sign-in.</p>

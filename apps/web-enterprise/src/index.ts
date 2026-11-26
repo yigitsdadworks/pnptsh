@@ -684,7 +684,8 @@ export class FrontDeskExpressCheckInController {
 
     // 8. Dual KBS (EGM / Jandarma) Outbox Staging
     const jurisdiction = request.jurisdiction ?? 'JANDARMA';
-    const kbsXml = `<GIRIS_BILDIRIMI><TESIS>NARVEN_TERMAL_KASABASI</TESIS><JURISDICTION>${jurisdiction}</JURISDICTION><STAY_ID>${request.stayId}</STAY_ID><ODA_NO>${request.assignedUnitCode}</ODA_NO><KIMLIK_NO>${mrz.documentNumber}</KIMLIK_NO><UYRUK>${mrz.nationality}</UYRUK><AD>${mrz.givenNames}</AD><SOYAD>${mrz.surname}</SOYAD><DOGUM_TARIHI>${mrz.birthDateIso}</DOGUM_TARIHI><GIRIS_ZAMANI>${nowUtc}</GIRIS_ZAMANI></GIRIS_BILDIRIMI>`;
+    const tesisTag = (request.buildingBlock || 'HOTEL_PROPERTY').replace(/[^A-Za-z0-9_]/g, '_');
+    const kbsXml = `<GIRIS_BILDIRIMI><TESIS>${tesisTag}</TESIS><JURISDICTION>${jurisdiction}</JURISDICTION><STAY_ID>${request.stayId}</STAY_ID><ODA_NO>${request.assignedUnitCode}</ODA_NO><KIMLIK_NO>${mrz.documentNumber}</KIMLIK_NO><UYRUK>${mrz.nationality}</UYRUK><AD>${mrz.givenNames}</AD><SOYAD>${mrz.surname}</SOYAD><DOGUM_TARIHI>${mrz.birthDateIso}</DOGUM_TARIHI><GIRIS_ZAMANI>${nowUtc}</GIRIS_ZAMANI></GIRIS_BILDIRIMI>`;
     const kbsSha256 = crypto.createHash('sha256').update(kbsXml, 'utf-8').digest('hex');
 
     const kbsOutboxRecord: DualKbsOutboxRecord = {
@@ -1179,7 +1180,7 @@ export class NightAuditScreenController {
   private readonly businessDate: string;
   private trialBalanceVariance = '0.00';
 
-  constructor(businessDate = '2026-11-12') {
+  constructor(businessDate = new Date().toISOString().slice(0, 10)) {
     this.businessDate = businessDate;
     this.stages = [...CANONICAL_NIGHT_AUDIT_STAGES];
   }
@@ -1318,7 +1319,7 @@ export class CutoverReconciliationScreenController {
 
 export class MultiVknFinanceController {
   private gibQueue: GibQueueDocument[];
-  private selectedVkn: string = '6290541234';
+  private selectedVkn: string = '';
 
   constructor(initialDocs?: readonly GibQueueDocument[]) {
     this.gibQueue = initialDocs ? [...initialDocs] : [...DEFAULT_GIB_QUEUE_DOCUMENTS];
@@ -1395,7 +1396,7 @@ export class BankPosAndLogoSyncController {
     this.isDispatched = true;
     return {
       success: true,
-      logoVoucherRef: 'VCH-20261112-9841',
+      logoVoucherRef: `VCH-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-9841`,
     };
   }
 }

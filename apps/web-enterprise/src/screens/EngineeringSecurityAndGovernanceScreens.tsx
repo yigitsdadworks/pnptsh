@@ -328,78 +328,9 @@ export interface CmmsAndUtilityPlantScreenProps {
   readonly tenantId?: string | undefined;
 }
 
-export const DEFAULT_WORK_ORDERS: readonly WorkOrder[] = [
-  {
-    id: 'WO-801',
-    location: 'Unit 402 (Deluxe Suite)',
-    title: 'Geothermal HVAC Fan-Coil 3-Way Valve Leak',
-    priority: 'CRITICAL',
-    status: 'IN_REPAIR',
-    technician: 'Mehmet Usta (HVAC Senior)',
-    sparePartCode: 'FCU-VALVE-DN20',
-    createdAt: '2026-11-12T07:15:00.000Z',
-  },
-  {
-    id: 'WO-802',
-    location: 'Main Kitchen (Bakery Section)',
-    title: 'Rational Combi Oven Gas Burner Igniter Failure',
-    priority: 'HIGH',
-    status: 'ASSIGNED',
-    technician: 'Caner K. (Gas / Mechanical)',
-    sparePartCode: 'IGN-MOD-99',
-    createdAt: '2026-11-12T08:30:00.000Z',
-  },
-  {
-    id: 'WO-803',
-    location: 'Thermal Wellness Pool #2',
-    title: 'Sand Filter Backwash Pressure Differential Calibration',
-    priority: 'MEDIUM',
-    status: 'VERIFIED',
-    technician: 'Burak T. (Pool Plant)',
-    sparePartCode: 'FILTER-SAND-M5',
-    createdAt: '2026-11-12T06:00:00.000Z',
-  },
-  {
-    id: 'WO-804',
-    location: 'Villa 105 (Presidential)',
-    title: 'Bathroom Thermal Underfloor Heating Regulating Actuator',
-    priority: 'LOW',
-    status: 'REPORTED',
-    technician: 'Unassigned',
-    sparePartCode: 'ACTUATOR-24V',
-    createdAt: '2026-11-12T09:10:00.000Z',
-  },
-];
+export const DEFAULT_WORK_ORDERS: readonly WorkOrder[]  = [];
 
-export const DEFAULT_HAKEDIS_LIST: readonly SubcontractorHakedis[] = [
-  {
-    id: 'HAKEDIS-2026-04',
-    contractorName: 'Atlas Asansör ve Yürüyen Merdiven A.Ş.',
-    tradeScope: 'Kone EcoDisc Modernization & TÜV Statutory Certification',
-    progressPercentLabel: '85%',
-    retainagePercentLabel: '10% Teminat Kesintisi',
-    certifiedAmountFormatted: '145,000.00 TRY',
-    status: 'PENDING_APPROVAL',
-  },
-  {
-    id: 'HAKEDIS-2026-05',
-    contractorName: 'Termal Enerji Sistemleri Ltd.',
-    tradeScope: 'Titanium Plate Geothermal Heat-Exchanger Annual Chemical Descaling',
-    progressPercentLabel: '100%',
-    retainagePercentLabel: '5% Kesinti',
-    certifiedAmountFormatted: '280,000.00 TRY',
-    status: 'APPROVED_CERTIFIED',
-  },
-  {
-    id: 'HAKEDIS-2026-06',
-    contractorName: 'Ege Yangın Güvenlik ve Sprinkler Sanayi',
-    tradeScope: 'Main Boiler Room FM-200 Gas Suppression System Refill & Pressure Test',
-    progressPercentLabel: '60%',
-    retainagePercentLabel: '10% Teminat Kesintisi',
-    certifiedAmountFormatted: '92,500.00 TRY',
-    status: 'PENDING_APPROVAL',
-  },
-];
+export const DEFAULT_HAKEDIS_LIST: readonly SubcontractorHakedis[]  = [];
 
 export const OFFLINE_GEOTHERMAL_TELEMETRY: GeothermalTelemetry = {
   primarySupplyTemp: 'TELEMETRY_OFFLINE',
@@ -410,7 +341,7 @@ export const OFFLINE_GEOTHERMAL_TELEMETRY: GeothermalTelemetry = {
   systemStatus: 'TELEMETRY_OFFLINE',
 };
 
-export const DEFAULT_LOCKED_ROOMS: readonly string[] = ['Unit 402', 'Unit 308'];
+export const DEFAULT_LOCKED_ROOMS: readonly string[] = [];
 
 function extractLiveRecordsArray(src: unknown): Array<Record<string, unknown>> {
   if (!src) return [];
@@ -435,7 +366,7 @@ function extractLiveRecordsArray(src: unknown): Array<Record<string, unknown>> {
 }
 
 export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (props) => {
-  const baseWorkOrders = props.workOrders ?? DEFAULT_WORK_ORDERS;
+  const baseWorkOrders: readonly WorkOrder[] = props.workOrders ?? [];
   const rawLive = (props.liveState && typeof props.liveState === 'object' ? props.liveState : {}) as Record<string, unknown>;
   const liveWoItems = [
     ...extractLiveRecordsArray(rawLive['cmmsWorkOrders']),
@@ -465,16 +396,20 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
     mergedWorkOrders.push({
       id,
       location: String(item['location'] ?? item['unitId'] ?? item['roomNumber'] ?? item['poolId'] ?? 'Campus Unit'),
-      title: String(item['title'] ?? item['description'] ?? item['issueType'] ?? 'Live CMMS Telemetry Dispatch'),
+      title: String(item['title'] ?? item['description'] ?? item['issueType'] ?? 'Live CMMS Work Order'),
       priority,
       status,
-      technician: String(item['technician'] ?? item['assignedTech'] ?? 'Mehmet Usta (HVAC Senior)'),
-      sparePartCode: String(item['sparePartCode'] ?? 'FCU-VALVE-DN20'),
-      createdAt: String(item['createdAt'] ?? '2026-11-12T09:00:00.000Z'),
+      technician: String(item['technician'] ?? item['assignedTech'] ?? 'Unassigned'),
+      sparePartCode: String(item['sparePartCode'] ?? 'NONE'),
+      createdAt: String(item['createdAt'] ?? new Date().toISOString()),
     });
   });
   const workOrders = mergedWorkOrders;
-  const hakedisList = props.hakedisList ?? DEFAULT_HAKEDIS_LIST;
+  const hakedisList: readonly SubcontractorHakedis[] =
+    props.hakedisList ??
+    (Array.isArray(rawLive['hakedisList'])
+      ? (rawLive['hakedisList'] as readonly SubcontractorHakedis[])
+      : []);
   const liveTelemetryRaw = (
     rawLive['geothermalTelemetry'] && typeof rawLive['geothermalTelemetry'] === 'object'
       ? (rawLive['geothermalTelemetry'] as Partial<GeothermalTelemetry>)
@@ -494,8 +429,16 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
           systemStatus: liveTelemetryRaw.systemStatus ?? 'HEALTHY',
         }
       : OFFLINE_GEOTHERMAL_TELEMETRY);
-  const isRoomLocked = props.isRoomLocked ?? true;
-  const lockedUnits = props.lockedRoomUnits ?? DEFAULT_LOCKED_ROOMS;
+  const derivedLockedUnits = extractLiveRecordsArray(rawLive['units'])
+    .filter((u) => {
+      const hk = String(u['hkConditionStatus'] ?? u['housekeepingStatus'] ?? '').toUpperCase();
+      return hk === 'OUT_OF_ORDER' || hk === 'OUT_OF_SERVICE' || hk === 'OOO' || hk === 'OOS';
+    })
+    .map((u) => `Unit ${String(u['unitNumber'] ?? u['unitId'] ?? u['_key'] ?? '')}`);
+  const lockedUnits = props.lockedRoomUnits ?? derivedLockedUnits;
+  const isRoomLocked = props.isRoomLocked ?? lockedUnits.length > 0;
+  const verifiedWoCount = workOrders.filter((w) => w.status === 'VERIFIED').length;
+  const firstLockedLabel = lockedUnits[0] ?? 'Selected Unit';
 
   return (
     <div data-testid="eng-01-cmms-board" className="cmms-utility-screen cmms-board p-6 bg-slate-950 text-slate-100">
@@ -514,7 +457,7 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
             type="button"
             data-testid="dispatch-work-order-btn"
             className="btn btn-primary"
-            onClick={() => props.onDispatchWorkOrder?.('WO-804', 'Mehmet Usta')}
+            onClick={() => props.onDispatchWorkOrder?.('', '')}
           >
             + Dispatch New Work Order
           </button>
@@ -531,8 +474,9 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
                 Bidirectional OOO / OOS Room-Lock Interlock: {isRoomLocked ? 'SYNCHRONIZED WITH FRONT OFFICE (PMS-01)' : 'STANDBY'}
               </div>
               <div className="text-xs text-amber-300">
-                Front Desk tape chart blocked on {lockedUnits.join(', ')} | Status: HELD_OUT_OF_ORDER (HVAC Fan-Coil Leak).
-                Check-in blocked until CMMS technician signs off verification.
+                {lockedUnits.length > 0
+                  ? `Front Desk tape chart blocked on ${lockedUnits.join(', ')} | Check-in blocked until CMMS technician signs off verification.`
+                  : 'No rooms currently held Out-of-Order (OOO). All physical inventory open for Front Office assignment.'}
               </div>
             </div>
           </div>
@@ -542,7 +486,7 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
             className="btn btn-secondary btn-sm font-mono"
             onClick={props.onToggleRoomLock}
           >
-            {isRoomLocked ? 'RELEASE OOO LOCK (UNIT 402)' : 'ENGAGE OOO LOCK (UNIT 402)'}
+            {isRoomLocked ? `RELEASE OOO LOCK (${firstLockedLabel})` : `ENGAGE OOO LOCK (${firstLockedLabel})`}
           </button>
         </div>
 
@@ -588,10 +532,10 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
         >
           <div className="bg-slate-900 border border-slate-700 rounded p-3">
             <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
-              Geothermal Wellhead kWh / COP
+              Geothermal Wellhead Telemetry
             </span>
             <div className="text-slate-100 text-lg font-bold font-mono mt-1">
-              14,820 kWh / COP 4.85
+              {telemetry.systemStatus}
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               Supply: {telemetry.primarySupplyTemp} | ΔT: {telemetry.exchangerDeltaT}
@@ -599,13 +543,13 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
           </div>
           <div className="bg-slate-900 border border-slate-700 rounded p-3">
             <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
-              Preventive CMMS SLA
+              Preventive CMMS Queue
             </span>
             <div className="text-slate-100 text-lg font-bold font-mono mt-1">
-              98.4% On-Time ({workOrders.length} Active WOs)
+              {workOrders.length} Active WOs
             </div>
             <span className="text-[11px] font-mono text-slate-400">
-              Mean Time To Repair: 42m
+              {verifiedWoCount} Verified Complete
             </span>
           </div>
           <div className="bg-slate-900 border border-slate-700 rounded p-3">
@@ -624,10 +568,10 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
               Taşeron Hakediş &amp; İSG Gate
             </span>
             <div className="text-slate-100 text-lg font-bold font-mono mt-1">
-              517,500.00 TRY Certified
+              {hakedisList.length} Active Claims
             </div>
             <span className="text-[11px] font-mono text-slate-400">
-              {hakedisList.length} Active Contractor Claims
+              {hakedisList.filter((h) => h.status === 'APPROVED_CERTIFIED').length} Certified
             </span>
           </div>
         </div>
@@ -725,9 +669,9 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
             type="button"
             data-testid="approve-hakedis-btn"
             className="btn btn-primary"
-            onClick={() => props.onApproveHakedis?.('HAKEDIS-2026-04')}
+            onClick={() => props.onApproveHakedis?.(hakedisClaims[0]?.claimId ?? '')}
           >
-            Approve Hakediş Claim (HAKEDIS-2026-04)
+            Approve Selected Hakediş Claim
           </button>
         </div>
 
@@ -840,118 +784,36 @@ export interface IndustrialLaundryAndDemirbasScreenProps {
   readonly tenantId?: string | undefined;
 }
 
-export const DEFAULT_LINEN_BATCHES: readonly LinenBatchItem[] = [
-  {
-    category: 'LINEN-DUVET-300TC',
-    description: 'Duvet Cover Satin Stripe 300TC 220x240cm',
-    scannedCount: 620,
-    avgWashCycles: 48,
-    maxLifespanCycles: 150,
-    status: 'OPTIMAL',
-  },
-  {
-    category: 'TERRY-BATH-650GSM',
-    description: 'Bath Sheet 100% Turkish Cotton 650GSM 100x150cm',
-    scannedCount: 940,
-    avgWashCycles: 62,
-    maxLifespanCycles: 120,
-    status: 'OPTIMAL',
-  },
-  {
-    category: 'TERRY-HAND-500GSM',
-    description: 'Hand Towel Turkish Ring Spun 500GSM 50x90cm',
-    scannedCount: 720,
-    avgWashCycles: 35,
-    maxLifespanCycles: 100,
-    status: 'OPTIMAL',
-  },
-  {
-    category: 'LINEN-PILLOW-SATIN',
-    description: 'Pillowcase Satin 50x70cm (+5cm Flange)',
-    scannedCount: 200,
-    avgWashCycles: 118,
-    maxLifespanCycles: 120,
-    status: 'REPLACEMENT_DUE',
-  },
-];
+export const DEFAULT_LINEN_BATCHES: readonly LinenBatchItem[]  = [];
 
-export const DEFAULT_PAR_LEVELS: readonly ParLevelItem[] = [
-  {
-    linenType: 'Duvet Cover 300TC',
-    inCirculationCount: 1000,
-    inLaundryCount: 300,
-    cleanStoreCount: 500,
-    totalPiecesCount: 1800,
-    requiredParRatio: '3.0 Par',
-    currentParRatio: '3.6 Par',
-    status: 'OPTIMAL',
-  },
-  {
-    linenType: 'Bath Sheet 650GSM',
-    inCirculationCount: 1200,
-    inLaundryCount: 450,
-    cleanStoreCount: 150,
-    totalPiecesCount: 1800,
-    requiredParRatio: '3.0 Par',
-    currentParRatio: '2.4 Par',
-    status: 'SHORTAGE_ALERT',
-  },
-  {
-    linenType: 'Thermal Pool Robe',
-    inCirculationCount: 600,
-    inLaundryCount: 180,
-    cleanStoreCount: 320,
-    totalPiecesCount: 1100,
-    requiredParRatio: '2.0 Par',
-    currentParRatio: '2.2 Par',
-    status: 'OPTIMAL',
-  },
-];
+export const DEFAULT_PAR_LEVELS: readonly ParLevelItem[]  = [];
 
-export const DEFAULT_DEMIRBAS_AUDITS: readonly DemirbasAuditItem[] = [
-  {
-    id: 'DEM-101-BATHROBE',
-    unitNumber: 'Unit 101',
-    assetName: 'Thermal Bathrobe Bamboo Waffle (Size L)',
-    serialNumber: 'BMB-8812',
-    condition: 'MISSING',
-    replacementAmountFormatted: '1,200.00 TRY',
-    chargedToFolio: false,
-  },
-  {
-    id: 'DEM-101-DYSON',
-    unitNumber: 'Unit 101',
-    assetName: 'Dyson Supersonic Hairdryer Anthracite',
-    serialNumber: 'DYS-9921',
-    condition: 'PRESENT',
-    replacementAmountFormatted: '18,500.00 TRY',
-    chargedToFolio: false,
-  },
-  {
-    id: 'DEM-101-NESPRESSO',
-    unitNumber: 'Unit 101',
-    assetName: 'Nespresso Gran Lattissima Coffee Machine',
-    serialNumber: 'NES-4402',
-    condition: 'PRESENT',
-    replacementAmountFormatted: '9,800.00 TRY',
-    chargedToFolio: false,
-  },
-  {
-    id: 'DEM-102-REMOTE',
-    unitNumber: 'Unit 102',
-    assetName: 'LG OLED Magic Remote MR22GN',
-    serialNumber: 'REM-1109',
-    condition: 'PRESENT',
-    replacementAmountFormatted: '1,450.00 TRY',
-    chargedToFolio: false,
-  },
-];
+export const DEFAULT_DEMIRBAS_AUDITS: readonly DemirbasAuditItem[]  = [];
 
 export const IndustrialLaundryAndDemirbasScreen: FC<IndustrialLaundryAndDemirbasScreenProps> = (props) => {
-  const linenBatches = props.linenBatches ?? DEFAULT_LINEN_BATCHES;
-  const parLevels = props.parLevels ?? DEFAULT_PAR_LEVELS;
-  const demirbasAudits = props.demirbasAudits ?? DEFAULT_DEMIRBAS_AUDITS;
-  const totalScanned = props.totalScannedPieces ?? 2480;
+  const rawLive = (props.liveState && typeof props.liveState === 'object' ? props.liveState : {}) as Record<string, unknown>;
+  const linenBatches: readonly LinenBatchItem[] =
+    props.linenBatches ??
+    (Array.isArray(rawLive['linenBatches'])
+      ? (rawLive['linenBatches'] as readonly LinenBatchItem[])
+      : []);
+  const parLevels: readonly ParLevelItem[] =
+    props.parLevels ??
+    (Array.isArray(rawLive['parLevels'])
+      ? (rawLive['parLevels'] as readonly ParLevelItem[])
+      : []);
+  const demirbasAudits: readonly DemirbasAuditItem[] =
+    props.demirbasAudits ??
+    (Array.isArray(rawLive['demirbasAudits'])
+      ? (rawLive['demirbasAudits'] as readonly DemirbasAuditItem[])
+      : []);
+  const totalScanned =
+    props.totalScannedPieces ??
+    linenBatches.reduce((sum, b) => sum + Number(b.scannedCount ?? 0), 0);
+  const totalTaggedPieces = parLevels.reduce((sum, p) => sum + Number(p.totalPiecesCount ?? 0), 0);
+  const replacementDueCount = linenBatches.filter((b) => b.status !== 'OPTIMAL').length;
+  const shortageCount = parLevels.filter((p) => p.status === 'SHORTAGE_ALERT').length;
+  const missingDemirbasCount = demirbasAudits.filter((d) => d.condition === 'MISSING').length;
 
   return (
     <div
@@ -997,7 +859,7 @@ export const IndustrialLaundryAndDemirbasScreen: FC<IndustrialLaundryAndDemirbas
             </div>
           </div>
           <span className="bg-slate-800 text-slate-200 border border-slate-700 px-3 py-1 rounded font-mono text-xs font-bold">
-            CHUTE THROUGHPUT: 98.6% READ RATE
+            {totalScanned > 0 ? `${totalScanned} PIECES SCANNED` : 'AWAITING RFID SCAN'}
           </span>
         </div>
 
@@ -1014,7 +876,7 @@ export const IndustrialLaundryAndDemirbasScreen: FC<IndustrialLaundryAndDemirbas
               {totalScanned} Scanned / 3.0 Par Target
             </div>
             <span className="text-[11px] font-mono text-slate-400">
-              4,700 Total Tagged Pieces Active
+              {totalTaggedPieces} Total Tagged Pieces Active
             </span>
           </div>
           <div className="bg-slate-900 border border-slate-700 rounded p-3">
@@ -1025,7 +887,7 @@ export const IndustrialLaundryAndDemirbasScreen: FC<IndustrialLaundryAndDemirbas
               {linenBatches.length} Tracked Categories
             </div>
             <span className="text-[11px] font-mono text-slate-400">
-              1 Batch Near Cycle Limit (118/120)
+              {replacementDueCount} Batch(es) Near Cycle Limit
             </span>
           </div>
           <div className="bg-slate-900 border border-slate-700 rounded p-3">
@@ -1033,10 +895,10 @@ export const IndustrialLaundryAndDemirbasScreen: FC<IndustrialLaundryAndDemirbas
               Par-Level Shortage Alerts
             </span>
             <div className="text-slate-100 text-lg font-bold font-mono mt-1">
-              1 Shortage (2.4 Par)
+              {shortageCount} Shortage Alert(s)
             </div>
             <span className="text-[11px] font-mono text-slate-400">
-              Bath Sheet 650GSM Replenishment
+              {parLevels.length} Monitored Linen Categories
             </span>
           </div>
           <div className="bg-slate-900 border border-slate-700 rounded p-3">
@@ -1047,7 +909,7 @@ export const IndustrialLaundryAndDemirbasScreen: FC<IndustrialLaundryAndDemirbas
               {demirbasAudits.length} Serialized Assets
             </div>
             <span className="text-[11px] font-mono text-slate-400">
-              1 Missing Asset Flagged (1,200.00 TRY)
+              {missingDemirbasCount} Missing Asset(s) Flagged
             </span>
           </div>
         </div>
@@ -1155,7 +1017,7 @@ export const IndustrialLaundryAndDemirbasScreen: FC<IndustrialLaundryAndDemirbas
             type="button"
             data-testid="flag-missing-demirbas-btn"
             className="btn btn-primary"
-            onClick={() => props.onFlagMissingDemirbas?.('DEM-101-BATHROBE', '1,200.00 TRY')}
+            onClick={() => props.onFlagMissingDemirbas?.('', '0.00 TRY')}
           >
             Post Missing Asset Charge to Guest Folio
           </button>
@@ -1275,126 +1137,27 @@ export interface SecurityAnprAndMusterScreenProps {
   readonly tenantId?: string | undefined;
 }
 
-export const DEFAULT_ANPR_MATCHES: readonly AnprPlateMatch[] = [
-  {
-    id: 'ANPR-01',
-    licensePlate: '34 ABC 789',
-    matchCategory: 'VIP',
-    guestOrDriverName: 'Ahmet Yılmaz (Presidential Villa)',
-    arrivalTimestamp: '10:14:22',
-    gateAction: 'AUTO_OPENED',
-  },
-  {
-    id: 'ANPR-02',
-    licensePlate: '06 DEF 456',
-    matchCategory: 'In-House',
-    guestOrDriverName: 'Elif Demir (Room 204)',
-    arrivalTimestamp: '10:18:05',
-    gateAction: 'AUTO_OPENED',
-  },
-  {
-    id: 'ANPR-03',
-    licensePlate: '35 TUR 100',
-    matchCategory: 'B2B Coach',
-    guestOrDriverName: 'Jolly Tour Group Coach (42 Pax)',
-    arrivalTimestamp: '10:20:11',
-    gateAction: 'MANUAL_CHECK',
-  },
-  {
-    id: 'ANPR-04',
-    licensePlate: '34 BLK 000',
-    matchCategory: 'Blacklist',
-    guestOrDriverName: 'Disbarred Aggressive Patron',
-    arrivalTimestamp: '10:22:00',
-    gateAction: 'BLOCKED_ALARM',
-  },
-];
+export const DEFAULT_ANPR_MATCHES: readonly AnprPlateMatch[]  = [];
 
-export const DEFAULT_KALE_KILIT_AUDITS: readonly KaleKilitAuditRecord[] = [
-  {
-    id: 'EVT-901',
-    unitNumber: 'Unit 101',
-    eventTimestamp: '2026-11-12 09:42:15',
-    cardUid: 'UID-8812-F3',
-    cardholderDescription: 'Guest Keycard (A. Yılmaz)',
-    eventType: 'GUEST_KEY_OPEN',
-    lockFirmware: 'v4.2.1-TR',
-    batteryVoltage: '4.8V (OK)',
-  },
-  {
-    id: 'EVT-902',
-    unitNumber: 'Unit 101',
-    eventTimestamp: '2026-11-12 10:05:00',
-    cardUid: 'UID-4401-AA',
-    cardholderDescription: 'Housekeeping Master (Fatma K.)',
-    eventType: 'MASTER_CLEANING_OPEN',
-    lockFirmware: 'v4.2.1-TR',
-    batteryVoltage: '4.8V (OK)',
-  },
-  {
-    id: 'EVT-903',
-    unitNumber: 'Unit 305',
-    eventTimestamp: '2026-11-12 02:15:30',
-    cardUid: 'UID-9999-EM',
-    cardholderDescription: 'Duty Manager Emergency Key',
-    eventType: 'EMERGENCY_KEY_OVERRIDE',
-    lockFirmware: 'v4.2.1-TR',
-    batteryVoltage: '4.7V (OK)',
-  },
-  {
-    id: 'EVT-904',
-    unitNumber: 'Unit 408',
-    eventTimestamp: '2026-11-12 03:22:11',
-    cardUid: 'NO_CARD_PRESENT',
-    cardholderDescription: 'Deadbolt Microswitch Sensor',
-    eventType: 'TAMPER_ALARM',
-    lockFirmware: 'v4.2.1-TR',
-    batteryVoltage: '4.6V (CHECK)',
-  },
-];
+export const DEFAULT_KALE_KILIT_AUDITS: readonly KaleKilitAuditRecord[]  = [];
 
-export const DEFAULT_MUSTER_RECORDS: readonly MusterPersonRecord[] = [
-  {
-    id: 'MST-01',
-    name: 'Marcus Vance',
-    type: 'IN_HOUSE_GUEST',
-    assignedZone: 'Deluxe Suite Unit 304',
-    musterPoint: 'Muster Alpha (Heliport)',
-    status: 'UNACCOUNTED_SEARCH',
-  },
-  {
-    id: 'MST-02',
-    name: 'Serkan D.',
-    type: 'ON_DUTY_STAFF',
-    assignedZone: 'Basement Geothermal Plant',
-    musterPoint: 'Muster Alpha (Heliport)',
-    status: 'UNACCOUNTED_SEARCH',
-  },
-  {
-    id: 'MST-03',
-    name: 'Dr. Selin Aksoy',
-    type: 'IN_HOUSE_GUEST',
-    assignedZone: 'Family Suite Unit 201',
-    musterPoint: 'Muster Bravo (North Grove)',
-    status: 'ACCOUNTED_SAFE',
-  },
-  {
-    id: 'MST-04',
-    name: 'Zeynep Kaya',
-    type: 'ON_DUTY_STAFF',
-    assignedZone: 'Front Desk Reception',
-    musterPoint: 'Muster Bravo (North Grove)',
-    status: 'ACCOUNTED_SAFE',
-  },
-];
+export const DEFAULT_MUSTER_RECORDS: readonly MusterPersonRecord[]  = [];
 
 export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> = (props) => {
   const isBarrierOpen = props.barrierOpen ?? false;
-  const anprMatches = props.anprMatches ?? DEFAULT_ANPR_MATCHES;
-  const kaleKilitAudits = props.kaleKilitAudits ?? DEFAULT_KALE_KILIT_AUDITS;
-  const baseMusterRecords = props.musterRecords ?? DEFAULT_MUSTER_RECORDS;
-
   const rawLive = (props.liveState && typeof props.liveState === 'object' ? props.liveState : {}) as Record<string, unknown>;
+  const anprMatches: readonly AnprPlateMatch[] =
+    props.anprMatches ??
+    (Array.isArray(rawLive['anprMatches'])
+      ? (rawLive['anprMatches'] as readonly AnprPlateMatch[])
+      : []);
+  const kaleKilitAudits: readonly KaleKilitAuditRecord[] =
+    props.kaleKilitAudits ??
+    (Array.isArray(rawLive['kaleKilitAudits'])
+      ? (rawLive['kaleKilitAudits'] as readonly KaleKilitAuditRecord[])
+      : []);
+  const baseMusterRecords: readonly MusterPersonRecord[] = props.musterRecords ?? [];
+
   const liveResList = [
     ...extractLiveRecordsArray(rawLive['reservations']),
     ...extractLiveRecordsArray(rawLive['liveReservations']),
@@ -1416,7 +1179,7 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
       name: String(res['guestName'] ?? res['guestFullName'] ?? 'In-House Evacuee'),
       type: 'IN_HOUSE_GUEST',
       assignedZone: String(
-        res['buildingBlock'] ?? res['assignedUnitId'] ?? res['unitNumber'] ?? res['roomNumber'] ?? 'Block A1',
+        res['buildingBlock'] ?? res['assignedUnitId'] ?? res['unitNumber'] ?? res['roomNumber'] ?? 'Campus',
       ),
       musterPoint: 'Muster Alpha (Heliport)',
       status: res['status'] === 'UNACCOUNTED_SEARCH' ? 'UNACCOUNTED_SEARCH' : 'ACCOUNTED_SAFE',
@@ -1437,9 +1200,15 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
   });
   const musterRecords = mergedMusterRecords;
 
-  const totalEvacuees = 482;
-  const accountedCount = 468;
-  const unaccountedCount = 14;
+  const totalEvacuees = musterRecords.length;
+  const accountedCount = musterRecords.filter((r) => r.status === 'ACCOUNTED_SAFE').length;
+  const unaccountedCount = musterRecords.filter((r) => r.status === 'UNACCOUNTED_SEARCH').length;
+  const inHouseGuestsCount = musterRecords.filter((r) => r.type === 'IN_HOUSE_GUEST').length;
+  const onDutyStaffCount = musterRecords.filter((r) => r.type === 'ON_DUTY_STAFF').length;
+  const safePct = totalEvacuees > 0 ? ((accountedCount / totalEvacuees) * 100).toFixed(1) : '100.0';
+  const tamperAlertsCount = kaleKilitAudits.filter((k) => k.eventType === 'TAMPER_ALARM').length;
+  const blacklistBlockedCount = anprMatches.filter((m) => m.gateAction === 'BLOCKED_ALARM').length;
+  const firstUnaccounted = musterRecords.find((r) => r.status === 'UNACCOUNTED_SEARCH');
 
   return (
     <div
@@ -1500,7 +1269,7 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
               ANPR Gate Whitelist &amp; OCR
             </span>
             <div className="text-slate-100 text-lg font-bold font-mono mt-1">
-              99.4% OCR ({anprMatches.length} Captures)
+              {anprMatches.length} Live Captures
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               VIP &amp; In-House Auto-Clearance
@@ -1511,10 +1280,10 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
               Fire Evacuation Muster Headcount
             </span>
             <div className="text-slate-100 text-lg font-bold font-mono mt-1">
-              {accountedCount} / {totalEvacuees} Safe (97.1%)
+              {accountedCount} / {totalEvacuees} Safe ({safePct}%)
             </div>
             <span className="text-[11px] font-mono text-slate-400">
-              {unaccountedCount} Unaccounted — Search Active
+              {unaccountedCount} Unaccounted
             </span>
           </div>
           <div className="bg-slate-900 border border-slate-700 rounded p-3">
@@ -1525,7 +1294,7 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
               {kaleKilitAudits.length} Offline Events
             </div>
             <span className="text-[11px] font-mono text-slate-400">
-              1 Deadbolt Tamper Alert Logged
+              {tamperAlertsCount} Deadbolt Tamper Alert(s)
             </span>
           </div>
           <div className="bg-slate-900 border border-slate-700 rounded p-3">
@@ -1536,7 +1305,7 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
               {isBarrierOpen ? 'OPEN_OVERRIDE' : 'SECURE_LOCKED'}
             </div>
             <span className="text-[11px] font-mono text-slate-400">
-              1 Blacklist Plate Blocked Today
+              {blacklistBlockedCount} Blacklist Plate(s) Blocked
             </span>
           </div>
         </div>
@@ -1662,9 +1431,10 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
               type="button"
               data-testid="muster-mark-safe-btn"
               className="btn btn-primary"
-              onClick={() => props.onMarkPersonSafe?.('MST-01')}
+              disabled={!firstUnaccounted}
+              onClick={() => firstUnaccounted && props.onMarkPersonSafe?.(firstUnaccounted.id)}
             >
-              Mark Marcus Vance Accounted Safe
+              {firstUnaccounted ? `Mark ${firstUnaccounted.name} Accounted Safe` : 'All Persons Accounted Safe'}
             </button>
             <button
               type="button"
@@ -1681,17 +1451,17 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
           <div className="p-4 bg-slate-950 rounded border border-slate-800">
             <span className="text-xs text-slate-400">Total Registered Campus Headcount</span>
             <div className="text-2xl font-bold font-mono text-white mt-1">{totalEvacuees} Persons</div>
-            <span className="text-xs text-slate-500">320 In-House Guests + 162 On-Duty Staff</span>
+            <span className="text-xs text-slate-500">{inHouseGuestsCount} In-House Guests + {onDutyStaffCount} On-Duty Staff</span>
           </div>
           <div className="p-4 bg-slate-950 rounded border border-slate-800">
             <span className="text-xs text-slate-400">Accounted Safe at Muster Points</span>
             <div className="text-2xl font-bold font-mono text-emerald-400 mt-1">{accountedCount} Persons</div>
-            <span className="text-xs text-emerald-500">97.1% Evacuation Completeness</span>
+            <span className="text-xs text-emerald-500">{safePct}% Evacuation Completeness</span>
           </div>
           <div className="p-4 bg-slate-950 rounded border border-rose-900 bg-rose-950/20">
             <span className="text-xs text-rose-300">Unaccounted / Search in Progress</span>
             <div className="text-2xl font-bold font-mono text-rose-400 mt-1">{unaccountedCount} Persons</div>
-            <span className="text-xs text-rose-400">Tactical Search Teams Dispatched</span>
+            <span className="text-xs text-rose-400">{unaccountedCount > 0 ? 'Tactical Search Teams Dispatched' : 'All Clear'}</span>
           </div>
         </div>
 
@@ -1806,91 +1576,9 @@ export interface TwoTierPolicyGovernanceScreenProps {
   readonly tenantId?: string | undefined;
 }
 
-export const DEFAULT_OPERATIONAL_POLICIES: readonly OperationalPolicyItem[] = [
-  {
-    policyCode: 'EARLY_CHECKIN_WAIVER',
-    policyName: 'Early Check-In Arrival Fee Waiver',
-    description: 'Allows waiving standard early arrival fee before 14:00 check-in time.',
-    department: 'Front Office',
-    currentMode: 'PIN_OVERRIDE',
-  },
-  {
-    policyCode: 'OPEN_TAB_CEILING',
-    policyName: 'F&B Room Charge Credit Ceiling (25,000 TRY Max)',
-    description: 'Enforces ceiling on unpaid room posting credit without credit card pre-auth.',
-    department: 'Food & Beverage',
-    currentMode: 'STRICT_BLOCK',
-  },
-  {
-    policyCode: 'LATE_CHECKOUT_GRACE',
-    policyName: 'Late Checkout 2-Hour Grace Period',
-    description: 'Authorizes late departure up to 14:00 without day-use folio charge.',
-    department: 'Front Office',
-    currentMode: 'WARNING_AUDIT',
-  },
-  {
-    policyCode: 'CASH_WITHOUT_DEPOSIT',
-    policyName: 'Cash Settlement Without Incidentals Pre-Authorization',
-    description: 'Permits check-in without taking credit card hold or cash security deposit.',
-    department: 'Finance & Night Audit',
-    currentMode: 'STRICT_BLOCK',
-  },
-  {
-    policyCode: 'MINIBAR_DAILY_RESTOCK_FREE',
-    policyName: 'All-Inclusive Minibar Daily Restock Policy',
-    description: 'Disables minibar room posting charges for VIP and all-inclusive guests.',
-    department: 'Housekeeping',
-    currentMode: 'DISABLED',
-  },
-];
+export const DEFAULT_OPERATIONAL_POLICIES: readonly OperationalPolicyItem[]  = [];
 
-export const DEFAULT_STATUTORY_GUARDS: readonly StatutoryComplianceGuard[] = [
-  {
-    guardCode: 'KBS_REPORTING',
-    statutoryTitle: 'KBS Reporting (Law 1774)',
-    legalCitation: 'Kimlik Bildirme Kanunu No. 1774 Md. 2',
-    statutorySummary:
-      'Mandatory electronic XML transmission of all in-house guest identity credentials to EGM / Jandarma AKBS within 120 minutes of arrival.',
-    enforcementLevel: 'IMMUTABLE_ENFORCED',
-    overrideCapability: 'STRICT_ZERO',
-  },
-  {
-    guardCode: 'TKHK_ART_50',
-    statutoryTitle: 'TKHK Art. 50 14-Day Cooling-Off',
-    legalCitation: 'Tüketicinin Korunması Hakkında Kanun No. 6502 Md. 50',
-    statutorySummary:
-      'Unconditional 14-day cancellation and full refund right for all Devre Mülk / Timeshare contracts without penalty or justification.',
-    enforcementLevel: 'IMMUTABLE_ENFORCED',
-    overrideCapability: 'STRICT_ZERO',
-  },
-  {
-    guardCode: 'TKHK_ART_18',
-    statutoryTitle: 'TKHK Art. 18 Nama Yazılı Senet',
-    legalCitation: 'Tüketicinin Korunması Hakkında Kanun No. 6502 Md. 18',
-    statutorySummary:
-      'All promissory notes issued for installment-based consumer hospitality sales MUST be registered to name and split per installment. Bearer notes void.',
-    enforcementLevel: 'IMMUTABLE_ENFORCED',
-    overrideCapability: 'STRICT_ZERO',
-  },
-  {
-    guardCode: 'KVKK_MASKING',
-    statutoryTitle: 'KVKK Masking (Law 6698)',
-    legalCitation: 'Kişisel Verilerin Korunması Kanunu No. 6698 & VERBİS',
-    statutorySummary:
-      'Automatic masking of 11-digit TCKN, passport numbers, and payment credentials on all screens, export envelopes, and audit logs.',
-    enforcementLevel: 'IMMUTABLE_ENFORCED',
-    overrideCapability: 'STRICT_ZERO',
-  },
-  {
-    guardCode: 'MINOR_216M_COSIGN',
-    statutoryTitle: '< 216m Minor Co-Signature Guard',
-    legalCitation: 'Türk Medeni Kanunu Md. 16 & Child Protection Regulations',
-    statutorySummary:
-      'Minors under 18 years (< 216 completed months) cannot sign binding lodging contracts, financial undertakings, or adventure waivers without parent/guardian co-signature.',
-    enforcementLevel: 'IMMUTABLE_ENFORCED',
-    overrideCapability: 'STRICT_ZERO',
-  },
-];
+export const DEFAULT_STATUTORY_GUARDS: readonly StatutoryComplianceGuard[]  = [];
 
 export const TwoTierPolicyGovernanceScreen: FC<TwoTierPolicyGovernanceScreenProps> = (props) => {
   const operationalPolicies = props.operationalPolicies ?? DEFAULT_OPERATIONAL_POLICIES;
@@ -1994,7 +1682,7 @@ export const TwoTierPolicyGovernanceScreen: FC<TwoTierPolicyGovernanceScreenProp
             </p>
           </div>
           <span className="text-xs font-mono text-slate-400 bg-slate-800 px-3 py-1 rounded">
-            5 Configured Policies
+            {operationalPolicies.length} Configured Policies
           </span>
         </div>
 
@@ -2199,12 +1887,13 @@ export const TwoTierPolicyGovernanceScreen: FC<TwoTierPolicyGovernanceScreenProp
                   });
                 }
                 if (liveRows.length === 0) {
-                  liveRows.push({
-                    id: 'MC-PROP-2026-01',
-                    category: 'MAKER_CHECKER_2FA',
-                    summary: 'Dynamic BAR Hurdle & Statutory Policy Precondition SHA-256 Verified',
-                    status: 'PENDING_2FA_APPROVAL',
-                  });
+                  return (
+                    <tr>
+                      <td colSpan={5} className="p-4 text-center text-slate-400 font-sans">
+                        No pending Maker-Checker proposals or governance outbox records in database.
+                      </td>
+                    </tr>
+                  );
                 }
                 return liveRows.map((row) => (
                   <tr key={row.id} data-testid={`exec-03-gov-row-${row.id}`} className="hover:bg-slate-900">
@@ -2291,7 +1980,7 @@ export class CmmsAndUtilityController {
     this.autoFlushActive = hasRelayEndpoint;
     return {
       status: hasRelayEndpoint ? 'AUTO_FLUSH_TRIGGERED' : 'TELEMETRY_OFFLINE_RELAY_UNCONFIGURED',
-      loopTemp: hasRelayEndpoint ? '48.6°C' : 'TELEMETRY_OFFLINE',
+      loopTemp: hasRelayEndpoint ? 'LIVE_RELAY_CONNECTED' : 'TELEMETRY_OFFLINE',
       targetTemp: '65.0°C',
       hardwareRelayDispatched: hasRelayEndpoint,
       timestamp: new Date().toISOString(),
@@ -2302,7 +1991,7 @@ export class CmmsAndUtilityController {
     return this.workOrders;
   }
 
-  dispatchWorkOrder(workOrderId: string, technician: string = 'Mehmet Usta'): WorkOrder {
+  dispatchWorkOrder(workOrderId: string, technician: string = ''): WorkOrder {
     const idx = this.workOrders.findIndex((w) => w.id === workOrderId);
     if (idx !== -1) {
       const wo = this.workOrders[idx]!;
@@ -2390,7 +2079,7 @@ export class LaundryAndDemirbasController {
 
   flagMissingDemirbas(
     itemId: string,
-    replacementAmountFormatted: string = '1,200.00 TRY',
+    replacementAmountFormatted: string = '0.00 TRY',
   ): { itemId: string; replacementAmountFormatted: string; folioCharged: boolean } {
     const idx = this.demirbasAudits.findIndex((d) => d.id === itemId);
     if (idx !== -1) {

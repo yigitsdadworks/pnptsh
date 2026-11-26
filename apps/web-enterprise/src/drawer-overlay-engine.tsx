@@ -1430,51 +1430,55 @@ export function getDrawerDomainFields(
 ): readonly InteractiveFormField[] {
   const baseFields = [...getInteractiveFieldsForRouter(router, procedure)];
   const extraFields: InteractiveFormField[] = [];
+  const liveIso = (offsetDays = 0): string =>
+    new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
+  const liveMonth = liveIso(0).slice(0, 7);
+  const liveCompact = liveIso(0).replace(/-/g, '');
 
   switch (normCode) {
     case 'PMS-04':
       extraFields.push(
-        { name: 'stayId', label: 'Stay ID', type: 'text', defaultValue: 'STAY-2026-101' },
-        { name: 'wristbandUid', label: 'MIFARE DESFire Wristband UID', type: 'text', defaultValue: 'WB-MIFARE-304' },
-        { name: 'topUpAmountTry', label: 'Cashless Top-Up Amount (TRY)', type: 'text', defaultValue: '1500.00' },
-        { name: 'offlineCapTry', label: 'Offline Sector Spend Cap (TRY)', type: 'text', defaultValue: '2500.00' },
+        { name: 'stayId', label: 'Stay ID', type: 'text', defaultValue: '' },
+        { name: 'wristbandUid', label: 'MIFARE DESFire Wristband UID', type: 'text', defaultValue: '' },
+        { name: 'topUpAmountTry', label: 'Cashless Top-Up Amount (TRY)', type: 'text', defaultValue: '' },
+        { name: 'offlineCapTry', label: 'Offline Sector Spend Cap (TRY)', type: 'text', defaultValue: '' },
         { name: 'accountingTreatment', label: 'TDHP Accounting Treatment', type: 'select', defaultValue: 'ADVANCE_340_TAX_EXEMPT', options: ['ADVANCE_340_TAX_EXEMPT', 'DIRECT_REVENUE'] },
       );
       break;
     case 'PMS-06-CLS':
       extraFields.push(
-        { name: 'shiftId', label: 'Cashier Shift ID', type: 'text', defaultValue: 'SHIFT-FO-20261124-A' },
-        { name: 'openingFloatTry', label: 'Opening Float (TRY)', type: 'text', defaultValue: '5000.00' },
-        { name: 'countedCashTry', label: 'Physical Counted Cash (TRY)', type: 'text', defaultValue: '14250.00' },
-        { name: 'blindDropEnvelopeId', label: 'Blind Drop Seal / Envelope ID', type: 'text', defaultValue: 'DROP-ENV-2026-881' },
+        { name: 'shiftId', label: 'Cashier Shift ID', type: 'text', defaultValue: `SHIFT-FO-${liveCompact}-A` },
+        { name: 'openingFloatTry', label: 'Opening Float (TRY)', type: 'text', defaultValue: '' },
+        { name: 'countedCashTry', label: 'Physical Counted Cash (TRY)', type: 'text', defaultValue: '' },
+        { name: 'blindDropEnvelopeId', label: 'Blind Drop Seal / Envelope ID', type: 'text', defaultValue: `DROP-ENV-${liveCompact}-001` },
       );
       break;
     case 'SPA-04B':
       extraFields.push(
-        { name: 'insurerName', label: 'Foreign Insurer / Assistance Co.', type: 'text', defaultValue: 'Allianz Worldwide Care DE' },
-        { name: 'gopReferenceNo', label: 'Guarantee of Payment (GOP) Ref', type: 'text', defaultValue: 'GOP-DE-2026-9941' },
-        { name: 'insurerCoveredPct', label: 'Insurer Covered Portion (%)', type: 'text', defaultValue: '80' },
-        { name: 'patientCopayTry', label: 'Patient Personal Co-Pay (TRY)', type: 'text', defaultValue: '6400.00' },
+        { name: 'insurerName', label: 'Foreign Insurer / Assistance Co.', type: 'text', defaultValue: '' },
+        { name: 'gopReferenceNo', label: 'Guarantee of Payment (GOP) Ref', type: 'text', defaultValue: '' },
+        { name: 'insurerCoveredPct', label: 'Insurer Covered Portion (%)', type: 'text', defaultValue: '' },
+        { name: 'patientCopayTry', label: 'Patient Personal Co-Pay (TRY)', type: 'text', defaultValue: '' },
       );
       break;
     case 'FIN-03':
       extraFields.push(
-        { name: 'kvRateRule', label: 'Effective-Dated Konaklama Vergisi', type: 'select', defaultValue: '1%_MAY_DEC_2026', options: ['1%_MAY_DEC_2026', '2%_STANDARD'] },
+        { name: 'kvRateRule', label: 'Effective-Dated Konaklama Vergisi', type: 'select', defaultValue: '', options: ['1%_MAY_DEC_2026', '2%_STANDARD'] },
         { name: 'tgaRateRule', label: 'TGA Statutory Rate Tier', type: 'select', defaultValue: '0.25%_THERMAL_HEALTH', options: ['0.25%_THERMAL_HEALTH', '0.50%_STANDARD'] },
-        { name: 'periodCode', label: 'Tax Return Period (YYYY-MM)', type: 'text', defaultValue: '2026-11' },
+        { name: 'periodCode', label: 'Tax Return Period (YYYY-MM)', type: 'text', defaultValue: liveMonth },
       );
       break;
     case 'FIN-13':
       extraFields.push(
-        { name: 'vendorVkn', label: 'Vendor VKN (10 Digits)', type: 'text', defaultValue: '1234567890' },
-        { name: 'apInvoiceGrossTry', label: 'AP Invoice Gross (TRY)', type: 'text', defaultValue: '42500.00' },
+        { name: 'vendorVkn', label: 'Vendor VKN (10 Digits)', type: 'text', defaultValue: '' },
+        { name: 'apInvoiceGrossTry', label: 'AP Invoice Gross (TRY)', type: 'text', defaultValue: '' },
         { name: 'kdvTevkifatRate', label: 'KDV Tevkifatı Withholding Ratio', type: 'select', defaultValue: '5/10', options: ['NONE', '5/10', '7/10', '9/10'] },
       );
       break;
     case 'PMS-16':
       extraFields.push(
-        { name: 'reservationId', label: 'Reservation ID', type: 'text', defaultValue: 'RES-2026-1016' },
-        { name: 'tcknOrPassport', label: 'TCKN / Passport Number', type: 'text', defaultValue: '10000000146' },
+        { name: 'reservationId', label: 'Reservation ID', type: 'text', defaultValue: '' },
+        { name: 'tcknOrPassport', label: 'TCKN / Passport Number', type: 'text', defaultValue: '' },
         { name: 'kvkkConsentSigned', label: 'KVKK Registration Signature Captured', type: 'select', defaultValue: 'true', options: ['true', 'false'] },
         {
           name: 'queuePriority',
@@ -1487,8 +1491,8 @@ export function getDrawerDomainFields(
       break;
     case 'GX-12':
       extraFields.push(
-        { name: 'itemBarcode', label: 'Lost & Found Item Barcode', type: 'text', defaultValue: 'LF-2026-0881' },
-        { name: 'foundUnitNumber', label: 'Found Unit / Area Code', type: 'text', defaultValue: '304' },
+        { name: 'itemBarcode', label: 'Lost & Found Item Barcode', type: 'text', defaultValue: '' },
+        { name: 'foundUnitNumber', label: 'Found Unit / Area Code', type: 'text', defaultValue: '' },
         {
           name: 'custodyAction',
           label: 'Chain-of-Custody Action',
@@ -1501,9 +1505,9 @@ export function getDrawerDomainFields(
       break;
     case 'GX-13':
       extraFields.push(
-        { name: 'stayId', label: 'Stay ID', type: 'text', defaultValue: 'STAY-2026-101' },
+        { name: 'stayId', label: 'Stay ID', type: 'text', defaultValue: '' },
         { name: 'amenityPackageCode', label: 'VIP Amenity Package Code', type: 'text', defaultValue: 'VIP-FRUIT-SPARKLING' },
-        { name: 'deliveryTimeIso', label: 'Scheduled Delivery Date/Time', type: 'text', defaultValue: '2026-11-23T15:00:00Z' },
+        { name: 'deliveryTimeIso', label: 'Scheduled Delivery Date/Time', type: 'text', defaultValue: `${liveIso(0)}T15:00:00Z` },
         {
           name: 'vipTier',
           label: 'VIP / Occasion Tier',
@@ -1515,7 +1519,7 @@ export function getDrawerDomainFields(
       break;
     case 'OPS-06':
       extraFields.push(
-        { name: 'stayId', label: 'Stay ID', type: 'text', defaultValue: 'STAY-2026-101' },
+        { name: 'stayId', label: 'Stay ID', type: 'text', defaultValue: '' },
         {
           name: 'serviceType',
           label: 'Laundry / Valet Service Type',
@@ -1523,13 +1527,13 @@ export function getDrawerDomainFields(
           defaultValue: 'EXPRESS_3H',
           options: ['EXPRESS_3H', 'SAME_DAY_PRESS', 'DRY_CLEANING', 'STANDARD_WASH'],
         },
-        { name: 'pieceCount', label: 'Garment Piece Count', type: 'text', defaultValue: '4' },
-        { name: 'chargeTry', label: 'Folio Laundry Charge (TRY)', type: 'text', defaultValue: '850.00' },
+        { name: 'pieceCount', label: 'Garment Piece Count', type: 'text', defaultValue: '' },
+        { name: 'chargeTry', label: 'Folio Laundry Charge (TRY)', type: 'text', defaultValue: '' },
       );
       break;
     case 'OPS-07':
       extraFields.push(
-        { name: 'unitNumber', label: 'Unit Number', type: 'text', defaultValue: '205' },
+        { name: 'unitNumber', label: 'Unit Number', type: 'text', defaultValue: '' },
         {
           name: 'rotationType',
           label: 'Deep-Clean / Rotation Protocol',
@@ -1537,14 +1541,14 @@ export function getDrawerDomainFields(
           defaultValue: 'DEEP_CLEAN',
           options: ['DEEP_CLEAN', 'MATTRESS_TURN', 'TURNDOWN_SERVICE', 'THERMAL_SANITIZE'],
         },
-        { name: 'scheduledDate', label: 'Scheduled Date (YYYY-MM-DD)', type: 'text', defaultValue: '2026-11-24' },
-        { name: 'assignedAttendantId', label: 'Assigned HK Attendant ID', type: 'text', defaultValue: 'HK-ATT-12' },
+        { name: 'scheduledDate', label: 'Scheduled Date (YYYY-MM-DD)', type: 'text', defaultValue: liveIso(1) },
+        { name: 'assignedAttendantId', label: 'Assigned HK Attendant ID', type: 'text', defaultValue: '' },
       );
       break;
     case 'OPS-08':
       extraFields.push(
-        { name: 'stayId', label: 'Stay ID', type: 'text', defaultValue: 'STAY-2026-101' },
-        { name: 'loanItemBarcode', label: 'Loan Equipment Barcode', type: 'text', defaultValue: 'LOAN-CRIB-04' },
+        { name: 'stayId', label: 'Stay ID', type: 'text', defaultValue: '' },
+        { name: 'loanItemBarcode', label: 'Loan Equipment Barcode', type: 'text', defaultValue: '' },
         {
           name: 'itemCategory',
           label: 'Loan Equipment Category',
@@ -1552,15 +1556,15 @@ export function getDrawerDomainFields(
           defaultValue: 'BABY_CRIB',
           options: ['BABY_CRIB', 'STROLLER', 'WHEELCHAIR', 'ADAPTER_KIT', 'EXTRA_BED'],
         },
-        { name: 'depositHoldTry', label: 'Refundable Custody Deposit (TRY)', type: 'text', defaultValue: '500.00' },
+        { name: 'depositHoldTry', label: 'Refundable Custody Deposit (TRY)', type: 'text', defaultValue: '' },
       );
       break;
     case 'OPS-09':
       extraFields.push(
         { name: 'sectionCode', label: 'Housekeeping Section Code', type: 'text', defaultValue: 'SEC-BLOCK-A-F2' },
-        { name: 'stayoverCredits', label: 'Stayover Effort Credits', type: 'text', defaultValue: '1.0' },
-        { name: 'checkoutCredits', label: 'Checkout Effort Credits', type: 'text', defaultValue: '1.5' },
-        { name: 'shiftCapCredits', label: 'Shift Credit Cap (Law 4857)', type: 'text', defaultValue: '16' },
+        { name: 'stayoverCredits', label: 'Stayover Effort Credits', type: 'text', defaultValue: '' },
+        { name: 'checkoutCredits', label: 'Checkout Effort Credits', type: 'text', defaultValue: '' },
+        { name: 'shiftCapCredits', label: 'Shift Credit Cap (Law 4857)', type: 'text', defaultValue: '' },
       );
       break;
     case 'PMS-05':
@@ -1569,20 +1573,20 @@ export function getDrawerDomainFields(
     case 'FIN-15':
     case 'FIN-16':
       extraFields.push(
-        { name: 'folioId', label: 'Folio ID', type: 'text', defaultValue: 'FOL-001' },
-        { name: 'sourceWindowNumber', label: 'Source Folio Window', type: 'select', defaultValue: '1', options: ['1', '2', '3', '4'] },
-        { name: 'targetWindowNumber', label: 'Target Folio Window', type: 'select', defaultValue: '2', options: ['1', '2', '3', '4'] },
-        { name: 'amountTry', label: 'Amount (TRY)', type: 'text', defaultValue: '750.00' },
+        { name: 'folioId', label: 'Folio ID', type: 'text', defaultValue: '' },
+        { name: 'sourceWindowNumber', label: 'Source Folio Window', type: 'select', defaultValue: '', options: ['1', '2', '3', '4'] },
+        { name: 'targetWindowNumber', label: 'Target Folio Window', type: 'select', defaultValue: '', options: ['1', '2', '3', '4'] },
+        { name: 'amountTry', label: 'Amount (TRY)', type: 'text', defaultValue: '' },
         { name: 'reasonCode', label: 'Statutory / Audit Reason Code', type: 'text', defaultValue: 'TARIFF_SPLIT_VERIFIED' },
       );
       break;
     case 'FIN-07-KF':
       extraFields.push(
-        { name: 'folioId', label: 'Folio ID', type: 'text', defaultValue: 'FOL-001' },
+        { name: 'folioId', label: 'Folio ID', type: 'text', defaultValue: '' },
         { name: 'currencyCode', label: 'FX Currency', type: 'select', defaultValue: 'EUR', options: ['EUR', 'USD', 'GBP'] },
-        { name: 'baseFxRate', label: 'Contract TCMB FX Rate', type: 'text', defaultValue: '36.40' },
-        { name: 'settlementFxRate', label: 'Settlement TCMB FX Rate', type: 'text', defaultValue: '37.15' },
-        { name: 'baseFxAmount', label: 'FX Principal Amount', type: 'text', defaultValue: '1000.00' },
+        { name: 'baseFxRate', label: 'Contract TCMB FX Rate', type: 'text', defaultValue: '' },
+        { name: 'settlementFxRate', label: 'Settlement TCMB FX Rate', type: 'text', defaultValue: '' },
+        { name: 'baseFxAmount', label: 'FX Principal Amount', type: 'text', defaultValue: '' },
       );
       break;
     case 'PMS-06':
@@ -1601,22 +1605,22 @@ export function getDrawerDomainFields(
     case 'TS-04-CAY':
     case 'TS-07':
       extraFields.push(
-        { name: 'contractId', label: 'Devremülk Contract ID', type: 'text', defaultValue: 'DEV-2026-001' },
+        { name: 'contractId', label: 'Devremülk Contract ID', type: 'text', defaultValue: '' },
         { name: 'postmarkDate', label: 'Notary / Postmark Date (ISO)', type: 'text', defaultValue: new Date().toISOString().slice(0, 10) },
         { name: 'cancellationReason', label: 'TKHK Art. 50 Statutory Basis', type: 'text', defaultValue: 'WITHIN_14_DAY_CAYMA' },
       );
       break;
     case 'TS-11':
       extraFields.push(
-        { name: 'noteId', label: 'Promissory Senet ID', type: 'text', defaultValue: 'SNT-2026-001' },
+        { name: 'noteId', label: 'Promissory Senet ID', type: 'text', defaultValue: '' },
         { name: 'actionMode', label: 'Senet Vault Action', type: 'select', defaultValue: 'RECORD_COLLECTION', options: ['RECORD_COLLECTION', 'FILE_NOTARY_PROTEST'] },
-        { name: 'amountTry', label: 'Principal Face Value (TRY)', type: 'text', defaultValue: '15000.00' },
+        { name: 'amountTry', label: 'Principal Face Value (TRY)', type: 'text', defaultValue: '' },
       );
       break;
     case 'TS-13':
     case 'TS-14':
       extraFields.push(
-        { name: 'tourId', label: 'OPC Tour ID', type: 'text', defaultValue: 'TOUR-2026-101' },
+        { name: 'tourId', label: 'OPC Tour ID', type: 'text', defaultValue: '' },
         { name: 'carkRepId', label: 'Sales Rep ID (Çark)', type: 'text', defaultValue: 'REP-CARK-01' },
       );
       break;
@@ -1636,9 +1640,9 @@ export function getDrawerDomainFields(
       break;
     case 'WMS-09B':
       extraFields.push(
-        { name: 'poNumber', label: 'Purchase Order Number', type: 'text', defaultValue: 'PO-2026-881' },
-        { name: 'skuCode', label: 'SKU Code', type: 'text', defaultValue: 'SKU-BOLU-MANDA-SUTU' },
-        { name: 'receivedQty', label: 'Blind-Counted Quantity', type: 'text', defaultValue: '24' },
+        { name: 'poNumber', label: 'Purchase Order Number', type: 'text', defaultValue: '' },
+        { name: 'skuCode', label: 'SKU Code', type: 'text', defaultValue: '' },
+        { name: 'receivedQty', label: 'Blind-Counted Quantity', type: 'text', defaultValue: '' },
       );
       break;
     case 'WMS-09A':
@@ -1646,8 +1650,8 @@ export function getDrawerDomainFields(
     case 'WMS-13':
       extraFields.push(
         { name: 'lotId', label: 'FEFO Lot ID', type: 'text', defaultValue: 'LOT-DAIRY-401' },
-        { name: 'skuCode', label: 'SKU Code', type: 'text', defaultValue: 'SKU-BOLU-MANDA-SUTU' },
-        { name: 'quantityToDeplete', label: 'Quantity Delta (Stock UoM)', type: 'text', defaultValue: '5' },
+        { name: 'skuCode', label: 'SKU Code', type: 'text', defaultValue: '' },
+        { name: 'quantityToDeplete', label: 'Quantity Delta (Stock UoM)', type: 'text', defaultValue: '' },
         { name: 'reasonCode', label: 'Write-Off / Cycle Count Reason', type: 'text', defaultValue: 'CYCLE_COUNT_ADJUSTMENT' },
       );
       break;
@@ -1681,13 +1685,13 @@ export function getDrawerDomainFields(
           defaultValue: 'true',
           options: ['true', 'false'],
         },
-        { name: 'daysInTurkeyLast12Months', label: '5. Days in Turkey (Last 12m <= 180)', type: 'text', defaultValue: '14' },
-        { name: 'folioWindowNumber', label: '6. Dedicated Medical Folio Window #', type: 'select', defaultValue: '3', options: ['3', '1', '2'] },
+        { name: 'daysInTurkeyLast12Months', label: '5. Days in Turkey (Last 12m <= 180)', type: 'text', defaultValue: '' },
+        { name: 'folioWindowNumber', label: '6. Dedicated Medical Folio Window #', type: 'select', defaultValue: '', options: ['3', '1', '2'] },
       );
       break;
     case 'TS-12':
       extraFields.push(
-        { name: 'resolutionId', label: 'General Assembly Resolution ID', type: 'text', defaultValue: 'RES-GA-2026-01' },
+        { name: 'resolutionId', label: 'General Assembly Resolution ID', type: 'text', defaultValue: '' },
         { name: 'arsaPayiWeight', label: 'Arsa Payı Land-Share Weight', type: 'text', defaultValue: '120/24000' },
         {
           name: 'ballotChoice',
@@ -1701,23 +1705,23 @@ export function getDrawerDomainFields(
     // --- Batch A4: HR, Mobile/Kiosk, Security & B2B Portal Drawers (12) ---
     case 'HR-03B':
       extraFields.push(
-        { name: 'departmentNo', label: 'USALI Department # (1–20)', type: 'text', defaultValue: '5' },
-        { name: 'periodMonth', label: 'Payroll Period (YYYY-MM)', type: 'text', defaultValue: '2026-11' },
-        { name: 'actualFte', label: 'Actual Departmental FTE', type: 'text', defaultValue: '28.5' },
-        { name: 'laborCostTry', label: 'Total Labor Cost (TRY)', type: 'text', defaultValue: '1425000.00' },
+        { name: 'departmentNo', label: 'USALI Department # (1–20)', type: 'text', defaultValue: '' },
+        { name: 'periodMonth', label: 'Payroll Period (YYYY-MM)', type: 'text', defaultValue: liveMonth },
+        { name: 'actualFte', label: 'Actual Departmental FTE', type: 'text', defaultValue: '' },
+        { name: 'laborCostTry', label: 'Total Labor Cost (TRY)', type: 'text', defaultValue: '' },
       );
       break;
     case 'HR-10':
       extraFields.push(
-        { name: 'employeeId', label: 'Employee ID', type: 'text', defaultValue: 'EMP-FO-019' },
-        { name: 'sgkBildirgeNo', label: 'SGK İşe Giriş Bildirge No', type: 'text', defaultValue: 'SGK-2026-88412' },
-        { name: 'workPermitExpiresOn', label: 'Work Permit Expiry (YYYY-MM-DD)', type: 'text', defaultValue: '2027-10-15' },
+        { name: 'employeeId', label: 'Employee ID', type: 'text', defaultValue: '' },
+        { name: 'sgkBildirgeNo', label: 'SGK İşe Giriş Bildirge No', type: 'text', defaultValue: '' },
+        { name: 'workPermitExpiresOn', label: 'Work Permit Expiry (YYYY-MM-DD)', type: 'text', defaultValue: liveIso(365) },
         { name: 'zimmetItemCode', label: 'Uniform / Equipment Zimmet Code', type: 'text', defaultValue: 'ZIM-UNIF-FO-M' },
       );
       break;
     case 'HR-11':
       extraFields.push(
-        { name: 'employeeId', label: 'Employee ID', type: 'text', defaultValue: 'EMP-FO-019' },
+        { name: 'employeeId', label: 'Employee ID', type: 'text', defaultValue: '' },
         {
           name: 'leaveType',
           label: 'Leave / e-Rapor Category',
@@ -1725,33 +1729,33 @@ export function getDrawerDomainFields(
           defaultValue: 'ANNUAL_LEAVE',
           options: ['ANNUAL_LEAVE', 'SHIFT_OFF_DENKLESTIRME', 'SICK_E_RAPOR', 'UNPAID_LEAVE'],
         },
-        { name: 'startDate', label: 'Leave Start Date (YYYY-MM-DD)', type: 'text', defaultValue: '2026-12-01' },
-        { name: 'endDate', label: 'Leave End Date (YYYY-MM-DD)', type: 'text', defaultValue: '2026-12-05' },
+        { name: 'startDate', label: 'Leave Start Date (YYYY-MM-DD)', type: 'text', defaultValue: liveIso(7) },
+        { name: 'endDate', label: 'Leave End Date (YYYY-MM-DD)', type: 'text', defaultValue: liveIso(11) },
         { name: 'eRaporRef', label: 'SGK e-Rapor Reference (Optional)', type: 'text', defaultValue: '' },
       );
       break;
     case 'HR-12':
       extraFields.push(
-        { name: 'employeeId', label: 'Employee ID', type: 'text', defaultValue: 'EMP-FO-019' },
-        { name: 'courseCode', label: 'ISG / KVKK Micro-Training Code', type: 'text', defaultValue: 'LMS-KVKK-2026' },
-        { name: 'completionScorePct', label: 'Assessment Score (%)', type: 'text', defaultValue: '95' },
-        { name: 'certifiedAtIso', label: 'Certification Date (YYYY-MM-DD)', type: 'text', defaultValue: '2026-11-23' },
+        { name: 'employeeId', label: 'Employee ID', type: 'text', defaultValue: '' },
+        { name: 'courseCode', label: 'ISG / KVKK Micro-Training Code', type: 'text', defaultValue: '' },
+        { name: 'completionScorePct', label: 'Assessment Score (%)', type: 'text', defaultValue: '' },
+        { name: 'certifiedAtIso', label: 'Certification Date (YYYY-MM-DD)', type: 'text', defaultValue: liveIso(0) },
       );
       break;
     case 'HR-08':
       extraFields.push(
-        { name: 'employeeId', label: 'Exiting Employee ID', type: 'text', defaultValue: 'EMP-SEASON-088' },
-        { name: 'terminationDate', label: 'Termination / Exit Date', type: 'text', defaultValue: '2026-11-30' },
+        { name: 'employeeId', label: 'Exiting Employee ID', type: 'text', defaultValue: '' },
+        { name: 'terminationDate', label: 'Termination / Exit Date', type: 'text', defaultValue: liveIso(7) },
         { name: 'badgeRevoked', label: 'RFID Badge & POS PIN Revoked', type: 'select', defaultValue: 'true', options: ['true', 'false'] },
         { name: 'assetsCleared', label: 'Zimmet & Lojman Bed Cleared', type: 'select', defaultValue: 'true', options: ['true', 'false'] },
       );
       break;
     case 'APP-08':
       extraFields.push(
-        { name: 'stayId', label: 'Stay ID', type: 'text', defaultValue: 'STAY-2026-101' },
+        { name: 'stayId', label: 'Stay ID', type: 'text', defaultValue: '' },
         { name: 'folioSettled', label: 'Folio Zero-Balance Settled', type: 'select', defaultValue: 'true', options: ['true', 'false'] },
-        { name: 'eInvoiceEmail', label: 'e-Arşiv / e-Fatura Delivery Email', type: 'text', defaultValue: 'guest@example.com' },
-        { name: 'npsScore', label: 'Post-Stay NPS Score (0–10)', type: 'text', defaultValue: '9' },
+        { name: 'eInvoiceEmail', label: 'e-Arşiv / e-Fatura Delivery Email', type: 'text', defaultValue: '' },
+        { name: 'npsScore', label: 'Post-Stay NPS Score (0–10)', type: 'text', defaultValue: '' },
       );
       break;
     case 'KSK-01':
@@ -1764,15 +1768,15 @@ export function getDrawerDomainFields(
           defaultValue: 'CHECKIN_KIOSK',
           options: ['CHECKIN_KIOSK', 'SMART_TV_GUEST_HUB', 'MAINTENANCE_LOCK'],
         },
-        { name: 'cardDispenserStock', label: 'Blank Keycard Hopper Stock', type: 'text', defaultValue: '120' },
+        { name: 'cardDispenserStock', label: 'Blank Keycard Hopper Stock', type: 'text', defaultValue: '' },
         { name: 'onlineStatus', label: 'Hardware Heartbeat Status', type: 'select', defaultValue: 'ONLINE', options: ['ONLINE', 'DEGRADED', 'OFFLINE'] },
       );
       break;
     case 'SEC-02':
       extraFields.push(
-        { name: 'guardEmployeeId', label: 'Security Guard Employee ID', type: 'text', defaultValue: 'EMP-SEC-04' },
-        { name: 'checkpointQrCode', label: 'NFC / QR Patrol Checkpoint Code', type: 'text', defaultValue: 'CHK-NORTH-GATE-01' },
-        { name: 'campusZoneCode', label: 'Campus Security Zone', type: 'text', defaultValue: 'ZONE-PERIMETER-N' },
+        { name: 'guardEmployeeId', label: 'Security Guard Employee ID', type: 'text', defaultValue: '' },
+        { name: 'checkpointQrCode', label: 'NFC / QR Patrol Checkpoint Code', type: 'text', defaultValue: '' },
+        { name: 'campusZoneCode', label: 'Campus Security Zone', type: 'text', defaultValue: '' },
         {
           name: 'incidentFlag',
           label: 'Patrol Incident Flag',
@@ -1785,7 +1789,7 @@ export function getDrawerDomainFields(
     case 'SEC-04':
       extraFields.push(
         { name: 'masterKeyCode', label: 'Physical Master Key Code', type: 'text', defaultValue: 'MK-GRAND-MASTER-01' },
-        { name: 'custodianEmployeeId', label: 'Custodian Staff ID', type: 'text', defaultValue: 'EMP-MOD-01' },
+        { name: 'custodianEmployeeId', label: 'Custodian Staff ID', type: 'text', defaultValue: '' },
         {
           name: 'actionType',
           label: 'Master Key Custody Event',
@@ -1799,7 +1803,7 @@ export function getDrawerDomainFields(
     case 'SEC-06':
       extraFields.push(
         { name: 'boxNumber', label: 'Safe-Deposit Box Number', type: 'text', defaultValue: 'SDB-VAULT-014' },
-        { name: 'stayId', label: 'Stay ID', type: 'text', defaultValue: 'STAY-2026-101' },
+        { name: 'stayId', label: 'Stay ID', type: 'text', defaultValue: '' },
         {
           name: 'custodyEvent',
           label: 'Vault Custody Action',
@@ -1807,15 +1811,15 @@ export function getDrawerDomainFields(
           defaultValue: 'ASSIGN_BOX',
           options: ['ASSIGN_BOX', 'DUAL_KEY_ACCESS', 'CLOSE_RELEASE'],
         },
-        { name: 'witnessStaffId', label: 'Dual-Key Witness Staff ID', type: 'text', defaultValue: 'EMP-FO-SUP-02' },
+        { name: 'witnessStaffId', label: 'Dual-Key Witness Staff ID', type: 'text', defaultValue: '' },
       );
       break;
     case 'WEB-02':
     case 'WEB-03':
       extraFields.push(
         { name: 'agencyOrPcoCode', label: 'Agency / PCO Cari Code', type: 'text', defaultValue: 'PCO-ANKARA-MED26' },
-        { name: 'groupCode', label: 'Congress / Allotment Group Code', type: 'text', defaultValue: 'GRP-MED-2026' },
-        { name: 'roomingListCount', label: 'Uploaded Rooming-List Pax', type: 'text', defaultValue: '84' },
+        { name: 'groupCode', label: 'Congress / Allotment Group Code', type: 'text', defaultValue: '' },
+        { name: 'roomingListCount', label: 'Uploaded Rooming-List Pax', type: 'text', defaultValue: '' },
         {
           name: 'approvalStatus',
           label: 'Extranet Approval Status',
@@ -1829,14 +1833,14 @@ export function getDrawerDomainFields(
     case 'OPS-05-LEG':
       extraFields.push(
         { name: 'loopCode', label: 'Thermal Return Loop Code', type: 'text', defaultValue: 'THERMAL-LOOP-NORTH-01' },
-        { name: 'boilerTempC', label: 'Boiler Supply Temp (°C >= 60°C)', type: 'text', defaultValue: '64.5' },
-        { name: 'returnTempC', label: 'Return Loop Temp (°C >= 55°C)', type: 'text', defaultValue: '56.8' },
-        { name: 'legionellaCfuL', label: 'Lab Legionella Count (CFU/L)', type: 'text', defaultValue: '0' },
+        { name: 'boilerTempC', label: 'Boiler Supply Temp (°C >= 60°C)', type: 'text', defaultValue: '' },
+        { name: 'returnTempC', label: 'Return Loop Temp (°C >= 55°C)', type: 'text', defaultValue: '' },
+        { name: 'legionellaCfuL', label: 'Lab Legionella Count (CFU/L)', type: 'text', defaultValue: '' },
       );
       break;
     case 'OPS-05-PTW':
       extraFields.push(
-        { name: 'workOrderId', label: 'CMMS Work Order ID', type: 'text', defaultValue: 'WO-2026-4102' },
+        { name: 'workOrderId', label: 'CMMS Work Order ID', type: 'text', defaultValue: '' },
         {
           name: 'ptwPermitType',
           label: 'Permit-to-Work Safety Class',
@@ -1844,14 +1848,14 @@ export function getDrawerDomainFields(
           defaultValue: 'HOT_WORK',
           options: ['HOT_WORK', 'HIGH_VOLTAGE', 'CONFINED_SPACE', 'WORKING_AT_HEIGHT'],
         },
-        { name: 'contractorVkn', label: 'Subcontractor Tax ID (VKN)', type: 'text', defaultValue: '1234567890' },
+        { name: 'contractorVkn', label: 'Subcontractor Tax ID (VKN)', type: 'text', defaultValue: '' },
         { name: 'safetyOfficerId', label: 'ISG Safety Officer ID', type: 'text', defaultValue: 'ISG-OFF-03' },
       );
       break;
     case 'OPS-05-FLT':
       extraFields.push(
-        { name: 'vehiclePlate', label: 'Resort Vehicle / Shuttle Plate', type: 'text', defaultValue: '14-NRV-012' },
-        { name: 'odometerKm', label: 'Odometer Reading (km)', type: 'text', defaultValue: '48200' },
+        { name: 'vehiclePlate', label: 'Resort Vehicle / Shuttle Plate', type: 'text', defaultValue: '' },
+        { name: 'odometerKm', label: 'Odometer Reading (km)', type: 'text', defaultValue: '' },
         {
           name: 'maintenanceType',
           label: 'Fleet Maintenance Type',
@@ -1859,12 +1863,12 @@ export function getDrawerDomainFields(
           defaultValue: 'PERIODIC_SERVICE',
           options: ['PERIODIC_SERVICE', 'BRAKE_SAFETY', 'BATTERY_PACK', 'D2_INSPECTION'],
         },
-        { name: 'd2CertValidUntil', label: 'D2 Passenger Cert Expiry (YYYY-MM-DD)', type: 'text', defaultValue: '2027-06-30' },
+        { name: 'd2CertValidUntil', label: 'D2 Passenger Cert Expiry (YYYY-MM-DD)', type: 'text', defaultValue: liveIso(365) },
       );
       break;
     case 'OPS-05-GRD':
       extraFields.push(
-        { name: 'campusZoneCode', label: 'Campus Forest / Grounds Zone', type: 'text', defaultValue: 'ZONE-NORTH-PINE' },
+        { name: 'campusZoneCode', label: 'Campus Forest / Grounds Zone', type: 'text', defaultValue: '' },
         {
           name: 'treatmentType',
           label: 'Grounds / Pest Treatment',
@@ -1872,14 +1876,14 @@ export function getDrawerDomainFields(
           defaultValue: 'IPM_PEST_CONTROL',
           options: ['IRRIGATION_CYCLE', 'IPM_PEST_CONTROL', 'FOREST_FIREBREAK', 'TURF_FERTILIZE'],
         },
-        { name: 'chemicalBatchNo', label: 'Ministry-Approved Batch No', type: 'text', defaultValue: 'BIO-BATCH-2026-09' },
-        { name: 'scheduledDate', label: 'Scheduled Execution Date', type: 'text', defaultValue: '2026-11-25' },
+        { name: 'chemicalBatchNo', label: 'Ministry-Approved Batch No', type: 'text', defaultValue: '' },
+        { name: 'scheduledDate', label: 'Scheduled Execution Date', type: 'text', defaultValue: liveIso(2) },
       );
       break;
     case 'FNB-12':
       extraFields.push(
         { name: 'outletCode', label: 'POS Outlet Code', type: 'text', defaultValue: 'OUTLET-MAIN-REST' },
-        { name: 'zReportNumber', label: 'GMP-3 ÖKC Z-Report Number', type: 'text', defaultValue: 'Z-2026-1123' },
+        { name: 'zReportNumber', label: 'GMP-3 ÖKC Z-Report Number', type: 'text', defaultValue: `Z-${liveCompact}` },
         {
           name: 'voidReasonCode',
           label: 'Void / Comp Audit Reason',
@@ -1887,29 +1891,29 @@ export function getDrawerDomainFields(
           defaultValue: 'NONE',
           options: ['NONE', 'GUEST_CHANGED_MIND', 'KITCHEN_86', 'DUPLICATE_FIRE', 'IKRAM_COMP'],
         },
-        { name: 'ikramTargetDeptNo', label: 'Internal Consumption Dept # (1–20)', type: 'text', defaultValue: '1' },
+        { name: 'ikramTargetDeptNo', label: 'Internal Consumption Dept # (1–20)', type: 'text', defaultValue: '' },
       );
       break;
     case 'SPA-08':
       extraFields.push(
         { name: 'basinCode', label: 'Thermal Pool / Basin Code', type: 'text', defaultValue: 'POOL-THERMAL-INDOOR-01' },
-        { name: 'phValue', label: 'Water pH (6.5–7.8)', type: 'text', defaultValue: '7.2' },
-        { name: 'freeChlorinePpm', label: 'Free Chlorine (ppm)', type: 'text', defaultValue: '1.4' },
-        { name: 'waterTempC', label: 'Water Temperature (°C)', type: 'text', defaultValue: '38.5' },
+        { name: 'phValue', label: 'Water pH (6.5–7.8)', type: 'text', defaultValue: '' },
+        { name: 'freeChlorinePpm', label: 'Free Chlorine (ppm)', type: 'text', defaultValue: '' },
+        { name: 'waterTempC', label: 'Water Temperature (°C)', type: 'text', defaultValue: '' },
         { name: 'lifeguardId', label: 'Certified Lifeguard ID', type: 'text', defaultValue: 'LG-CERT-07' },
       );
       break;
     case 'SPA-09':
       extraFields.push(
-        { name: 'dossierId', label: 'Wellness / Cure Dossier ID', type: 'text', defaultValue: 'CURE-2026-309' },
-        { name: 'completedSessions', label: 'Completed Cure Sessions', type: 'text', defaultValue: '4' },
-        { name: 'remainingSessions', label: 'Remaining Cure Sessions', type: 'text', defaultValue: '6' },
+        { name: 'dossierId', label: 'Wellness / Cure Dossier ID', type: 'text', defaultValue: '' },
+        { name: 'completedSessions', label: 'Completed Cure Sessions', type: 'text', defaultValue: '' },
+        { name: 'remainingSessions', label: 'Remaining Cure Sessions', type: 'text', defaultValue: '' },
         { name: 'therapistId', label: 'Lead Therapist ID', type: 'text', defaultValue: 'THER-FTR-04' },
       );
       break;
     case 'SPA-11':
       extraFields.push(
-        { name: 'memberProfileId', label: 'Local Member Profile ID', type: 'text', defaultValue: 'MEM-BOLU-0412' },
+        { name: 'memberProfileId', label: 'Local Member Profile ID', type: 'text', defaultValue: '' },
         {
           name: 'membershipTier',
           label: 'Health-Club Membership Tier',
@@ -1917,14 +1921,14 @@ export function getDrawerDomainFields(
           defaultValue: 'THERMAL_GOLD',
           options: ['THERMAL_GOLD', 'FITNESS_SILVER', 'FAMILY_PLATINUM', 'DAY_PASS_BUNDLE'],
         },
-        { name: 'validUntilDate', label: 'Valid Until (YYYY-MM-DD)', type: 'text', defaultValue: '2027-11-23' },
-        { name: 'monthlyFeeTry', label: 'Monthly Membership Fee (TRY)', type: 'text', defaultValue: '4500.00' },
+        { name: 'validUntilDate', label: 'Valid Until (YYYY-MM-DD)', type: 'text', defaultValue: liveIso(365) },
+        { name: 'monthlyFeeTry', label: 'Monthly Membership Fee (TRY)', type: 'text', defaultValue: '' },
       );
       break;
     case 'SPA-12':
       extraFields.push(
-        { name: 'guestProfileId', label: 'Guest Profile ID', type: 'text', defaultValue: 'PROF-GUEST-882' },
-        { name: 'bpSystolicMmhg', label: 'Systolic Blood Pressure (mmHg)', type: 'text', defaultValue: '122' },
+        { name: 'guestProfileId', label: 'Guest Profile ID', type: 'text', defaultValue: '' },
+        { name: 'bpSystolicMmhg', label: 'Systolic Blood Pressure (mmHg)', type: 'text', defaultValue: '' },
         {
           name: 'contraindicationFlags',
           label: 'Thermal Contraindication Screening',
@@ -1938,24 +1942,24 @@ export function getDrawerDomainFields(
     case 'SPA-13':
       extraFields.push(
         { name: 'serviceCode', label: 'Spa Treatment Service Code', type: 'text', defaultValue: 'SPA-HAMAM-KESE-60' },
-        { name: 'durationMinutes', label: 'Treatment Duration (Minutes)', type: 'text', defaultValue: '60' },
-        { name: 'turnaroundBufferMins', label: 'Cabin Sanitization Buffer (Mins)', type: 'text', defaultValue: '15' },
-        { name: 'priceTry', label: 'Published Tariff (TRY)', type: 'text', defaultValue: '3200.00' },
+        { name: 'durationMinutes', label: 'Treatment Duration (Minutes)', type: 'text', defaultValue: '' },
+        { name: 'turnaroundBufferMins', label: 'Cabin Sanitization Buffer (Mins)', type: 'text', defaultValue: '' },
+        { name: 'priceTry', label: 'Published Tariff (TRY)', type: 'text', defaultValue: '' },
       );
       break;
     case 'GX-15':
       extraFields.push(
         { name: 'facilityCode', label: 'Court / Activity Facility Code', type: 'text', defaultValue: 'COURT-TENNIS-01' },
-        { name: 'slotStartIso', label: 'Slot Start Timestamp (ISO)', type: 'text', defaultValue: '2026-11-24T10:00:00Z' },
-        { name: 'participantCount', label: 'Participant Count', type: 'text', defaultValue: '4' },
+        { name: 'slotStartIso', label: 'Slot Start Timestamp (ISO)', type: 'text', defaultValue: `${liveIso(1)}T10:00:00Z` },
+        { name: 'participantCount', label: 'Participant Count', type: 'text', defaultValue: '' },
         { name: 'instructorId', label: 'Sports Instructor ID', type: 'text', defaultValue: 'INST-REC-02' },
       );
       break;
     case 'GX-16':
       extraFields.push(
-        { name: 'childProfileId', label: 'Child Guest Profile ID', type: 'text', defaultValue: 'PROF-CHILD-501' },
-        { name: 'ageMonths', label: 'Child Completed Months', type: 'text', defaultValue: '48' },
-        { name: 'guardianProfileId', label: 'Verified Guardian Profile ID', type: 'text', defaultValue: 'PROF-GUEST-500' },
+        { name: 'childProfileId', label: 'Child Guest Profile ID', type: 'text', defaultValue: '' },
+        { name: 'ageMonths', label: 'Child Completed Months', type: 'text', defaultValue: '' },
+        { name: 'guardianProfileId', label: 'Verified Guardian Profile ID', type: 'text', defaultValue: '' },
         { name: 'waiverSigned', label: 'Childcare Liability Waiver Signed', type: 'select', defaultValue: 'true', options: ['true', 'false'] },
       );
       break;
@@ -1964,51 +1968,51 @@ export function getDrawerDomainFields(
       extraFields.push(
         { name: 'ratePlanCode', label: 'Rate Plan Code', type: 'text', defaultValue: 'BAR-THERMAL-HB' },
         { name: 'baseCurrency', label: 'Base Currency', type: 'select', defaultValue: 'TRY', options: ['TRY', 'EUR', 'USD', 'GBP'] },
-        { name: 'derivedOffsetPct', label: 'Derived Offset (%)', type: 'text', defaultValue: '0' },
+        { name: 'derivedOffsetPct', label: 'Derived Offset (%)', type: 'text', defaultValue: '' },
         { name: 'isDayUse', label: 'Day-Use Tariff', type: 'select', defaultValue: 'false', options: ['false', 'true'] },
       );
       break;
     case 'PMS-12-POL':
       extraFields.push(
         { name: 'policyCode', label: 'Cancellation & Deposit Policy Code', type: 'text', defaultValue: 'FLEX-48H-DEP20' },
-        { name: 'freeCancelHoursBeforeArrival', label: 'Free Cancel Window (Hours)', type: 'text', defaultValue: '48' },
-        { name: 'depositPct', label: 'Advance Deposit (%)', type: 'text', defaultValue: '20' },
-        { name: 'noShowPenaltyNights', label: 'No-Show Penalty (Nights)', type: 'text', defaultValue: '1' },
+        { name: 'freeCancelHoursBeforeArrival', label: 'Free Cancel Window (Hours)', type: 'text', defaultValue: '' },
+        { name: 'depositPct', label: 'Advance Deposit (%)', type: 'text', defaultValue: '' },
+        { name: 'noShowPenaltyNights', label: 'No-Show Penalty (Nights)', type: 'text', defaultValue: '' },
         { name: 'noShowKvExempt', label: 'KV-Exempt No-Show Penalty (TR Law)', type: 'select', defaultValue: 'true', options: ['true', 'false'] },
       );
       break;
     case 'PMS-12-CAL':
       extraFields.push(
-        { name: 'seasonCode', label: 'Season / Demand Event Code', type: 'text', defaultValue: 'HIGH-WINTER-2026' },
-        { name: 'startDate', label: 'Start Date (YYYY-MM-DD)', type: 'text', defaultValue: '2026-12-20' },
-        { name: 'endDate', label: 'End Date (YYYY-MM-DD)', type: 'text', defaultValue: '2027-01-10' },
-        { name: 'demandMultiplier', label: 'Demand Multiplier (0.50–5.00)', type: 'text', defaultValue: '1.35' },
+        { name: 'seasonCode', label: 'Season / Demand Event Code', type: 'text', defaultValue: '' },
+        { name: 'startDate', label: 'Start Date (YYYY-MM-DD)', type: 'text', defaultValue: liveIso(30) },
+        { name: 'endDate', label: 'End Date (YYYY-MM-DD)', type: 'text', defaultValue: liveIso(50) },
+        { name: 'demandMultiplier', label: 'Demand Multiplier (0.50–5.00)', type: 'text', defaultValue: '' },
       );
       break;
     case 'PMS-12-GRP':
       extraFields.push(
-        { name: 'groupId', label: 'Group Block ID', type: 'text', defaultValue: 'GRP-CONGRESS-2026' },
-        { name: 'requestedRooms', label: 'Requested Room-Nights', type: 'text', defaultValue: '45' },
-        { name: 'offeredAdrTry', label: 'Offered Group ADR (TRY)', type: 'text', defaultValue: '6200.00' },
-        { name: 'displacedTransientAdrTry', label: 'Displaced Transient ADR (TRY)', type: 'text', defaultValue: '7400.00' },
-        { name: 'ancillaryFnbSpaTry', label: 'Expected F&B + Thermal Spa Spend / Room (TRY)', type: 'text', defaultValue: '1850.00' },
-        { name: 'cporPerRoomTry', label: 'CPOR — Cost Per Occupied Room (TRY)', type: 'text', defaultValue: '920.00' },
+        { name: 'groupId', label: 'Group Block ID', type: 'text', defaultValue: '' },
+        { name: 'requestedRooms', label: 'Requested Room-Nights', type: 'text', defaultValue: '' },
+        { name: 'offeredAdrTry', label: 'Offered Group ADR (TRY)', type: 'text', defaultValue: '' },
+        { name: 'displacedTransientAdrTry', label: 'Displaced Transient ADR (TRY)', type: 'text', defaultValue: '' },
+        { name: 'ancillaryFnbSpaTry', label: 'Expected F&B + Thermal Spa Spend / Room (TRY)', type: 'text', defaultValue: '' },
+        { name: 'cporPerRoomTry', label: 'CPOR — Cost Per Occupied Room (TRY)', type: 'text', defaultValue: '' },
       );
       break;
     case 'PMS-12-AGE':
       extraFields.push(
-        { name: 'minCompletedMonths', label: 'Min Child Completed Months (0–215)', type: 'text', defaultValue: '72' },
-        { name: 'maxCompletedMonths', label: 'Max Child Completed Months (0–215)', type: 'text', defaultValue: '143' },
-        { name: 'supplementTry', label: 'Family Supplement (TRY)', type: 'text', defaultValue: '1250.00' },
-        { name: 'discountPct', label: 'Child Tariff Discount (%)', type: 'text', defaultValue: '50' },
+        { name: 'minCompletedMonths', label: 'Min Child Completed Months (0–215)', type: 'text', defaultValue: '' },
+        { name: 'maxCompletedMonths', label: 'Max Child Completed Months (0–215)', type: 'text', defaultValue: '' },
+        { name: 'supplementTry', label: 'Family Supplement (TRY)', type: 'text', defaultValue: '' },
+        { name: 'discountPct', label: 'Child Tariff Discount (%)', type: 'text', defaultValue: '' },
         { name: 'ageEvaluationPolicy', label: 'Age Evaluation Date Policy', type: 'select', defaultValue: 'CHECK_IN_DATE', options: ['CHECK_IN_DATE', 'BOOKING_DATE'] },
       );
       break;
     case 'PMS-02-DEP':
       extraFields.push(
-        { name: 'reservationId', label: 'Reservation ID', type: 'text', defaultValue: 'RES-2026-1001' },
-        { name: 'expectedDepositTry', label: 'Expected Deposit (TRY)', type: 'text', defaultValue: '8500.00' },
-        { name: 'bankWireRef', label: 'Bank Wire / SWIFT Reference', type: 'text', defaultValue: 'SWIFT-GAR-20261123' },
+        { name: 'reservationId', label: 'Reservation ID', type: 'text', defaultValue: '' },
+        { name: 'expectedDepositTry', label: 'Expected Deposit (TRY)', type: 'text', defaultValue: '' },
+        { name: 'bankWireRef', label: 'Bank Wire / SWIFT Reference', type: 'text', defaultValue: `SWIFT-GAR-${liveCompact}` },
         {
           name: 'matchStatus',
           label: 'Wire Match Status',
@@ -2020,7 +2024,7 @@ export function getDrawerDomainFields(
       break;
     case 'PMS-02-WL':
       extraFields.push(
-        { name: 'reservationId', label: 'Reservation ID', type: 'text', defaultValue: 'RES-2026-1002' },
+        { name: 'reservationId', label: 'Reservation ID', type: 'text', defaultValue: '' },
         {
           name: 'resolutionAction',
           label: 'Waitlist / Option Resolution',
@@ -2028,29 +2032,29 @@ export function getDrawerDomainFields(
           defaultValue: 'PROMOTE_TO_CONFIRMED',
           options: ['PROMOTE_TO_CONFIRMED', 'EXTEND_OPTION_HOLD', 'MERGE_DUPLICATE', 'RELEASE_WAITLIST'],
         },
-        { name: 'optionExpiresAt', label: 'Option Expiry Date (YYYY-MM-DD)', type: 'text', defaultValue: '2026-11-30' },
+        { name: 'optionExpiresAt', label: 'Option Expiry Date (YYYY-MM-DD)', type: 'text', defaultValue: liveIso(7) },
         { name: 'mergeTargetId', label: 'Duplicate Merge Target ID (Optional)', type: 'text', defaultValue: '' },
       );
       break;
     case 'PMS-14B':
       extraFields.push(
-        { name: 'agencyCariCode', label: 'Tour Operator Cari Code', type: 'text', defaultValue: 'CARI-ETS-001' },
-        { name: 'allotmentRooms', label: 'Daily Allotment Rooms', type: 'text', defaultValue: '20' },
-        { name: 'releaseDays', label: 'Release Period (Days)', type: 'text', defaultValue: '7' },
-        { name: 'cutoffDate', label: 'Allotment Cutoff Date (YYYY-MM-DD)', type: 'text', defaultValue: '2026-12-01' },
+        { name: 'agencyCariCode', label: 'Tour Operator Cari Code', type: 'text', defaultValue: '' },
+        { name: 'allotmentRooms', label: 'Daily Allotment Rooms', type: 'text', defaultValue: '' },
+        { name: 'releaseDays', label: 'Release Period (Days)', type: 'text', defaultValue: '' },
+        { name: 'cutoffDate', label: 'Allotment Cutoff Date (YYYY-MM-DD)', type: 'text', defaultValue: liveIso(7) },
       );
       break;
     case 'PMS-14C':
       extraFields.push(
-        { name: 'contractCode', label: 'Early Booking Contract Code', type: 'text', defaultValue: 'EB-2026-WINTER-01' },
-        { name: 'ebPrepaymentTry', label: 'EB Prepayment Amount (TRY)', type: 'text', defaultValue: '250000.00' },
-        { name: 'burnDownDate', label: 'Burn-Down Ledger Date (YYYY-MM-DD)', type: 'text', defaultValue: '2026-11-23' },
+        { name: 'contractCode', label: 'Early Booking Contract Code', type: 'text', defaultValue: '' },
+        { name: 'ebPrepaymentTry', label: 'EB Prepayment Amount (TRY)', type: 'text', defaultValue: '' },
+        { name: 'burnDownDate', label: 'Burn-Down Ledger Date (YYYY-MM-DD)', type: 'text', defaultValue: liveIso(0) },
         { name: 'allocationNotes', label: 'Allocation & Reconciliation Notes', type: 'text', defaultValue: 'Verified against B2B cash pool' },
       );
       break;
     case 'PMS-14-SPO':
       extraFields.push(
-        { name: 'spoCode', label: 'SPO / Stop-Sale Code', type: 'text', defaultValue: 'SPO-THERMAL-NOV26' },
+        { name: 'spoCode', label: 'SPO / Stop-Sale Code', type: 'text', defaultValue: '' },
         { name: 'channelCodes', label: 'Target Distribution Channels', type: 'text', defaultValue: 'BOOKING,EXPEDIA,SANTSG' },
         {
           name: 'actionMode',
@@ -2059,24 +2063,24 @@ export function getDrawerDomainFields(
           defaultValue: 'PUBLISH_SPO',
           options: ['PUBLISH_SPO', 'STOP_SALE', 'RELEASE_ALLOTMENT'],
         },
-        { name: 'effectiveFrom', label: 'Effective From (YYYY-MM-DD)', type: 'text', defaultValue: '2026-11-24' },
-        { name: 'effectiveTo', label: 'Effective To (YYYY-MM-DD)', type: 'text', defaultValue: '2026-12-15' },
+        { name: 'effectiveFrom', label: 'Effective From (YYYY-MM-DD)', type: 'text', defaultValue: liveIso(1) },
+        { name: 'effectiveTo', label: 'Effective To (YYYY-MM-DD)', type: 'text', defaultValue: liveIso(21) },
       );
       break;
     case 'PMS-14-CORP':
       extraFields.push(
-        { name: 'corpCariCode', label: 'Corporate Cari Code', type: 'text', defaultValue: 'CARI-CORP-ASELSAN' },
+        { name: 'corpCariCode', label: 'Corporate Cari Code', type: 'text', defaultValue: '' },
         { name: 'rateType', label: 'Rate Availability Type', type: 'select', defaultValue: 'LRA', options: ['LRA', 'NLRA'] },
-        { name: 'contractedAdrTry', label: 'Contracted Corporate ADR (TRY)', type: 'text', defaultValue: '5400.00' },
-        { name: 'roomNightsCommitment', label: 'Annual Room-Nights Commitment', type: 'text', defaultValue: '300' },
+        { name: 'contractedAdrTry', label: 'Contracted Corporate ADR (TRY)', type: 'text', defaultValue: '' },
+        { name: 'roomNightsCommitment', label: 'Annual Room-Nights Commitment', type: 'text', defaultValue: '' },
       );
       break;
     case 'SLS-02':
       extraFields.push(
-        { name: 'beoNumber', label: 'Banquet Event Order (BEO) Number', type: 'text', defaultValue: 'BEO-2026-0412' },
-        { name: 'actualCountedPax', label: 'Actual Counted Pax', type: 'text', defaultValue: '180' },
-        { name: 'casualStaffCount', label: 'Casual Banquet Staff Count', type: 'text', defaultValue: '14' },
-        { name: 'banquetCheckAmountTry', label: 'Banquet Check Total (TRY)', type: 'text', defaultValue: '145000.00' },
+        { name: 'beoNumber', label: 'Banquet Event Order (BEO) Number', type: 'text', defaultValue: '' },
+        { name: 'actualCountedPax', label: 'Actual Counted Pax', type: 'text', defaultValue: '' },
+        { name: 'casualStaffCount', label: 'Casual Banquet Staff Count', type: 'text', defaultValue: '' },
+        { name: 'banquetCheckAmountTry', label: 'Banquet Check Total (TRY)', type: 'text', defaultValue: '' },
       );
       break;
     default:
@@ -2129,7 +2133,7 @@ export const ContextualDrawerOverlayContent: FC<ContextualDrawerOverlayContentPr
   const drawerDef = SCREEN_CATALOGUE.find((s) => s.code.toUpperCase() === normCode);
   const parentDef = SCREEN_CATALOGUE.find((s) => s.code.toUpperCase() === parentWorkspaceId.toUpperCase());
   const siblingDrawers = getDrawersForWorkspace(parentWorkspaceId);
-  const displayEntity = entityId || 'RES-1001';
+  const displayEntity = entityId || '';
   const domainFields = getDrawerDomainFields(
     normCode,
     effectiveRouter,

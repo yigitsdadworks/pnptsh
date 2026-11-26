@@ -15,6 +15,8 @@
  */
 
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   buildEnumsDdlFromPrismaSchema,
@@ -47,6 +49,87 @@ export function buildForwardOnlyMigrationPlan() {
     {
       migrationId: '004_canonical_constraints_rls_and_runtime_ddl',
       statements: buildCanonicalConstraintsSql(),
+    },
+    {
+      migrationId: '005_dynamic_alpha_extensions_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/002_dynamic_alpha_extensions.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '006_core_pms_db_completeness_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/003_core_pms_db_completeness.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '007_internal_pms_operations_completeness_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/004_internal_pms_operations_completeness.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '008_guest_docs_and_external_adapter_base_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/005_guest_docs_and_external_adapter_base.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '009_child_brackets_and_spa_slots_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/006_child_brackets_and_spa_slots.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '010_sister_app_completeness_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/007_sister_app_completeness.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '011_pass6_db_completeness_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/008_pass6_db_completeness.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '012_108_screens_schema_completeness_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/009_108_screens_schema_completeness.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '013_batch1_4_integrity_hardening_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/010_batch1_4_integrity_hardening.sql'),
+          'utf8',
+        ),
+      ],
     },
   ];
 

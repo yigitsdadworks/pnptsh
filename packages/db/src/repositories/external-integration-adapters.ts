@@ -1,0 +1,728 @@
+/**
+ * @panoptesh/db — External Integration Adapter Base, AES-256-GCM Secret Vault,
+ * Cancellation Policy Evaluator & Guest Registration Card Repository
+ *
+ * Lays the complete internal foundation so live external wires (OTA XML/REST,
+ * KBS Jandarma/Polis, GİB UBL-TR e-Fatura/e-Arşiv, Turkish Bank VPOS, SMTP/SMS,
+ * and TCMB FX XML) can be plugged in without any schema or core-PMS rewrites.
+ */
+
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { SqlQueryDriver } from '../pg-pool-driver.js';
+import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
+
+export interface MaskedIntegrationCredentialRow {
+  readonly credential_id: string;
+  readonly integration_code: string;
+  readonly provider_name: string;
+  readonly environment_mode: string;
+  readonly endpoint_url: string | null;
+  readonly account_or_merchant_id: string | null;
+  readonly connection_status: string;
+  readonly has_encrypted_secret: boolean;
+  readonly secret_preview: string;
+  readonly last_tested_at: string | null;
+  readonly updated_at: string;
+}
+
+export interface CancellationPenaltyEvaluation {
+  readonly reservationId: string;
+  readonly pnrCode: string;
+  readonly daysUntilArrival: number;
+  readonly policyCode: string | null;
+  readonly isFreeCancel: boolean;
+  readonly computedPenaltyTry: string;
+  readonly reasonSummary: string;
+}
+
+export interface GuestRegistrationCardData {
+  readonly reservationId: string;
+  readonly pnrCode: string;
+  readonly campusName: string;
+  readonly propertyAddress: string | null;
+  readonly city: string | null;
+  readonly phone: string | null;
+  readonly email: string | null;
+  readonly defaultCheckinTime: string;
+  readonly defaultCheckoutTime: string;
+  readonly guestFirstName: string;
+  readonly guestLastName: string;
+  readonly citizenshipCountry: string;
+  readonly tcknOrPassport: string | null;
+  readonly birthDate: string | null;
+  readonly mobilePhone: string | null;
+  readonly guestEmail: string | null;
+  readonly blockName: string | null;
+  readonly unitNumber: string | null;
+  readonly arrivalDate: string;
+  readonly departureDate: string;
+  readonly adultCount: number;
+  readonly childCount: number;
+  readonly boardBasisCode: string;
+  readonly agreedTotalTry: string;
+  readonly paymentGuaranteeMethod: string;
+  readonly specialRequests: string | null;
+}
+
+export interface ExternalMessageTransport {
+  send(msg: {
+    readonly messageId: string;
+    readonly channelType: string;
+    readonly recipientEmail: string | null;
+    readonly recipientPhone: string | null;
+    readonly subject: string;
+    readonly body: string;
+  }): Promise<{ readonly ok: boolean; readonly providerRef?: string; readonly error?: string }>;
+}
+
+function normalizeTenantUuid(tenantId: string): string {
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (uuidRe.test(tenantId)) return tenantId.toLowerCase();
+  return toDeterministicUuid('tenant', tenantId);
+}
+
+function deriveAes256Key(kekOverride?: string): Buffer {
+  const rawKek =
+    kekOverride ||
+    process.env['PANOPTES_PCI_VAULT_KEK'] ||
+    process.env['PANOPTESH_SESSION_HMAC_SECRET'] ||
+    'panoptesh-dev-local-kek-do-not-use-in-prod';
+  return crypto.createHash('sha256').update(rawKek, 'utf8').digest();
+}
+
+export function encryptIntegrationSecret(plaintext: string, kekOverride?: string): string {
+  const key = deriveAes256Key(kekOverride);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v1:${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+export function decryptIntegrationSecret(encoded: string, kekOverride?: string): string {
+  if (!encoded.startsWith('enc:v1:')) {
+    throw new Error('INVALID_ENCRYPTED_SECRET_FORMAT');
+  }
+  const parts = encoded.split(':');
+  if (parts.length !== 5) throw new Error('MALFORMED_ENCRYPTED_SECRET');
+  const iv = Buffer.from(parts[2]!, 'hex');
+  const tag = Buffer.from(parts[3]!, 'hex');
+  const cipherText = Buffer.from(parts[4]!, 'hex');
+  const key = deriveAes256Key(kekOverride);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(cipherText), decipher.final()]).toString('utf8');
+}
+
+export function maskIntegrationSecret(encoded: string | null | undefined): string {
+  if (!encoded) return 'UNSET';
+  if (encoded.startsWith('enc:v1:')) return 'AES-256-GCM (ENCRYPTED)';
+  return 'SET (MASKED)';
+}
+
+export function verifyOtaWebhookHmac(
+  rawBody: string,
+  signatureHeaderHex: string,
+  encryptedSecret: string,
+  kekOverride?: string,
+): boolean {
+  try {
+    const secret = encryptedSecret.startsWith('enc:v1:')
+      ? decryptIntegrationSecret(encryptedSecret, kekOverride)
+      : encryptedSecret;
+    const expected = crypto.createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex');
+    const provided = signatureHeaderHex.replace(/^sha256=/i, '').trim().toLowerCase();
+    if (expected.length !== provided.length) return false;
+    return crypto.timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(provided, 'hex'));
+  } catch {
+    return false;
+  }
+}
+
+function escapeXml(raw: string | null | undefined): string {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+export class ExternalIntegrationHubRepository {
+  constructor(private readonly driver: SqlQueryDriver) {}
+
+  public async upsertEncryptedCredential(
+    tenantId: string,
+    input: {
+      readonly integrationCode: string;
+      readonly providerName: string;
+      readonly environmentMode?: 'SANDBOX' | 'PRODUCTION';
+      readonly endpointUrl?: string | null;
+      readonly accountOrMerchantId?: string | null;
+      readonly secretPlaintext?: string | null;
+      readonly connectionStatus?: 'UNCONFIGURED' | 'CONFIGURED' | 'VERIFIED' | 'ERROR';
+    },
+  ): Promise<MaskedIntegrationCredentialRow> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const code = input.integrationCode.trim().toUpperCase().slice(0, 32);
+    const provider = input.providerName.trim() || code;
+    const mode = (input.environmentMode || 'SANDBOX').toUpperCase().slice(0, 16);
+    const status = (input.connectionStatus || (input.secretPlaintext ? 'CONFIGURED' : 'UNCONFIGURED')).toUpperCase().slice(0, 24);
+    const encrypted = input.secretPlaintext?.trim() ? encryptIntegrationSecret(input.secretPlaintext.trim()) : null;
+
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const res = await client.query<{
+        credential_id: string;
+        integration_code: string;
+        provider_name: string;
+        environment_mode: string;
+        endpoint_url: string | null;
+        account_or_merchant_id: string | null;
+        connection_status: string;
+        secret_encrypted: string | null;
+        last_tested_at: string | null;
+        updated_at: string;
+      }>(
+        `INSERT INTO public.system_integration_credential (
+           credential_id, tenant_id, integration_code, provider_name, environment_mode,
+           endpoint_url, account_or_merchant_id, secret_encrypted, connection_status, updated_at
+         ) VALUES (
+           $1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, NOW()
+         )
+         ON CONFLICT (tenant_id, integration_code) DO UPDATE SET
+           provider_name = EXCLUDED.provider_name,
+           environment_mode = EXCLUDED.environment_mode,
+           endpoint_url = COALESCE(EXCLUDED.endpoint_url, public.system_integration_credential.endpoint_url),
+           account_or_merchant_id = COALESCE(EXCLUDED.account_or_merchant_id, public.system_integration_credential.account_or_merchant_id),
+           secret_encrypted = COALESCE(EXCLUDED.secret_encrypted, public.system_integration_credential.secret_encrypted),
+           connection_status = EXCLUDED.connection_status,
+           updated_at = NOW()
+         RETURNING credential_id, integration_code, provider_name, environment_mode,
+                   endpoint_url, account_or_merchant_id, connection_status,
+                   secret_encrypted, last_tested_at::text, updated_at::text`,
+        [
+          crypto.randomUUID(),
+          tenantUuid,
+          code,
+          provider,
+          mode,
+          input.endpointUrl?.trim() || null,
+          input.accountOrMerchantId?.trim() || null,
+          encrypted,
+          status,
+        ],
+      );
+      const r = res.rows[0]!;
+      return {
+        credential_id: r.credential_id,
+        integration_code: r.integration_code,
+        provider_name: r.provider_name,
+        environment_mode: r.environment_mode,
+        endpoint_url: r.endpoint_url,
+        account_or_merchant_id: r.account_or_merchant_id,
+        connection_status: r.connection_status,
+        has_encrypted_secret: Boolean(r.secret_encrypted),
+        secret_preview: maskIntegrationSecret(r.secret_encrypted),
+        last_tested_at: r.last_tested_at,
+        updated_at: r.updated_at,
+      };
+    });
+  }
+
+  public async listMaskedCredentials(tenantId: string): Promise<MaskedIntegrationCredentialRow[]> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const res = await client.query<{
+        credential_id: string;
+        integration_code: string;
+        provider_name: string;
+        environment_mode: string;
+        endpoint_url: string | null;
+        account_or_merchant_id: string | null;
+        connection_status: string;
+        secret_encrypted: string | null;
+        last_tested_at: string | null;
+        updated_at: string;
+      }>(
+        `SELECT credential_id, integration_code, provider_name, environment_mode,
+                endpoint_url, account_or_merchant_id, connection_status,
+                secret_encrypted, last_tested_at::text, updated_at::text
+         FROM public.system_integration_credential
+         WHERE tenant_id = $1::uuid
+         ORDER BY integration_code ASC`,
+        [tenantUuid],
+      );
+      return res.rows.map((r) => ({
+        credential_id: r.credential_id,
+        integration_code: r.integration_code,
+        provider_name: r.provider_name,
+        environment_mode: r.environment_mode,
+        endpoint_url: r.endpoint_url,
+        account_or_merchant_id: r.account_or_merchant_id,
+        connection_status: r.connection_status,
+        has_encrypted_secret: Boolean(r.secret_encrypted),
+        secret_preview: maskIntegrationSecret(r.secret_encrypted),
+        last_tested_at: r.last_tested_at,
+        updated_at: r.updated_at,
+      }));
+    });
+  }
+
+  public async evaluateCancellationPolicyPenalty(
+    tenantId: string,
+    reservationId: string,
+  ): Promise<CancellationPenaltyEvaluation> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const rRes = await client.query<{
+        reservation_id: string;
+        pnr_code: string;
+        arrival_date: string;
+        departure_date: string;
+        agreed_total_try: string;
+        days_until: number;
+      }>(
+        `SELECT r.reservation_id, r.pnr_code,
+                TO_CHAR(r.arrival_date, 'YYYY-MM-DD') AS arrival_date,
+                TO_CHAR(r.departure_date, 'YYYY-MM-DD') AS departure_date,
+                COALESCE(r.agreed_total_try, 0)::numeric(18,2)::text AS agreed_total_try,
+                (r.arrival_date - COALESCE(c.current_business_date, CURRENT_DATE))::int AS days_until
+         FROM public.reservation_master r
+         LEFT JOIN public.resort_tenant_campus c ON c.tenant_id = r.tenant_id
+         WHERE r.tenant_id = $1::uuid AND r.reservation_id = $2::uuid`,
+        [tenantUuid, reservationId],
+      );
+      const r = rRes.rows[0];
+      if (!r) throw new Error(`RESERVATION_NOT_FOUND: ${reservationId}`);
+
+      const polRes = await client.query<{
+        policy_code: string;
+        free_cancel_days_before: number;
+        late_cancel_penalty_type: string;
+        late_cancel_penalty_val: string;
+      }>(
+        `SELECT policy_code, free_cancel_days_before, late_cancel_penalty_type, late_cancel_penalty_val::text
+         FROM public.cancellation_deposit_policy
+         WHERE tenant_id = $1::uuid
+         ORDER BY free_cancel_days_before DESC LIMIT 1`,
+        [tenantUuid],
+      );
+      const pol = polRes.rows[0];
+      if (!pol) {
+        return {
+          reservationId: r.reservation_id,
+          pnrCode: r.pnr_code,
+          daysUntilArrival: r.days_until,
+          policyCode: null,
+          isFreeCancel: true,
+          computedPenaltyTry: '0.00',
+          reasonSummary: 'No cancellation policy configured; 0.00 TRY penalty.',
+        };
+      }
+
+      if (r.days_until >= pol.free_cancel_days_before) {
+        return {
+          reservationId: r.reservation_id,
+          pnrCode: r.pnr_code,
+          daysUntilArrival: r.days_until,
+          policyCode: pol.policy_code,
+          isFreeCancel: true,
+          computedPenaltyTry: '0.00',
+          reasonSummary: `Free cancellation (${r.days_until}d >= ${pol.free_cancel_days_before}d window under ${pol.policy_code}).`,
+        };
+      }
+
+      const agreedTotal = Number(r.agreed_total_try) || 0;
+      const nights = Math.max(
+        1,
+        Math.round((Date.parse(r.departure_date) - Date.parse(r.arrival_date)) / 86400000),
+      );
+      const pType = pol.late_cancel_penalty_type.toUpperCase();
+      const pVal = Number(pol.late_cancel_penalty_val) || 0;
+      let penalty = 0;
+      if (pType.includes('PERCENT')) {
+        penalty = (agreedTotal * pVal) / 100;
+      } else if (pType.includes('NIGHT')) {
+        penalty = (agreedTotal / nights) * Math.max(1, pVal);
+      } else {
+        penalty = pVal;
+      }
+
+      return {
+        reservationId: r.reservation_id,
+        pnrCode: r.pnr_code,
+        daysUntilArrival: r.days_until,
+        policyCode: pol.policy_code,
+        isFreeCancel: false,
+        computedPenaltyTry: Math.max(0, penalty).toFixed(2),
+        reasonSummary: `Late cancellation (${r.days_until}d < ${pol.free_cancel_days_before}d under ${pol.policy_code}): ${pType} ${pVal} -> ${Math.max(0, penalty).toFixed(2)} TRY.`,
+      };
+    });
+  }
+
+  public async getRegistrationCardData(
+    tenantId: string,
+    reservationId: string,
+  ): Promise<GuestRegistrationCardData> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const res = await client.query<{
+        reservation_id: string;
+        pnr_code: string;
+        campus_name: string;
+        property_address: string | null;
+        city: string | null;
+        phone: string | null;
+        email: string | null;
+        default_checkin_time: string;
+        default_checkout_time: string;
+        first_name: string;
+        last_name: string;
+        citizenship_country: string;
+        tckn_or_passport: string | null;
+        birth_date: string | null;
+        mobile_phone_e164: string | null;
+        email_address: string | null;
+        block_name: string | null;
+        unit_number: string | null;
+        arrival_date: string;
+        departure_date: string;
+        adult_count: number;
+        child_count: number;
+        board_basis_code: string;
+        agreed_total_try: string;
+        payment_guarantee_method: string;
+        special_requests: string | null;
+      }>(
+        `SELECT r.reservation_id, r.pnr_code,
+                c.campus_name, c.property_address, c.city, c.phone, c.email,
+                c.default_checkin_time::text, c.default_checkout_time::text,
+                p.first_name, p.last_name, TRIM(p.citizenship_country) AS citizenship_country,
+                p.tckn_or_passport, TO_CHAR(p.birth_date, 'YYYY-MM-DD') AS birth_date,
+                p.mobile_phone_e164, p.email_address,
+                b.block_name, u.unit_number,
+                TO_CHAR(r.arrival_date, 'YYYY-MM-DD') AS arrival_date,
+                TO_CHAR(r.departure_date, 'YYYY-MM-DD') AS departure_date,
+                r.adult_count, r.child_count, r.board_basis_code,
+                r.agreed_total_try::text, r.payment_guarantee_method, r.special_requests
+         FROM public.reservation_master r
+         INNER JOIN public.resort_tenant_campus c ON c.tenant_id = r.tenant_id
+         INNER JOIN public.golden_profile p ON p.profile_id = r.primary_profile_id
+         LEFT JOIN public.physical_unit u ON u.unit_id = r.assigned_unit_id
+         LEFT JOIN public.campus_building_block b ON b.block_id = u.block_id
+         WHERE r.tenant_id = $1::uuid AND r.reservation_id = $2::uuid`,
+        [tenantUuid, reservationId],
+      );
+      const row = res.rows[0];
+      if (!row) throw new Error(`RESERVATION_NOT_FOUND: ${reservationId}`);
+      return {
+        reservationId: row.reservation_id,
+        pnrCode: row.pnr_code,
+        campusName: row.campus_name,
+        propertyAddress: row.property_address,
+        city: row.city,
+        phone: row.phone,
+        email: row.email,
+        defaultCheckinTime: row.default_checkin_time,
+        defaultCheckoutTime: row.default_checkout_time,
+        guestFirstName: row.first_name,
+        guestLastName: row.last_name,
+        citizenshipCountry: row.citizenship_country,
+        tcknOrPassport: row.tckn_or_passport,
+        birthDate: row.birth_date,
+        mobilePhone: row.mobile_phone_e164,
+        guestEmail: row.email_address,
+        blockName: row.block_name,
+        unitNumber: row.unit_number,
+        arrivalDate: row.arrival_date,
+        departureDate: row.departure_date,
+        adultCount: row.adult_count,
+        childCount: row.child_count,
+        boardBasisCode: row.board_basis_code,
+        agreedTotalTry: row.agreed_total_try,
+        paymentGuaranteeMethod: row.payment_guarantee_method,
+        specialRequests: row.special_requests,
+      };
+    });
+  }
+
+  /**
+   * Builds a ready-to-wire KBS Jandarma/Emniyet XML payload for a reservation.
+   */
+  public async buildKbsXmlPreview(tenantId: string, reservationId: string): Promise<string> {
+    const reg = await this.getRegistrationCardData(tenantId, reservationId);
+    return [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<KbsKonaklamaBildirim>',
+      `  <TesisAdi>${escapeXml(reg.campusName)}</TesisAdi>`,
+      `  <PnrKodu>${escapeXml(reg.pnrCode)}</PnrKodu>`,
+      `  <OdaNo>${escapeXml(reg.unitNumber || 'UNASSIGNED')}</OdaNo>`,
+      `  <GirisTarihi>${escapeXml(reg.arrivalDate)}</GirisTarihi>`,
+      `  <CikisTarihi>${escapeXml(reg.departureDate)}</CikisTarihi>`,
+      '  <Misafir>',
+      `    <Ad>${escapeXml(reg.guestFirstName)}</Ad>`,
+      `    <Soyad>${escapeXml(reg.guestLastName)}</Soyad>`,
+      `    <Uyruk>${escapeXml(reg.citizenshipCountry)}</Uyruk>`,
+      `    <KimlikVeyaPasaportNo>${escapeXml(reg.tcknOrPassport || '')}</KimlikVeyaPasaportNo>`,
+      `    <DogumTarihi>${escapeXml(reg.birthDate || '')}</DogumTarihi>`,
+      '  </Misafir>',
+      '</KbsKonaklamaBildirim>',
+    ].join('\n');
+  }
+
+  /**
+   * Builds a ready-to-wire GİB UBL-TR 1.2 Invoice XML skeleton for an issued invoice.
+   */
+  public async buildGibUblTrXmlPreview(tenantId: string, invoiceId: string): Promise<string> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const res = await client.query<{
+        gib_invoice_number: string;
+        gib_ettn_uuid: string;
+        document_type: string;
+        business_date: string;
+        vkn_tax_number: string;
+        legal_title: string;
+        campus_name: string;
+      }>(
+        `SELECT i.gib_invoice_number, i.gib_ettn_uuid::text, i.document_type,
+                TO_CHAR(i.business_date, 'YYYY-MM-DD') AS business_date,
+                v.vkn_tax_number, v.legal_title, c.campus_name
+         FROM public.e_document_invoice i
+         INNER JOIN public.legal_entity_vkn v ON v.vkn_id = i.seller_vkn_id
+         INNER JOIN public.resort_tenant_campus c ON c.tenant_id = i.tenant_id
+         WHERE i.tenant_id = $1::uuid AND i.invoice_id = $2::uuid`,
+        [tenantUuid, invoiceId],
+      );
+      const row = res.rows[0];
+      if (!row) throw new Error(`INVOICE_NOT_FOUND: ${invoiceId}`);
+      return [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2">',
+        '  <UBLVersionID>2.1</UBLVersionID>',
+        '  <CustomizationID>TR1.2</CustomizationID>',
+        `  <ProfileID>${row.document_type === 'E_FATURA' ? 'TICARIFATURA' : 'EARSIVFATURA'}</ProfileID>`,
+        `  <ID>${escapeXml(row.gib_invoice_number)}</ID>`,
+        `  <UUID>${escapeXml(row.gib_ettn_uuid)}</UUID>`,
+        `  <IssueDate>${escapeXml(row.business_date)}</IssueDate>`,
+        '  <AccountingSupplierParty>',
+        `    <VKN>${escapeXml(row.vkn_tax_number)}</VKN>`,
+        `    <LegalTitle>${escapeXml(row.legal_title)}</LegalTitle>`,
+        `    <Property>${escapeXml(row.campus_name)}</Property>`,
+        '  </AccountingSupplierParty>',
+        '</Invoice>',
+      ].join('\n');
+    });
+  }
+
+  /**
+   * Processes queued outbound guest messages using the supplied transport (or DRY_RUN_LOGGED when offline).
+   */
+  public async dispatchPendingOutboxBatch(
+    tenantId: string,
+    transport?: ExternalMessageTransport,
+    limit = 25,
+  ): Promise<{ readonly processed: number; readonly sent: number; readonly dryRun: number; readonly failed: number }> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const pending = await client.query<{
+        message_id: string;
+        channel_type: string;
+        rendered_subject: string | null;
+        rendered_body: string | null;
+        email_address: string | null;
+        mobile_phone_e164: string | null;
+      }>(
+        `SELECT m.message_id, m.channel_type, m.rendered_subject, m.rendered_body,
+                p.email_address, p.mobile_phone_e164
+         FROM public.outbound_iys_message_dispatch_log m
+         LEFT JOIN public.golden_profile p ON p.profile_id = m.recipient_profile_id
+         WHERE m.tenant_id = $1::uuid AND m.delivery_status = 'QUEUED'
+         ORDER BY m.dispatched_at ASC
+         LIMIT $2`,
+        [tenantUuid, Math.min(Math.max(1, limit), 100)],
+      );
+
+      let sent = 0;
+      let dryRun = 0;
+      let failed = 0;
+
+      for (const row of pending.rows) {
+        if (!transport) {
+          await client.query(
+            `UPDATE public.outbound_iys_message_dispatch_log
+             SET delivery_status = 'DRY_RUN_LOGGED'
+             WHERE tenant_id = $1::uuid AND message_id = $2::uuid`,
+            [tenantUuid, row.message_id],
+          );
+          dryRun += 1;
+          continue;
+        }
+        const out = await transport.send({
+          messageId: row.message_id,
+          channelType: row.channel_type,
+          recipientEmail: row.email_address,
+          recipientPhone: row.mobile_phone_e164,
+          subject: row.rendered_subject ?? '',
+          body: row.rendered_body ?? '',
+        });
+        await client.query(
+          `UPDATE public.outbound_iys_message_dispatch_log
+           SET delivery_status = $3
+           WHERE tenant_id = $1::uuid AND message_id = $2::uuid`,
+          [tenantUuid, row.message_id, out.ok ? 'SENT' : 'FAILED'],
+        );
+        if (out.ok) sent += 1;
+        else failed += 1;
+      }
+
+      return { processed: pending.rows.length, sent, dryRun, failed };
+    });
+  }
+
+  /**
+   * Stores a guest document / scan to Cloud Blob (if BLOB_READ_WRITE_TOKEN or BLOB_ENDPOINT_URL is set)
+   * or falls back cleanly to local folder (`LOCAL_BLOB_STORAGE_DIR` or `./data/uploads`).
+   */
+  public async uploadGuestAttachment(
+    tenantId: string,
+    input: {
+      readonly reservationId?: string | null;
+      readonly profileId?: string | null;
+      readonly documentType?: string;
+      readonly fileName: string;
+      readonly mimeType?: string;
+      readonly contentBase64: string;
+      readonly signedByGuest?: boolean;
+    },
+  ): Promise<{
+    readonly attachment_id: string;
+    readonly document_type: string;
+    readonly file_name: string;
+    readonly mime_type: string;
+    readonly storage_uri: string;
+    readonly storage_backend: 'CLOUD_BLOB' | 'LOCAL_FOLDER';
+    readonly sha256_checksum: string;
+    readonly uploaded_at: string;
+  }> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const rawB64 = input.contentBase64.replace(/^data:[^;]+;base64,/, '').trim();
+    const buf = Buffer.from(rawB64, 'base64');
+    if (buf.length === 0) throw new Error('EMPTY_ATTACHMENT_CONTENT');
+    if (buf.length > 15 * 1024 * 1024) throw new Error('ATTACHMENT_EXCEEDS_15MB_LIMIT');
+
+    const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+    const safeName = (input.fileName || 'document.bin').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+    const attachmentId = crypto.randomUUID();
+    const objectKey = `${tenantUuid}/${attachmentId}_${safeName}`;
+    const mime = (input.mimeType || 'application/octet-stream').slice(0, 64);
+    const docType = (input.documentType || 'PASSPORT_SCAN').trim().toUpperCase().slice(0, 32);
+
+    const blobToken = (process.env['BLOB_READ_WRITE_TOKEN'] || process.env['BLOB_API_TOKEN'] || '').trim();
+    const blobEndpoint = (process.env['BLOB_ENDPOINT_URL'] || 'https://blob.vercel-storage.com').replace(/\/+$/, '');
+
+    let storageUri: string;
+    let storageBackend: 'CLOUD_BLOB' | 'LOCAL_FOLDER';
+
+    if (blobToken) {
+      const putUrl = `${blobEndpoint}/${encodeURIComponent(objectKey)}`;
+      const putRes = await fetch(putUrl, {
+        method: 'PUT',
+        headers: {
+          authorization: `Bearer ${blobToken}`,
+          'content-type': mime,
+          'x-api-version': '7',
+        },
+        body: new Uint8Array(buf),
+      });
+      if (!putRes.ok) {
+        throw new Error(`BLOB_UPLOAD_FAILED: HTTP ${putRes.status}`);
+      }
+      const putJson = (await putRes.json().catch(() => ({}))) as { url?: string };
+      storageUri = putJson.url || putUrl;
+      storageBackend = 'CLOUD_BLOB';
+    } else {
+      const baseDir = process.env['LOCAL_BLOB_STORAGE_DIR']
+        ? path.resolve(process.env['LOCAL_BLOB_STORAGE_DIR'])
+        : path.resolve(process.cwd(), 'data', 'uploads');
+      const fullPath = path.join(baseDir, tenantUuid, `${attachmentId}_${safeName}`);
+      await fs.mkdir(path.dirname(fullPath), { recursive: true });
+      await fs.writeFile(fullPath, buf);
+      storageUri = `local://${tenantUuid}/${attachmentId}_${safeName}`;
+      storageBackend = 'LOCAL_FOLDER';
+    }
+
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const ins = await client.query<{
+        attachment_id: string;
+        document_type: string;
+        file_name: string;
+        mime_type: string;
+        storage_uri: string;
+        sha256_checksum: string;
+        uploaded_at: string;
+      }>(
+        `INSERT INTO public.guest_document_attachment (
+           attachment_id, tenant_id, profile_id, reservation_id, document_type,
+           file_name, mime_type, storage_uri, sha256_checksum, signed_by_guest
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5,
+           $6, $7, $8, $9, $10
+         )
+         RETURNING attachment_id, document_type, file_name, mime_type,
+                   storage_uri, TRIM(sha256_checksum) AS sha256_checksum, uploaded_at::text`,
+        [
+          attachmentId,
+          tenantUuid,
+          input.profileId || null,
+          input.reservationId || null,
+          docType,
+          safeName,
+          mime,
+          storageUri,
+          sha256,
+          Boolean(input.signedByGuest),
+        ],
+      );
+      return { ...ins.rows[0]!, storage_backend: storageBackend };
+    });
+  }
+
+  public async readGuestAttachmentBinary(
+    tenantId: string,
+    attachmentId: string,
+  ): Promise<{ readonly fileName: string; readonly mimeType: string; readonly buffer: Buffer }> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const meta = await this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const res = await client.query<{ file_name: string; mime_type: string; storage_uri: string }>(
+        `SELECT file_name, mime_type, storage_uri
+         FROM public.guest_document_attachment
+         WHERE tenant_id = $1::uuid AND attachment_id = $2::uuid`,
+        [tenantUuid, attachmentId],
+      );
+      return res.rows[0] ?? null;
+    });
+    if (!meta) throw new Error(`ATTACHMENT_NOT_FOUND: ${attachmentId}`);
+
+    if (meta.storage_uri.startsWith('local://')) {
+      const relPath = meta.storage_uri.slice('local://'.length);
+      const baseDir = process.env['LOCAL_BLOB_STORAGE_DIR']
+        ? path.resolve(process.env['LOCAL_BLOB_STORAGE_DIR'])
+        : path.resolve(process.cwd(), 'data', 'uploads');
+      const fullPath = path.resolve(baseDir, relPath);
+      if (!fullPath.startsWith(baseDir)) throw new Error('INVALID_ATTACHMENT_PATH');
+      const buffer = await fs.readFile(fullPath);
+      return { fileName: meta.file_name, mimeType: meta.mime_type, buffer };
+    }
+
+    const blobToken = (process.env['BLOB_READ_WRITE_TOKEN'] || process.env['BLOB_API_TOKEN'] || '').trim();
+    const res = await fetch(meta.storage_uri, {
+      headers: blobToken ? { authorization: `Bearer ${blobToken}` } : {},
+    });
+    if (!res.ok) throw new Error(`BLOB_DOWNLOAD_FAILED: HTTP ${res.status}`);
+    const buffer = Buffer.from(await res.arrayBuffer());
+    return { fileName: meta.file_name, mimeType: meta.mime_type, buffer };
+  }
+}

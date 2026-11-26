@@ -21,6 +21,8 @@ import {
   CanonicalGuestExperienceHkRepository,
   CanonicalEngineeringSpaWellnessRepository,
   CanonicalHrSecurityB2bRepository,
+  FacilityTopologyRepository,
+  DynamicDomainTableRepository,
 } from '@panoptesh/db';
 
 export interface CanonicalRepositoryBundle {
@@ -36,6 +38,8 @@ export interface CanonicalRepositoryBundle {
   readonly guestExperienceHk: CanonicalGuestExperienceHkRepository;
   readonly engineeringSpaWellness: CanonicalEngineeringSpaWellnessRepository;
   readonly hrSecurityB2b: CanonicalHrSecurityB2bRepository;
+  readonly facilityTopology: FacilityTopologyRepository;
+  readonly dynamicDomain: DynamicDomainTableRepository;
 }
 
 export function createCanonicalRepositoryBundle(
@@ -54,5 +58,7 @@ export function createCanonicalRepositoryBundle(
     guestExperienceHk: new CanonicalGuestExperienceHkRepository(driver),
     engineeringSpaWellness: new CanonicalEngineeringSpaWellnessRepository(driver),
     hrSecurityB2b: new CanonicalHrSecurityB2bRepository(driver),
+    facilityTopology: new FacilityTopologyRepository(driver),
+    dynamicDomain: new DynamicDomainTableRepository(driver),
   };
 }

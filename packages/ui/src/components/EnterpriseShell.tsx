@@ -250,10 +250,10 @@ export const EightStepWaterfallCard: FC<EightStepWaterfallCardProps> = ({
     explicitWaterfall ??
     computeEightStepHospitalityWaterfall(
       input ?? {
-        baseContractRate: Money.from('5000.00', 'TRY'),
-        earlyBirdDiscountPercent: new Decimal('0.10'),
-        campaignDiscountPercent: new Decimal('0.05'),
-        stayDate: '2026-06-15',
+        baseContractRate: Money.from('0.00', 'TRY'),
+        earlyBirdDiscountPercent: new Decimal('0.00'),
+        campaignDiscountPercent: new Decimal('0.00'),
+        stayDate: new Date().toISOString().slice(0, 10),
         kdvRate: new Decimal('0.10'),
       },
     );

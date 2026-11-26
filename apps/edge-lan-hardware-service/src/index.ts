@@ -2351,7 +2351,7 @@ export async function startEdgeLanHardwareDaemon(
             plate: typeof ea.plate === 'string' ? ea.plate : rawPlate,
             guestName: typeof ea.guestName === 'string' ? ea.guestName : 'Beklenen Misafir',
             stayId: typeof ea.stayId === 'string' ? ea.stayId : 'STAY-102',
-            expectedDate: typeof ea.expectedDate === 'string' ? ea.expectedDate : '2026-11-20',
+            expectedDate: typeof ea.expectedDate === 'string' ? ea.expectedDate : new Date().toISOString().slice(0, 10),
             isVip: Boolean(ea.isVip),
           });
         }

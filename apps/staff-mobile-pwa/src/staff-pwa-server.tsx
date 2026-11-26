@@ -29,6 +29,9 @@ import {
 import {
   LivePostgresWriteThroughAdapter,
   getSharedPostgresPoolDriver,
+  FacilityTopologyRepository,
+  CoreHkAndCmmsRepository,
+  CorePmsOperationsRepository,
   toDeterministicUuid,
   ensureSisterAppBaselineTx,
   loadStaffPwaCanonicalStateAsync,
@@ -97,10 +100,10 @@ export interface StaffPwaServerOptions {
   onCrossAppMutation?: ((event: CrossAppMutationPayload) => void | Promise<void>) | undefined;
 }
 
-const STAFF_BUSINESS_DATE = '2026-11-12';
+const STAFF_BUSINESS_DATE = new Date().toISOString().slice(0, 10);
 
 function toShortUnitNumberKey(roomLabel: string): string {
-  const trimmed = roomLabel.trim() || '101';
+  const trimmed = roomLabel.trim() || '';
   if (trimmed.length <= 16) return trimmed;
   return `U-${createHash('sha256').update(trimmed).digest('hex').slice(0, 12).toUpperCase()}`;
 }
@@ -257,7 +260,7 @@ async function persistMinibarPostTx(
     `INSERT INTO public.wms_depot_physical_lot (
        lot_id, tenant_id, seller_vkn_id, depot_id, sku_id, lot_allergen_mask,
        received_date, expiry_date_skt, qty_on_hand_stock_uom, lot_purchase_unit_cost
-     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '00000000000000', $6::date, '2026-12-31'::date, 250.0000, 15.0000)
+     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '00000000000000', $6::date, (CURRENT_DATE + INTERVAL '180 days')::date, 250.0000, 15.0000)
      ON CONFLICT (lot_id) DO NOTHING`,
     [lotUuid, baseline.tenantUuid, baseline.vknUuid, baseline.depotUuid, resolvedSkuId, STAFF_BUSINESS_DATE],
   );
@@ -320,15 +323,17 @@ async function persistPoolTelemetryTx(
   legionellaChecked: boolean,
   legionellaWorkOrder?: LiveCmmsWorkOrder,
 ): Promise<void> {
-  const tempNum = Number(String(reading.tempCelsius).replace(/[^0-9.-]/g, '').trim() || '38.5');
-  const phNum = Number(String(reading.phLevel).replace(/[^0-9.-]/g, '').trim() || '7.4');
-  const clNum = Number(String(reading.freeChlorinePpm).replace(/[^0-9.-]/g, '').trim() || '1.5');
+  const tempNum = Number(String(reading.tempCelsius).replace(/[^0-9.-]/g, '').trim() || '0.0');
+  const phNum = Number(String(reading.phLevel).replace(/[^0-9.-]/g, '').trim() || '0.0');
+  const clNum = Number(String(reading.freeChlorinePpm).replace(/[^0-9.-]/g, '').trim() || '0.0');
+  const combinedClNum = Number(String((reading as unknown as Record<string, unknown>)['combinedChlorinePpm'] ?? '0.0').replace(/[^0-9.-]/g, '').trim() || '0.0');
+  const orpMv = Math.round(Number(String((reading as unknown as Record<string, unknown>)['orpMv'] ?? '720').replace(/[^0-9.-]/g, '').trim() || '720'));
 
   await client.query(
     `INSERT INTO public.pool_thermal_water_quality_log (
        water_log_id, tenant_id, seller_vkn_id, basin_code, basin_regime_type,
-       water_temp_celsius, ph_value, free_chlorine_ppm, tested_by_user_id
-     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6::numeric(5,2), $7::numeric(4,2), $8::numeric(5,2), $9::uuid)`,
+       water_temp_celsius, ph_value, free_chlorine_ppm, combined_chlorine_ppm, orp_mv, tested_by_user_id
+     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6::numeric(5,2), $7::numeric(4,2), $8::numeric(5,2), $9::numeric(5,2), $10::integer, $11::uuid)`,
     [
       randomUUID(),
       baseline.tenantUuid,
@@ -338,6 +343,8 @@ async function persistPoolTelemetryTx(
       tempNum.toFixed(2),
       phNum.toFixed(2),
       clNum.toFixed(2),
+      combinedClNum.toFixed(2),
+      orpMv,
       baseline.staffUserUuid,
     ],
   );
@@ -365,7 +372,7 @@ async function persistValetDispatchTx(
       valetUuid,
       baseline.tenantUuid,
       baseline.resUuid,
-      ticket.plateNumber.slice(0, 20) || '34 VR 8812',
+      ticket.plateNumber.slice(0, 20) || '',
       ticket.status.slice(0, 24),
     ],
   );
@@ -411,7 +418,7 @@ async function persistPreventiveMaintenanceTx(
     `INSERT INTO public.wms_depot_physical_lot (
        lot_id, tenant_id, seller_vkn_id, depot_id, sku_id, lot_allergen_mask,
        received_date, expiry_date_skt, qty_on_hand_stock_uom, lot_purchase_unit_cost
-     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '00000000000000', $6::date, '2027-12-31'::date, 100.0000, 120.0000)
+     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '00000000000000', $6::date, (CURRENT_DATE + INTERVAL '365 days')::date, 100.0000, 120.0000)
      ON CONFLICT (lot_id) DO NOTHING`,
     [lotUuid, baseline.tenantUuid, baseline.vknUuid, baseline.depotUuid, resolvedSkuId, STAFF_BUSINESS_DATE],
   );
@@ -779,7 +786,7 @@ function renderStaffDocumentHtml(
         <span class="badge badge-green font-mono">HLC SYNC ONLINE</span>
       </div>
       <div class="shift-subtitle">
-        Narven Field Operations PWA · HLC Offline Sync Ready · Port :4102
+        Panoptesh Field Operations PWA · HLC Offline Sync Ready · Port :4102
       </div>
     </div>
     <div class="nav-links">
@@ -827,10 +834,10 @@ function renderStaffDocumentHtml(
           var descInput = form && form.querySelector('input[name="description"]');
           var staffInput = form && form.querySelector('input[name="reportedByStaffId"]');
 
-          var unitIdVal = (unitInput && unitInput.value) || cmmsBtn.getAttribute('data-unit-id') || 'Room 304 (Deluxe Thermal)';
+          var unitIdVal = (unitInput && unitInput.value) || cmmsBtn.getAttribute('data-unit-id') || 'Unassigned';
           var catVal = (catSelect && catSelect.value) || cmmsBtn.getAttribute('data-defect-category') || 'HVAC_GEOTHERMAL';
           var sevVal = (sevSelect && sevSelect.value) || cmmsBtn.getAttribute('data-severity') || 'URGENT';
-          var descVal = (descInput && descInput.value) || 'Geothermal fan-coil actuator leak & demirbas inspection required';
+          var descVal = (descInput && descInput.value) || '';
           var staffVal = (staffInput && staffInput.value) || 'SESSION_ACTOR';
 
           fetch('/api/staff/create-cmms-ticket', {
@@ -886,10 +893,10 @@ function renderStaffDocumentHtml(
           var taskSelect = pmForm && pmForm.querySelector('select[name="taskType"]');
           var skuInput = pmForm && pmForm.querySelector('input[name="sparePartSku"]');
 
-          var assetVal = (assetInput && assetInput.value) || pmBtn.getAttribute('data-asset-id') || 'ASSET-KALE-LOCK-304';
-          var unitZoneVal = (unitZoneInput && unitZoneInput.value) || pmBtn.getAttribute('data-unit-or-zone-id') || 'Room 304 (Deluxe Thermal)';
+          var assetVal = (assetInput && assetInput.value) || pmBtn.getAttribute('data-asset-id') || '';
+          var unitZoneVal = (unitZoneInput && unitZoneInput.value) || pmBtn.getAttribute('data-unit-or-zone-id') || 'Unassigned';
           var taskVal = (taskSelect && taskSelect.value) || pmBtn.getAttribute('data-task-type') || 'DEMIRBAS_INVENTORY_AUDIT';
-          var skuVal = (skuInput && skuInput.value) || pmBtn.getAttribute('data-spare-part-sku') || 'SPARE-CR123A-LITHIUM-PACK';
+          var skuVal = (skuInput && skuInput.value) || pmBtn.getAttribute('data-spare-part-sku') || '';
           var qtyVal = parseInt(String(pmBtn.getAttribute('data-spare-part-qty') || '1'), 10) || 1;
 
           fetch('/api/staff/log-preventive-maintenance', {
@@ -960,22 +967,66 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
   let pgHydratePromise: Promise<void> | null = null;
 
   async function ensureStaffHydratedFromPostgres(): Promise<void> {
-    if (!pgDriver || pgHydratedOnce) return;
+    if (!pgDriver) return;
     if (!pgHydratePromise) {
       pgHydratePromise = (async () => {
         const store = getLiveStaffMobileStore(tenantId);
-        const canonical = await loadStaffPwaCanonicalStateAsync(pgDriver, tenantId);
-        for (const u of canonical.units) {
-          const match = store.roomTurnovers.find(
-            (r) =>
-              toShortUnitNumberKey(r.roomNumber) === u.unitNumber ||
-              r.roomNumber === u.unitNumber ||
-              r.roomNumber.startsWith(u.unitNumber) ||
-              r.roomNumber.includes(u.unitNumber),
-          );
-          if (match) {
-            match.hkCondition = u.hkConditionStatus as StaffHkCondition;
+        const [canonical, topo, workOrders, staffSnap] = await Promise.all([
+          loadStaffPwaCanonicalStateAsync(pgDriver, tenantId).catch(() => ({ units: [], completedEffortCredits: 0 })),
+          new FacilityTopologyRepository(pgDriver).getFullTopologySnapshot(tenantId).catch(() => null),
+          new CoreHkAndCmmsRepository(pgDriver).listWorkOrders(tenantId, 100).catch(() => []),
+          new CorePmsOperationsRepository(pgDriver).getStaffPwaLiveSnapshot(tenantId).catch(() => null),
+        ]);
+        if (staffSnap) {
+          (store as unknown as Record<string, unknown>)['livePgStaffSnapshot'] = staffSnap;
+          if (staffSnap.valetVehicles.length > 0) {
+            store.valetTickets = staffSnap.valetVehicles.map((v) => ({
+              ticketId: v.valet_ticket_id,
+              plateNumber: v.license_plate,
+              guestName: `Bay ${v.parking_bay_code} · Hook #${v.key_safe_hook_no}`,
+              parkingZone: v.parking_bay_code,
+              status: (v.valet_status || 'PARKED') as 'PARKED' | 'RETRIEVAL_REQUESTED' | 'DELIVERED',
+              evChargingKwh: v.ev_kwh_delivered,
+            }));
           }
+        }
+        if (topo && topo.units.length > 0) {
+          store.roomTurnovers = topo.units.map((u) => ({
+            unitId: u.unit_id,
+            roomNumber: `${u.block_name} · ${u.unit_number}`,
+            foStatus: u.fo_occupancy_status || 'VACANT',
+            hkCondition: (u.hk_condition_status || 'INSPECTED') as StaffHkCondition,
+            assignedMaidId: 'UNASSIGNED',
+            effortCredits: 1.0,
+            isLockOffVilla: false,
+            vipArrivalToday: false,
+          }));
+        } else {
+          for (const u of canonical.units) {
+            const match = store.roomTurnovers.find(
+              (r) =>
+                toShortUnitNumberKey(r.roomNumber) === u.unitNumber ||
+                r.roomNumber === u.unitNumber ||
+                r.roomNumber.startsWith(u.unitNumber) ||
+                r.roomNumber.includes(u.unitNumber),
+            );
+            if (match) {
+              match.hkCondition = u.hkConditionStatus as StaffHkCondition;
+            }
+          }
+        }
+        if (workOrders.length > 0) {
+          store.cmmsWorkOrders = workOrders.map((w) => ({
+            workOrderId: w.wo_id,
+            unitId: w.unit_id || '',
+            roomNumber: w.unit_number ? `${w.block_name || ''} · ${w.unit_number}`.trim() : 'CAMPUS',
+            defectCategory: w.asset_qr_code || 'MAINTENANCE',
+            severity: w.hold_classification === 'OOO' ? 'OOO_BLOCKING' : w.wo_priority,
+            description: w.issue_description || w.asset_qr_code || 'Work order',
+            reportedByStaffId: 'POSTGRES_CMMS',
+            status: w.wo_status,
+            createdAtIso: w.completed_at || new Date().toISOString(),
+          }));
         }
         store.completedEffortCredits = canonical.completedEffortCredits;
         pgHydratedOnce = true;
@@ -1003,7 +1054,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
     const readingId = String(
       body['readingId'] || `POOL-READ-${Date.now().toString(36).toUpperCase()}`,
     );
-    const poolId = String(body['poolId'] || body['loopId'] || 'POOL-THERMAL-MAIN');
+    const poolId = String(body['poolId'] || body['loopId'] || '');
     const poolName = String(
       body['poolName'] ||
         body['location'] ||
@@ -1014,7 +1065,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
     );
     const freeChlorineMgL = String(body['freeChlorineMgL'] ?? freeChlorinePpm);
     const phLevel = String(body['phLevel'] ?? body['ph'] ?? '7.40');
-    const tempCelsius = String(body['tempCelsius'] ?? body['temp'] ?? '38.5');
+    const tempCelsius = String(body['tempCelsius'] ?? body['temp'] ?? '0.0');
     const hotWaterTempCandidate =
       body['hotWaterReturnTempCelsius'] ??
       body['geothermalTempCelsius'] ??
@@ -1022,9 +1073,9 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
       body['hotWaterTempCelsius'];
 
     // Ministry of Health compliance check: pH 6.5..7.8, Free Cl 1.0..3.0
-    const phDec = new Decimal(String(phLevel).replace(/[^0-9.-]/g, '').trim() || '7.40');
-    const clDec = new Decimal(String(freeChlorinePpm).replace(/[^0-9.-]/g, '').trim() || '1.50');
-    const tempDec = new Decimal(String(tempCelsius).replace(/[^0-9.-]/g, '').trim() || '38.5');
+    const phDec = new Decimal(String(phLevel).replace(/[^0-9.-]/g, '').trim() || '0.00');
+    const clDec = new Decimal(String(freeChlorinePpm).replace(/[^0-9.-]/g, '').trim() || '0.00');
+    const tempDec = new Decimal(String(tempCelsius).replace(/[^0-9.-]/g, '').trim() || '0.0');
 
     const mohChemistryCompliant =
       phDec.greaterThanOrEqualTo(new Decimal('6.5')) &&
@@ -1528,7 +1579,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
 
           if (mType === 'HK_STAGE_TRANSITION' || mType === 'HK_ROOM_STATUS') {
             const roomNumber = String(
-              p['roomNumber'] || p['unitId'] || p['room'] || 'Room 304 (Deluxe Thermal)',
+              p['roomNumber'] || p['unitId'] || p['room'] || 'Unassigned',
             );
             const rawCond = String(
               p['newCondition'] || p['hkCondition'] || p['stage'] || 'INSPECTED',
@@ -1569,7 +1620,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
                   }
                 : {
                     roomNumber,
-                    blockCode: String(p['blockCode'] || 'BLOCK-B2'),
+                    blockCode: String(p['blockCode'] || ''),
                     hkCondition: mappedCond,
                     assignedMaidId: mutation.actorId,
                     linenKitScanned: p['linenKitScanned'] !== false,
@@ -1595,12 +1646,12 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
 
           if (mType === 'MINIBAR_CONSUMPTION' || mType === 'MINIBAR_CHARGE') {
             const rawAmt = String(
-              p['amountTryFormatted'] || p['totalTryFormatted'] || p['amountTry'] || '45.00',
+              p['amountTryFormatted'] || p['totalTryFormatted'] || p['amountTry'] || '0.00',
             );
             const posting: LiveMinibarPosting = {
               postingId: String(p['postingId'] || `MB-SYNC-${mutation.id}`),
-              roomNumber: String(p['roomNumber'] || p['room'] || 'Room 304 (Deluxe Thermal)'),
-              itemCode: String(p['itemCode'] || p['sku'] || 'MB-WATER'),
+              roomNumber: String(p['roomNumber'] || p['room'] || 'Unassigned'),
+              itemCode: String(p['itemCode'] || p['sku'] || ''),
               amountTryFormatted: rawAmt.toUpperCase().includes('TRY') ? rawAmt : `${rawAmt} TRY`,
             };
             store.minibarPostings.push(posting);
@@ -1674,8 +1725,8 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
                 : 'HVAC_GEOTHERMAL';
             const wo: LiveCmmsWorkOrder = {
               workOrderId: woId,
-              unitId: String(p['unitId'] || p['roomNumber'] || 'UNIT-304'),
-              roomNumber: String(p['roomNumber'] || p['unitId'] || 'Room 304 (Deluxe Thermal)'),
+              unitId: String(p['unitId'] || p['roomNumber'] || ''),
+              roomNumber: String(p['roomNumber'] || p['unitId'] || 'Unassigned'),
               defectCategory: cat,
               severity: sev,
               description: String(p['description'] || `${mType} synced from staff PWA`),
@@ -1708,7 +1759,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
                 : 'RETRIEVING';
             const ticket: LiveValetTicket = {
               ticketId: tId,
-              plateNumber: String(p['plateNumber'] || '34 VR 8812'),
+              plateNumber: String(p['plateNumber'] || ''),
               status: vStatus,
             };
             const existingTIdx = store.valetTickets.findIndex((t) => t.ticketId === tId);
@@ -1902,7 +1953,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         } else {
           room = {
             roomNumber,
-            blockCode: String(body['blockCode'] || 'BLOCK-B2'),
+            blockCode: String(body['blockCode'] || ''),
             hkCondition,
             assignedMaidId: assignedMaidId ?? authenticatedActor?.id ?? 'UNASSIGNED',
             linenKitScanned: linenKitScanned ?? true,
@@ -1990,10 +2041,10 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           body['postingId'] || `MB-POST-${Date.now().toString(36).toUpperCase()}`,
         );
         const roomNumber = String(
-          body['roomNumber'] || body['room'] || 'Room 304 (Deluxe Thermal)',
+          body['roomNumber'] || body['room'] || 'Unassigned',
         );
         const itemCode = String(
-          body['itemCode'] || body['sku'] || body['itemName'] || body['item'] || 'MB-WATER',
+          body['itemCode'] || body['sku'] || body['itemName'] || body['item'] || '',
         );
         const itemName = String(body['itemName'] || body['item'] || itemCode);
         const quantity =
@@ -2005,13 +2056,13 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             body['totalTryFormatted'] ||
             body['amountTry'] ||
             body['amount'] ||
-            '45.00 TRY',
+            '0.00 TRY',
         );
         const amountTryFormatted = rawAmount.toUpperCase().includes('TRY')
           ? rawAmount
           : `${rawAmount} TRY`;
         const totalTryFormatted = String(body['totalTryFormatted'] || amountTryFormatted);
-        const folioId = String(body['folioId'] || 'FOL-104');
+        const folioId = String(body['folioId'] || '');
 
         const posting: LiveMinibarPosting = {
           postingId,
@@ -2151,7 +2202,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         ).toUpperCase() as StaffValetStatus;
         const newStatus = String(body['newStatus'] || status);
         const guestName = String(body['guestName'] || 'UNSPECIFIED_GUEST');
-        const roomNumber = String(body['roomNumber'] || '304');
+        const roomNumber = String(body['roomNumber'] || '');
 
         const existingIdx = store.valetTickets.findIndex((v) => v.ticketId === ticketId);
         const ticket: LiveValetTicket =
@@ -2302,7 +2353,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const logId = String(
           body['logId'] || `PM-LOG-${Date.now().toString(36).toUpperCase()}`,
         );
-        const assetId = String(body['assetId'] || 'ASSET-KALE-LOCK-304');
+        const assetId = String(body['assetId'] || '');
         const unitOrZoneId = String(
           body['unitOrZoneId'] ||
             body['unitId'] ||
@@ -2319,7 +2370,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             ? rawTaskType
             : 'DEMIRBAS_INVENTORY_AUDIT';
         const sparePartSku = String(
-          body['sparePartSku'] || 'SPARE-CR123A-LITHIUM-PACK',
+          body['sparePartSku'] || '',
         );
         const sparePartQtyUsed =
           typeof body['sparePartQtyUsed'] === 'number'
@@ -2425,9 +2476,70 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         if (!(await requireStaffSsrAuth())) return;
         const isPoolPlantView = pathname === '/pool-plant';
         const store = getLiveStaffMobileStore(tenantId);
+        const pgStaffSnap = (store as unknown as Record<string, unknown>)['livePgStaffSnapshot'] as
+          | {
+              valetVehicles?: readonly {
+                valet_ticket_id: string;
+                license_plate: string;
+                parking_bay_code: string;
+                key_safe_hook_no: number;
+                ev_kwh_delivered: string;
+                valet_status: string;
+              }[];
+              poolLogs?: readonly {
+                basin_code: string;
+                basin_regime_type: string;
+                water_temp_celsius: string;
+                ph_value: string;
+                free_chlorine_ppm: string | null;
+                combined_chlorine_ppm: string;
+                orp_mv: number;
+              }[];
+            }
+          | undefined;
+        const liveValetVehicles = (pgStaffSnap?.valetVehicles ?? []).map((v) => ({
+          ticketId: v.valet_ticket_id,
+          ticketCode: v.valet_ticket_id.slice(0, 12).toUpperCase(),
+          licensePlate: v.license_plate,
+          guestName: `Bay ${v.parking_bay_code} · Hook #${v.key_safe_hook_no}`,
+          vehicleModel: v.valet_status,
+          parkingBay: v.parking_bay_code,
+          status: (v.valet_status === 'RETRIEVAL_REQUESTED' || v.valet_status === 'DELIVERED' ? v.valet_status : 'PARKED') as 'PARKED' | 'RETRIEVAL_REQUESTED' | 'DELIVERED',
+          evChargingKwh: v.ev_kwh_delivered,
+        }));
+        const firstPool = pgStaffSnap?.poolLogs?.[0];
+        const livePoolSensors = firstPool
+          ? {
+              freeChlorinePpm: Number(firstPool.free_chlorine_ppm ?? 0).toFixed(2),
+              combinedChlorinePpm: Number(firstPool.combined_chlorine_ppm ?? 0).toFixed(2),
+              phValue: Number(firstPool.ph_value ?? 0).toFixed(2),
+              orpMv: String(firstPool.orp_mv ?? 0),
+              tempCelsius: Number(firstPool.water_temp_celsius ?? 0).toFixed(1),
+              backwashInterlockActive: Number(firstPool.free_chlorine_ppm ?? 0) < 1.0 || Number(firstPool.free_chlorine_ppm ?? 0) > 3.0,
+            }
+          : undefined;
+        const livePoolCircuits = (pgStaffSnap?.poolLogs ?? []).map((p) => {
+          const cl = Number(p.free_chlorine_ppm ?? 0);
+          const ph = Number(p.ph_value ?? 0);
+          return {
+            poolId: p.basin_code,
+            poolName: `${p.basin_code} (${p.basin_regime_type})`,
+            loopCode: p.basin_regime_type,
+            freeChlorinePpm: cl.toFixed(2),
+            phLevel: ph.toFixed(2),
+            tempCelsius: Number(p.water_temp_celsius ?? 0).toFixed(1),
+            orpMv: String(p.orp_mv ?? 0),
+            statutoryBandCl: '1.0–3.0 ppm',
+            statutoryBandPh: '7.2–7.6',
+            compliant: cl >= 1.0 && cl <= 3.0 && ph >= 7.2 && ph <= 7.6,
+          };
+        });
         const valetVNode = h(ValetAndPoolPlantScreen, {
           tenantId,
           liveState: store,
+          valetVehicles: liveValetVehicles,
+          ...(livePoolSensors ? { poolSensors: livePoolSensors } : {}),
+          poolCircuits: livePoolCircuits,
           activeView: isPoolPlantView ? 'pool-plant' : 'valet',
         });
 
@@ -2467,19 +2579,19 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             <form action="/api/staff/pool-telemetry" method="POST" data-rpc-form="true">
               <div class="form-group">
                 <label for="poolId">Pool ID</label>
-                <input id="poolId" name="poolId" value="POOL-THERMAL-MAIN" />
+                <input id="poolId" name="poolId" value="" placeholder="Pool ID" />
               </div>
               <div class="form-group">
                 <label for="freeChlorinePpm">Free Chlorine (PPM, Safe: 1.0–3.0)</label>
-                <input id="freeChlorinePpm" name="freeChlorinePpm" value="1.85" />
+                <input id="freeChlorinePpm" name="freeChlorinePpm" value="" placeholder="Free Cl ppm" />
               </div>
               <div class="form-group">
                 <label for="phLevel">pH Level (Safe: 6.5–7.8)</label>
-                <input id="phLevel" name="phLevel" value="7.30" />
+                <input id="phLevel" name="phLevel" value="" placeholder="pH" />
               </div>
               <div class="form-group">
                 <label for="tempCelsius">Temperature (°C)</label>
-                <input id="tempCelsius" name="tempCelsius" value="39.0" />
+                <input id="tempCelsius" name="tempCelsius" value="" placeholder="Temp °C" />
               </div>
               <button type="submit" class="btn-submit">Log Sensor Reading</button>
             </form>
@@ -2512,7 +2624,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         if (!(await requireStaffSsrAuth())) return;
         const store = getLiveStaffMobileStore(tenantId);
         const maintVNode = h(MaidRoomTurnoverScreen, {
-          roomNumber: store.roomTurnovers[0]?.roomNumber ?? 'Room 304 (Deluxe Thermal)',
+          roomNumber: store.roomTurnovers[0]?.roomNumber ?? 'Unassigned',
           status: 'CLEAN_STARTED',
           tenantId,
           liveState: store,
@@ -2523,11 +2635,11 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             <form action="/api/staff/create-cmms-ticket" method="POST" data-rpc-form="true">
               <div class="form-group">
                 <label for="maintRoom">Room / Asset</label>
-                <input id="maintRoom" name="roomNumber" value="Room 304" required />
+                <input id="maintRoom" name="roomNumber" value="" placeholder="Room / Asset" required />
               </div>
               <div class="form-group">
                 <label for="maintIssue">Issue Description</label>
-                <input id="maintIssue" name="issueDescription" value="Thermal valve inspection" required />
+                <input id="maintIssue" name="issueDescription" value="" placeholder="Issue Description" required />
               </div>
               <button type="submit" class="btn-submit">Dispatch CMMS Maintenance Work Order</button>
             </form>
@@ -2537,11 +2649,11 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             <form action="/api/staff/log-preventive-maintenance" method="POST" data-rpc-form="true">
               <div class="form-group">
                 <label for="pmAsset">Asset Code</label>
-                <input id="pmAsset" name="assetCode" value="THERMAL-PUMP-01" required />
+                <input id="pmAsset" name="assetCode" value="" placeholder="Asset Code" required />
               </div>
               <div class="form-group">
                 <label for="pmPart">Spare Part SKU</label>
-                <input id="pmPart" name="sparePartSku" value="VALVE-SEAL-DN40" required />
+                <input id="pmPart" name="sparePartSku" value="" placeholder="Spare Part SKU" required />
               </div>
               <button type="submit" class="btn-submit">Log Preventive Maintenance &amp; Deduct Spare Part</button>
             </form>
@@ -2562,9 +2674,49 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
       if ((pathname === '/' || pathname === '/hk') && method === 'GET') {
         if (!(await requireStaffSsrAuth())) return;
         const store = getLiveStaffMobileStore(tenantId);
+        const pgStaffSnap = (store as unknown as Record<string, unknown>)['livePgStaffSnapshot'] as
+          | {
+              minibarSkus?: readonly {
+                plu_code: string;
+                item_name_tr: string;
+                sale_price_try: string;
+                tax_type_code: string;
+              }[];
+            }
+          | undefined;
+        const liveTurnoverRooms = store.roomTurnovers.map((r) => {
+          const hkCond = (r.hkCondition || 'DIRTY') as StaffHkCondition;
+          const nextCond: StaffHkCondition =
+            hkCond === 'DIRTY' ? 'CLEANING_IN_PROGRESS' : hkCond === 'CLEANING_IN_PROGRESS' ? 'CLEAN' : 'INSPECTED';
+          const parts = r.roomNumber.split('·').map((s) => s.trim());
+          return {
+            unitCode: parts[parts.length - 1] || r.roomNumber,
+            roomNumber: r.roomNumber,
+            unitType: r.foStatus || 'VACANT',
+            blockCode: parts.length > 1 ? parts[0]! : 'MAIN',
+            hkCondition: hkCond,
+            foStatus: (r.foStatus === 'DUE_IN' || r.foStatus === 'CHECKED_OUT' || r.foStatus === 'OCCUPIED_STAYOVER' ? r.foStatus : 'VACANT') as 'DUE_IN' | 'VACANT' | 'CHECKED_OUT' | 'OCCUPIED_STAYOVER',
+            guestEta: '—',
+            effortCredits: String(r.effortCredits ?? 1.0),
+            isLockOffVilla: Boolean(r.isLockOffVilla),
+            nextCondition: nextCond,
+            nextStageLabel: `Mark ${nextCond}`,
+          };
+        });
+        const liveMinibarItems = (pgStaffSnap?.minibarSkus ?? []).map((m) => ({
+          itemCode: m.plu_code,
+          sku: m.plu_code,
+          name: m.item_name_tr,
+          count: 0,
+          itemPriceTry: Number(m.sale_price_try || 0).toFixed(2),
+          priceTry: Number(m.sale_price_try || 0).toFixed(2),
+          category: 'MINIBAR',
+        }));
         const hkVNode = h(MaidRoomTurnoverScreen, {
-          roomNumber: store.roomTurnovers[0]?.roomNumber ?? 'Room 304 (Deluxe Thermal)',
+          roomNumber: store.roomTurnovers[0]?.roomNumber ?? 'Unassigned',
           status: 'CLEAN_STARTED',
+          turnoverRooms: liveTurnoverRooms,
+          minibarItems: liveMinibarItems,
           tenantId,
           liveState: store,
         });
@@ -2604,20 +2756,26 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             <form action="/api/staff/minibar-post" method="POST" data-rpc-form="true">
               <div class="form-group">
                 <label for="mbRoomNumber">Room</label>
-                <input id="mbRoomNumber" name="roomNumber" value="Room 304 (Deluxe Thermal)" />
+                <input id="mbRoomNumber" name="roomNumber" value="" placeholder="Room Number" />
               </div>
               <div class="form-group">
                 <label for="itemCode">Minibar Item</label>
                 <select id="itemCode" name="itemCode">
-                  <option value="MB-WATER">Doğal Kaynak Suyu 0.5L (35 TRY)</option>
-                  <option value="MB-SODA">Kızılay Maden Suyu (45 TRY)</option>
-                  <option value="MB-NUTS">Karışık Kuruyemiş (120 TRY)</option>
-                  <option value="MB-CHOC">Artisan Çikolata (95 TRY)</option>
+                  ${
+                    liveMinibarItems.length > 0
+                      ? liveMinibarItems
+                          .map(
+                            (m) =>
+                              `<option value="${escapeHtml(m.itemCode)}">${escapeHtml(m.name)} (${escapeHtml(m.itemPriceTry)} TRY)</option>`,
+                          )
+                          .join('')
+                      : '<option value="">No Minibar SKUs in PostgreSQL (flag is_minibar_sku=true in PMS-01-CFG)</option>'
+                  }
                 </select>
               </div>
               <div class="form-group">
                 <label for="amountTryFormatted">Amount (TRY)</label>
-                <input id="amountTryFormatted" name="amountTryFormatted" value="45.00 TRY" />
+                <input id="amountTryFormatted" name="amountTryFormatted" value="" placeholder="Amount TRY" />
               </div>
               <button type="submit" class="btn-submit">+ Post Minibar Charge</button>
             </form>

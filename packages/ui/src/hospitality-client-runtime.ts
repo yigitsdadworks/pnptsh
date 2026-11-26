@@ -537,18 +537,20 @@ export function getHospitalityInteractiveClientScript(
 
   function openRoomModal(contextData, sourceEl) {
     var data = contextData || {};
-    var roomNumber = data.unitCode || data.roomNumber || data.unitId || '101';
+    var roomNumber = data.unitCode || data.roomNumber || data.unitId || '';
     var unitCode = roomNumber;
-    var guestName = data.guestName || 'Prof. Dr. İrem Çelik';
-    var resId = data.reservationId || data.pnr || 'RES-NRV-' + roomNumber;
+    var guestName = data.guestName || '';
+    var resId = data.reservationId || data.pnr || '';
     var reservationId = resId;
     var foStatus = data.foStatus || 'VACANT';
     var hkStatus = data.hkCondition || data.hkStatus || 'INSPECTED';
     var hkCondition = hkStatus;
 
-    var guestDisplay = String(guestName).indexOf(resId) !== -1
-      ? String(guestName)
-      : (String(guestName) + ' (' + resId + ')');
+    var guestDisplay = guestName
+      ? (resId && String(guestName).indexOf(resId) === -1
+          ? (String(guestName) + ' (' + resId + ')')
+          : String(guestName))
+      : (resId || '—');
 
     var bodyHtml = [
       '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;background:#0B1626;border:1px solid #213B5E;border-radius:6px;margin-bottom:14px;">',
@@ -646,7 +648,7 @@ export function getHospitalityInteractiveClientScript(
         var chargeBtn = modalCard.querySelector('[data-modal-action="room-open-folio-charge"]');
         if (chargeBtn) {
           chargeBtn.addEventListener('click', function() {
-            openFolioChargeModal({ roomNumber: unitCode, folioId: 'FOLIO-' + unitCode, guestName: guestName });
+            openFolioChargeModal({ roomNumber: unitCode, folioId: data.folioId || (unitCode ? 'FOLIO-' + unitCode : ''), guestName: guestName });
           });
         }
 
@@ -741,13 +743,13 @@ export function getHospitalityInteractiveClientScript(
           btn.addEventListener('click', function() {
             presetBtns.forEach(function(b) { b.classList.remove('selected'); });
             btn.classList.add('selected');
-            if (uidInput) uidInput.value = btn.getAttribute('data-preset-badge') || 'BADGE-GM-01';
+            if (uidInput) uidInput.value = btn.getAttribute('data-preset-badge') || '';
             if (pinInput) {
               pinInput.value = '';
               pinInput.focus();
             }
             if (roleInput) roleInput.value = btn.getAttribute('data-preset-role') || 'GENERAL_MANAGER';
-            if (actorInput) actorInput.value = btn.getAttribute('data-preset-actor') || 'ACTOR-GM-PORTAL-01';
+            if (actorInput) actorInput.value = btn.getAttribute('data-preset-actor') || '';
           });
         });
       },
@@ -793,14 +795,14 @@ export function getHospitalityInteractiveClientScript(
 
   function openFolioChargeModal(contextData) {
     var data = contextData || {};
-    var folioId = data.folioId || 'FOL-001';
-    var roomNumber = data.roomNumber || '101';
+    var folioId = data.folioId || '';
+    var roomNumber = data.roomNumber || '';
 
     var bodyHtml = [
       '<div class="panoptesh-modal-grid">',
       '  <div class="panoptesh-modal-field">',
       '    <label>Folio ID / Room</label>',
-      '    <input type="text" id="panoptesh-folio-id-input" data-testid="folio-modal-id-input" value="' + folioId + '" />',
+      '    <input type="text" id="panoptesh-folio-id-input" data-testid="folio-modal-id-input" value="' + folioId + '" placeholder="Folio ID" />',
       '  </div>',
       '  <div class="panoptesh-modal-field">',
       '    <label>Target Folio Window (1 Window = 1 VKN)</label>',
@@ -825,12 +827,12 @@ export function getHospitalityInteractiveClientScript(
       '  </div>',
       '  <div class="panoptesh-modal-field">',
       '    <label>Gross Amount (TRY)</label>',
-      '    <input type="text" id="panoptesh-folio-amount-input" data-testid="folio-modal-amount-input" value="1250.00" />',
+      '    <input type="text" id="panoptesh-folio-amount-input" data-testid="folio-modal-amount-input" value="' + String(data.amountTry || data.amount || '') + '" placeholder="0.00" />',
       '  </div>',
       '</div>',
       '<div class="panoptesh-modal-field">',
       '  <label>Charge Description</label>',
-      '  <input type="text" id="panoptesh-folio-desc-input" data-testid="folio-modal-desc-input" value="Private Family Bath &amp; Balneotherapy Package (' + roomNumber + ')" />',
+      '  <input type="text" id="panoptesh-folio-desc-input" data-testid="folio-modal-desc-input" value="' + String(data.description || '') + '" placeholder="Charge description" />',
       '</div>'
     ].join('\\n');
 
@@ -840,11 +842,24 @@ export function getHospitalityInteractiveClientScript(
       bodyHtml: bodyHtml,
       primaryLabel: 'Post Charge & Compute Waterfall',
       onConfirm: function(modalCard) {
-        var fId = (modalCard.querySelector('#panoptesh-folio-id-input') || {}).value || folioId;
+        var fId = ((modalCard.querySelector('#panoptesh-folio-id-input') || {}).value || folioId).trim();
         var winNo = (modalCard.querySelector('#panoptesh-folio-window-select') || {}).value || '1';
         var dept = (modalCard.querySelector('#panoptesh-folio-dept-select') || {}).value || 'THERMAL_SPA';
-        var amt = (modalCard.querySelector('#panoptesh-folio-amount-input') || {}).value || '1250.00';
-        var desc = (modalCard.querySelector('#panoptesh-folio-desc-input') || {}).value || 'Folio Charge';
+        var amt = ((modalCard.querySelector('#panoptesh-folio-amount-input') || {}).value || '').replace(/,/g, '').trim();
+        var desc = ((modalCard.querySelector('#panoptesh-folio-desc-input') || {}).value || '').trim();
+        var parsedAmt = parseFloat(amt);
+        if (!fId) {
+          toast('Folio ID Required', 'Enter a valid Folio ID or Room Number before posting.', 'error');
+          return;
+        }
+        if (isNaN(parsedAmt) || parsedAmt <= 0) {
+          toast('Invalid Charge Amount', 'Enter a positive gross amount in TRY (> 0.00).', 'error');
+          return;
+        }
+        if (!desc) {
+          toast('Description Required', 'Enter a clear charge description for the fiscal folio ledger.', 'error');
+          return;
+        }
 
         postJson('/api/screen-action', {
           screenCode: 'PMS-05',
@@ -853,7 +868,7 @@ export function getHospitalityInteractiveClientScript(
             folioId: fId,
             windowNumber: winNo,
             departmentCode: dept,
-            amountTry: amt,
+            amountTry: parsedAmt.toFixed(2),
             description: desc
           }
         }).then(function() {
@@ -887,9 +902,10 @@ export function getHospitalityInteractiveClientScript(
     var delta = parseInt(String(deltaDays || 0), 10) || 0;
     var raw = String(isoDateStr || liveTodayIso(0)).trim();
     var parts = raw.split('-');
-    var year = parseInt(parts[0] || '2026', 10) || 2026;
-    var month = (parseInt(parts[1] || '7', 10) || 7) - 1;
-    var day = parseInt(parts[2] || '14', 10) || 14;
+    var now = new Date();
+    var year = parseInt(parts[0] || '', 10) || now.getUTCFullYear();
+    var month = (parseInt(parts[1] || '', 10) || (now.getUTCMonth() + 1)) - 1;
+    var day = parseInt(parts[2] || '', 10) || now.getUTCDate();
     var utcMs = Date.UTC(year, month, day) + (delta * 86400000);
     var d = new Date(utcMs);
     var yyyy = String(d.getUTCFullYear());
@@ -906,15 +922,16 @@ export function getHospitalityInteractiveClientScript(
     var sParts = String(startIso || '').trim().split('-');
     var eParts = String(endIso || '').trim().split('-');
     if (sParts.length !== 3 || eParts.length !== 3) return 4;
+    var now = new Date();
     var sUtc = Date.UTC(
-      parseInt(sParts[0] || '2026', 10) || 2026,
-      (parseInt(sParts[1] || '7', 10) || 7) - 1,
-      parseInt(sParts[2] || '15', 10) || 15
+      parseInt(sParts[0] || '', 10) || now.getUTCFullYear(),
+      (parseInt(sParts[1] || '', 10) || (now.getUTCMonth() + 1)) - 1,
+      parseInt(sParts[2] || '', 10) || now.getUTCDate()
     );
     var eUtc = Date.UTC(
-      parseInt(eParts[0] || '2026', 10) || 2026,
-      (parseInt(eParts[1] || '7', 10) || 7) - 1,
-      parseInt(eParts[2] || '19', 10) || 19
+      parseInt(eParts[0] || '', 10) || now.getUTCFullYear(),
+      (parseInt(eParts[1] || '', 10) || (now.getUTCMonth() + 1)) - 1,
+      parseInt(eParts[2] || '', 10) || now.getUTCDate()
     );
     var diff = parseInt(String((eUtc - sUtc) / 86400000), 10);
     return diff > 0 ? diff : 1;
@@ -980,15 +997,15 @@ export function getHospitalityInteractiveClientScript(
         }
         if (bStartCol >= 0 && bStartCol < cols.length && bSpanCols > 0) {
           normalizedBookings.push({
-            resId: String(b.resId || b.reservationId || ('RES-' + unitCode)),
-            guestName: String(b.guestName || 'Registered Guest'),
+            resId: String(b.resId || b.reservationId || ''),
+            guestName: String(b.guestName || ''),
             checkInDate: String(b.checkInDate || liveTodayIso(0)),
             checkOutDate: String(b.checkOutDate || liveTodayIso(4)),
             startCol: bStartCol,
             spanCols: bSpanCols,
             statusClass: String(b.statusClass || 'status-confirmed'),
-            barLabel: String(b.barLabel || ((b.guestName || 'Guest') + ' · ' + (b.resId || b.reservationId || unitCode))),
-            metaLabel: String(b.metaLabel || '2A · Thermal FB+')
+            barLabel: String(b.barLabel || ((b.guestName || '') + (b.resId || b.reservationId ? ' · ' + (b.resId || b.reservationId) : ''))),
+            metaLabel: String(b.metaLabel || '')
           });
         }
       });
@@ -1106,7 +1123,7 @@ export function getHospitalityInteractiveClientScript(
     var unitCode = String(
       explicitUnitCode ||
       (typeof trEl.getAttribute === 'function' && trEl.getAttribute('data-unit-row')) ||
-      '101'
+      ''
     );
     var headerEls = document.querySelectorAll('.tape-timeline-table thead th[data-date], .tape-date-header-cell');
     var headerDates = [];
@@ -1264,22 +1281,23 @@ export function getHospitalityInteractiveClientScript(
     var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     var days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     var parts = String(isoDateStr || liveTodayIso(0)).split('-');
-    var year = parseInt(parts[0] || '2026', 10) || 2026;
-    var month = (parseInt(parts[1] || '7', 10) || 7) - 1;
-    var day = parseInt(parts[2] || '14', 10) || 14;
+    var now = new Date();
+    var year = parseInt(parts[0] || '', 10) || now.getUTCFullYear();
+    var month = (parseInt(parts[1] || '', 10) || (now.getUTCMonth() + 1)) - 1;
+    var day = parseInt(parts[2] || '', 10) || now.getUTCDate();
     var d = new Date(Date.UTC(year, month, day));
-    var mLabel = months[d.getUTCMonth()] || 'Jul';
+    var mLabel = months[d.getUTCMonth()] || '';
     var dNum = String(d.getUTCDate());
     if (dNum.length < 2) dNum = '0' + dNum;
-    var wLabel = days[d.getUTCDay()] || 'Tue';
+    var wLabel = days[d.getUTCDay()] || '';
     return mLabel + ' ' + dNum + ' ' + wLabel;
   }
 
   function moveTapeChartReservation(opts) {
     var options = opts || {};
-    var reservationId = String(options.reservationId || dragState.reservationId || 'RES-NRV-ARRIVAL-01');
-    var sourceUnitId = String(options.sourceUnitId || dragState.sourceUnitId || '101');
-    var targetUnitId = String(options.targetUnitId || '102');
+    var reservationId = String(options.reservationId || dragState.reservationId || '');
+    var sourceUnitId = String(options.sourceUnitId || dragState.sourceUnitId || '');
+    var targetUnitId = String(options.targetUnitId || '');
     var origCheckIn = String(options.origCheckInDate || dragState.checkInDate || liveTodayIso(0));
     var origCheckOut = String(options.origCheckOutDate || dragState.checkOutDate || liveTodayIso(4));
     var targetDropDate = String(options.targetDropDate || options.targetDate || options.dropDate || '').trim();
@@ -1410,8 +1428,8 @@ export function getHospitalityInteractiveClientScript(
   }
 
   function resizeTapeChartStay(reservationId, unitId, deltaDays) {
-    var resId = String(reservationId || 'RES-NRV-ARRIVAL-01');
-    var effectiveUnitId = String(unitId || '101');
+    var resId = String(reservationId || '');
+    var effectiveUnitId = String(unitId || '');
     var delta = parseInt(String(deltaDays || 1), 10);
     if (!delta) delta = 1;
 
@@ -1577,14 +1595,14 @@ export function getHospitalityInteractiveClientScript(
   // ==========================================================================
   function openGuestProfileModal(contextData) {
     var data = contextData || {};
-    var reservationId = String(data.reservationId || data.resId || 'RES-NRV-ARRIVAL-01');
-    var unitId = String(data.unitId || data.roomNumber || data.unitCode || '101');
-    var guestName = String(data.guestName || data.guest || 'Prof. Dr. İrem Çelik');
-    var tcknOrPassport = String(data.tcknOrPassport || data.tckn || '28491028374');
-    var vipTier = String(data.vipTier || 'VIP_GOLD');
-    var sharers = String(data.sharers || 'Dr. Emre Çelik, Elif Çelik');
+    var reservationId = String(data.reservationId || data.resId || '');
+    var unitId = String(data.unitId || data.roomNumber || data.unitCode || '');
+    var guestName = String(data.guestName || data.guest || '');
+    var tcknOrPassport = String(data.tcknOrPassport || data.tckn || '');
+    var vipTier = String(data.vipTier || 'STANDARD');
+    var sharers = String(data.sharers || '');
     var routingRule = String(data.routingRule || 'WIN1_ROOM_WIN2_EXTRAS');
-    var specialTrace = String(data.specialTrace || 'Hypoallergenic thermal robe + 39.5C private bath pre-fill');
+    var specialTrace = String(data.specialTrace || '');
 
     var presetVipTiers = ['STANDARD', 'VIP_GOLD', 'TAPU_CO_OWNER', 'DIPLOMATIC'];
     var extraVipOption =
@@ -1787,15 +1805,15 @@ export function getHospitalityInteractiveClientScript(
   // ==========================================================================
   function openFolioSplitTransferModal(contextData) {
     var data = contextData || {};
-    var folioId = String(data.folioId || 'FOL-001');
-    var lineId = String(data.lineId || data.itemId || 'LINE-RM-101');
-    var description = String(data.description || data.desc || 'Thermal Suite Nightly Tariff');
+    var folioId = String(data.folioId || '');
+    var lineId = String(data.lineId || data.itemId || '');
+    var description = String(data.description || data.desc || '');
     var operationMode = String(data.operationMode || 'TRANSFER_WINDOW');
     var sourceWindow = String(data.sourceWindow || data.windowId || '1');
     var targetWindow = String(data.targetWindow || (sourceWindow === '1' ? '2' : '1'));
     var splitPercent = String(data.splitPercent || '50');
-    var amountTry = String(data.amountTry || data.amount || '1250.00');
-    var reason = String(data.reason || 'Multi-VKN Seller Window Re-Routing / Split');
+    var amountTry = String(data.amountTry || data.amount || '');
+    var reason = String(data.reason || '');
 
     var bodyHtml = [
       '<form id="panoptesh-folio-split-form" data-testid="folio-split-modal-form" onsubmit="return false;">',
@@ -1932,7 +1950,7 @@ export function getHospitalityInteractiveClientScript(
             newRow.setAttribute('data-line-id', lineId + '-TRANSFER');
             newRow.setAttribute('data-live-mutated', 'true');
             newRow.innerHTML =
-              '<td class="py-1 font-mono whitespace-nowrap">11-12 · ' + lineId + '</td>' +
+              '<td class="py-1 font-mono whitespace-nowrap">' + liveTodayIso(0).slice(5) + ' · ' + lineId + '</td>' +
               '<td class="py-1 pr-1">' + description + ' (' + modeVal + ' from Win #' + srcWinVal + ')</td>' +
               '<td class="py-1 font-mono text-right text-slate-100">' + transferredAmtStr + '</td>';
             targetTable.appendChild(newRow);
@@ -2023,15 +2041,15 @@ export function getHospitalityInteractiveClientScript(
   // ==========================================================================
   function openFolioPaymentModal(contextData) {
     var data = contextData || {};
-    var folioId = String(data.folioId || 'FOL-001');
+    var folioId = String(data.folioId || '');
     var windowNumber = String(data.windowNumber || data.windowId || '1');
     var tenderType = String(data.tenderType || 'CREDIT_CARD_EFT_POS');
-    var rawAmt = String(data.amountTry || data.amount || '5016.00').replace(/\s*TRY$/i, '').replace(/,/g, '').trim();
-    var amountTry = rawAmt || '5016.00';
+    var rawAmt = String(data.amountTry || data.amount || '').replace(/\s*TRY$/i, '').replace(/,/g, '').trim();
+    var amountTry = rawAmt || '';
     var fxCurrency = String(data.fxCurrency || 'EUR');
     var fxAmount = String(data.fxAmount || '0.00');
-    var tcmbExchangeRate = String(data.tcmbExchangeRate || '38.5000');
-    var cariAccountCode = String(data.cariAccountCode || data.cardRef || 'CARI-ETS-KURUMSAL-01 / POS-4821');
+    var tcmbExchangeRate = String(data.tcmbExchangeRate || '');
+    var cariAccountCode = String(data.cariAccountCode || data.cardRef || '');
 
     var bodyHtml = [
       '<form id="panoptesh-folio-payment-form" data-testid="folio-payment-modal-form" onsubmit="return false;">',
@@ -2129,6 +2147,11 @@ export function getHospitalityInteractiveClientScript(
         if ((tenderVal === 'FX_CASH' || tenderVal === 'FX_CURRENCY_TCMB') && fxKurus > 0 && rateScaled4 > 0) {
           amtVal = formatKurusToStr(Number((BigInt(fxKurus) * BigInt(rateScaled4) + 5000n) / 10000n));
         }
+        var parsedPayAmt = parseFloat(amtVal);
+        if (!folioId || isNaN(parsedPayAmt) || parsedPayAmt <= 0) {
+          toast('Invalid Payment', 'A valid Folio ID and positive payment amount (> 0.00 TRY) are required.', 'error');
+          return;
+        }
 
         postJson('/api/pms/folio-settle-payment', {
           folioId: folioId,
@@ -2161,7 +2184,7 @@ export function getHospitalityInteractiveClientScript(
             pmtRow.setAttribute('data-line-id', 'PMT-' + tenderVal);
             pmtRow.setAttribute('data-live-mutated', 'true');
             pmtRow.innerHTML =
-              '<td class="py-1 font-mono whitespace-nowrap">11-12 · PMT-' + tenderVal + '</td>' +
+              '<td class="py-1 font-mono whitespace-nowrap">' + liveTodayIso(0).slice(5) + ' · PMT-' + tenderVal + '</td>' +
               '<td class="py-1 pr-1">Payment Settlement (' + tenderVal + ' · ' + refVal + ')</td>' +
               '<td class="py-1 font-mono text-right text-slate-100">-' + amtVal + '</td>';
             targetTable.appendChild(pmtRow);
@@ -2188,13 +2211,13 @@ export function getHospitalityInteractiveClientScript(
 
   function openFolioVoidRebateModal(contextData) {
     var data = contextData || {};
-    var folioId = String(data.folioId || 'FOL-001');
+    var folioId = String(data.folioId || '');
     var windowNumber = String(data.windowNumber || data.windowId || '1');
-    var entryId = String(data.entryId || data.lineId || 'RM-101');
+    var entryId = String(data.entryId || data.lineId || '');
     var operation = String(data.operation || 'VOID_LINE');
-    var rawAmt = String(data.rebateAmountTry || data.amountTry || data.amount || '1566.00').replace(/\s*TRY$/i, '').replace(/,/g, '').replace(/^-/, '').trim();
-    var rebateAmountTry = rawAmt || '1566.00';
-    var reasonCode = String(data.reasonCode || 'GUEST_TARIFF_ADJUSTMENT_APPROVED');
+    var rawAmt = String(data.rebateAmountTry || data.amountTry || data.amount || '').replace(/\s*TRY$/i, '').replace(/,/g, '').replace(/^-/, '').trim();
+    var rebateAmountTry = rawAmt || '';
+    var reasonCode = String(data.reasonCode || '');
 
     var bodyHtml = [
       '<form id="panoptesh-folio-void-form" data-testid="folio-void-modal-form" onsubmit="return false;">',
@@ -2270,7 +2293,7 @@ export function getHospitalityInteractiveClientScript(
             voidRow.setAttribute('data-line-id', 'VOID-' + entryVal);
             voidRow.setAttribute('data-live-mutated', 'true');
             voidRow.innerHTML =
-              '<td class="py-1 font-mono whitespace-nowrap">11-12 · VOID-' + entryVal + '</td>' +
+              '<td class="py-1 font-mono whitespace-nowrap">' + liveTodayIso(0).slice(5) + ' · VOID-' + entryVal + '</td>' +
               '<td class="py-1 pr-1">' + opVal + ' (' + reasonVal + ')</td>' +
               '<td class="py-1 font-mono text-right text-slate-100">-' + amtVal + '</td>';
             targetTable.appendChild(voidRow);
@@ -2301,67 +2324,231 @@ export function getHospitalityInteractiveClientScript(
   function openLookToBookModal(contextData) {
     var data = contextData || {};
     var checkInDate = String(data.checkInDate || liveTodayIso(0));
-    var checkOutDate = String(data.checkOutDate || liveTodayIso(4));
+    var checkOutDate = String(data.checkOutDate || liveTodayIso(3));
     var adults = String(data.adults || '2');
-    var childAgesMonths = String(data.childAgesMonths || '84, 150');
-    var roomCategory = String(data.roomCategory || 'DELUXE_THERMAL');
-    var ratePlanCode = String(data.ratePlanCode || 'THERMAL_FB_PLUS');
-    var guestName = String(data.guestName || 'Doç. Dr. Hakan Yıldız');
+    var childAgesMonths = String(data.childAgesMonths || '');
+    var roomCategory = String(data.roomCategory || 'ALL');
+    var ratePlanCode = String(data.ratePlanCode || 'BAR-DIRECT-TRY');
+    var boardBasis = String(data.boardBasis || 'BB');
+    var guestName = String(data.guestName || '');
+    var nameParts = guestName ? guestName.split(/\\s+/) : [];
+    var initFirst = String(data.guestFirstName || nameParts[0] || '');
+    var initLast = String(data.guestLastName || nameParts.slice(1).join(' ') || '');
+
+    var quoteState = {
+      quoted: false,
+      quotePayload: null,
+      lastResponse: null
+    };
 
     var bodyHtml = [
       '<form id="panoptesh-look-to-book-form" data-testid="look-to-book-modal-form" onsubmit="return false;">',
+      '  <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#38BDF8;margin-bottom:8px;">Step 1 — Stay Dates, Building / Room &amp; Rate Plan</div>',
       '  <div class="panoptesh-modal-grid">',
       '    <div class="panoptesh-modal-field">',
-      '      <label>Check-In Date</label>',
-      '      <input type="text" name="checkInDate" id="panoptesh-ltb-checkin" data-testid="ltb-checkin-input" value="' + checkInDate + '" />',
+      '      <label>Check-In Date *</label>',
+      '      <input type="date" name="checkInDate" id="panoptesh-ltb-checkin" data-testid="ltb-checkin-input" value="' + checkInDate + '" required />',
       '    </div>',
       '    <div class="panoptesh-modal-field">',
-      '      <label>Check-Out Date</label>',
-      '      <input type="text" name="checkOutDate" id="panoptesh-ltb-checkout" data-testid="ltb-checkout-input" value="' + checkOutDate + '" />',
+      '      <label>Check-Out Date *</label>',
+      '      <input type="date" name="checkOutDate" id="panoptesh-ltb-checkout" data-testid="ltb-checkout-input" value="' + checkOutDate + '" required />',
       '    </div>',
       '  </div>',
       '  <div class="panoptesh-modal-grid">',
       '    <div class="panoptesh-modal-field">',
-      '      <label>Adults</label>',
-      '      <input type="text" name="adults" id="panoptesh-ltb-adults" data-testid="ltb-adults-input" value="' + adults + '" />',
+      '      <label>Adults *</label>',
+      '      <input type="number" min="1" max="10" name="adults" id="panoptesh-ltb-adults" data-testid="ltb-adults-input" value="' + adults + '" />',
       '    </div>',
       '    <div class="panoptesh-modal-field">',
-      '      <label>Child Ages (Months)</label>',
-      '      <input type="text" name="childAgesMonths" id="panoptesh-ltb-children" data-testid="ltb-children-input" value="' + childAgesMonths + '" />',
+      '      <label>Child Ages (Months, comma-sep)</label>',
+      '      <input type="text" name="childAgesMonths" id="panoptesh-ltb-children" data-testid="ltb-children-input" value="' + childAgesMonths + '" placeholder="e.g. 18, 96" />',
       '    </div>',
       '  </div>',
       '  <div class="panoptesh-modal-grid">',
       '    <div class="panoptesh-modal-field">',
-      '      <label>Room Category</label>',
-      '      <select name="roomCategory" id="panoptesh-ltb-category" data-testid="ltb-category-select">',
-      '        <option value="DELUXE_THERMAL"' + (roomCategory === 'DELUXE_THERMAL' ? ' selected' : '') + '>DELUXE_THERMAL (Deluxe Thermal Suite 1+1)</option>',
-      '        <option value="LOCKOFF_MASTER_2P1"' + (roomCategory === 'LOCKOFF_MASTER_2P1' ? ' selected' : '') + '>LOCKOFF_MASTER_2P1 (Lock-Off Master 2+1)</option>',
-      '        <option value="LOCKOFF_STUDIO_1P0"' + (roomCategory === 'LOCKOFF_STUDIO_1P0' ? ' selected' : '') + '>LOCKOFF_STUDIO_1P0 (Lock-Off Studio 1+0)</option>',
-      '        <option value="FAMILY_SUITE_3P1"' + (roomCategory === 'FAMILY_SUITE_3P1' ? ' selected' : '') + '>FAMILY_SUITE_3P1 (Family Suite 3+1)</option>',
-      '        <option value="PRESIDENTIAL_VILLA"' + (roomCategory === 'PRESIDENTIAL_VILLA' ? ' selected' : '') + '>PRESIDENTIAL_VILLA (Presidential Thermal Villa 4+1)</option>',
+      '      <label>Building / Room / Flat (Live PostgreSQL)</label>',
+      '      <select name="selectedUnitNumber" id="panoptesh-ltb-unit" data-testid="ltb-unit-select">',
+      '        <option value="">Auto-assign best available unit...</option>',
       '      </select>',
       '    </div>',
       '    <div class="panoptesh-modal-field">',
-      '      <label>Guest Full Name</label>',
-      '      <input type="text" name="guestName" id="panoptesh-ltb-guest-name" data-testid="ltb-guest-name-input" value="' + guestName + '" />',
+      '      <label>Room Category (Live PostgreSQL)</label>',
+      '      <select name="roomCategory" id="panoptesh-ltb-category" data-testid="ltb-category-select">',
+      '        <option value="ALL">All Available Categories</option>',
+      '      </select>',
       '    </div>',
       '  </div>',
+      '  <div class="panoptesh-modal-grid">',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Rate Plan (Live PostgreSQL)</label>',
+      '      <select name="ratePlanCode" id="panoptesh-ltb-rateplan" data-testid="ltb-rateplan-select">',
+      '        <option value="' + ratePlanCode + '">' + ratePlanCode + '</option>',
+      '      </select>',
+      '    </div>',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Board Basis</label>',
+      '      <select name="boardBasis" id="panoptesh-ltb-board" data-testid="ltb-board-select">',
+      '        <option value="RO"' + (boardBasis === 'RO' ? ' selected' : '') + '>RO — Room Only</option>',
+      '        <option value="BB"' + (boardBasis === 'BB' ? ' selected' : '') + '>BB — Bed &amp; Breakfast</option>',
+      '        <option value="HB"' + (boardBasis === 'HB' ? ' selected' : '') + '>HB — Half Board</option>',
+      '        <option value="FB"' + (boardBasis === 'FB' ? ' selected' : '') + '>FB — Full Board</option>',
+      '        <option value="AI"' + (boardBasis === 'AI' ? ' selected' : '') + '>AI — Thermal All-Inclusive</option>',
+      '      </select>',
+      '    </div>',
+      '  </div>',
+      '  <div id="panoptesh-ltb-quote-panel" data-testid="ltb-quote-breakdown" style="display:none;margin:12px 0;padding:12px;border-radius:8px;background:#071324;border:1px solid #1E4D6B;"></div>',
+      '  <div id="panoptesh-ltb-guest-section" data-testid="ltb-guest-portfolio-section" style="display:none;margin-top:12px;padding-top:12px;border-top:1px solid #213B5E;">',
+      '    <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#34D399;margin-bottom:8px;">Step 2 — Guest Portfolio &amp; KBS Identity Details</div>',
+      '    <div class="panoptesh-modal-grid">',
+      '      <div class="panoptesh-modal-field">',
+      '        <label>Guest First Name *</label>',
+      '        <input type="text" name="guestFirstName" id="panoptesh-ltb-first-name" data-testid="ltb-first-name-input" value="' + initFirst + '" placeholder="First Name" />',
+      '      </div>',
+      '      <div class="panoptesh-modal-field">',
+      '        <label>Guest Last Name *</label>',
+      '        <input type="text" name="guestLastName" id="panoptesh-ltb-last-name" data-testid="ltb-last-name-input" value="' + initLast + '" placeholder="Last Name" />',
+      '      </div>',
+      '    </div>',
+      '    <div class="panoptesh-modal-grid">',
+      '      <div class="panoptesh-modal-field">',
+      '        <label>Citizenship / Country *</label>',
+      '        <select name="citizenshipCountry" id="panoptesh-ltb-country" data-testid="ltb-country-select">',
+      '          <option value="TR">TR — Turkey (TCKN 11 digits)</option>',
+      '          <option value="DE">DE — Germany (Passport)</option>',
+      '          <option value="GB">GB — United Kingdom (Passport)</option>',
+      '          <option value="RU">RU — Russia (Passport)</option>',
+      '          <option value="NL">NL — Netherlands (Passport)</option>',
+      '          <option value="US">US — United States (Passport)</option>',
+      '          <option value="AE">AE — UAE (Passport)</option>',
+      '        </select>',
+      '      </div>',
+      '      <div class="panoptesh-modal-field">',
+      '        <label>TCKN (11 digits) / Passport No *</label>',
+      '        <input type="text" name="tcknOrPassport" id="panoptesh-ltb-tckn" data-testid="ltb-tckn-input" placeholder="11-digit TCKN or Passport No" />',
+      '      </div>',
+      '    </div>',
+      '    <div class="panoptesh-modal-grid">',
+      '      <div class="panoptesh-modal-field">',
+      '        <label>Phone Number *</label>',
+      '        <input type="text" name="guestPhone" id="panoptesh-ltb-phone" data-testid="ltb-phone-input" placeholder="+90 5xx xxx xx xx" />',
+      '      </div>',
+      '      <div class="panoptesh-modal-field">',
+      '        <label>Email Address *</label>',
+      '        <input type="email" name="guestEmail" id="panoptesh-ltb-email" data-testid="ltb-email-input" placeholder="guest@example.com" />',
+      '      </div>',
+      '    </div>',
+      '    <div class="panoptesh-modal-grid">',
+      '      <div class="panoptesh-modal-field">',
+      '        <label>Date of Birth</label>',
+      '        <input type="date" name="guestBirthDate" id="panoptesh-ltb-dob" data-testid="ltb-dob-input" />',
+      '      </div>',
+      '      <div class="panoptesh-modal-field">',
+      '        <label>Payment / Guarantee Method *</label>',
+      '        <select name="paymentMethod" id="panoptesh-ltb-payment" data-testid="ltb-payment-select">',
+      '          <option value="PAY_AT_HOTEL">Pay at Hotel (Front Desk)</option>',
+      '          <option value="DEPOSIT_30_CARD">30% Credit Card Pre-Auth</option>',
+      '          <option value="BANK_TRANSFER">EFT / Wire Transfer</option>',
+      '          <option value="AGENCY_VOUCHER">Tour Operator / OTA Voucher</option>',
+      '          <option value="CORPORATE_LRA">Corporate City Ledger (LRA)</option>',
+      '        </select>',
+      '      </div>',
+      '    </div>',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Special Requests / Allergies / Notes</label>',
+      '      <input type="text" name="specialRequests" id="panoptesh-ltb-notes" data-testid="ltb-notes-input" placeholder="High floor, baby crib, gluten-free, late arrival..." />',
+      '    </div>',
+      '  </div>',
+      '  <div id="panoptesh-ltb-error" style="display:none;margin-top:8px;padding:8px 10px;border-radius:6px;background:#3B1219;border:1px solid #991B1B;color:#FCA5A5;font-size:12px;"></div>',
       '</form>'
     ].join('\\n');
 
     return openModal({
-      title: 'PMS-02/03 Look-to-Book Availability Search & 8-Step Rate Quote',
-      subtitle: 'Completed-Month Child Supplement + Lock-Off Inventory & 2% Konaklama / 10% KDV Waterfall',
+      title: 'PMS-02/03 Look-to-Book — Live Price Quote & Guest Portfolio',
+      subtitle: 'Step 1: Live Availability & 8-Step Tax Waterfall Quote → Step 2: Guest Portfolio & Booking',
       bodyHtml: bodyHtml,
-      primaryLabel: 'Get Quote & Book Reservation',
+      primaryLabel: 'Step 1: Get Live Price Quote',
+      onMount: function(modalCard) {
+        // Hydrate Buildings / Rooms / Categories from live PostgreSQL
+        if (typeof fetch === 'function') {
+          fetch('/api/admin/facility/topology', { headers: { Accept: 'application/json' } })
+            .then(function(r) { return r.ok ? r.json() : null; })
+            .then(function(json) {
+              var topo = json && json.topology;
+              if (!topo) return;
+              var unitSel = modalCard.querySelector('#panoptesh-ltb-unit');
+              if (unitSel && Array.isArray(topo.units)) {
+                topo.units.forEach(function(u) {
+                  var opt = document.createElement('option');
+                  opt.value = u.unit_number;
+                  opt.textContent = u.block_name + ' · ' + u.unit_number + ' (' + u.category_code + ', Fl ' + u.floor_number + ' — ' + u.fo_occupancy_status + ')';
+                  unitSel.appendChild(opt);
+                });
+              }
+              var catSel = modalCard.querySelector('#panoptesh-ltb-category');
+              if (catSel && Array.isArray(topo.categories)) {
+                topo.categories.forEach(function(c) {
+                  var opt = document.createElement('option');
+                  opt.value = c.category_code;
+                  opt.textContent = c.category_code + ' — ' + c.category_name_tr;
+                  catSel.appendChild(opt);
+                });
+              }
+            })
+            .catch(function() {});
+
+          fetch('/api/domain/records/rms_rate_plan', { headers: { Accept: 'application/json' } })
+            .then(function(r) { return r.ok ? r.json() : null; })
+            .then(function(json) {
+              var rows = json && json.rows;
+              var rpSel = modalCard.querySelector('#panoptesh-ltb-rateplan');
+              if (rpSel && Array.isArray(rows) && rows.length > 0) {
+                rpSel.innerHTML = '';
+                rows.forEach(function(rp) {
+                  var opt = document.createElement('option');
+                  opt.value = rp.rate_plan_code;
+                  opt.textContent = rp.rate_plan_code + ' — ' + rp.rate_plan_name_tr + ' (' + (rp.currency_code || 'TRY') + ')';
+                  rpSel.appendChild(opt);
+                });
+              }
+            })
+            .catch(function() {});
+        }
+
+        // Reset quote if stay parameters change
+        ['#panoptesh-ltb-checkin', '#panoptesh-ltb-checkout', '#panoptesh-ltb-adults', '#panoptesh-ltb-children', '#panoptesh-ltb-unit', '#panoptesh-ltb-category', '#panoptesh-ltb-rateplan', '#panoptesh-ltb-board'].forEach(function(sel) {
+          var el = modalCard.querySelector(sel);
+          if (el) {
+            el.addEventListener('change', function() {
+              quoteState.quoted = false;
+              var btn = modalCard.querySelector('[data-testid="panoptesh-modal-confirm-btn"]');
+              if (btn) btn.textContent = 'Step 1: Get Live Price Quote';
+            });
+          }
+        });
+      },
       onConfirm: function(modalCard) {
+        var errBox = modalCard.querySelector('#panoptesh-ltb-error');
+        var showErr = function(msg) {
+          if (errBox) {
+            errBox.textContent = msg;
+            errBox.style.display = 'block';
+          }
+          toast('Validation Error', msg, 'error');
+        };
+        if (errBox) errBox.style.display = 'none';
+
         var ciVal = ((modalCard.querySelector('[name="checkInDate"]') || {}).value || checkInDate).trim();
         var coVal = ((modalCard.querySelector('[name="checkOutDate"]') || {}).value || checkOutDate).trim();
+        if (!ciVal || !coVal || coVal <= ciVal) {
+          showErr('Check-out date must be strictly after check-in date.');
+          return;
+        }
         var adultsRaw = ((modalCard.querySelector('[name="adults"]') || {}).value || adults).trim();
         var childRaw = ((modalCard.querySelector('[name="childAgesMonths"]') || {}).value || childAgesMonths).trim();
+        var unitVal = ((modalCard.querySelector('[name="selectedUnitNumber"]') || {}).value || '').trim();
         var catVal = ((modalCard.querySelector('[name="roomCategory"]') || {}).value || roomCategory).trim();
-        var guestVal = ((modalCard.querySelector('[name="guestName"]') || {}).value || guestName).trim();
-
+        var rpVal = ((modalCard.querySelector('[name="ratePlanCode"]') || {}).value || ratePlanCode).trim();
+        var boardVal = ((modalCard.querySelector('[name="boardBasis"]') || {}).value || boardBasis).trim();
         var adultsNum = parseInt(String(adultsRaw), 10) || 2;
         var childMonthsList = childRaw
           ? String(childRaw)
@@ -2370,26 +2557,125 @@ export function getHospitalityInteractiveClientScript(
               .filter(function(num) { return !isNaN(num) && num >= 0; })
           : [];
 
+        // STEP 1: Fetch Live Price Quote FIRST (bookNow: false) — NEVER blind-book!
+        if (!quoteState.quoted) {
+          postJson('/api/pms/look-to-book-quote', {
+            checkInDate: ciVal,
+            checkOutDate: coVal,
+            adults: adultsNum,
+            childAgesMonths: childMonthsList,
+            selectedUnitNumber: unitVal || undefined,
+            roomCategory: catVal,
+            ratePlanCode: rpVal,
+            boardBasis: boardVal,
+            bookNow: false
+          }).then(function(res) {
+            var rData = (res && res.data) || {};
+            if (!res || !res.ok || rData.ok === false) {
+              showErr(String(rData.message || rData.error || 'Failed to calculate quote'));
+              return;
+            }
+            quoteState.quoted = true;
+            quoteState.lastResponse = rData;
+            var q = rData.quote || {};
+            var quotePanel = modalCard.querySelector('#panoptesh-ltb-quote-panel');
+            if (quotePanel) {
+              quotePanel.innerHTML = [
+                '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">',
+                '  <span style="font-size:12px;font-weight:700;color:#7DD3FC;">LIVE PRICE QUOTE · ' + (rData.nights || 1) + ' NIGHT(S) · ' + boardVal + '</span>',
+                '  <span style="font-size:11px;padding:2px 8px;border-radius:99px;background:#064E3B;color:#6EE7B7;font-weight:600;">' + (rData.availableUnitCount || 0) + ' Units Available · Rec: #' + (rData.recommendedUnitId || '—') + '</span>',
+                '</div>',
+                '<div style="display:grid;grid-template-columns:1fr auto;gap:4px 12px;font-size:12px;color:#CBD5E1;font-family:monospace;">',
+                '  <span>Nightly Base Rate (' + boardVal + ', ' + adultsNum + 'A):</span><span>' + (q.nightlyBaseRateTry || '—') + ' TRY / night</span>',
+                '  <span>Room &amp; Child Base Subtotal:</span><span>' + (q.grossTry || '—') + ' TRY</span>',
+                '  <span>Child Supplements:</span><span>' + (q.childSupplementTry || '0.00') + ' TRY</span>',
+                '  <span>Net Accommodation Base (Matrah):</span><span>' + (q.netMatrahTry || '—') + ' TRY</span>',
+                '  <span>Konaklama Vergisi (2%):</span><span>' + (q.konaklamaTax2PctTry || '—') + ' TRY</span>',
+                '  <span>KDV / VAT (10%):</span><span>' + (q.kdv10PctTry || '—') + ' TRY</span>',
+                '  <span style="font-weight:700;color:#F8FAFC;border-top:1px solid #334155;padding-top:6px;">GRAND TOTAL PAYABLE:</span>',
+                '  <span style="font-weight:700;font-size:14px;color:#34D399;border-top:1px solid #334155;padding-top:6px;">' + (q.totalPayableTry || '—') + ' TRY</span>',
+                '</div>'
+              ].join('');
+              quotePanel.style.display = 'block';
+            }
+            var guestSection = modalCard.querySelector('#panoptesh-ltb-guest-section');
+            if (guestSection) {
+              guestSection.style.display = 'block';
+            }
+            var confirmBtn = modalCard.querySelector('[data-testid="panoptesh-modal-confirm-btn"]');
+            if (confirmBtn) {
+              confirmBtn.textContent = 'Step 2: Confirm & Book Reservation (' + (q.totalPayableTry || '') + ' TRY)';
+            }
+            toast('Price Quote Ready', 'Total: ' + (q.totalPayableTry || '—') + ' TRY for ' + (rData.nights || 1) + ' night(s). Complete Guest Portfolio below to book.', 'info');
+          });
+          return;
+        }
+
+        // STEP 2: Validate Guest Portfolio Details BEFORE Booking
+        var firstVal = ((modalCard.querySelector('[name="guestFirstName"]') || {}).value || '').trim();
+        var lastVal = ((modalCard.querySelector('[name="guestLastName"]') || {}).value || '').trim();
+        var countryVal = ((modalCard.querySelector('[name="citizenshipCountry"]') || {}).value || 'TR').trim();
+        var tcknVal = ((modalCard.querySelector('[name="tcknOrPassport"]') || {}).value || '').trim();
+        var phoneVal = ((modalCard.querySelector('[name="guestPhone"]') || {}).value || '').trim();
+        var emailVal = ((modalCard.querySelector('[name="guestEmail"]') || {}).value || '').trim();
+        var dobVal = ((modalCard.querySelector('[name="guestBirthDate"]') || {}).value || '').trim();
+        var payVal = ((modalCard.querySelector('[name="paymentMethod"]') || {}).value || 'PAY_AT_HOTEL').trim();
+        var notesVal = ((modalCard.querySelector('[name="specialRequests"]') || {}).value || '').trim();
+
+        if (!firstVal || !lastVal) {
+          showErr('Guest First Name and Last Name are required.');
+          return;
+        }
+        if (!tcknVal) {
+          showErr('TCKN (11 digits for TR) or Passport Number is required for Guest Portfolio & KBS.');
+          return;
+        }
+        if (countryVal === 'TR' && !/^\\d{11}$/.test(tcknVal)) {
+          showErr('Turkish citizens require a valid 11-digit TCKN.');
+          return;
+        }
+        if (!phoneVal || !emailVal) {
+          showErr('Guest Phone Number and Email Address are required.');
+          return;
+        }
+
+        var fullGuestName = firstVal + ' ' + lastVal;
         postJson('/api/pms/look-to-book-quote', {
           checkInDate: ciVal,
           checkOutDate: coVal,
           adults: adultsNum,
           childAgesMonths: childMonthsList,
+          selectedUnitNumber: unitVal || undefined,
           roomCategory: catVal,
-          ratePlanCode: ratePlanCode,
-          guestName: guestVal,
+          ratePlanCode: rpVal,
+          boardBasis: boardVal,
+          guestName: fullGuestName,
+          guestFirstName: firstVal,
+          guestLastName: lastVal,
+          citizenshipCountry: countryVal,
+          tcknOrPassport: tcknVal,
+          guestPhone: phoneVal,
+          guestEmail: emailVal,
+          guestBirthDate: dobVal || undefined,
+          paymentMethod: payVal,
+          specialRequests: notesVal || undefined,
           bookNow: true
         }).then(function(res) {
           var rData = (res && res.data) || {};
-          var assignedUnit = rData.assignedUnitNumber || rData.unitNumber || '103';
-          var createdResId = rData.reservationId || 'RES-LTB-NEW';
-          var totalFormatted = rData.totalGrossTry || rData.quoteTotalTry || '19,400.00 TRY';
+          if (!res || !res.ok || rData.ok === false) {
+            showErr(String(rData.message || rData.error || ('HTTP ' + ((res && res.status) || 500))));
+            return;
+          }
+          var assignedUnit = rData.assignedUnitNumber || rData.recommendedUnitId || '—';
+          var createdResId = rData.reservationId || rData.bookedReservationId || '';
+          var totalFormatted = rData.totalGrossTry || (rData.quote && rData.quote.totalPayableTry ? rData.quote.totalPayableTry + ' TRY' : '—');
           toast(
             'Look-to-Book Reservation Confirmed',
-            guestVal + ' booked in Unit #' + assignedUnit + ' (' + createdResId + ', ' + totalFormatted + ').',
+            fullGuestName + ' booked in Unit #' + assignedUnit + ' (' + createdResId + ', ' + totalFormatted + ').',
             'success'
           );
           closeModal();
+          setTimeout(function() { window.location.reload(); }, 600);
         });
       }
     });
@@ -2433,22 +2719,22 @@ export function getHospitalityInteractiveClientScript(
         resultRows.push({
           guestName: p0,
           tcknOrPassport: p1 || undefined,
-          unitNumber: p2 || String(101 + idx),
-          unitId: p2 || String(101 + idx),
+          unitNumber: p2 || '',
+          unitId: p2 || '',
           checkInDate: p3 || liveTodayIso(5),
           checkOutDate: p4 || liveTodayIso(8),
           boardCode: p5 || 'THERMAL_FB_PLUS',
-          rateTry: /^\\d+(?:\\.\\d+)?$/.test(p5) ? p5 : '4200.00'
+          rateTry: /^\\d+(?:\\.\\d+)?$/.test(p5) ? p5 : ''
         });
       } else {
         // Format: GuestName,UnitId,CheckIn,CheckOut,RateTry,TCKN
         resultRows.push({
           guestName: p0,
-          unitNumber: p1 || String(101 + idx),
-          unitId: p1 || String(101 + idx),
+          unitNumber: p1 || '',
+          unitId: p1 || '',
           checkInDate: p2 || liveTodayIso(5),
           checkOutDate: p3 || liveTodayIso(8),
-          rateTry: p4 || '4200.00',
+          rateTry: p4 || '',
           tcknOrPassport: p5 || undefined
         });
       }
@@ -2458,39 +2744,14 @@ export function getHospitalityInteractiveClientScript(
 
   function openGroupRoomingImportModal(contextData) {
     var data = contextData || {};
-    var groupCode = String(data.groupCode || 'GRP-TUI-THERMAL-26');
-    var agencyName = String(data.agencyName || 'TUI Tantur / ETS Kurumsal');
+    var groupCode = String(data.groupCode || '');
+    var agencyName = String(data.agencyName || '');
     var defaultRows = Array.isArray(data.rows) && data.rows.length > 0
       ? data.rows
-      : [
-          {
-            guestName: 'Ahmet Yılmaz (Group)',
-            unitNumber: '104',
-            checkInDate: liveTodayIso(0),
-            checkOutDate: liveTodayIso(4),
-            rateTry: '4200.00',
-            tcknOrPassport: '11223344556'
-          },
-          {
-            guestName: 'Zeynep Kaya (Group)',
-            unitNumber: '105',
-            checkInDate: liveTodayIso(0),
-            checkOutDate: liveTodayIso(4),
-            rateTry: '4200.00',
-            tcknOrPassport: '22334455668'
-          },
-          {
-            guestName: 'Mehmet Demir (Group)',
-            unitNumber: '106',
-            checkInDate: liveTodayIso(0),
-            checkOutDate: liveTodayIso(4),
-            rateTry: '4500.00',
-            tcknOrPassport: '33445566770'
-          }
-        ];
+      : [];
     var defaultRowsText = typeof data.csvContent === 'string' && data.csvContent.trim()
       ? data.csvContent.trim()
-      : JSON.stringify(defaultRows);
+      : (defaultRows.length > 0 ? JSON.stringify(defaultRows) : '');
 
     var bodyHtml = [
       '<form id="panoptesh-group-rooming-form" data-testid="group-rooming-modal-form" onsubmit="return false;">',
@@ -2720,9 +2981,9 @@ export function getHospitalityInteractiveClientScript(
     if (!bar) return;
 
     dragState.draggedEl = bar;
-    dragState.reservationId = bar.getAttribute('data-res-id') || bar.getAttribute('data-reservation-id') || 'RES-NRV-ARRIVAL-01';
-    dragState.sourceUnitId = bar.getAttribute('data-unit-id') || bar.getAttribute('data-room-number') || bar.getAttribute('data-unit-code') || '101';
-    dragState.guestName = bar.getAttribute('data-guest') || bar.getAttribute('data-guest-name') || 'Prof. Dr. İrem Çelik';
+    dragState.reservationId = bar.getAttribute('data-res-id') || bar.getAttribute('data-reservation-id') || '';
+    dragState.sourceUnitId = bar.getAttribute('data-unit-id') || bar.getAttribute('data-room-number') || bar.getAttribute('data-unit-code') || '';
+    dragState.guestName = bar.getAttribute('data-guest') || bar.getAttribute('data-guest-name') || '';
     dragState.checkInDate = bar.getAttribute('data-checkin') || bar.getAttribute('data-check-in') || liveTodayIso(0);
     dragState.checkOutDate = bar.getAttribute('data-checkout') || bar.getAttribute('data-check-out') || liveTodayIso(4);
 
@@ -2789,8 +3050,8 @@ export function getHospitalityInteractiveClientScript(
     var origCheckIn = dragState.checkInDate || liveTodayIso(0);
     var origCheckOut = dragState.checkOutDate || liveTodayIso(4);
     var payload = {
-      reservationId: dragState.reservationId || 'RES-NRV-ARRIVAL-01',
-      sourceUnitId: dragState.sourceUnitId || '101',
+      reservationId: dragState.reservationId || '',
+      sourceUnitId: dragState.sourceUnitId || '',
       targetUnitId: targetUnitId,
       checkInDate: origCheckIn,
       checkOutDate: origCheckOut
@@ -2851,9 +3112,9 @@ export function getHospitalityInteractiveClientScript(
     if (bleBtn) {
       ev.preventDefault();
       var ds = bleBtn.dataset || {};
-      var resId = ds.reservationId || 'RES-NRV-ARRIVAL-01';
-      var guestName = ds.guestName || 'Prof. Dr. İrem Çelik';
-      var unitNumber = ds.unitNumber || 'Thermal Suite 402';
+      var resId = ds.reservationId || '';
+      var guestName = ds.guestName || '';
+      var unitNumber = ds.unitNumber || '';
 
       postJson('/api/superapp/mobile-checkin', {
         reservationId: resId,
@@ -2888,9 +3149,9 @@ export function getHospitalityInteractiveClientScript(
         bathSuiteId: bds.bathSuiteId || bds.slotId || 'SLOT-BATH-10',
         suiteName: slotLabel,
         slotWindow: bds.slotWindow || bds.slotTime || '10:00 - 11:30',
-        guestName: bds.guestName || 'Prof. Dr. İrem Çelik',
-        roomNumber: bds.roomNumber || 'Thermal Suite 402',
-        priceTry: bds.priceTry || bds.price || '1200.00',
+        guestName: bds.guestName || '',
+        roomNumber: bds.roomNumber || '',
+        priceTry: bds.priceTry || bds.price || '0.00',
         guestsCount: parseInt(bds.guestsCount || '4', 10) || 4
       }).then(function(res) {
         var rData = (res && res.data) || {};
@@ -2898,7 +3159,7 @@ export function getHospitalityInteractiveClientScript(
           toast('Thermal Bath Reservation Failed', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
           return;
         }
-        bathBtn.textContent = 'Reserved · 25m Turnaround (' + (rData.updatedFolioBalanceTry || '5250.00') + ' TRY)';
+        bathBtn.textContent = 'Reserved · 25m Turnaround (' + (rData.updatedFolioBalanceTry || '0.00') + ' TRY)';
         bathBtn.style.background = '#142F2B';
         bathBtn.style.color = '#76D1AE';
         var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');
@@ -2921,9 +3182,9 @@ export function getHospitalityInteractiveClientScript(
       var cds = checkoutBtn.dataset || {};
       var tokenEl = document.querySelector('#express-checkout-payment-token');
       postJson('/api/superapp/express-checkout', {
-        reservationId: cds.reservationId || 'RES-NRV-ARRIVAL-01',
-        roomNumber: cds.roomNumber || 'Thermal Suite 402',
-        guestName: cds.guestName || 'Prof. Dr. İrem Çelik',
+        reservationId: cds.reservationId || '',
+        roomNumber: cds.roomNumber || '',
+        guestName: cds.guestName || '',
         paymentMethod: cds.paymentMethod || 'SAVED_VCC_TOKEN',
         paymentToken: cds.paymentToken || (tokenEl && tokenEl.value) || '',
         requestEArsivInvoice: true
@@ -2957,9 +3218,9 @@ export function getHospitalityInteractiveClientScript(
       ev.preventDefault();
       var rds = rciBtn.dataset || {};
       postJson('/api/superapp/rci-deposit', {
-        deedId: rds.deedId || 'DEED-KMK-AYDIN-303-P10',
-        ownerId: rds.ownerId || 'OWNER-AYDIN-01',
-        unitNumber: rds.unitNumber || 'VILLA-303',
+        deedId: rds.deedId || '',
+        ownerId: rds.ownerId || '',
+        unitNumber: rds.unitNumber || '',
         annualPeriodNumber: 10,
         periodDurationDays: 15
       }).then(function(res) {
@@ -2969,7 +3230,7 @@ export function getHospitalityInteractiveClientScript(
           return;
         }
         rciBtn.textContent = 'Deposited to RCI Spacebank Pool';
-        toast('Period Deposited to RCI Spacebank Pool (2,400 TP)', 'KMK Art. 59 (15 days) verified and RCI trading power credited.', 'success');
+        toast('Period Deposited to RCI Spacebank Pool', 'KMK Art. 59 (15 days) verified and RCI trading power credited.', 'success');
       });
       return;
     }
@@ -2981,10 +3242,10 @@ export function getHospitalityInteractiveClientScript(
       var mds = mahsupBtn.dataset || {};
       postJson('/api/superapp/aidat-mahsup', {
         statementId: 'MAHSUP-' + Date.now(),
-        ownerId: mds.ownerId || 'OWNER-AYDIN-01',
-        unitCode: mds.unitCode || 'VILLA-303',
-        grossRentalShareTry: mds.grossTry || '70000.00',
-        aidatDueTry: mds.aidatTry || '25000.00'
+        ownerId: mds.ownerId || '',
+        unitCode: mds.unitCode || '',
+        grossRentalShareTry: mds.grossTry || '0.00',
+        aidatDueTry: mds.aidatTry || '0.00'
       }).then(function(res) {
         var rData = (res && res.data) || {};
         if (!res || !res.ok || rData.ok === false) {
@@ -3003,8 +3264,8 @@ export function getHospitalityInteractiveClientScript(
       ev.preventDefault();
       var vds = voteBtn.dataset || {};
       postJson('/api/superapp/assembly-vote', {
-        resolutionId: vds.resolutionId || 'AGENDA-2026-BUDGET',
-        voterOwnerId: vds.ownerId || 'OWNER-AYDIN-01',
+        resolutionId: vds.resolutionId || '',
+        voterOwnerId: vds.ownerId || '',
         vote: vds.vote || 'KABUL',
         arsaPayi: vds.arsaPayi || '1/24',
         agendaType: vds.agendaType || 'STANDARD'
@@ -3042,7 +3303,7 @@ export function getHospitalityInteractiveClientScript(
       ev.preventDefault();
       var pds = posAddBtn.dataset || {};
       var itemName = pds.itemName || pds.name || (posAddBtn.textContent || 'Thermal Menu Item').trim();
-      var unitPriceTry = pds.priceTry || pds.unitPriceTry || pds.price || '280.00';
+      var unitPriceTry = pds.priceTry || pds.unitPriceTry || pds.price || '0.00';
       var seatSelectEl = document.querySelector('[data-testid="pos-seat-select"]');
       var seatNumberVal = (seatSelectEl && seatSelectEl.value) ? (parseInt(String(seatSelectEl.value), 10) || 1) : 1;
       var selectedModifierPills = document.querySelectorAll('[data-testid^="pos-modifier-pill-"][data-selected="true"]');
@@ -3054,7 +3315,7 @@ export function getHospitalityInteractiveClientScript(
         });
       }
       postJson('/api/pos/open-check', {
-        checkId: posAddBtn.getAttribute('data-check-id') || pds.checkId || 'CHK-101',
+        checkId: posAddBtn.getAttribute('data-check-id') || pds.checkId || '',
         tableCode: posAddBtn.getAttribute('data-table-code') || pds.tableCode || 'Table 14 (Terrace)',
         outletCode: pds.outletCode || 'OUTLET_FNB_BAR_01',
         sellerVkn: pds.sellerVkn || 'VKN_HOTEL_OPCO_01',
@@ -3089,11 +3350,11 @@ export function getHospitalityInteractiveClientScript(
       ev.preventDefault();
       var fds = posFireBtn.dataset || {};
       postJson('/api/pos/fire-course', {
-        checkId: fds.checkId || 'CHK-101',
+        checkId: fds.checkId || '',
         tableCode: fds.tableCode || 'Table 14 (Terrace)',
         courseNumber: fds.courseNumber || 1,
         station: fds.station || 'KDS-HOT-LINE',
-        itemName: fds.itemName || 'Kıymalı Narven Pidesi'
+        itemName: fds.itemName || ''
       }).then(function(res) {
         var rData = (res && res.data) || {};
         if (!res || !res.ok || rData.ok === false) {
@@ -3110,18 +3371,18 @@ export function getHospitalityInteractiveClientScript(
       ev.preventDefault();
       var sds = posSettleBtn.dataset || {};
       postJson('/api/pos/settle-check', {
-        checkId: sds.checkId || 'CHK-101',
+        checkId: sds.checkId || '',
         tenderType: sds.tenderType || 'ROOM_CHARGE',
-        wristbandId: sds.wristbandId || 'WB-MIFARE-304',
-        roomNumber: sds.roomNumber || '304',
-        folioId: sds.folioId || 'FOL-104'
+        wristbandId: sds.wristbandId || '',
+        roomNumber: sds.roomNumber || '',
+        folioId: sds.folioId || ''
       }).then(function(res) {
         var rData = (res && res.data) || {};
         if (!res || !res.ok || rData.ok === false) {
           toast('Check Settlement Failed', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
           return;
         }
-        toast('Check Settled & Posted to Folio', (sds.checkId || 'CHK-101') + ' transferred to room folio via MIFARE wristband.', 'success');
+        toast('Check Settled & Posted to Folio', (sds.checkId || '') + ' transferred to room folio via MIFARE wristband.', 'success');
       });
       return;
     }
@@ -3131,7 +3392,7 @@ export function getHospitalityInteractiveClientScript(
       ev.preventDefault();
       var kds = kdsBumpBtn.dataset || {};
       postJson('/api/kds/bump-ticket', {
-        ticketId: kds.ticketId || 'TKT-201',
+        ticketId: kds.ticketId || '',
         station: kds.station || 'KDS-HOT-LINE'
       }).then(function(res) {
         var rData = (res && res.data) || {};
@@ -3140,7 +3401,7 @@ export function getHospitalityInteractiveClientScript(
           return;
         }
         kdsBumpBtn.textContent = 'BUMPED (SERVED)';
-        toast('Kitchen Ticket Bumped', (kds.ticketId || 'TKT-201') + ' marked ready for service.', 'success');
+        toast('Kitchen Ticket Bumped', (kds.ticketId || '') + ' marked ready for service.', 'success');
       });
       return;
     }
@@ -3151,12 +3412,12 @@ export function getHospitalityInteractiveClientScript(
       ev.preventDefault();
       var hds = hkStatusBtn.dataset || {};
       var cond = hds.condition || 'INSPECTED';
-      var roomNo = hds.roomNumber || hds.unitId || 'Room 304 (Deluxe Thermal)';
+      var roomNo = hds.roomNumber || hds.unitId || '';
       postJson('/api/staff/hk-room-status', {
         unitId: hds.unitId || roomNo,
         roomNumber: roomNo,
         newCondition: cond,
-        attendantName: hds.attendantName || 'Ayşe Yılmaz',
+        attendantName: hds.attendantName || '',
         effortCredits: '1.5'
       }).then(function() {
         toast('Room Status Updated: ' + cond, roomNo + ' synchronized to PMS Tape Chart as ' + cond + '.', 'success');
@@ -3169,13 +3430,13 @@ export function getHospitalityInteractiveClientScript(
       ev.preventDefault();
       var mbds = minibarBtn.dataset || {};
       postJson('/api/staff/minibar-post', {
-        roomNumber: mbds.roomNumber || 'Room 304 (Deluxe Thermal)',
+        roomNumber: mbds.roomNumber || '',
         itemCode: mbds.itemCode || 'MB-WATER',
         itemName: mbds.itemName || 'Minibar Consumption Package',
-        amountTryFormatted: mbds.amountTry || '85.00 TRY',
-        folioId: mbds.folioId || 'FOL-104'
+        amountTryFormatted: mbds.amountTry || '0.00 TRY',
+        folioId: mbds.folioId || ''
       }).then(function() {
-        toast('Minibar Charge Posted to Folio', 'Minibar charge recorded on folio for ' + (mbds.roomNumber || 'Room 304') + '.', 'success');
+        toast('Minibar Charge Posted to Folio', 'Minibar charge recorded on folio for ' + (mbds.roomNumber || '') + '.', 'success');
       });
       return;
     }
@@ -3187,9 +3448,9 @@ export function getHospitalityInteractiveClientScript(
       postJson('/api/staff/pool-telemetry', {
         poolId: plds.poolId || 'POOL-THERMAL-MAIN',
         poolName: plds.poolName || 'Main Thermal Mineral Pool',
-        freeChlorinePpm: plds.chlorine || '1.50',
-        phLevel: plds.ph || '7.40',
-        tempCelsius: plds.temp || '38.8'
+        freeChlorinePpm: plds.chlorine || '0.00',
+        phLevel: plds.ph || '0.00',
+        tempCelsius: plds.temp || ''
       }).then(function() {
         toast('Thermal Pool Sensor Telemetry Recorded', 'Ministry of Health free chlorine and pH telemetry log verified.', 'success');
       });
@@ -3201,11 +3462,11 @@ export function getHospitalityInteractiveClientScript(
       ev.preventDefault();
       var vlds = valetBtn.dataset || {};
       postJson('/api/staff/valet-dispatch', {
-        ticketId: vlds.ticketId || 'VALET-101',
-        plateNumber: vlds.plateNumber || '34 NRV 402',
+        ticketId: vlds.ticketId || '',
+        plateNumber: vlds.plateNumber || '',
         newStatus: vlds.status || 'DELIVERED'
       }).then(function() {
-        toast('Valet Vehicle Retrieval Dispatched', 'Retrieval status updated for vehicle ' + (vlds.plateNumber || '34 NRV 402') + '.', 'success');
+        toast('Valet Vehicle Retrieval Dispatched', 'Retrieval status updated for vehicle ' + (vlds.plateNumber || '') + '.', 'success');
       });
       return;
     }
@@ -3229,7 +3490,7 @@ export function getHospitalityInteractiveClientScript(
         rsds.resId ||
         rsds.reservationId ||
         (parentBar && (parentBar.getAttribute('data-res-id') || parentBar.getAttribute('data-reservation-id'))) ||
-        'RES-NRV-ARRIVAL-01';
+        '';
       var unitIdForResize =
         rsds.unitId ||
         rsds.roomNumber ||
@@ -3267,12 +3528,12 @@ export function getHospitalityInteractiveClientScript(
       var gpds = guestProfileTrigger.dataset || {};
       var barCtx = guestProfileTrigger.closest('.tape-res-bar, tr[data-unit-row], .unit-card');
       openGuestProfileModal({
-        reservationId: guestProfileTrigger.getAttribute('data-reservation-id') || gpds.reservationId || gpds.resId || (barCtx && (barCtx.getAttribute('data-res-id') || barCtx.getAttribute('data-reservation-id'))) || 'RES-NRV-ARRIVAL-01',
-        unitId: guestProfileTrigger.getAttribute('data-unit-id') || guestProfileTrigger.getAttribute('data-room-number') || gpds.unitId || gpds.roomNumber || (barCtx && (barCtx.getAttribute('data-unit-id') || barCtx.getAttribute('data-room-number'))) || '101',
-        guestName: guestProfileTrigger.getAttribute('data-guest-name') || gpds.guestName || gpds.guest || (barCtx && (barCtx.getAttribute('data-guest') || barCtx.getAttribute('data-guest-name'))) || 'Prof. Dr. İrem Çelik',
-        tcknOrPassport: guestProfileTrigger.getAttribute('data-tckn') || gpds.tcknOrPassport || gpds.tckn || '28491028374',
+        reservationId: guestProfileTrigger.getAttribute('data-reservation-id') || gpds.reservationId || gpds.resId || (barCtx && (barCtx.getAttribute('data-res-id') || barCtx.getAttribute('data-reservation-id'))) || '',
+        unitId: guestProfileTrigger.getAttribute('data-unit-id') || guestProfileTrigger.getAttribute('data-room-number') || gpds.unitId || gpds.roomNumber || (barCtx && (barCtx.getAttribute('data-unit-id') || barCtx.getAttribute('data-room-number'))) || '',
+        guestName: guestProfileTrigger.getAttribute('data-guest-name') || gpds.guestName || gpds.guest || (barCtx && (barCtx.getAttribute('data-guest') || barCtx.getAttribute('data-guest-name'))) || '',
+        tcknOrPassport: guestProfileTrigger.getAttribute('data-tckn') || gpds.tcknOrPassport || gpds.tckn || '',
         vipTier: guestProfileTrigger.getAttribute('data-vip-tier') || gpds.vipTier || (barCtx && barCtx.getAttribute('data-vip-tier')) || 'VIP_GOLD',
-        sharers: guestProfileTrigger.getAttribute('data-sharers') || gpds.sharers || (barCtx && barCtx.getAttribute('data-sharers')) || 'Dr. Emre Çelik, Elif Çelik',
+        sharers: guestProfileTrigger.getAttribute('data-sharers') || gpds.sharers || (barCtx && barCtx.getAttribute('data-sharers')) || '',
         routingRule: guestProfileTrigger.getAttribute('data-routing-rule') || gpds.routingRule || (barCtx && barCtx.getAttribute('data-routing-rule')) || 'WIN1_ROOM_WIN2_EXTRAS',
         specialTrace: guestProfileTrigger.getAttribute('data-special-trace') || gpds.specialTrace || (barCtx && barCtx.getAttribute('data-special-trace')) || 'Hypoallergenic thermal robe + 39.5C private bath pre-fill'
       });
@@ -3350,7 +3611,7 @@ export function getHospitalityInteractiveClientScript(
       ev.preventDefault();
       var qsds = queueSmsBtn.dataset || {};
       var qsRoom = queueSmsBtn.getAttribute('data-room-number') || qsds.roomNumber || '204';
-      var qsResId = queueSmsBtn.getAttribute('data-reservation-id') || qsds.reservationId || 'PNR-2026-88190';
+      var qsResId = queueSmsBtn.getAttribute('data-reservation-id') || qsds.reservationId || '';
       postJson('/api/screen-action', {
         screenCode: 'PMS-16',
         actionType: 'MUTATION',
@@ -3390,15 +3651,15 @@ export function getHospitalityInteractiveClientScript(
       var fsds = folioSplitTrigger.dataset || {};
       var effectiveSrcWin = fsds.sourceWindow || fsds.windowNumber || fsds.windowId || '1';
       openFolioSplitTransferModal({
-        folioId: fsds.folioId || 'FOL-001',
-        lineId: fsds.entryId || fsds.lineId || fsds.itemId || 'RM-101',
-        entryId: fsds.entryId || fsds.lineId || fsds.itemId || 'RM-101',
-        description: fsds.description || fsds.desc || 'Thermal Suite Nightly Tariff',
+        folioId: fsds.folioId || '',
+        lineId: fsds.entryId || fsds.lineId || fsds.itemId || '',
+        entryId: fsds.entryId || fsds.lineId || fsds.itemId || '',
+        description: fsds.description || fsds.desc || 'Room Charge',
         operationMode: fsds.operationMode || 'TRANSFER_WINDOW',
         sourceWindow: effectiveSrcWin,
         targetWindow: fsds.targetWindow || (effectiveSrcWin === '2' ? '1' : '2'),
         splitPercent: fsds.splitPercent || '50',
-        amountTry: fsds.amountTry || fsds.amount || '1250.00',
+        amountTry: fsds.amountTry || fsds.amount || '0.00',
         reason: fsds.reason || 'Multi-VKN Seller Window Re-Routing / Split'
       });
       return;
@@ -3413,13 +3674,13 @@ export function getHospitalityInteractiveClientScript(
       if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
       var fpds = folioPaymentTrigger.dataset || {};
       openFolioPaymentModal({
-        folioId: fpds.folioId || 'FOL-001',
+        folioId: fpds.folioId || '',
         windowNumber: fpds.windowNumber || fpds.windowId || '1',
         tenderType: fpds.tenderType || 'CREDIT_CARD_EFT_POS',
-        amountTry: fpds.amountTry || fpds.amount || '5016.00',
+        amountTry: fpds.amountTry || fpds.amount || '0.00',
         fxCurrency: fpds.fxCurrency || 'EUR',
         fxAmount: fpds.fxAmount || '0.00',
-        tcmbExchangeRate: fpds.tcmbExchangeRate || '38.5000',
+        tcmbExchangeRate: fpds.tcmbExchangeRate || '',
         cariAccountCode: fpds.cariAccountCode || 'CARI-ETS-KURUMSAL-01 / POS-4821'
       });
       return;
@@ -3434,11 +3695,11 @@ export function getHospitalityInteractiveClientScript(
       if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
       var fvds = folioVoidTrigger.dataset || {};
       openFolioVoidRebateModal({
-        folioId: fvds.folioId || 'FOL-001',
+        folioId: fvds.folioId || '',
         windowNumber: fvds.windowNumber || fvds.windowId || '1',
-        entryId: fvds.entryId || fvds.lineId || 'RM-101',
+        entryId: fvds.entryId || fvds.lineId || '',
         operation: fvds.operation || 'VOID_LINE',
-        rebateAmountTry: fvds.rebateAmountTry || fvds.amountTry || fvds.amount || '1566.00',
+        rebateAmountTry: fvds.rebateAmountTry || fvds.amountTry || fvds.amount || '0.00',
         reasonCode: fvds.reasonCode || 'GUEST_TARIFF_ADJUSTMENT_APPROVED'
       });
       return;
@@ -3459,7 +3720,7 @@ export function getHospitalityInteractiveClientScript(
         childAgesMonths: ltbds.childAgesMonths || '84, 150',
         roomCategory: ltbds.roomCategory || 'DELUXE_THERMAL',
         ratePlanCode: ltbds.ratePlanCode || 'THERMAL_FB_PLUS',
-        guestName: ltbds.guestName || 'Doç. Dr. Hakan Yıldız'
+        guestName: ltbds.guestName || ''
       });
       return;
     }
@@ -3474,7 +3735,7 @@ export function getHospitalityInteractiveClientScript(
       var grpds = groupRoomingTrigger.dataset || {};
       openGroupRoomingImportModal({
         groupCode: grpds.groupCode || 'GRP-TUI-THERMAL-26',
-        agencyName: grpds.agencyName || 'TUI Tantur / ETS Kurumsal'
+        agencyName: grpds.agencyName || ''
       });
       return;
     }
@@ -3623,8 +3884,8 @@ export function getHospitalityInteractiveClientScript(
       }
       openRoomModal({
         unitCode: inferredUnit,
-        guestName: rcds.guestName || rcds.guest || 'Prof. Dr. İrem Çelik',
-        reservationId: rcds.reservationId || rcds.resId || 'RES-NRV-' + inferredUnit,
+        guestName: rcds.guestName || rcds.guest || '',
+        reservationId: rcds.reservationId || rcds.resId || 'RES-' + inferredUnit,
         foStatus: rcds.foStatus || 'VACANT',
         hkCondition: rcds.hkCondition || rcds.hkStatus || 'INSPECTED'
       }, roomCardTrigger);

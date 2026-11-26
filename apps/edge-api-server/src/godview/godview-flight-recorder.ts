@@ -123,8 +123,8 @@ export const GODVIEW_WIDGET_CATALOGUE: readonly GodViewWidgetDefinition[] = [
   },
   {
     widgetId: 'W08',
-    name: 'Bolu Micro-Climate, Snowfall & Highway Arrival Wave Feed',
-    description: 'Ambient Bolu weather, snowfall forecasts, and Friday highway arrival wave ETA distributions.',
+    name: 'Campus Micro-Climate, Weather & Highway Arrival Wave Feed',
+    description: 'Ambient campus weather, seasonal forecasts, and weekend highway arrival wave ETA distributions.',
     departmentNo: 4,
   },
   {
@@ -172,7 +172,7 @@ export const GODVIEW_WIDGET_CATALOGUE: readonly GodViewWidgetDefinition[] = [
   {
     widgetId: 'W16',
     name: 'Energy (kWh), Water (Liters) & Geothermal Consumption per Occupied Room (POR)',
-    description: 'Real-time utility intensity benchmarked against Bolu heating degree-days (OPS-05-NRG / RPT-ENG-UTIL).',
+    description: 'Real-time utility intensity benchmarked against local heating degree-days (OPS-05-NRG / RPT-ENG-UTIL).',
     departmentNo: 13,
   },
   {

@@ -89,124 +89,7 @@ export interface TapeChartScreenProps {
   tenantId?: string;
 }
 
-export const DEFAULT_TAPE_CHART_ROOMS: readonly TapeChartUnitRow[] = [
-  {
-    unitCode: '101',
-    buildingBlock: 'Block A1',
-    unitType: 'Lock-Off Master 2+1',
-    foStatus: 'VACANT',
-    hkCondition: 'INSPECTED',
-    badge: TapeChartViewModel.computeOrthogonalBadge('VACANT', 'INSPECTED'),
-    leaseStatus: 'LEASE_HOLDER_EDGE',
-    lockOffConnection: {
-      parentUnitCode: '101',
-      childUnitCodes: ['102'],
-      isParentLocked: false,
-      isChildLocked: false,
-    },
-  },
-  {
-    unitCode: '102',
-    buildingBlock: 'Block A1',
-    unitType: 'Lock-Off Studio 1+0',
-    foStatus: 'VACANT',
-    hkCondition: 'INSPECTED',
-    badge: TapeChartViewModel.computeOrthogonalBadge('VACANT', 'INSPECTED'),
-    leaseStatus: 'LEASE_HOLDER_EDGE',
-    lockOffConnection: {
-      parentUnitCode: '101',
-      childUnitCodes: ['102'],
-      isParentLocked: false,
-      isChildLocked: false,
-    },
-  },
-  {
-    unitCode: '103',
-    buildingBlock: 'Block A1',
-    unitType: 'Deluxe Thermal Suite 1+1',
-    foStatus: 'OCCUPIED_STAYOVER',
-    hkCondition: 'CLEAN',
-    badge: TapeChartViewModel.computeOrthogonalBadge('OCCUPIED_STAYOVER', 'CLEAN'),
-    leaseStatus: 'LEASE_HOLDER_EDGE',
-  },
-  {
-    unitCode: '104',
-    buildingBlock: 'Block A1',
-    unitType: 'Deluxe Thermal Suite 1+1',
-    foStatus: 'DUE_OUT',
-    hkCondition: 'DIRTY',
-    badge: TapeChartViewModel.computeOrthogonalBadge('DUE_OUT', 'DIRTY'),
-    leaseStatus: 'LEASE_HOLDER_EDGE',
-  },
-  {
-    unitCode: '201',
-    buildingBlock: 'Block A2',
-    unitType: 'Lock-Off Master 2+1',
-    foStatus: 'OCCUPIED_STAYOVER',
-    hkCondition: 'CLEAN',
-    badge: TapeChartViewModel.computeOrthogonalBadge('OCCUPIED_STAYOVER', 'CLEAN'),
-    leaseStatus: 'LEASE_HOLDER_EDGE',
-    lockOffConnection: {
-      parentUnitCode: '201',
-      childUnitCodes: ['202'],
-      activeBlockingUnitCode: '201',
-      isParentLocked: false,
-      isChildLocked: true,
-    },
-  },
-  {
-    unitCode: '202',
-    buildingBlock: 'Block A2',
-    unitType: 'Lock-Off Studio 1+0',
-    foStatus: 'VACANT',
-    hkCondition: 'INSPECTED',
-    badge: TapeChartViewModel.computeOrthogonalBadge('VACANT', 'INSPECTED'),
-    leaseStatus: 'LEASE_HOLDER_EDGE',
-    lockOffConnection: {
-      parentUnitCode: '201',
-      childUnitCodes: ['202'],
-      activeBlockingUnitCode: '201',
-      isParentLocked: false,
-      isChildLocked: true,
-    },
-  },
-  {
-    unitCode: '203',
-    buildingBlock: 'Block A2',
-    unitType: 'Standard Thermal 1+0',
-    foStatus: 'DUE_IN',
-    hkCondition: 'CLEANING_IN_PROGRESS',
-    badge: TapeChartViewModel.computeOrthogonalBadge('DUE_IN', 'CLEANING_IN_PROGRESS'),
-    leaseStatus: 'LEASE_HOLDER_EDGE',
-  },
-  {
-    unitCode: '204',
-    buildingBlock: 'Block A2',
-    unitType: 'Standard Thermal 1+0',
-    foStatus: 'VACANT',
-    hkCondition: 'DIRTY',
-    badge: TapeChartViewModel.computeOrthogonalBadge('VACANT', 'DIRTY'),
-    leaseStatus: 'LEASE_HOLDER_EDGE',
-  },
-  {
-    unitCode: '301',
-    buildingBlock: 'Block B1',
-    unitType: 'Family Suite 3+1',
-    foStatus: 'VACANT',
-    hkCondition: 'OUT_OF_ORDER',
-    badge: TapeChartViewModel.computeOrthogonalBadge('VACANT', 'OUT_OF_ORDER'),
-    leaseStatus: 'LEASE_HOLDER_EDGE',
-  },
-  {
-    unitCode: 'V01',
-    buildingBlock: 'Thermal Villas',
-    unitType: 'Thermal Villa Exclusive 4+1',
-    foStatus: 'VACANT',
-    hkCondition: 'INSPECTED',
-    badge: TapeChartViewModel.computeOrthogonalBadge('VACANT', 'INSPECTED'),
-    leaseStatus: 'LEASE_HOLDER_EDGE',
-  },
-];
+export const DEFAULT_TAPE_CHART_ROOMS: readonly TapeChartUnitRow[] = [];
 
 export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
   const tenantId = props.tenantId ?? 'default-tenant';
@@ -220,42 +103,11 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
   }
 
   const isExplicitInitialRooms = props.initialRooms !== undefined;
-  let rooms: TapeChartUnitRow[] = props.initialRooms ? [...props.initialRooms] : [...DEFAULT_TAPE_CHART_ROOMS];
+  let rooms: TapeChartUnitRow[] = props.initialRooms ? [...props.initialRooms] : [];
 
   if (!isExplicitInitialRooms && (synchronizer?.state || resortDb?.units)) {
     const liveUnits = synchronizer?.state?.units;
     const dbUnits = resortDb?.units;
-
-    // Helper: find live unit in synchronizer / resortDb
-    const findLiveUnit = (unitCode: string) => {
-      if (liveUnits) {
-        const found =
-          liveUnits.get(unitCode) ??
-          liveUnits.get(`ROOM-${unitCode}`) ??
-          liveUnits.get(`UNIT-STD-${unitCode}`) ??
-          liveUnits.get(`UNIT-PAR-${unitCode}`) ??
-          liveUnits.get(`UNIT-CH-${unitCode}`) ??
-          Array.from(liveUnits.values()).find(
-            (u: any) => u.unitNumber === unitCode || u.unitId === unitCode
-          );
-        if (found) return found;
-      }
-      if (dbUnits) {
-        const dbFound =
-          dbUnits.get(unitCode) ??
-          Array.from(dbUnits.values()).find(
-            (u: any) => (u as any).unitNumber === unitCode || (u as any).unitId === unitCode
-          );
-        if (dbFound) {
-          return {
-            foOccupancyStatus: (dbFound as any).lifecycleStatus ?? 'VACANT',
-            hkConditionStatus: (dbFound as any).hkCondition ?? 'INSPECTED',
-            assignedReservationId: (dbFound as any).assignedReservationId,
-          };
-        }
-      }
-      return undefined;
-    };
 
     // Helper: safe cast foStatus & hkCondition
     const normalizeFoStatus = (val?: string): FrontOfficeOccupancyStatus => {
@@ -277,29 +129,8 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       return 'INSPECTED';
     };
 
-    // 1. Update existing rooms in DEFAULT_TAPE_CHART_ROOMS with live foStatus / hkCondition
-    rooms = rooms.map((r) => {
-      const live = findLiveUnit(r.unitCode);
-      if (!live) return r;
-
-      const foStatus = normalizeFoStatus(live.foOccupancyStatus);
-      const hkCondition = normalizeHkCondition(live.hkConditionStatus);
-      const badge = TapeChartViewModel.computeOrthogonalBadge(foStatus, hkCondition);
-
-      const hasChanged = foStatus !== r.foStatus || hkCondition !== r.hkCondition || Boolean(live.assignedReservationId);
-
-      return {
-        ...r,
-        foStatus,
-        hkCondition,
-        badge,
-        liveReservationId: live.assignedReservationId,
-        isLiveMutated: hasChanged,
-      } as any;
-    });
-
-    // 2. Append additional live units or live reservations not yet in rooms
-    const seenCodes = new Set(rooms.map((r) => r.unitCode));
+    // Hydrate rooms exclusively from live PostgreSQL / synchronizer units
+    const seenCodes = new Set<string>();
     if (liveUnits) {
       for (const [key, liveUnit] of liveUnits.entries()) {
         const candidateCode = liveUnit.unitNumber || liveUnit.unitId || key;
@@ -311,24 +142,58 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
           const foStatus = normalizeFoStatus(liveUnit.foOccupancyStatus);
           const hkCondition = normalizeHkCondition(liveUnit.hkConditionStatus);
           const badge = TapeChartViewModel.computeOrthogonalBadge(foStatus, hkCondition);
+          const childIds = Array.isArray(liveUnit.childUnitIds) ? (liveUnit.childUnitIds as string[]) : [];
+          const lockOffConnection =
+            childIds.length > 0
+              ? {
+                  parentUnitCode: normalizeUnitCodeHelper(candidateCode) || candidateCode,
+                  childUnitCodes: childIds.map((c: string) => normalizeUnitCodeHelper(c) || c),
+                  isParentLocked: false,
+                  isChildLocked: foStatus === 'OCCUPIED_STAYOVER' || foStatus === 'DUE_IN',
+                }
+              : undefined;
 
           rooms.push({
             unitCode: candidateCode,
-            buildingBlock: 'Live Campus Block',
-            unitType: liveUnit.categoryCode || 'Live Unit',
+            buildingBlock: liveUnit.buildingBlock || 'Campus Block',
+            unitType: liveUnit.categoryCode || liveUnit.unitType || 'Standard Unit',
             foStatus,
             hkCondition,
             badge,
             leaseStatus: 'LEASE_HOLDER_EDGE',
+            ...(lockOffConnection ? { lockOffConnection } : {}),
             isLiveMutated: true,
             liveReservationId: liveUnit.assignedReservationId,
           } as any);
         }
       }
     }
+    if (rooms.length === 0 && dbUnits) {
+      for (const [key, dbUnit] of dbUnits.entries()) {
+        const u = dbUnit as Record<string, unknown>;
+        const candidateCode = String(u['unitNumber'] ?? u['unitId'] ?? key);
+        if (!seenCodes.has(candidateCode)) {
+          seenCodes.add(candidateCode);
+          const foStatus = normalizeFoStatus(String(u['lifecycleStatus'] ?? 'VACANT'));
+          const hkCondition = normalizeHkCondition(String(u['hkCondition'] ?? 'INSPECTED'));
+          const badge = TapeChartViewModel.computeOrthogonalBadge(foStatus, hkCondition);
+          rooms.push({
+            unitCode: candidateCode,
+            buildingBlock: String(u['buildingBlock'] ?? 'Campus Block'),
+            unitType: String(u['categoryCode'] ?? 'Standard Unit'),
+            foStatus,
+            hkCondition,
+            badge,
+            leaseStatus: 'LEASE_HOLDER_EDGE',
+            isLiveMutated: true,
+            liveReservationId: u['assignedReservationId'] as string | undefined,
+          } as any);
+        }
+      }
+    }
 
-    // Also check liveReservations
-    if (synchronizer.state.liveReservations) {
+    // Also include units referenced by liveReservations
+    if (synchronizer?.state?.liveReservations) {
       for (const [resId, res] of synchronizer.state.liveReservations.entries()) {
         const assignedUnit = (res['assignedUnitId'] as string) ?? (res['unitCode'] as string);
         if (assignedUnit && !seenCodes.has(assignedUnit)) {
@@ -340,7 +205,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
           rooms.push({
             unitCode: assignedUnit,
             buildingBlock: 'Live Block',
-            unitType: (res['roomCategory'] as string) ?? 'Live Reserved Suite',
+            unitType: (res['roomCategory'] as string) ?? 'Reserved Suite',
             foStatus,
             hkCondition,
             badge,
@@ -624,7 +489,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       const statusRaw = String(res['status'] ?? res['reservationStatus'] ?? 'CONFIRMED').toUpperCase();
       const isCheckedIn = statusRaw === 'CHECKED_IN' || statusRaw === 'OCCUPIED_STAYOVER';
       const rateDisplay = String(
-        res['rateTry'] ?? res['agreedNightlyRateTryString'] ?? res['netAccommodationAmount'] ?? '4,850'
+        res['rateTry'] ?? res['agreedNightlyRateTryString'] ?? res['netAccommodationAmount'] ?? '0.00'
       );
       const newBookingSpan: TapeChartBookingSpan = {
         resId,
@@ -662,7 +527,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
         targetRow.spanCols = newBookingSpan.spanCols;
       } else if (!blokajTimelineRows.some((row) => row.resId === resId)) {
         blokajTimelineRows.push({
-          unitCode: normUnit || rawAssigned || '101',
+          unitCode: normUnit || rawAssigned || 'UNASSIGNED',
           unitType: String(res['roomCategory'] ?? res['categoryCode'] ?? 'Live Reserved Suite'),
           buildingBlock: 'Live CRS Block',
           foStatus: 'DUE_IN',
@@ -733,7 +598,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       : new Decimal('0.00');
   const liveSampleQuote = computeEightStepHospitalityWaterfall({
     baseContractRate: Money.from(
-      liveAdrDec.greaterThan(0) ? liveAdrDec : new Decimal('4850.00'),
+      liveAdrDec.greaterThan(0) ? liveAdrDec : new Decimal('0.00'),
       'TRY',
     ),
     kdvRate: toDecimal('0.10'),
@@ -913,9 +778,11 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
             </div>
             <div className="tape-block-filters">
               <button type="button" className="filter-pill active" data-action="filter-campus-block" data-block="ALL">All Campus Blocks</button>
-              <button type="button" className="filter-pill" data-action="filter-campus-block" data-block="A1">Block A1 Lock-Off Suites</button>
-              <button type="button" className="filter-pill" data-action="filter-campus-block" data-block="VILLAS">Thermal Villas</button>
-              <button type="button" className="filter-pill" data-action="filter-campus-block" data-block="DEVREMULK">Deeded Devremülk</button>
+              {Array.from(new Set(rooms.map((r) => r.buildingBlock).filter(Boolean))).map((blk) => (
+                <button key={blk} type="button" className="filter-pill" data-action="filter-campus-block" data-block={blk}>
+                  {blk}
+                </button>
+              ))}
             </div>
           </div>
 
@@ -1063,17 +930,19 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
         </section>
 
         {/* Lock-Off Coupling DAG Connector Section */}
-        <section className="lockoff-dag-section" data-testid="lockoff-dag-connector-101-102">
+        <section className="lockoff-dag-section" data-testid="lockoff-dag-connector">
           <div className="section-toolbar">
             <h3>Coupled Lock-Off DAG Hierarchy Brackets</h3>
-            <button
-              type="button"
-              data-testid="lockoff-toggle-101-102"
-              className="btn btn-secondary btn-sm"
-              onClick={() => props.onToggleLockOff?.('101', '102')}
-            >
-              Toggle Lock-Off Partition (101 ↔ 102)
-            </button>
+            {lockOffPairs[0] ? (
+              <button
+                type="button"
+                data-testid="lockoff-toggle-primary"
+                className="btn btn-secondary btn-sm"
+                onClick={() => props.onToggleLockOff?.(lockOffPairs[0]!.parent, lockOffPairs[0]!.child)}
+              >
+                Toggle Lock-Off Partition ({lockOffPairs[0]!.parent} ↔ {lockOffPairs[0]!.child})
+              </button>
+            ) : null}
           </div>
           <div className="lockoff-brackets-grid">
             {lockOffPairs.length === 0 ? (
@@ -1379,22 +1248,22 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
       .reverse()
       .find((it) => it.isProfileMutated === true) ?? liveReservationsList[0];
 
-  const pnr = props.pnr ?? latestProfileMutatedItem?.id ?? 'PNR-2026-88190';
-  const stayId = props.stayId ?? (latestProfileMutatedItem ? `STAY-${latestProfileMutatedItem.id}` : 'stay_9941_narven');
-  const guestName = props.guestName ?? latestProfileMutatedItem?.guestName ?? 'YILMAZ / AHMET';
-  const documentMasked = props.documentNumberMasked ?? latestProfileMutatedItem?.tcknOrPassport ?? 'TR****82';
+  const pnr = props.pnr ?? latestProfileMutatedItem?.id ?? 'NO-ACTIVE-PNR';
+  const stayId = props.stayId ?? (latestProfileMutatedItem ? `STAY-${latestProfileMutatedItem.id}` : '—');
+  const guestName = props.guestName ?? latestProfileMutatedItem?.guestName ?? 'No Guest Selected';
+  const documentMasked = props.documentNumberMasked ?? latestProfileMutatedItem?.tcknOrPassport ?? '—';
   const nationality = props.nationality ?? 'TUR';
-  const birthDateIso = props.birthDateIso ?? '1988-04-12';
+  const birthDateIso = props.birthDateIso ?? '—';
   const childCohort = props.childCohort ?? 'ADULT';
-  const completedMonths = props.completedMonths ?? 456;
-  const assignedRoom = props.assignedRoomNumber ?? latestProfileMutatedItem?.unitId ?? '204';
-  const block = props.buildingBlock ?? 'Block A2';
+  const completedMonths = props.completedMonths ?? 0;
+  const assignedRoom = props.assignedRoomNumber ?? latestProfileMutatedItem?.unitId ?? 'Unassigned';
+  const block = props.buildingBlock ?? 'Campus';
   const foStatus = props.foStatus ?? 'VACANT';
   const hkCondition = props.hkCondition ?? 'INSPECTED';
   const isQueueHeld = props.isQueueRoomHeld ?? false;
   const kbsStatus = props.kbsStatus ?? 'STAGED_READY_FOR_TRANSMISSION';
-  const wristbandUid = props.wristbandUid ?? '04:A2:3F:8B:90:E1';
-  const escrowLimit = props.escrowLimitTry ?? '250.00';
+  const wristbandUid = props.wristbandUid ?? 'UNASSIGNED';
+  const escrowLimit = props.escrowLimitTry ?? '0.00';
 
   const conciergeLogsRaw =
     liveStateObj['liveConciergeValetLogs'] ??
@@ -1406,45 +1275,78 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
       ? (conciergeLogsRaw[0] as Record<string, unknown>)
       : undefined;
   const bellboyTagDisplay = firstBellboyEntry
-    ? `PMS-08 Bellboy Custody Tag: #${String(firstBellboyEntry['tagNumber'] ?? firstBellboyEntry['tagId'] ?? firstBellboyEntry['id'] ?? 'BB-2026-9041')} (${String(firstBellboyEntry['luggageCount'] ?? firstBellboyEntry['piecesCount'] ?? 3)} Luggage Items · ${String(firstBellboyEntry['status'] ?? 'Staged in Vault')})`
-    : 'PMS-08 Bellboy Custody Tag: #BB-2026-9041 (3 Luggage Items Staged in Vault)';
+    ? `PMS-08 Bellboy Custody Tag: #${String(firstBellboyEntry['tagNumber'] ?? firstBellboyEntry['tagId'] ?? firstBellboyEntry['id'] ?? 'TAG')} (${String(firstBellboyEntry['luggageCount'] ?? firstBellboyEntry['piecesCount'] ?? 0)} Luggage Items · ${String(firstBellboyEntry['status'] ?? 'Staged')})`
+    : 'PMS-08 Bellboy Custody Tag: No active luggage tag issued';
 
-  const activeVipTier = latestProfileMutatedItem?.vipTier ?? 'VIP_1 · PLATINUM THERMAL';
+  const activeVipTier = latestProfileMutatedItem?.vipTier ?? 'STANDARD';
   const activeSharersText =
     latestProfileMutatedItem?.sharers ??
-    'Zeynep Yılmaz (TCKN: TR****19 · Co-Occupant Dual KBS Staged)';
+    'None Recorded';
   const activeRoutingRule =
     latestProfileMutatedItem?.routingRule ??
-    'Win 1: Room+Tax -> Win 2: F&B Extras';
+    'Win 1: Room+Tax -> Win 2: Extras';
   const activeSpecialTrace =
     latestProfileMutatedItem?.specialTrace ??
-    'Hypoallergenic Pillow · Thermal Balneotherapy Welcome Kit';
+    'No Special Traces';
   const activeProfileDoc = latestProfileMutatedItem?.tcknOrPassport ?? documentMasked;
 
+  const liveFirstRate = Array.isArray(liveStateObj['dailyRates'])
+    ? (liveStateObj['dailyRates'] as Array<{ double_rate?: string; rate_plan_code?: string }>)[0]
+    : undefined;
   const rawAdultTariffStr = String(
     (liveStateObj['selectedRatePlan'] as Record<string, unknown> | undefined)?.['adultBaseRateTry'] ??
       liveStateObj['adultBaseRateTry'] ??
-      '4850.00',
+      liveFirstRate?.double_rate ??
+      '0.00',
   );
   const adultBaseMoney = safeMoneyFromStr(rawAdultTariffStr, 'TRY');
-  const effectiveAdultBaseMoney = adultBaseMoney.isZero()
-    ? Money.from(toDecimal('4850.00'), 'TRY')
-    : adultBaseMoney;
+  const effectiveAdultBaseMoney = adultBaseMoney;
+  const dbBracketsRaw = ((liveStateObj['pgTables'] as Record<string, Array<Record<string, unknown>>> | undefined)?.['rms_child_age_bracket'] ?? []);
+  const liveChildBrackets = (() => {
+    const fallbackBrackets = [
+      { bracketCode: 'INFANT' as const, minMonths: 0, maxMonths: 23, discountPercent: 1.0 },
+      { bracketCode: 'TODDLER' as const, minMonths: 24, maxMonths: 71, discountPercent: 1.0 },
+      { bracketCode: 'JUNIOR' as const, minMonths: 72, maxMonths: 143, discountPercent: 0.5 },
+      { bracketCode: 'TEEN_ADULT' as const, minMonths: 144, maxMonths: 215, discountPercent: 0.0 },
+    ];
+    if (dbBracketsRaw.length === 0) return fallbackBrackets;
+    const sorted = dbBracketsRaw
+      .map((b) => ({
+        bracketCode: String(b['bracket_code'] ?? 'CHILD') as 'INFANT' | 'TODDLER' | 'JUNIOR' | 'TEEN_ADULT',
+        minMonths: Math.max(0, Number(b['min_months'] ?? 0)),
+        maxMonths: Math.max(0, Number(b['max_months'] ?? 23)),
+        discountPercent: Math.max(0, Math.min(1, Number(b['discount_percent'] ?? 0) / 100)),
+      }))
+      .sort((a, b) => a.minMonths - b.minMonths);
+    const contiguous: Array<{ bracketCode: 'INFANT' | 'TODDLER' | 'JUNIOR' | 'TEEN_ADULT'; minMonths: number; maxMonths: number; discountPercent: number }> = [];
+    let cursor = 0;
+    for (const br of sorted) {
+      if (cursor > 215) break;
+      if (br.minMonths > cursor) {
+        contiguous.push({ bracketCode: 'INFANT', minMonths: cursor, maxMonths: Math.min(215, br.minMonths - 1), discountPercent: 1.0 });
+      }
+      const start = Math.max(cursor, br.minMonths);
+      if (start > 215) break;
+      const end = Math.min(215, Math.max(start, br.maxMonths));
+      contiguous.push({ ...br, minMonths: start, maxMonths: end });
+      cursor = end + 1;
+    }
+    if (cursor <= 215) {
+      contiguous.push({ bracketCode: 'TEEN_ADULT', minMonths: cursor, maxMonths: 215, discountPercent: 0.0 });
+    }
+    return contiguous.length > 0 ? contiguous : fallbackBrackets;
+  })();
   const childPricingConfig: RatePlanChildPricingConfig = {
     ratePlanCode: String(
       (liveStateObj['selectedRatePlan'] as Record<string, unknown> | undefined)?.['ratePlanCode'] ??
-        'BAR_THERMAL_STD',
+        liveFirstRate?.rate_plan_code ??
+        'UNCONFIGURED',
     ),
     ageReferenceRule: 'ARRIVAL_DATE',
     childOrderingRule: 'YOUNGEST_FIRST',
     singleAdultOverride: false,
     adultBaseRate: effectiveAdultBaseMoney,
-    brackets: [
-      { bracketCode: 'INFANT', minMonths: 0, maxMonths: 23, discountPercent: 1.0 },
-      { bracketCode: 'TODDLER', minMonths: 24, maxMonths: 71, discountPercent: 1.0 },
-      { bracketCode: 'JUNIOR', minMonths: 72, maxMonths: 143, discountPercent: 0.5 },
-      { bracketCode: 'TEEN_ADULT', minMonths: 144, maxMonths: 215, discountPercent: 0.0 },
-    ],
+    brackets: liveChildBrackets,
   };
   const pricingStayDate = new Date().toISOString().slice(0, 10);
   const evaluateTierAmount = (childDobIso: string): string => {
@@ -1457,11 +1359,12 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
     });
     return `${formatDecimalTryDisplay(evalRes.totalChildSupplementsMoney.amount)} TRY`;
   };
+  const pricingYear = Number(pricingStayDate.slice(0, 4)) || new Date().getUTCFullYear();
   const childCohortsTable = [
-    { cohort: 'INFANT (0–23m)', range: '0 – 23 Completed Months', multiplier: '0% (100% Free Statutory)', amountTry: evaluateTierAmount('2025-11-01') },
-    { cohort: 'TODDLER (24–71m)', range: '24 – 71 Completed Months', multiplier: '0% First Child Free', amountTry: evaluateTierAmount('2022-11-01') },
-    { cohort: 'JUNIOR (72–143m)', range: '72 – 143 Completed Months', multiplier: '50% Junior Supplement', amountTry: evaluateTierAmount('2017-11-01') },
-    { cohort: 'TEEN / ADULT (144–215m+)', range: '144 – 215+ Completed Months', multiplier: '100% Full Adult Tariff', amountTry: evaluateTierAmount('2012-11-01') },
+    { cohort: 'INFANT (0–23m)', range: '0 – 23 Completed Months', multiplier: '0% (100% Free Statutory)', amountTry: evaluateTierAmount(`${pricingYear - 1}-06-01`) },
+    { cohort: 'TODDLER (24–71m)', range: '24 – 71 Completed Months', multiplier: '0% First Child Free', amountTry: evaluateTierAmount(`${pricingYear - 4}-06-01`) },
+    { cohort: 'JUNIOR (72–143m)', range: '72 – 143 Completed Months', multiplier: '50% Junior Supplement', amountTry: evaluateTierAmount(`${pricingYear - 9}-06-01`) },
+    { cohort: 'TEEN / ADULT (144–215m+)', range: '144 – 215+ Completed Months', multiplier: '100% Full Adult Tariff', amountTry: evaluateTierAmount(`${pricingYear - 14}-06-01`) },
   ];
 
   const kbsQueuedAtIso =
@@ -2125,8 +2028,8 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
     }
   }
 
-  const activeFolio =
-    liveFoliosList.find((f) => f.id === 'FOL-001') ?? liveFoliosList[0];
+  const activeFolio = liveFoliosList[0];
+  const activeFolioId = activeFolio?.id ?? '';
   const derivedWindows: FolioWindowDefinition[] =
     hasExplicitLiveFoliosProp && liveFoliosList.length === 0
       ? []
@@ -2160,7 +2063,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
             type="button"
             data-testid="pms-05-split-transfer-btn"
             data-action="open-folio-split-modal"
-            data-folio-id="FOL-001"
+            data-folio-id={activeFolioId}
             className="v2-btn"
           >
             Split / Transfer Folio Line
@@ -2169,7 +2072,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
             type="button"
             data-testid="post-folio-charge-btn"
             data-action="post-folio-charge"
-            data-folio-id="FOL-001"
+            data-folio-id={activeFolioId}
             className="v2-btn"
           >
             + Post Charge
@@ -2178,7 +2081,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
             type="button"
             data-testid="pms-05-void-rebate-btn"
             data-action="open-folio-void-modal"
-            data-folio-id="FOL-001"
+            data-folio-id={activeFolioId}
             data-window-number={activeWinId}
             className="v2-btn"
           >
@@ -2188,7 +2091,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
             type="button"
             data-testid="pms-05-settle-payment-btn"
             data-action="open-folio-payment-modal"
-            data-folio-id="FOL-001"
+            data-folio-id={activeFolioId}
             data-window-number={activeWinId}
             className="v2-btn v2-btn--primary"
           >
@@ -2475,7 +2378,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                     type="button"
                     data-testid={`folio-win-${win.windowId}-settle-btn`}
                     data-action="open-folio-payment-modal"
-                    data-folio-id="FOL-001"
+                    data-folio-id={activeFolioId}
                     data-window-number={win.windowId}
                     data-amount-try={dynamicSubtotalStr}
                     className="btn btn-primary btn-xs font-mono"
@@ -2531,7 +2434,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                             type="button"
                             className="btn btn-secondary btn-xs font-mono text-[10px] px-1.5 py-0.5"
                             data-action="open-folio-split-modal"
-                            data-folio-id="FOL-001"
+                            data-folio-id={activeFolioId}
                             data-entry-id={line.code}
                             data-window-number={win.windowId}
                             data-amount-try={line.total}
@@ -2544,7 +2447,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                             type="button"
                             className="btn btn-secondary btn-xs font-mono text-[10px] px-1.5 py-0.5 ml-1"
                             data-action="open-folio-void-modal"
-                            data-folio-id="FOL-001"
+                            data-folio-id={activeFolioId}
                             data-entry-id={line.code}
                             data-window-number={win.windowId}
                             data-amount-try={line.total}
@@ -2968,18 +2871,18 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
 
   const upsertPreviewStay = (s: Record<string, unknown>, idx: number) => {
     const stayKey = String(s['stayId'] ?? s['reservationId'] ?? s['id'] ?? `STAY-LIVE-${idx + 1}`);
-    const rawRoom = String(s['roomNumber'] ?? s['unitNumber'] ?? s['assignedUnitId'] ?? s['unitId'] ?? '101');
-    const roomCode = normalizeUnitCodeHelper(rawRoom) || '101';
+    const rawRoom = String(s['roomNumber'] ?? s['unitNumber'] ?? s['assignedUnitId'] ?? s['unitId'] ?? '');
+    const roomCode = normalizeUnitCodeHelper(rawRoom) || 'UNASSIGNED';
     const guestName = String(s['guestName'] ?? s['guestFullName'] ?? s['primaryGuestName'] ?? `In-House Guest (${roomCode})`);
     if (!inHouseNightlyPreviewRows.some((r) => r.stayKey === stayKey || (r.roomCode === roomCode && r.guestName === guestName))) {
       inHouseNightlyPreviewRows.push({
         stayKey,
         roomCode,
         guestName,
-        packageCode: String(s['packageCode'] ?? 'THERMAL_FB_PLUS'),
-        matrahTry: String(s['nightlyMatrahTry'] ?? '4,017.86 TRY'),
-        konaklama2PctTry: String(s['konaklamaTaxTry'] ?? '80.36 TRY'),
-        kdv10PctTry: String(s['kdvTaxTry'] ?? '401.78 TRY'),
+        packageCode: String(s['packageCode'] ?? 'STANDARD'),
+        matrahTry: String(s['nightlyMatrahTry'] ?? '0.00 TRY'),
+        konaklama2PctTry: String(s['konaklamaTaxTry'] ?? '0.00 TRY'),
+        kdv10PctTry: String(s['kdvTaxTry'] ?? '0.00 TRY'),
         targetFolioWindow: 'Window 1 (VKN_HOTEL_OPCO_01)',
       });
     }
@@ -3018,7 +2921,7 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
             /^DISC-NA-/,
             'DISC-',
           ),
-          unitNumber: String(d?.['unitNumber'] ?? '204'),
+          unitNumber: String(d?.['unitNumber'] ?? '—'),
           foStatus: String(d?.['foStatus'] ?? 'OCCUPIED'),
           hkStatus: String(d?.['hkStatus'] ?? 'VACANT_DIRTY'),
           discrepancyType: String(d?.['discrepancyType'] ?? 'SKIP_HK_VAC_FO_OCC'),
@@ -3027,26 +2930,7 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
             d?.['resolutionNote'] ?? 'Pending FO×HK physical inspection verification',
           ),
         }))
-      : [
-          {
-            discrepancyId: 'DISC-204',
-            unitNumber: '204',
-            foStatus: 'OCCUPIED',
-            hkStatus: 'VACANT_DIRTY',
-            discrepancyType: 'SKIP_HK_VAC_FO_OCC',
-            status: 'OPEN_EXCEPTION',
-            resolutionNote: 'Pending FO×HK physical inspection verification',
-          },
-          {
-            discrepancyId: 'DISC-104',
-            unitNumber: '104',
-            foStatus: 'OCCUPIED',
-            hkStatus: 'CLEAN',
-            discrepancyType: 'RATE_VARIANCE_EXCEPTION',
-            status: 'OPEN_EXCEPTION',
-            resolutionNote: 'Contracted BAR 5,200.00 TRY vs Active Stay 4,500.00 TRY (-700.00 TRY)',
-          },
-        ];
+      : [];
 
   const rawNoShows =
     liveStateObj['nightAuditDueInNoShows'] ??
@@ -3063,9 +2947,9 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
     Array.isArray(rawNoShows) && rawNoShows.length > 0
       ? rawNoShows.map((n: any, idx: number) => ({
           reservationId: String(n?.['reservationId'] ?? `RES-NOSHOW-${idx + 1}`),
-          guestName: String(n?.['guestName'] ?? 'Selim & Derya Aksoy (FIT Late Arrival)'),
-          unitNumber: String(n?.['unitNumber'] ?? '108'),
-          rateTry: String(n?.['rateTry'] ?? '6200.00'),
+          guestName: String(n?.['guestName'] ?? 'Guest'),
+          unitNumber: String(n?.['unitNumber'] ?? 'Unassigned'),
+          rateTry: String(n?.['rateTry'] ?? '0.00'),
           status: String(n?.['status'] ?? 'PENDING_ARRIVAL'),
         }))
       : [];
@@ -3085,50 +2969,12 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
     Array.isArray(rawDueOuts) && rawDueOuts.length > 0
       ? rawDueOuts.map((o: any, idx: number) => ({
           reservationId: String(o?.['reservationId'] ?? `RES-DUEOUT-${idx + 1}`),
-          guestName: String(o?.['guestName'] ?? 'Murat & Zeynep Arslan'),
-          unitNumber: String(o?.['unitNumber'] ?? '104'),
-          balanceTry: String(o?.['balanceTry'] ?? '4500.00'),
+          guestName: String(o?.['guestName'] ?? 'Guest'),
+          unitNumber: String(o?.['unitNumber'] ?? 'Unassigned'),
+          balanceTry: String(o?.['balanceTry'] ?? '0.00'),
           status: String(o?.['status'] ?? 'PENDING_DEPARTURE'),
         }))
-      : [
-          {
-            reservationId: 'RES-UNIT-104',
-            guestName: 'Murat & Zeynep Arslan',
-            unitNumber: '104',
-            balanceTry: '4500.00',
-            status: 'PENDING_DEPARTURE',
-          },
-        ];
-
-  const defaultRateVarianceRows = [
-    {
-      roomNumber: '104',
-      reservationId: 'RES-UNIT-104',
-      guestName: 'Murat & Zeynep Arslan',
-      contractedTariffTry: '5,200.00 TRY (BAR_THERMAL_STD)',
-      activeStayRateTry: '4,500.00 TRY',
-      varianceTry: '-700.00 TRY',
-      approvalStatus: 'APPROVED_CORP_OVERRIDE',
-    },
-    {
-      roomNumber: '201',
-      reservationId: 'RES-NRV-FIT-201',
-      guestName: 'Dr. Emre Kaya',
-      contractedTariffTry: '14,500.00 TRY (THERMAL_CURE_FULL)',
-      activeStayRateTry: '14,500.00 TRY',
-      varianceTry: '0.00 TRY',
-      approvalStatus: 'PARITY_MATCHED',
-    },
-    {
-      roomNumber: '103',
-      reservationId: 'RES-TUI-103',
-      guestName: 'TUI Allure Group',
-      contractedTariffTry: '4,500.00 TRY (B2B_AGENCY_ALLOTMENT)',
-      activeStayRateTry: '4,500.00 TRY',
-      varianceTry: '0.00 TRY',
-      approvalStatus: 'PARITY_MATCHED',
-    },
-  ];
+      : [];
 
   const rawRateVariances =
     liveStateObj['nightAuditRateVariances'] ??
@@ -3142,19 +2988,14 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
         ? (liveStateObj['reservations'] as Array<Record<string, unknown>>)
         : [];
   const dynamicRateVarianceFromRes = dynamicResList
-    .filter(
-      (r) =>
-        r &&
-        typeof r['reservationId'] === 'string' &&
-        !defaultRateVarianceRows.some((d) => d.reservationId === r['reservationId']),
-    )
-    .slice(0, 5)
+    .filter((r) => r && typeof r['reservationId'] === 'string')
+    .slice(0, 20)
     .map((r) => {
-      const activeRateStr = String(r['nightlyRateTry'] ?? r['rateTry'] ?? '4500.00');
+      const activeRateStr = String(r['nightlyRateTry'] ?? r['rateTry'] ?? '0.00');
       const contractedRateStr = String(r['contractedRateTry'] ?? activeRateStr);
-      const ratePlanStr = String(r['ratePlanCode'] ?? 'BAR_THERMAL_STD');
+      const ratePlanStr = String(r['ratePlanCode'] ?? 'BAR');
       return {
-        roomNumber: String(r['unitNumber'] ?? '101'),
+        roomNumber: String(r['unitNumber'] ?? r['assignedUnitId'] ?? 'Unassigned'),
         reservationId: String(r['reservationId']),
         guestName: String(r['guestName'] ?? 'In-House Guest'),
         contractedTariffTry: `${contractedRateStr} TRY (${ratePlanStr})`,
@@ -3169,17 +3010,15 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
   const rateVarianceRows =
     Array.isArray(rawRateVariances) && rawRateVariances.length > 0
       ? rawRateVariances.map((rv: any) => ({
-          roomNumber: String(rv?.['roomNumber'] ?? rv?.['unitNumber'] ?? '104'),
-          reservationId: String(rv?.['reservationId'] ?? 'RES-UNIT-104'),
-          guestName: String(rv?.['guestName'] ?? 'Murat & Zeynep Arslan'),
-          contractedTariffTry: String(
-            rv?.['contractedTariffTry'] ?? '5,200.00 TRY (BAR_THERMAL_STD)',
-          ),
-          activeStayRateTry: String(rv?.['activeStayRateTry'] ?? '4,500.00 TRY'),
-          varianceTry: String(rv?.['varianceTry'] ?? '-700.00 TRY'),
-          approvalStatus: String(rv?.['approvalStatus'] ?? 'APPROVED_CORP_OVERRIDE'),
+          roomNumber: String(rv?.['roomNumber'] ?? rv?.['unitNumber'] ?? '—'),
+          reservationId: String(rv?.['reservationId'] ?? '—'),
+          guestName: String(rv?.['guestName'] ?? 'Guest'),
+          contractedTariffTry: String(rv?.['contractedTariffTry'] ?? '0.00 TRY'),
+          activeStayRateTry: String(rv?.['activeStayRateTry'] ?? '0.00 TRY'),
+          varianceTry: String(rv?.['varianceTry'] ?? '0.00 TRY'),
+          approvalStatus: String(rv?.['approvalStatus'] ?? 'PARITY_MATCHED'),
         }))
-      : [...defaultRateVarianceRows, ...dynamicRateVarianceFromRes];
+      : dynamicRateVarianceFromRes;
 
   return (
     <div data-testid="pms-10-night-audit" className="night-audit-container pms-screen">

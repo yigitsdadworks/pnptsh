@@ -392,7 +392,7 @@ export class WanPartitionSyncController {
                 ? payload['folioId']
                 : entityId.startsWith('FOL-')
                   ? entityId
-                  : 'FOL-001';
+                  : '';
             const lineRecord: Record<string, unknown> = {
               lineId,
               folioId,

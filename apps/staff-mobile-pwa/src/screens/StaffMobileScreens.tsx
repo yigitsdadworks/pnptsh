@@ -121,49 +121,7 @@ export interface TurnoverRoomCard {
   readonly nextStageLabel: string;
 }
 
-export const DEFAULT_TURNOVER_ROOMS: readonly TurnoverRoomCard[] = [
-  {
-    unitCode: '304',
-    roomNumber: 'Room 304 (Deluxe Thermal)',
-    unitType: 'Deluxe Thermal Suite',
-    blockCode: 'BLOCK-B2',
-    hkCondition: 'CLEANING_IN_PROGRESS',
-    foStatus: 'DUE_IN',
-    guestEta: 'ETA 14:00 · Queue-Room Priority',
-    vipTier: 'VIP PLATINUM',
-    effortCredits: '2.5',
-    isLockOffVilla: true,
-    nextCondition: 'INSPECTED',
-    nextStageLabel: 'Mark INSPECTED & Release Queue-Room',
-  },
-  {
-    unitCode: '305',
-    roomNumber: 'Room 305 (Thermal Suite)',
-    unitType: 'Family Thermal Lock-Off',
-    blockCode: 'BLOCK-B2',
-    hkCondition: 'DIRTY',
-    foStatus: 'CHECKED_OUT',
-    guestEta: 'ETA 15:30 · Deep Linen Turnover',
-    vipTier: 'DEVREMÜLK OWNER',
-    effortCredits: '2.5',
-    isLockOffVilla: true,
-    nextCondition: 'CLEAN',
-    nextStageLabel: 'Advance to CLEAN (Linen Kit Verified)',
-  },
-  {
-    unitCode: '101',
-    roomNumber: '101',
-    unitType: 'Forest View Twin',
-    blockCode: 'BLOCK-A1',
-    hkCondition: 'CLEAN',
-    foStatus: 'VACANT',
-    guestEta: 'Ready for Supervisor Inspection',
-    effortCredits: '1.0',
-    isLockOffVilla: false,
-    nextCondition: 'INSPECTED',
-    nextStageLabel: 'Approve INSPECTED (Activate Kale Key)',
-  },
-];
+export const DEFAULT_TURNOVER_ROOMS: readonly TurnoverRoomCard[]  = [];
 
 export interface MinibarItemDisplay {
   readonly itemCode: string;
@@ -175,62 +133,7 @@ export interface MinibarItemDisplay {
   readonly category?: string;
 }
 
-export const DEFAULT_MINIBAR_ITEMS: readonly MinibarItemDisplay[] = [
-  {
-    itemCode: 'MB-WATER',
-    sku: 'MB-WATER',
-    name: 'Doğal Kaynak Suyu 0.5L',
-    count: 2,
-    itemPriceTry: '35.00',
-    priceTry: '35.00',
-    category: 'WATER',
-  },
-  {
-    itemCode: 'MB-SODA',
-    sku: 'MB-SODA',
-    name: 'Kızılay Maden Suyu',
-    count: 1,
-    itemPriceTry: '45.00',
-    priceTry: '45.00',
-    category: 'MINERAL',
-  },
-  {
-    itemCode: 'MB-NUTS',
-    sku: 'MB-NUTS',
-    name: 'Karışık Kuruyemiş',
-    count: 0,
-    itemPriceTry: '120.00',
-    priceTry: '120.00',
-    category: 'SNACK',
-  },
-  {
-    itemCode: 'MB-CHOC',
-    sku: 'MB-CHOC',
-    name: 'Artisan Çikolata',
-    count: 0,
-    itemPriceTry: '95.00',
-    priceTry: '95.00',
-    category: 'ARTISAN',
-  },
-  {
-    itemCode: 'MB-JUICE',
-    sku: 'MB-JUICE',
-    name: 'Soğuk Sıkım Nar Suyu',
-    count: 0,
-    itemPriceTry: '110.00',
-    priceTry: '110.00',
-    category: 'DETOX',
-  },
-  {
-    itemCode: 'MB-HERBAL',
-    sku: 'MB-HERBAL',
-    name: 'Bolu Ihlamur & Adaçayı Kiti',
-    count: 1,
-    itemPriceTry: '85.00',
-    priceTry: '85.00',
-    category: 'THERMAL',
-  },
-];
+export const DEFAULT_MINIBAR_ITEMS: readonly MinibarItemDisplay[]  = [];
 
 export interface ValetVehicleRecord {
   readonly ticketId: string;
@@ -242,26 +145,7 @@ export interface ValetVehicleRecord {
   readonly status: 'PARKED' | 'RETRIEVING' | 'READY_AT_CURB';
 }
 
-export const DEFAULT_VALET_TICKETS: readonly ValetVehicleRecord[] = [
-  {
-    ticketId: 'VALET-101',
-    ticketCode: 'VALET-101',
-    licensePlate: '34 VR 8812',
-    guestName: 'Mehmet Demir',
-    roomNumber: 'Villa 12',
-    parkingBay: 'B-14 (Covered)',
-    status: 'PARKED',
-  },
-  {
-    ticketId: 'VALET-102',
-    ticketCode: 'VALET-102',
-    licensePlate: '06 ANK 900',
-    guestName: 'Selin Yıldız',
-    roomNumber: 'Suite 204',
-    parkingBay: 'A-02 (EV Charger)',
-    status: 'RETRIEVING',
-  },
-];
+export const DEFAULT_VALET_TICKETS: readonly ValetVehicleRecord[]  = [];
 
 export interface PoolSensorTelemetry {
   readonly freeChlorinePpm: string;
@@ -273,12 +157,12 @@ export interface PoolSensorTelemetry {
 }
 
 export const DEFAULT_POOL_SENSORS: PoolSensorTelemetry = {
-  freeChlorinePpm: '1.45',
-  combinedChlorinePpm: '0.18',
-  phValue: '7.35',
-  orpMv: '740',
-  tempCelsius: '38.5',
-  backwashInterlockActive: true,
+  freeChlorinePpm: '0.00',
+  combinedChlorinePpm: '0.00',
+  phValue: '0.00',
+  orpMv: '0',
+  tempCelsius: '0.0',
+  backwashInterlockActive: false,
 };
 
 export interface PoolCircuitPlantCard {
@@ -294,120 +178,17 @@ export interface PoolCircuitPlantCard {
   readonly compliant: boolean;
 }
 
-export const DEFAULT_POOL_CIRCUITS: readonly PoolCircuitPlantCard[] = [
-  {
-    poolId: 'POOL-THERMAL-MAIN',
-    poolName: 'Main Thermal Mineral Pool (Balneotherapy)',
-    loopCode: 'LOOP-GEO-PRIMARY-01',
-    freeChlorinePpm: '1.45',
-    phLevel: '7.35',
-    tempCelsius: '38.5',
-    orpMv: '740',
-    statutoryBandCl: '1.0–3.0 ppm',
-    statutoryBandPh: '7.2–7.6',
-    compliant: true,
-  },
-  {
-    poolId: 'POOL-SPA-VIP-FAMILY',
-    poolName: 'VIP Private Family Thermal Suites Circuit',
-    loopCode: 'LOOP-GEO-VIP-02',
-    freeChlorinePpm: '1.65',
-    phLevel: '7.40',
-    tempCelsius: '40.2',
-    orpMv: '755',
-    statutoryBandCl: '1.0–3.0 ppm',
-    statutoryBandPh: '7.2–7.6',
-    compliant: true,
-  },
-  {
-    poolId: 'POOL-INDOOR-SEMI-OLYMPIC',
-    poolName: 'Indoor Semi-Olympic Heated Pool',
-    loopCode: 'LOOP-HEATED-03',
-    freeChlorinePpm: '1.30',
-    phLevel: '7.30',
-    tempCelsius: '29.5',
-    orpMv: '725',
-    statutoryBandCl: '1.0–3.0 ppm',
-    statutoryBandPh: '7.2–7.6',
-    compliant: true,
-  },
-];
+export const DEFAULT_POOL_CIRCUITS: readonly PoolCircuitPlantCard[]  = [];
 
 function createInitialStaffMobileStore(): LiveStaffMobileStore {
   return {
     revision: 1,
-    roomTurnovers: [
-      {
-        roomNumber: 'Room 304 (Deluxe Thermal)',
-        blockCode: 'BLOCK-B2',
-        hkCondition: 'CLEANING_IN_PROGRESS',
-        assignedMaidId: 'HK-MAID-12',
-        linenKitScanned: true,
-      },
-      {
-        roomNumber: 'Room 305 (Thermal Suite)',
-        blockCode: 'BLOCK-B2',
-        hkCondition: 'DIRTY',
-        assignedMaidId: 'HK-MAID-12',
-        linenKitScanned: false,
-      },
-    ],
-    minibarPostings: [
-      {
-        postingId: 'MB-POST-01',
-        roomNumber: 'Room 304 (Deluxe Thermal)',
-        itemCode: 'MB-WATER',
-        amountTryFormatted: '35.00 TRY',
-      },
-    ],
-    poolReadings: [
-      {
-        readingId: 'POOL-READ-01',
-        poolId: 'POOL-THERMAL-MAIN',
-        freeChlorinePpm: '1.45',
-        phLevel: '7.35',
-        tempCelsius: '38.5',
-        compliant: true,
-      },
-    ],
-    valetTickets: [
-      {
-        ticketId: 'VALET-101',
-        plateNumber: '34 VR 8812',
-        status: 'PARKED',
-      },
-      {
-        ticketId: 'VALET-102',
-        plateNumber: '06 ANK 900',
-        status: 'REQUESTED',
-      },
-    ],
-    cmmsWorkOrders: [
-      {
-        workOrderId: 'WO-CMMS-101',
-        unitId: 'UNIT-304',
-        roomNumber: 'Room 304 (Deluxe Thermal)',
-        defectCategory: 'HVAC_GEOTHERMAL',
-        severity: 'ROUTINE',
-        description: 'Geothermal underfloor radiant manifold balancing check',
-        reportedByStaffId: 'HK-MAID-12',
-        status: 'DISPATCHED_TO_CMMS',
-        createdAtIso: '2026-11-16T08:30:00.000Z',
-      },
-    ],
-    preventiveMaintenanceLogs: [
-      {
-        logId: 'PM-LOG-101',
-        assetId: 'ASSET-KALE-LOCK-304',
-        unitOrZoneId: 'Room 304 (Deluxe Thermal)',
-        taskType: 'KALE_LOCK_BATTERY_SWAP',
-        sparePartSku: 'SPARE-CR123A-LITHIUM-PACK',
-        sparePartQtyUsed: 1,
-        technicianId: 'TECH-HASAN-04',
-        demirbasVerified: true,
-        loggedAtIso: '2026-11-16T09:00:00.000Z',
-      },
-    ],
+    roomTurnovers: [],
+    minibarPostings: [],
+    poolReadings: [],
+    valetTickets: [],
+    cmmsWorkOrders: [],
+    preventiveMaintenanceLogs: [],
   };
 }
 
@@ -464,11 +245,11 @@ function getConditionBorderStyle(condition: StaffHkCondition): string {
 }
 
 export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
-  roomNumber = 'Room 304 (Deluxe Thermal)',
-  maidName = 'Fatma Kaya',
-  maidStaffId = 'HK-MAID-12',
+  roomNumber = 'Unassigned',
+  maidName = 'Staff',
+  maidStaffId = '',
   status = 'CLEAN_STARTED',
-  effortCredits = '2.5',
+  effortCredits = '0.0',
   offlineQueueCount,
   turnoverRooms = DEFAULT_TURNOVER_ROOMS,
   minibarItems = DEFAULT_MINIBAR_ITEMS,
@@ -481,7 +262,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
   tenantId,
 }) => {
   const liveStore = (liveState as LiveStaffMobileStore | undefined) ?? getLiveStaffMobileStore(tenantId);
-  const effectiveOfflineQueueCount = offlineQueueCount ?? liveStore.offlineQueueCount ?? 3;
+  const effectiveOfflineQueueCount = offlineQueueCount ?? liveStore.offlineQueueCount ?? 0;
   const completedTurnoversCredits = (liveStore.roomTurnovers ?? []).reduce((sum, r) => {
     const isSuiteOrVilla =
       r.isLockOffVilla === true ||
@@ -544,7 +325,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
             <div class="w-full h-2.5 rounded-full overflow-hidden border" style="background: #060D1A; border-color: #213B5E;">
               <div
                 class="h-full rounded-full"
-                style="width: 90%; background: #5B8BD0;"
+                style={`width: ${Math.min(100, Math.round((completedTurnoversCredits / 18) * 100))}%; background: #5B8BD0;`}
               />
             </div>
           </div>
@@ -707,7 +488,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                     data-testid={`minibar-tap-btn-${item.itemCode}`}
                     class="btn btn-secondary w-full mt-1"
                     data-action="staff-minibar-post"
-                    data-room="101"
+                    data-room={roomNumber}
                     data-room-number={roomNumber}
                     data-item-code={item.itemCode}
                     data-item={item.name}
@@ -976,7 +757,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
 
           <div class="grid grid-cols-2 gap-1.5 text-xs font-mono">
             <div class="p-2 rounded border flex items-center justify-between" style="background: #152A47; border-color: #213B5E;">
-              <span class="text-slate-200">ASSET-KALE-LOCK-304</span>
+              <span class="text-slate-200">ASSET-ID</span>
               <span class="badge badge-green">OK</span>
             </div>
             <div class="p-2 rounded border flex items-center justify-between" style="background: #152A47; border-color: #213B5E;">
@@ -1006,7 +787,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                   type="text"
                   name="assetId"
                   data-testid="pm-asset-id-input"
-                  value="ASSET-KALE-LOCK-304"
+                  value="" placeholder="Asset Code"
                   class="px-2 py-1.5 rounded border text-slate-100 font-mono text-xs"
                   style="background: #0A1628; border-color: #213B5E;"
                 />
@@ -1045,7 +826,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                   type="text"
                   name="sparePartSku"
                   data-testid="pm-spare-part-sku-input"
-                  value="SPARE-CR123A-LITHIUM-PACK"
+                  value="" placeholder="Spare Part SKU"
                   class="px-2 py-1.5 rounded border text-slate-100 font-mono text-xs"
                   style="background: #0A1628; border-color: #213B5E;"
                 />
@@ -1056,10 +837,10 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
               type="button"
               data-testid="staff-log-pm-btn"
               data-action="staff-log-preventive-maintenance"
-              data-asset-id="ASSET-KALE-LOCK-304"
+              data-asset-id="ASSET-ID"
               data-unit-or-zone-id={roomNumber}
               data-task-type="DEMIRBAS_INVENTORY_AUDIT"
-              data-spare-part-sku="SPARE-CR123A-LITHIUM-PACK"
+              data-spare-part-sku="SPARE-PART-SKU"
               data-spare-part-qty="1"
               class="btn btn-primary w-full mt-1"
             >
@@ -1274,10 +1055,10 @@ export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
                 data-testid="interlock-ack-btn"
                 class="btn btn-ack-interlock"
                 data-action="staff-pool-telemetry"
-                data-pool-id="POOL-THERMAL-MAIN"
-                data-chlorine="1.50"
-                data-ph="7.40"
-                data-temp="41.2"
+                data-pool-id={poolCircuits[0]?.poolId ?? ""}
+                data-chlorine={poolSensors.freeChlorinePpm}
+                data-ph={poolSensors.phValue}
+                data-temp={poolSensors.tempCelsius}
                 onClick={onAcknowledgeInterlock}
               >
                 Acknowledge &amp; Clear Interlock (Log Compliant Sample)

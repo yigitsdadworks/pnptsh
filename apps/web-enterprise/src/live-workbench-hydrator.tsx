@@ -23,6 +23,27 @@ import {
 } from '@panoptesh/edge-api-server';
 import { executeCanonicalReportView } from '@panoptesh/domain';
 import { type ActorContext, Money } from '@panoptesh/kernel';
+import type {
+  FacilityTopologySnapshot,
+  PropertyProfileRow,
+  OtaConnectionRow,
+  OtaSkuMappingRow,
+  DailyRateGridRow,
+  GuestProfile360Row,
+  ReservationLifecycleRow,
+  FolioSummaryRow,
+  CoreFolioLedgerEntryRow,
+  CoreNightAuditRunRow,
+  NightAuditPreCheckReport,
+  LiveManagementFlashReport,
+  CoreHkCleaningTaskRow,
+  CoreCmmsWorkOrderRow,
+  StaffIamUserRow,
+  AuditEventRow,
+  FolioInvoiceRow,
+  OutboundMessageRow,
+} from '@panoptesh/db';
+import { getCachedLivePgSnapshot } from './live-pg-cache.js';
 
 // Ensure JSX Fragment is utilized
 void Fragment;
@@ -84,6 +105,36 @@ export interface LiveScreenStateSnapshot {
   readonly departmentSummary: LiveDepartmentSummary;
   readonly liveRouterData: Record<string, unknown>;
   readonly interactiveFormFields: readonly InteractiveFormField[];
+  readonly facilityTopology?: FacilityTopologySnapshot | null;
+  readonly propertyProfile?: PropertyProfileRow | null;
+  readonly pgTables?: Readonly<Record<string, readonly Record<string, unknown>[]>>;
+  readonly otaConnections?: readonly OtaConnectionRow[];
+  readonly otaSkuMappings?: readonly OtaSkuMappingRow[];
+  readonly dailyRates?: readonly DailyRateGridRow[];
+  readonly guestProfiles?: readonly GuestProfile360Row[];
+  readonly pgReservations?: readonly ReservationLifecycleRow[];
+  readonly folioSummaries?: readonly FolioSummaryRow[];
+  readonly folioEntries?: readonly CoreFolioLedgerEntryRow[];
+  readonly nightAuditState?: { readonly currentBusinessDate: string; readonly runs: readonly CoreNightAuditRunRow[] };
+  readonly nightAuditPreCheck?: NightAuditPreCheckReport | null;
+  readonly managementFlash?: LiveManagementFlashReport | null;
+  readonly hkTasks?: readonly CoreHkCleaningTaskRow[];
+  readonly cmmsWorkOrders?: readonly CoreCmmsWorkOrderRow[];
+  readonly staffUsers?: readonly StaffIamUserRow[];
+  readonly auditEvents?: readonly AuditEventRow[];
+  readonly folioInvoices?: readonly FolioInvoiceRow[];
+  readonly outboundMessages?: readonly OutboundMessageRow[];
+  readonly stayOccupants?: readonly {
+    readonly stay_id: string;
+    readonly reservation_id: string;
+    readonly pnr_code: string;
+    readonly unit_number: string;
+    readonly guest_name: string;
+    readonly citizenship_country: string;
+    readonly tckn_or_passport: string | null;
+    readonly kbs_arrival_status: string;
+    readonly occupant_status: string;
+  }[];
 }
 
 // ============================================================================
@@ -93,31 +144,34 @@ export interface LiveScreenStateSnapshot {
 export function getInteractiveFormFieldsForRouter(
   router: CanonicalDomainRouterKey,
   _procedure: string,
+  liveUnitCodes?: readonly string[],
 ): readonly InteractiveFormField[] {
+  const unitOpts = liveUnitCodes && liveUnitCodes.length > 0 ? liveUnitCodes : [];
+  const defaultUnit = unitOpts[0] ?? '';
   switch (router) {
     case 'pmsTapeChart':
       return [
-        { name: 'reservationId', label: 'Reservation ID', type: 'text', defaultValue: 'RES-1001' },
+        { name: 'reservationId', label: 'Reservation ID', type: 'text', defaultValue: '' },
         {
           name: 'targetUnitId',
           label: 'Target Unit',
           type: 'select',
-          defaultValue: 'UNIT-CH-100A',
-          options: ['UNIT-CH-100A', 'UNIT-CH-100B', 'UNIT-PAR-100', 'UNIT-STD-101', 'UNIT-STD-102'],
+          defaultValue: defaultUnit,
+          options: unitOpts,
         },
         {
           name: 'hkConditionStatus',
           label: 'Housekeeping Condition',
           type: 'select',
           defaultValue: 'INSPECTED',
-          options: ['INSPECTED', 'CLEAN', 'DIRTY'],
+          options: ['INSPECTED', 'CLEAN', 'DIRTY', 'OUT_OF_ORDER'],
         },
       ];
 
     case 'reservationCrs':
       return [
-        { name: 'reservationId', label: 'Reservation ID', type: 'text', defaultValue: 'RES-NEW-2026' },
-        { name: 'guestName', label: 'Guest Name', type: 'text', defaultValue: 'Dr. Selin Kaya' },
+        { name: 'reservationId', label: 'Reservation ID', type: 'text', defaultValue: '' },
+        { name: 'guestName', label: 'Guest Name', type: 'text', defaultValue: '' },
         {
           name: 'roomCategory',
           label: 'Room Category',
@@ -131,15 +185,15 @@ export function getInteractiveFormFieldsForRouter(
 
     case 'frontDeskCheckIn':
       return [
-        { name: 'reservationId', label: 'Reservation ID', type: 'text', defaultValue: 'RES-1001' },
+        { name: 'reservationId', label: 'Reservation ID', type: 'text', defaultValue: '' },
         {
           name: 'assignedUnitId',
           label: 'Assigned Unit',
           type: 'select',
-          defaultValue: 'UNIT-STD-101',
-          options: ['UNIT-STD-101', 'UNIT-STD-102', 'UNIT-CH-100A', 'UNIT-CH-100B'],
+          defaultValue: defaultUnit,
+          options: unitOpts,
         },
-        { name: 'guestFullName', label: 'Guest Full Name', type: 'text', defaultValue: 'Ahmet Yilmaz' },
+        { name: 'guestFullName', label: 'Guest Full Name', type: 'text', defaultValue: '' },
         {
           name: 'jurisdiction',
           label: 'Police/Gendarme Authority',
@@ -151,8 +205,8 @@ export function getInteractiveFormFieldsForRouter(
 
     case 'queueRoom':
       return [
-        { name: 'queueCardId', label: 'Queue Card ID', type: 'text', defaultValue: 'QUEUE-01' },
-        { name: 'roomNumber', label: 'Room Number', type: 'text', defaultValue: '101' },
+        { name: 'queueCardId', label: 'Queue Card ID', type: 'text', defaultValue: '' },
+        { name: 'roomNumber', label: 'Room Number', type: 'text', defaultValue: defaultUnit },
         {
           name: 'priorityTier',
           label: 'Priority Tier',
@@ -164,7 +218,7 @@ export function getInteractiveFormFieldsForRouter(
 
     case 'folioBilling':
       return [
-        { name: 'folioId', label: 'Folio ID', type: 'text', defaultValue: 'FOLIO-1001' },
+        { name: 'folioId', label: 'Folio ID', type: 'text', defaultValue: '' },
         {
           name: 'windowNumber',
           label: 'Folio Window #',
@@ -208,8 +262,8 @@ export function getInteractiveFormFieldsForRouter(
           name: 'agencyCode',
           label: 'Tour Operator',
           type: 'select',
-          defaultValue: 'TUI_GLOBAL',
-          options: ['TUI_GLOBAL', 'DER_TOURISTIK', 'CORAL_TRAVEL', 'ODEON'],
+          defaultValue: '',
+          options: ['', 'DER_TOURISTIK', 'CORAL_TRAVEL', 'ODEON'],
         },
         {
           name: 'categoryCode',
@@ -229,14 +283,14 @@ export function getInteractiveFormFieldsForRouter(
 
     case 'cityLedgerAr':
       return [
-        { name: 'agencyCode', label: 'Agency Code', type: 'text', defaultValue: 'TUI_GLOBAL' },
+        { name: 'agencyCode', label: 'Agency Code', type: 'text', defaultValue: '' },
         { name: 'invoiceAmountTry', label: 'Invoice Amount (TRY)', type: 'text', defaultValue: '85000.00' },
-        { name: 'paymentDueDate', label: 'Due Date', type: 'text', defaultValue: '2026-08-15' },
+        { name: 'paymentDueDate', label: 'Due Date', type: 'text', defaultValue: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10) },
       ];
 
     case 'kurFarkiSettlement':
       return [
-        { name: 'folioId', label: 'Folio ID', type: 'text', defaultValue: 'FOLIO-1001' },
+        { name: 'folioId', label: 'Folio ID', type: 'text', defaultValue: '' },
         {
           name: 'baseCurrency',
           label: 'Base Currency',
@@ -275,15 +329,15 @@ export function getInteractiveFormFieldsForRouter(
 
     case 'timeshareTourCark':
       return [
-        { name: 'tourId', label: 'OPC Tour ID', type: 'text', defaultValue: 'TOUR-001' },
-        { name: 'repId', label: 'Sales Rep ID', type: 'text', defaultValue: 'REP-CARK-07' },
-        { name: 'timeshareUnitId', label: 'Devremulk Unit', type: 'text', defaultValue: 'TS-UNIT-404' },
+        { name: 'tourId', label: 'OPC Tour ID', type: 'text', defaultValue: '' },
+        { name: 'repId', label: 'Sales Rep ID', type: 'text', defaultValue: '' },
+        { name: 'timeshareUnitId', label: 'Devremulk Unit', type: 'text', defaultValue: '' },
       ];
 
     case 'devremulkContractCayma':
       return [
-        { name: 'contractId', label: 'Devremülk Contract ID', type: 'text', defaultValue: 'TS-CTR-2026-88' },
-        { name: 'memberFullName', label: 'Member Name', type: 'text', defaultValue: 'Mehmet Demir' },
+        { name: 'contractId', label: 'Devremülk Contract ID', type: 'text', defaultValue: '' },
+        { name: 'memberFullName', label: 'Member Name', type: 'text', defaultValue: '' },
         {
           name: 'coolingOffDecision',
           label: 'Cayma / Cooling-Off Notice',
@@ -295,28 +349,28 @@ export function getInteractiveFormFieldsForRouter(
 
     case 'senetVault':
       return [
-        { name: 'senetId', label: 'Senet ID', type: 'text', defaultValue: 'SENET-2026-001' },
-        { name: 'debtorName', label: 'Debtor Name', type: 'text', defaultValue: 'Ali Ozturk' },
+        { name: 'senetId', label: 'Senet ID', type: 'text', defaultValue: '' },
+        { name: 'debtorName', label: 'Debtor Name', type: 'text', defaultValue: '' },
         { name: 'collectionAmountTry', label: 'Collection Amount (TRY)', type: 'text', defaultValue: '12500.00' },
       ];
 
     case 'hoaAidatAndAssembly':
       return [
         { name: 'unitNumber', label: 'HOA Unit Number', type: 'text', defaultValue: 'VILLA-102' },
-        { name: 'assessmentMonth', label: 'Assessment Month', type: 'text', defaultValue: '2026-07' },
+        { name: 'assessmentMonth', label: 'Assessment Month', type: 'text', defaultValue: new Date().toISOString().slice(0, 7) },
         { name: 'aidatFeeTry', label: 'Aidat Fee (TRY)', type: 'text', defaultValue: '3500.00' },
       ];
 
     case 'rentalPoolMahsup':
       return [
         { name: 'ownerId', label: 'Owner ID', type: 'text', defaultValue: 'OWNER-VILLA-102' },
-        { name: 'poolPeriod', label: 'Rental Pool Period', type: 'text', defaultValue: '2026-Q3' },
+        { name: 'poolPeriod', label: 'Rental Pool Period', type: 'text', defaultValue: `${new Date().getUTCFullYear()}-Q${Math.floor(new Date().getUTCMonth() / 3) + 1}` },
         { name: 'offsetAmountTry', label: 'Offset Amount (TRY)', type: 'text', defaultValue: '18500.00' },
       ];
 
     case 'posTouchTerminal':
       return [
-        { name: 'checkId', label: 'Check ID', type: 'text', defaultValue: 'CHK-001' },
+        { name: 'checkId', label: 'Check ID', type: 'text', defaultValue: '' },
         { name: 'folioId', label: 'Target Folio ID', type: 'text', defaultValue: 'FOLIO-1001' },
         {
           name: 'outletId',
@@ -342,14 +396,14 @@ export function getInteractiveFormFieldsForRouter(
 
     case 'wristbandWallet':
       return [
-        { name: 'wristbandId', label: 'Wristband UID', type: 'text', defaultValue: 'WB-1001' },
-        { name: 'guestName', label: 'Guest Full Name', type: 'text', defaultValue: 'Ahmet Yilmaz' },
+        { name: 'wristbandId', label: 'Wristband UID', type: 'text', defaultValue: '' },
+        { name: 'guestName', label: 'Guest Full Name', type: 'text', defaultValue: '' },
         { name: 'topUpAmountTry', label: 'Top-Up Amount (TRY)', type: 'text', defaultValue: '1000.00' },
       ];
 
     case 'wmsFefoAndButchery':
       return [
-        { name: 'batchLotNumber', label: 'Lot Batch Number', type: 'text', defaultValue: 'LOT-BEEF-2026-07' },
+        { name: 'batchLotNumber', label: 'Lot Batch Number', type: 'text', defaultValue: `LOT-BEEF-${new Date().toISOString().slice(0, 7)}` },
         { name: 'inputWeightKg', label: 'Input Weight (kg)', type: 'text', defaultValue: '120.00' },
         {
           name: 'outputCutCategory',
@@ -362,14 +416,14 @@ export function getInteractiveFormFieldsForRouter(
 
     case 'blindReceivingThreeWayMatch':
       return [
-        { name: 'poNumber', label: 'PO Number', type: 'text', defaultValue: 'PO-WMS-2026-01' },
-        { name: 'vendorVkn', label: 'Vendor VKN', type: 'text', defaultValue: '9990001111' },
+        { name: 'poNumber', label: 'PO Number', type: 'text', defaultValue: '' },
+        { name: 'vendorVkn', label: 'Vendor VKN', type: 'text', defaultValue: '' },
         { name: 'acceptedItemsCount', label: 'Accepted Item Count', type: 'text', defaultValue: '25' },
       ];
 
     case 'spaFiveDGrid':
       return [
-        { name: 'appointmentId', label: 'Appointment ID', type: 'text', defaultValue: 'SPA-APT-101' },
+        { name: 'appointmentId', label: 'Appointment ID', type: 'text', defaultValue: '' },
         { name: 'therapistId', label: 'Therapist Name/ID', type: 'text', defaultValue: 'THERAPIST-AYSE' },
         {
           name: 'treatmentRoomCode',
@@ -402,7 +456,7 @@ export function getInteractiveFormFieldsForRouter(
 
     case 'ftrClinic13l':
       return [
-        { name: 'dossierId', label: 'FTR Dossier ID', type: 'text', defaultValue: 'FTR-DOSSIER-2026-01' },
+        { name: 'dossierId', label: 'FTR Dossier ID', type: 'text', defaultValue: '' },
         {
           name: 'passportCountry',
           label: 'Passport Country',
@@ -421,8 +475,8 @@ export function getInteractiveFormFieldsForRouter(
 
     case 'turnstileAndKidsClub':
       return [
-        { name: 'guardianId', label: 'Guardian ID', type: 'text', defaultValue: 'GUARD-TC-98765432100' },
-        { name: 'childFullName', label: 'Child Full Name', type: 'text', defaultValue: 'Efe Yilmaz' },
+        { name: 'guardianId', label: 'Guardian ID', type: 'text', defaultValue: '' },
+        { name: 'childFullName', label: 'Child Full Name', type: 'text', defaultValue: '' },
         {
           name: 'turnstileGate',
           label: 'Turnstile Gate',
@@ -439,8 +493,8 @@ export function getInteractiveFormFieldsForRouter(
           name: 'targetUnitId',
           label: 'Target Unit',
           type: 'select',
-          defaultValue: 'UNIT-STD-101',
-          options: ['UNIT-STD-101', 'UNIT-STD-102', 'UNIT-CH-100A', 'UNIT-CH-100B'],
+          defaultValue: defaultUnit,
+          options: unitOpts,
         },
         {
           name: 'newStatus',
@@ -505,7 +559,7 @@ export function getInteractiveFormFieldsForRouter(
 
     case 'execGovernanceMakerChecker':
       return [
-        { name: 'proposalId', label: 'Proposal ID', type: 'text', defaultValue: 'PROP-2026-GOV-01' },
+        { name: 'proposalId', label: 'Proposal ID', type: 'text', defaultValue: '' },
         { name: 'reviewerActorId', label: 'Reviewer ID', type: 'text', defaultValue: 'ACTOR-EXEC-CHAIR' },
         {
           name: 'decisionApproval',
@@ -1131,7 +1185,9 @@ export function queryLiveScreenStateSnapshot(
   }
 
   const businessDate = synchronizer.state.businessDate ?? resortDb?.businessDate ?? new Date().toISOString().slice(0, 10);
-  const interactiveFormFields = getInteractiveFormFieldsForRouter(actualRouter, actualMutationProc);
+  const pgSnapshot = getCachedLivePgSnapshot(tenantId);
+  const liveUnitCodes = pgSnapshot?.facilityTopology?.units?.map((u) => u.unit_number) ?? [];
+  const interactiveFormFields = getInteractiveFormFieldsForRouter(actualRouter, actualMutationProc, liveUnitCodes);
 
   return {
     screenCode: resolvedScreenCode,
@@ -1143,6 +1199,26 @@ export function queryLiveScreenStateSnapshot(
     departmentSummary,
     liveRouterData,
     interactiveFormFields,
+    facilityTopology: pgSnapshot?.facilityTopology ?? null,
+    propertyProfile: pgSnapshot?.propertyProfile ?? null,
+    pgTables: pgSnapshot?.pgTables ?? {},
+    otaConnections: pgSnapshot?.otaConnections ?? [],
+    otaSkuMappings: pgSnapshot?.otaSkuMappings ?? [],
+    dailyRates: pgSnapshot?.dailyRates ?? [],
+    guestProfiles: pgSnapshot?.guestProfiles ?? [],
+    pgReservations: pgSnapshot?.pgReservations ?? [],
+    folioSummaries: pgSnapshot?.folioSummaries ?? [],
+    folioEntries: pgSnapshot?.folioEntries ?? [],
+    nightAuditState: pgSnapshot?.nightAuditState ?? { currentBusinessDate: businessDate, runs: [] },
+    nightAuditPreCheck: pgSnapshot?.nightAuditPreCheck ?? null,
+    managementFlash: pgSnapshot?.managementFlash ?? null,
+    hkTasks: pgSnapshot?.hkTasks ?? [],
+    cmmsWorkOrders: pgSnapshot?.cmmsWorkOrders ?? [],
+    staffUsers: pgSnapshot?.staffUsers ?? [],
+    auditEvents: pgSnapshot?.auditEvents ?? [],
+    folioInvoices: pgSnapshot?.folioInvoices ?? [],
+    outboundMessages: pgSnapshot?.outboundMessages ?? [],
+    stayOccupants: pgSnapshot?.stayOccupants ?? [],
   };
 }
 

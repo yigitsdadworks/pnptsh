@@ -63,15 +63,15 @@ export function extractCommercialLiveRecords(liveState?: unknown): {
     if (!id) return;
     reservations.push({
       id,
-      guestName: String(r['guestName'] ?? r['guestFullName'] ?? 'Klaus Schneider'),
-      agencyCode: String(r['agencyCode'] ?? r['agency'] ?? r['channel'] ?? 'ETS'),
-      roomAssignment: String(r['assignedUnitId'] ?? r['unitNumber'] ?? r['unitCode'] ?? r['roomCategory'] ?? '101'),
-      checkInDate: String(r['checkInDate'] ?? r['arrivalDate'] ?? new Date().toISOString().slice(0, 10)),
-      checkOutDate: String(r['checkOutDate'] ?? r['departureDate'] ?? new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)),
-      contractBaseRateTry: String(r['contractBaseRateTry'] ?? r['baseContractRate'] ?? '10,000.00 TRY'),
-      chainedNetRateTry: String(r['chainedNetRateTry'] ?? r['netRateTry'] ?? '6,885.00 TRY'),
-      proformaVarianceTry: String(r['proformaVarianceTry'] ?? '0.00 TRY — RECONCILED_ZERO_VARIANCE'),
-      status: String(r['status'] ?? r['foStatus'] ?? 'CONFIRMED_GUARANTEED'),
+      guestName: String(r['guestName'] ?? r['guestFullName'] ?? 'Guest'),
+      agencyCode: String(r['agencyCode'] ?? r['agency'] ?? r['channel'] ?? 'DIRECT'),
+      roomAssignment: String(r['assignedUnitId'] ?? r['unitNumber'] ?? r['unitCode'] ?? r['roomCategory'] ?? 'Unassigned'),
+      checkInDate: String(r['checkInDate'] ?? r['arrivalDate'] ?? businessDate),
+      checkOutDate: String(r['checkOutDate'] ?? r['departureDate'] ?? businessDate),
+      contractBaseRateTry: String(r['contractBaseRateTry'] ?? r['baseContractRate'] ?? '0.00 TRY'),
+      chainedNetRateTry: String(r['chainedNetRateTry'] ?? r['netRateTry'] ?? '0.00 TRY'),
+      proformaVarianceTry: String(r['proformaVarianceTry'] ?? '0.00 TRY'),
+      status: String(r['status'] ?? r['foStatus'] ?? 'CONFIRMED'),
     });
   };
   if (resSource instanceof Map) {
@@ -95,11 +95,11 @@ export function extractCommercialLiveRecords(liveState?: unknown): {
     if (!unitCode) return;
     rooms.push({
       unitCode,
-      unitType: String(u['unitType'] ?? u['categoryCode'] ?? 'Lock-Off Master 2+1'),
+      unitType: String(u['unitType'] ?? u['categoryCode'] ?? 'Standard Unit'),
       foStatus: String(u['foStatus'] ?? u['foOccupancyStatus'] ?? u['status'] ?? 'VACANT'),
       hkCondition: String(u['hkCondition'] ?? u['hkConditionStatus'] ?? 'INSPECTED'),
-      barRateTry: String(u['barRateTry'] ?? u['baseRateTry'] ?? '6,800.00 TRY'),
-      hurdleRateTry: String(u['hurdleRateTry'] ?? u['hurdleRate'] ?? '6,200.00 TRY'),
+      barRateTry: String(u['barRateTry'] ?? u['baseRateTry'] ?? '0.00 TRY'),
+      hurdleRateTry: String(u['hurdleRateTry'] ?? u['hurdleRate'] ?? '0.00 TRY'),
       restriction: String(u['ctaCtdRestriction'] ?? u['restriction'] ?? 'OPEN_SELL'),
     });
   };
@@ -167,58 +167,7 @@ export function extractCommercialLiveRecords(liveState?: unknown): {
 
 export const AgencyProformaFiyatKontrolReconciler: FC<{ liveState?: unknown }> = ({ liveState }) => {
   const extracted = extractCommercialLiveRecords(liveState);
-  const defaultAgencyRows: NormalizedCommercialReservation[] = [
-    {
-      id: 'RES-ETS-2026-01',
-      guestName: 'Murat & Selin Demir (2+1 Pax)',
-      agencyCode: 'ETS',
-      roomAssignment: '101 (Master 2+1)',
-      checkInDate: new Date().toISOString().slice(0, 10),
-      checkOutDate: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
-      contractBaseRateTry: '10,000.00 TRY',
-      chainedNetRateTry: '6,885.00 TRY (EB1 15% × EB2 10% × SPO 10%)',
-      proformaVarianceTry: '0.00 TRY — RECONCILED_ZERO_VARIANCE',
-      status: 'RECONCILED_ZERO_VARIANCE',
-    },
-    {
-      id: 'RES-TUI-2026-02',
-      guestName: 'Klaus & Ingrid Schneider (2 Pax)',
-      agencyCode: 'TUI',
-      roomAssignment: '103 (Deluxe 1+1)',
-      checkInDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
-      checkOutDate: new Date(Date.now() + 8 * 86400000).toISOString().slice(0, 10),
-      contractBaseRateTry: '14,200.00 TRY',
-      chainedNetRateTry: '10,863.00 TRY (EB1 15% × SPO 10%)',
-      proformaVarianceTry: '0.00 TRY — RECONCILED_ZERO_VARIANCE',
-      status: 'RECONCILED_ZERO_VARIANCE',
-    },
-    {
-      id: 'RES-JOLLY-2026-03',
-      guestName: 'Kemal & Zeynep Kaya (2 Pax)',
-      agencyCode: 'Jolly',
-      roomAssignment: '201 (Master 2+1)',
-      checkInDate: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
-      checkOutDate: new Date(Date.now() + 9 * 86400000).toISOString().slice(0, 10),
-      contractBaseRateTry: '12,000.00 TRY',
-      chainedNetRateTry: '9,180.00 TRY (EB1 15% × SPO 10%)',
-      proformaVarianceTry: '0.00 TRY — RECONCILED_ZERO_VARIANCE',
-      status: 'RECONCILED_ZERO_VARIANCE',
-    },
-    {
-      id: 'RES-CORAL-2026-04',
-      guestName: 'Elena & Nikolai Ivanova (2+1 Pax)',
-      agencyCode: 'Coral',
-      roomAssignment: 'V01 (Villa 4+1)',
-      checkInDate: new Date(Date.now() + 4 * 86400000).toISOString().slice(0, 10),
-      checkOutDate: new Date(Date.now() + 11 * 86400000).toISOString().slice(0, 10),
-      contractBaseRateTry: '18,500.00 TRY',
-      chainedNetRateTry: '14,152.50 TRY (EB1 15% × SPO 10%)',
-      proformaVarianceTry: '0.00 TRY — RECONCILED_ZERO_VARIANCE',
-      status: 'RECONCILED_ZERO_VARIANCE',
-    },
-  ];
-
-  const rows = [...extracted.reservations, ...defaultAgencyRows];
+  const rows = extracted.reservations;
 
   return (
     <section
@@ -269,23 +218,31 @@ export const AgencyProformaFiyatKontrolReconciler: FC<{ liveState?: unknown }> =
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800 text-slate-300">
-            {rows.map((row) => (
-              <tr key={row.id} data-testid={`fiyat-kontrol-row-${row.id}`} className="hover:bg-slate-900/70">
-                <td className="p-2.5 font-bold text-slate-100">{row.id}</td>
-                <td className="p-2.5 text-slate-200 font-semibold">{row.agencyCode}</td>
-                <td className="p-2.5 font-sans text-slate-100">{row.guestName}</td>
-                <td className="p-2.5 text-slate-400">
-                  {row.roomAssignment} ({row.checkInDate} → {row.checkOutDate})
-                </td>
-                <td className="p-2.5 text-right text-slate-200">{row.contractBaseRateTry}</td>
-                <td className="p-2.5 text-right text-emerald-300">{row.chainedNetRateTry}</td>
-                <td className="p-2.5 text-right">
-                  <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">
-                    {row.proformaVarianceTry}
-                  </span>
+            {rows.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="p-4 text-center text-slate-400 font-sans">
+                  No agency reservations found in live database for Fiyat Kontrol reconciliation.
                 </td>
               </tr>
-            ))}
+            ) : (
+              rows.map((row) => (
+                <tr key={row.id} data-testid={`fiyat-kontrol-row-${row.id}`} className="hover:bg-slate-900/70">
+                  <td className="p-2.5 font-bold text-slate-100">{row.id}</td>
+                  <td className="p-2.5 text-slate-200 font-semibold">{row.agencyCode}</td>
+                  <td className="p-2.5 font-sans text-slate-100">{row.guestName}</td>
+                  <td className="p-2.5 text-slate-400">
+                    {row.roomAssignment} ({row.checkInDate} → {row.checkOutDate})
+                  </td>
+                  <td className="p-2.5 text-right text-slate-200">{row.contractBaseRateTry}</td>
+                  <td className="p-2.5 text-right text-emerald-300">{row.chainedNetRateTry}</td>
+                  <td className="p-2.5 text-right">
+                    <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">
+                      {row.proformaVarianceTry}
+                    </span>
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>
@@ -605,109 +562,49 @@ export interface ChannelAndRmsScreenProps {
   readonly tenantId?: string | undefined;
 }
 
-export const DEFAULT_OTA_CHANNELS: readonly OtaChannelConnection[] = [
-  {
-    channelKey: 'SAN_TSG',
-    channelName: 'SAN TSG / TourVisio',
-    protocol: 'Two-Way XML / JSON Direct API',
-    latencyMs: 124,
-    syncStatus: 'CONNECTED_LIVE',
-    lastPushIso: '2026-11-12T08:55:00.000Z',
-  },
-  {
-    channelKey: 'PAXIMUM',
-    channelName: 'Paximum Global Bedbank',
-    protocol: 'Direct B2B Open API',
-    latencyMs: 142,
-    syncStatus: 'CONNECTED_LIVE',
-    lastPushIso: '2026-11-12T08:54:30.000Z',
-  },
-  {
-    channelKey: 'BEDSOPIA',
-    channelName: 'Bedsopia Direct Distribution',
-    protocol: 'REST Webhook Push',
-    latencyMs: 168,
-    syncStatus: 'CONNECTED_LIVE',
-    lastPushIso: '2026-11-12T08:54:00.000Z',
-  },
-  {
-    channelKey: 'HOTELRUNNER',
-    channelName: 'HotelRunner Metasearch & Regional Bridge',
-    protocol: 'Two-Way Certified XML',
-    latencyMs: 98,
-    syncStatus: 'CONNECTED_LIVE',
-    lastPushIso: '2026-11-12T08:55:10.000Z',
-  },
-];
+export const DEFAULT_OTA_CHANNELS: readonly OtaChannelConnection[]  = [];
 
-export const DEFAULT_CHANNEL_RATE_GRID: readonly ChannelRoomRateRow[] = [
-  {
-    unitTypeCode: 'DLX-THM',
-    unitTypeName: 'Deluxe Thermal Suite 1+1',
-    availableUnits: 34,
-    baseFormatted: '4,500.00 TRY',
-    sanTsgFormatted: '4,500.00 TRY',
-    paximumFormatted: '4,500.00 TRY',
-    bedsopiaFormatted: '4,500.00 TRY',
-    hotelRunnerFormatted: '4,500.00 TRY',
-    stopSellStatus: 'OPEN',
-  },
-  {
-    unitTypeCode: 'FAM-THM',
-    unitTypeName: 'Family Thermal Suite 2+1',
-    availableUnits: 18,
-    baseFormatted: '6,800.00 TRY',
-    sanTsgFormatted: '6,800.00 TRY',
-    paximumFormatted: '6,800.00 TRY',
-    bedsopiaFormatted: '6,800.00 TRY',
-    hotelRunnerFormatted: '6,800.00 TRY',
-    stopSellStatus: 'OPEN',
-  },
-  {
-    unitTypeCode: 'VIL-EXC',
-    unitTypeName: 'Thermal Villa Exclusive 4+1',
-    availableUnits: 4,
-    baseFormatted: '18,500.00 TRY',
-    sanTsgFormatted: '18,500.00 TRY',
-    paximumFormatted: '18,500.00 TRY',
-    bedsopiaFormatted: '18,500.00 TRY',
-    hotelRunnerFormatted: '18,500.00 TRY',
-    stopSellStatus: 'OPEN',
-  },
-];
+export const DEFAULT_CHANNEL_RATE_GRID: readonly ChannelRoomRateRow[]  = [];
 
-export const DEFAULT_CHILD_AGE_TIERS: readonly ChildAgeTierRule[] = [
-  {
-    tierName: 'Infant / Bebek',
-    ageRangeLabel: '0–6 Yaş',
-    monthRangeLabel: '0..83 Tamamlanan Ay',
-    discountPctLabel: '100% İndirim (0.00 TRY / Ücretsiz)',
-    calculationRule: 'Free (0–6 Free Policy)',
-    samplePriceFormatted: '0.00 TRY',
-  },
-  {
-    tierName: 'Junior / Çocuk',
-    ageRangeLabel: '7–12 Yaş',
-    monthRangeLabel: '84..155 Tamamlanan Ay',
-    discountPctLabel: '50% İndirimli (Half Price)',
-    calculationRule: '50% of Adult Rate Plan Base',
-    samplePriceFormatted: '2,250.00 TRY',
-  },
-  {
-    tierName: 'Adult / Yetişkin',
-    ageRangeLabel: '13+ Yaş',
-    monthRangeLabel: '156+ Ay',
-    discountPctLabel: 'Tam Ücret (%100 / Full Rate)',
-    calculationRule: '100% Full Rate Plan Base',
-    samplePriceFormatted: '4,500.00 TRY',
-  },
-];
+export const DEFAULT_CHILD_AGE_TIERS: readonly ChildAgeTierRule[]  = [];
 
 export const ChannelAndRmsScreen: FC<ChannelAndRmsScreenProps> = (props) => {
-  const channels = props.channels ?? DEFAULT_OTA_CHANNELS;
-  const rateGrid = props.rateGrid ?? DEFAULT_CHANNEL_RATE_GRID;
+  const rmsLiveObj = (
+    props.liveState && typeof props.liveState === 'object' ? props.liveState : {}
+  ) as Record<string, unknown>;
+  const extractedRms = extractCommercialLiveRecords(props.liveState);
+  const channels: readonly OtaChannelConnection[] =
+    props.channels ??
+    (Array.isArray(rmsLiveObj['otaChannels'])
+      ? (rmsLiveObj['otaChannels'] as readonly OtaChannelConnection[])
+      : []);
+  const derivedRateGrid: ChannelRoomRateRow[] = (() => {
+    const byType = new Map<string, { count: number; barRate: string; restriction: string }>();
+    for (const rm of extractedRms.rooms) {
+      const prev = byType.get(rm.unitType) ?? { count: 0, barRate: rm.barRateTry, restriction: rm.restriction };
+      byType.set(rm.unitType, {
+        count: prev.count + (rm.foStatus === 'VACANT' ? 1 : 0),
+        barRate: rm.barRateTry !== '0.00 TRY' ? rm.barRateTry : prev.barRate,
+        restriction: rm.restriction,
+      });
+    }
+    return Array.from(byType.entries()).map(([unitTypeName, info]) => ({
+      unitTypeCode: unitTypeName.replace(/[^A-Z0-9]/gi, '').slice(0, 8).toUpperCase() || 'UNIT',
+      unitTypeName,
+      availableUnits: info.count,
+      baseFormatted: info.barRate,
+      sanTsgFormatted: info.barRate,
+      paximumFormatted: info.barRate,
+      bedsopiaFormatted: info.barRate,
+      hotelRunnerFormatted: info.barRate,
+      stopSellStatus: info.restriction === 'STOP_SELL' ? 'STOP_SELL_CLOSED' : 'OPEN',
+    }));
+  })();
+  const rateGrid = props.rateGrid ?? derivedRateGrid;
   const childTiers = props.childTiers ?? DEFAULT_CHILD_AGE_TIERS;
   const isShieldActive = props.isOverbookingShieldActive ?? true;
+  const liveUnitsProtected = extractedRms.rooms.length;
+  const primaryChannel = channels[0];
 
   return (
     <div data-testid="rms-01-channel-grid" className="rms-channel-container rms-screen">
@@ -742,7 +639,7 @@ export const ChannelAndRmsScreen: FC<ChannelAndRmsScreenProps> = (props) => {
                 Lock-Off Physical Unit Overbooking Shield: {isShieldActive ? 'ACTIVE' : 'STANDBY'}
               </div>
               <div className="text-xs text-emerald-300">
-                0 Overbooking Risk | 500+ Units Protected via DAG Bipartite Max-Flow Allocation across all OTAs.
+                0 Overbooking Risk | {liveUnitsProtected} Live Units Protected via DAG Bipartite Max-Flow Allocation across all OTAs.
               </div>
             </div>
           </div>
@@ -757,9 +654,6 @@ export const ChannelAndRmsScreen: FC<ChannelAndRmsScreenProps> = (props) => {
 
         {/* Executive KPI Summary Ribbon (RMS-01 / RMS-03) */}
         {(() => {
-          const rmsLiveObj = (
-            props.liveState && typeof props.liveState === 'object' ? props.liveState : {}
-          ) as Record<string, unknown>;
           const adrLabel = String(rmsLiveObj['adrTry'] ?? '0.00');
           const revParLabel = String(rmsLiveObj['revParTry'] ?? '0.00');
           const occLabel = String(rmsLiveObj['occupancyPct'] ?? '0.0%');
@@ -795,10 +689,10 @@ export const ChannelAndRmsScreen: FC<ChannelAndRmsScreenProps> = (props) => {
                   SAN TSG Sejour Pull Status
                 </span>
                 <div className="text-slate-100 text-lg font-bold font-mono mt-1">
-                  CONNECTED_LIVE (124ms)
+                  {primaryChannel ? `${primaryChannel.syncStatus} (${primaryChannel.latencyMs}ms)` : 'NO_CHANNELS_CONNECTED'}
                 </div>
                 <span className="text-[11px] font-mono text-slate-400">
-                  TourVisio / Paximum Zero-Lag Sync
+                  TourVisio / Paximum Sync Bridge
                 </span>
               </div>
               <div className="bg-slate-900 border border-slate-700 rounded p-3">
@@ -1057,81 +951,64 @@ export interface BanquetAndMiceScreenProps {
   readonly tenantId?: string | undefined;
 }
 
-export const DEFAULT_BEO: BanquetEventOrder = {
-  beoNumber: 'BEO-2026-11-0042',
-  eventName: 'Türkiye Termal & Sağlık Turizmi Zirvesi 2026',
-  clientName: 'T.C. Sağlık Bakanlığı & Termal Sağlık Derneği',
-  eventDate: '2026-11-18 09:00 - 18:30 TRT',
-  expectedPax: 280,
-  guaranteedPax: 250,
-  status: 'PUBLISHED_LOCKED',
+export const DEFAULT_BEO: BanquetEventOrderSummary = {
+  beoId: '',
+  groupName: '',
+  eventDate: '',
+  guaranteedPax: 0,
+  menuTier: '',
+  hallName: '',
+  status: 'DRAFT',
 };
 
-export const DEFAULT_PICKUP_STATS: GroupBlockPickUpStats = {
-  contractedRooms: 120,
-  reservedRooms: 114,
-  pickedUpRooms: 108,
-  pickUpRatePct: '90.0%',
-  cutOffDate: '2026-11-14',
-  roomingListProgress: '98 / 108 Guest Names Submitted',
+export const DEFAULT_PICKUP_STATS: GroupBlockPickupStats = {
+  blockCode: '',
+  contractedRooms: 0,
+  pickedUpRooms: 0,
+  cutoffDate: '',
+  washPercent: 0,
 };
 
-export const DEFAULT_VENUE_ALLOCATIONS: readonly BanquetResourceAllocation[] = [
-  {
-    venueName: 'Grand Narven Balo Salonu (Salon A + B Birleşik)',
-    setupStyle: 'Classroom / Gala Plenary (300 Capacity)',
-    avEquipment: [
-      'Line-Array PA System',
-      '8x Wireless UHF Handheld/Lavalier Mics',
-      'Dual 4K Laser Christie Projectors',
-      '2x Simultaneous Translation Booths (TR-EN, TR-RU)',
-    ],
-    staffingAllocated: '1 Banquet Captain, 4 Head Waiters, 14 Waiters, 2 AV Technicians',
-  },
-  {
-    venueName: 'Firuze Salonu (Breakout 1)',
-    setupStyle: 'U-Shape Executive Board (40 Capacity)',
-    avEquipment: ['85-inch 4K Interactive Touch Display', 'Polycom Video Conference Suite'],
-    staffingAllocated: '1 Head Waiter, 2 Waiters',
-  },
-  {
-    venueName: 'Nilüfer Toplantı Salonu (Breakout 2)',
-    setupStyle: 'Hollow Square Workshop (35 Capacity)',
-    avEquipment: ['65-inch Mobile LED Display', 'Digital Flipcharts'],
-    staffingAllocated: '1 Waiter',
-  },
-];
+export const DEFAULT_VENUE_ALLOCATIONS: readonly BanquetResourceAllocation[]  = [];
 
-export const DEFAULT_FOLIO_ROUTING_RULES: readonly FolioRoutingRule[] = [
-  {
-    windowIndex: 1,
-    windowTitle: 'Window 1: Master Corporate Group Folio (City Ledger AR)',
-    targetBilling: 'T.C. Sağlık Bakanlığı / Termal Vakfı (Cari: 120.02.0491)',
-    coveredChargeTypes: [
-      'Contracted Room & Tax (120 Rooms)',
-      'Plenary Conference Hall Rental & AV Package',
-      'Morning & Afternoon Coffee Breaks',
-      'Gala Banquet Dinner Menu (250 Guaranteed Pax)',
-    ],
-  },
-  {
-    windowIndex: 2,
-    windowTitle: 'Window 2: Individual Guest Incidentals Folio (Guest Direct)',
-    targetBilling: 'Guest Individual Credit Card / Room Folio Guarantee',
-    coveredChargeTypes: [
-      'Room Minibar & In-Room Dining',
-      'A la Carte Restaurant Extras',
-      'Private Thermal Bath & VIP Spa Treatments',
-      'Laundry & Dry Cleaning',
-    ],
-  },
-];
+export const DEFAULT_FOLIO_ROUTING_RULES: readonly FolioRoutingRule[]  = [];
 
 export const BanquetAndMiceScreen: FC<BanquetAndMiceScreenProps> = (props) => {
-  const beo = props.beo ?? DEFAULT_BEO;
-  const stats = props.pickUpStats ?? DEFAULT_PICKUP_STATS;
-  const venues = props.venueAllocations ?? DEFAULT_VENUE_ALLOCATIONS;
-  const rules = props.routingRules ?? DEFAULT_FOLIO_ROUTING_RULES;
+  const rawLive = (props.liveState && typeof props.liveState === 'object' ? props.liveState : {}) as Record<string, unknown>;
+  const liveBizDate = String(rawLive['businessDate'] ?? new Date().toISOString().slice(0, 10));
+  const beo: BanquetEventOrder = props.beo ??
+    (rawLive['activeBeo'] && typeof rawLive['activeBeo'] === 'object'
+      ? (rawLive['activeBeo'] as BanquetEventOrder)
+      : {
+          beoNumber: 'NO-ACTIVE-BEO',
+          eventName: 'No Active Banquet Event Order',
+          clientName: 'No client scheduled',
+          eventDate: liveBizDate,
+          expectedPax: 0,
+          guaranteedPax: 0,
+          status: 'DRAFT',
+        });
+  const stats: GroupBlockPickUpStats = props.pickUpStats ??
+    (rawLive['pickUpStats'] && typeof rawLive['pickUpStats'] === 'object'
+      ? (rawLive['pickUpStats'] as GroupBlockPickUpStats)
+      : {
+          contractedRooms: 0,
+          reservedRooms: 0,
+          pickedUpRooms: 0,
+          pickUpRatePct: '0.0%',
+          cutOffDate: liveBizDate,
+          roomingListProgress: '0 / 0 Guest Names Submitted',
+        });
+  const venues: readonly BanquetResourceAllocation[] =
+    props.venueAllocations ??
+    (Array.isArray(rawLive['venueAllocations'])
+      ? (rawLive['venueAllocations'] as readonly BanquetResourceAllocation[])
+      : []);
+  const rules: readonly FolioRoutingRule[] =
+    props.routingRules ??
+    (Array.isArray(rawLive['routingRules'])
+      ? (rawLive['routingRules'] as readonly FolioRoutingRule[])
+      : []);
 
   return (
     <div data-testid="mice-01-beo-studio" className="mice-beo-container mice-screen">
@@ -1217,7 +1094,7 @@ export const BanquetAndMiceScreen: FC<BanquetAndMiceScreenProps> = (props) => {
               {venues.length} Active Halls Locked
             </div>
             <span className="text-[11px] font-mono text-slate-400">
-              375 Combined Seating Capacity
+              Live Hall Allocations
             </span>
           </div>
           <div className="bg-slate-900 border border-slate-700 rounded p-3">
@@ -1388,67 +1265,26 @@ export interface HrPdksAndKvkkScreenProps {
   readonly tenantId?: string | undefined;
 }
 
-export const DEFAULT_STAFF_ROSTER: readonly StaffShiftRecord[] = [
-  {
-    employeeId: 'EMP-1082',
-    fullName: 'Mehmet Can Demir',
-    department: 'Front Office (Resepsiyon)',
-    plannedShift: '08:00 - 16:30 TRT',
-    turnstileClockIn: '07:52 TRT',
-    turnstileClockOut: '--:--',
-    status: 'ON_DUTY',
-  },
-  {
-    employeeId: 'EMP-1144',
-    fullName: 'Ayşe Gökçe Yılmaz',
-    department: 'Housekeeping (Kat Hizmetleri)',
-    plannedShift: '08:30 - 17:00 TRT',
-    turnstileClockIn: '08:24 TRT',
-    turnstileClockOut: '--:--',
-    status: 'ON_DUTY',
-  },
-  {
-    employeeId: 'EMP-1205',
-    fullName: 'Burak Yıldız',
-    department: 'F&B Service (Ziyafet & Servis)',
-    plannedShift: '15:00 - 23:30 TRT',
-    turnstileClockIn: 'PENDING',
-    turnstileClockOut: '--:--',
-    status: 'SCHEDULED',
-  },
-  {
-    employeeId: 'EMP-1319',
-    fullName: 'Zeynep Kaya',
-    department: 'Thermal Spa & Kur Merkezi',
-    plannedShift: '09:00 - 17:30 TRT',
-    turnstileClockIn: '08:55 TRT',
-    turnstileClockOut: '--:--',
-    status: 'ON_DUTY',
-  },
-];
+export const DEFAULT_STAFF_ROSTER: readonly StaffShiftRecord[]  = [];
 
-export const DEFAULT_DSAR_REQUESTS: readonly DsarPrivacyRequest[] = [
-  {
-    ticketId: 'DSAR-2026-089',
-    subjectIdentifier: 'Ali Kemal Şahin (TCKK: *******1492)',
-    requestType: 'RIGHT_TO_ERASURE',
-    statutoryDaysRemaining: 4,
-    status: 'STAGED_READY_TO_SHRED',
-  },
-  {
-    ticketId: 'DSAR-2026-091',
-    subjectIdentifier: 'Elena Petrova (Passport: *******882)',
-    requestType: 'DATA_PORTABILITY_EXPORT',
-    statutoryDaysRemaining: 18,
-    status: 'COMPLETED',
-  },
-];
+export const DEFAULT_DSAR_REQUESTS: readonly DsarPrivacyRequest[]  = [];
 
 export const HrPdksAndKvkkScreen: FC<HrPdksAndKvkkScreenProps> = (props) => {
-  const roster = props.staffRoster ?? DEFAULT_STAFF_ROSTER;
-  const dsarList = props.dsarRequests ?? DEFAULT_DSAR_REQUESTS;
+  const rawLive = (props.liveState && typeof props.liveState === 'object' ? props.liveState : {}) as Record<string, unknown>;
+  const roster: readonly StaffShiftRecord[] =
+    props.staffRoster ??
+    (Array.isArray(rawLive['staffRoster'])
+      ? (rawLive['staffRoster'] as readonly StaffShiftRecord[])
+      : []);
+  const dsarList: readonly DsarPrivacyRequest[] =
+    props.dsarRequests ??
+    (Array.isArray(rawLive['dsarRequests'])
+      ? (rawLive['dsarRequests'] as readonly DsarPrivacyRequest[])
+      : []);
   const isSgkVerified = props.isSgkVerified ?? true;
   const isShredded = props.isShredded ?? false;
+  const openDsars = dsarList.filter((d) => d.status !== 'COMPLETED');
+  const minSlaDays = openDsars.length > 0 ? Math.min(...openDsars.map((d) => d.statutoryDaysRemaining)) : null;
 
   return (
     <div data-testid="hr-01-pdks-roster" className="hr-pdks-container hr-screen">
@@ -1483,7 +1319,7 @@ export const HrPdksAndKvkkScreen: FC<HrPdksAndKvkkScreenProps> = (props) => {
                 SGK Active Verified: Gate Clear (100% Shift Attendance Registered with Law 4857 Compliance)
               </div>
               <div className="text-xs text-emerald-300">
-                11h Daily Rest Guard: 100% Compliant | Max 7.5h Night Limit: Compliant | Denkleştirme Bank: +12.5h
+                11h Daily Rest Guard: Active | Max 7.5h Night Limit: Active | Active Roster: {roster.length} Staff
               </div>
             </div>
           </div>
@@ -1512,7 +1348,7 @@ export const HrPdksAndKvkkScreen: FC<HrPdksAndKvkkScreenProps> = (props) => {
             <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Law 4857 Denkleştirme Bank
             </span>
-            <div className="text-slate-100 text-lg font-bold font-mono mt-1">+12.5h Balanced</div>
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">{roster.length > 0 ? 'Balanced' : '0.0h'}</div>
             <span className="text-[11px] font-mono text-slate-400">
               4-Month Tourism Equalization Window
             </span>
@@ -1532,7 +1368,9 @@ export const HrPdksAndKvkkScreen: FC<HrPdksAndKvkkScreenProps> = (props) => {
             <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Statutory SLA Countdown
             </span>
-            <div className="text-slate-100 text-lg font-bold font-mono mt-1">4 Days Remaining</div>
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
+              {minSlaDays !== null ? `${minSlaDays} Days Remaining` : 'No Open DSARs'}
+            </div>
             <span className="text-[11px] font-mono text-slate-400">
               Law 6698 30-Day Mandatory Window
             </span>

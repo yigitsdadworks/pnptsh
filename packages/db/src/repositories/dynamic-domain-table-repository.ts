@@ -1,0 +1,2497 @@
+/**
+ * @panoptesh/db — Dynamic Domain Table Repository (Strict Allowlisted PostgreSQL OLTP CRUD)
+ *
+ * Provides strictly allowlisted, parameterized ($1..$n), tenant-RLS-enforced
+ * SELECT / INSERT / DELETE operations across all canonical & extension domain
+ * tables in PostgreSQL 17.11 (`public.*`) so every screen across Departments 01-20
+ * reads live rows from PostgreSQL and persists real records to PostgreSQL.
+ */
+
+import crypto from 'node:crypto';
+import type { SqlQueryDriver } from '../pg-pool-driver.js';
+import type { DatabaseQueryClient } from '../read-replica.js';
+import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
+
+export interface DomainTableFieldSpec {
+  readonly column: string;
+  readonly label: string;
+  readonly type: 'text' | 'number' | 'date' | 'boolean' | 'select';
+  readonly required?: boolean;
+  readonly defaultValue?: string;
+  readonly options?: readonly string[];
+  readonly fkLookup?: {
+    readonly tableKey: string;
+    readonly valueColumn: string;
+    readonly labelColumn: string;
+  };
+}
+
+export interface DomainTableDefinition {
+  readonly key: string;
+  readonly tableName: string;
+  readonly pkColumn: string;
+  readonly pkType?: 'uuid' | 'text' | 'date';
+  readonly compositePk?: readonly { readonly column: string; readonly type: 'uuid' | 'text' | 'date' }[];
+  readonly appendOnly?: boolean;
+  readonly orderByColumn: string;
+  readonly fields: readonly DomainTableFieldSpec[];
+  readonly fkPreset?: 'NONE' | 'EMPLOYEE' | 'GOP' | 'SECURITY' | 'GATE' | 'INFIRMARY' | 'VOUCHER' | 'RECIPE' | 'CHANNEL' | 'CABIN' | 'WATER' | 'QUALITY' | 'TRANSPORT' | 'RATE_PLAN' | 'UTILITY' | 'POS_PROFIT_CENTER' | 'CASHIER_SHIFT' | 'TS_PERIOD' | 'OPC_TOUR' | 'TS_CONTRACT' | 'HOA_BUDGET' | 'HOA_AIDAT' | 'RETAIL_LEASE' | 'CREDENTIAL_PASS' | 'MAKER_CHECKER' | 'SHIFT_TERMINAL' | 'ADMIN_POLICY' | 'AUDIT_LOG' | 'SHIFT_HANDOVER' | 'GROUP_BLOCK' | 'PAY_BY_LINK' | 'B2B_CONTRACT' | 'B2B_CONTRACT_CHILD' | 'B2B_ALLOTMENT' | 'CORP_RATE' | 'BEO_EVENT' | 'E_DOC_INVOICE' | 'AR_SETTLEMENT' | 'WMS_REQUISITION' | 'WMS_RFQ' | 'WMS_RECEIVING' | 'WMS_THREE_WAY' | 'WMS_LOT' | 'WMS_MOVEMENT' | 'REST_RESERVATION' | 'BUFFET_PAN' | 'STEWARDING_OE' | 'HK_DEMIRBAS' | 'TS_DEED_CONTRACT' | 'OWNER_PROFILE' | 'TS_CONTRACT_OWNER' | 'TS_TAPU_TRANSFER' | 'TS_CONTRACT_STAFF' | 'CONCIERGE_SLA' | 'LOST_FOUND_STAFF' | 'BELL_RESERVATION' | 'KIDS_CUSTODY' | 'PARTICIPANT_PROFILE' | 'SPA_BOOKING' | 'FTR_CLINICAL' | 'SELLER_VKN' | 'FOLIO_LEDGER';
+}
+
+export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableDefinition>> = {
+  // === Extension Tables (002_dynamic_alpha_extensions.sql) ===
+  cms_iptv_content_item: {
+    key: 'cms_iptv_content_item',
+    tableName: 'cms_iptv_content_item',
+    pkColumn: 'content_id',
+    orderByColumn: 'updated_at',
+    fields: [
+      { column: 'channel_code', label: 'Channel', type: 'select', required: true, defaultValue: 'IPTV', options: ['IPTV', 'WEB_PORTAL', 'SUPERAPP', 'KIOSK'] },
+      { column: 'title', label: 'Title', type: 'text', required: true },
+      { column: 'locale_code', label: 'Locale', type: 'select', defaultValue: 'tr', options: ['tr', 'en', 'de', 'ru', 'ar'] },
+      { column: 'content_type', label: 'Type', type: 'select', defaultValue: 'COMPENDIUM', options: ['COMPENDIUM', 'BANNER', 'WELCOME_MSG', 'PROMO'] },
+      { column: 'publish_status', label: 'Status', type: 'select', defaultValue: 'PUBLISHED', options: ['PUBLISHED', 'DRAFT', 'ARCHIVED'] },
+      { column: 'target_segment', label: 'Segment', type: 'text', defaultValue: 'ALL_GUESTS' },
+    ],
+  },
+  kiosk_terminal_fleet: {
+    key: 'kiosk_terminal_fleet',
+    tableName: 'kiosk_terminal_fleet',
+    pkColumn: 'kiosk_id',
+    orderByColumn: 'terminal_code',
+    fields: [
+      { column: 'terminal_code', label: 'Terminal Code', type: 'text', required: true },
+      { column: 'location_label', label: 'Location', type: 'text', required: true },
+      { column: 'online_status', label: 'Status', type: 'select', defaultValue: 'ONLINE', options: ['ONLINE', 'MAINTENANCE', 'OFFLINE'] },
+      { column: 'key_card_stock', label: 'Key Stock', type: 'number', defaultValue: '150' },
+      { column: 'passport_scanner_state', label: 'Passport Scanner', type: 'select', defaultValue: 'READY', options: ['READY', 'CALIBRATING', 'FAULT'] },
+      { column: 'pos_pinpad_state', label: 'POS PINPad', type: 'select', defaultValue: 'READY', options: ['READY', 'OFFLINE'] },
+    ],
+  },
+  hr_recruitment_candidate: {
+    key: 'hr_recruitment_candidate',
+    tableName: 'hr_recruitment_candidate',
+    pkColumn: 'candidate_id',
+    orderByColumn: 'created_at',
+    fields: [
+      { column: 'full_name', label: 'Candidate Name', type: 'text', required: true },
+      { column: 'position_title', label: 'Position', type: 'text', required: true },
+      { column: 'department_code', label: 'Department', type: 'select', defaultValue: 'FO', options: ['FO', 'HK', 'FNB', 'SPA', 'TECH', 'SEC', 'HR', 'FIN'] },
+      { column: 'pipeline_stage', label: 'Stage', type: 'select', defaultValue: 'SCREENING', options: ['SCREENING', 'INTERVIEW', 'OFFER', 'HIRED', 'REJECTED'] },
+      { column: 'expected_salary_try', label: 'Expected Salary (TRY)', type: 'number', defaultValue: '35000' },
+      { column: 'source_channel', label: 'Source', type: 'text', defaultValue: 'DIRECT' },
+    ],
+  },
+  hr_payroll_advance_garnishment: {
+    key: 'hr_payroll_advance_garnishment',
+    tableName: 'hr_payroll_advance_garnishment',
+    pkColumn: 'record_id',
+    orderByColumn: 'created_at',
+    fields: [
+      { column: 'employee_name', label: 'Employee', type: 'text', required: true },
+      { column: 'record_type', label: 'Type', type: 'select', defaultValue: 'SALARY_ADVANCE', options: ['SALARY_ADVANCE', 'COURT_GARNISHMENT', 'BES_DEDUCTION'] },
+      { column: 'amount_try', label: 'Amount (TRY)', type: 'number', required: true, defaultValue: '5000' },
+      { column: 'installment_count', label: 'Installments', type: 'number', defaultValue: '1' },
+      { column: 'deduction_status', label: 'Status', type: 'select', defaultValue: 'ACTIVE', options: ['ACTIVE', 'SETTLED', 'PAUSED'] },
+      { column: 'reference_no', label: 'Ref / File No', type: 'text' },
+    ],
+  },
+  hr_exit_clearance_record: {
+    key: 'hr_exit_clearance_record',
+    tableName: 'hr_exit_clearance_record',
+    pkColumn: 'clearance_id',
+    orderByColumn: 'created_at',
+    fields: [
+      { column: 'employee_name', label: 'Employee', type: 'text', required: true },
+      { column: 'department_code', label: 'Department', type: 'select', defaultValue: 'FO', options: ['FO', 'HK', 'FNB', 'SPA', 'TECH', 'SEC', 'HR', 'FIN'] },
+      { column: 'exit_date', label: 'Exit Date', type: 'date' },
+      { column: 'sgk_exit_code', label: 'SGK Code', type: 'text', defaultValue: '03' },
+      { column: 'clearance_status', label: 'Status', type: 'select', defaultValue: 'PENDING', options: ['PENDING', 'CLEARED', 'HOLD'] },
+    ],
+  },
+  crm_loyalty_member_tier: {
+    key: 'crm_loyalty_member_tier',
+    tableName: 'crm_loyalty_member_tier',
+    pkColumn: 'member_id',
+    orderByColumn: 'enrolled_at',
+    fields: [
+      { column: 'member_code', label: 'Member Code', type: 'text', required: true },
+      { column: 'guest_name', label: 'Guest Name', type: 'text', required: true },
+      { column: 'tier_level', label: 'Tier', type: 'select', defaultValue: 'SILVER', options: ['SILVER', 'GOLD', 'PLATINUM', 'DIAMOND'] },
+      { column: 'points_balance', label: 'Points', type: 'number', defaultValue: '1000' },
+      { column: 'lifetime_stays', label: 'Stays', type: 'number', defaultValue: '1' },
+      { column: 'lifetime_spend_try', label: 'LTV (TRY)', type: 'number', defaultValue: '25000' },
+    ],
+  },
+  crm_cdp_rfm_segment: {
+    key: 'crm_cdp_rfm_segment',
+    tableName: 'crm_cdp_rfm_segment',
+    pkColumn: 'segment_id',
+    orderByColumn: 'updated_at',
+    fields: [
+      { column: 'segment_code', label: 'Segment Code', type: 'text', required: true },
+      { column: 'segment_name', label: 'Segment Name', type: 'text', required: true },
+      { column: 'rfm_rule', label: 'RFM Rule', type: 'text', required: true, defaultValue: 'R>=4 AND F>=3' },
+      { column: 'member_count', label: 'Members', type: 'number', defaultValue: '0' },
+      { column: 'avg_ltv_try', label: 'Avg LTV (TRY)', type: 'number', defaultValue: '0' },
+      { column: 'iys_opt_in_pct', label: 'IYS Opt-In %', type: 'number', defaultValue: '0' },
+    ],
+  },
+  mkt_promo_code_campaign: {
+    key: 'mkt_promo_code_campaign',
+    tableName: 'mkt_promo_code_campaign',
+    pkColumn: 'promo_id',
+    orderByColumn: 'valid_from',
+    fields: [
+      { column: 'promo_code', label: 'Promo Code', type: 'text', required: true },
+      { column: 'campaign_name', label: 'Campaign Name', type: 'text', required: true },
+      { column: 'discount_type', label: 'Type', type: 'select', defaultValue: 'PERCENT', options: ['PERCENT', 'FLAT_TRY'] },
+      { column: 'discount_value', label: 'Value', type: 'number', required: true, defaultValue: '15' },
+      { column: 'usage_limit', label: 'Limit', type: 'number', defaultValue: '500' },
+    ],
+  },
+  spa_health_intake_form: {
+    key: 'spa_health_intake_form',
+    tableName: 'spa_health_intake_form',
+    pkColumn: 'intake_id',
+    orderByColumn: 'signed_at',
+    fields: [
+      { column: 'guest_name', label: 'Guest Name', type: 'text', required: true },
+      { column: 'unit_number', label: 'Unit No', type: 'text' },
+      { column: 'contraindication_flags', label: 'Contraindications', type: 'text', defaultValue: 'NONE' },
+      { column: 'thermal_clearance_status', label: 'Clearance', type: 'select', defaultValue: 'CLEARED', options: ['CLEARED', 'PHYSICIAN_REVIEW', 'RESTRICTED'] },
+    ],
+  },
+  spa_equipment_maintenance_log: {
+    key: 'spa_equipment_maintenance_log',
+    tableName: 'spa_equipment_maintenance_log',
+    pkColumn: 'equipment_log_id',
+    orderByColumn: 'updated_at',
+    fields: [
+      { column: 'equipment_code', label: 'Equipment Code', type: 'text', required: true },
+      { column: 'equipment_name', label: 'Equipment Name', type: 'text', required: true },
+      { column: 'zone_name', label: 'Zone', type: 'text', defaultValue: 'THERMAL_MAIN' },
+      { column: 'operational_status', label: 'Status', type: 'select', defaultValue: 'OPERATIONAL', options: ['OPERATIONAL', 'MAINTENANCE', 'OUT_OF_SERVICE'] },
+      { column: 'next_service_date', label: 'Next Service', type: 'date' },
+    ],
+  },
+  web_booking_engine_config: {
+    key: 'web_booking_engine_config',
+    tableName: 'web_booking_engine_config',
+    pkColumn: 'config_id',
+    orderByColumn: 'updated_at',
+    fields: [
+      { column: 'channel_name', label: 'Channel Name', type: 'text', required: true },
+      { column: 'currency_code', label: 'Currency', type: 'select', defaultValue: 'TRY', options: ['TRY', 'EUR', 'USD', 'GBP'] },
+      { column: 'min_stay_nights', label: 'Min Nights', type: 'number', defaultValue: '1' },
+      { column: 'conversion_rate_pct', label: 'Conv. %', type: 'number', defaultValue: '0' },
+    ],
+  },
+
+  // === Canonical Existing PostgreSQL Tables ===
+  hr_employee_operational_card: {
+    key: 'hr_employee_operational_card',
+    tableName: 'hr_employee_operational_card',
+    pkColumn: 'employee_id',
+    orderByColumn: 'full_name',
+    fkPreset: 'EMPLOYEE',
+    fields: [
+      { column: 'full_name', label: 'Full Name', type: 'text', required: true },
+      { column: 'tckn_no', label: 'TCKN (11 digits)', type: 'text', required: true },
+      { column: 'department_no', label: 'Dept No', type: 'number', defaultValue: '1' },
+      { column: 'role_code', label: 'Role Code', type: 'text', defaultValue: 'STAFF' },
+      { column: 'worker_type', label: 'Worker Type', type: 'select', defaultValue: 'FULL_TIME', options: ['FULL_TIME', 'SEASONAL', 'INTERN', 'CONTRACTOR'] },
+      { column: 'employment_status', label: 'Status', type: 'select', defaultValue: 'ACTIVE', options: ['ACTIVE', 'ON_LEAVE', 'TERMINATED'] },
+    ],
+  },
+  hr_lojman_bed_assignment: {
+    key: 'hr_lojman_bed_assignment',
+    tableName: 'hr_lojman_bed_assignment',
+    pkColumn: 'lojman_bed_id',
+    orderByColumn: 'building_room_code',
+    fields: [
+      { column: 'building_room_code', label: 'Dorm Room', type: 'text', required: true },
+      { column: 'bed_no', label: 'Bed No', type: 'number', required: true, defaultValue: '1' },
+      { column: 'dominant_shift_band', label: 'Shift Band', type: 'select', defaultValue: 'DAY', options: ['DAY', 'EVENING', 'NIGHT'] },
+    ],
+  },
+  hr_isg_safety_certificate: {
+    key: 'hr_isg_safety_certificate',
+    tableName: 'hr_isg_safety_certificate',
+    pkColumn: 'cert_id',
+    orderByColumn: 'expires_on_date',
+    fkPreset: 'EMPLOYEE',
+    fields: [
+      { column: 'cert_type', label: 'Certificate Type', type: 'select', required: true, defaultValue: 'ISG_BASIC', options: ['ISG_BASIC', 'HYGIENE_PORTOR', 'FIRST_AID', 'FIRE_SAFETY', 'LIFEGUARD'] },
+      { column: 'expires_on_date', label: 'Expires On', type: 'date', required: true },
+    ],
+  },
+  hr_leave_accrual_and_request: {
+    key: 'hr_leave_accrual_and_request',
+    tableName: 'hr_leave_accrual_and_request',
+    pkColumn: 'leave_request_id',
+    orderByColumn: 'leave_start_date',
+    fkPreset: 'EMPLOYEE',
+    fields: [
+      { column: 'leave_type', label: 'Leave Type', type: 'select', required: true, defaultValue: 'ANNUAL', options: ['ANNUAL', 'SICK_RAPOR', 'UNPAID', 'MATERNITY'] },
+      { column: 'leave_start_date', label: 'Start Date', type: 'date', required: true },
+      { column: 'leave_end_date', label: 'End Date', type: 'date', required: true },
+      { column: 'days_or_hours_deducted', label: 'Days', type: 'number', defaultValue: '1' },
+      { column: 'approval_status', label: 'Status', type: 'select', defaultValue: 'PENDING', options: ['PENDING', 'APPROVED', 'REJECTED'] },
+    ],
+  },
+  hr_shift_roster_assignment: {
+    key: 'hr_shift_roster_assignment',
+    tableName: 'hr_shift_roster_assignment',
+    pkColumn: 'shift_id',
+    orderByColumn: 'shift_date',
+    fkPreset: 'EMPLOYEE',
+    fields: [
+      { column: 'shift_date', label: 'Shift Date', type: 'date', required: true },
+      { column: 'net_working_hours', label: 'Net Hours', type: 'number', defaultValue: '8' },
+      { column: 'shuttle_route_code', label: 'Shuttle Route', type: 'text', defaultValue: 'ROUTE-A' },
+    ],
+  },
+  hr_variable_earning_export_line: {
+    key: 'hr_variable_earning_export_line',
+    tableName: 'hr_variable_earning_export_line',
+    pkColumn: 'earning_line_id',
+    orderByColumn: 'payroll_month',
+    fkPreset: 'EMPLOYEE',
+    fields: [
+      { column: 'payroll_month', label: 'Month (YYYY-MM)', type: 'text', required: true },
+      { column: 'earning_source', label: 'Source', type: 'select', defaultValue: 'TRONC_POOL', options: ['TRONC_POOL', 'SPA_COMMISSION', 'TIMESHARE_BONUS', 'OVERTIME'] },
+      { column: 'logo_bordro_earning_code', label: 'Bordro Code', type: 'text', defaultValue: 'PRIM-01' },
+      { column: 'amount_try', label: 'Amount (TRY)', type: 'number', required: true, defaultValue: '2500' },
+      { column: 'tax_calculation_basis', label: 'Tax Basis', type: 'select', defaultValue: 'GROSS', options: ['GROSS', 'NET'] },
+    ],
+  },
+  medical_insurance_gop_guarantee: {
+    key: 'medical_insurance_gop_guarantee',
+    tableName: 'medical_insurance_gop_guarantee',
+    pkColumn: 'gop_id',
+    orderByColumn: 'gop_reference_no',
+    fkPreset: 'GOP',
+    fields: [
+      { column: 'gop_reference_no', label: 'GOP Ref No', type: 'text', required: true },
+      { column: 'approved_limit_eur', label: 'Approved Limit (EUR)', type: 'number', required: true, defaultValue: '5000' },
+      { column: 'patient_copay_eur', label: 'Copay (EUR)', type: 'number', defaultValue: '0' },
+    ],
+  },
+  security_incident_and_patrol_log: {
+    key: 'security_incident_and_patrol_log',
+    tableName: 'security_incident_and_patrol_log',
+    pkColumn: 'sec_record_id',
+    orderByColumn: 'occurred_at',
+    fkPreset: 'SECURITY',
+    fields: [
+      { column: 'record_type', label: 'Record Type', type: 'select', required: true, defaultValue: 'PATROL_CHECK', options: ['PATROL_CHECK', 'INCIDENT_TUTANAK', 'LOCK_AUDIT', 'ALARM_RESPONSE'] },
+      { column: 'campus_zone_code', label: 'Campus Zone', type: 'text', required: true, defaultValue: 'MAIN_GATE' },
+      { column: 'cctv_camera_bookmark', label: 'CCTV / Notes', type: 'text' },
+    ],
+  },
+  main_gate_access_log: {
+    key: 'main_gate_access_log',
+    tableName: 'main_gate_access_log',
+    pkColumn: 'gate_entry_id',
+    orderByColumn: 'entered_at',
+    fkPreset: 'GATE',
+    fields: [
+      { column: 'lane_category', label: 'Lane', type: 'select', required: true, defaultValue: 'GUEST_VEHICLE', options: ['GUEST_VEHICLE', 'CONTRACTOR', 'SUPPLIER_DELIVERY', 'VIP_SHUTTLE'] },
+      { column: 'vehicle_plate', label: 'Vehicle Plate', type: 'text', required: true },
+    ],
+  },
+  infirmary_and_muster_log: {
+    key: 'infirmary_and_muster_log',
+    tableName: 'infirmary_and_muster_log',
+    pkColumn: 'med_muster_id',
+    orderByColumn: 'recorded_at',
+    fkPreset: 'INFIRMARY',
+    fields: [
+      { column: 'record_category', label: 'Category', type: 'select', required: true, defaultValue: 'GUEST_FIRST_AID', options: ['GUEST_FIRST_AID', 'STAFF_INJURY', 'NARCOTICS_AUDIT', 'EMERGENCY_MUSTER'] },
+    ],
+  },
+  spa_cabin_resource: {
+    key: 'spa_cabin_resource',
+    tableName: 'spa_cabin_resource',
+    pkColumn: 'cabin_id',
+    orderByColumn: 'cabin_code',
+    fkPreset: 'CABIN',
+    fields: [
+      { column: 'cabin_code', label: 'Cabin Code', type: 'text', required: true },
+      { column: 'aile_banyosu_state', label: 'State', type: 'select', defaultValue: 'READY', options: ['READY', 'OCCUPIED', 'DRAINING', 'SANITIZING', 'REFILLING', 'OOO'] },
+    ],
+  },
+  pool_thermal_water_quality_log: {
+    key: 'pool_thermal_water_quality_log',
+    tableName: 'pool_thermal_water_quality_log',
+    pkColumn: 'water_log_id',
+    orderByColumn: 'tested_at',
+    fkPreset: 'WATER',
+    fields: [
+      { column: 'basin_code', label: 'Basin Code', type: 'text', required: true },
+      { column: 'basin_regime_type', label: 'Regime', type: 'select', defaultValue: 'THERMAL_NATURAL', options: ['THERMAL_NATURAL', 'CHLORINATED_POOL', 'KIDS_SPLASH'] },
+      { column: 'water_temp_celsius', label: 'Temp (C)', type: 'number', required: true, defaultValue: '39.5' },
+      { column: 'ph_value', label: 'pH', type: 'number', required: true, defaultValue: '7.2' },
+      { column: 'free_chlorine_ppm', label: 'Free Cl (ppm)', type: 'number', defaultValue: '0.8' },
+    ],
+  },
+  culinary_recipe_bom_header: {
+    key: 'culinary_recipe_bom_header',
+    tableName: 'culinary_recipe_bom_header',
+    pkColumn: 'recipe_id',
+    orderByColumn: 'recipe_code',
+    fkPreset: 'RECIPE',
+    fields: [
+      { column: 'recipe_code', label: 'Recipe Code', type: 'text', required: true },
+      { column: 'recipe_name_tr', label: 'Recipe Name', type: 'text', required: true },
+      { column: 'portion_yield_count', label: 'Portions', type: 'number', defaultValue: '10' },
+      { column: 'calculated_portion_cost', label: 'Portion Cost (TRY)', type: 'number', defaultValue: '85.00' },
+    ],
+  },
+  channel_manager_connection: {
+    key: 'channel_manager_connection',
+    tableName: 'channel_manager_connection',
+    pkColumn: 'channel_id',
+    orderByColumn: 'channel_code',
+    fkPreset: 'CHANNEL',
+    fields: [
+      { column: 'channel_code', label: 'Channel Code', type: 'text', required: true },
+      { column: 'channel_name', label: 'Channel Name', type: 'text', required: true },
+      { column: 'external_hotel_id', label: 'External Hotel ID', type: 'text' },
+      { column: 'sync_protocol', label: 'Protocol', type: 'select', defaultValue: 'OTA_XML_2015B', options: ['OTA_XML_2015B', 'REST_JSON', 'HTNG_SOAP'] },
+      { column: 'endpoint_url', label: 'Endpoint URL', type: 'text', required: true, defaultValue: 'https://ota.panoptes.local/sync' },
+      { column: 'commission_default_pct', label: 'Commission %', type: 'number', defaultValue: '15.00' },
+    ],
+  },
+  system_integration_credential: {
+    key: 'system_integration_credential',
+    tableName: 'system_integration_credential',
+    pkColumn: 'credential_id',
+    orderByColumn: 'integration_code',
+    fields: [
+      { column: 'integration_code', label: 'Integration', type: 'select', required: true, defaultValue: 'KBS_JANDARMA', options: ['KBS_JANDARMA', 'GIB_EFATURA', 'VPOS_GARANTI', 'VPOS_IYZICO', 'OTA_BOOKING', 'OTA_EXPEDIA', 'SMS_NETGSM', 'SMTP_MAIL'] },
+      { column: 'provider_name', label: 'Provider Name', type: 'text', required: true },
+      { column: 'environment_mode', label: 'Mode', type: 'select', defaultValue: 'SANDBOX', options: ['SANDBOX', 'PRODUCTION'] },
+      { column: 'endpoint_url', label: 'Endpoint URL', type: 'text' },
+      { column: 'account_or_merchant_id', label: 'Account / Merchant ID', type: 'text' },
+      { column: 'connection_status', label: 'Status', type: 'select', defaultValue: 'UNCONFIGURED', options: ['UNCONFIGURED', 'CONFIGURED', 'VERIFIED', 'ERROR'] },
+    ],
+  },
+  guest_message_template: {
+    key: 'guest_message_template',
+    tableName: 'guest_message_template',
+    pkColumn: 'template_id',
+    orderByColumn: 'template_code',
+    fields: [
+      { column: 'template_code', label: 'Template Code', type: 'select', required: true, defaultValue: 'RESERVATION_CONFIRM', options: ['RESERVATION_CONFIRM', 'PRE_ARRIVAL', 'CHECKIN_WELCOME', 'CANCELLATION_NOTICE', 'FOLIO_RECEIPT', 'POST_STAY_SURVEY'] },
+      { column: 'locale_code', label: 'Locale', type: 'select', defaultValue: 'tr', options: ['tr', 'en', 'de', 'ru', 'ar'] },
+      { column: 'channel_type', label: 'Channel', type: 'select', defaultValue: 'EMAIL', options: ['EMAIL', 'SMS', 'WHATSAPP'] },
+      { column: 'subject_line', label: 'Subject', type: 'text', required: true },
+      { column: 'body_template', label: 'Message Body', type: 'text', required: true },
+    ],
+  },
+  fx_daily_exchange_rate: {
+    key: 'fx_daily_exchange_rate',
+    tableName: 'fx_daily_exchange_rate',
+    pkColumn: 'fx_rate_id',
+    orderByColumn: 'rate_date',
+    fields: [
+      { column: 'rate_date', label: 'Date', type: 'date', required: true },
+      { column: 'currency_code', label: 'Currency', type: 'select', required: true, defaultValue: 'EUR', options: ['EUR', 'USD', 'GBP', 'CHF', 'SAR'] },
+      { column: 'buy_rate_try', label: 'Buy (TRY)', type: 'number', required: true, defaultValue: '36.50' },
+      { column: 'sell_rate_try', label: 'Sell (TRY)', type: 'number', required: true, defaultValue: '37.20' },
+      { column: 'source_code', label: 'Source', type: 'select', defaultValue: 'TCMB', options: ['TCMB', 'HOTEL_DESK', 'ECB'] },
+    ],
+  },
+  rms_board_basis_supplement: {
+    key: 'rms_board_basis_supplement',
+    tableName: 'rms_board_basis_supplement',
+    pkColumn: 'supplement_id',
+    orderByColumn: 'board_basis_code',
+    fields: [
+      { column: 'board_basis_code', label: 'Board Code', type: 'select', required: true, defaultValue: 'HB', options: ['RO', 'BB', 'HB', 'FB', 'AI', 'UAI'] },
+      { column: 'board_basis_name', label: 'Board Name', type: 'text', required: true },
+      { column: 'adult_supplement_try', label: 'Adult/Night (TRY)', type: 'number', required: true, defaultValue: '850' },
+      { column: 'child_supplement_try', label: 'Child/Night (TRY)', type: 'number', required: true, defaultValue: '425' },
+    ],
+  },
+  statutory_tax_rate_schedule: {
+    key: 'statutory_tax_rate_schedule',
+    tableName: 'statutory_tax_rate_schedule',
+    pkColumn: 'tax_schedule_id',
+    orderByColumn: 'effective_from',
+    fields: [
+      { column: 'tax_type_code', label: 'Tax Type', type: 'select', required: true, defaultValue: 'KDV_ACCOM', options: ['KDV_ACCOM', 'KONAKLAMA_VERGISI', 'KDV_FNB', 'KDV_SPA'] },
+      { column: 'rate_percent', label: 'Rate (%)', type: 'number', required: true, defaultValue: '10' },
+      { column: 'effective_from', label: 'Effective From', type: 'date', required: true },
+      { column: 'presidential_decree_ref', label: 'Decree / Legal Ref', type: 'text' },
+    ],
+  },
+  ota_sync_audit_log: {
+    key: 'ota_sync_audit_log',
+    tableName: 'ota_sync_audit_log',
+    pkColumn: 'sync_log_id',
+    orderByColumn: 'occurred_at',
+    fields: [
+      { column: 'channel_code', label: 'Channel', type: 'text', required: true },
+      { column: 'sync_direction', label: 'Direction', type: 'select', defaultValue: 'OUTBOUND', options: ['OUTBOUND', 'INBOUND'] },
+      { column: 'operation_type', label: 'Operation', type: 'text', required: true },
+      { column: 'sync_status', label: 'Status', type: 'select', defaultValue: 'SUCCESS', options: ['SUCCESS', 'FAILED', 'QUEUED'] },
+      { column: 'reference_code', label: 'Ref', type: 'text' },
+    ],
+  },
+  payment_card_preauth: {
+    key: 'payment_card_preauth',
+    tableName: 'payment_card_preauth',
+    pkColumn: 'preauth_id',
+    orderByColumn: 'created_at',
+    fields: [
+      { column: 'masked_pan', label: 'Masked Card', type: 'text', required: true, defaultValue: '4543-****-****-1234' },
+      { column: 'card_brand', label: 'Brand', type: 'select', defaultValue: 'VISA', options: ['VISA', 'MASTERCARD', 'TROY', 'AMEX'] },
+      { column: 'auth_code', label: 'Auth Code', type: 'text' },
+      { column: 'amount_try', label: 'Amount (TRY)', type: 'number', required: true, defaultValue: '5000' },
+      { column: 'preauth_status', label: 'Status', type: 'select', defaultValue: 'AUTHORIZED', options: ['AUTHORIZED', 'CAPTURED', 'RELEASED', 'EXPIRED'] },
+    ],
+  },
+  cancellation_deposit_policy: {
+    key: 'cancellation_deposit_policy',
+    tableName: 'cancellation_deposit_policy',
+    pkColumn: 'policy_id',
+    orderByColumn: 'policy_code',
+    fields: [
+      { column: 'policy_code', label: 'Policy Code', type: 'text', required: true, defaultValue: 'FLEX_72H' },
+      { column: 'deposit_pct_at_booking', label: 'Deposit %', type: 'number', required: true, defaultValue: '30' },
+      { column: 'balance_due_days_before', label: 'Balance Due (Days)', type: 'number', required: true, defaultValue: '7' },
+      { column: 'free_cancel_days_before', label: 'Free Cancel (Days)', type: 'number', required: true, defaultValue: '3' },
+      { column: 'late_cancel_penalty_type', label: 'Penalty Type', type: 'select', required: true, defaultValue: 'FIRST_NIGHT', options: ['FIRST_NIGHT', 'PERCENT_TOTAL', 'FIXED_TRY'] },
+      { column: 'late_cancel_penalty_val', label: 'Penalty Value', type: 'number', required: true, defaultValue: '1' },
+    ],
+  },
+  guest_document_attachment: {
+    key: 'guest_document_attachment',
+    tableName: 'guest_document_attachment',
+    pkColumn: 'attachment_id',
+    orderByColumn: 'uploaded_at',
+    fields: [
+      { column: 'document_type', label: 'Doc Type', type: 'select', required: true, defaultValue: 'PASSPORT_SCAN', options: ['PASSPORT_SCAN', 'TCKN_ID_SCAN', 'SIGNED_REG_CARD', 'VISA_COPY', 'MEDICAL_CLEARANCE'] },
+      { column: 'file_name', label: 'File Name', type: 'text', required: true },
+      { column: 'mime_type', label: 'MIME', type: 'select', defaultValue: 'application/pdf', options: ['application/pdf', 'image/jpeg', 'image/png'] },
+      { column: 'storage_uri', label: 'Storage URI / Key', type: 'text', required: true },
+    ],
+  },
+  rms_child_age_bracket: {
+    key: 'rms_child_age_bracket',
+    tableName: 'rms_child_age_bracket',
+    pkColumn: 'bracket_id',
+    orderByColumn: 'min_months',
+    fields: [
+      { column: 'bracket_code', label: 'Bracket Code', type: 'select', required: true, defaultValue: 'INFANT', options: ['INFANT', 'TODDLER', 'JUNIOR', 'TEEN_ADULT'] },
+      { column: 'min_months', label: 'Min Months', type: 'number', required: true, defaultValue: '0' },
+      { column: 'max_months', label: 'Max Months', type: 'number', required: true, defaultValue: '23' },
+      { column: 'discount_percent', label: 'Discount %', type: 'number', required: true, defaultValue: '100' },
+      { column: 'first_child_free', label: '1st Child Free', type: 'boolean', defaultValue: 'false' },
+    ],
+  },
+  spa_bath_slot_schedule: {
+    key: 'spa_bath_slot_schedule',
+    tableName: 'spa_bath_slot_schedule',
+    pkColumn: 'slot_id',
+    orderByColumn: 'slot_code',
+    fields: [
+      { column: 'slot_code', label: 'Slot Code', type: 'text', required: true },
+      { column: 'bath_name', label: 'Bath / Suite Name', type: 'text', required: true },
+      { column: 'time_window_label', label: 'Time Window', type: 'text', required: true, defaultValue: '10:00 - 11:30' },
+      { column: 'duration_minutes', label: 'Minutes', type: 'number', defaultValue: '90' },
+      { column: 'price_try', label: 'Price (TRY)', type: 'number', required: true, defaultValue: '1200' },
+      { column: 'thermal_temp_c', label: 'Temp (°C)', type: 'number', defaultValue: '40.0' },
+    ],
+  },
+  pos_dining_table: {
+    key: 'pos_dining_table',
+    tableName: 'pos_dining_table',
+    pkColumn: 'table_id',
+    orderByColumn: 'table_number',
+    fkPreset: 'POS_PROFIT_CENTER',
+    fields: [
+      { column: 'table_number', label: 'Table No', type: 'text', required: true },
+      { column: 'max_seats', label: 'Seats', type: 'number', required: true, defaultValue: '4' },
+      { column: 'table_state', label: 'State', type: 'select', defaultValue: 'VACANT', options: ['VACANT', 'OCCUPIED', 'RESERVED', 'DIRTY'] },
+    ],
+  },
+  pos_menu_plu_item: {
+    key: 'pos_menu_plu_item',
+    tableName: 'pos_menu_plu_item',
+    pkColumn: 'plu_id',
+    orderByColumn: 'plu_code',
+    fkPreset: 'POS_PROFIT_CENTER',
+    fields: [
+      { column: 'plu_code', label: 'PLU Code', type: 'text', required: true },
+      { column: 'item_name_tr', label: 'Menu Item Name', type: 'text', required: true },
+      { column: 'kds_station_code', label: 'KDS Station', type: 'select', defaultValue: 'HOT_LINE', options: ['HOT_LINE', 'COLD_BAR', 'GRILL', 'PASTRY', 'BAR_DRINKS'] },
+      { column: 'target_prep_minutes', label: 'Prep Min', type: 'number', defaultValue: '15' },
+      { column: 'sale_price_try', label: 'Price (TRY)', type: 'number', required: true, defaultValue: '250' },
+      { column: 'tax_type_code', label: 'Tax Code', type: 'select', defaultValue: 'KDV_10', options: ['KDV_10', 'KDV_20', 'KDV_1'] },
+      { column: 'is_minibar_sku', label: 'Minibar SKU', type: 'boolean', defaultValue: 'false' },
+    ],
+  },
+  hoa_assembly_agenda_item: {
+    key: 'hoa_assembly_agenda_item',
+    tableName: 'hoa_assembly_agenda_item',
+    pkColumn: 'agenda_item_id',
+    orderByColumn: 'agenda_code',
+    fields: [
+      { column: 'agenda_code', label: 'Agenda Code', type: 'text', required: true },
+      { column: 'fiscal_year', label: 'Fiscal Year', type: 'number', required: true, defaultValue: '2026' },
+      { column: 'resolution_title', label: 'Resolution Title', type: 'text', required: true },
+      { column: 'quorum_requirement', label: 'Quorum Rule', type: 'text', defaultValue: 'KMK Art. 31 Double Majority' },
+      { column: 'resolution_status', label: 'Status', type: 'select', defaultValue: 'OPEN_FOR_VOTE', options: ['OPEN_FOR_VOTE', 'RATIFIED', 'REJECTED', 'DEFERRED'] },
+    ],
+  },
+  finance_department_budget_target: {
+    key: 'finance_department_budget_target',
+    tableName: 'finance_department_budget_target',
+    pkColumn: 'budget_target_id',
+    orderByColumn: 'department_code',
+    fields: [
+      { column: 'department_code', label: 'Dept Code', type: 'text', required: true },
+      { column: 'department_name', label: 'Department Name', type: 'text', required: true },
+      { column: 'budget_daily_try', label: 'Daily Budget (TRY)', type: 'number', required: true, defaultValue: '0' },
+      { column: 'prior_year_try', label: 'Prior Year (TRY)', type: 'number', defaultValue: '0' },
+    ],
+  },
+  cmms_statutory_inspection_certificate: {
+    key: 'cmms_statutory_inspection_certificate',
+    tableName: 'cmms_statutory_inspection_certificate',
+    pkColumn: 'certificate_id',
+    orderByColumn: 'valid_until_date',
+    fields: [
+      { column: 'asset_code', label: 'Asset Code', type: 'text', required: true },
+      { column: 'asset_name', label: 'Equipment / Asset', type: 'text', required: true },
+      { column: 'inspection_body', label: 'Inspection Body', type: 'text', defaultValue: 'MMO / Accredited Body' },
+      { column: 'certificate_no', label: 'Certificate No', type: 'text', required: true },
+      { column: 'label_status', label: 'Label Status', type: 'select', defaultValue: 'GREEN_LABEL_VALID', options: ['GREEN_LABEL_VALID', 'BLUE_MINOR_FIX', 'YELLOW_RETEST', 'RED_LOCKED'] },
+      { column: 'valid_until_date', label: 'Valid Until', type: 'date', required: true },
+    ],
+  },
+  cmms_contractor_hakedis_claim: {
+    key: 'cmms_contractor_hakedis_claim',
+    tableName: 'cmms_contractor_hakedis_claim',
+    pkColumn: 'hakedis_id',
+    orderByColumn: 'submitted_date',
+    fields: [
+      { column: 'claim_code', label: 'Claim Code', type: 'text', required: true },
+      { column: 'contractor_name', label: 'Contractor', type: 'text', required: true },
+      { column: 'work_scope', label: 'Work Scope', type: 'text', required: true },
+      { column: 'claimed_amount_try', label: 'Claimed (TRY)', type: 'number', required: true, defaultValue: '0' },
+      { column: 'claim_status', label: 'Status', type: 'select', defaultValue: 'PENDING_APPROVAL', options: ['PENDING_APPROVAL', 'APPROVED', 'REJECTED', 'PAID'] },
+    ],
+  },
+  master_reason_code: {
+    key: 'master_reason_code',
+    tableName: 'master_reason_code',
+    pkColumn: 'reason_code',
+    pkType: 'text',
+    orderByColumn: 'reason_code',
+    fields: [
+      { column: 'reason_code', label: 'Reason Code', type: 'text', required: true },
+      { column: 'reason_category', label: 'Category', type: 'select', required: true, defaultValue: 'VOID_REBATE', options: ['VOID_REBATE', 'OOO_HOLD', 'RATE_OVERRIDE', 'COMPLIMENTARY', 'CANCEL_WAIVER'] },
+      { column: 'description_tr', label: 'Description', type: 'text', required: true },
+      { column: 'requires_photo_evidence', label: 'Photo Req', type: 'boolean', defaultValue: 'false' },
+    ],
+  },
+  spa_service_menu_item: {
+    key: 'spa_service_menu_item',
+    tableName: 'spa_service_menu_item',
+    pkColumn: 'service_id',
+    orderByColumn: 'service_code',
+    fkPreset: 'POS_PROFIT_CENTER',
+    fields: [
+      { column: 'service_code', label: 'Service Code', type: 'text', required: true },
+      { column: 'service_name_tr', label: 'Treatment Name', type: 'text', required: true },
+      { column: 'duration_minutes', label: 'Minutes', type: 'number', required: true, defaultValue: '50' },
+      { column: 'required_modality_tag', label: 'Modality', type: 'text', required: true, defaultValue: 'MASSAGE' },
+      { column: 'sale_price_try', label: 'Price (TRY)', type: 'number', required: true, defaultValue: '0' },
+    ],
+  },
+  cashier_shift_session: {
+    key: 'cashier_shift_session',
+    tableName: 'cashier_shift_session',
+    pkColumn: 'shift_session_id',
+    orderByColumn: 'business_date',
+    fkPreset: 'CASHIER_SHIFT',
+    fields: [
+      { column: 'business_date', label: 'Business Date', type: 'date', required: true },
+      { column: 'opening_float_try', label: 'Opening Float (TRY)', type: 'number', defaultValue: '0' },
+      { column: 'system_expected_cash', label: 'Expected Cash (TRY)', type: 'number', defaultValue: '0' },
+      { column: 'blind_declared_cash', label: 'Declared Cash (TRY)', type: 'number', defaultValue: '0' },
+      { column: 'shift_status', label: 'Status', type: 'select', defaultValue: 'OPEN', options: ['OPEN', 'BLIND_DROPPED', 'VERIFIED_MATCH', 'VARIANCE_FLAGGED'] },
+    ],
+  },
+  ts_period_calendar_master: {
+    key: 'ts_period_calendar_master',
+    tableName: 'ts_period_calendar_master',
+    pkColumn: 'calendar_period_id',
+    orderByColumn: 'annual_period_no',
+    fkPreset: 'TS_PERIOD',
+    fields: [
+      { column: 'calendar_year', label: 'Year', type: 'number', required: true, defaultValue: '2026' },
+      { column: 'annual_period_no', label: 'Period No', type: 'number', required: true, defaultValue: '1' },
+      { column: 'period_start_date', label: 'Start Date', type: 'date', required: true },
+      { column: 'period_end_date', label: 'End Date', type: 'date', required: true },
+      { column: 'period_nights', label: 'Nights', type: 'number', required: true, defaultValue: '15' },
+      { column: 'season_band', label: 'Season Band', type: 'select', required: true, defaultValue: 'GOLD', options: ['PLATINUM', 'GOLD', 'SILVER', 'MAINTENANCE_LOCK'] },
+    ],
+  },
+  ts_opc_lead_tour: {
+    key: 'ts_opc_lead_tour',
+    tableName: 'ts_opc_lead_tour',
+    pkColumn: 'tour_id',
+    orderByColumn: 'created_at',
+    fkPreset: 'OPC_TOUR',
+    fields: [
+      { column: 'tour_table_no', label: 'Table No', type: 'number', required: true, defaultValue: '1' },
+      { column: 'tour_status', label: 'Status', type: 'select', defaultValue: 'BOOKED', options: ['BOOKED', 'IN_PRESENTATION', 'CLOSING', 'DEAL_SIGNED', 'NO_SALE'] },
+      { column: 'gift_ikram_cost_try', label: 'Gift Cost (TRY)', type: 'number', defaultValue: '0' },
+      { column: 'business_date', label: 'Date', type: 'date', required: true },
+    ],
+  },
+  promissory_senet_note: {
+    key: 'promissory_senet_note',
+    tableName: 'promissory_senet_note',
+    pkColumn: 'senet_id',
+    orderByColumn: 'due_date',
+    fkPreset: 'TS_CONTRACT',
+    fields: [
+      { column: 'installment_seq_no', label: 'Installment #', type: 'number', required: true, defaultValue: '1' },
+      { column: 'total_installments', label: 'Total #', type: 'number', required: true, defaultValue: '12' },
+      { column: 'due_date', label: 'Due Date', type: 'date', required: true },
+      { column: 'amount_try', label: 'Amount (TRY)', type: 'number', required: true, defaultValue: '0' },
+      { column: 'collection_bank_branch', label: 'Bank / Safe', type: 'text', defaultValue: 'Central Safe' },
+      { column: 'custody_status', label: 'Custody Status', type: 'select', defaultValue: 'IN_PHYSICAL_SAFE', options: ['AWAITING_SIGNATURE', 'IN_PHYSICAL_SAFE', 'BANK_COLLECTION', 'PAID', 'RECALLED'] },
+    ],
+  },
+  hoa_annual_budget_project: {
+    key: 'hoa_annual_budget_project',
+    tableName: 'hoa_annual_budget_project',
+    pkColumn: 'budget_project_id',
+    orderByColumn: 'fiscal_year',
+    fkPreset: 'HOA_BUDGET',
+    fields: [
+      { column: 'fiscal_year', label: 'Fiscal Year', type: 'number', required: true, defaultValue: '2026' },
+      { column: 'equal_share_pool_try', label: 'Equal Share Pool (TRY)', type: 'number', required: true, defaultValue: '0' },
+      { column: 'arsa_payi_pool_try', label: 'Arsa Payı Pool (TRY)', type: 'number', required: true, defaultValue: '0' },
+      { column: 'notified_owners_at', label: 'Notified Date', type: 'date', required: true },
+      { column: 'objection_window_ends', label: 'Objection Ends', type: 'date', required: true },
+      { column: 'project_status', label: 'Status', type: 'select', defaultValue: 'NOTIFIED_7D_WAIT', options: ['DRAFT', 'NOTIFIED_7D_WAIT', 'RATIFIED', 'EXECUTING'] },
+    ],
+  },
+  hoa_aidat_installment_accrual: {
+    key: 'hoa_aidat_installment_accrual',
+    tableName: 'hoa_aidat_installment_accrual',
+    pkColumn: 'aidat_id',
+    orderByColumn: 'due_date',
+    fkPreset: 'HOA_AIDAT',
+    fields: [
+      { column: 'due_date', label: 'Due Date', type: 'date', required: true },
+      { column: 'principal_amount_try', label: 'Principal Due (TRY)', type: 'number', required: true, defaultValue: '0' },
+      { column: 'paid_principal_try', label: 'Paid (TRY)', type: 'number', defaultValue: '0' },
+      { column: 'simple_delay_comp_try', label: 'Delay Comp (TRY)', type: 'number', defaultValue: '0' },
+      { column: 'settlement_source', label: 'Settlement', type: 'select', defaultValue: 'PENDING', options: ['PENDING', 'BANK_EFT', 'RENTAL_POOL_MAHSUP', 'POS_CARD'] },
+    ],
+  },
+  retail_tenant_lease_contract: {
+    key: 'retail_tenant_lease_contract',
+    tableName: 'retail_tenant_lease_contract',
+    pkColumn: 'lease_id',
+    orderByColumn: 'monthly_base_rent_try',
+    fkPreset: 'RETAIL_LEASE',
+    fields: [
+      { column: 'commercial_model', label: 'Lease Model', type: 'select', required: true, defaultValue: 'BASE_PLUS_CIRO', options: ['FIXED_RENT', 'TURNOVER_ONLY', 'BASE_PLUS_CIRO'] },
+      { column: 'monthly_base_rent_try', label: 'Base Rent (TRY)', type: 'number', required: true, defaultValue: '0' },
+      { column: 'turnover_rent_pct', label: 'Turnover %', type: 'number', defaultValue: '0' },
+      { column: 'clearing_fee_pct', label: 'Clearing Fee %', type: 'number', defaultValue: '2.5' },
+    ],
+  },
+  // === Batch 1: Core Front Office & Executive Governance ===
+  valet_vehicle_custody: {
+    key: 'valet_vehicle_custody',
+    tableName: 'valet_vehicle_custody',
+    pkColumn: 'valet_ticket_id',
+    orderByColumn: 'valet_ticket_id',
+    fields: [
+      { column: 'license_plate', label: 'License Plate', type: 'text', required: true },
+      { column: 'parking_bay_code', label: 'Parking Bay', type: 'text', required: true },
+      { column: 'key_safe_hook_no', label: 'Key Hook #', type: 'number', required: true, defaultValue: '1' },
+      { column: 'ev_kwh_delivered', label: 'EV kWh', type: 'number', defaultValue: '0' },
+      { column: 'valet_status', label: 'Status', type: 'select', defaultValue: 'PARKED', options: ['PARKED', 'RETRIEVAL_REQUESTED', 'DELIVERED'] },
+    ],
+  },
+  credential_media_pass: {
+    key: 'credential_media_pass',
+    tableName: 'credential_media_pass',
+    pkColumn: 'credential_id',
+    orderByColumn: 'issued_at',
+    fkPreset: 'CREDENTIAL_PASS',
+    fields: [
+      { column: 'media_type', label: 'Media Type', type: 'select', required: true, defaultValue: 'MIFARE_WRISTBAND', options: ['MIFARE_WRISTBAND', 'RFID_KEYCARD', 'BLE_MOBILE_KEY'] },
+      { column: 'mifare_uid_hex', label: 'UID Hex', type: 'text', required: true },
+      { column: 'scope_1_door_status', label: 'Door Status', type: 'select', defaultValue: 'ACTIVE', options: ['ACTIVE', 'SUSPENDED', 'REVOKED'] },
+      { column: 'scope_2_wallet_mode', label: 'Wallet Mode', type: 'select', defaultValue: 'POST_TO_FOLIO', options: ['POST_TO_FOLIO', 'PREPAID_ONLY', 'BLOCKED'] },
+      { column: 'daily_spend_cap_try', label: 'Daily Cap (TRY)', type: 'number', defaultValue: '0' },
+      { column: 'scope_4_board_code', label: 'Board Code', type: 'select', defaultValue: 'BB', options: ['RO', 'BB', 'HB', 'FB', 'AI'] },
+    ],
+  },
+  golden_profile: {
+    key: 'golden_profile',
+    tableName: 'golden_profile',
+    pkColumn: 'profile_id',
+    orderByColumn: 'created_at',
+    fields: [
+      { column: 'first_name', label: 'First Name', type: 'text', required: true },
+      { column: 'last_name', label: 'Last Name', type: 'text', required: true },
+      { column: 'citizenship_country', label: 'Country (2-char)', type: 'text', required: true, defaultValue: 'TR' },
+      { column: 'tckn_or_passport', label: 'TCKN / Passport', type: 'text' },
+      { column: 'mobile_phone_e164', label: 'Mobile Phone', type: 'text' },
+      { column: 'email_address', label: 'Email', type: 'text' },
+      { column: 'vip_loyalty_tier', label: 'VIP Tier', type: 'select', defaultValue: 'STANDARD', options: ['STANDARD', 'SILVER', 'GOLD', 'PLATINUM', 'VIP_OWNER'] },
+      { column: 'blacklist_status', label: 'Blacklist', type: 'select', defaultValue: 'CLEAR', options: ['CLEAR', 'WATCHLIST', 'BLACKLISTED'] },
+    ],
+  },
+  income_audit_exception_task: {
+    key: 'income_audit_exception_task',
+    tableName: 'income_audit_exception_task',
+    pkColumn: 'exception_id',
+    orderByColumn: 'business_date',
+    fields: [
+      { column: 'business_date', label: 'Business Date', type: 'date', required: true },
+      { column: 'exception_type', label: 'Exception Type', type: 'select', required: true, defaultValue: 'RATE_DISCREPANCY', options: ['RATE_DISCREPANCY', 'VOID_WITHOUT_REASON', 'TAX_MISMATCH', 'FOLIO_VARIANCE'] },
+      { column: 'financial_delta_try', label: 'Delta (TRY)', type: 'number', required: true, defaultValue: '0' },
+      { column: 'resolution_status', label: 'Status', type: 'select', defaultValue: 'OPEN', options: ['OPEN', 'INVESTIGATING', 'RESOLVED', 'ESCALATED'] },
+    ],
+  },
+  fo_wakeup_call_and_trace: {
+    key: 'fo_wakeup_call_and_trace',
+    tableName: 'fo_wakeup_call_and_trace',
+    pkColumn: 'trace_id',
+    orderByColumn: 'scheduled_for_ts',
+    fields: [
+      { column: 'room_number', label: 'Room No', type: 'text', required: true },
+      { column: 'record_type', label: 'Type', type: 'select', required: true, defaultValue: 'WAKEUP_CALL', options: ['WAKEUP_CALL', 'GUEST_MESSAGE', 'DEPT_TRACE', 'LOCATOR'] },
+      { column: 'message_or_note', label: 'Message / Note', type: 'text', required: true },
+      { column: 'delivery_status', label: 'Status', type: 'select', defaultValue: 'PENDING', options: ['PENDING', 'DELIVERED', 'COMPLETED', 'CANCELLED'] },
+    ],
+  },
+  maker_checker_approval_request: {
+    key: 'maker_checker_approval_request',
+    tableName: 'maker_checker_approval_request',
+    pkColumn: 'approval_id',
+    orderByColumn: 'created_at',
+    fkPreset: 'MAKER_CHECKER',
+    fields: [
+      { column: 'screen_code', label: 'Screen Code', type: 'text', required: true },
+      { column: 'action_code', label: 'Action Code', type: 'text', required: true },
+      { column: 'target_aggregate_type', label: 'Target Type', type: 'text', required: true, defaultValue: 'FOLIO_POSTING' },
+      { column: 'maker_reason_code', label: 'Reason Code', type: 'text', required: true },
+      { column: 'financial_impact_try', label: 'Impact (TRY)', type: 'number', required: true, defaultValue: '0' },
+      { column: 'before_state_jsonb', label: 'Before State (JSON)', type: 'text', defaultValue: '{"status":"CURRENT"}' },
+      { column: 'proposed_after_jsonb', label: 'Proposed After (JSON)', type: 'text', defaultValue: '{"status":"PROPOSED"}' },
+      { column: 'approval_status', label: 'Status', type: 'select', defaultValue: 'PENDING', options: ['PENDING', 'APPROVED', 'REJECTED'] },
+    ],
+  },
+  registered_shift_terminal: {
+    key: 'registered_shift_terminal',
+    tableName: 'registered_shift_terminal',
+    pkColumn: 'terminal_id',
+    orderByColumn: 'terminal_code',
+    fkPreset: 'SHIFT_TERMINAL',
+    fields: [
+      { column: 'terminal_code', label: 'Terminal Code', type: 'text', required: true },
+      { column: 'paired_gmp3_okc_ip', label: 'ÖKC IP', type: 'text' },
+      { column: 'paired_gmp3_serial_no', label: 'ÖKC Serial', type: 'text' },
+      { column: 'has_local_usb_kale_enc', label: 'Kale USB Enc', type: 'boolean', defaultValue: 'false' },
+      { column: 'has_local_usb_ocr_scan', label: 'OCR Scanner', type: 'boolean', defaultValue: 'false' },
+    ],
+  },
+  profit_center_facility: {
+    key: 'profit_center_facility',
+    tableName: 'profit_center_facility',
+    pkColumn: 'profit_center_id',
+    orderByColumn: 'facility_code',
+    fkPreset: 'VOUCHER',
+    fields: [
+      { column: 'facility_code', label: 'Facility Code', type: 'text', required: true },
+      { column: 'facility_name_tr', label: 'Facility Name', type: 'text', required: true },
+      { column: 'department_no', label: 'Dept No', type: 'number', required: true, defaultValue: '1' },
+      { column: 'usali_schedule_code', label: 'USALI Code', type: 'text', required: true, defaultValue: 'SCH-1' },
+      { column: 'logo_cost_center_code', label: 'Logo CC Code', type: 'text', required: true, defaultValue: 'CC-01' },
+      { column: 'e_adisyon_obligated', label: 'e-Adisyon', type: 'boolean', defaultValue: 'false' },
+    ],
+  },
+  admin_policy_toggles: {
+    key: 'admin_policy_toggles',
+    tableName: 'admin_policy_toggles',
+    pkColumn: 'policy_code',
+    pkType: 'text',
+    orderByColumn: 'policy_code',
+    fkPreset: 'ADMIN_POLICY',
+    fields: [
+      { column: 'policy_code', label: 'Policy Code', type: 'text', required: true },
+      { column: 'policy_tier', label: 'Tier', type: 'select', required: true, defaultValue: 'OPERATIONAL', options: ['STATUTORY_LOCKED', 'CORPORATE', 'OPERATIONAL'] },
+      { column: 'enforcement_mode', label: 'Enforcement', type: 'select', required: true, defaultValue: 'HARD_BLOCK', options: ['HARD_BLOCK', 'MAKER_CHECKER', 'WARN_AND_LOG', 'ADVISORY'] },
+      { column: 'threshold_numeric', label: 'Threshold', type: 'number', defaultValue: '0' },
+    ],
+  },
+  audit_trail_events: {
+    key: 'audit_trail_events',
+    tableName: 'audit_trail_events',
+    pkColumn: 'event_uuid',
+    orderByColumn: 'occurred_at',
+    fkPreset: 'AUDIT_LOG',
+    fields: [
+      { column: 'department_code', label: 'Dept Code', type: 'text', required: true, defaultValue: 'EXEC' },
+      { column: 'screen_code', label: 'Screen Code', type: 'text', required: true },
+      { column: 'action_type', label: 'Action Type', type: 'text', required: true },
+      { column: 'aggregate_type', label: 'Aggregate', type: 'text', required: true, defaultValue: 'SYSTEM' },
+      { column: 'reason_code', label: 'Reason Code', type: 'text' },
+    ],
+  },
+  exec_sla_escalation_and_report_schedule: {
+    key: 'exec_sla_escalation_and_report_schedule',
+    tableName: 'exec_sla_escalation_and_report_schedule',
+    pkColumn: 'rule_id',
+    orderByColumn: 'rule_code',
+    fields: [
+      { column: 'rule_category', label: 'Category', type: 'select', required: true, defaultValue: 'SLA_ESCALATION', options: ['SLA_ESCALATION', 'REPORT_SCHEDULE', 'RBAC_MASKING'] },
+      { column: 'rule_code', label: 'Rule Code', type: 'text', required: true },
+      { column: 'title', label: 'Title', type: 'text', required: true },
+      { column: 'target_role_code', label: 'Target Role', type: 'text', required: true, defaultValue: 'GM' },
+      { column: 'threshold_or_cron', label: 'Threshold / Cron', type: 'text', required: true, defaultValue: '15m' },
+    ],
+  },
+  shift_handover_logbook: {
+    key: 'shift_handover_logbook',
+    tableName: 'shift_handover_logbook',
+    pkColumn: 'handover_id',
+    orderByColumn: 'created_at',
+    fkPreset: 'SHIFT_HANDOVER',
+    fields: [
+      { column: 'department_no', label: 'Dept No', type: 'number', required: true, defaultValue: '5' },
+      { column: 'business_date', label: 'Business Date', type: 'date', required: true },
+      { column: 'shift_code', label: 'Shift', type: 'select', required: true, defaultValue: 'MORNING', options: ['MORNING', 'EVENING', 'NIGHT'] },
+      { column: 'pinned_vip_notes', label: 'Shift Handover Notes', type: 'text', required: true },
+    ],
+  },
+  // === Batch 2: RMS, CRO, B2B Tour Operators, Groups/MICE & Finance ===
+  rms_demand_calendar_day: {
+    key: 'rms_demand_calendar_day',
+    tableName: 'rms_demand_calendar_day',
+    pkColumn: 'calendar_date',
+    pkType: 'date',
+    orderByColumn: 'calendar_date',
+    fields: [
+      { column: 'calendar_date', label: 'Date', type: 'date', required: true },
+      { column: 'season_band', label: 'Season Band', type: 'select', required: true, defaultValue: 'MID', options: ['LOW', 'MID', 'HIGH', 'PEAK'] },
+      { column: 'holiday_event_code', label: 'Event / Holiday', type: 'text' },
+      { column: 'demand_weight_index', label: 'Demand Index', type: 'number', required: true, defaultValue: '1.0' },
+      { column: 'is_changeover_wave_day', label: 'Wave Day', type: 'boolean', defaultValue: 'false' },
+    ],
+  },
+  rms_pace_forecast_snapshot: {
+    key: 'rms_pace_forecast_snapshot',
+    tableName: 'rms_pace_forecast_snapshot',
+    pkColumn: 'segment_code',
+    pkType: 'text',
+    compositePk: [
+      { column: 'snapshot_date', type: 'date' },
+      { column: 'target_stay_date', type: 'date' },
+      { column: 'segment_code', type: 'text' },
+    ],
+    orderByColumn: 'target_stay_date',
+    fields: [
+      { column: 'snapshot_date', label: 'Snapshot Date', type: 'date', required: true },
+      { column: 'target_stay_date', label: 'Stay Date', type: 'date', required: true },
+      { column: 'segment_code', label: 'Segment', type: 'text', required: true },
+      { column: 'otb_rooms', label: 'OTB Rooms', type: 'number', required: true, defaultValue: '0' },
+      { column: 'otb_room_revenue_try', label: 'OTB Rev (TRY)', type: 'number', required: true, defaultValue: '0' },
+      { column: 'forecast_final_rooms', label: 'Forecast Rooms', type: 'number', required: true, defaultValue: '0' },
+    ],
+  },
+  group_block_master: {
+    key: 'group_block_master',
+    tableName: 'group_block_master',
+    pkColumn: 'group_id',
+    orderByColumn: 'arrival_date',
+    fkPreset: 'GROUP_BLOCK',
+    fields: [
+      { column: 'group_code', label: 'Group Code', type: 'text', required: true },
+      { column: 'group_name', label: 'Group Name', type: 'text', required: true },
+      { column: 'arrival_date', label: 'Arrival', type: 'date', required: true },
+      { column: 'departure_date', label: 'Departure', type: 'date', required: true },
+      { column: 'block_status', label: 'Status', type: 'select', defaultValue: 'TENTATIVE', options: ['PROSPECT', 'TENTATIVE', 'DEFINITE', 'CANCELLED'] },
+      { column: 'routing_template_code', label: 'Routing', type: 'select', defaultValue: 'ROOM_TAX_MASTER', options: ['ROOM_TAX_MASTER', 'ALL_MASTER', 'GUEST_PAYS_ALL'] },
+    ],
+  },
+  package_wrapper: {
+    key: 'package_wrapper',
+    tableName: 'package_wrapper',
+    pkColumn: 'package_id',
+    orderByColumn: 'package_code',
+    fields: [
+      { column: 'package_code', label: 'Package Code', type: 'text', required: true },
+      { column: 'package_name_tr', label: 'Package Name', type: 'text', required: true },
+      { column: 'allowance_rollover_mode', label: 'Rollover Mode', type: 'select', defaultValue: 'FORFEIT_DAILY', options: ['FORFEIT_DAILY', 'ROLLOVER_STAY', 'CONVERT_CREDIT'] },
+      { column: 'is_bundled_konaklama_base', label: 'Bundled KV', type: 'boolean', defaultValue: 'true' },
+    ],
+  },
+  pay_by_link_intent: {
+    key: 'pay_by_link_intent',
+    tableName: 'pay_by_link_intent',
+    pkColumn: 'payment_intent_id',
+    orderByColumn: 'expires_at',
+    fkPreset: 'PAY_BY_LINK',
+    fields: [
+      { column: 'amount_requested', label: 'Amount', type: 'number', required: true, defaultValue: '0' },
+      { column: 'currency_code', label: 'Currency', type: 'select', required: true, defaultValue: 'TRY', options: ['TRY', 'EUR', 'USD', 'GBP'] },
+      { column: 'installment_count', label: 'Installments', type: 'number', defaultValue: '1' },
+      { column: 'vpos_gateway_code', label: 'VPOS Gateway', type: 'text', required: true, defaultValue: 'GARANTI_VPOS' },
+      { column: 'webhook_status', label: 'Status', type: 'select', defaultValue: 'PENDING_PAYMENT', options: ['PENDING_PAYMENT', 'PAID_3DS', 'EXPIRED', 'FAILED'] },
+    ],
+  },
+  to_voucher_price_check_queue: {
+    key: 'to_voucher_price_check_queue',
+    tableName: 'to_voucher_price_check_queue',
+    pkColumn: 'voucher_check_id',
+    orderByColumn: 'agency_voucher_no',
+    fkPreset: 'B2B_CONTRACT_CHILD',
+    fields: [
+      { column: 'agency_voucher_no', label: 'Voucher No', type: 'text', required: true },
+      { column: 'voucher_claimed_net', label: 'Claimed Net', type: 'number', required: true, defaultValue: '0' },
+      { column: 'panoptesh_computed_net', label: 'Computed Net', type: 'number', required: true, defaultValue: '0' },
+      { column: 'discrepancy_diff', label: 'Diff', type: 'number', defaultValue: '0' },
+      { column: 'audit_status', label: 'Audit Status', type: 'select', defaultValue: 'PENDING_REVIEW', options: ['PENDING_REVIEW', 'MATCHED', 'DISPUTED', 'APPROVED_OVERRIDE'] },
+    ],
+  },
+  sales_b2b_crm_opportunity: {
+    key: 'sales_b2b_crm_opportunity',
+    tableName: 'sales_b2b_crm_opportunity',
+    pkColumn: 'opportunity_id',
+    orderByColumn: 'expected_close_date',
+    fields: [
+      { column: 'account_name', label: 'Account Name', type: 'text', required: true },
+      { column: 'segment_code', label: 'Segment', type: 'select', required: true, defaultValue: 'MICE_CORP', options: ['MICE_CORP', 'TOUR_OPERATOR', 'HEALTH_TOURISM', 'SPORTS_GROUP'] },
+      { column: 'pipeline_stage', label: 'Stage', type: 'select', defaultValue: 'PROSPECT', options: ['PROSPECT', 'PROPOSAL_SENT', 'NEGOTIATION', 'WON', 'LOST'] },
+      { column: 'estimated_value_try', label: 'Est. Value (TRY)', type: 'number', required: true, defaultValue: '0' },
+      { column: 'expected_close_date', label: 'Close Date', type: 'date', required: true },
+      { column: 'owner_sales_rep', label: 'Sales Rep', type: 'text', defaultValue: 'UNASSIGNED' },
+    ],
+  },
+  b2b_tour_operator_contract: {
+    key: 'b2b_tour_operator_contract',
+    tableName: 'b2b_tour_operator_contract',
+    pkColumn: 'to_contract_id',
+    orderByColumn: 'season_year',
+    fkPreset: 'B2B_CONTRACT',
+    fields: [
+      { column: 'contract_code', label: 'Contract Code', type: 'text', required: true },
+      { column: 'season_year', label: 'Season Year', type: 'number', required: true, defaultValue: '2026' },
+      { column: 'contract_currency', label: 'Currency', type: 'select', required: true, defaultValue: 'EUR', options: ['EUR', 'USD', 'TRY', 'GBP'] },
+      { column: 'free_pax_group_ratio', label: 'Free Pax Ratio', type: 'number', defaultValue: '20' },
+      { column: 'free_driver_guide_rooms', label: 'Free Guide Rms', type: 'number', defaultValue: '1' },
+      { column: 'contract_status', label: 'Status', type: 'select', defaultValue: 'ACTIVE', options: ['DRAFT', 'ACTIVE', 'SUSPENDED', 'EXPIRED'] },
+    ],
+  },
+  b2b_allotment_daily_block: {
+    key: 'b2b_allotment_daily_block',
+    tableName: 'b2b_allotment_daily_block',
+    pkColumn: 'stay_date',
+    pkType: 'date',
+    compositePk: [
+      { column: 'to_contract_id', type: 'uuid' },
+      { column: 'category_id', type: 'uuid' },
+      { column: 'stay_date', type: 'date' },
+    ],
+    orderByColumn: 'stay_date',
+    fkPreset: 'B2B_ALLOTMENT',
+    fields: [
+      { column: 'stay_date', label: 'Stay Date', type: 'date', required: true },
+      { column: 'allotment_type', label: 'Allotment Type', type: 'select', required: true, defaultValue: 'SOFT_ALLOTMENT', options: ['GUARANTEED', 'SOFT_ALLOTMENT', 'FREE_SALE'] },
+      { column: 'allocated_rooms', label: 'Allocated Rms', type: 'number', required: true, defaultValue: '0' },
+      { column: 'sold_rooms', label: 'Sold Rms', type: 'number', defaultValue: '0' },
+      { column: 'release_days_before', label: 'Release Days', type: 'number', defaultValue: '7' },
+    ],
+  },
+  b2b_eb_advance_cash_pool: {
+    key: 'b2b_eb_advance_cash_pool',
+    tableName: 'b2b_eb_advance_cash_pool',
+    pkColumn: 'eb_pool_id',
+    orderByColumn: 'remaining_pool_amt',
+    fkPreset: 'B2B_CONTRACT_CHILD',
+    fields: [
+      { column: 'advance_received_amt', label: 'Advance Received', type: 'number', required: true, defaultValue: '0' },
+      { column: 'currency_code', label: 'Currency', type: 'select', required: true, defaultValue: 'EUR', options: ['EUR', 'USD', 'TRY'] },
+      { column: 'per_invoice_deduct_pct', label: 'Deduct %', type: 'number', required: true, defaultValue: '25' },
+      { column: 'utilized_burn_down_amt', label: 'Utilized', type: 'number', defaultValue: '0' },
+      { column: 'remaining_pool_amt', label: 'Remaining', type: 'number', required: true, defaultValue: '0' },
+    ],
+  },
+  b2b_contract_spo_offer: {
+    key: 'b2b_contract_spo_offer',
+    tableName: 'b2b_contract_spo_offer',
+    pkColumn: 'spo_id',
+    orderByColumn: 'spo_code',
+    fkPreset: 'B2B_CONTRACT_CHILD',
+    fields: [
+      { column: 'spo_code', label: 'SPO Code', type: 'text', required: true },
+      { column: 'sale_date_from', label: 'Sale From', type: 'date', required: true },
+      { column: 'sale_date_to', label: 'Sale To', type: 'date', required: true },
+      { column: 'stay_date_from', label: 'Stay From', type: 'date', required: true },
+      { column: 'stay_date_to', label: 'Stay To', type: 'date', required: true },
+      { column: 'spo_type', label: 'SPO Type', type: 'select', required: true, defaultValue: 'PERCENT_DISCOUNT', options: ['PERCENT_DISCOUNT', 'STAY_PAY', 'FLAT_RATE'] },
+      { column: 'spo_value', label: 'Value', type: 'number', required: true, defaultValue: '0' },
+    ],
+  },
+  corporate_rate_agreement: {
+    key: 'corporate_rate_agreement',
+    tableName: 'corporate_rate_agreement',
+    pkColumn: 'corp_agreement_id',
+    orderByColumn: 'annual_rn_target',
+    fkPreset: 'CORP_RATE',
+    fields: [
+      { column: 'availability_type', label: 'Type', type: 'select', required: true, defaultValue: 'LRA', options: ['LRA', 'NLRA'] },
+      { column: 'discount_off_bar_pct', label: 'BAR Discount %', type: 'number', required: true, defaultValue: '10' },
+      { column: 'annual_rn_target', label: 'Annual RN Target', type: 'number', required: true, defaultValue: '100' },
+    ],
+  },
+  mice_function_space: {
+    key: 'mice_function_space',
+    tableName: 'mice_function_space',
+    pkColumn: 'space_id',
+    orderByColumn: 'space_code',
+    fields: [
+      { column: 'space_code', label: 'Space Code', type: 'text', required: true },
+      { column: 'space_name_tr', label: 'Hall / Space Name', type: 'text', required: true },
+      { column: 'area_sqm', label: 'Area (m²)', type: 'number', required: true, defaultValue: '100' },
+      { column: 'max_banquet_pax', label: 'Max Banquet', type: 'number', required: true, defaultValue: '100' },
+      { column: 'max_theater_pax', label: 'Max Theater', type: 'number', required: true, defaultValue: '150' },
+      { column: 'is_composite_ballroom', label: 'Composite', type: 'boolean', defaultValue: 'false' },
+    ],
+  },
+  banquet_event_order_beo: {
+    key: 'banquet_event_order_beo',
+    tableName: 'banquet_event_order_beo',
+    pkColumn: 'beo_id',
+    orderByColumn: 'beo_number',
+    fkPreset: 'BEO_EVENT',
+    fields: [
+      { column: 'beo_number', label: 'BEO Number', type: 'text', required: true },
+      { column: 'expected_pax', label: 'Expected Pax', type: 'number', required: true, defaultValue: '50' },
+      { column: 'guaranteed_pax', label: 'Guaranteed Pax', type: 'number', required: true, defaultValue: '50' },
+      { column: 'ddr_per_person_rate', label: 'DDR Rate (TRY)', type: 'number', required: true, defaultValue: '0' },
+      { column: 'version_no', label: 'Version', type: 'number', defaultValue: '1' },
+    ],
+  },
+  e_document_invoice: {
+    key: 'e_document_invoice',
+    tableName: 'e_document_invoice',
+    pkColumn: 'invoice_id',
+    orderByColumn: 'business_date',
+    fkPreset: 'E_DOC_INVOICE',
+    fields: [
+      { column: 'document_type', label: 'Doc Type', type: 'select', required: true, defaultValue: 'E_ARSIV', options: ['E_FATURA', 'E_ARSIV', 'E_IRSALIYE', 'E_ADISYON'] },
+      { column: 'gib_invoice_number', label: 'GİB Invoice No', type: 'text', required: true },
+      { column: 'business_date', label: 'Business Date', type: 'date', required: true },
+      { column: 'logo_sync_status', label: 'Logo Sync', type: 'select', defaultValue: 'PENDING', options: ['PENDING', 'SYNCED', 'FAILED'] },
+    ],
+  },
+  bank_pos_valor_settlement: {
+    key: 'bank_pos_valor_settlement',
+    tableName: 'bank_pos_valor_settlement',
+    pkColumn: 'pos_trx_id',
+    orderByColumn: 'expected_valor_date',
+    fields: [
+      { column: 'bank_terminal_id', label: 'Bank Terminal', type: 'text', required: true },
+      { column: 'gross_swipe_amt_try', label: 'Gross Swipe (TRY)', type: 'number', required: true, defaultValue: '0' },
+      { column: 'mdr_commission_pct', label: 'MDR %', type: 'number', required: true, defaultValue: '1.8' },
+      { column: 'expected_valor_date', label: 'Valör Date', type: 'date', required: true },
+      { column: 'chargeback_case_status', label: 'Status', type: 'select', defaultValue: 'CLEAN', options: ['CLEAN', 'DISPUTE_OPEN', 'EVIDENCE_SENT', 'WON', 'LOST'] },
+    ],
+  },
+  city_ledger_ar_settlement: {
+    key: 'city_ledger_ar_settlement',
+    tableName: 'city_ledger_ar_settlement',
+    pkColumn: 'settlement_id',
+    orderByColumn: 'invoice_date',
+    fkPreset: 'AR_SETTLEMENT',
+    fields: [
+      { column: 'invoice_date', label: 'Invoice Date', type: 'date', required: true },
+      { column: 'invoice_fx_rate', label: 'Inv FX Rate', type: 'number', required: true, defaultValue: '1' },
+      { column: 'payment_fx_rate', label: 'Pay FX Rate', type: 'number', required: true, defaultValue: '1' },
+      { column: 'settled_fx_amount', label: 'Settled FX', type: 'number', required: true, defaultValue: '0' },
+      { column: 'realized_kur_farki_try', label: 'Kur Farkı (TRY)', type: 'number', defaultValue: '0' },
+      { column: 'settlement_status', label: 'Status', type: 'select', defaultValue: 'OPEN', options: ['OPEN', 'PARTIAL', 'SETTLED'] },
+    ],
+  },
+  finance_petty_cash_voucher: {
+    key: 'finance_petty_cash_voucher',
+    tableName: 'finance_petty_cash_voucher',
+    pkColumn: 'voucher_id',
+    orderByColumn: 'voucher_date',
+    fields: [
+      { column: 'voucher_no', label: 'Voucher No', type: 'text', required: true },
+      { column: 'custodian_name', label: 'Custodian', type: 'text', required: true },
+      { column: 'expense_category', label: 'Category', type: 'select', defaultValue: 'OPERATIONAL_MISC', options: ['OPERATIONAL_MISC', 'EMERGENCY_REPAIR', 'GUEST_TRANSPORT', 'STAFF_ADVANCE'] },
+      { column: 'amount_try', label: 'Amount (TRY)', type: 'number', required: true, defaultValue: '0' },
+      { column: 'voucher_date', label: 'Date', type: 'date', required: true },
+      { column: 'approval_status', label: 'Status', type: 'select', defaultValue: 'PENDING', options: ['PENDING', 'APPROVED', 'POSTED_LOGO', 'REJECTED'] },
+    ],
+  },
+  finance_management_fee_accrual: {
+    key: 'finance_management_fee_accrual',
+    tableName: 'finance_management_fee_accrual',
+    pkColumn: 'accrual_id',
+    orderByColumn: 'period_yyyymm',
+    fields: [
+      { column: 'period_yyyymm', label: 'Period (YYYY-MM)', type: 'text', required: true },
+      { column: 'gross_revenue_try', label: 'Gross Rev (TRY)', type: 'number', required: true, defaultValue: '0' },
+      { column: 'gop_amount_try', label: 'GOP (TRY)', type: 'number', required: true, defaultValue: '0' },
+      { column: 'base_fee_pct', label: 'Base Fee %', type: 'number', defaultValue: '3.0' },
+      { column: 'incentive_fee_pct', label: 'Incentive %', type: 'number', defaultValue: '10.0' },
+      { column: 'total_fee_try', label: 'Total Fee (TRY)', type: 'number', required: true, defaultValue: '0' },
+    ],
+  },
+  // === Batch 3: WMS, F&B Outlets, Laundry/Demirbas & CMMS ===
+  wms_sku_master: {
+    key: 'wms_sku_master',
+    tableName: 'wms_sku_master',
+    pkColumn: 'sku_id',
+    orderByColumn: 'sku_code',
+    fields: [
+      { column: 'sku_code', label: 'SKU Code', type: 'text', required: true },
+      { column: 'sku_name_tr', label: 'SKU Name', type: 'text', required: true },
+      { column: 'purchasing_uom', label: 'Purchase UoM', type: 'text', required: true, defaultValue: 'KG' },
+      { column: 'stocking_uom', label: 'Stock UoM', type: 'text', required: true, defaultValue: 'KG' },
+      { column: 'recipe_uom', label: 'Recipe UoM', type: 'text', required: true, defaultValue: 'GR' },
+      { column: 'purchase_to_stock_factor', label: 'P->S Factor', type: 'number', defaultValue: '1' },
+      { column: 'stock_to_recipe_factor', label: 'S->R Factor', type: 'number', defaultValue: '1000' },
+      { column: 'moving_weighted_avg_try', label: 'W.Avg Cost (TRY)', type: 'number', defaultValue: '0' },
+      { column: 'logo_inventory_gl_code', label: 'Inv GL', type: 'text', defaultValue: '150.01' },
+      { column: 'logo_cogs_gl_code', label: 'COGS GL', type: 'text', defaultValue: '740.01' },
+    ],
+  },
+  wms_requisition_header: {
+    key: 'wms_requisition_header',
+    tableName: 'wms_requisition_header',
+    pkColumn: 'requisition_id',
+    orderByColumn: 'requisition_id',
+    fkPreset: 'WMS_REQUISITION',
+    fields: [
+      { column: 'requesting_dept_no', label: 'Dept No', type: 'number', required: true, defaultValue: '11' },
+      { column: 'request_type', label: 'Request Type', type: 'select', required: true, defaultValue: 'STORE_PULL', options: ['STORE_PULL', 'PURCHASE_REQ', 'DIRECT_MARKET'] },
+      { column: 'req_status', label: 'Status', type: 'select', defaultValue: 'SUBMITTED', options: ['DRAFT', 'SUBMITTED', 'APPROVED', 'FULFILLED'] },
+    ],
+  },
+  wms_rfq_bid_comparison: {
+    key: 'wms_rfq_bid_comparison',
+    tableName: 'wms_rfq_bid_comparison',
+    pkColumn: 'rfq_id',
+    orderByColumn: 'rfq_id',
+    fkPreset: 'WMS_RFQ',
+    fields: [
+      { column: 'vendor_1_npv_unit_cost', label: 'Vendor 1 Cost (TRY)', type: 'number', required: true, defaultValue: '0' },
+      { column: 'vendor_2_npv_unit_cost', label: 'Vendor 2 Cost (TRY)', type: 'number', defaultValue: '0' },
+      { column: 'vendor_3_npv_unit_cost', label: 'Vendor 3 Cost (TRY)', type: 'number', defaultValue: '0' },
+      { column: 'sole_source_reason_code', label: 'Sole Source Reason', type: 'text' },
+    ],
+  },
+  wms_blind_receiving_slip: {
+    key: 'wms_blind_receiving_slip',
+    tableName: 'wms_blind_receiving_slip',
+    pkColumn: 'receiving_id',
+    orderByColumn: 'received_at',
+    fkPreset: 'WMS_RECEIVING',
+    fields: [
+      { column: 'truck_temp_celsius', label: 'Truck Temp (°C)', type: 'number', defaultValue: '4.0' },
+    ],
+  },
+  wms_three_way_match_voucher: {
+    key: 'wms_three_way_match_voucher',
+    tableName: 'wms_three_way_match_voucher',
+    pkColumn: 'match_id',
+    orderByColumn: 'match_id',
+    fkPreset: 'WMS_THREE_WAY',
+    fields: [
+      { column: 'qty_variance_pct', label: 'Qty Var %', type: 'number', defaultValue: '0' },
+      { column: 'price_variance_try', label: 'Price Var (TRY)', type: 'number', defaultValue: '0' },
+      { column: 'match_status', label: 'Match Status', type: 'select', defaultValue: 'MATCHED', options: ['MATCHED', 'VARIANCE_HOLD', 'APPROVED_OVERRIDE'] },
+    ],
+  },
+  wms_depot_physical_lot: {
+    key: 'wms_depot_physical_lot',
+    tableName: 'wms_depot_physical_lot',
+    pkColumn: 'lot_id',
+    orderByColumn: 'expiry_date_skt',
+    fkPreset: 'WMS_LOT',
+    fields: [
+      { column: 'vendor_brand_name', label: 'Vendor / Brand', type: 'text', required: true },
+      { column: 'received_date', label: 'Received Date', type: 'date', required: true },
+      { column: 'expiry_date_skt', label: 'Expiry (SKT)', type: 'date', required: true },
+      { column: 'qty_on_hand_stock_uom', label: 'Qty On Hand', type: 'number', required: true, defaultValue: '0' },
+      { column: 'lot_purchase_unit_cost', label: 'Unit Cost (TRY)', type: 'number', required: true, defaultValue: '0' },
+    ],
+  },
+  wms_stock_movement_ledger: {
+    key: 'wms_stock_movement_ledger',
+    tableName: 'wms_stock_movement_ledger',
+    pkColumn: 'movement_id',
+    orderByColumn: 'occurred_at',
+    fkPreset: 'WMS_MOVEMENT',
+    fields: [
+      { column: 'movement_type', label: 'Movement Type', type: 'select', required: true, defaultValue: 'SPOILAGE_WRITEOFF', options: ['SPOILAGE_WRITEOFF', 'RTV_VENDOR_RETURN', 'INTER_DEPOT_TRANSFER', 'KITCHEN_ISSUE'] },
+      { column: 'qty_delta_stock_uom', label: 'Qty Delta', type: 'number', required: true, defaultValue: '0' },
+      { column: 'weighted_avg_unit_cost', label: 'Unit Cost (TRY)', type: 'number', required: true, defaultValue: '0' },
+      { column: 'business_date', label: 'Business Date', type: 'date', required: true },
+    ],
+  },
+  wms_cycle_count_and_market_list: {
+    key: 'wms_cycle_count_and_market_list',
+    tableName: 'wms_cycle_count_and_market_list',
+    pkColumn: 'entry_id',
+    orderByColumn: 'entry_date',
+    fields: [
+      { column: 'entry_type', label: 'Type', type: 'select', required: true, defaultValue: 'MARKET_LIST', options: ['MARKET_LIST', 'CYCLE_COUNT'] },
+      { column: 'item_or_sku_name', label: 'Item / SKU', type: 'text', required: true },
+      { column: 'depot_or_kitchen', label: 'Depot / Kitchen', type: 'text', required: true, defaultValue: 'MAIN_KITCHEN' },
+      { column: 'expected_or_req_qty', label: 'Requested / Exp Qty', type: 'number', required: true, defaultValue: '0' },
+      { column: 'counted_qty', label: 'Counted Qty', type: 'number', defaultValue: '0' },
+      { column: 'uom_code', label: 'UoM', type: 'text', defaultValue: 'KG' },
+      { column: 'entry_date', label: 'Date', type: 'date', required: true },
+      { column: 'entry_status', label: 'Status', type: 'select', defaultValue: 'OPEN', options: ['OPEN', 'COUNTED', 'ORDERED', 'CLOSED'] },
+    ],
+  },
+  restaurant_table_reservation: {
+    key: 'restaurant_table_reservation',
+    tableName: 'restaurant_table_reservation',
+    pkColumn: 'table_res_id',
+    orderByColumn: 'seating_start_ts',
+    fkPreset: 'REST_RESERVATION',
+    fields: [
+      { column: 'party_size_pax', label: 'Party Pax', type: 'number', required: true, defaultValue: '2' },
+      { column: 'consumes_ai_free_quota', label: 'AI Free Quota', type: 'boolean', defaultValue: 'false' },
+      { column: 'cover_charge_try', label: 'Cover (TRY)', type: 'number', defaultValue: '0' },
+      { column: 'booking_status', label: 'Status', type: 'select', defaultValue: 'CONFIRMED', options: ['CONFIRMED', 'SEATED', 'COMPLETED', 'NO_SHOW', 'CANCELLED'] },
+    ],
+  },
+  buffet_pan_replenishment_log: {
+    key: 'buffet_pan_replenishment_log',
+    tableName: 'buffet_pan_replenishment_log',
+    pkColumn: 'pan_log_id',
+    orderByColumn: 'business_date',
+    fkPreset: 'BUFFET_PAN',
+    fields: [
+      { column: 'business_date', label: 'Business Date', type: 'date', required: true },
+      { column: 'meal_period', label: 'Meal Period', type: 'select', required: true, defaultValue: 'DINNER', options: ['BREAKFAST', 'LUNCH', 'DINNER', 'NIGHT_BUFFET'] },
+      { column: 'gn_pans_issued_qty', label: 'GN Pans', type: 'number', required: true, defaultValue: '1' },
+      { column: 'issued_weight_kg', label: 'Issued (kg)', type: 'number', required: true, defaultValue: '0' },
+      { column: 'usable_chiller_return_kg', label: 'Returned (kg)', type: 'number', defaultValue: '0' },
+      { column: 'discarded_waste_kg', label: 'Waste (kg)', type: 'number', defaultValue: '0' },
+    ],
+  },
+  stewarding_oe_breakage_log: {
+    key: 'stewarding_oe_breakage_log',
+    tableName: 'stewarding_oe_breakage_log',
+    pkColumn: 'oe_log_id',
+    orderByColumn: 'recorded_at',
+    fkPreset: 'STEWARDING_OE',
+    fields: [
+      { column: 'issued_count', label: 'Issued Qty', type: 'number', required: true, defaultValue: '0' },
+      { column: 'returned_count', label: 'Returned Qty', type: 'number', required: true, defaultValue: '0' },
+      { column: 'broken_missing_count', label: 'Broken / Missing', type: 'number', required: true, defaultValue: '0' },
+    ],
+  },
+  laundry_batch_and_valet_order: {
+    key: 'laundry_batch_and_valet_order',
+    tableName: 'laundry_batch_and_valet_order',
+    pkColumn: 'laundry_id',
+    orderByColumn: 'laundry_id',
+    fields: [
+      { column: 'batch_type', label: 'Batch Type', type: 'select', required: true, defaultValue: 'HOUSE_LINEN', options: ['HOUSE_LINEN', 'GUEST_VALET', 'SPA_TOWEL', 'STAFF_UNIFORM'] },
+      { column: 'soiled_weight_kg', label: 'Soiled (kg)', type: 'number', defaultValue: '0' },
+      { column: 'clean_returned_kg', label: 'Clean Returned (kg)', type: 'number', defaultValue: '0' },
+      { column: 'express_surcharge_apply', label: 'Express Surcharge', type: 'boolean', defaultValue: 'false' },
+    ],
+  },
+  hk_demirbas_and_loan_custody: {
+    key: 'hk_demirbas_and_loan_custody',
+    tableName: 'hk_demirbas_and_loan_custody',
+    pkColumn: 'audit_custody_id',
+    orderByColumn: 'audit_custody_id',
+    fkPreset: 'HK_DEMIRBAS',
+    fields: [
+      { column: 'record_type', label: 'Record Type', type: 'select', required: true, defaultValue: 'GUEST_LOAN_ITEM', options: ['GUEST_LOAN_ITEM', 'BABY_CRIB', 'DEMIRBAS_AUDIT', 'DAMAGE_CLAIM'] },
+      { column: 'loan_item_barcode', label: 'Item Barcode', type: 'text', required: true },
+    ],
+  },
+  cmms_ptw_fleet_and_grounds_log: {
+    key: 'cmms_ptw_fleet_and_grounds_log',
+    tableName: 'cmms_ptw_fleet_and_grounds_log',
+    pkColumn: 'log_id',
+    orderByColumn: 'scheduled_date',
+    fields: [
+      { column: 'log_category', label: 'Category', type: 'select', required: true, defaultValue: 'PTW_PERMIT', options: ['PTW_PERMIT', 'FLEET_MAINT', 'GROUNDS_PEST'] },
+      { column: 'subject_code', label: 'Asset / Zone Code', type: 'text', required: true },
+      { column: 'description', label: 'Description', type: 'text', required: true },
+      { column: 'contractor_or_tech', label: 'Contractor / Tech', type: 'text', defaultValue: 'INTERNAL' },
+      { column: 'scheduled_date', label: 'Date', type: 'date', required: true },
+      { column: 'safety_status', label: 'Safety Status', type: 'select', defaultValue: 'APPROVED', options: ['PENDING', 'APPROVED', 'ACTIVE', 'COMPLETED'] },
+    ],
+  },
+  timeshare_deed_contract: {
+    key: 'timeshare_deed_contract',
+    tableName: 'timeshare_deed_contract',
+    pkColumn: 'ts_contract_id',
+    orderByColumn: 'signed_at',
+    fkPreset: 'TS_DEED_CONTRACT',
+    fields: [
+      { column: 'contract_no', label: 'Contract No', type: 'text', required: true },
+      { column: 'legal_regime', label: 'Legal Regime', type: 'select', required: true, defaultValue: 'KMK_634_DEED_MIN_15D', options: ['KMK_634_DEED_MIN_15D', 'TKHK_6502_RIGHT_TO_USE', 'DEVREMULK_DEEDED_KMK', 'DEVRE_TATIL_CONTRACTUAL_TKHK'] },
+      { column: 'annual_period_no', label: 'Period No (1-24)', type: 'number', required: true, defaultValue: '1' },
+      { column: 'period_nights', label: 'Period Nights (>=15 KMK)', type: 'number', required: true, defaultValue: '15' },
+      { column: 'total_contract_price', label: 'Contract Price', type: 'number', required: true, defaultValue: '450000' },
+      { column: 'contract_currency', label: 'Currency', type: 'select', defaultValue: 'TRY', options: ['TRY', 'EUR', 'USD'] },
+      { column: 'contract_status', label: 'Status', type: 'select', defaultValue: 'COOLING_OFF_LOCKED', options: ['COOLING_OFF_LOCKED', 'ACTIVE_DEEDED', 'RESCINDED_CAYMA', 'TRANSFERRED'] },
+      { column: 'notary_yevmiye_no', label: 'Notary Yevmiye No', type: 'text' },
+      { column: 'tapu_tescil_no', label: 'Tapu Tescil No', type: 'text' },
+      { column: 'handwritten_ack_verified', label: '14-Day Ack Verified', type: 'boolean', defaultValue: 'false' },
+    ],
+  },
+  ts_annual_usage_election: {
+    key: 'ts_annual_usage_election',
+    tableName: 'ts_annual_usage_election',
+    pkColumn: 'election_id',
+    orderByColumn: 'usage_year',
+    fkPreset: 'TS_CONTRACT',
+    fields: [
+      { column: 'usage_year', label: 'Usage Year', type: 'number', required: true, defaultValue: '2026' },
+      { column: 'election_path', label: 'Election Path', type: 'select', required: true, defaultValue: 'SELF_STAY', options: ['SELF_STAY', 'GUEST_CERTIFICATE', 'RENTAL_POOL', 'CLUB_POINTS_DEPOSIT', 'RCI_EXCHANGE'] },
+      { column: 'authorized_guest_name', label: 'Authorized Guest', type: 'text' },
+      { column: 'authorized_guest_tckn', label: 'Guest TCKN / Passport', type: 'text' },
+      { column: 'tri_party_mahsup_signed', label: 'Tri-Party Mahsup Signed', type: 'boolean', defaultValue: 'false' },
+    ],
+  },
+  ts_club_points_ledger: {
+    key: 'ts_club_points_ledger',
+    tableName: 'ts_club_points_ledger',
+    pkColumn: 'points_entry_id',
+    orderByColumn: 'expires_on_date',
+    fkPreset: 'OWNER_PROFILE',
+    fields: [
+      { column: 'points_delta', label: 'Points Delta (+/-)', type: 'number', required: true, defaultValue: '1500' },
+      { column: 'transaction_type', label: 'Transaction Type', type: 'select', required: true, defaultValue: 'DEPOSIT_EARN', options: ['DEPOSIT_EARN', 'STAY_REDEEM', 'EXPIRY_FORFEIT', 'TRANSFER_IN', 'BONUS_GRANT'] },
+      { column: 'expires_on_date', label: 'Expires On', type: 'date', required: true },
+    ],
+  },
+  rental_pool_consignment_payout: {
+    key: 'rental_pool_consignment_payout',
+    tableName: 'rental_pool_consignment_payout',
+    pkColumn: 'payout_id',
+    orderByColumn: 'fiscal_year',
+    fkPreset: 'TS_CONTRACT_OWNER',
+    fields: [
+      { column: 'fiscal_year', label: 'Fiscal Year', type: 'number', required: true, defaultValue: '2026' },
+      { column: 'payout_tax_regime', label: 'Tax Regime', type: 'select', defaultValue: 'KDVK_17_4D_EXEMPT_STOPAJ_ONLY', options: ['KDVK_17_4D_EXEMPT_STOPAJ_ONLY', 'COMMERCIAL_VAT_INVOICED'] },
+      { column: 'gross_room_revenue_try', label: 'Gross Revenue (TRY)', type: 'number', required: true, defaultValue: '60000' },
+      { column: 'ota_agency_comm_try', label: 'OTA Comm (TRY)', type: 'number', required: true, defaultValue: '9000' },
+      { column: 'hk_turnover_fee_try', label: 'HK Turnover (TRY)', type: 'number', required: true, defaultValue: '3000' },
+      { column: 'operator_mgmt_share_try', label: 'Operator Share (TRY)', type: 'number', required: true, defaultValue: '12000' },
+      { column: 'net_distributable_try', label: 'Net Distributable (TRY)', type: 'number', required: true, defaultValue: '36000' },
+      { column: 'aidat_mahsup_offset_try', label: 'Aidat Mahsup (TRY)', type: 'number', defaultValue: '4000' },
+      { column: 'gvk_stopaj_amount_try', label: 'GVK Stopaj (TRY)', type: 'number', defaultValue: '7200' },
+      { column: 'net_bank_payout_try', label: 'Net Bank Payout (TRY)', type: 'number', required: true, defaultValue: '24800' },
+    ],
+  },
+  ts_tapu_transfer_dossier: {
+    key: 'ts_tapu_transfer_dossier',
+    tableName: 'ts_tapu_transfer_dossier',
+    pkColumn: 'transfer_id',
+    orderByColumn: 'transfer_id',
+    fkPreset: 'TS_TAPU_TRANSFER',
+    fields: [
+      { column: 'ts_contract_id', label: 'Timeshare Contract', type: 'select', fkLookup: { tableKey: 'timeshare_deed_contract', valueColumn: 'ts_contract_id', labelColumn: 'contract_no' } },
+      { column: 'seller_profile_id', label: 'Seller Profile', type: 'select', fkLookup: { tableKey: 'golden_profile', valueColumn: 'profile_id', labelColumn: 'last_name' } },
+      { column: 'buyer_profile_id', label: 'Buyer Profile', type: 'select', fkLookup: { tableKey: 'golden_profile', valueColumn: 'profile_id', labelColumn: 'last_name' } },
+      { column: 'webtapu_application_no', label: 'WebTapu App No', type: 'text', required: true },
+      { column: 'gate1_cooling_matured', label: 'Gate 1: Cooling Matured', type: 'boolean', defaultValue: 'true' },
+      { column: 'gate2_senet_zero_bal', label: 'Gate 2: Senet Zero Bal', type: 'boolean', defaultValue: 'true' },
+      { column: 'gate3_aidat_borcu_yoktur', label: 'Gate 3: Aidat Borcu Yoktur', type: 'boolean', defaultValue: 'true' },
+      { column: 'gate4_future_stays_moved', label: 'Gate 4: Future Stays Moved', type: 'boolean', defaultValue: 'false' },
+    ],
+  },
+  hoa_general_assembly_proxy_vote: {
+    key: 'hoa_general_assembly_proxy_vote',
+    tableName: 'hoa_general_assembly_proxy_vote',
+    pkColumn: 'assembly_vote_id',
+    orderByColumn: 'assembly_date',
+    fkPreset: 'OWNER_PROFILE',
+    fields: [
+      { column: 'assembly_date', label: 'Assembly Date', type: 'date', required: true },
+      { column: 'raw_share_votes', label: 'Raw Share Votes', type: 'number', required: true, defaultValue: '1' },
+      { column: 'capped_effective_votes', label: 'Capped Effective Votes (KMK 31)', type: 'number', required: true, defaultValue: '1' },
+      { column: 'ibra_conflict_excluded', label: 'İbra Conflict Excluded', type: 'boolean', defaultValue: 'false' },
+    ],
+  },
+  ts_qa_and_commission_ledger: {
+    key: 'ts_qa_and_commission_ledger',
+    tableName: 'ts_qa_and_commission_ledger',
+    pkColumn: 'comm_ledger_id',
+    orderByColumn: 'comm_ledger_id',
+    fkPreset: 'TS_CONTRACT_STAFF',
+    fields: [
+      { column: 'recipient_role', label: 'Recipient Role', type: 'select', required: true, defaultValue: 'CLOSER', options: ['OPC_AGENT', 'LINER', 'CLOSER', 'SALES_MANAGER', 'QA_OFFICER'] },
+      { column: 'commission_amount_try', label: 'Commission (TRY)', type: 'number', required: true, defaultValue: '12500' },
+      { column: 'commission_state', label: 'State', type: 'select', defaultValue: 'LOCKED_IN_COOLING_OFF', options: ['LOCKED_IN_COOLING_OFF', 'MATURED_PAYABLE', 'PAID', 'CLAWBACK_CAYMA'] },
+      { column: 'qa_10pt_script_passed', label: '10-Pt QA Script Passed', type: 'boolean', defaultValue: 'true' },
+      { column: 'qa_recording_ref', label: 'QA Recording Ref', type: 'text' },
+    ],
+  },
+  guest_concierge_request: {
+    key: 'guest_concierge_request',
+    tableName: 'guest_concierge_request',
+    pkColumn: 'request_id',
+    orderByColumn: 'sla_due_at',
+    fkPreset: 'CONCIERGE_SLA',
+    fields: [
+      { column: 'source_channel', label: 'Source Channel', type: 'select', required: true, defaultValue: 'SUPERAPP', options: ['SUPERAPP', 'WHATSAPP', 'FRONT_DESK', 'VIP_PRE_ARRIVAL', 'COMFORT_PULSE'] },
+      { column: 'request_category', label: 'Category', type: 'select', required: true, defaultValue: 'CONCIERGE', options: ['CONCIERGE', 'VIP_AMENITY', 'SERVICE_RECOVERY', 'HOUSEKEEPING', 'ENGINEERING'] },
+      { column: 'description_text', label: 'Request / Note', type: 'text', required: true },
+      { column: 'request_status', label: 'Status', type: 'select', defaultValue: 'OPEN', options: ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'RESOLVED', 'ESCALATED'] },
+      { column: 'pulse_score_1to5', label: 'Pulse Score (1-5)', type: 'number' },
+      { column: 'business_date', label: 'Business Date', type: 'date' },
+    ],
+  },
+  lost_and_found_item: {
+    key: 'lost_and_found_item',
+    tableName: 'lost_and_found_item',
+    pkColumn: 'found_item_id',
+    orderByColumn: 'found_item_id',
+    fkPreset: 'LOST_FOUND_STAFF',
+    fields: [
+      { column: 'found_zone_description', label: 'Found Zone / Item Description', type: 'text', required: true },
+      { column: 'storage_bin_barcode', label: 'Storage Bin Barcode', type: 'text', required: true },
+      { column: 'item_photo_uri', label: 'Photo Reference URI', type: 'text', required: true },
+      { column: 'custody_status', label: 'Custody Status', type: 'select', defaultValue: 'IN_STORAGE', options: ['IN_STORAGE', 'MATCHED_OWNER', 'SHIPPED_COURIER', 'CLAIMED_IN_PERSON', 'DONATED_DISPOSED'] },
+    ],
+  },
+  bell_luggage_custody_tag: {
+    key: 'bell_luggage_custody_tag',
+    tableName: 'bell_luggage_custody_tag',
+    pkColumn: 'luggage_tag_id',
+    orderByColumn: 'tagged_at',
+    fkPreset: 'BELL_RESERVATION',
+    fields: [
+      { column: 'bag_count', label: 'Bag Count', type: 'number', required: true, defaultValue: '2' },
+      { column: 'holding_rack_slot', label: 'Holding Rack Slot', type: 'text', defaultValue: 'RACK-A01' },
+      { column: 'luggage_stage', label: 'Stage', type: 'select', defaultValue: 'CURB_TAGGED_HOLDING', options: ['CURB_TAGGED_HOLDING', 'DISPATCHED_TO_BELLBOY', 'IN_TRANSIT', 'DELIVERED_TO_ROOM', 'STORED_LATE_DEPARTURE'] },
+      { column: 'business_date', label: 'Business Date', type: 'date' },
+    ],
+  },
+  kids_club_custody_session: {
+    key: 'kids_club_custody_session',
+    tableName: 'kids_club_custody_session',
+    pkColumn: 'custody_session_id',
+    orderByColumn: 'checked_in_at',
+    fkPreset: 'KIDS_CUSTODY',
+    fields: [
+      { column: 'child_profile_id', label: 'Child Profile', type: 'select', fkLookup: { tableKey: 'golden_profile', valueColumn: 'profile_id', labelColumn: 'last_name' } },
+      { column: 'drop_off_guardian_id', label: 'Guardian Profile', type: 'select', fkLookup: { tableKey: 'golden_profile', valueColumn: 'profile_id', labelColumn: 'last_name' } },
+      { column: 'age_zone_code', label: 'Age Zone', type: 'select', required: true, defaultValue: 'MINI_4_7', options: ['BABY_0_3', 'MINI_4_7', 'MAXI_8_12', 'TEEN_13_16'] },
+      { column: 'custody_state', label: 'Custody State', type: 'select', defaultValue: 'IN_CLUB_CUSTODY', options: ['IN_CLUB_CUSTODY', 'CHECKED_OUT_VERIFIED', 'EMERGENCY_CALLED'] },
+    ],
+  },
+  activity_risk_waiver_log: {
+    key: 'activity_risk_waiver_log',
+    tableName: 'activity_risk_waiver_log',
+    pkColumn: 'waiver_id',
+    orderByColumn: 'signed_at',
+    fkPreset: 'PARTICIPANT_PROFILE',
+    fields: [
+      { column: 'participant_profile_id', label: 'Participant Profile', type: 'select', fkLookup: { tableKey: 'golden_profile', valueColumn: 'profile_id', labelColumn: 'last_name' } },
+      { column: 'activity_code', label: 'Activity Code', type: 'select', required: true, defaultValue: 'ZIPLINE', options: ['ZIPLINE', 'ATV_SAFARI', 'HORSE_RIDING', 'CLIMBING_WALL', 'ARCHERY', 'FOREST_TREK'] },
+      { column: 'completed_months_age', label: 'Age (Completed Months)', type: 'number', required: true, defaultValue: '300' },
+      { column: 'participant_weight_kg', label: 'Weight (kg)', type: 'number', required: true, defaultValue: '72' },
+      { column: 'signed_waiver_uri', label: 'Signed Waiver URI', type: 'text', required: true },
+    ],
+  },
+  recreation_activity_and_babysitting_schedule: {
+    key: 'recreation_activity_and_babysitting_schedule',
+    tableName: 'recreation_activity_and_babysitting_schedule',
+    pkColumn: 'schedule_id',
+    orderByColumn: 'event_date',
+    fields: [
+      { column: 'schedule_type', label: 'Schedule Type', type: 'select', required: true, defaultValue: 'ENTERTAINMENT', options: ['ENTERTAINMENT', 'BABYSITTING', 'FITNESS_CLASS', 'KIDS_WORKSHOP'] },
+      { column: 'activity_title', label: 'Activity / Session Title', type: 'text', required: true },
+      { column: 'venue_or_room', label: 'Venue / Room', type: 'text', required: true },
+      { column: 'assigned_staff_name', label: 'Assigned Staff', type: 'text', defaultValue: 'UNASSIGNED' },
+      { column: 'event_date', label: 'Event Date', type: 'date', required: true },
+      { column: 'time_slot_label', label: 'Time Slot', type: 'text', defaultValue: '10:00 - 11:00' },
+      { column: 'capacity_or_pax', label: 'Capacity / Pax', type: 'number', defaultValue: '10' },
+      { column: 'booking_status', label: 'Status', type: 'select', defaultValue: 'SCHEDULED', options: ['SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] },
+    ],
+  },
+  recreation_rental_and_cabana_booking: {
+    key: 'recreation_rental_and_cabana_booking',
+    tableName: 'recreation_rental_and_cabana_booking',
+    pkColumn: 'rental_booking_id',
+    orderByColumn: 'rented_at',
+    fkPreset: 'CREDENTIAL_PASS',
+    fields: [
+      { column: 'resource_type', label: 'Resource Type', type: 'select', required: true, defaultValue: 'CABANA_THERMAL', options: ['CABANA_THERMAL', 'E_BIKE_RENTAL', 'TENNIS_COURT', 'PADEL_COURT', 'BOWLING_LANE'] },
+      { column: 'serialized_asset_barcode', label: 'Asset / Cabana Code', type: 'text' },
+      { column: 'checkout_hold_active', label: 'Checkout Hold Active', type: 'boolean', defaultValue: 'true' },
+    ],
+  },
+  spa_appointment_booking: {
+    key: 'spa_appointment_booking',
+    tableName: 'spa_appointment_booking',
+    pkColumn: 'spa_booking_id',
+    orderByColumn: 'appointment_start_ts',
+    fkPreset: 'SPA_BOOKING',
+    fields: [
+      { column: 'cabin_id', label: 'Spa Cabin', type: 'select', fkLookup: { tableKey: 'spa_cabin_resource', valueColumn: 'cabin_id', labelColumn: 'cabin_code' } },
+      { column: 'guest_profile_id', label: 'Guest Profile', type: 'select', fkLookup: { tableKey: 'golden_profile', valueColumn: 'profile_id', labelColumn: 'last_name' } },
+      { column: 'appointment_date', label: 'Appointment Date', type: 'date', required: true },
+      { column: 'service_duration_minutes', label: 'Duration (min)', type: 'number', defaultValue: '60' },
+      { column: 'requires_thermal_refill', label: 'Thermal Refill Required', type: 'boolean', defaultValue: 'false' },
+      { column: 'fatigue_points_score', label: 'Therapist Fatigue Pts', type: 'number', defaultValue: '2' },
+      { column: 'health_intake_signed', label: 'Health Intake Signed', type: 'boolean', defaultValue: 'true' },
+      { column: 'booking_status', label: 'Status', type: 'select', defaultValue: 'BOOKED', options: ['BOOKED', 'CHECKED_IN', 'IN_TREATMENT', 'COMPLETED', 'NO_SHOW', 'CANCELLED'] },
+    ],
+  },
+  ftr_clinical_cure_session: {
+    key: 'ftr_clinical_cure_session',
+    tableName: 'ftr_clinical_cure_session',
+    pkColumn: 'ftr_session_id',
+    orderByColumn: 'ftr_session_id',
+    fkPreset: 'FTR_CLINICAL',
+    fields: [
+      { column: 'patient_profile_id', label: 'Patient Profile', type: 'select', fkLookup: { tableKey: 'golden_profile', valueColumn: 'profile_id', labelColumn: 'last_name' } },
+      { column: 'routed_folio_window_id', label: 'Folio Window', type: 'select', fkLookup: { tableKey: 'folio_window', valueColumn: 'folio_window_id', labelColumn: 'window_purpose' } },
+      { column: 'icd10_diagnosis_code', label: 'ICD-10 Diagnosis Code', type: 'text', required: true },
+      { column: 'hbys_external_sync_ref', label: 'HBYS External Ref', type: 'text' },
+      { column: 'pre_bp_systolic_mmhg', label: 'Pre-BP Systolic (mmHg)', type: 'number' },
+      { column: 'post_bp_systolic_mmhg', label: 'Post-BP Systolic (mmHg)', type: 'number' },
+      { column: 'patient_signature_uri', label: 'Consent Signature URI', type: 'text' },
+    ],
+  },
+  folio_window: {
+    key: 'folio_window',
+    tableName: 'folio_window',
+    pkColumn: 'folio_window_id',
+    orderByColumn: 'window_number',
+    fkPreset: 'SELLER_VKN',
+    fields: [
+      { column: 'window_number', label: 'Window # (1-8)', type: 'number', required: true, defaultValue: '2' },
+      { column: 'window_purpose', label: 'Window Purpose', type: 'select', required: true, defaultValue: 'GUEST_INCIDENTALS', options: ['GUEST_INCIDENTALS', 'AGENCY_ROOM_TAX', 'CORPORATE_MASTER', 'MEDICAL_FTR', 'TIMESHARE_AIDAT', 'PM_EVENT_MASTER'] },
+      { column: 'window_status', label: 'Status', type: 'select', defaultValue: 'OPEN', options: ['OPEN', 'SETTLED', 'LOCKED', 'VOID'] },
+    ],
+  },
+  folio_ledger_entry: {
+    key: 'folio_ledger_entry',
+    tableName: 'folio_ledger_entry',
+    pkColumn: 'entry_id',
+    appendOnly: true,
+    orderByColumn: 'occurred_at',
+    fkPreset: 'FOLIO_LEDGER',
+    fields: [
+      { column: 'folio_window_id', label: 'Folio Window', type: 'select', fkLookup: { tableKey: 'folio_window', valueColumn: 'folio_window_id', labelColumn: 'window_purpose' } },
+      { column: 'business_date', label: 'Business Date', type: 'date', required: true },
+      { column: 'entry_direction', label: 'Direction (D/C)', type: 'select', required: true, defaultValue: 'D', options: ['D', 'C'] },
+      { column: 'trx_code', label: 'Trx Code', type: 'text', required: true },
+      { column: 'usali_schedule_code', label: 'USALI Code', type: 'text', required: true, defaultValue: 'SCH-1' },
+      { column: 'logo_gl_account_code', label: 'Logo GL Code', type: 'text', required: true, defaultValue: '600.01' },
+      { column: 'net_amount_try', label: 'Net (TRY)', type: 'number', required: true, defaultValue: '1000' },
+      { column: 'kdv_rate_pct', label: 'KDV %', type: 'select', required: true, defaultValue: '10', options: ['0', '1', '10', '20'] },
+      { column: 'kdv_amount_try', label: 'KDV (TRY)', type: 'number', required: true, defaultValue: '100' },
+      { column: 'konaklama_tax_rate_pct', label: 'Konaklama %', type: 'select', defaultValue: '2', options: ['0', '1', '2'] },
+      { column: 'konaklama_tax_amt_try', label: 'Konaklama (TRY)', type: 'number', defaultValue: '20' },
+      { column: 'gross_amount_try', label: 'Gross (TRY)', type: 'number', required: true, defaultValue: '1120' },
+      { column: 'fx_currency_code', label: 'Currency', type: 'select', defaultValue: 'TRY', options: ['TRY', 'EUR', 'USD'] },
+      { column: 'fx_amount', label: 'FX Amount', type: 'number', required: true, defaultValue: '1120' },
+      { column: 'description', label: 'Description', type: 'text' },
+      { column: 'reference_no', label: 'Reference No', type: 'text' },
+    ],
+  },
+  utility_sub_meter_reading: {
+    key: 'utility_sub_meter_reading',
+    tableName: 'utility_sub_meter_reading',
+    pkColumn: 'reading_id',
+    orderByColumn: 'business_date',
+    fkPreset: 'HK_DEMIRBAS',
+    fields: [
+      { column: 'meter_type', label: 'Meter Type', type: 'select', required: true, defaultValue: 'ELECTRICITY_KWH', options: ['ELECTRICITY_KWH', 'THERMAL_WATER_M3', 'DOMESTIC_WATER_M3', 'NATURAL_GAS_M3'] },
+      { column: 'index_check_in', label: 'Index Start', type: 'number', required: true, defaultValue: '0' },
+      { column: 'index_check_out', label: 'Index End', type: 'number' },
+      { column: 'delta_kwh_consumed', label: 'Consumed Delta', type: 'number', defaultValue: '0' },
+      { column: 'distributor_unit_cost', label: 'Unit Cost (TRY)', type: 'number', required: true, defaultValue: '4.5' },
+      { column: 'business_date', label: 'Reading Date', type: 'date', required: true },
+    ],
+  },
+  gift_card_stored_value_voucher: {
+    key: 'gift_card_stored_value_voucher',
+    tableName: 'gift_card_stored_value_voucher',
+    pkColumn: 'voucher_id',
+    orderByColumn: 'expires_on_date',
+    fkPreset: 'VOUCHER',
+    fields: [
+      { column: 'voucher_code_qr', label: 'Voucher Code', type: 'text', required: true },
+      { column: 'initial_amount_try', label: 'Initial Amount (TRY)', type: 'number', required: true, defaultValue: '5000' },
+      { column: 'remaining_balance_try', label: 'Balance (TRY)', type: 'number', defaultValue: '5000' },
+      { column: 'expires_on_date', label: 'Expires On', type: 'date', required: true },
+    ],
+  },
+  quality_dof_capa_case: {
+    key: 'quality_dof_capa_case',
+    tableName: 'quality_dof_capa_case',
+    pkColumn: 'dof_id',
+    orderByColumn: 'created_at',
+    fkPreset: 'QUALITY',
+    fields: [
+      { column: 'dof_code', label: 'DOF Code', type: 'text', required: true },
+      { column: 'department_no', label: 'Dept No', type: 'number', defaultValue: '1' },
+      { column: 'target_entity_type', label: 'Entity Type', type: 'text', defaultValue: 'ROOM_UNIT' },
+      { column: 'root_cause_hypothesis', label: 'Root Cause', type: 'text', required: true },
+      { column: 'dof_status', label: 'Status', type: 'select', defaultValue: 'OPEN', options: ['OPEN', 'IN_PROGRESS', 'VERIFIED', 'CLOSED'] },
+      { column: 'due_date', label: 'Due Date', type: 'date' },
+    ],
+  },
+  transport_shuttle_manifest: {
+    key: 'transport_shuttle_manifest',
+    tableName: 'transport_shuttle_manifest',
+    pkColumn: 'manifest_id',
+    orderByColumn: 'scheduled_departure_ts',
+    fkPreset: 'TRANSPORT',
+    fields: [
+      { column: 'transport_type', label: 'Type', type: 'select', required: true, defaultValue: 'AIRPORT_TRANSFER', options: ['AIRPORT_TRANSFER', 'STAFF_SHUTTLE', 'VIP_EXCURSION'] },
+      { column: 'vehicle_plate', label: 'Vehicle Plate', type: 'text', required: true },
+      { column: 'flight_number', label: 'Flight No', type: 'text' },
+      { column: 'kumanya_lunchbox_count', label: 'Lunchboxes', type: 'number', defaultValue: '0' },
+    ],
+  },
+  rms_rate_plan: {
+    key: 'rms_rate_plan',
+    tableName: 'rms_rate_plan',
+    pkColumn: 'rate_plan_id',
+    orderByColumn: 'rate_plan_code',
+    fkPreset: 'RATE_PLAN',
+    fields: [
+      { column: 'rate_plan_code', label: 'Rate Plan Code', type: 'text', required: true },
+      { column: 'rate_plan_name_tr', label: 'Rate Plan Name', type: 'text', required: true },
+      { column: 'currency_code', label: 'Currency', type: 'select', defaultValue: 'TRY', options: ['TRY', 'EUR', 'USD'] },
+      { column: 'derived_offset_pct', label: 'Offset %', type: 'number', defaultValue: '0' },
+    ],
+  },
+  engineering_legionella_and_energy_log: {
+    key: 'engineering_legionella_and_energy_log',
+    tableName: 'engineering_legionella_and_energy_log',
+    pkColumn: 'eng_log_id',
+    orderByColumn: 'recorded_at',
+    fields: [
+      { column: 'business_date', label: 'Date', type: 'date', required: true },
+      { column: 'loop_type', label: 'Loop Type', type: 'select', required: true, defaultValue: 'THERMAL_HOT', options: ['THERMAL_HOT', 'DOMESTIC_HOT', 'COLD_POTABLE'] },
+      { column: 'boiler_or_source_temp_c', label: 'Source Temp (C)', type: 'number', defaultValue: '62.0' },
+      { column: 'return_loop_temp_c', label: 'Return Temp (C)', type: 'number', defaultValue: '55.0' },
+      { column: 'electricity_kwh', label: 'Electricity (kWh)', type: 'number', defaultValue: '0' },
+    ],
+  },
+};
+
+function normalizeTenantUuid(tenantId: string): string {
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (uuidRe.test(tenantId)) return tenantId.toLowerCase();
+  return toDeterministicUuid('tenant', tenantId);
+}
+
+async function ensureTenantCampus(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+  rawTenantId: string,
+): Promise<void> {
+  const campusCode = `CMP-${tenantUuid.replace(/-/g, '').slice(0, 16).toUpperCase()}`;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  await client.query(
+    `INSERT INTO public.resort_tenant_campus (tenant_id, campus_code, campus_name, current_business_date)
+     VALUES ($1::uuid, $2, $3, $4::date)
+     ON CONFLICT (tenant_id) DO NOTHING`,
+    [tenantUuid, campusCode, `Panoptes Campus (${rawTenantId})`, todayIso],
+  );
+}
+
+async function ensureDefaultVkn(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
+  const existing = await client.query<{ vkn_id: string }>(
+    `SELECT vkn_id FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
+    [tenantUuid],
+  );
+  if (existing.rows[0]?.vkn_id) return existing.rows[0].vkn_id;
+  const vknId = toDeterministicUuid('vkn', `${tenantUuid}:DEFAULT`);
+  const taxNo = String(Math.abs(parseInt(tenantUuid.slice(0, 8), 16)) % 8999999999 + 1000000000).slice(0, 10);
+  await client.query(
+    `INSERT INTO public.legal_entity_vkn (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
+     VALUES ($1::uuid, $2::uuid, $3, 'Panoptes Hospitality A.S.', 'Bolu VD', 'HOTEL_OPERATOR', 1, 1)
+     ON CONFLICT (vkn_id) DO NOTHING`,
+    [vknId, tenantUuid, taxNo],
+  );
+  return vknId;
+}
+
+async function ensureDefaultStaffUser(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
+  const existing = await client.query<{ user_id: string }>(
+    `SELECT user_id FROM public.iam_staff_user WHERE tenant_id = $1::uuid LIMIT 1`,
+    [tenantUuid],
+  );
+  if (existing.rows[0]?.user_id) return existing.rows[0].user_id;
+  const userId = toDeterministicUuid('staff', `${tenantUuid}:SYSTEM_ADMIN`);
+  await client.query(
+    `INSERT INTO public.iam_staff_user (user_id, tenant_id, username, full_name, role_code, department_no)
+     VALUES ($1::uuid, $2::uuid, 'admin_sys', 'System Administrator', 'GM_ADMIN', 1)
+     ON CONFLICT (user_id) DO NOTHING`,
+    [userId, tenantUuid],
+  );
+  return userId;
+}
+
+async function ensureDefaultProfile(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
+  const existing = await client.query<{ profile_id: string }>(
+    `SELECT profile_id FROM public.golden_profile WHERE tenant_id = $1::uuid LIMIT 1`,
+    [tenantUuid],
+  );
+  if (existing.rows[0]?.profile_id) return existing.rows[0].profile_id;
+  const profileId = toDeterministicUuid('profile', `${tenantUuid}:DEFAULT_GUEST`);
+  await client.query(
+    `INSERT INTO public.golden_profile (profile_id, tenant_id, citizenship_country, first_name, last_name)
+     VALUES ($1::uuid, $2::uuid, 'TR', 'General', 'Account')
+     ON CONFLICT (profile_id) DO NOTHING`,
+    [profileId, tenantUuid],
+  );
+  return profileId;
+}
+
+async function ensureDefaultCari(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
+  const existing = await client.query<{ cari_id: string }>(
+    `SELECT cari_id FROM public.b2b_cari_account WHERE tenant_id = $1::uuid LIMIT 1`,
+    [tenantUuid],
+  );
+  if (existing.rows[0]?.cari_id) return existing.rows[0].cari_id;
+  const cariId = toDeterministicUuid('cari', `${tenantUuid}:DEFAULT_INSURER`);
+  await client.query(
+    `INSERT INTO public.b2b_cari_account (cari_id, tenant_id, account_type, logo_arp_code, legal_title)
+     VALUES ($1::uuid, $2::uuid, 'INSURANCE', '120.01.001', 'Default Partner Account')
+     ON CONFLICT (cari_id) DO NOTHING`,
+    [cariId, tenantUuid],
+  );
+  return cariId;
+}
+
+async function ensureDefaultEmployee(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
+  const existing = await client.query<{ employee_id: string }>(
+    `SELECT employee_id FROM public.hr_employee_operational_card WHERE tenant_id = $1::uuid LIMIT 1`,
+    [tenantUuid],
+  );
+  if (existing.rows[0]?.employee_id) return existing.rows[0].employee_id;
+  const empId = crypto.randomUUID();
+  await client.query(
+    `INSERT INTO public.hr_employee_operational_card (
+       employee_id, tenant_id, tckn_no, full_name, sgk_ise_giris_bildirge,
+       birth_date, department_no, role_code, mifare_pdks_badge_uid
+     ) VALUES (
+       $1::uuid, $2::uuid, '10000000146', 'System Default Staff', 'SGK-INIT-001',
+       '1990-01-01', 1, 'STAFF', $3
+     )`,
+    [empId, tenantUuid, `BADGE-${empId.slice(0, 8)}`],
+  );
+  return empId;
+}
+
+async function ensureDefaultPackageAndPolicy(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+): Promise<{ packageId: string; cancelPolicyId: string }> {
+  const pkgRes = await client.query<{ package_id: string }>(
+    `SELECT package_id FROM public.package_wrapper WHERE tenant_id = $1::uuid LIMIT 1`,
+    [tenantUuid],
+  );
+  let packageId = pkgRes.rows[0]?.package_id;
+  if (!packageId) {
+    packageId = crypto.randomUUID();
+    await client.query(
+      `INSERT INTO public.package_wrapper (package_id, tenant_id, package_code, package_name_tr)
+       VALUES ($1::uuid, $2::uuid, 'BB-STD', 'Bed & Breakfast Standard')
+       ON CONFLICT DO NOTHING`,
+      [packageId, tenantUuid],
+    );
+  }
+  const polRes = await client.query<{ policy_id: string }>(
+    `SELECT policy_id FROM public.cancellation_deposit_policy WHERE tenant_id = $1::uuid LIMIT 1`,
+    [tenantUuid],
+  );
+  let cancelPolicyId = polRes.rows[0]?.policy_id;
+  if (!cancelPolicyId) {
+    cancelPolicyId = crypto.randomUUID();
+    await client.query(
+      `INSERT INTO public.cancellation_deposit_policy (
+         policy_id, tenant_id, policy_code, late_cancel_penalty_type
+       ) VALUES ($1::uuid, $2::uuid, 'FLEX-24H', 'FIRST_NIGHT')
+       ON CONFLICT DO NOTHING`,
+      [cancelPolicyId, tenantUuid],
+    );
+  }
+  return { packageId, cancelPolicyId };
+}
+
+export class DynamicDomainTableRepository {
+  constructor(private readonly driver: SqlQueryDriver) {}
+
+  public async listRows(
+    tenantId: string,
+    tableKey: string,
+    limit = 100,
+  ): Promise<Record<string, unknown>[]> {
+    const def = DYNAMIC_DOMAIN_TABLE_REGISTRY[tableKey];
+    if (!def) {
+      throw new Error(`UNKNOWN_DOMAIN_TABLE_KEY: ${tableKey}`);
+    }
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const res = await client.query<Record<string, unknown>>(
+        `SELECT * FROM public.${def.tableName}
+         WHERE tenant_id = $1::uuid
+         ORDER BY ${def.orderByColumn} DESC
+         LIMIT $2`,
+        [tenantUuid, Math.min(Math.max(1, limit), 500)],
+      );
+      return res.rows;
+    });
+  }
+
+  public async insertRow(
+    tenantId: string,
+    tableKey: string,
+    payload: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const def = DYNAMIC_DOMAIN_TABLE_REGISTRY[tableKey];
+    if (!def) {
+      throw new Error(`UNKNOWN_DOMAIN_TABLE_KEY: ${tableKey}`);
+    }
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const todayIso = new Date().toISOString().slice(0, 10);
+
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      await ensureTenantCampus(client, tenantUuid, tenantId);
+
+      const pkIsField = def.fields.some((f) => f.column === def.pkColumn);
+      const cols: string[] = pkIsField ? ['tenant_id'] : [def.pkColumn, 'tenant_id'];
+      const vals: unknown[] = pkIsField ? [tenantUuid] : [crypto.randomUUID(), tenantUuid];
+
+      for (const field of def.fields) {
+        const raw = payload[field.column];
+        if (raw === undefined || raw === null || raw === '') {
+          if (field.type === 'date' && field.required) {
+            cols.push(field.column);
+            vals.push(todayIso);
+          } else if (field.defaultValue !== undefined) {
+            cols.push(field.column);
+            vals.push(field.type === 'number' ? Number(field.defaultValue) : field.defaultValue);
+          } else if (field.required) {
+            throw new Error(`MISSING_REQUIRED_FIELD: ${field.column}`);
+          }
+          continue;
+        }
+        cols.push(field.column);
+        if (field.type === 'number') {
+          vals.push(Number(raw));
+        } else if (field.type === 'boolean') {
+          vals.push(raw === true || raw === 'true' || raw === '1');
+        } else {
+          vals.push(String(raw).trim());
+        }
+      }
+
+      const pushIfMissing = (col: string, val: unknown): void => {
+        if (!cols.includes(col)) {
+          cols.push(col);
+          vals.push(val);
+        }
+      };
+
+      // Satisfy required non-UI canonical FK / audit columns cleanly (never overwriting user-selected FKs)
+      if (def.tableName === 'hr_employee_operational_card') {
+        cols.push('sgk_ise_giris_bildirge', 'birth_date', 'mifare_pdks_badge_uid');
+        vals.push(`SGK-${Date.now().toString().slice(-6)}`, '1992-05-15', `MIFARE-${crypto.randomUUID().slice(0, 8)}`);
+      } else if (def.fkPreset === 'EMPLOYEE') {
+        const empId = await ensureDefaultEmployee(client, tenantUuid);
+        cols.push('employee_id');
+        vals.push(empId);
+        if (def.tableName === 'hr_shift_roster_assignment') {
+          const shiftDate = String(payload['shift_date'] || todayIso);
+          cols.push('shift_start_ts', 'shift_end_ts');
+          vals.push(`${shiftDate}T08:00:00Z`, `${shiftDate}T16:00:00Z`);
+        }
+      } else if (def.fkPreset === 'GOP') {
+        const [cariId, profileId] = await Promise.all([
+          ensureDefaultCari(client, tenantUuid),
+          ensureDefaultProfile(client, tenantUuid),
+        ]);
+        cols.push('insurer_cari_id', 'patient_profile_id');
+        vals.push(cariId, profileId);
+      } else if (def.fkPreset === 'GATE') {
+        const purgeDate = new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10);
+        cols.push('kvkk_purge_after_date');
+        vals.push(purgeDate);
+      } else if (def.fkPreset === 'WATER') {
+        const userId = await ensureDefaultStaffUser(client, tenantUuid);
+        cols.push('tested_by_user_id');
+        vals.push(userId);
+      } else if (def.fkPreset === 'VOUCHER') {
+        const vknId = await ensureDefaultVkn(client, tenantUuid);
+        cols.push('seller_vkn_id');
+        vals.push(vknId);
+      } else if (def.fkPreset === 'QUALITY') {
+        const userId = await ensureDefaultStaffUser(client, tenantUuid);
+        cols.push('owner_user_id');
+        vals.push(userId);
+        if (!cols.includes('due_date')) {
+          cols.push('due_date');
+          vals.push(new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10));
+        }
+      } else if (def.fkPreset === 'TRANSPORT') {
+        cols.push('scheduled_departure_ts');
+        vals.push(new Date(Date.now() + 3600000).toISOString());
+      } else if (def.fkPreset === 'RATE_PLAN') {
+        const { packageId, cancelPolicyId } = await ensureDefaultPackageAndPolicy(client, tenantUuid);
+        cols.push('package_id', 'cancel_policy_id');
+        vals.push(packageId, cancelPolicyId);
+      } else if (def.fkPreset === 'POS_PROFIT_CENTER' || def.fkPreset === 'CASHIER_SHIFT') {
+        const vknId = await ensureDefaultVkn(client, tenantUuid);
+        const pcRes = await client.query<{ profit_center_id: string }>(
+          `SELECT profit_center_id FROM public.profit_center_facility WHERE tenant_id = $1::uuid LIMIT 1`,
+          [tenantUuid],
+        );
+        let pcId = pcRes.rows[0]?.profit_center_id;
+        if (!pcId) {
+          pcId = crypto.randomUUID();
+          await client.query(
+            `INSERT INTO public.profit_center_facility
+               (profit_center_id, tenant_id, seller_vkn_id, facility_code, facility_name_tr, department_no, usali_schedule_code, logo_cost_center_code)
+             VALUES ($1::uuid, $2::uuid, $3::uuid, 'MAIN_REST', 'Main Restaurant', 2, 'SCH-2-FNB', 'CC-FNB-01')
+             ON CONFLICT (tenant_id, facility_code) DO NOTHING`,
+            [pcId, tenantUuid, vknId],
+          );
+          const refetch = await client.query<{ profit_center_id: string }>(
+            `SELECT profit_center_id FROM public.profit_center_facility WHERE tenant_id = $1::uuid LIMIT 1`,
+            [tenantUuid],
+          );
+          pcId = refetch.rows[0]?.profit_center_id ?? pcId;
+        }
+        cols.push('profit_center_id');
+        vals.push(pcId);
+        if (def.fkPreset === 'CASHIER_SHIFT') {
+          const staffId = await ensureDefaultStaffUser(client, tenantUuid);
+          cols.push('cashier_user_id');
+          vals.push(staffId);
+        }
+        if (def.tableName === 'pos_menu_plu_item') {
+          cols.push('alcohol_regulatory_class', 'is_alcoholic_beverage', 'ai_package_included');
+          vals.push('NON_ALCOHOLIC', false, false);
+        }
+      } else if (def.fkPreset === 'TS_PERIOD') {
+        const blkRes = await client.query<{ block_id: string }>(
+          `SELECT block_id FROM public.campus_building_block WHERE tenant_id = $1::uuid LIMIT 1`,
+          [tenantUuid],
+        );
+        let blockId = blkRes.rows[0]?.block_id;
+        if (!blockId) {
+          blockId = crypto.randomUUID();
+          await client.query(
+            `INSERT INTO public.campus_building_block (block_id, tenant_id, block_code, block_name)
+             VALUES ($1::uuid, $2::uuid, 'BLK-MAIN', 'Main Block') ON CONFLICT DO NOTHING`,
+            [blockId, tenantUuid],
+          );
+          const rf = await client.query<{ block_id: string }>(`SELECT block_id FROM public.campus_building_block WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+          blockId = rf.rows[0]?.block_id ?? blockId;
+        }
+        cols.push('block_id');
+        vals.push(blockId);
+      } else if (def.fkPreset === 'OPC_TOUR') {
+        const profileId = await ensureDefaultProfile(client, tenantUuid);
+        const staffId = await ensureDefaultStaffUser(client, tenantUuid);
+        cols.push('prospect_profile_id', 'opc_agent_user_id');
+        vals.push(profileId, staffId);
+      } else if (def.fkPreset === 'HOA_BUDGET') {
+        const vknId = await ensureDefaultVkn(client, tenantUuid);
+        cols.push('hoa_vkn_id');
+        vals.push(vknId);
+      } else if (def.fkPreset === 'TS_CONTRACT' || def.fkPreset === 'HOA_AIDAT') {
+        if (!cols.includes('ts_contract_id')) {
+          const cRes = await client.query<{ ts_contract_id: string }>(
+            `SELECT ts_contract_id FROM public.timeshare_deed_contract WHERE tenant_id = $1::uuid LIMIT 1`,
+            [tenantUuid],
+          );
+          const contractId = cRes.rows[0]?.ts_contract_id;
+          if (!contractId) throw new Error('NO_TIMESHARE_CONTRACT_CONFIGURED');
+          pushIfMissing('ts_contract_id', contractId);
+        }
+        if (def.fkPreset === 'HOA_AIDAT' && !cols.includes('budget_project_id')) {
+          const bRes = await client.query<{ budget_project_id: string }>(
+            `SELECT budget_project_id FROM public.hoa_annual_budget_project WHERE tenant_id = $1::uuid LIMIT 1`,
+            [tenantUuid],
+          );
+          const budgetId = bRes.rows[0]?.budget_project_id;
+          if (!budgetId) throw new Error('NO_HOA_BUDGET_PROJECT_CONFIGURED');
+          pushIfMissing('budget_project_id', budgetId);
+        }
+      } else if (def.fkPreset === 'RETAIL_LEASE') {
+        const cariId = await ensureDefaultCari(client, tenantUuid);
+        const uRes = await client.query<{ unit_id: string }>(`SELECT unit_id FROM public.physical_unit WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+        const unitId = uRes.rows[0]?.unit_id;
+        if (!unitId) {
+          throw new Error('NO_PHYSICAL_UNIT_CONFIGURED_FOR_RETAIL_LEASE');
+        }
+        pushIfMissing('tenant_cari_id', cariId);
+        pushIfMissing('shop_unit_id', unitId);
+      } else if (def.fkPreset === 'CREDENTIAL_PASS') {
+        if (!cols.includes('holder_profile_id')) {
+          const profileId = await ensureDefaultProfile(client, tenantUuid);
+          pushIfMissing('holder_profile_id', profileId);
+        }
+      } else if (def.fkPreset === 'MAKER_CHECKER') {
+        const staffId = await ensureDefaultStaffUser(client, tenantUuid);
+        pushIfMissing('target_aggregate_id', crypto.randomUUID());
+        pushIfMissing('maker_user_id', staffId);
+        pushIfMissing('before_state_jsonb', '{}');
+        pushIfMissing('proposed_after_jsonb', '{}');
+      } else if (def.fkPreset === 'SHIFT_TERMINAL') {
+        const thumbprint = crypto.createHash('sha256').update(`${tenantUuid}:${Date.now()}:${Math.random()}`).digest('hex');
+        pushIfMissing('mtls_cert_thumbprint', thumbprint);
+      } else if (def.fkPreset === 'ADMIN_POLICY') {
+        const staffId = await ensureDefaultStaffUser(client, tenantUuid);
+        pushIfMissing('updated_by_user_id', staffId);
+        pushIfMissing('action_payload_jsonb', '{}');
+      } else if (def.fkPreset === 'AUDIT_LOG') {
+        const staffId = await ensureDefaultStaffUser(client, tenantUuid);
+        const zeroHash = '0'.repeat(64);
+        const evHash = crypto.createHash('sha256').update(`${tenantUuid}:${Date.now()}:${Math.random()}`).digest('hex');
+        cols.push('origin_node', 'shard_id', 'shard_seq_no', 'business_date', 'actor_user_id', 'aggregate_id', 'public_diff_jsonb', 'prev_event_sha256', 'event_sha256');
+        vals.push('PORTAL-NODE-01', 1, Date.now(), todayIso, staffId, crypto.randomUUID(), '{}', zeroHash, evHash);
+      } else if (def.fkPreset === 'SHIFT_HANDOVER') {
+        const staffId = await ensureDefaultStaffUser(client, tenantUuid);
+        pushIfMissing('outgoing_user_id', staffId);
+      } else if (def.fkPreset === 'GROUP_BLOCK') {
+        const cariId = await ensureDefaultCari(client, tenantUuid);
+        pushIfMissing('organizer_cari_id', cariId);
+      } else if (def.fkPreset === 'PAY_BY_LINK') {
+        const rRes = await client.query<{ reservation_id: string }>(`SELECT reservation_id FROM public.reservation_master WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+        const resId = rRes.rows[0]?.reservation_id;
+        if (!resId) throw new Error('NO_RESERVATION_CONFIGURED_FOR_PAY_BY_LINK');
+        pushIfMissing('reservation_id', resId);
+        pushIfMissing('hold_generation_token', crypto.randomUUID());
+        pushIfMissing('expires_at', new Date(Date.now() + 86400000).toISOString());
+      } else if (def.fkPreset === 'B2B_CONTRACT' || def.fkPreset === 'CORP_RATE') {
+        const cariId = await ensureDefaultCari(client, tenantUuid);
+        const rpRes = await client.query<{ rate_plan_id: string }>(`SELECT rate_plan_id FROM public.rms_rate_plan WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+        const rpId = rpRes.rows[0]?.rate_plan_id;
+        if (!rpId) throw new Error('NO_RATE_PLAN_CONFIGURED_FOR_B2B_CONTRACT');
+        pushIfMissing('cari_id', cariId);
+        pushIfMissing('rate_plan_id', rpId);
+        if (def.fkPreset === 'B2B_CONTRACT') {
+          pushIfMissing('market_nationality_codes', ['TR']);
+        }
+      } else if (def.fkPreset === 'B2B_CONTRACT_CHILD' || def.fkPreset === 'B2B_ALLOTMENT') {
+        if (!cols.includes('to_contract_id')) {
+          const cRes = await client.query<{ to_contract_id: string }>(`SELECT to_contract_id FROM public.b2b_tour_operator_contract WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+          const contractId = cRes.rows[0]?.to_contract_id;
+          if (!contractId) throw new Error('NO_TOUR_OPERATOR_CONTRACT_CONFIGURED');
+          pushIfMissing('to_contract_id', contractId);
+        }
+        if (def.fkPreset === 'B2B_ALLOTMENT' && !cols.includes('category_id')) {
+          const catRes = await client.query<{ category_id: string }>(`SELECT category_id FROM public.unit_category WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+          const catId = catRes.rows[0]?.category_id;
+          if (!catId) throw new Error('NO_UNIT_CATEGORY_CONFIGURED_FOR_ALLOTMENT');
+          pushIfMissing('category_id', catId);
+        }
+      } else if (def.fkPreset === 'BEO_EVENT') {
+        const spRes = await client.query<{ space_id: string }>(`SELECT space_id FROM public.mice_function_space WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+        const spaceId = spRes.rows[0]?.space_id;
+        if (!spaceId) throw new Error('NO_MICE_FUNCTION_SPACE_CONFIGURED_FOR_BEO');
+        const evDate = String(payload['event_date'] || todayIso).slice(0, 10);
+        const evStart = Date.parse(`${evDate}T09:00:00.000Z`);
+        const baseEvMs = Number.isFinite(evStart) ? evStart : Date.now();
+        pushIfMissing('space_id', spaceId);
+        pushIfMissing('event_start_ts', new Date(baseEvMs).toISOString());
+        pushIfMissing('event_end_ts', new Date(baseEvMs + 4 * 3600000).toISOString());
+        pushIfMissing('setup_buffer_range', '30m/30m');
+      } else if (def.fkPreset === 'E_DOC_INVOICE') {
+        const vknId = await ensureDefaultVkn(client, tenantUuid);
+        pushIfMissing('seller_vkn_id', vknId);
+        pushIfMissing('gib_ettn_uuid', crypto.randomUUID());
+        pushIfMissing('fiscal_document_ts', new Date().toISOString());
+        pushIfMissing('panoptesh_ext_ref_uid', crypto.randomUUID());
+      } else if (def.fkPreset === 'AR_SETTLEMENT') {
+        const cariId = await ensureDefaultCari(client, tenantUuid);
+        const invRes = await client.query<{ invoice_id: string }>(`SELECT invoice_id FROM public.e_document_invoice WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+        const invId = invRes.rows[0]?.invoice_id;
+        if (!invId) throw new Error('NO_E_DOCUMENT_INVOICE_CONFIGURED_FOR_AR_SETTLEMENT');
+        pushIfMissing('cari_id', cariId);
+        pushIfMissing('invoice_id', invId);
+        cols.push('logo_bank_voucher_ref', 'pro_rata_kdv_01_try', 'pro_rata_kdv_10_try', 'pro_rata_kdv_20_try', 'exempt_00_try', 'konaklama_vergisi_excluded_try', 'kur_farki_settlement_mode');
+        vals.push(1, 0, 0, 0, 0, 0, 'STANDARD');
+      } else if (def.fkPreset === 'WMS_REQUISITION' || def.fkPreset === 'WMS_LOT') {
+        const dRes = await client.query<{ depot_id: string }>(`SELECT depot_id FROM public.wms_depot_location WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+        const depotId = dRes.rows[0]?.depot_id;
+        if (!depotId) throw new Error('NO_WMS_DEPOT_CONFIGURED');
+        if (def.fkPreset === 'WMS_REQUISITION') {
+          pushIfMissing('target_depot_id', depotId);
+        } else {
+          const sRes = await client.query<{ sku_id: string }>(`SELECT sku_id FROM public.wms_sku_master WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+          const skuId = sRes.rows[0]?.sku_id;
+          if (!skuId) throw new Error('NO_WMS_SKU_CONFIGURED_FOR_LOT');
+          pushIfMissing('depot_id', depotId);
+          pushIfMissing('sku_id', skuId);
+          pushIfMissing('lot_allergen_mask', '00000000000000');
+        }
+      } else if (def.fkPreset === 'WMS_RFQ') {
+        const cariId = await ensureDefaultCari(client, tenantUuid);
+        const sRes = await client.query<{ sku_id: string }>(`SELECT sku_id FROM public.wms_sku_master WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+        const skuId = sRes.rows[0]?.sku_id;
+        if (!skuId) throw new Error('NO_WMS_SKU_CONFIGURED_FOR_RFQ');
+        pushIfMissing('sku_id', skuId);
+        pushIfMissing('vendor_1_cari_id', cariId);
+        pushIfMissing('selected_vendor_cari_id', cariId);
+      } else if (def.fkPreset === 'WMS_RECEIVING' || def.fkPreset === 'WMS_THREE_WAY') {
+        const poRes = await client.query<{ po_id: string }>(`SELECT po_id FROM public.wms_purchase_order WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+        const poId = poRes.rows[0]?.po_id;
+        if (!poId) throw new Error('NO_PURCHASE_ORDER_CONFIGURED_FOR_RECEIVING');
+        const staffId = await ensureDefaultStaffUser(client, tenantUuid);
+        if (def.fkPreset === 'WMS_RECEIVING') {
+          pushIfMissing('po_id', poId);
+          pushIfMissing('received_lines_jsonb', '[]');
+          pushIfMissing('received_by_user_id', staffId);
+        } else {
+          const recRes = await client.query<{ receiving_id: string }>(`SELECT receiving_id FROM public.wms_blind_receiving_slip WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+          const recId = recRes.rows[0]?.receiving_id;
+          if (!recId) throw new Error('NO_BLIND_RECEIVING_SLIP_CONFIGURED_FOR_3WAY_MATCH');
+          pushIfMissing('po_id', poId);
+          pushIfMissing('receiving_id', recId);
+          pushIfMissing('supplier_e_fatura_ettn', crypto.randomUUID());
+          pushIfMissing('logo_ext_ref_uid', crypto.randomUUID());
+        }
+      } else if (def.fkPreset === 'WMS_MOVEMENT') {
+        const lRes = await client.query<{ lot_id: string; sku_id: string }>(`SELECT lot_id, sku_id FROM public.wms_depot_physical_lot WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+        const lotId = lRes.rows[0]?.lot_id;
+        const skuId = lRes.rows[0]?.sku_id;
+        if (!lotId || !skuId) {
+          throw new Error('NO_PHYSICAL_LOT_CONFIGURED_FOR_STOCK_MOVEMENT');
+        }
+        pushIfMissing('lot_id', lotId);
+        pushIfMissing('sku_id', skuId);
+      } else if (def.fkPreset === 'REST_RESERVATION' || def.fkPreset === 'BUFFET_PAN' || def.fkPreset === 'STEWARDING_OE') {
+        const pcRes = await client.query<{ profit_center_id: string }>(`SELECT profit_center_id FROM public.profit_center_facility WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+        const pcId = pcRes.rows[0]?.profit_center_id;
+        if (!pcId) throw new Error('NO_PROFIT_CENTER_CONFIGURED');
+        pushIfMissing('profit_center_id', pcId);
+        if (def.fkPreset === 'REST_RESERVATION') {
+          const profileId = await ensureDefaultProfile(client, tenantUuid);
+          const seatDate = String(payload['business_date'] || todayIso).slice(0, 10);
+          const seatStart = Date.parse(`${seatDate}T19:00:00.000Z`);
+          const baseSeatMs = Number.isFinite(seatStart) ? seatStart : Date.now();
+          pushIfMissing('guest_profile_id', profileId);
+          pushIfMissing('seating_start_ts', new Date(baseSeatMs).toISOString());
+          pushIfMissing('seating_end_ts', new Date(baseSeatMs + 2 * 3600000).toISOString());
+        } else if (def.fkPreset === 'BUFFET_PAN') {
+          const rRes = await client.query<{ recipe_id: string }>(`SELECT recipe_id FROM public.culinary_recipe_bom_header WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+          const recId = rRes.rows[0]?.recipe_id;
+          if (!recId) throw new Error('NO_CULINARY_RECIPE_CONFIGURED_FOR_BUFFET_PAN');
+          pushIfMissing('recipe_id', recId);
+        } else if (def.fkPreset === 'STEWARDING_OE') {
+          const sRes = await client.query<{ sku_id: string }>(`SELECT sku_id FROM public.wms_sku_master WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+          const skuId = sRes.rows[0]?.sku_id;
+          if (!skuId) throw new Error('NO_WMS_SKU_CONFIGURED_FOR_STEWARDING_OE');
+          const staffId = await ensureDefaultStaffUser(client, tenantUuid);
+          pushIfMissing('sku_id', skuId);
+          pushIfMissing('recorded_by_user_id', staffId);
+        }
+      } else if (def.fkPreset === 'HK_DEMIRBAS') {
+        const uRes = await client.query<{ unit_id: string }>(`SELECT unit_id FROM public.physical_unit WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+        const unitId = uRes.rows[0]?.unit_id;
+        if (!unitId) throw new Error('NO_PHYSICAL_UNIT_CONFIGURED_FOR_DEMIRBAS');
+        pushIfMissing('unit_id', unitId);
+      } else if (def.fkPreset === 'TS_DEED_CONTRACT') {
+        const profileId = await ensureDefaultProfile(client, tenantUuid);
+        const uRes = await client.query<{ unit_id: string }>(`SELECT unit_id FROM public.physical_unit WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+        const unitId = uRes.rows[0]?.unit_id;
+        if (!unitId) throw new Error('NO_PHYSICAL_UNIT_CONFIGURED_FOR_TIMESHARE_CONTRACT');
+        const nowIso = new Date().toISOString();
+        const coolingEndIso = new Date(Date.now() + 14 * 86400_000).toISOString();
+        pushIfMissing('unit_id', unitId);
+        pushIfMissing('buyer_profile_id', profileId);
+        pushIfMissing('signed_at', nowIso);
+        pushIfMissing('cooling_off_ends_at', coolingEndIso);
+      } else if (def.fkPreset === 'OWNER_PROFILE') {
+        const profileId = await ensureDefaultProfile(client, tenantUuid);
+        pushIfMissing('owner_profile_id', profileId);
+      } else if (def.fkPreset === 'TS_CONTRACT_OWNER' || def.fkPreset === 'TS_TAPU_TRANSFER' || def.fkPreset === 'TS_CONTRACT_STAFF') {
+        if (!cols.includes('ts_contract_id')) {
+          const cRes = await client.query<{ ts_contract_id: string }>(
+            `SELECT ts_contract_id FROM public.timeshare_deed_contract WHERE tenant_id = $1::uuid LIMIT 1`,
+            [tenantUuid],
+          );
+          const contractId = cRes.rows[0]?.ts_contract_id;
+          if (!contractId) throw new Error('NO_TIMESHARE_CONTRACT_CONFIGURED');
+          pushIfMissing('ts_contract_id', contractId);
+        }
+        if (def.fkPreset === 'TS_CONTRACT_OWNER') {
+          const profileId = await ensureDefaultProfile(client, tenantUuid);
+          pushIfMissing('owner_profile_id', profileId);
+        } else if (def.fkPreset === 'TS_TAPU_TRANSFER') {
+          const pRes = await client.query<{ profile_id: string }>(
+            `SELECT profile_id FROM public.golden_profile WHERE tenant_id = $1::uuid ORDER BY profile_id ASC LIMIT 2`,
+            [tenantUuid],
+          );
+          const sellerIdx = cols.indexOf('seller_profile_id');
+          const buyerIdx = cols.indexOf('buyer_profile_id');
+          const sellerId = sellerIdx >= 0 ? String(vals[sellerIdx]) : pRes.rows[0]?.profile_id;
+          const buyerId = buyerIdx >= 0 ? String(vals[buyerIdx]) : pRes.rows[1]?.profile_id;
+          if (!sellerId || !buyerId || sellerId === buyerId) {
+            throw new Error('SELLER_AND_BUYER_MUST_BE_TWO_DISTINCT_PROFILES');
+          }
+          pushIfMissing('seller_profile_id', sellerId);
+          pushIfMissing('buyer_profile_id', buyerId);
+        } else if (def.fkPreset === 'TS_CONTRACT_STAFF') {
+          const staffId = await ensureDefaultStaffUser(client, tenantUuid);
+          pushIfMissing('recipient_user_id', staffId);
+        }
+      } else if (def.fkPreset === 'CONCIERGE_SLA') {
+        pushIfMissing('sla_due_at', new Date(Date.now() + 2 * 3600_000).toISOString());
+      } else if (def.fkPreset === 'LOST_FOUND_STAFF') {
+        const staffId = await ensureDefaultStaffUser(client, tenantUuid);
+        pushIfMissing('found_by_user_id', staffId);
+      } else if (def.fkPreset === 'BELL_RESERVATION') {
+        const rRes = await client.query<{ reservation_id: string }>(
+          `SELECT reservation_id FROM public.reservation_master WHERE tenant_id = $1::uuid LIMIT 1`,
+          [tenantUuid],
+        );
+        const resId = rRes.rows[0]?.reservation_id;
+        if (!resId) throw new Error('NO_RESERVATION_CONFIGURED_FOR_BELL_LUGGAGE');
+        pushIfMissing('reservation_id', resId);
+      } else if (def.fkPreset === 'KIDS_CUSTODY') {
+        const pRes = await client.query<{ profile_id: string }>(
+          `SELECT profile_id FROM public.golden_profile WHERE tenant_id = $1::uuid ORDER BY profile_id ASC LIMIT 2`,
+          [tenantUuid],
+        );
+        const childIdx = cols.indexOf('child_profile_id');
+        const guardIdx = cols.indexOf('drop_off_guardian_id');
+        const childId = childIdx >= 0 ? String(vals[childIdx]) : pRes.rows[0]?.profile_id;
+        const guardianId = guardIdx >= 0 ? String(vals[guardIdx]) : pRes.rows[1]?.profile_id;
+        if (!childId || !guardianId || childId === guardianId) {
+          throw new Error('CHILD_AND_GUARDIAN_MUST_BE_TWO_DISTINCT_PROFILES');
+        }
+        pushIfMissing('child_profile_id', childId);
+        pushIfMissing('drop_off_guardian_id', guardianId);
+      } else if (def.fkPreset === 'PARTICIPANT_PROFILE') {
+        if (!cols.includes('participant_profile_id')) {
+          const profileId = await ensureDefaultProfile(client, tenantUuid);
+          pushIfMissing('participant_profile_id', profileId);
+        }
+      } else if (def.fkPreset === 'SPA_BOOKING') {
+        const staffId = await ensureDefaultStaffUser(client, tenantUuid);
+        pushIfMissing('therapist_user_id', staffId);
+        if (!cols.includes('guest_profile_id')) {
+          const profileId = await ensureDefaultProfile(client, tenantUuid);
+          pushIfMissing('guest_profile_id', profileId);
+        }
+        if (!cols.includes('cabin_id')) {
+          const cRes = await client.query<{ cabin_id: string }>(
+            `SELECT cabin_id FROM public.spa_cabin_resource WHERE tenant_id = $1::uuid LIMIT 1`,
+            [tenantUuid],
+          );
+          const cabinId = cRes.rows[0]?.cabin_id;
+          if (!cabinId) throw new Error('NO_SPA_CABIN_CONFIGURED_FOR_BOOKING');
+          pushIfMissing('cabin_id', cabinId);
+        }
+        const apptDateRaw = String(payload['appointment_date'] || todayIso).slice(0, 10);
+        const durMin = Math.max(15, Number(payload['service_duration_minutes'] || 60));
+        const startMs = Date.parse(`${apptDateRaw}T10:00:00.000Z`);
+        const baseStartMs = Number.isFinite(startMs) ? startMs : Date.now() + 3600_000;
+        const endMs = baseStartMs + durMin * 60_000;
+        const cleanEndMs = endMs + 15 * 60_000;
+        const startIso = new Date(baseStartMs).toISOString();
+        const endIso = new Date(endMs).toISOString();
+        const cleanEndIso = new Date(cleanEndMs).toISOString();
+        pushIfMissing('appointment_start_ts', startIso);
+        pushIfMissing('appointment_end_ts', endIso);
+        pushIfMissing('treatment_range', `[${startIso},${endIso})`);
+        pushIfMissing('turnaround_clean_range', `[${endIso},${cleanEndIso})`);
+      } else if (def.fkPreset === 'FTR_CLINICAL') {
+        if (!cols.includes('patient_profile_id')) {
+          const profileId = await ensureDefaultProfile(client, tenantUuid);
+          pushIfMissing('patient_profile_id', profileId);
+        }
+        const staffId = await ensureDefaultStaffUser(client, tenantUuid);
+        pushIfMissing('physician_user_id', staffId);
+        if (!cols.includes('routed_folio_window_id')) {
+          const fwRes = await client.query<{ folio_window_id: string }>(
+            `SELECT folio_window_id FROM public.folio_window WHERE tenant_id = $1::uuid LIMIT 1`,
+            [tenantUuid],
+          );
+          const folioWindowId = fwRes.rows[0]?.folio_window_id;
+          if (!folioWindowId) throw new Error('NO_FOLIO_WINDOW_CONFIGURED_FOR_FTR_SESSION');
+          pushIfMissing('routed_folio_window_id', folioWindowId);
+        }
+      } else if (def.fkPreset === 'SELLER_VKN') {
+        const vknId = await ensureDefaultVkn(client, tenantUuid);
+        pushIfMissing('seller_vkn_id', vknId);
+      } else if (def.fkPreset === 'FOLIO_LEDGER') {
+        let fwId = cols.includes('folio_window_id') ? String(vals[cols.indexOf('folio_window_id')]) : undefined;
+        let vknId: string | undefined;
+        if (fwId) {
+          const fwRes = await client.query<{ seller_vkn_id: string }>(
+            `SELECT seller_vkn_id FROM public.folio_window WHERE tenant_id = $1::uuid AND folio_window_id = $2::uuid LIMIT 1`,
+            [tenantUuid, fwId],
+          );
+          vknId = fwRes.rows[0]?.seller_vkn_id;
+        } else {
+          const fwRes = await client.query<{ folio_window_id: string; seller_vkn_id: string }>(
+            `SELECT folio_window_id, seller_vkn_id FROM public.folio_window WHERE tenant_id = $1::uuid LIMIT 1`,
+            [tenantUuid],
+          );
+          fwId = fwRes.rows[0]?.folio_window_id;
+          vknId = fwRes.rows[0]?.seller_vkn_id;
+        }
+        if (!fwId || !vknId) throw new Error('NO_FOLIO_WINDOW_CONFIGURED_FOR_LEDGER_ENTRY');
+        pushIfMissing('folio_window_id', fwId);
+        pushIfMissing('seller_vkn_id', vknId);
+        pushIfMissing('journal_batch_id', crypto.randomUUID());
+      }
+
+      const placeholders = vals.map((_, i) => `$${i + 1}`).join(', ');
+      const res = await client.query<Record<string, unknown>>(
+        `INSERT INTO public.${def.tableName} (${cols.join(', ')})
+         VALUES (${placeholders})
+         RETURNING *`,
+        vals,
+      );
+      const inserted = res.rows[0]!;
+
+      // folio_ledger_entry enforces strict double-entry balance (SUM(D) == SUM(C) per journal_batch_id)
+      // via trg_folio_ledger_double_entry_balance; post the balanced offsetting contra-leg atomically.
+      if (def.tableName === 'folio_ledger_entry') {
+        const dir = String(inserted['entry_direction'] ?? 'D');
+        const offsetDir = dir === 'D' ? 'C' : 'D';
+        const batchId = String(inserted['journal_batch_id']);
+        const offsetTrx = `${String(inserted['trx_code'] ?? 'TRX')}_OFFSET`.slice(0, 24);
+        const bizDateStr = String(payload['business_date'] || todayIso).slice(0, 10);
+        await client.query(
+          `INSERT INTO public.folio_ledger_entry (
+             entry_id, tenant_id, folio_window_id, seller_vkn_id, business_date,
+             entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+             net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+             gross_amount_try, fx_currency_code, fx_amount, journal_batch_id, description, reference_no
+           ) VALUES (
+             $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date,
+             $6, $7, $8, '120.01',
+             $9, $10, $11, $12, $13,
+             $14, $15, $16, $17::uuid, $18, $19
+           )`,
+          [
+            crypto.randomUUID(),
+            tenantUuid,
+            inserted['folio_window_id'],
+            inserted['seller_vkn_id'],
+            bizDateStr,
+            offsetDir,
+            offsetTrx,
+            inserted['usali_schedule_code'],
+            inserted['net_amount_try'],
+            inserted['kdv_rate_pct'],
+            inserted['kdv_amount_try'],
+            inserted['konaklama_tax_rate_pct'],
+            inserted['konaklama_tax_amt_try'],
+            inserted['gross_amount_try'],
+            inserted['fx_currency_code'],
+            inserted['fx_amount'],
+            batchId,
+            `Double-entry contra leg for ${String(inserted['description'] ?? inserted['trx_code'] ?? '')}`,
+            inserted['reference_no'] ?? null,
+          ],
+        );
+      }
+
+      return inserted;
+    });
+  }
+
+  public async deleteRow(
+    tenantId: string,
+    tableKey: string,
+    id: string,
+  ): Promise<boolean> {
+    const def = DYNAMIC_DOMAIN_TABLE_REGISTRY[tableKey];
+    if (!def) {
+      throw new Error(`UNKNOWN_DOMAIN_TABLE_KEY: ${tableKey}`);
+    }
+    if (def.appendOnly) {
+      throw new Error(`APPEND_ONLY_TABLE_DELETE_FORBIDDEN: ${def.tableName}`);
+    }
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      if (def.compositePk && def.compositePk.length > 0) {
+        const parts = id.split('::');
+        if (parts.length !== def.compositePk.length) {
+          throw new Error(`INVALID_COMPOSITE_PK_FORMAT: expected ${def.compositePk.map((c) => c.column).join('::')}`);
+        }
+        const whereClauses = ['tenant_id = $1::uuid'];
+        const params: unknown[] = [tenantUuid];
+        def.compositePk.forEach((pkPart, idx) => {
+          const cast = pkPart.type === 'uuid' ? '::uuid' : pkPart.type === 'date' ? '::date' : '::text';
+          whereClauses.push(`${pkPart.column} = $${idx + 2}${cast}`);
+          params.push(parts[idx]);
+        });
+        const res = await client.query(
+          `DELETE FROM public.${def.tableName} WHERE ${whereClauses.join(' AND ')}`,
+          params,
+        );
+        return (res.rowCount ?? 0) > 0;
+      }
+      const pkCast = def.pkType === 'text' ? '::text' : def.pkType === 'date' ? '::date' : '::uuid';
+      const res = await client.query(
+        `DELETE FROM public.${def.tableName}
+         WHERE tenant_id = $1::uuid AND ${def.pkColumn} = $2${pkCast}`,
+        [tenantUuid, id],
+      );
+      return (res.rowCount ?? 0) > 0;
+    });
+  }
+
+  public async queryAllDomainTablesSnapshot(
+    tenantId: string,
+    limitPerTable = 50,
+  ): Promise<Record<string, Record<string, unknown>[]>> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const result: Record<string, Record<string, unknown>[]> = {};
+    await this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      for (const [key, def] of Object.entries(DYNAMIC_DOMAIN_TABLE_REGISTRY)) {
+        try {
+          const res = await client.query<Record<string, unknown>>(
+            `SELECT * FROM public.${def.tableName}
+             WHERE tenant_id = $1::uuid
+             ORDER BY ${def.orderByColumn} DESC
+             LIMIT $2`,
+            [tenantUuid, limitPerTable],
+          );
+          result[key] = res.rows;
+        } catch {
+          result[key] = [];
+        }
+      }
+    });
+    return result;
+  }
+}

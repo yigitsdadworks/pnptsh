@@ -14,6 +14,7 @@ import {
   CanonicalOutboxRepository,
   CanonicalUnitRepository,
   CanonicalOperationsRepository,
+  toDeterministicUuid,
 } from '@panoptesh/db';
 import {
   CanonicalDomainRouterKey,
@@ -1197,7 +1198,7 @@ export class DurableHospitalitySagaOrchestrator {
       sagaRecord.status = 'COMPENSATING';
       sagaRecord.currentStep = 'CLOSED_E_DEFTER_PERIOD_ROUTING';
 
-      const lockedDate = input.companyLockedUntilDate ?? new Date('2026-10-31');
+      const lockedDate = input.companyLockedUntilDate ?? new Date();
       const nextOpenMonthDate = new Date(
         Date.UTC(lockedDate.getUTCFullYear(), lockedDate.getUTCMonth() + 1, 1),
       );
@@ -1789,7 +1790,7 @@ export class DurableHospitalitySagaOrchestrator {
 
     // 3. Step 3: Generate Statutory Turkish Gider Pusulası Reversal Voucher
     sagaRecord.currentStep = 'STEP_3_GENERATE_GIDER_PUSULASI';
-    const giderPusulasiNo = `GP-2026-${randomUUID().slice(0, 8).toUpperCase()}`;
+    const giderPusulasiNo = `GP-LIVE-${randomUUID().slice(0, 8).toUpperCase()}`;
 
     compensations.push({
       actionName: 'STEP_3_GENERATE_GIDER_PUSULASI',
@@ -2053,6 +2054,26 @@ export async function executePersistentRouterRpc<
     };
   }
 
+  // 3b. Live PostgreSQL read-through for canonical operational QUERY procedures
+  if (request.callType === 'QUERY') {
+    const pgDriver = getSagaPgDriver();
+    if (pgDriver) {
+      try {
+        const hydrated = await hydrateLivePostgresQueryResponseAsync(
+          pgDriver,
+          request.tenantId,
+          request.procedure,
+          (rawResponse.data as Record<string, unknown>) ?? {},
+        );
+        if (hydrated) {
+          (rawResponse as { data: unknown }).data = hydrated;
+        }
+      } catch {
+        // Non-blocking fallback when PG table is empty or offline
+      }
+    }
+  }
+
   // 4. Persistence for Mutations across all 31 Canonical Domain Routers
   let journalEntryId: string | undefined;
   const outboxEventsEmitted: OutboxTargetSystem[] = [];
@@ -2215,6 +2236,615 @@ export interface PosOrderKdsFefoSagaInput {
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+async function hydrateLivePostgresQueryResponseAsync(
+  pgDriver: PostgresPoolSqlDriver,
+  tenantId: string,
+  procedure: string,
+  baseData: Record<string, unknown>,
+): Promise<Record<string, unknown> | null> {
+  const tenantUuid = UUID_REGEX.test(tenantId)
+    ? tenantId
+    : toDeterministicUuid('panoptesh-tenant', tenantId || 'default-tenant');
+
+  const wrap = (domainPatch: Record<string, unknown>, topPatch: Record<string, unknown> = {}) => {
+    const existingDomain =
+      baseData['domainResult'] && typeof baseData['domainResult'] === 'object'
+        ? (baseData['domainResult'] as Record<string, unknown>)
+        : {};
+    return {
+      ...baseData,
+      ...topPatch,
+      pgHydrated: true,
+      domainResult: {
+        ...existingDomain,
+        ...domainPatch,
+      },
+    };
+  };
+
+  // 1. pmsTapeChart.getTapeChartGrid
+  if (procedure === 'getTapeChartGrid') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{ unit_id: string; unit_number: string; fo_occupancy_status: string; hk_condition_status: string }>(
+        `SELECT unit_id::text, unit_number, fo_occupancy_status, hk_condition_status
+         FROM public.physical_unit WHERE tenant_id = $1::uuid ORDER BY unit_number ASC LIMIT 200`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    const units = rows.map((u) => ({
+      unitId: u.unit_id,
+      unitNumber: u.unit_number,
+      foOccupancyStatus: u.fo_occupancy_status,
+      hkConditionStatus: u.hk_condition_status,
+    }));
+    return wrap({ units, totalUnits: units.length }, { units });
+  }
+
+  // 2. reservationCrs.fetchReservation
+  if (procedure === 'fetchReservation') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{
+        reservation_id: string; pnr_code: string; arrival_date: string; departure_date: string;
+        reservation_status: string; agreed_total_try: string | null; first_name: string; last_name: string;
+      }>(
+        `SELECT r.reservation_id::text, r.pnr_code, r.arrival_date::text, r.departure_date::text,
+                r.reservation_status, COALESCE(r.agreed_total_try, 0)::text AS agreed_total_try,
+                COALESCE(g.first_name,'') AS first_name, COALESCE(g.last_name,'') AS last_name
+         FROM public.reservation_master r
+         LEFT JOIN public.golden_profile g ON g.profile_id = r.primary_profile_id
+         WHERE r.tenant_id = $1::uuid ORDER BY r.created_at DESC LIMIT 20`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    const first = rows[0];
+    return wrap({
+      reservations: rows,
+      reservationId: first?.pnr_code ?? '',
+      guestName: first ? `${first.first_name} ${first.last_name}`.trim() : '',
+      arrivalDate: first?.arrival_date ?? '',
+      departureDate: first?.departure_date ?? '',
+      totalAmountTry: first?.agreed_total_try ?? '0.00',
+      status: first?.reservation_status ?? '',
+    });
+  }
+
+  // 3. frontDeskCheckIn.getArrivingGuests
+  if (procedure === 'getArrivingGuests') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{
+        pnr_code: string; first_name: string; last_name: string; unit_number: string | null;
+        hk_condition_status: string | null; reservation_status: string; arrival_date: string;
+      }>(
+        `SELECT r.pnr_code, COALESCE(g.first_name,'') AS first_name, COALESCE(g.last_name,'') AS last_name,
+                u.unit_number, u.hk_condition_status, r.reservation_status, r.arrival_date::text
+         FROM public.reservation_master r
+         LEFT JOIN public.golden_profile g ON g.profile_id = r.primary_profile_id
+         LEFT JOIN public.physical_unit u ON u.unit_id = r.assigned_unit_id
+         WHERE r.tenant_id = $1::uuid AND r.reservation_status IN ('CONFIRMED','CHECKED_IN')
+         ORDER BY r.arrival_date ASC LIMIT 100`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    const arrivals = rows.map((r) => ({
+      reservationId: r.pnr_code,
+      guestName: `${r.first_name} ${r.last_name}`.trim(),
+      roomNumber: r.unit_number ?? 'UNASSIGNED',
+      hkConditionStatus: r.hk_condition_status ?? 'DIRTY',
+      arrivalDate: r.arrival_date,
+      status: r.reservation_status,
+    }));
+    return wrap({ arrivals, totalArrivals: arrivals.length }, { arrivals });
+  }
+
+  // 4. queueRoom.getQueuedArrivals
+  if (procedure === 'getQueuedArrivals') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{
+        pnr_code: string; first_name: string; last_name: string; unit_number: string | null;
+        hk_condition_status: string | null; reservation_status: string;
+      }>(
+        `SELECT r.pnr_code, COALESCE(g.first_name,'') AS first_name, COALESCE(g.last_name,'') AS last_name,
+                u.unit_number, u.hk_condition_status, r.reservation_status
+         FROM public.reservation_master r
+         LEFT JOIN public.golden_profile g ON g.profile_id = r.primary_profile_id
+         LEFT JOIN public.physical_unit u ON u.unit_id = r.assigned_unit_id
+         WHERE r.tenant_id = $1::uuid AND r.reservation_status IN ('CONFIRMED','WAITLIST')
+         ORDER BY r.arrival_date ASC LIMIT 50`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    const queueEntries = rows.map((r) => ({
+      queueId: r.pnr_code,
+      guestName: `${r.first_name} ${r.last_name}`.trim(),
+      assignedRoom: r.unit_number ?? 'UNASSIGNED',
+      hkCurrentStage: r.hk_condition_status ?? 'DIRTY',
+      reservationStatus: r.reservation_status,
+    }));
+    return wrap({ queueEntries, totalQueuedCount: queueEntries.length }, { queueEntries, totalQueuedCount: queueEntries.length });
+  }
+
+  // 5. folioBilling.getGuestFolioBalance
+  if (procedure === 'getGuestFolioBalance') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{
+        window_number: number; window_purpose: string; window_status: string; net_balance_try: string;
+      }>(
+        `SELECT fw.window_number, fw.window_purpose, fw.window_status,
+                COALESCE(SUM(CASE WHEN fle.entry_direction = 'DEBIT' THEN fle.gross_amount_try ELSE -fle.gross_amount_try END), 0)::text AS net_balance_try
+         FROM public.folio_window fw
+         LEFT JOIN public.folio_ledger_entry fle ON fle.folio_window_id = fw.folio_window_id
+         WHERE fw.tenant_id = $1::uuid
+         GROUP BY fw.folio_window_id, fw.window_number, fw.window_purpose, fw.window_status
+         ORDER BY fw.window_number ASC LIMIT 20`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    const totalBalance = rows.reduce((sum, w) => sum + Number(w.net_balance_try || 0), 0).toFixed(2);
+    return wrap({ windows: rows, totalBalanceTry: totalBalance }, { totalBalanceTry: totalBalance });
+  }
+
+  // 6. nightAudit.getNightAuditReadiness
+  if (procedure === 'getNightAuditReadiness') {
+    const res = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const [auditRes, dueOutRes] = await Promise.all([
+        c.query<{ business_date_closed: string; guest_ledger_balance: string; city_ledger_balance: string }>(
+          `SELECT business_date_closed::text, guest_ledger_balance::text, city_ledger_balance::text
+           FROM public.night_audit_run_log WHERE tenant_id = $1::uuid ORDER BY business_date_closed DESC LIMIT 1`,
+          [tenantUuid],
+        ),
+        c.query<{ cnt: string }>(
+          `SELECT COUNT(*)::text AS cnt FROM public.reservation_master WHERE tenant_id = $1::uuid AND reservation_status = 'CHECKED_IN'`,
+          [tenantUuid],
+        ),
+      ]);
+      return { lastAudit: auditRes.rows[0] ?? null, inHouseCount: Number(dueOutRes.rows[0]?.cnt ?? 0) };
+    });
+    return wrap({
+      lastClosedBusinessDate: res.lastAudit?.business_date_closed ?? null,
+      guestLedgerBalanceTry: res.lastAudit?.guest_ledger_balance ?? '0.00',
+      cityLedgerBalanceTry: res.lastAudit?.city_ledger_balance ?? '0.00',
+      inHouseCount: res.inHouseCount,
+    });
+  }
+
+  // 7. rmsRateGrid.getDynamicRateGrid
+  if (procedure === 'getDynamicRateGrid' || procedure === 'getRateHurdleMatrix') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{
+        stay_date: string; category_id: string; double_rate: string; bid_hurdle_price: string; min_los_nights: number; stop_sell: boolean;
+      }>(
+        `SELECT stay_date::text, category_id::text, double_rate::text, bid_hurdle_price::text, min_los_nights, stop_sell
+         FROM public.rms_daily_rate_restriction_grid WHERE tenant_id = $1::uuid ORDER BY stay_date ASC LIMIT 100`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    const rateGrid = rows.map((r) => ({
+      stayDate: r.stay_date, categoryCode: r.category_id, barRateTry: r.double_rate,
+      hurdlePriceTry: r.bid_hurdle_price, minLos: r.min_los_nights, stopSell: r.stop_sell,
+    }));
+    return wrap({ rateGrid }, { rateGrid });
+  }
+
+  // 8. b2bTourOperator.getAgencyAllotmentStatus
+  if (procedure === 'getAgencyAllotmentStatus' || procedure === 'getAllotmentContracts') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{ contract_code: string; season_year: number; contract_currency: string; contract_status: string }>(
+        `SELECT contract_code, season_year, contract_currency, contract_status
+         FROM public.b2b_tour_operator_contract WHERE tenant_id = $1::uuid ORDER BY season_year DESC LIMIT 100`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    return wrap({ contracts: rows, totalContracts: rows.length }, { contracts: rows });
+  }
+
+  // 9. cityLedgerAr.getCityLedgerAging
+  if (procedure === 'getCityLedgerAging') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{
+        cari_id: string; logo_arp_code: string; legal_title: string; contract_currency: string; city_ledger_credit_limit: string;
+      }>(
+        `SELECT cari_id::text, logo_arp_code, legal_title, contract_currency, COALESCE(city_ledger_credit_limit, 0)::text AS city_ledger_credit_limit
+         FROM public.b2b_cari_account WHERE tenant_id = $1::uuid AND is_active = true ORDER BY legal_title ASC LIMIT 100`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    return wrap({ accounts: rows, totalActiveAccounts: rows.length }, { accounts: rows });
+  }
+
+  // 10. kurFarkiSettlement.calculateKurFarkiDrift
+  if (procedure === 'calculateKurFarkiDrift') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{ rate_date: string; currency_code: string; buy_rate_try: string; sell_rate_try: string; source_code: string }>(
+        `SELECT rate_date::text, currency_code, buy_rate_try::text, sell_rate_try::text, source_code
+         FROM public.fx_daily_exchange_rate WHERE tenant_id = $1::uuid ORDER BY rate_date DESC LIMIT 20`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    return wrap({ fxRates: rows, latestEurSellTry: rows.find((x) => x.currency_code === 'EUR')?.sell_rate_try ?? null }, { fxRates: rows });
+  }
+
+  // 11. logoAndGibOutbox.getOutboxQueueStatus
+  if (procedure === 'getOutboxQueueStatus') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{ outbox_id: string; target_system: string; delivery_status: string; retry_count: number; created_at: string }>(
+        `SELECT outbox_id::text, target_system, delivery_status, retry_count, created_at::text
+         FROM public.integration_transactional_outbox WHERE tenant_id = $1::uuid ORDER BY created_at DESC LIMIT 100`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    const pendingCount = rows.filter((x) => x.delivery_status === 'PENDING' || x.delivery_status === 'RETRY').length;
+    return wrap({ outboxItems: rows, pendingCount }, { outboxItems: rows, pendingCount });
+  }
+
+  // 12. timeshareTourCark.getCarkRotationStatus
+  if (procedure === 'getCarkRotationStatus') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{ tour_id: string; tour_table_no: string | null; tour_status: string; business_date: string | null }>(
+        `SELECT tour_id::text, tour_table_no, tour_status, business_date::text
+         FROM public.ts_opc_lead_tour WHERE tenant_id = $1::uuid ORDER BY created_at DESC LIMIT 100`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    return wrap({ activeTours: rows, totalTours: rows.length }, { activeTours: rows });
+  }
+
+  // 13. devremulkContractCayma.getCaymaDossierStatus
+  if (procedure === 'getCaymaDossierStatus') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{
+        contract_no: string; contract_status: string; total_contract_price: string; cooling_off_ends_at: string;
+      }>(
+        `SELECT contract_no, contract_status, total_contract_price::text, cooling_off_ends_at::text
+         FROM public.timeshare_deed_contract WHERE tenant_id = $1::uuid ORDER BY signed_at DESC LIMIT 100`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    return wrap({ contracts: rows, totalContracts: rows.length }, { contracts: rows });
+  }
+
+  // 14. senetVault.getSenetPortfolioOverview
+  if (procedure === 'getSenetPortfolioOverview') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{ senet_id: string; due_date: string; amount_try: string; custody_status: string; collection_bank_branch: string | null }>(
+        `SELECT senet_id::text, due_date::text, amount_try::text, custody_status, collection_bank_branch
+         FROM public.promissory_senet_note WHERE tenant_id = $1::uuid ORDER BY due_date ASC LIMIT 100`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    const totalPortfolioTry = rows.reduce((s, r) => s + Number(r.amount_try || 0), 0).toFixed(2);
+    return wrap({ notes: rows, totalNotes: rows.length, totalPortfolioTry }, { notes: rows, totalPortfolioTry });
+  }
+
+  // 15. hoaAidatAndAssembly.getHoaBudgetTally
+  if (procedure === 'getHoaBudgetTally') {
+    const data = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const [budgets, accruals] = await Promise.all([
+        c.query<{ fiscal_year: number; equal_share_pool_try: string; arsa_payi_pool_try: string; project_status: string }>(
+          `SELECT fiscal_year, equal_share_pool_try::text, arsa_payi_pool_try::text, project_status
+           FROM public.hoa_annual_budget_project WHERE tenant_id = $1::uuid ORDER BY fiscal_year DESC LIMIT 10`,
+          [tenantUuid],
+        ),
+        c.query<{ due_total: string; paid_total: string }>(
+          `SELECT COALESCE(SUM(principal_amount_try),0)::text AS due_total, COALESCE(SUM(paid_principal_try),0)::text AS paid_total
+           FROM public.hoa_aidat_installment_accrual WHERE tenant_id = $1::uuid`,
+          [tenantUuid],
+        ),
+      ]);
+      return { budgets: budgets.rows, dueTotalTry: accruals.rows[0]?.due_total ?? '0.00', paidTotalTry: accruals.rows[0]?.paid_total ?? '0.00' };
+    });
+    return wrap(data, data);
+  }
+
+  // 16. rentalPoolMahsup.getRentalPoolPerformance
+  if (procedure === 'getRentalPoolPerformance') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{
+        fiscal_year: number; gross_room_revenue_try: string; operator_mgmt_share_try: string; net_bank_payout_try: string;
+      }>(
+        `SELECT fiscal_year, gross_room_revenue_try::text, operator_mgmt_share_try::text, net_bank_payout_try::text
+         FROM public.rental_pool_consignment_payout WHERE tenant_id = $1::uuid ORDER BY fiscal_year DESC LIMIT 50`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    const grossTotalTry = rows.reduce((s, r) => s + Number(r.gross_room_revenue_try || 0), 0).toFixed(2);
+    return wrap({ payouts: rows, grossTotalTry }, { payouts: rows, grossTotalTry });
+  }
+
+  // 17. posTouchTerminal.getOutletActiveChecks
+  if (procedure === 'getOutletActiveChecks' || procedure === 'getOpenPosChecks') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{
+        pos_check_id: string; check_id: string | null; outlet_id: string | null; guest_cover_count: number; settlement_tender: string | null; opened_at: string;
+      }>(
+        `SELECT pos_check_id::text, check_id, outlet_id, guest_cover_count, settlement_tender, opened_at::text
+         FROM public.pos_check_header WHERE tenant_id = $1::uuid AND closed_at IS NULL ORDER BY opened_at DESC LIMIT 100`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    const checks = rows.map((r) => ({
+      checkId: r.check_id || r.pos_check_id, outletId: r.outlet_id || '', covers: r.guest_cover_count,
+      status: r.settlement_tender ? 'SETTLED' : 'OPEN', openedAt: r.opened_at,
+    }));
+    return wrap({ checks, activeChecksCount: checks.length }, { checks });
+  }
+
+  // 18. kitchenCourseKds.getKdsActiveOrders
+  if (procedure === 'getKdsActiveOrders' || procedure === 'getKdsActiveTickets') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{ check_line_id: string; kds_station_code: string; kds_status: string; fired_at: string | null }>(
+        `SELECT check_line_id::text, kds_station_code, kds_status, fired_at::text
+         FROM public.pos_kds_ticket_state WHERE tenant_id = $1::uuid AND kds_status <> 'DELIVERED'
+         ORDER BY fired_at DESC NULLS LAST LIMIT 100`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    const activeTickets = rows.map((r) => ({
+      ticketId: r.check_line_id, station: r.kds_station_code, status: r.kds_status, firedAt: r.fired_at,
+    }));
+    return wrap({ activeTickets, activeOrdersCount: activeTickets.length }, { activeTickets });
+  }
+
+  // 19. wristbandWallet.getWristbandBalance
+  if (procedure === 'getWristbandBalance') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{ voucher_code_qr: string; initial_amount_try: string; remaining_balance_try: string }>(
+        `SELECT voucher_code_qr, initial_amount_try::text, remaining_balance_try::text
+         FROM public.gift_card_stored_value_voucher WHERE tenant_id = $1::uuid ORDER BY expires_on_date DESC LIMIT 20`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    const first = rows[0];
+    return wrap({
+      wallets: rows,
+      balanceTry: first?.remaining_balance_try ?? '0.00',
+      creditLimitTry: first?.initial_amount_try ?? '0.00',
+    });
+  }
+
+  // 20. wmsFefoAndButchery.getExpiringLotsReport
+  if (procedure === 'getExpiringLotsReport' || procedure === 'getExpiringFefoLots') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{
+        lot_id: string; sku_id: string; vendor_brand_name: string | null; expiry_date_skt: string; qty_on_hand_stock_uom: string; lot_purchase_unit_cost: string;
+      }>(
+        `SELECT lot_id::text, sku_id::text, vendor_brand_name, expiry_date_skt::text, qty_on_hand_stock_uom::text, lot_purchase_unit_cost::text
+         FROM public.wms_depot_physical_lot WHERE tenant_id = $1::uuid AND qty_on_hand_stock_uom > 0 ORDER BY expiry_date_skt ASC LIMIT 100`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    const expiringLots = rows.map((r) => ({
+      lotId: r.lot_id, skuCode: r.sku_id, vendor: r.vendor_brand_name ?? '',
+      expiryDate: r.expiry_date_skt, quantityOnHand: Number(r.qty_on_hand_stock_uom), unitCostTry: r.lot_purchase_unit_cost,
+    }));
+    return wrap({ expiringLots }, { expiringLots });
+  }
+
+  // 21. blindReceivingThreeWayMatch.getPendingPurchaseOrders
+  if (procedure === 'getPendingPurchaseOrders' || procedure === 'getBlindDockDeliveries') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{ po_id: string; po_number: string; expected_delivery_date: string; po_status: string }>(
+        `SELECT po_id::text, po_number, expected_delivery_date::text, po_status
+         FROM public.wms_purchase_order WHERE tenant_id = $1::uuid ORDER BY expected_delivery_date ASC LIMIT 100`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    const pendingPOs = rows.map((r) => ({
+      poId: r.po_id, poNumber: r.po_number, expectedDeliveryDate: r.expected_delivery_date, status: r.po_status,
+    }));
+    return wrap({ pendingPOs }, { pendingPOs });
+  }
+
+  // 22. spaFiveDGrid.getSpaAvailableSlots
+  if (procedure === 'getSpaAvailableSlots' || procedure === 'getAvailableTherapistSlots' || procedure === 'getTherapistRosters') {
+    const data = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const [slotsRes, rosterRes] = await Promise.all([
+        c.query<{ spa_booking_id: string; therapist_user_id: string; cabin_id: string; appointment_start_ts: string; booking_status: string }>(
+          `SELECT spa_booking_id::text, therapist_user_id::text, cabin_id::text, appointment_start_ts::text, booking_status
+           FROM public.spa_appointment_booking WHERE tenant_id = $1::uuid ORDER BY appointment_start_ts ASC LIMIT 100`,
+          [tenantUuid],
+        ),
+        c.query<{ therapist_user_id: string; therapist_gender: string; certified_modalities: string[]; daily_fatigue_cap_pts: number }>(
+          `SELECT therapist_user_id::text, therapist_gender, certified_modalities, daily_fatigue_cap_pts
+           FROM public.spa_therapist_roster WHERE tenant_id = $1::uuid LIMIT 100`,
+          [tenantUuid],
+        ),
+      ]);
+      return {
+        availableSlots: slotsRes.rows.map((r) => ({
+          slotId: r.spa_booking_id, therapistId: r.therapist_user_id, cabinId: r.cabin_id, startTs: r.appointment_start_ts, status: r.booking_status,
+        })),
+        therapistRosters: rosterRes.rows.map((r) => ({
+          therapistId: r.therapist_user_id, gender: r.therapist_gender, modalities: r.certified_modalities, dailyFatigueCapPts: r.daily_fatigue_cap_pts,
+        })),
+      };
+    });
+    return wrap(data, data);
+  }
+
+  // 23. aileBanyosuTurnaround.getTurnaroundSchedule
+  if (procedure === 'getTurnaroundSchedule' || procedure === 'getThermalBathSuites') {
+    const data = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const [cabins, slots] = await Promise.all([
+        c.query<{ cabin_id: string; cabin_code: string; aile_banyosu_state: string; pull_cord_tested_ok: boolean }>(
+          `SELECT cabin_id::text, cabin_code, aile_banyosu_state, pull_cord_tested_ok
+           FROM public.spa_cabin_resource WHERE tenant_id = $1::uuid ORDER BY cabin_code ASC LIMIT 100`,
+          [tenantUuid],
+        ),
+        c.query<{ slot_code: string; bath_name: string; time_window_label: string; price_try: string }>(
+          `SELECT slot_code, bath_name, time_window_label, price_try::text
+           FROM public.spa_bath_slot_schedule WHERE tenant_id = $1::uuid AND is_active = true ORDER BY slot_code ASC LIMIT 100`,
+          [tenantUuid],
+        ),
+      ]);
+      return {
+        suites: cabins.rows.map((r) => ({ suiteId: r.cabin_code || r.cabin_id, status: r.aile_banyosu_state, pullCordTestedOk: r.pull_cord_tested_ok })),
+        bathSlots: slots.rows,
+      };
+    });
+    return wrap(data, data);
+  }
+
+  // 24. ftrClinic13l.getHealthTourismDossier
+  if (procedure === 'getHealthTourismDossier') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{ dossier_id: string; citizenship_country: string; gib_exemption_code: string | null; auditor_approved_by: string | null }>(
+        `SELECT dossier_id::text, citizenship_country, gib_exemption_code, auditor_approved_by::text
+         FROM public.health_tourism_exemption_dossier WHERE tenant_id = $1::uuid LIMIT 50`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    return wrap({ dossiers: rows, totalDossiers: rows.length }, { dossiers: rows });
+  }
+
+  // 25. turnstileAndKidsClub.getFacilityOccupancyRate
+  if (procedure === 'getFacilityOccupancyRate') {
+    const counts = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const [kidsRes, gateRes] = await Promise.all([
+        c.query<{ cnt: string }>(`SELECT COUNT(*)::text AS cnt FROM public.kids_club_custody_session WHERE tenant_id = $1::uuid`, [tenantUuid]),
+        c.query<{ cnt: string }>(`SELECT COUNT(*)::text AS cnt FROM public.main_gate_access_log WHERE tenant_id = $1::uuid`, [tenantUuid]),
+      ]);
+      return { kidsInCustody: Number(kidsRes.rows[0]?.cnt ?? 0), gateEntries: Number(gateRes.rows[0]?.cnt ?? 0) };
+    });
+    return wrap({ currentBathers: counts.gateEntries, kidsInCustody: counts.kidsInCustody }, counts);
+  }
+
+  // 26. hkEffortCredit.getHousekeeperWorkBoard
+  if (procedure === 'getHousekeeperWorkBoard' || procedure === 'getHkEffortCreditBoard') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{ unit_number: string; hk_condition_status: string; fo_occupancy_status: string }>(
+        `SELECT unit_number, hk_condition_status, fo_occupancy_status
+         FROM public.physical_unit WHERE tenant_id = $1::uuid ORDER BY unit_number ASC LIMIT 200`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    const workBoard = rows.map((u) => ({
+      roomNumber: u.unit_number,
+      cleanType: u.fo_occupancy_status === 'OCCUPIED' ? 'STAYOVER_CLEAN' : 'CHECKOUT_TURNOVER',
+      effortCredits: 1.5,
+      currentStage: u.hk_condition_status || 'DIRTY',
+    }));
+    const completedCredits = workBoard.filter((w) => w.currentStage === 'CLEAN' || w.currentStage === 'INSPECTED').length * 1.5;
+    return wrap({ workBoard, completedCredits, totalTargetCredits: workBoard.length * 1.5 }, { workBoard, completedCredits });
+  }
+
+  // 27. cmmsAndLegionella.getLegionellaTelemetry
+  if (procedure === 'getLegionellaTelemetry') {
+    const data = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const [water, wos] = await Promise.all([
+        c.query<{ basin_code: string; water_temp_celsius: string; ph_value: string; free_chlorine_ppm: string | null; tested_at: string }>(
+          `SELECT basin_code, water_temp_celsius::text, ph_value::text, free_chlorine_ppm::text, tested_at::text
+           FROM public.pool_thermal_water_quality_log WHERE tenant_id = $1::uuid ORDER BY tested_at DESC LIMIT 50`,
+          [tenantUuid],
+        ),
+        c.query<{ wo_id: string; wo_priority: string; wo_status: string; issue_description: string | null }>(
+          `SELECT wo_id::text, wo_priority, wo_status, issue_description
+           FROM public.cmms_engineering_work_order WHERE tenant_id = $1::uuid ORDER BY wo_id DESC LIMIT 50`,
+          [tenantUuid],
+        ),
+      ]);
+      return { waterQualityLogs: water.rows, openWorkOrders: wos.rows };
+    });
+    return wrap(data, data);
+  }
+
+  // 28. securityGateAnprMuster.getEmergencyMusterRoll
+  if (procedure === 'getEmergencyMusterRoll') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{ med_muster_id: string; record_category: string; muster_safe_verified_at: string | null; recorded_at: string }>(
+        `SELECT med_muster_id::text, record_category, muster_safe_verified_at::text, recorded_at::text
+         FROM public.infirmary_and_muster_log WHERE tenant_id = $1::uuid ORDER BY recorded_at DESC LIMIT 100`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    return wrap({ musterRecords: rows, totalRecorded: rows.length }, { musterRecords: rows });
+  }
+
+  // 29. hrDenklestirmeAndSgk.getStaffDenklestirmeBalance
+  if (procedure === 'getStaffDenklestirmeBalance') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{ employee_id: string; full_name: string; role_code: string; denklestirme_bank_hours: string; ytd_overtime_hours: string }>(
+        `SELECT employee_id::text, full_name, role_code, COALESCE(denklestirme_bank_hours,0)::text AS denklestirme_bank_hours, COALESCE(ytd_overtime_hours,0)::text AS ytd_overtime_hours
+         FROM public.hr_employee_operational_card WHERE tenant_id = $1::uuid ORDER BY full_name ASC LIMIT 100`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    return wrap({ employees: rows, totalStaff: rows.length }, { employees: rows });
+  }
+
+  // 30. execGovernanceMakerChecker.getPendingMakerCheckerQueues
+  if (procedure === 'getPendingMakerCheckerQueues' || procedure === 'getPendingMakerCheckerQueue') {
+    const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const r = await c.query<{ approval_id: string; screen_code: string; action_code: string; financial_impact_try: string; approval_status: string; created_at: string }>(
+        `SELECT approval_id::text, screen_code, action_code, financial_impact_try::text, approval_status, created_at::text
+         FROM public.maker_checker_approval_request WHERE tenant_id = $1::uuid AND approval_status = 'PENDING' ORDER BY created_at DESC LIMIT 100`,
+        [tenantUuid],
+      );
+      return r.rows;
+    });
+    const pendingProposals = rows.map((r) => ({
+      proposalId: r.approval_id, screenCode: r.screen_code, actionKey: r.action_code,
+      financialImpactTry: r.financial_impact_try, status: r.approval_status, createdAt: r.created_at,
+    }));
+    return wrap({ pendingProposals, pendingCount: pendingProposals.length }, { pendingProposals });
+  }
+
+  // 31. step7IntelligenceAndGodView.getOmniscientGodViewFrame
+  if (procedure === 'getOmniscientGodViewFrame') {
+    const summary = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      const [uRes, rRes, oRes] = await Promise.all([
+        c.query<{ total: string; occ: string }>(
+          `SELECT COUNT(*)::text AS total, COUNT(*) FILTER (WHERE fo_occupancy_status = 'OCCUPIED')::text AS occ FROM public.physical_unit WHERE tenant_id = $1::uuid`,
+          [tenantUuid],
+        ),
+        c.query<{ active_res: string; rev: string }>(
+          `SELECT COUNT(*)::text AS active_res, COALESCE(SUM(agreed_total_try),0)::text AS rev FROM public.reservation_master WHERE tenant_id = $1::uuid AND reservation_status IN ('CONFIRMED','CHECKED_IN')`,
+          [tenantUuid],
+        ),
+        c.query<{ pending_outbox: string }>(
+          `SELECT COUNT(*)::text AS pending_outbox FROM public.integration_transactional_outbox WHERE tenant_id = $1::uuid AND delivery_status IN ('PENDING','RETRY')`,
+          [tenantUuid],
+        ),
+      ]);
+      const totalUnits = Number(uRes.rows[0]?.total ?? 0);
+      const occupiedUnits = Number(uRes.rows[0]?.occ ?? 0);
+      return {
+        totalUnits,
+        occupiedUnits,
+        occupancyPct: totalUnits > 0 ? Number(((occupiedUnits / totalUnits) * 100).toFixed(1)) : 0,
+        activeReservations: Number(rRes.rows[0]?.active_res ?? 0),
+        agreedRevenueTry: rRes.rows[0]?.rev ?? '0.00',
+        pendingOutboxCount: Number(oRes.rows[0]?.pending_outbox ?? 0),
+      };
+    });
+    return wrap({ livePostgresKpis: summary }, { livePostgresKpis: summary });
+  }
+
+  return null;
+}
+
 let sagaPgDriverSingleton: PostgresPoolSqlDriver | null = null;
 function getSagaPgDriver(): PostgresPoolSqlDriver | null {
   if (!process.env['DATABASE_URL'] && process.env['PANOPTESH_ENABLE_PG_SAGAS'] !== 'true') {

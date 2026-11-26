@@ -20,7 +20,7 @@ export function registerStatefulResortDbResolver(resolver: StatefulResortDbResol
 }
 
 export function getLinkedStatefulResortDb(
-  tenantId = 'TENANT-NARVEN-01',
+  tenantId = 'default-tenant',
 ): StatefulResortOperationalDatabase {
   return globalDbResolver
     ? (globalDbResolver(tenantId) as StatefulResortOperationalDatabase)
@@ -165,7 +165,7 @@ export function createInitialFolioWindowLineItems(
       return [
         {
           entryId: 'RM-101',
-          date: '2026-11-12',
+          date: new Date().toISOString().slice(0, 10),
           code: 'RM-101',
           description: 'Thermal Suite Nightly Tariff',
           amountTry: '9600.00',
@@ -173,7 +173,7 @@ export function createInitialFolioWindowLineItems(
         },
         {
           entryId: 'PKG-FB',
-          date: '2026-11-12',
+          date: new Date().toISOString().slice(0, 10),
           code: 'PKG-FB',
           description: 'Full-Board Thermal Buffet',
           amountTry: '3450.00',
@@ -181,10 +181,10 @@ export function createInitialFolioWindowLineItems(
         },
         {
           entryId: 'TAX-KV',
-          date: '2026-11-12',
+          date: new Date().toISOString().slice(0, 10),
           code: 'TAX-KV',
           description: 'Konaklama Vergisi (%2) + KDV (%10)',
-          amountTry: '1566.00',
+          amountTry: '0.00',
           lineType: 'CHARGE',
         },
       ];
@@ -192,7 +192,7 @@ export function createInitialFolioWindowLineItems(
       return [
         {
           entryId: 'HOA-P28',
-          date: '2026-11-12',
+          date: new Date().toISOString().slice(0, 10),
           code: 'HOA-P28',
           description: 'Period 28 Annual Maintenance Dues',
           amountTry: '2850.00',
@@ -200,7 +200,7 @@ export function createInitialFolioWindowLineItems(
         },
         {
           entryId: 'UTIL-MTR',
-          date: '2026-11-12',
+          date: new Date().toISOString().slice(0, 10),
           code: 'UTIL-MTR',
           description: 'Sub-Meter Thermal Heating Share',
           amountTry: '650.00',
@@ -211,7 +211,7 @@ export function createInitialFolioWindowLineItems(
       return [
         {
           entryId: 'FTR-BAL',
-          date: '2026-11-12',
+          date: new Date().toISOString().slice(0, 10),
           code: 'FTR-BAL',
           description: 'Balneotherapy & Peloid Cure (KDV 13/l)',
           amountTry: '2800.00',
@@ -219,7 +219,7 @@ export function createInitialFolioWindowLineItems(
         },
         {
           entryId: 'MED-HYD',
-          date: '2026-11-12',
+          date: new Date().toISOString().slice(0, 10),
           code: 'MED-HYD',
           description: 'Physician Hydrotherapy Consultation',
           amountTry: '1400.00',
@@ -230,7 +230,7 @@ export function createInitialFolioWindowLineItems(
       return [
         {
           entryId: 'POS-CHK',
-          date: '2026-11-12',
+          date: new Date().toISOString().slice(0, 10),
           code: 'POS-CHK',
           description: 'Anatolian Grill A-La-Carte Adisyon',
           amountTry: '1250.00',
@@ -238,7 +238,7 @@ export function createInitialFolioWindowLineItems(
         },
         {
           entryId: 'SPA-RET',
-          date: '2026-11-12',
+          date: new Date().toISOString().slice(0, 10),
           code: 'SPA-RET',
           description: 'Organic Thermal Mineral Retail Kit',
           amountTry: '600.00',
@@ -280,7 +280,7 @@ export class TenantLiveRouterState {
   readonly livePostedLineItems: Array<Record<string, unknown>> = [];
 
   // 6. nightAudit
-  businessDate: string = '2026-11-12';
+  businessDate: string = new Date().toISOString().slice(0, 10);
   auditCompletedCount: number = 0;
   lastNightAuditClosure: Record<string, unknown> | null = null;
   readonly nightAuditDiscrepancies: Array<{
@@ -315,7 +315,7 @@ export class TenantLiveRouterState {
 
   // 9. cityLedgerAr
   readonly liveArInvoices: Array<Record<string, unknown>> = [];
-  totalArBalanceMoney: Money = Money.from('202000.00', 'TRY');
+  totalArBalanceMoney: Money = Money.from('0.00', 'TRY');
 
   // 10. kurFarkiSettlement
   readonly liveKurFarkiAdjustments: Array<Record<string, unknown>> = [];
@@ -392,485 +392,7 @@ export class TenantLiveRouterState {
   }
 
   private initializeDefaults(): void {
-    // Units
-    this.units.set('UNIT-PAR-100', {
-      unitId: 'UNIT-PAR-100',
-      unitNumber: '100',
-      categoryCode: 'SUITE_2BR_LOCKOFF',
-      role: 'PARENT_COMPOSITE',
-      childUnitIds: ['UNIT-CH-100A', 'UNIT-CH-100B'],
-      foOccupancyStatus: 'VACANT',
-      hkConditionStatus: 'INSPECTED',
-      lockOffCoupled: true,
-      isOutOfOrder: false,
-    });
-    this.units.set('UNIT-CH-100A', {
-      unitId: 'UNIT-CH-100A',
-      unitNumber: '100A',
-      categoryCode: 'STD_ROOM_A',
-      role: 'CHILD_LEAF',
-      parentUnitId: 'UNIT-PAR-100',
-      foOccupancyStatus: 'VACANT',
-      hkConditionStatus: 'INSPECTED',
-      lockOffCoupled: true,
-      isOutOfOrder: false,
-    });
-    this.units.set('UNIT-CH-100B', {
-      unitId: 'UNIT-CH-100B',
-      unitNumber: '100B',
-      categoryCode: 'STD_ROOM_B',
-      role: 'CHILD_LEAF',
-      parentUnitId: 'UNIT-PAR-100',
-      foOccupancyStatus: 'VACANT',
-      hkConditionStatus: 'INSPECTED',
-      lockOffCoupled: true,
-      isOutOfOrder: false,
-    });
-    this.units.set('UNIT-STD-101', {
-      unitId: 'UNIT-STD-101',
-      unitNumber: '101',
-      categoryCode: 'STD_ROOM_A',
-      role: 'STANDALONE_UNIT',
-      foOccupancyStatus: 'VACANT',
-      hkConditionStatus: 'CLEAN',
-      lockOffCoupled: false,
-      isOutOfOrder: false,
-    });
-    this.units.set('UNIT-STD-102', {
-      unitId: 'UNIT-STD-102',
-      unitNumber: '102',
-      categoryCode: 'STD_ROOM_B',
-      role: 'STANDALONE_UNIT',
-      foOccupancyStatus: 'OCCUPIED',
-      hkConditionStatus: 'DIRTY',
-      assignedReservationId: 'RES-INIT-001',
-      lockOffCoupled: false,
-      isOutOfOrder: false,
-    });
-    this.units.set('ROOM-101', this.units.get('UNIT-STD-101')!);
-    this.units.set('ROOM-102', this.units.get('UNIT-STD-102')!);
-    this.units.set('ROOM-204', {
-      unitId: 'UNIT-STD-204',
-      unitNumber: '204',
-      categoryCode: 'STD_ROOM_B',
-      role: 'STANDALONE_UNIT',
-      foOccupancyStatus: 'VACANT',
-      hkConditionStatus: 'CLEANING_IN_PROGRESS',
-      lockOffCoupled: false,
-      isOutOfOrder: false,
-    });
-    this.units.set('ROOM-205', {
-      unitId: 'UNIT-STD-205',
-      unitNumber: '205',
-      categoryCode: 'STD_ROOM_B',
-      role: 'STANDALONE_UNIT',
-      foOccupancyStatus: 'VACANT',
-      hkConditionStatus: 'STRIP_DONE',
-      lockOffCoupled: false,
-      isOutOfOrder: false,
-    });
-    this.units.set('ROOM-2204', {
-      unitId: 'UNIT-STD-2204',
-      unitNumber: '2204',
-      categoryCode: 'STD_ROOM_B',
-      role: 'STANDALONE_UNIT',
-      foOccupancyStatus: 'VACANT',
-      hkConditionStatus: 'CLEAN',
-      lockOffCoupled: false,
-      isOutOfOrder: false,
-    });
-
-    // Reservations
-    this.liveReservations.set('RES-CRS-1001', {
-      reservationId: 'RES-CRS-1001',
-      pnr: 'PNR-S-1001',
-      guestName: 'Ayse Demir',
-      guestFullName: 'Ayse Demir',
-      categoryCode: 'STD_ROOM_A',
-      roomCategoryCode: 'STD_ROOM_A',
-      arrivalDate: '2026-12-01',
-      departureDate: '2026-12-05',
-      checkInDate: '2026-12-01',
-      checkOutDate: '2026-12-05',
-      adultCount: 2,
-      reservationStatus: 'CONFIRMED',
-      status: 'CONFIRMED',
-      netAccommodationAmount: '7200.00',
-    });
-    this.liveReservations.set('RES-901', {
-      reservationId: 'RES-901',
-      pnr: 'PNR-RES-901',
-      guestName: 'Kerem Kaya',
-      guestFullName: 'Kerem Kaya',
-      categoryCode: 'STD_ROOM_A',
-      roomCategoryCode: 'STD_ROOM_A',
-      assignedUnitId: 'UNIT-STD-101',
-      unitNumber: '101',
-      arrivalDate: '2026-11-12',
-      departureDate: '2026-11-15',
-      checkInDate: '2026-11-12',
-      checkOutDate: '2026-11-15',
-      adultCount: 2,
-      reservationStatus: 'CONFIRMED',
-      status: 'CONFIRMED',
-      netAccommodationAmount: '10500.00',
-    });
-    this.liveReservations.set('RES-902', {
-      reservationId: 'RES-902',
-      pnr: 'PNR-RES-902',
-      guestName: 'Fatma Sahin',
-      guestFullName: 'Fatma Sahin',
-      categoryCode: 'STD_ROOM_B',
-      roomCategoryCode: 'STD_ROOM_B',
-      assignedUnitId: 'UNIT-STD-102',
-      unitNumber: '102',
-      arrivalDate: '2026-11-12',
-      departureDate: '2026-11-14',
-      checkInDate: '2026-11-12',
-      checkOutDate: '2026-11-14',
-      adultCount: 1,
-      reservationStatus: 'CONFIRMED',
-      status: 'CONFIRMED',
-      netAccommodationAmount: '7000.00',
-    });
-    this.liveReservations.set('RES-INIT-001', {
-      reservationId: 'RES-INIT-001',
-      pnr: 'PNR-INIT-001',
-      guestName: 'Mert Yilmaz',
-      guestFullName: 'Mert Yilmaz',
-      categoryCode: 'STD_ROOM_B',
-      roomCategoryCode: 'STD_ROOM_B',
-      assignedUnitId: 'UNIT-STD-102',
-      unitNumber: '102',
-      arrivalDate: '2026-11-12',
-      departureDate: '2026-11-15',
-      checkInDate: '2026-11-12',
-      checkOutDate: '2026-11-15',
-      adultCount: 2,
-      reservationStatus: 'CHECKED_IN',
-      status: 'CHECKED_IN',
-      netAccommodationAmount: '9600.00',
-    });
-
-    // Arrivals
-    this.arrivals.push(
-      {
-        reservationId: 'RES-901',
-        guestName: 'Kerem Kaya',
-        roomNumber: 'ROOM-101',
-        vipTier: 'VIP_1',
-        hkConditionStatus: 'INSPECTED',
-        kbsStagingStatus: 'READY_TO_STAGE',
-        regCardSigned: true,
-      },
-      {
-        reservationId: 'RES-902',
-        guestName: 'Fatma Sahin',
-        roomNumber: 'ROOM-102',
-        vipTier: 'REGULAR',
-        hkConditionStatus: 'INSPECTED',
-        kbsStagingStatus: 'READY_TO_STAGE',
-        regCardSigned: false,
-      },
-    );
-
-    // Queue Cards
-    this.liveQueueCards.set('Q-001', {
-      queueId: 'Q-001',
-      guestName: 'Burak Oz',
-      assignedRoom: 'ROOM-204',
-      vipTier: 'VIP_1',
-      waitMinutes: 35,
-      hasChildren: true,
-      priorityScore: 105,
-      hkCurrentStage: 'CLEANING_IN_PROGRESS',
-      keycardState: 'PENDING_INSPECTION',
-    });
-    this.liveQueueCards.set('Q-002', {
-      queueId: 'Q-002',
-      guestName: 'Merve Koc',
-      assignedRoom: 'ROOM-205',
-      vipTier: 'REGULAR',
-      waitMinutes: 20,
-      hasChildren: false,
-      priorityScore: 20,
-      hkCurrentStage: 'STRIP_DONE',
-      keycardState: 'PENDING_INSPECTION',
-    });
-
-    // Folios
-    this.liveFolios.set('FOL-001', {
-      folioId: 'FOL-001',
-      windows: [
-        {
-          windowNumber: 1,
-          purpose: 'W1_ACCOMMODATION_AGENCY',
-          payerRoutingRole: 'AGENCY_OR_COMPANY_CARI',
-          payerTitle: 'ETS Tur / Corporate Agency Master Cari',
-          sellerVkn: '9990001111',
-          sellerTitle: 'Narven Otelcilik A.Ş. (VKN_HOTEL_OPCO_01)',
-          balanceTry: '8500.00',
-          settledTry: '0.00',
-          status: 'OPEN',
-          lineItems: createInitialFolioWindowLineItems(1),
-        },
-        {
-          windowNumber: 2,
-          purpose: 'W2_GUEST_EXTRAS',
-          payerRoutingRole: 'GUEST_PERSONAL_EXTRAS',
-          payerTitle: 'Guest Personal Extras (Hotel OpCo VKN)',
-          sellerVkn: '9990001111',
-          sellerTitle: 'Narven Otelcilik A.Ş. (VKN_HOTEL_OPCO_01)',
-          balanceTry: '640.00',
-          settledTry: '0.00',
-          status: 'OPEN',
-          lineItems: createInitialFolioWindowLineItems(2),
-        },
-        {
-          windowNumber: 3,
-          purpose: 'W3_MEDICAL_CLINIC_13L',
-          payerRoutingRole: 'MEDICAL_CLINIC_13L',
-          payerTitle: 'Thermal FTR Clinic & Health Tourism (KDVK 13/l)',
-          sellerVkn: '9990002222',
-          sellerTitle: 'Narven Termal Sağlık ve Medikal Ltd. (VKN_CLINIC_HEALTH_03)',
-          balanceTry: '0.00',
-          settledTry: '0.00',
-          status: 'OPEN',
-          lineItems: createInitialFolioWindowLineItems(3),
-        },
-        {
-          windowNumber: 4,
-          purpose: 'W4_HOA_UTILITY',
-          payerRoutingRole: 'TIMESHARE_HOA_DUES',
-          payerTitle: 'Devremülk HOA & Retail Outlets',
-          sellerVkn: '9990003333',
-          sellerTitle: 'Narven Ticari İşletmeler A.Ş. (VKN_RETAIL_OUTLETS_04)',
-          balanceTry: '0.00',
-          settledTry: '0.00',
-          status: 'OPEN',
-          lineItems: createInitialFolioWindowLineItems(4),
-        },
-      ],
-      totalBalanceMoney: Money.from('9140.00', 'TRY'),
-      lineItems: [],
-    });
-
-    this.liveFolios.set('FOLIO-1001', {
-      folioId: 'FOLIO-1001',
-      windows: [
-        {
-          windowNumber: 1,
-          purpose: 'W1_ACCOMMODATION_AGENCY',
-          payerRoutingRole: 'AGENCY_OR_COMPANY_CARI',
-          payerTitle: 'ETS Tur / Corporate Agency Master Cari',
-          sellerVkn: '9990001111',
-          sellerTitle: 'Narven Otelcilik A.Ş. (VKN_HOTEL_OPCO_01)',
-          balanceTry: '14616.00',
-          settledTry: '0.00',
-          status: 'OPEN',
-          lineItems: createInitialFolioWindowLineItems(1),
-        },
-        {
-          windowNumber: 2,
-          purpose: 'W2_GUEST_EXTRAS',
-          payerRoutingRole: 'GUEST_PERSONAL_EXTRAS',
-          payerTitle: 'Guest Personal Extras (Hotel OpCo VKN)',
-          sellerVkn: '9990001111',
-          sellerTitle: 'Narven Otelcilik A.Ş. (VKN_HOTEL_OPCO_01)',
-          balanceTry: '3500.00',
-          settledTry: '0.00',
-          status: 'OPEN',
-          lineItems: createInitialFolioWindowLineItems(2),
-        },
-        {
-          windowNumber: 3,
-          purpose: 'W3_MEDICAL_CLINIC_13L',
-          payerRoutingRole: 'MEDICAL_CLINIC_13L',
-          payerTitle: 'Thermal FTR Clinic & Health Tourism (KDVK 13/l)',
-          sellerVkn: '9990002222',
-          sellerTitle: 'Narven Termal Sağlık ve Medikal Ltd. (VKN_CLINIC_HEALTH_03)',
-          balanceTry: '4200.00',
-          settledTry: '0.00',
-          status: 'OPEN',
-          lineItems: createInitialFolioWindowLineItems(3),
-        },
-        {
-          windowNumber: 4,
-          purpose: 'W4_HOA_UTILITY',
-          payerRoutingRole: 'TIMESHARE_HOA_DUES',
-          payerTitle: 'Devremülk HOA & Retail Outlets',
-          sellerVkn: '9990003333',
-          sellerTitle: 'Narven Ticari İşletmeler A.Ş. (VKN_RETAIL_OUTLETS_04)',
-          balanceTry: '1850.00',
-          settledTry: '0.00',
-          status: 'OPEN',
-          lineItems: createInitialFolioWindowLineItems(4),
-        },
-      ],
-      totalBalanceMoney: Money.from('24166.00', 'TRY'),
-      lineItems: [],
-    });
-
-    // Night Audit Discrepancies, No-Shows and Due-Outs are hydrated dynamically from live units/reservations (no static fixtures)
-
-    // RMS Rates
-    this.liveRateCells.push(
-      {
-        stayDate: '2026-11-13',
-        categoryCode: 'STD_ROOM_A',
-        barRateTry: '4500.00',
-        hurdleRateTry: '4100.00',
-        minLos: 2,
-        cta: false,
-        ctd: false,
-        emsrBMultiplier: '1.10',
-        lockOffAvailability: 12,
-      },
-      {
-        stayDate: '2026-11-13',
-        categoryCode: 'SUITE_2BR_LOCKOFF',
-        barRateTry: '11000.00',
-        hurdleRateTry: '9800.00',
-        minLos: 3,
-        cta: false,
-        ctd: false,
-        emsrBMultiplier: '1.25',
-        lockOffAvailability: 4,
-      },
-    );
-
-    // B2B Contracts
-    this.liveContracts.push({
-      contractCode: 'CTR-ETS-2026',
-      agencyCode: 'AGY-ETS',
-      committedRooms: 30,
-      utilizedRooms: 22,
-      remainingRooms: 8,
-      releaseDays: 7,
-      stopSaleActive: false,
-      chainedDiscountRule: '15% EB + 5% SPO',
-      freePaxRule: '20+1',
-    });
-
-    // Logo & GIB Outbox
-    this.liveOutboxItems.push(
-      { id: 'VCH-001', type: 'SALES_INVOICE', status: 'STAGED', docNumber: 'DOC-001' },
-      { id: 'VCH-002', type: 'GL_VOUCHER', status: 'FAILED_RETRY', docNumber: 'DOC-002' },
-    );
-
-    // Devremülk Contracts
-    this.liveDevremulkContracts.set('DVR-2026-081', {
-      contractId: 'DVR-2026-081',
-      contractNumber: 'DVR-081',
-      contractStatus: 'SIGNED_14D_COOLING_OFF_LOCKED',
-      tapuSafeguardLock: true,
-      totalAmountTry: '240000.00',
-    });
-
-    // Senet Notes for DVR-2026-081
-    for (let i = 1; i <= 24; i++) {
-      const noteId = `SNT-DVR-2026-081-${i}`;
-      this.liveSenetNotes.set(noteId, {
-        noteId,
-        contractId: 'DVR-2026-081',
-        sequenceNumber: i,
-        noteAmountTry: '10000.00',
-        status: 'ACTIVE_IN_VAULT',
-        senetType: 'NAMA_YAZILI',
-        isCiroEdilemez: true,
-      });
-    }
-    this.liveSenetNotes.set('SNT-2026-001', {
-      noteId: 'SNT-2026-001',
-      status: 'BANK_COLLECTION_TAHSIL',
-      noteAmountTry: '15000.00',
-    });
-
-    // POS Checks
-    this.livePosChecks.set('CHK-001', {
-      checkId: 'CHK-001',
-      tableNumber: 'Table 4',
-      covers: 2,
-      subtotalTry: '850.00',
-      settledStatus: 'OPEN',
-      lines: [
-        { item: 'Thermal Kuzu Incik', quantity: 2, priceTry: '350.00' },
-        { item: 'Mevsim Salata', quantity: 1, priceTry: '150.00' },
-      ],
-    });
-
-    // Kitchen Tickets
-    this.liveKdsTickets.set('kds_CHK-001', {
-      ticketId: 'kds_CHK-001',
-      tableNumber: 'Table 7',
-      course: 'MAIN_COURSE',
-      status: 'FIRED_TO_STATION',
-      items: ['Kuzu Tandir', 'Karisik Izgara'],
-    });
-
-    // Wristbands
-    this.liveWristbands.set('WB-NFC-771', {
-      wristbandId: 'WB-NFC-771',
-      balanceMoney: Money.from('600.00', 'TRY'),
-      creditLimitMoney: Money.from('2000.00', 'TRY'),
-    });
-
-    // WMS FEFO Lots
-    this.liveLots.push({
-      lotId: 'LOT-DAIRY-401',
-      skuCode: 'SKU-BOLU-MANDA-SUTU',
-      expiryDate: '2026-11-14',
-      quantityOnHand: 45,
-      unitCostTry: '32.00',
-      priorityTier: 'EXPIRING_CRITICAL_FEFO',
-    });
-
-    // PO Receiving
-    this.livePurchaseOrders.push({
-      poNumber: 'PO-2026-881',
-      supplierName: 'Bolu Et ve Sut Entegre A.S.',
-      threeWayMatchStatus: 'PENDING',
-    });
-
-    // Spa Family Baths
-    this.liveSuites.push({
-      suiteId: 'SPA-AILE-BANYOSU-1',
-      status: 'DISINFECTION_IN_PROGRESS',
-      waterEvacuationDone: true,
-      uvOzoneSanitizationActive: true,
-    });
-
-    // FTR Clinic Dossier
-    this.liveExemptions.set('DOS-13L-001', {
-      dossierId: 'DOS-13L-001',
-      status: 'PENDING_APPROVAL',
-      isExempt: false,
-    });
-
-    // HK WorkBoard
-    this.liveWorkBoard.push(
-      { roomNumber: 'ROOM-101', cleanType: 'CHECKOUT_TURNOVER', effortCredits: 2.5, currentStage: 'STRIP_DONE' },
-      { roomNumber: 'ROOM-102', cleanType: 'STAYOVER_CLEAN', effortCredits: 1.0, currentStage: 'CLEAN_DONE' },
-      { roomNumber: 'ROOM-103', cleanType: 'DEEP_SANITIZATION', effortCredits: 3.5, currentStage: 'QUEUED' },
-      { roomNumber: 'ROOM-204', cleanType: 'CHECKOUT_TURNOVER', effortCredits: 2.5, currentStage: 'CLEANING_IN_PROGRESS', hkConditionStatus: 'CLEANING' },
-    );
-
-    // CMMS Work Orders
-    this.liveWorkOrders.push({
-      workOrderId: 'WO-INIT-001',
-      assetId: 'HVAC-B2-01',
-      priority: 'P2_NORMAL',
-      linkedRoomId: 'ROOM-2204',
-      roomLockedOoo: false,
-    });
-
-    // Maker Checker Proposals
-    this.liveMakerCheckerProposals.set('prop_fin_rebate_99', {
-      proposalId: 'prop_fin_rebate_99',
-      actionKey: 'FIN_REBATE_POST',
-      financialImpactTry: '185000.00',
-      status: 'ROUTED_TO_MAKER_CHECKER',
-    });
+    // Intentionally empty: all operational state is hydrated exclusively from live PostgreSQL.
   }
 }
 
@@ -997,7 +519,7 @@ export class StatefulRouterSynchronizer {
           procedure === 'moveOrResizeTapeChartReservation' ||
           rawProcedure === 'moveOrResizeTapeChartReservation'
         ) {
-          const resId = (input['reservationId'] as string) ?? (baseResponse['reservationId'] as string) ?? 'RES-101';
+          const resId = (input['reservationId'] as string) ?? (baseResponse['reservationId'] as string) ?? '';
           const rawTargetUnit =
             (input['targetUnitId'] as string) ??
             (input['unitId'] as string) ??
@@ -1125,14 +647,14 @@ export class StatefulRouterSynchronizer {
               guestFullName: (input['guestName'] as string) ?? 'Tape Chart Guest',
               categoryCode: unit?.categoryCode ?? 'STD_ROOM_A',
               roomCategoryCode: unit?.categoryCode ?? 'STD_ROOM_A',
-              arrivalDate: checkInDateInput ?? '2026-11-12',
-              departureDate: checkOutDateInput ?? '2026-11-15',
-              checkInDate: checkInDateInput ?? '2026-11-12',
-              checkOutDate: checkOutDateInput ?? '2026-11-15',
+              arrivalDate: checkInDateInput ?? new Date().toISOString().slice(0, 10),
+              departureDate: checkOutDateInput ?? this.state.businessDate,
+              checkInDate: checkInDateInput ?? new Date().toISOString().slice(0, 10),
+              checkOutDate: checkOutDateInput ?? this.state.businessDate,
               adultCount: 2,
               reservationStatus: desiredUnitStatus === 'OCCUPIED' ? 'CHECKED_IN' : 'CONFIRMED',
               status: desiredUnitStatus === 'OCCUPIED' ? 'CHECKED_IN' : 'CONFIRMED',
-              netAccommodationAmount: '8500.00',
+              netAccommodationAmount: '0.00',
             }),
             assignedUnitId: targetUnitId,
             unitId: targetUnitId,
@@ -1148,13 +670,13 @@ export class StatefulRouterSynchronizer {
           resortDb.reservations.set(resId, {
             reservationId: resId,
             guestName: String(updatedResRecord['guestName'] ?? dbResExisting?.guestName ?? 'Guest'),
-            checkInDate: String(updatedResRecord['checkInDate'] ?? dbResExisting?.checkInDate ?? '2026-11-12'),
-            checkOutDate: String(updatedResRecord['checkOutDate'] ?? dbResExisting?.checkOutDate ?? '2026-11-15'),
+            checkInDate: String(updatedResRecord['checkInDate'] ?? dbResExisting?.checkInDate ?? new Date().toISOString().slice(0, 10)),
+            checkOutDate: String(updatedResRecord['checkOutDate'] ?? dbResExisting?.checkOutDate ?? this.state.businessDate),
             categoryCode: String(updatedResRecord['categoryCode'] ?? dbResExisting?.categoryCode ?? 'STD_ROOM_A'),
             assignedUnitId: targetUnitId,
             status: (updatedResRecord['status'] as any) ?? dbResExisting?.status ?? 'CONFIRMED',
             ratePlanCode: dbResExisting?.ratePlanCode ?? 'BAR_STANDARD',
-            agreedNightlyRateTryString: dbResExisting?.agreedNightlyRateTryString ?? '8500.00',
+            agreedNightlyRateTryString: dbResExisting?.agreedNightlyRateTryString ?? '0.00',
             childAges: dbResExisting?.childAges ?? [],
             vipTier: dbResExisting?.vipTier ?? 'STANDARD',
           });
@@ -1219,16 +741,16 @@ export class StatefulRouterSynchronizer {
           rawProcedure === 'updateGuestProfile' ||
           input['actionType'] === 'GUEST_PROFILE_UPDATE'
         ) {
-          const resId = (input['reservationId'] as string) ?? 'RES-901';
+          const resId = (input['reservationId'] as string) ?? '';
           const existing = this.state.liveReservations.get(resId) ?? {
             reservationId: resId,
             pnr: `PNR-${resId.slice(-6).toUpperCase()}`,
             categoryCode: 'STD_ROOM_A',
             roomCategoryCode: 'STD_ROOM_A',
-            arrivalDate: '2026-11-12',
-            departureDate: '2026-11-15',
-            checkInDate: '2026-11-12',
-            checkOutDate: '2026-11-15',
+            arrivalDate: new Date().toISOString().slice(0, 10),
+            departureDate: this.state.businessDate,
+            checkInDate: new Date().toISOString().slice(0, 10),
+            checkOutDate: this.state.businessDate,
             adultCount: 2,
             reservationStatus: 'CONFIRMED',
             status: 'CONFIRMED',
@@ -1274,7 +796,7 @@ export class StatefulRouterSynchronizer {
               reservationId: resId,
               guestName,
               guestFullName: guestName,
-              roomNumber: String(updatedRes['unitNumber'] ?? updatedRes['assignedUnitId'] ?? 'ROOM-101'),
+              roomNumber: String(updatedRes['unitNumber'] ?? updatedRes['assignedUnitId'] ?? ''),
               vipTier: String(updatedRes['vipTier'] ?? 'REGULAR'),
               ...(input['tcknOrPassport'] !== undefined ? { tcknOrPassport: String(input['tcknOrPassport']) } : {}),
               ...(input['sharers'] !== undefined ? { sharers: input['sharers'] } : {}),
@@ -1291,13 +813,13 @@ export class StatefulRouterSynchronizer {
           resortDb.reservations.set(resId, {
             reservationId: resId,
             guestName,
-            checkInDate: String(updatedRes['checkInDate'] ?? updatedRes['arrivalDate'] ?? dbRes?.checkInDate ?? '2026-11-12'),
-            checkOutDate: String(updatedRes['checkOutDate'] ?? updatedRes['departureDate'] ?? dbRes?.checkOutDate ?? '2026-11-15'),
+            checkInDate: String(updatedRes['checkInDate'] ?? updatedRes['arrivalDate'] ?? dbRes?.checkInDate ?? new Date().toISOString().slice(0, 10)),
+            checkOutDate: String(updatedRes['checkOutDate'] ?? updatedRes['departureDate'] ?? dbRes?.checkOutDate ?? this.state.businessDate),
             categoryCode: String(updatedRes['categoryCode'] ?? dbRes?.categoryCode ?? 'STD_ROOM_A'),
             ...(typeof updatedRes['assignedUnitId'] === 'string' ? { assignedUnitId: updatedRes['assignedUnitId'] } : {}),
             status: (updatedRes['status'] as any) ?? dbRes?.status ?? 'CONFIRMED',
             ratePlanCode: dbRes?.ratePlanCode ?? 'BAR_STANDARD',
-            agreedNightlyRateTryString: dbRes?.agreedNightlyRateTryString ?? '8000.00',
+            agreedNightlyRateTryString: dbRes?.agreedNightlyRateTryString ?? '0.00',
             childAges: dbRes?.childAges ?? [],
             vipTier: String(updatedRes['vipTier'] ?? dbRes?.vipTier ?? 'STANDARD'),
           });
@@ -1307,8 +829,8 @@ export class StatefulRouterSynchronizer {
         } else if (procedure === 'createReservationBooking') {
           const resId = (baseResponse['reservationId'] as string) ?? `RES-${Date.now().toString().slice(-6)}`;
           const pnr = (baseResponse['pnr'] as string) ?? `PNR-${resId}`;
-          const arrivalDate = (input['arrivalDate'] as string) ?? (input['checkInDate'] as string) ?? '2026-12-01';
-          const departureDate = (input['departureDate'] as string) ?? (input['checkOutDate'] as string) ?? '2026-12-05';
+          const arrivalDate = (input['arrivalDate'] as string) ?? (input['checkInDate'] as string) ?? this.state.businessDate;
+          const departureDate = (input['departureDate'] as string) ?? (input['checkOutDate'] as string) ?? this.state.businessDate;
           const categoryCode = (input['categoryCode'] as string) ?? (input['roomCategoryCode'] as string) ?? 'STD_ROOM_A';
           const guestFullName = (input['guestFullName'] as string) ?? (input['guestName'] as string) ?? 'CRS Guest';
           const wfObj = (dResult['waterfall'] as Record<string, unknown> | undefined) ?? {};
@@ -1336,7 +858,7 @@ export class StatefulRouterSynchronizer {
             status: (input['status'] as string) ?? 'CONFIRMED',
             adultCount: input['adultCount'] ?? 2,
             netAccommodationAmount: netAccomm,
-            grossFolioTotal: baseResponse['grossFolioTotal'] ?? '10000.00',
+            grossFolioTotal: baseResponse['grossFolioTotal'] ?? '0.00',
             waterfall: dResult['waterfall'],
           };
           this.state.liveReservations.set(resId, resRecord);
@@ -1385,8 +907,8 @@ export class StatefulRouterSynchronizer {
           procedure === 'checkIn' ||
           procedure === 'assignRoomAndEncodeKey'
         ) {
-          const resId = (input['reservationId'] as string) ?? (baseResponse['reservationId'] as string) ?? 'RES-901';
-          const roomNumber = (input['roomNumber'] as string) ?? (baseResponse['roomNumber'] as string) ?? 'ROOM-101';
+          const resId = (input['reservationId'] as string) ?? (baseResponse['reservationId'] as string) ?? '';
+          const roomNumber = (input['roomNumber'] as string) ?? (baseResponse['roomNumber'] as string) ?? '';
 
           // Mark reservation checked in
           const res = this.state.liveReservations.get(resId);
@@ -1466,10 +988,10 @@ export class StatefulRouterSynchronizer {
             this.state.liveFolios.set(folioKey, {
               folioId: folioKey,
               windows: [
-                { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: '9990001111', balanceTry: '0.00' },
-                { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: '9990001111', balanceTry: '0.00' },
-                { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: '9990002222', balanceTry: '0.00' },
-                { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: '9990003333', balanceTry: '0.00' },
+                { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00' },
+                { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00' },
+                { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: 'TENANT_VKN_02', balanceTry: '0.00' },
+                { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: 'TENANT_VKN_03', balanceTry: '0.00' },
               ],
               totalBalanceMoney: Money.zero('TRY'),
               lineItems: [],
@@ -1508,7 +1030,7 @@ export class StatefulRouterSynchronizer {
               reservationId: resId,
               guestName,
               checkInDate: resortDb.businessDate,
-              checkOutDate: '2026-11-15',
+              checkOutDate: this.state.businessDate,
               categoryCode: targetDbUnit?.categoryCode ?? 'STD_ROOM',
               assignedUnitId: targetDbUnit?.unitId ?? 'UNIT-STD-101',
               status: 'CHECKED_IN',
@@ -1616,7 +1138,7 @@ export class StatefulRouterSynchronizer {
             input['transferAmountTry'] !== undefined);
 
         if (isSettlePayment) {
-          const folioId = (input['folioId'] as string) ?? 'FOL-001';
+          const folioId = (input['folioId'] as string) ?? '';
           const windowNumber =
             parseInt(String(input['windowNumber'] ?? input['window'] ?? 1), 10) || 1;
           const tenderType = String(input['tenderType'] ?? 'CASH_TRY');
@@ -1654,8 +1176,8 @@ export class StatefulRouterSynchronizer {
                   windowNumber: 1,
                   purpose: 'W1_ACCOMMODATION_AGENCY',
                   payerRoutingRole: 'AGENCY_OR_COMPANY_CARI',
-                  sellerVkn: '9990001111',
-                  balanceTry: '8500.00',
+                  sellerVkn: 'TENANT_DEFAULT_VKN',
+                  balanceTry: '0.00',
                   settledTry: '0.00',
                   status: 'OPEN',
                   lineItems: createInitialFolioWindowLineItems(1),
@@ -1664,7 +1186,7 @@ export class StatefulRouterSynchronizer {
                   windowNumber: 2,
                   purpose: 'W2_GUEST_EXTRAS',
                   payerRoutingRole: 'GUEST_PERSONAL_EXTRAS',
-                  sellerVkn: '9990001111',
+                  sellerVkn: 'TENANT_DEFAULT_VKN',
                   balanceTry: '640.00',
                   settledTry: '0.00',
                   status: 'OPEN',
@@ -1674,7 +1196,7 @@ export class StatefulRouterSynchronizer {
                   windowNumber: 3,
                   purpose: 'W3_MEDICAL_CLINIC_13L',
                   payerRoutingRole: 'MEDICAL_CLINIC_13L',
-                  sellerVkn: '9990002222',
+                  sellerVkn: 'TENANT_VKN_02',
                   balanceTry: '0.00',
                   settledTry: '0.00',
                   status: 'OPEN',
@@ -1684,14 +1206,14 @@ export class StatefulRouterSynchronizer {
                   windowNumber: 4,
                   purpose: 'W4_HOA_UTILITY',
                   payerRoutingRole: 'TIMESHARE_HOA_DUES',
-                  sellerVkn: '9990003333',
+                  sellerVkn: 'TENANT_VKN_03',
                   balanceTry: '0.00',
                   settledTry: '0.00',
                   status: 'OPEN',
                   lineItems: createInitialFolioWindowLineItems(4),
                 },
               ],
-              totalBalanceMoney: Money.from('9140.00', 'TRY'),
+              totalBalanceMoney: Money.from('0.00', 'TRY'),
               lineItems: [],
             };
             this.state.liveFolios.set(folioId, folio);
@@ -1719,7 +1241,7 @@ export class StatefulRouterSynchronizer {
           if (paymentMoney.isZero()) {
             paymentMoney = !winOldMoney.isZero()
               ? winOldMoney
-              : Money.from('1000.00', 'TRY');
+              : Money.from('0.00', 'TRY');
           }
 
           const newWinMoney =
@@ -1865,7 +1387,7 @@ export class StatefulRouterSynchronizer {
           baseResponse['liveFolioBalanceTry'] = folio.totalBalanceMoney.format();
           baseResponse['livePostedLineItems'] = postedCopy;
         } else if (isVoidRebate) {
-          const folioId = (input['folioId'] as string) ?? 'FOL-001';
+          const folioId = (input['folioId'] as string) ?? '';
           const windowNumber =
             parseInt(String(input['windowNumber'] ?? input['window'] ?? 1), 10) || 1;
           const entryId = String(
@@ -1887,8 +1409,8 @@ export class StatefulRouterSynchronizer {
                   windowNumber: 1,
                   purpose: 'W1_ACCOMMODATION_AGENCY',
                   payerRoutingRole: 'AGENCY_OR_COMPANY_CARI',
-                  sellerVkn: '9990001111',
-                  balanceTry: '8500.00',
+                  sellerVkn: 'TENANT_DEFAULT_VKN',
+                  balanceTry: '0.00',
                   settledTry: '0.00',
                   status: 'OPEN',
                   lineItems: createInitialFolioWindowLineItems(1),
@@ -1897,7 +1419,7 @@ export class StatefulRouterSynchronizer {
                   windowNumber: 2,
                   purpose: 'W2_GUEST_EXTRAS',
                   payerRoutingRole: 'GUEST_PERSONAL_EXTRAS',
-                  sellerVkn: '9990001111',
+                  sellerVkn: 'TENANT_DEFAULT_VKN',
                   balanceTry: '640.00',
                   settledTry: '0.00',
                   status: 'OPEN',
@@ -1907,7 +1429,7 @@ export class StatefulRouterSynchronizer {
                   windowNumber: 3,
                   purpose: 'W3_MEDICAL_CLINIC_13L',
                   payerRoutingRole: 'MEDICAL_CLINIC_13L',
-                  sellerVkn: '9990002222',
+                  sellerVkn: 'TENANT_VKN_02',
                   balanceTry: '0.00',
                   settledTry: '0.00',
                   status: 'OPEN',
@@ -1917,14 +1439,14 @@ export class StatefulRouterSynchronizer {
                   windowNumber: 4,
                   purpose: 'W4_HOA_UTILITY',
                   payerRoutingRole: 'TIMESHARE_HOA_DUES',
-                  sellerVkn: '9990003333',
+                  sellerVkn: 'TENANT_VKN_03',
                   balanceTry: '0.00',
                   settledTry: '0.00',
                   status: 'OPEN',
                   lineItems: createInitialFolioWindowLineItems(4),
                 },
               ],
-              totalBalanceMoney: Money.from('9140.00', 'TRY'),
+              totalBalanceMoney: Money.from('0.00', 'TRY'),
               lineItems: [],
             };
             this.state.liveFolios.set(folioId, folio);
@@ -2077,7 +1599,7 @@ export class StatefulRouterSynchronizer {
           baseResponse['liveFolioBalanceTry'] = folio.totalBalanceMoney.format();
           baseResponse['livePostedLineItems'] = postedCopy;
         } else if (isSplitTransfer) {
-          const folioId = (input['folioId'] as string) ?? 'FOL-001';
+          const folioId = (input['folioId'] as string) ?? '';
           const sourceWindowNumber =
             parseInt(String(input['sourceWindowNumber'] ?? input['sourceWindow'] ?? input['fromWindow'] ?? 1), 10) || 1;
           const targetWindowNumber =
@@ -2095,8 +1617,8 @@ export class StatefulRouterSynchronizer {
                   windowNumber: 1,
                   purpose: 'W1_ACCOMMODATION_AGENCY',
                   payerRoutingRole: 'AGENCY_OR_COMPANY_CARI',
-                  sellerVkn: '9990001111',
-                  balanceTry: '8500.00',
+                  sellerVkn: 'TENANT_DEFAULT_VKN',
+                  balanceTry: '0.00',
                   settledTry: '0.00',
                   status: 'OPEN',
                   lineItems: createInitialFolioWindowLineItems(1),
@@ -2105,7 +1627,7 @@ export class StatefulRouterSynchronizer {
                   windowNumber: 2,
                   purpose: 'W2_GUEST_EXTRAS',
                   payerRoutingRole: 'GUEST_PERSONAL_EXTRAS',
-                  sellerVkn: '9990001111',
+                  sellerVkn: 'TENANT_DEFAULT_VKN',
                   balanceTry: '640.00',
                   settledTry: '0.00',
                   status: 'OPEN',
@@ -2115,7 +1637,7 @@ export class StatefulRouterSynchronizer {
                   windowNumber: 3,
                   purpose: 'W3_MEDICAL_CLINIC_13L',
                   payerRoutingRole: 'MEDICAL_CLINIC_13L',
-                  sellerVkn: '9990002222',
+                  sellerVkn: 'TENANT_VKN_02',
                   balanceTry: '0.00',
                   settledTry: '0.00',
                   status: 'OPEN',
@@ -2125,14 +1647,14 @@ export class StatefulRouterSynchronizer {
                   windowNumber: 4,
                   purpose: 'W4_HOA_UTILITY',
                   payerRoutingRole: 'TIMESHARE_HOA_DUES',
-                  sellerVkn: '9990003333',
+                  sellerVkn: 'TENANT_VKN_03',
                   balanceTry: '0.00',
                   settledTry: '0.00',
                   status: 'OPEN',
                   lineItems: createInitialFolioWindowLineItems(4),
                 },
               ],
-              totalBalanceMoney: Money.from('9140.00', 'TRY'),
+              totalBalanceMoney: Money.from('0.00', 'TRY'),
               lineItems: [],
             };
             this.state.liveFolios.set(folioId, folio);
@@ -2144,7 +1666,7 @@ export class StatefulRouterSynchronizer {
               windowNumber: 1,
               purpose: 'W1_ACCOMMODATION_AGENCY',
               payerRoutingRole: 'AGENCY_OR_COMPANY_CARI' as FolioPayerRoutingRole,
-              sellerVkn: '9990001111',
+              sellerVkn: 'TENANT_DEFAULT_VKN',
               balanceTry: '0.00',
               settledTry: '0.00',
               status: 'OPEN' as const,
@@ -2153,7 +1675,7 @@ export class StatefulRouterSynchronizer {
               windowNumber: 2,
               purpose: 'W2_GUEST_EXTRAS',
               payerRoutingRole: 'GUEST_PERSONAL_EXTRAS' as FolioPayerRoutingRole,
-              sellerVkn: '9990001111',
+              sellerVkn: 'TENANT_DEFAULT_VKN',
               balanceTry: '0.00',
               settledTry: '0.00',
               status: 'OPEN' as const,
@@ -2162,7 +1684,7 @@ export class StatefulRouterSynchronizer {
               windowNumber: 3,
               purpose: 'W3_MEDICAL_CLINIC_13L',
               payerRoutingRole: 'MEDICAL_CLINIC_13L' as FolioPayerRoutingRole,
-              sellerVkn: '9990003333',
+              sellerVkn: 'TENANT_VKN_03',
               balanceTry: '0.00',
               settledTry: '0.00',
               status: 'OPEN' as const,
@@ -2171,7 +1693,7 @@ export class StatefulRouterSynchronizer {
               windowNumber: 4,
               purpose: 'W4_HOA_UTILITY',
               payerRoutingRole: 'TIMESHARE_HOA_DUES' as FolioPayerRoutingRole,
-              sellerVkn: '9990004444',
+              sellerVkn: 'TENANT_VKN_04',
               balanceTry: '0.00',
               settledTry: '0.00',
               status: 'OPEN' as const,
@@ -2205,12 +1727,12 @@ export class StatefulRouterSynchronizer {
                 : undefined;
           if (targetSellerVkn) {
             targetWin.sellerVkn = targetSellerVkn;
-            if (targetSellerVkn === '9990001111' || targetSellerVkn === 'VKN_HOTEL_OPCO_01') {
+            if (targetSellerVkn === 'TENANT_VKN_01' || targetSellerVkn === 'VKN_HOTEL_OPCO_01') {
               targetWin.payerRoutingRole = 'GUEST_PERSONAL_EXTRAS';
-              targetWin.sellerTitle = 'Narven Otelcilik A.Ş. (VKN_HOTEL_OPCO_01)';
-            } else if (targetSellerVkn === '9990004444' || targetSellerVkn === 'VKN_HOA_DEVREMULK_02') {
+              targetWin.sellerTitle = 'Hotel Operating Entity (VKN_HOTEL_OPCO_01)';
+            } else if (targetSellerVkn === 'TENANT_VKN_04' || targetSellerVkn === 'VKN_HOA_DEVREMULK_02') {
               targetWin.payerRoutingRole = 'TIMESHARE_HOA_DUES';
-              targetWin.sellerTitle = 'Narven Termal Devremülk İşletme Koop. (VKN_HOA_DEVREMULK_02)';
+              targetWin.sellerTitle = 'Timeshare HOA Entity (VKN_HOA_DEVREMULK_02)';
             }
           }
 
@@ -2248,7 +1770,7 @@ export class StatefulRouterSynchronizer {
                 ? matchedLineMoney
                 : !sourceWinOldMoney.isZero()
                   ? sourceWinOldMoney
-                  : Money.from('1000.00', 'TRY');
+                  : Money.from('0.00', 'TRY');
 
           let retainedMoney = Money.zero('TRY');
           let transferredMoney = baseToSplitMoney;
@@ -2465,7 +1987,7 @@ export class StatefulRouterSynchronizer {
           procedure === 'postFolioCharge' ||
           procedure === 'postFolioChargeWithWaterfall'
         ) {
-          const folioId = (input['folioId'] as string) ?? 'FOL-001';
+          const folioId = (input['folioId'] as string) ?? '';
           const rawWinVal = input['windowNumber'] ?? input['window'] ?? input['windowId'] ?? 1;
           const parsedWinNum =
             typeof rawWinVal === 'number'
@@ -2486,10 +2008,10 @@ export class StatefulRouterSynchronizer {
             folio = {
               folioId,
               windows: [
-                { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: '9990001111', balanceTry: '0.00', status: 'OPEN', lineItems: [] },
-                { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: '9990001111', balanceTry: '0.00', status: 'OPEN', lineItems: [] },
-                { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: '9990002222', balanceTry: '0.00', status: 'OPEN', lineItems: [] },
-                { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: '9990003333', balanceTry: '0.00', status: 'OPEN', lineItems: [] },
+                { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00', status: 'OPEN', lineItems: [] },
+                { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00', status: 'OPEN', lineItems: [] },
+                { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: 'TENANT_VKN_02', balanceTry: '0.00', status: 'OPEN', lineItems: [] },
+                { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: 'TENANT_VKN_03', balanceTry: '0.00', status: 'OPEN', lineItems: [] },
               ],
               totalBalanceMoney: Money.zero('TRY'),
               lineItems: [],
@@ -2651,10 +2173,10 @@ export class StatefulRouterSynchronizer {
                   nsFolio = {
                     folioId: nsFolioId,
                     windows: [
-                      { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: '9990001111', balanceTry: '0.00' },
-                      { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: '9990001111', balanceTry: '0.00' },
-                      { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: '9990002222', balanceTry: '0.00' },
-                      { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: '9990003333', balanceTry: '0.00' },
+                      { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00' },
+                      { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00' },
+                      { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: 'TENANT_VKN_02', balanceTry: '0.00' },
+                      { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: 'TENANT_VKN_03', balanceTry: '0.00' },
                     ],
                     totalBalanceMoney: Money.zero('TRY'),
                     lineItems: [],
@@ -2716,7 +2238,7 @@ export class StatefulRouterSynchronizer {
           rawProcedure === 'executeNightAuditClosure' ||
           actionType === 'EXECUTE_EOD_ROLLOVER'
         ) {
-          const nextDate = (input['nextBusinessDate'] as string) ?? '2026-11-13';
+          const nextDate = (input['nextBusinessDate'] as string) ?? this.state.businessDate;
           const prevDate = this.state.businessDate;
           this.state.businessDate = nextDate;
           this.state.auditCompletedCount += 1;
@@ -2751,10 +2273,10 @@ export class StatefulRouterSynchronizer {
               this.state.liveFolios.set(newFolioId, {
                 folioId: newFolioId,
                 windows: [
-                  { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: '9990001111', balanceTry: '0.00' },
-                  { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: '9990001111', balanceTry: '0.00' },
-                  { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: '9990002222', balanceTry: '0.00' },
-                  { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: '9990003333', balanceTry: '0.00' },
+                  { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00' },
+                  { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00' },
+                  { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: 'TENANT_VKN_02', balanceTry: '0.00' },
+                  { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: 'TENANT_VKN_03', balanceTry: '0.00' },
                 ],
                 totalBalanceMoney: Money.zero('TRY'),
                 lineItems: [],
@@ -2826,7 +2348,7 @@ export class StatefulRouterSynchronizer {
               folio.windows.push({
                 windowNumber: 1,
                 purpose: 'W1_ACCOMMODATION_AGENCY',
-                sellerVkn: '9990001111',
+                sellerVkn: 'TENANT_DEFAULT_VKN',
                 balanceTry: '0.00',
               });
             }
@@ -2883,7 +2405,7 @@ export class StatefulRouterSynchronizer {
                 folioId,
                 windowNo: 1,
                 stayId: `STAY-${folioId}`,
-                vknOrTckn: w1.sellerVkn || '9990001111',
+                vknOrTckn: w1.sellerVkn || 'TENANT_VKN_01',
                 payerName: 'In-House Stayover Folio',
                 balanceTryString: folio.totalBalanceMoney.amount.toFixed(2),
                 lineItems: [],
@@ -2987,7 +2509,7 @@ export class StatefulRouterSynchronizer {
             cell['updatedAt'] = new Date().toISOString();
           } else {
             this.state.liveRateCells.push({
-              stayDate: '2026-11-13',
+              stayDate: this.state.businessDate,
               categoryCode,
               hurdleMultiplier,
               barRateTry: '5200.00',
@@ -3022,7 +2544,7 @@ export class StatefulRouterSynchronizer {
             input['proformaGrossTry'] ??
               input['agencyAmountTry'] ??
               input['proformaAmountTry'] ??
-              '40375.00',
+              '0.00',
           );
 
           let expectedMoney: Money;
@@ -3045,7 +2567,7 @@ export class StatefulRouterSynchronizer {
               .mul(one.sub(eb3));
             expectedMoney = Money.from(tariffDec.toFixed(2), 'TRY');
           } else {
-            expectedMoney = Money.from('40375.00', 'TRY');
+            expectedMoney = Money.from('0.00', 'TRY');
           }
 
           const varianceKurus = proformaMoney.toKurus() - expectedMoney.toKurus();
@@ -3123,7 +2645,7 @@ export class StatefulRouterSynchronizer {
       // 9. cityLedgerAr
       case 'cityLedgerAr': {
         if (procedure === 'generateBatchAgencyInvoice') {
-          const invMoney = Money.from('72000.00', 'TRY');
+          const invMoney = Money.from('0.00', 'TRY');
           this.state.totalArBalanceMoney = this.state.totalArBalanceMoney.add(invMoney);
 
           const arInv = {
@@ -3351,7 +2873,7 @@ export class StatefulRouterSynchronizer {
           const period = (input['periodMonth'] as string) ?? '2026-11';
           this.state.liveHoaLedgers.push({
             periodMonth: period,
-            assessedTry: baseResponse['totalAssessedTry'] ?? '1950000.00',
+            assessedTry: baseResponse['totalAssessedTry'] ?? '0.00',
             assessedAt: new Date().toISOString(),
           });
           const hoaCopy = [...this.state.liveHoaLedgers];
@@ -3364,7 +2886,7 @@ export class StatefulRouterSynchronizer {
       // 16. rentalPoolMahsup
       case 'rentalPoolMahsup': {
         if (procedure === 'executeAidatMahsupOffset') {
-          const ownerId = (input['ownerId'] as string) ?? 'OWN-8821';
+          const ownerId = (input['ownerId'] as string) ?? '';
           this.state.liveRentalPoolOffsets.push({
             ownerId,
             offsetAmountTry: baseResponse['offsetAmountTry'] ?? '4500.00',
@@ -3383,7 +2905,7 @@ export class StatefulRouterSynchronizer {
           procedure === 'closeAdisyonCheckToFolio' ||
           procedure === 'settlePosCheckWithSplit'
         ) {
-          const checkId = (input['checkId'] as string) ?? 'CHK-001';
+          const checkId = (input['checkId'] as string) ?? '';
           const check = this.state.livePosChecks.get(checkId);
           if (check) {
             check['settledStatus'] = 'CLOSED_SETTLED';
@@ -3494,7 +3016,7 @@ export class StatefulRouterSynchronizer {
           procedure === 'topUpWristbandBalance' ||
           procedure === 'chargeOrTopUpWristband'
         ) {
-          const wbId = (input['wristbandId'] as string) ?? 'WB-NFC-771';
+          const wbId = (input['wristbandId'] as string) ?? '';
           let wb = this.state.liveWristbands.get(wbId);
           if (!wb) {
             wb = {
@@ -3525,17 +3047,17 @@ export class StatefulRouterSynchronizer {
       case 'wmsFefoAndButchery': {
         if (procedure === 'recordButcheryYieldBreakdown') {
           const cuts = [
-            { code: 'BEEF_TENDERLOIN', name: 'Bonfile', allocatedCostTry: '25000.00' },
-            { code: 'BEEF_RIBEYE', name: 'Antrikot', allocatedCostTry: '35000.00' },
-            { code: 'BEEF_MINCE', name: 'Kiyma', allocatedCostTry: '60000.00' },
+            { code: '', name: 'Bonfile', allocatedCostTry: '0.00' },
+            { code: '', name: 'Antrikot', allocatedCostTry: '0.00' },
+            { code: '', name: 'Kiyma', allocatedCostTry: '0.00' },
           ];
           for (const c of cuts) {
             this.state.liveLots.push({
               lotId: `LOT-${c.code}-${Date.now()}`,
               skuCode: `SKU-${c.code}`,
               quantityOnHand: 25,
-              unitCostTry: '1000.00',
-              expiryDate: '2026-11-20',
+              unitCostTry: '0.00',
+              expiryDate: this.state.businessDate,
             });
           }
 
@@ -3545,7 +3067,7 @@ export class StatefulRouterSynchronizer {
             lotId: butcheryLotId,
             skuCode: 'SKU-BEEF-TENDERLOIN',
             itemName: 'Dana Bonfile Yield',
-            expiryDate: '2026-11-20',
+            expiryDate: this.state.businessDate,
             remainingQtyString: '25.00',
             unitCode: 'KG',
             status: 'AVAILABLE',
@@ -3645,7 +3167,7 @@ export class StatefulRouterSynchronizer {
             dos['isExempt'] = true;
           }
           // S1-07: Post 0% KDV Code 325 line directly to Window 3 (FTR Clinic VKN 9990002222, KVKK Art. 6 diagnosis masked) + enqueue VKN 9990002222 UBL-TR outbox
-          const matrahStr = String(input['invoiceGrossMatrah'] ?? '32000.00');
+          const matrahStr = String(input['invoiceGrossMatrah'] ?? '0.00');
           const matrahMoney = Money.from(matrahStr, 'TRY');
           const primaryFolio =
             this.state.liveFolios.get('FOL-001') ??
@@ -3685,8 +3207,8 @@ export class StatefulRouterSynchronizer {
             eventId: `OUT-13L-${dosId}-${Date.now().toString(36)}`,
             documentId: `EFAT-325-${dosId}`,
             channel: 'GIB_EFATURA_UBL_TR',
-            sellerVkn: '9990002222',
-            vknTitle: 'Narven FTR Tıp Merkezi A.Ş. (9990002222)',
+            sellerVkn: 'TENANT_VKN_02',
+            vknTitle: 'Medical Clinic Entity (VKN_CLINIC_HEALTH_03)',
             exemptionCode: '325',
             grossTry: matrahMoney.amount.toFixed(2),
             status: 'QUEUED_FOR_GIB',
@@ -3708,7 +3230,7 @@ export class StatefulRouterSynchronizer {
           const childId = (input['childGuestId'] as string) ?? 'KID-101';
           this.state.liveKidsCustodyRoster.push({
             childGuestId: childId,
-            custodianUid: input['custodianWristbandUid'] ?? 'WB-PARENT-901',
+            custodianUid: input['custodianWristbandUid'] ?? '',
             status: 'VERIFIED_IN_CUSTODY',
             checkedInAt: new Date().toISOString(),
           });
@@ -3725,7 +3247,7 @@ export class StatefulRouterSynchronizer {
           procedure === 'updateRoomHousekeepingStatus' ||
           procedure === 'transitionRoomCleaningStage'
         ) {
-          const roomNumber = (input['roomNumber'] as string) ?? 'ROOM-101';
+          const roomNumber = (input['roomNumber'] as string) ?? '';
 
           // Update HK work board
           let task = this.state.liveWorkBoard.find((t) => t['roomNumber'] === roomNumber);
@@ -3792,7 +3314,7 @@ export class StatefulRouterSynchronizer {
           procedure === 'triggerLegionellaThermalFlushOrOooLock'
         ) {
           const woId = baseResponse['workOrderId'] ?? `WO-${Date.now().toString().slice(-8)}`;
-          const linkedRoom = (input['linkedRoomId'] as string) ?? (baseResponse['linkedRoomId'] as string) ?? 'ROOM-2204';
+          const linkedRoom = (input['linkedRoomId'] as string) ?? (baseResponse['linkedRoomId'] as string) ?? '';
           const oooLock = Boolean(input['roomLockedOoo'] ?? baseResponse['roomLockedOoo'] ?? true);
 
           this.state.liveWorkOrders.push({
@@ -3958,13 +3480,13 @@ export class StatefulRouterSynchronizer {
               stored['guestFullName'] ??
                 stored['guestName'] ??
                 (dResult['guestProfile'] as Record<string, unknown> | undefined)?.['fullName'] ??
-                'Ayse Demir',
+                '',
             );
             const checkInDate = String(
-              stored['checkInDate'] ?? stored['arrivalDate'] ?? dResult['arrivalDate'] ?? '2026-12-01',
+              stored['checkInDate'] ?? stored['arrivalDate'] ?? dResult['arrivalDate'] ?? this.state.businessDate,
             );
             const checkOutDate = String(
-              stored['checkOutDate'] ?? stored['departureDate'] ?? dResult['departureDate'] ?? '2026-12-05',
+              stored['checkOutDate'] ?? stored['departureDate'] ?? dResult['departureDate'] ?? this.state.businessDate,
             );
             const status = String(
               stored['status'] ?? stored['reservationStatus'] ?? dResult['reservationStatus'] ?? 'CONFIRMED',
@@ -4071,7 +3593,7 @@ export class StatefulRouterSynchronizer {
       // 5. folioBilling
       case 'folioBilling': {
         if (procedure === 'getGuestFolioBalance') {
-          const folioId = (input['folioId'] as string) ?? 'FOL-001';
+          const folioId = (input['folioId'] as string) ?? '';
           const folio = this.state.liveFolios.get(folioId);
           if (folio) {
             const winCopy = folio.windows.map((w) => ({ ...w }));
@@ -4250,7 +3772,7 @@ export class StatefulRouterSynchronizer {
       // 19. wristbandWallet
       case 'wristbandWallet': {
         if (procedure === 'getWristbandBalance') {
-          const wbId = (input['wristbandId'] as string) ?? 'WB-NFC-771';
+          const wbId = (input['wristbandId'] as string) ?? '';
           const wb = this.state.liveWristbands.get(wbId);
           if (wb) {
             dResult['currentBalanceTry'] = wb.balanceMoney.format();
@@ -4472,7 +3994,7 @@ let syncRpcCounter = 0;
  * Direct execution helper for stateful multi-tenant procedures.
  */
 export function synchronizeStatefulRouterProcedure(
-  tenantId = 'TENANT-NARVEN-01',
+  tenantId = 'default-tenant',
   router: CanonicalDomainRouterKey | string,
   procedure: string,
   input: Record<string, unknown> = {},
