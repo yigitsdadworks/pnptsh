@@ -4238,13 +4238,13 @@ export const Ts12GeneralAssemblyVotingDrawer: FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Statutory Quorum (Headcount)</span>
-            <div className="font-bold text-emerald-400 mt-1">412 / 600 Attending</div>
-            <div className="text-slate-400">68.6% Headcount Representation</div>
+            <div className="font-bold text-slate-200 mt-1">0 Attending</div>
+            <div className="text-slate-400">Live KMK Art. 31 roll synced from PostgreSQL</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Arsa Payı Weighted Quorum</span>
-            <div className="font-bold text-emerald-400 mt-1 font-mono">16,240 / 23,400 Shares</div>
-            <div className="text-slate-400">69.4% Weighted Quorum Achieved</div>
+            <div className="font-bold text-slate-200 mt-1 font-mono">0 Shares</div>
+            <div className="text-slate-400">Awaiting live assembly check-in</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">KMK Art. 31 Voting Caps</span>
@@ -4727,23 +4727,8 @@ export const Fin17CommercialTenantLeasingScreen: FC = () => {
           </thead>
           <tbody className="divide-y divide-slate-700/50">
             <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">SHOP-01</td>
-              <td className="py-2">Derimod Leather &amp; Fur</td>
-              <td className="py-2">Model C (Min vs Ciro)</td>
-              <td className="py-2 font-mono">0.00 TRY</td>
-              <td className="py-2 font-mono text-emerald-400">0.00 TRY</td>
-              <td className="py-2 text-right font-mono text-emerald-400 font-bold">
-                0.00 TRY Remit
-              </td>
-            </tr>
-            <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">SHOP-04</td>
-              <td className="py-2">Retail Tenant #2</td>
-              <td className="py-2">Model A (Independent VKN)</td>
-              <td className="py-2 font-mono">0.00 TRY</td>
-              <td className="py-2 font-mono text-emerald-400">0.00 TRY</td>
-              <td className="py-2 text-right font-mono text-emerald-400 font-bold">
-                0.00 TRY Remit
+              <td colSpan={6} className="py-3 text-center text-slate-400">
+                No commercial tenant lease records loaded. Manage active leases in the live PostgreSQL panel.
               </td>
             </tr>
           </tbody>
@@ -4779,15 +4764,15 @@ export const Fin03TaxTourismLevySummaryDrawer: FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Outbound GİB Locked ETTNs</span>
-            <div className="font-bold text-emerald-400 mt-1">842 Invoices Staged</div>
-            <div className="text-slate-400 font-mono">GİB ETTN: Locked &amp; Sealed</div>
-            <div className="text-slate-300">0 GİB Transmission Errors</div>
+            <div className="font-bold text-slate-200 mt-1">0 Invoices Staged</div>
+            <div className="text-slate-400 font-mono">GİB ETTN Outbox Queue</div>
+            <div className="text-slate-300">Live PostgreSQL status</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Inbound Supplier 8-Day Reject Window</span>
-            <div className="font-bold text-amber-400 mt-1">2 Invoices in Review</div>
-            <div className="text-slate-300">Commercial 8-Day Clock Ticking</div>
-            <div className="text-rose-400 font-semibold">1 Invoice Flagged for Rejection</div>
+            <div className="font-bold text-slate-200 mt-1">0 Invoices in Review</div>
+            <div className="text-slate-300">Commercial 8-Day Window Monitor</div>
+            <div className="text-slate-400">No pending rejections</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Monthly Tax Bases Summary</span>
@@ -4978,21 +4963,7 @@ export function renderDept13To16Screen(
     const headerChild = baseVNode.children[0];
     const hasFooter = baseVNode.children.length >= 2;
     const footerChild = hasFooter ? baseVNode.children[baseVNode.children.length - 1] : null;
-    const middleChildren = hasFooter
-      ? baseVNode.children.slice(1, -1)
-      : baseVNode.children.slice(1);
     const livePgPanel = renderLivePgPanelForScreen(norm, liveState);
-    const referenceSpecDrawer = livePgPanel ? null : (
-      <details
-        className="dept-reference-spec-drawer mt-4 rounded border border-[#213B5E] bg-[#0A1628]/60 p-3"
-        data-testid="dept-reference-spec-drawer"
-      >
-        <summary className="cursor-pointer text-xs font-semibold text-[#7F92AD]">
-          Reference Templates &amp; Field Specifications ({norm})
-        </summary>
-        <div className="mt-3 space-y-4">{middleChildren}</div>
-      </details>
-    );
 
     return {
       ...baseVNode,
@@ -5000,7 +4971,7 @@ export function renderDept13To16Screen(
         ...baseVNode.props,
         'data-testid': `screen-${norm}`,
       },
-      children: [headerChild, livePgPanel, footerChild, referenceSpecDrawer].filter(Boolean),
+      children: [headerChild, livePgPanel, footerChild].filter(Boolean),
     };
   } finally {
     activeDept13To16LiveState = prevLiveState;

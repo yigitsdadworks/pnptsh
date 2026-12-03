@@ -5019,20 +5019,7 @@ export function renderDept01To04Screen(
   const livePgPanel = renderLivePgPanelForScreen(norm, liveState);
 
   const headerChild = baseVNode.children[0];
-  const remainingChildren = baseVNode.children.slice(1);
-  const referenceSpecDrawer = livePgPanel ? null : (
-    <details
-      className="dept-reference-spec-drawer mt-4 rounded border border-[#213B5E] bg-[#0A1628]/60 p-3"
-      data-testid="dept-reference-spec-drawer"
-    >
-      <summary className="cursor-pointer text-xs font-semibold text-[#7F92AD]">
-        Reference Templates &amp; Field Specifications ({norm})
-      </summary>
-      <div className="mt-3 space-y-4">{remainingChildren}</div>
-    </details>
-  );
-
-  const finalChildren = [headerChild, livePgPanel, liveOperationalSection, referenceSpecDrawer].filter(Boolean);
+  const finalChildren = [headerChild, livePgPanel, liveOperationalSection].filter(Boolean);
 
   return {
     ...baseVNode,

@@ -2623,7 +2623,7 @@ export const Fnb03RetailAndWaiterPadScreen: FC = () => {
             </div>
           </div>
           <div className="space-y-2">
-            <button type="button" className="w-full py-2 btn btn-primary font-semibold rounded text-xs text-slate-100" data-action="dept-action-wristband-nfc-room-charge-room-1204">
+            <button type="button" className="w-full py-2 btn btn-primary font-semibold rounded text-xs text-slate-100" data-action="dept-action-wristband-nfc-room-charge">
               Wristband NFC Room Charge
             </button>
             <button type="button" className="btn btn-secondary w-full py-2 bg-slate-700 hover:bg-slate-600 font-semibold rounded text-xs text-slate-300" data-action="dept-action-print-kc-fiscal-slip">
@@ -3936,25 +3936,9 @@ export const Spa13MenuEquipmentMudBOMDrawer: FC = () => {
           </thead>
           <tbody className="divide-y divide-slate-700/50">
             <tr>
-              <td className="py-2 font-bold text-slate-200">Thermal Mud Body Wrap</td>
-              <td className="py-2 font-mono">50 min</td>
-              <td className="py-2">Wet Hydrotherapy Cabin</td>
-              <td className="py-2 font-mono text-amber-300">20 min flush</td>
-              <td className="py-2 font-mono text-emerald-400">350g Peloid Mud + 20ml Eucalyptus Oil</td>
-            </tr>
-            <tr>
-              <td className="py-2 font-bold text-slate-200">Traditional Hammam Ritual</td>
-              <td className="py-2 font-mono">60 min</td>
-              <td className="py-2">Turkish Hammam Marble Slab</td>
-              <td className="py-2 font-mono text-amber-300">15 min wash</td>
-              <td className="py-2 font-mono text-emerald-400">100g Olive Oil Soap + 1 Kese Mitt</td>
-            </tr>
-            <tr>
-              <td className="py-2 font-bold text-slate-200">Balneotherapy Massage</td>
-              <td className="py-2 font-mono">50 min</td>
-              <td className="py-2">Dry Massage Cabin</td>
-              <td className="py-2 font-mono text-amber-300">15 min air</td>
-              <td className="py-2 font-mono text-emerald-400">30ml Organic Argan Oil</td>
+              <td colSpan={5} className="py-3 text-center text-slate-400">
+                No treatment BOM specifications loaded. Configure via live PostgreSQL Spa Menu table.
+              </td>
             </tr>
           </tbody>
         </table>
@@ -4292,21 +4276,7 @@ export function renderDept09To12Screen(
     const headerChild = baseVNode.children[0];
     const hasFooter = baseVNode.children.length >= 2;
     const footerChild = hasFooter ? baseVNode.children[baseVNode.children.length - 1] : null;
-    const middleChildren = hasFooter
-      ? baseVNode.children.slice(1, -1)
-      : baseVNode.children.slice(1);
     const livePgPanel = renderLivePgPanelForScreen(norm, liveState);
-    const referenceSpecDrawer = livePgPanel ? null : (
-      <details
-        className="dept-reference-spec-drawer mt-4 rounded border border-[#213B5E] bg-[#0A1628]/60 p-3"
-        data-testid="dept-reference-spec-drawer"
-      >
-        <summary className="cursor-pointer text-xs font-semibold text-[#7F92AD]">
-          Reference Templates &amp; Field Specifications ({norm})
-        </summary>
-        <div className="mt-3 space-y-4">{middleChildren}</div>
-      </details>
-    );
 
     return {
       ...baseVNode,
@@ -4314,7 +4284,7 @@ export function renderDept09To12Screen(
         ...baseVNode.props,
         'data-testid': `screen-${norm}`,
       },
-      children: [headerChild, livePgPanel, footerChild, referenceSpecDrawer].filter(Boolean),
+      children: [headerChild, livePgPanel, footerChild].filter(Boolean),
     };
   } finally {
     activeDept09To12LiveState = prevLiveState;

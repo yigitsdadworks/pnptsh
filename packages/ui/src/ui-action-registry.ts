@@ -14,6 +14,8 @@ export interface UiActionRpcTarget {
   readonly router: string;
   readonly procedure: string;
   readonly actionType: 'QUERY' | 'MUTATION';
+  readonly endpoint?: string;
+  readonly defaultPayload?: Readonly<Record<string, unknown>>;
 }
 
 export const DEDICATED_CLIENT_UI_ACTIONS: ReadonlySet<string> = new Set([
@@ -39,6 +41,7 @@ export const DEDICATED_CLIENT_UI_ACTIONS: ReadonlySet<string> = new Set([
   'open-guest-profile-modal',
   'open-look-to-book-modal',
   'open-room-modal',
+  'open-shortcuts-help',
   'pos-add-item',
   'pos-fire-course',
   'pos-settle-check',
@@ -66,11 +69,36 @@ export const DEDICATED_CLIENT_UI_ACTIONS: ReadonlySet<string> = new Set([
 
 export const UI_ACTION_RPC_REGISTRY: Readonly<Record<string, UiActionRpcTarget>> = {
   // Executive, Governance, Maker-Checker & Integration Hub (Depts 01)
-  'approve-maker-checker': { router: 'execGovernanceMakerChecker', procedure: 'approveMakerCheckerProposal', actionType: 'MUTATION' },
-  'reject-maker-checker': { router: 'execGovernanceMakerChecker', procedure: 'approveMakerCheckerProposal', actionType: 'MUTATION' },
-  'maker-checker-approve': { router: 'execGovernanceMakerChecker', procedure: 'approveMakerCheckerProposal', actionType: 'MUTATION' },
-  'dept-action-2fa-approve': { router: 'execGovernanceMakerChecker', procedure: 'approveMakerCheckerProposal', actionType: 'MUTATION' },
-  'dept-action-reject': { router: 'execGovernanceMakerChecker', procedure: 'approveMakerCheckerProposal', actionType: 'MUTATION' },
+  'approve-maker-checker': {
+    router: 'execGovernanceMakerChecker',
+    procedure: 'approveMakerCheckerProposal',
+    actionType: 'MUTATION',
+    defaultPayload: { decision: 'APPROVED', targetStatus: 'APPROVED_AND_EXECUTED' },
+  },
+  'reject-maker-checker': {
+    router: 'execGovernanceMakerChecker',
+    procedure: 'rejectMakerCheckerProposal',
+    actionType: 'MUTATION',
+    defaultPayload: { decision: 'REJECTED', targetStatus: 'REJECTED' },
+  },
+  'maker-checker-approve': {
+    router: 'execGovernanceMakerChecker',
+    procedure: 'approveMakerCheckerProposal',
+    actionType: 'MUTATION',
+    defaultPayload: { decision: 'APPROVED', targetStatus: 'APPROVED_AND_EXECUTED' },
+  },
+  'dept-action-2fa-approve': {
+    router: 'execGovernanceMakerChecker',
+    procedure: 'approveMakerCheckerProposal',
+    actionType: 'MUTATION',
+    defaultPayload: { decision: 'APPROVED', targetStatus: 'APPROVED_AND_EXECUTED' },
+  },
+  'dept-action-reject': {
+    router: 'execGovernanceMakerChecker',
+    procedure: 'rejectMakerCheckerProposal',
+    actionType: 'MUTATION',
+    defaultPayload: { decision: 'REJECTED', targetStatus: 'REJECTED' },
+  },
   'dept-action-verify-dual-signatory-proof': { router: 'execGovernanceMakerChecker', procedure: 'getPendingMakerCheckerQueues', actionType: 'QUERY' },
   'dept-action-verify-cryptographic-proof': { router: 'logoAndGibOutbox', procedure: 'getOutboxQueueStatus', actionType: 'QUERY' },
   'dept-action-trigger-whatsapp-broadcast-gm-board': { router: 'step7IntelligenceAndGodView', procedure: 'getOmniscientGodViewFrame', actionType: 'QUERY' },
@@ -141,7 +169,7 @@ export const UI_ACTION_RPC_REGISTRY: Readonly<Record<string, UiActionRpcTarget>>
   'dept-action-settle-and-release': { router: 'folioBilling', procedure: 'postFolioCharge', actionType: 'MUTATION' },
   'dept-action-charge-to-room-folio': { router: 'folioBilling', procedure: 'postFolioCharge', actionType: 'MUTATION' },
   'dept-action-add-scanned-item-to-folio-basket': { router: 'folioBilling', procedure: 'postFolioCharge', actionType: 'MUTATION' },
-  'dept-action-wristband-nfc-room-charge-room-1204': { router: 'wristbandWallet', procedure: 'getWristbandBalance', actionType: 'QUERY' },
+  'dept-action-wristband-nfc-room-charge': { router: 'wristbandWallet', procedure: 'getWristbandBalance', actionType: 'QUERY' },
   'dept-action-print-kc-fiscal-slip': { router: 'posTouchTerminal', procedure: 'closeAdisyonCheckToFolio', actionType: 'MUTATION' },
   'book-5d-spa-slot': { router: 'spaFiveDGrid', procedure: 'bookSpaTreatment', actionType: 'MUTATION' },
   'complete-spa-turnaround': { router: 'aileBanyosuTurnaround', procedure: 'completeBathCleaningTurnaround', actionType: 'MUTATION' },
@@ -177,7 +205,12 @@ export const UI_ACTION_RPC_REGISTRY: Readonly<Record<string, UiActionRpcTarget>>
   'dept-action-call-t-o-closer': { router: 'timeshareTourCark', procedure: 'assignTourToCarkRep', actionType: 'MUTATION' },
   'dept-action-issue-statutory-contract-and-initialize-14-day-l': { router: 'devremulkContractCayma', procedure: 'processContractCaymaNotice', actionType: 'MUTATION' },
   'dept-action-issue-guest-certificate-and-lock-pms-reservation': { router: 'devremulkContractCayma', procedure: 'getCaymaDossierStatus', actionType: 'QUERY' },
-  'dept-action-deposit-week-into-rci': { router: 'rentalPoolMahsup', procedure: 'executeAidatMahsupOffset', actionType: 'MUTATION' },
+  'dept-action-deposit-week-into-rci': {
+    router: 'rciSpacebank',
+    procedure: 'depositWeekIntoRci',
+    actionType: 'MUTATION',
+    endpoint: '/api/superapp/rci-deposit',
+  },
 
   // HR, HOA, Security, Marketing, Reports & Generic Submit (Depts 17..20)
   'verify-sgk-clock-in': { router: 'hrDenklestirmeAndSgk', procedure: 'verifySgkShiftClockIn', actionType: 'MUTATION' },
@@ -187,7 +220,7 @@ export const UI_ACTION_RPC_REGISTRY: Readonly<Record<string, UiActionRpcTarget>>
   'export-report-snapshot': { router: 'step7IntelligenceAndGodView', procedure: 'getOmniscientGodViewFrame', actionType: 'QUERY' },
   'dept-action-export-to-logo-bordro-plus-xml': { router: 'hrDenklestirmeAndSgk', procedure: 'dispatchTroncToPayroll', actionType: 'MUTATION' },
   'dept-action-mikro-v16-json-bridge': { router: 'hrDenklestirmeAndSgk', procedure: 'lockMonthlyPuantaj', actionType: 'MUTATION' },
-  'dept-action-lock-november-puantaj': { router: 'hrDenklestirmeAndSgk', procedure: 'lockMonthlyPuantaj', actionType: 'MUTATION' },
+  'dept-action-lock-monthly-puantaj': { router: 'hrDenklestirmeAndSgk', procedure: 'lockMonthlyPuantaj', actionType: 'MUTATION' },
   'dept-action-dispatch-sgk-e-giri-batch': { router: 'hrDenklestirmeAndSgk', procedure: 'dispatchSgkEgirisBatch', actionType: 'MUTATION' },
   'dept-action-view-dossier': { router: 'hrDenklestirmeAndSgk', procedure: 'getStaffDenklestirmeBalance', actionType: 'QUERY' },
   'dept-action-dispatch-tronc-to-payroll-bridge-hr-03a': { router: 'hrDenklestirmeAndSgk', procedure: 'dispatchTroncToPayroll', actionType: 'MUTATION' },
@@ -212,10 +245,33 @@ export const UI_ACTION_RPC_REGISTRY: Readonly<Record<string, UiActionRpcTarget>>
   'Open Formal DÖF / CAPA Ticket': { router: 'cmmsAndLegionella', procedure: 'createMaintenanceWorkOrder', actionType: 'MUTATION' },
   'Cycle Mode (Next)': { router: 'step7IntelligenceAndGodView', procedure: 'triggerLayer2NightlySweep', actionType: 'MUTATION' },
   'Locked (Law)': { router: 'step7IntelligenceAndGodView', procedure: 'getOmniscientGodViewFrame', actionType: 'QUERY' },
-  'PDF': { router: 'step7IntelligenceAndGodView', procedure: 'getOmniscientGodViewFrame', actionType: 'QUERY' },
-  'XLSX': { router: 'step7IntelligenceAndGodView', procedure: 'getOmniscientGodViewFrame', actionType: 'QUERY' },
-  'CSV': { router: 'step7IntelligenceAndGodView', procedure: 'getOmniscientGodViewFrame', actionType: 'QUERY' },
-  'Approve Overnight Cutover Sign-Off': { router: 'execGovernanceMakerChecker', procedure: 'approveMakerCheckerProposal', actionType: 'MUTATION' },
+  'PDF': {
+    router: 'reportExport',
+    procedure: 'exportReport',
+    actionType: 'QUERY',
+    endpoint: '/api/documents/report-export',
+    defaultPayload: { format: 'PDF' },
+  },
+  'XLSX': {
+    router: 'reportExport',
+    procedure: 'exportReport',
+    actionType: 'QUERY',
+    endpoint: '/api/documents/report-export',
+    defaultPayload: { format: 'XLSX' },
+  },
+  'CSV': {
+    router: 'reportExport',
+    procedure: 'exportReport',
+    actionType: 'QUERY',
+    endpoint: '/api/documents/report-export',
+    defaultPayload: { format: 'CSV' },
+  },
+  'Approve Overnight Cutover Sign-Off': {
+    router: 'execGovernanceMakerChecker',
+    procedure: 'approveMakerCheckerProposal',
+    actionType: 'MUTATION',
+    defaultPayload: { decision: 'APPROVED', targetStatus: 'APPROVED_AND_EXECUTED' },
+  },
   'Push Live Rates to Channels': { router: 'rmsRateGrid', procedure: 'updateRateHurdle', actionType: 'MUTATION' },
   'SHIELD ENGAGED': { router: 'b2bTourOperator', procedure: 'updateStopSaleRelease', actionType: 'MUTATION' },
   'Publish BEO to Floor & Kitchen Tablets': { router: 'kitchenCourseKds', procedure: 'advanceCourseFiring', actionType: 'MUTATION' },
@@ -230,8 +286,26 @@ export const UI_ACTION_RPC_REGISTRY: Readonly<Record<string, UiActionRpcTarget>>
   'complete-25m-turnaround': { router: 'aileBanyosuTurnaround', procedure: 'completeBathCleaningTurnaround', actionType: 'MUTATION' },
 };
 
-export function isRegisteredUiAction(actionName: string): boolean {
+export function normalizeUiActionKey(actionName: string): string {
   const norm = (actionName ?? '').trim();
+  if (norm.startsWith('dept-action-wristband-nfc-room-charge-')) {
+    return 'dept-action-wristband-nfc-room-charge';
+  }
+  if (/^dept-action-lock-[a-z0-9-]+-puantaj$/i.test(norm)) {
+    return 'dept-action-lock-monthly-puantaj';
+  }
+  return norm;
+}
+
+export function resolveUiActionTarget(actionName: string): UiActionRpcTarget | undefined {
+  const norm = normalizeUiActionKey(actionName);
+  return Object.prototype.hasOwnProperty.call(UI_ACTION_RPC_REGISTRY, norm)
+    ? UI_ACTION_RPC_REGISTRY[norm]
+    : undefined;
+}
+
+export function isRegisteredUiAction(actionName: string): boolean {
+  const norm = normalizeUiActionKey(actionName);
   return (
     DEDICATED_CLIENT_UI_ACTIONS.has(norm) ||
     Object.prototype.hasOwnProperty.call(UI_ACTION_RPC_REGISTRY, norm)

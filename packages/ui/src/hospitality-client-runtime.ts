@@ -793,6 +793,40 @@ export function getHospitalityInteractiveClientScript(
     });
   }
 
+  function openShortcutsHelpModal() {
+    var shortcuts = [
+      { key: 'F1', label: 'Help & Keyboard Shortcuts', target: null, desc: 'Open this ERP keyboard shortcut reference' },
+      { key: 'F2', label: 'Tape Chart (PMS-01)', target: '/?screen=PMS-01', desc: 'Room Rack & Reservation Timeline' },
+      { key: 'F3', label: 'Reservations (PMS-02-RES)', target: '/?screen=PMS-02-RES', desc: 'CRS & Reservation Workspace' },
+      { key: 'F4', label: 'Express Check-In (PMS-03)', target: '/?screen=PMS-03', desc: 'Front Desk Check-In & KBS Verification' },
+      { key: 'F5', label: '4-Window Folio (PMS-05)', target: '/?screen=PMS-05', desc: 'Guest Folio Ledger & Billing Studio' },
+      { key: 'F6', label: 'Housekeeping (OPS-01)', target: '/?screen=OPS-01', desc: 'Room Turnover & Inspection Board' },
+      { key: 'F7', label: 'Engineering / CMMS (OPS-05)', target: '/?screen=OPS-05', desc: 'Work Orders, Pool & Geothermal Plant' },
+      { key: 'F8', label: 'Service Tickets (PMS-15)', target: '/?screen=PMS-15', desc: 'Unified Guest & Dept Ticket SLA Queue' },
+      { key: 'F9', label: 'Night Audit (PMS-10)', target: '/?screen=PMS-10', desc: 'End-of-Day Rollover & Trial Balance' },
+      { key: 'F10', label: 'Morning Flash (EXEC-01A)', target: '/?screen=EXEC-01A', desc: 'Executive Daily Flash & KPI Summary' },
+      { key: 'F11', label: 'God View Wall (EXEC-01B)', target: '/?screen=EXEC-01B', desc: 'Live PostgreSQL Executive Command Wall' },
+      { key: 'F12', label: 'Fast Badge Switch', target: 'BADGE_SWITCH', desc: 'Switch active operator session & PIN' },
+      { key: 'Cmd/Ctrl+K', label: 'Command Omnibox', target: null, desc: 'Search screens, reports, and tools' }
+    ];
+    var rowsHtml = shortcuts.map(function(s) {
+      var actionCell = s.target && s.target.indexOf('/?') === 0
+        ? '<a href="' + s.target + '" style="color:#5B8BD0;text-decoration:none;font-weight:600;">' + s.label + ' →</a>'
+        : '<span style="color:#E6EDF7;font-weight:600;">' + s.label + '</span>';
+      return '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 10px;border-bottom:1px solid #182D4A;">' +
+        '<div style="display:flex;align-items:center;gap:10px;">' +
+          '<kbd style="display:inline-block;min-width:44px;text-align:center;padding:2px 6px;border-radius:4px;background:#14263F;border:1px solid #2E4F7A;color:#E6EDF7;font-size:11px;font-family:ui-monospace,monospace;">' + s.key + '</kbd>' +
+          '<div>' + actionCell + '<div style="font-size:11px;color:#7F92AD;">' + s.desc + '</div></div>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+    openModal({
+      title: 'ERP Portal Keyboard Shortcuts (F1–F12)',
+      subtitle: 'Direct function-key navigation across core hospitality workstations',
+      bodyHtml: '<div data-testid="shortcuts-help-drawer" style="border:1px solid #213B5E;border-radius:6px;background:#0B1626;overflow:hidden;">' + rowsHtml + '</div>'
+    });
+  }
+
   function openFolioChargeModal(contextData) {
     var data = contextData || {};
     var folioId = data.folioId || '';
@@ -2952,13 +2986,17 @@ export function getHospitalityInteractiveClientScript(
       actionType: type,
       payload: payload || {}
     }).then(function(res) {
-      if (res.ok) {
+      if (res && res.ok && !(res.data && res.data.ok === false)) {
         toast(code + ' Action Executed', 'Completed via Edge RPC.', 'success');
         return refreshLiveStateInDom().then(function() {
           return res;
         });
       } else {
-        toast(code + ' Command Dispatched', 'Action dispatched.', 'info');
+        var errMsg =
+          (res && res.data && (res.data.message || res.data.error)) ||
+          (res && res.error) ||
+          ('HTTP ' + ((res && res.status) || 500));
+        toast(code + ' Action Failed', String(errMsg), 'error');
       }
       return res;
     });
@@ -3213,25 +3251,44 @@ export function getHospitalityInteractiveClientScript(
       return;
     }
 
-    // 5. SuperApp RCI Deposit (:4103)
-    var rciBtn = target.closest('[data-action="superapp-rci-deposit"]');
+    // 4B. F1 Help & Shortcuts Drawer Trigger
+    var shortcutsBtn = target.closest('[data-action="open-shortcuts-help"]');
+    if (shortcutsBtn) {
+      ev.preventDefault();
+      openShortcutsHelpModal();
+      return;
+    }
+
+    // 5. SuperApp & Enterprise RCI Deposit (:4103 / :4100)
+    var rciBtn = target.closest('[data-action="superapp-rci-deposit"], [data-action="dept-action-deposit-week-into-rci"]');
     if (rciBtn) {
       ev.preventDefault();
       var rds = rciBtn.dataset || {};
-      postJson('/api/superapp/rci-deposit', {
-        deedId: rds.deedId || '',
+      var rciForm = rciBtn.closest('form');
+      var rciPayload = {
+        deedId: rds.deedId || rds.contractId || '',
         ownerId: rds.ownerId || '',
         unitNumber: rds.unitNumber || rds.unit || '',
-        annualPeriodNumber: Number(rds.period || 0),
-        periodDurationDays: Number(rds.days || 0)
-      }).then(function(res) {
+        annualPeriodNumber: Number(rds.period || rds.annualPeriodNumber || 10),
+        periodDurationDays: Number(rds.days || rds.periodDurationDays || 15)
+      };
+      if (rciForm) {
+        var rciFd = new FormData(rciForm);
+        rciFd.forEach(function(val, key) {
+          if (val !== undefined && String(val).trim() !== '') {
+            rciPayload[key] = val;
+          }
+        });
+      }
+      postJson('/api/superapp/rci-deposit', rciPayload).then(function(res) {
         var rData = (res && res.data) || {};
         if (!res || !res.ok || rData.ok === false) {
           toast('RCI Spacebank Deposit Failed', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
           return;
         }
         rciBtn.textContent = 'Deposited to RCI Spacebank Pool';
-        toast('Period Deposited to RCI Spacebank Pool', 'KMK Art. 59 (15 days) verified and RCI trading power credited.', 'success');
+        toast('Period Deposited to RCI Spacebank Pool', 'KMK Art. 59 (>=15 days) verified and RCI Spacebank deposit persisted.', 'success');
+        refreshLiveStateInDom();
       });
       return;
     }
@@ -3921,22 +3978,29 @@ export function getHospitalityInteractiveClientScript(
       var actionName = (gds.action || '').trim();
       var label = (actionBtn.textContent || actionName || 'Screen Action').trim().slice(0, 60);
       var lookupKey = actionName || label;
+      if (lookupKey.indexOf('dept-action-wristband-nfc-room-charge-') === 0) {
+        lookupKey = 'dept-action-wristband-nfc-room-charge';
+      } else if (/^dept-action-lock-[a-z0-9-]+-puantaj$/i.test(lookupKey)) {
+        lookupKey = 'dept-action-lock-monthly-puantaj';
+      }
       var registeredTarget = lookupKey && Object.prototype.hasOwnProperty.call(REGISTERED_UI_ACTIONS, lookupKey)
         ? REGISTERED_UI_ACTIONS[lookupKey]
         : (label && Object.prototype.hasOwnProperty.call(REGISTERED_UI_ACTIONS, label)
             ? REGISTERED_UI_ACTIONS[label]
             : null);
 
-      if (label === 'CSV' || label === 'XLSX') {
-        var exportUrl = '/documents/report-export?format=' + encodeURIComponent(label) + '&code=' + encodeURIComponent(screenCode || 'RPT-01');
+      var upperExportFormat = (label || actionName || '').toUpperCase();
+      if (upperExportFormat === 'CSV' || upperExportFormat === 'XLSX' || upperExportFormat === 'PDF') {
+        var exportExt = upperExportFormat === 'XLSX' ? 'xls' : upperExportFormat.toLowerCase();
+        var exportUrl = '/api/documents/report-export?format=' + encodeURIComponent(upperExportFormat) + '&code=' + encodeURIComponent(screenCode || 'RPT-01') + '&screenId=' + encodeURIComponent(screenCode || 'RPT-01');
         var dlLink = document.createElement('a');
         dlLink.href = exportUrl;
-        dlLink.setAttribute('download', 'panoptesh-' + String(screenCode || 'rpt-01').toLowerCase() + '.' + label.toLowerCase());
+        dlLink.setAttribute('download', 'panoptesh-' + String(screenCode || 'rpt-01').toLowerCase() + '.' + exportExt);
         document.body.appendChild(dlLink);
         dlLink.click();
         document.body.removeChild(dlLink);
-        actionBtn.setAttribute('data-last-action-status', 'DOWNLOADED_' + label);
-        toast('Report Export Downloaded', 'Downloaded ' + label + ' export for ' + (screenCode || 'RPT-01') + '.', 'success');
+        actionBtn.setAttribute('data-last-action-status', 'DOWNLOADED_' + upperExportFormat);
+        toast('Report Export Downloaded', 'Downloaded ' + upperExportFormat + ' export for ' + (screenCode || 'RPT-01') + '.', 'success');
         return;
       }
 
@@ -3980,11 +4044,17 @@ export function getHospitalityInteractiveClientScript(
       }
 
       var harvestedPayload = {
-        buttonAction: actionName,
+        buttonAction: lookupKey || actionName,
         targetRouter: registeredTarget.router,
         targetProcedure: registeredTarget.procedure,
         testId: actionBtn.getAttribute('data-testid') || undefined
       };
+      if (registeredTarget.defaultPayload && typeof registeredTarget.defaultPayload === 'object') {
+        var defKeys = Object.keys(registeredTarget.defaultPayload);
+        for (var defIdx = 0; defIdx < defKeys.length; defIdx++) {
+          harvestedPayload[defKeys[defIdx]] = registeredTarget.defaultPayload[defKeys[defIdx]];
+        }
+      }
       var dsKeys = Object.keys(gds);
       for (var dIdx = 0; dIdx < dsKeys.length; dIdx++) {
         var dKey = dsKeys[dIdx];
@@ -4096,6 +4166,32 @@ export function getHospitalityInteractiveClientScript(
     if (ev.key === 'F12' || (ev.altKey && (ev.key === 's' || ev.key === 'S'))) {
       ev.preventDefault();
       openBadgeSwitchModal();
+      return;
+    }
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) {
+      return;
+    }
+    if (ev.key === 'F1') {
+      ev.preventDefault();
+      openShortcutsHelpModal();
+      return;
+    }
+    var PORTAL_FUNCTION_KEY_MAP = {
+      F2: 'PMS-01',
+      F3: 'PMS-02-RES',
+      F4: 'PMS-03',
+      F5: 'PMS-05',
+      F6: 'OPS-01',
+      F7: 'OPS-05',
+      F8: 'PMS-15',
+      F9: 'PMS-10',
+      F10: 'EXEC-01A',
+      F11: 'EXEC-01B'
+    };
+    if (Object.prototype.hasOwnProperty.call(PORTAL_FUNCTION_KEY_MAP, ev.key)) {
+      ev.preventDefault();
+      var targetScreen = PORTAL_FUNCTION_KEY_MAP[ev.key];
+      window.location.href = '/?screen=' + encodeURIComponent(targetScreen);
     }
   }
 
@@ -4106,6 +4202,7 @@ export function getHospitalityInteractiveClientScript(
     closeModal: closeModal,
     openRoomModal: openRoomModal,
     openBadgeSwitchModal: openBadgeSwitchModal,
+    openShortcutsHelpModal: openShortcutsHelpModal,
     openFolioChargeModal: openFolioChargeModal,
     executeScreenAction: executeScreenAction,
     moveTapeChartReservation: moveTapeChartReservation,

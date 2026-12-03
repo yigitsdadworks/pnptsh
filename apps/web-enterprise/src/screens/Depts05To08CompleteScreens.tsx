@@ -3232,23 +3232,23 @@ export const Ops05LegLegionellaDrawer: FC = () => {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Thermal Loop Temp</span>
-            <div className="text-base font-bold text-emerald-400 mt-1 font-mono">54.2°C</div>
-            <span className="text-[10px] text-slate-400">Safe (&gt; 50.0°C Gate)</span>
+            <div className="text-base font-bold text-slate-200 mt-1 font-mono">— °C</div>
+            <span className="text-[10px] text-slate-400">Awaiting live PostgreSQL / BMS read</span>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Free Cl / Combined Cl</span>
-            <div className="text-base font-bold text-emerald-400 mt-1 font-mono">1.45 / 0.18 mg/L</div>
+            <div className="text-base font-bold text-slate-200 mt-1 font-mono">— / — mg/L</div>
             <span className="text-[10px] text-slate-400">Free Cl, Combined Cl, pH, ORP</span>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Water pH / ORP</span>
-            <div className="text-base font-bold text-emerald-400 mt-1 font-mono">pH 7.24 / 742 mV</div>
+            <div className="text-base font-bold text-slate-200 mt-1 font-mono">— pH / — mV</div>
             <span className="text-[10px] text-slate-400">ORP Redox Potentiometric</span>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Auto-Flush Interlock</span>
-            <div className="text-base font-bold text-slate-100 mt-1">ARMED</div>
-            <span className="text-[10px] text-slate-400">auto-flush interlock active</span>
+            <div className="text-base font-bold text-slate-100 mt-1">STANDBY</div>
+            <span className="text-[10px] text-slate-400">Awaiting live sensor state</span>
           </div>
         </div>
       </div>
@@ -3327,18 +3327,18 @@ export const Ops05PtwPermitToWorkDrawer: FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Hot-Work Safety Permit</span>
-            <div className="font-bold text-amber-400 mt-1">PERMIT #PTW-HW-902</div>
-            <div className="text-[10px] text-slate-400 mt-0.5">Fire-watch attendant posted</div>
+            <div className="font-bold text-slate-200 mt-1">No Active Permit</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">Live PTW ledger synced from PostgreSQL</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Confined-Space Gas Gate</span>
-            <div className="font-bold text-emerald-400 mt-1">O2 20.9% / H2S 0.0 ppm</div>
-            <div className="text-[10px] text-slate-400 mt-0.5">Geothermal Tank #2 Clear</div>
+            <div className="font-bold text-slate-200 mt-1">Awaiting Gas Sensor Read</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">No confined-space entry active</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Subcontractor İSG Sign-Off</span>
-            <div className="font-bold text-slate-100 mt-1">SIGNED BY İSG EXPERT</div>
-            <div className="text-[10px] text-slate-400 mt-0.5">SGK &amp; Safety Induction Validated</div>
+            <div className="font-bold text-slate-100 mt-1">PENDING VERIFICATION</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">SGK &amp; Safety Induction Gate</div>
           </div>
         </div>
       </div>
@@ -3372,18 +3372,18 @@ export const Ops05FltFleetMaintenanceDrawer: FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">UTTS Fuel Ring Monitor</span>
-            <div className="font-bold text-emerald-400 mt-1">UTTS ACTIVE (OPET)</div>
-            <div className="text-[10px] text-slate-400 mt-0.5">Automated statutory fuel log</div>
+            <div className="font-bold text-slate-200 mt-1">STANDBY</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">Awaiting statutory UTTS feed</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
-            <span className="text-slate-400">Tractor &amp; Snowplow Unit</span>
-            <div className="font-bold text-slate-200 mt-1">John Deere 4WD #TR-01</div>
-            <div className="text-[10px] text-slate-400 mt-0.5">Winter chains &amp; blade serviced</div>
+            <span className="text-slate-400">Utility &amp; Grounds Fleet</span>
+            <div className="font-bold text-slate-200 mt-1">No Active Service Alerts</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">Fleet registry synced from PostgreSQL</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Golf-Buggy Fleet Battery</span>
-            <div className="font-bold text-slate-100 mt-1">12 UNITS AT 96% SOH</div>
-            <div className="text-[10px] text-slate-400 mt-0.5">Central charger rack operational</div>
+            <div className="font-bold text-slate-100 mt-1">Awaiting Telemetry</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">Central charger rack monitor</div>
           </div>
         </div>
       </div>
@@ -3675,21 +3675,7 @@ export function renderDept05To08Screen(
     const headerChild = baseVNode.children[0];
     const hasFooter = baseVNode.children.length >= 2;
     const footerChild = hasFooter ? baseVNode.children[baseVNode.children.length - 1] : null;
-    const middleChildren = hasFooter
-      ? baseVNode.children.slice(1, -1)
-      : baseVNode.children.slice(1);
     const livePgPanel = renderLivePgPanelForScreen(norm, liveState);
-    const referenceSpecDrawer = livePgPanel ? null : (
-      <details
-        className="dept-reference-spec-drawer mt-4 rounded border border-[#213B5E] bg-[#0A1628]/60 p-3"
-        data-testid="dept-reference-spec-drawer"
-      >
-        <summary className="cursor-pointer text-xs font-semibold text-[#7F92AD]">
-          Reference Templates &amp; Field Specifications ({norm})
-        </summary>
-        <div className="mt-3 space-y-4">{middleChildren}</div>
-      </details>
-    );
 
     return {
       ...baseVNode,
@@ -3697,7 +3683,7 @@ export function renderDept05To08Screen(
         ...baseVNode.props,
         'data-testid': `screen-${norm}`,
       },
-      children: [headerChild, livePgPanel, footerChild, referenceSpecDrawer].filter(Boolean),
+      children: [headerChild, livePgPanel, footerChild].filter(Boolean),
     };
   } finally {
     activeDept05To08LiveState = prevLiveState;

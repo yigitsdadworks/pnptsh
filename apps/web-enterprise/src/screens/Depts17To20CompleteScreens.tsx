@@ -501,6 +501,21 @@ export const Dept17To20InteractiveWorkbench: FC<Dept17To20InteractiveWorkbenchPr
             ↗ Global SEC-01 SEC-06
           </a>
         </div>
+
+        {(screenCode === 'SEC-01' || screenCode === 'SEC-01A') && (
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-800 items-end">
+            <input type="text" name="plateNumber" defaultValue="" placeholder="Vehicle Plate" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+            <input type="text" name="gateCode" defaultValue="GATE-MAIN-01" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-anpr-gate-open" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Dispatch ANPR Gate Open</button>
+          </form>
+        )}
+        {screenCode === 'MED-01' && (
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-800 items-end">
+            <input type="text" name="patientRef" defaultValue="" placeholder="Patient Ref" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+            <input type="text" name="icd10Code" defaultValue="M19.9" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-submit-enabiz-uss" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Submit e-Nabız / Code 325</button>
+          </form>
+        )}
       </div>
     );
   }
@@ -584,53 +599,13 @@ export const Dept17To20InteractiveWorkbench: FC<Dept17To20InteractiveWorkbenchPr
         </div>
       </form>
 
-      {screenCode === 'SEC-01' && (
+      {(screenCode === 'MKT-01' || screenCode === 'MKT-02' || screenCode.startsWith('CRM-')) && (
         <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-800 items-end">
-          <input type="text" name="plateNumber" defaultValue="" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
-          <input type="text" name="gateCode" defaultValue="GATE-MAIN-01" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
-          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-anpr-gate-open" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Dispatch ANPR Gate Open</button>
-        </form>
-      )}
-      {screenCode === 'MED-01' && (
-        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-800 items-end">
-          <input type="text" name="patientRef" defaultValue="" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
-          <input type="text" name="icd10Code" defaultValue="M19.9" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
-          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-submit-enabiz-uss" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Submit e-Nabız / Code 325</button>
-        </form>
-      )}
-      {screenCode === 'MKT-01' && (
-        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-800 items-end">
-          <input type="text" name="guestId" defaultValue="" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <input type="text" name="guestId" defaultValue="" placeholder="Guest ID" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
           <input type="text" name="channel" defaultValue="SMS" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
           <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="sync-iys-consent-ledger" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Sync IYS Consent Ledger</button>
         </form>
       )}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-800 text-xs">
-        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-          <input type="text" name="employeeId" defaultValue="" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
-          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="verify-sgk-clock-in" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Verify SGK Clock-In</button>
-        </form>
-        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-          <input type="text" name="assemblyId" defaultValue="" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
-          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="cast-kmk-art31-vote" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Cast KMK Art.31 Vote</button>
-        </form>
-        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-          <input type="text" name="payrollMonth" defaultValue={new Date().toISOString().slice(0, 7)} className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
-          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-lock-november-puantaj" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Lock Monthly Puantaj</button>
-        </form>
-        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-          <input type="text" name="batchRef" defaultValue="" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
-          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-dispatch-sgk-e-giri-batch" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Dispatch SGK e-Giriş</button>
-        </form>
-        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-          <input type="text" name="troncPeriod" defaultValue={new Date().toISOString().slice(0, 7)} className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
-          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-dispatch-tronc-to-payroll-bridge-hr-03a" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Dispatch Tronc to Payroll</button>
-        </form>
-        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
-          <input type="text" name="musterZone" defaultValue="" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
-          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="trigger-emergency-muster-roll" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Trigger Emergency Muster</button>
-        </form>
-      </div>
 
       <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
         <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
@@ -681,35 +656,88 @@ export interface CanonicalHeaderProps {
 export interface PrimaryLiveDomainGridDept17To20Props {
   screenCode: string;
   tenantId?: string;
+  liveState?: PortalLiveStateViewModel | undefined;
 }
 
 export const PrimaryLiveDomainGridDept17To20: FC<PrimaryLiveDomainGridDept17To20Props> = ({
   screenCode,
   tenantId = 'default-tenant',
+  liveState,
 }) => {
+  const effectiveLiveState = (liveState ?? activeDept17To20LiveState) as Record<string, unknown> | undefined;
   let synchronizer: any = null;
   let resortDb: any = null;
-  try {
-    synchronizer = getRouterStateSynchronizer(tenantId);
-    resortDb = getDefaultStatefulResortDb(tenantId);
-  } catch {
-    // fallback
+  if (!effectiveLiveState) {
+    try {
+      synchronizer = getRouterStateSynchronizer(tenantId);
+      resortDb = getDefaultStatefulResortDb(tenantId);
+    } catch {
+      // fallback
+    }
   }
 
   const state = synchronizer?.state;
-  const revision = synchronizer?.liveStateRevision ?? 1;
-  const businessDate = state?.businessDate ?? new Date().toISOString().slice(0, 10);
+  const deptSummary = (effectiveLiveState?.['departmentSummary'] as Record<string, number> | undefined) ?? undefined;
+  const pgTopologyUnits =
+    effectiveLiveState?.['facilityTopology'] &&
+    typeof effectiveLiveState['facilityTopology'] === 'object' &&
+    Array.isArray((effectiveLiveState['facilityTopology'] as Record<string, unknown>)['units'])
+      ? ((effectiveLiveState['facilityTopology'] as Record<string, unknown>)['units'] as readonly Record<string, unknown>[])
+      : [];
+  const pgReservationsArr = Array.isArray(effectiveLiveState?.['pgReservations'])
+    ? (effectiveLiveState!['pgReservations'] as readonly Record<string, unknown>[])
+    : [];
+  const pgFoliosArr = Array.isArray(effectiveLiveState?.['folioSummaries'])
+    ? (effectiveLiveState!['folioSummaries'] as readonly Record<string, unknown>[])
+    : [];
+  const pgHkTasksArr = Array.isArray(effectiveLiveState?.['hkTasks'])
+    ? (effectiveLiveState!['hkTasks'] as readonly Record<string, unknown>[])
+    : [];
+  const pgOutboundArr = Array.isArray(effectiveLiveState?.['outboundMessages'])
+    ? (effectiveLiveState!['outboundMessages'] as readonly Record<string, unknown>[])
+    : [];
 
-  // Live entity counters (Units, Reservations, Active Stays, Open Folios, POS Checks, HK Tasks, Spa Appointments, Senet Notes, Outbox Events)
-  const unitsCount = state?.units?.size ?? resortDb?.units?.size ?? 0;
-  const reservationsCount = state?.liveReservations?.size ?? resortDb?.reservations?.size ?? 0;
-  const staysCount = state?.checkedInStays?.length ?? resortDb?.stays?.size ?? 0;
-  const foliosCount = state?.liveFolios?.size ?? resortDb?.folioWindows?.size ?? 0;
-  const posChecksCount = state?.livePosChecks?.size ?? resortDb?.posChecks?.size ?? 0;
-  const hkTasksCount = resortDb?.hkTasks?.size ?? 0;
-  const spaAppointmentsCount = state?.liveBookedAppointments?.length ?? resortDb?.spaAppointments?.size ?? 0;
-  const senetNotesCount = state?.liveSenetNotes?.size ?? resortDb?.senetNotes?.size ?? 0;
-  const outboxCount = state?.liveOutboxItems?.length ?? resortDb?.outboxEvents?.length ?? 0;
+  const revision =
+    typeof effectiveLiveState?.['liveStateRevision'] === 'number'
+      ? (effectiveLiveState['liveStateRevision'] as number)
+      : (synchronizer?.liveStateRevision ?? 1);
+  const businessDate =
+    (typeof effectiveLiveState?.['businessDate'] === 'string' && (effectiveLiveState['businessDate'] as string)) ||
+    state?.businessDate ||
+    new Date().toISOString().slice(0, 10);
+
+  // Live entity counters hydrated from PostgreSQL liveState (only falling back if liveState absent)
+  const unitsCount =
+    pgTopologyUnits.length > 0
+      ? pgTopologyUnits.length
+      : deptSummary
+        ? (deptSummary['vacantUnitsCount'] ?? 0) + (deptSummary['occupiedUnitsCount'] ?? 0) + (deptSummary['reservedUnitsCount'] ?? 0)
+        : (state?.units?.size ?? resortDb?.units?.size ?? 0);
+  const reservationsCount =
+    pgReservationsArr.length > 0
+      ? pgReservationsArr.length
+      : (deptSummary?.['openReservationsCount'] ?? state?.liveReservations?.size ?? resortDb?.reservations?.size ?? 0);
+  const staysCount =
+    pgReservationsArr.length > 0
+      ? pgReservationsArr.filter((r) => String(r['res_status'] ?? r['status'] ?? '').toUpperCase() === 'CHECKED_IN').length
+      : (deptSummary?.['activeStaysCount'] ?? state?.checkedInStays?.length ?? resortDb?.stays?.size ?? 0);
+  const foliosCount =
+    pgFoliosArr.length > 0
+      ? pgFoliosArr.length
+      : (deptSummary?.['openFoliosCount'] ?? state?.liveFolios?.size ?? resortDb?.folioWindows?.size ?? 0);
+  const posChecksCount = deptSummary?.['posChecksCount'] ?? state?.livePosChecks?.size ?? resortDb?.posChecks?.size ?? 0;
+  const hkTasksCount =
+    pgHkTasksArr.length > 0
+      ? pgHkTasksArr.length
+      : (deptSummary?.['hkTasksCount'] ?? resortDb?.hkTasks?.size ?? 0);
+  const spaAppointmentsCount =
+    deptSummary?.['spaAppointmentsCount'] ?? state?.liveBookedAppointments?.length ?? resortDb?.spaAppointments?.size ?? 0;
+  const senetNotesCount =
+    deptSummary?.['senetNotesCount'] ?? state?.liveSenetNotes?.size ?? resortDb?.senetNotes?.size ?? 0;
+  const outboxCount =
+    pgOutboundArr.length > 0
+      ? pgOutboundArr.length
+      : (deptSummary?.['outboxEventsCount'] ?? state?.liveOutboxItems?.length ?? resortDb?.outboxEvents?.length ?? 0);
 
   // Recent live mutated records:
   // 1. liveReservations
@@ -2275,10 +2303,13 @@ const CanonicalScreenFooter: FC<{
   departmentNumber: number;
   screenCode: string;
   liveState?: PortalLiveStateViewModel | undefined;
-}> = ({ departmentNumber, screenCode, liveState: _liveState }) => (
+}> = ({ departmentNumber, screenCode, liveState }) => (
   <footer className="screen-footer mt-4 pt-3 border-t border-slate-800 space-y-3">
     <Dept17To20InteractiveWorkbench departmentNumber={departmentNumber} screenCode={screenCode} />
-    <PrimaryLiveDomainGridDept17To20 screenCode={screenCode} />
+    <PrimaryLiveDomainGridDept17To20
+      screenCode={screenCode}
+      liveState={liveState ?? activeDept17To20LiveState}
+    />
   </footer>
 );
 
@@ -2384,7 +2415,7 @@ export const Hr03APayrollPuantajAndLogoExportScreen: FC = () => {
           <button type="button" className="btn btn-secondary px-3 py-1.5 text-xs font-semibold rounded bg-slate-700 hover:bg-slate-600 text-slate-200" data-action="dept-action-mikro-v16-json-bridge">
             Mikro V16 JSON Bridge
           </button>
-          <button type="button" className="px-3 py-1.5 text-xs font-semibold rounded btn btn-primary text-slate-100" data-action="dept-action-lock-november-puantaj">
+          <button type="button" className="px-3 py-1.5 text-xs font-semibold rounded btn btn-primary text-slate-100" data-action="dept-action-lock-monthly-puantaj">
             Lock Monthly Puantaj
           </button>
         </div>
@@ -4277,21 +4308,7 @@ export function renderDept17To20Screen(
     const headerChild = baseVNode.children[0];
     const hasFooter = baseVNode.children.length >= 2;
     const footerChild = hasFooter ? baseVNode.children[baseVNode.children.length - 1] : null;
-    const middleChildren = hasFooter
-      ? baseVNode.children.slice(1, -1)
-      : baseVNode.children.slice(1);
     const livePgPanel = renderLivePgPanelForScreen(norm, liveState);
-    const referenceSpecDrawer = livePgPanel ? null : (
-      <details
-        className="dept-reference-spec-drawer mt-4 rounded border border-[#213B5E] bg-[#0A1628]/60 p-3"
-        data-testid="dept-reference-spec-drawer"
-      >
-        <summary className="cursor-pointer text-xs font-semibold text-[#7F92AD]">
-          Reference Templates &amp; Field Specifications ({norm})
-        </summary>
-        <div className="mt-3 space-y-4">{middleChildren}</div>
-      </details>
-    );
 
     return {
       ...baseVNode,
@@ -4299,7 +4316,7 @@ export function renderDept17To20Screen(
         ...baseVNode.props,
         'data-testid': `screen-${norm}`,
       },
-      children: [headerChild, livePgPanel, footerChild, referenceSpecDrawer].filter(Boolean),
+      children: [headerChild, livePgPanel, footerChild].filter(Boolean),
     };
   } finally {
     activeDept17To20LiveState = prevLiveState;

@@ -1538,8 +1538,14 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
               </button>
             </div>
             <div className="mrz-ocr-visual-strip font-mono text-xs p-2.5 rounded bg-slate-950 border border-slate-700 text-slate-200 mb-3">
-              <div>P&lt;TUR{guestName.replace(/\s+/g, '&lt;')}&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;</div>
-              <div>{documentMasked}4{nationality}8804125M3204124&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;06</div>
+              {documentMasked ? (
+                <div>
+                  <div>{`P<${(nationality || 'TUR').slice(0, 3).toUpperCase()}${guestName.toUpperCase().replace(/\s+/g, '<')}`}</div>
+                  <div>{`${documentMasked} · ${nationality || '—'} · DOB ${birthDateIso || '—'}`}</div>
+                </div>
+              ) : (
+                <div className="text-slate-400">Awaiting USB-HID Optical MRZ / Turkish TCKK Scan</div>
+              )}
             </div>
             <div className="mrz-grid">
               <div className="mrz-field">

@@ -75,23 +75,115 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
     payload: {},
   };
 
-  const liveRevision = synchronizer?.liveStateRevision ?? 1;
-  const businessDate = synchronizer?.state?.businessDate ?? todayIso;
-
-  // Functional KPI computation strictly from live synchronizer / PostgreSQL state
-  const liveUnitsArr = synchronizer?.state?.units
-    ? (Array.from(synchronizer.state.units.values()) as Array<Record<string, unknown>>)
+  const liveStateObj = (props.liveState && typeof props.liveState === 'object'
+    ? (props.liveState as Record<string, unknown>)
+    : null);
+  const pgTables = (liveStateObj?.['pgTables'] && typeof liveStateObj['pgTables'] === 'object'
+    ? (liveStateObj['pgTables'] as Record<string, readonly Record<string, unknown>[]>)
+    : null);
+  const pgReservations = Array.isArray(liveStateObj?.['pgReservations'])
+    ? (liveStateObj!['pgReservations'] as readonly Record<string, unknown>[])
     : [];
+  const pgFolioSummaries = Array.isArray(liveStateObj?.['folioSummaries'])
+    ? (liveStateObj!['folioSummaries'] as readonly Record<string, unknown>[])
+    : [];
+  const pgFolioEntries = Array.isArray(liveStateObj?.['folioEntries'])
+    ? (liveStateObj!['folioEntries'] as readonly Record<string, unknown>[])
+    : [];
+  const pgNightAuditState = (liveStateObj?.['nightAuditState'] && typeof liveStateObj['nightAuditState'] === 'object'
+    ? (liveStateObj['nightAuditState'] as { currentBusinessDate?: string; runs?: readonly Record<string, unknown>[] })
+    : null);
+  const pgAuditRuns = Array.isArray(pgNightAuditState?.runs) ? pgNightAuditState!.runs! : [];
+  const pgHkTasks = Array.isArray(liveStateObj?.['hkTasks'])
+    ? (liveStateObj!['hkTasks'] as readonly Record<string, unknown>[])
+    : [];
+  const pgCmmsOrders = Array.isArray(liveStateObj?.['cmmsWorkOrders'])
+    ? (liveStateObj!['cmmsWorkOrders'] as readonly Record<string, unknown>[])
+    : [];
+  const pgStaffUsers = Array.isArray(liveStateObj?.['staffUsers'])
+    ? (liveStateObj!['staffUsers'] as readonly Record<string, unknown>[])
+    : [];
+  const pgAuditEvents = Array.isArray(liveStateObj?.['auditEvents'])
+    ? (liveStateObj!['auditEvents'] as readonly Record<string, unknown>[])
+    : [];
+  const pgFolioInvoices = Array.isArray(liveStateObj?.['folioInvoices'])
+    ? (liveStateObj!['folioInvoices'] as readonly Record<string, unknown>[])
+    : [];
+  const pgOutboundMessages = Array.isArray(liveStateObj?.['outboundMessages'])
+    ? (liveStateObj!['outboundMessages'] as readonly Record<string, unknown>[])
+    : [];
+  const pgServiceTickets = Array.isArray(pgTables?.['service_ticket'])
+    ? pgTables!['service_ticket']!
+    : [];
+  const openTicketsCount = pgServiceTickets.filter((t) => {
+    const st = String(t['ticket_status'] ?? '').toUpperCase();
+    return st !== 'RESOLVED' && st !== 'CLOSED' && st !== 'CANCELLED';
+  }).length;
+  const escalatedTicketsCount = pgServiceTickets.filter((t) => {
+    const lvl = Number(t['escalation_level'] ?? 0);
+    const st = String(t['ticket_status'] ?? '').toUpperCase();
+    return lvl > 0 || st === 'ESCALATED';
+  }).length;
+  const lastLedgerTs =
+    pgFolioEntries.length > 0
+      ? String(pgFolioEntries[0]?.['occurred_at'] ?? pgFolioEntries[0]?.['business_date'] ?? '')
+      : '';
+  const lastAuditClosedDate =
+    pgAuditRuns.length > 0
+      ? String(pgAuditRuns[0]?.['business_date_closed'] ?? pgAuditRuns[0]?.['cutoff_partition_ts'] ?? '')
+      : '';
+  const pgTopologyUnits =
+    liveStateObj?.['facilityTopology'] &&
+    typeof liveStateObj['facilityTopology'] === 'object' &&
+    Array.isArray((liveStateObj['facilityTopology'] as Record<string, unknown>)['units'])
+      ? ((liveStateObj['facilityTopology'] as Record<string, unknown>)['units'] as readonly Record<string, unknown>[])
+      : [];
+  const hasLivePgTelemetry = Boolean(
+    liveStateObj &&
+      (pgTopologyUnits.length > 0 ||
+        pgReservations.length > 0 ||
+        pgFolioSummaries.length > 0 ||
+        pgFolioEntries.length > 0 ||
+        pgAuditRuns.length > 0 ||
+        pgServiceTickets.length > 0 ||
+        pgTables !== null ||
+        liveStateObj['managementFlash']),
+  );
+
+  const liveRevision =
+    typeof liveStateObj?.['liveStateRevision'] === 'number'
+      ? (liveStateObj['liveStateRevision'] as number)
+      : (synchronizer?.liveStateRevision ?? 1);
+  const businessDate =
+    (typeof pgNightAuditState?.currentBusinessDate === 'string' && pgNightAuditState.currentBusinessDate) ||
+    (typeof liveStateObj?.['businessDate'] === 'string' && (liveStateObj['businessDate'] as string)) ||
+    synchronizer?.state?.businessDate ||
+    todayIso;
+
+  // Functional KPI computation strictly from live PostgreSQL / synchronizer state
+  const liveUnitsArr =
+    pgTopologyUnits.length > 0
+      ? pgTopologyUnits
+      : synchronizer?.state?.units
+        ? (Array.from(synchronizer.state.units.values()) as Array<Record<string, unknown>>)
+        : [];
   const sellableUnits = Math.max(
     1,
-    liveUnitsArr.filter((u) => String(u['foOccupancyStatus'] ?? '') !== 'OUT_OF_ORDER').length,
+    liveUnitsArr.filter((u) => String(u['foOccupancyStatus'] ?? u['fo_occupancy_status'] ?? '') !== 'OUT_OF_ORDER').length,
   );
-  const occupiedUnits = liveUnitsArr.filter((u) => {
-    const st = String(u['foOccupancyStatus'] ?? '').toUpperCase();
-    return st === 'OCCUPIED' || st === 'OCCUPIED_STAYOVER' || st === 'CHECKED_IN';
-  }).length;
+  const occupiedUnits =
+    pgReservations.length > 0
+      ? pgReservations.filter((r) => String(r['res_status'] ?? r['status'] ?? '').toUpperCase() === 'CHECKED_IN').length
+      : liveUnitsArr.filter((u) => {
+          const st = String(u['foOccupancyStatus'] ?? u['fo_occupancy_status'] ?? '').toUpperCase();
+          return st === 'OCCUPIED' || st === 'OCCUPIED_STAYOVER' || st === 'CHECKED_IN';
+        }).length;
   let liveRoomRevTry = 0;
-  if (synchronizer?.state?.liveFolios) {
+  if (pgFolioEntries.length > 0) {
+    for (const entry of pgFolioEntries) {
+      liveRoomRevTry += parseFloat(String(entry['debit_amount_try'] ?? entry['gross_amount_try'] ?? '0')) || 0;
+    }
+  } else if (synchronizer?.state?.liveFolios) {
     for (const fol of synchronizer.state.liveFolios.values() as Iterable<Record<string, unknown>>) {
       const wins = Array.isArray(fol['windows']) ? (fol['windows'] as Array<Record<string, unknown>>) : [];
       for (const w of wins) {
@@ -101,19 +193,61 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
       }
     }
   }
+  const activeFoliosCount = pgFolioSummaries.length > 0 ? pgFolioSummaries.length : (synchronizer?.state?.liveFolios?.size ?? 0);
+  const activeReservationsCount =
+    pgReservations.length > 0 ? pgReservations.length : (synchronizer?.state?.liveReservations?.size ?? 0);
   const liveAdrTry = occupiedUnits > 0 ? liveRoomRevTry / occupiedUnits : 0;
   const liveRevParTry = liveUnitsArr.length > 0 ? liveRoomRevTry / sellableUnits : 0;
-  const liveOutboxCount = Array.isArray(synchronizer?.state?.liveOutboxItems)
-    ? synchronizer.state.liveOutboxItems.length
-    : 0;
-  const failedOutboxCount = Array.isArray(synchronizer?.state?.liveOutboxItems)
-    ? synchronizer.state.liveOutboxItems.filter((it: Record<string, unknown>) =>
-        String(it['status'] ?? '').toUpperCase().includes('FAIL'),
-      ).length
-    : 0;
+  const liveOutboxCount =
+    pgOutboundMessages.length > 0
+      ? pgOutboundMessages.length
+      : Array.isArray(synchronizer?.state?.liveOutboxItems)
+        ? synchronizer.state.liveOutboxItems.length
+        : 0;
+  const failedOutboxCount =
+    pgOutboundMessages.length > 0
+      ? pgOutboundMessages.filter((it) =>
+          String(it['delivery_status'] ?? it['status'] ?? '').toUpperCase().includes('FAIL'),
+        ).length
+      : Array.isArray(synchronizer?.state?.liveOutboxItems)
+        ? synchronizer.state.liveOutboxItems.filter((it: Record<string, unknown>) =>
+            String(it['status'] ?? '').toUpperCase().includes('FAIL'),
+          ).length
+        : 0;
   const liveParityPct =
     liveOutboxCount > 0 ? (((liveOutboxCount - failedOutboxCount) / liveOutboxCount) * 100).toFixed(1) : '100.0';
   void resortDb;
+
+  const formatWidgetTelemetry = (deptNo: number): string => {
+    if (!hasLivePgTelemetry) {
+      return `PG SYNC PENDING · Rev #${liveRevision}`;
+    }
+    switch (deptNo) {
+      case 1:
+        return `PG LIVE · ${pgAuditEvents.length} Audit Events · ${pgAuditRuns.length} Night Audits`;
+      case 2:
+      case 3:
+      case 4:
+        return `PG LIVE · ${activeReservationsCount} Reservations · ${occupiedUnits}/${liveUnitsArr.length} Units`;
+      case 5:
+      case 6:
+        return `PG LIVE · ${activeReservationsCount} Stays · ${openTicketsCount} Open Tickets (${escalatedTicketsCount} Esc)`;
+      case 7:
+        return `PG LIVE · ${pgHkTasks.length} HK Tasks · ${liveUnitsArr.length} Campus Units`;
+      case 8:
+        return `PG LIVE · ${pgCmmsOrders.length} CMMS Work Orders · ${openTicketsCount} Open Tickets`;
+      case 16:
+        return `PG LIVE · ${pgFolioEntries.length} Ledger Entries · ${pgFolioInvoices.length} Invoices`;
+      case 17:
+        return `PG LIVE · ${pgStaffUsers.length} Staff Accounts · Rev #${liveRevision}`;
+      case 19:
+        return `PG LIVE · ${pgAuditEvents.length} Security/Audit Events · ${escalatedTicketsCount} Escalated`;
+      case 20:
+        return `PG LIVE · ${pgOutboundMessages.length} Outbound Messages · ${liveParityPct}% Parity`;
+      default:
+        return `PG LIVE · ${activeFoliosCount} Folios · ${openTicketsCount} Open Tickets · Rev #${liveRevision}`;
+    }
+  };
 
   return (
     <div data-testid="exec-01b-god-view" className="god-view-container exec-screen">
@@ -139,7 +273,7 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
             <div className="kpi-box p-2.5 bg-slate-900 border border-slate-700 rounded">
               <span className="text-[11px] text-slate-400 block">FIN-02 Trial Balance</span>
               <strong className="text-sm font-mono text-slate-100">
-                {synchronizer?.state?.liveFolios?.size ?? 0} Active Folios · 0.00 TRY Variance
+                {activeFoliosCount} Active Folios · {pgFolioEntries.length} Ledger Entries
               </strong>
             </div>
             <div className="kpi-box p-2.5 bg-slate-900 border border-slate-700 rounded">
@@ -165,10 +299,19 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
                   BizDate: {businessDate}
                 </span>
                 <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                  Open Folios: {synchronizer?.state?.liveFolios?.size ?? 0}
+                  Open Folios: {activeFoliosCount}
                 </span>
                 <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                  Reservations: {synchronizer?.state?.liveReservations?.size ?? 0}
+                  Reservations: {activeReservationsCount}
+                </span>
+                <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                  Tickets: {openTicketsCount} Open / {escalatedTicketsCount} Escalated
+                </span>
+                <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                  Last Ledger: {lastLedgerTs ? lastLedgerTs.slice(0, 19) : 'None'}
+                </span>
+                <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                  Last Audit: {lastAuditClosedDate || 'None'}
                 </span>
               </div>
             </div>
@@ -184,7 +327,9 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
               <span className="banner-message">
                 {isPartitioned
                   ? `WAN PARTITION ACTIVE — Edge Campus Autonomy: ${leaseMin}m lease remaining (${pendingTx} outbox tx staged)`
-                  : 'CAMPUS WAN NORMAL — Real-Time ClickHouse 24.8 LTS Flight Recorder Synced (0 ms lag)'}
+                  : hasLivePgTelemetry
+                    ? `POSTGRESQL LIVE SYNC ACTIVE — BizDate ${businessDate} · ${pgFolioEntries.length} Ledger Entries · ${openTicketsCount} Open Tickets (${escalatedTicketsCount} Escalated) · Last Ledger: ${lastLedgerTs ? lastLedgerTs.slice(0, 19) : 'N/A'} · Last Audit: ${lastAuditClosedDate || 'N/A'}`
+                    : `POSTGRESQL SYNC READY — BizDate ${businessDate} · Rev #${liveRevision} · Awaiting Live Snapshot`}
               </span>
             </div>
           </div>
@@ -237,7 +382,7 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
               <p className="widget-desc">{w.description}</p>
               <div className="widget-live-telemetry">
                 <span className="telemetry-dot">● </span>
-                <span className="telemetry-value">STREAMING ACTIVE</span>
+                <span className="telemetry-value">{formatWidgetTelemetry(w.departmentNo)}</span>
               </div>
             </div>
           ))}

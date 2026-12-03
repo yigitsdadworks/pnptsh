@@ -24,7 +24,13 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { URL } from 'node:url';
 import { performance } from 'node:perf_hooks';
-import { h, Fragment, UI_ACTION_RPC_REGISTRY, type VNode, type FC } from '@panoptesh/ui';
+import {
+  h,
+  Fragment,
+  resolveUiActionTarget,
+  type VNode,
+  type FC,
+} from '@panoptesh/ui';
 import {
   SCREEN_CATALOGUE,
   REPORT_CATALOGUE,
@@ -769,17 +775,25 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
         <div data-testid="portal-hotkey-and-badge-bar" class="portal-hotkey-strip">
           <div class="hotkey-chips-row">
             <span class="hotkey-label">HOTKEYS:</span>
-            <span class="hotkey-chip"><kbd>F1</kbd> Guide</span>
-            <a href="/?screen=PMS-01" class="hotkey-chip"><kbd>F2</kbd> TapeChart</a>
-            <a href="/?screen=PMS-03" class="hotkey-chip"><kbd>F3</kbd> CheckIn</a>
-            <a href="/?screen=PMS-05" class="hotkey-chip"><kbd>F4</kbd> Folio</a>
-            <span class="hotkey-chip"><kbd>F5</kbd> Sync</span>
-            <a href="/?screen=OPS-01" class="hotkey-chip"><kbd>F6</kbd> Housekeeping</a>
-            <a href="/?screen=FNB-01" class="hotkey-chip"><kbd>F7</kbd> POS</a>
-            <a href="/?screen=FNB-02" class="hotkey-chip"><kbd>F8</kbd> KDS</a>
-            <a href="/?screen=PMS-10" class="hotkey-chip"><kbd>F9</kbd> NightAudit</a>
-            <span class="hotkey-chip"><kbd>F10</kbd> Search</span>
-            <a href="/?screen=EXEC-01B" class="hotkey-chip"><kbd>F11</kbd> GodView</a>
+            <button
+              type="button"
+              class="hotkey-chip"
+              data-action="open-shortcuts-help"
+              data-testid="hotkey-f1-help"
+              title="Open ERP Keyboard Shortcuts & Help Drawer (F1)"
+            >
+              <kbd>F1</kbd> Help
+            </button>
+            <a href="/?screen=PMS-01" class="hotkey-chip" data-testid="hotkey-f2"><kbd>F2</kbd> TapeChart</a>
+            <a href="/?screen=PMS-02-RES" class="hotkey-chip" data-testid="hotkey-f3"><kbd>F3</kbd> Reservations</a>
+            <a href="/?screen=PMS-03" class="hotkey-chip" data-testid="hotkey-f4"><kbd>F4</kbd> CheckIn</a>
+            <a href="/?screen=PMS-05" class="hotkey-chip" data-testid="hotkey-f5"><kbd>F5</kbd> Folio</a>
+            <a href="/?screen=OPS-01" class="hotkey-chip" data-testid="hotkey-f6"><kbd>F6</kbd> Housekeeping</a>
+            <a href="/?screen=OPS-05" class="hotkey-chip" data-testid="hotkey-f7"><kbd>F7</kbd> Engineering</a>
+            <a href="/?screen=PMS-15" class="hotkey-chip" data-testid="hotkey-f8"><kbd>F8</kbd> Tickets</a>
+            <a href="/?screen=PMS-10" class="hotkey-chip" data-testid="hotkey-f9"><kbd>F9</kbd> NightAudit</a>
+            <a href="/?screen=EXEC-01A" class="hotkey-chip" data-testid="hotkey-f10"><kbd>F10</kbd> Flash</a>
+            <a href="/?screen=EXEC-01B" class="hotkey-chip" data-testid="hotkey-f11"><kbd>F11</kbd> GodView</a>
             <button
               type="button"
               data-testid="portal-fast-badge-switch-btn"
@@ -2416,7 +2430,7 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
 <body>
   ${renderedBody}
   <script>
-    // Client-side keyboard shortcut (Cmd/Ctrl+K) to focus Omnibox & F12 for Fast Badge Switch
+    // Client-side keyboard shortcut (Cmd/Ctrl+K) to focus Omnibox (F1-F12 handled by hospitality-client-runtime.ts)
     window.addEventListener('keydown', function(e) {
       if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) {
         e.preventDefault();
@@ -2425,11 +2439,6 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
           input.focus();
           input.select();
         }
-      }
-      if (e.key === 'F12') {
-        e.preventDefault();
-        var badgeBtn = document.querySelector('button[data-testid="portal-fast-badge-switch-btn"]');
-        if (badgeBtn) badgeBtn.click();
       }
     });
 
@@ -5903,14 +5912,187 @@ export function createPanopteshPortalServer(
 
         let router: CanonicalDomainRouterKey;
         let procedure: string;
+        let registeredUiTarget: ReturnType<typeof resolveUiActionTarget>;
         try {
           const buttonActionKey =
             typeof payload['buttonAction'] === 'string' ? payload['buttonAction'].trim() : '';
-          const registeredUiTarget =
-            buttonActionKey &&
-            Object.prototype.hasOwnProperty.call(UI_ACTION_RPC_REGISTRY, buttonActionKey)
-              ? UI_ACTION_RPC_REGISTRY[buttonActionKey]
-              : undefined;
+          registeredUiTarget = buttonActionKey ? resolveUiActionTarget(buttonActionKey) : undefined;
+          if (registeredUiTarget?.defaultPayload) {
+            payload = {
+              ...registeredUiTarget.defaultPayload,
+              ...payload,
+            };
+          }
+          // Dedicated real RCI Spacebank deposit bridge when triggered via /api/screen-action
+          if (registeredUiTarget?.endpoint === '/api/superapp/rci-deposit') {
+            const rawDurationVal = payload['periodDurationDays'] ?? payload['periodDays'] ?? payload['days'];
+            const rawDuration =
+              rawDurationVal !== undefined ? parseInt(String(rawDurationVal), 10) : 15;
+            if (Number.isNaN(rawDuration) || rawDuration < 15) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'KMK_59_MIN_15_DAYS_VIOLATION',
+                  message:
+                    'Deeded Tapulu Devremülk period duration cannot be shorter than 15 days under Law 634 KMK Art. 59.',
+                }),
+              );
+              return;
+            }
+            const rciTenantId =
+              typeof payload['tenantId'] === 'string' && payload['tenantId'].trim()
+                ? payload['tenantId'].trim()
+                : 'default-tenant';
+            const rciTenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rciTenantId)
+              ? rciTenantId.toLowerCase()
+              : toDeterministicUuid('tenant', rciTenantId);
+            const deedId = String(
+              payload['deedId'] ?? payload['contractId'] ?? `DEED-RCI-${Date.now()}`,
+            ).trim();
+            const ownerId = String(payload['ownerId'] ?? payload['ownerName'] ?? proxyCtx.reqActor.id).trim();
+            const unitNumber = String(payload['unitNumber'] ?? payload['unit'] ?? '').trim();
+            const annualPeriodNumber = Math.max(
+              1,
+              parseInt(String(payload['annualPeriodNumber'] ?? payload['period'] ?? '10'), 10) || 10,
+            );
+            const pgDriver = getSharedPostgresPoolDriver();
+            await pgDriver.withTenantTransaction(rciTenantUuid, async (client) => {
+              const vknRes = await client.query<{ vkn_id: string }>(
+                'SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1',
+                [rciTenantUuid],
+              );
+              const unitRes = await client.query<{ unit_id: string }>(
+                'SELECT unit_id::text FROM public.physical_unit WHERE tenant_id = $1::uuid ORDER BY (unit_number = $2) DESC LIMIT 1',
+                [rciTenantUuid, unitNumber],
+              );
+              const profRes = await client.query<{ profile_id: string }>(
+                'SELECT profile_id::text FROM public.golden_profile WHERE tenant_id = $1::uuid LIMIT 1',
+                [rciTenantUuid],
+              );
+              if (vknRes.rows[0]?.vkn_id && unitRes.rows[0]?.unit_id && profRes.rows[0]?.profile_id) {
+                const contractNo = deedId.slice(0, 24);
+                const contractUuid = toDeterministicUuid(`ts_contract:${rciTenantUuid}`, deedId);
+                const tsRes = await client.query<{ ts_contract_id: string }>(
+                  `INSERT INTO public.timeshare_deed_contract (
+                     ts_contract_id, tenant_id, seller_vkn_id, contract_no, legal_regime, unit_id,
+                     annual_period_no, period_nights, buyer_profile_id, total_contract_price,
+                     signed_at, cooling_off_ends_at, contract_status
+                   ) VALUES (
+                     $1::uuid, $2::uuid, $3::uuid, $4, 'KMK_634_DEED_MIN_15D'::timeshare_legal_regime_enum,
+                     $5::uuid, $6, $7, $8::uuid, 0.00,
+                     NOW(), NOW() + interval '14 days', 'DEPOSITED_RCI'
+                   )
+                   ON CONFLICT (tenant_id, contract_no) DO UPDATE SET
+                     contract_status = 'DEPOSITED_RCI'
+                   RETURNING ts_contract_id::text`,
+                  [
+                    contractUuid,
+                    rciTenantUuid,
+                    vknRes.rows[0].vkn_id,
+                    contractNo,
+                    unitRes.rows[0].unit_id,
+                    annualPeriodNumber,
+                    rawDuration,
+                    profRes.rows[0].profile_id,
+                  ],
+                );
+                const resolvedContractUuid = tsRes.rows[0]?.ts_contract_id ?? contractUuid;
+                await client.query(
+                  `INSERT INTO public.ts_annual_usage_election (
+                     election_id, tenant_id, ts_contract_id, usage_year, election_path
+                   ) VALUES ($1::uuid, $2::uuid, $3::uuid, EXTRACT(YEAR FROM CURRENT_DATE)::int, 'RCI_SPACEBANK_DEPOSIT')
+                   ON CONFLICT (ts_contract_id, usage_year) DO UPDATE SET
+                     election_path = EXCLUDED.election_path`,
+                  [toDeterministicUuid(`ts_elec:${rciTenantUuid}`, deedId), rciTenantUuid, resolvedContractUuid],
+                );
+              }
+            });
+            const rciSync = getRouterStateSynchronizer(rciTenantId);
+            rciSync.state.liveDevremulkContracts.set(deedId, {
+              contractId: deedId,
+              deedId,
+              ownerId,
+              buyerName: ownerId,
+              unitId: unitNumber,
+              weekNo: annualPeriodNumber,
+              periodDurationDays: rawDuration,
+              rciSpacebankStatus: 'DEPOSITED_RCI',
+              contractStatus: 'DEPOSITED_RCI',
+            });
+            gateway.sseHub.publish('all', 'SUPERAPP_RCI_DEPOSIT', {
+              deedId,
+              ownerId,
+              unitNumber,
+              annualPeriodNumber,
+              periodDurationDays: rawDuration,
+              rciSpacebankStatus: 'DEPOSITED_RCI',
+              timestamp: new Date().toISOString(),
+            });
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: true,
+                deedId,
+                rciSpacebankStatus: 'DEPOSITED_RCI',
+                periodDurationDays: rawDuration,
+                legalBasis: 'LAW_634_KMK_ART_59',
+              }),
+            );
+            return;
+          }
+          // Dedicated Maker-Checker rejection handler (separated from approveMakerCheckerProposal)
+          if (
+            registeredUiTarget?.router === 'execGovernanceMakerChecker' &&
+            registeredUiTarget?.procedure === 'rejectMakerCheckerProposal'
+          ) {
+            const proposalId = String(payload['proposalId'] ?? payload['entityId'] ?? '').trim();
+            const requestedById = String(payload['requestedByActorId'] ?? '').trim();
+            const reviewerId = proxyCtx.reqActor.id;
+            if (requestedById && reviewerId === requestedById) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'MAKER_CHECKER_SELF_REVIEW_PROHIBITED',
+                  message: 'Requester cannot review their own proposal.',
+                }),
+              );
+              return;
+            }
+            const rejTenantId =
+              typeof payload['tenantId'] === 'string' && payload['tenantId'].trim()
+                ? payload['tenantId'].trim()
+                : 'default-tenant';
+            const rejSync = getRouterStateSynchronizer(rejTenantId);
+            if (proposalId && rejSync.state.liveMakerCheckerProposals.has(proposalId)) {
+              const existing = rejSync.state.liveMakerCheckerProposals.get(proposalId)!;
+              rejSync.state.liveMakerCheckerProposals.set(proposalId, {
+                ...existing,
+                status: 'REJECTED',
+                reviewedBy: reviewerId,
+                reviewedAtIso: new Date().toISOString(),
+              });
+            }
+            gateway.sseHub.publish('all', 'MAKER_CHECKER_REJECTED', {
+              proposalId,
+              decision: 'REJECTED',
+              status: 'REJECTED',
+              reviewedBy: reviewerId,
+              timestamp: new Date().toISOString(),
+            });
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: true,
+                proposalId,
+                decision: 'REJECTED',
+                status: 'REJECTED',
+                reviewedBy: reviewerId,
+              }),
+            );
+            return;
+          }
           const explicitRouter =
             typeof body?.router === 'string' ? body.router.trim() : '';
           const explicitProcedure =
@@ -6968,7 +7150,7 @@ export function createPanopteshPortalServer(
         return;
       }
 
-      // 8G-0. Real CSV / XLSX Report Export Download (/documents/report-export)
+      // 8G-0. Real PostgreSQL-Backed RFC-4180 CSV / Excel SpreadsheetML Report Export (/documents/report-export & /api/documents/report-export)
       if (pathname === '/documents/report-export' || pathname === '/api/documents/report-export') {
         const proxyCtx = await buildPortalGatewayProxyContextAsync(req);
         if (proxyCtx.errorStatus) {
@@ -6980,46 +7162,274 @@ export function createPanopteshPortalServer(
           return;
         }
         const format = String(parsedUrl.searchParams.get('format') ?? 'CSV').toUpperCase();
-        const reportCode = String(parsedUrl.searchParams.get('code') ?? 'RPT-01').toUpperCase().replace(/[^A-Z0-9-_]/g, '');
+        const reportType = String(parsedUrl.searchParams.get('reportType') ?? '').toUpperCase();
+        const screenIdParam = String(parsedUrl.searchParams.get('screenId') ?? '').toUpperCase();
+        const reportCode = String(
+          parsedUrl.searchParams.get('code') ?? screenIdParam ?? 'RPT-01',
+        )
+          .toUpperCase()
+          .replace(/[^A-Z0-9-_]/g, '');
         const reportTenantId = parsedUrl.searchParams.get('tenantId') || 'default-tenant';
-        const synchronizer = getRouterStateSynchronizer(reportTenantId);
-        const exportBizDate = synchronizer.state.businessDate || new Date().toISOString().slice(0, 10);
-        let roomsRev = Money.zero('TRY');
-        let fnbAndSpaRev = Money.zero('TRY');
-        let ftrClinicRev = Money.zero('TRY');
-        for (const item of synchronizer.state.livePostedLineItems) {
-          const dept = String(item['departmentCode'] ?? item['code'] ?? '').toUpperCase();
-          const amt = parseMoneyAmountSafe(item['grossTryString'] ?? item['amountTry'] ?? '0.00');
-          if (dept.includes('FTR') || dept.includes('CLINIC') || dept.includes('MEDICAL')) {
-            ftrClinicRev = ftrClinicRev.add(amt);
-          } else if (
-            dept.includes('FNB') ||
-            dept.includes('SPA') ||
-            dept.includes('MINIBAR') ||
-            dept.includes('POS') ||
-            dept.includes('RESTAURANT')
-          ) {
-            fnbAndSpaRev = fnbAndSpaRev.add(amt);
-          } else {
-            roomsRev = roomsRev.add(amt);
+
+        // If PDF format requested, delegate to statutory binary PDF generator
+        if (format === 'PDF') {
+          const gwRes = await gateway.handleRpcRequest({
+            method: 'GET',
+            path: `/documents/folio-invoice?type=NIGHT_AUDIT_PACK&tenantId=${encodeURIComponent(reportTenantId)}&code=${encodeURIComponent(reportCode)}`,
+            headers: proxyCtx.headers,
+          });
+          if (Buffer.isBuffer(gwRes.body) || gwRes.body instanceof Uint8Array) {
+            const pdfBuffer = Buffer.isBuffer(gwRes.body)
+              ? gwRes.body
+              : Buffer.from(gwRes.body as Uint8Array);
+            res.writeHead(gwRes.status, {
+              'Content-Type': 'application/pdf',
+              'Content-Disposition': `attachment; filename="panoptesh-${reportCode.toLowerCase()}.pdf"`,
+              'Cache-Control': 'no-cache',
+              'Content-Length': String(pdfBuffer.length),
+            });
+            res.end(pdfBuffer);
+            return;
           }
+          res.writeHead(gwRes.status, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(gwRes.body));
+          return;
         }
-        const isXlsx = format === 'XLSX';
-        const sep = isXlsx ? '\t' : ',';
-        const rows = [
-          ['ReportCode', 'BusinessDate', 'Tenant', 'SellerVKN', 'Metric', 'ValueTRY'].join(sep),
-          [reportCode, exportBizDate, reportTenantId, 'HOTEL_VKN', 'RoomsRevenue', roomsRev.amount.toFixed(2)].join(sep),
-          [reportCode, exportBizDate, reportTenantId, 'HOTEL_VKN', 'FnBAndSpaRevenue', fnbAndSpaRev.amount.toFixed(2)].join(sep),
-          [reportCode, exportBizDate, reportTenantId, 'CLINIC_VKN', 'FtrClinicRevenue_Code325', ftrClinicRev.amount.toFixed(2)].join(sep),
-        ].join('\n');
-        const ext = isXlsx ? 'xlsx' : 'csv';
-        const mime = isXlsx
-          ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-          : 'text/csv; charset=utf-8';
+
+        const tenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(reportTenantId)
+          ? reportTenantId.toLowerCase()
+          : toDeterministicUuid('tenant', reportTenantId);
+
+        const selectorHint = `${reportType} ${screenIdParam} ${reportCode}`;
+        const isNightAuditReport =
+          selectorHint.includes('NIGHT_AUDIT') ||
+          selectorHint.includes('PMS-10') ||
+          selectorHint.includes('AUDIT_RUN');
+        const isServiceTicketReport =
+          selectorHint.includes('TICKET') ||
+          selectorHint.includes('PMS-15') ||
+          selectorHint.includes('SLA') ||
+          selectorHint.includes('OPS-');
+
+        let columns: string[] = [];
+        let numericCols = new Set<string>();
+        let dataRows: Array<Record<string, unknown>> = [];
+        let sheetName = 'FolioLedger';
+
+        try {
+          const pgDriver = getSharedPostgresPoolDriver();
+          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            if (isNightAuditReport) {
+              sheetName = 'NightAuditRunLog';
+              columns = [
+                'audit_run_id',
+                'business_date_closed',
+                'cutoff_partition_ts',
+                'guest_ledger_balance',
+                'city_ledger_balance',
+                'deposit_ledger_balance',
+                'logo_mahsup_pushed',
+              ];
+              numericCols = new Set([
+                'guest_ledger_balance',
+                'city_ledger_balance',
+                'deposit_ledger_balance',
+              ]);
+              const q = await client.query<Record<string, unknown>>(
+                `SELECT audit_run_id::text,
+                        TO_CHAR(business_date_closed, 'YYYY-MM-DD') AS business_date_closed,
+                        cutoff_partition_ts::text,
+                        COALESCE(guest_ledger_balance, 0)::numeric(18,2)::text AS guest_ledger_balance,
+                        COALESCE(city_ledger_balance, 0)::numeric(18,2)::text AS city_ledger_balance,
+                        COALESCE(deposit_ledger_balance, 0)::numeric(18,2)::text AS deposit_ledger_balance,
+                        logo_mahsup_pushed::text
+                 FROM public.night_audit_run_log
+                 WHERE tenant_id = $1::uuid
+                 ORDER BY business_date_closed DESC
+                 LIMIT 500`,
+                [tenantUuid],
+              );
+              dataRows = q.rows;
+            } else if (isServiceTicketReport) {
+              sheetName = 'ServiceTickets';
+              columns = [
+                'ticket_no',
+                'business_date',
+                'inbound_channel',
+                'category_code',
+                'priority_code',
+                'ticket_status',
+                'escalation_level',
+                'origin_department_no',
+                'target_department_no',
+                'subject',
+                'sla_due_at',
+              ];
+              numericCols = new Set([
+                'escalation_level',
+                'origin_department_no',
+                'target_department_no',
+              ]);
+              const q = await client.query<Record<string, unknown>>(
+                `SELECT ticket_no,
+                        TO_CHAR(business_date, 'YYYY-MM-DD') AS business_date,
+                        inbound_channel,
+                        category_code,
+                        priority_code,
+                        ticket_status,
+                        escalation_level,
+                        origin_department_no,
+                        target_department_no,
+                        subject,
+                        sla_due_at::text
+                 FROM public.service_ticket
+                 WHERE tenant_id = $1::uuid
+                 ORDER BY business_date DESC, ticket_no DESC
+                 LIMIT 500`,
+                [tenantUuid],
+              );
+              dataRows = q.rows;
+            } else {
+              sheetName = 'FolioLedger';
+              columns = [
+                'entry_id',
+                'business_date',
+                'occurred_at',
+                'pnr_code',
+                'unit_number',
+                'entry_direction',
+                'trx_code',
+                'usali_schedule_code',
+                'logo_gl_account_code',
+                'net_amount_try',
+                'kdv_amount_try',
+                'konaklama_tax_amt_try',
+                'gross_amount_try',
+                'debit_amount_try',
+                'credit_amount_try',
+                'description',
+                'reference_no',
+              ];
+              numericCols = new Set([
+                'net_amount_try',
+                'kdv_amount_try',
+                'konaklama_tax_amt_try',
+                'gross_amount_try',
+                'debit_amount_try',
+                'credit_amount_try',
+              ]);
+              const q = await client.query<Record<string, unknown>>(
+                `SELECT le.entry_id::text,
+                        TO_CHAR(le.business_date, 'YYYY-MM-DD') AS business_date,
+                        le.occurred_at::text,
+                        COALESCE(r.pnr_code, '') AS pnr_code,
+                        COALESCE(u.unit_number, '') AS unit_number,
+                        TRIM(le.entry_direction) AS entry_direction,
+                        COALESCE(le.trx_code, '') AS trx_code,
+                        COALESCE(le.usali_schedule_code, '') AS usali_schedule_code,
+                        COALESCE(le.logo_gl_account_code, '') AS logo_gl_account_code,
+                        COALESCE(le.net_amount_try, 0)::numeric(18,2)::text AS net_amount_try,
+                        COALESCE(le.kdv_amount_try, 0)::numeric(18,2)::text AS kdv_amount_try,
+                        COALESCE(le.konaklama_tax_amt_try, 0)::numeric(18,2)::text AS konaklama_tax_amt_try,
+                        COALESCE(le.gross_amount_try, 0)::numeric(18,2)::text AS gross_amount_try,
+                        COALESCE(le.debit_amount_try, 0)::numeric(18,2)::text AS debit_amount_try,
+                        COALESCE(le.credit_amount_try, 0)::numeric(18,2)::text AS credit_amount_try,
+                        COALESCE(le.description, '') AS description,
+                        COALESCE(le.reference_no, '') AS reference_no
+                 FROM public.folio_ledger_entry le
+                 INNER JOIN public.folio_window fw ON fw.folio_window_id = le.folio_window_id
+                 LEFT JOIN public.reservation_master r ON r.reservation_id = fw.reservation_id
+                 LEFT JOIN public.physical_unit u ON u.unit_id = le.unit_id
+                 WHERE le.tenant_id = $1::uuid
+                 ORDER BY le.occurred_at DESC
+                 LIMIT 500`,
+                [tenantUuid],
+              );
+              dataRows = q.rows;
+            }
+          });
+        } catch (err) {
+          res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'POSTGRES_EXPORT_UNAVAILABLE',
+              message: err instanceof Error ? err.message : 'Unable to query live PostgreSQL for report export.',
+            }),
+          );
+          return;
+        }
+
+        const isExcel = format === 'XLSX' || format === 'EXCEL' || format === 'XLS';
+        if (isExcel) {
+          const escapeXml = (val: unknown): string =>
+            String(val ?? '')
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;')
+              .replace(/"/g, '&quot;')
+              .replace(/'/g, '&apos;');
+
+          const headerCells = columns
+            .map((col) => `<Cell><Data ss:Type="String">${escapeXml(col)}</Data></Cell>`)
+            .join('');
+          const bodyRowsXml = dataRows
+            .map((row) => {
+              const cells = columns
+                .map((col) => {
+                  const rawVal = row[col];
+                  const numVal = Number(rawVal);
+                  const isNum = numericCols.has(col) && rawVal !== null && rawVal !== '' && Number.isFinite(numVal);
+                  const cellType = isNum ? 'Number' : 'String';
+                  const cellContent = isNum ? String(numVal) : escapeXml(rawVal);
+                  return `<Cell><Data ss:Type="${cellType}">${cellContent}</Data></Cell>`;
+                })
+                .join('');
+              return `<Row>${cells}</Row>`;
+            })
+            .join('\n');
+
+          const spreadsheetMl = [
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            '<?mso-application progid="Excel.Sheet"?>',
+            '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">',
+            `<Worksheet ss:Name="${escapeXml(sheetName)}">`,
+            '<Table>',
+            `<Row>${headerCells}</Row>`,
+            bodyRowsXml,
+            '</Table>',
+            '</Worksheet>',
+            '</Workbook>',
+          ].join('\n');
+
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/vnd.ms-excel; charset=utf-8');
+          res.setHeader(
+            'Content-Disposition',
+            `attachment; filename="panoptesh-${reportCode.toLowerCase()}.xls"`,
+          );
+          res.end(spreadsheetMl);
+          return;
+        }
+
+        const escapeCsvCell = (val: unknown): string => {
+          const str = String(val ?? '');
+          if (/[",\r\n]/.test(str)) {
+            return `"${str.replace(/"/g, '""')}"`;
+          }
+          return str;
+        };
+        const csvLines = [
+          columns.map(escapeCsvCell).join(','),
+          ...dataRows.map((row) => columns.map((col) => escapeCsvCell(row[col])).join(',')),
+        ];
         res.statusCode = 200;
-        res.setHeader('Content-Type', mime);
-        res.setHeader('Content-Disposition', `attachment; filename="panoptesh-${reportCode.toLowerCase()}.${ext}"`);
-        res.end(rows);
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="panoptesh-${reportCode.toLowerCase()}.csv"`,
+        );
+        res.end(csvLines.join('\r\n') + '\r\n');
         return;
       }
 
@@ -7105,6 +7515,149 @@ export function createPanopteshPortalServer(
         return;
       }
 
+      // 8D-0. Embedded RCI Spacebank Deposit Bridge (Law 634 KMK Art. 59 >= 15 Days + PostgreSQL Persistence)
+      if (req.method === 'POST' && pathname === '/api/superapp/rci-deposit') {
+        const proxyCtx = await buildPortalGatewayProxyContextAsync(req);
+        if (proxyCtx.errorStatus) {
+          res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(proxyCtx.errorBody));
+          return;
+        }
+        const body = (await parseRequestBody(req)) as Record<string, unknown>;
+        const rawDurationVal = body['periodDurationDays'] ?? body['periodDays'] ?? body['days'];
+        const rawDuration =
+          rawDurationVal !== undefined ? parseInt(String(rawDurationVal), 10) : 15;
+        if (Number.isNaN(rawDuration) || rawDuration < 15) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'KMK_59_MIN_15_DAYS_VIOLATION',
+              message:
+                'Deeded Tapulu Devremülk period duration cannot be shorter than 15 days under Law 634 KMK Art. 59. Minimum 15 days required for RCI Spacebank deposit.',
+            }),
+          );
+          return;
+        }
+        const tenantId =
+          typeof body['tenantId'] === 'string' && body['tenantId'].trim()
+            ? body['tenantId'].trim()
+            : 'default-tenant';
+        const tenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
+          ? tenantId.toLowerCase()
+          : toDeterministicUuid('tenant', tenantId);
+        const deedId = String(body['deedId'] ?? body['contractId'] ?? `DEED-RCI-${Date.now()}`).trim();
+        const ownerId = String(body['ownerId'] ?? body['ownerName'] ?? proxyCtx.reqActor.id).trim();
+        const unitNumber = String(body['unitNumber'] ?? body['unit'] ?? '').trim();
+        const annualPeriodNumber = Math.max(
+          1,
+          parseInt(String(body['annualPeriodNumber'] ?? body['period'] ?? '10'), 10) || 10,
+        );
+
+        try {
+          const pgDriver = getSharedPostgresPoolDriver();
+          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const vknRes = await client.query<{ vkn_id: string }>(
+              'SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1',
+              [tenantUuid],
+            );
+            const unitRes = await client.query<{ unit_id: string }>(
+              'SELECT unit_id::text FROM public.physical_unit WHERE tenant_id = $1::uuid ORDER BY (unit_number = $2) DESC LIMIT 1',
+              [tenantUuid, unitNumber],
+            );
+            const profRes = await client.query<{ profile_id: string }>(
+              'SELECT profile_id::text FROM public.golden_profile WHERE tenant_id = $1::uuid LIMIT 1',
+              [tenantUuid],
+            );
+            if (vknRes.rows[0]?.vkn_id && unitRes.rows[0]?.unit_id && profRes.rows[0]?.profile_id) {
+              const contractNo = deedId.slice(0, 24);
+              const contractUuid = toDeterministicUuid(`ts_contract:${tenantUuid}`, deedId);
+              const tsRes = await client.query<{ ts_contract_id: string }>(
+                `INSERT INTO public.timeshare_deed_contract (
+                   ts_contract_id, tenant_id, seller_vkn_id, contract_no, legal_regime, unit_id,
+                   annual_period_no, period_nights, buyer_profile_id, total_contract_price,
+                   signed_at, cooling_off_ends_at, contract_status
+                 ) VALUES (
+                   $1::uuid, $2::uuid, $3::uuid, $4, 'KMK_634_DEED_MIN_15D'::timeshare_legal_regime_enum,
+                   $5::uuid, $6, $7, $8::uuid, 0.00,
+                   NOW(), NOW() + interval '14 days', 'DEPOSITED_RCI'
+                 )
+                 ON CONFLICT (tenant_id, contract_no) DO UPDATE SET
+                   contract_status = 'DEPOSITED_RCI'
+                 RETURNING ts_contract_id::text`,
+                [
+                  contractUuid,
+                  tenantUuid,
+                  vknRes.rows[0].vkn_id,
+                  contractNo,
+                  unitRes.rows[0].unit_id,
+                  annualPeriodNumber,
+                  rawDuration,
+                  profRes.rows[0].profile_id,
+                ],
+              );
+              const resolvedContractUuid = tsRes.rows[0]?.ts_contract_id ?? contractUuid;
+              await client.query(
+                `INSERT INTO public.ts_annual_usage_election (
+                   election_id, tenant_id, ts_contract_id, usage_year, election_path
+                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, EXTRACT(YEAR FROM CURRENT_DATE)::int, 'RCI_SPACEBANK_DEPOSIT')
+                 ON CONFLICT (ts_contract_id, usage_year) DO UPDATE SET
+                   election_path = EXCLUDED.election_path`,
+                [toDeterministicUuid(`ts_elec:${tenantUuid}`, deedId), tenantUuid, resolvedContractUuid],
+              );
+            }
+          });
+        } catch (err) {
+          res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'RCI_DEPOSIT_PERSISTENCE_FAILED',
+              message: err instanceof Error ? err.message : 'Failed to persist RCI Spacebank deposit.',
+            }),
+          );
+          return;
+        }
+
+        const rciSync = getRouterStateSynchronizer(tenantId);
+        rciSync.state.liveDevremulkContracts.set(deedId, {
+          contractId: deedId,
+          deedId,
+          ownerId,
+          buyerName: ownerId,
+          unitId: unitNumber,
+          weekNo: annualPeriodNumber,
+          periodDurationDays: rawDuration,
+          rciSpacebankStatus: 'DEPOSITED_RCI',
+          contractStatus: 'DEPOSITED_RCI',
+        });
+        gateway.sseHub.publish('all', 'SUPERAPP_RCI_DEPOSIT', {
+          deedId,
+          ownerId,
+          unitNumber,
+          annualPeriodNumber,
+          periodDurationDays: rawDuration,
+          rciSpacebankStatus: 'DEPOSITED_RCI',
+          timestamp: new Date().toISOString(),
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            deed: {
+              deedId,
+              ownerId,
+              unitNumber,
+              annualPeriodNumber,
+              periodDurationDays: rawDuration,
+              rciSpacebankStatus: 'DEPOSITED_RCI',
+            },
+            legalBasis: 'LAW_634_KMK_ART_59',
+          }),
+        );
+        return;
+      }
+
       // 8D. Embedded POS/KDS & SuperApp Action Bridges on :4100 (for FNB-01/02 & APP-01..06 rendered inside Enterprise Portal)
       if (
         req.method === 'POST' &&
@@ -7112,7 +7665,6 @@ export function createPanopteshPortalServer(
           pathname === '/api/kds/bump-ticket' ||
           pathname === '/api/superapp/mobile-checkin' ||
           pathname === '/api/superapp/book-thermal-bath' ||
-          pathname === '/api/superapp/rci-deposit' ||
           pathname === '/api/superapp/aidat-mahsup' ||
           pathname === '/api/superapp/assembly-vote' ||
           pathname === '/api/superapp/express-checkout')
@@ -7129,7 +7681,6 @@ export function createPanopteshPortalServer(
           '/api/kds/bump-ticket': { router: 'kitchenCourseKds', procedure: 'advanceCourseFiring' },
           '/api/superapp/mobile-checkin': { router: 'frontDeskCheckIn', procedure: 'executeFrontDeskCheckIn' },
           '/api/superapp/book-thermal-bath': { router: 'spaFiveDGrid', procedure: 'bookSpaTreatment' },
-          '/api/superapp/rci-deposit': { router: 'rentalPoolMahsup', procedure: 'executeAidatMahsupOffset' },
           '/api/superapp/aidat-mahsup': { router: 'rentalPoolMahsup', procedure: 'executeAidatMahsupOffset' },
           '/api/superapp/assembly-vote': { router: 'hoaAidatAndAssembly', procedure: 'castGeneralAssemblyArsaPayiVote' },
           '/api/superapp/express-checkout': { router: 'folioBilling', procedure: 'postFolioCharge' },
