@@ -9,6 +9,7 @@
 import { h, type VNode } from '@panoptesh/ui';
 import type { LiveScreenStateSnapshot } from '../live-workbench-hydrator.js';
 import { LivePgDomainTable, type ExternalAppLauncher } from './LivePgDomainTable.js';
+import { LiveServiceTicketWorkbench } from './LiveServiceTicketWorkbench.js';
 import { LiveOtaChannelManagerPanel } from './LiveOtaChannelManagerPanel.js';
 import {
   LiveRmsRateCalendarPanel,
@@ -269,7 +270,29 @@ export function renderLivePgPanelForScreen(
     );
   }
   return (
-    <div className="my-4">
+    <div className="my-4 space-y-4">
+      {norm === 'PMS-15' ? (
+        <LiveServiceTicketWorkbench
+          defaultInboundChannel="CALL_CENTER"
+          defaultCategoryCode="RESERVATION_INQUIRY"
+          defaultTargetDeptNo={3}
+          title="Call Center (CRO) Unified Ticket Intake & Cross-Department Forwarding (RBAC + RLS)"
+        />
+      ) : norm === 'OPS-00' ? (
+        <LiveServiceTicketWorkbench
+          defaultInboundChannel="FRONT_DESK"
+          defaultCategoryCode="GENERAL_SUPPORT"
+          defaultTargetDeptNo={5}
+          title="Cross-Department Communications & Live Service Ticket Inbox (RBAC + RLS)"
+        />
+      ) : norm === 'GX-01' || norm === 'GX-10' ? (
+        <LiveServiceTicketWorkbench
+          defaultInboundChannel="FRONT_DESK"
+          defaultCategoryCode={norm === 'GX-10' ? 'VIP_RECOVERY' : 'GENERAL_SUPPORT'}
+          defaultTargetDeptNo={6}
+          title="Guest Relations, Service Recovery & Inter-Departmental Ticket Dispatch (RBAC + RLS)"
+        />
+      ) : null}
       <LivePgDomainTable
         tableKey={binding.tableKey}
         liveState={liveState}

@@ -2712,6 +2712,146 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
         delBtn.disabled = false;
       }
     });
+
+    // Live Inter-Departmental Service Ticket Workbench Hydrator & Action Dispatcher
+    (function initServiceTicketWorkbenches() {
+      var boxes = document.querySelectorAll('[data-service-ticket-workbench="true"]');
+      if (!boxes || boxes.length === 0) return;
+
+      function escHtml(s) {
+        return String(s == null ? '' : s)
+          .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      }
+
+      async function loadWorkbench(box) {
+        var tbody = box.querySelector('[data-ticket-tbody="true"]');
+        var badge = box.querySelector('[data-ticket-actor-badge="true"]');
+        try {
+          var [tResp, kResp] = await Promise.all([
+            fetch('/api/tickets?limit=100'),
+            fetch('/api/tickets/kpi')
+          ]);
+          var tJson = await tResp.json().catch(function () { return {}; });
+          var kJson = await kResp.json().catch(function () { return {}; });
+          if (badge && tJson.actor) {
+            var tierLabel = tJson.actor.privilegeTier >= 40 ? 'EXEC' : tJson.actor.privilegeTier >= 30 ? 'DUTY MGR' : tJson.actor.privilegeTier >= 20 ? 'DEPT LEAD' : 'DEPT STAFF';
+            badge.textContent = 'Dept ' + tJson.actor.departmentNo + ' · ' + tierLabel + ' (Tier ' + tJson.actor.privilegeTier + ')';
+          }
+          var kpis = Array.isArray(kJson.kpis) ? kJson.kpis : [];
+          var sumBacklog = 0, sumEsc = 0, frtSum = 0, frtN = 0, mttrSum = 0, mttrN = 0, slaSum = 0, slaN = 0, bncSum = 0, bncN = 0;
+          kpis.forEach(function (k) {
+            sumBacklog += Number(k.active_backlog || 0);
+            sumEsc += Number(k.escalated_active || 0);
+            if (k.avg_frt_minutes != null) { frtSum += Number(k.avg_frt_minutes); frtN++; }
+            if (k.avg_mttr_minutes != null) { mttrSum += Number(k.avg_mttr_minutes); mttrN++; }
+            if (k.sla_compliance_pct != null) { slaSum += Number(k.sla_compliance_pct); slaN++; }
+            if (k.bounce_rate_pct != null) { bncSum += Number(k.bounce_rate_pct); bncN++; }
+          });
+          var setKpi = function (f, val) {
+            var el = box.querySelector('[data-kpi-field="' + f + '"]');
+            if (el) el.textContent = val;
+          };
+          setKpi('active_backlog', String(sumBacklog));
+          setKpi('escalated_active', String(sumEsc));
+          setKpi('avg_frt_minutes', frtN ? (frtSum / frtN).toFixed(1) + 'm' : '—');
+          setKpi('avg_mttr_minutes', mttrN ? (mttrSum / mttrN).toFixed(1) + 'm' : '—');
+          setKpi('sla_compliance_pct', slaN ? (slaSum / slaN).toFixed(1) + '%' : '—');
+          setKpi('bounce_rate_pct', bncN ? (bncSum / bncN).toFixed(1) + '%' : '—');
+
+          var rows = Array.isArray(tJson.tickets) ? tJson.tickets : [];
+          if (!tbody) return;
+          if (rows.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="7" class="px-3 py-5 text-center text-slate-400">0 visible tickets for your RBAC scope. Create a ticket above to route to a department.</td></tr>';
+            return;
+          }
+          tbody.innerHTML = rows.map(function (t) {
+            var escBadge = t.escalation_level > 0 ? ' <span class="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">L' + t.escalation_level + '</span>' : '';
+            var scopeBadge = t.visibility_scope === 'DEPT_LEAD_ONLY' ? 'bg-amber-100 text-amber-800' : t.visibility_scope === 'EXECUTIVE_CONFIDENTIAL' ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-700';
+            var callerLine = t.caller_name ? '<div class="text-[10px] text-slate-500">' + escHtml(t.caller_name) + (t.caller_phone_e164 ? ' · ' + escHtml(t.caller_phone_e164) : '') + '</div>' : '';
+            var canWork = t.ticket_status !== 'VERIFIED_CLOSED' && t.ticket_status !== 'CANCELLED';
+            var actions = canWork
+              ? '<button type="button" data-tkt-act="ack" data-tkt-id="' + escHtml(t.ticket_id) + '" class="mr-1 rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">Ack</button>'
+                + '<button type="button" data-tkt-act="transfer" data-tkt-id="' + escHtml(t.ticket_id) + '" class="mr-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">Forward</button>'
+                + '<button type="button" data-tkt-act="resolve" data-tkt-id="' + escHtml(t.ticket_id) + '" class="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">Resolve</button>'
+              : '<span class="text-[10px] text-slate-400">Closed</span>';
+            return '<tr class="hover:bg-slate-50">'
+              + '<td class="px-3 py-2 font-mono font-semibold">' + escHtml(t.ticket_no) + escBadge + '</td>'
+              + '<td class="px-3 py-2"><span class="font-semibold">' + escHtml(t.priority_code) + '</span><div class="text-[10px] text-slate-500">Bounces: ' + escHtml(t.transfer_count) + '</div></td>'
+              + '<td class="px-3 py-2">' + escHtml(t.inbound_channel) + '<div class="text-[10px] text-slate-500">' + escHtml(t.category_code) + '</div></td>'
+              + '<td class="px-3 py-2">Dept ' + escHtml(t.target_department_no) + '<div><span class="rounded px-1.5 py-0.5 text-[10px] font-semibold ' + scopeBadge + '">' + escHtml(t.visibility_scope) + '</span></div></td>'
+              + '<td class="px-3 py-2"><div class="font-semibold">' + escHtml(t.subject) + '</div>' + callerLine + '</td>'
+              + '<td class="px-3 py-2 font-mono text-[11px]">' + escHtml(t.ticket_status) + '</td>'
+              + '<td class="px-3 py-2 text-right whitespace-nowrap">' + actions + '</td>'
+              + '</tr>';
+          }).join('');
+        } catch (err) {
+          if (tbody) tbody.innerHTML = '<tr><td colspan="7" class="px-3 py-4 text-center text-rose-600">Failed to load tickets: ' + escHtml(err) + '</td></tr>';
+        }
+      }
+
+      boxes.forEach(function (box) {
+        loadWorkbench(box);
+        var refreshBtn = box.querySelector('[data-ticket-refresh-btn="true"]');
+        if (refreshBtn) refreshBtn.addEventListener('click', function () { loadWorkbench(box); });
+
+        var form = box.querySelector('[data-ticket-create-form="true"]');
+        if (form) {
+          form.addEventListener('submit', async function (ev) {
+            ev.preventDefault();
+            var fd = new FormData(form);
+            var payload = {};
+            fd.forEach(function (v, k) { if (v !== '') payload[k] = v; });
+            var resp = await fetch('/api/tickets', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+            var data = await resp.json().catch(function () { return {}; });
+            if (!resp.ok || !data.ok) {
+              alert('Ticket Error: ' + (data.message || data.error || resp.statusText));
+              return;
+            }
+            form.reset();
+            loadWorkbench(box);
+          });
+        }
+
+        box.addEventListener('click', async function (ev) {
+          var btn = ev.target && ev.target.closest ? ev.target.closest('button[data-tkt-act]') : null;
+          if (!btn) return;
+          var act = btn.getAttribute('data-tkt-act');
+          var id = btn.getAttribute('data-tkt-id');
+          if (!id) return;
+          if (act === 'ack') {
+            await fetch('/api/tickets/' + encodeURIComponent(id) + '/transition', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ targetStatus: 'ACKNOWLEDGED', claimSelf: true })
+            });
+            loadWorkbench(box);
+          } else if (act === 'resolve') {
+            var summary = window.prompt('Resolution summary:');
+            if (!summary) return;
+            await fetch('/api/tickets/' + encodeURIComponent(id) + '/transition', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ targetStatus: 'RESOLVED', resolutionSummary: summary })
+            });
+            loadWorkbench(box);
+          } else if (act === 'transfer') {
+            var deptStr = window.prompt('Forward to Target Department No (1-20, excl. 18):');
+            if (!deptStr) return;
+            var reason = window.prompt('Transfer reason code (e.g. WRONG_DEPT, TECHNICAL_REQUIRED, VIP_RECOVERY):', 'DEPT_ROUTING');
+            if (!reason) return;
+            var resp = await fetch('/api/tickets/' + encodeURIComponent(id) + '/transfer', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ targetDepartmentNo: Number(deptStr), transferReasonCode: reason })
+            });
+            var j = await resp.json().catch(function () { return {}; });
+            if (!resp.ok || !j.ok) alert('Transfer Error: ' + (j.message || j.error));
+            loadWorkbench(box);
+          }
+        });
+      });
+    })();
   </script>
   ${renderHospitalityClientScriptTag('web-enterprise')}
 </body>

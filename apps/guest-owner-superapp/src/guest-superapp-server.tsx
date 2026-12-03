@@ -39,6 +39,8 @@ import { compileStructuredPdf14Binary } from '@panoptesh/domain';
 import {
   LivePostgresWriteThroughAdapter,
   getSharedPostgresPoolDriver,
+  ServiceTicketRepository,
+  type TicketCategoryCode,
   ReservationLifecycleRepository,
   CoreFolioAndNightAuditRepository,
   RmsRateCalendarRepository,
@@ -2841,6 +2843,73 @@ export function createGuestOwnerSuperAppServer(
         } catch (err) {
           res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ ok: false, error: 'PG_STAY_ERROR', message: (err as Error).message }));
+          return;
+        }
+      }
+
+      // 3c. Guest / Owner Self-Service Support Tickets (/api/superapp/tickets) — Strict Guest-Only RLS
+      if (pathname === '/api/superapp/tickets') {
+        const driver = pgDriver ?? getSharedPostgresPoolDriver();
+        const ticketRepo = new ServiceTicketRepository(driver);
+        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const subjectId = guestTokenCheck.subjectId || ownerTokenCheck.subjectId || '';
+        const profRes = await driver.withTenantTransaction(tenantUuid, async (client) => {
+          if (subjectId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(subjectId)) {
+            const byId = await client.query<{ profile_id: string }>(`SELECT profile_id FROM public.golden_profile WHERE tenant_id = $1::uuid AND profile_id = $2::uuid LIMIT 1`, [tenantUuid, subjectId]);
+            if (byId.rows[0]) return byId.rows[0].profile_id;
+          }
+          const first = await client.query<{ profile_id: string }>(`SELECT profile_id FROM public.golden_profile WHERE tenant_id = $1::uuid ORDER BY profile_id ASC LIMIT 1`, [tenantUuid]);
+          return first.rows[0]?.profile_id ?? null;
+        });
+        if (!profRes) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'NO_GUEST_PROFILE_CONFIGURED' }));
+          return;
+        }
+        const guestActor = {
+          tenantId,
+          actorUserUuid: profRes,
+          actorRoleCode: 'GUEST_SUPERAPP',
+          actorKind: 'GUEST' as const,
+          departmentNo: 18,
+          privilegeTier: 0 as const,
+        };
+        try {
+          if (req.method === 'GET') {
+            const tickets = await ticketRepo.listTickets(guestActor, { limit: 50 });
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, tickets }));
+            return;
+          }
+          if (req.method === 'POST') {
+            const body = (await parseRequestBody(req)) as Record<string, unknown>;
+            const category = String(body['categoryCode'] || 'GENERAL_SUPPORT') as TicketCategoryCode;
+            const defaultDept =
+              category === 'REPAIR_CMMS' ? 8
+                : category === 'HOUSEKEEPING' ? 7
+                  : category === 'FNB_DISSATISFACTION' ? 9
+                    : category === 'SPA_MEDICAL' ? 11
+                      : category === 'DEVREMULK_SALES_LEAD' ? 15
+                        : category === 'BILLING_FINANCE_DISPUTE' ? 14
+                          : 6;
+            const ticket = await ticketRepo.createTicket(guestActor, {
+              inboundChannel: 'GUEST_SUPERAPP',
+              categoryCode: category,
+              priorityCode: 'NORMAL',
+              subject: String(body['subject'] || 'Guest Support Request'),
+              descriptionText: String(body['descriptionText'] || body['message'] || ''),
+              targetDepartmentNo: Number(body['targetDepartmentNo'] || defaultDept),
+              visibilityScope: category === 'FNB_DISSATISFACTION' ? 'DEPT_LEAD_ONLY' : 'DEPARTMENT_ALL',
+              isGuestVisible: true,
+              profileId: profRes,
+            });
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ticket }));
+            return;
+          }
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'SUPERAPP_TICKET_ERROR', message: (err as Error).message }));
           return;
         }
       }

@@ -36,7 +36,11 @@ import {
   getSharedPostgresPoolDriver,
   FacilityTopologyRepository,
   CorePmsOperationsRepository,
+  ServiceTicketRepository,
   toDeterministicUuid,
+  type TicketCategoryCode,
+  type TicketPriorityCode,
+  type TicketVisibilityScope,
   ensureSisterAppBaselineTx,
   loadPosKdsCanonicalStateAsync,
   insertBalancedFolioDoubleEntryTx,
@@ -1034,11 +1038,13 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         }
 
         const requiredActionKey =
-          pathname === '/api/pos/live-state' ||
-          pathname === '/api/pos/adisyon-pdf' ||
-          pathname === '/api/bridge/events'
-            ? 'FB_KDS_READ'
-            : 'FNB_ORDER_BILL';
+          pathname === '/api/pos/report-dissatisfaction'
+            ? 'SERVICE_TICKET_CREATE'
+            : pathname === '/api/pos/live-state' ||
+                pathname === '/api/pos/adisyon-pdf' ||
+                pathname === '/api/bridge/events'
+              ? 'FB_KDS_READ'
+              : 'FNB_ORDER_BILL';
         const abacDecision = can(authenticatedActor, requiredActionKey);
         if (!abacDecision.allowed) {
           res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -1116,6 +1122,55 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           'Cache-Control': 'no-cache',
         });
         res.end(JSON.stringify(store));
+        return;
+      }
+
+      // 3b. POS / Room Service Guest Dissatisfaction Escalation Ticket (DEPT_LEAD_ONLY -> Dept 9 / Dept 10)
+      if (pathname === '/api/pos/report-dissatisfaction' && method === 'POST') {
+        const body = (await parseRequestBody(req)) as Record<string, unknown>;
+        const driver = pgDriver ?? getSharedPostgresPoolDriver();
+        const ticketRepo = new ServiceTicketRepository(driver);
+        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const actorId = authenticatedActor?.id ?? 'pos_operator';
+        const actorRole = authenticatedActor?.roleCode ?? 'D09_RESTAURANT_CAPTAIN_WAITER';
+        const staffRes = await driver.withTenantTransaction(tenantUuid, async (client) => {
+          const found = await client.query<{ user_id: string; department_no: number; privilege_tier: number }>(
+            `SELECT user_id, department_no, privilege_tier FROM public.iam_staff_user WHERE tenant_id = $1::uuid AND (username = $2 OR user_id::text = $2) LIMIT 1`,
+            [tenantUuid, actorId],
+          );
+          if (found.rows[0]) return found.rows[0];
+          const ins = await client.query<{ user_id: string; department_no: number; privilege_tier: number }>(
+            `INSERT INTO public.iam_staff_user (tenant_id, username, full_name, role_code, department_no, privilege_tier, is_active)
+             VALUES ($1::uuid, $2, $2, $3, 9, 10, true)
+             ON CONFLICT (tenant_id, username) DO UPDATE SET role_code = EXCLUDED.role_code
+             RETURNING user_id, department_no, privilege_tier`,
+            [tenantUuid, actorId, actorRole],
+          );
+          return ins.rows[0]!;
+        });
+        const tier = (staffRes.privilege_tier === 40 || staffRes.privilege_tier === 30 || staffRes.privilege_tier === 20 ? staffRes.privilege_tier : 10) as 10 | 20 | 30 | 40;
+        const ticket = await ticketRepo.createTicket(
+          {
+            tenantId,
+            actorUserUuid: staffRes.user_id,
+            actorRoleCode: actorRole,
+            actorKind: 'STAFF',
+            departmentNo: staffRes.department_no || 9,
+            privilegeTier: tier,
+          },
+          {
+            inboundChannel: body['isRoomService'] ? 'ROOM_SERVICE' : 'RESTAURANT_POS',
+            callerName: typeof body['guestName'] === 'string' ? body['guestName'] : undefined,
+            categoryCode: (typeof body['categoryCode'] === 'string' ? body['categoryCode'] : 'FNB_DISSATISFACTION') as TicketCategoryCode,
+            priorityCode: (typeof body['priorityCode'] === 'string' ? body['priorityCode'] : 'HIGH') as TicketPriorityCode,
+            subject: String(body['subject'] || 'Restaurant / Room Service Dissatisfaction Report'),
+            descriptionText: String(body['descriptionText'] || body['notes'] || 'Guest dissatisfaction reported from POS'),
+            targetDepartmentNo: Number(body['targetDepartmentNo'] || 9),
+            visibilityScope: (typeof body['visibilityScope'] === 'string' ? body['visibilityScope'] : 'DEPT_LEAD_ONLY') as TicketVisibilityScope,
+          },
+        );
+        res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, ticket }));
         return;
       }
 

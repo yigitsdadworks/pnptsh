@@ -32,7 +32,9 @@ import {
   FacilityTopologyRepository,
   CoreHkAndCmmsRepository,
   CorePmsOperationsRepository,
+  ServiceTicketRepository,
   toDeterministicUuid,
+  type TicketStatus,
   ensureSisterAppBaselineTx,
   loadStaffPwaCanonicalStateAsync,
   insertBalancedFolioDoubleEntryTx,
@@ -1232,6 +1234,11 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
     actor: ActorContext,
     pathname: string,
   ): { allowed: boolean; reason: string; actionKey: string } => {
+    if (pathname === '/api/staff/tickets' || pathname.startsWith('/api/staff/tickets/')) {
+      const actionKey = pathname.includes('/transition') ? 'SERVICE_TICKET_CLAIM_AND_WORK' : 'SERVICE_TICKET_READ';
+      const res = can(actor, actionKey);
+      return { allowed: res.allowed, reason: res.reason, actionKey };
+    }
     if (pathname === '/api/staff/hk-room-status') {
       const res = can(actor, 'HK_STATUS_SET');
       return { allowed: res.allowed, reason: res.reason, actionKey: 'HK_STATUS_SET' };
@@ -1464,6 +1471,62 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         });
         res.end(JSON.stringify(store));
         return;
+      }
+
+      // 3a. RBAC+RLS-Scoped Staff Department Ticket Queue (/api/staff/tickets)
+      if (pathname === '/api/staff/tickets' || pathname.startsWith('/api/staff/tickets/')) {
+        const driver = pgDriver ?? getSharedPostgresPoolDriver();
+        const ticketRepo = new ServiceTicketRepository(driver);
+        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const actorId = authenticatedActor?.id ?? 'staff_operator';
+        const actorRole = authenticatedActor?.roleCode ?? 'D07_ROOM_ATTENDANT';
+        const staffRes = await driver.withTenantTransaction(tenantUuid, async (client) => {
+          const found = await client.query<{ user_id: string; department_no: number; privilege_tier: number }>(
+            `SELECT user_id, department_no, privilege_tier FROM public.iam_staff_user WHERE tenant_id = $1::uuid AND (username = $2 OR user_id::text = $2) LIMIT 1`,
+            [tenantUuid, actorId],
+          );
+          if (found.rows[0]) return found.rows[0];
+          const ins = await client.query<{ user_id: string; department_no: number; privilege_tier: number }>(
+            `INSERT INTO public.iam_staff_user (tenant_id, username, full_name, role_code, department_no, privilege_tier, is_active)
+             VALUES ($1::uuid, $2, $2, $3, 7, 10, true)
+             ON CONFLICT (tenant_id, username) DO UPDATE SET role_code = EXCLUDED.role_code
+             RETURNING user_id, department_no, privilege_tier`,
+            [tenantUuid, actorId, actorRole],
+          );
+          return ins.rows[0]!;
+        });
+        const tier = (staffRes.privilege_tier === 40 || staffRes.privilege_tier === 30 || staffRes.privilege_tier === 20 ? staffRes.privilege_tier : 10) as 10 | 20 | 30 | 40;
+        const tActor = {
+          tenantId,
+          actorUserUuid: staffRes.user_id,
+          actorRoleCode: actorRole,
+          actorKind: 'STAFF' as const,
+          departmentNo: staffRes.department_no || 7,
+          privilegeTier: tier,
+        };
+        const tParts = pathname.slice('/api/staff/tickets'.length).split('/').filter(Boolean);
+        if (method === 'GET' && tParts.length === 0) {
+          const tickets = await ticketRepo.listTickets(tActor, { status: 'ACTIVE', limit: 100 });
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true, actor: { departmentNo: tActor.departmentNo, privilegeTier: tActor.privilegeTier }, tickets }));
+          return;
+        }
+        if (method === 'POST' && tParts[0] && tParts[1] === 'transition') {
+          const body = (await parseRequestBody(req)) as Record<string, unknown>;
+          const updated = await ticketRepo.transitionStatus(tActor, decodeURIComponent(tParts[0]), {
+            targetStatus: String(body['targetStatus'] || 'ACKNOWLEDGED') as TicketStatus,
+            resolutionSummary: typeof body['resolutionSummary'] === 'string' ? body['resolutionSummary'] : undefined,
+            claimSelf: true,
+          });
+          if (!updated) {
+            res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'TICKET_NOT_FOUND_OR_FORBIDDEN' }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true, ticket: updated }));
+          return;
+        }
       }
 
       // 3b. Offline Outbox Replay & Sync API
