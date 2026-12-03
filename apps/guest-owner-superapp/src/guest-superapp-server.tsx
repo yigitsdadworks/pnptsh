@@ -898,7 +898,7 @@ export function renderGuestSuperAppDocumentHtml(options: {
               operatorFeeTry: Number(firstPayout.operator_mgmt_share_try || 0).toFixed(2),
               stopajWithholdingTry: Number(firstPayout.gvk_stopaj_amount_try || 0).toFixed(2),
               netPayoutTry: Number(firstPayout.net_bank_payout_try || 0).toFixed(2),
-              settlementStatus: 'SETTLED' as const,
+              settlementStatus: (Number(firstPayout.net_bank_payout_try || 0) > 0 ? 'SETTLED' : 'PENDING_AUDIT') as 'SETTLED' | 'PENDING_AUDIT',
             }
           : undefined;
 

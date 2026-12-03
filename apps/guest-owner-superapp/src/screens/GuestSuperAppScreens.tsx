@@ -99,7 +99,7 @@ export const DEFAULT_RENTAL_PAYOUT: DevremulkRentalPayoutSummary = {
   operatorFeeTry: '0.00',
   stopajWithholdingTry: '0.00',
   netPayoutTry: '0.00',
-  settlementStatus: 'PENDING_SETTLEMENT',
+  settlementStatus: 'PENDING_AUDIT',
 };
 
 // ============================================================================
