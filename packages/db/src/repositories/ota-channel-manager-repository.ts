@@ -48,6 +48,9 @@ export interface OtaAriPushResult {
   readonly endpointUrl: string;
   readonly pushedSeqNo: number;
   readonly pushedAtIso: string;
+  readonly outboxId: string;
+  readonly horizonStartDate: string;
+  readonly horizonDays: number;
   readonly mappedCategoryCount: number;
   readonly ariItems: readonly {
     readonly externalRoomCode: string;
@@ -55,6 +58,10 @@ export interface OtaAriPushResult {
     readonly internalCategoryCode: string;
     readonly availableUnits: number;
     readonly rateMultiplierPct: string;
+    readonly dailyAvailability: readonly {
+      readonly stayDate: string;
+      readonly availableUnits: number;
+    }[];
   }[];
 }
 
@@ -199,8 +206,14 @@ export class OtaChannelManagerRepository {
   public async pushAriInventoryUpdate(
     tenantId: string,
     channelId: string,
+    horizon?: {
+      readonly startDate?: string;
+      readonly days?: number;
+    },
   ): Promise<OtaAriPushResult> {
     const tenantUuid = normalizeTenantUuid(tenantId);
+    const horizonDays = Math.min(Math.max(1, Math.trunc(horizon?.days ?? 14)), 365);
+
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const connRes = await client.query<OtaConnectionRow>(
         `UPDATE public.channel_manager_connection
@@ -217,45 +230,154 @@ export class OtaChannelManagerRepository {
         throw new Error(`OTA_CHANNEL_NOT_FOUND: ${channelId}`);
       }
 
+      let horizonStartDate = horizon?.startDate?.trim() ?? '';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(horizonStartDate)) {
+        const bdRes = await client.query<{ bd: string }>(
+          `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
+           FROM public.resort_tenant_campus
+           WHERE tenant_id = $1::uuid`,
+          [tenantUuid],
+        );
+        horizonStartDate = bdRes.rows[0]?.bd ?? new Date().toISOString().slice(0, 10);
+      }
+
+      // Compute true per-date availability across the requested date horizon:
+      //   COUNT(physical_unit for category)
+      //   - OOO units (hk_condition_status = 'OUT_OF_ORDER' OR fo_occupancy_status IN ('OUT_OF_ORDER', 'OOO'))
+      //   - overlapping active reservation_master rows covering each stay_date
       const mapRes = await client.query<{
+        mapping_id: string;
         external_room_code: string;
         external_rate_code: string;
         category_code: string;
         rate_multiplier_pct: string;
+        stay_date: string;
         available_units: number;
       }>(
-        `SELECT m.external_room_code,
+        `WITH horizon_dates AS (
+           SELECT generate_series(
+             $3::date,
+             ($3::date + ($4::int - 1) * INTERVAL '1 day')::date,
+             INTERVAL '1 day'
+           )::date AS stay_date
+         )
+         SELECT m.mapping_id::text,
+                m.external_room_code,
                 m.external_rate_code,
                 u.category_code,
                 m.rate_multiplier_pct::text,
-                COALESCE((
-                  SELECT COUNT(*)::int
-                  FROM public.physical_unit pu
-                  WHERE pu.tenant_id = m.tenant_id
-                    AND pu.category_id = m.category_id
-                    AND pu.fo_occupancy_status = 'VACANT'
-                    AND pu.hk_condition_status <> 'OUT_OF_ORDER'
-                ), 0) AS available_units
+                TO_CHAR(d.stay_date, 'YYYY-MM-DD') AS stay_date,
+                GREATEST(
+                  0,
+                  COALESCE((
+                    SELECT COUNT(*)::int
+                    FROM public.physical_unit pu
+                    WHERE pu.tenant_id = m.tenant_id
+                      AND pu.category_id = m.category_id
+                      AND pu.hk_condition_status <> 'OUT_OF_ORDER'
+                      AND pu.fo_occupancy_status NOT IN ('OUT_OF_ORDER', 'OOO')
+                  ), 0)
+                  - COALESCE((
+                    SELECT COUNT(*)::int
+                    FROM public.reservation_master r
+                    WHERE r.tenant_id = m.tenant_id
+                      AND r.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'RESERVED', 'GUARANTEED')
+                      AND r.arrival_date <= d.stay_date
+                      AND r.departure_date > d.stay_date
+                      AND (
+                        r.booked_category_id = m.category_id
+                        OR EXISTS (
+                          SELECT 1
+                          FROM public.physical_unit pu2
+                          WHERE pu2.unit_id = r.assigned_unit_id
+                            AND pu2.category_id = m.category_id
+                        )
+                      )
+                  ), 0)
+                )::int AS available_units
          FROM public.channel_sku_mapping m
          INNER JOIN public.unit_category u ON u.category_id = m.category_id
-         WHERE m.tenant_id = $1::uuid AND m.channel_id = $2::uuid`,
-        [tenantUuid, channelId],
+         CROSS JOIN horizon_dates d
+         WHERE m.tenant_id = $1::uuid AND m.channel_id = $2::uuid
+         ORDER BY m.external_room_code ASC, m.external_rate_code ASC, d.stay_date ASC`,
+        [tenantUuid, channelId, horizonStartDate, horizonDays],
       );
 
-      const ariItems = mapRes.rows.map((r) => ({
-        externalRoomCode: r.external_room_code,
-        externalRateCode: r.external_rate_code,
-        internalCategoryCode: r.category_code,
-        availableUnits: r.available_units,
-        rateMultiplierPct: r.rate_multiplier_pct,
+      const grouped = new Map<
+        string,
+        {
+          externalRoomCode: string;
+          externalRateCode: string;
+          internalCategoryCode: string;
+          rateMultiplierPct: string;
+          dailyAvailability: { stayDate: string; availableUnits: number }[];
+        }
+      >();
+      for (const r of mapRes.rows) {
+        let entry = grouped.get(r.mapping_id);
+        if (!entry) {
+          entry = {
+            externalRoomCode: r.external_room_code,
+            externalRateCode: r.external_rate_code,
+            internalCategoryCode: r.category_code,
+            rateMultiplierPct: r.rate_multiplier_pct,
+            dailyAvailability: [],
+          };
+          grouped.set(r.mapping_id, entry);
+        }
+        entry.dailyAvailability.push({
+          stayDate: r.stay_date,
+          availableUnits: r.available_units,
+        });
+      }
+
+      const ariItems = Array.from(grouped.values()).map((g) => ({
+        externalRoomCode: g.externalRoomCode,
+        externalRateCode: g.externalRateCode,
+        internalCategoryCode: g.internalCategoryCode,
+        availableUnits: g.dailyAvailability[0]?.availableUnits ?? 0,
+        rateMultiplierPct: g.rateMultiplierPct,
+        dailyAvailability: g.dailyAvailability,
       }));
+
+      const pushedSeqNo = Number(conn.last_pushed_seq_no);
+      const pushedAtIso = conn.last_heartbeat_at ?? new Date().toISOString();
+      const outboxId = crypto.randomUUID();
+      const idempotencyKey = `ota_ari:${conn.channel_code}:${pushedSeqNo}:${horizonStartDate}:${horizonDays}d`;
+
+      await client.query(
+        `INSERT INTO public.integration_transactional_outbox (
+           outbox_id, tenant_id, target_system, idempotency_key, payload_jsonb, delivery_status
+         ) VALUES (
+           $1::uuid, $2::uuid, 'OTA_ARI', $3, $4::jsonb, 'PENDING'
+         )
+         ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+        [
+          outboxId,
+          tenantUuid,
+          idempotencyKey,
+          JSON.stringify({
+            channelId: conn.channel_id,
+            channelCode: conn.channel_code,
+            endpointUrl: conn.endpoint_url,
+            pushedSeqNo,
+            pushedAtIso,
+            horizonStartDate,
+            horizonDays,
+            ariItems,
+          }),
+        ],
+      );
 
       return {
         channelId: conn.channel_id,
         channelCode: conn.channel_code,
         endpointUrl: conn.endpoint_url,
-        pushedSeqNo: Number(conn.last_pushed_seq_no),
-        pushedAtIso: conn.last_heartbeat_at ?? new Date().toISOString(),
+        pushedSeqNo,
+        pushedAtIso,
+        outboxId,
+        horizonStartDate,
+        horizonDays,
         mappedCategoryCount: ariItems.length,
         ariItems,
       };

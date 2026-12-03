@@ -8228,10 +8228,71 @@ export function createPanopteshPortalServer(
             return;
           }
           if (req.method === 'POST' && subpath === 'messages/outbox/dispatch') {
-            const summary = await getExternalIntegrationHubRepo().dispatchPendingOutboxBatch(tenantId);
+            const webhookEndpoint = (
+              process.env['PANOPTESH_OUTBOX_WEBHOOK_URL'] ||
+              process.env['OUTBOX_WEBHOOK_URL'] ||
+              process.env['MESSAGE_TRANSPORT_WEBHOOK_URL'] ||
+              ''
+            ).trim();
+            const webhookBearerToken = (
+              process.env['PANOPTESH_OUTBOX_WEBHOOK_TOKEN'] ||
+              process.env['OUTBOX_WEBHOOK_TOKEN'] ||
+              ''
+            ).trim();
+            const httpTransport = webhookEndpoint
+              ? {
+                  async send(msg: {
+                    readonly messageId: string;
+                    readonly channelType: string;
+                    readonly recipientEmail: string | null;
+                    readonly recipientPhone: string | null;
+                    readonly subject: string;
+                    readonly body: string;
+                  }) {
+                    try {
+                      const resp = await fetch(webhookEndpoint, {
+                        method: 'POST',
+                        headers: {
+                          'Content-Type': 'application/json',
+                          ...(webhookBearerToken
+                            ? { Authorization: `Bearer ${webhookBearerToken}` }
+                            : {}),
+                        },
+                        body: JSON.stringify({ tenantId, ...msg }),
+                      });
+                      if (!resp.ok) {
+                        return { ok: false, error: `HTTP_${resp.status}` };
+                      }
+                      const respBody = (await resp.json().catch(() => ({}))) as {
+                        providerRef?: string;
+                        id?: string;
+                      };
+                      return {
+                        ok: true,
+                        providerRef: respBody.providerRef ?? respBody.id ?? msg.messageId,
+                      };
+                    } catch (err) {
+                      return {
+                        ok: false,
+                        error: err instanceof Error ? err.message : String(err),
+                      };
+                    }
+                  },
+                }
+              : undefined;
+            const summary = await getExternalIntegrationHubRepo().dispatchPendingOutboxBatch(
+              tenantId,
+              httpTransport,
+            );
             await refreshLivePgSnapshot(tenantId);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: true, ...summary }));
+            res.end(
+              JSON.stringify({
+                ok: true,
+                ...summary,
+                transportMode: httpTransport ? 'HTTP_WEBHOOK' : 'PENDING_EXTERNAL_TRANSPORT',
+              }),
+            );
             return;
           }
           if (req.method === 'GET' && subpath === 'integrations/credentials') {

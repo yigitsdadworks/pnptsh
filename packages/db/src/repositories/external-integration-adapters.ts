@@ -84,12 +84,19 @@ function normalizeTenantUuid(tenantId: string): string {
 }
 
 function deriveAes256Key(kekOverride?: string): Buffer {
-  const rawKek =
-    kekOverride ||
-    process.env['PANOPTES_PCI_VAULT_KEK'] ||
-    process.env['PANOPTESH_SESSION_HMAC_SECRET'] ||
-    'panoptesh-dev-local-kek-do-not-use-in-prod';
-  return crypto.createHash('sha256').update(rawKek, 'utf8').digest();
+  const configuredKek = kekOverride || process.env['PANOPTES_PCI_VAULT_KEK'];
+  if (configuredKek && configuredKek.trim().length > 0) {
+    return crypto.createHash('sha256').update(configuredKek, 'utf8').digest();
+  }
+  if (process.env['NODE_ENV'] === 'production') {
+    throw new Error(
+      'PANOPTES_PCI_VAULT_KEK_REQUIRED: PANOPTES_PCI_VAULT_KEK must be configured when NODE_ENV=production.',
+    );
+  }
+  // Dev/test-only fallback explicitly gated on NODE_ENV !== 'production'
+  const devFallback =
+    process.env['PANOPTESH_SESSION_HMAC_SECRET'] || 'panoptesh-dev-local-kek-do-not-use-in-prod';
+  return crypto.createHash('sha256').update(devFallback, 'utf8').digest();
 }
 
 export function encryptIntegrationSecret(plaintext: string, kekOverride?: string): string {
@@ -518,13 +525,20 @@ export class ExternalIntegrationHubRepository {
   }
 
   /**
-   * Processes queued outbound guest messages using the supplied transport (or DRY_RUN_LOGGED when offline).
+   * Processes queued outbound guest messages using the supplied transport
+   * (or marks PENDING_EXTERNAL_TRANSPORT when no external transport is configured).
    */
   public async dispatchPendingOutboxBatch(
     tenantId: string,
     transport?: ExternalMessageTransport,
     limit = 25,
-  ): Promise<{ readonly processed: number; readonly sent: number; readonly dryRun: number; readonly failed: number }> {
+  ): Promise<{
+    readonly processed: number;
+    readonly sent: number;
+    readonly pendingExternalTransport: number;
+    readonly failed: number;
+    readonly state: 'DISPATCHED' | 'PENDING_EXTERNAL_TRANSPORT';
+  }> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const pending = await client.query<{
@@ -546,18 +560,18 @@ export class ExternalIntegrationHubRepository {
       );
 
       let sent = 0;
-      let dryRun = 0;
+      let pendingExternalTransport = 0;
       let failed = 0;
 
       for (const row of pending.rows) {
         if (!transport) {
           await client.query(
             `UPDATE public.outbound_iys_message_dispatch_log
-             SET delivery_status = 'DRY_RUN_LOGGED'
+             SET delivery_status = 'PENDING_EXTERNAL_TRANSPORT'
              WHERE tenant_id = $1::uuid AND message_id = $2::uuid`,
             [tenantUuid, row.message_id],
           );
-          dryRun += 1;
+          pendingExternalTransport += 1;
           continue;
         }
         const out = await transport.send({
@@ -578,7 +592,13 @@ export class ExternalIntegrationHubRepository {
         else failed += 1;
       }
 
-      return { processed: pending.rows.length, sent, dryRun, failed };
+      return {
+        processed: pending.rows.length,
+        sent,
+        pendingExternalTransport,
+        failed,
+        state: transport ? 'DISPATCHED' : 'PENDING_EXTERNAL_TRANSPORT',
+      };
     });
   }
 

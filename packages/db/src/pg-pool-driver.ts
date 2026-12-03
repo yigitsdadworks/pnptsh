@@ -112,6 +112,12 @@ export class PostgresPoolSqlDriver implements SqlQueryDriver, DatabaseQueryClien
       process.env['DATABASE_URL'] ??
       undefined;
 
+    if (!connectionString && process.env['NODE_ENV'] === 'production') {
+      throw new Error(
+        'DATABASE_URL_REQUIRED: DATABASE_URL must be explicitly set when NODE_ENV=production.',
+      );
+    }
+
     const defaultPoolMax = Number(process.env['PANOPTESH_PG_POOL_MAX'] ?? 6);
     const poolConfig: pg.PoolConfig = connectionString
       ? {

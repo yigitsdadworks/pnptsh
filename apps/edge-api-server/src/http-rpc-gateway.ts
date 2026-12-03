@@ -791,6 +791,33 @@ function resolveCopilotTenantUuid(tenantId: string): string {
   return UUID_PATTERN.test(tenantId) ? tenantId : toDeterministicUuid('tenant', tenantId);
 }
 
+async function resolveStatutoryKdvRateFromDb(
+  tenantId: string,
+  effectiveDate: string,
+): Promise<Decimal | null> {
+  const tenantUuid = resolveCopilotTenantUuid(tenantId);
+  const driver = getSharedPostgresPoolDriver();
+  return driver.withTenantTransaction(tenantUuid, async (client) => {
+    const res = await client.query<{ rate_percent: string }>(
+      `SELECT rate_percent::text
+       FROM public.statutory_tax_rate_schedule
+       WHERE tenant_id = $1::uuid
+         AND (UPPER(tax_type_code) LIKE '%KDV%' OR UPPER(tax_type_code) LIKE '%VAT%')
+         AND effective_from <= $2::date
+         AND (effective_to IS NULL OR effective_to >= $2::date)
+       ORDER BY effective_from DESC
+       LIMIT 1`,
+      [tenantUuid, effectiveDate],
+    );
+    const raw = res.rows[0]?.rate_percent;
+    if (raw === undefined || raw === null) return null;
+    const pct = Number(raw);
+    if (!Number.isFinite(pct) || pct < 0) return null;
+    // statutory_tax_rate_schedule stores percentage (e.g. 10.0000 -> 0.10)
+    return new Decimal(pct > 1 ? (pct / 100).toFixed(4) : pct.toFixed(4));
+  });
+}
+
 function resolveCopilotVknUuids(allowedVknIds: readonly string[]): string[] {
   const expanded = allowedVknIds.includes('*')
     ? ['TENANT_DEFAULT_VKN', 'TENANT_VKN_02', 'TENANT_VKN_03', 'TENANT_VKN_04']
@@ -4470,11 +4497,27 @@ export class EdgeHttpRpcGateway {
           return baseContractRate;
         });
 
+        const kdvRateForQuote =
+          body['kdvRate'] !== undefined && body['kdvRate'] !== null && String(body['kdvRate']).trim() !== ''
+            ? new Decimal(String(body['kdvRate']))
+            : await resolveStatutoryKdvRateFromDb(effectiveTenantId, checkInDate);
+        if (!kdvRateForQuote) {
+          return {
+            status: 422,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'STATUTORY_KDV_RATE_NOT_CONFIGURED',
+              message: `No active KDV rate found in public.statutory_tax_rate_schedule for ${checkInDate}, and no explicit kdvRate was provided.`,
+            },
+          };
+        }
+
         const waterfall = computeEightStepHospitalityWaterfall({
           baseContractRate,
           childSupplements,
           stayDate: checkInDate,
-          kdvRate: new Decimal('0.10'),
+          kdvRate: kdvRateForQuote,
         });
 
         let bookedReservationId: string | null = null;
@@ -4484,6 +4527,74 @@ export class EdgeHttpRpcGateway {
               ? body['reservationId'].trim()
               : `PNR-${Date.now().toString(36).slice(-6).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
 
+          // 1. Write to PostgreSQL FIRST — only mutate RAM & broadcast SSE after PG commit succeeds
+          let createdPgRes;
+          try {
+            const lifecycleRepo = new ReservationLifecycleRepository(getSharedPostgresPoolDriver());
+            createdPgRes = await lifecycleRepo.createReservation(effectiveTenantId, {
+              pnrCode: bookedReservationId,
+              guest: {
+                firstName: guestFirstName || guestName.split(' ')[0] || guestName,
+                lastName: guestLastName || guestName.split(' ').slice(1).join(' ') || 'Guest',
+                citizenshipCountry,
+                tcknOrPassport: tcknOrPassport || null,
+                mobilePhoneE164: guestPhone || null,
+                emailAddress: guestEmail || null,
+                birthDate: guestBirthDate || null,
+              },
+              unitNumber: recommendedUnitId,
+              categoryId: dbPricing.categoryId ?? null,
+              ratePlanId: dbPricing.ratePlanId ?? null,
+              channelSourceCode: typeof body['channelSourceCode'] === 'string' ? body['channelSourceCode'] : 'DIRECT_PMS',
+              arrivalDate: checkInDate,
+              departureDate: checkOutDate,
+              adultCount: adults,
+              childAgesMonths,
+              boardBasisCode: typeof body['boardBasisCode'] === 'string' ? body['boardBasisCode'] : 'BB',
+              agreedTotalTry: Number(waterfall.step8GrossFolioTotal.amount.toFixed(2)),
+              ...(dbPricing.nightlyBreakdown ? { agreedNightlyBreakdown: dbPricing.nightlyBreakdown } : {}),
+              paymentGuaranteeMethod:
+                typeof body['paymentMethod'] === 'string'
+                  ? body['paymentMethod']
+                  : typeof body['paymentGuaranteeMethod'] === 'string'
+                    ? body['paymentGuaranteeMethod']
+                    : 'PAY_AT_HOTEL',
+              specialRequests: typeof body['specialRequests'] === 'string' ? body['specialRequests'] : null,
+              otaBookingRef: typeof body['otaBookingRef'] === 'string' ? body['otaBookingRef'] : null,
+            });
+          } catch (pgPersistErr) {
+            const mapped = mapPostgresErrorToHttpStatus(pgPersistErr);
+            return {
+              status: mapped.status,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                ok: false,
+                error: mapped.code,
+                message: mapped.message,
+              },
+            };
+          }
+
+          // Read real vip_loyalty_tier from golden_profile (never hardcode 'VIP_1')
+          let resolvedVipTier: string | undefined;
+          try {
+            const tenantUuidForProfile = resolveCopilotTenantUuid(effectiveTenantId);
+            const profRes = await getSharedPostgresPoolDriver().withTenantTransaction(
+              tenantUuidForProfile,
+              async (client) =>
+                client.query<{ vip_loyalty_tier: string | null }>(
+                  `SELECT vip_loyalty_tier FROM public.golden_profile
+                   WHERE tenant_id = $1::uuid AND profile_id = $2::uuid LIMIT 1`,
+                  [tenantUuidForProfile, createdPgRes.primary_profile_id],
+                ),
+            );
+            const dbTier = profRes.rows[0]?.vip_loyalty_tier?.trim();
+            if (dbTier) resolvedVipTier = dbTier;
+          } catch {
+            resolvedVipTier = undefined;
+          }
+
+          // 2. Only AFTER PostgreSQL commit succeeds, update RAM state & broadcast SSE
           const assignedUnitId = recommendedUnit?.unitId ?? `UNIT-STD-${recommendedUnitId}`;
           const newResRecord: Record<string, unknown> = {
             reservationId: bookedReservationId,
@@ -4515,6 +4626,7 @@ export class EdgeHttpRpcGateway {
             rateTry: waterfall.step8GrossFolioTotal.amount.toFixed(2),
             agreedNightlyRateTryString: nightlyBaseRate.amount.toFixed(2),
             netAccommodationAmount: waterfall.step5NetAccommodationBase.amount.toFixed(2),
+            ...(resolvedVipTier ? { vipTier: resolvedVipTier } : {}),
             status: 'CONFIRMED',
             reservationStatus: 'CONFIRMED',
             createdAt: new Date().toISOString(),
@@ -4528,7 +4640,7 @@ export class EdgeHttpRpcGateway {
             unitNumber: recommendedUnitId,
             checkInDate,
             checkOutDate,
-            vipTier: 'VIP_1',
+            ...(resolvedVipTier ? { vipTier: resolvedVipTier } : {}),
             hkConditionStatus: 'INSPECTED',
             kbsStagingStatus: 'READY_TO_STAGE',
             regCardSigned: true,
@@ -4549,78 +4661,42 @@ export class EdgeHttpRpcGateway {
             checkOutDate,
             liveStateRevision: synchronizer.liveStateRevision,
           });
-          // Persist directly into canonical PostgreSQL golden_profile & reservation_master FIRST
-          try {
-            const lifecycleRepo = new ReservationLifecycleRepository(getSharedPostgresPoolDriver());
-            const createdPgRes = await lifecycleRepo.createReservation(effectiveTenantId, {
-              pnrCode: bookedReservationId,
-              guest: {
-                firstName: guestFirstName || guestName.split(' ')[0] || guestName,
-                lastName: guestLastName || guestName.split(' ').slice(1).join(' ') || 'Guest',
-                citizenshipCountry,
-                tcknOrPassport: tcknOrPassport || null,
-                mobilePhoneE164: guestPhone || null,
-                emailAddress: guestEmail || null,
-                birthDate: guestBirthDate || null,
+
+          await opsRepoForQuote
+            .enqueueTemplateMessage(effectiveTenantId, {
+              recipientProfileId: createdPgRes.primary_profile_id,
+              templateCode: 'RESERVATION_CONFIRM',
+              localeCode: citizenshipCountry === 'TR' ? 'tr' : 'en',
+              channelType: 'EMAIL',
+              originScreenCode: 'PMS-01',
+              variables: {
+                pnr: createdPgRes.pnr_code,
+                guest_name: `${createdPgRes.guest_first_name} ${createdPgRes.guest_last_name}`.trim(),
+                arrival_date: createdPgRes.arrival_date,
+                departure_date: createdPgRes.departure_date,
+                unit_number: createdPgRes.unit_number ?? recommendedUnitId,
+                total_try: createdPgRes.agreed_total_try ?? waterfall.step8GrossFolioTotal.amount.toFixed(2),
               },
-              unitNumber: recommendedUnitId,
-              categoryId: dbPricing.categoryId ?? null,
-              ratePlanId: dbPricing.ratePlanId ?? null,
-              channelSourceCode: typeof body['channelSourceCode'] === 'string' ? body['channelSourceCode'] : 'DIRECT_PMS',
-              arrivalDate: checkInDate,
-              departureDate: checkOutDate,
-              adultCount: adults,
-              childAgesMonths,
-              boardBasisCode: typeof body['boardBasisCode'] === 'string' ? body['boardBasisCode'] : 'BB',
-              agreedTotalTry: Number(waterfall.step8GrossFolioTotal.amount.toFixed(2)),
-              agreedNightlyBreakdown: dbPricing.nightlyBreakdown,
-              paymentGuaranteeMethod:
-                typeof body['paymentMethod'] === 'string'
-                  ? body['paymentMethod']
-                  : typeof body['paymentGuaranteeMethod'] === 'string'
-                    ? body['paymentGuaranteeMethod']
-                    : 'PAY_AT_HOTEL',
-              specialRequests: typeof body['specialRequests'] === 'string' ? body['specialRequests'] : null,
-              otaBookingRef: typeof body['otaBookingRef'] === 'string' ? body['otaBookingRef'] : null,
-            });
-            await opsRepoForQuote
-              .enqueueTemplateMessage(effectiveTenantId, {
-                recipientProfileId: createdPgRes.primary_profile_id,
-                templateCode: 'RESERVATION_CONFIRM',
-                localeCode: citizenshipCountry === 'TR' ? 'tr' : 'en',
-                channelType: 'EMAIL',
-                originScreenCode: 'PMS-01',
-                variables: {
-                  pnr: createdPgRes.pnr_code,
-                  guest_name: `${createdPgRes.guest_first_name} ${createdPgRes.guest_last_name}`.trim(),
-                  arrival_date: createdPgRes.arrival_date,
-                  departure_date: createdPgRes.departure_date,
-                  unit_number: createdPgRes.unit_number ?? recommendedUnitId,
-                  total_try: createdPgRes.agreed_total_try,
-                },
-              })
-              .catch(() => {});
-            await opsRepoForQuote
-              .recordAuditEvent(effectiveTenantId, {
-                actorId: actor.actorId,
-                departmentCode: 'FO',
-                screenCode: 'PMS-01',
-                actionType: 'RESERVATION_CREATED',
-                aggregateType: 'RESERVATION',
-                aggregateId: createdPgRes.reservation_id,
-                diffPayload: {
-                  pnrCode: createdPgRes.pnr_code,
-                  unitNumber: recommendedUnitId,
-                  arrivalDate: checkInDate,
-                  departureDate: checkOutDate,
-                  boardBasisCode: boardBasisForQuote,
-                  agreedTotalTry: createdPgRes.agreed_total_try,
-                },
-              })
-              .catch(() => {});
-          } catch (pgPersistErr) {
-            console.warn('[look-to-book-quote] lifecycle PG persist warning:', (pgPersistErr as Error).message);
-          }
+            })
+            .catch(() => {});
+          await opsRepoForQuote
+            .recordAuditEvent(effectiveTenantId, {
+              actorId: actor.id,
+              departmentCode: 'FO',
+              screenCode: 'PMS-01',
+              actionType: 'RESERVATION_CREATED',
+              aggregateType: 'RESERVATION',
+              aggregateId: createdPgRes.reservation_id,
+              diffPayload: {
+                pnrCode: createdPgRes.pnr_code,
+                unitNumber: recommendedUnitId,
+                arrivalDate: checkInDate,
+                departureDate: checkOutDate,
+                boardBasisCode: boardBasisForQuote,
+                agreedTotalTry: createdPgRes.agreed_total_try,
+              },
+            })
+            .catch(() => {});
         }
 
         return {
@@ -7347,10 +7423,14 @@ export class EdgeHttpRpcGateway {
                   typeof item['checkInUtc'] === 'string' && item['checkInUtc'].trim().length > 0
                     ? new Date(item['checkInUtc'])
                     : itemDateObj;
-                const birthDate =
-                  typeof item['birthDateIso'] === 'string' && item['birthDateIso'].trim().length > 0
-                    ? new Date(item['birthDateIso'])
-                    : new Date('1985-05-15T00:00:00Z');
+                const rawBirthDateIso =
+                  typeof item['birthDateIso'] === 'string' ? item['birthDateIso'].trim() : '';
+                if (!rawBirthDateIso || Number.isNaN(Date.parse(rawBirthDateIso))) {
+                  throw new Error(
+                    'OUTBOX_KBS_PAYLOAD_INCOMPLETE: KBS outbox payload requires a valid birthDateIso.',
+                  );
+                }
+                const birthDate = new Date(rawBirthDateIso);
 
                 const kbsRes = await submitDualKbsNotification(
                   {
@@ -9135,19 +9215,19 @@ export class EdgeHttpRpcGateway {
       createdAt: new Date().toISOString(),
     };
     const activeStay = synchronizer.state.checkedInStays[0];
-    const stayGuestNameParts = String(activeStay?.guestName ?? 'Sample Guest').trim().split(/\s+/);
+    const stayGuestNameParts = String(activeStay?.guestName ?? '').trim().split(/\s+/).filter(Boolean);
     const eodKbsOutbox = {
       id: `OUTBOX-KBS-EOD-${newBusinessDate}`,
       eventId: `OUTBOX-KBS-EOD-${newBusinessDate}`,
       channel: 'KBS_EGM' as const,
       voucherType: 'KBS_GIRIS_BILDIRIMI',
-      sellerVkn: 'TENANT_DEFAULT_VKN',
-      referenceId: String(activeStay?.stayId ?? 'STAY-NRV-101'),
-      roomNumber: String(activeStay?.unitNumber ?? '101'),
-      facilityCode: '14001',
+      sellerVkn: process.env.TENANT_TAX_ID || '',
+      referenceId: String(activeStay?.stayId ?? `EOD-KBS-${newBusinessDate}`),
+      roomNumber: String(activeStay?.unitNumber ?? ''),
+      facilityCode: process.env.KBS_FACILITY_CODE || '',
       tckn: '',
-      guestFirstName: stayGuestNameParts[0] || 'Mehmet',
-      guestLastName: stayGuestNameParts.slice(1).join(' ') || 'Kaya',
+      guestFirstName: stayGuestNameParts[0] || '',
+      guestLastName: stayGuestNameParts.slice(1).join(' '),
       status: 'QUEUED' as const,
       payloadSummary: `EOD EGM KBS Statutory Arrival Recon Staged (${newBusinessDate})`,
       createdAt: new Date().toISOString(),
@@ -11365,28 +11445,54 @@ export class EdgeHttpRpcGateway {
       // 1. workflows/express-checkin
       // -----------------------------------------------------------------------
       case 'express-checkin': {
-        const unitId = String(body.unitId ?? 'UNIT-101');
+        const unitId = typeof body.unitId === 'string' ? body.unitId.trim() : '';
         const reservationId = String(body.reservationId ?? '');
         const arrivalDate = String(body.arrivalDate ?? new Date().toISOString().slice(0, 10));
         const departureDate = String(body.departureDate ?? new Date().toISOString().slice(0, 10));
         const hkConditionStatus = (body.hkConditionStatus as HousekeepingConditionStatus) ?? 'INSPECTED';
         const isQueueRoomHeld = Boolean(body.isQueueRoomHeld ?? false);
         const jurisdiction = (body.jurisdiction as 'EGM_POLIS' | 'JANDARMA') ?? 'EGM_POLIS';
-        const facilityCode = String(body.facilityCode ?? '14001');
+        const facilityCode = (
+          typeof body.facilityCode === 'string' && body.facilityCode.trim()
+            ? body.facilityCode.trim()
+            : (process.env['PANOPTESH_KBS_FACILITY_CODE'] ?? '').trim()
+        );
+
+        if (!unitId) {
+          return {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              error: 'VALIDATION_ERROR',
+              message: 'unitId is strictly required for express-checkin',
+            },
+          };
+        }
+        if (!facilityCode) {
+          return {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              error: 'VALIDATION_ERROR',
+              message: 'facilityCode (or PANOPTESH_KBS_FACILITY_CODE) is strictly required for express-checkin',
+            },
+          };
+        }
 
         const guestRaw = (body.guest as Record<string, unknown> | undefined) ?? {};
         const guestDocNumber = String(guestRaw.tcknOrPassport ?? '').trim();
         const guestFirstName = String(guestRaw.firstName ?? '').trim();
         const guestLastName = String(guestRaw.lastName ?? '').trim();
         const guestNationality = String(guestRaw.nationalityCode ?? 'TUR').trim().toUpperCase();
+        const rawBirthDate = typeof guestRaw.birthDate === 'string' ? guestRaw.birthDate.trim() : '';
 
-        if (!guestDocNumber || !guestFirstName || !guestLastName) {
+        if (!guestDocNumber || !guestFirstName || !guestLastName || !rawBirthDate || Number.isNaN(Date.parse(rawBirthDate))) {
           return {
             status: 400,
             headers: { 'content-type': 'application/json' },
             body: {
               error: 'VALIDATION_ERROR',
-              message: 'guest.firstName, guest.lastName, and guest.tcknOrPassport are strictly required for express-checkin',
+              message: 'guest.firstName, guest.lastName, guest.tcknOrPassport, and a valid guest.birthDate are strictly required for express-checkin',
             },
           };
         }
@@ -11412,7 +11518,7 @@ export class EdgeHttpRpcGateway {
           ...(typeof guestRaw.motherName === 'string' && guestRaw.motherName.trim()
             ? { motherName: guestRaw.motherName.trim() }
             : {}),
-          birthDate: guestRaw.birthDate ? new Date(String(guestRaw.birthDate)) : new Date('1985-05-15'),
+          birthDate: new Date(rawBirthDate),
         };
 
         // Step 1: Check-in state transition guard
@@ -11522,13 +11628,28 @@ export class EdgeHttpRpcGateway {
               ? Money.from(typeof discountVal === 'number' || typeof discountVal === 'string' ? discountVal : 0, 'TRY')
               : undefined;
 
+        const resolvedKdvRate =
+          body.kdvRate !== undefined && body.kdvRate !== null && String(body.kdvRate).trim() !== ''
+            ? new Decimal(String(body.kdvRate))
+            : await resolveStatutoryKdvRateFromDb(workflowTenantId, businessDate);
+        if (!resolvedKdvRate) {
+          return {
+            status: 422,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              error: 'STATUTORY_KDV_RATE_NOT_CONFIGURED',
+              message: `No active KDV rate found in public.statutory_tax_rate_schedule for ${businessDate}, and no explicit kdvRate was provided.`,
+            },
+          };
+        }
+
         const waterfallInput: HospitalityWaterfallInput = {
           baseContractRate: baseRateMoney,
           ...(discountAmountMoney ? { earlyBirdDiscountAmount: discountAmountMoney } : {}),
           ...(body.earlyBirdDiscountPercent != null
             ? { earlyBirdDiscountPercent: new Decimal(String(body.earlyBirdDiscountPercent)) }
             : {}),
-          kdvRate: body.kdvRate ? new Decimal(String(body.kdvRate)) : new Decimal('0.10'),
+          kdvRate: resolvedKdvRate,
           ...(body.konaklamaTaxRate != null ? { kvRateOverride: new Decimal(String(body.konaklamaTaxRate)) } : {}),
           stayDate: businessDate,
         };
@@ -11615,6 +11736,64 @@ export class EdgeHttpRpcGateway {
 
         const guestBirthDate = body.guestBirthDate ? new Date(String(body.guestBirthDate)) : undefined;
 
+        const rawItems = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : [];
+        const resolvedItems: PosCheckItem[] =
+          rawItems.length > 0
+            ? rawItems.map((it) => {
+                const itemId = String(it.itemId ?? '').trim();
+                const name = String(it.name ?? '').trim();
+                if (!itemId || !name) {
+                  throw new Error('Each POS item requires explicit itemId and name.');
+                }
+                return {
+                  itemId,
+                  name,
+                  unitPrice:
+                    it.unitPrice instanceof Money
+                      ? it.unitPrice
+                      : Money.from(
+                          typeof it.unitPrice === 'number' || typeof it.unitPrice === 'string'
+                            ? it.unitPrice
+                            : chargeMoney.amount.toFixed(2),
+                          'TRY',
+                        ),
+                  quantity: Quantity.from(Number(it.quantity ?? 1), 'UNIT'),
+                  station:
+                    (it.station as PosCheckItem['station']) ?? 'HOT_LINE',
+                  courseNumber: Number(it.courseNumber ?? 1),
+                  prepTimeMinutes: Number(it.prepTimeMinutes ?? 15),
+                  isAlcoholic: Boolean(it.isAlcoholic ?? isAlcoholic),
+                };
+              })
+            : typeof body.itemId === 'string' &&
+                body.itemId.trim() &&
+                typeof body.itemName === 'string' &&
+                body.itemName.trim()
+              ? [
+                  {
+                    itemId: body.itemId.trim(),
+                    name: body.itemName.trim(),
+                    unitPrice: chargeMoney,
+                    quantity: Quantity.from(Number(body.quantity ?? 1), 'UNIT'),
+                    station: (body.station as PosCheckItem['station']) ?? 'HOT_LINE',
+                    courseNumber: Number(body.courseNumber ?? 1),
+                    prepTimeMinutes: Number(body.prepTimeMinutes ?? 15),
+                    isAlcoholic,
+                  },
+                ]
+              : [];
+
+        if (resolvedItems.length === 0) {
+          return {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              error: 'VALIDATION_ERROR',
+              message: 'Explicit items[] (or itemId and itemName) are strictly required for pos-wristband-charge',
+            },
+          };
+        }
+
         let res;
         try {
           res = this.posKdsEngine.settleCheckAndCreateTicket({
@@ -11622,18 +11801,7 @@ export class EdgeHttpRpcGateway {
             tableNumber,
             outletId,
             outletVknId,
-            items: [
-              {
-                itemId: 'ITEM-STEAK',
-                name: 'Dry Aged Ribeye',
-                unitPrice: chargeMoney,
-                quantity: Quantity.from(1, 'UNIT'),
-                station: 'HOT_LINE',
-                courseNumber: 1,
-                prepTimeMinutes: 18,
-                isAlcoholic,
-              },
-            ],
+            items: resolvedItems,
             tenderType: 'WRISTBAND',
             wristbandId,
             requestedChargeMoney: chargeMoney,

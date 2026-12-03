@@ -85,12 +85,21 @@ export class CanonicalFnbSpaRepository {
     return this.driver.withTenantTransaction(tenantId, async (client) => {
       const res = await client.query<WmsLotRow>(
         `UPDATE public.wms_depot_physical_lot
-         SET qty_on_hand_stock_uom = GREATEST(0, qty_on_hand_stock_uom - $3::numeric)
-         WHERE tenant_id = $1::uuid AND lot_id = $2::uuid
+         SET qty_on_hand_stock_uom = qty_on_hand_stock_uom - $3::numeric
+         WHERE tenant_id = $1::uuid
+           AND lot_id = $2::uuid
+           AND qty_on_hand_stock_uom >= $3::numeric
          RETURNING lot_id, tenant_id, depot_id, sku_id, expiry_date_skt::text, qty_on_hand_stock_uom::text`,
         [tenantId, lotId, quantityToDeplete],
       );
-      return res.rows[0] ?? null;
+      if (res.rowCount === 0 || !res.rows[0]) {
+        const err = new Error(
+          `INSUFFICIENT_FEFO_LOT_STOCK: Lot ${lotId} cannot deplete ${quantityToDeplete} (insufficient on-hand stock or lot not found)`,
+        ) as Error & { code: string };
+        err.code = 'INSUFFICIENT_FEFO_LOT_STOCK';
+        throw err;
+      }
+      return res.rows[0];
     });
   }
 

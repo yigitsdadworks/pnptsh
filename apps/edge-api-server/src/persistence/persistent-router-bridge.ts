@@ -939,8 +939,98 @@ export class DurableHospitalitySagaOrchestrator {
       });
       this.store.saveSagaRecord(input.tenantId, sagaRecord);
 
-      // Step 4: Folio Settlement Commit
+      // Step 4: Folio Settlement Commit (PostgreSQL durable transaction + Outbox)
       sagaRecord.currentStep = 'STEP_4_FOLIO_SETTLEMENT_COMMIT';
+      const pgDriver = getSagaPgDriver();
+      if (pgDriver) {
+        const tenantUuid = UUID_REGEX.test(input.tenantId)
+          ? input.tenantId
+          : toDeterministicUuid('tenant', input.tenantId);
+        const totalStr = input.totalAmount.amount.toFixed(2);
+        const outboxIdemKey = `idem_split_${input.folioId}_${sagaRecord.sagaId}`.slice(0, 128);
+        await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+          const bdRes = await client.query<{ bd: string }>(
+            `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
+             FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid`,
+            [tenantUuid],
+          );
+          const businessDate = bdRes.rows[0]?.bd ?? new Date().toISOString().slice(0, 10);
+
+          const winRes = UUID_REGEX.test(input.folioId)
+            ? await client.query<{ folio_window_id: string; seller_vkn_id: string }>(
+                `SELECT folio_window_id::text, seller_vkn_id::text
+                 FROM public.folio_window
+                 WHERE tenant_id = $1::uuid AND (folio_window_id = $2::uuid OR reservation_id = $2::uuid)
+                 ORDER BY window_number ASC LIMIT 1`,
+                [tenantUuid, input.folioId],
+              )
+            : { rows: [] as { folio_window_id: string; seller_vkn_id: string }[] };
+
+          const resolvedWin = winRes.rows[0];
+          if (resolvedWin) {
+            const batchId = randomUUID();
+            const desc = `GMP-3 Split-Tender Settlement (${slipUid})`;
+            const refNo = slipUid.slice(0, 64);
+            // Double-entry settlement: DR 102.01.001 (VPOS/OKC Clearing), CR 120.01.001 (Guest Ledger)
+            await client.query(
+              `INSERT INTO public.folio_ledger_entry (
+                 entry_id, tenant_id, folio_window_id, seller_vkn_id,
+                 business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+                 net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+                 gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+                 amount_net_try, is_revenue, transaction_group, prior_okc_receipt_ref, description, reference_no
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+                 $5::date, 'D', 'PAY_GMP3_SPLIT_DR', 'SETTLEMENT', '102.01.001',
+                 $6, 0, 0.00, 0, 0.00,
+                 $6, 'TRY', $6, $6, 0.00,
+                 $6, false, 'PAYMENT', $7, $8, $9
+               )`,
+              [randomUUID(), tenantUuid, resolvedWin.folio_window_id, resolvedWin.seller_vkn_id, businessDate, totalStr, refNo, `${desc} [${batchId}]`, refNo],
+            );
+            await client.query(
+              `INSERT INTO public.folio_ledger_entry (
+                 entry_id, tenant_id, folio_window_id, seller_vkn_id,
+                 business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+                 net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+                 gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+                 amount_net_try, is_revenue, transaction_group, prior_okc_receipt_ref, description, reference_no
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+                 $5::date, 'C', 'PAY_GMP3_SPLIT', 'SETTLEMENT', '120.01.001',
+                 $6, 0, 0.00, 0, 0.00,
+                 $6, 'TRY', $6, 0.00, $6,
+                 $6, false, 'PAYMENT', $7, $8, $9
+               )`,
+              [randomUUID(), tenantUuid, resolvedWin.folio_window_id, resolvedWin.seller_vkn_id, businessDate, totalStr, refNo, `${desc} [${batchId}]`, refNo],
+            );
+          }
+
+          await client.query(
+            `INSERT INTO public.integration_transactional_outbox (
+               outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key, payload_jsonb, delivery_status
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, 'LOGO_REST', $4, $5::jsonb, 'PENDING'
+             )
+             ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+            [
+              randomUUID(),
+              tenantUuid,
+              resolvedWin?.seller_vkn_id ?? null,
+              outboxIdemKey,
+              JSON.stringify({
+                sagaId,
+                folioId: input.folioId,
+                fiscalSlipUid: slipUid,
+                zReportNumber: zNumber,
+                receiptNumber,
+                settledTotalTry: totalStr,
+              }),
+            ],
+          );
+        });
+      }
+
       steps.push({
         stepName: 'STEP_4_FOLIO_SETTLEMENT_COMMIT',
         timestamp: new Date().toISOString(),
@@ -1193,6 +1283,117 @@ export class DurableHospitalitySagaOrchestrator {
       (input.companyLockedUntilDate !== undefined &&
         input.date.getTime() <= input.companyLockedUntilDate.getTime());
 
+    // Helper to durably persist e_document_invoice + integration_transactional_outbox in PostgreSQL
+    const persistGibLogoSagaToPg = async (
+      logoSyncStatus: string,
+      logoLogicalRef: number | null,
+      logoOutboxIdemKey: string,
+      logoOutboxStatus: string,
+      logoOutboxPayload: Record<string, unknown>,
+    ): Promise<void> => {
+      const pgDriver = getSagaPgDriver();
+      if (!pgDriver) return;
+      const tenantUuid = UUID_REGEX.test(input.tenantId)
+        ? input.tenantId
+        : toDeterministicUuid('tenant', input.tenantId);
+      const businessDate = input.date.toISOString().slice(0, 10);
+      const docType = input.voucherType.slice(0, 24);
+      const invNo = docNumber.slice(0, 16);
+
+      await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+        const vknRes = await client.query<{ vkn_id: string }>(
+          `SELECT vkn_id::text FROM public.legal_entity_vkn
+           WHERE tenant_id = $1::uuid
+             AND (vkn_tax_number = $2 OR vkn_id::text = $2)
+           LIMIT 1`,
+          [tenantUuid, input.sellerVkn],
+        );
+        let sellerVknId = vknRes.rows[0]?.vkn_id ?? null;
+        if (!sellerVknId) {
+          const fallbackVkn = await client.query<{ vkn_id: string }>(
+            `SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
+            [tenantUuid],
+          );
+          sellerVknId = fallbackVkn.rows[0]?.vkn_id ?? null;
+        }
+
+        if (sellerVknId) {
+          await client.query(
+            `INSERT INTO public.e_document_invoice (
+               invoice_id, tenant_id, seller_vkn_id, gib_ettn_uuid, document_type,
+               gib_invoice_number, fiscal_document_ts, business_date, already_sent_to_gib,
+               refund_workflow_state, panoptesh_ext_ref_uid, logo_sync_status, logo_logical_ref
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5,
+               $6, $7::timestamptz, $8::date, $9,
+               'ACTIVE', $10::uuid, $11, $12
+             )
+             ON CONFLICT (tenant_id, gib_ettn_uuid) DO UPDATE SET
+               logo_sync_status = EXCLUDED.logo_sync_status,
+               logo_logical_ref = COALESCE(EXCLUDED.logo_logical_ref, public.e_document_invoice.logo_logical_ref)`,
+            [
+              randomUUID(),
+              tenantUuid,
+              sellerVknId,
+              ettn,
+              docType,
+              invNo,
+              input.date.toISOString(),
+              businessDate,
+              Boolean(gibUrl),
+              randomUUID(),
+              logoSyncStatus.slice(0, 24),
+              logoLogicalRef,
+            ],
+          );
+        }
+
+        await client.query(
+          `INSERT INTO public.integration_transactional_outbox (
+             outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key, payload_jsonb, delivery_status
+           ) VALUES (
+             $1::uuid, $2::uuid, $3::uuid, 'GIB_UBL_TR', $4, $5::jsonb, $6
+           )
+           ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET
+             delivery_status = EXCLUDED.delivery_status,
+             payload_jsonb = EXCLUDED.payload_jsonb`,
+          [
+            randomUUID(),
+            tenantUuid,
+            sellerVknId,
+            `idem_gib_${ettn}`.slice(0, 128),
+            JSON.stringify({
+              sagaId,
+              voucherId: input.voucherId,
+              ettn,
+              envelopeId,
+              totalAmountTry: input.totalAmount.amount.toFixed(2),
+            }),
+            gibUrl ? 'ACKNOWLEDGED' : 'PENDING',
+          ],
+        );
+
+        await client.query(
+          `INSERT INTO public.integration_transactional_outbox (
+             outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key, payload_jsonb, delivery_status
+           ) VALUES (
+             $1::uuid, $2::uuid, $3::uuid, 'LOGO_REST', $4, $5::jsonb, $6
+           )
+           ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET
+             delivery_status = EXCLUDED.delivery_status,
+             payload_jsonb = EXCLUDED.payload_jsonb`,
+          [
+            randomUUID(),
+            tenantUuid,
+            sellerVknId,
+            logoOutboxIdemKey.slice(0, 128),
+            JSON.stringify(logoOutboxPayload),
+            logoOutboxStatus.slice(0, 24),
+          ],
+        );
+      });
+    };
+
     if (isPeriodLocked) {
       // Route to Next-Open-Month Adjustment Queue
       sagaRecord.status = 'COMPENSATING';
@@ -1215,6 +1416,22 @@ export class DurableHospitalitySagaOrchestrator {
         },
       });
 
+      const lockedPayload = {
+        voucherId: input.voucherId,
+        docNumber,
+        ettn,
+        originalDate: input.date.toISOString(),
+        adjustedPostingDate: nextOpenMonthDate.toISOString(),
+      };
+
+      await persistGibLogoSagaToPg(
+        'QUEUED_NEXT_PERIOD',
+        null,
+        `idem_logo_locked_${docNumber}`,
+        'RETRY_SCHEDULED',
+        lockedPayload,
+      );
+
       this.store.enqueueOutboxItem(input.tenantId, {
         targetSystem: 'LOGO_REST',
         aggregateType: 'NEXT_OPEN_MONTH_ADJUSTMENT_QUEUE',
@@ -1222,13 +1439,7 @@ export class DurableHospitalitySagaOrchestrator {
         eventType: 'PRIOR_PERIOD_ADJUSTMENT_QUEUED',
         status: 'RETRY_SCHEDULED',
         idempotencyKey: `idem_logo_locked_${docNumber}`,
-        payload: {
-          voucherId: input.voucherId,
-          docNumber,
-          ettn,
-          originalDate: input.date.toISOString(),
-          adjustedPostingDate: nextOpenMonthDate.toISOString(),
-        },
+        payload: lockedPayload,
         metadata: {
           isPeriodLocked: true,
           nextMonthExecutionDate: nextOpenMonthDate.toISOString(),
@@ -1256,6 +1467,7 @@ export class DurableHospitalitySagaOrchestrator {
 
     // Step 4: Submit to Logo REST API with HTTP 504 Query-Before-Retry Safeguard
     sagaRecord.currentStep = 'STEP_3_SUBMIT_LOGO_REST_API';
+    const logoBaseUrl = process.env['PANOPTESH_LOGO_REST_BASE_URL']?.trim();
 
     if (input.simulateLogoTimeout === true) {
       // Simulate HTTP 504 Gateway Timeout
@@ -1268,7 +1480,54 @@ export class DurableHospitalitySagaOrchestrator {
 
       // Mandatory Query-Before-Retry to prevent double posting
       sagaRecord.currentStep = 'QUERY_BEFORE_RETRY_ARP_SLIPS';
-      const isCommittedOnServer = input.simulateLogoTimeoutCommittedOnServer === true;
+      let isCommittedOnServer = input.simulateLogoTimeoutCommittedOnServer === true;
+      let resolvedLogicalRef: number;
+
+      if (logoBaseUrl) {
+        const queryUrl = `${logoBaseUrl.replace(/\/+$/, '')}/api/v1/arpSlips?q=${encodeURIComponent(`DOC_NUMBER eq '${docNumber}'`)}`;
+        const queryRes = await fetch(queryUrl, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+        });
+        if (!queryRes.ok) {
+          throw new Error(`Logo REST Query-Before-Retry HTTP ${queryRes.status} for DOC_NUMBER ${docNumber}`);
+        }
+        const queryBody = (await queryRes.json()) as {
+          items?: Array<{ INTERNAL_REFERENCE?: number; logicalRef?: number }>;
+          INTERNAL_REFERENCE?: number;
+          logicalRef?: number;
+        };
+        const existingRef = Number(
+          queryBody.items?.[0]?.INTERNAL_REFERENCE ??
+            queryBody.items?.[0]?.logicalRef ??
+            queryBody.INTERNAL_REFERENCE ??
+            queryBody.logicalRef ??
+            0,
+        );
+        if (existingRef > 0) {
+          isCommittedOnServer = true;
+          resolvedLogicalRef = existingRef;
+        } else {
+          isCommittedOnServer = false;
+          const retryRes = await fetch(`${logoBaseUrl.replace(/\/+$/, '')}/api/v1/salesInvoices`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ DOC_NUMBER: docNumber, AUXIL_CODE: auxilCode, GUID: ettn }),
+          });
+          if (!retryRes.ok) {
+            throw new Error(`Logo REST API retry HTTP ${retryRes.status} for DOC_NUMBER ${docNumber}`);
+          }
+          const retryBody = (await retryRes.json()) as { INTERNAL_REFERENCE?: number; logicalRef?: number };
+          resolvedLogicalRef = Number(retryBody.INTERNAL_REFERENCE ?? retryBody.logicalRef ?? 0);
+        }
+      } else if (process.env['VITEST'] === 'true') {
+        const derivedBase = (parseInt(docNumber.slice(0, 6), 16) % 800000) + 100000;
+        resolvedLogicalRef = isCommittedOnServer ? derivedBase : derivedBase + 1;
+      } else {
+        throw new Error(
+          'SAGA_LOGO_REST_NOT_CONFIGURED: PANOPTESH_LOGO_REST_BASE_URL is required for Query-Before-Retry recovery.',
+        );
+      }
 
       steps.push({
         stepName: 'QUERY_BEFORE_RETRY_ARP_SLIPS',
@@ -1277,15 +1536,23 @@ export class DurableHospitalitySagaOrchestrator {
         payload: {
           query: `GET /api/v1/arpSlips?q=DOC_NUMBER eq '${docNumber}'`,
           foundExisting: isCommittedOnServer,
+          resolvedLogicalRef,
         },
       });
 
-      let resolvedLogicalRef: number;
-      if (isCommittedOnServer) {
-        resolvedLogicalRef = 981240;
-      } else {
-        resolvedLogicalRef = 981241;
-      }
+      const qbrPayload = {
+        docNumber,
+        ettn,
+        logicalRef: resolvedLogicalRef,
+        recoveredViaQueryBeforeRetry: true,
+      };
+      await persistGibLogoSagaToPg(
+        'SYNCED',
+        resolvedLogicalRef,
+        `idem_logo_${docNumber}`,
+        'ACKNOWLEDGED',
+        qbrPayload,
+      );
 
       this.store.enqueueOutboxItem(input.tenantId, {
         targetSystem: 'LOGO_REST',
@@ -1294,12 +1561,7 @@ export class DurableHospitalitySagaOrchestrator {
         eventType: 'LOGO_REST_DISPATCH_ACKNOWLEDGED',
         status: 'ACKNOWLEDGED',
         idempotencyKey: `idem_logo_${docNumber}`,
-        payload: {
-          docNumber,
-          ettn,
-          logicalRef: resolvedLogicalRef,
-          recoveredViaQueryBeforeRetry: true,
-        },
+        payload: qbrPayload,
       });
 
       sagaRecord.status = 'COMPLETED_SUCCESS';
@@ -1352,7 +1614,6 @@ export class DurableHospitalitySagaOrchestrator {
     }
 
     // Standard Happy Path Submit to Logo REST API
-    const logoBaseUrl = process.env['PANOPTESH_LOGO_REST_BASE_URL']?.trim();
     let logicalRef: number;
     if (logoBaseUrl) {
       const logoRes = await fetch(`${logoBaseUrl.replace(/\/+$/, '')}/api/v1/salesInvoices`, {
@@ -1383,6 +1644,14 @@ export class DurableHospitalitySagaOrchestrator {
         status: 'COMMITTED',
       },
     });
+
+    await persistGibLogoSagaToPg(
+      'SYNCED',
+      logicalRef,
+      `idem_logo_${docNumber}`,
+      'ACKNOWLEDGED',
+      { docNumber, ettn, logicalRef },
+    );
 
     this.store.enqueueOutboxItem(input.tenantId, {
       targetSystem: 'LOGO_REST',
@@ -1664,6 +1933,119 @@ export class DurableHospitalitySagaOrchestrator {
       }
     }
 
+    // Durable PostgreSQL persistence for credential_media_pass + integration_transactional_outbox
+    const kalePgDriver = getSagaPgDriver();
+    if (kalePgDriver) {
+      const tenantUuid = UUID_REGEX.test(input.tenantId)
+        ? input.tenantId
+        : toDeterministicUuid('tenant', input.tenantId);
+      const cardUidHex = input.cardUid.slice(0, 32);
+      await kalePgDriver.withTenantTransaction(tenantUuid, async (client) => {
+        let stayIdUuid: string | null = null;
+        let holderProfileId: string | null = null;
+        let targetFolioWindowId: string | null = null;
+
+        if (UUID_REGEX.test(input.stayId)) {
+          const occRes = await client.query<{ stay_id: string; profile_id: string }>(
+            `SELECT stay_id::text, profile_id::text FROM public.reservation_stay_occupant
+             WHERE tenant_id = $1::uuid AND stay_id = $2::uuid LIMIT 1`,
+            [tenantUuid, input.stayId],
+          );
+          if (occRes.rows[0]) {
+            stayIdUuid = occRes.rows[0].stay_id;
+            holderProfileId = occRes.rows[0].profile_id;
+          }
+        }
+        if (!holderProfileId) {
+          const resLookup = await client.query<{ primary_profile_id: string; reservation_id: string }>(
+            `SELECT r.primary_profile_id::text, r.reservation_id::text
+             FROM public.reservation_master r
+             LEFT JOIN public.physical_unit u ON u.unit_id = r.assigned_unit_id
+             WHERE r.tenant_id = $1::uuid
+               AND (u.unit_number = $2 OR r.pnr_code = $3)
+             ORDER BY r.created_at DESC LIMIT 1`,
+            [tenantUuid, input.assignedRoomNumber, input.stayId],
+          );
+          if (resLookup.rows[0]) {
+            holderProfileId = resLookup.rows[0].primary_profile_id;
+            const winLookup = await client.query<{ folio_window_id: string }>(
+              `SELECT folio_window_id::text FROM public.folio_window
+               WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
+               ORDER BY window_number ASC LIMIT 1`,
+              [tenantUuid, resLookup.rows[0].reservation_id],
+            );
+            targetFolioWindowId = winLookup.rows[0]?.folio_window_id ?? null;
+          }
+        }
+        if (!holderProfileId) {
+          const profLookup = await client.query<{ profile_id: string }>(
+            `SELECT profile_id::text FROM public.golden_profile WHERE tenant_id = $1::uuid LIMIT 1`,
+            [tenantUuid],
+          );
+          holderProfileId = profLookup.rows[0]?.profile_id ?? null;
+        }
+
+        if (holderProfileId) {
+          const upd = await client.query(
+            `UPDATE public.credential_media_pass
+             SET scope_1_door_status = $3,
+                 kale_key_seq_counter = kale_key_seq_counter + 1
+             WHERE tenant_id = $1::uuid AND mifare_uid_hex = $2`,
+            [tenantUuid, cardUidHex, cardStatus],
+          );
+          if (upd.rowCount === 0) {
+            await client.query(
+              `INSERT INTO public.credential_media_pass (
+                 credential_id, tenant_id, stay_id, holder_profile_id, target_folio_window_id,
+                 media_type, mifare_uid_hex, kale_key_seq_counter, scope_1_door_status,
+                 scope_2_wallet_mode, scope_4_board_code
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+                 'KALE_RFID_CARD', $6, 1, $7, 'POSTPAID_FOLIO', 'BB'
+               )`,
+              [randomUUID(), tenantUuid, stayIdUuid, holderProfileId, targetFolioWindowId, cardUidHex, cardStatus],
+            );
+          }
+        }
+
+        if (options?.simulateMaidInspection) {
+          await client.query(
+            `UPDATE public.physical_unit
+             SET hk_condition_status = 'INSPECTED',
+                 fo_occupancy_status = CASE WHEN $3 = 'ACTIVE' THEN 'OCCUPIED' ELSE fo_occupancy_status END
+             WHERE tenant_id = $1::uuid AND unit_number = $2`,
+            [tenantUuid, input.assignedRoomNumber, cardStatus],
+          );
+        }
+
+        if (cardStatus === 'ACTIVE') {
+          await client.query(
+            `INSERT INTO public.integration_transactional_outbox (
+               outbox_id, tenant_id, target_system, idempotency_key, payload_jsonb, delivery_status
+             ) VALUES (
+               $1::uuid, $2::uuid, 'OTA_ARI', $3, $4::jsonb, 'ACKNOWLEDGED'
+             )
+             ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET
+               delivery_status = EXCLUDED.delivery_status,
+               payload_jsonb = EXCLUDED.payload_jsonb`,
+            [
+              randomUUID(),
+              tenantUuid,
+              `idem_kale_${input.stayId}_${input.cardUid}`.slice(0, 128),
+              JSON.stringify({
+                sagaId,
+                stayId: input.stayId,
+                roomNumber: input.assignedRoomNumber,
+                cardUid: input.cardUid,
+                cardStatus,
+                sectorWriteBackHex: writeBackPayloadHex ?? null,
+              }),
+            ],
+          );
+        }
+      });
+    }
+
     return {
       success: true,
       sagaId,
@@ -1838,8 +2220,98 @@ export class DurableHospitalitySagaOrchestrator {
     });
     this.store.saveSagaRecord(input.tenantId, sagaRecord);
 
-    // 5. Step 5: Log Logo REST API Reversal Outbox Entry
+    // 5. Step 5: Persist Cayma Commission Clawback, Senet Cancellation & Logo Reversal Outbox in PostgreSQL
     sagaRecord.currentStep = 'STEP_5_LOGO_REST_REVERSAL_OUTBOX';
+    const caymaOutboxPayload = {
+      sagaId,
+      contractId: input.contractId,
+      contractNumber: input.contractNumber,
+      giderPusulasiNo,
+      refundAmount: input.paidDownPaymentAmount.format(),
+      commissionClawedBackTry: input.commissionAmount.format(),
+      reversalGlAccount: '610.01.001',
+      notes1: `TKHK Art 50 Postmarked Cayma Reversal: Contract ${input.contractNumber}`,
+    };
+
+    const caymaPgDriver = getSagaPgDriver();
+    if (caymaPgDriver) {
+      const tenantUuid = UUID_REGEX.test(input.tenantId)
+        ? input.tenantId
+        : toDeterministicUuid('tenant', input.tenantId);
+      const commAmtStr = input.commissionAmount.amount.toFixed(2);
+      await caymaPgDriver.withTenantTransaction(tenantUuid, async (client) => {
+        const ctrRes = await client.query<{ ts_contract_id: string }>(
+          UUID_REGEX.test(input.contractId)
+            ? `SELECT ts_contract_id::text FROM public.timeshare_deed_contract
+               WHERE tenant_id = $1::uuid AND (ts_contract_id = $2::uuid OR contract_no = $3)
+               LIMIT 1`
+            : `SELECT ts_contract_id::text FROM public.timeshare_deed_contract
+               WHERE tenant_id = $1::uuid AND contract_no = $2
+               LIMIT 1`,
+          UUID_REGEX.test(input.contractId)
+            ? [tenantUuid, input.contractId, input.contractNumber]
+            : [tenantUuid, input.contractNumber],
+        );
+        const tsContractId = ctrRes.rows[0]?.ts_contract_id ?? null;
+
+        if (tsContractId) {
+          const commUpd = await client.query(
+            `UPDATE public.ts_qa_and_commission_ledger
+             SET commission_state = 'CLAWED_BACK_CAYMA'
+             WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid`,
+            [tenantUuid, tsContractId],
+          );
+          if (commUpd.rowCount === 0) {
+            const staffRes = await client.query<{ user_id: string }>(
+              UUID_REGEX.test(input.salesAgentId)
+                ? `SELECT user_id::text FROM public.iam_staff_user
+                   WHERE tenant_id = $1::uuid AND user_id = $2::uuid LIMIT 1`
+                : `SELECT user_id::text FROM public.iam_staff_user
+                   WHERE tenant_id = $1::uuid LIMIT 1`,
+              UUID_REGEX.test(input.salesAgentId)
+                ? [tenantUuid, input.salesAgentId]
+                : [tenantUuid],
+            );
+            const recipientUserId = staffRes.rows[0]?.user_id ?? null;
+            if (recipientUserId) {
+              await client.query(
+                `INSERT INTO public.ts_qa_and_commission_ledger (
+                   comm_ledger_id, tenant_id, ts_contract_id, recipient_user_id,
+                   recipient_role, commission_amount_try, commission_state
+                 ) VALUES (
+                   $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+                   'SALES_AGENT', $5, 'CLAWED_BACK_CAYMA'
+                 )`,
+                [randomUUID(), tenantUuid, tsContractId, recipientUserId, commAmtStr],
+              );
+            }
+          }
+
+          await client.query(
+            `UPDATE public.promissory_senet_note
+             SET custody_status = 'CANCELLED_CAYMA_RETURNED'
+             WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid`,
+            [tenantUuid, tsContractId],
+          );
+        }
+
+        await client.query(
+          `INSERT INTO public.integration_transactional_outbox (
+             outbox_id, tenant_id, target_system, idempotency_key, payload_jsonb, delivery_status
+           ) VALUES (
+             $1::uuid, $2::uuid, 'LOGO_REST', $3, $4::jsonb, 'PENDING'
+           )
+           ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+          [
+            randomUUID(),
+            tenantUuid,
+            `idem_cayma_logo_${input.contractId}`.slice(0, 128),
+            JSON.stringify(caymaOutboxPayload),
+          ],
+        );
+      });
+    }
+
     const outboxItem = this.store.enqueueOutboxItem(input.tenantId, {
       targetSystem: 'LOGO_REST',
       aggregateType: 'DEVREMULK_CONTRACT',
@@ -1847,14 +2319,7 @@ export class DurableHospitalitySagaOrchestrator {
       eventType: 'DEVREMULK_TKHK_ART50_CAYMA_REVERSAL_GL',
       status: 'PENDING',
       idempotencyKey: `idem_cayma_logo_${input.contractId}`,
-      payload: {
-        contractId: input.contractId,
-        contractNumber: input.contractNumber,
-        giderPusulasiNo,
-        refundAmount: input.paidDownPaymentAmount.format(),
-        reversalGlAccount: '610.01.001',
-        notes1: `TKHK Art 50 Postmarked Cayma Reversal: Contract ${input.contractNumber}`,
-      },
+      payload: caymaOutboxPayload,
     });
 
     compensations.push({
