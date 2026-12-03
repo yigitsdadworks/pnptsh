@@ -33,6 +33,9 @@ import {
 import * as KernelNamespace from '@panoptesh/kernel';
 import {
   Money,
+  can,
+  resolveRolePrivilegeTier,
+  getRoleByCode,
   type ActorContext,
   type SgkEmploymentStatus,
 } from '@panoptesh/kernel';
@@ -48,7 +51,18 @@ import {
   verifyActorSessionSignature as directVerifyActorSessionSignature,
   verifyBridgeEventSignature as directVerifyBridgeEventSignature,
 } from '../../../packages/kernel/src/policy/staff-auth-verifier.js';
-import { getSharedPostgresPoolDriver, toDeterministicUuid } from '@panoptesh/db';
+import {
+  getSharedPostgresPoolDriver,
+  toDeterministicUuid,
+  ServiceTicketRepository,
+  type TicketActorContext,
+  type TicketInboundChannel,
+  type TicketCategoryCode,
+  type TicketPriorityCode,
+  type TicketVisibilityScope,
+  type TicketStatus,
+  type TicketEventAudience,
+} from '@panoptesh/db';
 
 const StaffIamAuthenticator =
   KernelNamespace.StaffIamAuthenticator ?? DirectStaffIamAuthenticator;
@@ -6603,6 +6617,318 @@ export function createPanopteshPortalServer(
         }
       }
 
+      // 8C-bis. Unified Inter-Departmental Communications & Service Ticket API (/api/tickets/*)
+      // Strictly RBAC (can) + PostgreSQL 17.11 Forced Actor/Role RLS (withTenantActorTransaction) + Anti-IDOR 404
+      if (pathname === '/api/tickets' || pathname.startsWith('/api/tickets/')) {
+        const proxyCtx = await buildPortalGatewayProxyContextAsync(req);
+        if (proxyCtx.errorStatus) {
+          res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(proxyCtx.errorBody));
+          return;
+        }
+        const reqActor = proxyCtx.reqActor;
+        const body =
+          req.method === 'GET'
+            ? {}
+            : ((await parseRequestBody(req)) as Record<string, unknown>);
+        const tenantId =
+          (typeof body['tenantId'] === 'string' && body['tenantId']) ||
+          searchParams.get('tenantId') ||
+          'default-tenant';
+
+        const driver = getSharedPostgresPoolDriver();
+        const ticketRepo = new ServiceTicketRepository(driver);
+
+        const resolveTicketActor = async (): Promise<TicketActorContext> => {
+          const tenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
+            ? tenantId.toLowerCase()
+            : toDeterministicUuid('tenant', tenantId);
+          const roleMeta = getRoleByCode(reqActor.roleCode);
+          const fallbackDept = reqActor.departmentNo ?? roleMeta?.departmentNo ?? 1;
+          const fallbackTier = reqActor.privilegeTier ?? resolveRolePrivilegeTier(reqActor.roleCode);
+
+          const uRes = await driver.withTenantTransaction(tenantUuid, async (client) => {
+            const found = await client.query<{
+              user_id: string;
+              department_no: number;
+              privilege_tier: number;
+              supervised_dept_nos: number[] | null;
+              is_readonly_ymm_auditor: boolean;
+            }>(
+              `SELECT user_id, department_no, privilege_tier, supervised_dept_nos, is_readonly_ymm_auditor
+                 FROM public.iam_staff_user
+                WHERE tenant_id = $1::uuid AND (username = $2 OR user_id::text = $2)
+                LIMIT 1`,
+              [tenantUuid, reqActor.id],
+            );
+            if (found.rows[0]) return found.rows[0];
+            const inserted = await client.query<{
+              user_id: string;
+              department_no: number;
+              privilege_tier: number;
+              supervised_dept_nos: number[] | null;
+              is_readonly_ymm_auditor: boolean;
+            }>(
+              `INSERT INTO public.iam_staff_user (
+                 tenant_id, username, full_name, role_code, department_no,
+                 privilege_tier, is_department_lead, is_readonly_ymm_auditor, is_active
+               ) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, true)
+               ON CONFLICT (tenant_id, username) DO UPDATE
+                 SET role_code = EXCLUDED.role_code,
+                     department_no = EXCLUDED.department_no,
+                     privilege_tier = EXCLUDED.privilege_tier
+               RETURNING user_id, department_no, privilege_tier, supervised_dept_nos, is_readonly_ymm_auditor`,
+              [
+                tenantUuid,
+                reqActor.id,
+                reqActor.id,
+                reqActor.roleCode,
+                fallbackDept,
+                fallbackTier,
+                fallbackTier >= 20,
+                Boolean(reqActor.isReadonlyYmmAuditor),
+              ],
+            );
+            return inserted.rows[0]!;
+          });
+
+          const tier = (uRes.privilege_tier === 40 || uRes.privilege_tier === 30 || uRes.privilege_tier === 20
+            ? uRes.privilege_tier
+            : 10) as 10 | 20 | 30 | 40;
+
+          return {
+            tenantId,
+            actorUserUuid: uRes.user_id,
+            actorRoleCode: reqActor.roleCode,
+            actorKind: 'STAFF',
+            departmentNo: uRes.department_no || fallbackDept,
+            privilegeTier: tier,
+            supervisedDeptNos: uRes.supervised_dept_nos ?? [],
+            isYmmAuditor: Boolean(uRes.is_readonly_ymm_auditor || reqActor.isReadonlyYmmAuditor),
+          };
+        };
+
+        const parts = pathname.slice('/api/tickets'.length).split('/').filter(Boolean);
+        try {
+          // GET /api/tickets/kpi
+          if (req.method === 'GET' && parts[0] === 'kpi') {
+            const gate = can(reqActor, 'SERVICE_TICKET_KPI_READ');
+            if (!gate.allowed) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'FORBIDDEN', reason: gate.reason }));
+              return;
+            }
+            const tActor = await resolveTicketActor();
+            const kpis = await ticketRepo.getDeptKpis(tActor);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, actor: { departmentNo: tActor.departmentNo, privilegeTier: tActor.privilegeTier }, kpis }));
+            return;
+          }
+
+          // POST /api/tickets/evaluate-sla
+          if (req.method === 'POST' && parts[0] === 'evaluate-sla') {
+            const tActor = await resolveTicketActor();
+            if (tActor.privilegeTier < 20) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'FORBIDDEN_REQUIRES_DEPT_LEAD' }));
+              return;
+            }
+            const result = await ticketRepo.evaluateSlaEscalations(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...result }));
+            return;
+          }
+
+          // GET /api/tickets
+          if (req.method === 'GET' && parts.length === 0) {
+            const gate = can(reqActor, 'SERVICE_TICKET_READ');
+            if (!gate.allowed) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'FORBIDDEN', reason: gate.reason }));
+              return;
+            }
+            const tActor = await resolveTicketActor();
+            const deptParam = searchParams.get('targetDepartmentNo');
+            const tickets = await ticketRepo.listTickets(tActor, {
+              status: searchParams.get('status') || undefined,
+              targetDepartmentNo: deptParam ? Number(deptParam) : undefined,
+              categoryCode: searchParams.get('categoryCode') || undefined,
+              priorityCode: searchParams.get('priorityCode') || undefined,
+              visibilityScope: searchParams.get('visibilityScope') || undefined,
+              assignedToMe: searchParams.get('assignedToMe') === '1',
+              escalatedOnly: searchParams.get('escalatedOnly') === '1',
+              limit: searchParams.get('limit') ? Number(searchParams.get('limit')) : 100,
+            });
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, actor: { departmentNo: tActor.departmentNo, privilegeTier: tActor.privilegeTier }, tickets }));
+            return;
+          }
+
+          // POST /api/tickets
+          if (req.method === 'POST' && parts.length === 0) {
+            const gate = can(reqActor, 'SERVICE_TICKET_CREATE');
+            if (!gate.allowed) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'FORBIDDEN', reason: gate.reason }));
+              return;
+            }
+            const tActor = await resolveTicketActor();
+            const ticket = await ticketRepo.createTicket(tActor, {
+              inboundChannel: (String(body['inboundChannel'] || body['inbound_channel'] || 'CALL_CENTER')) as TicketInboundChannel,
+              callerName: typeof body['callerName'] === 'string' ? body['callerName'] : typeof body['caller_name'] === 'string' ? body['caller_name'] : undefined,
+              callerPhoneE164: typeof body['callerPhoneE164'] === 'string' ? body['callerPhoneE164'] : typeof body['caller_phone_e164'] === 'string' ? body['caller_phone_e164'] : undefined,
+              callerEmail: typeof body['callerEmail'] === 'string' ? body['callerEmail'] : undefined,
+              callerLanguage: typeof body['callerLanguage'] === 'string' ? body['callerLanguage'] : 'TR',
+              ctiCallId: typeof body['ctiCallId'] === 'string' ? body['ctiCallId'] : undefined,
+              isCallbackRequested: body['isCallbackRequested'] === true || body['isCallbackRequested'] === 'true',
+              categoryCode: (String(body['categoryCode'] || body['category_code'] || 'GENERAL_SUPPORT')) as TicketCategoryCode,
+              subcategoryCode: typeof body['subcategoryCode'] === 'string' ? body['subcategoryCode'] : undefined,
+              priorityCode: (String(body['priorityCode'] || body['priority_code'] || 'NORMAL')) as TicketPriorityCode,
+              subject: String(body['subject'] || ''),
+              descriptionText: String(body['descriptionText'] || body['description_text'] || ''),
+              targetDepartmentNo: Number(body['targetDepartmentNo'] || body['target_department_no'] || 6),
+              visibilityScope: (body['visibilityScope'] || body['visibility_scope'])
+                ? (String(body['visibilityScope'] || body['visibility_scope']) as TicketVisibilityScope)
+                : undefined,
+              assigneeUserId: typeof body['assigneeUserId'] === 'string' && body['assigneeUserId'] ? body['assigneeUserId'] : undefined,
+              isGuestVisible: body['isGuestVisible'] === true || body['isGuestVisible'] === 'true',
+              unitId: typeof body['unitId'] === 'string' && body['unitId'] ? body['unitId'] : undefined,
+              profileId: typeof body['profileId'] === 'string' && body['profileId'] ? body['profileId'] : undefined,
+              reservationId: typeof body['reservationId'] === 'string' && body['reservationId'] ? body['reservationId'] : undefined,
+              posCheckId: typeof body['posCheckId'] === 'string' && body['posCheckId'] ? body['posCheckId'] : undefined,
+              cmmsWoId: typeof body['cmmsWoId'] === 'string' && body['cmmsWoId'] ? body['cmmsWoId'] : undefined,
+              hkTaskId: typeof body['hkTaskId'] === 'string' && body['hkTaskId'] ? body['hkTaskId'] : undefined,
+              tsContractId: typeof body['tsContractId'] === 'string' && body['tsContractId'] ? body['tsContractId'] : undefined,
+              clientIdempotencyKey: typeof body['clientIdempotencyKey'] === 'string' ? body['clientIdempotencyKey'] : undefined,
+            });
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ticket }));
+            return;
+          }
+
+          const ticketId = decodeURIComponent(parts[0] ?? '');
+          const subAction = parts[1];
+
+          // GET /api/tickets/:id (Uniform 404 anti-IDOR)
+          if (req.method === 'GET' && ticketId && !subAction) {
+            const gate = can(reqActor, 'SERVICE_TICKET_READ');
+            if (!gate.allowed) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'FORBIDDEN', reason: gate.reason }));
+              return;
+            }
+            const tActor = await resolveTicketActor();
+            const found = await ticketRepo.getTicketWithTimeline(tActor, ticketId);
+            if (!found) {
+              res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'TICKET_NOT_FOUND_OR_FORBIDDEN' }));
+              return;
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...found }));
+            return;
+          }
+
+          // POST /api/tickets/:id/comments
+          if (req.method === 'POST' && ticketId && subAction === 'comments') {
+            const audience = (String(body['audienceScope'] || 'INTERNAL_STAFF')) as TicketEventAudience;
+            const actionKey = audience === 'GUEST_VISIBLE' ? 'SERVICE_TICKET_REPLY_GUEST' : 'SERVICE_TICKET_COMMENT_INTERNAL';
+            const gate = can(reqActor, actionKey);
+            if (!gate.allowed) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'FORBIDDEN', reason: gate.reason }));
+              return;
+            }
+            const tActor = await resolveTicketActor();
+            const ev = await ticketRepo.addComment(tActor, ticketId, {
+              commentBody: String(body['commentBody'] || body['comment_body'] || ''),
+              audienceScope: audience,
+              clientIdempotencyKey: typeof body['clientIdempotencyKey'] === 'string' ? body['clientIdempotencyKey'] : undefined,
+            });
+            if (!ev) {
+              res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'TICKET_NOT_FOUND_OR_FORBIDDEN' }));
+              return;
+            }
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, event: ev }));
+            return;
+          }
+
+          // POST /api/tickets/:id/transition
+          if (req.method === 'POST' && ticketId && subAction === 'transition') {
+            const targetStatus = String(body['targetStatus'] || body['target_status'] || '') as TicketStatus;
+            const actionKey =
+              targetStatus === 'RESOLVED'
+                ? 'SERVICE_TICKET_RESOLVE'
+                : targetStatus === 'VERIFIED_CLOSED'
+                  ? 'SERVICE_TICKET_VERIFY_CLOSE'
+                  : targetStatus === 'REOPENED'
+                    ? 'SERVICE_TICKET_REOPEN'
+                    : 'SERVICE_TICKET_CLAIM_AND_WORK';
+            const gate = can(reqActor, actionKey);
+            if (!gate.allowed) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'FORBIDDEN', reason: gate.reason }));
+              return;
+            }
+            const tActor = await resolveTicketActor();
+            const updated = await ticketRepo.transitionStatus(tActor, ticketId, {
+              targetStatus,
+              commentBody: typeof body['commentBody'] === 'string' ? body['commentBody'] : undefined,
+              resolutionSummary: typeof body['resolutionSummary'] === 'string' ? body['resolutionSummary'] : undefined,
+              recoveryOfferedCode: typeof body['recoveryOfferedCode'] === 'string' ? body['recoveryOfferedCode'] : undefined,
+              recoveryCostTry: body['recoveryCostTry'] !== undefined && body['recoveryCostTry'] !== '' ? Number(body['recoveryCostTry']) : undefined,
+              guestCsat1to5: body['guestCsat1to5'] !== undefined && body['guestCsat1to5'] !== '' ? Number(body['guestCsat1to5']) : undefined,
+              reasonCode: typeof body['reasonCode'] === 'string' ? body['reasonCode'] : undefined,
+              claimSelf: body['claimSelf'] === true || body['claimSelf'] === 'true',
+              assigneeUserId: typeof body['assigneeUserId'] === 'string' && body['assigneeUserId'] ? body['assigneeUserId'] : undefined,
+            });
+            if (!updated) {
+              res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'TICKET_NOT_FOUND_OR_FORBIDDEN' }));
+              return;
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ticket: updated }));
+            return;
+          }
+
+          // POST /api/tickets/:id/transfer
+          if (req.method === 'POST' && ticketId && subAction === 'transfer') {
+            const gate = can(reqActor, 'SERVICE_TICKET_TRANSFER_DEPT');
+            if (!gate.allowed) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'FORBIDDEN', reason: gate.reason }));
+              return;
+            }
+            const tActor = await resolveTicketActor();
+            const updated = await ticketRepo.transferDepartment(tActor, ticketId, {
+              targetDepartmentNo: Number(body['targetDepartmentNo'] || body['target_department_no']),
+              transferReasonCode: String(body['transferReasonCode'] || body['transfer_reason_code'] || 'DEPT_ROUTING'),
+              note: typeof body['note'] === 'string' ? body['note'] : undefined,
+              visibilityScope: typeof body['visibilityScope'] === 'string' && body['visibilityScope'] ? (body['visibilityScope'] as TicketVisibilityScope) : undefined,
+            });
+            if (!updated) {
+              res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'TICKET_NOT_FOUND_OR_FORBIDDEN' }));
+              return;
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ticket: updated }));
+            return;
+          }
+
+          res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'UNKNOWN_TICKET_ROUTE' }));
+          return;
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'SERVICE_TICKET_ERROR', message: (err as Error).message }));
+          return;
+        }
+      }
+
       // 8D. Live PostgreSQL Domain Table CRUD API (/api/domain/records/:tableKey[/:id])
       if (pathname.startsWith('/api/domain/records/')) {
         const proxyCtx = await buildPortalGatewayProxyContextAsync(req);
@@ -7468,6 +7794,18 @@ export function createPanopteshPortalServer(
     writable: false,
     enumerable: true,
   });
+
+  // Background ServiceTicketSlaWorker: evaluates active tickets L0->L1->L2->L3 every 30s
+  const slaWorkerInterval = setInterval(() => {
+    try {
+      const ticketRepo = new ServiceTicketRepository(getSharedPostgresPoolDriver());
+      void ticketRepo.evaluateSlaEscalations('default-tenant').catch(() => undefined);
+    } catch {
+      // Ignore if DB pool is closed during shutdown
+    }
+  }, 30_000);
+  slaWorkerInterval.unref?.();
+  server.on('close', () => clearInterval(slaWorkerInterval));
 
   return server;
 }
