@@ -80,6 +80,13 @@ export const LiveServiceTicketWorkbench: FC<LiveServiceTicketWorkbenchProps> = (
         </div>
       </div>
 
+      {/* Live Error Banner (populated whenever any /api/tickets/* fetch fails) */}
+      <div
+        data-ticket-error-banner="true"
+        role="alert"
+        className="hidden border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs font-medium text-rose-800"
+      />
+
       {/* Live Response-Time KPI Strip (Hydrated from GET /api/tickets/kpi) */}
       <div
         data-ticket-kpi-strip="true"
@@ -216,6 +223,18 @@ export const LiveServiceTicketWorkbench: FC<LiveServiceTicketWorkbenchProps> = (
         </label>
 
         <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
+          <span>Assignee Staff (Live IAM)</span>
+          <select
+            name="assigneeUserId"
+            data-ticket-assignee-select="true"
+            defaultValue=""
+            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+          >
+            <option value="">Unassigned (Department Queue)</option>
+          </select>
+        </label>
+
+        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
           <span>Guest Visible in SuperApp?</span>
           <select
             name="isGuestVisible"
@@ -258,6 +277,47 @@ export const LiveServiceTicketWorkbench: FC<LiveServiceTicketWorkbenchProps> = (
           </button>
         </div>
       </form>
+
+      {/* Filter Bar (All Visible / Active / Escalated L1–L3 / Assigned to Me) */}
+      <div
+        data-ticket-filter-bar="true"
+        className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-semibold uppercase text-slate-500 mr-1">Queue Filter:</span>
+          <button
+            type="button"
+            data-ticket-filter="ALL"
+            className="rounded border border-indigo-600 bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white"
+          >
+            All Visible
+          </button>
+          <button
+            type="button"
+            data-ticket-filter="ACTIVE"
+            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            Active
+          </button>
+          <button
+            type="button"
+            data-ticket-filter="ESCALATED"
+            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            Escalated L1–L3
+          </button>
+          <button
+            type="button"
+            data-ticket-filter="MINE"
+            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            Assigned to Me
+          </button>
+        </div>
+        <span data-ticket-count-badge="true" className="text-[11px] font-mono text-slate-500">
+          —
+        </span>
+      </div>
 
       {/* Live RBAC-Scoped Ticket Queue Table */}
       <div className="overflow-x-auto">

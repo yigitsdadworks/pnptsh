@@ -2718,21 +2718,200 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       var boxes = document.querySelectorAll('[data-service-ticket-workbench="true"]');
       if (!boxes || boxes.length === 0) return;
 
+      var OPERATIONAL_DEPTS = [
+        [1, 'Dept 01 — Executive & GM Office'],
+        [2, 'Dept 02 — Revenue & Yield Management'],
+        [3, 'Dept 03 — Reservations & CRO'],
+        [4, 'Dept 04 — Sales, MICE & Devremülk Sales'],
+        [5, 'Dept 05 — Front Office & Reception'],
+        [6, 'Dept 06 — Guest Relations & Concierge'],
+        [7, 'Dept 07 — Housekeeping'],
+        [8, 'Dept 08 — Technical Services & CMMS'],
+        [9, 'Dept 09 — F&B Outlets & Room Service'],
+        [10, 'Dept 10 — Culinary & Kitchen'],
+        [11, 'Dept 11 — Thermal Spa & Wellness'],
+        [12, 'Dept 12 — Medical FTR & Health Tourism'],
+        [13, 'Dept 13 — Recreation & Kids Club'],
+        [14, 'Dept 14 — Procurement & Warehouse'],
+        [15, 'Dept 15 — Devremülk HOA & Owner Relations'],
+        [16, 'Dept 16 — Finance & Accounting'],
+        [17, 'Dept 17 — HR & Lojman'],
+        [19, 'Dept 19 — Security & Infrastructure'],
+        [20, 'Dept 20 — Digital & Marketing']
+      ];
+
       function escHtml(s) {
         return String(s == null ? '' : s)
           .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
       }
 
+      function showError(box, msg) {
+        var el = box.querySelector('[data-ticket-error-banner="true"]');
+        if (!el) return;
+        el.textContent = msg;
+        el.classList.remove('hidden');
+      }
+
+      function clearError(box) {
+        var el = box.querySelector('[data-ticket-error-banner="true"]');
+        if (!el) return;
+        el.textContent = '';
+        el.classList.add('hidden');
+      }
+
+      function buildDeptOptionsHtml(excludeDeptNo) {
+        return OPERATIONAL_DEPTS.map(function (pair) {
+          var sel = pair[0] === excludeDeptNo ? ' disabled' : '';
+          return '<option value="' + pair[0] + '"' + sel + '>' + escHtml(pair[1]) + '</option>';
+        }).join('');
+      }
+
+      function renderLinkedEntityBadges(t) {
+        var items = [];
+        if (t.cmms_wo_id) items.push(['CMMS', t.cmms_wo_id, 'bg-orange-100 text-orange-800 border-orange-200']);
+        if (t.hk_task_id) items.push(['HK', t.hk_task_id, 'bg-sky-100 text-sky-800 border-sky-200']);
+        if (t.pos_check_id) items.push(['POS', t.pos_check_id, 'bg-rose-100 text-rose-800 border-rose-200']);
+        if (t.reservation_id) items.push(['RES', t.reservation_id, 'bg-teal-100 text-teal-800 border-teal-200']);
+        if (t.ts_contract_id) items.push(['TS', t.ts_contract_id, 'bg-amber-100 text-amber-800 border-amber-200']);
+        if (items.length === 0) return '';
+        return '<div class="mt-1 flex flex-wrap gap-1">' + items.map(function (it) {
+          var shortId = String(it[1]).slice(0, 8);
+          return '<span title="' + escHtml(it[0] + ': ' + it[1]) + '" class="inline-block rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ' + it[2] + '">' + escHtml(it[0]) + ':' + escHtml(shortId) + '</span>';
+        }).join('') + '</div>';
+      }
+
+      async function loadStaffDirectory(box) {
+        var selectEl = box.querySelector('[data-ticket-assignee-select="true"]');
+        if (!selectEl) return;
+        try {
+          var resp = await fetch('/api/tickets/staff');
+          if (!resp.ok) {
+            var errData = await resp.json().catch(function () { return {}; });
+            showError(box, 'Failed to load assignee staff directory (' + resp.status + '): ' + (errData.message || errData.error || resp.statusText));
+            return;
+          }
+          var json = await resp.json().catch(function () { return {}; });
+          var staff = Array.isArray(json.staff) ? json.staff : (Array.isArray(json.rows) ? json.rows : []);
+          var prevVal = selectEl.value;
+          selectEl.innerHTML = '<option value="">Unassigned (Department Queue)</option>' + staff.map(function (s) {
+            var label = (s.full_name || s.username || s.user_id) + ' (Dept ' + String(s.department_no || 0).padStart(2, '0') + ' · ' + (s.role_code || 'STAFF') + ')';
+            return '<option value="' + escHtml(s.user_id) + '">' + escHtml(label) + '</option>';
+          }).join('');
+          if (prevVal) selectEl.value = prevVal;
+        } catch (err) {
+          showError(box, 'Staff directory fetch error: ' + String(err));
+        }
+      }
+
+      async function loadTicketThread(box, ticketId, container) {
+        container.innerHTML = '<div class="py-2 text-xs text-slate-500">Loading ticket thread &amp; event timeline...</div>';
+        try {
+          var resp = await fetch('/api/tickets/' + encodeURIComponent(ticketId));
+          var json = await resp.json().catch(function () { return {}; });
+          if (!resp.ok || !json.ok) {
+            var msg = 'Failed to load ticket thread (' + resp.status + '): ' + (json.message || json.error || resp.statusText);
+            showError(box, msg);
+            container.innerHTML = '<div class="py-2 text-xs text-rose-700">' + escHtml(msg) + '</div>';
+            return;
+          }
+          clearError(box);
+          var t = json.ticket || {};
+          var events = Array.isArray(json.events) ? json.events : [];
+          var eventsHtml = events.length === 0
+            ? '<div class="text-xs text-slate-400">No events recorded yet.</div>'
+            : events.map(function (ev) {
+                var audCls = ev.audience_scope === 'GUEST_VISIBLE'
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : ev.audience_scope === 'EXEC_AUDIT'
+                    ? 'bg-rose-100 text-rose-800'
+                    : ev.audience_scope === 'LEAD_ONLY_AUDIT'
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-slate-200 text-slate-700';
+                var transitionText = '';
+                if (ev.from_status || ev.to_status) {
+                  transitionText += ' · ' + escHtml(ev.from_status || '—') + ' → ' + escHtml(ev.to_status || '—');
+                }
+                if (ev.from_department_no || ev.to_department_no) {
+                  transitionText += ' · Dept ' + escHtml(ev.from_department_no || '—') + ' → Dept ' + escHtml(ev.to_department_no || '—');
+                }
+                if (ev.transfer_reason_code) {
+                  transitionText += ' [' + escHtml(ev.transfer_reason_code) + ']';
+                }
+                var whenStr = ev.occurred_at ? new Date(ev.occurred_at).toLocaleString() : '';
+                return '<div class="rounded border border-slate-200 bg-white p-2 text-xs">'
+                  + '<div class="flex flex-wrap items-center justify-between gap-1 text-[11px]">'
+                  + '<div><span class="font-mono font-bold text-slate-800">' + escHtml(ev.event_type) + '</span>'
+                  + ' <span class="rounded px-1.5 py-0.5 text-[10px] font-semibold ' + audCls + '">' + escHtml(ev.audience_scope) + '</span>'
+                  + '<span class="text-slate-500">' + transitionText + '</span></div>'
+                  + '<div class="font-mono text-[10px] text-slate-400">' + escHtml(ev.actor_role_code || 'SYSTEM') + (ev.actor_department_no ? ' (D' + escHtml(ev.actor_department_no) + ')' : '') + ' · ' + escHtml(whenStr) + '</div>'
+                  + '</div>'
+                  + (ev.comment_body ? '<div class="mt-1 text-slate-700 whitespace-pre-wrap">' + escHtml(ev.comment_body) + '</div>' : '')
+                  + '</div>';
+              }).join('');
+
+          container.innerHTML =
+            '<div class="space-y-3">'
+            + '<div class="rounded border border-indigo-100 bg-indigo-50/50 p-2.5 text-xs">'
+            + '<div class="font-semibold text-indigo-950">Description</div>'
+            + '<div class="mt-0.5 text-slate-700">' + escHtml(t.description_text || '—') + '</div>'
+            + (t.resolution_summary ? '<div class="mt-1.5 border-t border-indigo-100 pt-1 text-emerald-800"><span class="font-semibold">Resolution:</span> ' + escHtml(t.resolution_summary) + '</div>' : '')
+            + renderLinkedEntityBadges(t)
+            + '</div>'
+            + '<div class="space-y-1.5">'
+            + '<div class="text-[11px] font-bold uppercase text-slate-600">Event Timeline &amp; Comments (' + events.length + ')</div>'
+            + eventsHtml
+            + '</div>'
+            + '<form data-tkt-comment-form="' + escHtml(ticketId) + '" class="flex flex-wrap items-end gap-2 rounded border border-slate-200 bg-white p-2">'
+            + '<label class="flex flex-col gap-0.5 text-[10px] font-semibold uppercase text-slate-600">Audience'
+            + '<select name="audienceScope" class="rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-800">'
+            + '<option value="INTERNAL_STAFF">INTERNAL_STAFF</option>'
+            + '<option value="GUEST_VISIBLE">GUEST_VISIBLE</option>'
+            + '<option value="LEAD_ONLY_AUDIT">LEAD_ONLY_AUDIT</option>'
+            + '<option value="EXEC_AUDIT">EXEC_AUDIT</option>'
+            + '</select></label>'
+            + '<label class="flex flex-1 min-w-[200px] flex-col gap-0.5 text-[10px] font-semibold uppercase text-slate-600">Comment / Reply'
+            + '<input name="commentBody" type="text" required placeholder="Add internal note, audit log, or guest-visible reply..." class="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900" /></label>'
+            + '<button type="submit" class="rounded bg-indigo-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-800">Post Comment</button>'
+            + '</form>'
+            + '</div>';
+        } catch (err) {
+          var errMsg = 'Network error loading ticket thread: ' + String(err);
+          showError(box, errMsg);
+          container.innerHTML = '<div class="py-2 text-xs text-rose-700">' + escHtml(errMsg) + '</div>';
+        }
+      }
+
       async function loadWorkbench(box) {
         var tbody = box.querySelector('[data-ticket-tbody="true"]');
         var badge = box.querySelector('[data-ticket-actor-badge="true"]');
+        var countBadge = box.querySelector('[data-ticket-count-badge="true"]');
+        var activeFilter = box.getAttribute('data-active-filter') || 'ALL';
+        var queryUrl = '/api/tickets?limit=100';
+        if (activeFilter === 'ACTIVE') queryUrl += '&status=ACTIVE';
+        else if (activeFilter === 'ESCALATED') queryUrl += '&escalatedOnly=1';
+        else if (activeFilter === 'MINE') queryUrl += '&assignedToMe=1';
+
         try {
           var [tResp, kResp] = await Promise.all([
-            fetch('/api/tickets?limit=100'),
+            fetch(queryUrl),
             fetch('/api/tickets/kpi')
           ]);
           var tJson = await tResp.json().catch(function () { return {}; });
           var kJson = await kResp.json().catch(function () { return {}; });
+
+          var errMsgs = [];
+          if (!tResp.ok || !tJson.ok) {
+            errMsgs.push('Tickets load failed (' + tResp.status + '): ' + (tJson.message || tJson.error || tResp.statusText));
+          }
+          if (!kResp.ok || !kJson.ok) {
+            errMsgs.push('KPI load failed (' + kResp.status + '): ' + (kJson.message || kJson.error || kResp.statusText));
+          }
+          if (errMsgs.length > 0) {
+            showError(box, errMsgs.join(' | '));
+          } else {
+            clearError(box);
+          }
+
           if (badge && tJson.actor) {
             var tierLabel = tJson.actor.privilegeTier >= 40 ? 'EXEC' : tJson.actor.privilegeTier >= 30 ? 'DUTY MGR' : tJson.actor.privilegeTier >= 20 ? 'DEPT LEAD' : 'DEPT STAFF';
             badge.textContent = 'Dept ' + tJson.actor.departmentNo + ' · ' + tierLabel + ' (Tier ' + tJson.actor.privilegeTier + ')';
@@ -2759,62 +2938,235 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
           setKpi('bounce_rate_pct', bncN ? (bncSum / bncN).toFixed(1) + '%' : '—');
 
           var rows = Array.isArray(tJson.tickets) ? tJson.tickets : [];
+          if (countBadge) countBadge.textContent = rows.length + ' ticket' + (rows.length === 1 ? '' : 's') + ' (' + activeFilter + ')';
           if (!tbody) return;
+          if (!tResp.ok) {
+            tbody.innerHTML = '<tr><td colspan="7" class="px-3 py-4 text-center text-rose-600">' + escHtml(errMsgs[0] || 'Failed to load tickets') + '</td></tr>';
+            return;
+          }
           if (rows.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="7" class="px-3 py-5 text-center text-slate-400">0 visible tickets for your RBAC scope. Create a ticket above to route to a department.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" class="px-3 py-5 text-center text-slate-400">0 visible tickets for filter "' + escHtml(activeFilter) + '".</td></tr>';
             return;
           }
           tbody.innerHTML = rows.map(function (t) {
+            var tid = escHtml(t.ticket_id);
+            var st = String(t.ticket_status || 'NEW');
             var escBadge = t.escalation_level > 0 ? ' <span class="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">L' + t.escalation_level + '</span>' : '';
-            var scopeBadge = t.visibility_scope === 'DEPT_LEAD_ONLY' ? 'bg-amber-100 text-amber-800' : t.visibility_scope === 'EXECUTIVE_CONFIDENTIAL' ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-700';
+            var scopeBadge = t.visibility_scope === 'DEPT_LEAD_ONLY' ? 'bg-amber-100 text-amber-800' : t.visibility_scope === 'EXECUTIVE_CONFIDENTIAL' ? 'bg-rose-100 text-rose-800' : t.visibility_scope === 'ASSIGNEE_AND_LEAD' ? 'bg-purple-100 text-purple-800' : 'bg-slate-100 text-slate-700';
             var callerLine = t.caller_name ? '<div class="text-[10px] text-slate-500">' + escHtml(t.caller_name) + (t.caller_phone_e164 ? ' · ' + escHtml(t.caller_phone_e164) : '') + '</div>' : '';
-            var canWork = t.ticket_status !== 'VERIFIED_CLOSED' && t.ticket_status !== 'CANCELLED';
-            var actions = canWork
-              ? '<button type="button" data-tkt-act="ack" data-tkt-id="' + escHtml(t.ticket_id) + '" class="mr-1 rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">Ack</button>'
-                + '<button type="button" data-tkt-act="transfer" data-tkt-id="' + escHtml(t.ticket_id) + '" class="mr-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">Forward</button>'
-                + '<button type="button" data-tkt-act="resolve" data-tkt-id="' + escHtml(t.ticket_id) + '" class="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">Resolve</button>'
-              : '<span class="text-[10px] text-slate-400">Closed</span>';
-            return '<tr class="hover:bg-slate-50">'
-              + '<td class="px-3 py-2 font-mono font-semibold">' + escHtml(t.ticket_no) + escBadge + '</td>'
-              + '<td class="px-3 py-2"><span class="font-semibold">' + escHtml(t.priority_code) + '</span><div class="text-[10px] text-slate-500">Bounces: ' + escHtml(t.transfer_count) + '</div></td>'
-              + '<td class="px-3 py-2">' + escHtml(t.inbound_channel) + '<div class="text-[10px] text-slate-500">' + escHtml(t.category_code) + '</div></td>'
-              + '<td class="px-3 py-2">Dept ' + escHtml(t.target_department_no) + '<div><span class="rounded px-1.5 py-0.5 text-[10px] font-semibold ' + scopeBadge + '">' + escHtml(t.visibility_scope) + '</span></div></td>'
-              + '<td class="px-3 py-2"><div class="font-semibold">' + escHtml(t.subject) + '</div>' + callerLine + '</td>'
-              + '<td class="px-3 py-2 font-mono text-[11px]">' + escHtml(t.ticket_status) + '</td>'
-              + '<td class="px-3 py-2 text-right whitespace-nowrap">' + actions + '</td>'
-              + '</tr>';
+            var linkedBadges = renderLinkedEntityBadges(t);
+            var isClosed = st === 'VERIFIED_CLOSED' || st === 'CANCELLED';
+            var isResolved = st === 'RESOLVED';
+
+            var btns = [];
+            btns.push('<button type="button" data-tkt-act="toggle-thread" data-tkt-id="' + tid + '" class="mr-1 mb-1 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100">Thread</button>');
+            if (!isClosed && !isResolved) {
+              if (st === 'NEW' || st === 'REOPENED') {
+                btns.push('<button type="button" data-tkt-act="ack" data-tkt-id="' + tid + '" class="mr-1 mb-1 rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-100">Ack</button>');
+              }
+              if (st !== 'IN_PROGRESS') {
+                btns.push('<button type="button" data-tkt-act="start" data-tkt-id="' + tid + '" class="mr-1 mb-1 rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 hover:bg-sky-100">Start</button>');
+              }
+              if (st === 'ACKNOWLEDGED' || st === 'IN_PROGRESS') {
+                btns.push('<button type="button" data-tkt-act="pause" data-tkt-id="' + tid + '" class="mr-1 mb-1 rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-200">Pause</button>');
+              }
+              btns.push('<button type="button" data-tkt-act="open-forward" data-tkt-id="' + tid + '" class="mr-1 mb-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 hover:bg-amber-100">Forward</button>');
+              btns.push('<button type="button" data-tkt-act="open-resolve" data-tkt-id="' + tid + '" class="mb-1 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-100">Resolve</button>');
+            } else if (isResolved) {
+              btns.push('<button type="button" data-tkt-act="verify-close" data-tkt-id="' + tid + '" class="mr-1 mb-1 rounded border border-emerald-300 bg-emerald-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-700">Verify Close</button>');
+              btns.push('<button type="button" data-tkt-act="reopen" data-tkt-id="' + tid + '" class="mb-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-100">Reopen</button>');
+            } else if (st === 'VERIFIED_CLOSED') {
+              btns.push('<button type="button" data-tkt-act="reopen" data-tkt-id="' + tid + '" class="mb-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-100">Reopen</button>');
+            }
+
+            return '<tr class="hover:bg-slate-50" data-ticket-row="' + tid + '">'
+              + '<td class="px-3 py-2 font-mono font-semibold align-top">' + escHtml(t.ticket_no) + escBadge + '</td>'
+              + '<td class="px-3 py-2 align-top"><span class="font-semibold">' + escHtml(t.priority_code) + '</span><div class="text-[10px] text-slate-500">Bounces: ' + escHtml(t.transfer_count) + '</div></td>'
+              + '<td class="px-3 py-2 align-top">' + escHtml(t.inbound_channel) + '<div class="text-[10px] text-slate-500">' + escHtml(t.category_code) + '</div></td>'
+              + '<td class="px-3 py-2 align-top">Dept ' + escHtml(t.target_department_no) + '<div><span class="rounded px-1.5 py-0.5 text-[10px] font-semibold ' + scopeBadge + '">' + escHtml(t.visibility_scope) + '</span></div></td>'
+              + '<td class="px-3 py-2 align-top"><div class="font-semibold">' + escHtml(t.subject) + '</div>' + callerLine + linkedBadges + '</td>'
+              + '<td class="px-3 py-2 font-mono text-[11px] align-top">' + escHtml(st) + '</td>'
+              + '<td class="px-3 py-2 text-right align-top">' + btns.join('') + '</td>'
+              + '</tr>'
+              + '<tr data-tkt-forward-row="' + tid + '" class="hidden bg-amber-50/70"><td colspan="7" class="px-4 py-2.5">'
+              + '<form data-tkt-forward-form="' + tid + '" class="flex flex-wrap items-end gap-2">'
+              + '<label class="flex flex-col gap-0.5 text-[10px] font-semibold uppercase text-amber-900">Target Dept'
+              + '<select name="targetDepartmentNo" class="rounded border border-amber-300 bg-white px-2 py-1 text-xs">' + buildDeptOptionsHtml(Number(t.target_department_no)) + '</select></label>'
+              + '<label class="flex flex-col gap-0.5 text-[10px] font-semibold uppercase text-amber-900">Transfer Reason'
+              + '<select name="transferReasonCode" class="rounded border border-amber-300 bg-white px-2 py-1 text-xs">'
+              + '<option value="DEPT_ROUTING">DEPT_ROUTING</option>'
+              + '<option value="WRONG_DEPT">WRONG_DEPT</option>'
+              + '<option value="TECHNICAL_REQUIRED">TECHNICAL_REQUIRED</option>'
+              + '<option value="VIP_RECOVERY">VIP_RECOVERY</option>'
+              + '<option value="ESCALATION_HANDOFF">ESCALATION_HANDOFF</option>'
+              + '</select></label>'
+              + '<label class="flex flex-1 min-w-[160px] flex-col gap-0.5 text-[10px] font-semibold uppercase text-amber-900">Handoff Note'
+              + '<input name="note" type="text" placeholder="Optional transfer context..." class="rounded border border-amber-300 bg-white px-2 py-1 text-xs" /></label>'
+              + '<button type="submit" class="rounded bg-amber-700 px-3 py-1 text-xs font-semibold text-white hover:bg-amber-800">Confirm Forward</button>'
+              + '<button type="button" data-tkt-act="close-inline" data-tkt-id="' + tid + '" class="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-600">Cancel</button>'
+              + '</form></td></tr>'
+              + '<tr data-tkt-resolve-row="' + tid + '" class="hidden bg-emerald-50/70"><td colspan="7" class="px-4 py-2.5">'
+              + '<form data-tkt-resolve-form="' + tid + '" class="flex flex-wrap items-end gap-2">'
+              + '<label class="flex flex-1 min-w-[240px] flex-col gap-0.5 text-[10px] font-semibold uppercase text-emerald-900">Resolution Summary *'
+              + '<input name="resolutionSummary" type="text" required placeholder="Describe root cause &amp; completed resolution..." class="rounded border border-emerald-300 bg-white px-2 py-1 text-xs" /></label>'
+              + '<button type="submit" class="rounded bg-emerald-700 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-800">Confirm Resolve</button>'
+              + '<button type="button" data-tkt-act="close-inline" data-tkt-id="' + tid + '" class="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-600">Cancel</button>'
+              + '</form></td></tr>'
+              + '<tr data-tkt-thread-row="' + tid + '" class="hidden bg-slate-50"><td colspan="7" class="px-4 py-3" data-tkt-thread-body="' + tid + '"></td></tr>';
           }).join('');
         } catch (err) {
-          if (tbody) tbody.innerHTML = '<tr><td colspan="7" class="px-3 py-4 text-center text-rose-600">Failed to load tickets: ' + escHtml(err) + '</td></tr>';
+          var netMsg = 'Failed to load tickets: ' + String(err);
+          showError(box, netMsg);
+          if (tbody) tbody.innerHTML = '<tr><td colspan="7" class="px-3 py-4 text-center text-rose-600">' + escHtml(netMsg) + '</td></tr>';
+        }
+      }
+
+      async function dispatchTransition(box, id, bodyPayload) {
+        try {
+          var resp = await fetch('/api/tickets/' + encodeURIComponent(id) + '/transition', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(bodyPayload)
+          });
+          var json = await resp.json().catch(function () { return {}; });
+          if (!resp.ok || !json.ok) {
+            showError(box, 'Transition failed (' + resp.status + '): ' + (json.message || json.reason || json.error || resp.statusText));
+            return false;
+          }
+          clearError(box);
+          await loadWorkbench(box);
+          return true;
+        } catch (err) {
+          showError(box, 'Transition network error: ' + String(err));
+          return false;
         }
       }
 
       boxes.forEach(function (box) {
+        box.setAttribute('data-active-filter', 'ALL');
+        loadStaffDirectory(box);
         loadWorkbench(box);
+
         var refreshBtn = box.querySelector('[data-ticket-refresh-btn="true"]');
-        if (refreshBtn) refreshBtn.addEventListener('click', function () { loadWorkbench(box); });
+        if (refreshBtn) refreshBtn.addEventListener('click', function () {
+          loadStaffDirectory(box);
+          loadWorkbench(box);
+        });
+
+        var filterBar = box.querySelector('[data-ticket-filter-bar="true"]');
+        if (filterBar) {
+          filterBar.addEventListener('click', function (ev) {
+            var fBtn = ev.target && ev.target.closest ? ev.target.closest('button[data-ticket-filter]') : null;
+            if (!fBtn) return;
+            var filterVal = fBtn.getAttribute('data-ticket-filter') || 'ALL';
+            box.setAttribute('data-active-filter', filterVal);
+            filterBar.querySelectorAll('button[data-ticket-filter]').forEach(function (b) {
+              var isSel = b.getAttribute('data-ticket-filter') === filterVal;
+              b.className = isSel
+                ? 'rounded border border-indigo-600 bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white'
+                : 'rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100';
+            });
+            loadWorkbench(box);
+          });
+        }
 
         var form = box.querySelector('[data-ticket-create-form="true"]');
         if (form) {
           form.addEventListener('submit', async function (ev) {
             ev.preventDefault();
+            clearError(box);
             var fd = new FormData(form);
             var payload = {};
             fd.forEach(function (v, k) { if (v !== '') payload[k] = v; });
-            var resp = await fetch('/api/tickets', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(payload)
-            });
-            var data = await resp.json().catch(function () { return {}; });
-            if (!resp.ok || !data.ok) {
-              alert('Ticket Error: ' + (data.message || data.error || resp.statusText));
-              return;
+            try {
+              var resp = await fetch('/api/tickets', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+              });
+              var data = await resp.json().catch(function () { return {}; });
+              if (!resp.ok || !data.ok) {
+                showError(box, 'Create Ticket Error (' + resp.status + '): ' + (data.message || data.reason || data.error || resp.statusText));
+                return;
+              }
+              form.reset();
+              await loadWorkbench(box);
+            } catch (err) {
+              showError(box, 'Create Ticket network error: ' + String(err));
             }
-            form.reset();
-            loadWorkbench(box);
           });
         }
+
+        box.addEventListener('submit', async function (ev) {
+          var targetForm = ev.target;
+          if (!targetForm || !targetForm.getAttribute) return;
+
+          var fwdId = targetForm.getAttribute('data-tkt-forward-form');
+          if (fwdId) {
+            ev.preventDefault();
+            var fdFwd = new FormData(targetForm);
+            try {
+              var respFwd = await fetch('/api/tickets/' + encodeURIComponent(fwdId) + '/transfer', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  targetDepartmentNo: Number(fdFwd.get('targetDepartmentNo')),
+                  transferReasonCode: String(fdFwd.get('transferReasonCode') || 'DEPT_ROUTING'),
+                  note: String(fdFwd.get('note') || '') || undefined
+                })
+              });
+              var jFwd = await respFwd.json().catch(function () { return {}; });
+              if (!respFwd.ok || !jFwd.ok) {
+                showError(box, 'Forward Error (' + respFwd.status + '): ' + (jFwd.message || jFwd.reason || jFwd.error || respFwd.statusText));
+                return;
+              }
+              clearError(box);
+              await loadWorkbench(box);
+            } catch (err) {
+              showError(box, 'Forward network error: ' + String(err));
+            }
+            return;
+          }
+
+          var resId = targetForm.getAttribute('data-tkt-resolve-form');
+          if (resId) {
+            ev.preventDefault();
+            var fdRes = new FormData(targetForm);
+            var summary = String(fdRes.get('resolutionSummary') || '').trim();
+            if (!summary) {
+              showError(box, 'Resolution summary is required.');
+              return;
+            }
+            await dispatchTransition(box, resId, { targetStatus: 'RESOLVED', resolutionSummary: summary });
+            return;
+          }
+
+          var cmtId = targetForm.getAttribute('data-tkt-comment-form');
+          if (cmtId) {
+            ev.preventDefault();
+            var fdCmt = new FormData(targetForm);
+            var commentBody = String(fdCmt.get('commentBody') || '').trim();
+            var audienceScope = String(fdCmt.get('audienceScope') || 'INTERNAL_STAFF');
+            if (!commentBody) return;
+            try {
+              var respCmt = await fetch('/api/tickets/' + encodeURIComponent(cmtId) + '/comments', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ commentBody: commentBody, audienceScope: audienceScope })
+              });
+              var jCmt = await respCmt.json().catch(function () { return {}; });
+              if (!respCmt.ok || !jCmt.ok) {
+                showError(box, 'Comment Error (' + respCmt.status + '): ' + (jCmt.message || jCmt.reason || jCmt.error || respCmt.statusText));
+                return;
+              }
+              clearError(box);
+              var threadBody = box.querySelector('[data-tkt-thread-body="' + cmtId + '"]');
+              if (threadBody) await loadTicketThread(box, cmtId, threadBody);
+            } catch (err) {
+              showError(box, 'Comment network error: ' + String(err));
+            }
+          }
+        });
 
         box.addEventListener('click', async function (ev) {
           var btn = ev.target && ev.target.closest ? ev.target.closest('button[data-tkt-act]') : null;
@@ -2822,32 +3174,41 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
           var act = btn.getAttribute('data-tkt-act');
           var id = btn.getAttribute('data-tkt-id');
           if (!id) return;
+
           if (act === 'ack') {
-            await fetch('/api/tickets/' + encodeURIComponent(id) + '/transition', {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ targetStatus: 'ACKNOWLEDGED', claimSelf: true })
-            });
-            loadWorkbench(box);
-          } else if (act === 'resolve') {
-            var summary = window.prompt('Resolution summary:');
-            if (!summary) return;
-            await fetch('/api/tickets/' + encodeURIComponent(id) + '/transition', {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ targetStatus: 'RESOLVED', resolutionSummary: summary })
-            });
-            loadWorkbench(box);
-          } else if (act === 'transfer') {
-            var deptStr = window.prompt('Forward to Target Department No (1-20, excl. 18):');
-            if (!deptStr) return;
-            var reason = window.prompt('Transfer reason code (e.g. WRONG_DEPT, TECHNICAL_REQUIRED, VIP_RECOVERY):', 'DEPT_ROUTING');
-            if (!reason) return;
-            var resp = await fetch('/api/tickets/' + encodeURIComponent(id) + '/transfer', {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ targetDepartmentNo: Number(deptStr), transferReasonCode: reason })
-            });
-            var j = await resp.json().catch(function () { return {}; });
-            if (!resp.ok || !j.ok) alert('Transfer Error: ' + (j.message || j.error));
-            loadWorkbench(box);
+            await dispatchTransition(box, id, { targetStatus: 'ACKNOWLEDGED', claimSelf: true });
+          } else if (act === 'start') {
+            await dispatchTransition(box, id, { targetStatus: 'IN_PROGRESS', claimSelf: true });
+          } else if (act === 'pause') {
+            await dispatchTransition(box, id, { targetStatus: 'PENDING_GUEST' });
+          } else if (act === 'verify-close') {
+            await dispatchTransition(box, id, { targetStatus: 'VERIFIED_CLOSED' });
+          } else if (act === 'reopen') {
+            await dispatchTransition(box, id, { targetStatus: 'REOPENED' });
+          } else if (act === 'open-forward') {
+            var fwdRow = box.querySelector('[data-tkt-forward-row="' + id + '"]');
+            var resRow = box.querySelector('[data-tkt-resolve-row="' + id + '"]');
+            if (resRow) resRow.classList.add('hidden');
+            if (fwdRow) fwdRow.classList.toggle('hidden');
+          } else if (act === 'open-resolve') {
+            var resRow2 = box.querySelector('[data-tkt-resolve-row="' + id + '"]');
+            var fwdRow2 = box.querySelector('[data-tkt-forward-row="' + id + '"]');
+            if (fwdRow2) fwdRow2.classList.add('hidden');
+            if (resRow2) resRow2.classList.toggle('hidden');
+          } else if (act === 'close-inline') {
+            var r1 = box.querySelector('[data-tkt-forward-row="' + id + '"]');
+            var r2 = box.querySelector('[data-tkt-resolve-row="' + id + '"]');
+            if (r1) r1.classList.add('hidden');
+            if (r2) r2.classList.add('hidden');
+          } else if (act === 'toggle-thread') {
+            var threadRow = box.querySelector('[data-tkt-thread-row="' + id + '"]');
+            var threadBody = box.querySelector('[data-tkt-thread-body="' + id + '"]');
+            if (!threadRow || !threadBody) return;
+            var willOpen = threadRow.classList.contains('hidden');
+            threadRow.classList.toggle('hidden');
+            if (willOpen) {
+              await loadTicketThread(box, id, threadBody);
+            }
           }
         });
       });
@@ -6965,6 +7326,39 @@ export function createPanopteshPortalServer(
             const kpis = await ticketRepo.getDeptKpis(tActor);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, actor: { departmentNo: tActor.departmentNo, privilegeTier: tActor.privilegeTier }, kpis }));
+            return;
+          }
+
+          // GET /api/tickets/staff (Active staff directory from public.iam_staff_user for assignee dropdown)
+          if (req.method === 'GET' && parts[0] === 'staff') {
+            const gate = can(reqActor, 'SERVICE_TICKET_READ');
+            if (!gate.allowed) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'FORBIDDEN', reason: gate.reason }));
+              return;
+            }
+            const tenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
+              ? tenantId.toLowerCase()
+              : toDeterministicUuid('tenant', tenantId);
+            const staffRows = await driver.withTenantTransaction(tenantUuid, async (client) => {
+              const sRes = await client.query<{
+                user_id: string;
+                username: string;
+                full_name: string;
+                role_code: string;
+                department_no: number;
+              }>(
+                `SELECT user_id, username, full_name, role_code, department_no
+                   FROM public.iam_staff_user
+                  WHERE tenant_id = $1::uuid AND is_active = true
+                  ORDER BY department_no ASC, full_name ASC
+                  LIMIT 200`,
+                [tenantUuid],
+              );
+              return sRes.rows;
+            });
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, staff: staffRows }));
             return;
           }
 

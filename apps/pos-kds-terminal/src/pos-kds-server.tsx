@@ -563,6 +563,68 @@ function renderPosDocumentHtml(
   </nav>
   <main>
     ${renderedContent}
+    ${activeRoute === 'pos' ? `
+    <details class="inspector-drawer" data-testid="pos-dissatisfaction-panel" style="margin-top: 0.9rem; border-color: #9f1239;">
+      <summary class="inspector-drawer-summary" style="background: rgba(159, 18, 57, 0.14); color: #fecdd3;">
+        <span>Report Guest Dissatisfaction (F&amp;B Lead Only)</span>
+        <span class="badge font-mono" style="background: #881337; color: #ffe4e6;">DEPT_LEAD_ONLY · DEPT 09 / 10</span>
+      </summary>
+      <div class="interactive-forms-section" style="margin-top: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0;">
+        <div
+          data-pos-dissatisfaction-banner="true"
+          role="status"
+          style="display: none; margin-bottom: 0.75rem; padding: 0.65rem 0.85rem; border-radius: 6px; font-size: 0.82rem; font-weight: 600;"
+        ></div>
+        <form data-pos-dissatisfaction-form="true" class="forms-grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.75rem;">
+          <div class="form-group">
+            <label for="pos-dissat-channel">Service Channel</label>
+            <select id="pos-dissat-channel" name="isRoomService">
+              <option value="false">Restaurant POS (Outlet)</option>
+              <option value="true">Room Service (In-Room Dining)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="pos-dissat-dept">Target Department (Lead Only)</label>
+            <select id="pos-dissat-dept" name="targetDepartmentNo">
+              <option value="9">Dept 09 — F&amp;B Outlets</option>
+              <option value="10">Dept 10 — Culinary Kitchen</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="pos-dissat-priority">Priority</label>
+            <select id="pos-dissat-priority" name="priorityCode">
+              <option value="HIGH">HIGH (15m FRT / 60m SLA)</option>
+              <option value="CRITICAL_VIP">CRITICAL_VIP (5m FRT / 30m SLA)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="pos-dissat-guest">Guest Name / Room / Table</label>
+            <input id="pos-dissat-guest" name="guestName" type="text" placeholder="Guest name or table/room" />
+          </div>
+          <div class="form-group" style="grid-column: 1 / -1;">
+            <label for="pos-dissat-subject">Subject *</label>
+            <input id="pos-dissat-subject" name="subject" type="text" required placeholder="Concise summary of guest dissatisfaction" />
+          </div>
+          <div class="form-group" style="grid-column: 1 / -1;">
+            <label for="pos-dissat-desc">Description / Incident Details *</label>
+            <textarea
+              id="pos-dissat-desc"
+              name="descriptionText"
+              required
+              rows="2"
+              placeholder="Describe dish/service issue, guest sentiment, and immediate table action taken..."
+              style="background: var(--bg-surface); border: 1px solid var(--border); color: #E6EDF7; padding: 0.45rem 0.6rem; border-radius: 4px; font-size: 0.85rem; font-family: inherit;"
+            ></textarea>
+          </div>
+          <div style="grid-column: 1 / -1;">
+            <button type="submit" class="btn-submit" data-testid="pos-dissatisfaction-submit-btn">
+              Escalate Guest Dissatisfaction to F&amp;B Lead Only
+            </button>
+          </div>
+        </form>
+      </div>
+    </details>
+    ` : ''}
     <details class="inspector-drawer" data-testid="pos-kds-inspector-drawer">
       <summary class="inspector-drawer-summary">
         <span>POS / KDS Raw RPC Test Harness &amp; Payload Inspector (Click to Expand)</span>
@@ -799,6 +861,65 @@ function renderPosDocumentHtml(
           .catch(function() {});
         }
       }, true);
+
+      var dissatForm = document.querySelector('[data-pos-dissatisfaction-form="true"]');
+      if (dissatForm) {
+        dissatForm.addEventListener('submit', async function(ev) {
+          ev.preventDefault();
+          var banner = document.querySelector('[data-pos-dissatisfaction-banner="true"]');
+          var submitBtn = dissatForm.querySelector('[data-testid="pos-dissatisfaction-submit-btn"]');
+          var fd = new FormData(dissatForm);
+          var payload = {
+            isRoomService: String(fd.get('isRoomService')) === 'true',
+            targetDepartmentNo: Number(fd.get('targetDepartmentNo') || 9),
+            priorityCode: String(fd.get('priorityCode') || 'HIGH'),
+            guestName: String(fd.get('guestName') || '').trim() || undefined,
+            subject: String(fd.get('subject') || '').trim(),
+            descriptionText: String(fd.get('descriptionText') || '').trim()
+          };
+          if (submitBtn) submitBtn.disabled = true;
+          try {
+            var resp = await fetch('/api/pos/report-dissatisfaction', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+            var data = await resp.json().catch(function() { return {}; });
+            if (!resp.ok || !data.ok) {
+              if (banner) {
+                banner.style.display = 'block';
+                banner.style.background = 'rgba(244, 63, 94, 0.16)';
+                banner.style.border = '1px solid #f43f5e';
+                banner.style.color = '#fecdd3';
+                banner.textContent = 'Escalation Failed (' + resp.status + '): ' + ((data && (data.message || data.error)) || resp.statusText);
+              }
+              return;
+            }
+            var createdNo = (data.ticket && data.ticket.ticket_no) || 'CREATED';
+            if (banner) {
+              banner.style.display = 'block';
+              banner.style.background = 'rgba(16, 185, 129, 0.16)';
+              banner.style.border = '1px solid #10b981';
+              banner.style.color = '#a7f3d0';
+              banner.textContent = 'Confirmed (F&B Lead Only): Escalation ticket ' + createdNo + ' routed to Dept ' + payload.targetDepartmentNo + '.';
+            }
+            dissatForm.reset();
+            if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
+              window.PanopteshUI.toast('F&B Lead Escalation Logged', 'Ticket ' + createdNo + ' created (DEPT_LEAD_ONLY).', 'success');
+            }
+          } catch (err) {
+            if (banner) {
+              banner.style.display = 'block';
+              banner.style.background = 'rgba(244, 63, 94, 0.16)';
+              banner.style.border = '1px solid #f43f5e';
+              banner.style.color = '#fecdd3';
+              banner.textContent = 'Network error submitting dissatisfaction report: ' + String(err);
+            }
+          } finally {
+            if (submitBtn) submitBtn.disabled = false;
+          }
+        });
+      }
     })();
   </script>
   ${renderHospitalityClientScriptTag('pos-kds')}

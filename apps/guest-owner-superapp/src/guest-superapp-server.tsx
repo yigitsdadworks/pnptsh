@@ -931,6 +931,98 @@ export function renderGuestSuperAppDocumentHtml(options: {
         );
       })()}
 
+      {/* Live Guest & Co-Owner Support & Requests Section (GET/POST /api/superapp/tickets — GUEST_VISIBLE RLS) */}
+      <section
+        data-testid="superapp-support-requests-section"
+        data-superapp-support-section="true"
+        style="background: #141824; border: 1px solid #2a3247; border-top: 3px solid #f97316; border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px;"
+      >
+        <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; border-bottom: 1px solid #242b3d; padding-bottom: 10px;">
+          <div>
+            <h3 style="margin: 0; font-size: 1rem; font-weight: 700; color: #F0F6FC;">
+              Support &amp; Requests
+            </h3>
+            <p style="margin: 2px 0 0; font-size: 0.78rem; color: #94a3b8;">
+              Submit a concierge, housekeeping, technical, dining, or owner request and track your live ticket status.
+            </p>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="badge font-mono" style="font-size: 0.72rem;">GUEST_VISIBLE · LIVE</span>
+            <button
+              type="button"
+              data-superapp-tickets-refresh="true"
+              style="background: #1b2131; border: 1px solid #2a3247; color: #F0F6FC; padding: 6px 12px; border-radius: 6px; font-size: 0.78rem; font-weight: 600; cursor: pointer;"
+            >
+              Refresh Requests
+            </button>
+          </div>
+        </div>
+
+        <div
+          data-superapp-tickets-banner="true"
+          role="status"
+          style="display: none; padding: 10px 12px; border-radius: 8px; font-size: 0.82rem; font-weight: 600;"
+        />
+
+        <form
+          data-superapp-ticket-form="true"
+          data-testid="superapp-ticket-submit-form"
+          style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; background: #0f1420; border: 1px solid #242b3d; border-radius: 8px; padding: 14px;"
+        >
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 0.74rem; font-weight: 600; color: #cbd5e1; text-transform: uppercase;">
+            <span>Category *</span>
+            <select
+              name="categoryCode"
+              defaultValue={activeTab === 'OWNER_PORTAL' ? 'DEVREMULK_SALES_LEAD' : 'GENERAL_SUPPORT'}
+              style="background: #141824; border: 1px solid #2a3247; color: #F0F6FC; padding: 8px 10px; border-radius: 6px; font-size: 0.84rem;"
+            >
+              <option value="GENERAL_SUPPORT">Concierge &amp; General Support</option>
+              <option value="HOUSEKEEPING">Housekeeping &amp; Room Amenities</option>
+              <option value="REPAIR_CMMS">Room Maintenance &amp; Repair</option>
+              <option value="FNB_DISSATISFACTION">Dining &amp; Room Service Feedback</option>
+              <option value="SPA_MEDICAL">Thermal Spa &amp; Wellness</option>
+              <option value="DEVREMULK_SALES_LEAD">Devremülk &amp; Co-Owner Relations</option>
+              <option value="BILLING_FINANCE_DISPUTE">Folio &amp; Billing Inquiry</option>
+            </select>
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 0.74rem; font-weight: 600; color: #cbd5e1; text-transform: uppercase;">
+            <span>Subject *</span>
+            <input
+              name="subject"
+              type="text"
+              required
+              placeholder="e.g. Extra towels, AC check, aidat inquiry..."
+              style="background: #141824; border: 1px solid #2a3247; color: #F0F6FC; padding: 8px 10px; border-radius: 6px; font-size: 0.84rem;"
+            />
+          </label>
+          <label style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; font-size: 0.74rem; font-weight: 600; color: #cbd5e1; text-transform: uppercase;">
+            <span>Request Details *</span>
+            <textarea
+              name="descriptionText"
+              required
+              rows={2}
+              placeholder="Share any helpful details so our resort team can assist immediately..."
+              style="background: #141824; border: 1px solid #2a3247; color: #F0F6FC; padding: 8px 10px; border-radius: 6px; font-size: 0.84rem; font-family: inherit;"
+            />
+          </label>
+          <div style="grid-column: 1 / -1; display: flex; justify-content: flex-end;">
+            <button
+              type="submit"
+              data-testid="superapp-ticket-submit-btn"
+              style="background: #ea580c; border: 1px solid #f97316; color: #ffffff; padding: 8px 18px; border-radius: 6px; font-size: 0.84rem; font-weight: 700; cursor: pointer;"
+            >
+              Submit Support Request
+            </button>
+          </div>
+        </form>
+
+        <div data-superapp-tickets-list="true" data-testid="superapp-tickets-list" style="display: flex; flex-direction: column; gap: 8px;">
+          <div style="font-size: 0.82rem; color: #94a3b8; text-align: center; padding: 10px 0;">
+            Loading your support requests...
+          </div>
+        </div>
+      </section>
+
       {/* Collapsible Statutory RPC Test Workstations & Custom Payload Inspector Drawer (Staff/Owner only) */}
       {allowOwnerUi && (
       <details class="inspector-drawer" data-testid="superapp-inspector-drawer">
@@ -1590,6 +1682,121 @@ ${getHospitalityClientStyles()}
         },
         true
       );
+
+      // Hydrate & submit Guest/Owner Support & Requests (GET/POST /api/superapp/tickets)
+      (function initSuperAppSupportTickets() {
+        var section = document.querySelector('[data-superapp-support-section="true"]');
+        if (!section) return;
+        var listEl = section.querySelector('[data-superapp-tickets-list="true"]');
+        var bannerEl = section.querySelector('[data-superapp-tickets-banner="true"]');
+        var formEl = section.querySelector('[data-superapp-ticket-form="true"]');
+        var refreshBtn = section.querySelector('[data-superapp-tickets-refresh="true"]');
+
+        function escHtml(s) {
+          return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+
+        function showBanner(msg, isError) {
+          if (!bannerEl) return;
+          bannerEl.style.display = 'block';
+          if (isError) {
+            bannerEl.style.background = 'rgba(239, 68, 68, 0.16)';
+            bannerEl.style.border = '1px solid #ef4444';
+            bannerEl.style.color = '#fecaca';
+          } else {
+            bannerEl.style.background = 'rgba(16, 185, 129, 0.16)';
+            bannerEl.style.border = '1px solid #10b981';
+            bannerEl.style.color = '#a7f3d0';
+          }
+          bannerEl.textContent = msg;
+        }
+
+        async function loadGuestTickets() {
+          if (!listEl) return;
+          try {
+            var resp = await fetch('/api/superapp/tickets', { credentials: 'same-origin' });
+            var data = await resp.json().catch(function () { return {}; });
+            if (!resp.ok || !data.ok) {
+              var errMsg = 'Unable to load support requests (' + resp.status + '): ' + ((data && (data.message || data.error)) || resp.statusText);
+              showBanner(errMsg, true);
+              listEl.innerHTML = '<div style="font-size: 0.8rem; color: #fca5a5; text-align: center; padding: 8px 0;">' + escHtml(errMsg) + '</div>';
+              return;
+            }
+            var rawTickets = Array.isArray(data.tickets) ? data.tickets : [];
+            var visibleTickets = rawTickets.filter(function (t) { return t && t.is_guest_visible === true; });
+            if (visibleTickets.length === 0) {
+              listEl.innerHTML = '<div style="font-size: 0.82rem; color: #94a3b8; text-align: center; padding: 10px 0;">You have no open support requests yet. Use the form above to contact our resort team.</div>';
+              return;
+            }
+            listEl.innerHTML = visibleTickets.map(function (t) {
+              var st = String(t.ticket_status || 'NEW');
+              var whenStr = t.created_at ? new Date(t.created_at).toLocaleString() : '';
+              var stColor = (st === 'RESOLVED' || st === 'VERIFIED_CLOSED') ? '#10b981' : (st === 'IN_PROGRESS' || st === 'ACKNOWLEDGED') ? '#38bdf8' : '#f97316';
+              return '<div data-testid="superapp-ticket-card-' + escHtml(t.ticket_no) + '" style="background: #0f1420; border: 1px solid #242b3d; border-left: 4px solid ' + stColor + '; border-radius: 8px; padding: 10px 12px;">' +
+                '<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px;">' +
+                  '<span class="font-mono" style="font-size: 0.78rem; font-weight: 700; color: #F0F6FC;">' + escHtml(t.ticket_no) + ' · ' + escHtml(t.category_code) + '</span>' +
+                  '<span class="font-mono" style="font-size: 0.72rem; font-weight: 700; color: ' + stColor + ';">' + escHtml(st) + '</span>' +
+                '</div>' +
+                '<div style="font-size: 0.86rem; font-weight: 600; color: #F0F6FC;">' + escHtml(t.subject) + '</div>' +
+                (t.description_text ? '<div style="font-size: 0.78rem; color: #94a3b8; margin-top: 2px;">' + escHtml(t.description_text) + '</div>' : '') +
+                (t.resolution_summary ? '<div style="font-size: 0.78rem; color: #6ee7b7; margin-top: 4px;"><strong>Resolution:</strong> ' + escHtml(t.resolution_summary) + '</div>' : '') +
+                (whenStr ? '<div class="font-mono" style="font-size: 0.7rem; color: #64748b; margin-top: 4px;">Submitted: ' + escHtml(whenStr) + '</div>' : '') +
+              '</div>';
+            }).join('');
+          } catch (err) {
+            var netMsg = 'Network error loading support requests: ' + String(err);
+            showBanner(netMsg, true);
+            listEl.innerHTML = '<div style="font-size: 0.8rem; color: #fca5a5; text-align: center; padding: 8px 0;">' + escHtml(netMsg) + '</div>';
+          }
+        }
+
+        if (formEl) {
+          formEl.addEventListener('submit', async function (ev) {
+            ev.preventDefault();
+            var submitBtn = formEl.querySelector('[data-testid="superapp-ticket-submit-btn"]');
+            var fd = new FormData(formEl);
+            var payload = {
+              categoryCode: String(fd.get('categoryCode') || 'GENERAL_SUPPORT'),
+              subject: String(fd.get('subject') || '').trim(),
+              descriptionText: String(fd.get('descriptionText') || '').trim(),
+              isGuestVisible: true
+            };
+            if (!payload.subject || !payload.descriptionText) return;
+            if (submitBtn) submitBtn.disabled = true;
+            try {
+              var resp = await fetch('/api/superapp/tickets', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+              });
+              var data = await resp.json().catch(function () { return {}; });
+              if (!resp.ok || !data.ok) {
+                showBanner('Request failed (' + resp.status + '): ' + ((data && (data.message || data.error)) || resp.statusText), true);
+                return;
+              }
+              var createdNo = (data.ticket && data.ticket.ticket_no) || 'SUBMITTED';
+              showBanner('Request received! Tracking number: ' + createdNo + '. Our resort team has been notified.', false);
+              formEl.reset();
+              await loadGuestTickets();
+            } catch (err) {
+              showBanner('Network error submitting request: ' + String(err), true);
+            } finally {
+              if (submitBtn) submitBtn.disabled = false;
+            }
+          });
+        }
+
+        if (refreshBtn) {
+          refreshBtn.addEventListener('click', function () {
+            if (bannerEl) bannerEl.style.display = 'none';
+            loadGuestTickets();
+          });
+        }
+
+        loadGuestTickets();
+      })();
     })();
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

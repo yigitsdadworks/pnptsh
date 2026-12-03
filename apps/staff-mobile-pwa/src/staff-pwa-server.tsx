@@ -799,6 +799,38 @@ function renderStaffDocumentHtml(
   </nav>
   <main>
     ${renderedContent}
+    <section
+      data-testid="staff-dept-tickets-section"
+      data-staff-dept-tickets="true"
+      style="margin-top: 1.25rem; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem;"
+    >
+      <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.75rem; border-bottom: 1px solid var(--border); padding-bottom: 0.5rem;">
+        <div>
+          <h3 style="font-size: 0.92rem; font-weight: 700; color: #E6EDF7; margin: 0;">Dept Tickets</h3>
+          <div style="font-size: 0.72rem; color: var(--text-muted);">RBAC + RLS Scoped Active Department Queue</div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 0.45rem;">
+          <span data-staff-tickets-scope="true" class="badge badge-blue font-mono" style="font-size: 0.7rem;">Loading scope...</span>
+          <button
+            type="button"
+            data-staff-tickets-refresh="true"
+            style="background: var(--bg-card); border: 1px solid var(--border); color: #E6EDF7; padding: 0.3rem 0.6rem; border-radius: 6px; font-size: 0.75rem; font-weight: 600; cursor: pointer;"
+          >
+            Refresh
+          </button>
+        </div>
+      </div>
+      <div
+        data-staff-tickets-banner="true"
+        role="alert"
+        style="display: none; margin-bottom: 0.65rem; padding: 0.5rem 0.7rem; border-radius: 6px; font-size: 0.78rem; font-weight: 600;"
+      ></div>
+      <div data-staff-tickets-list="true" style="display: flex; flex-direction: column; gap: 0.65rem;">
+        <div style="font-size: 0.8rem; color: var(--text-muted); text-align: center; padding: 0.75rem 0;">
+          Loading active department tickets...
+        </div>
+      </div>
+    </section>
     <details class="inspector-drawer" data-testid="staff-pwa-inspector-drawer">
       <summary class="inspector-drawer-summary">
         <span>Staff Mobile Raw RPC Test Harness &amp; Payload Inspector (Click to Expand)</span>
@@ -943,6 +975,133 @@ function renderStaffDocumentHtml(
           .catch(function() {});
         }
       }, true);
+
+      // Hydrate & control Dept Tickets panel (GET /api/staff/tickets + POST /api/staff/tickets/:id/transition)
+      (function initStaffDeptTickets() {
+        var section = document.querySelector('[data-staff-dept-tickets="true"]');
+        if (!section) return;
+        var listEl = section.querySelector('[data-staff-tickets-list="true"]');
+        var scopeEl = section.querySelector('[data-staff-tickets-scope="true"]');
+        var bannerEl = section.querySelector('[data-staff-tickets-banner="true"]');
+        var refreshBtn = section.querySelector('[data-staff-tickets-refresh="true"]');
+
+        function escHtml(s) {
+          return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+
+        function showBanner(msg, isError) {
+          if (!bannerEl) return;
+          bannerEl.style.display = 'block';
+          if (isError) {
+            bannerEl.style.background = 'rgba(244, 63, 94, 0.16)';
+            bannerEl.style.border = '1px solid #f43f5e';
+            bannerEl.style.color = '#fecdd3';
+          } else {
+            bannerEl.style.background = 'rgba(16, 185, 129, 0.16)';
+            bannerEl.style.border = '1px solid #10b981';
+            bannerEl.style.color = '#a7f3d0';
+          }
+          bannerEl.textContent = msg;
+        }
+
+        function clearBanner() {
+          if (!bannerEl) return;
+          bannerEl.style.display = 'none';
+          bannerEl.textContent = '';
+        }
+
+        async function loadDeptTickets() {
+          if (!listEl) return;
+          try {
+            var resp = await fetch('/api/staff/tickets');
+            var data = await resp.json().catch(function() { return {}; });
+            if (!resp.ok || !data.ok) {
+              var errMsg = 'Failed to load dept tickets (' + resp.status + '): ' + ((data && (data.message || data.error)) || resp.statusText);
+              showBanner(errMsg, true);
+              listEl.innerHTML = '<div style="font-size: 0.78rem; color: #fda4af; text-align: center; padding: 0.5rem;">' + escHtml(errMsg) + '</div>';
+              return;
+            }
+            if (scopeEl && data.actor) {
+              scopeEl.textContent = 'Dept ' + data.actor.departmentNo + ' · Tier ' + data.actor.privilegeTier;
+            }
+            var tickets = Array.isArray(data.tickets) ? data.tickets : [];
+            if (tickets.length === 0) {
+              listEl.innerHTML = '<div style="font-size: 0.8rem; color: var(--text-muted); text-align: center; padding: 0.75rem 0;">No active tickets assigned to your department scope.</div>';
+              return;
+            }
+            listEl.innerHTML = tickets.map(function(t) {
+              var tid = escHtml(t.ticket_id);
+              var st = String(t.ticket_status || 'NEW');
+              var prioColor = t.priority_code === 'CRITICAL_VIP' ? '#f43f5e' : t.priority_code === 'HIGH' ? '#f59e0b' : '#14b8a6';
+              return '<div data-testid="staff-ticket-card-' + escHtml(t.ticket_no) + '" style="background: var(--bg-card); border: 1px solid var(--border); border-left: 4px solid ' + prioColor + '; border-radius: 6px; padding: 0.7rem;">' +
+                '<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.35rem; margin-bottom: 0.35rem;">' +
+                  '<span class="font-mono" style="font-weight: 700; font-size: 0.8rem; color: #f8fafc;">' + escHtml(t.ticket_no) + ' · ' + escHtml(t.priority_code) + '</span>' +
+                  '<span class="badge badge-blue font-mono" style="font-size: 0.68rem;">' + escHtml(st) + '</span>' +
+                '</div>' +
+                '<div style="font-size: 0.84rem; font-weight: 600; color: #E6EDF7; margin-bottom: 0.2rem;">' + escHtml(t.subject) + '</div>' +
+                (t.description_text ? '<div style="font-size: 0.76rem; color: var(--text-muted); margin-bottom: 0.45rem;">' + escHtml(t.description_text) + '</div>' : '') +
+                '<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem;">' +
+                  '<span class="font-mono" style="font-size: 0.68rem; color: var(--text-muted);">Dept ' + escHtml(t.target_department_no) + ' · ' + escHtml(t.visibility_scope) + (t.caller_name ? ' · ' + escHtml(t.caller_name) : '') + '</span>' +
+                  '<div style="display: flex; gap: 0.35rem;">' +
+                    '<button type="button" data-staff-tkt-act="ACKNOWLEDGED" data-staff-tkt-id="' + tid + '" style="background: #1e3a5f; border: 1px solid #3b82f6; color: #dbeafe; padding: 0.3rem 0.6rem; border-radius: 5px; font-size: 0.74rem; font-weight: 600; cursor: pointer;">Ack</button>' +
+                    '<button type="button" data-staff-tkt-act="IN_PROGRESS" data-staff-tkt-id="' + tid + '" style="background: #134e4a; border: 1px solid #14b8a6; color: #ccfbf1; padding: 0.3rem 0.6rem; border-radius: 5px; font-size: 0.74rem; font-weight: 600; cursor: pointer;">Start</button>' +
+                    '<button type="button" data-staff-tkt-act="RESOLVED" data-staff-tkt-id="' + tid + '" style="background: #065f46; border: 1px solid #10b981; color: #d1fae5; padding: 0.3rem 0.6rem; border-radius: 5px; font-size: 0.74rem; font-weight: 600; cursor: pointer;">Resolve</button>' +
+                  '</div>' +
+                '</div>' +
+              '</div>';
+            }).join('');
+          } catch (err) {
+            var netMsg = 'Network error loading dept tickets: ' + String(err);
+            showBanner(netMsg, true);
+            listEl.innerHTML = '<div style="font-size: 0.78rem; color: #fda4af; text-align: center; padding: 0.5rem;">' + escHtml(netMsg) + '</div>';
+          }
+        }
+
+        section.addEventListener('click', async function(ev) {
+          var target = ev.target;
+          if (!target || typeof target.closest !== 'function') return;
+          var actBtn = target.closest('button[data-staff-tkt-act]');
+          if (!actBtn) return;
+          var targetStatus = actBtn.getAttribute('data-staff-tkt-act');
+          var ticketId = actBtn.getAttribute('data-staff-tkt-id');
+          if (!targetStatus || !ticketId) return;
+          actBtn.disabled = true;
+          clearBanner();
+          try {
+            var payload = { targetStatus: targetStatus };
+            if (targetStatus === 'RESOLVED') {
+              payload.resolutionSummary = 'Resolved via Staff Mobile PWA';
+            }
+            var resp = await fetch('/api/staff/tickets/' + encodeURIComponent(ticketId) + '/transition', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+            var data = await resp.json().catch(function() { return {}; });
+            if (!resp.ok || !data.ok) {
+              showBanner('Transition failed (' + resp.status + '): ' + ((data && (data.message || data.error)) || resp.statusText), true);
+              actBtn.disabled = false;
+              return;
+            }
+            var tNo = (data.ticket && data.ticket.ticket_no) || ticketId.slice(0, 8);
+            showBanner('Ticket ' + tNo + ' updated to ' + targetStatus + '.', false);
+            await loadDeptTickets();
+          } catch (err) {
+            showBanner('Transition network error: ' + String(err), true);
+            actBtn.disabled = false;
+          }
+        });
+
+        if (refreshBtn) {
+          refreshBtn.addEventListener('click', function() {
+            clearBanner();
+            loadDeptTickets();
+          });
+        }
+
+        loadDeptTickets();
+      })();
     })();
   </script>
   ${clientScriptTag}
