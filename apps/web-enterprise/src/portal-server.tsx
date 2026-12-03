@@ -256,23 +256,98 @@ export function resolveDedicatedScreenVNode(
 
   const liveSnapshot = queryLiveScreenStateSnapshot(normId || 'PMS-01', actor, tenantId);
 
-  // 1. App Suite overrides
+  // 1. App Suite overrides (pass liveState + standalone Sister App port banner)
   if (suite === 'pos-kds') {
-    if (normId === 'FNB-02' || normId === 'FNB-04') {
-      return <CoursePacedKdsScreen />;
-    }
-    return <TouchPosTerminalScreen />;
+    const isKds = normId === 'FNB-02' || normId === 'FNB-04';
+    const targetUrl = isKds ? 'http://127.0.0.1:4101/kds' : 'http://127.0.0.1:4101/';
+    return (
+      <div class="space-y-3">
+        <div
+          class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-500/40 bg-indigo-950/60 px-4 py-2.5 text-xs text-indigo-100"
+          data-testid="sister-app-launcher-pos-kds"
+        >
+          <div class="flex items-center gap-2">
+            <span class="rounded bg-indigo-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+              STANDALONE POS &amp; KDS :4101
+            </span>
+            <span>Embedded preview — open the dedicated live Sister App terminal for full POS/KDS operations.</span>
+          </div>
+          <a
+            href={targetUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="rounded bg-indigo-600 px-3 py-1 font-semibold text-white hover:bg-indigo-500"
+          >
+            Launch Standalone App ({targetUrl}) →
+          </a>
+        </div>
+        {isKds ? (
+          <CoursePacedKdsScreen {...({ liveState: liveSnapshot } as any)} />
+        ) : (
+          <TouchPosTerminalScreen {...({ liveState: liveSnapshot } as any)} />
+        )}
+      </div>
+    );
   }
 
   if (suite === 'staff-mobile') {
-    if (normId === 'OPS-05') {
-      return <ValetAndPoolPlantScreen />;
-    }
-    return <MaidRoomTurnoverScreen />;
+    const targetUrl = 'http://127.0.0.1:4102/';
+    return (
+      <div class="space-y-3">
+        <div
+          class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/40 bg-emerald-950/60 px-4 py-2.5 text-xs text-emerald-100"
+          data-testid="sister-app-launcher-staff-mobile"
+        >
+          <div class="flex items-center gap-2">
+            <span class="rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+              STANDALONE STAFF MOBILE PWA :4102
+            </span>
+            <span>Embedded preview — open the dedicated live Staff Mobile PWA for HK, Valet &amp; CMMS field execution.</span>
+          </div>
+          <a
+            href={targetUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="rounded bg-emerald-600 px-3 py-1 font-semibold text-white hover:bg-emerald-500"
+          >
+            Launch Standalone App ({targetUrl}) →
+          </a>
+        </div>
+        {normId === 'OPS-05' ? (
+          <ValetAndPoolPlantScreen {...({ liveState: liveSnapshot } as any)} />
+        ) : (
+          <MaidRoomTurnoverScreen {...({ liveState: liveSnapshot } as any)} />
+        )}
+      </div>
+    );
   }
 
   if (suite === 'guest-superapp') {
-    return <GuestAndOwnerSuperAppScreen />;
+    const targetUrl = 'http://127.0.0.1:4103/';
+    return (
+      <div class="space-y-3">
+        <div
+          class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-950/60 px-4 py-2.5 text-xs text-amber-100"
+          data-testid="sister-app-launcher-guest-superapp"
+        >
+          <div class="flex items-center gap-2">
+            <span class="rounded bg-amber-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+              STANDALONE GUEST &amp; OWNER SUPERAPP :4103
+            </span>
+            <span>Embedded preview — open the dedicated live Guest &amp; Co-Owner SuperApp portal.</span>
+          </div>
+          <a
+            href={targetUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="rounded bg-amber-600 px-3 py-1 font-semibold text-white hover:bg-amber-500"
+          >
+            Launch Standalone App ({targetUrl}) →
+          </a>
+        </div>
+        <GuestAndOwnerSuperAppScreen {...({ liveState: liveSnapshot } as any)} />
+      </div>
+    );
   }
 
   // 2. Canonical Screen ID mappings
@@ -326,8 +401,7 @@ export function resolveDedicatedScreenVNode(
         </div>
       );
 
-    // Executive Command Wall
-    case 'EXEC-01':
+    // Executive Command Wall (EXEC-01B; EXEC-01 aliases cleanly to EXEC-01A Morning Flash)
     case 'EXEC-01B':
       return <GodViewCommandWallScreen {...({ liveState: liveSnapshot } as any)} />;
 
@@ -634,11 +708,11 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
             Night Audit (PMS-10)
           </a>
           <a
-            href="/?screen=EXEC-01"
-            class={`quick-launch-pill ${activeScreenId === 'EXEC-01' || activeScreenId === 'EXEC-01B' ? 'active' : ''}`}
+            href="/?screen=EXEC-01B"
+            class={`quick-launch-pill ${activeScreenId === 'EXEC-01B' ? 'active' : ''}`}
             data-testid="quick-launch-exec-01"
           >
-            God-View (EXEC-01)
+            God-View (EXEC-01B)
           </a>
           <a
             href="/?screen=EXEC-10"
@@ -2697,6 +2771,7 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       e.preventDefault();
       var delUrl = delBtn.getAttribute('data-pg-delete-url');
       if (!delUrl) return;
+      if (!window.confirm('Delete this PostgreSQL record?')) return;
       delBtn.disabled = true;
       try {
         var resp = await fetch(delUrl, { method: 'DELETE' });

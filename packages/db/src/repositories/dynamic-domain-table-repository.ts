@@ -33,6 +33,7 @@ export interface DomainTableDefinition {
   readonly pkType?: 'uuid' | 'text' | 'date';
   readonly compositePk?: readonly { readonly column: string; readonly type: 'uuid' | 'text' | 'date' }[];
   readonly appendOnly?: boolean;
+  readonly readOnly?: boolean;
   readonly orderByColumn: string;
   readonly fields: readonly DomainTableFieldSpec[];
   readonly fkPreset?: 'NONE' | 'EMPLOYEE' | 'GOP' | 'SECURITY' | 'GATE' | 'INFIRMARY' | 'VOUCHER' | 'RECIPE' | 'CHANNEL' | 'CABIN' | 'WATER' | 'QUALITY' | 'TRANSPORT' | 'RATE_PLAN' | 'UTILITY' | 'POS_PROFIT_CENTER' | 'CASHIER_SHIFT' | 'TS_PERIOD' | 'OPC_TOUR' | 'TS_CONTRACT' | 'HOA_BUDGET' | 'HOA_AIDAT' | 'RETAIL_LEASE' | 'CREDENTIAL_PASS' | 'MAKER_CHECKER' | 'SHIFT_TERMINAL' | 'ADMIN_POLICY' | 'AUDIT_LOG' | 'SHIFT_HANDOVER' | 'GROUP_BLOCK' | 'PAY_BY_LINK' | 'B2B_CONTRACT' | 'B2B_CONTRACT_CHILD' | 'B2B_ALLOTMENT' | 'CORP_RATE' | 'BEO_EVENT' | 'E_DOC_INVOICE' | 'AR_SETTLEMENT' | 'WMS_REQUISITION' | 'WMS_RFQ' | 'WMS_RECEIVING' | 'WMS_THREE_WAY' | 'WMS_LOT' | 'WMS_MOVEMENT' | 'REST_RESERVATION' | 'BUFFET_PAN' | 'STEWARDING_OE' | 'HK_DEMIRBAS' | 'TS_DEED_CONTRACT' | 'OWNER_PROFILE' | 'TS_CONTRACT_OWNER' | 'TS_TAPU_TRANSFER' | 'TS_CONTRACT_STAFF' | 'CONCIERGE_SLA' | 'LOST_FOUND_STAFF' | 'BELL_RESERVATION' | 'KIDS_CUSTODY' | 'PARTICIPANT_PROFILE' | 'SPA_BOOKING' | 'FTR_CLINICAL' | 'SELLER_VKN' | 'FOLIO_LEDGER';
@@ -846,8 +847,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     key: 'audit_trail_events',
     tableName: 'audit_trail_events',
     pkColumn: 'event_uuid',
+    readOnly: true,
+    appendOnly: true,
     orderByColumn: 'occurred_at',
-    fkPreset: 'AUDIT_LOG',
     fields: [
       { column: 'department_code', label: 'Dept Code', type: 'text', required: true, defaultValue: 'EXEC' },
       { column: 'screen_code', label: 'Screen Code', type: 'text', required: true },
@@ -1859,6 +1861,9 @@ export class DynamicDomainTableRepository {
     if (!def) {
       throw new Error(`UNKNOWN_DOMAIN_TABLE_KEY: ${tableKey}`);
     }
+    if (def.readOnly) {
+      throw new Error(`READ_ONLY_TABLE_INSERT_FORBIDDEN: ${def.tableName}`);
+    }
     const tenantUuid = normalizeTenantUuid(tenantId);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const res = await client.query<Record<string, unknown>>(
@@ -1880,6 +1885,9 @@ export class DynamicDomainTableRepository {
     const def = DYNAMIC_DOMAIN_TABLE_REGISTRY[tableKey];
     if (!def) {
       throw new Error(`UNKNOWN_DOMAIN_TABLE_KEY: ${tableKey}`);
+    }
+    if (def.readOnly) {
+      throw new Error(`READ_ONLY_TABLE_INSERT_FORBIDDEN: ${def.tableName}`);
     }
     const tenantUuid = normalizeTenantUuid(tenantId);
     const todayIso = new Date().toISOString().slice(0, 10);
@@ -2075,12 +2083,6 @@ export class DynamicDomainTableRepository {
         const staffId = await ensureDefaultStaffUser(client, tenantUuid);
         pushIfMissing('updated_by_user_id', staffId);
         pushIfMissing('action_payload_jsonb', '{}');
-      } else if (def.fkPreset === 'AUDIT_LOG') {
-        const staffId = await ensureDefaultStaffUser(client, tenantUuid);
-        const zeroHash = '0'.repeat(64);
-        const evHash = crypto.createHash('sha256').update(`${tenantUuid}:${Date.now()}:${Math.random()}`).digest('hex');
-        cols.push('origin_node', 'shard_id', 'shard_seq_no', 'business_date', 'actor_user_id', 'aggregate_id', 'public_diff_jsonb', 'prev_event_sha256', 'event_sha256');
-        vals.push('PORTAL-NODE-01', 1, Date.now(), todayIso, staffId, crypto.randomUUID(), '{}', zeroHash, evHash);
       } else if (def.fkPreset === 'SHIFT_HANDOVER') {
         const staffId = await ensureDefaultStaffUser(client, tenantUuid);
         pushIfMissing('outgoing_user_id', staffId);
@@ -2369,6 +2371,12 @@ export class DynamicDomainTableRepository {
         pushIfMissing('folio_window_id', fwId);
         pushIfMissing('seller_vkn_id', vknId);
         pushIfMissing('journal_batch_id', crypto.randomUUID());
+        const dirVal = String(cols.includes('entry_direction') ? vals[cols.indexOf('entry_direction')] : 'D').trim().toUpperCase();
+        const grossVal = Number(cols.includes('gross_amount_try') ? vals[cols.indexOf('gross_amount_try')] : 0);
+        const netVal = Number(cols.includes('net_amount_try') ? vals[cols.indexOf('net_amount_try')] : 0);
+        pushIfMissing('debit_amount_try', dirVal === 'D' ? grossVal : 0);
+        pushIfMissing('credit_amount_try', dirVal === 'C' ? grossVal : 0);
+        pushIfMissing('amount_net_try', netVal);
       }
 
       const placeholders = vals.map((_, i) => `$${i + 1}`).join(', ');
@@ -2383,22 +2391,30 @@ export class DynamicDomainTableRepository {
       // folio_ledger_entry enforces strict double-entry balance (SUM(D) == SUM(C) per journal_batch_id)
       // via trg_folio_ledger_double_entry_balance; post the balanced offsetting contra-leg atomically.
       if (def.tableName === 'folio_ledger_entry') {
-        const dir = String(inserted['entry_direction'] ?? 'D');
+        const dir = String(inserted['entry_direction'] ?? 'D').trim().toUpperCase();
         const offsetDir = dir === 'D' ? 'C' : 'D';
         const batchId = String(inserted['journal_batch_id']);
         const offsetTrx = `${String(inserted['trx_code'] ?? 'TRX')}_OFFSET`.slice(0, 24);
         const bizDateStr = String(payload['business_date'] || todayIso).slice(0, 10);
+        const offsetGross = Number(inserted['gross_amount_try'] ?? 0);
+        const offsetNet = Number(inserted['net_amount_try'] ?? 0);
+        const offsetDebit = offsetDir === 'D' ? offsetGross : 0;
+        const offsetCredit = offsetDir === 'C' ? offsetGross : 0;
         await client.query(
           `INSERT INTO public.folio_ledger_entry (
              entry_id, tenant_id, folio_window_id, seller_vkn_id, business_date,
              entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
              net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
-             gross_amount_try, fx_currency_code, fx_amount, journal_batch_id, description, reference_no
+             gross_amount_try, fx_currency_code, fx_amount,
+             debit_amount_try, credit_amount_try, amount_net_try,
+             journal_batch_id, description, reference_no
            ) VALUES (
              $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date,
-             $6, $7, $8, '120.01',
+             $6, $7, $8, '120.01.001',
              $9, $10, $11, $12, $13,
-             $14, $15, $16, $17::uuid, $18, $19
+             $14, $15, $16,
+             $17, $18, $19,
+             $20::uuid, $21, $22
            )`,
           [
             crypto.randomUUID(),
@@ -2417,6 +2433,9 @@ export class DynamicDomainTableRepository {
             inserted['gross_amount_try'],
             inserted['fx_currency_code'],
             inserted['fx_amount'],
+            offsetDebit,
+            offsetCredit,
+            offsetNet,
             batchId,
             `Double-entry contra leg for ${String(inserted['description'] ?? inserted['trx_code'] ?? '')}`,
             inserted['reference_no'] ?? null,
@@ -2437,7 +2456,7 @@ export class DynamicDomainTableRepository {
     if (!def) {
       throw new Error(`UNKNOWN_DOMAIN_TABLE_KEY: ${tableKey}`);
     }
-    if (def.appendOnly) {
+    if (def.readOnly || def.appendOnly) {
       throw new Error(`APPEND_ONLY_TABLE_DELETE_FORBIDDEN: ${def.tableName}`);
     }
     const tenantUuid = normalizeTenantUuid(tenantId);

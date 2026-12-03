@@ -128,109 +128,129 @@ export const LivePgDomainTable: FC<LivePgDomainTableProps> = ({
       </div>
 
       {/* Inline Add-Record Form wired directly to POST /api/domain/records/:tableKey */}
-      <form
-        method="POST"
-        action={`/api/domain/records/${tableKey}`}
-        data-pg-crud-form="true"
-        data-pg-endpoint={`/api/domain/records/${tableKey}`}
-        className="grid grid-cols-1 gap-2 border-b border-slate-200 bg-slate-50/50 p-3 sm:grid-cols-2 lg:grid-cols-4"
-      >
-        {def.fields.map((field) => {
-          const effectiveDefault =
-            filterColumn === field.column && filterValue
-              ? filterValue
-              : field.type === 'date'
+      {def.readOnly ? (
+        <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/70 px-4 py-2 text-xs text-slate-600">
+          <span>Immutable system-generated records — direct manual creation and deletion are disabled.</span>
+          <span className="rounded bg-slate-200 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-700">
+            Read-Only Audit Trail
+          </span>
+        </div>
+      ) : (
+        <form
+          method="POST"
+          action={`/api/domain/records/${tableKey}`}
+          data-pg-crud-form="true"
+          data-pg-endpoint={`/api/domain/records/${tableKey}`}
+          className="grid grid-cols-1 gap-2 border-b border-slate-200 bg-slate-50/50 p-3 sm:grid-cols-2 lg:grid-cols-4"
+        >
+          {def.fields.map((field) => {
+            if (filterColumn && filterValue && filterColumn === field.column) {
+              return (
+                <div key={field.column} className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
+                  <span>{field.label} (Locked)</span>
+                  <input type="hidden" name={field.column} value={filterValue} />
+                  <span className="inline-flex items-center rounded border border-slate-300 bg-slate-100 px-2 py-1 font-mono text-xs font-semibold text-slate-700">
+                    {filterValue}
+                  </span>
+                </div>
+              );
+            }
+
+            const effectiveDefault =
+              field.type === 'date'
                 ? todayIso
                 : (field.defaultValue ?? '');
 
-          if (field.fkLookup) {
-            const lookupRows = liveState?.pgTables?.[field.fkLookup.tableKey] ?? [];
+            if (field.fkLookup) {
+              const lookupRows = liveState?.pgTables?.[field.fkLookup.tableKey] ?? [];
+              return (
+                <label key={field.column} className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
+                  <span>
+                    {field.label}
+                    {field.required ? ' *' : ''}
+                  </span>
+                  <select
+                    name={field.column}
+                    defaultValue=""
+                    required={lookupRows.length > 0 ? Boolean(field.required) : false}
+                    className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
+                  >
+                    <option value="">-- Select {field.label} --</option>
+                    {lookupRows.map((lr, lIdx) => {
+                      const val = String(lr[field.fkLookup!.valueColumn] ?? '');
+                      const lbl = String(lr[field.fkLookup!.labelColumn] ?? val.slice(0, 8));
+                      return (
+                        <option key={val || String(lIdx)} value={val}>
+                          {lbl} ({val.slice(0, 8)})
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
+              );
+            }
+
+            if (field.type === 'boolean') {
+              return (
+                <label key={field.column} className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
+                  <span>
+                    {field.label}
+                    {field.required ? ' *' : ''}
+                  </span>
+                  <select
+                    name={field.column}
+                    defaultValue={effectiveDefault === 'true' ? 'true' : 'false'}
+                    className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
+                  >
+                    <option value="false">false</option>
+                    <option value="true">true</option>
+                  </select>
+                </label>
+              );
+            }
+
             return (
               <label key={field.column} className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
                 <span>
                   {field.label}
                   {field.required ? ' *' : ''}
                 </span>
-                <select
-                  name={field.column}
-                  defaultValue=""
-                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
-                >
-                  <option value="">-- Select {field.label} --</option>
-                  {lookupRows.map((lr, lIdx) => {
-                    const val = String(lr[field.fkLookup!.valueColumn] ?? '');
-                    const lbl = String(lr[field.fkLookup!.labelColumn] ?? val.slice(0, 8));
-                    return (
-                      <option key={val || String(lIdx)} value={val}>
-                        {lbl} ({val.slice(0, 8)})
+                {field.type === 'select' && field.options ? (
+                  <select
+                    name={field.column}
+                    defaultValue={effectiveDefault || field.options[0] || ''}
+                    className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
+                  >
+                    {field.options.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
                       </option>
-                    );
-                  })}
-                </select>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    name={field.column}
+                    type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
+                    step={field.type === 'number' ? 'any' : undefined}
+                    required={Boolean(field.required)}
+                    defaultValue={effectiveDefault}
+                    placeholder={field.label}
+                    className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
+                  />
+                )}
               </label>
             );
-          }
-
-          if (field.type === 'boolean') {
-            return (
-              <label key={field.column} className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
-                <span>
-                  {field.label}
-                  {field.required ? ' *' : ''}
-                </span>
-                <select
-                  name={field.column}
-                  defaultValue={effectiveDefault === 'true' ? 'true' : 'false'}
-                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
-                >
-                  <option value="false">false</option>
-                  <option value="true">true</option>
-                </select>
-              </label>
-            );
-          }
-
-          return (
-            <label key={field.column} className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
-              <span>
-                {field.label}
-                {field.required ? ' *' : ''}
-              </span>
-              {field.type === 'select' && field.options ? (
-                <select
-                  name={field.column}
-                  defaultValue={effectiveDefault || field.options[0] || ''}
-                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
-                >
-                  {field.options.map((opt) => (
-                    <option key={opt} value={opt}>
-                      {opt}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  name={field.column}
-                  type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
-                  step={field.type === 'number' ? 'any' : undefined}
-                  required={Boolean(field.required)}
-                  defaultValue={effectiveDefault}
-                  placeholder={field.label}
-                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
-                />
-              )}
-            </label>
-          );
-        })}
-        <div className="flex items-end">
-          <button
-            type="submit"
-            className="w-full rounded bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
-          >
-            + {submitLabel}
-          </button>
-        </div>
-      </form>
+          })}
+          <div className="flex items-end">
+            <button
+              type="submit"
+              className="w-full rounded bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              + {submitLabel}
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* Live PostgreSQL Rows Table */}
       <div className="overflow-x-auto">
@@ -267,7 +287,11 @@ export const LivePgDomainTable: FC<LivePgDomainTableProps> = ({
                       </td>
                     ))}
                     <td className="px-3 py-2 text-right">
-                      {def.appendOnly ? (
+                      {def.readOnly ? (
+                        <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                          Read-Only Audit Trail
+                        </span>
+                      ) : def.appendOnly ? (
                         <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
                           Append-Only
                         </span>

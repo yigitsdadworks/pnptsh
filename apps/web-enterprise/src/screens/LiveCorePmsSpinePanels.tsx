@@ -12,6 +12,8 @@
  */
 
 import { h, type FC } from '@panoptesh/ui';
+import { ROLE_CATALOGUE } from '@panoptesh/kernel';
+import { OPERATIONAL_TICKET_DEPARTMENTS } from '@panoptesh/contracts';
 import type { LiveScreenStateSnapshot } from '../live-workbench-hydrator.js';
 import { LivePgDomainTable } from './LivePgDomainTable.js';
 
@@ -20,7 +22,10 @@ export const LiveRmsRateCalendarPanel: FC<{ liveState?: LiveScreenStateSnapshot 
   const categories = liveState?.facilityTopology?.categories ?? [];
   const ratePlans = (liveState?.pgTables?.['rms_rate_plan'] ?? []) as Record<string, unknown>[];
   const todayIso = liveState?.businessDate || new Date().toISOString().slice(0, 10);
-  const plus30Iso = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+  const todayMs = Date.parse(`${todayIso}T00:00:00.000Z`);
+  const plus30Iso = new Date((Number.isFinite(todayMs) ? todayMs : Date.now()) + 30 * 86400000)
+    .toISOString()
+    .slice(0, 10);
 
   return (
     <div className="space-y-6 my-4" data-testid="live-rms-rate-calendar-panel">
@@ -846,10 +851,22 @@ export const LiveFolioBillingPanel: FC<{ liveState?: LiveScreenStateSnapshot }> 
                         action={`/api/core-pms/folio/entries/${encodeURIComponent(e.entry_id)}/transfer`}
                         data-pg-crud-form="true"
                         data-pg-endpoint={`/api/core-pms/folio/entries/${encodeURIComponent(e.entry_id)}/transfer`}
+                        className="inline-flex items-center gap-1"
                       >
-                        <input type="hidden" name="targetWindowNumber" value="2" />
+                        <select
+                          name="targetWindowNumber"
+                          defaultValue="2"
+                          aria-label="Target Folio Window"
+                          className="rounded bg-slate-900 border border-slate-600 px-1.5 py-0.5 text-[10px] text-slate-200"
+                        >
+                          {[1, 2, 3, 4, 5, 6, 7, 8].map((wNo) => (
+                            <option key={wNo} value={String(wNo)}>
+                              Window {wNo}
+                            </option>
+                          ))}
+                        </select>
                         <button type="submit" className="rounded bg-slate-800 border border-slate-600 px-2 py-0.5 text-[10px] text-slate-200 hover:bg-slate-700">
-                          Move → W2
+                          Move
                         </button>
                       </form>
                     </div>
@@ -977,24 +994,33 @@ export const LiveExpressCheckInPanel: FC<{ liveState?: LiveScreenStateSnapshot }
         </span>
       </div>
 
-      {/* Add Companion / Sharer Form */}
+      {/* Per-Arrival Companion / Sharer Forms */}
       {activeArrivals.length > 0 ? (
-        <form
-          method="POST"
-          action={`/api/core-pms/reservations/${encodeURIComponent(activeArrivals[0]!.reservation_id)}/occupants`}
-          data-pg-crud-form="true"
-          data-pg-endpoint={`/api/core-pms/reservations/${encodeURIComponent(activeArrivals[0]!.reservation_id)}/occupants`}
-          className="grid grid-cols-1 sm:grid-cols-6 gap-2 text-xs p-3 bg-slate-800 rounded border border-slate-700"
-        >
-          <input name="firstName" required placeholder="Companion First Name *" className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100" />
-          <input name="lastName" required placeholder="Companion Last Name *" className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100" />
-          <input name="citizenshipCountry" defaultValue="TR" maxLength={2} className="bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono text-slate-100" />
-          <input name="tcknOrPassport" required placeholder="TCKN / Passport *" className="bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono text-slate-100" />
-          <input name="mobilePhoneE164" placeholder="Phone" className="bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono text-slate-100" />
-          <button type="submit" className="rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold px-3 py-1">
-            + Add Sharer ({activeArrivals[0]!.pnr_code})
-          </button>
-        </form>
+        <div className="space-y-2">
+          {activeArrivals.slice(0, 15).map((r) => (
+            <form
+              key={r.reservation_id}
+              method="POST"
+              action={`/api/core-pms/reservations/${encodeURIComponent(r.reservation_id)}/occupants`}
+              data-pg-crud-form="true"
+              data-pg-endpoint={`/api/core-pms/reservations/${encodeURIComponent(r.reservation_id)}/occupants`}
+              className="grid grid-cols-1 sm:grid-cols-7 gap-2 text-xs p-2.5 bg-slate-800 rounded border border-slate-700 items-center"
+            >
+              <div className="font-mono text-[11px] text-sky-300 truncate" title={`${r.pnr_code} · ${r.guest_first_name} ${r.guest_last_name}`}>
+                <div className="font-bold">{r.pnr_code} · {r.unit_number || '—'}</div>
+                <div className="font-sans text-[10px] text-slate-400 truncate">{r.guest_first_name} {r.guest_last_name} ({r.reservation_status})</div>
+              </div>
+              <input name="firstName" required placeholder="Companion First Name *" className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100" />
+              <input name="lastName" required placeholder="Companion Last Name *" className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100" />
+              <input name="citizenshipCountry" defaultValue="TR" maxLength={2} className="bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono text-slate-100" />
+              <input name="tcknOrPassport" required placeholder="TCKN / Passport *" className="bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono text-slate-100" />
+              <input name="mobilePhoneE164" placeholder="Phone" className="bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono text-slate-100" />
+              <button type="submit" className="rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold px-3 py-1">
+                + Add Sharer ({r.pnr_code})
+              </button>
+            </form>
+          ))}
+        </div>
       ) : null}
 
       <div className="overflow-x-auto bg-slate-950 rounded border border-slate-800">
@@ -1048,17 +1074,23 @@ export const LiveStaffAdminPanel: FC<{ liveState?: LiveScreenStateSnapshot }> = 
         action="/api/core-pms/staff"
         data-pg-crud-form="true"
         data-pg-endpoint="/api/core-pms/staff"
-        className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2 border-b border-slate-200 bg-slate-50/50 p-3 text-xs"
+        className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-7 gap-2 border-b border-slate-200 bg-slate-50/50 p-3 text-xs"
       >
         <input name="username" required placeholder="Username *" className="rounded border border-slate-300 bg-white px-2 py-1 font-mono" />
         <input name="fullName" required placeholder="Full Name *" className="rounded border border-slate-300 bg-white px-2 py-1" />
-        <select name="roleCode" defaultValue="FRONT_DESK" className="rounded border border-slate-300 bg-white px-2 py-1">
-          <option value="GENERAL_MANAGER">GENERAL_MANAGER</option>
-          <option value="FRONT_DESK">FRONT_DESK</option>
-          <option value="NIGHT_AUDITOR">NIGHT_AUDITOR</option>
-          <option value="HOUSEKEEPING_SUP">HOUSEKEEPING_SUP</option>
-          <option value="CHIEF_ENGINEER">CHIEF_ENGINEER</option>
-          <option value="FINANCE_CTRL">FINANCE_CTRL</option>
+        <select name="roleCode" required className="rounded border border-slate-300 bg-white px-2 py-1">
+          {ROLE_CATALOGUE.map((role) => (
+            <option key={role.roleCode} value={role.roleCode}>
+              D{String(role.departmentNo).padStart(2, '0')} · {role.title} ({role.roleCode})
+            </option>
+          ))}
+        </select>
+        <select name="departmentNo" required defaultValue="5" className="rounded border border-slate-300 bg-white px-2 py-1">
+          {Object.entries(OPERATIONAL_TICKET_DEPARTMENTS).map(([deptNo, deptLabel]) => (
+            <option key={deptNo} value={deptNo}>
+              Dept {deptNo.padStart(2, '0')} — {deptLabel}
+            </option>
+          ))}
         </select>
         <input name="mifareBadgeUidHex" placeholder="Badge UID (e.g. BADGE-FD-01)" className="rounded border border-slate-300 bg-white px-2 py-1 font-mono" />
         <input name="pinCode" type="password" required placeholder="6-Digit PIN *" className="rounded border border-slate-300 bg-white px-2 py-1 font-mono" />
