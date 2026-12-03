@@ -30,8 +30,16 @@ export interface ActionDefinition {
   isProposalAction?: boolean;
 }
 
+export type TicketPrivilegeTier = 10 | 20 | 30 | 40;
+
 export interface ActorContext {
   id: string;
+  staffUserUuid?: string;
+  departmentNo?: number;
+  privilegeTier?: TicketPrivilegeTier;
+  isDepartmentLead?: boolean;
+  supervisedDeptNos?: number[];
+  guestProfileUuid?: string;
   roleCode: string;
   roleIndex?: number;
   roleBitmask?: RoleBitmask192;
@@ -2211,7 +2219,153 @@ export const ACTION_REGISTRY = new Map<string, ActionDefinition>([
     departmentNo: 19,
     allowedRoleBitmask: createRoleBitmask(rolesForDepts([1, 4, 19])),
   }],
+
+  // === Unified Inter-Departmental Service Ticket & Communications Actions ===
+  ['SERVICE_TICKET_READ', {
+    actionKey: 'SERVICE_TICKET_READ',
+    name: 'service_ticket_read',
+    description: 'Read RBAC & RLS-scoped inter-departmental service tickets and events',
+    mode: 'READ_ONLY',
+    departmentNo: 1,
+    allowedRoleBitmask: createRoleBitmask(Array.from({ length: 157 }, (_, i) => i)),
+  }],
+  ['SERVICE_TICKET_CREATE', {
+    actionKey: 'SERVICE_TICKET_CREATE',
+    name: 'service_ticket_create',
+    description: 'Create and route an inter-departmental service ticket with selectable visibility scope',
+    mode: 'EXECUTE',
+    departmentNo: 1,
+    allowedRoleBitmask: createRoleBitmask(Array.from({ length: 157 }, (_, i) => i)),
+  }],
+  ['SERVICE_TICKET_COMMENT_INTERNAL', {
+    actionKey: 'SERVICE_TICKET_COMMENT_INTERNAL',
+    name: 'service_ticket_comment_internal',
+    description: 'Post internal staff communication comment to a visible service ticket thread',
+    mode: 'EXECUTE',
+    departmentNo: 1,
+    allowedRoleBitmask: createRoleBitmask(Array.from({ length: 157 }, (_, i) => i)),
+  }],
+  ['SERVICE_TICKET_REPLY_GUEST', {
+    actionKey: 'SERVICE_TICKET_REPLY_GUEST',
+    name: 'service_ticket_reply_guest',
+    description: 'Post guest-visible response on a guest-facing service ticket',
+    mode: 'EXECUTE',
+    departmentNo: 6,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([1, 3, 5, 6, 9, 11, 12, 15, 16, 20])),
+  }],
+  ['SERVICE_TICKET_CLAIM_AND_WORK', {
+    actionKey: 'SERVICE_TICKET_CLAIM_AND_WORK',
+    name: 'service_ticket_claim_and_work',
+    description: 'Acknowledge, claim, start work on, or pause a department service ticket',
+    mode: 'EXECUTE',
+    departmentNo: 1,
+    allowedRoleBitmask: createRoleBitmask(Array.from({ length: 157 }, (_, i) => i)),
+  }],
+  ['SERVICE_TICKET_TRANSFER_DEPT', {
+    actionKey: 'SERVICE_TICKET_TRANSFER_DEPT',
+    name: 'service_ticket_transfer_dept',
+    description: 'Forward/transfer a service ticket to another operational department with mandatory reason',
+    mode: 'EXECUTE',
+    departmentNo: 1,
+    allowedRoleBitmask: createRoleBitmask(Array.from({ length: 157 }, (_, i) => i)),
+  }],
+  ['SERVICE_TICKET_RESOLVE', {
+    actionKey: 'SERVICE_TICKET_RESOLVE',
+    name: 'service_ticket_resolve',
+    description: 'Resolve a service ticket with resolution summary and recovery metrics',
+    mode: 'EXECUTE',
+    departmentNo: 1,
+    allowedRoleBitmask: createRoleBitmask(Array.from({ length: 157 }, (_, i) => i)),
+  }],
+  ['SERVICE_TICKET_VERIFY_CLOSE', {
+    actionKey: 'SERVICE_TICKET_VERIFY_CLOSE',
+    name: 'service_ticket_verify_close',
+    description: 'Verify and formally close a resolved service ticket',
+    mode: 'EXECUTE',
+    departmentNo: 1,
+    allowedRoleBitmask: createRoleBitmask(Array.from({ length: 157 }, (_, i) => i)),
+  }],
+  ['SERVICE_TICKET_REOPEN', {
+    actionKey: 'SERVICE_TICKET_REOPEN',
+    name: 'service_ticket_reopen',
+    description: 'Reopen a resolved or closed service ticket and start a tighter SLA cycle',
+    mode: 'EXECUTE',
+    departmentNo: 1,
+    allowedRoleBitmask: createRoleBitmask(Array.from({ length: 157 }, (_, i) => i)),
+  }],
+  ['SERVICE_TICKET_DOWNGRADE_VISIBILITY', {
+    actionKey: 'SERVICE_TICKET_DOWNGRADE_VISIBILITY',
+    name: 'service_ticket_downgrade_visibility',
+    description: 'Broaden visibility scope of a restricted ticket (Dept Lead+ / Exec only)',
+    mode: 'EXECUTE',
+    departmentNo: 1,
+    allowedRoleBitmask: createRoleBitmask(Array.from({ length: 157 }, (_, i) => i)),
+  }],
+  ['SERVICE_TICKET_KPI_READ', {
+    actionKey: 'SERVICE_TICKET_KPI_READ',
+    name: 'service_ticket_kpi_read',
+    description: 'Read operational ticket response-time (FRT/MTTR/SLA/Bounce) KPIs',
+    mode: 'READ_ONLY',
+    departmentNo: 1,
+    allowedRoleBitmask: createRoleBitmask(Array.from({ length: 157 }, (_, i) => i)),
+  }],
 ]);
+
+const EXECUTIVE_GLOBAL_ROLE_INDICES = new Set([0, 1, 2, 3, 4, 5, 8]);
+const DUTY_MANAGER_ROLE_INDICES = new Set([6, 9, 32, 33]);
+const DEPT_LEAD_ROLE_INDICES = new Set([
+  7, 11, 13, 15, 16, 17, 21, 28, 31, 34, 40, 42, 45, 49, 50, 51, 56,
+  59, 60, 61, 66, 69, 70, 71, 72, 74, 80, 81, 82, 90, 91, 92, 93, 100,
+  105, 106, 111, 114, 116, 120, 121, 129, 130, 131, 137, 145, 146, 151, 152, 155,
+]);
+
+/**
+ * Deterministic privilege tier resolver over all 157 ROLE_CATALOGUE roles + legacy short aliases:
+ * 40 = EXECUTIVE_GLOBAL, 30 = DUTY_MANAGER/QUALITY, 20 = DEPT_LEAD, 10 = DEPT_STAFF.
+ */
+export function resolveRolePrivilegeTier(roleCode: string): TicketPrivilegeTier {
+  const norm = (roleCode || '').trim().toUpperCase();
+  if (
+    norm === 'SUPER_ADMIN' ||
+    norm === 'GENERAL_MANAGER' ||
+    norm === 'GM' ||
+    norm === 'EAM' ||
+    norm === 'SYSTEM_ADMIN'
+  ) {
+    return 40;
+  }
+  if (norm === 'DUTY_MANAGER' || norm === 'NIGHT_MANAGER' || norm === 'QUALITY_MANAGER') {
+    return 30;
+  }
+  if (
+    norm.endsWith('_DIRECTOR') ||
+    norm.endsWith('_MANAGER') ||
+    norm.endsWith('_SUPERVISOR') ||
+    norm.endsWith('_LEAD') ||
+    norm.endsWith('_HEAD') ||
+    norm === 'EXECUTIVE_CHEF' ||
+    norm === 'CHIEF_ENGINEER' ||
+    norm === 'EXECUTIVE_HOUSEKEEPER'
+  ) {
+    const foundLead = getRoleByCode(norm);
+    if (foundLead) {
+      if (EXECUTIVE_GLOBAL_ROLE_INDICES.has(foundLead.roleIndex)) return 40;
+      if (DUTY_MANAGER_ROLE_INDICES.has(foundLead.roleIndex)) return 30;
+    }
+    return 20;
+  }
+  const found = getRoleByCode(norm);
+  if (found) {
+    if (EXECUTIVE_GLOBAL_ROLE_INDICES.has(found.roleIndex)) return 40;
+    if (DUTY_MANAGER_ROLE_INDICES.has(found.roleIndex)) return 30;
+    if (DEPT_LEAD_ROLE_INDICES.has(found.roleIndex)) return 20;
+  }
+  return 10;
+}
+
+export function isDepartmentLeadRole(roleCode: string): boolean {
+  return resolveRolePrivilegeTier(roleCode) >= 20;
+}
 
 // Ensure all PROPOSAL actions carry isProposalAction: true
 for (const def of ACTION_REGISTRY.values()) {

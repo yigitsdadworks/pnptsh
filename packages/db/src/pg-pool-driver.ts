@@ -16,6 +16,17 @@ export interface TenantTransactionOptions {
   readonly isolationLevel?: 'REPEATABLE READ READ ONLY' | 'READ COMMITTED' | undefined;
 }
 
+export interface TenantActorTransactionContext {
+  readonly tenantUuid: string;
+  readonly actorUserUuid: string | null;
+  readonly actorKind: 'STAFF' | 'GUEST' | 'SYSTEM_SLA_WORKER';
+  readonly departmentNo: number;
+  readonly privilegeTier: 0 | 10 | 20 | 30 | 40 | 99;
+  readonly supervisedDeptNos?: readonly number[] | undefined;
+  readonly isYmmAuditor?: boolean | undefined;
+  readonly allowedVknIds?: readonly string[] | undefined;
+}
+
 export interface SqlQueryDriver extends DatabaseQueryClient {
   query<T = unknown>(
     sql: string,
@@ -25,6 +36,11 @@ export interface SqlQueryDriver extends DatabaseQueryClient {
     tenantUuid: string,
     fn: (client: DatabaseQueryClient) => Promise<R>,
     allowedVknIds?: readonly string[],
+    options?: TenantTransactionOptions,
+  ): Promise<R>;
+  withTenantActorTransaction?<R>(
+    actorCtx: TenantActorTransactionContext,
+    fn: (client: DatabaseQueryClient) => Promise<R>,
     options?: TenantTransactionOptions,
   ): Promise<R>;
 }
@@ -198,6 +214,43 @@ export class PostgresPoolSqlDriver implements SqlQueryDriver, DatabaseQueryClien
       if (allowedVknIds !== undefined) {
         await txClient.query("SELECT set_config('app.allowed_vkn_ids', $1, true)", [
           allowedVknIds.join(','),
+        ]);
+      }
+      return fn(txClient);
+    }, options);
+  }
+
+  public async withTenantActorTransaction<R>(
+    actorCtx: TenantActorTransactionContext,
+    fn: (client: DatabaseQueryClient) => Promise<R>,
+    options?: TenantTransactionOptions,
+  ): Promise<R> {
+    return this.withTransaction(async (txClient) => {
+      // Drop superuser bypass inside the transaction so PostgreSQL 17.11 FORCED RLS applies strictly
+      await txClient.query('SET LOCAL ROLE app_user');
+      const supDeptsLiteral = `{${(actorCtx.supervisedDeptNos ?? []).filter((n) => Number.isInteger(n)).join(',')}}`;
+      await txClient.query(
+        `SELECT
+           set_config('app.current_tenant_id',        $1, true),
+           set_config('app.current_user_id',          $2, true),
+           set_config('app.current_actor_kind',       $3, true),
+           set_config('app.current_department_no',    $4, true),
+           set_config('app.current_privilege_tier',   $5, true),
+           set_config('app.current_supervised_depts', $6, true),
+           set_config('app.current_is_ymm_auditor',   $7, true)`,
+        [
+          actorCtx.tenantUuid,
+          actorCtx.actorUserUuid ?? '',
+          actorCtx.actorKind,
+          String(actorCtx.departmentNo),
+          String(actorCtx.privilegeTier),
+          supDeptsLiteral,
+          actorCtx.isYmmAuditor ? 'true' : 'false',
+        ],
+      );
+      if (actorCtx.allowedVknIds !== undefined) {
+        await txClient.query("SELECT set_config('app.allowed_vkn_ids', $1, true)", [
+          actorCtx.allowedVknIds.join(','),
         ]);
       }
       return fn(txClient);

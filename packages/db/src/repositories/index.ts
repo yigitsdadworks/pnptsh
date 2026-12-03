@@ -33,3 +33,4 @@ export {
 export * from './core-staff-iam-repository.js';
 export * from './core-pms-operations-repository.js';
 export * from './external-integration-adapters.js';
+export * from './service-ticket-repository.js';
