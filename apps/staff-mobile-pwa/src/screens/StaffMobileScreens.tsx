@@ -270,6 +270,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
     const weight = typeof r.effortCredits === 'number' ? r.effortCredits : isSuiteOrVilla ? 2.5 : 1.0;
     return r.hkCondition === 'INSPECTED' || r.hkCondition === 'CLEAN' ? sum + weight : sum;
   }, 0);
+  const TARGET_SHIFT_EFFORT_CREDITS = 16.0;
   const effectiveEarnedCredits =
     typeof liveStore.completedEffortCredits === 'number'
       ? liveStore.completedEffortCredits
@@ -317,7 +318,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
               <span class="text-slate-300 font-semibold">
                 Shift Effort Credit Quota:{' '}
                 <strong class="text-slate-100 font-mono">
-                  {effectiveEarnedCredits.toFixed(1)} / 16.0 Credits — 2.5x Lock-Off Villa Multiplier Applied
+                  {effectiveEarnedCredits.toFixed(1)} / {TARGET_SHIFT_EFFORT_CREDITS.toFixed(1)} Credits — 2.5x Lock-Off Villa Multiplier Applied
                 </strong>
               </span>
               <span class="text-slate-400 font-mono">Unit Weight: {effortCredits} Cr · HLC Sync Ready</span>
@@ -325,7 +326,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
             <div class="w-full h-2.5 rounded-full overflow-hidden border" style="background: #060D1A; border-color: #213B5E;">
               <div
                 class="h-full rounded-full"
-                style={`width: ${Math.min(100, Math.round((completedTurnoversCredits / 18) * 100))}%; background: #5B8BD0;`}
+                style={`width: ${Math.min(100, Math.round((effectiveEarnedCredits / TARGET_SHIFT_EFFORT_CREDITS) * 100))}%; background: #5B8BD0;`}
               />
             </div>
           </div>

@@ -2244,7 +2244,7 @@ async function hydrateLivePostgresQueryResponseAsync(
 ): Promise<Record<string, unknown> | null> {
   const tenantUuid = UUID_REGEX.test(tenantId)
     ? tenantId
-    : toDeterministicUuid('panoptesh-tenant', tenantId || 'default-tenant');
+    : toDeterministicUuid('tenant', tenantId || 'default-tenant');
 
   const wrap = (domainPatch: Record<string, unknown>, topPatch: Record<string, unknown> = {}) => {
     const existingDomain =
@@ -2374,7 +2374,7 @@ async function hydrateLivePostgresQueryResponseAsync(
         window_number: number; window_purpose: string; window_status: string; net_balance_try: string;
       }>(
         `SELECT fw.window_number, fw.window_purpose, fw.window_status,
-                COALESCE(SUM(CASE WHEN fle.entry_direction = 'DEBIT' THEN fle.gross_amount_try ELSE -fle.gross_amount_try END), 0)::text AS net_balance_try
+                COALESCE(SUM(CASE WHEN fle.entry_direction = 'D' THEN fle.gross_amount_try ELSE -fle.gross_amount_try END), 0)::text AS net_balance_try
          FROM public.folio_window fw
          LEFT JOIN public.folio_ledger_entry fle ON fle.folio_window_id = fw.folio_window_id
          WHERE fw.tenant_id = $1::uuid

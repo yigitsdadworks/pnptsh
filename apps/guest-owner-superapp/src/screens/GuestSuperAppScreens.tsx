@@ -391,8 +391,8 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
   const primaryOwnerDeed =
     store.ownerTapuDeeds.find((d) => d.ownerId === effectiveOwnerId) ?? {
       deedId: '—',
-      unitCode: '—',
-      periodNumber: 0,
+      unitNumber: '—',
+      annualPeriodNumber: 0,
       periodDurationDays: 0,
     };
 
@@ -420,7 +420,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
       <div class="telemetry-row">
         <span class="label">Eligible Deed Contract:</span>
         {' '}
-        <span class="val font-mono">{primaryOwnerDeed.deedId} ({primaryOwnerDeed.unitCode})</span>
+        <span class="val font-mono">{primaryOwnerDeed.deedId} ({primaryOwnerDeed.unitNumber})</span>
       </div>
 
       <button
@@ -429,8 +429,8 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
         data-action="superapp-rci-deposit"
         data-deed-id={primaryOwnerDeed.deedId}
         data-owner-id={effectiveOwnerId}
-        data-unit={primaryOwnerDeed.unitCode}
-        data-period={String(primaryOwnerDeed.periodNumber ?? 10)}
+        data-unit={primaryOwnerDeed.unitNumber}
+        data-period={String(primaryOwnerDeed.annualPeriodNumber ?? 10)}
         data-days={String(primaryOwnerDeed.periodDurationDays ?? 15)}
         class="btn btn-owner-action"
       >

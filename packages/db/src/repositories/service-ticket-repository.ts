@@ -10,6 +10,7 @@
  */
 
 import crypto from 'node:crypto';
+import { OPERATIONAL_TICKET_DEPARTMENTS } from '@panoptesh/contracts';
 import type {
   SqlQueryDriver,
   TenantActorTransactionContext,
@@ -226,27 +227,8 @@ const DEFAULT_SLA_BY_PRIORITY: Record<
   LOW: { frtMin: 120, l1Min: 480, l2Min: 960, l3Min: 1440, resolveMin: 1440 },
 };
 
-export const DEPARTMENT_DIRECTORY: Readonly<Record<number, string>> = {
-  1: 'Executive & Governance (GM/EAM)',
-  2: 'Revenue & Yield Management',
-  3: 'Reservations & Call Center (CRO)',
-  4: 'Sales, B2B & MICE',
-  5: 'Front Office & Reception',
-  6: 'Guest Relations & Concierge',
-  7: 'Housekeeping & Laundry',
-  8: 'Technical Services & CMMS',
-  9: 'F&B Outlets & Room Service',
-  10: 'Culinary & Kitchens',
-  11: 'Thermal Spa & Medical FTR',
-  12: 'Recreation & Kids Club',
-  13: 'Procurement & WMS',
-  14: 'Finance & Accounting',
-  15: 'Devremülk Sales & OPC',
-  16: 'Devremülk HOA & Owner Services',
-  17: 'Digital, Web & Marketing',
-  19: 'Campus Security & Infirmary',
-  20: 'Human Resources & Lojman',
-};
+export const DEPARTMENT_DIRECTORY: Readonly<Record<number, string>> =
+  OPERATIONAL_TICKET_DEPARTMENTS;
 
 function normalizeTenantUuid(tenantId: string): string {
   const trimmed = tenantId.trim();

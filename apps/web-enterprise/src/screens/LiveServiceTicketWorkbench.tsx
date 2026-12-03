@@ -11,7 +11,7 @@
  */
 
 import { h, type FC } from '@panoptesh/ui';
-import { DEPARTMENT_DIRECTORY } from '@panoptesh/db';
+import { OPERATIONAL_TICKET_DEPARTMENTS } from '@panoptesh/contracts';
 
 export interface LiveServiceTicketWorkbenchProps {
   readonly defaultInboundChannel?:
@@ -36,7 +36,7 @@ export interface LiveServiceTicketWorkbenchProps {
   readonly title?: string;
 }
 
-const DEPT_ENTRIES = Object.entries(DEPARTMENT_DIRECTORY).map(([num, label]) => ({
+const DEPT_ENTRIES = Object.entries(OPERATIONAL_TICKET_DEPARTMENTS).map(([num, label]) => ({
   num: Number(num),
   label: `Dept ${String(num).padStart(2, '0')} — ${label}`,
 }));

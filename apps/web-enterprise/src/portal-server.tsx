@@ -434,25 +434,25 @@ interface DeptSidebarMeta {
 
 const DEPT_SIDEBAR_META: Readonly<Record<number, DeptSidebarMeta>> = {
   1: { shortLabel: 'Executive', accent: '#f59e0b', paths: ['M3 3h7v9H3z', 'M14 3h7v5h-7z', 'M14 12h7v9h-7z', 'M3 16h7v5H3z'] },
-  2: { shortLabel: 'Revenue & RMS', accent: '#10b981', paths: ['M22 7 13.5 15.5 8.5 10.5 2 17', 'M16 7h6v6'] },
+  2: { shortLabel: 'Revenue & Yield', accent: '#10b981', paths: ['M22 7 13.5 15.5 8.5 10.5 2 17', 'M16 7h6v6'] },
   3: { shortLabel: 'Reservations', accent: '#06b6d4', paths: ['M8 2v4', 'M16 2v4', 'M3 10h18', 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'm9 16 2 2 4-4'] },
   4: { shortLabel: 'Sales & MICE', accent: '#8b5cf6', paths: ['M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16', 'M4 6h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z'] },
   5: { shortLabel: 'Front Office', accent: '#14b8a6', paths: ['M2 18v3c0 .6.4 1 1 1h4v-3h3v-3h2l1.4-1.4a6.5 6.5 0 1 0-4-4Z', 'M16.5 7.5a.5.5 0 1 0 0-1 .5.5 0 0 0 0 1z'] },
-  6: { shortLabel: 'Guest & Valet', accent: '#ec4899', paths: ['M3 20a1 1 0 0 1-1-1v-1a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v1a1 1 0 0 1-1 1Z', 'M20 16a8 8 0 1 0-16 0', 'M12 4v4', 'M10 4h4'] },
+  6: { shortLabel: 'Guest Relations', accent: '#ec4899', paths: ['M3 20a1 1 0 0 1-1-1v-1a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v1a1 1 0 0 1-1 1Z', 'M20 16a8 8 0 1 0-16 0', 'M12 4v4', 'M10 4h4'] },
   7: { shortLabel: 'Housekeeping', accent: '#38bdf8', paths: ['M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z'] },
-  8: { shortLabel: 'Engineering', accent: '#f97316', paths: ['M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z'] },
-  9: { shortLabel: 'F&B & POS', accent: '#f43f5e', paths: ['M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2', 'M7 2v20', 'M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7'] },
-  10: { shortLabel: 'Kitchen & KDS', accent: '#fb923c', paths: ['M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z'] },
+  8: { shortLabel: 'Technical CMMS', accent: '#f97316', paths: ['M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z'] },
+  9: { shortLabel: 'F&B Outlets', accent: '#f43f5e', paths: ['M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2', 'M7 2v20', 'M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7'] },
+  10: { shortLabel: 'Culinary & KDS', accent: '#fb923c', paths: ['M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z'] },
   11: { shortLabel: 'Thermal Spa', accent: '#f97316', paths: ['M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z'] },
   12: { shortLabel: 'Medical FTR', accent: '#a855f7', paths: ['M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z', 'M3.22 12H9.5l.5-1 2 4.5 2-7 1.5 3.5h5.27'] },
   13: { shortLabel: 'Recreation', accent: '#22c55e', paths: ['M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z', 'm16.24 7.76-2.12 6.36-6.36 2.12 2.12-6.36 6.36-2.12z'] },
-  14: { shortLabel: 'Warehouse WMS', accent: '#eab308', paths: ['M16.5 9.4 7.55 4.24', 'M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z', 'M3.29 7 12 12l8.71-5', 'M12 22V12'] },
-  15: { shortLabel: 'Devremülk', accent: '#d97706', paths: ['M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z', 'M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2', 'M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2', 'M10 6h4', 'M10 10h4', 'M10 14h4', 'M10 18h4'] },
-  16: { shortLabel: 'Finance & GİB', accent: '#eab308', paths: ['M3 22h18', 'M6 18v-7', 'M10 18v-7', 'M14 18v-7', 'M18 18v-7', 'M12 2 2 7h20Z'] },
-  17: { shortLabel: 'HR & Payroll', accent: '#6366f1', paths: ['M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2', 'M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', 'M22 21v-2a4 4 0 0 0-3-3.87', 'M16 3.13a4 4 0 0 1 0 7.75'] },
-  18: { shortLabel: 'SuperApp', accent: '#0ea5e9', paths: ['M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z', 'M12 18h.01'] },
-  19: { shortLabel: 'Security & Med', accent: '#ef4444', paths: ['M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z', 'm9 12 2 2 4-4'] },
-  20: { shortLabel: 'Marketing & IT', accent: '#ec4899', paths: ['M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z', 'M2 12h20', 'M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z'] },
+  14: { shortLabel: 'Procurement WMS', accent: '#eab308', paths: ['M16.5 9.4 7.55 4.24', 'M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z', 'M3.29 7 12 12l8.71-5', 'M12 22V12'] },
+  15: { shortLabel: 'Devremülk HOA', accent: '#d97706', paths: ['M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z', 'M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2', 'M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2', 'M10 6h4', 'M10 10h4', 'M10 14h4', 'M10 18h4'] },
+  16: { shortLabel: 'Finance & Acc.', accent: '#eab308', paths: ['M3 22h18', 'M6 18v-7', 'M10 18v-7', 'M14 18v-7', 'M18 18v-7', 'M12 2 2 7h20Z'] },
+  17: { shortLabel: 'HR & Lojman', accent: '#6366f1', paths: ['M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2', 'M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', 'M22 21v-2a4 4 0 0 0-3-3.87', 'M16 3.13a4 4 0 0 1 0 7.75'] },
+  18: { shortLabel: 'Guest SuperApp', accent: '#0ea5e9', paths: ['M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z', 'M12 18h.01'] },
+  19: { shortLabel: 'Security & Inf.', accent: '#ef4444', paths: ['M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z', 'm9 12 2 2 4-4'] },
+  20: { shortLabel: 'Digital & Mktg', accent: '#ec4899', paths: ['M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z', 'M2 12h20', 'M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z'] },
 };
 
 const REPORT_SIDEBAR_META: DeptSidebarMeta = {
@@ -3329,7 +3329,7 @@ export function createPanopteshPortalServer(
             : newCondition.toUpperCase().includes('CLEAN') && !newCondition.toUpperCase().includes('INSPECT')
               ? 'CLEAN'
               : 'INSPECTED';
-        const pgSnapHk = getCachedLivePgSnapshot(tenantId);
+        const pgSnapHk = getCachedLivePgSnapshot(eventTenantId);
         const matchedPgUnit = pgSnapHk?.facilityTopology.units.find(
           (u) =>
             u.unit_id === rawUnitId ||
@@ -3338,8 +3338,8 @@ export function createPanopteshPortalServer(
         );
         if (matchedPgUnit) {
           void getReservationLifecycleRepo()
-            .updateUnitHousekeepingStatus(tenantId, matchedPgUnit.unit_id, hkNorm)
-            .then(() => refreshLivePgSnapshot(tenantId))
+            .updateUnitHousekeepingStatus(eventTenantId, matchedPgUnit.unit_id, hkNorm)
+            .then(() => refreshLivePgSnapshot(eventTenantId))
             .catch(() => {});
         }
 
@@ -3462,14 +3462,14 @@ export function createPanopteshPortalServer(
         if (minibarAmtNum > 0) {
           const cleanRoom = roomNumber.replace(/^UNIT-[A-Z0-9]+-/i, '').replace(/^ROOM\s*/i, '').split(/\s+/)[0] || roomNumber;
           void getCoreFolioNightAuditRepo()
-            .postPosRoomChargeByUnit(tenantId, {
+            .postPosRoomChargeByUnit(eventTenantId, {
               unitNumber: cleanRoom,
               trxCode: 'MINIBAR',
               grossAmountTry: minibarAmtNum,
               description: itemLabel,
               referenceNo: postingId,
             })
-            .then(() => refreshLivePgSnapshot(tenantId))
+            .then(() => refreshLivePgSnapshot(eventTenantId))
             .catch(() => {});
         }
         const targetFolioId =
@@ -8127,12 +8127,22 @@ export function createPanopteshPortalServer(
 
   // Background ServiceTicketSlaWorker: evaluates active tickets L0->L1->L2->L3 every 30s
   const slaWorkerInterval = setInterval(() => {
-    try {
-      const ticketRepo = new ServiceTicketRepository(getSharedPostgresPoolDriver());
-      void ticketRepo.evaluateSlaEscalations('default-tenant').catch(() => undefined);
-    } catch {
-      // Ignore if DB pool is closed during shutdown
-    }
+    void (async () => {
+      try {
+        const pgDriver = getSharedPostgresPoolDriver();
+        const tenantRes = await pgDriver.query<{ tenant_id: string }>(
+          'SELECT tenant_id::text FROM public.resort_tenant_campus',
+        );
+        const ticketRepo = new ServiceTicketRepository(pgDriver);
+        for (const row of tenantRes.rows) {
+          if (row.tenant_id) {
+            await ticketRepo.evaluateSlaEscalations(row.tenant_id).catch(() => undefined);
+          }
+        }
+      } catch {
+        // Ignore if DB pool is closed during shutdown
+      }
+    })();
   }, 30_000);
   slaWorkerInterval.unref?.();
   server.on('close', () => clearInterval(slaWorkerInterval));

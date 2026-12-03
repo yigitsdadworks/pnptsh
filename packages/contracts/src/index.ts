@@ -12,3 +12,4 @@ export * from './screen-catalogue.js';
 export * from './report-catalogue.js';
 export * from './state-machines.js';
 export * from './structural-allowlist.js';
+export * from './department-directory.js';

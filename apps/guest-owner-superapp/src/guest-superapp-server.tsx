@@ -2967,7 +2967,7 @@ export function createGuestOwnerSuperAppServer(
                   : category === 'FNB_DISSATISFACTION' ? 9
                     : category === 'SPA_MEDICAL' ? 11
                       : category === 'DEVREMULK_SALES_LEAD' ? 15
-                        : category === 'BILLING_FINANCE_DISPUTE' ? 14
+                        : category === 'BILLING_FINANCE_DISPUTE' ? 16
                           : 6;
             const ticket = await ticketRepo.createTicket(ticketActor, {
               inboundChannel: ticketActor.actorKind === 'GUEST' ? 'GUEST_SUPERAPP' : 'FRONT_DESK',
@@ -3555,7 +3555,7 @@ export function createGuestOwnerSuperAppServer(
                ) VALUES (
                  $1::uuid, $2::uuid, $3::uuid, $4, 'KMK_634_DEED_MIN_15D'::timeshare_legal_regime_enum,
                  $5::uuid, $6, $7, $8::uuid, 240000.00,
-                 new Date().toISOString()::timestamptz, new Date(Date.now() + 14 * 86400000).toISOString()::timestamptz, 'DEPOSITED_RCI'
+                 NOW(), NOW() + interval '14 days', 'DEPOSITED_RCI'
                )
                ON CONFLICT (tenant_id, contract_no) DO UPDATE SET
                  contract_status = 'DEPOSITED_RCI'
