@@ -226,7 +226,7 @@ export class EnterpriseWorkspaceRouter {
         success: false,
         stationId: this.stationId,
         durationMs,
-        reason: 'BADGE_NOT_RECOGNIZED',
+        reason: 'INVALID_CREDENTIALS',
         timestampUtc: nowUtc,
       };
     }
@@ -243,7 +243,7 @@ export class EnterpriseWorkspaceRouter {
         success: false,
         stationId: this.stationId,
         durationMs,
-        reason: nextCount >= 5 ? 'BADGE_PIN_LOCKED_OUT' : 'INVALID_PIN',
+        reason: nextCount >= 5 ? 'BADGE_PIN_LOCKED_OUT' : 'INVALID_CREDENTIALS',
         timestampUtc: nowUtc,
       };
     }

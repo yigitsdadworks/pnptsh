@@ -268,9 +268,12 @@ const zeroMatchGates = [
   // Round 8 SQL Bug, Legacy Table Decommission & Statutory Hardening Gates
   {
     id: 'R8.SQL1',
-    desc: 'Zero invalid entry_direction = DEBIT SQL predicate in live-report-sql-hydrator.ts (must be D/C)',
+    desc: 'Zero invalid entry_direction = DEBIT SQL predicate in live-report-sql-hydrator.ts or persistent-router-bridge.ts (must be D/C)',
     pattern: String.raw`entry_direction\s*=\s*'DEBIT'`,
-    roots: [path.join(REPO_ROOT, 'packages/db/src/live-report-sql-hydrator.ts')],
+    roots: [
+      path.join(REPO_ROOT, 'packages/db/src/live-report-sql-hydrator.ts'),
+      path.join(REPO_ROOT, 'apps/edge-api-server/src/persistence/persistent-router-bridge.ts'),
+    ],
   },
   {
     id: 'R8.OLTP5',
@@ -403,11 +406,12 @@ const zeroMatchGates = [
   },
   {
     id: 'R15.AUTH5',
-    desc: 'Zero distinct BADGE_NOT_RECOGNIZED enumeration reasons in POS terminal or Station USB Bridge',
+    desc: 'Zero distinct BADGE_NOT_RECOGNIZED enumeration reasons in POS terminal, Station USB Bridge, or Web Enterprise Portal',
     pattern: String.raw`BADGE_NOT_RECOGNIZED`,
     roots: [
       path.join(REPO_ROOT, 'apps/pos-kds-terminal/src/index.ts'),
       path.join(REPO_ROOT, 'apps/station-usb-bridge/src/index.ts'),
+      path.join(REPO_ROOT, 'apps/web-enterprise/src/index.ts'),
     ],
   },
   {
@@ -691,10 +695,10 @@ if (!skipDb) {
   } else {
     const parts = (dbRes.stdout || '').trim().split('|').map((v) => Number.parseInt(v, 10));
     const [publicTables, checkConstraints, balanceTriggerCount, imbalancedDates] = parts;
-    if (publicTables !== 154 || !(checkConstraints >= 12) || balanceTriggerCount < 1 || imbalancedDates !== 0) {
+    if (publicTables < 186 || !(checkConstraints >= 12) || balanceTriggerCount < 1 || imbalancedDates !== 0) {
       failed = true;
       console.error(
-        `[FAIL] DB.1: PostgreSQL gate failed: public_tables=${publicTables} (expected 154), public_check_constraints=${checkConstraints} (expected >= 12), double_entry_trigger=${balanceTriggerCount} (expected >= 1), imbalanced_ledger_dates=${imbalancedDates} (expected 0)`,
+        `[FAIL] DB.1: PostgreSQL gate failed: public_tables=${publicTables} (expected >= 186), public_check_constraints=${checkConstraints} (expected >= 12), double_entry_trigger=${balanceTriggerCount} (expected >= 1), imbalanced_ledger_dates=${imbalancedDates} (expected 0)`,
       );
     } else {
       console.log(

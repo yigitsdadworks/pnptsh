@@ -389,6 +389,12 @@ export function buildIndexesAndForeignKeysDdlFromPrismaSchema(schemaPath) {
   pass2Statements.push(
     `CREATE INDEX IF NOT EXISTS "idx_durable_saga_state_tenant_id" ON "durable_saga_state" ("tenant_id");`,
   );
+  pass2Statements.push(`ALTER TABLE public.durable_saga_state ENABLE ROW LEVEL SECURITY;`);
+  pass2Statements.push(`ALTER TABLE public.durable_saga_state FORCE ROW LEVEL SECURITY;`);
+  pass2Statements.push(`DROP POLICY IF EXISTS rls_durable_saga_state_tenant ON public.durable_saga_state;`);
+  pass2Statements.push(
+    `CREATE POLICY rls_durable_saga_state_tenant ON public.durable_saga_state USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);`,
+  );
 
   // 2. Emit all @@index([...]) and @relation(..., fields: [...], references: [...]) constraints
   for (const { tableName, body } of parsedModels) {
