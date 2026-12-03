@@ -3181,11 +3181,12 @@ export function getHospitalityInteractiveClientScript(
       ev.preventDefault();
       var cds = checkoutBtn.dataset || {};
       var tokenEl = document.querySelector('#express-checkout-payment-token');
+      var methodEl = document.querySelector('#express-checkout-payment-method');
       postJson('/api/superapp/express-checkout', {
         reservationId: cds.reservationId || '',
         roomNumber: cds.roomNumber || '',
         guestName: cds.guestName || '',
-        paymentMethod: cds.paymentMethod || 'SAVED_VCC_TOKEN',
+        paymentMethod: (methodEl && methodEl.value) || cds.paymentMethod || 'SAVED_VCC_TOKEN',
         paymentToken: cds.paymentToken || (tokenEl && tokenEl.value) || '',
         requestEArsivInvoice: true
       }).then(function(res) {
@@ -3220,9 +3221,9 @@ export function getHospitalityInteractiveClientScript(
       postJson('/api/superapp/rci-deposit', {
         deedId: rds.deedId || '',
         ownerId: rds.ownerId || '',
-        unitNumber: rds.unitNumber || '',
-        annualPeriodNumber: 10,
-        periodDurationDays: 15
+        unitNumber: rds.unitNumber || rds.unit || '',
+        annualPeriodNumber: Number(rds.period || 0),
+        periodDurationDays: Number(rds.days || 0)
       }).then(function(res) {
         var rData = (res && res.data) || {};
         if (!res || !res.ok || rData.ok === false) {
@@ -3264,7 +3265,7 @@ export function getHospitalityInteractiveClientScript(
       ev.preventDefault();
       var vds = voteBtn.dataset || {};
       postJson('/api/superapp/assembly-vote', {
-        resolutionId: vds.resolutionId || '',
+        resolutionId: vds.resolutionId || vds.resolution || '',
         voterOwnerId: vds.ownerId || '',
         vote: vds.vote || 'KABUL',
         arsaPayi: vds.arsaPayi || '1/24',
@@ -3316,7 +3317,7 @@ export function getHospitalityInteractiveClientScript(
       }
       postJson('/api/pos/open-check', {
         checkId: posAddBtn.getAttribute('data-check-id') || pds.checkId || '',
-        tableCode: posAddBtn.getAttribute('data-table-code') || pds.tableCode || 'Table 14 (Terrace)',
+        tableCode: posAddBtn.getAttribute('data-table-code') || pds.tableCode || '',
         outletCode: pds.outletCode || 'OUTLET_FNB_BAR_01',
         sellerVkn: pds.sellerVkn || 'VKN_HOTEL_OPCO_01',
         itemCode: pds.itemCode || undefined,
@@ -3351,7 +3352,7 @@ export function getHospitalityInteractiveClientScript(
       var fds = posFireBtn.dataset || {};
       postJson('/api/pos/fire-course', {
         checkId: fds.checkId || '',
-        tableCode: fds.tableCode || 'Table 14 (Terrace)',
+        tableCode: fds.tableCode || '',
         courseNumber: fds.courseNumber || 1,
         station: fds.station || 'KDS-HOT-LINE',
         itemName: fds.itemName || ''

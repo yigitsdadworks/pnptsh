@@ -402,7 +402,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
       <div class="panel-header-row">
         <span class="tkgm-crest">RCI GLOBAL SPACEBANK NETWORK</span>
         <span class="badge badge-verified" data-testid="rci-quota-badge">
-          RED HIGH_THERMAL · {rciExchangeStatus}
+          {rciExchangeStatus}
         </span>
       </div>
       <h4>RCI Spacebank &amp; Week Exchange</h4>
@@ -415,7 +415,11 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
       <div class="telemetry-row">
         <span class="label">Trading Power Allocation:</span>
         {' '}
-        <span class="val font-mono">28 TP Points (KMK Art. 59 15-Day Tier)</span>
+        <span class="val font-mono">
+          {primaryOwnerDeed.periodDurationDays > 0
+            ? `KMK Art. 59 (${primaryOwnerDeed.periodDurationDays}-Day Tier)`
+            : 'Pending Deed Allocation'}
+        </span>
       </div>
       <div class="telemetry-row">
         <span class="label">Eligible Deed Contract:</span>
@@ -430,11 +434,12 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
         data-deed-id={primaryOwnerDeed.deedId}
         data-owner-id={effectiveOwnerId}
         data-unit={primaryOwnerDeed.unitNumber}
-        data-period={String(primaryOwnerDeed.annualPeriodNumber ?? 10)}
-        data-days={String(primaryOwnerDeed.periodDurationDays ?? 15)}
+        data-unit-number={primaryOwnerDeed.unitNumber}
+        data-period={String(primaryOwnerDeed.annualPeriodNumber ?? 0)}
+        data-days={String(primaryOwnerDeed.periodDurationDays ?? 0)}
         class="btn btn-owner-action"
       >
-        Deposit 15-Day Period into RCI Spacebank
+        Deposit Period into RCI Spacebank
       </button>
     </div>
   );
@@ -500,6 +505,8 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
     </div>
   );
 
+  const primaryAgendaCode = agendaItems[0]?.agendaCode ?? '';
+
   // Reusable General Assembly Ballots Subpanel (promoted on /general-assembly, embedded in Live Registry otherwise)
   const liveBallotsSubpanelNode: VNode = (
     <div class="live-subpanel" data-testid="superapp-live-ballots-panel">
@@ -510,14 +517,15 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
       {/* Quick 1-Click General Assembly Voting Bar */}
       <div class="assembly-quick-vote-bar" data-testid="assembly-quick-vote-bar">
         <span class="quick-vote-label font-mono">
-          Quick Vote (AGENDA-ITEM-1 · Deed Share Weight):
+          Quick Vote ({primaryAgendaCode || 'No Active Agenda'} · Deed Share Weight):
         </span>
         <div class="quick-vote-buttons">
           <button
             type="button"
             data-action="superapp-assembly-vote"
             data-vote="KABUL"
-            data-resolution="AGENDA-ITEM-1"
+            data-resolution={primaryAgendaCode}
+            data-resolution-id={primaryAgendaCode}
             data-voter={effectiveOwnerId}
             data-owner-id={effectiveOwnerId}
             data-arsa-payi={tapuSummary.arsaPayi}
@@ -529,7 +537,8 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
             type="button"
             data-action="superapp-assembly-vote"
             data-vote="RED"
-            data-resolution="AGENDA-ITEM-1"
+            data-resolution={primaryAgendaCode}
+            data-resolution-id={primaryAgendaCode}
             data-voter={effectiveOwnerId}
             data-owner-id={effectiveOwnerId}
             data-arsa-payi={tapuSummary.arsaPayi}
@@ -541,7 +550,8 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
             type="button"
             data-action="superapp-assembly-vote"
             data-vote="CEKIMSER"
-            data-resolution="AGENDA-ITEM-1"
+            data-resolution={primaryAgendaCode}
+            data-resolution-id={primaryAgendaCode}
             data-voter={effectiveOwnerId}
             data-owner-id={effectiveOwnerId}
             data-arsa-payi={tapuSummary.arsaPayi}
@@ -623,7 +633,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
               {' · '}
               <span class="metric-value font-mono">{effectiveRoom}</span>
               {' · '}
-              <span class="metric-sub">Kale Kilit BLE v5.2 Active</span>
+              <span class="metric-sub">BLE Status: {bleUnlockStatus}</span>
             </div>
             <div class="hero-metric-box">
               <span class="metric-label">LIVE FOLIO NET PAYABLE</span>
@@ -766,7 +776,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                 <h3>Deeded Tapulu Devremülk Spacebank &amp; Seasonal Trading Console (Law 634 KMK Art. 59)</h3>
               </div>
               <span class="badge badge-verified font-mono">
-                RED HIGH_THERMAL · Min 15-Day Statutory Period
+                {rciExchangeStatus} · Min 15-Day Statutory Period
               </span>
             </div>
 
@@ -989,6 +999,26 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                 <span class="checkout-note">
                   Encrypted 3D-Secure card token on file · Zero front desk queues · Automatic Kale Kilit BLE release
                 </span>
+                <div class="checkout-token-row" style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;margin:0.5rem 0;">
+                  <select
+                    id="express-checkout-payment-method"
+                    data-testid="express-checkout-payment-method"
+                    style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #233B5B;background:#0F1E36;color:#E6EDF7;font-size:0.8rem;"
+                  >
+                    <option value="SAVED_VCC_TOKEN">Saved PCI Vault Token</option>
+                    <option value="CARD_3DS_TOKEN">3D-Secure Card Token</option>
+                    <option value="EFT_IBAN_REF">EFT / IBAN Reference</option>
+                  </select>
+                  <input
+                    id="express-checkout-payment-token"
+                    name="paymentToken"
+                    type="text"
+                    data-testid="express-checkout-payment-token"
+                    value=""
+                    placeholder="Enter PCI Vault Payment Token"
+                    style="flex:1;min-width:220px;padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #233B5B;background:#0F1E36;color:#E6EDF7;font-size:0.8rem;font-family:monospace;"
+                  />
+                </div>
                 <div class="key-badges-row">
                   <button
                     type="button"
@@ -1123,8 +1153,8 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     type="button"
                     data-action="superapp-aidat-mahsup"
                     data-owner-id={effectiveOwnerId}
-                    data-gross={effectiveOwnerGrossShareTry}
-                    data-aidat={aidatLedger.remainingBalanceTry}
+                    data-gross-try={effectiveOwnerGrossShareTry}
+                    data-aidat-try={aidatLedger.remainingBalanceTry}
                     class="btn btn-owner-action"
                   >
                     Offset Aidat via Rental Pool (Mahsup)
@@ -1150,7 +1180,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     <span class="val font-mono">{rentalPayout.grossIncomeTry} TRY</span>
                   </div>
                   <div class="telemetry-row">
-                    <span class="label">2. -30% Operator Management Share:</span>
+                    <span class="label">2. Operator Management Share:</span>
                     {' '}
                     <span class="val font-mono text-warning">-{rentalPayout.operatorFeeTry} TRY</span>
                   </div>
@@ -1180,8 +1210,8 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                       type="button"
                       data-action="superapp-aidat-mahsup"
                       data-owner-id={effectiveOwnerId}
-                      data-gross={effectiveOwnerGrossShareTry}
-                      data-aidat={aidatLedger.annualDuesDueTry}
+                      data-gross-try={effectiveOwnerGrossShareTry}
+                      data-aidat-try={aidatLedger.annualDuesDueTry}
                       class="btn btn-owner-action"
                     >
                       Generate Gider Pusulası &amp; Mahsup

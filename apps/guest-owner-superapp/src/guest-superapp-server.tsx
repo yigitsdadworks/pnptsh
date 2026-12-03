@@ -96,7 +96,31 @@ export interface GuestOwnerSuperAppServerOptions {
   readonly onCrossAppMutation?: ((event: CrossAppMutationPayload) => void | Promise<void>) | undefined;
 }
 
-const SUPERAPP_BUSINESS_DATE = new Date().toISOString().slice(0, 10);
+function getCurrentBusinessDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+async function resolveBusinessDateTx(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+): Promise<string> {
+  try {
+    const res = await client.query<{ bd: string | null }>(
+      `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
+       FROM public.resort_tenant_campus
+       WHERE tenant_id = $1::uuid
+       LIMIT 1`,
+      [tenantUuid],
+    );
+    const bd = res.rows[0]?.bd;
+    if (bd && /^\d{4}-\d{2}-\d{2}$/.test(bd)) {
+      return bd;
+    }
+  } catch {
+    // Fallback to live UTC date
+  }
+  return getCurrentBusinessDate();
+}
 
 function toShortSuperAppKey(raw: string, maxLen: number): string {
   const clean = raw.trim() || 'DEFAULT';
@@ -142,6 +166,7 @@ async function persistThermalBathBookingTx(
   const apptEndIso = new Date(Date.UTC(y, m, d, 0, endWithTurnaround)).toISOString();
   const spaBookingUuid = toDeterministicUuid(`spa:${baseline.tenantUuid}`, params.bookingId);
   const suiteTherapistUuid = toDeterministicUuid(`therapist:${baseline.tenantUuid}`, params.bathSuiteId);
+  const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
 
   await client.query(
     `INSERT INTO public.spa_appointment_booking (
@@ -164,7 +189,7 @@ async function persistThermalBathBookingTx(
       `[${apptStartIso},${treatmentEndIso})`,
       `[${treatmentEndIso},${apptEndIso})`,
       `[${apptStartIso},${treatmentEndIso})`,
-      SUPERAPP_BUSINESS_DATE,
+      businessDate,
     ],
   );
 
@@ -188,7 +213,7 @@ async function persistThermalBathBookingTx(
     const netDec = grossDec.div(new Decimal('1.20')).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
     const kdvDec = Decimal.max(new Decimal(0), grossDec.minus(netDec)).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
     await insertBalancedFolioDoubleEntryTx(client, baseline, {
-      businessDate: SUPERAPP_BUSINESS_DATE,
+      businessDate,
       netAmountTry: netDec.toFixed(2),
       kdvRatePct: 20,
       kdvAmountTry: kdvDec.toFixed(2),
@@ -1060,8 +1085,8 @@ export function renderGuestSuperAppDocumentHtml(options: {
               <input type="text" name="statementId" placeholder="Statement ID" />
               <input type="text" name="ownerId" placeholder="Owner ID" />
               <input type="text" name="unitCode" placeholder="Unit Code" />
-              <input type="text" name="grossRentalShareTry" placeholder="Gross Share (e.g. 70000.00)" />
-              <input type="text" name="aidatDueTry" placeholder="Aidat Due (e.g. 25000.00)" />
+              <input type="text" name="grossRentalShareTry" placeholder="Gross Rental Share (TRY)" />
+              <input type="text" name="aidatDueTry" placeholder="Aidat Due (TRY)" />
               <button type="submit" data-testid="submit-aidat-mahsup-btn">Compute Aidat Mahsup</button>
             </form>
           </div>
@@ -3488,7 +3513,8 @@ export function createGuestOwnerSuperAppServer(
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
+            const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
             const nameParts = guestName.split(/\s+/);
             const firstName = nameParts[0] || 'Misafir';
             const lastName = nameParts.slice(1).join(' ') || 'Konuk';
@@ -3558,7 +3584,7 @@ export function createGuestOwnerSuperAppServer(
                    assigned_unit_id = EXCLUDED.assigned_unit_id,
                    reservation_status = 'CHECKED_IN'
                  RETURNING reservation_id::text`,
-                [resUuid, baseline.tenantUuid, pnrCode, profileUuid, baseline.categoryUuid, resolvedUnitUuid, SUPERAPP_BUSINESS_DATE],
+                [resUuid, baseline.tenantUuid, pnrCode, profileUuid, baseline.categoryUuid, resolvedUnitUuid, businessDate],
               );
               resolvedResUuid = resRow.rows[0]?.reservation_id ?? resUuid;
             }
@@ -3583,7 +3609,7 @@ export function createGuestOwnerSuperAppServer(
                 baseline.tenantUuid,
                 baseline.vknUuid,
                 resolvedUnitUuid,
-                SUPERAPP_BUSINESS_DATE,
+                businessDate,
                 resolvedResUuid,
                 profileUuid,
                 baseline.folioWindowUuid,
@@ -3751,9 +3777,14 @@ export function createGuestOwnerSuperAppServer(
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
             const contractNo = toShortSuperAppKey(deed.deedId, 24);
             const contractUuid = toDeterministicUuid(`ts_contract:${baseline.tenantUuid}`, deed.deedId);
+            const rawContractPrice = body.totalContractPriceTry ?? body.contractPriceTry;
+            const totalContractPriceTry =
+              rawContractPrice !== undefined && Number.isFinite(Number(rawContractPrice))
+                ? Math.max(0, Number(rawContractPrice)).toFixed(2)
+                : '0.00';
             const tsRes = await client.query<{ ts_contract_id: string }>(
               `INSERT INTO public.timeshare_deed_contract (
                  ts_contract_id, tenant_id, seller_vkn_id, contract_no, legal_regime, unit_id,
@@ -3761,7 +3792,7 @@ export function createGuestOwnerSuperAppServer(
                  signed_at, cooling_off_ends_at, contract_status
                ) VALUES (
                  $1::uuid, $2::uuid, $3::uuid, $4, 'KMK_634_DEED_MIN_15D'::timeshare_legal_regime_enum,
-                 $5::uuid, $6, $7, $8::uuid, 240000.00,
+                 $5::uuid, $6, $7, $8::uuid, $9::numeric(14,2),
                  NOW(), NOW() + interval '14 days', 'DEPOSITED_RCI'
                )
                ON CONFLICT (tenant_id, contract_no) DO UPDATE SET
@@ -3776,6 +3807,7 @@ export function createGuestOwnerSuperAppServer(
                 Math.max(1, deed.annualPeriodNumber),
                 Math.max(15, deed.periodDurationDays),
                 baseline.profileUuid,
+                totalContractPriceTry,
               ],
             );
             const resolvedContractUuid = tsRes.rows[0]?.ts_contract_id ?? baseline.tsContractUuid;
@@ -3855,7 +3887,7 @@ export function createGuestOwnerSuperAppServer(
           const totalPoolMoney = Money.from(String(body.grossRentalIncome), 'TRY');
           grossOwnerShareMoney = totalPoolMoney.multiply('0.70');
         } else {
-          grossOwnerShareMoney = Money.from('70000.00', 'TRY');
+          grossOwnerShareMoney = Money.zero('TRY');
         }
 
         // 20% Stopaj withholding under Law 193 GVK Art. 94/5-a (Muhtasar Code 041) using @panoptesh/kernel Money
@@ -3868,7 +3900,7 @@ export function createGuestOwnerSuperAppServer(
         } else if (body.outstandingAidat !== undefined) {
           baseAidatDueMoney = Money.from(String(body.outstandingAidat), 'TRY');
         } else {
-          baseAidatDueMoney = Money.from('25000.00', 'TRY');
+          baseAidatDueMoney = Money.zero('TRY');
         }
 
         // Law 634 KMK Art. 20: Statutory 5%/month overdue penalty (Gecikme Tazminatı) when monthsOverdue > 0
@@ -3917,7 +3949,8 @@ export function createGuestOwnerSuperAppServer(
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
+            const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
             const aidatUuid = toDeterministicUuid(`aidat:${baseline.tenantUuid}`, statementId);
             const payoutUuid = toDeterministicUuid(`payout:${baseline.tenantUuid}`, statementId);
 
@@ -3938,7 +3971,7 @@ export function createGuestOwnerSuperAppServer(
                 baseline.vknUuid,
                 baseline.hoaBudgetUuid,
                 baseline.tsContractUuid,
-                SUPERAPP_BUSINESS_DATE,
+                businessDate,
                 baseAidatDueMoney.amount.toFixed(2),
                 aidatOffsetMoney.amount.toFixed(2),
                 overdueInterestPenaltyMoney.amount.toFixed(2),
@@ -4129,22 +4162,29 @@ export function createGuestOwnerSuperAppServer(
           });
         }
 
-        const totalOwners =
+        let totalOwners =
           body.totalResortOwners !== undefined
             ? typeof body.totalResortOwners === 'number'
-              ? body.totalResortOwners
-              : parseInt(String(body.totalResortOwners), 10) || 3
-            : 3;
-        const tally = controller.tallyAssemblyVote(resolutionId, totalOwners, {
-          agendaType,
-          enforceKmkArt31Caps: true,
-        });
+              ? Math.max(1, body.totalResortOwners)
+              : Math.max(1, parseInt(String(body.totalResortOwners), 10) || 1)
+            : Math.max(1, new Set(store.ownerTapuDeeds.map((d) => d.ownerId).filter(Boolean)).size);
 
         const nextRevision = store.revision + 1;
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
+            const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
+            if (body.totalResortOwners === undefined) {
+              const ownerCountRes = await client.query<{ cnt: number }>(
+                `SELECT COUNT(DISTINCT buyer_profile_id)::int AS cnt
+                 FROM public.timeshare_deed_contract
+                 WHERE tenant_id = $1::uuid`,
+                [baseline.tenantUuid],
+              );
+              const dbCount = Number(ownerCountRes.rows[0]?.cnt ?? 0);
+              totalOwners = dbCount > 0 ? dbCount : 1;
+            }
             const assemblyVoteUuid = toDeterministicUuid(
               `hoa_proxy:${baseline.tenantUuid}`,
               `${resolutionId}:${voterOwnerId}`,
@@ -4165,7 +4205,7 @@ export function createGuestOwnerSuperAppServer(
               [
                 assemblyVoteUuid,
                 baseline.tenantUuid,
-                SUPERAPP_BUSINESS_DATE,
+                businessDate,
                 baseline.profileUuid,
                 rawShareStr,
                 cappedAtOneThird ? '0.3333' : rawShareStr,
@@ -4200,6 +4240,11 @@ export function createGuestOwnerSuperAppServer(
           store.assemblyBallots = nextBallots;
           store.revision = nextRevision;
         }
+
+        const tally = controller.tallyAssemblyVote(resolutionId, totalOwners, {
+          agendaType,
+          enforceKmkArt31Caps: true,
+        });
 
         await emitCrossAppBridgeEvent(
           'SUPERAPP_ASSEMBLY_VOTE',
@@ -4378,7 +4423,7 @@ export function createGuestOwnerSuperAppServer(
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
             await persistThermalBathBookingTx(client, baseline, {
               bookingId,
               bathSuiteId,
@@ -4628,7 +4673,7 @@ export function createGuestOwnerSuperAppServer(
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
             await persistThermalBathBookingTx(client, baseline, {
               bookingId,
               bathSuiteId,
@@ -4728,7 +4773,6 @@ export function createGuestOwnerSuperAppServer(
             return;
           }
         }
-        const folioId = String(body.folioId || 'FOLIO-NRV-402');
         const reservationId =
           (!staffAuthValid && guestTokenCheck.subjectId) ||
           String(
@@ -4736,6 +4780,9 @@ export function createGuestOwnerSuperAppServer(
               store.mobileCheckIns[store.mobileCheckIns.length - 1]?.reservationId ||
               '',
           );
+        const folioId = String(
+          body.folioId || (reservationId ? `FOLIO-${reservationId}` : `FOLIO-${Date.now()}`),
+        );
         const roomNumber = String(
           body.roomNumber ||
             store.mobileCheckIns[store.mobileCheckIns.length - 1]?.unitNumber ||
@@ -4945,11 +4992,12 @@ export function createGuestOwnerSuperAppServer(
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
+            const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
             const stayUuid = toDeterministicUuid(`stay:${baseline.tenantUuid}`, reservationId);
 
             await insertBalancedFolioDoubleEntryTx(client, baseline, {
-              businessDate: SUPERAPP_BUSINESS_DATE,
+              businessDate,
               netAmountTry: settledAmountTry,
               kdvRatePct: 0,
               kdvAmountTry: '0.00',

@@ -222,6 +222,11 @@ export interface MaidRoomTurnoverScreenProps {
   readonly offlineQueueCount?: number;
   readonly turnoverRooms?: readonly TurnoverRoomCard[];
   readonly minibarItems?: readonly MinibarItemDisplay[];
+  readonly assets?: readonly {
+    readonly assetId: string;
+    readonly statusLabel: string;
+    readonly badgeTone?: 'green' | 'blue' | 'amber';
+  }[];
   readonly onTransitionStage?: (toStatus: HkTaskCorridorStatus) => void;
   readonly onAdvanceStage?: (unitCode: string) => void;
   readonly onTapMinibar?: (itemCode: string) => void;
@@ -253,6 +258,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
   offlineQueueCount,
   turnoverRooms = DEFAULT_TURNOVER_ROOMS,
   minibarItems = DEFAULT_MINIBAR_ITEMS,
+  assets = [],
   onTransitionStage,
   onAdvanceStage,
   onTapMinibar,
@@ -693,7 +699,8 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                 type="text"
                 name="description"
                 data-testid="cmms-defect-description-input"
-                value="Geothermal fan-coil actuator leak &amp; demirbaş inspection required"
+                value=""
+                placeholder="Describe room defect or maintenance issue"
                 class="px-2 py-1.5 rounded border text-slate-100 text-xs"
                 style="background: #0A1628; border-color: #213B5E;"
               />
@@ -756,24 +763,50 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
             <span class="badge badge-green font-mono">DEMIRBAŞ VERIFIED</span>
           </div>
 
-          <div class="grid grid-cols-2 gap-1.5 text-xs font-mono">
-            <div class="p-2 rounded border flex items-center justify-between" style="background: #152A47; border-color: #213B5E;">
-              <span class="text-slate-200">ASSET-ID</span>
-              <span class="badge badge-green">OK</span>
-            </div>
-            <div class="p-2 rounded border flex items-center justify-between" style="background: #152A47; border-color: #213B5E;">
-              <span class="text-slate-200">ASSET-NESPRESSO-304</span>
-              <span class="badge badge-green">OK</span>
-            </div>
-            <div class="p-2 rounded border flex items-center justify-between" style="background: #152A47; border-color: #213B5E;">
-              <span class="text-slate-200">ASSET-FANCOIL-304</span>
-              <span class="badge badge-blue">FILTER DUE</span>
-            </div>
-            <div class="p-2 rounded border flex items-center justify-between" style="background: #152A47; border-color: #213B5E;">
-              <span class="text-slate-200">ASSET-HEX-LOOP-B2</span>
-              <span class="badge badge-amber">DESCALE</span>
-            </div>
-          </div>
+          {(() => {
+            const dynamicAssets =
+              assets.length > 0
+                ? assets
+                : Array.from(
+                    new Map(
+                      (liveStore.preventiveMaintenanceLogs ?? [])
+                        .filter((pm) => Boolean(pm.assetId))
+                        .map((pm) => [
+                          pm.assetId,
+                          {
+                            assetId: pm.assetId,
+                            statusLabel: pm.demirbasVerified ? 'VERIFIED' : pm.taskType,
+                            badgeTone: (pm.demirbasVerified ? 'green' : 'blue') as 'green' | 'blue' | 'amber',
+                          },
+                        ]),
+                    ).values(),
+                  );
+            if (dynamicAssets.length === 0) {
+              return (
+                <div
+                  data-testid="staff-assets-empty-state"
+                  class="p-2 rounded border text-xs font-mono text-slate-400"
+                  style="background: #152A47; border-color: #213B5E;"
+                >
+                  No room assets registered yet. Log a preventive maintenance audit below to track assets.
+                </div>
+              );
+            }
+            return (
+              <div class="grid grid-cols-2 gap-1.5 text-xs font-mono">
+                {dynamicAssets.map((asset) => (
+                  <div
+                    key={asset.assetId}
+                    class="p-2 rounded border flex items-center justify-between"
+                    style="background: #152A47; border-color: #213B5E;"
+                  >
+                    <span class="text-slate-200">{asset.assetId}</span>
+                    <span class={`badge badge-${asset.badgeTone ?? 'green'}`}>{asset.statusLabel}</span>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
 
           <form
             action="/api/staff/log-preventive-maintenance"
@@ -838,10 +871,8 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
               type="button"
               data-testid="staff-log-pm-btn"
               data-action="staff-log-preventive-maintenance"
-              data-asset-id="ASSET-ID"
               data-unit-or-zone-id={roomNumber}
               data-task-type="DEMIRBAS_INVENTORY_AUDIT"
-              data-spare-part-sku="SPARE-PART-SKU"
               data-spare-part-qty="1"
               class="btn btn-primary w-full mt-1"
             >

@@ -102,7 +102,31 @@ export interface StaffPwaServerOptions {
   onCrossAppMutation?: ((event: CrossAppMutationPayload) => void | Promise<void>) | undefined;
 }
 
-const STAFF_BUSINESS_DATE = new Date().toISOString().slice(0, 10);
+function getCurrentBusinessDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+async function resolveBusinessDateTx(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+): Promise<string> {
+  try {
+    const res = await client.query<{ bd: string | null }>(
+      `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
+       FROM public.resort_tenant_campus
+       WHERE tenant_id = $1::uuid
+       LIMIT 1`,
+      [tenantUuid],
+    );
+    const bd = res.rows[0]?.bd;
+    if (bd && /^\d{4}-\d{2}-\d{2}$/.test(bd)) {
+      return bd;
+    }
+  } catch {
+    // Fallback to live UTC date
+  }
+  return getCurrentBusinessDate();
+}
 
 function toShortUnitNumberKey(roomLabel: string): string {
   const trimmed = roomLabel.trim() || '';
@@ -144,8 +168,9 @@ async function upsertPhysicalUnitTx(
 async function queryLiveEarnedEffortCreditsTx(
   client: DatabaseQueryClient,
   tenantUuid: string,
-  businessDate = STAFF_BUSINESS_DATE,
+  businessDate?: string,
 ): Promise<number> {
+  const effectiveBusinessDate = businessDate ?? (await resolveBusinessDateTx(client, tenantUuid));
   const creditsRes = await client.query<{ total_credits: string }>(
     `SELECT COALESCE(
        SUM(effort_credits) FILTER (
@@ -155,7 +180,7 @@ async function queryLiveEarnedEffortCreditsTx(
      )::numeric(8,2)::text AS total_credits
      FROM public.hk_room_cleaning_task
      WHERE tenant_id = $1::uuid`,
-    [tenantUuid, businessDate],
+    [tenantUuid, effectiveBusinessDate],
   );
   return Number(creditsRes.rows[0]?.total_credits ?? '0');
 }
@@ -168,6 +193,7 @@ async function persistHkTurnoverTx(
 ): Promise<void> {
   const resolvedUnitId = await upsertPhysicalUnitTx(client, baseline, room.roomNumber, room.hkCondition);
   const hkTaskUuid = toDeterministicUuid(`hk:${baseline.tenantUuid}`, room.roomNumber);
+  const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
   const isSuite = room.isLockOffVilla === true || /suite|villa|thermal|lock-off|deluxe/i.test(room.roomNumber);
   const effortCredits = typeof room.effortCredits === 'number' ? room.effortCredits : isSuite ? 2.5 : 1.0;
 
@@ -193,7 +219,7 @@ async function persistHkTurnoverTx(
       baseline.tenantUuid,
       baseline.vknUuid,
       resolvedUnitId,
-      STAFF_BUSINESS_DATE,
+      businessDate,
       baseline.staffUserUuid,
       effortCredits.toFixed(2),
       Math.max(1, queueOrder),
@@ -212,10 +238,11 @@ async function persistMinibarPostTx(
   quantity = 1,
 ): Promise<void> {
   const unitId = await upsertPhysicalUnitTx(client, baseline, posting.roomNumber);
+  const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
   const rawClean = String(posting.amountTryFormatted ?? '').replace(/[^0-9.-]/g, '').trim();
   const parsedGross = rawClean && /^-?\d+(?:\.\d+)?$/.test(rawClean)
     ? new Decimal(rawClean)
-    : new Decimal('45.00');
+    : new Decimal('0.00');
   const cleanGrossDec = Decimal.max(new Decimal(0), parsedGross).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
   const kdvRatePct = (/water|su|soda|juice|tea/i.test(posting.itemCode) ? 10 : 20) as 10 | 20;
   const kdvDivisor = kdvRatePct === 10 ? new Decimal('1.10') : new Decimal('1.20');
@@ -223,7 +250,7 @@ async function persistMinibarPostTx(
   const kdvDec = Decimal.max(new Decimal(0), cleanGrossDec.minus(netDec).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN));
 
   await insertBalancedFolioDoubleEntryTx(client, baseline, {
-    businessDate: STAFF_BUSINESS_DATE,
+    businessDate,
     netAmountTry: netDec.toFixed(2),
     kdvRatePct,
     kdvAmountTry: kdvDec.toFixed(2),
@@ -264,7 +291,7 @@ async function persistMinibarPostTx(
        received_date, expiry_date_skt, qty_on_hand_stock_uom, lot_purchase_unit_cost
      ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '00000000000000', $6::date, (CURRENT_DATE + INTERVAL '180 days')::date, 250.0000, 15.0000)
      ON CONFLICT (lot_id) DO NOTHING`,
-    [lotUuid, baseline.tenantUuid, baseline.vknUuid, baseline.depotUuid, resolvedSkuId, STAFF_BUSINESS_DATE],
+    [lotUuid, baseline.tenantUuid, baseline.vknUuid, baseline.depotUuid, resolvedSkuId, businessDate],
   );
 
   const safeQty = Math.max(1, Math.abs(quantity));
@@ -281,7 +308,7 @@ async function persistMinibarPostTx(
       resolvedSkuId,
       (-safeQty).toFixed(4),
       safeQty.toFixed(4),
-      STAFF_BUSINESS_DATE,
+      businessDate,
     ],
   );
 }
@@ -397,13 +424,17 @@ async function persistPreventiveMaintenanceTx(
       engUuid,
       baseline.tenantUuid,
       baseline.vknUuid,
-      STAFF_BUSINESS_DATE,
+      await resolveBusinessDateTx(client, baseline.tenantUuid),
       pmLog.taskType.slice(0, 32),
       pmLog.assetId.slice(0, 32),
     ],
   );
 
-  const skuCode = pmLog.sparePartSku.slice(0, 32) || 'SPARE-PART-01';
+  const skuCode = pmLog.sparePartSku.trim().slice(0, 32);
+  if (!skuCode) {
+    return;
+  }
+  const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
   const skuRes = await client.query<{ sku_id: string }>(
     `INSERT INTO public.wms_sku_master (
        sku_id, tenant_id, sku_code, sku_name_tr, purchasing_uom, stocking_uom, recipe_uom,
@@ -422,7 +453,7 @@ async function persistPreventiveMaintenanceTx(
        received_date, expiry_date_skt, qty_on_hand_stock_uom, lot_purchase_unit_cost
      ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '00000000000000', $6::date, (CURRENT_DATE + INTERVAL '365 days')::date, 100.0000, 120.0000)
      ON CONFLICT (lot_id) DO NOTHING`,
-    [lotUuid, baseline.tenantUuid, baseline.vknUuid, baseline.depotUuid, resolvedSkuId, STAFF_BUSINESS_DATE],
+    [lotUuid, baseline.tenantUuid, baseline.vknUuid, baseline.depotUuid, resolvedSkuId, businessDate],
   );
 
   const qtyUsed = Math.max(1, Math.abs(pmLog.sparePartQtyUsed || 1));
@@ -439,7 +470,7 @@ async function persistPreventiveMaintenanceTx(
       resolvedSkuId,
       (-qtyUsed).toFixed(4),
       qtyUsed.toFixed(4),
-      STAFF_BUSINESS_DATE,
+      businessDate,
     ],
   );
 }
@@ -563,7 +594,7 @@ async function parseRequestBody(req: IncomingMessage): Promise<Record<string, un
 function renderStaffDocumentHtml(
   title: string,
   screenVNode: VNode,
-  activeRoute: 'hk' | 'valet' | 'pool-plant',
+  activeRoute: 'hk' | 'valet' | 'pool-plant' | 'maintenance',
   formsHtml: string,
 ): string {
   const renderedContent = renderToHtml(screenVNode);
@@ -795,6 +826,7 @@ function renderStaffDocumentHtml(
       <a href="/hk" class="nav-link ${activeRoute === 'hk' ? 'active' : ''}">Housekeeping &amp; Turnover</a>
       <a href="/valet" class="nav-link ${activeRoute === 'valet' ? 'active' : ''}">Valet &amp; Thermal Pool</a>
       <a href="/pool-plant" class="nav-link ${activeRoute === 'pool-plant' ? 'active' : ''}">Geothermal Telemetry</a>
+      <a href="/maintenance" class="nav-link ${activeRoute === 'maintenance' ? 'active' : ''}">CMMS &amp; Maintenance</a>
     </div>
   </nav>
   <main>
@@ -834,7 +866,7 @@ function renderStaffDocumentHtml(
     <details class="inspector-drawer" data-testid="staff-pwa-inspector-drawer">
       <summary class="inspector-drawer-summary">
         <span>Staff Mobile Raw RPC Test Harness &amp; Payload Inspector (Click to Expand)</span>
-        <span class="badge font-mono">4 LIVE ENDPOINTS</span>
+        <span class="badge font-mono">LIVE RPC ENDPOINTS</span>
       </summary>
       <div class="interactive-forms-section">
         <div class="forms-header">
@@ -872,7 +904,7 @@ function renderStaffDocumentHtml(
           var catVal = (catSelect && catSelect.value) || cmmsBtn.getAttribute('data-defect-category') || 'HVAC_GEOTHERMAL';
           var sevVal = (sevSelect && sevSelect.value) || cmmsBtn.getAttribute('data-severity') || 'URGENT';
           var descVal = (descInput && descInput.value) || '';
-          var staffVal = (staffInput && staffInput.value) || 'SESSION_ACTOR';
+          var staffVal = (staffInput && staffInput.value) || '';
 
           fetch('/api/staff/create-cmms-ticket', {
             method: 'POST',
@@ -941,8 +973,7 @@ function renderStaffDocumentHtml(
               unitOrZoneId: unitZoneVal,
               taskType: taskVal,
               sparePartSku: skuVal,
-              sparePartQtyUsed: qtyVal,
-              technicianId: 'SESSION_ACTOR'
+              sparePartQtyUsed: qtyVal
             })
           })
           .then(function(r) { return r.json(); })
@@ -2050,7 +2081,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           try {
             const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
             await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
+              const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
               for (const op of queuedPgOps) {
                 await op(client, baseline);
               }
@@ -2106,7 +2137,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             body['unitId'] ||
             body['room'] ||
             store.roomTurnovers[0]?.roomNumber ||
-            'Room 304 (Deluxe Thermal)',
+            'Unassigned',
         );
         const unitId = String(body['unitId'] || body['unitNumber'] || roomNumber);
         const rawCondition = String(
@@ -2233,12 +2264,13 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
             await persistHkTurnoverTx(client, baseline, room, queueOrder);
+            const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
             const earnedFromSql = await queryLiveEarnedEffortCreditsTx(
               client,
               baseline.tenantUuid,
-              STAFF_BUSINESS_DATE,
+              businessDate,
             );
             applyHkMemoryState(earnedFromSql);
           });
@@ -2327,7 +2359,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
             await persistMinibarPostTx(client, baseline, posting, quantity);
             store.minibarPostings.push(posting);
             store.revision = nextRevision;
@@ -2375,7 +2407,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           try {
             const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
             await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
+              const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
               await persistPoolTelemetryTx(
                 client,
                 baseline,
@@ -2474,7 +2506,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
             await persistValetDispatchTx(client, baseline, ticket);
             if (existingIdx >= 0) {
               store.valetTickets[existingIdx] = ticket;
@@ -2517,7 +2549,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             body['roomNumber'] ||
             body['unitNumber'] ||
             store.roomTurnovers[0]?.roomNumber ||
-            'UNIT-304',
+            'Unassigned',
         );
         const roomNumber = String(body['roomNumber'] || unitId);
         const rawCat = String(body['defectCategory'] || 'HVAC_GEOTHERMAL').toUpperCase();
@@ -2530,10 +2562,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const rawSev = String(body['severity'] || 'URGENT').toUpperCase();
         const severity: StaffCmmsSeverity =
           rawSev === 'ROUTINE' || rawSev === 'OOO_BLOCKING' ? rawSev : 'URGENT';
-        const description = String(
-          body['description'] ||
-            'Geothermal fan-coil actuator leak & demirbaş maintenance inspection required',
-        );
+        const description = String(body['description'] || '').trim();
         const reportedByStaffId = authenticatedActor?.id ?? 'UNASSIGNED';
 
         const workOrder: LiveCmmsWorkOrder = {
@@ -2552,7 +2581,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
             await persistCmmsWorkOrderTx(client, baseline, workOrder);
             if (!Array.isArray(store.cmmsWorkOrders)) {
               store.cmmsWorkOrders = [];
@@ -2610,7 +2639,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           body['unitOrZoneId'] ||
             body['unitId'] ||
             store.roomTurnovers[0]?.roomNumber ||
-            'Room 304 (Deluxe Thermal)',
+            'Unassigned',
         );
         const rawTaskType = String(
           body['taskType'] || 'DEMIRBAS_INVENTORY_AUDIT',
@@ -2646,7 +2675,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
             await persistPreventiveMaintenanceTx(client, baseline, pmLog);
             if (!Array.isArray(store.preventiveMaintenanceLogs)) {
               store.preventiveMaintenanceLogs = [];
@@ -2891,7 +2920,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
               </div>
               <div class="form-group">
                 <label for="maintIssue">Issue Description</label>
-                <input id="maintIssue" name="issueDescription" value="" placeholder="Issue Description" required />
+                <input id="maintIssue" name="description" value="" placeholder="Issue Description" required />
               </div>
               <button type="submit" class="btn-submit">Dispatch CMMS Maintenance Work Order</button>
             </form>
@@ -2901,7 +2930,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             <form action="/api/staff/log-preventive-maintenance" method="POST" data-rpc-form="true">
               <div class="form-group">
                 <label for="pmAsset">Asset Code</label>
-                <input id="pmAsset" name="assetCode" value="" placeholder="Asset Code" required />
+                <input id="pmAsset" name="assetId" value="" placeholder="Asset Code" required />
               </div>
               <div class="form-group">
                 <label for="pmPart">Spare Part SKU</label>
@@ -2914,7 +2943,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const html = renderStaffDocumentHtml(
           'Panoptesh CMMS & Preventive Maintenance',
           maintVNode,
-          'hk',
+          'maintenance',
           maintFormsHtml,
         );
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -2955,15 +2984,20 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             nextStageLabel: `Mark ${nextCond}`,
           };
         });
-        const liveMinibarItems = (pgStaffSnap?.minibarSkus ?? []).map((m) => ({
-          itemCode: m.plu_code,
-          sku: m.plu_code,
-          name: m.item_name_tr,
-          count: 0,
-          itemPriceTry: Number(m.sale_price_try || 0).toFixed(2),
-          priceTry: Number(m.sale_price_try || 0).toFixed(2),
-          category: 'MINIBAR',
-        }));
+        const liveMinibarItems = (pgStaffSnap?.minibarSkus ?? []).map((m) => {
+          const postedCount = store.minibarPostings.filter(
+            (p) => p.itemCode === m.plu_code,
+          ).length;
+          return {
+            itemCode: m.plu_code,
+            sku: m.plu_code,
+            name: m.item_name_tr,
+            count: postedCount,
+            itemPriceTry: Number(m.sale_price_try || 0).toFixed(2),
+            priceTry: Number(m.sale_price_try || 0).toFixed(2),
+            category: 'MINIBAR',
+          };
+        });
         const hkVNode = h(MaidRoomTurnoverScreen, {
           roomNumber: store.roomTurnovers[0]?.roomNumber ?? 'Unassigned',
           status: 'CLEAN_STARTED',

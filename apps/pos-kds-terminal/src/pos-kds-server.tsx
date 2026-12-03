@@ -263,22 +263,9 @@ export interface PosKdsServerOptions {
 }
 
 function resolvePosBomRecipeIngredients(
-  itemName: string,
+  _itemName: string,
 ): Array<{ skuCode: string; unit: string; qtyPerPortion: string }> {
-  const normalized = itemName.toLowerCase();
-  if (normalized.includes('pide')) {
-    return [{ skuCode: 'SKU-BEEF-01', unit: 'KG', qtyPerPortion: '0.180' }];
-  }
-  if (normalized.includes('kuzu') || normalized.includes('incik') || normalized.includes('kapama')) {
-    return [{ skuCode: 'SKU-MAIN-MEAT-01', unit: 'KG', qtyPerPortion: '0.420' }];
-  }
-  if (normalized.includes('alabal') || normalized.includes('balik')) {
-    return [{ skuCode: 'SKU-FISH-01', unit: 'KG', qtyPerPortion: '0.350' }];
-  }
-  if (normalized.includes('kaday') || normalized.includes('sut') || normalized.includes('süt')) {
-    return [{ skuCode: '', unit: 'KG', qtyPerPortion: '0.150' }];
-  }
-  return [{ skuCode: 'SKU-GENEL-MUTFAK-SARF', unit: 'UNIT', qtyPerPortion: '1.000' }];
+  return [];
 }
 
 function parseCleanMoneyAmount(raw: unknown, fallback = '0.00'): Money {
@@ -628,7 +615,7 @@ function renderPosDocumentHtml(
     <details class="inspector-drawer" data-testid="pos-kds-inspector-drawer">
       <summary class="inspector-drawer-summary">
         <span>POS / KDS Raw RPC Test Harness &amp; Payload Inspector (Click to Expand)</span>
-        <span class="badge font-mono">4 LIVE ENDPOINTS</span>
+        <span class="badge font-mono">LIVE RPC ENDPOINTS</span>
       </summary>
       <div class="interactive-forms-section">
         <div class="forms-header">
@@ -817,8 +804,6 @@ function renderPosDocumentHtml(
               var m = el.getAttribute('data-modifier') || (el.textContent || '').trim();
               if (m) selectedMods.push(m);
             });
-          } else {
-            selectedMods = ['Medium-Rare', 'Extra-Kaymak'];
           }
 
           fetch('/api/pos/void-or-comp-item', {
@@ -1700,7 +1685,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const tableCode = String(
           body['tableCode'] ||
             store.openChecks.find((c) => c.checkId === checkId)?.tableCode ||
-            'Table 14 (Terrace)',
+            '',
         );
         const courseNumber =
           typeof body['courseNumber'] === 'number'
@@ -1862,7 +1847,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         );
         const tenderType = String(body['tenderType'] || settlementType);
         const wristbandId = String(body['wristbandId'] || '');
-        const roomNumber = String(body['roomNumber'] || '304');
+        const roomNumber = String(body['roomNumber'] || '');
         const folioId = String(body['folioId'] || '');
         const waiterEmployeeId = authenticatedActor?.id ?? 'UNASSIGNED';
 
@@ -2706,9 +2691,9 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
         let existingChk = store.openChecks.find((c) => c.checkId === checkId);
         const currentTotalStr =
-          String(existingChk?.totalTry || existingChk?.totalTryFormatted || '900.00')
+          String(existingChk?.totalTry || existingChk?.totalTryFormatted || '0.00')
             .replace(/[^0-9.-]/g, '')
-            .trim() || '900.00';
+            .trim() || '0.00';
         const currentTotalMoney = Money.from(currentTotalStr, 'TRY');
         const updatedTotalMoney =
           currentTotalMoney.toKurus() >= deductedMoney.toKurus()
@@ -3184,6 +3169,14 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   <option value="ROOM_CHARGE">Room Charge Folio (Multi-VKN Waterfall)</option>
                   <option value="SETTLED_OKC_FISCAL">ÖKC GMP-3 Fiscal Receipt</option>
                 </select>
+              </div>
+              <div class="form-group">
+                <label for="settleRoomNumber">Room Number</label>
+                <input id="settleRoomNumber" name="roomNumber" value="" placeholder="Room Number (for Room Charge)" />
+              </div>
+              <div class="form-group">
+                <label for="settleWristbandId">MIFARE Wristband ID</label>
+                <input id="settleWristbandId" name="wristbandId" value="" placeholder="Optional MIFARE Wristband UID" />
               </div>
               <button type="submit" class="btn-submit">Settle Check</button>
             </form>

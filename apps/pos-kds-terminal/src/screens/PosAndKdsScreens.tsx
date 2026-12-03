@@ -208,6 +208,7 @@ export interface TouchPosTerminalScreenProps {
   readonly orderLines?: readonly PosOrderLine[];
   readonly offlineFloorLimitTry?: string;
   readonly isAdultZone?: boolean;
+  readonly availableModifiers?: readonly string[];
   readonly wristbandUid?: string;
   readonly gmp3FiscalStatus?: 'READY' | 'OFFLINE_ESCROW' | 'DISPATCHED' | 'FAILED';
   readonly splitMode?: 'SEAT' | 'ITEM' | 'NONE';
@@ -231,7 +232,8 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
   menuItems = DEFAULT_POS_MENU_ITEMS,
   orderLines,
   offlineFloorLimitTry = '250.00',
-  isAdultZone = true,
+  isAdultZone = false,
+  availableModifiers = [],
   wristbandUid = '',
   gmp3FiscalStatus = 'READY',
   splitMode = 'NONE',
@@ -474,7 +476,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                         data-action="pos-settle-check"
                         data-check-id={chk.checkId}
                         data-room={activeRoomCode || ""}
-                        data-room-number="101"
+                        data-room-number={activeRoomCode || ""}
                         data-tender-type="ROOM_CHARGE"
                       >
                         Settle to Room Folio
@@ -619,18 +621,22 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                 </select>
 
                 <span class="text-slate-300 font-mono ml-1">Modifiers:</span>
-                {(['Medium-Rare', 'Gluten-Free', 'No-Garlic', 'Extra-Kaymak'] as const).map((mod) => (
-                  <button
-                    key={mod}
-                    type="button"
-                    data-testid={`pos-modifier-pill-${mod.toLowerCase()}`}
-                    data-modifier={mod}
-                    data-selected="false"
-                    class="badge badge-blue font-mono cursor-pointer"
-                  >
-                    {mod}
-                  </button>
-                ))}
+                {availableModifiers.length === 0 ? (
+                  <span class="text-slate-400 font-mono">None configured</span>
+                ) : (
+                  availableModifiers.map((mod) => (
+                    <button
+                      key={mod}
+                      type="button"
+                      data-testid={`pos-modifier-pill-${mod.toLowerCase()}`}
+                      data-modifier={mod}
+                      data-selected="false"
+                      class="badge badge-blue font-mono cursor-pointer"
+                    >
+                      {mod}
+                    </button>
+                  ))
+                )}
               </div>
 
               <div class="flex flex-wrap items-center gap-2 text-xs pt-1 border-t border-slate-800">
@@ -653,7 +659,8 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                 <input
                   type="text"
                   data-testid="pos-void-reason-input"
-                  value="VIP_COMP_OR_KITCHEN_REFIRE"
+                  value=""
+                  placeholder="Void / Comp reason code"
                   class="px-2 py-1 rounded border text-xs font-mono text-slate-100 flex-1"
                   style="background: #0A1628; border-color: #213B5E;"
                 />
@@ -662,9 +669,9 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   data-testid="pos-manager-void-btn"
                   data-action="pos-void-or-comp-item"
                   data-check-id={primaryCheckId}
-                  data-item-code={menuItems[0]?.code ?? ""}
-                  data-item-name={menuItems[0]?.name ?? ""}
-                  data-amount-try={menuItems[0]?.priceTry ?? "0.00"}
+                  data-item-code={effectiveOrderLines[0]?.plu.code ?? ''}
+                  data-item-name={effectiveOrderLines[0]?.plu.name ?? ''}
+                  data-amount-try={effectiveOrderLines[0]?.lineGross.amount.toFixed(2) ?? '0.00'}
                   class="btn btn-sm btn-secondary font-mono"
                 >
                   Manager Void / Comp Item
@@ -702,7 +709,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     data-action="pos-split-check"
                     data-check-id={primaryCheckId}
                     data-split-mode="BY_ITEM"
-                    data-split-count="3"
+                    data-split-count="2"
                     class={`btn btn-sm btn-split btn-secondary ${splitMode === 'ITEM' ? 'active' : ''}`}
                     onClick={onSplitByItem}
                   >
@@ -730,7 +737,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                           <div class="line-details flex flex-col">
                             <span class="line-name font-semibold text-slate-100">{line.plu.name}</span>
                             <span class="line-tax-cat text-xs text-slate-400 font-mono">
-                              {line.plu.code} · KDV %{line.plu.kdvPercent} · Seat {(idx % Math.max(1, resolvedCoverCount)) + 1}
+                              {line.plu.code} · KDV %{line.plu.kdvPercent} · Seat {primaryCheck?.items?.[idx]?.seatNumber ?? idx + 1}
                             </span>
                           </div>
                         </div>
@@ -790,8 +797,8 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     class="px-2 py-1 rounded border text-xs font-mono text-slate-100"
                     style="background: #0A1628; border-color: #213B5E;"
                   >
-                    <option value="2">2-Way Split (Seats 1–2)</option>
-                    <option value="3" selected>3-Way Split (Seats 1–3 · Hamilton-Hare)</option>
+                    <option value="2" selected>2-Way Split (Seats 1–2)</option>
+                    <option value="3">3-Way Split (Seats 1–3 · Hamilton-Hare)</option>
                     <option value="4">4-Way Split (Seats 1–4)</option>
                   </select>
                   <button
@@ -812,7 +819,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     data-action="pos-split-check"
                     data-check-id={primaryCheckId}
                     data-split-mode="EQUAL_N_WAYS"
-                    data-split-count="3"
+                    data-split-count="2"
                     class="btn btn-sm btn-primary"
                     onClick={onSplitByItem}
                   >
@@ -1042,12 +1049,19 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
           {effectiveTickets.length === 0 ? (
             <div class="kds-empty-placeholder">No pending tickets fired for this station.</div>
           ) : (
-            effectiveTickets.map((ticket, tIdx) => {
+            effectiveTickets.map((ticket) => {
               const courseLabels = ['STARTER', 'MAIN', 'DESSERT'];
+              const createdMs =
+                ticket.createdAt instanceof Date
+                  ? ticket.createdAt.getTime()
+                  : new Date(ticket.createdAt).getTime();
+              const elapsedMinutes = Number.isFinite(createdMs)
+                ? Math.max(0, Math.floor((Date.now() - createdMs) / 60000))
+                : 0;
               const slaStatus =
-                ticket.state === 'HOLD_COURSE'
+                ticket.state === 'HOLD_COURSE' || elapsedMinutes >= 20
                   ? 'BREACHED'
-                  : ticket.state === 'PREP_IN_PROGRESS' || tIdx === 1
+                  : ticket.state === 'PREP_IN_PROGRESS' || elapsedMinutes >= 10
                     ? 'WARNING'
                     : 'ON_TIME';
               const slaBadgeClass =
