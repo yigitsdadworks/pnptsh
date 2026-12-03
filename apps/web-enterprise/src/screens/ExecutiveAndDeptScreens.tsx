@@ -253,65 +253,84 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
     <div data-testid="exec-01b-god-view" className="god-view-container exec-screen">
       <div data-testid="exec-01-god-view">
         <header className="god-view-header">
-          <div className="title-row">
-            <h1>EXEC-01B: Omniscient Executive Command Wall (18 Telemetry Widgets)</h1>
-            <span className="live-pill">{isLive ? '● LIVE FLIGHT RECORDER' : 'HISTORICAL PLAYBACK'}</span>
+          <div className="title-row" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+            <div>
+              <h1 className="editorial-serif" style="font-size:28px;margin:0;">Campus Pulse &amp; Resort Overview</h1>
+              <p style="font-size:13px;color:var(--text-secondary);margin-top:4px;">
+                Live occupancy, housekeeping readiness, revenue pacing, and guest service health for {businessDate}.
+              </p>
+            </div>
+            <span className={`atelier-pill ${isLive ? 'atelier-pill--ready' : 'atelier-pill--warm'}`}>
+              {isLive ? '● Live Campus Pulse' : '● Replay View'}
+            </span>
           </div>
 
-          {/* Multi-Column Executive KPI Strip — Computed Live from PostgreSQL State */}
-          <div className="exec-kpi-summary-grid grid grid-cols-2 md:grid-cols-4 gap-2 my-2">
-            <div className="kpi-box p-2.5 bg-slate-900 border border-slate-700 rounded">
-              <span className="text-[11px] text-slate-400 block">Campus RevPAR / ADR</span>
-              <strong className="text-sm font-mono text-slate-100">
-                {liveRevParTry.toFixed(2)} TRY / {liveAdrTry.toFixed(2)} TRY
+          {/* 4 Visual Executive Telemetry Tiles — Computed Live from Property State */}
+          <div className="exec-kpi-summary-grid grid grid-cols-2 md:grid-cols-4 gap-3 my-3">
+            <div className="kpi-box p-4 rounded-lg" style="background:var(--bg-surface);border:1px solid var(--border-hairline);">
+              <span style="font-size:12px;color:var(--text-secondary);display:block;">RevPAR / ADR</span>
+              <strong className="tabular-nums" style="font-size:18px;font-weight:600;color:var(--text-primary);display:block;margin-top:4px;">
+                ₺{liveRevParTry.toFixed(2)} / ₺{liveAdrTry.toFixed(2)}
               </strong>
+              <div className="neon-progress-track" style="margin-top:8px;">
+                <div className="neon-progress-fill" style={`width:${Math.min(100, Math.round((occupiedUnits / sellableUnits) * 100))}%;`} />
+              </div>
+              <span style="font-size:11.5px;color:var(--text-muted);display:block;margin-top:4px;">
+                {occupiedUnits} of {sellableUnits} suites occupied ({Math.round((occupiedUnits / sellableUnits) * 100)}%)
+              </span>
             </div>
-            <div className="kpi-box p-2.5 bg-slate-900 border border-slate-700 rounded">
-              <span className="text-[11px] text-slate-400 block">Active Telemetry Streams</span>
-              <strong className="text-sm font-mono text-slate-100">{widgets.length} / 18 Live Feeds</strong>
-            </div>
-            <div className="kpi-box p-2.5 bg-slate-900 border border-slate-700 rounded">
-              <span className="text-[11px] text-slate-400 block">FIN-02 Trial Balance</span>
-              <strong className="text-sm font-mono text-slate-100">
-                {activeFoliosCount} Active Folios · {pgFolioEntries.length} Ledger Entries
+            <div className="kpi-box p-4 rounded-lg" style="background:var(--bg-surface);border:1px solid var(--border-hairline);">
+              <span style="font-size:12px;color:var(--text-secondary);display:block;">Active Resort Feeds</span>
+              <strong className="tabular-nums" style="font-size:18px;font-weight:600;color:var(--text-primary);display:block;margin-top:4px;">
+                {widgets.length} / 18 Connected
               </strong>
+              <div className="neon-progress-track" style="margin-top:8px;">
+                <div className="neon-progress-fill" style={`width:${Math.min(100, Math.round((widgets.length / 18) * 100))}%;`} />
+              </div>
+              <span style="font-size:11.5px;color:var(--text-muted);display:block;margin-top:4px;">
+                {activeReservationsCount} reservations · {openTicketsCount} open requests
+              </span>
             </div>
-            <div className="kpi-box p-2.5 bg-slate-900 border border-slate-700 rounded">
-              <span className="text-[11px] text-slate-400 block">KBS Dual-Outbox SLA</span>
-              <strong className="text-sm font-mono text-slate-100">
-                {liveParityPct}% Parity ({pendingTx} pending)
+            <div className="kpi-box p-4 rounded-lg" style="background:var(--bg-surface);border:1px solid var(--border-hairline);">
+              <span style="font-size:12px;color:var(--text-secondary);display:block;">Guest Folios &amp; Ledger</span>
+              <strong className="tabular-nums" style="font-size:18px;font-weight:600;color:var(--text-primary);display:block;margin-top:4px;">
+                {activeFoliosCount} Open Folios
               </strong>
+              <div className="neon-progress-track" style="margin-top:8px;">
+                <div className="neon-progress-fill" style={`width:${Math.min(100, pgFolioEntries.length > 0 ? 100 : 12)}%;background:var(--accent-bronze);`} />
+              </div>
+              <span style="font-size:11.5px;color:var(--text-muted);display:block;margin-top:4px;">
+                {pgFolioEntries.length} posted ledger entries
+              </span>
+            </div>
+            <div className="kpi-box p-4 rounded-lg" style="background:var(--bg-surface);border:1px solid var(--border-hairline);">
+              <span style="font-size:12px;color:var(--text-secondary);display:block;">Statutory &amp; Sync Health</span>
+              <strong className="tabular-nums" style="font-size:18px;font-weight:600;color:var(--text-primary);display:block;margin-top:4px;">
+                {liveParityPct}% Synchronized
+              </strong>
+              <div className="neon-progress-track" style="margin-top:8px;">
+                <div className="neon-progress-fill" style={`width:${Math.min(100, liveParityPct)}%;`} />
+              </div>
+              <span style="font-size:11.5px;color:var(--text-muted);display:block;margin-top:4px;">
+                {pendingTx} pending queue · Audit {lastAuditClosedDate || 'Current'}
+              </span>
             </div>
           </div>
 
-          {/* Live Telemetry Strip */}
+          {/* Compact Wrapping Property Summary Strip (Zero Mobile Overflow) */}
           <div
             data-testid="godview-live-telemetry"
-            className="live-telemetry-strip p-3 bg-slate-900 border border-slate-700 rounded-lg text-xs space-y-2 my-2"
+            className="live-telemetry-strip"
+            style="padding:10px 14px;background:var(--bg-surface);border:1px solid var(--border-hairline);border-radius:var(--radius-md);font-size:12px;margin:8px 0;"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-bold text-slate-200">Live Executive Telemetry Stream</span>
-              <div className="flex items-center gap-3 font-mono text-[11px]">
-                <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
-                  Revision #{liveRevision}
-                </span>
-                <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
-                  BizDate: {businessDate}
-                </span>
-                <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                  Open Folios: {activeFoliosCount}
-                </span>
-                <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                  Reservations: {activeReservationsCount}
-                </span>
-                <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                  Tickets: {openTicketsCount} Open / {escalatedTicketsCount} Escalated
-                </span>
-                <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                  Last Ledger: {lastLedgerTs ? lastLedgerTs.slice(0, 19) : 'None'}
-                </span>
-                <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                  Last Audit: {lastAuditClosedDate || 'None'}
+            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">
+              <span style="font-weight:600;color:var(--text-primary);">Property Pulse Summary</span>
+              <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
+                <span className="atelier-pill atelier-pill--neutral">Date: {businessDate}</span>
+                <span className="atelier-pill atelier-pill--neutral">Folios: {activeFoliosCount}</span>
+                <span className="atelier-pill atelier-pill--neutral">Reservations: {activeReservationsCount}</span>
+                <span className={`atelier-pill ${escalatedTicketsCount > 0 ? 'atelier-pill--alert' : 'atelier-pill--ready'}`}>
+                  Requests: {openTicketsCount} Open
                 </span>
               </div>
             </div>

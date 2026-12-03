@@ -740,12 +740,13 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
             data-testid="portal-sse-live-indicator"
             title={
               isWanPartitioned
-                ? `WAN Partition Active (${partitionDurationMinutes}m) · Outbox: ${pendingOutboxTxCount}`
-                : 'Live Sync Active · Edge Online'
+                ? `Campus Edge Active (${partitionDurationMinutes}m) · Outbox: ${pendingOutboxTxCount}`
+                : 'Live · All property services synchronized'
             }
-            style="display:inline-flex;align-items:center;padding:4px;"
+            style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--bg-subtle);border:1px solid var(--border-hairline);font-size:12px;font-weight:500;color:var(--text-secondary);"
           >
             <span class={`neon-sync-dot ${isWanPartitioned ? 'neon-sync-dot--warn' : ''}`} />
+            <span class="neon-desktop-only">{isWanPartitioned ? 'Edge Mode' : 'Live'}</span>
             <span data-testid="sse-live-stream-status" style="display:none;">
               {isWanPartitioned ? 'WAN_DEGRADED' : 'SYNCHRONIZED'}
             </span>
@@ -756,10 +757,10 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
             data-testid="portal-fast-badge-switch-btn"
             data-action="open-badge-switch-modal"
             class="neon-role-chip"
-            title={`${actorDisplayName} · Click to switch operator (F12)`}
+            title={`${actorDisplayName} · ${actorRoleLabel}`}
           >
             <span class="neon-avatar">{actorInitials}</span>
-            <span class="neon-desktop-only" data-testid="operator-role">{actorRoleLabel}</span>
+            <span class="neon-desktop-only" data-testid="operator-role">{actorDisplayName} · {actorRoleLabel}</span>
             <span data-testid="operator-id" style="display:none;">{actor.id}</span>
           </button>
         </div>
@@ -783,12 +784,12 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
 
       {/* 3. Portal Body: Left Sidebar + Active Viewport */}
       <div class="portal-body-layout">
-        {/* Left Sidebar: Collapsible Lucide Icon Rail (Default Minimized) + Auto-Width Hover Flyout */}
-        <aside data-testid="portal-left-sidebar" id="portal-left-sidebar" class="portal-sidebar is-collapsed">
+        {/* Left Sidebar: Collapsible 216px Labelled Hospitality Sidebar (Expanded on Desktop, Drawer on Mobile) */}
+        <aside data-testid="portal-left-sidebar" id="portal-left-sidebar" class="portal-sidebar">
           <div class="sidebar-heading">
             <div class="sidebar-heading-meta">
-              <h3 class="heading-title">WORKSPACE NAV</h3>
-              <span class="heading-badge">192 Screens · 32 Reports</span>
+              <h3 class="heading-title">Resort Directory</h3>
+              <span class="heading-badge">Departments &amp; Reports</span>
             </div>
             <button
               type="button"
@@ -796,8 +797,8 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
               data-testid="sidebar-collapse-toggle"
               class="sidebar-toggle-btn"
               aria-label="Toggle compact icon sidebar"
-              aria-expanded="false"
-              title="Expand / Minimize Sidebar"
+              aria-expanded="true"
+              title="Collapse / Expand Sidebar"
             >
               <svg
                 xmlns="http://www.w3.org/2000/svg"
@@ -994,12 +995,10 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
             >
               <div class="drawer-header-strip">
                 <div class="drawer-meta-title">
-                  <span class="drawer-type-pill">DRAWER</span>
-                  <span class="drawer-code-title">{effectiveDrawerCode}</span>
-                  <span class="drawer-parent-pill">Parent: {parentWorkspaceId}</span>
+                  <span class="drawer-code-title ref-code">{effectiveDrawerCode}</span>
                   {entityId && (
                     <span data-testid="drawer-entity-context" class="drawer-entity-pill">
-                      Entity: {entityId}
+                      {entityId}
                     </span>
                   )}
                 </div>
@@ -1007,7 +1006,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
                   href={`/?app=${activeSuite}&screen=${parentWorkspaceId}`}
                   data-testid="portal-close-drawer-btn"
                   class="drawer-close-link"
-                  title="Close Drawer"
+                  title="Close Panel"
                 >
                   &times; Close
                 </a>
@@ -1026,6 +1025,22 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
           )}
         </main>
       </div>
+
+      {/* Mobile 4-Item Bottom Navigation Bar (<= 1023px) */}
+      <nav class="atelier-erp-bottom-nav" aria-label="Quick Navigation">
+        <a href="/?app=web-enterprise&screen=PMS-01" class={activeScreenId === 'PMS-01' ? 'active' : ''}>
+          <span>Rooms</span>
+        </a>
+        <a href="/?app=web-enterprise&screen=PMS-02" class={activeScreenId === 'PMS-02' ? 'active' : ''}>
+          <span>Reservations</span>
+        </a>
+        <a href="/?app=web-enterprise&screen=PMS-05" class={activeScreenId === 'PMS-05' ? 'active' : ''}>
+          <span>Folios</span>
+        </a>
+        <a href="/?app=web-enterprise&screen=EXEC-01A" class={activeScreenId === 'EXEC-01A' ? 'active' : ''}>
+          <span>Briefing</span>
+        </a>
+      </nav>
     </div>
   );
 };
@@ -1070,12 +1085,16 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
 
   return `<!DOCTYPE html>
 <!-- statutory-locale: <html lang="tr"> -->
-<html lang="en" data-theme="obsidian">
+<html lang="en" data-theme="travertine">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#F7F5F0" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <title>Narven Resort ERP — ${currentScreen || currentSuite.toUpperCase()}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet" />
+  <title>Narven Resort — ${currentScreen || currentSuite.toUpperCase()}</title>
   <style>
     ${getHospitalityDesignSystemCss()}
     ${getHospitalityClientStyles()}
@@ -1462,27 +1481,27 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       overflow: hidden;
     }
 
-    /* Left Sidebar (Collapsible Lucide Icon Rail + Hover Flyout Submenus) */
+    /* Left Sidebar (Collapsible 216px Labelled Hospitality Sidebar + Hover Flyout Submenus) */
     .portal-sidebar {
-      width: 256px;
-      background: #0c0f16;
-      border-right: 1px solid #242b3d;
+      width: 216px;
+      background: var(--bg-surface);
+      border-right: 1px solid var(--border-hairline);
       display: flex;
       flex-direction: column;
       flex-shrink: 0;
       transition: width 0.2s ease;
     }
     .portal-sidebar.is-collapsed {
-      width: 64px;
+      width: 60px;
     }
     .sidebar-heading {
-      padding: 10px 12px;
-      border-bottom: 1px solid #1f2536;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border-hairline);
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 8px;
-      min-height: 46px;
+      min-height: 48px;
     }
     .portal-sidebar.is-collapsed .sidebar-heading {
       justify-content: center;
@@ -1504,38 +1523,38 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 30px;
-      height: 30px;
-      border-radius: 7px;
-      border: 1px solid #2d3548;
-      background: #151a26;
-      color: #cbd5e1;
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
       cursor: pointer;
       flex-shrink: 0;
       transition: background-color 0.14s ease, color 0.14s ease, transform 0.2s ease;
     }
     .sidebar-toggle-btn:hover {
-      background: #1f2739;
-      color: #ffffff;
-      border-color: #475569;
+      background: var(--surface-3);
+      color: var(--text-primary);
+      border-color: var(--border-strong);
     }
     .portal-sidebar.is-collapsed .sidebar-toggle-btn svg {
       transform: rotate(180deg);
     }
     .heading-title {
-      font-size: 10.5px;
-      font-weight: 700;
-      color: #e2e8f0;
-      letter-spacing: 0.06em;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+      letter-spacing: 0;
     }
     .heading-badge {
-      font-size: 10px;
-      color: #7e8ba4;
+      font-size: 11px;
+      color: var(--text-muted);
     }
     .sidebar-nav-scroll {
       flex: 1;
       overflow-y: auto;
-      padding: 6px 6px;
+      padding: 8px 8px;
     }
     .dept-group {
       margin-bottom: 2px;
@@ -1546,12 +1565,12 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       display: flex;
       align-items: center;
       gap: 9px;
-      padding: 7px 10px;
+      padding: 7px 8px;
       border-radius: 8px;
       cursor: pointer;
-      color: #cbd5e1;
-      font-size: 12px;
-      font-weight: 600;
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 500;
       user-select: none;
       transition: background-color 0.14s ease, color 0.14s ease;
     }
@@ -1563,22 +1582,23 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       padding: 8px 0;
     }
     .dept-summary:hover {
-      background: #171d2c;
-      color: #ffffff;
+      background: var(--bg-subtle);
+      color: var(--text-primary);
     }
     .dept-group.is-active-dept > .dept-summary {
-      background: #1a2234;
-      color: #ffffff;
+      background: var(--accent-primary-bg);
+      color: var(--accent-cypress);
+      font-weight: 600;
     }
     .dept-icon-wrap {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 28px;
-      height: 28px;
-      border-radius: 7px;
-      background: color-mix(in oklab, var(--dept-accent, #38bdf8) 14%, #131824);
-      border: 1px solid color-mix(in oklab, var(--dept-accent, #38bdf8) 32%, #131824);
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
       flex: none;
     }
     .sidebar-lucide-icon {
@@ -1592,13 +1612,13 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       text-overflow: ellipsis;
     }
     .dept-screen-count {
-      color: #7e8ba4;
-      font-size: 10px;
-      font-family: monospace;
+      color: var(--text-muted);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
       padding: 1px 6px;
       border-radius: 999px;
-      background: #151a26;
-      border: 1px solid #242b3d;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
     }
     .dept-screens-list {
       list-style: none;
@@ -1610,8 +1630,8 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       border-radius: 0 6px 6px 0;
     }
     .nav-screen-row.active-row {
-      background: #1a2438;
-      border-left-color: #14b8a6;
+      background: var(--accent-primary-bg);
+      border-left-color: var(--accent-cypress);
     }
     .screen-link-anchor {
       display: flex;
@@ -1619,28 +1639,28 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       gap: 7px;
       padding: 5px 8px 5px 10px;
       text-decoration: none;
-      color: #a9b6cc;
-      font-size: 11.5px;
+      color: var(--text-secondary);
+      font-size: 12px;
       border-radius: 6px;
     }
     .screen-link-anchor:hover {
-      color: #ffffff;
-      background: #171e2f;
+      color: var(--text-primary);
+      background: var(--bg-subtle);
     }
     .nav-screen-row.active-row .screen-link-anchor {
-      color: #ffffff;
+      color: var(--accent-cypress);
       font-weight: 600;
     }
     .screen-code-tag {
-      font-family: monospace;
-      font-size: 10px;
-      font-weight: 700;
-      color: #94a3b8;
-      width: 56px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--text-muted);
+      width: 54px;
       flex-shrink: 0;
     }
     .rpt-tag {
-      color: #eab308;
+      color: var(--accent-bronze);
     }
     .screen-title-text {
       flex: 1;
@@ -1649,25 +1669,25 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       text-overflow: ellipsis;
     }
     .screen-type-tag {
-      color: #64748b;
-      font-size: 9.5px;
-      font-weight: 600;
+      color: var(--text-muted);
+      font-size: 10px;
+      font-weight: 500;
       flex-shrink: 0;
     }
-    /* Minimized Sidebar Hover Flyout Popover — Auto-Width & Viewport-Clamped Height */
+    /* Minimized Sidebar Hover Flyout Popover — Warm Travertine Card */
     .sidebar-hover-flyout {
       position: fixed;
-      left: 68px;
+      left: 64px;
       z-index: 95;
       width: max-content;
       min-width: 280px;
       max-width: min(640px, calc(100vw - 88px));
       max-height: calc(100vh - 64px);
       overflow-y: auto;
-      background: #121622;
-      border: 1px solid #303a52;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
       border-radius: 12px;
-      box-shadow: 0 18px 44px -8px rgba(0, 0, 0, 0.76), 0 0 0 1px rgba(255, 255, 255, 0.05);
+      box-shadow: var(--shadow-elevated);
       padding: 10px 12px;
     }
     .sidebar-hover-flyout[hidden] {
@@ -1680,17 +1700,17 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       gap: 10px;
       padding: 4px 6px 10px;
       margin-bottom: 6px;
-      border-bottom: 1px solid #242c40;
+      border-bottom: 1px solid var(--border-hairline);
     }
     .flyout-title {
       font-size: 13px;
-      font-weight: 700;
-      color: #f8fafc;
+      font-weight: 600;
+      color: var(--text-primary);
       white-space: nowrap;
     }
     .flyout-sub {
       font-size: 11px;
-      color: #94a3b8;
+      color: var(--text-muted);
       margin-top: 2px;
       white-space: nowrap;
     }
@@ -1709,8 +1729,8 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       padding: 6px 10px;
       border-radius: 7px;
       text-decoration: none;
-      color: #cbd5e1;
-      font-size: 12px;
+      color: var(--text-secondary);
+      font-size: 12.5px;
       white-space: nowrap;
     }
     .flyout-list .screen-title-text {
@@ -1719,45 +1739,33 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       white-space: nowrap;
     }
     .flyout-list a:hover {
-      background: #1d2538;
-      color: #ffffff;
+      background: var(--bg-subtle);
+      color: var(--text-primary);
     }
     .flyout-list a[data-active-screen="true"] {
-      background: #1c2940;
-      color: #ffffff;
+      background: var(--accent-primary-bg);
+      color: var(--accent-cypress);
       font-weight: 600;
     }
 
-    /* Active Viewport (Main Screen Above the Fold + Bottom Workbench Drawer Below) */
+    /* Active Viewport (Warm Travertine Canvas) */
     .portal-viewport {
       flex: 1;
       display: flex;
       flex-direction: column;
       overflow-y: auto;
       overflow-x: hidden;
-      background: #0A1628;
+      background: var(--bg-canvas);
     }
     .viewport-breadcrumb-strip {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      height: 22px;
-      min-height: 22px;
-      max-height: 22px;
-      padding: 0 16px;
-      background: #0A1628;
-      border-bottom: 1px solid #182D4A;
-      font-size: 10.5px;
-      font-family: monospace;
-      flex-shrink: 0;
+      display: none;
     }
-    .crumb-suite { color: #B4C2D6; font-weight: 700; }
-    .crumb-arrow { color: #7F92AD; }
-    .crumb-screen { color: #E6EDF7; font-weight: 600; }
     .viewport-canvas {
       flex: 1 0 auto;
-      min-height: calc(100vh - 150px);
-      padding: 14px 16px;
+      min-height: calc(100vh - 80px);
+      padding: 20px 28px;
+      max-width: 1440px;
+      width: 100%;
     }
 
     /* Bottom Developer RPC Inspector & Workbench Drawer (Collapsed by Default) */
@@ -1877,22 +1885,22 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       background: #275CA3;
     }
 
-    /* Global ERP Widget Styles */
+    /* Global ERP Widget Containers — Clean Max 1 Elevation Layer on Warm Travertine Canvas */
     .pms-screen-container, .exec-screen, .medical-screen,
     .commercial-screen, .eng-screen, .pos-terminal-root,
     .kds-root, .staff-mobile-root, .superapp-root, .universal-screen-boundary {
-      background: #0F2038;
-      border: 1px solid #213B5E;
-      border-radius: 8px;
-      padding: 16px;
-      color: #E6EDF7;
+      background: transparent;
+      border: none;
+      border-radius: 0;
+      padding: 0;
+      color: var(--text-primary);
     }
 
-    /* Live Stateful Screen Workbench — Tamed Panoptesh Navy */
+    /* Live Stateful Screen Workbench */
     .live-stateful-workbench {
-      background: #0F2038;
-      border-bottom: 1px solid #213B5E;
-      padding: 12px 14px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-hairline);
+      padding: 14px 16px;
       display: flex;
       flex-direction: column;
       gap: 10px;
@@ -2132,18 +2140,18 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
     .alloc-res-code { color: #E6EDF7; font-weight: 600; }
     .alloc-unit-code { color: #38B889; font-weight: 600; }
 
-    /* Contextual Right-Docked Slide-Over Drawer Overlay (520px) */
+    /* Contextual Right-Docked Slide-Over Stay Sheet / Drawer (440px, Full-Screen on Mobile) */
     .portal-contextual-drawer-overlay {
       position: fixed;
-      top: 48px;
+      top: 56px;
       right: 0;
       bottom: 0;
       left: auto !important;
-      width: 520px;
-      max-width: 92vw;
-      background: #0F2038;
-      border-left: 1px solid #2E4F7A;
-      box-shadow: -16px 0 48px rgba(4, 9, 18, 0.78);
+      width: 440px;
+      max-width: 96vw;
+      background: var(--bg-surface);
+      border-left: 1px solid var(--border-hairline);
+      box-shadow: -12px 0 36px rgba(28, 26, 23, 0.12);
       z-index: 9990;
       display: flex;
       flex-direction: column;
@@ -2155,9 +2163,9 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 12px 16px;
-      background: #060D1A;
-      border-bottom: 1px solid #213B5E;
+      padding: 14px 18px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-hairline);
       flex-shrink: 0;
     }
     .drawer-meta-title {
@@ -2167,57 +2175,55 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       flex-wrap: wrap;
     }
     .drawer-type-pill {
-      background: #1F4E8C;
-      color: #FFFFFF;
-      font-size: 10px;
-      font-weight: 700;
-      padding: 2px 6px;
-      border-radius: 4px;
+      background: var(--accent-primary-bg);
+      color: var(--accent-cypress);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
     }
     .drawer-code-title {
-      font-weight: 700;
+      font-weight: 600;
       font-size: 13px;
-      color: #E6EDF7;
-      font-family: monospace;
+      color: var(--text-primary);
+      font-family: var(--font-mono);
     }
     .drawer-parent-pill {
-      background: #152A47;
-      border: 1px solid #213B5E;
-      color: #B4C2D6;
-      font-size: 10px;
-      padding: 2px 6px;
-      border-radius: 4px;
-      font-family: monospace;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      color: var(--text-secondary);
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
     }
     .drawer-entity-pill {
-      background: #0E2E23;
-      border: 1px solid #1F634B;
-      color: #38B889;
-      font-size: 10px;
-      padding: 2px 6px;
-      border-radius: 4px;
-      font-family: monospace;
+      background: var(--status-ready-bg);
+      color: var(--status-ready-text);
+      font-size: 11px;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: 999px;
     }
     .drawer-close-link {
-      color: #E6EDF7;
+      color: var(--text-secondary);
       text-decoration: none;
-      font-size: 11.5px;
-      font-weight: 600;
-      padding: 4px 10px;
-      border-radius: 5px;
-      background: #152A47;
-      border: 1px solid #213B5E;
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 5px 12px;
+      border-radius: 6px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
       transition: all 0.15s ease;
     }
     .drawer-close-link:hover {
-      color: #FFFFFF;
-      background: #1F4E8C;
+      color: var(--text-primary);
+      background: var(--surface-3);
     }
     .drawer-body-viewport {
       flex: 1;
       overflow-y: auto;
-      padding: 16px;
-      background: #0F2038;
+      padding: 18px;
+      background: var(--bg-canvas);
     }
     .drawer-focused-sheet {
       display: flex;
@@ -2225,10 +2231,10 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       gap: 14px;
     }
     .drawer-context-card {
-      background: #152A47;
-      border: 1px solid #213B5E;
-      border-radius: 8px;
-      padding: 14px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: 10px;
+      padding: 16px;
       display: flex;
       flex-direction: column;
       gap: 8px;
@@ -2240,29 +2246,30 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       gap: 8px;
     }
     .drawer-context-code {
-      font-family: monospace;
+      font-family: var(--font-mono);
       font-size: 11px;
-      font-weight: 700;
-      color: #FFFFFF;
-      background: #1F4E8C;
-      padding: 2px 7px;
+      font-weight: 600;
+      color: var(--accent-cypress);
+      background: var(--accent-primary-bg);
+      padding: 2px 8px;
       border-radius: 4px;
     }
     .drawer-context-dept {
-      font-size: 11px;
-      color: #B4C2D6;
+      font-size: 12px;
+      color: var(--text-secondary);
     }
     .drawer-context-title {
-      font-size: 15px;
-      font-weight: 700;
-      color: #E6EDF7;
+      font-family: var(--font-serif);
+      font-size: 20px;
+      font-weight: 400;
+      color: var(--text-primary);
     }
     .drawer-context-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 8px;
-      padding-top: 6px;
-      border-top: 1px solid #213B5E;
+      gap: 10px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border-hairline);
     }
     .drawer-kv-item {
       display: flex;
@@ -2270,30 +2277,30 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       gap: 2px;
     }
     .drawer-kv-label {
-      font-size: 10px;
-      color: #7F92AD;
-      font-weight: 600;
+      font-size: 11px;
+      color: var(--text-muted);
+      font-weight: 500;
     }
     .drawer-kv-val {
-      font-size: 11.5px;
-      color: #E6EDF7;
-      font-weight: 600;
+      font-size: 13px;
+      color: var(--text-primary);
+      font-weight: 500;
     }
     .drawer-sheet-form {
-      background: #152A47;
-      border: 1px solid #213B5E;
-      border-radius: 8px;
-      padding: 14px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: 10px;
+      padding: 16px;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 12px;
     }
     .drawer-sheet-form-title {
-      font-size: 12px;
-      font-weight: 700;
-      color: #E6EDF7;
-      padding-bottom: 6px;
-      border-bottom: 1px solid #213B5E;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border-hairline);
     }
     .drawer-sheet-field {
       display: flex;
@@ -2301,19 +2308,19 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       gap: 4px;
     }
     .drawer-sheet-label {
-      font-size: 11px;
-      font-weight: 600;
-      color: #B4C2D6;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
     }
     .drawer-sheet-input, .drawer-sheet-select {
       width: 100%;
-      height: 34px;
-      background: #0A1628;
-      border: 1px solid #213B5E;
-      border-radius: 5px;
+      height: 38px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
       padding: 0 10px;
-      color: #E6EDF7;
-      font-size: 12px;
+      color: var(--text-primary);
+      font-size: 13px;
     }
     .drawer-sheet-actions {
       display: flex;
@@ -2324,41 +2331,41 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
     }
     .drawer-sheet-submit-btn {
       flex: 1;
-      height: 36px;
-      background: #1F4E8C;
-      border: 1px solid #2E4F7A;
+      height: 40px;
+      background: var(--accent-cypress);
+      border: 1px solid var(--accent-cypress);
       border-radius: 6px;
       color: #FFFFFF;
-      font-size: 12px;
-      font-weight: 600;
+      font-size: 13px;
+      font-weight: 500;
       cursor: pointer;
     }
     .drawer-sheet-submit-btn:hover {
-      background: #275CA3;
+      background: var(--accent-primary-hv);
     }
     .drawer-sheet-cancel-link {
-      padding: 8px 12px;
-      background: #0F2038;
-      border: 1px solid #213B5E;
+      padding: 9px 14px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
       border-radius: 6px;
-      color: #B4C2D6;
+      color: var(--text-secondary);
       text-decoration: none;
-      font-size: 11.5px;
-      font-weight: 600;
+      font-size: 12.5px;
+      font-weight: 500;
     }
     .drawer-sibling-section {
-      background: #152A47;
-      border: 1px solid #213B5E;
-      border-radius: 8px;
-      padding: 12px 14px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: 10px;
+      padding: 14px 16px;
       display: flex;
       flex-direction: column;
       gap: 8px;
     }
     .drawer-sibling-heading {
-      font-size: 11px;
-      font-weight: 700;
-      color: #B4C2D6;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
     }
     .drawer-sibling-pills {
       display: flex;
@@ -2369,23 +2376,23 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       display: flex;
       align-items: center;
       gap: 8px;
-      padding: 6px 10px;
-      background: #0F2038;
-      border: 1px solid #213B5E;
-      border-radius: 5px;
+      padding: 7px 10px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      border-radius: 6px;
       text-decoration: none;
-      color: #B4C2D6;
-      font-size: 11.5px;
+      color: var(--text-secondary);
+      font-size: 12.5px;
     }
     .drawer-sibling-pill.active {
-      background: #1F4E8C;
-      border-color: #3A7BD5;
+      background: var(--accent-cypress);
+      border-color: var(--accent-cypress);
       color: #FFFFFF;
     }
     .sib-code {
-      font-family: monospace;
-      font-weight: 700;
-      color: #E6EDF7;
+      font-family: var(--font-mono);
+      font-weight: 600;
+      color: inherit;
     }
   </style>
 </head>

@@ -453,7 +453,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
   // Reusable Live Tapu Deeds Subpanel (promoted on /rci-exchange, embedded in Live Registry otherwise)
   const liveDeedsSubpanelNode: VNode = (
     <div class="live-subpanel" data-testid="superapp-live-deeds-panel">
-      <h4>Law 634 KMK Art. 57/59 Tapu Deeds ({store.ownerTapuDeeds.length})</h4>
+      <h4>Villa Ownership Deeds ({store.ownerTapuDeeds.length})</h4>
       <div class="records-list deed-cards-grid" data-testid="superapp-live-deeds-list">
         {store.ownerTapuDeeds.map((deed) => {
           const canDepositRci =
@@ -517,7 +517,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
   const liveBallotsSubpanelNode: VNode = (
     <div class="live-subpanel" data-testid="superapp-live-ballots-panel">
       <h4>
-        Law 634 KMK Art. 31 General Assembly Ballots ({store.assemblyBallots.length})
+        Co-Owner Assembly Ballots ({store.assemblyBallots.length})
       </h4>
 
       {/* Quick 1-Click General Assembly Voting Bar */}
@@ -620,24 +620,24 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
           data-testid="superapp-header"
           style="display:grid;grid-template-columns:repeat(auto-fit, minmax(300px, 1fr));gap:18px;align-items:stretch;"
         >
-          {/* Left Hero Card: Welcome + Interactive Digital Room Key (1-tap above the fold on mobile & desktop) */}
-          <div class="neon-guest-key-card" data-testid="app-02-digital-key" style="display:flex;flex-direction:column;justify-content:space-between;gap:16px;">
+          {/* Left Hero Card: Apple-Wallet Style Deep Cypress Digital Room Key (Above the Fold) */}
+          <div class="atelier-wallet-key" data-testid="app-02-digital-key">
             <div>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
-                <span style="font-size:12px;font-weight:600;color:var(--accent-primary);background:var(--accent-primary-bg);padding:3px 10px;border-radius:9999px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;">
+                <span style="font-size:12px;font-weight:500;color:#E6F0EC;background:rgba(255,255,255,0.12);padding:4px 11px;border-radius:9999px;">
                   {effectiveRoom} · Ready for Arrival
                 </span>
                 <span
                   data-testid="ble-status-pill"
-                  style="font-size:12px;font-weight:500;color:var(--text-muted);"
+                  style="font-size:12px;font-weight:500;color:rgba(247,245,240,0.82);"
                 >
-                  {humanKeyStatus}
+                  Near your door · {humanKeyStatus}
                 </span>
               </div>
-              <h1 class="brand-title" style="font-family:var(--font-display);font-size:22px;font-weight:700;letter-spacing:-0.02em;color:var(--text-primary);margin:0;">
+              <h1 class="brand-title editorial-serif" style="font-size:30px;color:#F7F5F0 !important;margin:0;">
                 {heroTitleText}
               </h1>
-              <p class="user-greeting" style="font-size:13.5px;color:var(--text-secondary);margin:4px 0 0;">
+              <p class="user-greeting" style="font-size:14px;color:rgba(247,245,240,0.82);margin:6px 0 0;">
                 {heroSubtitleText}
               </p>
             </div>
@@ -652,7 +652,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                 data-reservation={effectiveReservationId}
                 data-reservation-id={effectiveReservationId}
                 data-ble-token={activeBleToken}
-                class="neon-guest-unlock-btn"
+                class="atelier-unlock-cta"
                 onClick={onUnlockKaleKilit}
               >
                 <span>Tap to Unlock {effectiveRoom}</span>
@@ -660,44 +660,41 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
               <div style="display:flex;flex-wrap:wrap;gap:8px;">
                 <a
                   href="/thermal-spa"
-                  class="neon-btn-secondary"
-                  style="flex:1;min-width:120px;text-align:center;padding:8px 12px;font-size:12.5px;text-decoration:none;"
+                  style="flex:1;min-width:120px;text-align:center;padding:8px 12px;font-size:12.5px;font-weight:500;color:#F7F5F0;background:rgba(255,255,255,0.10);border:1px solid rgba(255,255,255,0.16);border-radius:8px;text-decoration:none;"
                 >
-                  Book Thermal Bath
+                  Book Aile Banyosu
                 </a>
                 <a
                   href="/folio-checkout"
-                  class="neon-btn-secondary"
-                  style="flex:1;min-width:120px;text-align:center;padding:8px 12px;font-size:12.5px;text-decoration:none;"
+                  style="flex:1;min-width:120px;text-align:center;padding:8px 12px;font-size:12.5px;font-weight:500;color:#F7F5F0;background:rgba(255,255,255,0.10);border:1px solid rgba(255,255,255,0.16);border-radius:8px;text-decoration:none;"
                 >
-                  View Stay Folio
+                  Live Stay Folio
                 </a>
                 {sessionRole !== 'guest' && (
                   <a
                     href="/owner-portal"
-                    class="neon-btn-secondary"
-                    style="flex:1;min-width:120px;text-align:center;padding:8px 12px;font-size:12.5px;text-decoration:none;"
+                    style="flex:1;min-width:120px;text-align:center;padding:8px 12px;font-size:12.5px;font-weight:500;color:#F7F5F0;background:rgba(255,255,255,0.10);border:1px solid rgba(255,255,255,0.16);border-radius:8px;text-decoration:none;"
                   >
-                    Co-Ownership
+                    Owner Portal
                   </a>
                 )}
               </div>
             </div>
           </div>
 
-          {/* Right Summary Bento: Clean 2x2 Metric Tiles (Zero Stray Dots) */}
+          {/* Right Summary Bento: 4-Tile Concierge Grid (Zero Stray Dots, Tabular UI Sans) */}
           <div class="hero-metrics-grid" style="align-content:stretch;">
             <div class="hero-metric-box">
-              <span class="metric-label">Stay Balance</span>
-              <span class="metric-value font-mono" data-testid="folio-total-value">
-                {effectiveFolioBalanceTry} TRY
+              <span class="metric-label">Live Stay Folio</span>
+              <span class="metric-value tabular-nums" data-testid="folio-total-value">
+                ₺{effectiveFolioBalanceTry}
               </span>
-              <span class="metric-sub">Taxes &amp; municipal fees included</span>
+              <span class="metric-sub">Taxes &amp; resort fees included</span>
             </div>
             <div class="hero-metric-box">
               <span class="metric-label">Assigned Suite</span>
-              <span class="metric-value font-mono">{effectiveRoom}</span>
-              <span class="metric-sub">Bluetooth proximity key ready</span>
+              <span class="metric-value tabular-nums">{effectiveRoom}</span>
+              <span class="metric-sub">Digital room key active</span>
             </div>
             {sessionRole !== 'guest' ? (
               <div class="hero-metric-box">
@@ -1058,7 +1055,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     </span>
                   </div>
                   <div class="statutory-footnote">
-                    ✓ Law 634 KMK Art. 59 (&gt;= 15 Days Statutory Deeded Right) Verified
+                    ✓ Verified Deeded Period (&gt;= 15 Days)
                   </div>
                   <button
                     type="button"

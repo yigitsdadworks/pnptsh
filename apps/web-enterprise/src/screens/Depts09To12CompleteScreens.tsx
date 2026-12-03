@@ -3393,17 +3393,17 @@ export const Spa01ThermalGanttScreen: FC = () => {
       <header className="v2-hero">
         <div className="v2-hero-heading">
           <div className="v2-eyebrow-row">
-            <span className="v2-code-pill">SPA-01</span>
-            <span className="v2-status-pill v2-status-pill--ok">
-              <span aria-hidden="true">●</span> GIST Overlap Lock Active
+            <span className="v2-code-pill ref-code">SPA-01</span>
+            <span className="atelier-pill atelier-pill--ready">
+              <span aria-hidden="true">●</span> Conflict Guard Active
             </span>
-            <span className="v2-status-pill v2-status-pill--warn">
-              <span aria-hidden="true">◔</span> 25m Hydro-Sanitization Enforced
+            <span className="atelier-pill atelier-pill--warm">
+              25m Sanitization &amp; Refill Buffer
             </span>
           </div>
-          <h1 className="v2-hero-title">Thermal Spa &amp; Aile Banyosu Schedule</h1>
+          <h1 className="v2-hero-title editorial-serif">Thermal Spa &amp; Aile Banyosu</h1>
           <p className="v2-hero-subtitle">
-            5D multi-venue cabin, therapist &amp; private thermal bath Gantt with automated drain, UV/ozone, and refill buffers.
+            Private thermal baths, treatment cabins, and therapist schedules with automated 25-minute drain &amp; refill buffers.
           </p>
         </div>
 
@@ -3413,53 +3413,53 @@ export const Spa01ThermalGanttScreen: FC = () => {
             data-action="complete-25m-turnaround"
             data-screen-code="SPA-01"
             data-cabin-code="CABIN-01"
-            className="v2-btn"
+            className="v2-btn neon-row-btn"
           >
-            ✓ Complete 25m Turnaround
+            Complete 25m Turnaround
           </button>
           <button
             type="button"
             data-action="book-5d-spa-slot"
             data-screen-code="SPA-01"
             data-cabin-code="CABIN-01"
-            className="v2-btn v2-btn--primary"
+            className="v2-btn neon-btn-primary"
           >
-            + Book 5D Spa Slot
+            + Book Thermal Slot
           </button>
         </div>
       </header>
 
-      {/* Atelier v2 4-Tile Thermal KPI Strip */}
+      {/* Thermal Atelier 4-Tile KPI Strip */}
       <section className="v2-kpi-grid" aria-label="Thermal Spa Live Metrics">
-        <div className="v2-kpi-card v2-kpi-card--copper">
-          <span className="v2-kpi-label">Live Spa Bookings</span>
-          <span className="v2-kpi-value">{liveAppointments.length}</span>
-          <span className="v2-kpi-meta">Hydrated from live database</span>
+        <div className="v2-kpi-card">
+          <span className="v2-kpi-label">Scheduled Sessions</span>
+          <span className="v2-kpi-value tabular-nums">{liveAppointments.length}</span>
+          <span className="v2-kpi-meta">Today&apos;s active cabin bookings</span>
         </div>
-        <div className="v2-kpi-card v2-kpi-card--emerald">
-          <span className="v2-kpi-label">GIST Overlap Lock</span>
-          <span className="v2-kpi-value">ACTIVE</span>
-          <span className="v2-kpi-meta">5D Concurrency Guard</span>
+        <div className="v2-kpi-card">
+          <span className="v2-kpi-label">Double-Booking Guard</span>
+          <span className="v2-kpi-value">Active</span>
+          <span className="v2-kpi-meta">Cabin, therapist &amp; bath verified</span>
         </div>
-        <div className="v2-kpi-card v2-kpi-card--amber">
-          <span className="v2-kpi-label">25m Sanitization Queue</span>
-          <span className="v2-kpi-value">{cleaningCount}</span>
-          <span className="v2-kpi-meta">Drain · UV/Ozone · Geothermal refill</span>
+        <div className="v2-kpi-card">
+          <span className="v2-kpi-label">Sanitization Buffer</span>
+          <span className="v2-kpi-value tabular-nums">{cleaningCount}</span>
+          <span className="v2-kpi-meta">25m drain · UV · geothermal refill</span>
         </div>
-        <div className="v2-kpi-card v2-kpi-card--rose">
-          <span className="v2-kpi-label">Natural Spring Temp</span>
-          <span className="v2-kpi-value">—</span>
-          <span className="v2-kpi-meta">Awaiting live SCADA sensor feed</span>
+        <div className="v2-kpi-card">
+          <span className="v2-kpi-label">Thermal Spring Loop</span>
+          <span className="v2-kpi-value tabular-nums">—</span>
+          <span className="v2-kpi-meta">Live spring sensor feed</span>
         </div>
       </section>
 
-      {/* Hero Interactive 5D Scheduling Gantt (Sticky Semantic Responsive Table) */}
+      {/* Hero Interactive Visual Cabin & Bath Timeline (09:00–22:00) */}
       <section data-testid="spa-01-interactive-gantt" className="v2-panel">
         <div className="v2-panel-head">
           <div>
-            <h2 className="v2-panel-title">5D Thermal Cabin &amp; Aile Banyosu Live Gantt</h2>
+            <h2 className="v2-panel-title">Cabin &amp; Aile Banyosu Timeline</h2>
             <p className="v2-panel-desc">
-              Live bookings hydrated from PostgreSQL via GIST lock; click Book 5D Spa Slot to schedule a cabin.
+              Each booking automatically appends a 25-minute sanitization and geothermal refill tail.
             </p>
           </div>
           <div className="v2-eyebrow-row">

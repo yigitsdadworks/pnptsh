@@ -1,92 +1,103 @@
 /**
- * @panoptesh/ui — Unified Neon Hospitality Design System CSS Engine
+ * @panoptesh/ui — "Thermal Atelier" Editorial Minimalist Luxury Design System CSS Engine
  *
- * Dual-Surface Architectural Token System:
- * - Obsidian Precision Dark (`[data-theme="obsidian"]`, default for ERP :4100, POS :4101, Staff :4102)
- * - Warm Travertine Hospitality Light (`[data-theme="travertine"]`, default for Guest & Owner SuperApp :4103)
+ * Dual-Surface Architectural Token System (Aman / Mews / Stripe / Linear):
+ * - Warm Travertine Daylight (`:root`, `[data-theme="travertine"]` — default for ERP :4100, Staff PWA :4102, Guest SuperApp :4103)
+ * - Dusk Charcoal (`[data-theme="dusk"]`, `[data-theme="obsidian"]` — Touch POS & KDS :4101)
  */
 
 export const HOSPITALITY_DESIGN_SYSTEM_CSS = `
 /* ==========================================================================
-   1. NEON HOSPITALITY DESIGN SYSTEM — SURFACE, TYPOGRAPHY & SEMANTIC TOKENS
+   1. THERMAL ATELIER DESIGN SYSTEM — SURFACE, TYPOGRAPHY & SEMANTIC TOKENS
    ========================================================================== */
 :root,
-[data-theme="obsidian"] {
-  /* 1. Neutral Canvas & Elevation Surfaces (NO saturated navy-blue soup) */
-  --bg-canvas:         #090B0F;  /* App backdrop / outer shell */
-  --surface-1:         #11141B;  /* Primary cards, panels, sidebar, topbar */
-  --surface-2:         #171B24;  /* Nested sections, table headers, input wells */
-  --surface-3:         #1E2430;  /* Hover rows, active pills, elevated popovers */
-  --surface-overlay:   #151922;  /* Modals, drawers, command palette */
+[data-theme="travertine"] {
+  /* 1. Warm Travertine Daylight Surface Hierarchy (Max 1 elevation layer) */
+  --bg-canvas:         #F7F5F0;  /* Warm limestone / travertine page backdrop */
+  --bg-surface:        #FFFFFF;  /* Crisp hospitality cards, ledger sheets, room timelines */
+  --bg-subtle:         #EFECE5;  /* Table headers, well backgrounds, segmented tracks */
+  --surface-1:         #FFFFFF;
+  --surface-2:         #EFECE5;
+  --surface-3:         #E6E0D5;
+  --surface-overlay:   #FFFFFF;
 
-  /* 2. Hairline Borders & Specular Highlights */
-  --border-hairline:   rgba(255, 255, 255, 0.065);
-  --border-subtle:     rgba(255, 255, 255, 0.11);
-  --border-default:    rgba(255, 255, 255, 0.085);
-  --border-strong:     rgba(255, 255, 255, 0.18);
-  --border-focus:      #2DD4BF;
-  --highlight-top:     inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  /* 2. Quiet Hairline Borders (1px solid, replacing nested boxes) */
+  --border-hairline:   #E6E0D5;
+  --border-subtle:     #DDD6C8;
+  --border-default:    #E6E0D5;
+  --border-strong:     #C9BFAE;
+  --border-focus:      #1E4D45;
+  --highlight-top:     none;
 
-  /* 3. Elevation Shadows */
-  --shadow-card:       0 1px 2px rgba(0, 0, 0, 0.35), var(--highlight-top);
-  --shadow-elevated:   0 12px 32px -8px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--border-subtle), var(--highlight-top);
-  --shadow-focus-ring: 0 0 0 2px #090B0F, 0 0 0 4px rgba(45, 212, 191, 0.55);
+  /* 3. Whisper-Soft Editorial Elevation */
+  --shadow-card:       0 1px 2px rgba(28, 26, 23, 0.04);
+  --shadow-elevated:   0 14px 36px -10px rgba(28, 26, 23, 0.14), 0 0 0 1px #E6E0D5;
+  --shadow-focus-ring: 0 0 0 2px #FFFFFF, 0 0 0 4px rgba(30, 77, 69, 0.35);
 
-  /* 4. Typography Colors */
-  --text-primary:      #F3F5F8;
-  --text-secondary:    #9CA5B4;
-  --text-muted:        #687385;
-  --text-dim:          #525C6E;
-  --text-inverse:      #090B0F;
-  --tx-on-primary:     #090B0F;
+  /* 4. Warm Charcoal Ink Hierarchy */
+  --text-primary:      #1C1A17;  /* Deep warm charcoal for headings & figures */
+  --text-secondary:    #635D53;  /* Subtitles, metadata, table labels */
+  --text-muted:        #91897D;  /* Helper hints, placeholders, inactive icons */
+  --text-dim:          #A69E92;
+  --text-inverse:      #FFFFFF;
+  --tx-on-primary:     #FFFFFF;
 
-  /* 5. Brand & Luminous Operational Accents */
-  --accent-primary:    #2DD4BF;  /* Thermal Mineral Teal (primary operational CTA) */
-  --accent-primary-hv: #14B8A6;
-  --accent-primary-hover: #14B8A6;
-  --accent-primary-bg: rgba(45, 212, 191, 0.12);
-  --accent-primary-bd: rgba(45, 212, 191, 0.28);
-  --accent-glow:       0 0 20px rgba(45, 212, 191, 0.22);
+  /* 5. Brand & Mineral Hospitality Accents */
+  --accent-cypress:    #1E4D45;  /* Deep thermal cypress green for primary CTAs & active nav */
+  --accent-bronze:     #9A6B3B;  /* Brushed bronze for VIP tiers, Devremülk deeds & executive cues */
+  --accent-primary:    #1E4D45;
+  --accent-primary-hv: #163C35;
+  --accent-primary-hover: #163C35;
+  --accent-primary-bg: rgba(30, 77, 69, 0.08);
+  --accent-primary-bd: rgba(30, 77, 69, 0.22);
+  --accent-glow:       none;
 
-  --accent-cobalt:     #3B82F6;  /* Selection / active route / booking block */
-  --accent-cobalt-bg:  rgba(59, 130, 246, 0.14);
+  --accent-cobalt:     #9A6B3B;
+  --accent-cobalt-bg:  rgba(154, 107, 59, 0.10);
 
-  /* 6. Semantic Status Colors (Reserved ONLY for real state indicators) */
-  --status-ok:         #22C55E;
-  --status-ok-text:    #4ADE80;
-  --status-ok-fg:      #4ADE80;
-  --status-ok-bg:      rgba(34, 197, 94, 0.12);
+  /* 6. Soft Daylight Semantic Status Pills */
+  --status-ready-bg:   #E6F0EC;
+  --status-ready-text: #1B5E43;
+  --status-ok:         #1B5E43;
+  --status-ok-text:    #1B5E43;
+  --status-ok-fg:      #1B5E43;
+  --status-ok-bg:      #E6F0EC;
 
-  --status-warn:       #F59E0B;
-  --status-warn-text:  #FBBF24;
-  --status-warn-fg:    #FBBF24;
-  --status-warn-bg:    rgba(245, 158, 11, 0.12);
+  --status-warm-bg:    #FBF3E4;
+  --status-warm-text:  #8A5A19;
+  --status-warn:       #8A5A19;
+  --status-warn-text:  #8A5A19;
+  --status-warn-fg:    #8A5A19;
+  --status-warn-bg:    #FBF3E4;
 
-  --status-danger:     #F43F5E;
-  --status-danger-bg:  rgba(244, 63, 94, 0.12);
-  --status-crit:       #F43F5E;
-  --status-crit-text:  #FB7185;
-  --status-crit-fg:    #FB7185;
-  --status-crit-bg:    rgba(244, 63, 94, 0.12);
+  --status-alert-bg:   #FAEAE8;
+  --status-alert-text: #9E332B;
+  --status-danger:     #9E332B;
+  --status-danger-bg:  #FAEAE8;
+  --status-crit:       #9E332B;
+  --status-crit-text:  #9E332B;
+  --status-crit-fg:    #9E332B;
+  --status-crit-bg:    #FAEAE8;
 
-  --status-info:       #38BDF8;
-  --status-info-text:  #7DD3FC;
-  --status-info-fg:    #7DD3FC;
-  --status-info-bg:    rgba(56, 189, 248, 0.12);
+  --status-info:       #1E4D45;
+  --status-info-text:  #1E4D45;
+  --status-info-fg:    #1E4D45;
+  --status-info-bg:    #E6F0EC;
 
-  /* Font Families */
+  /* 7. Typography — Editorial Serif + Crisp Operational UI Sans + Strictly Scoped Mono */
+  --font-serif:   'Newsreader', 'Georgia', 'Times New Roman', serif;
   --font-sans:    'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
-  --font-display: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  --font-display: 'Newsreader', 'Georgia', 'Times New Roman', serif;
   --font-mono:    'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
 
   /* Type Scale */
   --text-kpi:      clamp(1.375rem, 1.8vw, 1.75rem);
-  --text-h1:       1.25rem;
-  --text-h2:       0.9375rem;
+  --text-h1:       1.5rem;
+  --text-h2:       1rem;
   --text-body:     0.875rem;
   --text-ui:       0.8125rem;
   --text-label:    0.75rem;
-  --text-micro:    0.6875rem;
+  --text-micro:    0.75rem;
 
   /* Spacing & Density Rhythm */
   --space-1: 4px;
@@ -100,14 +111,14 @@ export const HOSPITALITY_DESIGN_SYSTEM_CSS = `
   --radius-sm:   6px;
   --radius-md:   10px;
   --radius-lg:   14px;
-  --radius-xl:   14px;
+  --radius-xl:   16px;
   --radius-full: 9999px;
 
   /* Target Ergonomics */
   --touch-min:   44px;
-  --erp-row-h:   40px;
+  --erp-row-h:   42px;
 
-  /* Legacy Variable Aliases Remapped Cleanly to Neutral Obsidian Hierarchy */
+  /* Legacy Variable Aliases Remapped Cleanly to Warm Travertine Daylight */
   --nv-canvas: var(--bg-canvas);
   --navy-950: var(--bg-canvas);
   --nv-bg: var(--bg-canvas);
@@ -120,18 +131,18 @@ export const HOSPITALITY_DESIGN_SYSTEM_CSS = `
   --navy-750: var(--surface-3);
   --nv-selected: var(--surface-3);
   --navy-700: var(--surface-3);
-  --nv-overlay: rgba(5, 7, 10, 0.78);
+  --nv-overlay: rgba(28, 26, 23, 0.42);
 
   --ln-subtle: var(--border-hairline);
   --ln-default: var(--border-subtle);
   --ln-strong: var(--border-strong);
-  --ln-focus: var(--accent-primary);
+  --ln-focus: var(--accent-cypress);
 
   --navy-700-btn: var(--surface-2);
-  --navy-600: var(--accent-primary);
+  --navy-600: var(--accent-cypress);
   --navy-500: var(--accent-primary-hv);
-  --navy-400: var(--accent-cobalt);
-  --navy-300: #7DD3FC;
+  --navy-400: var(--accent-cypress);
+  --navy-300: var(--accent-cypress);
   --navy-100: var(--text-primary);
 
   --tx-1: var(--text-primary);
@@ -141,92 +152,105 @@ export const HOSPITALITY_DESIGN_SYSTEM_CSS = `
 
   --bg-obsidian: var(--bg-canvas);
   --bg-primary: var(--bg-canvas);
-  --bg-surface: var(--surface-1);
   --bg-elevated: var(--surface-2);
-  --bg-glass: rgba(17, 20, 27, 0.92);
+  --bg-glass: rgba(255, 255, 255, 0.94);
   --bg-card: var(--surface-1);
-  --bg-card-hover: var(--surface-3);
+  --bg-card-hover: var(--surface-2);
 
-  --accent-sky: var(--accent-cobalt);
-  --accent-sky-bright: var(--status-info);
-  --accent-indigo: var(--accent-cobalt);
-  --accent-indigo-bright: var(--status-info);
+  --accent-sky: var(--accent-cypress);
+  --accent-sky-bright: var(--accent-cypress);
+  --accent-indigo: var(--accent-cypress);
+  --accent-indigo-bright: var(--accent-cypress);
   --accent-emerald: var(--status-ok);
   --accent-emerald-bright: var(--status-ok-text);
-  --accent-teal: var(--accent-primary);
-  --accent-teal-bright: var(--accent-primary);
-  --accent-gold: var(--status-warn);
-  --accent-gold-bright: var(--status-warn-text);
+  --accent-teal: var(--accent-cypress);
+  --accent-teal-bright: var(--accent-cypress);
+  --accent-gold: var(--accent-bronze);
+  --accent-gold-bright: var(--accent-bronze);
   --accent-rose: var(--status-danger);
   --accent-rose-bright: var(--status-crit-text);
-  --accent-violet: var(--accent-cobalt);
-  --accent-violet-bright: var(--status-info);
+  --accent-violet: var(--accent-bronze);
+  --accent-violet-bright: var(--accent-bronze);
 
   --shadow-sm: var(--shadow-card);
   --shadow-md: var(--shadow-card);
   --shadow-lg: var(--shadow-elevated);
   --shadow-xl: var(--shadow-elevated);
   --shadow-glow-gold: none;
-  --shadow-glow-teal: var(--accent-glow);
+  --shadow-glow-teal: none;
   --shadow-glow-emerald: none;
 
-  color-scheme: dark;
+  color-scheme: light;
 }
 
-/* Guest SuperApp Default & Optional Resort Daylight Theme */
-[data-theme="travertine"] {
-  --bg-canvas:         #F6F4EF;  /* Warm limestone backdrop */
-  --surface-1:         #FFFFFF;  /* Crisp hospitality card surface */
-  --surface-2:         #EFECE4;  /* Soft sand inset containers / input wells */
-  --surface-3:         #E6E1D6;  /* Hover / pressed state */
-  --surface-overlay:   #FFFFFF;
+/* Secondary Theme: Dusk Charcoal (Dimly Lit Restaurant POS & KDS Terminals :4101) */
+[data-theme="dusk"],
+[data-theme="obsidian"] {
+  --bg-canvas:         #161513;  /* Warm matte obsidian, never cold blue */
+  --bg-surface:        #1F1D1A;  /* Elevated tactile card */
+  --bg-subtle:         #272420;  /* Recessed track / table header */
+  --surface-1:         #1F1D1A;
+  --surface-2:         #272420;
+  --surface-3:         #312D28;
+  --surface-overlay:   #1F1D1A;
 
-  --border-hairline:   rgba(20, 24, 31, 0.07);
-  --border-subtle:     rgba(20, 24, 31, 0.12);
-  --border-default:    rgba(20, 24, 31, 0.10);
-  --border-strong:     rgba(20, 24, 31, 0.22);
-  --border-focus:      #0F766E;
-  --highlight-top:     inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --border-hairline:   #2F2B25;
+  --border-subtle:     #3A352E;
+  --border-default:    #2F2B25;
+  --border-strong:     #4D463D;
+  --border-focus:      #5DA38E;
+  --highlight-top:     none;
 
-  --shadow-card:       0 1px 3px rgba(20, 24, 31, 0.05), 0 4px 14px -4px rgba(20, 24, 31, 0.04);
-  --shadow-elevated:   0 18px 40px -12px rgba(20, 24, 31, 0.16), 0 0 0 1px var(--border-hairline);
-  --shadow-focus-ring: 0 0 0 2px #FFFFFF, 0 0 0 4px rgba(15, 118, 110, 0.4);
+  --shadow-card:       0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-elevated:   0 14px 36px -10px rgba(0, 0, 0, 0.55), 0 0 0 1px #2F2B25;
+  --shadow-focus-ring: 0 0 0 2px #161513, 0 0 0 4px rgba(93, 163, 142, 0.45);
 
-  --text-primary:      #14181F;
-  --text-secondary:    #525B68;
-  --text-muted:        #7C8594;
-  --text-dim:          #949CA9;
-  --text-inverse:      #FFFFFF;
-  --tx-on-primary:     #FFFFFF;
+  --text-primary:      #F3EFE7;
+  --text-secondary:    #B4ACA0;
+  --text-muted:        #847C70;
+  --text-dim:          #6E675C;
+  --text-inverse:      #161513;
+  --tx-on-primary:     #161513;
 
-  --accent-primary:    #0F766E;  /* Deep Thermal Emerald */
-  --accent-primary-hv: #0D5E58;
-  --accent-primary-hover: #0D5E58;
-  --accent-primary-bg: rgba(15, 118, 110, 0.09);
-  --accent-primary-bd: rgba(15, 118, 110, 0.24);
-  --accent-glow:       0 8px 20px -6px rgba(15, 118, 110, 0.28);
+  --accent-cypress:    #5DA38E;  /* Muted sage-jade */
+  --accent-bronze:     #C4935E;
+  --accent-primary:    #5DA38E;
+  --accent-primary-hv: #4D8F7B;
+  --accent-primary-hover: #4D8F7B;
+  --accent-primary-bg: rgba(93, 163, 142, 0.14);
+  --accent-primary-bd: rgba(93, 163, 142, 0.30);
+  --accent-glow:       none;
 
-  --accent-cobalt:     #B45309;  /* Burnished Thermal Copper/Gold for VIP & Tapu */
-  --accent-cobalt-bg:  rgba(180, 83, 9, 0.09);
+  --accent-cobalt:     #C4935E;
+  --accent-cobalt-bg:  rgba(196, 147, 94, 0.14);
 
-  --status-ok:         #15803D;
-  --status-ok-text:    #15803D;
-  --status-ok-fg:      #15803D;
-  --status-ok-bg:      rgba(21, 128, 61, 0.10);
-  --status-warn:       #B45309;
-  --status-warn-text:  #B45309;
-  --status-warn-fg:    #B45309;
-  --status-warn-bg:    rgba(180, 83, 9, 0.10);
-  --status-danger:     #BE123C;
-  --status-danger-bg:  rgba(190, 18, 60, 0.09);
-  --status-crit:       #BE123C;
-  --status-crit-text:  #BE123C;
-  --status-crit-fg:    #BE123C;
-  --status-crit-bg:    rgba(190, 18, 60, 0.09);
-  --status-info:       #0369A1;
-  --status-info-text:  #0369A1;
-  --status-info-fg:    #0369A1;
-  --status-info-bg:    rgba(3, 105, 161, 0.09);
+  --status-ready-bg:   rgba(93, 163, 142, 0.14);
+  --status-ready-text: #86C5B2;
+  --status-ok:         #5DA38E;
+  --status-ok-text:    #86C5B2;
+  --status-ok-fg:      #86C5B2;
+  --status-ok-bg:      rgba(93, 163, 142, 0.14);
+
+  --status-warm-bg:    rgba(212, 161, 94, 0.14);
+  --status-warm-text:  #E2B87D;
+  --status-warn:       #D4A15E;
+  --status-warn-text:  #E2B87D;
+  --status-warn-fg:    #E2B87D;
+  --status-warn-bg:    rgba(212, 161, 94, 0.14);
+
+  --status-alert-bg:   rgba(212, 106, 98, 0.14);
+  --status-alert-text: #E58C85;
+  --status-danger:     #D46A62;
+  --status-danger-bg:  rgba(212, 106, 98, 0.14);
+  --status-crit:       #D46A62;
+  --status-crit-text:  #E58C85;
+  --status-crit-fg:    #E58C85;
+  --status-crit-bg:    rgba(212, 106, 98, 0.14);
+
+  --status-info:       #5DA38E;
+  --status-info-text:  #86C5B2;
+  --status-info-fg:    #86C5B2;
+  --status-info-bg:    rgba(93, 163, 142, 0.14);
 
   --nv-canvas: var(--bg-canvas);
   --navy-950: var(--bg-canvas);
@@ -240,7 +264,7 @@ export const HOSPITALITY_DESIGN_SYSTEM_CSS = `
   --navy-750: var(--surface-3);
   --nv-selected: var(--surface-3);
   --navy-700: var(--surface-3);
-  --nv-overlay: rgba(20, 24, 31, 0.45);
+  --nv-overlay: rgba(10, 9, 8, 0.72);
 
   --ln-subtle: var(--border-hairline);
   --ln-default: var(--border-subtle);
@@ -251,7 +275,7 @@ export const HOSPITALITY_DESIGN_SYSTEM_CSS = `
   --navy-600: var(--accent-primary);
   --navy-500: var(--accent-primary-hv);
   --navy-400: var(--accent-primary);
-  --navy-300: var(--accent-primary);
+  --navy-300: var(--status-ok-text);
   --navy-100: var(--text-primary);
 
   --tx-1: var(--text-primary);
@@ -261,13 +285,12 @@ export const HOSPITALITY_DESIGN_SYSTEM_CSS = `
 
   --bg-obsidian: var(--bg-canvas);
   --bg-primary: var(--bg-canvas);
-  --bg-surface: var(--surface-1);
   --bg-elevated: var(--surface-2);
-  --bg-glass: rgba(255, 255, 255, 0.94);
+  --bg-glass: rgba(31, 29, 26, 0.94);
   --bg-card: var(--surface-1);
-  --bg-card-hover: var(--surface-3);
+  --bg-card-hover: var(--surface-2);
 
-  color-scheme: light;
+  color-scheme: dark;
 }
 
 *, *::before, *::after {
@@ -5013,6 +5036,547 @@ body[data-theme="travertine"] {
   .neon-guest-key-card {
     padding: 18px;
   }
+}
+
+/* ============================================================================
+   THERMAL ATELIER — EDITORIAL MINIMALIST LUXURY OVERRIDES & VISUAL COMPONENTS
+   (Zero neon strips, zero Russian-doll box nesting, single 56px editorial bar,
+    Editorial Serif hospitality headlines, tabular UI sans, 3-pane Dusk POS)
+   ============================================================================ */
+
+/* Editorial Display Serif reserved for welcoming hospitality headlines */
+.editorial-serif,
+.atelier-serif-heading {
+  font-family: var(--font-serif) !important;
+  font-weight: 400 !important;
+  letter-spacing: -0.02em !important;
+  line-height: 1.18 !important;
+  color: var(--text-primary);
+}
+
+/* Tabular figures in crisp UI sans (Stripe invoice discipline — never raw monospace for currency) */
+.tabular-nums,
+.num-col,
+td.num-col,
+th.num-col,
+.neon-kpi-value,
+.kpi-value,
+.metric-value {
+  font-family: var(--font-sans) !important;
+  font-variant-numeric: tabular-nums !important;
+}
+
+/* Strict Monospace Rule: ONLY short reference codes */
+.ref-code,
+.pnr-code,
+.ticket-code,
+.neon-page-code {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+/* Eliminate ALL legacy neon glow and colored card top-border accent strips */
+.card,
+.v2-card,
+.v2-kpi-card,
+.neon-kpi-card,
+.superapp-card,
+.turnover-card,
+.pos-live-check-card,
+.kpi-card,
+.metric-card,
+.pms-card,
+.exec-card,
+.panel-card {
+  background: var(--bg-surface) !important;
+  border: 1px solid var(--border-hairline) !important;
+  border-top: 1px solid var(--border-hairline) !important;
+  box-shadow: var(--shadow-card) !important;
+  border-radius: var(--radius-md);
+}
+
+/* Max 1 card elevation layer: flatten nested Russian-doll cards inside cards */
+.card .card,
+.superapp-card .superapp-card,
+.v2-card .v2-card,
+.pms-screen-container .card .card {
+  background: var(--bg-subtle) !important;
+  box-shadow: none !important;
+  border-color: var(--border-hairline) !important;
+}
+
+/* Single 56px Editorial Topbar */
+.neon-topbar {
+  height: 56px !important;
+  min-height: 56px !important;
+  background: var(--bg-surface) !important;
+  border-bottom: 1px solid var(--border-hairline) !important;
+  padding: 0 20px !important;
+  box-shadow: none !important;
+}
+
+.neon-brand-mark {
+  font-family: var(--font-serif) !important;
+  font-size: 18px !important;
+  font-weight: 500 !important;
+  letter-spacing: -0.015em !important;
+  color: var(--text-primary) !important;
+}
+
+.neon-brand-dot {
+  background: var(--accent-cypress) !important;
+  box-shadow: none !important;
+}
+
+.neon-app-switcher {
+  background: var(--bg-subtle) !important;
+  border: 1px solid var(--border-hairline) !important;
+  border-radius: var(--radius-full) !important;
+  padding: 3px !important;
+}
+
+.neon-app-switcher a {
+  border-radius: var(--radius-full) !important;
+  color: var(--text-secondary) !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  padding: 5px 12px !important;
+}
+
+.neon-app-switcher a.active {
+  background: var(--accent-cypress) !important;
+  color: #FFFFFF !important;
+  font-weight: 600 !important;
+}
+
+.neon-cmd-trigger {
+  background: var(--bg-subtle) !important;
+  border: 1px solid var(--border-hairline) !important;
+  border-radius: var(--radius-full) !important;
+  height: 36px !important;
+}
+
+.neon-cmd-trigger:focus-within {
+  background: var(--bg-surface) !important;
+  border-color: var(--accent-cypress) !important;
+}
+
+/* Single Primary CTA Rule (#1E4D45 Cypress in Travertine, #5DA38E Sage in Dusk) */
+.neon-btn-primary,
+.btn-primary,
+.submit-rpc-btn,
+.drawer-sheet-submit-btn {
+  background: var(--accent-cypress) !important;
+  border: 1px solid var(--accent-cypress) !important;
+  color: var(--tx-on-primary) !important;
+  box-shadow: none !important;
+  font-weight: 500 !important;
+  border-radius: var(--radius-sm) !important;
+}
+.neon-btn-primary:hover,
+.btn-primary:hover,
+.submit-rpc-btn:hover,
+.drawer-sheet-submit-btn:hover {
+  background: var(--accent-primary-hv) !important;
+  border-color: var(--accent-primary-hv) !important;
+}
+
+/* Quiet Secondary & Row Buttons */
+.neon-row-btn,
+.btn-secondary {
+  background: var(--bg-surface) !important;
+  border: 1px solid var(--border-hairline) !important;
+  color: var(--text-primary) !important;
+  box-shadow: none !important;
+}
+.neon-row-btn:hover,
+.btn-secondary:hover {
+  background: var(--bg-subtle) !important;
+  border-color: var(--border-strong) !important;
+}
+
+/* Soft Daylight Status Pills */
+.atelier-pill,
+.status-badge,
+.neon-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: var(--radius-full);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  border: none;
+}
+.atelier-pill--ready { background: var(--status-ready-bg); color: var(--status-ready-text); }
+.atelier-pill--warm  { background: var(--status-warm-bg);  color: var(--status-warm-text); }
+.atelier-pill--alert { background: var(--status-alert-bg); color: var(--status-alert-text); }
+.atelier-pill--bronze { background: rgba(154, 107, 59, 0.12); color: var(--accent-bronze); }
+.atelier-pill--neutral { background: var(--bg-subtle); color: var(--text-secondary); }
+
+/* Editorial Page Header */
+.neon-page-header {
+  padding: 8px 0 16px !important;
+  margin-bottom: 18px !important;
+  border-bottom: 1px solid var(--border-hairline) !important;
+}
+.neon-page-title {
+  font-family: var(--font-serif) !important;
+  font-size: 26px !important;
+  font-weight: 400 !important;
+  letter-spacing: -0.02em !important;
+  color: var(--text-primary) !important;
+}
+
+/* Mobile 4-item Bottom Navigation Bar for ERP + Staff + Guest */
+.atelier-erp-bottom-nav {
+  display: none;
+}
+@media (max-width: 1023px) {
+  .neon-topbar {
+    height: 48px !important;
+    min-height: 48px !important;
+    padding: 0 12px !important;
+  }
+  .atelier-erp-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 88;
+    height: 58px;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background: var(--bg-surface);
+    border-top: 1px solid var(--border-hairline);
+  }
+  .atelier-erp-bottom-nav a {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 500;
+    text-decoration: none;
+  }
+  .atelier-erp-bottom-nav a.active {
+    color: var(--accent-cypress);
+    font-weight: 600;
+  }
+  .viewport-canvas {
+    padding-bottom: 76px !important;
+  }
+}
+
+/* ============================================================================
+   POS & KDS (:4101) — 3-PANE DUSK CHARCOAL HOSPITALITY TERMINAL
+   Left (24%): Floor Plan / Tables | Center (46%): Tactile Menu | Right (30%): Check
+   ============================================================================ */
+.atelier-pos-3pane {
+  display: grid;
+  grid-template-columns: 24% minmax(0, 1fr) 31%;
+  gap: 16px;
+  align-items: start;
+  width: 100%;
+}
+.atelier-pos-pane {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  min-width: 0;
+}
+.atelier-pos-floor-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.atelier-pos-table-tile {
+  padding: 11px 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text-primary);
+  text-decoration: none;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+.atelier-pos-table-tile:hover,
+.atelier-pos-table-tile.is-active {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary-bg);
+}
+.atelier-pos-menu-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.atelier-pos-dish-tile {
+  min-height: 92px;
+  padding: 12px 14px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text-primary);
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+.atelier-pos-dish-tile:hover {
+  border-color: var(--accent-primary);
+  background: var(--surface-3);
+}
+.atelier-pos-mobile-tabs {
+  display: none;
+}
+
+@media (max-width: 1100px) {
+  .atelier-pos-3pane {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .atelier-pos-menu-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .atelier-pos-mobile-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    padding: 4px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-md);
+    margin-bottom: 12px;
+  }
+  .atelier-pos-mobile-tab {
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    border: none;
+    color: var(--text-secondary);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    text-align: center;
+  }
+  .atelier-pos-mobile-tab.is-active {
+    background: var(--accent-primary);
+    color: var(--tx-on-primary);
+    font-weight: 600;
+  }
+  .atelier-pos-3pane[data-mobile-tab="tables"] [data-pos-pane="menu"],
+  .atelier-pos-3pane[data-mobile-tab="tables"] [data-pos-pane="check"],
+  .atelier-pos-3pane[data-mobile-tab="menu"] [data-pos-pane="tables"],
+  .atelier-pos-3pane[data-mobile-tab="menu"] [data-pos-pane="check"],
+  .atelier-pos-3pane[data-mobile-tab="check"] [data-pos-pane="tables"],
+  .atelier-pos-3pane[data-mobile-tab="check"] [data-pos-pane="menu"] {
+    display: none;
+  }
+}
+
+/* ============================================================================
+   THERMAL SPA 5D GANTT & SANITIZATION BUFFER HATCHING + TAPE CHART RACK
+   ============================================================================ */
+.atelier-sanitization-hatch {
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(154, 107, 59, 0.12),
+    rgba(154, 107, 59, 0.12) 5px,
+    rgba(239, 236, 229, 0.65) 5px,
+    rgba(239, 236, 229, 0.65) 10px
+  );
+  border: 1px dashed rgba(154, 107, 59, 0.45);
+  color: var(--accent-bronze);
+}
+
+.atelier-stay-bar {
+  background: var(--accent-cypress);
+  color: #FFFFFF;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.atelier-stay-bar--bronze {
+  background: var(--accent-bronze);
+}
+
+/* ============================================================================
+   GUEST SUPERAPP — APPLE-WALLET DIGITAL KEY CARD & 4-TILE CONCIERGE GRID
+   ============================================================================ */
+.atelier-wallet-key {
+  background: linear-gradient(155deg, #1E4D45 0%, #153832 100%);
+  color: #F7F5F0;
+  border-radius: 16px;
+  padding: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.atelier-wallet-key .atelier-unlock-cta {
+  width: 100%;
+  min-height: 52px;
+  border-radius: 10px;
+  background: #F7F5F0;
+  color: #1C1A17;
+  border: none;
+  font-family: var(--font-sans);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  transition: background-color 0.15s ease;
+}
+.atelier-wallet-key .atelier-unlock-cta:hover {
+  background: #FFFFFF;
+}
+.atelier-concierge-4grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 600px) {
+  .atelier-concierge-4grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ============================================================================
+   WARM TRAVERTINE DAYLIGHT — AUTOMATIC LEGACY DARK-UTILITY REMAPPING
+   Ensures all 192 ERP screens, 32 reports, Staff PWA & Guest SuperApp views
+   render cleanly on #F7F5F0 canvas + #FFFFFF linen cards with #1C1A17 ink.
+   ============================================================================ */
+[data-theme="travertine"] .bg-slate-950,
+[data-theme="travertine"] .bg-gray-950,
+[data-theme="travertine"] .bg-zinc-950 {
+  background-color: var(--bg-canvas) !important;
+  color: var(--text-primary) !important;
+}
+[data-theme="travertine"] .bg-slate-900,
+[data-theme="travertine"] .bg-gray-900,
+[data-theme="travertine"] .bg-zinc-900,
+[data-theme="travertine"] .bg-slate-900\/80,
+[data-theme="travertine"] .bg-slate-900\/90 {
+  background-color: var(--bg-surface) !important;
+  color: var(--text-primary) !important;
+}
+[data-theme="travertine"] .bg-slate-800,
+[data-theme="travertine"] .bg-gray-800,
+[data-theme="travertine"] .bg-zinc-800,
+[data-theme="travertine"] .bg-slate-800\/50,
+[data-theme="travertine"] .bg-slate-800\/60,
+[data-theme="travertine"] .bg-slate-800\/80 {
+  background-color: var(--bg-subtle) !important;
+  color: var(--text-primary) !important;
+}
+[data-theme="travertine"] .bg-slate-700,
+[data-theme="travertine"] .bg-gray-700 {
+  background-color: var(--surface-3) !important;
+  color: var(--text-primary) !important;
+}
+[data-theme="travertine"] .border-slate-800,
+[data-theme="travertine"] .border-slate-700,
+[data-theme="travertine"] .border-slate-600,
+[data-theme="travertine"] .border-gray-800,
+[data-theme="travertine"] .border-gray-700 {
+  border-color: var(--border-hairline) !important;
+}
+[data-theme="travertine"] .text-slate-100,
+[data-theme="travertine"] .text-slate-50,
+[data-theme="travertine"] .text-gray-100,
+[data-theme="travertine"] .text-slate-200,
+[data-theme="travertine"] .text-gray-200 {
+  color: var(--text-primary) !important;
+}
+[data-theme="travertine"] .text-slate-300,
+[data-theme="travertine"] .text-gray-300 {
+  color: var(--text-secondary) !important;
+}
+[data-theme="travertine"] .text-slate-400,
+[data-theme="travertine"] .text-slate-500,
+[data-theme="travertine"] .text-gray-400 {
+  color: var(--text-muted) !important;
+}
+[data-theme="travertine"] .text-emerald-400,
+[data-theme="travertine"] .text-emerald-300,
+[data-theme="travertine"] .text-teal-400,
+[data-theme="travertine"] .text-cyan-400,
+[data-theme="travertine"] .text-sky-400 {
+  color: var(--accent-cypress) !important;
+}
+[data-theme="travertine"] .text-amber-400,
+[data-theme="travertine"] .text-amber-300,
+[data-theme="travertine"] .text-yellow-400,
+[data-theme="travertine"] .text-orange-400 {
+  color: var(--accent-bronze) !important;
+}
+[data-theme="travertine"] .text-rose-400,
+[data-theme="travertine"] .text-red-400 {
+  color: var(--status-alert-text) !important;
+}
+[data-theme="travertine"] .bg-emerald-950,
+[data-theme="travertine"] .bg-teal-950,
+[data-theme="travertine"] .bg-emerald-900\/40 {
+  background-color: var(--status-ready-bg) !important;
+  color: var(--status-ready-text) !important;
+}
+[data-theme="travertine"] .bg-amber-950,
+[data-theme="travertine"] .bg-amber-900\/40,
+[data-theme="travertine"] .bg-orange-950 {
+  background-color: var(--status-warm-bg) !important;
+  color: var(--status-warm-text) !important;
+}
+[data-theme="travertine"] .bg-rose-950,
+[data-theme="travertine"] .bg-red-950,
+[data-theme="travertine"] .bg-rose-900\/40 {
+  background-color: var(--status-alert-bg) !important;
+  color: var(--status-alert-text) !important;
+}
+[data-theme="travertine"] .v2-hero,
+[data-theme="travertine"] .v2-panel,
+[data-theme="travertine"] .v2-kpi-card {
+  background: var(--bg-surface) !important;
+  border: 1px solid var(--border-hairline) !important;
+  border-top: 1px solid var(--border-hairline) !important;
+  color: var(--text-primary) !important;
+  box-shadow: var(--shadow-card) !important;
+}
+[data-theme="travertine"] .v2-hero-title,
+[data-theme="travertine"] .v2-panel-title,
+[data-theme="travertine"] .v2-kpi-value {
+  color: var(--text-primary) !important;
+}
+[data-theme="travertine"] .v2-hero-subtitle,
+[data-theme="travertine"] .v2-panel-desc,
+[data-theme="travertine"] .v2-kpi-label,
+[data-theme="travertine"] .v2-kpi-meta {
+  color: var(--text-secondary) !important;
+}
+[data-theme="travertine"] .v2-code-pill {
+  background: var(--bg-subtle) !important;
+  border: 1px solid var(--border-hairline) !important;
+  color: var(--accent-cypress) !important;
 }
 `;
 

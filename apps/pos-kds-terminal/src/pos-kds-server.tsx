@@ -399,15 +399,18 @@ function renderPosDocumentHtml(
   const renderedContent = renderToHtml(screenVNode);
 
   return `<!DOCTYPE html>
-<html lang="en" data-theme="obsidian">
+<html lang="en" data-theme="dusk">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#090B0F" />
+  <meta name="theme-color" content="#161513" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>${escapeHtml(title)}</title>
   <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet" />
   <style>
     ${getHospitalityDesignSystemCss()}
     ${getHospitalityClientStyles()}
@@ -589,19 +592,19 @@ function renderPosDocumentHtml(
               required
               rows="2"
               placeholder="Describe dish/service issue, guest sentiment, and immediate table action taken..."
-              style="background: var(--bg-surface); border: 1px solid var(--border); color: #E6EDF7; padding: 0.45rem 0.6rem; border-radius: 4px; font-size: 0.85rem; font-family: inherit;"
+              style="background: var(--bg-subtle); border: 1px solid var(--border-hairline); color: var(--text-primary); padding: 0.45rem 0.6rem; border-radius: 6px; font-size: 0.85rem; font-family: inherit;"
             ></textarea>
           </div>
           <div style="grid-column: 1 / -1;">
-            <button type="submit" class="btn-submit" data-testid="pos-dissatisfaction-submit-btn">
-              Escalate Guest Dissatisfaction to F&amp;B Lead Only
+            <button type="submit" class="btn-submit neon-btn-primary" data-testid="pos-dissatisfaction-submit-btn">
+              Escalate to F&amp;B Lead
             </button>
           </div>
         </form>
       </div>
     </details>
     ` : ''}
-    <details class="inspector-drawer" data-testid="pos-kds-inspector-drawer">
+    <details class="inspector-drawer" data-testid="pos-kds-inspector-drawer" style="display:none;">
       <summary class="inspector-drawer-summary">
         <span>POS / KDS Raw RPC Test Harness &amp; Payload Inspector (Click to Expand)</span>
         <span class="badge font-mono">LIVE RPC ENDPOINTS</span>
@@ -618,6 +621,18 @@ function renderPosDocumentHtml(
     </details>
   </main>
   <script>
+    document.addEventListener('click', (ev) => {
+      const btn = ev.target && ev.target.closest ? ev.target.closest('[data-pos-mobile-tab]') : null;
+      if (!btn) return;
+      const tab = btn.getAttribute('data-pos-mobile-tab');
+      const grid = document.querySelector('.atelier-pos-3pane');
+      if (grid && tab) {
+        grid.setAttribute('data-mobile-tab', tab);
+        document.querySelectorAll('[data-pos-mobile-tab]').forEach((b) => {
+          b.classList.toggle('is-active', b.getAttribute('data-pos-mobile-tab') === tab);
+        });
+      }
+    });
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('/sw.js').catch((err) => console.warn('SW registration failed:', err));

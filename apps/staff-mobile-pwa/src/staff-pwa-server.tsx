@@ -603,15 +603,18 @@ function renderStaffDocumentHtml(
   const clientScriptTag = renderHospitalityClientScriptTag('staff-mobile');
 
   return `<!DOCTYPE html>
-<html lang="en" data-theme="obsidian">
+<html lang="en" data-theme="travertine">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#090B0F" />
+  <meta name="theme-color" content="#F7F5F0" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <title>${escapeHtml(title)}</title>
   <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet" />
   <style>
     ${designSystemCss}
     ${clientStyles}
@@ -746,17 +749,17 @@ function renderStaffDocumentHtml(
   <header class="top-nav">
     <div class="brand">
       <span class="neon-brand-dot"></span>
-      <span>Panoptesh Staff</span>
-      <span style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:500;color:var(--text-muted);margin-left:4px;">
+      <span class="editorial-serif" style="font-size:18px;">Narven Staff</span>
+      <span style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:500;color:var(--status-ready-text);background:var(--status-ready-bg);padding:2px 9px;border-radius:999px;margin-left:4px;">
         <span class="neon-sync-dot"></span>
         <span>Synced</span>
       </span>
     </div>
     <nav class="nav-links" aria-label="Staff Navigation">
-      <a href="/hk" class="nav-link ${activeRoute === 'hk' ? 'active' : ''}">Housekeeping</a>
-      <a href="/valet" class="nav-link ${activeRoute === 'valet' ? 'active' : ''}">Valet &amp; Spa</a>
-      <a href="/pool-plant" class="nav-link ${activeRoute === 'pool-plant' ? 'active' : ''}">Thermal</a>
+      <a href="/hk" class="nav-link ${activeRoute === 'hk' ? 'active' : ''}">Rooms</a>
+      <a href="/pool-plant" class="nav-link ${activeRoute === 'pool-plant' ? 'active' : ''}">Thermal Pool</a>
       <a href="/maintenance" class="nav-link ${activeRoute === 'maintenance' ? 'active' : ''}">Maintenance</a>
+      <a href="/valet" class="nav-link ${activeRoute === 'valet' ? 'active' : ''}">Valet &amp; Spa</a>
     </nav>
   </header>
   <main>
@@ -796,10 +799,10 @@ function renderStaffDocumentHtml(
     </section>
   </main>
   <nav class="neon-bottom-nav" aria-label="Mobile Staff Navigation">
-    <a href="/hk" class="${activeRoute === 'hk' ? 'active' : ''}"><span>Housekeeping</span></a>
-    <a href="/valet" class="${activeRoute === 'valet' ? 'active' : ''}"><span>Valet &amp; Spa</span></a>
-    <a href="/pool-plant" class="${activeRoute === 'pool-plant' ? 'active' : ''}"><span>Thermal</span></a>
+    <a href="/hk" class="${activeRoute === 'hk' ? 'active' : ''}"><span>Rooms</span></a>
+    <a href="/pool-plant" class="${activeRoute === 'pool-plant' ? 'active' : ''}"><span>Thermal Pool</span></a>
     <a href="/maintenance" class="${activeRoute === 'maintenance' ? 'active' : ''}"><span>Maintenance</span></a>
+    <a href="/valet" class="${activeRoute === 'valet' ? 'active' : ''}"><span>Valet &amp; Spa</span></a>
   </nav>
   <script>
     if ('serviceWorker' in navigator) {

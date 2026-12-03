@@ -2141,24 +2141,16 @@ export const ContextualDrawerOverlayContent: FC<ContextualDrawerOverlayContentPr
           </span>
         </div>
         <h3 class="drawer-context-title">
-          {drawerDef?.name ?? `Contextual Drawer Operation (${normCode})`}
+          {stripMarkdownSyntax(drawerDef?.name ?? `Operation Details (${normCode})`)}
         </h3>
         <div class="drawer-context-grid">
           <div class="drawer-kv-item">
-            <span class="drawer-kv-label">Parent Workspace</span>
-            <span class="drawer-kv-val">{parentWorkspaceId} ({parentDef?.name ?? 'Primary Workspace'})</span>
+            <span class="drawer-kv-label">Workspace</span>
+            <span class="drawer-kv-val">{stripMarkdownSyntax(parentDef?.name ?? parentWorkspaceId)}</span>
           </div>
           <div class="drawer-kv-item">
-            <span class="drawer-kv-label">Bound Entity Context</span>
+            <span class="drawer-kv-label">Selected Record</span>
             <span class="drawer-kv-val" data-testid="drawer-sheet-entity-val">{displayEntity}</span>
-          </div>
-          <div class="drawer-kv-item">
-            <span class="drawer-kv-label">Edge RPC Binding</span>
-            <span class="drawer-kv-val"><code>{effectiveRouter}.{effectiveProcedure}</code></span>
-          </div>
-          <div class="drawer-kv-item">
-            <span class="drawer-kv-label">Reference Benchmark</span>
-            <span class="drawer-kv-val">{drawerDef?.competitorBenchmark ?? 'Opera Cloud / ElektraWeb Side Sheet'}</span>
           </div>
         </div>
       </div>
@@ -2178,11 +2170,11 @@ export const ContextualDrawerOverlayContent: FC<ContextualDrawerOverlayContentPr
         <input type="hidden" name="targetRouter" value={effectiveRouter} />
         <input type="hidden" name="targetProcedure" value={effectiveProcedure} />
         <div class="drawer-sheet-form-title">
-          Domain Schema Controls ({effectiveRouter}.{effectiveProcedure})
+          Details &amp; Actions
         </div>
 
         <div class="drawer-sheet-field">
-          <label class="drawer-sheet-label" for="drawer-sheet-entity">Target Entity / Room / Folio ID</label>
+          <label class="drawer-sheet-label" for="drawer-sheet-entity">Room, Guest, or Folio Reference</label>
           <input
             id="drawer-sheet-entity"
             type="text"

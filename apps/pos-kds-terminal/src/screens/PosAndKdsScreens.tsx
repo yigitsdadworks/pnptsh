@@ -426,13 +426,69 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
           </div>
         </header>
 
-        {/* 2-Pane Touch POS Split Grid: Left = Menu Tile Grid & Floor Checks | Right = Sticky 400px Check Cart */}
-        <div class="pos-body-layout pos-main-grid">
-          {/* Left Pane: Category Tabs + 4-Column Touch Menu Grid + Course & Modifier Controls */}
-          <div class="pos-action-panel" style="display:flex;flex-direction:column;gap:14px;min-width:0;">
+        {/* Mobile 3-Tab Switcher (<= 1100px: Tables | Menu | Check) */}
+        <div class="atelier-pos-mobile-tabs" role="tablist" aria-label="POS Terminal Views">
+          <button type="button" class="atelier-pos-mobile-tab" data-pos-mobile-tab="tables">
+            Tables ({activeChecks.length})
+          </button>
+          <button type="button" class="atelier-pos-mobile-tab is-active" data-pos-mobile-tab="menu">
+            Menu
+          </button>
+          <button type="button" class="atelier-pos-mobile-tab" data-pos-mobile-tab="check">
+            Check ({totalItemQty})
+          </button>
+        </div>
+
+        {/* 3-Pane Dusk Charcoal Hospitality Terminal: Left (24%) Floor Plan | Center (46%) Menu Grid | Right (31%) Active Check */}
+        <div class="pos-body-layout atelier-pos-3pane" data-mobile-tab="menu">
+          {/* Pane 1 (Left 24%): Visual Floor Plan & Open Table Checks */}
+          <aside class="atelier-pos-pane" data-pos-pane="tables" style="display:flex;flex-direction:column;gap:12px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <h3 style="font-family:var(--font-sans);font-size:14px;font-weight:600;color:var(--text-primary);margin:0;">
+                Floor &amp; Tables
+              </h3>
+              <span class="atelier-pill atelier-pill--ready">{activeChecks.length} Open</span>
+            </div>
+            <div class="atelier-pos-floor-grid">
+              {activeChecks.length === 0 ? (
+                <div style="grid-column:1 / -1;padding:14px;border-radius:var(--radius-sm);background:var(--bg-subtle);color:var(--text-muted);font-size:12.5px;text-align:center;">
+                  No active floor tables. Select an item to open a check.
+                </div>
+              ) : (
+                activeChecks.map((chk) => {
+                  const isSelected = chk.checkId === primaryCheckId;
+                  return (
+                    <button
+                      key={`floor-${chk.checkId}`}
+                      type="button"
+                      class={`atelier-pos-table-tile ${isSelected ? 'is-active' : ''}`}
+                      data-table-select={chk.tableCode}
+                      data-table-code={chk.tableCode}
+                      data-check-id={chk.checkId}
+                      data-covers={String(chk.covers)}
+                    >
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;">
+                        <strong style="font-size:13.5px;color:var(--text-primary);">{chk.tableCode}</strong>
+                        <span class="neon-sync-dot" />
+                      </div>
+                      <span style="font-size:11.5px;color:var(--text-secondary);">
+                        {chk.covers} covers · {chk.items.length} lines
+                      </span>
+                      <span class="tabular-nums" style="font-size:12.5px;font-weight:600;color:var(--accent-primary);margin-top:2px;">
+                        {chk.totalTryFormatted || `${chk.totalTry ?? '0.00'} TRY`}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </aside>
+
+          {/* Pane 2 (Center 46%): Category Tabs + Tactile Touch Menu Grid + Course Dispatch */}
+          <div class="pos-action-panel atelier-pos-pane" data-pos-pane="menu" style="display:flex;flex-direction:column;gap:14px;min-width:0;">
             <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">
-              <h3 style="font-family:var(--font-display);font-size:15px;font-weight:600;color:var(--text-primary);margin:0;">
-                Menu &amp; Quick Items
+              <h3 style="font-family:var(--font-sans);font-size:14.5px;font-weight:600;color:var(--text-primary);margin:0;">
+                Menu &amp; Courses
               </h3>
               <div class="neon-scroll-chips" style="display:flex;gap:6px;">
                 <span style="padding:4px 10px;font-size:12px;font-weight:600;border-radius:9999px;background:var(--accent-primary-bg);color:var(--accent-primary);border:1px solid var(--accent-primary-bd);">All</span>
@@ -443,13 +499,13 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
               </div>
             </div>
 
-            <div data-testid="pos-menu-grid" class="pos-menu-grid">
+            <div data-testid="pos-menu-grid" class="atelier-pos-menu-grid">
               {menuItems.map((item) => (
                 <button
                   key={item.code}
                   type="button"
                   data-testid={`pos-menu-item-${item.code}`}
-                  class="pos-menu-tile"
+                  class="atelier-pos-dish-tile"
                   data-action="pos-add-item"
                   data-check-id={primaryCheckId}
                   data-table-code={resolvedActiveTable}
@@ -464,15 +520,15 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                 >
                   <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;width:100%;">
                     <span style="font-size:11px;color:var(--text-muted);">{item.category}</span>
-                    <span class="neon-sync-dot" title="In stock" />
+                    <span class="neon-sync-dot" title="Available" />
                   </div>
-                  <div style="font-size:13.5px;font-weight:600;color:var(--text-primary);margin-top:6px;line-height:1.3;">
+                  <div style="font-size:13.5px;font-weight:500;color:var(--text-primary);line-height:1.3;">
                     {item.name}
                   </div>
-                  <div style="display:flex;align-items:center;justify-content:space-between;width:100%;margin-top:10px;padding-top:6px;border-top:1px solid var(--border-hairline);">
-                    <span class="font-mono" style="font-size:11px;color:var(--text-muted);">C{item.courseNumber}</span>
-                    <span class="font-mono" style="font-size:13px;font-weight:600;color:var(--accent-primary);">
-                      {item.priceTry} TRY
+                  <div style="display:flex;align-items:center;justify-content:space-between;width:100%;padding-top:6px;border-top:1px solid var(--border-hairline);">
+                    <span style="font-size:11px;color:var(--text-muted);">Course {item.courseNumber}</span>
+                    <span class="tabular-nums" style="font-size:13px;font-weight:600;color:var(--accent-primary);">
+                      ₺{item.priceTry}
                     </span>
                   </div>
                 </button>
@@ -694,8 +750,8 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
             )}
           </div>
 
-          {/* Right Pane: Sticky 400px Active Check Cart (Grouped Receipt Lines + Pinned Totals) */}
-          <div class="space-y-4" style="min-width:0;">
+          {/* Pane 3 (Right 31%): Sticky Active Check Receipt (Grouped Lines + Pinned Totals) */}
+          <div class="space-y-4" data-pos-pane="check" style="min-width:0;">
             <div data-testid="pos-check-panel" class="neon-pos-cart">
               <div style="padding:14px 16px;border-bottom:1px solid var(--border-hairline);display:flex;align-items:center;justify-content:space-between;gap:8px;">
                 <div style="min-width:0;">

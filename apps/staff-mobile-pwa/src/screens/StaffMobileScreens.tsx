@@ -311,17 +311,17 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                 {staffInitials}
               </span>
               <div style="min-width:0;">
-                <div class="pwa-unit" style="font-family:var(--font-display);font-size:15px;font-weight:600;color:var(--text-primary);">
+                <div class="pwa-unit editorial-serif" style="font-size:19px;color:var(--text-primary);">
                   {displayStaffName}
                 </div>
-                <div style="font-size:12px;color:var(--text-secondary);">
-                  Housekeeping Queue · {turnoverRooms.length} Assigned
+                <div style="font-size:12.5px;color:var(--text-secondary);">
+                  Floor Queue · {turnoverRooms.length} Rooms Assigned
                 </div>
               </div>
             </div>
             <div
               data-testid="effort-credit-badge"
-              class="font-mono"
+              class="tabular-nums"
               style="font-size:13px;font-weight:600;color:var(--text-primary);white-space:nowrap;"
             >
               {effectiveEarnedCredits.toFixed(1)} / {TARGET_SHIFT_EFFORT_CREDITS.toFixed(1)} Cr
@@ -385,8 +385,8 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                 >
                   <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
                     <div style="min-width:0;">
-                      <div class="font-mono" style="font-size:16px;font-weight:600;color:var(--text-primary);">
-                        Room {room.roomNumber}
+                      <div class="tabular-nums" style="font-size:17px;font-weight:600;color:var(--text-primary);">
+                        Suite {room.roomNumber}
                       </div>
                       <div style="font-size:12.5px;color:var(--text-secondary);margin-top:2px;">
                         {room.unitType} · {humanizeEnum(room.foStatus)}

@@ -193,6 +193,17 @@ export function sanitizeOperationalText(text: string | undefined | null): string
   out = out.replace(/\s*\([A-Z0-9-]*TEST[A-Z0-9-]*\)/gi, '');
   // Remove Sprint N Reconciliation Test text
   out = out.replace(/Double-entry contra leg for Sprint \d+ Reconciliation Test/gi, 'Ledger reconciliation entry');
+  // Scrub database / infra jargon from front-line operational text
+  out = out
+    .replace(/\bLIVE SQL\s*·\s*ZERO MOCK KPIs\b/gi, 'Live Operations')
+    .replace(/\bPostgreSQL\s*[\d.]*\b/gi, 'Property Ledger')
+    .replace(/\bGIST Overlap Lock Active\b/gi, 'Conflict Protection Active')
+    .replace(/\bHLC Offline Sync Ready\b/gi, 'Synced')
+    .replace(/\bHLC SYNC ONLINE\b/gi, 'Synced')
+    .replace(/\bPort\s*:\s*\d{4}\b/gi, '')
+    .replace(/\b433MHz\s*\/\s*BLE\s*5\.2\s*Direct\s*Proximity\s*·\s*AES-128\s*Encrypted\s*Sector\b/gi, 'Near your door · Ready')
+    .replace(/\bPENDING_FRONT_DESK_ENCODER\b/gi, 'Ready at Front Desk')
+    .replace(/\s{2,}/g, ' ');
   return out.trim();
 }
 
