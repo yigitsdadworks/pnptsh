@@ -421,6 +421,15 @@ function parsePgPinHash(
 ): { pinSalt: string; pinHashHex: string } | null {
   if (!rawHash || !rawHash.trim()) return null;
   const trimmed = rawHash.trim();
+  if (trimmed.startsWith('scrypt:')) {
+    const parts = trimmed.split(':');
+    if (parts.length === 3 && parts[1] && parts[2] && /^[0-9a-f]{64}$/i.test(parts[2])) {
+      return {
+        pinSalt: parts[1],
+        pinHashHex: `scrypt$${SCRYPT_KDF_PARAMS.N}$${SCRYPT_KDF_PARAMS.r}$${SCRYPT_KDF_PARAMS.p}$${parts[2].toLowerCase()}`,
+      };
+    }
+  }
   if (trimmed.includes(':scrypt$')) {
     const colonIdx = trimmed.indexOf(':scrypt$');
     const salt = trimmed.slice(0, colonIdx);

@@ -208,6 +208,7 @@ export class PostgresPoolSqlDriver implements SqlQueryDriver, DatabaseQueryClien
     options?: TenantTransactionOptions,
   ): Promise<R> {
     return this.withTransaction(async (txClient) => {
+      await txClient.query('SET LOCAL ROLE app_user');
       await txClient.query("SELECT set_config('app.current_tenant_id', $1, true)", [
         tenantUuid,
       ]);

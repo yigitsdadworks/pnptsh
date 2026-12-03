@@ -2071,15 +2071,19 @@ export function createGuestOwnerSuperAppServer(
         }
         if (staffAuthValid && staffActor) {
           const requiredStaffAction =
-            pathname === '/api/superapp/mobile-checkin' || pathname === '/api/superapp/express-checkout'
-              ? 'FO_CHECKIN_EXECUTE'
-              : pathname === '/api/superapp/book-thermal-bath' || pathname === '/api/superapp/book-bath'
-                ? 'SPA_BOOKING_CREATE'
-                : pathname === '/api/superapp/rci-deposit' ||
-                    pathname === '/api/superapp/aidat-mahsup' ||
-                    pathname === '/api/superapp/assembly-vote'
-                  ? 'TS_AIDAT_READ'
-                  : 'FO_RESERVATION_READ';
+            pathname === '/api/superapp/tickets'
+              ? req.method === 'POST'
+                ? 'SERVICE_TICKET_CREATE'
+                : 'SERVICE_TICKET_READ'
+              : pathname === '/api/superapp/mobile-checkin' || pathname === '/api/superapp/express-checkout'
+                ? 'FO_CHECKIN_EXECUTE'
+                : pathname === '/api/superapp/book-thermal-bath' || pathname === '/api/superapp/book-bath'
+                  ? 'SPA_BOOKING_CREATE'
+                  : pathname === '/api/superapp/rci-deposit' ||
+                      pathname === '/api/superapp/aidat-mahsup' ||
+                      pathname === '/api/superapp/assembly-vote'
+                    ? 'TS_AIDAT_READ'
+                    : 'FO_RESERVATION_READ';
           const abac = can(staffActor, requiredStaffAction);
           if (!abac.allowed) {
             res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -2847,36 +2851,109 @@ export function createGuestOwnerSuperAppServer(
         }
       }
 
-      // 3c. Guest / Owner Self-Service Support Tickets (/api/superapp/tickets) — Strict Guest-Only RLS
+      // 3c. Guest / Owner Self-Service Support Tickets (/api/superapp/tickets) — Strict Guest/Staff RLS
       if (pathname === '/api/superapp/tickets') {
         const driver = pgDriver ?? getSharedPostgresPoolDriver();
         const ticketRepo = new ServiceTicketRepository(driver);
         const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
-        const subjectId = guestTokenCheck.subjectId || ownerTokenCheck.subjectId || '';
-        const profRes = await driver.withTenantTransaction(tenantUuid, async (client) => {
-          if (subjectId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(subjectId)) {
-            const byId = await client.query<{ profile_id: string }>(`SELECT profile_id FROM public.golden_profile WHERE tenant_id = $1::uuid AND profile_id = $2::uuid LIMIT 1`, [tenantUuid, subjectId]);
-            if (byId.rows[0]) return byId.rows[0].profile_id;
-          }
-          const first = await client.query<{ profile_id: string }>(`SELECT profile_id FROM public.golden_profile WHERE tenant_id = $1::uuid ORDER BY profile_id ASC LIMIT 1`, [tenantUuid]);
-          return first.rows[0]?.profile_id ?? null;
-        });
-        if (!profRes) {
-          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: 'NO_GUEST_PROFILE_CONFIGURED' }));
-          return;
-        }
-        const guestActor = {
-          tenantId,
-          actorUserUuid: profRes,
-          actorRoleCode: 'GUEST_SUPERAPP',
-          actorKind: 'GUEST' as const,
-          departmentNo: 18,
-          privilegeTier: 0 as const,
+
+        let ticketActor: {
+          tenantId: string;
+          actorUserUuid: string;
+          actorRoleCode: string;
+          actorKind: 'GUEST' | 'STAFF';
+          departmentNo: number;
+          privilegeTier: 0 | 10 | 20 | 30 | 40;
+          supervisedDeptNos?: readonly number[];
+          isYmmAuditor?: boolean;
         };
+        let resolvedGuestProfileId: string | undefined;
+
+        if (staffAuthValid && staffActor) {
+          const staffRow = await driver.withTenantTransaction(tenantUuid, async (client) => {
+            const found = await client.query<{
+              user_id: string;
+              department_no: number;
+              privilege_tier: number;
+              supervised_dept_nos: number[] | null;
+            }>(
+              `SELECT user_id, department_no, privilege_tier, supervised_dept_nos
+               FROM public.iam_staff_user
+               WHERE tenant_id = $1::uuid AND is_active = true
+                 AND (LOWER(username) = LOWER($2) OR user_id::text = $2)
+               LIMIT 1`,
+              [tenantUuid, staffActor.id],
+            );
+            return found.rows[0] ?? null;
+          });
+          if (!staffRow) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'UNKNOWN_STAFF_ACCOUNT' }));
+            return;
+          }
+          const tier = (
+            staffRow.privilege_tier === 40 ||
+            staffRow.privilege_tier === 30 ||
+            staffRow.privilege_tier === 20
+              ? staffRow.privilege_tier
+              : 10
+          ) as 10 | 20 | 30 | 40;
+          ticketActor = {
+            tenantId,
+            actorUserUuid: staffRow.user_id,
+            actorRoleCode: staffActor.roleCode,
+            actorKind: 'STAFF',
+            departmentNo: staffRow.department_no,
+            privilegeTier: tier,
+            supervisedDeptNos: Array.isArray(staffRow.supervised_dept_nos)
+              ? staffRow.supervised_dept_nos
+              : staffActor.supervisedDeptNos,
+            isYmmAuditor: Boolean(staffActor.isReadonlyYmmAuditor),
+          };
+        } else {
+          const subjectId = (guestTokenCheck.subjectId || ownerTokenCheck.subjectId || '').trim();
+          if (!subjectId) {
+            res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'UNAUTHENTICATED_GUEST_PROFILE' }));
+            return;
+          }
+          const profRes = await driver.withTenantTransaction(tenantUuid, async (client) => {
+            if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(subjectId)) {
+              const byId = await client.query<{ profile_id: string }>(
+                `SELECT profile_id FROM public.golden_profile WHERE tenant_id = $1::uuid AND profile_id = $2::uuid LIMIT 1`,
+                [tenantUuid, subjectId],
+              );
+              if (byId.rows[0]) return byId.rows[0].profile_id;
+            }
+            const byRes = await client.query<{ primary_profile_id: string }>(
+              `SELECT primary_profile_id
+               FROM public.reservation_master
+               WHERE tenant_id = $1::uuid
+                 AND (UPPER(pnr_code) = UPPER($2) OR reservation_id::text = $2)
+               LIMIT 1`,
+              [tenantUuid, subjectId],
+            );
+            return byRes.rows[0]?.primary_profile_id ?? null;
+          });
+          if (!profRes) {
+            res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'UNAUTHENTICATED_GUEST_PROFILE' }));
+            return;
+          }
+          resolvedGuestProfileId = profRes;
+          ticketActor = {
+            tenantId,
+            actorUserUuid: profRes,
+            actorRoleCode: 'GUEST_SUPERAPP',
+            actorKind: 'GUEST',
+            departmentNo: 18,
+            privilegeTier: 0,
+          };
+        }
+
         try {
           if (req.method === 'GET') {
-            const tickets = await ticketRepo.listTickets(guestActor, { limit: 50 });
+            const tickets = await ticketRepo.listTickets(ticketActor, { limit: 50 });
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, tickets }));
             return;
@@ -2892,16 +2969,16 @@ export function createGuestOwnerSuperAppServer(
                       : category === 'DEVREMULK_SALES_LEAD' ? 15
                         : category === 'BILLING_FINANCE_DISPUTE' ? 14
                           : 6;
-            const ticket = await ticketRepo.createTicket(guestActor, {
-              inboundChannel: 'GUEST_SUPERAPP',
+            const ticket = await ticketRepo.createTicket(ticketActor, {
+              inboundChannel: ticketActor.actorKind === 'GUEST' ? 'GUEST_SUPERAPP' : 'FRONT_DESK',
               categoryCode: category,
               priorityCode: 'NORMAL',
               subject: String(body['subject'] || 'Guest Support Request'),
               descriptionText: String(body['descriptionText'] || body['message'] || ''),
               targetDepartmentNo: Number(body['targetDepartmentNo'] || defaultDept),
               visibilityScope: category === 'FNB_DISSATISFACTION' ? 'DEPT_LEAD_ONLY' : 'DEPARTMENT_ALL',
-              isGuestVisible: true,
-              profileId: profRes,
+              isGuestVisible: ticketActor.actorKind === 'GUEST' ? true : Boolean(body['isGuestVisible']),
+              profileId: resolvedGuestProfileId ?? (typeof body['profileId'] === 'string' ? body['profileId'] : undefined),
             });
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ticket }));

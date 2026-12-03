@@ -355,9 +355,9 @@ export async function withTenantRlsTransaction<T>(
 
   try {
     await client.query('SET LOCAL ROLE app_user;');
-    await client.query(`SET LOCAL app.current_tenant_id = '${context.tenantId}';`);
-    await client.query(`SET LOCAL app.current_actor_id = '${context.actorId}';`);
-    await client.query(`SET LOCAL app.allowed_vkn_ids = '${context.allowedVknIds.join(',')}';`);
+    await client.query(`SELECT set_config($1, $2, true);`, ['app.current_tenant_id', context.tenantId]);
+    await client.query(`SELECT set_config($1, $2, true);`, ['app.current_actor_id', context.actorId]);
+    await client.query(`SELECT set_config($1, $2, true);`, ['app.allowed_vkn_ids', context.allowedVknIds.join(',')]);
 
     const scopedClient: DatabaseQueryClient = {
       query: async <R = unknown>(sql: string, params?: unknown[]): Promise<{ rows: R[] }> => {

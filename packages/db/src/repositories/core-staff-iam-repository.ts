@@ -138,7 +138,9 @@ export class CoreStaffIamRepository {
   ): Promise<StaffIamUserRow | null> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     const pin = input.pinCode.trim();
-    if (!pin) return null;
+    const cleanUsername = input.username?.trim() || null;
+    const cleanBadge = input.badgeUidHex?.trim() || null;
+    if (!pin || (!cleanUsername && !cleanBadge)) return null;
 
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const res = await client.query<StaffIamUserRow & { readonly terminal_quick_pin_hash: string | null }>(
@@ -148,12 +150,11 @@ export class CoreStaffIamRepository {
          FROM public.iam_staff_user
          WHERE tenant_id = $1::uuid
            AND is_active = true
-           AND (
-             ($2::text IS NOT NULL AND LOWER(username) = LOWER($2::text))
-             OR ($3::text IS NOT NULL AND UPPER(mifare_badge_uid_hex) = UPPER($3::text))
-           )
+           AND ($2::text IS NOT NULL OR $3::text IS NOT NULL)
+           AND ($2::text IS NULL OR LOWER(username) = LOWER($2::text))
+           AND ($3::text IS NULL OR UPPER(mifare_badge_uid_hex) = UPPER($3::text))
          LIMIT 1`,
-        [tenantUuid, input.username?.trim() || null, input.badgeUidHex?.trim() || null],
+        [tenantUuid, cleanUsername, cleanBadge],
       );
       const row = res.rows[0];
       if (!row || !verifyPinScrypt(pin, row.terminal_quick_pin_hash)) {

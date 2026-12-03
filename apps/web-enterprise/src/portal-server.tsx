@@ -4481,6 +4481,39 @@ export function createPanopteshPortalServer(
     };
   }
 
+  function escapePortalHtml(raw: unknown): string {
+    return String(raw ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function enforcePortalAbacAny(
+    res: ServerResponse,
+    actor: ActorContext,
+    actionKeys: readonly string[],
+  ): boolean {
+    let lastReason = 'FORBIDDEN';
+    for (const key of actionKeys) {
+      const decision = can(actor, key);
+      if (decision.allowed) {
+        return true;
+      }
+      lastReason = decision.reason;
+    }
+    res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(
+      JSON.stringify({
+        ok: false,
+        error: lastReason,
+        requiredActions: actionKeys,
+      }),
+    );
+    return false;
+  }
+
   async function buildPortalGatewayProxyContextAsync(req: IncomingMessage): Promise<{
     reqActor: ActorContext;
     headers: Record<string, string | undefined>;
@@ -5085,60 +5118,114 @@ export function createPanopteshPortalServer(
         }
 
         // 1b. Authenticate directly against PostgreSQL public.iam_staff_user (scrypt PIN)
+        let pgStaffUser: Awaited<ReturnType<ReturnType<typeof getCoreStaffIamRepo>['authenticateStaff']>> = null;
         try {
-          const pgStaffUser = await getCoreStaffIamRepo().authenticateStaff('default-tenant', {
+          pgStaffUser = await getCoreStaffIamRepo().authenticateStaff('default-tenant', {
             username: resolvedActorId || undefined,
             badgeUidHex: requestedBadge,
             pinCode: resolvedPinCode,
           });
-          if (pgStaffUser) {
-            let roleMeta: ReturnType<typeof KernelNamespace.getRoleByCode> | undefined;
-            try {
-              roleMeta = KernelNamespace.getRoleByCode(pgStaffUser.role_code as never);
-            } catch {
-              roleMeta = KernelNamespace.getRoleByCode('GENERAL_MANAGER');
-            }
-            const tenantVkns = await getFacilityTopologyRepo()
-              .listTenantVknNumbers('default-tenant')
-              .catch(() => [] as string[]);
-            const nowMs = Date.now();
-            const pgToken = mintSignedSessionToken(
-              {
-                actorId: pgStaffUser.username,
-                roleCode: (roleMeta?.roleCode ?? 'GENERAL_MANAGER') as never,
-                roleIndex: roleMeta?.roleIndex ?? 2,
-                allowedVknIds: tenantVkns,
-                allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-SPA-01', 'OUTLET-BAR-01'],
-                sgkVerified: true,
-                stationId: resolvedStationId,
-                jti: globalThis.crypto.randomUUID(),
-                issuedAtIso: new Date(nowMs).toISOString(),
-                expiresAtIso: new Date(nowMs + 8 * 3600_000).toISOString(),
-                authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',
-                ttlSeconds: 8 * 3600,
-              },
-              hmacSecret,
-            );
-            const cookieVal = pgToken.startsWith('panoptesh_session=') ? pgToken : `panoptesh_session=${pgToken}`;
-            res.writeHead(200, {
-              'Content-Type': 'application/json; charset=utf-8',
-              'Set-Cookie': `${cookieVal}; Path=/; HttpOnly; SameSite=Lax`,
-            });
+        } catch {
+          pgStaffUser = null;
+        }
+        if (pgStaffUser) {
+          const roleMeta = getRoleByCode(pgStaffUser.role_code);
+          if (!roleMeta) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(
               JSON.stringify({
-                ok: true,
-                authenticated: true,
-                switched: true,
-                authSource: 'POSTGRESQL_IAM_STAFF_USER',
-                actorId: pgStaffUser.username,
-                fullName: pgStaffUser.full_name,
+                ok: false,
+                authenticated: false,
+                switched: false,
+                error: 'UNKNOWN_STAFF_ROLE',
                 roleCode: pgStaffUser.role_code,
               }),
             );
             return;
           }
-        } catch {
-          // Fall through to legacy staff directory verification unless disabled in production
+          const tenantVkns = await getFacilityTopologyRepo()
+            .listTenantVknNumbers('default-tenant')
+            .catch(() => [] as string[]);
+          const privilegeTier = resolveRolePrivilegeTier(roleMeta.roleCode);
+          const nowMs = Date.now();
+          const jti = globalThis.crypto.randomUUID();
+          const expiresAtIso = new Date(nowMs + 8 * 3600_000).toISOString();
+          const pgToken = mintSignedSessionToken(
+            {
+              actorId: pgStaffUser.username,
+              roleCode: roleMeta.roleCode,
+              roleIndex: roleMeta.roleIndex,
+              departmentNo: pgStaffUser.department_no,
+              privilegeTier,
+              allowedVknIds: tenantVkns,
+              allowedOutletIds: [],
+              sgkVerified: true,
+              stationId: resolvedStationId,
+              jti,
+              issuedAtIso: new Date(nowMs).toISOString(),
+              expiresAtIso,
+              authMethod: 'SCRYPT_PIN_AND_BADGE',
+              ttlSeconds: 8 * 3600,
+            },
+            hmacSecret,
+          );
+          const cookieVal = pgToken.startsWith('panoptesh_session=') ? pgToken : `panoptesh_session=${pgToken}`;
+          const sessionId = cookieVal.replace(/^panoptesh_session=/, '');
+          const callerCookies = parseCookies(req.headers.cookie);
+          const existingSessionId = callerCookies['panoptesh_session'];
+          const pgActiveActor: ActorContext = {
+            id: pgStaffUser.username,
+            staffUserUuid: pgStaffUser.user_id,
+            departmentNo: pgStaffUser.department_no,
+            privilegeTier,
+            isDepartmentLead: privilegeTier >= 20,
+            roleCode: roleMeta.roleCode,
+            roleIndex: roleMeta.roleIndex,
+            isActive: true,
+            sgkVerified: true,
+            allowedVknIds: tenantVkns,
+            allowedOutletIds: [],
+          };
+          const pgPersistOps: Promise<void>[] = [
+            gateway.recordIssuedSessionAsync(sessionId, {
+              actorId: pgActiveActor.id,
+              roleCode: pgActiveActor.roleCode,
+              expiresAtIso,
+              jti,
+            }),
+          ];
+          if (existingSessionId && existingSessionId !== sessionId) {
+            const oldNormalized = existingSessionId.replace(/^panoptesh_session=/, '');
+            sessionActors.delete(existingSessionId);
+            sessionActors.delete(oldNormalized);
+            sessionActors.delete(`panoptesh_session=${oldNormalized}`);
+            revokedSessionIds.add(oldNormalized);
+            revokedSessionIds.add(existingSessionId);
+            pgPersistOps.push(
+              gateway.revokeSessionTokenAsync(existingSessionId, pgActiveActor.id, pgActiveActor.roleCode),
+            );
+          }
+          await Promise.all(pgPersistOps);
+          sessionActors.set(sessionId, pgActiveActor);
+          sessionActors.set(cookieVal, pgActiveActor);
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Set-Cookie': `${cookieVal}; Path=/; HttpOnly; SameSite=Lax`,
+          });
+          res.end(
+            JSON.stringify({
+              ok: true,
+              authenticated: true,
+              switched: true,
+              authSource: 'POSTGRESQL_IAM_STAFF_USER',
+              actorId: pgStaffUser.username,
+              fullName: pgStaffUser.full_name,
+              roleCode: roleMeta.roleCode,
+              departmentNo: pgStaffUser.department_no,
+              privilegeTier,
+            }),
+          );
+          return;
         }
         if (
           process.env['PANOPTESH_DISABLE_LEGACY_STAFF_FALLBACK'] === 'true' ||
@@ -6447,6 +6534,15 @@ export function createPanopteshPortalServer(
 
       // 8G-0. Real CSV / XLSX Report Export Download (/documents/report-export)
       if (pathname === '/documents/report-export' || pathname === '/api/documents/report-export') {
+        const proxyCtx = await buildPortalGatewayProxyContextAsync(req);
+        if (proxyCtx.errorStatus) {
+          res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(proxyCtx.errorBody));
+          return;
+        }
+        if (!enforcePortalAbacAny(res, proxyCtx.reqActor, ['FIN_CASHFLOW_READ', 'FIN_AUDIT_VERIFY'])) {
+          return;
+        }
         const format = String(parsedUrl.searchParams.get('format') ?? 'CSV').toUpperCase();
         const reportCode = String(parsedUrl.searchParams.get('code') ?? 'RPT-01').toUpperCase().replace(/[^A-Z0-9-_]/g, '');
         const reportTenantId = parsedUrl.searchParams.get('tenantId') || 'default-tenant';
@@ -6632,6 +6728,13 @@ export function createPanopteshPortalServer(
         if (proxyCtx.errorStatus) {
           res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify(proxyCtx.errorBody));
+          return;
+        }
+        const facilityActions =
+          req.method === 'GET'
+            ? ['FO_RESERVATION_READ', 'FIN_AUDIT_VERIFY']
+            : ['RMS_CANCELLATION_POLICY_UPSERT', 'FIN_REBATE_POST'];
+        if (!enforcePortalAbacAny(res, proxyCtx.reqActor, facilityActions)) {
           return;
         }
         const subpath = pathname.slice('/api/admin/facility/'.length);
@@ -7080,6 +7183,29 @@ export function createPanopteshPortalServer(
         const parts = pathname.slice('/api/domain/records/'.length).split('/').filter(Boolean);
         const tableKey = decodeURIComponent(parts[0] ?? '');
         const recordId = parts[1] ? decodeURIComponent(parts[1]) : undefined;
+        if (
+          (req.method === 'POST' || req.method === 'DELETE') &&
+          tableKey.toLowerCase() === 'audit_trail_events'
+        ) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'AUDIT_TRAIL_APPEND_ONLY_FORBIDDEN',
+              message: 'Direct POST/DELETE mutations on audit_trail_events are forbidden.',
+            }),
+          );
+          return;
+        }
+        const domainActions =
+          req.method === 'GET'
+            ? tableKey.toLowerCase() === 'audit_trail_events'
+              ? ['FIN_AUDIT_VERIFY']
+              : ['FO_RESERVATION_READ', 'FIN_AUDIT_VERIFY']
+            : ['RMS_CANCELLATION_POLICY_UPSERT', 'FIN_REBATE_POST'];
+        if (!enforcePortalAbacAny(res, proxyCtx.reqActor, domainActions)) {
+          return;
+        }
         const body =
           req.method === 'GET' || req.method === 'DELETE'
             ? {}
@@ -7130,6 +7256,15 @@ export function createPanopteshPortalServer(
           return;
         }
         const subpath = pathname.slice('/api/ota/'.length);
+        const otaActions =
+          req.method === 'GET'
+            ? ['FO_RESERVATION_READ', 'FIN_AUDIT_VERIFY']
+            : subpath === 'webhook/reservation-ingest'
+              ? ['FO_CHECKIN_EXECUTE', 'RMS_CANCELLATION_POLICY_UPSERT']
+              : ['RMS_CANCELLATION_POLICY_UPSERT'];
+        if (!enforcePortalAbacAny(res, proxyCtx.reqActor, otaActions)) {
+          return;
+        }
         const body =
           req.method === 'GET' || req.method === 'DELETE'
             ? {}
@@ -7254,6 +7389,49 @@ export function createPanopteshPortalServer(
           return;
         }
         const subpath = pathname.slice('/api/core-pms/'.length);
+        const corePmsActions: string[] = (() => {
+          if (subpath === 'rates/bulk-upsert') return ['RMS_CANCELLATION_POLICY_UPSERT'];
+          if (subpath === 'rates/grid' || subpath === 'guest-portal/rates') return ['FO_RESERVATION_READ'];
+          if (subpath === 'housekeeping/unit-status' || subpath === 'hk/tasks' || subpath.startsWith('hk/tasks/')) {
+            return ['HK_STATUS_SET'];
+          }
+          if (subpath === 'cmms/work-orders') return ['ENG_PROPOSE_WO'];
+          if (subpath.startsWith('cmms/work-orders/') && subpath.endsWith('/complete')) return ['ENG_WO_CLOSE'];
+          if (subpath === 'night-audit/rollover' || subpath === 'night-audit/set-business-date') {
+            return ['FO_FOLIO_POST', 'FIN_REBATE_POST'];
+          }
+          if (subpath === 'night-audit/pre-check') return ['FIN_AUDIT_VERIFY', 'FO_FOLIO_POST'];
+          if (subpath.startsWith('folio/entries/') && subpath.endsWith('/reverse')) return ['FIN_REBATE_POST'];
+          if (
+            subpath === 'folio/charge' ||
+            subpath === 'folio/payment' ||
+            subpath === 'pos/post-room-charge' ||
+            (subpath.startsWith('folio/entries/') && subpath.endsWith('/transfer')) ||
+            (subpath.startsWith('folio/') && subpath.endsWith('/issue-invoice'))
+          ) {
+            return ['FO_FOLIO_POST'];
+          }
+          if (subpath.startsWith('folio/') && subpath.endsWith('/statement')) {
+            return ['FO_RESERVATION_READ', 'FIN_AUDIT_VERIFY'];
+          }
+          if (subpath === 'management/flash') return ['FIN_CASHFLOW_READ', 'FIN_AUDIT_VERIFY'];
+          if (subpath === 'audit-events') return ['FIN_AUDIT_VERIFY'];
+          if (subpath === 'messages/outbox') return ['FIN_OUTBOX_READ', 'FO_RESERVATION_READ'];
+          if (subpath === 'messages/outbox/dispatch') return ['FO_CHECKIN_EXECUTE'];
+          if (subpath === 'integrations/credentials' || subpath === 'staff' || subpath.startsWith('staff/')) {
+            return req.method === 'GET'
+              ? ['FIN_AUDIT_VERIFY', 'FIN_REBATE_POST']
+              : ['FIN_REBATE_POST', 'RMS_CANCELLATION_POLICY_UPSERT'];
+          }
+          if (subpath.startsWith('invoices/') && subpath.endsWith('/ubl-xml')) {
+            return ['FIN_AUDIT_VERIFY', 'FO_FOLIO_POST'];
+          }
+          if (req.method === 'GET') return ['FO_RESERVATION_READ', 'FIN_AUDIT_VERIFY'];
+          return ['FO_CHECKIN_EXECUTE'];
+        })();
+        if (!enforcePortalAbacAny(res, proxyCtx.reqActor, corePmsActions)) {
+          return;
+        }
         const body =
           req.method === 'GET' || req.method === 'DELETE'
             ? {}
@@ -7390,7 +7568,7 @@ export function createPanopteshPortalServer(
             }
             const opsRepo = getCorePmsOpsRepo();
             await opsRepo.recordAuditEvent(tenantId, {
-              actorId: proxyCtx.actor?.actorId,
+              actorId: proxyCtx.reqActor.id,
               departmentCode: 'FO',
               screenCode: 'PMS-02',
               actionType: `RESERVATION_${nextStatus}`,
@@ -7484,7 +7662,7 @@ export function createPanopteshPortalServer(
             }
             const result = await folioRepo.executeNightAuditRollover(tenantId);
             await getCorePmsOpsRepo().recordAuditEvent(tenantId, {
-              actorId: proxyCtx.actor?.actorId,
+              actorId: proxyCtx.reqActor.id,
               departmentCode: 'FIN',
               screenCode: 'PMS-10',
               actionType: 'NIGHT_AUDIT_ROLLOVER',
@@ -7522,7 +7700,7 @@ export function createPanopteshPortalServer(
             const entryId = decodeURIComponent(subpath.slice('folio/entries/'.length, -'/reverse'.length));
             const result = await folioRepo.reverseFolioEntry(tenantId, entryId);
             await getCorePmsOpsRepo().recordAuditEvent(tenantId, {
-              actorId: proxyCtx.actor?.actorId,
+              actorId: proxyCtx.reqActor.id,
               departmentCode: 'FIN',
               screenCode: 'PMS-05',
               actionType: 'FOLIO_ENTRY_REVERSED',
@@ -7555,7 +7733,7 @@ export function createPanopteshPortalServer(
               documentType: docType,
             });
             await opsRepo.recordAuditEvent(tenantId, {
-              actorId: proxyCtx.actor?.actorId,
+              actorId: proxyCtx.reqActor.id,
               departmentCode: 'FIN',
               screenCode: 'PMS-05',
               actionType: 'FOLIO_INVOICE_ISSUED',
@@ -7614,7 +7792,7 @@ export function createPanopteshPortalServer(
             const resId = decodeURIComponent(subpath.slice('reservations/'.length, -'/reg-card'.length));
             const reg = await getExternalIntegrationHubRepo().getRegistrationCardData(tenantId, resId);
             const propLine = [reg.propertyAddress, reg.city, reg.phone, reg.email].filter(Boolean).join(' · ');
-            const regHtml = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Registration Card ${reg.pnrCode}</title><style>body{font-family:system-ui,sans-serif;padding:32px;max-width:780px;margin:auto;color:#0f172a}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0;padding:16px;border:1px solid #cbd5e1;border-radius:8px}.sig{margin-top:40px;display:flex;justify-content:space-between}.sig div{width:44%;border-top:1px solid #334155;padding-top:6px;font-size:12px}</style></head><body><h1>${reg.campusName} — Guest Registration Card</h1>${propLine ? `<p style="margin-top:-8px;color:#475569;font-size:12px">${propLine}</p>` : ''}<div class="grid"><div><strong>PNR:</strong> ${reg.pnrCode}</div><div><strong>Room:</strong> ${reg.blockName ? reg.blockName + ' · ' : ''}${reg.unitNumber || 'UNASSIGNED'}</div><div><strong>Guest Name:</strong> ${reg.guestFirstName} ${reg.guestLastName}</div><div><strong>Citizenship / ID:</strong> ${reg.citizenshipCountry} · ${reg.tcknOrPassport || 'PENDING'}</div><div><strong>Birth Date:</strong> ${reg.birthDate || '—'}</div><div><strong>Phone / Email:</strong> ${reg.mobilePhone || '—'} / ${reg.guestEmail || '—'}</div><div><strong>Arrival / Departure:</strong> ${reg.arrivalDate} → ${reg.departureDate}</div><div><strong>Guests / Board:</strong> ${reg.adultCount}A / ${reg.childCount}C · ${reg.boardBasisCode}</div><div><strong>Agreed Total:</strong> ${reg.agreedTotalTry} TRY</div><div><strong>Guarantee:</strong> ${reg.paymentGuaranteeMethod}</div><div><strong>Check-In / Out Policy:</strong> ${reg.defaultCheckinTime} / ${reg.defaultCheckoutTime}</div><div><strong>Special Requests:</strong> ${reg.specialRequests || '—'}</div></div><p style="font-size:11px;color:#475569"><strong>KVKK &amp; 1774 Identity Reporting Notice:</strong> Guest identity information is processed in compliance with Law No. 6698 (KVKK) and reported to Emniyet / Jandarma KBS pursuant to Law No. 1774.</p><div class="sig"><div>Guest Signature</div><div>Front Desk Representative</div></div><p style="margin-top:24px"><button onclick="window.print()">Print / Save Registration Card</button></p></body></html>`;
+            const regHtml = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Registration Card ${escapePortalHtml(reg.pnrCode)}</title><style>body{font-family:system-ui,sans-serif;padding:32px;max-width:780px;margin:auto;color:#0f172a}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0;padding:16px;border:1px solid #cbd5e1;border-radius:8px}.sig{margin-top:40px;display:flex;justify-content:space-between}.sig div{width:44%;border-top:1px solid #334155;padding-top:6px;font-size:12px}</style></head><body><h1>${escapePortalHtml(reg.campusName)} — Guest Registration Card</h1>${propLine ? `<p style="margin-top:-8px;color:#475569;font-size:12px">${escapePortalHtml(propLine)}</p>` : ''}<div class="grid"><div><strong>PNR:</strong> ${escapePortalHtml(reg.pnrCode)}</div><div><strong>Room:</strong> ${reg.blockName ? `${escapePortalHtml(reg.blockName)} · ` : ''}${escapePortalHtml(reg.unitNumber || 'UNASSIGNED')}</div><div><strong>Guest Name:</strong> ${escapePortalHtml(reg.guestFirstName)} ${escapePortalHtml(reg.guestLastName)}</div><div><strong>Citizenship / ID:</strong> ${escapePortalHtml(reg.citizenshipCountry)} · ${escapePortalHtml(reg.tcknOrPassport || 'PENDING')}</div><div><strong>Birth Date:</strong> ${escapePortalHtml(reg.birthDate || '—')}</div><div><strong>Phone / Email:</strong> ${escapePortalHtml(reg.mobilePhone || '—')} / ${escapePortalHtml(reg.guestEmail || '—')}</div><div><strong>Arrival / Departure:</strong> ${escapePortalHtml(reg.arrivalDate)} → ${escapePortalHtml(reg.departureDate)}</div><div><strong>Guests / Board:</strong> ${escapePortalHtml(reg.adultCount)}A / ${escapePortalHtml(reg.childCount)}C · ${escapePortalHtml(reg.boardBasisCode)}</div><div><strong>Agreed Total:</strong> ${escapePortalHtml(reg.agreedTotalTry)} TRY</div><div><strong>Guarantee:</strong> ${escapePortalHtml(reg.paymentGuaranteeMethod)}</div><div><strong>Check-In / Out Policy:</strong> ${escapePortalHtml(reg.defaultCheckinTime)} / ${escapePortalHtml(reg.defaultCheckoutTime)}</div><div><strong>Special Requests:</strong> ${escapePortalHtml(reg.specialRequests || '—')}</div></div><p style="font-size:11px;color:#475569"><strong>KVKK &amp; 1774 Identity Reporting Notice:</strong> Guest identity information is processed in compliance with Law No. 6698 (KVKK) and reported to Emniyet / Jandarma KBS pursuant to Law No. 1774.</p><div class="sig"><div>Guest Signature</div><div>Front Desk Representative</div></div><p style="margin-top:24px"><button onclick="window.print()">Print / Save Registration Card</button></p></body></html>`;
             res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
             res.end(regHtml);
             return;
@@ -7665,11 +7843,11 @@ export function createPanopteshPortalServer(
             const rowsHtml = stmt.entries
               .map(
                 (e) =>
-                  `<tr><td>${e.business_date}</td><td>${e.trx_code}${e.description ? `<div style="color:#475569;font-size:11px">${e.description}</div>` : ''}${e.reference_no ? `<div style="color:#64748b;font-size:10px">Ref: ${e.reference_no}</div>` : ''}</td><td style="text-align:right">${e.net_amount_try}</td><td style="text-align:right">${e.konaklama_tax_amt_try}</td><td style="text-align:right">${e.kdv_amount_try}</td><td style="text-align:right">${e.debit_amount_try}</td><td style="text-align:right">${e.credit_amount_try}</td></tr>`,
+                  `<tr><td>${escapePortalHtml(e.business_date)}</td><td>${escapePortalHtml(e.trx_code)}${e.description ? `<div style="color:#475569;font-size:11px">${escapePortalHtml(e.description)}</div>` : ''}${e.reference_no ? `<div style="color:#64748b;font-size:10px">Ref: ${escapePortalHtml(e.reference_no)}</div>` : ''}</td><td style="text-align:right">${escapePortalHtml(e.net_amount_try)}</td><td style="text-align:right">${escapePortalHtml(e.konaklama_tax_amt_try)}</td><td style="text-align:right">${escapePortalHtml(e.kdv_amount_try)}</td><td style="text-align:right">${escapePortalHtml(e.debit_amount_try)}</td><td style="text-align:right">${escapePortalHtml(e.credit_amount_try)}</td></tr>`,
               )
               .join('');
             const propLine = [stmt.propertyAddress, stmt.city, stmt.phone, stmt.email].filter(Boolean).join(' · ');
-            const htmlDoc = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Folio Statement ${stmt.pnrCode}</title><style>body{font-family:system-ui,sans-serif;padding:32px;max-width:860px;margin:auto;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{border-bottom:1px solid #cbd5e1;padding:8px;font-size:13px}th{background:#f1f5f9;text-align:left}.tot{font-weight:700;font-size:15px}</style></head><body><h1>${stmt.campusName} — Folio Statement</h1>${propLine ? `<p style="margin-top:-8px;color:#475569;font-size:12px">${propLine}</p>` : ''}<p><strong>PNR:</strong> ${stmt.pnrCode} &nbsp;|&nbsp; <strong>Guest:</strong> ${stmt.guestName} (${stmt.guestTcknOrPassport || 'N/A'}) &nbsp;|&nbsp; <strong>Room:</strong> ${stmt.blockName ? stmt.blockName + ' · ' : ''}${stmt.unitNumber || '—'}<br><strong>Stay:</strong> ${stmt.arrivalDate} → ${stmt.departureDate}</p><table><thead><tr><th>Date</th><th>Code / Description</th><th style="text-align:right">Net</th><th style="text-align:right">Konaklama 2%</th><th style="text-align:right">KDV 10%</th><th style="text-align:right">Debit</th><th style="text-align:right">Credit</th></tr></thead><tbody>${rowsHtml || '<tr><td colspan="7">No entries</td></tr>'}</tbody></table><div style="margin-top:20px;text-align:right"><div>Total Net: ${stmt.totalNetTry} TRY · Konaklama (2%): ${stmt.totalKonaklamaTry} TRY · KDV (10%): ${stmt.totalKdvTry} TRY</div><div>Total Debits: ${stmt.totalDebitsTry} TRY · Total Credits: ${stmt.totalCreditsTry} TRY</div><div class="tot" style="margin-top:6px">Balance Due: ${stmt.balanceDueTry} TRY</div></div><p style="margin-top:24px"><button onclick="window.print()">Print / Save PDF</button></p></body></html>`;
+            const htmlDoc = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Folio Statement ${escapePortalHtml(stmt.pnrCode)}</title><style>body{font-family:system-ui,sans-serif;padding:32px;max-width:860px;margin:auto;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{border-bottom:1px solid #cbd5e1;padding:8px;font-size:13px}th{background:#f1f5f9;text-align:left}.tot{font-weight:700;font-size:15px}</style></head><body><h1>${escapePortalHtml(stmt.campusName)} — Folio Statement</h1>${propLine ? `<p style="margin-top:-8px;color:#475569;font-size:12px">${escapePortalHtml(propLine)}</p>` : ''}<p><strong>PNR:</strong> ${escapePortalHtml(stmt.pnrCode)} &nbsp;|&nbsp; <strong>Guest:</strong> ${escapePortalHtml(stmt.guestName)} (${escapePortalHtml(stmt.guestTcknOrPassport || 'N/A')}) &nbsp;|&nbsp; <strong>Room:</strong> ${stmt.blockName ? `${escapePortalHtml(stmt.blockName)} · ` : ''}${escapePortalHtml(stmt.unitNumber || '—')}<br><strong>Stay:</strong> ${escapePortalHtml(stmt.arrivalDate)} → ${escapePortalHtml(stmt.departureDate)}</p><table><thead><tr><th>Date</th><th>Code / Description</th><th style="text-align:right">Net</th><th style="text-align:right">Konaklama 2%</th><th style="text-align:right">KDV 10%</th><th style="text-align:right">Debit</th><th style="text-align:right">Credit</th></tr></thead><tbody>${rowsHtml || '<tr><td colspan="7">No entries</td></tr>'}</tbody></table><div style="margin-top:20px;text-align:right"><div>Total Net: ${escapePortalHtml(stmt.totalNetTry)} TRY · Konaklama (2%): ${escapePortalHtml(stmt.totalKonaklamaTry)} TRY · KDV (10%): ${escapePortalHtml(stmt.totalKdvTry)} TRY</div><div>Total Debits: ${escapePortalHtml(stmt.totalDebitsTry)} TRY · Total Credits: ${escapePortalHtml(stmt.totalCreditsTry)} TRY</div><div class="tot" style="margin-top:6px">Balance Due: ${escapePortalHtml(stmt.balanceDueTry)} TRY</div></div><p style="margin-top:24px"><button onclick="window.print()">Print / Save PDF</button></p></body></html>`;
             res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
             res.end(htmlDoc);
             return;
@@ -7697,11 +7875,23 @@ export function createPanopteshPortalServer(
           }
           if (req.method === 'POST' && subpath === 'staff') {
             const staffRepo = getCoreStaffIamRepo();
+            const parsedDeptNo = Number(body['departmentNo']);
+            if (!Number.isInteger(parsedDeptNo) || parsedDeptNo < 1 || parsedDeptNo > 20) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'INVALID_DEPARTMENT_NO',
+                  message: 'Valid integer departmentNo (1..20) is required.',
+                }),
+              );
+              return;
+            }
             const user = await staffRepo.upsertStaffUser(tenantId, {
               username: String(body['username'] ?? ''),
               fullName: String(body['fullName'] ?? ''),
-              roleCode: String(body['roleCode'] ?? 'FRONT_DESK'),
-              departmentNo: Number(body['departmentNo'] ?? 5),
+              roleCode: String(body['roleCode'] ?? ''),
+              departmentNo: parsedDeptNo,
               mifareBadgeUidHex: body['mifareBadgeUidHex'] ? String(body['mifareBadgeUidHex']) : null,
               pinCode: body['pinCode'] ? String(body['pinCode']) : undefined,
               supervisorOverrideCap: Number(body['supervisorOverrideCap'] ?? 0),

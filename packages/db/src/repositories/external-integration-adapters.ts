@@ -712,7 +712,7 @@ export class ExternalIntegrationHubRepository {
         ? path.resolve(process.env['LOCAL_BLOB_STORAGE_DIR'])
         : path.resolve(process.cwd(), 'data', 'uploads');
       const fullPath = path.resolve(baseDir, relPath);
-      if (!fullPath.startsWith(baseDir)) throw new Error('INVALID_ATTACHMENT_PATH');
+      if (!fullPath.startsWith(baseDir + path.sep)) throw new Error('INVALID_ATTACHMENT_PATH');
       const buffer = await fs.readFile(fullPath);
       return { fileName: meta.file_name, mimeType: meta.mime_type, buffer };
     }

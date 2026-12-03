@@ -3723,9 +3723,20 @@ export class EdgeHttpRpcGateway {
   ): Promise<HttpRpcGatewayResponse> {
     const actorRes = await this.resolveActorWithPgAsync(req);
     if (actorRes.errorResponse) return actorRes.errorResponse;
+    const actor = actorRes.actor;
 
     const body =
       req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const targetVkn =
+      typeof body['sellerVknId'] === 'string' && body['sellerVknId'].trim().length > 0
+        ? body['sellerVknId'].trim()
+        : typeof body['vknId'] === 'string' && body['vknId'].trim().length > 0
+          ? body['vknId'].trim()
+          : undefined;
+    const persistencePermKey =
+      persistenceRoute === 'status' ? 'FIN_AUDIT_VERIFY' : 'FO_FOLIO_POST';
+    const persistencePermErr = this.checkActorPermissions(actor, targetVkn, persistencePermKey);
+    if (persistencePermErr) return persistencePermErr;
 
     let tenantId =
       req.headers['x-tenant-id'] ??
