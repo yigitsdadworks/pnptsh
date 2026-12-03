@@ -38,14 +38,14 @@ export interface LiveServiceTicketWorkbenchProps {
 
 const DEPT_ENTRIES = Object.entries(OPERATIONAL_TICKET_DEPARTMENTS).map(([num, label]) => ({
   num: Number(num),
-  label: `Dept ${String(num).padStart(2, '0')} — ${label}`,
+  label: `${label}`,
 }));
 
 export const LiveServiceTicketWorkbench: FC<LiveServiceTicketWorkbenchProps> = ({
   defaultInboundChannel = 'CALL_CENTER',
   defaultCategoryCode = 'GENERAL_SUPPORT',
   defaultTargetDeptNo = 6,
-  title = 'Unified Inter-Departmental Communications & Service Ticket Dispatch (RBAC + RLS)',
+  title = 'Service Tickets & Dispatch',
 }) => {
   const widgetId = `ticket-wb-${defaultInboundChannel.toLowerCase()}`;
 
@@ -53,290 +53,220 @@ export const LiveServiceTicketWorkbench: FC<LiveServiceTicketWorkbenchProps> = (
     <div
       id={widgetId}
       data-service-ticket-workbench="true"
-      className="my-4 rounded-xl border border-indigo-200 bg-white shadow-sm overflow-hidden text-slate-900"
+      style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);overflow:hidden;box-shadow:var(--shadow-card);"
     >
-      {/* Header & Live KPI Ribbon */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200 bg-indigo-950 px-4 py-3 text-white">
+      {/* Slim Header */}
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border-hairline);">
         <div>
-          <h3 className="text-sm font-bold">{title}</h3>
-          <p className="text-[11px] text-indigo-200">
-            Strict PostgreSQL 17.11 Forced Actor/Department RLS · Selectable Visibility Gatekeeper (Dept All / Lead Only / Assignee+Lead / Exec Confidential)
-          </p>
+          <h3 style="margin:0;font-size:15px;font-weight:600;color:var(--text-primary);">{title}</h3>
         </div>
-        <div className="flex items-center gap-2 text-[11px]">
+        <div style="display:flex;align-items:center;gap:8px;">
           <span
             data-ticket-actor-badge="true"
-            className="rounded-full bg-indigo-800 px-2.5 py-0.5 font-mono text-indigo-100"
+            style="font-size:12px;color:var(--text-muted);"
           >
-            Loading RBAC Scope...
+            Active Queue
           </span>
           <button
             type="button"
             data-ticket-refresh-btn="true"
-            className="rounded bg-indigo-600 px-2.5 py-1 font-semibold text-white hover:bg-indigo-500"
+            class="neon-row-btn"
           >
-            Refresh Live Queue
+            Refresh
           </button>
         </div>
       </div>
 
-      {/* Live Error Banner (populated whenever any /api/tickets/* fetch fails) */}
+      {/* Live Error Banner */}
       <div
         data-ticket-error-banner="true"
         role="alert"
-        className="hidden border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs font-medium text-rose-800"
+        class="hidden"
+        style="padding:10px 14px;background:var(--status-danger-bg);color:var(--status-crit-text);font-size:12.5px;border-bottom:1px solid var(--border-hairline);"
       />
 
-      {/* Live Response-Time KPI Strip (Hydrated from GET /api/tickets/kpi) */}
+      {/* Compact 4-Metric SLA Bar (Max 64px height) */}
       <div
         data-ticket-kpi-strip="true"
-        className="grid grid-cols-2 gap-2 border-b border-slate-200 bg-slate-50 p-3 text-xs sm:grid-cols-3 lg:grid-cols-6"
+        class="neon-kpi-grid grid grid-cols-2 lg:grid-cols-4 gap-3 p-3"
+        style="border-bottom:1px solid var(--border-hairline);"
       >
-        <div className="rounded border border-slate-200 bg-white p-2">
-          <div className="text-[10px] uppercase text-slate-500">Active Backlog</div>
-          <div data-kpi-field="active_backlog" className="text-base font-bold text-slate-900">—</div>
+        <div class="kpi-card">
+          <div class="kpi-label">Active Backlog</div>
+          <div data-kpi-field="active_backlog" class="kpi-value">—</div>
         </div>
-        <div className="rounded border border-slate-200 bg-white p-2">
-          <div className="text-[10px] uppercase text-slate-500">Escalated (L1–L3)</div>
-          <div data-kpi-field="escalated_active" className="text-base font-bold text-rose-700">—</div>
+        <div class="kpi-card">
+          <div class="kpi-label">Escalated</div>
+          <div data-kpi-field="escalated_active" class="kpi-value" style="color:var(--status-crit-text) !important;">—</div>
         </div>
-        <div className="rounded border border-slate-200 bg-white p-2">
-          <div className="text-[10px] uppercase text-slate-500">Avg FRT (min)</div>
-          <div data-kpi-field="avg_frt_minutes" className="text-base font-bold text-indigo-700">—</div>
+        <div class="kpi-card">
+          <div class="kpi-label">Avg First Response (m)</div>
+          <div data-kpi-field="avg_frt_minutes" class="kpi-value">—</div>
+          <span data-kpi-field="avg_mttr_minutes" style="display:none;">—</span>
         </div>
-        <div className="rounded border border-slate-200 bg-white p-2">
-          <div className="text-[10px] uppercase text-slate-500">Avg MTTR (min)</div>
-          <div data-kpi-field="avg_mttr_minutes" className="text-base font-bold text-slate-900">—</div>
-        </div>
-        <div className="rounded border border-slate-200 bg-white p-2">
-          <div className="text-[10px] uppercase text-slate-500">SLA Compliance</div>
-          <div data-kpi-field="sla_compliance_pct" className="text-base font-bold text-emerald-700">—</div>
-        </div>
-        <div className="rounded border border-slate-200 bg-white p-2">
-          <div className="text-[10px] uppercase text-slate-500">Bounce Rate</div>
-          <div data-kpi-field="bounce_rate_pct" className="text-base font-bold text-amber-700">—</div>
+        <div class="kpi-card">
+          <div class="kpi-label">SLA Compliance</div>
+          <div data-kpi-field="sla_compliance_pct" class="kpi-value" style="color:var(--status-ok-text) !important;">—</div>
+          <span data-kpi-field="bounce_rate_pct" style="display:none;">—</span>
         </div>
       </div>
 
-      {/* Create & Forward Ticket Form (POST /api/tickets) */}
-      <form
-        data-ticket-create-form="true"
-        className="grid grid-cols-1 gap-2 border-b border-slate-200 bg-slate-50/60 p-3 sm:grid-cols-2 lg:grid-cols-4"
-      >
-        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
-          <span>Inbound Channel *</span>
-          <select
-            name="inboundChannel"
-            defaultValue={defaultInboundChannel}
-            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+      {/* Collapsible On-Demand New Ticket Form (Keeps Live Queue Visible Above the Fold!) */}
+      <details class="neon-form-disclosure" style="margin:0;border:none;border-bottom:1px solid var(--border-hairline);border-radius:0;">
+        <summary style="padding:10px 16px;background:var(--surface-2);">
+          <span style="font-size:13px;font-weight:600;color:var(--accent-primary);">+ New Ticket</span>
+          <span style="font-size:12px;color:var(--text-muted);">Create &amp; route a service request</span>
+        </summary>
+        <div class="neon-form-disclosure-body" style="background:var(--surface-1);">
+          <form
+            data-ticket-create-form="true"
+            class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
           >
-            <option value="CALL_CENTER">CALL_CENTER (CRO Telephony)</option>
-            <option value="FRONT_DESK">FRONT_DESK (Reception)</option>
-            <option value="RESTAURANT_POS">RESTAURANT_POS (F&B Outlet)</option>
-            <option value="ROOM_SERVICE">ROOM_SERVICE (In-Room Dining)</option>
-            <option value="WHATSAPP">WHATSAPP (Concierge)</option>
-            <option value="STAFF_PWA">STAFF_PWA (Mobile Field)</option>
-            <option value="INSPECTION">INSPECTION (QA / HK Audit)</option>
-          </select>
-        </label>
+            <div class="neon-field">
+              <label for={`${widgetId}-channel`}>Channel *</label>
+              <select id={`${widgetId}-channel`} name="inboundChannel" defaultValue={defaultInboundChannel}>
+                <option value="CALL_CENTER">Call Center</option>
+                <option value="FRONT_DESK">Front Desk</option>
+                <option value="RESTAURANT_POS">Restaurant POS</option>
+                <option value="ROOM_SERVICE">Room Service</option>
+                <option value="WHATSAPP">WhatsApp Concierge</option>
+                <option value="STAFF_PWA">Staff Mobile</option>
+                <option value="INSPECTION">Room Inspection</option>
+              </select>
+            </div>
 
-        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
-          <span>Category *</span>
-          <select
-            name="categoryCode"
-            defaultValue={defaultCategoryCode}
-            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-          >
-            <option value="GENERAL_SUPPORT">GENERAL_SUPPORT (Customer Support)</option>
-            <option value="DEVREMULK_SALES_LEAD">DEVREMULK_SALES_LEAD (Devremülk Sales)</option>
-            <option value="RESERVATION_INQUIRY">RESERVATION_INQUIRY (Reservations)</option>
-            <option value="FNB_DISSATISFACTION">FNB_DISSATISFACTION (F&B / Room Service)</option>
-            <option value="REPAIR_CMMS">REPAIR_CMMS (Technical Repair)</option>
-            <option value="HOUSEKEEPING">HOUSEKEEPING (HK Request)</option>
-            <option value="SPA_MEDICAL">SPA_MEDICAL (Thermal Spa / FTR)</option>
-            <option value="BILLING_FINANCE_DISPUTE">BILLING_FINANCE_DISPUTE (Finance / Folio)</option>
-            <option value="VIP_RECOVERY">VIP_RECOVERY (Guest Recovery)</option>
-          </select>
-        </label>
+            <div class="neon-field">
+              <label for={`${widgetId}-category`}>Category *</label>
+              <select id={`${widgetId}-category`} name="categoryCode" defaultValue={defaultCategoryCode}>
+                <option value="GENERAL_SUPPORT">General Support</option>
+                <option value="DEVREMULK_SALES_LEAD">Timeshare &amp; Co-Owner</option>
+                <option value="RESERVATION_INQUIRY">Reservations</option>
+                <option value="FNB_DISSATISFACTION">Dining &amp; Room Service</option>
+                <option value="REPAIR_CMMS">Engineering &amp; Repair</option>
+                <option value="HOUSEKEEPING">Housekeeping</option>
+                <option value="SPA_MEDICAL">Thermal Spa &amp; Wellness</option>
+                <option value="BILLING_FINANCE_DISPUTE">Folio &amp; Billing</option>
+                <option value="VIP_RECOVERY">VIP Guest Recovery</option>
+              </select>
+            </div>
 
-        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
-          <span>Route to Target Department *</span>
-          <select
-            name="targetDepartmentNo"
-            defaultValue={String(defaultTargetDeptNo)}
-            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-          >
-            {DEPT_ENTRIES.map((d) => (
-              <option key={d.num} value={String(d.num)}>
-                {d.label}
-              </option>
-            ))}
-          </select>
-        </label>
+            <div class="neon-field">
+              <label for={`${widgetId}-dept`}>Target Department *</label>
+              <select id={`${widgetId}-dept`} name="targetDepartmentNo" defaultValue={String(defaultTargetDeptNo)}>
+                {DEPT_ENTRIES.map((d) => (
+                  <option key={d.num} value={String(d.num)}>
+                    {d.label}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
-          <span>RBAC Visibility Gatekeeper *</span>
-          <select
-            name="visibilityScope"
-            defaultValue="DEPARTMENT_ALL"
-            className="rounded border border-indigo-300 bg-indigo-50 px-2 py-1 text-xs font-semibold text-indigo-950"
-          >
-            <option value="DEPARTMENT_ALL">DEPARTMENT_ALL (All Target Dept Staff + Lead)</option>
-            <option value="DEPT_LEAD_ONLY">DEPT_LEAD_ONLY (Target Dept Lead ONLY)</option>
-            <option value="ASSIGNEE_AND_LEAD">ASSIGNEE_AND_LEAD (Assignee + Dept Lead)</option>
-            <option value="EXECUTIVE_CONFIDENTIAL">EXECUTIVE_CONFIDENTIAL (GM / Exec ONLY)</option>
-          </select>
-        </label>
+            <div class="neon-field">
+              <label for={`${widgetId}-scope`}>Visibility *</label>
+              <select id={`${widgetId}-scope`} name="visibilityScope" defaultValue="DEPARTMENT_ALL">
+                <option value="DEPARTMENT_ALL">Department Wide</option>
+                <option value="DEPT_LEAD_ONLY">Department Lead Only</option>
+                <option value="ASSIGNEE_AND_LEAD">Assignee &amp; Lead</option>
+                <option value="EXECUTIVE_CONFIDENTIAL">Executive Confidential</option>
+              </select>
+            </div>
 
-        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
-          <span>Priority *</span>
-          <select
-            name="priorityCode"
-            defaultValue="NORMAL"
-            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-          >
-            <option value="CRITICAL_VIP">CRITICAL_VIP (5m FRT / 30m SLA)</option>
-            <option value="HIGH">HIGH (15m FRT / 60m SLA)</option>
-            <option value="NORMAL">NORMAL (30m FRT / 4h SLA)</option>
-            <option value="LOW">LOW (2h FRT / 24h SLA)</option>
-          </select>
-        </label>
+            <div class="neon-field">
+              <label for={`${widgetId}-priority`}>Priority *</label>
+              <select id={`${widgetId}-priority`} name="priorityCode" defaultValue="NORMAL">
+                <option value="CRITICAL_VIP">Critical VIP (30m SLA)</option>
+                <option value="HIGH">High (60m SLA)</option>
+                <option value="NORMAL">Normal (4h SLA)</option>
+                <option value="LOW">Low (24h SLA)</option>
+              </select>
+            </div>
 
-        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
-          <span>Caller / Guest Name</span>
-          <input
-            name="callerName"
-            type="text"
-            placeholder="Full name"
-            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-          />
-        </label>
+            <div class="neon-field">
+              <label for={`${widgetId}-caller`}>Guest / Caller Name</label>
+              <input id={`${widgetId}-caller`} name="callerName" type="text" placeholder="Full name" />
+            </div>
 
-        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
-          <span>Caller Phone (E.164)</span>
-          <input
-            name="callerPhoneE164"
-            type="text"
-            placeholder="+905XXXXXXXXX"
-            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-          />
-        </label>
+            <div class="neon-field">
+              <label for={`${widgetId}-phone`}>Phone Number</label>
+              <input id={`${widgetId}-phone`} name="callerPhoneE164" type="text" placeholder="+90 5XX XXX XX XX" />
+            </div>
 
-        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
-          <span>Assignee Staff (Live IAM)</span>
-          <select
-            name="assigneeUserId"
-            data-ticket-assignee-select="true"
-            defaultValue=""
-            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-          >
-            <option value="">Unassigned (Department Queue)</option>
-          </select>
-        </label>
+            <div class="neon-field">
+              <label for={`${widgetId}-assignee`}>Assignee</label>
+              <select id={`${widgetId}-assignee`} name="assigneeUserId" data-ticket-assignee-select="true" defaultValue="">
+                <option value="">Unassigned (Department Queue)</option>
+              </select>
+            </div>
 
-        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
-          <span>Guest Visible in SuperApp?</span>
-          <select
-            name="isGuestVisible"
-            defaultValue="false"
-            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-          >
-            <option value="false">false (Internal Staff Only)</option>
-            <option value="true">true (Visible to Guest)</option>
-          </select>
-        </label>
+            <div class="neon-field">
+              <label for={`${widgetId}-guest-vis`}>Guest Portal Visibility</label>
+              <select id={`${widgetId}-guest-vis`} name="isGuestVisible" defaultValue="false">
+                <option value="false">Internal Staff Only</option>
+                <option value="true">Visible to Guest</option>
+              </select>
+            </div>
 
-        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-700 sm:col-span-2">
-          <span>Subject *</span>
-          <input
-            name="subject"
-            type="text"
-            required
-            placeholder="Concise ticket summary"
-            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-          />
-        </label>
+            <div class="neon-field sm:col-span-2">
+              <label for={`${widgetId}-subject`}>Subject *</label>
+              <input id={`${widgetId}-subject`} name="subject" type="text" required placeholder="Brief ticket summary" />
+            </div>
 
-        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-700 sm:col-span-2">
-          <span>Details / Caller Notes *</span>
-          <input
-            name="descriptionText"
-            type="text"
-            required
-            placeholder="Full request details, room/table/contract context"
-            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-          />
-        </label>
+            <div class="neon-field">
+              <label for={`${widgetId}-desc`}>Details *</label>
+              <input id={`${widgetId}-desc`} name="descriptionText" type="text" required placeholder="Room, table, or request notes" />
+            </div>
 
-        <div className="flex items-end sm:col-span-2 lg:col-span-4">
-          <button
-            type="submit"
-            className="rounded bg-indigo-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-800"
-          >
-            + Create &amp; Route Ticket to Department
-          </button>
+            <div style="grid-column:1 / -1;display:flex;justify-content:flex-end;">
+              <button type="submit" class="btn btn-primary" style="min-height:38px;padding:0 18px;">
+                Create Ticket
+              </button>
+            </div>
+          </form>
         </div>
-      </form>
+      </details>
 
-      {/* Filter Bar (All Visible / Active / Escalated L1–L3 / Assigned to Me) */}
+      {/* Filter Chip Row */}
       <div
         data-ticket-filter-bar="true"
-        className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+        style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border-hairline);"
       >
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] font-semibold uppercase text-slate-500 mr-1">Queue Filter:</span>
-          <button
-            type="button"
-            data-ticket-filter="ALL"
-            className="rounded border border-indigo-600 bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white"
-          >
-            All Visible
+        <div class="neon-scroll-chips" style="display:flex;align-items:center;gap:6px;">
+          <button type="button" data-ticket-filter="ALL" class="neon-row-btn neon-row-btn--accent">
+            All
           </button>
-          <button
-            type="button"
-            data-ticket-filter="ACTIVE"
-            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-          >
-            Active
+          <button type="button" data-ticket-filter="ACTIVE" class="neon-row-btn">
+            Open
           </button>
-          <button
-            type="button"
-            data-ticket-filter="ESCALATED"
-            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-          >
-            Escalated L1–L3
+          <button type="button" data-ticket-filter="ESCALATED" class="neon-row-btn">
+            Escalated
           </button>
-          <button
-            type="button"
-            data-ticket-filter="MINE"
-            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-          >
-            Assigned to Me
+          <button type="button" data-ticket-filter="MINE" class="neon-row-btn">
+            Mine
           </button>
         </div>
-        <span data-ticket-count-badge="true" className="text-[11px] font-mono text-slate-500">
+        <span data-ticket-count-badge="true" class="font-mono" style="font-size:12px;color:var(--text-muted);">
           —
         </span>
       </div>
 
-      {/* Live RBAC-Scoped Ticket Queue Table */}
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs">
-          <thead className="bg-slate-100 text-[11px] uppercase text-slate-600">
+      {/* Ticket Queue Table */}
+      <div class="neon-responsive-table-wrap">
+        <table class="neon-table">
+          <thead>
             <tr>
-              <th className="px-3 py-2 font-semibold">Ticket #</th>
-              <th className="px-3 py-2 font-semibold">Priority / SLA</th>
-              <th className="px-3 py-2 font-semibold">Channel / Category</th>
-              <th className="px-3 py-2 font-semibold">Dept / Scope</th>
-              <th className="px-3 py-2 font-semibold">Subject &amp; Caller</th>
-              <th className="px-3 py-2 font-semibold">Status</th>
-              <th className="px-3 py-2 text-right font-semibold">Actions</th>
+              <th>Ticket</th>
+              <th>Priority</th>
+              <th>Channel / Category</th>
+              <th>Department</th>
+              <th>Subject &amp; Guest</th>
+              <th>Status</th>
+              <th style="text-align:right;">Actions</th>
             </tr>
           </thead>
-          <tbody data-ticket-tbody="true" className="divide-y divide-slate-100">
+          <tbody data-ticket-tbody="true">
             <tr>
-              <td colSpan={7} className="px-3 py-5 text-center text-slate-400">
-                Loading RBAC-scoped live tickets from PostgreSQL...
+              <td colSpan={7} style="padding:24px 16px;text-align:center;color:var(--text-muted);">
+                Loading service tickets...
               </td>
             </tr>
           </tbody>

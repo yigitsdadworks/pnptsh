@@ -327,189 +327,119 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
     liveStore.lastSplitResult?.splitMode ??
     (splitMode === 'SEAT' ? 'BY_SEAT' : splitMode === 'ITEM' ? 'BY_ITEM' : 'EQUAL_N_WAYS');
 
+  // Group identical line items cleanly (eliminates 18 duplicate boxed pills!)
+  const groupedOrderLines = (() => {
+    const map = new Map<
+      string,
+      {
+        key: string;
+        lineId: string;
+        code: string;
+        name: string;
+        kdvPercent: number;
+        quantity: number;
+        totalAmount: number;
+        currency: string;
+      }
+    >();
+    for (const line of effectiveOrderLines) {
+      const k = `${line.plu.code || line.plu.name}::${line.plu.kdvPercent}`;
+      const existing = map.get(k);
+      const lineNum = Number(line.lineGross.amount.toFixed(2));
+      if (existing) {
+        existing.quantity += line.quantity;
+        existing.totalAmount += lineNum;
+      } else {
+        map.set(k, {
+          key: k,
+          lineId: line.lineId,
+          code: line.plu.code,
+          name: line.plu.name,
+          kdvPercent: line.plu.kdvPercent,
+          quantity: line.quantity,
+          totalAmount: lineNum,
+          currency: line.lineGross.currency || 'TRY',
+        });
+      }
+    }
+    return Array.from(map.values());
+  })();
+
+  const totalItemQty = groupedOrderLines.reduce((acc, l) => acc + l.quantity, 0);
+
   return (
     <div data-testid="fnb-01-pos-terminal" class="touch-pos-terminal-container pos-workstation-layout">
       <div data-testid="touch-pos-terminal-screen" class="space-y-4">
-        {/* Top Bar: Terminal Telemetry, Fast Waiter Badge Tap Session, Table & Fiscal Pill */}
-        <header data-testid="pos-header" class="pos-top-bar">
-          <div class="pos-waiter-info">
-            <span class="badge badge-terminal font-mono">{terminalId}</span>
-            <span class="waiter-badge badge" data-testid="waiter-badge-id">
-              Waiter: {waiterName} ({waiterBadgeId})
-            </span>
-            <span class="table-badge badge badge-blue" data-testid="active-table-badge">
-              {resolvedActiveTable} • {resolvedCoverCount} Covers
-            </span>
+        {/* Compact Waiter & Floor Table Selector Strip (No duplicate ÖKC / F12 clutter) */}
+        <header
+          data-testid="pos-header"
+          style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);"
+        >
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;">
             <button
               type="button"
-              class="btn btn-sm btn-secondary"
+              data-testid="waiter-badge-id"
               data-action="open-badge-switch-modal"
+              style="display:inline-flex;align-items:center;gap:6px;padding:6px 12px;background:var(--surface-2);border:1px solid var(--border-subtle);border-radius:9999px;font-size:12.5px;font-weight:500;color:var(--text-primary);"
             >
-              F12 Fast Waiter Switch (&lt;200ms)
+              <span>{waiterName}</span>
+              <span style="color:var(--text-muted);font-size:11.5px;">Switch</span>
             </button>
-          </div>
 
-          <div class="pos-fiscal-zone flex items-center gap-2">
-            <span data-testid="fiscal-status-pill" class="badge badge-green font-mono">
-              GMP3 ÖKC ONLINE • TLS 1.3
-            </span>
-            {/* GMP3 / ÖKC Fiscal Receipt Status Pill */}
-            <div
-              data-testid="okc-fiscal-pill"
-              class={`okc-fiscal-pill okc-status-${gmp3FiscalStatus.toLowerCase()}`}
-              data-status={gmp3FiscalStatus}
+            <span
+              data-testid="active-table-badge"
+              style="font-size:13px;font-weight:600;color:var(--text-primary);padding:5px 10px;background:var(--accent-primary-bg);border:1px solid var(--accent-primary-bd);border-radius:var(--radius-sm);"
             >
-              <span class="fiscal-dot" />
-              <span class="fiscal-label">ÖKC GMP-3: {gmp3FiscalStatus}</span>
-            </div>
-          </div>
-        </header>
+              {resolvedActiveTable} · {resolvedCoverCount} Covers
+            </span>
 
-        {/* Pane 1 (Top Strip): Floor Table Map & Active Live Checks Strip */}
-        <section
-          data-testid="pos-terminal-live-checks"
-          class="pos-live-checks-section"
-        >
-          <div data-testid="pos-live-checks-section" class="space-y-3">
-            <div class="pos-live-checks-header">
-              <div>
-                <h4 class="text-sm font-bold text-slate-100">
-                  Floor Table Plan &amp; Live Active Checks (Revision: {liveStore.revision})
-                </h4>
-                <p class="text-xs text-slate-400">
-                  Tap any table or live check to fire next course to kitchen KDS or settle to Multi-VKN Room Folio
-                </p>
-              </div>
-              <div
-                data-testid="pos-interactive-floorplan"
-                class="flex flex-wrap items-center gap-2"
-              >
-                {activeChecks.length === 0 ? (
-                  <span class="badge font-mono text-slate-400">No open floor tables in live store</span>
-                ) : (
-                  activeChecks.map((chk) => (
-                    <button
-                      key={chk.checkId}
-                      type="button"
-                      data-testid={`pos-floor-table-${chk.checkId}`}
-                      data-table-select={chk.tableCode}
-                      data-table-code={chk.tableCode}
-                      data-check-id={chk.checkId}
-                      data-covers={String(chk.covers)}
-                      class={`badge badge-${chk.status === 'FIRED' ? 'green' : chk.status === 'OPEN' ? 'amber' : 'blue'} font-mono cursor-pointer`}
-                    >
-                      {chk.tableCode} ({chk.covers}p · {chk.status})
-                    </button>
-                  ))
-                )}
-                <span class="badge badge-checks-count font-mono">
-                  {activeChecks.length} checks active
-                </span>
-              </div>
-            </div>
-
-            <div data-testid="pos-live-checks-list" class="pos-live-checks-grid">
+            <div
+              data-testid="pos-interactive-floorplan"
+              class="neon-scroll-chips"
+              style="display:flex;align-items:center;gap:6px;"
+            >
               {activeChecks.map((chk) => (
-                <div
+                <button
                   key={chk.checkId}
-                  class={`pos-live-check-card status-${chk.status.toLowerCase()}`}
-                  data-testid={`live-check-${chk.checkId}`}
+                  type="button"
+                  data-testid={`pos-floor-table-${chk.checkId}`}
                   data-table-select={chk.tableCode}
+                  data-table-code={chk.tableCode}
                   data-check-id={chk.checkId}
                   data-covers={String(chk.covers)}
+                  style="padding:5px 10px;font-size:12px;font-weight:500;background:var(--surface-2);border:1px solid var(--border-hairline);border-radius:var(--radius-sm);color:var(--text-secondary);white-space:nowrap;"
                 >
-                  <div data-testid={`live-pos-check-${chk.checkId}`} class="space-y-2">
-                    <div class="chk-hdr flex items-center justify-between gap-2">
-                      <div class="flex items-center gap-2">
-                        <span class="chk-id font-mono font-bold text-slate-100">{chk.checkId}</span>
-                        <span class="text-slate-400">·</span>
-                        <span class="chk-table font-semibold text-slate-100">{chk.tableCode}</span>
-                      </div>
-                      <span
-                        data-testid={`live-check-status-${chk.checkId}`}
-                        class={`badge chk-status-badge status-${chk.status.toLowerCase()}`}
-                      >
-                        {chk.status}
-                      </span>
-                    </div>
-
-                    <div class="chk-meta flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
-                      <span class="chk-covers font-mono text-slate-400">
-                        {chk.covers} Covers · [{chk.outletCode}] · {chk.sellerVkn}
-                      </span>
-                      <span class="chk-total font-mono font-bold text-slate-100">{chk.totalTryFormatted}</span>
-                    </div>
-
-                    <div class="chk-items-preview flex flex-wrap gap-1.5">
-                      {chk.items.map((it) => (
-                        <span key={it.lineId} class="chk-item-pill badge font-mono">
-                          {it.quantity}x {it.name} · {it.grossTry}
-                        </span>
-                      ))}
-                    </div>
-
-                    {chk.subChecks && chk.subChecks.length > 0 && (
-                      <div class="flex flex-wrap gap-1.5 pt-1">
-                        {chk.subChecks.map((sub) => (
-                          <span key={sub.subCheckId} class="badge badge-blue font-mono">
-                            {sub.subCheckId}: {sub.amountTry} TRY
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    <div class="flex flex-wrap gap-2 pt-2 border-t border-slate-800">
-                      <button
-                        type="button"
-                        class="btn btn-sm btn-secondary flex-1"
-                        data-action="pos-fire-course"
-                        data-check-id={chk.checkId}
-                        data-table-code={chk.tableCode}
-                        data-course="2"
-                        data-course-number="2"
-                      >
-                        Fire Next Course
-                      </button>
-                      <button
-                        type="button"
-                        class="btn btn-sm btn-primary flex-1"
-                        data-action="pos-settle-check"
-                        data-check-id={chk.checkId}
-                        data-room={activeRoomCode || ""}
-                        data-room-number={activeRoomCode || ""}
-                        data-tender-type="ROOM_CHARGE"
-                      >
-                        Settle to Room Folio
-                      </button>
-                      <a
-                        href={`/api/pos/adisyon-pdf?checkId=${encodeURIComponent(chk.checkId)}`}
-                        data-testid={`pos-download-adisyon-pdf-${chk.checkId}`}
-                        class="btn btn-sm btn-secondary font-mono"
-                      >
-                        Adisyon PDF
-                      </a>
-                    </div>
-                  </div>
-                </div>
+                  {chk.tableCode} ({chk.covers}p)
+                </button>
               ))}
             </div>
           </div>
-        </section>
 
-        {/* 3-Pane Touch Workstation Main Grid: Touch Menu Tiles (Left/Center) + Active Check & NFC Panel (Right) */}
+          <div
+            data-testid="okc-fiscal-pill"
+            data-status={gmp3FiscalStatus}
+            style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);"
+          >
+            <span class="font-mono" style="color:var(--text-muted);">{terminalId}</span>
+            <span>·</span>
+            <span>{activeChecks.length} open</span>
+          </div>
+        </header>
+
+        {/* 2-Pane Touch POS Split Grid: Left = Menu Tile Grid & Floor Checks | Right = Sticky 400px Check Cart */}
         <div class="pos-body-layout pos-main-grid">
-          {/* Pane 2: Touch PLU Menu Tile Grid */}
-          <div class="pos-action-panel">
-            <div class="check-header">
-              <div>
-                <h3 class="text-sm font-bold text-slate-100">Touch PLU Menu Grid (Statutory KDV &amp; Course Pacing)</h3>
-                <p class="text-xs text-slate-400">1-Tap PLU entry with automatic KDV (1% / 10% / 20%) &amp; TAPDK Zone Guard</p>
-              </div>
-              <div class="flex flex-wrap gap-1.5">
-                <span class="badge badge-blue">All F&amp;B</span>
-                <span class="badge">Anatolian Grill</span>
-                <span class="badge">Thermal Detox &amp; Spa</span>
-                <span class="badge">Desserts &amp; Tea</span>
+          {/* Left Pane: Category Tabs + 4-Column Touch Menu Grid + Course & Modifier Controls */}
+          <div class="pos-action-panel" style="display:flex;flex-direction:column;gap:14px;min-width:0;">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">
+              <h3 style="font-family:var(--font-display);font-size:15px;font-weight:600;color:var(--text-primary);margin:0;">
+                Menu &amp; Quick Items
+              </h3>
+              <div class="neon-scroll-chips" style="display:flex;gap:6px;">
+                <span style="padding:4px 10px;font-size:12px;font-weight:600;border-radius:9999px;background:var(--accent-primary-bg);color:var(--accent-primary);border:1px solid var(--accent-primary-bd);">All</span>
+                <span style="padding:4px 10px;font-size:12px;font-weight:500;border-radius:9999px;background:var(--surface-2);color:var(--text-secondary);border:1px solid var(--border-hairline);">Mains</span>
+                <span style="padding:4px 10px;font-size:12px;font-weight:500;border-radius:9999px;background:var(--surface-2);color:var(--text-secondary);border:1px solid var(--border-hairline);">Grill</span>
+                <span style="padding:4px 10px;font-size:12px;font-weight:500;border-radius:9999px;background:var(--surface-2);color:var(--text-secondary);border:1px solid var(--border-hairline);">Thermal Café</span>
+                <span style="padding:4px 10px;font-size:12px;font-weight:500;border-radius:9999px;background:var(--surface-2);color:var(--text-secondary);border:1px solid var(--border-hairline);">Desserts</span>
               </div>
             </div>
 
@@ -519,7 +449,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   key={item.code}
                   type="button"
                   data-testid={`pos-menu-item-${item.code}`}
-                  class="pos-menu-tile text-left"
+                  class="pos-menu-tile"
                   data-action="pos-add-item"
                   data-check-id={primaryCheckId}
                   data-table-code={resolvedActiveTable}
@@ -532,165 +462,251 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   data-course={String(item.courseNumber)}
                   onClick={() => onAddMenuItem?.(item.code)}
                 >
-                  <div class="flex items-center justify-between gap-1 w-full">
-                    <span class="text-slate-400 text-xs font-mono">
-                      COURSE {item.courseNumber} · {item.category}
-                    </span>
-                    <span class="text-slate-400 text-xs font-mono">
-                      {item.kdvPercent}% KDV
-                    </span>
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;width:100%;">
+                    <span style="font-size:11px;color:var(--text-muted);">{item.category}</span>
+                    <span class="neon-sync-dot" title="In stock" />
                   </div>
-                  <div class="text-slate-100 font-semibold text-sm mt-1">{item.name}</div>
-                  <div class="flex items-center justify-between w-full mt-2 pt-1.5 border-t border-slate-700/60">
-                    <span class="text-xs text-slate-400 font-mono">{item.code}</span>
-                    <span class="text-slate-100 font-mono font-bold">{item.priceTry} TRY</span>
+                  <div style="font-size:13.5px;font-weight:600;color:var(--text-primary);margin-top:6px;line-height:1.3;">
+                    {item.name}
+                  </div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;width:100%;margin-top:10px;padding-top:6px;border-top:1px solid var(--border-hairline);">
+                    <span class="font-mono" style="font-size:11px;color:var(--text-muted);">C{item.courseNumber}</span>
+                    <span class="font-mono" style="font-size:13px;font-weight:600;color:var(--accent-primary);">
+                      {item.priceTry} TRY
+                    </span>
                   </div>
                 </button>
               ))}
             </div>
 
-            {/* Interactive Course Fire Bar */}
-            <div class="p-3 bg-slate-900 rounded-lg border border-slate-800 flex flex-wrap items-center justify-between gap-2 mt-2">
-              <span class="text-xs font-bold uppercase text-slate-300">Course Pacing Dispatch:</span>
-              <div class="flex flex-wrap gap-2">
+            {/* Course Dispatch Bar */}
+            <div style="padding:12px 14px;background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">
+              <span style="font-size:12.5px;font-weight:600;color:var(--text-secondary);">Kitchen Course Dispatch</span>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;">
                 <button
                   type="button"
-                  class="btn btn-sm btn-secondary"
+                  class="btn btn-secondary"
+                  style="min-height:40px;"
                   data-action="pos-fire-course"
                   data-check-id={primaryCheckId}
                   data-table-code={resolvedActiveTable}
                   data-course="1"
                   data-course-number="1"
                 >
-                  Fire Course 1 (Starters)
+                  Fire Course 1
                 </button>
                 <button
                   type="button"
-                  class="btn btn-sm btn-secondary"
+                  class="btn btn-secondary"
+                  style="min-height:40px;"
                   data-action="pos-fire-course"
                   data-check-id={primaryCheckId}
                   data-table-code={resolvedActiveTable}
                   data-course="2"
                   data-course-number="2"
                 >
-                  Fire Course 2 (Mains)
+                  Fire Course 2
                 </button>
                 <button
                   type="button"
                   data-testid="pos-send-order-btn"
-                  class="btn btn-sm btn-primary"
+                  class="btn btn-primary"
+                  style="min-height:40px;"
                   data-action="pos-fire-course"
                   data-check-id={primaryCheckId}
                   data-table-code={resolvedActiveTable}
                   data-course="1"
                   onClick={onSendOrder}
                 >
-                  Fire to Kitchen (KDS)
+                  Fire to Kitchen
                 </button>
               </div>
             </div>
 
-            {/* Seat & Course Modifier + Manager Void/Comp Control Bar */}
-            <div
-              data-testid="pos-modifier-and-void-bar"
-              class="p-3 bg-slate-900 rounded-lg border border-slate-800 space-y-2.5 mt-2"
-            >
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h4 class="text-xs font-bold uppercase tracking-wider text-slate-100">
-                    Seat &amp; Course Modifier + Manager Void / VIP Comp Control Bar
-                  </h4>
-                  <span class="text-[11px] text-slate-400 font-mono">
-                    Assign Seat (1..4), Culinary Modifiers &amp; Manager PIN-Authorized Void/Comp
-                  </span>
-                </div>
-                <span class="badge badge-amber font-mono">PIN GUARDED</span>
-              </div>
-
-              <div class="flex flex-wrap items-center gap-2 text-xs">
-                <label class="text-slate-300 font-mono">Seat:</label>
-                <select
-                  data-testid="pos-seat-select"
-                  class="px-2 py-1 rounded border text-xs font-mono text-slate-100"
-                  style="background: #0A1628; border-color: #213B5E;"
-                >
-                  <option value="1" selected>Seat 1</option>
-                  <option value="2">Seat 2</option>
-                  <option value="3">Seat 3</option>
-                  <option value="4">Seat 4</option>
-                </select>
-
-                <span class="text-slate-300 font-mono ml-1">Modifiers:</span>
-                {availableModifiers.length === 0 ? (
-                  <span class="text-slate-400 font-mono">None configured</span>
-                ) : (
-                  availableModifiers.map((mod) => (
+            {/* Collapsible Seat Modifiers & Manager Void/Comp */}
+            <details class="neon-form-disclosure" data-testid="pos-modifier-and-void-bar">
+              <summary>
+                <span>Seat Modifiers &amp; Manager Void / Comp</span>
+                <span style="font-size:12px;color:var(--text-muted);">PIN Protected</span>
+              </summary>
+              <div class="neon-form-disclosure-body" style="display:flex;flex-direction:column;gap:10px;">
+                <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12.5px;">
+                  <label for="pos-seat-sel" style="color:var(--text-secondary);font-weight:500;">Seat:</label>
+                  <select id="pos-seat-sel" data-testid="pos-seat-select">
+                    <option value="1" selected>Seat 1</option>
+                    <option value="2">Seat 2</option>
+                    <option value="3">Seat 3</option>
+                    <option value="4">Seat 4</option>
+                  </select>
+                  {availableModifiers.map((mod) => (
                     <button
                       key={mod}
                       type="button"
                       data-testid={`pos-modifier-pill-${mod.toLowerCase()}`}
                       data-modifier={mod}
                       data-selected="false"
-                      class="badge badge-blue font-mono cursor-pointer"
+                      class="neon-row-btn"
                     >
                       {mod}
                     </button>
-                  ))
-                )}
+                  ))}
+                </div>
+                <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-top:8px;border-top:1px solid var(--border-hairline);">
+                  <select data-testid="pos-void-operation-select">
+                    <option value="MANAGER_VOID" selected>Manager Void</option>
+                    <option value="VIP_COMP_TREAT">VIP Complimentary</option>
+                  </select>
+                  <input
+                    type="password"
+                    data-testid="pos-manager-pin-input"
+                    value=""
+                    placeholder="Supervisor PIN"
+                    style="width:130px;"
+                  />
+                  <input
+                    type="text"
+                    data-testid="pos-void-reason-input"
+                    value=""
+                    placeholder="Reason"
+                    style="flex:1;min-width:140px;"
+                  />
+                  <button
+                    type="button"
+                    data-testid="pos-manager-void-btn"
+                    data-action="pos-void-or-comp-item"
+                    data-check-id={primaryCheckId}
+                    data-item-code={effectiveOrderLines[0]?.plu.code ?? ''}
+                    data-item-name={effectiveOrderLines[0]?.plu.name ?? ''}
+                    data-amount-try={effectiveOrderLines[0]?.lineGross.amount.toFixed(2) ?? '0.00'}
+                    class="btn btn-secondary"
+                  >
+                    Apply Void / Comp
+                  </button>
+                </div>
               </div>
+            </details>
 
-              <div class="flex flex-wrap items-center gap-2 text-xs pt-1 border-t border-slate-800">
-                <select
-                  data-testid="pos-void-operation-select"
-                  class="px-2 py-1 rounded border text-xs font-mono text-slate-100"
-                  style="background: #0A1628; border-color: #213B5E;"
-                >
-                  <option value="MANAGER_VOID" selected>MANAGER_VOID</option>
-                  <option value="VIP_COMP_TREAT">VIP_COMP_TREAT</option>
-                </select>
-                <input
-                  type="password"
-                  data-testid="pos-manager-pin-input"
-                  value=""
-                  placeholder="Enter supervisor PIN"
-                  class="px-2 py-1 rounded border text-xs font-mono text-slate-100 w-24"
-                  style="background: #0A1628; border-color: #213B5E;"
-                />
-                <input
-                  type="text"
-                  data-testid="pos-void-reason-input"
-                  value=""
-                  placeholder="Void / Comp reason code"
-                  class="px-2 py-1 rounded border text-xs font-mono text-slate-100 flex-1"
-                  style="background: #0A1628; border-color: #213B5E;"
-                />
-                <button
-                  type="button"
-                  data-testid="pos-manager-void-btn"
-                  data-action="pos-void-or-comp-item"
-                  data-check-id={primaryCheckId}
-                  data-item-code={effectiveOrderLines[0]?.plu.code ?? ''}
-                  data-item-name={effectiveOrderLines[0]?.plu.name ?? ''}
-                  data-amount-try={effectiveOrderLines[0]?.lineGross.amount.toFixed(2) ?? '0.00'}
-                  class="btn btn-sm btn-secondary font-mono"
-                >
-                  Manager Void / Comp Item
-                </button>
-              </div>
-            </div>
+            {/* Open Checks Summary Grid (Grouped Items, Zero Overflow) */}
+            {activeChecks.length > 0 && (
+              <section data-testid="pos-terminal-live-checks" class="pos-live-checks-section">
+                <div data-testid="pos-live-checks-section" style="display:flex;flex-direction:column;gap:10px;">
+                  <h4 style="font-size:13.5px;font-weight:600;color:var(--text-secondary);margin:0;">
+                    Open Floor Checks ({activeChecks.length})
+                  </h4>
+                  <div data-testid="pos-live-checks-list" class="pos-live-checks-grid">
+                    {activeChecks.map((chk) => {
+                      const groupedChkItems = new Map<string, { name: string; qty: number; total: number }>();
+                      for (const it of chk.items) {
+                        const prev = groupedChkItems.get(it.name);
+                        const amt = Number(it.grossTry || 0);
+                        if (prev) {
+                          prev.qty += it.quantity;
+                          prev.total += amt;
+                        } else {
+                          groupedChkItems.set(it.name, { name: it.name, qty: it.quantity, total: amt });
+                        }
+                      }
+                      const chkRows = Array.from(groupedChkItems.values());
+                      return (
+                        <div
+                          key={chk.checkId}
+                          class={`pos-live-check-card status-${chk.status.toLowerCase()}`}
+                          data-testid={`live-check-${chk.checkId}`}
+                          data-table-select={chk.tableCode}
+                          data-check-id={chk.checkId}
+                          data-covers={String(chk.covers)}
+                        >
+                          <div data-testid={`live-pos-check-${chk.checkId}`} style="display:flex;flex-direction:column;gap:8px;min-width:0;">
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                              <div style="min-width:0;">
+                                <div style="font-size:14px;font-weight:600;color:var(--text-primary);">{chk.tableCode}</div>
+                                <div style="font-size:12px;color:var(--text-muted);">
+                                  {chk.covers} Covers · <span class="font-mono">{chk.checkId}</span>
+                                </div>
+                              </div>
+                              <div style="text-align:right;flex-shrink:0;">
+                                <div class="font-mono" style="font-size:14px;font-weight:600;color:var(--text-primary);">
+                                  {chk.totalTryFormatted}
+                                </div>
+                                <span
+                                  data-testid={`live-check-status-${chk.checkId}`}
+                                  style="font-size:11px;font-weight:600;color:var(--accent-primary);"
+                                >
+                                  {chk.status}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div style="border-top:1px solid var(--border-hairline);padding-top:6px;display:flex;flex-direction:column;gap:4px;">
+                              {chkRows.map((row) => (
+                                <div key={row.name} style="display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;font-size:12.5px;">
+                                  <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary);">
+                                    <strong class="font-mono" style="color:var(--text-primary);">{row.qty}×</strong> {row.name}
+                                  </span>
+                                  <span class="font-mono" style="flex-shrink:0;color:var(--text-primary);">
+                                    {row.total.toFixed(2)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+
+                            <div style="display:flex;flex-wrap:wrap;gap:6px;padding-top:8px;border-top:1px solid var(--border-hairline);">
+                              <button
+                                type="button"
+                                class="neon-row-btn"
+                                style="flex:1;min-height:36px;"
+                                data-action="pos-fire-course"
+                                data-check-id={chk.checkId}
+                                data-table-code={chk.tableCode}
+                                data-course="2"
+                                data-course-number="2"
+                              >
+                                Fire Course
+                              </button>
+                              <button
+                                type="button"
+                                class="btn btn-primary"
+                                style="flex:1;min-height:36px;font-size:12px;"
+                                data-action="pos-settle-check"
+                                data-check-id={chk.checkId}
+                                data-room={activeRoomCode || ''}
+                                data-room-number={activeRoomCode || ''}
+                                data-tender-type="ROOM_CHARGE"
+                              >
+                                Settle
+                              </button>
+                              <a
+                                href={`/api/pos/adisyon-pdf?checkId=${encodeURIComponent(chk.checkId)}`}
+                                data-testid={`pos-download-adisyon-pdf-${chk.checkId}`}
+                                class="neon-row-btn"
+                                style="min-height:36px;text-decoration:none;"
+                              >
+                                PDF
+                              </a>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </section>
+            )}
           </div>
 
-          {/* Pane 3: Active Check Bill, Seat Split & MIFARE Wristband Panel */}
-          <div class="space-y-4">
-            <div data-testid="pos-check-panel" class="pos-check-panel">
-              <div class="check-header">
-                <div>
-                  <h3 class="text-sm font-bold text-slate-100">Active Check ({effectiveOrderLines.length} items)</h3>
-                  <span data-testid="pos-active-check-meta" class="text-xs text-slate-400 font-mono">
-                    {primaryCheckId || 'NO_CHECK'} · {resolvedActiveTable} · Seller VKN: {primaryCheck?.sellerVkn ?? 'VKN_HOTEL_OPCO_01'}
+          {/* Right Pane: Sticky 400px Active Check Cart (Grouped Receipt Lines + Pinned Totals) */}
+          <div class="space-y-4" style="min-width:0;">
+            <div data-testid="pos-check-panel" class="neon-pos-cart">
+              <div style="padding:14px 16px;border-bottom:1px solid var(--border-hairline);display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <div style="min-width:0;">
+                  <h3 style="font-family:var(--font-display);font-size:15px;font-weight:600;color:var(--text-primary);margin:0;">
+                    {resolvedActiveTable}
+                  </h3>
+                  <span data-testid="pos-active-check-meta" style="font-size:12px;color:var(--text-muted);">
+                    {resolvedCoverCount} Covers · {totalItemQty} items
                   </span>
                 </div>
-                <div class="split-controls">
+                <div style="display:flex;gap:6px;flex-shrink:0;">
                   <button
                     type="button"
                     data-testid="split-by-seat-btn"
@@ -698,10 +714,10 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     data-check-id={primaryCheckId}
                     data-split-mode="BY_SEAT"
                     data-split-count={String(Math.max(1, resolvedCoverCount))}
-                    class={`btn btn-sm btn-split btn-secondary ${splitMode === 'SEAT' ? 'active' : ''}`}
+                    class={`neon-row-btn ${splitMode === 'SEAT' ? 'neon-row-btn--accent' : ''}`}
                     onClick={onSplitBySeat}
                   >
-                    Split by Seat
+                    Split Seat
                   </button>
                   <button
                     type="button"
@@ -710,39 +726,46 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     data-check-id={primaryCheckId}
                     data-split-mode="BY_ITEM"
                     data-split-count="2"
-                    class={`btn btn-sm btn-split btn-secondary ${splitMode === 'ITEM' ? 'active' : ''}`}
+                    class={`neon-row-btn ${splitMode === 'ITEM' ? 'neon-row-btn--accent' : ''}`}
                     onClick={onSplitByItem}
                   >
-                    Split by Item
+                    Split Item
                   </button>
                 </div>
               </div>
 
-              <div class="check-lines-list">
-                {effectiveOrderLines.length === 0 ? (
-                  <div class="empty-lines-placeholder">Check is currently empty. Tap items to add.</div>
+              <div class="check-lines-list" style="flex:1;overflow-y:auto;max-height:420px;">
+                {groupedOrderLines.length === 0 ? (
+                  <div style="padding:28px 16px;text-align:center;font-size:13px;color:var(--text-muted);">
+                    Check is empty. Tap menu items to add.
+                  </div>
                 ) : (
-                  effectiveOrderLines.map((line, idx) => (
+                  groupedOrderLines.map((line, idx) => (
                     <div
-                      key={line.lineId}
+                      key={line.key}
                       data-testid={`pos-check-line-${idx}`}
-                      class="check-line-item"
+                      class="neon-pos-line-item"
                     >
                       <div
                         data-testid={`check-line-${line.lineId}`}
-                        class="flex items-center justify-between w-full gap-2"
+                        style="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-width:0;"
                       >
-                        <div class="flex items-center gap-2">
-                          <span class="line-qty badge badge-blue font-mono">{line.quantity}x</span>
-                          <div class="line-details flex flex-col">
-                            <span class="line-name font-semibold text-slate-100">{line.plu.name}</span>
-                            <span class="line-tax-cat text-xs text-slate-400 font-mono">
-                              {line.plu.code} · KDV %{line.plu.kdvPercent} · Seat {primaryCheck?.items?.[idx]?.seatNumber ?? idx + 1}
-                            </span>
+                        <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+                          <span
+                            class="font-mono"
+                            style="flex-shrink:0;font-size:12px;font-weight:600;padding:2px 7px;border-radius:4px;background:var(--accent-primary-bg);color:var(--accent-primary);"
+                          >
+                            {line.quantity}×
+                          </span>
+                          <div style="min-width:0;flex:1;">
+                            <div class="neon-pos-line-title">{line.name}</div>
+                            <div style="font-size:11px;color:var(--text-muted);">
+                              VAT {line.kdvPercent}%
+                            </div>
                           </div>
                         </div>
-                        <div class="line-gross font-mono font-bold text-slate-100">
-                          {line.lineGross.format()}
+                        <div class="neon-pos-line-meta">
+                          {line.totalAmount.toFixed(2)} {line.currency}
                         </div>
                       </div>
                     </div>
@@ -750,13 +773,13 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                 )}
               </div>
 
-              <div class="check-summary-footer">
-                <div class="summary-row">
-                  <span>Subtotal (Net Matrah):</span>
+              <div class="check-summary-footer" style="padding:14px 16px;background:var(--surface-2);border-top:1px solid var(--border-hairline);display:flex;flex-direction:column;gap:6px;">
+                <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--text-secondary);">
+                  <span>Subtotal</span>
                   <span class="font-mono">{subtotalAccumulator.format()}</span>
                 </div>
-                <div class="summary-row">
-                  <span>KDV (10% / 20% VAT):</span>
+                <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--text-secondary);">
+                  <span>VAT (KDV)</span>
                   <span class="font-mono">{taxAccumulator.format()}</span>
                 </div>
                 <div class="summary-row total-row">

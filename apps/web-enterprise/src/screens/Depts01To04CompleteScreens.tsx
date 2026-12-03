@@ -1,4 +1,4 @@
-import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
+import { h, Fragment, stripMarkdownSyntax, humanizeEnum, formatDisplayRef, type VNode, type FC } from '@panoptesh/ui';
 import { GodViewCommandWallScreen, BiStudioAndCopilotScreen } from './ExecutiveAndDeptScreens.js';
 import { TwoTierPolicyGovernanceScreen } from './EngineeringSecurityAndGovernanceScreens.js';
 import { ReportCatalogueStudioScreen, ElektraCutoverCommandScreen } from './FinanceAndStatutoryScreens.js';
@@ -1075,33 +1075,19 @@ const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
   targetRoles,
   operationalSummary,
 }) => {
+  void competitorBenchmark;
+  void formFactor;
+  void targetRoles;
+  void departmentNumber;
   return (
-    <header className="screen-header mb-4 pb-3 border-b border-slate-700">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-3">
-          <span className="font-mono text-sm px-2.5 py-1 rounded bg-slate-900 text-slate-100 font-bold border border-slate-700">
-            {screenCode}
-          </span>
-          <span className={`text-xs px-2 py-0.5 rounded font-semibold ${
-            formFactor === 'DRAWER' ? 'bg-slate-800 text-slate-300 border border-slate-700' : 'bg-slate-800 text-slate-300 border border-slate-700'
-          }`}>
-            {formFactor}
-          </span>
-          <span className="text-xs text-slate-400">
-            Dept {departmentNumber}: {departmentName}
-          </span>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-            Benchmark: {competitorBenchmark}
-          </span>
-          <span className="text-xs text-slate-400">
-            Roles: {targetRoles}
-          </span>
-        </div>
+    <header className="neon-page-header" title={stripMarkdownSyntax(operationalSummary)}>
+      <div className="neon-page-header-left">
+        <span className="neon-page-code">{screenCode}</span>
+        <h1 className="neon-page-title">{stripMarkdownSyntax(screenTitle)}</h1>
+        <span className="neon-desktop-only" style="font-size:12px;color:var(--text-muted);">
+          {stripMarkdownSyntax(departmentName)}
+        </span>
       </div>
-      <h1 className="text-xl font-bold text-slate-100 mt-2">{screenTitle}</h1>
-      <p className="text-sm text-slate-300 mt-1">{operationalSummary}</p>
     </header>
   );
 };
@@ -4439,47 +4425,49 @@ export function renderLiveDept01To04OperationalSection(
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded border border-slate-800">
-          <table className="w-full text-left font-mono text-[11px] bg-slate-950">
-            <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+        <div className="neon-responsive-table-wrap" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);">
+          <table className="neon-table">
+            <thead>
               <tr>
-                <th className="p-2">Record / Proposal ID</th>
-                <th className="p-2">Audit Category</th>
-                <th className="p-2">Entity / Guest / Channel</th>
-                <th className="p-2">Financial &amp; State Telemetry</th>
-                <th className="p-2">Status</th>
-                <th className="p-2 text-right">Governance Actions</th>
+                <th>Reference</th>
+                <th>Category</th>
+                <th>Subject</th>
+                <th>Details</th>
+                <th>Status</th>
+                <th style="text-align:right;">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800 text-slate-300">
+            <tbody>
               {liveGovRows.map((row) => (
-                <tr key={row.id} data-testid={`dept01-gov-row-${row.id}`} className="hover:bg-slate-900/70">
-                  <td className="p-2 font-bold text-slate-100">{row.id}</td>
-                  <td className="p-2 text-slate-300">{row.category}</td>
-                  <td className="p-2 font-sans text-slate-100">{row.subject}</td>
-                  <td className="p-2 text-slate-400">{row.detail}</td>
-                  <td className="p-2">
-                    <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                      {row.status}
+                <tr key={row.id} data-testid={`dept01-gov-row-${row.id}`} data-record-id={row.id}>
+                  <td className="font-mono" title={row.id}>{formatDisplayRef(row.id)}</td>
+                  <td>{humanizeEnum(row.category)}</td>
+                  <td>{formatDisplayRef(row.subject)}</td>
+                  <td style="color:var(--text-secondary);">{formatDisplayRef(row.detail)}</td>
+                  <td>
+                    <span style="padding:2px 8px;border-radius:9999px;font-size:11.5px;font-weight:500;background:var(--status-ok-bg);color:var(--status-ok-text);">
+                      {humanizeEnum(row.status)}
                     </span>
                   </td>
-                  <td className="p-2 text-right space-x-1.5">
-                    <button
-                      type="button"
-                      data-action="maker-checker-approve"
-                      data-proposal-id={row.id}
-                      className="px-2 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
-                    >
-                      Approve Proposal
-                    </button>
-                    <button
-                      type="button"
-                      data-action="download-pdf-invoice"
-                      data-pdf-url="/documents/pdf-download?type=RMS_RATE_AUDIT"
-                      className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
-                    >
-                      Download Executive Audit PDF
-                    </button>
+                  <td style="text-align:right;white-space:nowrap;">
+                    <div style="display:inline-flex;align-items:center;gap:6px;">
+                      <button
+                        type="button"
+                        data-action="maker-checker-approve"
+                        data-proposal-id={row.id}
+                        className="neon-row-btn neon-row-btn--accent"
+                      >
+                        ✓ Approve
+                      </button>
+                      <button
+                        type="button"
+                        data-action="download-pdf-invoice"
+                        data-pdf-url="/documents/pdf-download?type=RMS_RATE_AUDIT"
+                        className="neon-row-btn"
+                      >
+                        ↓ PDF
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}

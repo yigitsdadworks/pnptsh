@@ -1,4 +1,4 @@
-import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
+import { h, Fragment, stripMarkdownSyntax, humanizeEnum, formatDisplayRef, type VNode, type FC } from '@panoptesh/ui';
 import { renderLivePgPanelForScreen } from './screen-pg-table-map.js';
 import {
   TapeChartScreen,
@@ -830,41 +830,26 @@ const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
   targetRoles,
   operationalSummary,
 }) => {
+  void competitorBenchmark;
+  void formFactor;
+  void targetRoles;
   return (
-    <header className="screen-header mb-4 pb-3 border-b border-slate-700">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-3">
-          <span className="font-mono text-sm px-2.5 py-1 rounded bg-slate-900 text-slate-100 font-bold border border-slate-700">
-            {screenCode}
-          </span>
-          <span
-            className={`text-xs px-2 py-0.5 rounded font-semibold ${
-              formFactor === 'DRAWER'
-                ? 'bg-slate-800 text-slate-300 border border-slate-700'
-                : 'bg-slate-800 text-slate-300 border border-slate-700'
-            }`}
-          >
-            {formFactor}
-          </span>
-          <span className="text-xs text-slate-400">
-            Dept {departmentNumber}: {departmentName}
+    <div className="mb-3">
+      <header className="neon-page-header" title={stripMarkdownSyntax(operationalSummary)}>
+        <div className="neon-page-header-left">
+          <span className="neon-page-code">{screenCode}</span>
+          <h1 className="neon-page-title">{stripMarkdownSyntax(screenTitle)}</h1>
+          <span className="neon-desktop-only" style="font-size:12px;color:var(--text-muted);">
+            {stripMarkdownSyntax(departmentName)}
           </span>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-            Benchmark: {competitorBenchmark}
-          </span>
-          <span className="text-xs text-slate-400">Roles: {targetRoles}</span>
-        </div>
-      </div>
-      <h1 className="text-xl font-bold text-slate-100 mt-2">{screenTitle}</h1>
-      <p className="text-sm text-slate-300 mt-1">{operationalSummary}</p>
+      </header>
       {renderLiveDept05To08OperationalSection(
         screenCode,
         activeDept05To08LiveState,
         departmentNumber,
       )}
-    </header>
+    </div>
   );
 };
 
@@ -1333,7 +1318,7 @@ export function renderLiveDept05To08OperationalSection(
               Live Campus Room Matrix, Arrivals &amp; Folio Ledger Table ({screenCode})
             </h3>
             <p className="text-[11px] text-slate-300">
-              Hydrated from liveState.rooms ({rawRooms.length}), liveState.reservations ({rawReservations.length}) &amp; liveState.folios ({rawFolios.length})
+              Units ({rawRooms.length}) · Reservations ({rawReservations.length}) · Folios ({rawFolios.length})
             </p>
           </div>
           <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-900 text-slate-200 border border-slate-700">
@@ -1519,7 +1504,7 @@ export function renderLiveDept05To08OperationalSection(
               Live VIP Guest Relations, Valet Custody &amp; In-House Trace Board ({screenCode})
             </h3>
             <p className="text-[11px] text-slate-300">
-              Hydrated from liveState.reservations ({rawReservations.length}) &amp; liveState.rooms ({rawRooms.length})
+              Reservations ({rawReservations.length}) · Units ({rawRooms.length})
             </p>
           </div>
           <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-900 text-slate-200 border border-slate-700">
@@ -1749,48 +1734,70 @@ export function renderLiveDept05To08OperationalSection(
           </span>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead className="text-slate-300 border-b border-slate-700 bg-slate-900/90">
+        <div className="neon-responsive-table-wrap" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);">
+          <table className="neon-table">
+            <thead>
               <tr>
-                <th className="py-2 px-2">Task ID</th>
-                <th className="py-2 px-2">Unit / Room</th>
-                <th className="py-2 px-2">Live HK Stage</th>
-                <th className="py-2 px-2">Assigned Maid ID</th>
-                <th className="py-2 px-2">Effort-Credit Multiplier</th>
-                <th className="py-2 px-2 text-right">Turnover Queue Action</th>
+                <th>Task</th>
+                <th>Room</th>
+                <th>Condition</th>
+                <th>Attendant</th>
+                <th>Credits</th>
+                <th style="text-align:right;">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800">
+            <tbody>
               {hkRows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-3 px-2 text-center text-slate-400">
-                    No active housekeeping turnover tasks in database.
+                  <td colSpan={6} style="padding:20px;text-align:center;color:var(--text-muted);">
+                    No active housekeeping turnover tasks.
                   </td>
                 </tr>
               ) : (
-                hkRows.map((row) => (
-                <tr key={row.rowKey} data-testid={`dept07-hk-row-${row.taskId}`}>
-                  <td className="py-2 px-2 font-mono text-slate-200">{row.taskId}</td>
-                  <td className="py-2 px-2 font-mono font-bold text-slate-100">{row.unitId}</td>
-                  <td className="py-2 px-2 font-mono font-semibold text-slate-100">{row.hkStage}</td>
-                  <td className="py-2 px-2 font-mono text-slate-200">{row.assignedMaidId}</td>
-                  <td className="py-2 px-2 font-mono text-slate-200">{row.effortMultiplierLabel}</td>
-                  <td className="py-2 px-2 text-right">
-                    <button
-                      type="button"
-                      data-action="mark-room-inspected"
-                      data-rpc-action="true"
-                      data-task-id={row.taskId}
-                      data-unit-id={row.unitId}
-                      data-testid={`dept07-inspect-btn-${row.taskId}`}
-                      className="btn btn-secondary px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-medium text-[11px]"
-                    >
-                      Mark Room Inspected (Queue Ready)
-                    </button>
-                  </td>
-                </tr>
-              ))
+                hkRows.map((row) => {
+                  const isAlreadyInspected = String(row.hkStage).toUpperCase().includes('INSPECTED');
+                  return (
+                    <tr key={row.rowKey} data-testid={`dept07-hk-row-${row.taskId}`} data-task-id={row.taskId}>
+                      <td className="font-mono" title={row.taskId}>{formatDisplayRef(row.taskId)}</td>
+                      <td className="font-mono font-semibold" title={row.unitId}>{formatDisplayRef(row.unitId)}</td>
+                      <td>
+                        <span
+                          style={
+                            isAlreadyInspected
+                              ? 'padding:2px 8px;border-radius:9999px;font-size:11.5px;font-weight:500;background:var(--status-ok-bg);color:var(--status-ok-text);'
+                              : 'padding:2px 8px;border-radius:9999px;font-size:11.5px;font-weight:500;background:var(--status-warn-bg);color:var(--status-warn-text);'
+                          }
+                        >
+                          {humanizeEnum(row.hkStage)}
+                        </span>
+                      </td>
+                      <td>{formatDisplayRef(row.assignedMaidId, 'Unassigned')}</td>
+                      <td className="font-mono">{row.effortMultiplierLabel}</td>
+                      <td style="text-align:right;">
+                        {isAlreadyInspected ? (
+                          <span
+                            data-testid={`dept07-inspect-btn-${row.taskId}`}
+                            style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:9999px;background:var(--status-ok-bg);color:var(--status-ok-text);font-size:12px;font-weight:600;"
+                          >
+                            ✓ Inspected
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            data-action="mark-room-inspected"
+                            data-rpc-action="true"
+                            data-task-id={row.taskId}
+                            data-unit-id={row.unitId}
+                            data-testid={`dept07-inspect-btn-${row.taskId}`}
+                            className="neon-row-btn neon-row-btn--accent"
+                          >
+                            Mark Inspected
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -1889,7 +1896,7 @@ export function renderLiveDept05To08OperationalSection(
             Live CMMS Work-Order &amp; Geothermal / Pool Interlock Telemetry Grid ({screenCode})
           </h3>
           <p className="text-[11px] text-slate-300">
-            Hydrated from liveState.cmmsWorkOrders ({rawCmmsWorkOrders.length}) &amp; liveState.rooms ({rawRooms.length})
+            Work Orders ({rawCmmsWorkOrders.length}) · Units ({rawRooms.length})
           </p>
         </div>
         <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-900 text-slate-200 border border-slate-700">

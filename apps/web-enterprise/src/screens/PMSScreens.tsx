@@ -1,4 +1,4 @@
-import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
+import { h, Fragment, humanizeEnum, formatDisplayRef, type VNode, type FC } from '@panoptesh/ui';
 import {
   TapeChartViewModel,
   type TapeChartUnitRow,
@@ -754,16 +754,16 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
             </div>
           )}
 
-          {/* WAN Partition Edge-Lease Status Banner */}
-          <div
-            data-testid="wan-lease-badge"
-            className={`lease-badge ${isPartitioned ? 'lease-partitioned' : 'lease-normal'}`}
-          >
-            <span className="lease-icon">● </span>
-            <span className="lease-text">
-              WAN Lease: {leaseStatus} | Campus Edge Autonomy ({leaseRemainingMin}m remaining) | Outbox Sync: {pendingOutboxTx} tx pending
-            </span>
-          </div>
+          {/* WAN Partition Banner — shown ONLY if actually partitioned */}
+          {isPartitioned && (
+            <div
+              data-testid="wan-lease-badge"
+              className="lease-badge lease-partitioned"
+              style="padding:6px 12px;border-radius:var(--radius-sm);background:var(--status-warn-bg);color:var(--status-warn-text);font-size:12px;"
+            >
+              Edge Autonomy Active ({leaseRemainingMin}m remaining · {pendingOutboxTx} queued)
+            </div>
+          )}
         </header>
 
         {/* ElektraWeb / Amadeus 2D Date × Room Blokaj Timeline Grid */}
@@ -888,9 +888,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                           data-reservation-id={row.resId}
                           data-fo-status={row.foStatus}
                           data-hk-status={row.hkCondition}
-                        >
-                          <span className="slot-avail-dot">·</span>
-                        </td>,
+                        />,
                       );
                     }
                   }
@@ -912,12 +910,13 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                         data-hk-status={row.hkCondition}
                       >
                         <div className="unit-col-top leading-tight">
-                          <strong className="unit-code-label">#{row.unitCode}</strong>
-                          <span className="text-slate-500">{' · '}</span>
-                          <span className="unit-block-tag">{row.buildingBlock}</span>
+                          <strong className="unit-code-label font-mono">#{formatDisplayRef(row.unitCode)}</strong>
+                          {row.buildingBlock ? (
+                            <span className="unit-block-tag" style="margin-left:6px;font-size:11px;color:var(--text-muted);">{row.buildingBlock}</span>
+                          ) : null}
                         </div>
-                        <div className="unit-type-sub text-[11px] leading-tight">
-                          {row.unitType} · <span className="unit-fo-hk-mini">{row.foStatus} × {row.hkCondition}</span>
+                        <div className="unit-type-sub text-[11px] leading-tight" style="color:var(--text-secondary);">
+                          {row.unitType} · <span className="unit-fo-hk-mini">{humanizeEnum(row.foStatus)} · {humanizeEnum(row.hkCondition)}</span>
                         </div>
                       </td>
                       {rowCells}
@@ -929,25 +928,27 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
           </div>
         </section>
 
-        {/* Lock-Off Coupling DAG Connector Section */}
-        <section className="lockoff-dag-section" data-testid="lockoff-dag-connector">
-          <div className="section-toolbar">
-            <h3>Coupled Lock-Off DAG Hierarchy Brackets</h3>
+        {/* Lock-Off Coupling DAG Connector Section (Collapsed when 0 pairs configured) */}
+        <details className="neon-form-disclosure" data-testid="lockoff-dag-connector" open={lockOffPairs.length > 0}>
+          <summary>
+            <span>Coupled Lock-Off Suites ({lockOffPairs.length})</span>
             {lockOffPairs[0] ? (
               <button
                 type="button"
                 data-testid="lockoff-toggle-primary"
-                className="btn btn-secondary btn-sm"
+                className="neon-row-btn"
                 onClick={() => props.onToggleLockOff?.(lockOffPairs[0]!.parent, lockOffPairs[0]!.child)}
               >
-                Toggle Lock-Off Partition ({lockOffPairs[0]!.parent} ↔ {lockOffPairs[0]!.child})
+                Toggle Partition ({lockOffPairs[0]!.parent} ↔ {lockOffPairs[0]!.child})
               </button>
-            ) : null}
-          </div>
-          <div className="lockoff-brackets-grid">
+            ) : (
+              <span style="font-size:11.5px;color:var(--text-muted);">None configured</span>
+            )}
+          </summary>
+          <div className="neon-form-disclosure-body lockoff-brackets-grid">
             {lockOffPairs.length === 0 ? (
-              <div data-testid="lockoff-empty-state" className="lockoff-empty-state">
-                No lock-off pairs configured
+              <div data-testid="lockoff-empty-state" className="lockoff-empty-state" style="color:var(--text-muted);font-size:12.5px;">
+                No coupled lock-off suites configured.
               </div>
             ) : (
               lockOffPairs.map((pair) => (
@@ -975,17 +976,17 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
               ))
             )}
           </div>
-        </section>
+        </details>
 
         {/* Room Rack Grid */}
         <section className="room-rack-section" data-testid="room-rack-grid">
           <div className="section-toolbar">
-            <h3>Room Rack Grid ({rooms.length} units displayed)</h3>
+            <h3>Room Rack ({rooms.length} units)</h3>
             <div className="legend-pills">
-              <span className="pill tone-green">VACANT × INSPECTED</span>
-              <span className="pill tone-blue">OCCUPIED × CLEAN</span>
-              <span className="pill tone-amber">DIRTY / TURNOVER</span>
-              <span className="pill tone-red">OUT OF ORDER</span>
+              <span className="pill tone-green">Vacant · Inspected</span>
+              <span className="pill tone-blue">Occupied · Clean</span>
+              <span className="pill tone-amber">Dirty / Turnover</span>
+              <span className="pill tone-red">Out of Order</span>
             </div>
           </div>
 

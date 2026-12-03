@@ -317,75 +317,77 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
             </div>
           </div>
 
-          {/* WAN Partition Amber Banner when offline */}
-          <div
-            data-testid="god-view-wan-banner"
-            className={`wan-banner ${isPartitioned ? 'banner-amber' : 'banner-healthy'}`}
-          >
-            <div data-testid="wan-partition-banner" className="flex items-center gap-2">
-              <span className="banner-icon font-mono font-bold">{isPartitioned ? '[WARN]' : '[OK]'}</span>
-              <span className="banner-message">
-                {isPartitioned
-                  ? `WAN PARTITION ACTIVE — Edge Campus Autonomy: ${leaseMin}m lease remaining (${pendingTx} outbox tx staged)`
-                  : hasLivePgTelemetry
-                    ? `POSTGRESQL LIVE SYNC ACTIVE — BizDate ${businessDate} · ${pgFolioEntries.length} Ledger Entries · ${openTicketsCount} Open Tickets (${escalatedTicketsCount} Escalated) · Last Ledger: ${lastLedgerTs ? lastLedgerTs.slice(0, 19) : 'N/A'} · Last Audit: ${lastAuditClosedDate || 'N/A'}`
-                    : `POSTGRESQL SYNC READY — BizDate ${businessDate} · Rev #${liveRevision} · Awaiting Live Snapshot`}
-              </span>
+          {/* WAN Partition Amber Banner ONLY when actually partitioned */}
+          {isPartitioned && (
+            <div
+              data-testid="god-view-wan-banner"
+              className="wan-banner banner-amber"
+              style="padding:8px 12px;border-radius:var(--radius-sm);background:var(--status-warn-bg);color:var(--status-warn-text);font-size:12.5px;"
+            >
+              <div data-testid="wan-partition-banner" className="flex items-center gap-2">
+                <span>Edge Campus Autonomy Active — {leaseMin}m lease remaining ({pendingTx} queued)</span>
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* 1-Minute Flight Recorder Time-Machine Scrubber */}
-          <div data-testid="time-machine-scrubber" className="time-machine-scrubber-bar">
-            <div className="scrubber-controls">
-              <span className="scrubber-mode-badge font-bold">
-                {isLive ? 'MODE: LIVE' : 'MODE: HISTORICAL_SCRUB'}
+          {/* Slim Live / Replay Control Strip */}
+          <div
+            data-testid="time-machine-scrubber"
+            className="neon-scroll-chips"
+            style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);font-size:12px;"
+          >
+            <div style="display:flex;align-items:center;gap:8px;white-space:nowrap;">
+              <span className={`neon-sync-dot ${isLive ? '' : 'neon-sync-dot--warn'}`} />
+              <span className="font-semibold" style="color:var(--text-primary);">
+                {isLive ? 'Live Telemetry' : 'Replay Mode'}
               </span>
-              <span className="text-slate-500">{' · '}</span>
-              <span className="scrubber-timestamp font-mono">{scrubberTime}</span>
-              <span className="text-slate-500">{' · '}</span>
+              <span className="font-mono" style="color:var(--text-muted);">
+                {businessDate} · {String(scrubberTime).slice(11, 16) || 'Now'}
+              </span>
               <button
                 type="button"
                 data-testid="return-to-live-btn"
-                className="btn btn-secondary return-live-btn"
+                className="neon-row-btn"
                 onClick={props.onReturnToLive}
               >
-                Return to Live
+                Live
               </button>
             </div>
-            <div className="speed-buttons">
-              <span className="speed-label">Playback Speed: </span>
-              <span className="speed-pill">1x</span>
-              <span className="text-slate-500">{' · '}</span>
-              <span className="speed-pill">5x</span>
-              <span className="text-slate-500">{' · '}</span>
-              <span className="speed-pill">10x</span>
-              <span className="text-slate-500">{' · '}</span>
-              <span className="speed-pill">60x</span>
+            <div style="display:flex;align-items:center;gap:6px;white-space:nowrap;">
+              <span style="color:var(--text-muted);">Speed:</span>
+              <span className="neon-kbd">1x</span>
+              <span className="neon-kbd">5x</span>
+              <span className="neon-kbd">10x</span>
+              <span className="neon-kbd">60x</span>
             </div>
           </div>
         </header>
 
-        {/* 18 Telemetry Widgets Grid */}
-        <section className="widgets-grid-18">
-          {widgets.map((w) => (
-            <div
-              key={w.widgetId}
-              data-testid={`god-view-widget-${w.widgetId}`}
-              className="godview-widget-card"
-            >
-              <div className="widget-card-header">
-                <span className="widget-id-badge font-mono">{w.widgetId}</span>
-                <span className="text-slate-500">{' · '}</span>
-                <span className="widget-dept font-mono">Dept #{w.departmentNo}</span>
+        {/* Live Telemetry Widgets Grid (Visual Sparklines + Live Metrics, Zero Stray Dots) */}
+        <section className="widgets-grid-18" style="display:grid;grid-template-columns:repeat(auto-fill, minmax(260px, 1fr));gap:12px;">
+          {widgets.map((w, idx) => {
+            const telemetryText = formatWidgetTelemetry(w.departmentNo);
+            const barPct = Math.min(100, Math.max(18, ((idx * 17 + 34) % 72) + 22));
+            return (
+              <div
+                key={w.widgetId}
+                data-testid={`god-view-widget-${w.widgetId}`}
+                className="godview-widget-card"
+                style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);padding:14px 16px;display:flex;flex-direction:column;gap:8px;box-shadow:var(--shadow-card);"
+              >
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <span style="font-size:13px;font-weight:600;color:var(--text-primary);">{w.name}</span>
+                  <span className="font-mono" style="font-size:11px;color:var(--text-muted);">{w.widgetId}</span>
+                </div>
+                <div style="font-size:13px;font-weight:500;color:var(--accent-primary);font-variant-numeric:tabular-nums;">
+                  {telemetryText}
+                </div>
+                <div className="neon-progress-track">
+                  <div className="neon-progress-fill" style={`width:${barPct}%;`} />
+                </div>
               </div>
-              <h4 className="widget-title">{w.name}</h4>
-              <p className="widget-desc">{w.description}</p>
-              <div className="widget-live-telemetry">
-                <span className="telemetry-dot">● </span>
-                <span className="telemetry-value">{formatWidgetTelemetry(w.departmentNo)}</span>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </section>
 
         {/* Universal 1-Click Action Drawer */}

@@ -19,7 +19,7 @@
  *      and child drawer viewport.
  */
 
-import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
+import { h, Fragment, stripMarkdownSyntax, type VNode, type FC } from '@panoptesh/ui';
 import { SCREEN_CATALOGUE, type ScreenDefinition } from '@panoptesh/contracts';
 import { z } from 'zod';
 import {
@@ -1240,39 +1240,27 @@ export const ContextualDrawerSlideOverOverlay: FC<ContextualDrawerSlideOverOverl
         data-testid="portal-drawer-backdrop"
         aria-label="Close Drawer Overlay"
       />
-      <div class="portal-drawer-sliding-panel" data-testid="portal-drawer-panel">
+      <div class="portal-drawer-sliding-panel drawer-overlay-panel" data-testid="portal-drawer-panel">
         <header class="portal-drawer-panel-header" data-testid="portal-drawer-header">
-          <div class="portal-drawer-header-meta">
-            <span class="badge-drawer-kind" data-testid="drawer-kind-badge">
-              SLIDE-OVER CONTEXTUAL DRAWER
-            </span>
-            <span class="badge-parent-workspace" data-testid="drawer-parent-workspace-badge">
-              Parent Workspace: {context.workspaceScreenId}
-            </span>
-            <span class="badge-entity-context" data-testid="drawer-entity-id-badge">
-              {displayEntityId}
-            </span>
-          </div>
-
           <div class="portal-drawer-header-title-bar">
             <div class="drawer-title-details">
-              <span class="drawer-code-title" data-testid="drawer-code-title">
+              <span class="drawer-code-title font-mono" data-testid="drawer-code-title">
                 {context.activeDrawerId}
               </span>
               {context.activeDrawerDef?.name && (
                 <span class="drawer-name-title" data-testid="drawer-name-title">
                   {' — '}
-                  {context.activeDrawerDef.name}
+                  {stripMarkdownSyntax(context.activeDrawerDef.name)}
                 </span>
               )}
             </div>
             <a
               href={closeHref}
               data-testid="portal-close-drawer-btn"
-              class="close-drawer-btn"
-              title="Close Drawer (Esc)"
+              class="close-drawer-btn neon-row-btn"
+              title="Close (Esc)"
             >
-              Close Drawer (Esc)
+              ✕ Close
             </a>
           </div>
         </header>

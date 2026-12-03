@@ -7,7 +7,15 @@
  *   DELETE     /api/domain/records/:tableKey/:id
  */
 
-import { h, type FC } from '@panoptesh/ui';
+import {
+  h,
+  stripMarkdownSyntax,
+  humanizeEnum,
+  isRawUuid,
+  formatDisplayRef,
+  sanitizeOperationalText,
+  type FC,
+} from '@panoptesh/ui';
 import { DYNAMIC_DOMAIN_TABLE_REGISTRY } from '@panoptesh/db';
 import type { LiveScreenStateSnapshot } from '../live-workbench-hydrator.js';
 
@@ -36,17 +44,30 @@ function formatLocalDateYmd(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-function formatCellValue(v: unknown): string {
-  if (v === null || v === undefined) return '—';
-  if (v instanceof Date) return formatLocalDateYmd(v);
-  if (typeof v === 'object') return JSON.stringify(v);
-  return String(v);
+function formatCellValue(v: unknown): { display: string; rawTitle?: string; isNumeric?: boolean } {
+  if (v === null || v === undefined || v === '') return { display: '—' };
+  if (typeof v === 'boolean') return { display: v ? 'Yes' : 'No' };
+  if (typeof v === 'number') return { display: String(v), isNumeric: true };
+  if (v instanceof Date) return { display: formatLocalDateYmd(v) };
+  if (typeof v === 'object') return { display: JSON.stringify(v) };
+  const s = String(v).trim();
+  if (s === 'true') return { display: 'Yes' };
+  if (s === 'false') return { display: 'No' };
+  if (isRawUuid(s)) {
+    return { display: formatDisplayRef(s), rawTitle: s };
+  }
+  if (/^-?\d+(\.\d+)?$/.test(s)) {
+    return { display: s, isNumeric: true };
+  }
+  if (/^[A-Z0-9_]{3,}$/.test(s)) {
+    return { display: humanizeEnum(s), rawTitle: s };
+  }
+  return { display: sanitizeOperationalText(formatDisplayRef(s)) || s };
 }
 
 function formatPkPart(v: unknown, type: 'uuid' | 'text' | 'date'): string {
   if (v instanceof Date) return formatLocalDateYmd(v);
   if (type === 'date' && typeof v === 'string' && v.length >= 10) {
-    // Handle ISO timestamps serialized from PG DATE columns cleanly
     const parsed = new Date(v);
     if (!Number.isNaN(parsed.getTime()) && v.includes('T')) {
       return formatLocalDateYmd(parsed);
@@ -61,7 +82,7 @@ export const LivePgDomainTable: FC<LivePgDomainTableProps> = ({
   liveState,
   title,
   subtitle,
-  submitLabel = 'Save to PostgreSQL',
+  submitLabel = 'Save Record',
   extraColumns,
   filterColumn,
   filterValue,
@@ -77,200 +98,194 @@ export const LivePgDomainTable: FC<LivePgDomainTableProps> = ({
 
   if (!def) {
     return (
-      <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800">
-        Unregistered PostgreSQL table key: <code>{tableKey}</code>
+      <div style="padding:12px 14px;border-radius:var(--radius-md);background:var(--status-warn-bg);color:var(--status-warn-text);font-size:12.5px;">
+        Dataset unavailable: {tableKey}
       </div>
     );
   }
 
+  const cleanTitle = stripMarkdownSyntax(title);
+  const cleanSubtitle = subtitle ? sanitizeOperationalText(subtitle) : undefined;
+  const cleanSubmitLabel = submitLabel.replace(/\s+to\s+PostgreSQL/gi, '').replace(/\s+in\s+PostgreSQL/gi, '').trim() || 'Save Record';
+
   const displayCols =
     extraColumns && extraColumns.length > 0
       ? extraColumns
-      : def.fields.map((f) => ({ key: f.column, label: f.label }));
+      : def.fields.map((f) => ({ key: f.column, label: stripMarkdownSyntax(f.label) }));
 
   return (
     <div
-      className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden"
+      style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);overflow:hidden;box-shadow:var(--shadow-card);"
       data-pg-domain-panel={tableKey}
     >
       {externalLauncher ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs">
-          <div className="flex items-center gap-2">
-            <span className="rounded bg-indigo-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;background:var(--surface-2);border-bottom:1px solid var(--border-hairline);font-size:12.5px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="padding:2px 8px;border-radius:4px;background:var(--accent-primary-bg);color:var(--accent-primary);font-size:11.5px;font-weight:600;">
               {externalLauncher.badge}
             </span>
-            <span className="font-semibold text-indigo-950">{externalLauncher.label}</span>
+            <span style="font-weight:500;color:var(--text-primary);">{externalLauncher.label}</span>
           </div>
           <a
             href={externalLauncher.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="rounded bg-indigo-700 px-3 py-1 text-[11px] font-semibold text-white hover:bg-indigo-800"
+            class="neon-row-btn neon-row-btn--accent"
+            style="text-decoration:none;"
           >
-            Open Live App ({externalLauncher.url}) →
+            Open App →
           </a>
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3">
+      {/* Slim Section Header */}
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;border-bottom:1px solid var(--border-hairline);">
         <div>
-          <h3 className="text-sm font-bold text-slate-900">{title}</h3>
-          <p className="text-[11px] text-slate-500">
-            {subtitle ??
-              `Live PostgreSQL table public.${def.tableName}${
-                filterColumn && filterValue ? ` · filtered: ${filterColumn}=${filterValue}` : ''
-              }`}
-          </p>
+          <h3 style="margin:0;font-size:14.5px;font-weight:600;color:var(--text-primary);">{cleanTitle}</h3>
+          {cleanSubtitle && (
+            <p style="margin:2px 0 0;font-size:12px;color:var(--text-muted);">{cleanSubtitle}</p>
+          )}
         </div>
-        <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
-          PostgreSQL Live · {rows.length} {rows.length === 1 ? 'row' : 'rows'}
+        <span class="font-mono" style="font-size:12px;color:var(--text-secondary);background:var(--surface-2);padding:3px 10px;border-radius:9999px;border:1px solid var(--border-hairline);">
+          {rows.length} {rows.length === 1 ? 'record' : 'records'}
         </span>
       </div>
 
-      {/* Inline Add-Record Form wired directly to POST /api/domain/records/:tableKey */}
-      {def.readOnly ? (
-        <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/70 px-4 py-2 text-xs text-slate-600">
-          <span>Immutable system-generated records — direct manual creation and deletion are disabled.</span>
-          <span className="rounded bg-slate-200 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-700">
-            Read-Only Audit Trail
-          </span>
-        </div>
-      ) : (
-        <form
-          method="POST"
-          action={`/api/domain/records/${tableKey}`}
-          data-pg-crud-form="true"
-          data-pg-endpoint={`/api/domain/records/${tableKey}`}
-          className="grid grid-cols-1 gap-2 border-b border-slate-200 bg-slate-50/50 p-3 sm:grid-cols-2 lg:grid-cols-4"
-        >
-          {def.fields.map((field) => {
-            if (filterColumn && filterValue && filterColumn === field.column) {
-              return (
-                <div key={field.column} className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
-                  <span>{field.label} (Locked)</span>
-                  <input type="hidden" name={field.column} value={filterValue} />
-                  <span className="inline-flex items-center rounded border border-slate-300 bg-slate-100 px-2 py-1 font-mono text-xs font-semibold text-slate-700">
-                    {filterValue}
-                  </span>
-                </div>
-              );
-            }
-
-            const effectiveDefault =
-              field.type === 'date'
-                ? todayIso
-                : (field.defaultValue ?? '');
-
-            if (field.fkLookup) {
-              const lookupRows = liveState?.pgTables?.[field.fkLookup.tableKey] ?? [];
-              return (
-                <label key={field.column} className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
-                  <span>
-                    {field.label}
-                    {field.required ? ' *' : ''}
-                  </span>
-                  <select
-                    name={field.column}
-                    defaultValue=""
-                    required={lookupRows.length > 0 ? Boolean(field.required) : false}
-                    className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
-                  >
-                    <option value="">-- Select {field.label} --</option>
-                    {lookupRows.map((lr, lIdx) => {
-                      const val = String(lr[field.fkLookup!.valueColumn] ?? '');
-                      const lbl = String(lr[field.fkLookup!.labelColumn] ?? val.slice(0, 8));
-                      return (
-                        <option key={val || String(lIdx)} value={val}>
-                          {lbl} ({val.slice(0, 8)})
-                        </option>
-                      );
-                    })}
-                  </select>
-                </label>
-              );
-            }
-
-            if (field.type === 'boolean') {
-              return (
-                <label key={field.column} className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
-                  <span>
-                    {field.label}
-                    {field.required ? ' *' : ''}
-                  </span>
-                  <select
-                    name={field.column}
-                    defaultValue={effectiveDefault === 'true' ? 'true' : 'false'}
-                    className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
-                  >
-                    <option value="false">false</option>
-                    <option value="true">true</option>
-                  </select>
-                </label>
-              );
-            }
-
-            return (
-              <label key={field.column} className="flex flex-col gap-1 text-[11px] font-medium text-slate-700">
-                <span>
-                  {field.label}
-                  {field.required ? ' *' : ''}
-                </span>
-                {field.type === 'select' && field.options ? (
-                  <select
-                    name={field.column}
-                    defaultValue={effectiveDefault || field.options[0] || ''}
-                    className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
-                  >
-                    {field.options.map((opt) => (
-                      <option key={opt} value={opt}>
-                        {opt}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    name={field.column}
-                    type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
-                    step={field.type === 'number' ? 'any' : undefined}
-                    required={Boolean(field.required)}
-                    defaultValue={effectiveDefault}
-                    placeholder={field.label}
-                    className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
-                  />
-                )}
-              </label>
-            );
-          })}
-          <div className="flex items-end">
-            <button
-              type="submit"
-              className="w-full rounded bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+      {/* Collapsible On-Demand Create Form (Keeps Live Table Visible First!) */}
+      {!def.readOnly && (
+        <details class="neon-form-disclosure" style="margin:0;border:none;border-bottom:1px solid var(--border-hairline);border-radius:0;">
+          <summary style="padding:9px 16px;background:var(--surface-2);">
+            <span style="font-size:12.5px;font-weight:600;color:var(--accent-primary);">+ {cleanSubmitLabel}</span>
+            <span style="font-size:11.5px;color:var(--text-muted);">Click to open form</span>
+          </summary>
+          <div class="neon-form-disclosure-body" style="background:var(--surface-1);">
+            <form
+              method="POST"
+              action={`/api/domain/records/${tableKey}`}
+              data-pg-crud-form="true"
+              data-pg-endpoint={`/api/domain/records/${tableKey}`}
+              class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
             >
-              + {submitLabel}
-            </button>
+              {def.fields.map((field) => {
+                if (filterColumn && filterValue && filterColumn === field.column) {
+                  return (
+                    <div key={field.column} class="neon-field">
+                      <label>{field.label}</label>
+                      <input type="hidden" name={field.column} value={filterValue} />
+                      <span class="font-mono" style="padding:7px 10px;border-radius:var(--radius-sm);background:var(--surface-2);border:1px solid var(--border-hairline);font-size:12.5px;color:var(--text-secondary);">
+                        {humanizeEnum(filterValue)}
+                      </span>
+                    </div>
+                  );
+                }
+
+                const effectiveDefault =
+                  field.type === 'date'
+                    ? todayIso
+                    : (field.defaultValue ?? '');
+
+                if (field.fkLookup) {
+                  const lookupRows = liveState?.pgTables?.[field.fkLookup.tableKey] ?? [];
+                  return (
+                    <div key={field.column} class="neon-field">
+                      <label>
+                        {field.label}
+                        {field.required ? ' *' : ''}
+                      </label>
+                      <select
+                        name={field.column}
+                        defaultValue=""
+                        required={lookupRows.length > 0 ? Boolean(field.required) : false}
+                      >
+                        <option value="">Select {field.label}...</option>
+                        {lookupRows.map((lr, lIdx) => {
+                          const val = String(lr[field.fkLookup!.valueColumn] ?? '');
+                          const lbl = String(lr[field.fkLookup!.labelColumn] ?? formatDisplayRef(val));
+                          return (
+                            <option key={val || String(lIdx)} value={val}>
+                              {lbl}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                  );
+                }
+
+                if (field.type === 'boolean') {
+                  return (
+                    <div key={field.column} class="neon-field">
+                      <label>
+                        {field.label}
+                        {field.required ? ' *' : ''}
+                      </label>
+                      <select
+                        name={field.column}
+                        defaultValue={effectiveDefault === 'true' ? 'true' : 'false'}
+                      >
+                        <option value="false">No</option>
+                        <option value="true">Yes</option>
+                      </select>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div key={field.column} class="neon-field">
+                    <label>
+                      {field.label}
+                      {field.required ? ' *' : ''}
+                    </label>
+                    {field.type === 'select' && field.options ? (
+                      <select
+                        name={field.column}
+                        defaultValue={effectiveDefault || field.options[0] || ''}
+                      >
+                        {field.options.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {humanizeEnum(opt)}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        name={field.column}
+                        type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
+                        step={field.type === 'number' ? 'any' : undefined}
+                        required={Boolean(field.required)}
+                        defaultValue={effectiveDefault}
+                        placeholder={field.label}
+                      />
+                    )}
+                  </div>
+                );
+              })}
+              <div style="display:flex;align-items:flex-end;">
+                <button type="submit" class="btn btn-primary w-full" style="min-height:36px;">
+                  {cleanSubmitLabel}
+                </button>
+              </div>
+            </form>
           </div>
-        </form>
+        </details>
       )}
 
-      {/* Live PostgreSQL Rows Table */}
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs">
-          <thead className="bg-slate-100 text-[11px] uppercase text-slate-600">
+      {/* Live Records Table */}
+      <div class="neon-responsive-table-wrap">
+        <table class="neon-table">
+          <thead>
             <tr>
               {displayCols.map((col) => (
-                <th key={col.key} className="px-3 py-2 font-semibold">
-                  {col.label}
-                </th>
+                <th key={col.key}>{col.label}</th>
               ))}
-              <th className="px-3 py-2 text-right font-semibold">Action</th>
+              <th style="text-align:right;">Action</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={displayCols.length + 1} className="px-3 py-5 text-center text-slate-400">
-                  0 rows in <code>public.{def.tableName}</code>
-                  {filterColumn && filterValue ? ` matching ${filterColumn}=${filterValue}` : ''}. Submit the form above to persist a live record.
+                <td colSpan={displayCols.length + 1} style="padding:24px 16px;text-align:center;color:var(--text-muted);font-size:13px;">
+                  No records yet.{!def.readOnly ? ' Expand the form above to add a record.' : ''}
                 </td>
               </tr>
             ) : (
@@ -280,26 +295,30 @@ export const LivePgDomainTable: FC<LivePgDomainTableProps> = ({
                     ? def.compositePk.map((p) => formatPkPart(row[p.column], p.type)).join('::')
                     : formatPkPart(row[def.pkColumn] ?? idx, def.pkType ?? 'uuid');
                 return (
-                  <tr key={`${pkVal}-${idx}`} className="hover:bg-slate-50">
-                    {displayCols.map((col) => (
-                      <td key={col.key} className="px-3 py-2 font-mono text-[11px] text-slate-800">
-                        {formatCellValue(row[col.key])}
-                      </td>
-                    ))}
-                    <td className="px-3 py-2 text-right">
+                  <tr key={`${pkVal}-${idx}`} data-record-id={pkVal}>
+                    {displayCols.map((col) => {
+                      const cell = formatCellValue(row[col.key]);
+                      return (
+                        <td
+                          key={col.key}
+                          class={cell.isNumeric ? 'num-col' : undefined}
+                          title={cell.rawTitle}
+                        >
+                          {cell.display}
+                        </td>
+                      );
+                    })}
+                    <td style="text-align:right;">
                       {def.readOnly ? (
-                        <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-                          Read-Only Audit Trail
-                        </span>
+                        <span style="font-size:11.5px;color:var(--text-muted);">Read-Only</span>
                       ) : def.appendOnly ? (
-                        <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
-                          Append-Only
-                        </span>
+                        <span style="font-size:11.5px;color:var(--text-muted);">Locked</span>
                       ) : (
                         <button
                           type="button"
                           data-pg-delete-url={`/api/domain/records/${tableKey}/${encodeURIComponent(pkVal)}`}
-                          className="rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-100"
+                          class="neon-row-btn"
+                          style="color:var(--status-crit-text);"
                         >
                           Delete
                         </button>

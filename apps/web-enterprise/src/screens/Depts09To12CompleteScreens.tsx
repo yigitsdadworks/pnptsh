@@ -1,4 +1,4 @@
-import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
+import { h, Fragment, stripMarkdownSyntax, humanizeEnum, formatDisplayRef, type VNode, type FC } from '@panoptesh/ui';
 import { renderLivePgPanelForScreen } from './screen-pg-table-map.js';
 import { TouchPosTerminalScreen, CoursePacedKdsScreen } from '@panoptesh/pos-kds-terminal';
 import { DepartmentHubScreens } from './ExecutiveAndDeptScreens.js';
@@ -1301,43 +1301,26 @@ const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
   targetRoles,
   operationalSummary,
 }) => {
+  void competitorBenchmark;
+  void formFactor;
+  void targetRoles;
   return (
-    <header className="screen-header mb-4 pb-3 border-b border-slate-700">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-3">
-          <span className="font-mono text-sm px-2.5 py-1 rounded bg-slate-900 text-slate-100 font-bold border border-slate-700">
-            {screenCode}
-          </span>
-          <span
-            className={`text-xs px-2 py-0.5 rounded font-semibold ${
-              formFactor === 'DRAWER'
-                ? 'bg-slate-800 text-slate-300 border border-slate-700'
-                : 'bg-slate-800 text-slate-300 border border-slate-700'
-            }`}
-          >
-            {formFactor}
-          </span>
-          <span className="text-xs text-slate-400">
-            Dept {departmentNumber}: {departmentName}
+    <div className="mb-3">
+      <header className="neon-page-header" title={stripMarkdownSyntax(operationalSummary)}>
+        <div className="neon-page-header-left">
+          <span className="neon-page-code">{screenCode}</span>
+          <h1 className="neon-page-title">{stripMarkdownSyntax(screenTitle)}</h1>
+          <span className="neon-desktop-only" style="font-size:12px;color:var(--text-muted);">
+            {stripMarkdownSyntax(departmentName)}
           </span>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-            Benchmark: {competitorBenchmark}
-          </span>
-          <span className="text-xs text-slate-400">
-            Roles: {targetRoles}
-          </span>
-        </div>
-      </div>
-      <h1 className="text-xl font-bold text-slate-100 mt-2">{screenTitle}</h1>
-      <p className="text-sm text-slate-300 mt-1">{operationalSummary}</p>
+      </header>
       {renderLiveDept09To12OperationalSection(
         screenCode,
         activeDept09To12LiveState,
         departmentNumber,
       )}
-    </header>
+    </div>
   );
 };
 const CanonicalScreenFooter: FC<{
@@ -1770,7 +1753,7 @@ export function renderLiveDept09To12OperationalSection(
               Live F&amp;B Outlet Checks, Room-Charge Settlement &amp; Wristband Ledger ({screenCode})
             </h3>
             <p className="text-[11px] text-slate-300 font-mono">
-              Hydrated from liveState.posChecks ({rawPosChecks.length}) &amp; liveState.folios ({rawFolios.length}) | Multi-VKN GMP3 &amp; e-Adisyon Gate
+              Open Checks ({rawPosChecks.length}) · Folios ({rawFolios.length}) · Fiscal Settlement
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -1940,7 +1923,7 @@ export function renderLiveDept09To12OperationalSection(
               Live Course-Paced Kitchen KDS &amp; Butchery Carcass Yield Matrix ({screenCode})
             </h3>
             <p className="text-[11px] text-slate-300 font-mono">
-              Hydrated from liveState.kdsTickets ({rawKdsTickets.length}) &amp; liveState.posChecks ({rawPosChecks.length}) | Purple-Board Anaphylaxis &amp; 72h Witness Guard
+              Active Kitchen Tickets ({rawKdsTickets.length}) · Open Checks ({rawPosChecks.length}) · Allergen Safety Active
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -2089,7 +2072,7 @@ export function renderLiveDept09To12OperationalSection(
               Interactive 5D Thermal Spa &amp; Aile Banyosu Gantt Scheduler ({screenCode})
             </h3>
             <p className="text-[11px] text-slate-300 font-mono">
-              Hydrated from liveState.spaAppointments ({rawSpaAppointments.length}) &amp; liveState.rooms ({rawRooms.length}) | 5D Concurrency Lock Active
+              Scheduled Treatments ({rawSpaAppointments.length}) · Cabins &amp; Suites ({rawRooms.length})
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -2257,7 +2240,7 @@ export function renderLiveDept09To12OperationalSection(
             Interactive 8-Point KDVK Art. 13/l (Code 325) Clinical Verification &amp; FTR Cure Prescription Table ({screenCode})
           </h3>
           <p className="text-[11px] text-slate-300 font-mono">
-            Hydrated from liveState.reservations ({rawReservations.length}) &amp; liveState.folios ({rawFolios.length}) | Statutory 0% KDV Code 325 Gate
+            Active Guest Stays ({rawReservations.length}) · Folios ({rawFolios.length}) · Health Tourism Billing
           </p>
         </div>
         <div className="flex items-center gap-2">

@@ -9,7 +9,7 @@
  *   and Thermal Pool Plant Telemetry & Industrial Backwash Safety Interlock alert.
  */
 
-import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
+import { h, Fragment, humanizeEnum, formatStaffName, getInitials, type VNode, type FC } from '@panoptesh/ui';
 import type { HkTaskCorridorStatus } from '@panoptesh/contracts';
 
 void Fragment;
@@ -282,83 +282,181 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
       ? liveStore.completedEffortCredits
       : completedTurnoversCredits;
 
+  const displayStaffName = formatStaffName(maidName, 'Attendant');
+  const staffInitials = getInitials(displayStaffName, 'AT');
+  const progressPct = Math.min(100, Math.round((effectiveEarnedCredits / TARGET_SHIFT_EFFORT_CREDITS) * 100));
+
+  const getRoomCtaMeta = (hkCondition: StaffHkCondition) => {
+    switch (hkCondition) {
+      case 'DIRTY':
+        return { label: 'Start Cleaning', nextCondition: 'CLEANING_IN_PROGRESS' as StaffHkCondition, ready: false };
+      case 'CLEANING_IN_PROGRESS':
+        return { label: 'Mark Clean', nextCondition: 'CLEAN' as StaffHkCondition, ready: false };
+      case 'CLEAN':
+        return { label: 'Request Inspection', nextCondition: 'INSPECTED' as StaffHkCondition, ready: false };
+      case 'INSPECTED':
+      default:
+        return { label: 'Ready for Guest', nextCondition: 'INSPECTED' as StaffHkCondition, ready: true };
+    }
+  };
+
   return (
     <div data-testid="ops-02-maid-turnover" class="maid-turnover-container">
       <div data-testid="maid-room-turnover-screen" class="flex flex-col gap-4">
-        {/* PWA Mobile Shift Effort Credit Progress Header Card */}
+        {/* Compact Shift Quota Card (<= 92px) */}
         <header class="pwa-header" data-testid="hk-header">
           <div class="pwa-title-row">
-            <div>
-              <div class="text-xs uppercase tracking-wider text-slate-400 font-bold">
-                OPS-02 · Mobile Housekeeping &amp; Corridor Telemetry
+            <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+              <span class="neon-avatar" style="width:32px;height:32px;font-size:12px;">
+                {staffInitials}
+              </span>
+              <div style="min-width:0;">
+                <div class="pwa-unit" style="font-family:var(--font-display);font-size:15px;font-weight:600;color:var(--text-primary);">
+                  {displayStaffName}
+                </div>
+                <div style="font-size:12px;color:var(--text-secondary);">
+                  Housekeeping Queue · {turnoverRooms.length} Assigned
+                </div>
               </div>
-              <div class="pwa-unit text-lg font-extrabold text-slate-100">{roomNumber}</div>
             </div>
-            <span class="pwa-staff badge badge-blue font-mono">
-              {maidName} ({maidStaffId})
-            </span>
-          </div>
-
-          <div class="pwa-status-row">
-            {/* Effort-Credit Badge (1.0 / 2.5 / 3.5 credits) */}
-            <div data-testid="effort-credit-badge" class="badge badge-effort font-mono">
-              Effort Credit: {effortCredits}
-            </div>
-            <div data-testid="effort-credits-badge" class="badge badge-green font-mono">
-              2.5x Lock-Off Villa Turnover Multiplier
-            </div>
-
-            {/* Offline Mutation Queue Counter */}
-            <div data-testid="offline-queue-badge" class="badge badge-offline-queue font-mono">
-              Offline Outbox: {effectiveOfflineQueueCount} queued
+            <div
+              data-testid="effort-credit-badge"
+              class="font-mono"
+              style="font-size:13px;font-weight:600;color:var(--text-primary);white-space:nowrap;"
+            >
+              {effectiveEarnedCredits.toFixed(1)} / {TARGET_SHIFT_EFFORT_CREDITS.toFixed(1)} Cr
             </div>
           </div>
 
-          {/* Shift Effort Credit Progress Bar */}
           <div
             data-testid="staff-hk-credit-tracker"
             data-earned-credits={effectiveEarnedCredits.toFixed(1)}
-            class="w-full pt-2 border-t border-slate-800 flex flex-col gap-1.5"
+            class="w-full"
           >
-            <div class="flex items-center justify-between text-xs">
-              <span class="text-slate-300 font-semibold">
-                Shift Effort Credit Quota:{' '}
-                <strong class="text-slate-100 font-mono">
-                  {effectiveEarnedCredits.toFixed(1)} / {TARGET_SHIFT_EFFORT_CREDITS.toFixed(1)} Credits — 2.5x Lock-Off Villa Multiplier Applied
-                </strong>
-              </span>
-              <span class="text-slate-400 font-mono">Unit Weight: {effortCredits} Cr · HLC Sync Ready</span>
-            </div>
-            <div class="w-full h-2.5 rounded-full overflow-hidden border" style="background: #060D1A; border-color: #213B5E;">
-              <div
-                class="h-full rounded-full"
-                style={`width: ${Math.min(100, Math.round((effectiveEarnedCredits / TARGET_SHIFT_EFFORT_CREDITS) * 100))}%; background: #5B8BD0;`}
-              />
+            <div class="neon-progress-track">
+              <div class="neon-progress-fill" style={`width: ${progressPct}%;`} />
             </div>
           </div>
+
+          {effectiveOfflineQueueCount > 0 && (
+            <div
+              data-testid="offline-queue-badge"
+              style="background:var(--status-warn-bg);color:var(--status-warn-text);border:1px solid rgba(245,158,11,0.3);border-radius:var(--radius-sm);padding:6px 10px;font-size:12px;font-weight:500;"
+            >
+              Pending sync: {effectiveOfflineQueueCount} updates queued
+            </div>
+          )}
         </header>
 
-        {/* Assigned Room Turnover Corridor Cards Grid */}
+        {/* Room Turnover Cards FIRST (Immediate Actionability on Mobile & Desktop) */}
         <section class="turnover-stage-section">
-          <div class="check-header">
-            <div>
-              <h3 class="text-sm font-bold text-slate-100">
-                Assigned Villa &amp; Suite Turnover Queue
-              </h3>
-              <p class="text-xs text-slate-400">
-                1-Tap status progression syncs immediately with PMS-01 Tape Chart &amp; PMS-07 Queue-Room Turnstiles
-              </p>
-            </div>
-            <div class="current-stage-banner flex items-center gap-2">
-              <span class="stage-label text-xs text-slate-400">Active Corridor Stage:</span>
-              <span class="stage-value badge badge-blue font-bold font-mono" data-testid="current-stage-value">
-                {status}
-              </span>
-            </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
+            <h3 style="font-family:var(--font-display);font-size:15px;font-weight:600;color:var(--text-primary);margin:0;">
+              Assigned Rooms
+            </h3>
+            <span
+              class="stage-value"
+              data-testid="current-stage-value"
+              style="font-size:12px;font-weight:500;color:var(--text-secondary);background:var(--surface-2);padding:3px 9px;border-radius:9999px;border:1px solid var(--border-hairline);"
+            >
+              {humanizeEnum(status)}
+            </span>
           </div>
 
-          {/* 6-Stage Sub-Corridor Quick Triggers */}
-          <div class="stage-action-grid">
+          {/* Responsive Room Turnover Cards Grid (2-col on desktop, 1-col on mobile) */}
+          <div data-testid="turnover-grid" class="turnover-grid">
+            {turnoverRooms.map((room) => {
+              const cta = getRoomCtaMeta(room.hkCondition);
+              const showEta = room.guestEta && room.guestEta.trim() !== '' && room.guestEta.trim() !== '-';
+              const statusToneStyle =
+                room.hkCondition === 'INSPECTED'
+                  ? 'background:var(--status-ok-bg);color:var(--status-ok-text);'
+                  : room.hkCondition === 'DIRTY'
+                    ? 'background:var(--status-danger-bg);color:var(--status-crit-text);'
+                    : room.hkCondition === 'CLEAN'
+                      ? 'background:var(--status-info-bg);color:var(--status-info-text);'
+                      : 'background:var(--status-warn-bg);color:var(--status-warn-text);';
+
+              return (
+                <div
+                  key={room.unitCode}
+                  data-testid={`turnover-card-${room.unitCode}`}
+                  class={`turnover-card condition-${room.hkCondition.toLowerCase()}`}
+                >
+                  <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+                    <div style="min-width:0;">
+                      <div class="font-mono" style="font-size:16px;font-weight:600;color:var(--text-primary);">
+                        Room {room.roomNumber}
+                      </div>
+                      <div style="font-size:12.5px;color:var(--text-secondary);margin-top:2px;">
+                        {room.unitType} · {humanizeEnum(room.foStatus)}
+                      </div>
+                    </div>
+                    <span
+                      data-testid={`hk-stage-badge-${room.unitCode}`}
+                      style={`font-size:12px;font-weight:600;padding:3px 9px;border-radius:9999px;white-space:nowrap;${statusToneStyle}`}
+                    >
+                      {humanizeEnum(room.hkCondition)}
+                    </span>
+                  </div>
+
+                  <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
+                    <span
+                      class="font-mono"
+                      style="font-size:11.5px;color:var(--text-secondary);background:var(--surface-2);padding:2px 8px;border-radius:4px;"
+                    >
+                      +{room.effortCredits} Cr
+                    </span>
+                    {room.vipTier && (
+                      <span style="font-size:11.5px;font-weight:600;background:var(--status-warn-bg);color:var(--status-warn-text);padding:2px 8px;border-radius:4px;">
+                        {room.vipTier}
+                      </span>
+                    )}
+                    {showEta && (
+                      <span style="font-size:12px;color:var(--text-secondary);">{room.guestEta}</span>
+                    )}
+                  </div>
+
+                  <div style="margin-top:4px;">
+                    {cta.ready ? (
+                      <div
+                        data-testid={`advance-stage-btn-${room.unitCode}`}
+                        style="min-height:44px;display:flex;align-items:center;justify-content:center;gap:6px;border-radius:var(--radius-sm);background:var(--status-ok-bg);color:var(--status-ok-text);font-size:13px;font-weight:600;border:1px solid rgba(34,197,94,0.25);"
+                      >
+                        ✓ Ready for Guest
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid={`advance-stage-btn-${room.unitCode}`}
+                        class="btn btn-primary w-full"
+                        style="min-height:44px;font-size:13.5px;"
+                        data-action="staff-hk-status"
+                        data-unit-id={room.roomNumber}
+                        data-unit-number={room.unitCode}
+                        data-room-number={room.roomNumber}
+                        data-condition={cta.nextCondition}
+                        data-status={cta.nextCondition}
+                        data-attendant-name={displayStaffName}
+                        onClick={() => onAdvanceStage?.(room.unitCode)}
+                      >
+                        {cta.label}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Quick Corridor Stage Triggers (Collapsible on Mobile to Keep Room Cards First) */}
+        <details class="neon-form-disclosure">
+          <summary>
+            <span>Quick Corridor Actions ({roomNumber})</span>
+            <span style="font-size:12px;color:var(--text-muted);">Tap to expand</span>
+          </summary>
+          <div class="neon-form-disclosure-body stage-action-grid">
             <button
               type="button"
               data-testid="stage-strip-btn"
@@ -369,7 +467,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
               data-condition="CLEANING_IN_PROGRESS"
               onClick={() => onTransitionStage?.('STRIP_DONE')}
             >
-              Strip Bed &amp; Linen (STRIP_DONE)
+              Linen Stripped
             </button>
             <button
               type="button"
@@ -381,7 +479,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
               data-condition="CLEAN"
               onClick={() => onTransitionStage?.('CLEAN_DONE')}
             >
-              Cleaning Completed (CLEAN_DONE)
+              Mark Clean
             </button>
             <button
               type="button"
@@ -393,78 +491,22 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
               data-condition="INSPECTED"
               onClick={() => onTransitionStage?.('INSPECTOR_REQUESTED')}
             >
-              Call Inspector &amp; Release Room
+              Request Inspection
             </button>
           </div>
+        </details>
 
-          {/* High-Contrast Room Turnover Cards */}
-          <div data-testid="turnover-grid" class="turnover-grid mt-2">
-            {turnoverRooms.map((room) => (
-              <div
-                key={room.unitCode}
-                data-testid={`turnover-card-${room.unitCode}`}
-                class={`turnover-card condition-${room.hkCondition.toLowerCase()}`}
-                style={getConditionBorderStyle(room.hkCondition)}
-              >
-                <div class="flex items-center justify-between gap-2">
-                  <div>
-                    <span class="font-bold text-base text-slate-100">{room.roomNumber}</span>
-                    <div class="text-xs text-slate-400 font-mono">
-                      {room.unitType} · {room.blockCode}
-                    </div>
-                  </div>
-                  <span
-                    data-testid={`hk-stage-badge-${room.unitCode}`}
-                    class={`badge condition-${room.hkCondition.toLowerCase()} font-mono`}
-                  >
-                    {room.hkCondition}
-                  </span>
-                </div>
-
-                <div class="flex flex-wrap items-center gap-1.5 my-1">
-                  <span class="badge badge-blue font-mono">{room.foStatus}</span>
-                  <span class="badge badge-effort font-mono">+{room.effortCredits} Cr</span>
-                  {room.vipTier && (
-                    <span class="badge badge-amber font-bold">{room.vipTier}</span>
-                  )}
-                </div>
-
-                <div class="text-xs text-slate-300 font-mono">{room.guestEta}</div>
-
-                <div class="flex items-center gap-2 mt-2">
-                  <button
-                    type="button"
-                    data-testid={`advance-stage-btn-${room.unitCode}`}
-                    class="btn btn-primary w-full"
-                    data-action="staff-hk-status"
-                    data-unit-id={room.roomNumber}
-                    data-unit-number={room.unitCode}
-                    data-room-number={room.roomNumber}
-                    data-condition={room.nextCondition}
-                    data-status={room.nextCondition}
-                    data-attendant-name={`${maidName} (${maidStaffId})`}
-                    onClick={() => onAdvanceStage?.(room.unitCode)}
-                  >
-                    {room.nextStageLabel}
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* OPS-03 Minibar Quick-Tap Logger */}
-        <section data-testid="ops-03-minibar-logger" class="minibar-logger-section">
-          <div class="minibar-header">
+        {/* Minibar Quick-Tap Logger */}
+        <section data-testid="ops-03-minibar-logger" class="minibar-logger-section" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);padding:14px 16px;">
+          <div class="minibar-header" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
             <div>
-              <h3 class="text-sm font-bold text-slate-100">
-                OPS-03 Minibar Quick-Tap Consumption Logger
+              <h3 style="font-size:14.5px;font-weight:600;color:var(--text-primary);margin:0;">
+                Minibar Consumption Logger
               </h3>
-              <span class="minibar-hint text-xs text-slate-400">
-                1-Tap posts directly to PMS-05 Window 1 Accommodation/Minibar Folio
+              <span style="font-size:12px;color:var(--text-muted);">
+                Posts directly to guest room folio
               </span>
             </div>
-            <span class="badge badge-green font-mono">Zero-Float Kuruş Ledger</span>
           </div>
 
           <div data-testid="minibar-quick-logger" class="minibar-items-grid minibar-grid">
@@ -476,24 +518,25 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                   key={item.itemCode}
                   data-testid={`minibar-item-${item.itemCode}`}
                   class="minibar-tap-card"
-                  style="background: #152A47; border: 1px solid #213B5E;"
+                  style="background:var(--surface-2);border:1px solid var(--border-hairline);border-radius:var(--radius-sm);padding:10px 12px;display:flex;flex-direction:column;gap:6px;"
                   onClick={() => {
                     onTapMinibar?.(item.itemCode);
                     onTapMinibarItem?.(sku);
                   }}
                 >
-                  <div class="flex items-center justify-between gap-1">
-                    <span class="badge badge-token font-mono">{item.itemCode}</span>
-                    <span class="mb-count-badge badge font-mono" data-testid={`mb-count-${item.itemCode}`}>
-                      Logged: {item.count}
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+                    <span class="font-mono" style="font-size:11px;color:var(--text-muted);">{item.itemCode}</span>
+                    <span class="font-mono" style="font-size:11.5px;color:var(--text-secondary);" data-testid={`mb-count-${item.itemCode}`}>
+                      ×{item.count}
                     </span>
                   </div>
-                  <div class="mb-name font-semibold text-slate-100 text-sm mt-1">{item.name}</div>
-                  <div class="mb-price font-mono text-slate-100 font-bold">{priceTry} TRY</div>
+                  <div style="font-weight:500;color:var(--text-primary);font-size:13px;">{item.name}</div>
+                  <div class="font-mono" style="color:var(--text-primary);font-weight:600;font-size:13px;">{priceTry} TRY</div>
                   <button
                     type="button"
                     data-testid={`minibar-tap-btn-${item.itemCode}`}
-                    class="btn btn-secondary w-full mt-1"
+                    class="btn btn-secondary w-full"
+                    style="min-height:40px;font-size:12.5px;"
                     data-action="staff-minibar-post"
                     data-room={roomNumber}
                     data-room-number={roomNumber}
@@ -508,7 +551,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                       onTapMinibarItem?.(sku);
                     }}
                   >
-                    +1 Tap Add ({priceTry} TRY)
+                    +1 Add
                   </button>
                 </div>
               );

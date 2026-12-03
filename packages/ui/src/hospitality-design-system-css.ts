@@ -1,127 +1,273 @@
 /**
- * @panoptesh/ui — Unified Panoptesh Maritime Navy Design System CSS Engine
+ * @panoptesh/ui — Unified Neon Hospitality Design System CSS Engine
  *
- * Institutional-Grade Enterprise Hospitality Design System (`90 / 8 / 2` Navy Color Budget):
- * - ElektraWeb PMS (2D Blokaj Tape Chart, Room Rack, Multi-Window Folio, Night Audit)
- * - Amadeus Hospitality / Opera Cloud (Enterprise Shell, Executive God-View, Statutory Tables)
- * - Four Seasons / Aman Digital Concierge (Restrained Maritime Navy & Co-Owner Governance)
- * - Micros Simphony / Toast Touch POS, Course-Paced KDS & Staff Mobile PWA Workstations
+ * Dual-Surface Architectural Token System:
+ * - Obsidian Precision Dark (`[data-theme="obsidian"]`, default for ERP :4100, POS :4101, Staff :4102)
+ * - Warm Travertine Hospitality Light (`[data-theme="travertine"]`, default for Guest & Owner SuperApp :4103)
  */
 
 export const HOSPITALITY_DESIGN_SYSTEM_CSS = `
 /* ==========================================================================
-   1. AUTHORITATIVE PANOPTESH NAVY & DARK NAVY DESIGN TOKENS (90 / 8 / 2 BUDGET)
+   1. NEON HOSPITALITY DESIGN SYSTEM — SURFACE, TYPOGRAPHY & SEMANTIC TOKENS
    ========================================================================== */
-:root {
-  /* Layered Maritime Navy & Dark Navy Surface Hierarchy */
-  --nv-canvas: #060D1A;
-  --navy-950: #060D1A;
-  --nv-bg: #0A1628;
-  --navy-900: #0A1628;
-  --nv-surface: #0F2038;
-  --navy-850: #0F2038;
-  --nv-raised: #152A47;
-  --navy-800: #152A47;
-  --nv-hover: #1C3558;
-  --navy-750: #1C3558;
-  --nv-selected: #24426B;
-  --navy-700: #24426B;
-  --nv-overlay: rgba(4, 9, 18, 0.72);
+:root,
+[data-theme="obsidian"] {
+  /* 1. Neutral Canvas & Elevation Surfaces (NO saturated navy-blue soup) */
+  --bg-canvas:         #090B0F;  /* App backdrop / outer shell */
+  --surface-1:         #11141B;  /* Primary cards, panels, sidebar, topbar */
+  --surface-2:         #171B24;  /* Nested sections, table headers, input wells */
+  --surface-3:         #1E2430;  /* Hover rows, active pills, elevated popovers */
+  --surface-overlay:   #151922;  /* Modals, drawers, command palette */
 
-  /* Universal Navy-Steel Structural Hairlines & Borders */
-  --ln-subtle: #182D4A;
-  --border-subtle: #182D4A;
-  --ln-default: #213B5E;
-  --border-default: #213B5E;
-  --ln-strong: #2E4F7A;
-  --border-strong: #2E4F7A;
-  --ln-focus: #5B8BD0;
-  --border-focus: #5B8BD0;
+  /* 2. Hairline Borders & Specular Highlights */
+  --border-hairline:   rgba(255, 255, 255, 0.065);
+  --border-subtle:     rgba(255, 255, 255, 0.11);
+  --border-default:    rgba(255, 255, 255, 0.085);
+  --border-strong:     rgba(255, 255, 255, 0.18);
+  --border-focus:      #2DD4BF;
+  --highlight-top:     inset 0 1px 0 rgba(255, 255, 255, 0.045);
 
-  /* Single Institutional Brand Navy CTA & Interactive Scale */
-  --navy-700-btn: #173F73;
-  --navy-600: #1F4E8C;
-  --accent-primary: #1F4E8C;
-  --navy-500: #2A60A8;
-  --accent-primary-hover: #2A60A8;
-  --navy-400: #5B8BD0;
-  --navy-300: #8FB0DE;
-  --navy-100: #D6E2F3;
+  /* 3. Elevation Shadows */
+  --shadow-card:       0 1px 2px rgba(0, 0, 0, 0.35), var(--highlight-top);
+  --shadow-elevated:   0 12px 32px -8px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--border-subtle), var(--highlight-top);
+  --shadow-focus-ring: 0 0 0 2px #090B0F, 0 0 0 4px rgba(45, 212, 191, 0.55);
 
-  /* High-Contrast Institutional Typography Hierarchy */
-  --tx-1: #E6EDF7;
-  --text-primary: #E6EDF7;
-  --tx-2: #B4C2D6;
-  --text-secondary: #B4C2D6;
-  --tx-3: #7F92AD;
-  --text-muted: #7F92AD;
-  --tx-4: #56698A;
-  --text-dim: #56698A;
-  --tx-on-primary: #FFFFFF;
+  /* 4. Typography Colors */
+  --text-primary:      #F3F5F8;
+  --text-secondary:    #9CA5B4;
+  --text-muted:        #687385;
+  --text-dim:          #525C6E;
+  --text-inverse:      #090B0F;
+  --tx-on-primary:     #090B0F;
 
-  /* Strictly Rationed Semantic Status Tokens (Desaturated for Navy Harmony) */
-  --status-ok: #3E9C76;
-  --status-ok-text: #6DC4A0;
-  --status-ok-fg: #6DC4A0;
-  --status-ok-bg: rgba(62, 156, 118, 0.14);
+  /* 5. Brand & Luminous Operational Accents */
+  --accent-primary:    #2DD4BF;  /* Thermal Mineral Teal (primary operational CTA) */
+  --accent-primary-hv: #14B8A6;
+  --accent-primary-hover: #14B8A6;
+  --accent-primary-bg: rgba(45, 212, 191, 0.12);
+  --accent-primary-bd: rgba(45, 212, 191, 0.28);
+  --accent-glow:       0 0 20px rgba(45, 212, 191, 0.22);
 
-  --status-warn: #C2953A;
-  --status-warn-text: #E0B964;
-  --status-warn-fg: #E0B964;
-  --status-warn-bg: rgba(194, 149, 58, 0.14);
+  --accent-cobalt:     #3B82F6;  /* Selection / active route / booking block */
+  --accent-cobalt-bg:  rgba(59, 130, 246, 0.14);
 
-  --status-crit: #C25050;
-  --status-crit-text: #E68A8A;
-  --status-crit-fg: #E68A8A;
-  --status-crit-bg: rgba(194, 80, 80, 0.14);
+  /* 6. Semantic Status Colors (Reserved ONLY for real state indicators) */
+  --status-ok:         #22C55E;
+  --status-ok-text:    #4ADE80;
+  --status-ok-fg:      #4ADE80;
+  --status-ok-bg:      rgba(34, 197, 94, 0.12);
 
-  --status-info: #5B8BD0;
-  --status-info-text: #8FB0DE;
-  --status-info-fg: #8FB0DE;
-  --status-info-bg: rgba(91, 139, 208, 0.14);
+  --status-warn:       #F59E0B;
+  --status-warn-text:  #FBBF24;
+  --status-warn-fg:    #FBBF24;
+  --status-warn-bg:    rgba(245, 158, 11, 0.12);
 
-  /* Strict 3-Tier Institutional Border Radius Scale (No 14px/16px Bloat) */
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 6px;
-  --radius-xl: 6px;
+  --status-danger:     #F43F5E;
+  --status-danger-bg:  rgba(244, 63, 94, 0.12);
+  --status-crit:       #F43F5E;
+  --status-crit-text:  #FB7185;
+  --status-crit-fg:    #FB7185;
+  --status-crit-bg:    rgba(244, 63, 94, 0.12);
 
-  /* Legacy Variable Aliases Remapped to Calm Panoptesh Navy */
-  --bg-obsidian: var(--navy-950);
-  --bg-primary: var(--navy-900);
-  --bg-surface: var(--navy-850);
-  --bg-elevated: var(--navy-800);
-  --bg-glass: rgba(15, 32, 56, 0.92);
-  --bg-card: var(--navy-800);
-  --bg-card-hover: var(--navy-750);
+  --status-info:       #38BDF8;
+  --status-info-text:  #7DD3FC;
+  --status-info-fg:    #7DD3FC;
+  --status-info-bg:    rgba(56, 189, 248, 0.12);
 
-  --accent-sky: var(--navy-600);
-  --accent-sky-bright: var(--navy-400);
-  --accent-indigo: var(--navy-600);
-  --accent-indigo-bright: var(--navy-300);
+  /* Font Families */
+  --font-sans:    'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
+  --font-display: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  --font-mono:    'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+
+  /* Type Scale */
+  --text-kpi:      clamp(1.375rem, 1.8vw, 1.75rem);
+  --text-h1:       1.25rem;
+  --text-h2:       0.9375rem;
+  --text-body:     0.875rem;
+  --text-ui:       0.8125rem;
+  --text-label:    0.75rem;
+  --text-micro:    0.6875rem;
+
+  /* Spacing & Density Rhythm */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  /* Border Radii */
+  --radius-sm:   6px;
+  --radius-md:   10px;
+  --radius-lg:   14px;
+  --radius-xl:   14px;
+  --radius-full: 9999px;
+
+  /* Target Ergonomics */
+  --touch-min:   44px;
+  --erp-row-h:   40px;
+
+  /* Legacy Variable Aliases Remapped Cleanly to Neutral Obsidian Hierarchy */
+  --nv-canvas: var(--bg-canvas);
+  --navy-950: var(--bg-canvas);
+  --nv-bg: var(--bg-canvas);
+  --navy-900: var(--bg-canvas);
+  --nv-surface: var(--surface-1);
+  --navy-850: var(--surface-1);
+  --nv-raised: var(--surface-2);
+  --navy-800: var(--surface-2);
+  --nv-hover: var(--surface-3);
+  --navy-750: var(--surface-3);
+  --nv-selected: var(--surface-3);
+  --navy-700: var(--surface-3);
+  --nv-overlay: rgba(5, 7, 10, 0.78);
+
+  --ln-subtle: var(--border-hairline);
+  --ln-default: var(--border-subtle);
+  --ln-strong: var(--border-strong);
+  --ln-focus: var(--accent-primary);
+
+  --navy-700-btn: var(--surface-2);
+  --navy-600: var(--accent-primary);
+  --navy-500: var(--accent-primary-hv);
+  --navy-400: var(--accent-cobalt);
+  --navy-300: #7DD3FC;
+  --navy-100: var(--text-primary);
+
+  --tx-1: var(--text-primary);
+  --tx-2: var(--text-secondary);
+  --tx-3: var(--text-muted);
+  --tx-4: var(--text-dim);
+
+  --bg-obsidian: var(--bg-canvas);
+  --bg-primary: var(--bg-canvas);
+  --bg-surface: var(--surface-1);
+  --bg-elevated: var(--surface-2);
+  --bg-glass: rgba(17, 20, 27, 0.92);
+  --bg-card: var(--surface-1);
+  --bg-card-hover: var(--surface-3);
+
+  --accent-sky: var(--accent-cobalt);
+  --accent-sky-bright: var(--status-info);
+  --accent-indigo: var(--accent-cobalt);
+  --accent-indigo-bright: var(--status-info);
   --accent-emerald: var(--status-ok);
   --accent-emerald-bright: var(--status-ok-text);
-  --accent-teal: var(--navy-600);
-  --accent-teal-bright: var(--navy-300);
+  --accent-teal: var(--accent-primary);
+  --accent-teal-bright: var(--accent-primary);
   --accent-gold: var(--status-warn);
   --accent-gold-bright: var(--status-warn-text);
-  --accent-rose: var(--status-crit);
+  --accent-rose: var(--status-danger);
   --accent-rose-bright: var(--status-crit-text);
-  --accent-violet: var(--navy-600);
-  --accent-violet-bright: var(--navy-300);
+  --accent-violet: var(--accent-cobalt);
+  --accent-violet-bright: var(--status-info);
 
-  /* Font Stacks */
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-
-  /* Subtle Architectural Elevation (Zero Neon Glows) */
-  --shadow-sm: 0 1px 2px 0 rgba(4, 9, 18, 0.45);
-  --shadow-md: 0 4px 12px -2px rgba(4, 9, 18, 0.55);
-  --shadow-lg: 0 10px 24px -4px rgba(4, 9, 18, 0.65);
-  --shadow-xl: 0 16px 48px rgba(4, 9, 18, 0.78);
+  --shadow-sm: var(--shadow-card);
+  --shadow-md: var(--shadow-card);
+  --shadow-lg: var(--shadow-elevated);
+  --shadow-xl: var(--shadow-elevated);
   --shadow-glow-gold: none;
-  --shadow-glow-teal: none;
+  --shadow-glow-teal: var(--accent-glow);
   --shadow-glow-emerald: none;
+
+  color-scheme: dark;
+}
+
+/* Guest SuperApp Default & Optional Resort Daylight Theme */
+[data-theme="travertine"] {
+  --bg-canvas:         #F6F4EF;  /* Warm limestone backdrop */
+  --surface-1:         #FFFFFF;  /* Crisp hospitality card surface */
+  --surface-2:         #EFECE4;  /* Soft sand inset containers / input wells */
+  --surface-3:         #E6E1D6;  /* Hover / pressed state */
+  --surface-overlay:   #FFFFFF;
+
+  --border-hairline:   rgba(20, 24, 31, 0.07);
+  --border-subtle:     rgba(20, 24, 31, 0.12);
+  --border-default:    rgba(20, 24, 31, 0.10);
+  --border-strong:     rgba(20, 24, 31, 0.22);
+  --border-focus:      #0F766E;
+  --highlight-top:     inset 0 1px 0 rgba(255, 255, 255, 0.8);
+
+  --shadow-card:       0 1px 3px rgba(20, 24, 31, 0.05), 0 4px 14px -4px rgba(20, 24, 31, 0.04);
+  --shadow-elevated:   0 18px 40px -12px rgba(20, 24, 31, 0.16), 0 0 0 1px var(--border-hairline);
+  --shadow-focus-ring: 0 0 0 2px #FFFFFF, 0 0 0 4px rgba(15, 118, 110, 0.4);
+
+  --text-primary:      #14181F;
+  --text-secondary:    #525B68;
+  --text-muted:        #7C8594;
+  --text-dim:          #949CA9;
+  --text-inverse:      #FFFFFF;
+  --tx-on-primary:     #FFFFFF;
+
+  --accent-primary:    #0F766E;  /* Deep Thermal Emerald */
+  --accent-primary-hv: #0D5E58;
+  --accent-primary-hover: #0D5E58;
+  --accent-primary-bg: rgba(15, 118, 110, 0.09);
+  --accent-primary-bd: rgba(15, 118, 110, 0.24);
+  --accent-glow:       0 8px 20px -6px rgba(15, 118, 110, 0.28);
+
+  --accent-cobalt:     #B45309;  /* Burnished Thermal Copper/Gold for VIP & Tapu */
+  --accent-cobalt-bg:  rgba(180, 83, 9, 0.09);
+
+  --status-ok:         #15803D;
+  --status-ok-text:    #15803D;
+  --status-ok-fg:      #15803D;
+  --status-ok-bg:      rgba(21, 128, 61, 0.10);
+  --status-warn:       #B45309;
+  --status-warn-text:  #B45309;
+  --status-warn-fg:    #B45309;
+  --status-warn-bg:    rgba(180, 83, 9, 0.10);
+  --status-danger:     #BE123C;
+  --status-danger-bg:  rgba(190, 18, 60, 0.09);
+  --status-crit:       #BE123C;
+  --status-crit-text:  #BE123C;
+  --status-crit-fg:    #BE123C;
+  --status-crit-bg:    rgba(190, 18, 60, 0.09);
+  --status-info:       #0369A1;
+  --status-info-text:  #0369A1;
+  --status-info-fg:    #0369A1;
+  --status-info-bg:    rgba(3, 105, 161, 0.09);
+
+  --nv-canvas: var(--bg-canvas);
+  --navy-950: var(--bg-canvas);
+  --nv-bg: var(--bg-canvas);
+  --navy-900: var(--bg-canvas);
+  --nv-surface: var(--surface-1);
+  --navy-850: var(--surface-1);
+  --nv-raised: var(--surface-2);
+  --navy-800: var(--surface-2);
+  --nv-hover: var(--surface-3);
+  --navy-750: var(--surface-3);
+  --nv-selected: var(--surface-3);
+  --navy-700: var(--surface-3);
+  --nv-overlay: rgba(20, 24, 31, 0.45);
+
+  --ln-subtle: var(--border-hairline);
+  --ln-default: var(--border-subtle);
+  --ln-strong: var(--border-strong);
+  --ln-focus: var(--accent-primary);
+
+  --navy-700-btn: var(--surface-2);
+  --navy-600: var(--accent-primary);
+  --navy-500: var(--accent-primary-hv);
+  --navy-400: var(--accent-primary);
+  --navy-300: var(--accent-primary);
+  --navy-100: var(--text-primary);
+
+  --tx-1: var(--text-primary);
+  --tx-2: var(--text-secondary);
+  --tx-3: var(--text-muted);
+  --tx-4: var(--text-dim);
+
+  --bg-obsidian: var(--bg-canvas);
+  --bg-primary: var(--bg-canvas);
+  --bg-surface: var(--surface-1);
+  --bg-elevated: var(--surface-2);
+  --bg-glass: rgba(255, 255, 255, 0.94);
+  --bg-card: var(--surface-1);
+  --bg-card-hover: var(--surface-3);
+
+  color-scheme: light;
 }
 
 *, *::before, *::after {
@@ -132,18 +278,19 @@ export const HOSPITALITY_DESIGN_SYSTEM_CSS = `
 
 html, body {
   min-height: 100%;
-  background-color: var(--navy-900);
+  background-color: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 13px;
-  line-height: 1.45;
+  font-size: 14px;
+  line-height: 1.48;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-variant-numeric: tabular-nums;
+  overflow-x: hidden;
 }
 
 a {
-  color: var(--navy-300);
+  color: var(--accent-primary);
   text-decoration: none;
   transition: color 0.15s ease, background-color 0.15s ease;
 }
@@ -152,30 +299,36 @@ a:hover {
   color: var(--text-primary);
 }
 
-/* Bug #1 Fix: Prevent Illegible White-on-White Unclassed OS <button> & <input> Elements */
 button {
-  background-color: var(--navy-800);
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
+  background-color: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
   color: var(--text-primary);
   padding: 6px 12px;
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
 button:hover {
-  background-color: var(--navy-750);
-  border-color: var(--navy-400);
+  background-color: var(--surface-3);
+  border-color: var(--border-strong);
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus-ring);
 }
 
 input, select, textarea {
-  background-color: var(--navy-950);
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
+  background-color: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
   color: var(--text-primary);
-  padding: 6px 10px;
+  padding: 7px 10px;
   font-family: inherit;
   font-size: 13px;
 }
@@ -183,7 +336,7 @@ input, select, textarea {
 input:focus, select:focus, textarea:focus {
   outline: none;
   border-color: var(--border-focus);
-  box-shadow: 0 0 0 2px rgba(91, 139, 208, 0.25);
+  box-shadow: var(--shadow-focus-ring);
 }
 
 table {
@@ -194,9 +347,9 @@ table {
 
 th {
   text-transform: none;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
   font-weight: 600;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
 /* Custom Scrollbars */
@@ -4027,105 +4180,839 @@ details.inspector-drawer[open] > summary {
 }
 
 /* ============================================================================
-   SOLSTICE v2.1 SYSTEM-WIDE SHELL — Applies across all 192 :4100 screens
-   Inherits --v2-accent dynamically from the active department (Dept 01..20).
+   NEON HOSPITALITY OVERHAUL LAYER — Obsidian & Travertine Precision
+   Kills navy box-in-box soup, 2px/3px colored top stripes, ALL-CAPS badge spam,
+   and adds complete responsive layouts for ERP, POS, Staff PWA, and Guest App.
    ============================================================================ */
 
-.v2-system-shell {
-  --v2-bg: #0c0e14;
-  --v2-surface-1: #141824;
-  --v2-surface-2: #1b2131;
-  --v2-surface-3: #232b40;
-  --v2-border: color-mix(in oklab, #94a3b8 24%, #141824);
-  --v2-border-strong: color-mix(in oklab, #cbd5e1 40%, #141824);
-  --v2-text-primary: #f8fafc;
-  --v2-text-secondary: #a8b3c9;
-  --v2-text-muted: #8290ab;
-  --v2-accent-strong: color-mix(in oklab, var(--v2-accent, #14b8a6) 80%, #000000);
-  --v2-accent-text: color-mix(in oklab, var(--v2-accent, #14b8a6) 35%, #ffffff);
-
-  color-scheme: dark;
-  container-type: inline-size;
-  background:
-    radial-gradient(920px 320px at 8% -8%, color-mix(in oklab, var(--v2-accent, #14b8a6) 14%, transparent), transparent 62%),
-    var(--v2-bg);
-  color: var(--v2-text-primary);
+.v2-system-shell,
+.v2-canvas {
+  --v2-bg: var(--bg-canvas);
+  --v2-surface-1: var(--surface-1);
+  --v2-surface-2: var(--surface-2);
+  --v2-surface-3: var(--surface-3);
+  --v2-border: var(--border-hairline);
+  --v2-border-strong: var(--border-subtle);
+  --v2-text-primary: var(--text-primary);
+  --v2-text-secondary: var(--text-secondary);
+  --v2-text-muted: var(--text-muted);
+  --v2-accent: var(--accent-primary);
+  --v2-accent-strong: var(--accent-primary-hv);
+  --v2-accent-text: var(--accent-primary);
+  background: var(--bg-canvas) !important;
+  color: var(--text-primary);
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
   font-variant-numeric: tabular-nums;
 }
 
-.v2-system-shell > .dept-screen-wrapper:not(.v2-canvas),
-.v2-system-shell > .pms-screen:not(.v2-canvas),
-.v2-system-shell > div[data-testid^="screen-"]:not(.v2-canvas) {
-  background: transparent;
-  border: none;
-  padding: 6px 4px 16px;
+/* Kill ALL decorative 2px / 3px colored top-edge stripes across all cards & headers */
+.v2-kpi-card,
+.kpi-card,
+.v2-system-shell header[data-testid^="canonical-header-"],
+.v2-system-shell .canonical-screen-header,
+.v2-canvas .folio-window-card,
+.guest-superapp-shell,
+.guest-hero-card,
+.superapp-shell,
+.superapp-card {
+  border-top: 1px solid var(--border-hairline) !important;
+  background-image: none !important;
+}
+
+.v2-kpi-card,
+.kpi-card {
+  background: var(--surface-1) !important;
+  border: 1px solid var(--border-hairline) !important;
+  border-radius: var(--radius-md) !important;
+  padding: 12px 14px !important;
+  box-shadow: var(--shadow-card) !important;
+  min-height: 64px;
+}
+
+.v2-kpi-label,
+.kpi-label,
+.v2-table thead th,
+.v2-system-shell table thead th,
+.badge,
+.pill,
+.status-pill,
+.v2-status-pill {
+  text-transform: none !important;
+  letter-spacing: 0.01em !important;
+}
+
+.v2-kpi-label,
+.kpi-label {
+  font-size: var(--text-label) !important;
+  font-weight: 500 !important;
+  color: var(--text-secondary) !important;
+}
+
+.v2-kpi-value,
+.kpi-value {
+  font-family: var(--font-display) !important;
+  font-size: var(--text-kpi) !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.025em !important;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary) !important;
+}
+
+.v2-panel,
+.panel-card,
+.erp-card {
+  background: var(--surface-1) !important;
+  border: 1px solid var(--border-hairline) !important;
+  border-radius: var(--radius-md) !important;
+  box-shadow: var(--shadow-card) !important;
 }
 
 .v2-system-shell .bg-slate-900,
-.v2-system-shell .bg-slate-950 {
-  background-color: var(--v2-surface-1) !important;
-  border-color: var(--v2-border) !important;
+.v2-system-shell .bg-slate-950,
+.bg-slate-900,
+.bg-slate-950 {
+  background-color: var(--surface-1) !important;
+  border-color: var(--border-hairline) !important;
 }
 
-.v2-system-shell .bg-slate-800 {
-  background-color: var(--v2-surface-2) !important;
-  border-color: var(--v2-border) !important;
+.v2-system-shell .bg-slate-800,
+.bg-slate-800 {
+  background-color: var(--surface-2) !important;
+  border-color: var(--border-hairline) !important;
 }
 
 .v2-system-shell .border-slate-700,
-.v2-system-shell .border-slate-800 {
-  border-color: var(--v2-border) !important;
-}
-
-.v2-system-shell header[data-testid^="canonical-header-"],
-.v2-system-shell .canonical-screen-header {
-  background: linear-gradient(180deg, color-mix(in oklab, var(--v2-accent, #14b8a6) 10%, var(--v2-surface-1)) 0%, var(--v2-surface-1) 60%) !important;
-  border: 1px solid var(--v2-border) !important;
-  border-top: 3px solid var(--v2-accent, #14b8a6) !important;
-  border-radius: 12px !important;
-  box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.65);
+.v2-system-shell .border-slate-800,
+.border-slate-700,
+.border-slate-800 {
+  border-color: var(--border-hairline) !important;
 }
 
 .v2-system-shell .btn.btn-primary,
-.v2-system-shell button.btn-primary {
-  background: linear-gradient(180deg, var(--v2-accent, #14b8a6) 0%, var(--v2-accent-strong) 100%) !important;
-  border-color: color-mix(in oklab, var(--v2-accent, #14b8a6) 72%, #ffffff) !important;
-  color: #0b0e14 !important;
-  font-weight: 700 !important;
-  border-radius: 7px;
+.v2-system-shell button.btn-primary,
+.btn-primary,
+.v2-btn--primary,
+.neon-btn-primary {
+  background: var(--accent-primary) !important;
+  background-image: none !important;
+  border: 1px solid var(--accent-primary) !important;
+  color: var(--text-inverse) !important;
+  font-weight: 600 !important;
+  border-radius: var(--radius-sm) !important;
+  box-shadow: none !important;
 }
 
 .v2-system-shell .btn.btn-primary:hover,
-.v2-system-shell button.btn-primary:hover {
-  filter: brightness(1.08);
+.v2-system-shell button.btn-primary:hover,
+.btn-primary:hover,
+.v2-btn--primary:hover,
+.neon-btn-primary:hover {
+  background: var(--accent-primary-hv) !important;
+  border-color: var(--accent-primary-hv) !important;
+  filter: none;
 }
 
 .v2-system-shell .btn.btn-secondary,
-.v2-system-shell button.btn-secondary {
-  background: var(--v2-surface-2) !important;
-  border-color: var(--v2-border-strong) !important;
-  color: var(--v2-text-primary) !important;
-  border-radius: 7px;
+.v2-system-shell button.btn-secondary,
+.btn-secondary,
+.neon-btn-secondary {
+  background: var(--surface-2) !important;
+  border: 1px solid var(--border-subtle) !important;
+  color: var(--text-primary) !important;
+  border-radius: var(--radius-sm) !important;
+  font-weight: 500 !important;
 }
 
 .v2-system-shell .btn.btn-secondary:hover,
-.v2-system-shell button.btn-secondary:hover {
-  background: var(--v2-surface-3) !important;
-  border-color: color-mix(in oklab, var(--v2-accent, #14b8a6) 55%, var(--v2-surface-3)) !important;
+.v2-system-shell button.btn-secondary:hover,
+.btn-secondary:hover,
+.neon-btn-secondary:hover {
+  background: var(--surface-3) !important;
+  border-color: var(--border-strong) !important;
 }
 
-.v2-system-shell table thead th {
-  background: var(--v2-surface-2);
-  color: var(--v2-text-secondary);
+/* Compact 32px ghost action buttons for table rows */
+.neon-row-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 500;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.neon-row-btn:hover {
+  background: var(--surface-3);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+.neon-row-btn--accent {
+  color: var(--accent-primary);
+  border-color: var(--accent-primary-bd);
+  background: var(--accent-primary-bg);
+}
+.neon-row-btn--accent:hover {
+  background: var(--accent-primary);
+  color: var(--text-inverse);
+}
+
+/* Unified 52px Command Header (ERP :4100) */
+.neon-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--border-hairline);
+  box-shadow: var(--highlight-top);
+}
+.neon-topbar-left,
+.neon-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.neon-topbar-center {
+  flex: 1;
+  max-width: 440px;
+  min-width: 0;
+}
+.neon-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+.neon-brand-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--accent-primary);
+  box-shadow: 0 0 10px var(--accent-primary);
+}
+.neon-app-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+}
+.neon-app-switcher a {
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.neon-app-switcher a.active,
+.neon-app-switcher a[aria-current="page"] {
+  background: var(--surface-3);
+  color: var(--text-primary);
+}
+.neon-cmd-trigger {
+  width: 100%;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.neon-cmd-trigger:hover {
+  border-color: var(--border-strong);
+  color: var(--text-secondary);
+}
+.neon-kbd {
   font-family: var(--font-mono);
   font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  border-bottom: 1px solid var(--v2-border-strong);
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+.neon-sync-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--status-ok);
+  display: inline-block;
+  flex-shrink: 0;
+}
+.neon-sync-dot--warn { background: var(--status-warn); }
+.neon-sync-dot--crit { background: var(--status-danger); }
+
+.neon-role-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px 0 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-hairline);
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+.neon-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  background: var(--accent-primary-bg);
+  color: var(--accent-primary);
+  border: 1px solid var(--accent-primary-bd);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 600;
 }
 
-.v2-system-shell table tbody tr:hover {
-  background: color-mix(in oklab, var(--v2-accent, #14b8a6) 6%, transparent);
+/* Single 44px Page Header Strip (Replaces giant Workspace Hero Metadata Cards) */
+.neon-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 0 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.neon-page-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.neon-page-title {
+  font-family: var(--font-display);
+  font-size: var(--text-h1);
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.25;
+  margin: 0;
+}
+.neon-page-code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+}
+.neon-page-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Right-aligned numeric / financial columns */
+.num-col,
+td.num-col,
+th.num-col {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+}
+
+/* Clean Table Styling (No nested box soup) */
+.v2-system-shell table thead th,
+table.neon-table thead th {
+  background: var(--surface-2) !important;
+  color: var(--text-secondary) !important;
+  font-family: var(--font-sans) !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  padding: 9px 12px !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+}
+.v2-system-shell table tbody td,
+table.neon-table tbody td {
+  padding: 9px 12px;
+  height: var(--erp-row-h);
+  border-bottom: 1px solid var(--border-hairline);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.v2-system-shell table tbody tr:hover,
+table.neon-table tbody tr:hover {
+  background: var(--surface-2) !important;
+}
+
+/* Form Field Labeling Standard */
+.neon-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.neon-field label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.neon-field input,
+.neon-field select,
+.neon-field textarea {
+  width: 100%;
+  min-height: 36px;
+}
+
+/* On-Demand Modal / Disclosure Wrapper (Replaces Always-Open CRUD Walls) */
+.neon-form-disclosure {
+  background: var(--surface-1);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  margin-bottom: 14px;
+}
+.neon-form-disclosure > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.neon-form-disclosure > summary::-webkit-details-marker { display: none; }
+.neon-form-disclosure[open] > summary {
+  border-bottom: 1px solid var(--border-hairline);
+}
+.neon-form-disclosure-body {
+  padding: 14px;
+}
+
+/* Mobile Hamburger & Slide-Over Sidebar Drawer (< 1024px) */
+.neon-mobile-menu-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  background: var(--surface-2);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 18px;
+}
+.neon-drawer-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(5, 7, 10, 0.72);
+  backdrop-filter: blur(2px);
+}
+
+@media (max-width: 1023px) {
+  .neon-mobile-menu-btn {
+    display: inline-flex;
+  }
+  .neon-app-switcher,
+  .neon-desktop-only {
+    display: none !important;
+  }
+  .neon-topbar-center {
+    max-width: none;
+  }
+  .erp-sidebar,
+  aside.portal-sidebar,
+  .portal-left-rail {
+    position: fixed !important;
+    top: 52px;
+    left: 0;
+    bottom: 0;
+    z-index: 100;
+    width: 272px !important;
+    max-width: 82vw;
+    transform: translateX(-105%);
+    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    background: var(--surface-1) !important;
+    border-right: 1px solid var(--border-subtle) !important;
+    overflow-y: auto;
+  }
+  body.neon-mobile-drawer-open .erp-sidebar,
+  body.neon-mobile-drawer-open aside.portal-sidebar,
+  body.neon-mobile-drawer-open .portal-left-rail {
+    transform: translateX(0);
+  }
+  body.neon-mobile-drawer-open .neon-drawer-backdrop {
+    display: block;
+  }
+  .erp-layout-grid,
+  .portal-body-grid {
+    grid-template-columns: 1fr !important;
+    padding-left: 0 !important;
+  }
+  .portal-main-content,
+  main.erp-main {
+    width: 100% !important;
+    max-width: 100vw !important;
+    padding: 12px 14px !important;
+    margin-left: 0 !important;
+  }
+  /* Full-screen single-column drawers on mobile */
+  .drawer-overlay-panel,
+  .slide-over-drawer,
+  [data-testid^="drawer-"] {
+    width: 100vw !important;
+    max-width: 100vw !important;
+    left: 0 !important;
+    right: 0 !important;
+  }
+  .drawer-overlay-panel .grid-cols-2,
+  [data-testid^="drawer-"] .grid-cols-2 {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+@media (max-width: 767px) {
+  .v2-kpi-grid,
+  .kpi-strip,
+  .neon-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+  .neon-page-header {
+    padding: 4px 0 10px;
+  }
+  .neon-page-title {
+    font-size: 17px;
+  }
+  .neon-scroll-chips {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 6px;
+    padding-bottom: 4px;
+  }
+  .neon-scroll-chips::-webkit-scrollbar { display: none; }
+  .neon-responsive-table-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+  }
+}
+
+/* ============================================================================
+   TOUCH POS & KDS (:4101) — 2-Pane Split Grid & Handheld Mobile Layout
+   ============================================================================ */
+.neon-pos-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+.neon-pos-split {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  gap: 16px;
+  padding: 16px;
+  max-width: 1600px;
+  width: 100%;
+  margin: 0 auto;
+  align-items: start;
+}
+.neon-pos-menu-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.neon-pos-tile {
+  min-height: 92px;
+  padding: 12px;
+  background: var(--surface-1);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+.neon-pos-tile:hover {
+  background: var(--surface-2);
+  border-color: var(--accent-primary-bd);
+}
+.neon-pos-cart {
+  position: sticky;
+  top: 68px;
+  background: var(--surface-1);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 84px);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+}
+.neon-pos-line-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.neon-pos-line-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.neon-pos-line-meta {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+.neon-pos-mobile-bar {
+  display: none;
+}
+
+@media (max-width: 1023px) {
+  .neon-pos-split {
+    grid-template-columns: 1fr;
+    padding: 12px;
+    padding-bottom: 76px;
+  }
+  .neon-pos-menu-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .neon-pos-cart {
+    position: static;
+    max-height: none;
+  }
+  .neon-pos-mobile-bar {
+    display: flex;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 80;
+    padding: 10px 14px;
+    background: var(--surface-1);
+    border-top: 1px solid var(--border-subtle);
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+}
+
+/* ============================================================================
+   STAFF MOBILE PWA (:4102) — Desktop 2-Col Supervisor Grid + Mobile Bottom Bar
+   ============================================================================ */
+.neon-staff-shell {
+  min-height: 100vh;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  padding-bottom: 72px;
+}
+.neon-staff-container {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 16px;
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.neon-staff-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+}
+.neon-progress-track {
+  width: 100%;
+  height: 6px;
+  background: var(--surface-3);
+  border-radius: 9999px;
+  overflow: hidden;
+}
+.neon-progress-fill {
+  height: 100%;
+  background: var(--accent-primary);
+  border-radius: 9999px;
+  transition: width 0.25s ease;
+}
+.neon-bottom-nav {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .neon-staff-container {
+    grid-template-columns: 1fr;
+    padding: 12px;
+    gap: 12px;
+  }
+  .neon-staff-cards-grid {
+    grid-template-columns: 1fr;
+  }
+  .neon-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 85;
+    height: 60px;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background: var(--surface-1);
+    border-top: 1px solid var(--border-subtle);
+  }
+  .neon-bottom-nav a,
+  .neon-bottom-nav button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 4px;
+    text-decoration: none;
+  }
+  .neon-bottom-nav a.active,
+  .neon-bottom-nav button.active {
+    color: var(--accent-primary);
+    font-weight: 600;
+  }
+}
+
+/* ============================================================================
+   GUEST & OWNER SUPERAPP (:4103) — Warm Travertine Hospitality Light
+   ============================================================================ */
+[data-theme="travertine"] body,
+body[data-theme="travertine"] {
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+[data-theme="travertine"] .neon-guest-header {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  height: 60px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+}
+.neon-guest-bento {
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 20px 24px 88px;
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 20px;
+  align-items: start;
+}
+.neon-guest-key-card {
+  background: var(--surface-1);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  box-shadow: var(--shadow-card);
+}
+.neon-guest-unlock-btn {
+  width: 100%;
+  min-height: 52px;
+  border-radius: var(--radius-md);
+  background: var(--accent-primary);
+  border: 1px solid var(--accent-primary);
+  color: #FFFFFF;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  box-shadow: var(--accent-glow);
+  cursor: pointer;
+}
+.neon-guest-unlock-btn:hover {
+  background: var(--accent-primary-hv);
+  border-color: var(--accent-primary-hv);
+}
+
+@media (max-width: 860px) {
+  [data-theme="travertine"] .neon-guest-header {
+    height: 52px;
+    padding: 0 14px;
+  }
+  .neon-guest-desktop-nav {
+    display: none !important;
+  }
+  .neon-guest-bento {
+    grid-template-columns: 1fr;
+    padding: 14px 14px 84px;
+    gap: 14px;
+  }
+  .neon-guest-key-card {
+    padding: 18px;
+  }
 }
 `;
 

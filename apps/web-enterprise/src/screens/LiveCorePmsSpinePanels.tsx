@@ -683,86 +683,134 @@ export const LiveFolioBillingPanel: FC<{ liveState?: LiveScreenStateSnapshot }> 
         </span>
       </div>
 
-      {/* Post Charge & Post Payment Forms */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
-        <form
-          method="POST"
-          action="/api/core-pms/folio/charge"
-          data-pg-crud-form="true"
-          data-pg-endpoint="/api/core-pms/folio/charge"
-          className="p-3 bg-slate-800 rounded border border-slate-700 grid grid-cols-1 sm:grid-cols-2 gap-2"
-        >
-          <div className="sm:col-span-2 font-semibold text-sky-300">Post Charge (Debit + Tax Split)</div>
-          <select name="reservationId" required className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100">
-            <option value="">Select Reservation...</option>
-            {reservations.map((r) => (
-              <option key={r.reservation_id} value={r.reservation_id}>
-                {r.pnr_code} · {r.guest_first_name} {r.guest_last_name} ({r.unit_number || '—'})
-              </option>
-            ))}
-          </select>
-          <select name="trxCode" defaultValue="ROOM_CHARGE" className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100">
-            <option value="ROOM_CHARGE">ROOM_CHARGE (10% KDV + 2% Konaklama)</option>
-            <option value="FNB_RESTAURANT">FNB_RESTAURANT (10% KDV)</option>
-            <option value="THERMAL_SPA">THERMAL_SPA (10% KDV)</option>
-            <option value="MINIBAR">MINIBAR (10% KDV)</option>
-          </select>
-          <input type="number" step="0.01" min="0.01" name="grossAmountTry" required placeholder="Gross Amount (TRY)" className="bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono text-slate-100" />
-          <input name="description" placeholder="Description (e.g. Lobby Bar Dinner)" className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100" />
-          <input name="referenceNo" placeholder="Receipt / Check Ref #" className="bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono text-slate-100" />
-          <button type="submit" className="rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold px-3 py-1">
-            + Post Charge to Postgres
-          </button>
-        </form>
+      {/* On-Demand Post Charge & Record Payment Forms (Collapsed by default so Folio Ledger is visible first) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
+        <details className="neon-form-disclosure" style="margin:0;">
+          <summary>
+            <span style="color:var(--accent-primary);font-weight:600;">+ Post Charge</span>
+            <span style="font-size:11.5px;color:var(--text-muted);">Debit with automatic tax split</span>
+          </summary>
+          <div className="neon-form-disclosure-body">
+            <form
+              method="POST"
+              action="/api/core-pms/folio/charge"
+              data-pg-crud-form="true"
+              data-pg-endpoint="/api/core-pms/folio/charge"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+            >
+              <div className="neon-field">
+                <label>Reservation *</label>
+                <select name="reservationId" required>
+                  <option value="">Select Reservation...</option>
+                  {reservations.map((r) => (
+                    <option key={r.reservation_id} value={r.reservation_id}>
+                      {r.pnr_code} · {r.guest_first_name} {r.guest_last_name} ({r.unit_number || '—'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="neon-field">
+                <label>Charge Category *</label>
+                <select name="trxCode" defaultValue="ROOM_CHARGE">
+                  <option value="ROOM_CHARGE">Accommodation (10% VAT + 2% Tax)</option>
+                  <option value="FNB_RESTAURANT">Restaurant &amp; Bar (10% VAT)</option>
+                  <option value="THERMAL_SPA">Thermal Spa (10% VAT)</option>
+                  <option value="MINIBAR">Minibar (10% VAT)</option>
+                </select>
+              </div>
+              <div className="neon-field">
+                <label>Amount (TRY) *</label>
+                <input type="number" step="0.01" min="0.01" name="grossAmountTry" required placeholder="0.00" className="font-mono" />
+              </div>
+              <div className="neon-field">
+                <label>Description</label>
+                <input name="description" placeholder="e.g. Lobby Bar Dinner" />
+              </div>
+              <div className="neon-field">
+                <label>Reference #</label>
+                <input name="referenceNo" placeholder="Receipt or check number" className="font-mono" />
+              </div>
+              <div style="display:flex;align-items:flex-end;">
+                <button type="submit" className="btn btn-primary w-full" style="min-height:36px;">
+                  Post Charge
+                </button>
+              </div>
+            </form>
+          </div>
+        </details>
 
-        <form
-          method="POST"
-          action="/api/core-pms/folio/payment"
-          data-pg-crud-form="true"
-          data-pg-endpoint="/api/core-pms/folio/payment"
-          className="p-3 bg-slate-800 rounded border border-slate-700 grid grid-cols-1 sm:grid-cols-2 gap-2"
-        >
-          <div className="sm:col-span-2 font-semibold text-emerald-300">Post Payment Settlement (Credit)</div>
-          <select name="reservationId" required className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100">
-            <option value="">Select Reservation...</option>
-            {reservations.map((r) => (
-              <option key={r.reservation_id} value={r.reservation_id}>
-                {r.pnr_code} · {r.guest_first_name} {r.guest_last_name} ({r.unit_number || '—'})
-              </option>
-            ))}
-          </select>
-          <select name="tenderCode" defaultValue="CREDIT_CARD" className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100">
-            <option value="CREDIT_CARD">CREDIT_CARD (VPOS)</option>
-            <option value="CASH_TRY">CASH_TRY</option>
-            <option value="BANK_EFT">BANK_EFT</option>
-            <option value="CITY_LEDGER">CITY_LEDGER_TRANSFER</option>
-          </select>
-          <input type="number" step="0.01" min="0.01" name="amountTry" required placeholder="Payment Amount (TRY)" className="bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono text-slate-100" />
-          <input name="referenceNo" placeholder="Slip / Bank Ref #" className="bg-slate-950 border border-slate-700 rounded px-2 py-1 font-mono text-slate-100" />
-          <input name="description" placeholder="Payment Notes" className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100" />
-          <button type="submit" className="rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-3 py-1">
-            + Settle Payment in Postgres
-          </button>
-        </form>
+        <details className="neon-form-disclosure" style="margin:0;">
+          <summary>
+            <span style="color:var(--status-ok-text);font-weight:600;">+ Record Payment</span>
+            <span style="font-size:11.5px;color:var(--text-muted);">Credit settlement</span>
+          </summary>
+          <div className="neon-form-disclosure-body">
+            <form
+              method="POST"
+              action="/api/core-pms/folio/payment"
+              data-pg-crud-form="true"
+              data-pg-endpoint="/api/core-pms/folio/payment"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+            >
+              <div className="neon-field">
+                <label>Reservation *</label>
+                <select name="reservationId" required>
+                  <option value="">Select Reservation...</option>
+                  {reservations.map((r) => (
+                    <option key={r.reservation_id} value={r.reservation_id}>
+                      {r.pnr_code} · {r.guest_first_name} {r.guest_last_name} ({r.unit_number || '—'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="neon-field">
+                <label>Payment Method *</label>
+                <select name="tenderCode" defaultValue="CREDIT_CARD">
+                  <option value="CREDIT_CARD">Credit Card</option>
+                  <option value="CASH_TRY">Cash (TRY)</option>
+                  <option value="BANK_EFT">Bank Transfer (EFT)</option>
+                  <option value="CITY_LEDGER">City Ledger</option>
+                </select>
+              </div>
+              <div className="neon-field">
+                <label>Amount (TRY) *</label>
+                <input type="number" step="0.01" min="0.01" name="amountTry" required placeholder="0.00" className="font-mono" />
+              </div>
+              <div className="neon-field">
+                <label>Slip / Bank Ref #</label>
+                <input name="referenceNo" placeholder="Reference number" className="font-mono" />
+              </div>
+              <div className="neon-field">
+                <label>Notes</label>
+                <input name="description" placeholder="Payment notes" />
+              </div>
+              <div style="display:flex;align-items:flex-end;">
+                <button type="submit" className="btn btn-primary w-full" style="min-height:36px;">
+                  Record Payment
+                </button>
+              </div>
+            </form>
+          </div>
+        </details>
       </div>
 
       {/* Live Folio Balances Table */}
-      <div className="overflow-x-auto bg-slate-950 rounded border border-slate-800">
-        <table className="w-full text-left text-xs text-slate-200">
-          <thead className="bg-slate-900 text-slate-400 uppercase text-[11px]">
+      <div className="neon-responsive-table-wrap" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);">
+        <table className="neon-table">
+          <thead>
             <tr>
-              <th className="px-3 py-2">PNR</th>
-              <th className="px-3 py-2">Guest</th>
-              <th className="px-3 py-2">Room</th>
-              <th className="px-3 py-2">Debits</th>
-              <th className="px-3 py-2">Credits</th>
-              <th className="px-3 py-2">Open Balance</th>
-              <th className="px-3 py-2 text-right">Statement</th>
+              <th>PNR</th>
+              <th>Guest</th>
+              <th>Room</th>
+              <th className="num-col">Debits</th>
+              <th className="num-col">Credits</th>
+              <th className="num-col">Open Balance</th>
+              <th style="text-align:right;">Statement</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800 font-mono text-[11px]">
+          <tbody>
             {summaries.length === 0 ? (
-              <tr><td colSpan={7} className="px-3 py-3 text-center text-slate-500">0 open folio windows in PostgreSQL.</td></tr>
+              <tr><td colSpan={7} style="padding:20px;text-align:center;color:var(--text-muted);">No open folio accounts.</td></tr>
             ) : (
               summaries.slice(0, 20).map((s) => (
                 <tr key={s.folio_window_id}>
@@ -1146,13 +1194,13 @@ export const LiveManagementFlashPanel: FC<{ liveState?: LiveScreenStateSnapshot 
     <div className="space-y-4 my-4 p-4 bg-slate-900/70 rounded-xl border border-slate-700 text-slate-100" data-testid="live-management-flash-panel">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-bold text-emerald-300">Executive Daily Flash — 100% Live PostgreSQL SQL Aggregation</h3>
-          <p className="text-[11px] text-slate-400">
-            Business Date: <strong className="font-mono text-white">{f.businessDate}</strong> · Computed live from <code>physical_unit</code>, <code>reservation_master</code>, and <code>folio_ledger_entry</code>.
+          <h3 style="margin:0;font-size:15px;font-weight:600;color:var(--text-primary);">Morning Flash Summary</h3>
+          <p style="margin:2px 0 0;font-size:12px;color:var(--text-muted);">
+            Business Date: <strong className="font-mono" style="color:var(--text-primary);">{f.businessDate}</strong>
           </p>
         </div>
-        <span className="font-mono text-[11px] px-2.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700">
-          LIVE SQL · ZERO MOCK KPIs
+        <span className="font-mono" style="font-size:12px;color:var(--text-secondary);">
+          Live Operations
         </span>
       </div>
 

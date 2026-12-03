@@ -1,4 +1,4 @@
-import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
+import { h, Fragment, stripMarkdownSyntax, humanizeEnum, formatDisplayRef, type VNode, type FC } from '@panoptesh/ui';
 import { renderLivePgPanelForScreen } from './screen-pg-table-map.js';
 import {
   KidsClubAndRecreationScreen,
@@ -1152,41 +1152,26 @@ export const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
   targetRoles,
   operationalSummary,
 }) => {
+  void competitorBenchmark;
+  void formFactor;
+  void targetRoles;
   return (
-    <header className="screen-header mb-4 pb-3 border-b border-slate-700">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-3">
-          <span className="font-mono text-sm px-2.5 py-1 rounded bg-slate-900 text-slate-100 font-bold border border-slate-700">
-            {screenCode}
-          </span>
-          <span
-            className={`text-xs px-2 py-0.5 rounded font-semibold ${
-              formFactor === 'DRAWER'
-                ? 'bg-slate-800 text-slate-300 border border-slate-700'
-                : 'bg-slate-800 text-slate-300 border border-slate-700'
-            }`}
-          >
-            {formFactor}
-          </span>
-          <span className="text-xs text-slate-400">
-            Dept {departmentNumber}: {departmentName}
+    <div className="mb-3">
+      <header className="neon-page-header" title={stripMarkdownSyntax(operationalSummary)}>
+        <div className="neon-page-header-left">
+          <span className="neon-page-code">{screenCode}</span>
+          <h1 className="neon-page-title">{stripMarkdownSyntax(screenTitle)}</h1>
+          <span className="neon-desktop-only" style="font-size:12px;color:var(--text-muted);">
+            {stripMarkdownSyntax(departmentName)}
           </span>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-            Benchmark: {competitorBenchmark}
-          </span>
-          <span className="text-xs text-slate-400">Roles: {targetRoles}</span>
-        </div>
-      </div>
-      <h1 className="text-xl font-bold text-slate-100 mt-2">{screenTitle}</h1>
-      <p className="text-sm text-slate-300 mt-1">{operationalSummary}</p>
+      </header>
       {renderLiveDept13To16OperationalSection(
         screenCode,
         activeDept13To16LiveState,
         departmentNumber,
       )}
-    </header>
+    </div>
   );
 };
 const CanonicalScreenFooter: FC<{
@@ -1584,7 +1569,7 @@ export function renderLiveDept13To16OperationalSection(
               Live Kids Club Dual-Custodian &amp; Anaphylaxis / EpiPen Safety Roster ({screenCode})
             </h3>
             <p className="text-[11px] text-slate-300 font-mono">
-              Hydrated from liveState.reservations ({rawReservations.length}) &amp; liveState.rooms ({rawRooms.length}) | Anti-Stranger Dual-Custodian Pickup Lock
+              Active Reservations ({rawReservations.length}) · Units ({rawRooms.length}) · Dual-Custodian Pickup Verification
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -1903,7 +1888,7 @@ export function renderLiveDept13To16OperationalSection(
               Live Deeded Devremülk Contract, TKHK Art. 50 14-Day Cooling-Off &amp; NAMA_YAZILI Senet Vault Ledger ({screenCode})
             </h3>
             <p className="text-[11px] text-slate-300 font-mono">
-              Hydrated from liveState.devremulkContracts ({rawDevremulkContracts.length}) &amp; liveState.reservations ({rawReservations.length}) | 634 KMK &amp; 6502 TKHK Art. 50 Gate
+              Active Ownership Contracts ({rawDevremulkContracts.length}) · Stays ({rawReservations.length})
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -1925,55 +1910,57 @@ export function renderLiveDept13To16OperationalSection(
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded border border-slate-800">
-          <table className="w-full text-left font-mono text-[11px] bg-slate-950">
-            <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+        <div className="neon-responsive-table-wrap" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);">
+          <table className="neon-table">
+            <thead>
               <tr>
-                <th className="p-2">Contract / Res ID</th>
-                <th className="p-2">Buyer &amp; Tapu Arsa Payı</th>
-                <th className="p-2">NAMA_YAZILI Senet Vault</th>
-                <th className="p-2 text-right">Contract Value (TRY)</th>
-                <th className="p-2 text-center">TKHK Art. 50 Cooling-Off</th>
-                <th className="p-2 text-right">Statutory Actions</th>
+                <th>Contract</th>
+                <th>Owner &amp; Deed Share</th>
+                <th>Promissory Note</th>
+                <th className="num-col">Value (TRY)</th>
+                <th>Cooling-Off</th>
+                <th style="text-align:right;">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800 text-slate-200">
+            <tbody>
               {tsRows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-4 text-center text-slate-400">
-                    No live records in database.
+                  <td colSpan={6} style="padding:20px;text-align:center;color:var(--text-muted);">
+                    No active ownership contracts.
                   </td>
                 </tr>
               ) : (
                 tsRows.map((row) => (
-                  <tr key={row.rowKey} data-testid={`dept15-devremulk-row-${row.contractId}`} className="hover:bg-slate-900/70">
-                    <td className="p-2 font-bold text-slate-100">{row.contractId}</td>
-                    <td className="p-2 font-sans text-slate-100">{row.buyerAndDeedRef}</td>
-                    <td className="p-2 text-emerald-300">{row.senetSerialAndType}</td>
-                    <td className="p-2 text-right font-bold text-slate-100">{row.contractAmountTry}</td>
-                    <td className="p-2 text-center">
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                        {row.coolingOffState}
+                  <tr key={row.rowKey} data-testid={`dept15-devremulk-row-${row.contractId}`} data-contract-id={row.contractId}>
+                    <td className="font-mono" title={row.contractId}>{formatDisplayRef(row.contractId)}</td>
+                    <td>{formatDisplayRef(row.buyerAndDeedRef)}</td>
+                    <td style="color:var(--text-secondary);">{humanizeEnum(row.senetSerialAndType)}</td>
+                    <td className="num-col font-semibold">{row.contractAmountTry}</td>
+                    <td>
+                      <span style="padding:2px 8px;border-radius:9999px;font-size:11.5px;font-weight:500;background:var(--status-ok-bg);color:var(--status-ok-text);">
+                        {humanizeEnum(row.coolingOffState)}
                       </span>
                     </td>
-                    <td className="p-2 text-right space-x-1.5">
-                      <button
-                        type="button"
-                        data-action="process-tkhk-cayma"
-                        data-contract-id={row.contractId}
-                        className="px-2 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
-                      >
-                        Process TKHK Art. 50 Cayma
-                      </button>
-                      <button
-                        type="button"
-                        data-action="download-pdf-invoice"
-                        data-pdf-url="/documents/pdf-download?type=CAYMA_FORM"
-                        data-contract-id={row.contractId}
-                        className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
-                      >
-                        Download Notary / Cayma Pack PDF
-                      </button>
+                    <td style="text-align:right;white-space:nowrap;">
+                      <div style="display:inline-flex;align-items:center;gap:6px;">
+                        <button
+                          type="button"
+                          data-action="process-tkhk-cayma"
+                          data-contract-id={row.contractId}
+                          className="neon-row-btn neon-row-btn--accent"
+                        >
+                          Cayma
+                        </button>
+                        <button
+                          type="button"
+                          data-action="download-pdf-invoice"
+                          data-pdf-url="/documents/pdf-download?type=CAYMA_FORM"
+                          data-contract-id={row.contractId}
+                          className="neon-row-btn"
+                        >
+                          ↓ Pack
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -2069,7 +2056,7 @@ export function renderLiveDept13To16OperationalSection(
             Live Multi-VKN Folio, 3-Date Kur Farkı (601/646/656) &amp; GİB UBL-TR Outbox Table ({screenCode})
           </h3>
           <p className="text-[11px] text-slate-300 font-mono">
-            Hydrated from liveState.folios ({rawFolios.length}) &amp; liveState.outboxQueue ({rawOutboxQueue.length}) | Multi-VKN 136/336 &amp; Logo REST Bridge
+            Active Folios ({rawFolios.length}) · Outbox ({rawOutboxQueue.length}) · Multi-Entity Accounting
           </p>
         </div>
         <div className="flex items-center gap-2">

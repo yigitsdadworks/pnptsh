@@ -28,6 +28,10 @@ import {
   h,
   Fragment,
   resolveUiActionTarget,
+  humanizeRole,
+  stripMarkdownSyntax,
+  getInitials,
+  formatStaffName,
   type VNode,
   type FC,
 } from '@panoptesh/ui';
@@ -635,182 +639,147 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
   }
   const linkedDrawers = getDrawersForWorkspace(parentWorkspaceId);
 
+  const actorDisplayName = formatStaffName(actor.fullName || actor.id, 'Staff');
+  const actorRoleLabel = humanizeRole(actor.roleCode);
+  const actorInitials = getInitials(actorDisplayName, 'SA');
+
   return (
     <div data-testid="panoptesh-unified-portal" class="panoptesh-portal-shell portal-shell">
-      {/* 1. Top Enterprise Header, Suite Switcher & Hospitality Quick-Launch Ribbon */}
-      <header data-testid="portal-top-header" class="portal-header">
-        <div class="brand-zone">
-          <span class="brand-emblem">PN</span>
-          <div class="brand-text">
-            <span class="brand-title">PANOPTESH</span>
-            <span class="brand-tag">Campus ERP &amp; Resort OS</span>
-          </div>
+      {/* 1. Unified 52px Neon Command Header (Collapses 4 stacked bars into 1 slim command bar) */}
+      <header data-testid="portal-top-header" class="neon-topbar">
+        <div class="neon-topbar-left">
+          <button
+            type="button"
+            id="neon-mobile-menu-toggle"
+            class="neon-mobile-menu-btn"
+            aria-label="Open navigation menu"
+            title="Navigation Menu"
+          >
+            ☰
+          </button>
+
+          <a href="/?app=web-enterprise&screen=PMS-01" class="neon-brand-mark" style="text-decoration:none;">
+            <span class="neon-brand-dot" />
+            <span>Narven Resort</span>
+          </a>
+
+          <nav data-testid="portal-suite-switcher" class="neon-app-switcher" aria-label="App Switcher">
+            <a
+              href="/?app=web-enterprise&screen=PMS-01"
+              class={activeSuite === 'web-enterprise' ? 'active' : ''}
+              data-suite="web-enterprise"
+              data-testid="suite-tab-web-enterprise"
+            >
+              ERP
+            </a>
+            <a
+              href="/?app=pos-kds&screen=FNB-01"
+              class={activeSuite === 'pos-kds' ? 'active' : ''}
+              data-suite="pos-kds"
+              data-testid="suite-tab-pos-kds"
+            >
+              POS
+            </a>
+            <a
+              href="/?app=staff-mobile&screen=OPS-02"
+              class={activeSuite === 'staff-mobile' ? 'active' : ''}
+              data-suite="staff-mobile"
+              data-testid="suite-tab-staff-mobile"
+            >
+              Staff
+            </a>
+            <a
+              href="/?app=guest-superapp&screen=APP-01"
+              class={activeSuite === 'guest-superapp' ? 'active' : ''}
+              data-suite="guest-superapp"
+              data-testid="suite-tab-guest-superapp"
+            >
+              Guest
+            </a>
+          </nav>
         </div>
 
-        {/* Suite Switcher */}
-        <nav data-testid="portal-suite-switcher" class="suite-switcher">
-          <a
-            href="/?app=web-enterprise&screen=PMS-01"
-            class={`suite-tab ${activeSuite === 'web-enterprise' ? 'active' : ''}`}
-            data-suite="web-enterprise"
-            data-testid="suite-tab-web-enterprise"
-          >
-            Web Enterprise
-          </a>
-          <a
-            href="/?app=pos-kds&screen=FNB-01"
-            class={`suite-tab ${activeSuite === 'pos-kds' ? 'active' : ''}`}
-            data-suite="pos-kds"
-            data-testid="suite-tab-pos-kds"
-          >
-            POS &amp; KDS
-          </a>
-          <a
-            href="/?app=staff-mobile&screen=OPS-02"
-            class={`suite-tab ${activeSuite === 'staff-mobile' ? 'active' : ''}`}
-            data-suite="staff-mobile"
-            data-testid="suite-tab-staff-mobile"
-          >
-            Staff Mobile
-          </a>
-          <a
-            href="/?app=guest-superapp&screen=APP-01"
-            class={`suite-tab ${activeSuite === 'guest-superapp' ? 'active' : ''}`}
-            data-suite="guest-superapp"
-            data-testid="suite-tab-guest-superapp"
-          >
-            Guest SuperApp
-          </a>
-        </nav>
-
-        {/* Hospitality Quick-Launch Ribbon (Core Workstations) */}
-        <nav data-testid="portal-quick-launch-ribbon" class="quick-launch-ribbon" aria-label="Core Hospitality Workstations">
-          <a
-            href="/?screen=PMS-01"
-            class={`quick-launch-pill ${activeScreenId === 'PMS-01' || activeScreenId === 'PMS-02' ? 'active' : ''}`}
-            data-testid="quick-launch-pms-01"
-          >
-            Tape Chart (PMS-01)
-          </a>
-          <a
-            href="/?screen=PMS-03"
-            class={`quick-launch-pill ${activeScreenId === 'PMS-03' ? 'active' : ''}`}
-            data-testid="quick-launch-pms-03"
-          >
-            Express Check-In (PMS-03)
-          </a>
-          <a
-            href="/?screen=PMS-05"
-            class={`quick-launch-pill ${activeScreenId === 'PMS-05' || activeScreenId === 'PMS-06' ? 'active' : ''}`}
-            data-testid="quick-launch-pms-05"
-          >
-            4-Window Folio (PMS-05)
-          </a>
-          <a
-            href="/?screen=PMS-10"
-            class={`quick-launch-pill ${activeScreenId === 'PMS-10' ? 'active' : ''}`}
-            data-testid="quick-launch-pms-10"
-          >
-            Night Audit (PMS-10)
-          </a>
-          <a
-            href="/?screen=EXEC-01B"
-            class={`quick-launch-pill ${activeScreenId === 'EXEC-01B' ? 'active' : ''}`}
-            data-testid="quick-launch-exec-01"
-          >
-            God-View (EXEC-01B)
-          </a>
-          <a
-            href="/?screen=EXEC-10"
-            class={`quick-launch-pill ${activeScreenId === 'EXEC-10' || activeScreenId === 'EXEC-06B' ? 'active' : ''}`}
-            data-testid="quick-launch-exec-10"
-          >
-            Cutover &amp; HIL (EXEC-10)
-          </a>
-        </nav>
-
-        {/* Operator Badge */}
-        <div class="operator-meta" data-testid="portal-active-actor-pill">
-          <span class="live-dot"></span>
-          <span class="operator-id" data-testid="operator-id">{actor.id}</span>
-          <span class="operator-role" data-testid="operator-role">[{actor.roleCode}]</span>
-          <span class="station-chip">{actor.stationId || 'PORTAL'}</span>
-        </div>
-      </header>
-
-      {/* 2. Compact Secondary Utility & Telemetry Bar (WAN Status + Cmd+K Omnibox + F1-F12 Hotkeys + SSE Bus) */}
-      <div class="portal-subbar-row">
-        {/* WAN Partition Status Bar */}
-        <div data-testid="portal-wan-status-bar" class="wan-banner-container">
-          <WanPartitionAmberBanner
-            isPartitioned={Boolean(isWanPartitioned)}
-            partitionDurationMinutes={isWanPartitioned ? partitionDurationMinutes : 0}
-            edgeAutonomousLeaseRemainingMinutes={isWanPartitioned ? Math.max(0, 720 - partitionDurationMinutes) : 720}
-            pendingOutboxTxCount={pendingOutboxTxCount}
-            bannerTone={isWanPartitioned ? 'AMBER_PARTITION_ACTIVE' : 'NORMAL'}
-          />
-        </div>
-
-        {/* Cmd+K Omnibox Quick-Jump Bar */}
-        <div data-testid="portal-omnibox-bar" class="omnibox-strip">
-          <form method="GET" action="/" class="omnibox-search-form">
+        {/* Center: Full Cmd+K Command Search & Hotkey Launcher */}
+        <div data-testid="portal-omnibox-bar" class="neon-topbar-center">
+          <form method="GET" action="/" class="omnibox-search-form" style="width:100%;">
             <input type="hidden" name="app" value={activeSuite} />
-            <div class="omnibox-field" data-testid="portal-omnibox-trigger">
-              <span class="search-glyph">/</span>
+            <div
+              class="neon-cmd-trigger"
+              data-testid="portal-omnibox-trigger"
+              style="padding:0 8px 0 10px;"
+            >
               <input
                 type="text"
                 name="q"
                 value={searchQuery || ''}
                 data-testid="portal-omnibox-input"
                 class="omnibox-input"
-                placeholder="Search 192 screens, 32 reports, 58 tools... (Cmd+K)"
+                placeholder="Search rooms, guests, PNRs, screens..."
                 autocomplete="off"
+                style="flex:1;min-width:0;background:transparent;border:none;color:var(--text-primary);font-size:12.5px;padding:0;box-shadow:none;"
               />
-              <kbd class="shortcut-pill">⌘K</kbd>
+              <kbd class="neon-kbd neon-desktop-only">⌘K</kbd>
             </div>
           </form>
         </div>
 
-        {/* Interactive Action & Hotkey Strip with Fast Badge Switcher (<200ms) and Live SSE Indicator */}
-        <div data-testid="portal-hotkey-and-badge-bar" class="portal-hotkey-strip">
-          <div class="hotkey-chips-row">
-            <span class="hotkey-label">HOTKEYS:</span>
-            <button
-              type="button"
-              class="hotkey-chip"
-              data-action="open-shortcuts-help"
-              data-testid="hotkey-f1-help"
-              title="Open ERP Keyboard Shortcuts & Help Drawer (F1)"
-            >
-              <kbd>F1</kbd> Help
-            </button>
-            <a href="/?screen=PMS-01" class="hotkey-chip" data-testid="hotkey-f2"><kbd>F2</kbd> TapeChart</a>
-            <a href="/?screen=PMS-02-RES" class="hotkey-chip" data-testid="hotkey-f3"><kbd>F3</kbd> Reservations</a>
-            <a href="/?screen=PMS-03" class="hotkey-chip" data-testid="hotkey-f4"><kbd>F4</kbd> CheckIn</a>
-            <a href="/?screen=PMS-05" class="hotkey-chip" data-testid="hotkey-f5"><kbd>F5</kbd> Folio</a>
-            <a href="/?screen=OPS-01" class="hotkey-chip" data-testid="hotkey-f6"><kbd>F6</kbd> Housekeeping</a>
-            <a href="/?screen=OPS-05" class="hotkey-chip" data-testid="hotkey-f7"><kbd>F7</kbd> Engineering</a>
-            <a href="/?screen=PMS-15" class="hotkey-chip" data-testid="hotkey-f8"><kbd>F8</kbd> Tickets</a>
-            <a href="/?screen=PMS-10" class="hotkey-chip" data-testid="hotkey-f9"><kbd>F9</kbd> NightAudit</a>
-            <a href="/?screen=EXEC-01A" class="hotkey-chip" data-testid="hotkey-f10"><kbd>F10</kbd> Flash</a>
-            <a href="/?screen=EXEC-01B" class="hotkey-chip" data-testid="hotkey-f11"><kbd>F11</kbd> GodView</a>
-            <button
-              type="button"
-              data-testid="portal-fast-badge-switch-btn"
-              data-action="open-badge-switch-modal"
-              class="hotkey-badge-btn"
-              title="Fast Badge / PIN Switch (<200ms)"
-            >
-              <kbd class="f12-kbd">F12</kbd>
-              <span class="btn-text">Fast Badge Switch (&lt;200ms)</span>
-            </button>
-          </div>
-          <div data-testid="portal-sse-live-indicator" class="portal-sse-indicator">
-            <span class="sse-live-dot"></span>
-            <span class="sse-channel-name" data-testid="sse-live-stream-status">LIVE SSE BUS: SYNCHRONIZED</span>
-          </div>
+        {/* Right: Single-dot live sync + Help (?) + Human Role Pill */}
+        <div class="neon-topbar-right">
+          <button
+            type="button"
+            class="neon-row-btn neon-desktop-only"
+            data-action="open-shortcuts-help"
+            data-testid="hotkey-f1-help"
+            title="Keyboard Shortcuts (F1)"
+            style="width:30px;padding:0;"
+          >
+            ?
+          </button>
+
+          <span
+            data-testid="portal-sse-live-indicator"
+            title={
+              isWanPartitioned
+                ? `WAN Partition Active (${partitionDurationMinutes}m) · Outbox: ${pendingOutboxTxCount}`
+                : 'Live Sync Active · Edge Online'
+            }
+            style="display:inline-flex;align-items:center;padding:4px;"
+          >
+            <span class={`neon-sync-dot ${isWanPartitioned ? 'neon-sync-dot--warn' : ''}`} />
+            <span data-testid="sse-live-stream-status" style="display:none;">
+              {isWanPartitioned ? 'WAN_DEGRADED' : 'SYNCHRONIZED'}
+            </span>
+          </span>
+
+          <button
+            type="button"
+            data-testid="portal-fast-badge-switch-btn"
+            data-action="open-badge-switch-modal"
+            class="neon-role-chip"
+            title={`${actorDisplayName} · Click to switch operator (F12)`}
+          >
+            <span class="neon-avatar">{actorInitials}</span>
+            <span class="neon-desktop-only" data-testid="operator-role">{actorRoleLabel}</span>
+            <span data-testid="operator-id" style="display:none;">{actor.id}</span>
+          </button>
         </div>
-      </div>
+      </header>
+
+      {/* Degraded WAN Banner ONLY when actually partitioned */}
+      {isWanPartitioned && (
+        <div data-testid="portal-wan-status-bar" class="wan-banner-container" style="padding:6px 16px;background:var(--status-warn-bg);border-bottom:1px solid rgba(245,158,11,0.3);">
+          <WanPartitionAmberBanner
+            isPartitioned={true}
+            partitionDurationMinutes={partitionDurationMinutes}
+            edgeAutonomousLeaseRemainingMinutes={Math.max(0, 720 - partitionDurationMinutes)}
+            pendingOutboxTxCount={pendingOutboxTxCount}
+            bannerTone="AMBER_PARTITION_ACTIVE"
+          />
+        </div>
+      )}
+
+      {/* Mobile Drawer Backdrop */}
+      <div id="neon-drawer-backdrop" class="neon-drawer-backdrop" />
 
       {/* 3. Portal Body: Left Sidebar + Active Viewport */}
       <div class="portal-body-layout">
@@ -887,7 +856,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
                             title={`${screen.code} — ${screen.name}`}
                           >
                             <span class="screen-code-tag">{screen.code}</span>
-                            <span class="screen-title-text">{screen.name}</span>
+                            <span class="screen-title-text">{stripMarkdownSyntax(screen.name)}</span>
                           </a>
                         </li>
                       );
@@ -938,29 +907,24 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
         </aside>
         <div id="panoptesh-sidebar-flyout" class="sidebar-hover-flyout" hidden role="region" aria-label="Department quick navigation"></div>
 
-        {/* Active Screen Viewport (Primary Hospitality Workstation First, Collapsible Bottom Workbench Drawer Below) */}
-        <main data-testid="portal-active-screen-viewport" class="portal-viewport portal-main-workspace">
-          <div class="viewport-breadcrumb-strip">
-            <span class="crumb-suite">{activeSuite.toUpperCase()}</span>
-            <span class="crumb-arrow">/</span>
-            <span class="crumb-screen" data-testid="screen-code">{activeScreenId || 'HOME'}</span>
-          </div>
-
-          {/* 1. Primary Hospitality Screen Viewport Above the Fold (Solstice v2.1 System-Wide Domain Shell) */}
+        {/* Active Screen Viewport (Primary Hospitality Workstation First) */}
+        <main data-testid="portal-active-screen-viewport" class="portal-viewport portal-main-workspace portal-main-content">
           <div
             class="viewport-canvas portal-screen-viewport v2-system-shell"
             data-testid="portal-screen-viewport"
+            data-screen-code={activeScreenId || 'HOME'}
             data-dept-no={String(screenDef?.departmentNo ?? 5)}
             style={`--v2-accent:${(DEPT_SIDEBAR_META[screenDef?.departmentNo ?? 5] ?? DEPT_SIDEBAR_META[5]!).accent};`}
           >
             {activeVNode}
           </div>
 
-          {/* 2. Bottom Developer RPC Inspector, Context Drawers & Live State Workbench Drawer */}
+          {/* Bottom Developer RPC Inspector — Hidden by default in production UI (enabled via ?dev=1) */}
           <section
             class="portal-workbench-drawer"
             data-testid="portal-workbench-drawer"
             data-workbench-state="collapsed"
+            style="display:none;"
           >
             <div class="portal-workbench-drawer-summary" data-testid="portal-workbench-drawer-summary">
               <div class="workbench-summary-title">
@@ -1106,41 +1070,39 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
 
   return `<!DOCTYPE html>
 <!-- statutory-locale: <html lang="tr"> -->
-<html lang="en">
+<html lang="en" data-theme="obsidian">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <title>Panoptesh Hospitality ERP — ${currentScreen || currentSuite.toUpperCase()}</title>
+  <title>Narven Resort ERP — ${currentScreen || currentSuite.toUpperCase()}</title>
   <style>
     ${getHospitalityDesignSystemCss()}
     ${getHospitalityClientStyles()}
 
-    /* Reset & Base — Panoptesh Maritime Navy Token System */
+    /* Reset & Base — Neon Obsidian Precision Surface Hierarchy */
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       height: 100%;
-      background-color: #0A1628;
-      color: #E6EDF7;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      font-size: 13px;
-      line-height: 1.4;
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      line-height: 1.45;
       -webkit-font-smoothing: antialiased;
     }
 
-    /* Prevent Turkish uppercase dotted-I corruption across all labels and table headers */
     th, td, label, .kpi-label, .form-label, .badge, .pill, .section-title, .field-label, .sub-title, .screen-type-tag {
       text-transform: none !important;
-      letter-spacing: 0.02em;
+      letter-spacing: 0.01em;
     }
 
-    /* Shell Layout */
     .panoptesh-portal-shell {
       display: flex;
       flex-direction: column;
       height: 100vh;
       overflow: hidden;
-      background: #0A1628;
+      background: var(--bg-canvas);
     }
 
     /* Row 1: Top Header (42px) */
@@ -2441,6 +2403,30 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
         }
       }
     });
+
+    // Mobile Slide-Over Sidebar Drawer (< 1024px) & ?dev=1 Inspector Gate
+    (function initMobileDrawerAndDevGate() {
+      var mobileBtn = document.getElementById('neon-mobile-menu-toggle');
+      var backdrop = document.getElementById('neon-drawer-backdrop');
+      if (mobileBtn) {
+        mobileBtn.addEventListener('click', function() {
+          document.body.classList.toggle('neon-mobile-drawer-open');
+          var sidebarEl = document.getElementById('portal-left-sidebar');
+          if (sidebarEl && document.body.classList.contains('neon-mobile-drawer-open')) {
+            sidebarEl.classList.remove('is-collapsed');
+          }
+        });
+      }
+      if (backdrop) {
+        backdrop.addEventListener('click', function() {
+          document.body.classList.remove('neon-mobile-drawer-open');
+        });
+      }
+      if (new URLSearchParams(window.location.search).get('dev') === '1') {
+        var devDrawer = document.querySelector('[data-testid="portal-workbench-drawer"]');
+        if (devDrawer) devDrawer.style.display = 'block';
+      }
+    })();
 
     // Collapsible Sidebar + Minimized Hover Flyout Controller
     (function initCollapsibleSidebar() {

@@ -603,11 +603,11 @@ function renderStaffDocumentHtml(
   const clientScriptTag = renderHospitalityClientScriptTag('staff-mobile');
 
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="obsidian">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#0d9488" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#090B0F" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>${escapeHtml(title)}</title>
@@ -615,238 +615,169 @@ function renderStaffDocumentHtml(
   <style>
     ${designSystemCss}
     ${clientStyles}
-    :root {
-      --navy-950: #0c0e14;
-      --bg-primary: #0c0e14;
-      --bg-surface: #141824;
-      --bg-card: #1b2131;
-      --text-main: #f8fafc;
-      --text-muted: #a8b3c9;
-      --border: #2a3247;
-      --accent: #14b8a6;
-      --accent-hover: #2dd4bf;
-      --success: #10b981;
-      --warning: #f59e0b;
-      --danger: #f43f5e;
-    }
     body {
-      background:
-        radial-gradient(840px 280px at 12% -10%, color-mix(in oklab, #14b8a6 15%, transparent), transparent 62%),
-        var(--bg-primary);
-      color: var(--text-main);
+      background: var(--bg-canvas);
+      color: var(--text-primary);
       min-height: 100vh;
       display: flex;
       flex-direction: column;
+      padding-bottom: 68px;
     }
     .top-nav {
-      background: #10131d;
-      border-bottom: 1px solid var(--border);
-      padding: 0.75rem 1rem;
+      background: var(--surface-1);
+      border-bottom: 1px solid var(--border-hairline);
+      height: 52px;
+      padding: 0 16px;
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 0.75rem;
+      gap: 12px;
       position: sticky;
       top: 0;
-      z-index: 50;
-    }
-    .top-nav .brand-group {
-      display: flex;
-      flex-direction: column;
-      gap: 0.2rem;
+      z-index: 60;
     }
     .top-nav .brand {
+      font-family: var(--font-display);
       font-weight: 700;
-      font-size: 0.95rem;
-      color: #E6EDF7;
+      font-size: 14.5px;
+      color: var(--text-primary);
       display: flex;
       align-items: center;
-      gap: 0.5rem;
-    }
-    .top-nav .shift-subtitle {
-      font-size: 0.72rem;
-      color: var(--text-muted);
-      font-family: var(--font-mono);
+      gap: 8px;
+      white-space: nowrap;
     }
     .top-nav .nav-links {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      gap: 0.5rem;
+      gap: 4px;
     }
     .top-nav .nav-link {
-      color: var(--text-muted);
+      color: var(--text-secondary);
       text-decoration: none;
-      padding: 0.45rem 0.85rem;
-      border-radius: 6px;
-      font-weight: 600;
-      font-size: 0.8rem;
-      border: 1px solid var(--border);
-      background: var(--bg-surface);
-      transition: all 0.15s ease;
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      font-weight: 500;
+      font-size: 13px;
+      border: 1px solid transparent;
+      background: transparent;
+      transition: all 0.14s ease;
     }
     .top-nav .nav-link:hover {
-      border-color: #5B8BD0;
-      color: #E6EDF7;
+      background: var(--surface-2);
+      color: var(--text-primary);
     }
     .top-nav .nav-link.active {
-      color: #E6EDF7;
-      background: var(--accent);
-      border-color: #5B8BD0;
+      color: var(--text-inverse);
+      background: var(--accent-primary);
+      font-weight: 600;
     }
     main {
       flex: 1;
-      padding: 14px;
-      max-width: 560px;
+      padding: 16px;
+      max-width: 1200px;
       margin: 0 auto;
       width: 100%;
-      background-color: var(--bg-primary);
-      border-left: 1px solid var(--border);
-      border-right: 1px solid var(--border);
     }
-    .turnover-grid,
+    .turnover-grid {
+      display: grid !important;
+      grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)) !important;
+      gap: 12px !important;
+    }
     .pool-plant-grid,
     .valet-grid {
       display: grid !important;
-      grid-template-columns: 1fr !important;
-      gap: 0.75rem !important;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)) !important;
+      gap: 12px !important;
     }
     .minibar-grid,
     .minibar-items-grid {
       display: grid !important;
-      grid-template-columns: repeat(2, 1fr) !important;
-      gap: 0.65rem !important;
+      grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)) !important;
+      gap: 10px !important;
     }
-    .sensor-readings-grid {
-      display: grid !important;
-      grid-template-columns: 1fr !important;
-      gap: 0.5rem !important;
-    }
-    .inspector-drawer {
-      margin-top: 1.5rem;
-      background: var(--bg-surface);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      overflow: hidden;
-    }
-    .inspector-drawer-summary {
-      padding: 0.85rem 1rem;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 0.75rem;
-      font-size: 0.8rem;
-      font-weight: 600;
-      color: var(--text-muted);
-      user-select: none;
-      list-style: none;
-    }
-    .inspector-drawer-summary:hover {
-      color: #E6EDF7;
-      background: var(--bg-card);
-    }
-    .interactive-forms-section {
-      background: var(--bg-surface);
-      border-top: 1px solid var(--border);
-      padding: 1rem;
-    }
-    .forms-header {
-      margin-bottom: 0.85rem;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-    .forms-header h3 { font-size: 0.9rem; color: #E6EDF7; }
-    .forms-grid {
-      display: grid;
-      grid-template-columns: 1fr;
-      gap: 0.85rem;
-    }
-    .rpc-form-card {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 0.9rem;
-    }
-    .rpc-form-card h4 {
-      font-size: 0.85rem;
-      color: #E6EDF7;
-      margin-bottom: 0.65rem;
-      border-bottom: 1px solid var(--border);
-      padding-bottom: 0.35rem;
-    }
-    .form-group {
-      margin-bottom: 0.55rem;
+    .turnover-card {
+      background: var(--surface-1);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
+      box-shadow: var(--shadow-card);
       display: flex;
       flex-direction: column;
-      gap: 0.25rem;
+      gap: 10px;
     }
-    .form-group label {
-      font-size: 0.72rem;
-      color: var(--text-muted);
-      font-weight: 600;
-      text-transform: uppercase;
+    .pwa-header {
+      background: var(--surface-1);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
     }
-    .form-group input, .form-group select {
-      background: var(--bg-surface);
-      border: 1px solid var(--border);
-      color: #E6EDF7;
-      padding: 0.45rem 0.6rem;
-      border-radius: 6px;
-      font-size: 0.82rem;
+    .pwa-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
     }
-    .btn-submit {
-      margin-top: 0.45rem;
-      width: 100%;
-      background: var(--accent);
-      color: #E6EDF7;
-      border: 1px solid #2D5A8E;
-      padding: 0.55rem;
-      border-radius: 6px;
-      font-weight: 600;
-      cursor: pointer;
+    .stage-action-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
     }
-    .btn-submit:hover { background: var(--accent-hover); }
+    .stage-action-grid button {
+      min-height: 44px;
+    }
+    @media (max-width: 900px) {
+      .top-nav .nav-links {
+        display: none !important;
+      }
+      main {
+        padding: 12px;
+      }
+      .turnover-grid {
+        grid-template-columns: 1fr !important;
+      }
+    }
   </style>
 </head>
 <body>
-  <nav class="top-nav">
-    <div class="brand-group">
-      <div class="brand">
-        <span>Panoptesh Staff Mobile PWA Workstation</span>
-        <span class="badge badge-green font-mono">HLC SYNC ONLINE</span>
-      </div>
-      <div class="shift-subtitle">
-        Panoptesh Field Operations PWA · HLC Offline Sync Ready · Port :4102
-      </div>
+  <header class="top-nav">
+    <div class="brand">
+      <span class="neon-brand-dot"></span>
+      <span>Panoptesh Staff</span>
+      <span style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:500;color:var(--text-muted);margin-left:4px;">
+        <span class="neon-sync-dot"></span>
+        <span>Synced</span>
+      </span>
     </div>
-    <div class="nav-links">
-      <a href="/hk" class="nav-link ${activeRoute === 'hk' ? 'active' : ''}">Housekeeping &amp; Turnover</a>
-      <a href="/valet" class="nav-link ${activeRoute === 'valet' ? 'active' : ''}">Valet &amp; Thermal Pool</a>
-      <a href="/pool-plant" class="nav-link ${activeRoute === 'pool-plant' ? 'active' : ''}">Geothermal Telemetry</a>
-      <a href="/maintenance" class="nav-link ${activeRoute === 'maintenance' ? 'active' : ''}">CMMS &amp; Maintenance</a>
-    </div>
-  </nav>
+    <nav class="nav-links" aria-label="Staff Navigation">
+      <a href="/hk" class="nav-link ${activeRoute === 'hk' ? 'active' : ''}">Housekeeping</a>
+      <a href="/valet" class="nav-link ${activeRoute === 'valet' ? 'active' : ''}">Valet &amp; Spa</a>
+      <a href="/pool-plant" class="nav-link ${activeRoute === 'pool-plant' ? 'active' : ''}">Thermal</a>
+      <a href="/maintenance" class="nav-link ${activeRoute === 'maintenance' ? 'active' : ''}">Maintenance</a>
+    </nav>
+  </header>
   <main>
     ${renderedContent}
     <section
       data-testid="staff-dept-tickets-section"
       data-staff-dept-tickets="true"
-      style="margin-top: 1.25rem; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem;"
+      style="margin-top: 16px; background: var(--surface-1); border: 1px solid var(--border-hairline); border-radius: var(--radius-md); padding: 14px 16px;"
     >
-      <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.75rem; border-bottom: 1px solid var(--border); padding-bottom: 0.5rem;">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; border-bottom: 1px solid var(--border-hairline); padding-bottom: 8px;">
         <div>
-          <h3 style="font-size: 0.92rem; font-weight: 700; color: #E6EDF7; margin: 0;">Dept Tickets</h3>
-          <div style="font-size: 0.72rem; color: var(--text-muted);">RBAC + RLS Scoped Active Department Queue</div>
+          <h3 style="font-size: 14.5px; font-weight: 600; color: var(--text-primary); margin: 0;">Department Requests</h3>
+          <div style="font-size: 12px; color: var(--text-muted);">Active tasks assigned to your department</div>
         </div>
-        <div style="display: flex; align-items: center; gap: 0.45rem;">
-          <span data-staff-tickets-scope="true" class="badge badge-blue font-mono" style="font-size: 0.7rem;">Loading scope...</span>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span data-staff-tickets-scope="true" style="font-size: 12px; color: var(--text-secondary);">Active Queue</span>
           <button
             type="button"
             data-staff-tickets-refresh="true"
-            style="background: var(--bg-card); border: 1px solid var(--border); color: #E6EDF7; padding: 0.3rem 0.6rem; border-radius: 6px; font-size: 0.75rem; font-weight: 600; cursor: pointer;"
+            class="neon-btn-secondary"
+            style="padding: 5px 10px; font-size: 12px;"
           >
             Refresh
           </button>
@@ -855,30 +786,21 @@ function renderStaffDocumentHtml(
       <div
         data-staff-tickets-banner="true"
         role="alert"
-        style="display: none; margin-bottom: 0.65rem; padding: 0.5rem 0.7rem; border-radius: 6px; font-size: 0.78rem; font-weight: 600;"
+        style="display: none; margin-bottom: 10px; padding: 8px 12px; border-radius: var(--radius-sm); font-size: 12.5px; font-weight: 500;"
       ></div>
-      <div data-staff-tickets-list="true" style="display: flex; flex-direction: column; gap: 0.65rem;">
-        <div style="font-size: 0.8rem; color: var(--text-muted); text-align: center; padding: 0.75rem 0;">
-          Loading active department tickets...
+      <div data-staff-tickets-list="true" style="display: flex; flex-direction: column; gap: 8px;">
+        <div style="font-size: 13px; color: var(--text-muted); text-align: center; padding: 10px 0;">
+          Loading active requests...
         </div>
       </div>
     </section>
-    <details class="inspector-drawer" data-testid="staff-pwa-inspector-drawer">
-      <summary class="inspector-drawer-summary">
-        <span>Staff Mobile Raw RPC Test Harness &amp; Payload Inspector (Click to Expand)</span>
-        <span class="badge font-mono">LIVE RPC ENDPOINTS</span>
-      </summary>
-      <div class="interactive-forms-section">
-        <div class="forms-header">
-          <h3>Staff Mobile Actions (data-rpc-form)</h3>
-          <span class="badge badge-green font-mono">PWA Outbox Ready</span>
-        </div>
-        <div class="forms-grid">
-          ${formsHtml}
-        </div>
-      </div>
-    </details>
   </main>
+  <nav class="neon-bottom-nav" aria-label="Mobile Staff Navigation">
+    <a href="/hk" class="${activeRoute === 'hk' ? 'active' : ''}"><span>Housekeeping</span></a>
+    <a href="/valet" class="${activeRoute === 'valet' ? 'active' : ''}"><span>Valet &amp; Spa</span></a>
+    <a href="/pool-plant" class="${activeRoute === 'pool-plant' ? 'active' : ''}"><span>Thermal</span></a>
+    <a href="/maintenance" class="${activeRoute === 'maintenance' ? 'active' : ''}"><span>Maintenance</span></a>
+  </nav>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

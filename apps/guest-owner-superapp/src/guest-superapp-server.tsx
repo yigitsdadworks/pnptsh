@@ -782,60 +782,62 @@ export function renderGuestSuperAppDocumentHtml(options: {
     activeSubView = 'RCI_EXCHANGE';
   }
 
+  const firstRoomLabel = store.mobileCheckIns[0]?.unitNumber ?? 'Suite 101';
+  const guestDisplayName = options.authenticatedDisplayName || 'Valued Guest';
+
   const vnode: VNode = (
     <div class="panoptesh-superapp-viewport" data-testid="panoptesh-superapp-viewport">
-      {/* Luxury Resort Top Shell & Private-Banking Co-Owner Navigation */}
-      <header class="superapp-top-shell" data-testid="superapp-top-shell">
-        <div class="superapp-brand-bar">
-          <div class="superapp-emblem-group">
-            <span class="superapp-emblem-crest font-mono" aria-hidden="true">PNT</span>
-            <div class="superapp-emblem-titles">
-              <div class="superapp-emblem-title">PANOPTESH HOSPITALITY RESORT</div>
-              <div class="superapp-emblem-subtitle">Guest Concierge &amp; Private Co-Owner Portal</div>
-            </div>
-          </div>
-          <div class="superapp-sync-pills">
-            <span class="status-pill status-checked-in" data-testid="superapp-bridge-sync-pill">
-              Resort Digital Concierge · Connected
+      {/* Unified 60px Warm Travertine Hospitality Top Bar */}
+      <header class="superapp-top-shell neon-guest-header" data-testid="superapp-top-shell">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+          <a href="/" style="display:inline-flex;align-items:center;gap:8px;text-decoration:none;">
+            <span style="width:9px;height:9px;border-radius:9999px;background:var(--accent-primary);display:inline-block;" />
+            <span style="font-family:var(--font-display);font-weight:700;font-size:15px;letter-spacing:-0.01em;color:var(--text-primary);white-space:nowrap;">
+              Panoptesh Resort
             </span>
-            <span class="badge" data-testid="superapp-revision-pill">
-              Stay &amp; Co-Owner Services Active
-            </span>
-          </div>
+          </a>
+          <span
+            class="font-mono"
+            style="font-size:12px;font-weight:600;padding:3px 9px;border-radius:9999px;background:var(--surface-2);color:var(--text-secondary);border:1px solid var(--border-hairline);white-space:nowrap;"
+          >
+            {firstRoomLabel}
+          </span>
         </div>
 
-        <nav class="superapp-nav-bar" data-testid="superapp-nav-bar">
+        <nav class="neon-guest-desktop-nav" data-testid="superapp-nav-bar" style="display:flex;align-items:center;gap:4px;">
           <a href="/" class={`nav-link ${path === '/' && activeTab === 'ALL' ? 'active' : ''}`} data-testid="nav-link-home">
-            Resort SuperApp
+            My Stay
           </a>
           <a href="/guest" class={`nav-link ${path === '/guest' || activeTab === 'DIGITAL_KEY' ? 'active' : ''}`} data-testid="nav-link-guest">
-            Guest Key &amp; Spa
+            Door Key
+          </a>
+          <a href="/thermal-spa" class={`nav-link ${path === '/thermal-spa' || activeTab === 'THERMAL_SPA' ? 'active' : ''}`} data-testid="nav-link-spa">
+            Spa &amp; Baths
+          </a>
+          <a href="/folio-checkout" class={`nav-link ${path === '/folio-checkout' || activeTab === 'FOLIO_CHECKOUT' ? 'active' : ''}`} data-testid="nav-link-folio">
+            Folio
           </a>
           {allowOwnerUi && (
-            <a href="/owner-portal" class={`nav-link ${path === '/owner-portal' && activeSubView === 'OVERVIEW' ? 'active' : ''}`} data-testid="nav-link-owner">
-              Devremülk Portal
+            <a href="/owner-portal" class={`nav-link ${path === '/owner-portal' || path === '/rci-exchange' || path === '/general-assembly' ? 'active' : ''}`} data-testid="nav-link-owner">
+              Ownership &amp; Tapu
             </a>
           )}
-          {allowOwnerUi && (
-            <a href="/rci-exchange" class={`nav-link ${path === '/rci-exchange' || activeSubView === 'RCI_EXCHANGE' ? 'active' : ''}`} data-testid="nav-link-rci">
-              RCI Spacebank
-            </a>
-          )}
-          {allowOwnerUi && (
-            <a href="/general-assembly" class={`nav-link ${path === '/general-assembly' || activeSubView === 'GENERAL_ASSEMBLY' ? 'active' : ''}`} data-testid="nav-link-assembly">
-              Genel Kurul Voting
-            </a>
-          )}
+        </nav>
+
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span class="neon-desktop-only" style="font-size:13px;font-weight:500;color:var(--text-secondary);white-space:nowrap;">
+            {guestDisplayName}
+          </span>
           <button
             type="button"
             class="nav-link"
             data-testid="superapp-logout-btn"
             data-action="superapp-logout"
-            style="margin-left:auto;background:rgba(239,68,68,0.14);border:1px solid rgba(239,68,68,0.45);color:#FECACA;cursor:pointer;"
+            style="background:var(--surface-2);border:1px solid var(--border-subtle);color:var(--text-primary);padding:6px 12px;border-radius:var(--radius-sm);font-size:12.5px;font-weight:500;cursor:pointer;"
           >
-            Sign Out / Çıkış
+            Sign Out
           </button>
-        </nav>
+        </div>
       </header>
 
       {/* Main Screen */}
@@ -894,9 +896,9 @@ export function renderGuestSuperAppDocumentHtml(options: {
         const firstDeed = pgSnap?.deedContracts?.[0];
         const liveTapuSummary = firstDeed
           ? {
-              periodCode: `PERIOD-${firstDeed.annual_period_no} (${firstDeed.contract_no})`,
+              periodCode: `Period ${firstDeed.annual_period_no}`,
               weekNumber: firstDeed.annual_period_no,
-              deededShare: `${firstDeed.tapu_unit_share_num}/${firstDeed.tapu_unit_share_den} (${firstDeed.period_nights} Nights)`,
+              deededShare: `${firstDeed.tapu_unit_share_num}/${firstDeed.tapu_unit_share_den} Share · ${firstDeed.period_nights} Nights`,
               arsaPayi: `${firstDeed.tapu_unit_share_num}/${firstDeed.tapu_unit_share_den}`,
               tapuStatus: firstDeed.contract_status as 'VERIFIED_OFFICIAL',
             }
@@ -956,481 +958,326 @@ export function renderGuestSuperAppDocumentHtml(options: {
         );
       })()}
 
-      {/* Live Guest & Co-Owner Support & Requests Section (GET/POST /api/superapp/tickets — GUEST_VISIBLE RLS) */}
+      {/* Live Guest & Co-Owner Concierge & Support Requests */}
       <section
         data-testid="superapp-support-requests-section"
         data-superapp-support-section="true"
-        style="background: #141824; border: 1px solid #2a3247; border-top: 3px solid #f97316; border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px;"
+        class="superapp-card"
+        style="max-width:1160px;width:calc(100% - 32px);margin:0 auto 24px;"
       >
-        <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; border-bottom: 1px solid #242b3d; padding-bottom: 10px;">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid var(--border-hairline);padding-bottom:12px;">
           <div>
-            <h3 style="margin: 0; font-size: 1rem; font-weight: 700; color: #F0F6FC;">
-              Support &amp; Requests
+            <h3 style="margin:0;font-family:var(--font-display);font-size:16px;font-weight:600;color:var(--text-primary);">
+              Concierge &amp; Support Requests
             </h3>
-            <p style="margin: 2px 0 0; font-size: 0.78rem; color: #94a3b8;">
-              Submit a concierge, housekeeping, technical, dining, or owner request and track your live ticket status.
+            <p style="margin:3px 0 0;font-size:13px;color:var(--text-secondary);">
+              Request housekeeping, extra towels, thermal spa assistance, or co-owner support.
             </p>
           </div>
-          <div style="display: flex; align-items: center; gap: 8px;">
-            <span class="badge font-mono" style="font-size: 0.72rem;">GUEST_VISIBLE · LIVE</span>
-            <button
-              type="button"
-              data-superapp-tickets-refresh="true"
-              style="background: #1b2131; border: 1px solid #2a3247; color: #F0F6FC; padding: 6px 12px; border-radius: 6px; font-size: 0.78rem; font-weight: 600; cursor: pointer;"
-            >
-              Refresh Requests
-            </button>
-          </div>
+          <button
+            type="button"
+            data-superapp-tickets-refresh="true"
+            class="neon-btn-secondary"
+          >
+            Refresh
+          </button>
         </div>
 
         <div
           data-superapp-tickets-banner="true"
           role="status"
-          style="display: none; padding: 10px 12px; border-radius: 8px; font-size: 0.82rem; font-weight: 600;"
+          style="display:none;padding:10px 12px;border-radius:var(--radius-sm);font-size:13px;font-weight:500;"
         />
 
         <form
           data-superapp-ticket-form="true"
           data-testid="superapp-ticket-submit-form"
-          style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; background: #0f1420; border: 1px solid #242b3d; border-radius: 8px; padding: 14px;"
+          style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:12px;background:var(--surface-2);border:1px solid var(--border-hairline);border-radius:var(--radius-md);padding:16px;"
         >
-          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 0.74rem; font-weight: 600; color: #cbd5e1; text-transform: uppercase;">
-            <span>Category *</span>
+          <div class="neon-field">
+            <label for="sa-ticket-category">Category</label>
             <select
+              id="sa-ticket-category"
               name="categoryCode"
               defaultValue={activeTab === 'OWNER_PORTAL' ? 'DEVREMULK_SALES_LEAD' : 'GENERAL_SUPPORT'}
-              style="background: #141824; border: 1px solid #2a3247; color: #F0F6FC; padding: 8px 10px; border-radius: 6px; font-size: 0.84rem;"
             >
               <option value="GENERAL_SUPPORT">Concierge &amp; General Support</option>
               <option value="HOUSEKEEPING">Housekeeping &amp; Room Amenities</option>
-              <option value="REPAIR_CMMS">Room Maintenance &amp; Repair</option>
-              <option value="FNB_DISSATISFACTION">Dining &amp; Room Service Feedback</option>
+              <option value="REPAIR_CMMS">Suite Maintenance</option>
+              <option value="FNB_DISSATISFACTION">Dining &amp; Room Service</option>
               <option value="SPA_MEDICAL">Thermal Spa &amp; Wellness</option>
-              <option value="DEVREMULK_SALES_LEAD">Devremülk &amp; Co-Owner Relations</option>
+              <option value="DEVREMULK_SALES_LEAD">Co-Owner Relations</option>
               <option value="BILLING_FINANCE_DISPUTE">Folio &amp; Billing Inquiry</option>
             </select>
-          </label>
-          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 0.74rem; font-weight: 600; color: #cbd5e1; text-transform: uppercase;">
-            <span>Subject *</span>
+          </div>
+          <div class="neon-field">
+            <label for="sa-ticket-subject">Subject</label>
             <input
+              id="sa-ticket-subject"
               name="subject"
               type="text"
               required
-              placeholder="e.g. Extra towels, AC check, aidat inquiry..."
-              style="background: #141824; border: 1px solid #2a3247; color: #F0F6FC; padding: 8px 10px; border-radius: 6px; font-size: 0.84rem;"
+              placeholder="e.g. Extra bathrobes, late checkout, spa booking"
             />
-          </label>
-          <label style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; font-size: 0.74rem; font-weight: 600; color: #cbd5e1; text-transform: uppercase;">
-            <span>Request Details *</span>
+          </div>
+          <div class="neon-field" style="grid-column:1 / -1;">
+            <label for="sa-ticket-desc">Details</label>
             <textarea
+              id="sa-ticket-desc"
               name="descriptionText"
               required
               rows={2}
-              placeholder="Share any helpful details so our resort team can assist immediately..."
-              style="background: #141824; border: 1px solid #2a3247; color: #F0F6FC; padding: 8px 10px; border-radius: 6px; font-size: 0.84rem; font-family: inherit;"
+              placeholder="Share any details so our resort team can assist promptly..."
             />
-          </label>
-          <div style="grid-column: 1 / -1; display: flex; justify-content: flex-end;">
+          </div>
+          <div style="grid-column:1 / -1;display:flex;justify-content:flex-end;">
             <button
               type="submit"
               data-testid="superapp-ticket-submit-btn"
-              style="background: #ea580c; border: 1px solid #f97316; color: #ffffff; padding: 8px 18px; border-radius: 6px; font-size: 0.84rem; font-weight: 700; cursor: pointer;"
+              class="neon-btn-primary"
+              style="padding:9px 18px;min-height:40px;"
             >
-              Submit Support Request
+              Send Request
             </button>
           </div>
         </form>
 
-        <div data-superapp-tickets-list="true" data-testid="superapp-tickets-list" style="display: flex; flex-direction: column; gap: 8px;">
-          <div style="font-size: 0.82rem; color: #94a3b8; text-align: center; padding: 10px 0;">
-            Loading your support requests...
+        <div data-superapp-tickets-list="true" data-testid="superapp-tickets-list" style="display:flex;flex-direction:column;gap:8px;">
+          <div style="font-size:13px;color:var(--text-muted);text-align:center;padding:10px 0;">
+            Loading your requests...
           </div>
         </div>
       </section>
 
-      {/* Collapsible Statutory RPC Test Workstations & Custom Payload Inspector Drawer (Staff/Owner only) */}
-      {allowOwnerUi && (
-      <details class="inspector-drawer" data-testid="superapp-inspector-drawer">
-        <summary class="inspector-drawer-summary">
-          <span>Statutory Verification Workstations &amp; Custom Payload Inspector (Law 634 KMK / GVK Art. 94 / BLE Key)</span>
-          <span class="badge font-mono">Tenant: {tenantId} · Rev #{store.revision} · 4 RPC Endpoints</span>
-        </summary>
-        <section class="superapp-interactive-workstations" data-testid="superapp-interactive-workstations">
-          <div class="workstation-box" data-testid="workstation-checkin-box">
-            <h4>Mobile BLE Key Check-In Station</h4>
-            <form data-rpc-form="true" method="POST" action="/api/superapp/mobile-checkin" data-testid="rpc-form-mobile-checkin">
-              <input type="text" name="reservationId" placeholder="Reservation ID (e.g. RES-9901)" />
-              <input type="text" name="guestName" placeholder="Guest Name (e.g. Prof. Dr. İrem Çelik)" />
-              <input type="text" name="tckn" placeholder="TCKN (11 digits, required if unverified)" />
-              <input type="text" name="unitNumber" placeholder="Unit (e.g. Thermal Suite 402)" />
-              <button type="submit" data-testid="submit-mobile-checkin-btn">Issue Digital BLE Key</button>
-            </form>
-          </div>
-
-          <div class="workstation-box" data-testid="workstation-rci-box">
-            <h4>RCI Spacebank Deposit (KMK Art. 59 Min 15 Days)</h4>
-            <form data-rpc-form="true" method="POST" action="/api/superapp/rci-deposit" data-testid="rpc-form-rci-deposit">
-              <input type="text" name="deedId" placeholder="Deed ID (e.g. DEED-KMK-AYDIN-303-P10)" />
-              <input type="text" name="ownerId" placeholder="Owner ID" />
-              <input type="text" name="unitNumber" placeholder="Unit (e.g. VILLA-303)" />
-              <input type="number" name="annualPeriodNumber" placeholder="Period # (1..24)" defaultValue="10" />
-              <input type="number" name="periodDurationDays" placeholder="Duration (min 15 days)" defaultValue="15" />
-              <button type="submit" data-testid="submit-rci-deposit-btn">Deposit into RCI Spacebank</button>
-            </form>
-          </div>
-
-          <div class="workstation-box" data-testid="workstation-mahsup-box">
-            <h4>Rental Pool Aidat Mahsup Station (GVK Art. 70/94 Stopaj 041)</h4>
-            <form data-rpc-form="true" method="POST" action="/api/superapp/aidat-mahsup" data-testid="rpc-form-aidat-mahsup">
-              <input type="text" name="statementId" placeholder="Statement ID" />
-              <input type="text" name="ownerId" placeholder="Owner ID" />
-              <input type="text" name="unitCode" placeholder="Unit Code" />
-              <input type="text" name="grossRentalShareTry" placeholder="Gross Rental Share (TRY)" />
-              <input type="text" name="aidatDueTry" placeholder="Aidat Due (TRY)" />
-              <button type="submit" data-testid="submit-aidat-mahsup-btn">Compute Aidat Mahsup</button>
-            </form>
-          </div>
-
-          <div class="workstation-box" data-testid="workstation-assembly-box">
-            <h4>General Assembly (Genel Kurul) Voting Station (KMK Art. 31)</h4>
-            <form data-rpc-form="true" method="POST" action="/api/superapp/assembly-vote" data-testid="rpc-form-assembly-vote">
-              <input type="text" name="resolutionId" placeholder="Resolution ID" />
-              <input type="text" name="voterOwnerId" placeholder="Owner ID" />
-              <select name="vote">
-                <option value="KABUL">KABUL</option>
-                <option value="RED">RED</option>
-                <option value="CEKIMSER">CEKIMSER</option>
-              </select>
-              <input type="text" name="arsaPayi" placeholder="Arsa Payı (e.g. 1/24, 45/100)" defaultValue="1/24" />
-              <label>
-                <input type="checkbox" name="isBoardMember" value="true" /> Board Member (İbra conflict)
-              </label>
-              <select name="agendaType">
-                <option value="STANDARD">STANDARD</option>
-                <option value="BOARD_DISCHARGE_IBRA">BOARD_DISCHARGE_IBRA</option>
-                <option value="MANAGER_AUDIT_DISPUTE">MANAGER_AUDIT_DISPUTE</option>
-              </select>
-              <button type="submit" data-testid="submit-assembly-vote-btn">Cast Assembly Ballot</button>
-            </form>
-          </div>
-        </section>
-      </details>
-      )}
+      {/* Persistent Mobile 4-Item Bottom Tab Bar */}
+      <nav class="neon-bottom-nav" aria-label="Guest Navigation">
+        <a href="/" class={path === '/' && activeTab === 'ALL' ? 'active' : ''}>
+          <span>Home</span>
+        </a>
+        <a href="/guest" class={path === '/guest' || activeTab === 'DIGITAL_KEY' ? 'active' : ''}>
+          <span>Door Key</span>
+        </a>
+        <a href="/thermal-spa" class={path === '/thermal-spa' || activeTab === 'THERMAL_SPA' ? 'active' : ''}>
+          <span>Thermal</span>
+        </a>
+        <a
+          href={allowOwnerUi ? '/owner-portal' : '/folio-checkout'}
+          class={
+            path === '/owner-portal' || path === '/folio-checkout' || activeTab === 'OWNER_PORTAL' || activeTab === 'FOLIO_CHECKOUT'
+              ? 'active'
+              : ''
+          }
+        >
+          <span>{allowOwnerUi ? 'Ownership' : 'Folio'}</span>
+        </a>
+      </nav>
     </div>
   );
 
   const screenHtml = renderToHtml(vnode);
 
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="travertine">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Panoptesh Guest &amp; Co-Owner SuperApp</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Panoptesh Resort · Guest &amp; Co-Owner Concierge</title>
   <link rel="manifest" href="/manifest.webmanifest" />
-  <meta name="theme-color" content="#060D1A" />
+  <meta name="theme-color" content="#F6F4EF" />
   <style>
 ${getHospitalityDesignSystemCss()}
 ${getHospitalityClientStyles()}
-    /* Panoptesh Dark Navy & Private-Banking Statement Aesthetic (:4103) */
+    /* Warm Travertine Hospitality Light (:4103) */
     body {
-      background: #0A1628;
-      background-image: none;
-      color: #F0F6FC;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
       min-height: 100vh;
-      padding: 16px;
+      padding: 0;
     }
     .panoptesh-superapp-viewport {
-      max-width: 1440px;
+      width: 100%;
       margin: 0 auto;
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 0;
+      padding-bottom: 72px;
     }
     .superapp-container {
-      max-width: 100%;
-      margin: 0;
-      padding: 0;
-      background:
-        radial-gradient(900px 300px at 10% -10%, color-mix(in oklab, #f97316 14%, transparent), transparent 60%),
-        #0c0e14;
+      max-width: 1160px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 20px 16px 24px;
+      background: transparent;
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 18px;
     }
-    .superapp-top-shell {
-      background: #141824;
-      border: 1px solid #2a3247;
-      border-top: 3px solid #f97316;
-      border-radius: 12px;
-      padding: 16px 20px;
-      box-shadow: 0 10px 28px -12px rgba(0, 0, 0, 0.6);
+    .superapp-screen-shell {
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 18px;
     }
-    .superapp-brand-bar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding-bottom: 12px;
-      border-bottom: 1px solid #242b3d;
-    }
-    .superapp-emblem-group {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-    .superapp-emblem-titles {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-    .superapp-emblem-crest {
-      width: 42px;
-      height: 42px;
-      border-radius: 6px;
-      background: #0F2038;
-      background-image: none;
-      border: 1px solid #213B5E;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 13px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      color: #F0F6FC;
-      box-shadow: none;
-    }
-    .superapp-emblem-title {
-      font-size: 15px;
-      font-weight: 700;
-      letter-spacing: 0.03em;
-      color: #F0F6FC;
-    }
-    .superapp-emblem-subtitle {
-      font-size: 12px;
-      color: #B4C6DD;
-    }
-    .superapp-sync-pills {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 8px;
-    }
-    .superapp-nav-bar,
-    .superapp-tabs-bar {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      padding: 6px;
-      background: #060D1A;
-      border-radius: 6px;
-      border: 1px solid #182D4A;
-    }
-    .nav-link,
-    .superapp-tab-btn {
+    .nav-link {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 8px 14px;
-      border-radius: 4px;
+      padding: 7px 13px;
+      border-radius: var(--radius-sm);
+      font-weight: 500;
+      font-size: 13px;
+      color: var(--text-secondary);
+      background: transparent;
+      border: 1px solid transparent;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+    .nav-link:hover {
+      background: var(--surface-2);
+      color: var(--text-primary);
+    }
+    .nav-link.active {
+      background: var(--accent-primary-bg);
+      color: var(--accent-primary);
       font-weight: 600;
-      font-size: 12.5px;
-      color: #B4C6DD;
-      background: #0F2038;
-      border: 1px solid #213B5E;
-      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-      box-shadow: none;
     }
-    .nav-link:hover,
-    .superapp-tab-btn:hover {
-      background: #152A47;
-      border-color: #2A5F9E;
-      color: #FFFFFF;
-    }
-    .nav-link.active,
-    .superapp-tab-btn.active {
-      background: #1F4E8C;
-      background-image: none;
-      border: 1px solid #2A5F9E;
-      color: #FFFFFF;
-      box-shadow: none;
-    }
-    /* Panels & Cards — Uniform #0F2038 / #152A47 with 1px solid #213B5E */
-    .superapp-header,
-    .superapp-hero,
     .superapp-card {
-      background: #0F2038;
-      background-image: none;
-      border: 1px solid #213B5E;
-      border-radius: 6px;
-      padding: 18px 20px;
-      box-shadow: none;
+      background: var(--surface-1);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-lg);
+      padding: 20px 22px;
+      box-shadow: var(--shadow-card);
       display: flex;
       flex-direction: column;
       gap: 14px;
     }
-    .hero-main-row {
+    .card-header {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 10px;
+      border-bottom: 1px solid var(--border-hairline);
+      padding-bottom: 12px;
+    }
+    .card-header h3 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    .section-eyebrow {
+      display: block;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-muted);
+      margin-bottom: 2px;
     }
     .hero-metrics-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 12px;
     }
     .hero-metric-box {
-      background: #152A47;
-      border: 1px solid #213B5E;
-      border-radius: 6px;
-      padding: 12px 14px;
+      background: var(--surface-1);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
       display: flex;
       flex-direction: column;
       gap: 4px;
+      box-shadow: var(--shadow-card);
     }
-    .hero-metric-box > span {
-      display: block;
+    .metric-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+    .metric-value {
+      font-family: var(--font-display);
+      font-size: 20px;
+      font-weight: 600;
+      color: var(--text-primary);
+      letter-spacing: -0.02em;
+    }
+    .metric-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .bath-slots-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
     }
     .bath-slot-card,
     .deed-card,
     .assembly-card,
     .owner-grid-panel,
     .live-subpanel {
-      background: #152A47;
-      background-image: none;
-      border: 1px solid #213B5E;
-      border-radius: 6px;
+      background: var(--surface-2);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
       padding: 14px 16px;
-      box-shadow: none;
       display: flex;
       flex-direction: column;
       gap: 8px;
     }
-    .key-details {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .key-details > span {
-      display: block;
-    }
-    .key-badges-row {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 10px;
-      margin-top: 4px;
-    }
-    .deed-card-meta {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 10px;
-      font-size: 12px;
-      color: #B4C6DD;
-    }
-    .meta-sep {
-      color: #4D6A8F;
-      user-select: none;
-    }
-    /* Primary CTA Buttons — Solid #1F4E8C with #FFFFFF text */
     .btn-unlock-key,
     .btn-book-slot,
     .btn-express-checkout,
     .btn-owner-action,
     .btn-sm-action,
-    [data-testid="rci-deposit-btn"],
-    .workstation-box button {
-      background: #1F4E8C;
-      background-image: none;
+    [data-testid="rci-deposit-btn"] {
+      background: var(--accent-primary);
       color: #FFFFFF;
-      border: 1px solid #2A5F9E;
-      border-radius: 6px;
-      padding: 8px 14px;
-      font-size: 12.5px;
+      border: 1px solid var(--accent-primary);
+      border-radius: var(--radius-sm);
+      padding: 10px 16px;
+      min-height: 44px;
+      font-size: 13.5px;
       font-weight: 600;
       cursor: pointer;
-      box-shadow: none;
     }
     .btn-unlock-key:hover,
     .btn-book-slot:hover,
     .btn-express-checkout:hover,
     .btn-owner-action:hover,
     .btn-sm-action:hover,
-    [data-testid="rci-deposit-btn"]:hover,
-    .workstation-box button:hover {
-      background: #2A5F9E;
-      color: #FFFFFF;
+    [data-testid="rci-deposit-btn"]:hover {
+      background: var(--accent-primary-hv);
+      border-color: var(--accent-primary-hv);
     }
     .promoted-subview-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
       gap: 14px;
     }
-    .inspector-drawer {
-      background: #060D1A;
-      border: 1px solid #182D4A;
-      border-radius: 6px;
-      overflow: hidden;
-      margin-top: 8px;
+    .folio-table-container {
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
     }
-    .inspector-drawer-summary {
-      padding: 10px 16px;
-      cursor: pointer;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
+    .folio-table th {
+      background: var(--surface-2);
+      color: var(--text-secondary);
       font-size: 12px;
-      font-weight: 600;
-      color: #7D97B8;
-      user-select: none;
-      list-style: none;
+      font-weight: 500;
+      padding: 9px 12px;
+      text-align: left;
+      border-bottom: 1px solid var(--border-subtle);
     }
-    .inspector-drawer-summary:hover {
-      color: #F0F6FC;
-      background: #0F2038;
+    .folio-table td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border-hairline);
+      font-size: 13px;
+      color: var(--text-primary);
     }
-    .superapp-interactive-workstations {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-      gap: 14px;
-      padding: 16px;
-      border-top: 1px solid #182D4A;
-      background: #0A1628;
-    }
-    .workstation-box {
-      background: #0F2038;
-      border: 1px solid #213B5E;
-      border-radius: 6px;
-      padding: 16px;
-    }
-    .workstation-box h4 {
-      margin-bottom: 10px;
-      color: #F0F6FC;
-      font-size: 13.5px;
-      font-weight: 600;
-    }
-    .workstation-box form {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .workstation-box input,
-    .workstation-box select {
-      padding: 8px 12px;
-      border-radius: 4px;
-      border: 1px solid #213B5E;
-      background: #060D1A;
-      color: #F0F6FC;
-      font-size: 12.5px;
+    @media (max-width: 767px) {
+      .superapp-container {
+        padding: 12px 12px 20px;
+        gap: 14px;
+      }
+      .superapp-card {
+        padding: 16px;
+      }
     }
   </style>
 </head>

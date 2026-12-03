@@ -49,27 +49,27 @@ export function getHospitalityClientStyles(): string {
   justify-content: space-between;
   gap: 12px;
   padding: 14px 16px;
-  background: #0F2038;
-  border: 1px solid #213B5E;
-  border-left: 4px solid #3E9C76;
-  border-radius: 6px;
-  color: #E6EDF7;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: var(--surface-overlay, #151922);
+  border: 1px solid var(--border-subtle, rgba(255,255,255,0.11));
+  border-left: 3px solid var(--status-ok, #22C55E);
+  border-radius: var(--radius-md, 10px);
+  color: var(--text-primary, #F3F5F8);
+  box-shadow: var(--shadow-elevated, 0 12px 32px rgba(0, 0, 0, 0.55));
+  font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
   transition: opacity 0.25s ease, transform 0.25s ease;
   animation: panopteshToastSlideIn 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .panoptesh-toast-card[data-tone="success"] {
-  border-left-color: #3E9C76;
+  border-left-color: var(--status-ok, #22C55E);
 }
 .panoptesh-toast-card[data-tone="info"] {
-  border-left-color: #5B8BD0;
+  border-left-color: var(--status-info, #38BDF8);
 }
 .panoptesh-toast-card[data-tone="warning"] {
-  border-left-color: #C2953A;
+  border-left-color: var(--status-warn, #F59E0B);
 }
 .panoptesh-toast-card[data-tone="error"] {
-  border-left-color: #C25050;
+  border-left-color: var(--status-danger, #F43F5E);
 }
 .panoptesh-toast-content {
   flex: 1;
@@ -78,20 +78,20 @@ export function getHospitalityClientStyles(): string {
 .panoptesh-toast-title {
   font-size: 13.5px;
   font-weight: 600;
-  color: #E6EDF7;
+  color: var(--text-primary, #F3F5F8);
   margin-bottom: 3px;
   line-height: 1.35;
 }
 .panoptesh-toast-message {
   font-size: 12.5px;
-  color: #A9B8CE;
+  color: var(--text-secondary, #9CA5B4);
   line-height: 1.45;
   word-break: break-word;
 }
 .panoptesh-toast-close {
   background: transparent;
   border: none;
-  color: #7F92AD;
+  color: var(--text-muted, #687385);
   cursor: pointer;
   font-size: 15px;
   line-height: 1;
@@ -99,8 +99,8 @@ export function getHospitalityClientStyles(): string {
   border-radius: 6px;
 }
 .panoptesh-toast-close:hover {
-  color: #E6EDF7;
-  background: #1A2F4D;
+  color: var(--text-primary, #F3F5F8);
+  background: var(--surface-3, #1E2430);
 }
 @keyframes panopteshToastSlideIn {
   from { opacity: 0; transform: translateY(-10px) scale(0.97); }
@@ -112,7 +112,7 @@ export function getHospitalityClientStyles(): string {
   position: fixed;
   inset: 0;
   z-index: 99990;
-  background: rgba(4, 9, 18, 0.72);
+  background: var(--nv-overlay, rgba(5, 7, 10, 0.78));
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   display: flex;
@@ -124,39 +124,39 @@ export function getHospitalityClientStyles(): string {
 .panoptesh-modal-card {
   width: 100%;
   max-width: 560px;
-  background: #0F2038;
-  border: 1px solid #213B5E;
-  border-radius: 6px;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
-  color: #E6EDF7;
+  background: var(--surface-overlay, #151922);
+  border: 1px solid var(--border-subtle, rgba(255,255,255,0.11));
+  border-radius: var(--radius-lg, 14px);
+  box-shadow: var(--shadow-elevated, 0 16px 48px rgba(0, 0, 0, 0.65));
+  color: var(--text-primary, #F3F5F8);
   overflow: hidden;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
 }
 .panoptesh-modal-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  background: #14263F;
-  border-bottom: 1px solid #182D4A;
+  background: var(--surface-1, #11141B);
+  border-bottom: 1px solid var(--border-hairline, rgba(255,255,255,0.065));
   padding: 14px 20px;
 }
 .panoptesh-modal-title {
   font-size: 16px;
   font-weight: 600;
-  color: #E6EDF7;
+  color: var(--text-primary, #F3F5F8);
   margin: 0;
 }
 .panoptesh-modal-subtitle {
   font-size: 12px;
-  color: #7F92AD;
+  color: var(--text-muted, #687385);
   margin-top: 4px;
   font-family: inherit;
 }
 .panoptesh-modal-body {
   padding: 18px 20px;
   font-size: 13.5px;
-  color: #E6EDF7;
+  color: var(--text-primary, #F3F5F8);
   max-height: 70vh;
   overflow-y: auto;
 }
@@ -166,31 +166,32 @@ export function getHospitalityClientStyles(): string {
   justify-content: flex-end;
   gap: 10px;
   padding: 14px 20px;
-  border-top: 1px solid #182D4A;
-  background: #14263F;
+  border-top: 1px solid var(--border-hairline, rgba(255,255,255,0.065));
+  background: var(--surface-1, #11141B);
 }
 .panoptesh-modal-btn {
   padding: 8px 16px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm, 6px);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
-  background: transparent;
-  border: 1px solid #2E4F7A;
-  color: #E6EDF7;
+  background: var(--surface-2, #171B24);
+  border: 1px solid var(--border-subtle, rgba(255,255,255,0.11));
+  color: var(--text-primary, #F3F5F8);
   transition: all 0.15s ease;
 }
 .panoptesh-modal-btn:hover {
-  background: #1A2F4D;
+  background: var(--surface-3, #1E2430);
 }
 .panoptesh-modal-btn-primary {
-  background: #1F4E8C;
-  border: 1px solid #2A60A8;
-  color: #FFFFFF;
-  border-radius: 6px;
+  background: var(--accent-primary, #2DD4BF);
+  border: 1px solid var(--accent-primary, #2DD4BF);
+  color: var(--text-inverse, #090B0F);
+  font-weight: 600;
+  border-radius: var(--radius-sm, 6px);
 }
 .panoptesh-modal-btn-primary:hover {
-  background: #2A60A8;
+  background: var(--accent-primary-hv, #14B8A6);
 }
 .panoptesh-modal-grid {
   display: grid;
@@ -205,19 +206,17 @@ export function getHospitalityClientStyles(): string {
   margin-bottom: 12px;
 }
 .panoptesh-modal-field label {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  color: #7F92AD;
-  letter-spacing: 0.04em;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary, #9CA5B4);
 }
 .panoptesh-modal-field input,
 .panoptesh-modal-field select {
   padding: 9px 12px;
-  border-radius: 6px;
-  border: 1px solid #213B5E;
-  background: #0B1626;
-  color: #E6EDF7;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--border-subtle, rgba(255,255,255,0.11));
+  background: var(--surface-2, #171B24);
+  color: var(--text-primary, #F3F5F8);
   font-size: 13.5px;
 }
 .panoptesh-role-preset-btn {
@@ -225,45 +224,45 @@ export function getHospitalityClientStyles(): string {
   flex-direction: column;
   align-items: flex-start;
   padding: 10px 12px;
-  background: #14263F;
-  border: 1px solid #213B5E;
-  border-radius: 6px;
-  color: #E6EDF7;
+  background: var(--surface-2, #171B24);
+  border: 1px solid var(--border-hairline, rgba(255,255,255,0.065));
+  border-radius: var(--radius-sm, 6px);
+  color: var(--text-primary, #F3F5F8);
   cursor: pointer;
   text-align: left;
   transition: all 0.15s ease;
 }
 .panoptesh-role-preset-btn:hover,
 .panoptesh-role-preset-btn.selected {
-  background: #1D3659;
-  border-color: #5B8BD0;
+  background: var(--surface-3, #1E2430);
+  border-color: var(--accent-primary, #2DD4BF);
 }
 .panoptesh-role-preset-btn .role-title {
   font-size: 12.5px;
   font-weight: 600;
-  color: #E6EDF7;
+  color: var(--text-primary, #F3F5F8);
 }
 .panoptesh-role-preset-btn .role-code {
-  font-size: 10.5px;
-  color: #7F92AD;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  color: var(--text-muted, #687385);
+  font-family: var(--font-mono, ui-monospace, monospace);
 }
 .unit-card, .tape-res-bar, [data-action], [data-has-onclick="true"] {
   cursor: pointer;
 }
 .tape-bar-dragging {
-  opacity: 0.62;
-  outline: 2px dashed #5B8BD0;
-  background-color: #1F4E8C !important;
-  border-color: #5B8BD0 !important;
-  color: #E6EDF7 !important;
+  opacity: 0.65;
+  outline: 2px dashed var(--accent-primary, #2DD4BF);
+  background-color: var(--accent-cobalt-bg, rgba(59,130,246,0.14)) !important;
+  border-color: var(--accent-cobalt, #3B82F6) !important;
+  color: var(--text-primary, #F3F5F8) !important;
   cursor: grabbing !important;
-  box-shadow: 0 8px 24px rgba(6, 13, 26, 0.75);
+  box-shadow: var(--shadow-elevated);
 }
 .tape-drop-target-hover {
-  background-color: #152A47 !important;
-  outline: 2px solid #1F4E8C;
-  border-color: #5B8BD0 !important;
+  background-color: var(--surface-3, #1E2430) !important;
+  outline: 2px solid var(--accent-primary, #2DD4BF);
+  border-color: var(--accent-primary, #2DD4BF) !important;
   transition: background-color 0.12s ease, border-color 0.12s ease;
 }
 .tape-horizon-controls {
@@ -271,11 +270,11 @@ export function getHospitalityClientStyles(): string {
   align-items: center;
   gap: 6px;
   padding: 4px 8px;
-  background-color: #0F2038;
-  border: 1px solid #213B5E;
-  border-radius: 6px;
-  color: #E6EDF7;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  background-color: var(--surface-2, #171B24);
+  border: 1px solid var(--border-hairline, rgba(255,255,255,0.065));
+  border-radius: var(--radius-sm, 6px);
+  color: var(--text-primary, #F3F5F8);
+  font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 11.5px;
 }
 .folio-line-actions {
@@ -288,11 +287,11 @@ export function getHospitalityClientStyles(): string {
   align-items: center;
   gap: 4px;
   padding: 2px 7px;
-  background-color: #152A47;
-  border: 1px solid #213B5E;
+  background-color: var(--surface-2, #171B24);
+  border: 1px solid var(--border-hairline, rgba(255,255,255,0.065));
   border-radius: 4px;
-  color: #E6EDF7;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--text-primary, #F3F5F8);
+  font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 10.5px;
   font-weight: 600;
 }

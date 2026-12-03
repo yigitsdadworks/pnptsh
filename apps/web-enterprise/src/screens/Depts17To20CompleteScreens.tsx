@@ -1,4 +1,4 @@
-import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
+import { h, Fragment, stripMarkdownSyntax, humanizeEnum, formatDisplayRef, type VNode, type FC } from '@panoptesh/ui';
 import { renderLivePgPanelForScreen } from './screen-pg-table-map.js';
 import {
   getRouterStateSynchronizer,
@@ -1063,43 +1063,26 @@ export const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
   targetRoles,
   operationalSummary,
 }) => {
+  void competitorBenchmark;
+  void formFactor;
+  void targetRoles;
   return (
-    <header className="screen-header mb-4 pb-3 border-b border-slate-700">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-3">
-          <span className="font-mono text-sm px-2.5 py-1 rounded bg-slate-900 text-slate-100 font-bold border border-slate-700">
-            {screenCode}
-          </span>
-          <span
-            className={`text-xs px-2 py-0.5 rounded font-semibold ${
-              formFactor === 'DRAWER'
-                ? 'bg-slate-800 text-slate-300 border border-slate-700'
-                : 'bg-slate-800 text-slate-300 border border-slate-700'
-            }`}
-          >
-            {formFactor}
-          </span>
-          <span className="text-xs text-slate-400">
-            Dept {departmentNumber}: {departmentName}
+    <div className="mb-3">
+      <header className="neon-page-header" title={stripMarkdownSyntax(operationalSummary)}>
+        <div className="neon-page-header-left">
+          <span className="neon-page-code">{screenCode}</span>
+          <h1 className="neon-page-title">{stripMarkdownSyntax(screenTitle)}</h1>
+          <span className="neon-desktop-only" style="font-size:12px;color:var(--text-muted);">
+            {stripMarkdownSyntax(departmentName)}
           </span>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-            Benchmark: {competitorBenchmark}
-          </span>
-          <span className="text-xs text-slate-400">
-            Roles: {targetRoles}
-          </span>
-        </div>
-      </div>
-      <h1 className="text-xl font-bold text-slate-100 mt-2">{screenTitle}</h1>
-      <p className="text-sm text-slate-300 mt-1">{operationalSummary}</p>
+      </header>
       {renderLiveDept17To20OperationalSection(
         screenCode,
         activeDept17To20LiveState,
         departmentNumber,
       )}
-    </header>
+    </div>
   );
 };
 // ============================================================================
@@ -1808,7 +1791,7 @@ export function renderLiveDept17To20OperationalSection(
               Live PDKS Biometric Attendance, SGK Pre-Shift Verification &amp; Law 4857 Denkleştirme Table ({normCode})
             </h3>
             <p className="text-[11px] text-slate-300 font-mono">
-              Hydrated from liveState.hkTasks ({liveHkTasks.length}) &amp; liveState.rooms ({liveRooms.length}) | Revision #{revision} | BizDate: {businessDate}
+              Active Tasks ({liveHkTasks.length}) · Units ({liveRooms.length}) · {businessDate}
             </p>
           </div>
           <button
@@ -1973,7 +1956,7 @@ export function renderLiveDept17To20OperationalSection(
               Live Law 634 KMK Co-Owner Aidat, GVK Art. 94 20% Stopaj Mahsup &amp; General Assembly Voting Ledger ({normCode})
             </h3>
             <p className="text-[11px] text-slate-300 font-mono">
-              Hydrated from liveState.devremulkContracts ({liveDevremulkContracts.length}), reservations ({liveReservations.length}) &amp; folios ({liveFolios.length})
+              Contracts ({liveDevremulkContracts.length}) · Reservations ({liveReservations.length}) · Folios ({liveFolios.length})
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -2137,7 +2120,7 @@ export function renderLiveDept17To20OperationalSection(
               Live Main Gate ANPR Vehicle Log, Dual KBS Status &amp; Emergency Muster Roll Table ({normCode})
             </h3>
             <p className="text-[11px] text-slate-300 font-mono">
-              Hydrated from liveState.reservations ({liveReservations.length}), rooms ({liveRooms.length}) &amp; outboxQueue ({liveOutboxQueue.length})
+              Reservations ({liveReservations.length}) · Units ({liveRooms.length}) · Outbox ({liveOutboxQueue.length})
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -2245,7 +2228,7 @@ export function renderLiveDept17To20OperationalSection(
             Live Guest Golden Profile, İYS Consent &amp; Post-Stay NPS Ledger ({normCode})
           </h3>
           <p className="text-[11px] text-slate-300 font-mono">
-            Hydrated from liveState.reservations ({liveReservations.length}) | Revision #{revision} | BizDate: {businessDate}
+            Active Reservations ({liveReservations.length}) · {businessDate}
           </p>
         </div>
         <button

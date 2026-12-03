@@ -594,7 +594,7 @@ function renderRec01LiveCustodyGrid(liveState: unknown): VNode {
             REC-01 Live Kids Club Dual-Custodian, Anaphylaxis / EpiPen &amp; Recreation Roster
           </h2>
           <p className="text-[11px] text-slate-400">
-            Hydrated from liveState.reservations &amp; liveState.rooms | Anti-Stranger Dual-Custodian PIN Lock &amp; TBK Art. 115 Waiver Registry
+            Kids Club &amp; Family Activity Registry · Dual-Custodian Pickup Verification
           </p>
         </div>
         <div className="flex items-center gap-2">

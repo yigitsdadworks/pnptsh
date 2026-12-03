@@ -29,6 +29,7 @@ import {
   type OmniboxSearchResult,
   type WanBannerAlertTone,
 } from '../index.js';
+import { stripMarkdownSyntax } from '../neon-formatters.js';
 
 // Ensure JSX Fragment and VNode types are actively utilized
 void Fragment;
@@ -439,12 +440,14 @@ export const UniversalScreenWorkspace: FC<UniversalScreenWorkspaceProps> = ({
   const isReport = Boolean(reportDef);
 
   const codeDisplay = screenDef?.code ?? reportDef?.code ?? targetId;
-  const titleDisplay = screenDef?.name ?? reportDef?.familyName ?? targetId;
+  const titleDisplay = stripMarkdownSyntax(screenDef?.name ?? reportDef?.familyName ?? targetId);
   const deptNoDisplay = screenDef?.departmentNo ?? reportDef?.departmentNo ?? 1;
-  const deptNameDisplay =
-    screenDef?.departmentName ?? reportDef?.departmentName ?? 'Platform Management';
-  const summaryDisplay =
-    screenDef?.operationalSummary ?? reportDef?.description ?? 'Canonical Hospitality Surface';
+  const deptNameDisplay = stripMarkdownSyntax(
+    screenDef?.departmentName ?? reportDef?.departmentName ?? 'Platform Management',
+  );
+  const summaryDisplay = stripMarkdownSyntax(
+    screenDef?.operationalSummary ?? reportDef?.description ?? 'Hospitality Operations Workspace',
+  );
 
   const effectiveSyncClass =
     syncClass ??
@@ -459,47 +462,33 @@ export const UniversalScreenWorkspace: FC<UniversalScreenWorkspaceProps> = ({
       data-testid={`universal-screen-${targetId}`}
       class={`universal-screen-workspace ${isDrawer ? 'screen-drawer' : 'screen-page'}`}
       data-screen-type={screenDef?.type ?? (isReport ? 'REPORT' : 'WORKSPACE')}
+      data-sync-class={effectiveSyncClass}
     >
-      {/* Canonical Screen Header */}
-      <header class="canonical-screen-header">
-        <div class="header-main">
-          <span data-testid="screen-code" class="screen-code-badge">
+      {/* Slim 44px Neon Page Header Strip */}
+      <header class="canonical-screen-header neon-page-header" title={summaryDisplay}>
+        <div class="header-main neon-page-header-left">
+          <span data-testid="screen-code" class="screen-code-badge neon-page-code">
             {codeDisplay}
           </span>
-          <h1 data-testid="screen-title" class="screen-title">
+          <h1 data-testid="screen-title" class="screen-title neon-page-title">
             {titleDisplay}
           </h1>
-          <div
+          <span
             data-testid="department-badge"
-            class="department-badge"
+            class="department-badge neon-desktop-only"
             data-department-no={deptNoDisplay}
+            style="font-size:12px;color:var(--text-muted);"
           >
-            Dept {deptNoDisplay}: {deptNameDisplay}
-          </div>
-          <div
-            data-testid="sync-class-badge"
-            class={`sync-class-badge sync-${effectiveSyncClass.toLowerCase()}`}
-          >
-            {effectiveSyncClass}
-          </div>
+            {deptNameDisplay}
+          </span>
         </div>
 
-        <p data-testid="screen-summary" class="screen-summary">
-          {summaryDisplay}
-        </p>
-      </header>
-
-      {/* Action Toolbar */}
-      <nav data-testid="screen-action-toolbar" class="screen-action-toolbar">
-        <div class="toolbar-actions-left">
+        <nav data-testid="screen-action-toolbar" class="screen-action-toolbar neon-page-actions">
           <button type="button" data-testid="action-refresh" class="btn btn-secondary">
             Refresh
           </button>
           <button type="button" data-testid="action-export" class="btn btn-secondary">
             Export
-          </button>
-          <button type="button" data-testid="action-audit-log" class="btn btn-secondary">
-            Audit Log
           </button>
           {actions?.map((act, idx) => (
             <button
@@ -512,43 +501,22 @@ export const UniversalScreenWorkspace: FC<UniversalScreenWorkspaceProps> = ({
               {act.label}
             </button>
           ))}
-        </div>
-      </nav>
+        </nav>
+      </header>
 
       {/* Workspace Body */}
       <main data-testid="screen-workspace-body" class="screen-workspace-body">
         {children ?? (
-          <div class="default-screen-content">
-            {screenDef && (
-              <div class="screen-meta-grid">
-                <div class="meta-item">
-                  <span class="meta-label">Target Roles:</span>
-                  <span class="meta-val">{screenDef.targetRoles}</span>
-                </div>
-                <div class="meta-item">
-                  <span class="meta-label">Form Factor:</span>
-                  <span class="meta-val">{screenDef.formFactor}</span>
-                </div>
-                <div class="meta-item">
-                  <span class="meta-label">Benchmark:</span>
-                  <span class="meta-val">{screenDef.competitorBenchmark}</span>
-                </div>
-              </div>
-            )}
+          <div class="default-screen-content p-4" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);">
+            <p class="text-sm" style="color:var(--text-secondary);">{summaryDisplay}</p>
             {reportDef && (
-              <div class="report-meta-grid">
-                <div class="meta-item">
-                  <span class="meta-label">Views ({reportDef.viewCount}):</span>
-                  <ul class="views-list">
-                    {reportDef.views.map((v, i) => (
-                      <li key={`view-${i}`}>{v}</li>
-                    ))}
-                  </ul>
-                </div>
-                <div class="meta-item">
-                  <span class="meta-label">Source Tables:</span>
-                  <span class="meta-val">{reportDef.sourceTables.join(', ')}</span>
-                </div>
+              <div class="mt-3">
+                <span class="text-xs font-medium" style="color:var(--text-muted);">Available Views ({reportDef.viewCount})</span>
+                <ul class="views-list mt-1 list-disc list-inside text-sm" style="color:var(--text-primary);">
+                  {reportDef.views.map((v, i) => (
+                    <li key={`view-${i}`}>{stripMarkdownSyntax(v)}</li>
+                  ))}
+                </ul>
               </div>
             )}
           </div>

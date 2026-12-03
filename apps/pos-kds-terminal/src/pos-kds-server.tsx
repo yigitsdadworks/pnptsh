@@ -399,11 +399,11 @@ function renderPosDocumentHtml(
   const renderedContent = renderToHtml(screenVNode);
 
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="obsidian">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#0284c7" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#090B0F" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>${escapeHtml(title)}</title>
@@ -411,188 +411,177 @@ function renderPosDocumentHtml(
   <style>
     ${getHospitalityDesignSystemCss()}
     ${getHospitalityClientStyles()}
-    :root {
-      --navy-950: #0c0e14;
-      --bg-primary: #0c0e14;
-      --bg-surface: #141824;
-      --bg-card: #1b2131;
-      --text-main: #f8fafc;
-      --text-muted: #a8b3c9;
-      --border: #2a3247;
-      --accent: #f43f5e;
-      --accent-hover: #fb7185;
-      --success: #10b981;
-      --warning: #f59e0b;
-      --danger: #f43f5e;
-    }
     body {
-      background:
-        radial-gradient(900px 300px at 10% -10%, color-mix(in oklab, #f43f5e 14%, transparent), transparent 62%),
-        var(--bg-primary);
-      color: var(--text-main);
+      background: var(--bg-canvas);
+      color: var(--text-primary);
       min-height: 100vh;
       display: flex;
       flex-direction: column;
     }
     .top-nav {
-      background: #10131d;
-      border-bottom: 1px solid var(--border);
-      padding: 0.75rem 1.5rem;
+      background: var(--surface-1);
+      border-bottom: 1px solid var(--border-hairline);
+      height: 52px;
+      padding: 0 16px;
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 1rem;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 60;
     }
     .top-nav .brand {
+      font-family: var(--font-display);
       font-weight: 700;
-      font-size: 0.95rem;
-      color: #E6EDF7;
+      font-size: 14px;
+      color: var(--text-primary);
       display: flex;
       align-items: center;
-      gap: 0.65rem;
+      gap: 10px;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
-    .top-nav .nav-links { display: flex; align-items: center; gap: 0.65rem; }
+    .top-nav .nav-links {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      background: var(--surface-2);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-sm);
+      flex-shrink: 0;
+    }
     .top-nav .nav-link {
-      color: var(--text-muted);
+      color: var(--text-secondary);
       text-decoration: none;
-      padding: 0.45rem 0.9rem;
-      border-radius: 6px;
+      padding: 5px 12px;
+      border-radius: 4px;
       font-weight: 600;
-      font-size: 0.85rem;
-      border: 1px solid var(--border);
-      background: var(--bg-surface);
+      font-size: 12.5px;
     }
     .top-nav .nav-link.active {
-      color: #E6EDF7;
-      background: var(--accent);
-      border-color: #5B8BD0;
+      color: var(--text-inverse);
+      background: var(--accent-primary);
     }
-    main { flex: 1; padding: 1.25rem; max-width: 1540px; margin: 0 auto; width: 100%; }
-    .interactive-forms-section {
-      margin-top: 0.75rem;
-      background: var(--bg-surface);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 1.25rem;
+    main {
+      flex: 1;
+      padding: 14px 16px;
+      max-width: 1600px;
+      margin: 0 auto;
+      width: 100%;
     }
-    .forms-header {
-      margin-bottom: 1rem;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-    .forms-header h3 { font-size: 1rem; color: #E6EDF7; }
-    .forms-grid {
+    .pos-live-checks-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-      gap: 1.25rem;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 12px;
     }
-    .rpc-form-card {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 1rem;
+    .pos-main-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 400px;
+      gap: 16px;
+      align-items: start;
     }
-    .rpc-form-card h4 {
-      font-size: 0.9rem;
-      color: #E6EDF7;
-      margin-bottom: 0.75rem;
-      border-bottom: 1px solid var(--border);
-      padding-bottom: 0.4rem;
+    .pos-menu-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
     }
-    .form-group {
-      margin-bottom: 0.6rem;
+    .pos-menu-tile {
+      min-height: 92px;
+      padding: 12px;
+      background: var(--surface-1);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
       display: flex;
       flex-direction: column;
-      gap: 0.25rem;
-    }
-    .form-group label {
-      font-size: 0.75rem;
-      color: var(--text-muted);
-      font-weight: 600;
-      text-transform: uppercase;
-    }
-    .form-group input, .form-group select {
-      background: var(--bg-surface);
-      border: 1px solid var(--border);
-      color: #E6EDF7;
-      padding: 0.45rem 0.6rem;
-      border-radius: 4px;
-      font-size: 0.85rem;
-    }
-    .btn-submit {
-      margin-top: 0.5rem;
-      width: 100%;
-      background: var(--accent);
-      color: #E6EDF7;
-      border: 1px solid #2D5A8E;
-      padding: 0.6rem;
-      border-radius: 4px;
-      font-weight: 600;
+      justify-content: space-between;
+      text-align: left;
       cursor: pointer;
     }
-    .btn-submit:hover { background: var(--accent-hover); }
-    .btn-submit.btn-bump { background: var(--accent); }
-    .btn-submit.btn-bump:hover { background: var(--accent-hover); }
+    .pos-menu-tile:hover {
+      background: var(--surface-2);
+      border-color: var(--accent-primary-bd);
+    }
+    .pos-live-check-card {
+      background: var(--surface-1);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+      padding: 14px;
+      min-width: 0;
+    }
+    @media (max-width: 1023px) {
+      main { padding: 10px 12px 76px; }
+      .pos-main-grid { grid-template-columns: 1fr; }
+      .pos-menu-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
   </style>
 </head>
 <body>
-  <nav class="top-nav">
+  <header class="top-nav">
     <div class="brand">
-      <span>Panoptesh Main Restaurant &amp; Pool Bar • Terminal POS-01</span>
-      <span class="badge badge-green font-mono">GMP3 ÖKC ONLINE • TLS 1.3</span>
+      <span class="neon-brand-dot"></span>
+      <span>Main Restaurant · POS-01</span>
+      <span
+        data-testid="fiscal-status-pill"
+        style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:500;color:var(--text-secondary);"
+      >
+        <span class="neon-sync-dot"></span>
+        <span>ÖKC Ready</span>
+      </span>
     </div>
-    <div class="nav-links">
-      <a href="/pos" class="nav-link ${activeRoute === 'pos' ? 'active' : ''}">Touch POS Workstation</a>
-      <a href="/kds" class="nav-link ${activeRoute === 'kds' ? 'active' : ''}">Course-Paced Kitchen KDS</a>
-    </div>
-  </nav>
+    <nav class="nav-links" aria-label="Terminal Mode">
+      <a href="/pos" class="nav-link ${activeRoute === 'pos' ? 'active' : ''}">POS</a>
+      <a href="/kds" class="nav-link ${activeRoute === 'kds' ? 'active' : ''}">KDS</a>
+    </nav>
+  </header>
   <main>
     ${renderedContent}
     ${activeRoute === 'pos' ? `
-    <details class="inspector-drawer" data-testid="pos-dissatisfaction-panel" style="margin-top: 0.9rem; border-color: #9f1239;">
-      <summary class="inspector-drawer-summary" style="background: rgba(159, 18, 57, 0.14); color: #fecdd3;">
-        <span>Report Guest Dissatisfaction (F&amp;B Lead Only)</span>
-        <span class="badge font-mono" style="background: #881337; color: #ffe4e6;">DEPT_LEAD_ONLY · DEPT 09 / 10</span>
+    <details class="neon-form-disclosure" data-testid="pos-dissatisfaction-panel" style="margin-top: 16px;">
+      <summary>
+        <span>Report Guest Dissatisfaction</span>
+        <span style="font-size:12px;color:var(--text-muted);">F&amp;B Lead Escalation</span>
       </summary>
-      <div class="interactive-forms-section" style="margin-top: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0;">
+      <div class="neon-form-disclosure-body">
         <div
           data-pos-dissatisfaction-banner="true"
           role="status"
-          style="display: none; margin-bottom: 0.75rem; padding: 0.65rem 0.85rem; border-radius: 6px; font-size: 0.82rem; font-weight: 600;"
+          style="display: none; margin-bottom: 10px; padding: 8px 12px; border-radius: var(--radius-sm); font-size: 12.5px; font-weight: 500;"
         ></div>
-        <form data-pos-dissatisfaction-form="true" class="forms-grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.75rem;">
-          <div class="form-group">
+        <form data-pos-dissatisfaction-form="true" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:10px;">
+          <div class="neon-field">
             <label for="pos-dissat-channel">Service Channel</label>
             <select id="pos-dissat-channel" name="isRoomService">
               <option value="false">Restaurant POS (Outlet)</option>
               <option value="true">Room Service (In-Room Dining)</option>
             </select>
           </div>
-          <div class="form-group">
-            <label for="pos-dissat-dept">Target Department (Lead Only)</label>
+          <div class="neon-field">
+            <label for="pos-dissat-dept">Target Department</label>
             <select id="pos-dissat-dept" name="targetDepartmentNo">
-              <option value="9">Dept 09 — F&amp;B Outlets</option>
-              <option value="10">Dept 10 — Culinary Kitchen</option>
+              <option value="9">F&amp;B Outlets</option>
+              <option value="10">Culinary Kitchen</option>
             </select>
           </div>
-          <div class="form-group">
+          <div class="neon-field">
             <label for="pos-dissat-priority">Priority</label>
             <select id="pos-dissat-priority" name="priorityCode">
-              <option value="HIGH">HIGH (15m FRT / 60m SLA)</option>
-              <option value="CRITICAL_VIP">CRITICAL_VIP (5m FRT / 30m SLA)</option>
+              <option value="HIGH">High (15m response)</option>
+              <option value="CRITICAL_VIP">Critical VIP (5m response)</option>
             </select>
           </div>
-          <div class="form-group">
+          <div class="neon-field">
             <label for="pos-dissat-guest">Guest Name / Room / Table</label>
             <input id="pos-dissat-guest" name="guestName" type="text" placeholder="Guest name or table/room" />
           </div>
-          <div class="form-group" style="grid-column: 1 / -1;">
-            <label for="pos-dissat-subject">Subject *</label>
-            <input id="pos-dissat-subject" name="subject" type="text" required placeholder="Concise summary of guest dissatisfaction" />
+          <div class="neon-field" style="grid-column: 1 / -1;">
+            <label for="pos-dissat-subject">Subject</label>
+            <input id="pos-dissat-subject" name="subject" type="text" required placeholder="Brief summary of guest feedback" />
           </div>
-          <div class="form-group" style="grid-column: 1 / -1;">
+          <div class="neon-field" style="grid-column: 1 / -1;">
             <label for="pos-dissat-desc">Description / Incident Details *</label>
             <textarea
               id="pos-dissat-desc"
