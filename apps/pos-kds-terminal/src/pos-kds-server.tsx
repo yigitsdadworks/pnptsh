@@ -52,9 +52,9 @@ import {
   h,
   Fragment,
   renderToHtml,
-  getHospitalityDesignSystemCss,
-  getHospitalityClientStyles,
-  renderHospitalityClientScriptTag,
+  renderHospitalityAssetHeadLinks,
+  renderHospitalityExternalScriptTag,
+  tryServeStaticUiAsset,
   type VNode,
 } from '@panoptesh/ui';
 import {
@@ -282,7 +282,7 @@ function parseCleanMoneyAmount(raw: unknown, fallback = '0.00'): Money {
 }
 
 const SW_SCRIPT = `
-const CACHE_NAME = 'panoptesh-pos-kds-v1';
+const CACHE_NAME = 'panoptesh-pos-kds-v2';
 const PRECACHE_URLS = [
   '/pos',
   '/kds',
@@ -308,6 +308,21 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
+  if (event.request.method === 'GET' && url.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      caches.match(event.request).then((cached) =>
+        cached ||
+        fetch(event.request).then((networkRes) => {
+          if (networkRes.status === 200) {
+            const clone = networkRes.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          }
+          return networkRes;
+        })
+      )
+    );
+    return;
+  }
   if (event.request.method === 'GET' && (url.pathname === '/pos' || url.pathname === '/kds' || url.pathname.startsWith('/api/pos/live-state'))) {
     event.respondWith(
       fetch(event.request)
@@ -408,12 +423,8 @@ function renderPosDocumentHtml(
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>${escapeHtml(title)}</title>
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet" />
+  ${renderHospitalityAssetHeadLinks()}
   <style>
-    ${getHospitalityDesignSystemCss()}
-    ${getHospitalityClientStyles()}
     body {
       background: var(--bg-canvas);
       color: var(--text-primary);
@@ -441,11 +452,25 @@ function renderPosDocumentHtml(
       color: var(--text-primary);
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+    }
+    .top-nav .brand-title {
       min-width: 0;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+    .atelier-pos-3pane > .atelier-pos-pane {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    @media (max-width: 600px) {
+      .top-nav { padding: 0 10px; gap: 8px; }
+      .top-nav .brand { font-size: 12.5px; gap: 6px; }
+      .top-nav .nav-link { padding: 4px 9px; font-size: 12px; }
     }
     .top-nav .nav-links {
       display: inline-flex;
@@ -525,11 +550,11 @@ function renderPosDocumentHtml(
 <body>
   <header class="top-nav">
     <div class="brand">
-      <span class="neon-brand-dot"></span>
-      <span>Main Restaurant · POS-01</span>
+      <span class="neon-brand-dot" style="flex-shrink:0;"></span>
+      <span class="brand-title">Main Outlet · POS</span>
       <span
         data-testid="fiscal-status-pill"
-        style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:500;color:var(--text-secondary);"
+        style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:500;color:var(--text-secondary);white-space:nowrap;flex-shrink:0;"
       >
         <span class="neon-sync-dot"></span>
         <span>ÖKC Ready</span>
@@ -622,6 +647,45 @@ function renderPosDocumentHtml(
   </main>
   <script>
     document.addEventListener('click', (ev) => {
+      const catBtn = ev.target && ev.target.closest ? ev.target.closest('[data-pos-category]') : null;
+      if (catBtn) {
+        const chosenCat = catBtn.getAttribute('data-pos-category') || 'All';
+        document.querySelectorAll('[data-pos-category]').forEach((chip) => {
+          const active = chip.getAttribute('data-pos-category') === chosenCat;
+          chip.classList.toggle('is-active', active);
+          chip.style.background = active ? 'var(--accent-primary-bg)' : 'var(--surface-2)';
+          chip.style.color = active ? 'var(--accent-primary)' : 'var(--text-secondary)';
+          chip.style.borderColor = active ? 'var(--accent-primary-bd)' : 'var(--border-hairline)';
+          chip.style.fontWeight = active ? '600' : '500';
+        });
+        document.querySelectorAll('[data-testid^="pos-menu-item-"]').forEach((tile) => {
+          const tileCat = tile.getAttribute('data-category') || '';
+          const match = chosenCat === 'All' || tileCat.toLowerCase().includes(chosenCat.toLowerCase()) || (chosenCat === 'Thermal Café' && tileCat.toLowerCase().includes('bev'));
+          tile.style.display = match ? '' : 'none';
+        });
+        return;
+      }
+
+      const kdsStBtn = ev.target && ev.target.closest ? ev.target.closest('[data-kds-station]') : null;
+      if (kdsStBtn) {
+        const chosenSt = kdsStBtn.getAttribute('data-kds-station') || 'All Stations';
+        document.querySelectorAll('[data-kds-station]').forEach((b) => {
+          const isAct = b.getAttribute('data-kds-station') === chosenSt;
+          b.classList.toggle('badge-blue', isAct);
+          b.classList.toggle('is-active', isAct);
+        });
+        document.querySelectorAll('[data-testid^="kds-ticket-"]').forEach((card) => {
+          const tags = (card.getAttribute('data-ticket-stations') || '').toUpperCase();
+          const show =
+            chosenSt === 'All Stations' ||
+            (chosenSt === 'Hot Grill' && (tags.includes('HOT') || tags.includes('GRILL'))) ||
+            (chosenSt === 'Cold Garde Manger' && (tags.includes('COLD') || tags.includes('GARDE') || tags.includes('SALAD'))) ||
+            (chosenSt === 'Pastry & Thermal Bar' && (tags.includes('PASTRY') || tags.includes('BAR') || tags.includes('CAFE')));
+          card.style.display = show ? '' : 'none';
+        });
+        return;
+      }
+
       const btn = ev.target && ev.target.closest ? ev.target.closest('[data-pos-mobile-tab]') : null;
       if (!btn) return;
       const tab = btn.getAttribute('data-pos-mobile-tab');
@@ -725,9 +789,9 @@ function renderPosDocumentHtml(
                 var subListEl = document.querySelector('[data-testid="pos-split-subchecks-list"]');
                 if (subListEl && Array.isArray(selectedChk.subChecks) && selectedChk.subChecks.length > 0) {
                   subListEl.innerHTML = selectedChk.subChecks.map(function(sub) {
-                    return '<div data-testid="pos-subcheck-' + sub.subCheckId + '" class="flex items-center justify-between text-xs font-mono p-1.5 rounded border" style="background: #152A47; border-color: #213B5E;">' +
-                      '<span class="text-slate-200 font-semibold">' + sub.subCheckId + ' (' + (sub.seatLabel || ('Seat ' + sub.shareIndex)) + ')</span>' +
-                      '<span class="text-slate-100 font-bold">' + sub.amountTry + ' TRY</span>' +
+                    return '<div data-testid="pos-subcheck-' + sub.subCheckId + '" class="flex items-center justify-between text-xs font-mono p-2 rounded border" style="background: var(--bg-surface, #1F1D1A); border-color: var(--border-hairline, rgba(255,255,255,0.08));">' +
+                      '<span style="color:var(--text-secondary);font-weight:600;">' + sub.subCheckId + ' (' + (sub.seatLabel || ('Seat ' + sub.shareIndex)) + ')</span>' +
+                      '<span style="color:var(--text-primary);font-weight:700;">' + sub.amountTry + ' TRY</span>' +
                     '</div>';
                   }).join('');
                 }
@@ -764,15 +828,15 @@ function renderPosDocumentHtml(
               var listEl = document.querySelector('[data-testid="pos-split-subchecks-list"]');
               if (listEl) {
                 listEl.innerHTML = data.subChecks.map(function(sub) {
-                  return '<div data-testid="pos-subcheck-' + sub.subCheckId + '" class="flex items-center justify-between text-xs font-mono p-1.5 rounded border" style="background: #152A47; border-color: #213B5E;">' +
-                    '<span class="text-slate-200 font-semibold">' + sub.subCheckId + ' (Seat ' + sub.shareIndex + ')</span>' +
-                    '<span class="text-slate-100 font-bold">' + sub.amountTry + ' TRY</span>' +
+                  return '<div data-testid="pos-subcheck-' + sub.subCheckId + '" class="flex items-center justify-between text-xs font-mono p-2 rounded border" style="background: var(--bg-surface, #1F1D1A); border-color: var(--border-hairline, rgba(255,255,255,0.08));">' +
+                    '<span style="color:var(--text-secondary);font-weight:600;">' + sub.subCheckId + ' (Seat ' + sub.shareIndex + ')</span>' +
+                    '<span style="color:var(--text-primary);font-weight:700;">' + sub.amountTry + ' TRY</span>' +
                   '</div>';
                 }).join('');
               }
               if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
                 window.PanopteshUI.toast(
-                  'Zero-Residual Check Split Verified',
+                  'Check Split Verified',
                   data.checkId + ' split (' + data.splitMode + ') into ' + data.subChecks.length + ' sub-checks totaling ' + data.originalTotalTry + ' TRY.',
                   'success'
                 );
@@ -911,7 +975,7 @@ function renderPosDocumentHtml(
       }
     })();
   </script>
-  ${renderHospitalityClientScriptTag('pos-kds')}
+  ${renderHospitalityExternalScriptTag('pos-kds')}
 </body>
 </html>`;
 }
@@ -1088,6 +1152,10 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
       const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
       const pathname = parsedUrl.pathname;
       const method = (req.method ?? 'GET').toUpperCase();
+
+      if (tryServeStaticUiAsset(req, res, pathname, 'pos-kds')) {
+        return;
+      }
 
       // Mandatory Session Auth + 192-bit ABAC RBAC Gate across all /api/* endpoints
       let authenticatedActor: ActorContext | null = null;

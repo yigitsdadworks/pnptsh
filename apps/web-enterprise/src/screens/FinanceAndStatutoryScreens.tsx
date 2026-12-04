@@ -115,6 +115,7 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
   const baseGibDocs: readonly GibQueueDocument[] = props.gibDocuments ?? [];
   const activeVkn = props.selectedVkn ?? entities[0]?.vkn ?? '';
   const liveRevision = String(rawLive['revision'] ?? rawLive['liveStateRevision'] ?? synchronizer?.liveStateRevision ?? 1);
+  void liveRevision;
   const businessDate = String(rawLive['businessDate'] ?? synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10));
   void resortDb;
   const openFoliosCount = synchronizer?.state?.liveFolios?.size ?? resortDb?.folioWindows?.size ?? 0;
@@ -483,7 +484,7 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
           <span className="font-bold text-slate-200">Live Multi-VKN Statutory Telemetry</span>
           <div className="flex items-center gap-3 font-mono text-[11px]">
             <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
-              Revision #{liveRevision}
+              Live Synced
             </span>
             <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
               BizDate: {businessDate}
@@ -806,7 +807,7 @@ export const BankPosAndLogoSyncScreen: FC<BankPosAndLogoSyncScreenProps> = (prop
           <span className="font-bold text-slate-200">Live POS Settlement &amp; Logo Sync Telemetry</span>
           <div className="flex items-center gap-3 font-mono text-[11px]">
             <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
-              Revision #{liveRevision}
+              Live Synced
             </span>
             <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
               BizDate: {businessDate}
@@ -858,6 +859,7 @@ export const ElektraCutoverCommandScreen: FC<ElektraCutoverCommandScreenProps> =
   }
 
   const liveRevision = synchronizer?.liveStateRevision ?? 1;
+  void liveRevision;
   const businessDate = synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10);
   void resortDb;
   const liveUnitsCount = synchronizer?.state?.units?.size ?? resortDb?.units?.size ?? 0;
@@ -1069,7 +1071,7 @@ export const ElektraCutoverCommandScreen: FC<ElektraCutoverCommandScreenProps> =
           <span className="font-bold text-slate-200">Live Cutover Reconciliation Telemetry</span>
           <div className="flex items-center gap-3 font-mono text-[11px]">
             <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
-              Revision #{liveRevision}
+              Live Synced
             </span>
             <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
               BizDate: {businessDate}
@@ -1468,7 +1470,7 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
                   Live Consolidated Report Data Table &amp; Statutory Export Bar ({activeCode})
                 </h3>
                 <p className="text-[11px] text-slate-400">
-                  Revision #{revStr} | BizDate: {bizDateStr} | Rooms: {liveRooms.length} | Reservations: {liveRes.length} | Folios: {liveFolios.length} | POS: {livePos.length} | HK: {liveHk.length} | Outbox: {liveOutbox.length}
+                  BizDate: {bizDateStr} | Rooms: {liveRooms.length} | Reservations: {liveRes.length} | Folios: {liveFolios.length} | POS: {livePos.length} | HK: {liveHk.length} | Outbox: {liveOutbox.length}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -1532,7 +1534,7 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
           <span className="font-bold text-slate-200">Live Report Telemetry &amp; Operational Horizon</span>
           <div className="flex items-center gap-3 font-mono text-[11px]">
             <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
-              Revision #{liveRevision}
+              Live Synced
             </span>
             <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
               BizDate: {businessDate}

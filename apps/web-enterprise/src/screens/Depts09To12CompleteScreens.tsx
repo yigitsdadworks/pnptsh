@@ -1279,6 +1279,7 @@ export const PrimaryLiveDomainGridDept09To12: FC<PrimaryLiveDomainGridDept09To12
 };
 
 const PrimaryLiveDomainGrid = PrimaryLiveDomainGridDept09To12;
+void PrimaryLiveDomainGrid;
 
 interface CanonicalHeaderProps {
   screenCode: string;
@@ -1304,6 +1305,7 @@ const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
   void competitorBenchmark;
   void formFactor;
   void targetRoles;
+  void departmentNumber;
   return (
     <div className="mb-3">
       <header className="neon-page-header" title={stripMarkdownSyntax(operationalSummary)}>
@@ -1315,11 +1317,6 @@ const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
           </span>
         </div>
       </header>
-      {renderLiveDept09To12OperationalSection(
-        screenCode,
-        activeDept09To12LiveState,
-        departmentNumber,
-      )}
     </div>
   );
 };
@@ -1327,12 +1324,12 @@ const CanonicalScreenFooter: FC<{
   departmentNumber: number;
   screenCode: string;
   liveState?: PortalLiveStateViewModel | undefined;
-}> = ({ departmentNumber, screenCode, liveState }) => (
-  <footer className="screen-footer mt-4 pt-3 border-t border-slate-800 space-y-3">
-    <Dept09To12InteractiveWorkbench departmentNumber={departmentNumber} screenCode={screenCode} />
-    <PrimaryLiveDomainGrid screenCode={screenCode} liveState={liveState ?? activeDept09To12LiveState} />
-  </footer>
-);
+}> = ({ departmentNumber, screenCode, liveState }) => {
+  void departmentNumber;
+  void screenCode;
+  void liveState;
+  return null;
+};
 
 // ============================================================================
 // Live State-Driven Operational Workbench for Departments 09–12 (Wave 59)
@@ -1605,11 +1602,12 @@ export function renderLiveDept09To12OperationalSection(
   screenCode: string,
   liveState?: PortalLiveStateViewModel,
   explicitDepartmentNumber?: number,
-): VNode {
+): VNode | null {
   const effectiveState = liveState ?? activeDept09To12LiveState;
   const tenantId =
     typeof effectiveState?.tenantId === 'string' ? effectiveState.tenantId : 'default-tenant';
   const deptNo = inferDept09To12DeptNo(screenCode, explicitDepartmentNumber);
+  const normScreen = (screenCode ?? '').trim().toUpperCase();
 
   let synchronizer: any = null;
   let resortDb: any = null;
@@ -1662,10 +1660,10 @@ export function renderLiveDept09To12OperationalSection(
       resortDb?.folioWindows,
   );
 
-  // ==========================================================================
-  // DEPT 09: Live F&B Outlet Checks, Room-Charge Settlement & Wristband Ledger
-  // ==========================================================================
+  // DEPT 09: F&B Outlet Checks — strictly FNB-01
   if (deptNo === 9) {
+    if (normScreen !== 'FNB-01') return null;
+
     interface FnbCheckLedgerRow {
       readonly rowKey: string;
       readonly checkId: string;
@@ -1686,14 +1684,14 @@ export function renderLiveDept09To12OperationalSection(
       seenIds.add(checkId);
 
       const tableLabel = String(chk.table ?? chk.tableNumber ?? '—');
-      const outletLabel = String(chk.outletName ?? chk.outletId ?? 'Unassigned Outlet');
+      const outletLabel = String(chk.outletName ?? chk.outletId ?? 'Main Dining');
       const sellerVkn = String(chk.sellerVkn ?? chk.vkn ?? '—');
       const grossTry = formatDept09To12TryLabel(
         chk.grossAmountTry ?? chk.grossTry ?? chk.totalTry ?? chk.amountTry,
         '0.00 TRY',
       );
       const settlementStatus = String(
-        chk.settlementStatus ?? chk.status ?? chk.settlementMethod ?? 'OPEN_ADISYON',
+        chk.settlementStatus ?? chk.status ?? chk.settlementMethod ?? 'OPEN_CHECK',
       );
       const guestOrFolioRef = String(
         chk.guestName ??
@@ -1714,45 +1712,19 @@ export function renderLiveDept09To12OperationalSection(
       });
     }
 
-    for (let idx = 0; idx < rawFolios.length; idx += 1) {
-      const f = rawFolios[idx]!;
-      const folioId = String(f.folioId ?? f.id ?? f['_key'] ?? `FOLIO-FNB-${idx + 1}`);
-      if (seenIds.has(folioId)) continue;
-      seenIds.add(folioId);
-
-      const roomNum = String(f.roomNumber ?? f.unitId ?? '—');
-      const sellerVkn = String(f.sellerVkn ?? '—');
-      const grossTry = formatDept09To12TryLabel(
-        f.balanceTryString ?? f.folioBalanceTry ?? f.balance ?? f.totalBalanceMoney,
-        '0.00 TRY',
-      );
-      const settlementStatus = String(f.status ?? 'FOLIO_WINDOW_2_SETTLED');
-      const guestOrFolioRef = String(f.guestName ?? f.payerName ?? `Folio ${folioId}`);
-
-      fnbRows.push({
-        rowKey: `folio-${folioId}-${idx}`,
-        checkId: folioId,
-        tableAndOutlet: `${roomNum} (Room-Charge Window 2)`,
-        sellerVkn,
-        grossTry,
-        settlementStatus,
-        guestOrFolioRef,
-      });
-    }
-
     return (
       <section
         data-testid="dept09-live-fnb-checks-grid"
         data-screen-code={screenCode}
-        style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
-        className="mt-3 p-4 rounded-lg border space-y-3 text-xs"
+        style="background:var(--surface-1);border:1px solid var(--border-hairline);color:var(--text-primary);"
+        className="mt-3 p-4 rounded-lg space-y-3 text-xs"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2" style="border-bottom:1px solid var(--border-hairline);">
           <div>
-            <h3 className="text-sm font-bold text-slate-100">
-              Live F&amp;B Outlet Checks, Room-Charge Settlement &amp; Wristband Ledger ({screenCode})
+            <h3 className="text-sm font-bold" style="color:var(--text-primary);">
+              Outlet Checks, Room-Charge Settlement &amp; Wristband Ledger
             </h3>
-            <p className="text-[11px] text-slate-300 font-mono">
+            <p className="text-[11px]" style="color:var(--text-secondary);">
               Open Checks ({rawPosChecks.length}) · Folios ({rawFolios.length}) · Fiscal Settlement
             </p>
           </div>
@@ -1761,7 +1733,7 @@ export function renderLiveDept09To12OperationalSection(
               type="button"
               data-action="settle-pos-check"
               data-check-id={fnbRows[0]?.checkId ?? ''}
-              className="px-2.5 py-1 btn btn-primary text-slate-100 rounded font-semibold text-[11px]"
+              className="neon-row-btn neon-row-btn--accent"
             >
               Settle Check to Folio
             </button>
@@ -1769,64 +1741,64 @@ export function renderLiveDept09To12OperationalSection(
               type="button"
               data-action="download-pdf-invoice"
               data-pdf-url="/documents/pdf-download?type=E_ADISYON"
-              className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
+              className="neon-row-btn"
             >
               Download Adisyon PDF
             </button>
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded border border-slate-800">
-          <table className="w-full text-left font-mono text-[11px] bg-slate-950">
-            <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+        <div className="neon-responsive-table-wrap" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);">
+          <table className="neon-table">
+            <thead>
               <tr>
-                <th className="p-2">Check / Folio ID</th>
-                <th className="p-2">Table &amp; Outlet</th>
-                <th className="p-2">Seller VKN</th>
-                <th className="p-2">Guest / Wristband / Folio</th>
-                <th className="p-2 text-right">Gross TRY</th>
-                <th className="p-2 text-center">Settlement Status</th>
-                <th className="p-2 text-right">Inline Actions</th>
+                <th>Check ID</th>
+                <th>Table &amp; Outlet</th>
+                <th>Seller Tax ID</th>
+                <th>Guest / Wristband</th>
+                <th style="text-align:right;">Gross TRY</th>
+                <th style="text-align:center;">Status</th>
+                <th style="text-align:right;">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800 text-slate-200">
+            <tbody>
               {fnbRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="p-4 text-center text-slate-400 font-sans">
-                    No live F&amp;B check or folio records in database.
+                  <td colSpan={7} style="padding:18px;text-align:center;color:var(--text-muted);">
+                    No active outlet checks open right now.
                   </td>
                 </tr>
               ) : (
                 fnbRows.map((row) => (
-                  <tr key={row.rowKey} data-testid={`dept09-fnb-row-${row.checkId}`} className="hover:bg-slate-900/70">
-                    <td className="p-2 font-bold text-slate-100">{row.checkId}</td>
-                    <td className="p-2 text-slate-200">{row.tableAndOutlet}</td>
-                    <td className="p-2 text-slate-300">{row.sellerVkn}</td>
-                    <td className="p-2 font-sans text-slate-200">{row.guestOrFolioRef}</td>
-                    <td className="p-2 text-right font-bold text-emerald-300">{row.grossTry}</td>
-                    <td className="p-2 text-center">
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                        {row.settlementStatus}
-                      </span>
+                  <tr key={row.rowKey} data-testid={`dept09-fnb-row-${row.checkId}`}>
+                    <td className="font-mono font-bold">{formatDisplayRef(row.checkId)}</td>
+                    <td>{row.tableAndOutlet}</td>
+                    <td className="font-mono">{row.sellerVkn}</td>
+                    <td>{row.guestOrFolioRef}</td>
+                    <td className="font-mono font-bold" style="text-align:right;color:var(--accent-cypress);">{row.grossTry}</td>
+                    <td style="text-align:center;">
+                      <span className="neon-badge neon-badge--ok">{humanizeEnum(row.settlementStatus)}</span>
                     </td>
-                    <td className="p-2 text-right space-x-1.5">
-                      <button
-                        type="button"
-                        data-action="settle-pos-check"
-                        data-check-id={row.checkId}
-                        className="px-2 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
-                      >
-                        Settle Check to Folio
-                      </button>
-                      <button
-                        type="button"
-                        data-action="download-pdf-invoice"
-                        data-pdf-url="/documents/pdf-download?type=E_ADISYON"
-                        data-check-id={row.checkId}
-                        className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
-                      >
-                        Download Adisyon PDF
-                      </button>
+                    <td style="text-align:right;white-space:nowrap;">
+                      <div style="display:inline-flex;align-items:center;gap:6px;">
+                        <button
+                          type="button"
+                          data-action="settle-pos-check"
+                          data-check-id={row.checkId}
+                          className="neon-row-btn neon-row-btn--accent"
+                        >
+                          Settle
+                        </button>
+                        <button
+                          type="button"
+                          data-action="download-pdf-invoice"
+                          data-pdf-url="/documents/pdf-download?type=E_ADISYON"
+                          data-check-id={row.checkId}
+                          className="neon-row-btn"
+                        >
+                          PDF
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -1838,10 +1810,10 @@ export function renderLiveDept09To12OperationalSection(
     );
   }
 
-  // ==========================================================================
-  // DEPT 10: Live Course-Paced Kitchen KDS & Butchery Carcass Yield Matrix
-  // ==========================================================================
+  // DEPT 10: Course-Paced Kitchen KDS — strictly FNB-02
   if (deptNo === 10) {
+    if (normScreen !== 'FNB-02') return null;
+
     interface KdsCulinaryRow {
       readonly rowKey: string;
       readonly ticketId: string;
@@ -1860,10 +1832,8 @@ export function renderLiveDept09To12OperationalSection(
       if (seenIds.has(ticketId)) continue;
       seenIds.add(ticketId);
 
-      const station = String(t.station ?? t.stationCode ?? 'Unassigned Station');
-      const courseState = String(
-        t.courseState ?? t.nextCourseState ?? t.stage ?? t.status ?? 'PENDING',
-      );
+      const station = String(t.station ?? t.stationCode ?? 'Main Pass');
+      const courseState = String(t.courseState ?? t.nextCourseState ?? t.stage ?? t.status ?? 'PENDING');
       const slaAging = String(
         t.slaAging ??
           (t.elapsedMinutes !== undefined ? `${String(t.elapsedMinutes)}m / 15m SLA` : undefined) ??
@@ -1871,12 +1841,7 @@ export function renderLiveDept09To12OperationalSection(
           '—',
       );
       const tableAndYieldDetail = String(
-        t.itemsSummary ??
-          t.carcassLotId ??
-          t.tableNumber ??
-          t.table ??
-          t.checkId ??
-          '—',
+        t.itemsSummary ?? t.carcassLotId ?? t.tableNumber ?? t.table ?? t.checkId ?? '—',
       );
 
       kdsRows.push({
@@ -1889,94 +1854,69 @@ export function renderLiveDept09To12OperationalSection(
       });
     }
 
-    for (let idx = 0; idx < rawPosChecks.length; idx += 1) {
-      const chk = rawPosChecks[idx]!;
-      const checkId = String(chk.checkId ?? chk.id ?? chk['_key'] ?? `POS-KDS-${idx + 1}`);
-      if (seenIds.has(checkId)) continue;
-      seenIds.add(checkId);
-
-      const station = String(chk.outletName ?? chk.outletId ?? 'Unassigned Station');
-      const courseState = String(chk.status ?? 'PENDING');
-      const slaAging = '—';
-      const tableAndYieldDetail = `${String(chk.table ?? chk.tableNumber ?? '—')} — ${formatDept09To12TryLabel(chk.grossAmountTry ?? chk.grossTry ?? chk.totalTry, '0.00 TRY')}`;
-
-      kdsRows.push({
-        rowKey: `pos-kds-${checkId}-${idx}`,
-        ticketId: checkId,
-        station,
-        courseState,
-        slaAging,
-        tableAndYieldDetail,
-      });
-    }
-
     return (
       <section
         data-testid="dept10-live-culinary-kds-grid"
         data-screen-code={screenCode}
-        style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
-        className="mt-3 p-4 rounded-lg border space-y-3 text-xs"
+        style="background:var(--surface-1);border:1px solid var(--border-hairline);color:var(--text-primary);"
+        className="mt-3 p-4 rounded-lg space-y-3 text-xs"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2" style="border-bottom:1px solid var(--border-hairline);">
           <div>
-            <h3 className="text-sm font-bold text-slate-100">
-              Live Course-Paced Kitchen KDS &amp; Butchery Carcass Yield Matrix ({screenCode})
+            <h3 className="text-sm font-bold" style="color:var(--text-primary);">
+              Course-Paced Kitchen Display Queue
             </h3>
-            <p className="text-[11px] text-slate-300 font-mono">
-              Active Kitchen Tickets ({rawKdsTickets.length}) · Open Checks ({rawPosChecks.length}) · Allergen Safety Active
+            <p className="text-[11px]" style="color:var(--text-secondary);">
+              Active Kitchen Tickets ({rawKdsTickets.length}) · Allergen Verification Active
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              data-action="bump-kds-course"
-              data-ticket-id={kdsRows[0]?.ticketId ?? ''}
-              className="px-2.5 py-1 btn btn-primary text-slate-100 rounded font-semibold text-[11px]"
-            >
-              Bump KDS Course
-            </button>
-          </div>
+          <button
+            type="button"
+            data-action="bump-kds-course"
+            data-ticket-id={kdsRows[0]?.ticketId ?? ''}
+            className="neon-row-btn neon-row-btn--accent"
+          >
+            Bump KDS Course
+          </button>
         </div>
 
-        <div className="overflow-x-auto rounded border border-slate-800">
-          <table className="w-full text-left font-mono text-[11px] bg-slate-950">
-            <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+        <div className="neon-responsive-table-wrap" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);">
+          <table className="neon-table">
+            <thead>
               <tr>
-                <th className="p-2">Ticket ID</th>
-                <th className="p-2">Kitchen Station</th>
-                <th className="p-2">Table / Carcass Yield Detail</th>
-                <th className="p-2 text-center">Course State</th>
-                <th className="p-2 text-center">SLA Aging</th>
-                <th className="p-2 text-right">Pass Control</th>
+                <th>Ticket ID</th>
+                <th>Kitchen Station</th>
+                <th>Order / Course Detail</th>
+                <th style="text-align:center;">Course State</th>
+                <th style="text-align:center;">SLA Aging</th>
+                <th style="text-align:right;">Pass Control</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800 text-slate-200">
+            <tbody>
               {kdsRows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-4 text-center text-slate-400 font-sans">
-                    No live KDS ticket or kitchen check records in database.
+                  <td colSpan={6} style="padding:18px;text-align:center;color:var(--text-muted);">
+                    No active kitchen tickets in the KDS queue.
                   </td>
                 </tr>
               ) : (
                 kdsRows.map((row) => (
-                  <tr key={row.rowKey} data-testid={`dept10-kds-row-${row.ticketId}`} className="hover:bg-slate-900/70">
-                    <td className="p-2 font-bold text-slate-100">{row.ticketId}</td>
-                    <td className="p-2 text-slate-200">{row.station}</td>
-                    <td className="p-2 font-sans text-slate-200">{row.tableAndYieldDetail}</td>
-                    <td className="p-2 text-center">
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                        {row.courseState}
-                      </span>
+                  <tr key={row.rowKey} data-testid={`dept10-kds-row-${row.ticketId}`}>
+                    <td className="font-mono font-bold">{formatDisplayRef(row.ticketId)}</td>
+                    <td>{row.station}</td>
+                    <td>{row.tableAndYieldDetail}</td>
+                    <td style="text-align:center;">
+                      <span className="neon-badge neon-badge--ok">{humanizeEnum(row.courseState)}</span>
                     </td>
-                    <td className="p-2 text-center text-amber-300">{row.slaAging}</td>
-                    <td className="p-2 text-right">
+                    <td className="font-mono" style="text-align:center;color:var(--accent-bronze);">{row.slaAging}</td>
+                    <td style="text-align:right;">
                       <button
                         type="button"
                         data-action="bump-kds-course"
                         data-ticket-id={row.ticketId}
-                        className="px-2.5 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
+                        className="neon-row-btn neon-row-btn--accent"
                       >
-                        Bump KDS Course
+                        Bump Course
                       </button>
                     </td>
                   </tr>
@@ -1989,10 +1929,10 @@ export function renderLiveDept09To12OperationalSection(
     );
   }
 
-  // ==========================================================================
-  // DEPT 11: Interactive 5D Thermal Spa & Aile Banyosu Gantt Scheduler
-  // ==========================================================================
+  // DEPT 11: 5D Thermal Spa & Cabins — strictly SPA-01
   if (deptNo === 11) {
+    if (normScreen !== 'SPA-01') return null;
+
     interface Spa5DGanttRow {
       readonly rowKey: string;
       readonly slotId: string;
@@ -2016,46 +1956,22 @@ export function renderLiveDept09To12OperationalSection(
       const guestName = String(a.guestName ?? 'Guest');
       const roomLabel = String(a.roomNumber ?? a.unitId ?? '—');
       const cabin = String(a.cabinId ?? a.facilityCode ?? 'Unassigned Cabin');
-      const turnaround = String(
-        a.turnaroundState ?? a.bathSuiteTransition ?? a.status ?? 'PENDING',
-      );
-      const therapist = String(
-        a.therapistName ?? a.therapistId ?? 'Unassigned',
-      );
+      const turnaround = String(a.turnaroundState ?? a.bathSuiteTransition ?? a.status ?? 'PENDING');
+      const therapist = String(a.therapistName ?? a.therapistId ?? 'Unassigned');
       const fatigue = String(a.fatigueMinutes ?? '—');
       const equip = String(a.portableEquipment ?? a.equipmentId ?? '—');
       const tub = String(a.hydroTubId ?? a.tubCode ?? '—');
-      const header = String(
-        a.geothermalHeaderStatus ?? '—',
-      );
+      const header = String(a.geothermalHeaderStatus ?? '—');
 
       spaRows.push({
         rowKey: `spa-appt-${slotId}-${idx}`,
         slotId,
         guestAndRoom: `${guestName} (Room ${roomLabel})`,
-        col1CabinTurnaround: `${cabin} — ${turnaround}`,
-        col2TherapistFatigue: `${therapist} | ${fatigue}`,
+        col1CabinTurnaround: `${cabin} — ${humanizeEnum(turnaround)}`,
+        col2TherapistFatigue: `${therapist} · ${fatigue}`,
         col3PortableEquip: equip,
         col4HydroPeloidTub: tub,
         col5GeothermalHeader: header,
-      });
-    }
-
-    for (let idx = 0; idx < rawRooms.length; idx += 1) {
-      const rm = rawRooms[idx]!;
-      const uId = String(rm.unitId ?? rm.roomNumber ?? rm.unitNumber ?? rm.unitCode ?? `SUITE-${idx + 1}`);
-      if (seenIds.has(uId)) continue;
-      seenIds.add(uId);
-
-      spaRows.push({
-        rowKey: `spa-rm-${uId}-${idx}`,
-        slotId: uId,
-        guestAndRoom: `${String(rm.guestName ?? rm.currentGuestName ?? 'Unassigned')} (${uId})`,
-        col1CabinTurnaround: `${uId} — ${String(rm.hkConditionStatus ?? rm.hkCondition ?? 'PENDING')}`,
-        col2TherapistFatigue: 'Unassigned',
-        col3PortableEquip: '—',
-        col4HydroPeloidTub: '—',
-        col5GeothermalHeader: '—',
       });
     }
 
@@ -2063,85 +1979,69 @@ export function renderLiveDept09To12OperationalSection(
       <section
         data-testid="dept11-live-5d-spa-gantt"
         data-screen-code={screenCode}
-        style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
-        className="mt-3 p-4 rounded-lg border space-y-3 text-xs"
+        style="background:var(--surface-1);border:1px solid var(--border-hairline);color:var(--text-primary);"
+        className="mt-3 p-4 rounded-lg space-y-3 text-xs"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2" style="border-bottom:1px solid var(--border-hairline);">
           <div>
-            <h3 className="text-sm font-bold text-slate-100">
-              Interactive 5D Thermal Spa &amp; Aile Banyosu Gantt Scheduler ({screenCode})
+            <h3 className="text-sm font-bold" style="color:var(--text-primary);">
+              5D Thermal Spa &amp; Aile Banyosu Cabin Schedule
             </h3>
-            <p className="text-[11px] text-slate-300 font-mono">
-              Scheduled Treatments ({rawSpaAppointments.length}) · Cabins &amp; Suites ({rawRooms.length})
+            <p className="text-[11px]" style="color:var(--text-secondary);">
+              Scheduled Treatments ({rawSpaAppointments.length}) · Physical Cabins &amp; Suites ({rawRooms.length})
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              data-action="book-5d-spa-slot"
-              className="px-2.5 py-1 btn btn-primary text-slate-100 rounded font-semibold text-[11px]"
-            >
-              Book 5D Spa Slot
+            <button type="button" data-action="book-5d-spa-slot" className="neon-row-btn neon-row-btn--accent">
+              Book Spa Slot
             </button>
-            <button
-              type="button"
-              data-action="complete-spa-turnaround"
-              className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
-            >
-              Complete 25m Hydro-Sanitization Turnaround
+            <button type="button" data-action="complete-spa-turnaround" className="neon-row-btn">
+              Complete 25m Turnaround
             </button>
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded border border-slate-800">
-          <table className="w-full text-left font-mono text-[11px] bg-slate-950">
-            <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+        <div className="neon-responsive-table-wrap" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);">
+          <table className="neon-table">
+            <thead>
               <tr>
-                <th className="p-2">Appt / Suite &amp; Guest</th>
-                <th className="p-2">1. Cabin + 25m Turnaround</th>
-                <th className="p-2">2. Therapist Gender &amp; Fatigue Cap</th>
-                <th className="p-2">3. Portable Equipment</th>
-                <th className="p-2">4. Hydrotherapy/Peloid Tub</th>
-                <th className="p-2">5. Geothermal Header Refill Pool</th>
-                <th className="p-2 text-right">5D Actions</th>
+                <th>Appointment &amp; Guest</th>
+                <th>Cabin + 25m Turnaround</th>
+                <th>Therapist</th>
+                <th>Equipment</th>
+                <th>Hydro / Peloid Tub</th>
+                <th>Geothermal Header</th>
+                <th style="text-align:right;">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800 text-slate-200">
+            <tbody>
               {spaRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="p-4 text-center text-slate-400 font-sans">
-                    No live spa appointments or thermal suite records in database.
+                  <td colSpan={7} style="padding:18px;text-align:center;color:var(--text-muted);">
+                    No active spa appointments or thermal cabin sessions scheduled.
                   </td>
                 </tr>
               ) : (
                 spaRows.map((row) => (
-                  <tr key={row.rowKey} data-testid={`dept11-spa-row-${row.slotId}`} className="hover:bg-slate-900/70">
-                    <td className="p-2 font-bold text-slate-100">
-                      {row.slotId}
-                      <span className="block font-sans text-[10px] text-slate-300">{row.guestAndRoom}</span>
+                  <tr key={row.rowKey} data-testid={`dept11-spa-row-${row.slotId}`}>
+                    <td>
+                      <strong className="font-mono">{formatDisplayRef(row.slotId)}</strong>
+                      <span className="block text-[11px]" style="color:var(--text-secondary);">{row.guestAndRoom}</span>
                     </td>
-                    <td className="p-2 text-slate-200">{row.col1CabinTurnaround}</td>
-                    <td className="p-2 text-slate-200">{row.col2TherapistFatigue}</td>
-                    <td className="p-2 text-slate-300">{row.col3PortableEquip}</td>
-                    <td className="p-2 text-emerald-300">{row.col4HydroPeloidTub}</td>
-                    <td className="p-2 text-slate-200">{row.col5GeothermalHeader}</td>
-                    <td className="p-2 text-right space-x-1.5">
-                      <button
-                        type="button"
-                        data-action="book-5d-spa-slot"
-                        data-slot-id={row.slotId}
-                        className="px-2 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
-                      >
-                        Book 5D Spa Slot
-                      </button>
-                      <button
-                        type="button"
-                        data-action="complete-spa-turnaround"
-                        data-slot-id={row.slotId}
-                        className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
-                      >
-                        Complete 25m Hydro-Sanitization Turnaround
-                      </button>
+                    <td>{row.col1CabinTurnaround}</td>
+                    <td>{row.col2TherapistFatigue}</td>
+                    <td>{row.col3PortableEquip}</td>
+                    <td style="color:var(--accent-cypress);">{row.col4HydroPeloidTub}</td>
+                    <td>{row.col5GeothermalHeader}</td>
+                    <td style="text-align:right;white-space:nowrap;">
+                      <div style="display:inline-flex;align-items:center;gap:6px;">
+                        <button type="button" data-action="book-5d-spa-slot" data-slot-id={row.slotId} className="neon-row-btn neon-row-btn--accent">
+                          Book Slot
+                        </button>
+                        <button type="button" data-action="complete-spa-turnaround" data-slot-id={row.slotId} className="neon-row-btn">
+                          Turnaround
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -2153,9 +2053,11 @@ export function renderLiveDept09To12OperationalSection(
     );
   }
 
-  // ==========================================================================
-  // DEPT 12: Interactive 8-Point KDVK Art. 13/l (Code 325) Clinical Verification
-  // ==========================================================================
+  // DEPT 12: Medical Spa & Code 325 Exemption Verification — strictly SPA-02 / SPA-04
+  if (normScreen !== 'SPA-02' && normScreen !== 'SPA-04') {
+    return null;
+  }
+
   interface Med13lDossierRow {
     readonly rowKey: string;
     readonly dossierId: string;
@@ -2166,53 +2068,29 @@ export function renderLiveDept09To12OperationalSection(
   }
 
   const medRows: Med13lDossierRow[] = [];
-  const seenMedIds = new Set<string>();
+  const seenIds = new Set<string>();
 
   for (let idx = 0; idx < rawReservations.length; idx += 1) {
     const r = rawReservations[idx]!;
-    const dossierId = String(
-      r.dossierId ?? r.reservationId ?? r.id ?? r['_key'] ?? `FTR-DOS-${801 + idx}`,
-    );
-    if (seenMedIds.has(dossierId)) continue;
-    seenMedIds.add(dossierId);
+    const dossierId = String(r.dossierId ?? r.reservationId ?? r.id ?? r['_key'] ?? `MED-RES-${idx + 1}`);
+    if (seenIds.has(dossierId)) continue;
+    seenIds.add(dossierId);
 
     const guestName = String(r.guestName ?? r.guestFullName ?? 'Foreign Clinical Patient');
-    const roomNum = String(r.roomNumber ?? r.assignedUnitId ?? r.unitId ?? '—');
-    const passport = String(r.passportNumber ?? r.passportCountry ?? r.nationality ?? '—');
-    const protocol = String(
-      r.therapyProtocol ?? r.diagnosis ?? r.icd10DiagnosisCode ?? '—',
-    );
-    const window3UnbundledTry = formatDept09To12TryLabel(
-      r.folioBalanceTry ?? r.balanceTryString,
+    const citizenship = String(r.passportNumber ?? r.passportCountry ?? r.nationality ?? 'INTL');
+    const matchedFolio = rawFolios.find((f) => String(f.reservationId ?? f.stayId ?? '') === dossierId);
+    const window3Val = formatDept09To12TryLabel(
+      matchedFolio?.balanceTryString ?? matchedFolio?.folioBalanceTry ?? matchedFolio?.balance ?? r.folioBalanceTry ?? r.balanceTryString,
       '0.00 TRY',
     );
 
     medRows.push({
       rowKey: `med-res-${dossierId}-${idx}`,
       dossierId,
-      guestAndPassport: `${guestName} (Room ${roomNum} | Country: ${passport})`,
-      prescriptionProtocol: protocol,
-      window3UnbundledTry,
-      status: String(r.status ?? 'PENDING'),
-    });
-  }
-
-  for (let idx = 0; idx < rawFolios.length; idx += 1) {
-    const f = rawFolios[idx]!;
-    const folioId = String(f.folioId ?? f.id ?? f['_key'] ?? `FOLIO-MED-${idx + 1}`);
-    if (seenMedIds.has(folioId)) continue;
-    seenMedIds.add(folioId);
-
-    medRows.push({
-      rowKey: `med-folio-${folioId}-${idx}`,
-      dossierId: folioId,
-      guestAndPassport: `${String(f.guestName ?? f.payerName ?? 'Foreign Clinical Patient')} (Room ${String(f.roomNumber ?? f.unitId ?? '—')})`,
-      prescriptionProtocol: 'Window 3 Unbundled Clinical Cure Ledger',
-      window3UnbundledTry: formatDept09To12TryLabel(
-        f.balanceTryString ?? f.folioBalanceTry ?? f.balance ?? f.totalBalanceMoney,
-        '0.00 TRY',
-      ),
-      status: String(f.status ?? 'PENDING'),
+      guestAndPassport: `${guestName} (${citizenship})`,
+      prescriptionProtocol: String(r.therapyProtocol ?? r.diagnosis ?? r.icd10DiagnosisCode ?? 'FTR Thermal Cure Protocol'),
+      window3UnbundledTry: window3Val,
+      status: String(r.status ?? 'PENDING_VERIFICATION'),
     });
   }
 
@@ -2231,33 +2109,29 @@ export function renderLiveDept09To12OperationalSection(
     <section
       data-testid="dept12-live-med-13l-checklist"
       data-screen-code={screenCode}
-      style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
-      className="mt-3 p-4 rounded-lg border space-y-3 text-xs"
+      style="background:var(--surface-1);border:1px solid var(--border-hairline);color:var(--text-primary);"
+      className="mt-3 p-4 rounded-lg space-y-3 text-xs"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2" style="border-bottom:1px solid var(--border-hairline);">
         <div>
-          <h3 className="text-sm font-bold text-slate-100">
-            Interactive 8-Point KDVK Art. 13/l (Code 325) Clinical Verification &amp; FTR Cure Prescription Table ({screenCode})
+          <h3 className="text-sm font-bold" style="color:var(--text-primary);">
+            8-Point KDVK Art. 13/l (Code 325) Clinical Verification &amp; FTR Dossiers
           </h3>
-          <p className="text-[11px] text-slate-300 font-mono">
-            Active Guest Stays ({rawReservations.length}) · Folios ({rawFolios.length}) · Health Tourism Billing
+          <p className="text-[11px]" style="color:var(--text-secondary);">
+            Guest Dossiers ({medRows.length}) · Folios ({rawFolios.length}) · Health Tourism Billing
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            data-action="verify-seal-kdv-325"
-            className="px-2.5 py-1 btn btn-primary text-slate-100 rounded font-semibold text-[11px]"
-          >
+          <button type="button" data-action="verify-seal-kdv-325" className="neon-row-btn neon-row-btn--accent">
             Verify &amp; Seal 0% KDV Code 325
           </button>
           <button
             type="button"
             data-action="download-pdf-invoice"
             data-pdf-url="/documents/pdf-download?type=FTR_CLINICAL_DOSSIER"
-            className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
+            className="neon-row-btn"
           >
-            Download FTR Clinical Dossier PDF
+            Download Clinical Dossier PDF
           </button>
         </div>
       </div>
@@ -2268,66 +2142,67 @@ export function renderLiveDept09To12OperationalSection(
           <div
             key={cp}
             data-testid={`dept12-checkpoint-${idx + 1}`}
-            className="p-1.5 rounded bg-slate-900 border border-slate-700 text-slate-200 flex flex-col justify-between"
+            style="padding:8px;border-radius:var(--radius-sm);background:var(--surface-2);border:1px solid var(--border-hairline);color:var(--text-primary);"
+            className="flex flex-col justify-between"
           >
-            <span className="text-slate-400">Gate #{idx + 1}</span>
-            <span className="font-bold text-slate-100">{cp}</span>
-            <span className={medRows.length > 0 ? 'text-emerald-300 font-semibold' : 'text-slate-400 font-semibold'}>
-              {medRows.length > 0 ? 'LIVE' : 'PENDING'}
+            <span style="color:var(--text-muted);">Gate #{idx + 1}</span>
+            <span className="font-bold">{cp}</span>
+            <span style={`font-weight:600;color:${medRows.length > 0 ? 'var(--status-ok-text)' : 'var(--text-muted)'};`}>
+              {medRows.length > 0 ? 'Active' : 'Pending'}
             </span>
           </div>
         ))}
       </div>
 
-      <div className="overflow-x-auto rounded border border-slate-800">
-        <table className="w-full text-left font-mono text-[11px] bg-slate-950">
-          <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+      <div className="neon-responsive-table-wrap" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);">
+        <table className="neon-table">
+          <thead>
             <tr>
-              <th className="p-2">Dossier / Folio ID</th>
-              <th className="p-2">Foreign Patient &amp; Non-Resident Proof</th>
-              <th className="p-2">FTR Cure Prescription &amp; MoH License</th>
-              <th className="p-2 text-right">Window 3 Unbundled (0% KDV)</th>
-              <th className="p-2 text-center">8-Point Gate Status</th>
-              <th className="p-2 text-right">Statutory Actions</th>
+              <th>Dossier / Folio</th>
+              <th>Foreign Patient &amp; Non-Resident Proof</th>
+              <th>FTR Cure Protocol</th>
+              <th style="text-align:right;">Window 3 (0% KDV)</th>
+              <th style="text-align:center;">8-Point Gate</th>
+              <th style="text-align:right;">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800 text-slate-200">
+          <tbody>
             {medRows.length === 0 ? (
               <tr>
-                <td colSpan={6} className="p-4 text-center text-slate-400 font-sans">
-                  No live clinical dossiers or health tourism records in database.
+                <td colSpan={6} style="padding:18px;text-align:center;color:var(--text-muted);">
+                  No clinical health tourism dossiers staged at this time.
                 </td>
               </tr>
             ) : (
               medRows.map((row) => (
-                <tr key={row.rowKey} data-testid={`dept12-med-row-${row.dossierId}`} className="hover:bg-slate-900/70">
-                  <td className="p-2 font-bold text-slate-100">{row.dossierId}</td>
-                  <td className="p-2 font-sans text-slate-100">{row.guestAndPassport}</td>
-                  <td className="p-2 text-slate-300">{row.prescriptionProtocol}</td>
-                  <td className="p-2 text-right font-bold text-emerald-300">{row.window3UnbundledTry}</td>
-                  <td className="p-2 text-center">
-                    <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                      {row.status}
-                    </span>
+                <tr key={row.rowKey} data-testid={`dept12-med-row-${row.dossierId}`}>
+                  <td className="font-mono font-bold">{formatDisplayRef(row.dossierId)}</td>
+                  <td>{row.guestAndPassport}</td>
+                  <td style="color:var(--text-secondary);">{row.prescriptionProtocol}</td>
+                  <td className="font-mono font-bold" style="text-align:right;color:var(--accent-cypress);">{row.window3UnbundledTry}</td>
+                  <td style="text-align:center;">
+                    <span className="neon-badge neon-badge--ok">{humanizeEnum(row.status)}</span>
                   </td>
-                  <td className="p-2 text-right space-x-1.5">
-                    <button
-                      type="button"
-                      data-action="verify-seal-kdv-325"
-                      data-dossier-id={row.dossierId}
-                      className="px-2 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
-                    >
-                      Verify &amp; Seal 0% KDV Code 325
-                    </button>
-                    <button
-                      type="button"
-                      data-action="download-pdf-invoice"
-                      data-pdf-url="/documents/pdf-download?type=FTR_CLINICAL_DOSSIER"
-                      data-dossier-id={row.dossierId}
-                      className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
-                    >
-                      Download FTR Clinical Dossier PDF
-                    </button>
+                  <td style="text-align:right;white-space:nowrap;">
+                    <div style="display:inline-flex;align-items:center;gap:6px;">
+                      <button
+                        type="button"
+                        data-action="verify-seal-kdv-325"
+                        data-dossier-id={row.dossierId}
+                        className="neon-row-btn neon-row-btn--accent"
+                      >
+                        Verify Code 325
+                      </button>
+                      <button
+                        type="button"
+                        data-action="download-pdf-invoice"
+                        data-pdf-url="/documents/pdf-download?type=FTR_CLINICAL_DOSSIER"
+                        data-dossier-id={row.dossierId}
+                        className="neon-row-btn"
+                      >
+                        Dossier PDF
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))
@@ -2373,7 +2248,7 @@ export const Fnb01TouchPosScreen: FC = () => {
               Live Restaurant &amp; Terrace Interactive Floorplan Map
             </h3>
             <p className="text-xs text-slate-400">
-              Click any occupied table to fire courses to KDS (`FNB-02`) or settle directly to Multi-VKN Room Folio (`PMS-05`).
+              Click any occupied table to fire courses to KDS (FNB-02) or settle directly to Multi-VKN Room Folio (PMS-05).
             </p>
           </div>
           <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-emerald-300">
@@ -3524,27 +3399,10 @@ export const Spa01ThermalGanttScreen: FC = () => {
         </div>
       </section>
 
-      {/* Progressive Disclosure: Secondary Hubs & Statutory RPC Controls (content-first-noise-reduction) */}
+      {/* Secondary Clinical / Sub-Facility Controls */}
       <details className="v2-disclosure">
-        <summary>Department Operations Hub (Spa, Housekeeping, F&amp;B &amp; Clinical Panels)</summary>
+        <summary>Advanced Spa Diagnostics &amp; Configuration (SPA-01)</summary>
         <div className="v2-disclosure-body">
-          <DepartmentHubScreens />
-        </div>
-      </details>
-
-      <details className="v2-disclosure">
-        <summary>Advanced RPC Forms, Drawers &amp; Benchmark Metadata (SPA-01)</summary>
-        <div className="v2-disclosure-body">
-          <CanonicalScreenHeader
-            screenCode="SPA-01"
-            screenTitle="4D Multi-Venue Spa & Treatment Scheduling Gantt"
-            departmentNumber={11}
-            departmentName="Wellness, Thermal Spa, Hammam & Private Family Bath Suites (Aile Banyoları)"
-            competitorBenchmark="Book4Time / TAC / ElektraWeb *Spa*"
-            formFactor="WORKSPACE"
-            targetRoles="Spa Receptionist, Spa Dir, Concierge"
-            operationalSummary="Pivotable Gantt (by Cabin, Therapist, or Equipment), shaded turnaround buffer tails, Couples / Multi-Therapist booking, Walk-In Day-Pass folio & Pre-Paid Wristband Top-Up/Refund, and Package Allowance drawdown."
-          />
           <CanonicalScreenFooter departmentNumber={11} screenCode="SPA-01" />
         </div>
       </details>
@@ -4257,9 +4115,9 @@ export function renderDept09To12Screen(
     if (!baseVNode) return null;
 
     const headerChild = baseVNode.children[0];
-    const hasFooter = baseVNode.children.length >= 2;
-    const footerChild = hasFooter ? baseVNode.children[baseVNode.children.length - 1] : null;
+    const bodyChildren = baseVNode.children.slice(1);
     const livePgPanel = renderLivePgPanelForScreen(norm, liveState);
+    const liveOperationalSection = renderLiveDept09To12OperationalSection(norm, liveState);
 
     return {
       ...baseVNode,
@@ -4267,7 +4125,7 @@ export function renderDept09To12Screen(
         ...baseVNode.props,
         'data-testid': `screen-${norm}`,
       },
-      children: [headerChild, livePgPanel, footerChild].filter(Boolean),
+      children: [headerChild, ...bodyChildren, livePgPanel, liveOperationalSection].filter(Boolean),
     };
   } finally {
     activeDept09To12LiveState = prevLiveState;

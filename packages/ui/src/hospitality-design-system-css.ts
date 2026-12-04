@@ -1527,15 +1527,17 @@ th {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  height: 24px;
-  padding: 0 10px;
-  border-radius: 4px;
+  min-height: 26px;
+  height: auto;
+  padding: 3px 10px;
+  border-radius: 5px;
   font-size: 11.5px;
+  line-height: 1.35;
   font-weight: 600;
   color: #ffffff;
-  background: #1B3A63;
-  border: 1px solid var(--border-strong);
-  border-left: 3px solid var(--navy-400);
+  background: #2C534C;
+  border: 1px solid rgba(28, 26, 23, 0.14);
+  border-left: 3px solid #1E4D45;
   cursor: pointer;
   box-shadow: none;
   transform: none;
@@ -1545,31 +1547,31 @@ th {
 }
 
 .tape-res-bar:hover {
-  background: var(--navy-500);
+  background: #163C35;
   box-shadow: none;
   transform: none;
 }
 
 .tape-res-bar.status-checked-in {
-  background: #1F4E8C;
-  border-color: var(--border-strong);
-  border-left: 3px solid #6DC4A0;
+  background: #1E4D45;
+  border-color: rgba(28, 26, 23, 0.16);
+  border-left: 3px solid #63B796;
   color: #ffffff;
 }
 
 .tape-res-bar.status-confirmed,
 .tape-res-bar.status-b2b {
-  background: #1B3A63;
-  border-color: var(--border-strong);
-  border-left: 3px solid #5B8BD0;
+  background: #8B6135;
+  border-color: rgba(28, 26, 23, 0.16);
+  border-left: 3px solid #E5C08D;
   color: #ffffff;
 }
 
 .tape-res-bar.status-vip,
 .tape-res-bar.status-devremulk {
-  background: #1B3A63;
-  border-color: var(--border-strong);
-  border-left: 3px solid #E0B964;
+  background: #5A4535;
+  border-color: rgba(28, 26, 23, 0.16);
+  border-left: 3px solid #D4A373;
   color: #ffffff;
 }
 
@@ -3554,19 +3556,19 @@ details.inspector-drawer[open] > summary {
    12. INTERACTIVE TAPE CHART DRAG-AND-DROP, HORIZON PANNING & FOLIO ACTIONS
    ========================================================================== */
 .tape-bar-dragging {
-  opacity: 0.62;
-  outline: 2px dashed #5B8BD0;
-  background-color: #1F4E8C !important;
-  border-color: #5B8BD0 !important;
-  color: #E6EDF7 !important;
+  opacity: 0.72;
+  outline: 2px dashed var(--accent-primary);
+  background-color: var(--accent-primary) !important;
+  border-color: var(--accent-primary) !important;
+  color: var(--tx-on-primary) !important;
   cursor: grabbing !important;
-  box-shadow: 0 8px 24px rgba(6, 13, 26, 0.75);
+  box-shadow: var(--shadow-elevated);
 }
 
 .tape-drop-target-hover {
-  background-color: #152A47 !important;
-  outline: 2px solid #1F4E8C;
-  border-color: #5B8BD0 !important;
+  background-color: var(--accent-primary-bg) !important;
+  outline: 2px solid var(--accent-primary);
+  border-color: var(--accent-primary) !important;
   transition: background-color 0.12s ease, border-color 0.12s ease;
 }
 
@@ -3575,28 +3577,29 @@ details.inspector-drawer[open] > summary {
   align-items: center;
   gap: 6px;
   padding: 4px 8px;
-  background-color: #0F2038;
-  border: 1px solid #213B5E;
+  background-color: var(--surface-2);
+  border: 1px solid var(--border-subtle);
   border-radius: 6px;
-  color: #E6EDF7;
+  color: var(--text-primary);
   font-family: var(--font-mono);
   font-size: 11.5px;
 }
 
 .tape-horizon-controls button {
   padding: 4px 10px;
-  background-color: #152A47;
-  border: 1px solid #213B5E;
+  background-color: var(--surface-1);
+  border: 1px solid var(--border-subtle);
   border-radius: 4px;
-  color: #E6EDF7;
+  color: var(--text-primary);
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
 }
 
 .tape-horizon-controls button:hover {
-  background-color: #1F4E8C;
-  border-color: #5B8BD0;
+  background-color: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: var(--tx-on-primary);
 }
 
 .folio-line-actions {
@@ -3607,18 +3610,19 @@ details.inspector-drawer[open] > summary {
 
 .folio-line-actions button {
   padding: 3px 8px;
-  background-color: #152A47;
-  border: 1px solid #213B5E;
+  background-color: var(--surface-2);
+  border: 1px solid var(--border-subtle);
   border-radius: 4px;
-  color: #E6EDF7;
+  color: var(--text-primary);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
 }
 
 .folio-line-actions button:hover {
-  background-color: #1F4E8C;
-  border-color: #5B8BD0;
+  background-color: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: var(--tx-on-primary);
 }
 
 .sharer-badge {
@@ -3626,10 +3630,10 @@ details.inspector-drawer[open] > summary {
   align-items: center;
   gap: 4px;
   padding: 2px 7px;
-  background-color: #152A47;
-  border: 1px solid #213B5E;
+  background-color: var(--surface-2);
+  border: 1px solid var(--border-subtle);
   border-radius: 4px;
-  color: #E6EDF7;
+  color: var(--text-primary);
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-weight: 600;
@@ -4556,6 +4560,8 @@ details.inspector-drawer[open] > summary {
   background: var(--surface-2);
   border: 1px solid var(--border-hairline);
   color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .neon-page-actions {
   display: flex;
@@ -4663,7 +4669,7 @@ table.neon-table tbody tr:hover {
   position: fixed;
   inset: 0;
   z-index: 90;
-  background: rgba(5, 7, 10, 0.72);
+  background: rgba(28, 26, 23, 0.42);
   backdrop-filter: blur(2px);
 }
 
@@ -4717,13 +4723,18 @@ table.neon-table tbody tr:hover {
   /* Full-screen single-column drawers on mobile */
   .drawer-overlay-panel,
   .slide-over-drawer,
+  .portal-contextual-drawer-overlay,
   [data-testid^="drawer-"] {
+    inset: 0 !important;
+    top: 0 !important;
     width: 100vw !important;
     max-width: 100vw !important;
     left: 0 !important;
     right: 0 !important;
+    box-sizing: border-box !important;
   }
   .drawer-overlay-panel .grid-cols-2,
+  .portal-contextual-drawer-overlay .grid-cols-2,
   [data-testid^="drawer-"] .grid-cols-2 {
     grid-template-columns: 1fr !important;
   }
@@ -4739,8 +4750,14 @@ table.neon-table tbody tr:hover {
   .neon-page-header {
     padding: 4px 0 10px;
   }
+  .neon-page-header-left {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
   .neon-page-title {
-    font-size: 17px;
+    font-size: 18px !important;
+    line-height: 1.25;
   }
   .neon-scroll-chips {
     display: flex;
@@ -4883,20 +4900,25 @@ table.neon-table tbody tr:hover {
   min-height: 100vh;
   background: var(--bg-canvas);
   color: var(--text-primary);
-  padding-bottom: 72px;
+  padding-bottom: 88px;
 }
 .neon-staff-container {
-  max-width: 1200px;
+  max-width: 1360px;
   margin: 0 auto;
-  padding: 16px;
+  padding: 20px 24px 96px;
   display: grid;
   grid-template-columns: 320px minmax(0, 1fr);
-  gap: 18px;
+  gap: 20px;
   align-items: start;
 }
 .neon-staff-cards-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+}
+.staff-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 .neon-progress-track {
@@ -4919,11 +4941,15 @@ table.neon-table tbody tr:hover {
 @media (max-width: 900px) {
   .neon-staff-container {
     grid-template-columns: 1fr;
-    padding: 12px;
+    padding: 12px 12px 96px;
     gap: 12px;
   }
   .neon-staff-cards-grid {
     grid-template-columns: 1fr;
+  }
+  .staff-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
   }
   .neon-bottom-nav {
     display: grid;
@@ -4983,9 +5009,9 @@ body[data-theme="travertine"] {
   padding: 0 24px;
 }
 .neon-guest-bento {
-  max-width: 1160px;
+  max-width: 1280px;
   margin: 0 auto;
-  padding: 20px 24px 88px;
+  padding: 20px 24px 96px;
   display: grid;
   grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
   gap: 20px;
@@ -5280,10 +5306,19 @@ th.num-col,
    ============================================================================ */
 .atelier-pos-3pane {
   display: grid;
-  grid-template-columns: 24% minmax(0, 1fr) 31%;
+  grid-template-columns: minmax(250px, 280px) minmax(0, 1fr) minmax(360px, 420px);
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
+  min-height: calc(100dvh - 108px);
   width: 100%;
+}
+@media (min-width: 1101px) {
+  .atelier-pos-3pane [data-pos-pane="check"] {
+    position: sticky;
+    top: 68px;
+    max-height: calc(100dvh - 88px);
+    overflow-y: auto;
+  }
 }
 .atelier-pos-pane {
   background: var(--bg-surface);
@@ -5384,7 +5419,7 @@ th.num-col,
   .atelier-pos-3pane[data-mobile-tab="menu"] [data-pos-pane="check"],
   .atelier-pos-3pane[data-mobile-tab="check"] [data-pos-pane="tables"],
   .atelier-pos-3pane[data-mobile-tab="check"] [data-pos-pane="menu"] {
-    display: none;
+    display: none !important;
   }
 }
 
@@ -5484,9 +5519,9 @@ th.num-col,
 [data-theme="travertine"] .bg-slate-800,
 [data-theme="travertine"] .bg-gray-800,
 [data-theme="travertine"] .bg-zinc-800,
-[data-theme="travertine"] .bg-slate-800\/50,
-[data-theme="travertine"] .bg-slate-800\/60,
-[data-theme="travertine"] .bg-slate-800\/80 {
+[data-theme="travertine"] .bg-slate-800\\/50,
+[data-theme="travertine"] .bg-slate-800\\/60,
+[data-theme="travertine"] .bg-slate-800\\/80 {
   background-color: var(--bg-subtle) !important;
   color: var(--text-primary) !important;
 }
@@ -5520,36 +5555,55 @@ th.num-col,
 }
 [data-theme="travertine"] .text-emerald-400,
 [data-theme="travertine"] .text-emerald-300,
+[data-theme="travertine"] .text-emerald-200,
 [data-theme="travertine"] .text-teal-400,
+[data-theme="travertine"] .text-teal-300,
 [data-theme="travertine"] .text-cyan-400,
-[data-theme="travertine"] .text-sky-400 {
+[data-theme="travertine"] .text-cyan-300,
+[data-theme="travertine"] .text-cyan-200,
+[data-theme="travertine"] .text-sky-400,
+[data-theme="travertine"] .text-sky-300,
+[data-theme="travertine"] .text-sky-200,
+[data-theme="travertine"] .text-purple-400,
+[data-theme="travertine"] .text-purple-300,
+[data-theme="travertine"] .text-purple-200,
+[data-theme="travertine"] .text-indigo-300 {
   color: var(--accent-cypress) !important;
 }
 [data-theme="travertine"] .text-amber-400,
 [data-theme="travertine"] .text-amber-300,
+[data-theme="travertine"] .text-amber-200,
 [data-theme="travertine"] .text-yellow-400,
-[data-theme="travertine"] .text-orange-400 {
+[data-theme="travertine"] .text-yellow-300,
+[data-theme="travertine"] .text-orange-400,
+[data-theme="travertine"] .text-orange-300 {
   color: var(--accent-bronze) !important;
 }
 [data-theme="travertine"] .text-rose-400,
-[data-theme="travertine"] .text-red-400 {
+[data-theme="travertine"] .text-rose-300,
+[data-theme="travertine"] .text-rose-200,
+[data-theme="travertine"] .text-red-400,
+[data-theme="travertine"] .text-red-300 {
   color: var(--status-alert-text) !important;
 }
 [data-theme="travertine"] .bg-emerald-950,
 [data-theme="travertine"] .bg-teal-950,
-[data-theme="travertine"] .bg-emerald-900\/40 {
+[data-theme="travertine"] .bg-sky-950,
+[data-theme="travertine"] .bg-indigo-950,
+[data-theme="travertine"] .bg-emerald-900\\/40 {
   background-color: var(--status-ready-bg) !important;
   color: var(--status-ready-text) !important;
 }
 [data-theme="travertine"] .bg-amber-950,
-[data-theme="travertine"] .bg-amber-900\/40,
+[data-theme="travertine"] .bg-amber-900\\/40,
+[data-theme="travertine"] .bg-purple-950,
 [data-theme="travertine"] .bg-orange-950 {
   background-color: var(--status-warm-bg) !important;
   color: var(--status-warm-text) !important;
 }
 [data-theme="travertine"] .bg-rose-950,
 [data-theme="travertine"] .bg-red-950,
-[data-theme="travertine"] .bg-rose-900\/40 {
+[data-theme="travertine"] .bg-rose-900\\/40 {
   background-color: var(--status-alert-bg) !important;
   color: var(--status-alert-text) !important;
 }
@@ -5577,6 +5631,148 @@ th.num-col,
   background: var(--bg-subtle) !important;
   border: 1px solid var(--border-hairline) !important;
   color: var(--accent-cypress) !important;
+}
+
+/* ============================================================================
+   TRAVERTINE WIDE-DESKTOP, DRAWER, TABLE & BUTTON CONTRAST GUARANTEES
+   ============================================================================ */
+[data-theme="travertine"] .v2-canvas {
+  --v2-bg: var(--bg-canvas);
+  --v2-surface-1: var(--bg-surface);
+  --v2-surface-2: var(--bg-subtle);
+  --v2-surface-3: var(--surface-3);
+  --v2-border: var(--border-hairline);
+  --v2-border-strong: var(--border-strong);
+  --v2-text-primary: var(--text-primary);
+  --v2-text-secondary: var(--text-secondary);
+  --v2-text-muted: var(--text-muted);
+  --v2-accent: var(--accent-cypress);
+  --v2-accent-strong: var(--accent-primary-hv);
+}
+
+/* Remove arbitrary max-width & double nested padding inside ERP viewport */
+.viewport-canvas .pms-screen,
+.viewport-canvas .exec-screen,
+.viewport-canvas .fin-screen,
+.viewport-canvas .rms-screen,
+.viewport-canvas .mice-screen,
+.viewport-canvas .hr-screen,
+.viewport-canvas .rpt-screen,
+.viewport-canvas .tape-chart-container,
+.viewport-canvas .express-checkin-container,
+.viewport-canvas .folio-studio-container,
+.viewport-canvas .night-audit-container,
+.viewport-canvas .god-view-container,
+.viewport-canvas .bi-copilot-container,
+.viewport-canvas .department-hub-container,
+.viewport-canvas .multi-vkn-container,
+.viewport-canvas .bank-pos-logo-container,
+.viewport-canvas .elektra-cutover-container,
+.viewport-canvas .report-studio-container,
+.viewport-canvas .rms-channel-container,
+.viewport-canvas .mice-beo-container,
+.viewport-canvas .hr-pdks-container,
+.viewport-canvas .med-ftr-clinic-container,
+.viewport-canvas .kids-club-recreation-container,
+.viewport-canvas .retail-leasing-container,
+.viewport-canvas .cmms-utility-screen,
+.viewport-canvas .industrial-laundry-screen,
+.viewport-canvas .security-anpr-screen,
+.viewport-canvas .policy-governance-screen,
+.viewport-canvas .dept-hub-container {
+  max-width: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+
+/* Ensure opaque dark slate opacity variants also remap cleanly on Travertine */
+[data-theme="travertine"] .bg-slate-950\\/60,
+[data-theme="travertine"] .bg-slate-950\\/80,
+[data-theme="travertine"] .bg-slate-950\\/90,
+[data-theme="travertine"] .bg-slate-900\\/50,
+[data-theme="travertine"] .bg-slate-900\\/60,
+[data-theme="travertine"] .bg-slate-900\\/70 {
+  background-color: var(--bg-surface) !important;
+  color: var(--text-primary) !important;
+}
+
+/* CRITICAL CONTRAST FIX: Solid CTA & Status Buttons MUST always keep pure white #FFFFFF text */
+[data-theme="travertine"] button.bg-slate-900,
+[data-theme="travertine"] button.bg-slate-800,
+[data-theme="travertine"] button.bg-slate-700,
+[data-theme="travertine"] a.bg-slate-900,
+[data-theme="travertine"] a.bg-slate-800,
+[data-theme="travertine"] button.bg-emerald-600,
+[data-theme="travertine"] button.bg-emerald-700,
+[data-theme="travertine"] button.bg-emerald-800,
+[data-theme="travertine"] button.bg-teal-600,
+[data-theme="travertine"] button.bg-teal-700,
+[data-theme="travertine"] button.bg-sky-600,
+[data-theme="travertine"] button.bg-sky-700,
+[data-theme="travertine"] button.bg-indigo-600,
+[data-theme="travertine"] button.bg-purple-600,
+[data-theme="travertine"] button.bg-purple-700,
+[data-theme="travertine"] button.bg-amber-600,
+[data-theme="travertine"] button.bg-amber-700,
+[data-theme="travertine"] button.bg-rose-600,
+[data-theme="travertine"] button.bg-rose-700,
+[data-theme="travertine"] button.bg-red-600,
+[data-theme="travertine"] button.bg-red-700,
+[data-theme="travertine"] .bg-emerald-600.text-white,
+[data-theme="travertine"] .bg-emerald-700.text-white,
+[data-theme="travertine"] .bg-emerald-800.text-white,
+[data-theme="travertine"] .bg-purple-600.text-white,
+[data-theme="travertine"] .bg-rose-600.text-white,
+[data-theme="travertine"] .bg-rose-700.text-white,
+[data-theme="travertine"] .bg-red-600.text-white,
+[data-theme="travertine"] .bg-red-700.text-white,
+[data-theme="travertine"] .bg-sky-600.text-white,
+[data-theme="travertine"] .bg-amber-600.text-white,
+[data-theme="travertine"] .btn-primary,
+[data-theme="travertine"] .btn-submit,
+[data-theme="travertine"] .neon-btn-primary,
+[data-theme="travertine"] .submit-rpc-btn,
+[data-theme="travertine"] .execute-screen-action-btn,
+[data-theme="travertine"] .drawer-mutation-action-btn,
+[data-theme="travertine"] .drawer-sheet-submit-btn {
+  color: #FFFFFF !important;
+}
+
+[data-theme="travertine"] button.bg-slate-900,
+[data-theme="travertine"] button.bg-slate-800,
+[data-theme="travertine"] button.bg-slate-700,
+[data-theme="travertine"] a.bg-slate-900,
+[data-theme="travertine"] a.bg-slate-800 {
+  background-color: var(--accent-cypress) !important;
+  border-color: var(--accent-cypress) !important;
+}
+
+[data-theme="travertine"] button.bg-slate-900:hover,
+[data-theme="travertine"] button.bg-slate-800:hover,
+[data-theme="travertine"] button.bg-slate-700:hover {
+  background-color: var(--accent-primary-hv) !important;
+  border-color: var(--accent-primary-hv) !important;
+}
+
+/* POS Multi-Column KDS Board on Wide Desktop (1600px) */
+.kds-station-columns-grid,
+.kds-tickets-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 767px) {
+  .overflow-x-auto,
+  .folio-table-container {
+    max-width: 100% !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+  }
+  .pb-mobile-safe {
+    padding-bottom: 96px !important;
+  }
 }
 `;
 

@@ -16,9 +16,9 @@ import { createHash, createHmac, randomBytes, randomUUID, scrypt, timingSafeEqua
 import {
   h,
   renderToHtml,
-  getHospitalityDesignSystemCss,
-  getHospitalityClientStyles,
-  renderHospitalityClientScriptTag,
+  renderHospitalityAssetHeadLinks,
+  renderHospitalityExternalScriptTag,
+  tryServeStaticUiAsset,
   type VNode,
 } from '@panoptesh/ui';
 import {
@@ -625,13 +625,13 @@ export type GuestOwnerSuperAppServer = http.Server;
 // ============================================================================
 
 export const PWA_MANIFEST_CONTENT = {
-  name: 'Panoptesh Guest & Co-Owner SuperApp',
-  short_name: 'PanopteshSuperApp',
-  description: 'Panoptesh Resort Guest BLE Digital Key, Thermal Spa Booker & Devremülk Co-Owner Portal PWA',
+  name: 'Panoptes Guest & Co-Owner SuperApp',
+  short_name: 'PanoptesSuperApp',
+  description: 'Panoptes Resort Guest BLE Digital Key, Thermal Spa Booker & Devremülk Co-Owner Portal PWA',
   start_url: '/',
   display: 'standalone',
-  background_color: '#0A1628',
-  theme_color: '#060D1A',
+  background_color: '#F7F5F0',
+  theme_color: '#1E4D45',
   icons: [
     {
       src: '/icons/icon-192.png',
@@ -648,7 +648,7 @@ export const PWA_MANIFEST_CONTENT = {
 
 export const SERVICE_WORKER_JS_CONTENT = `// Panoptesh Guest & Co-Owner SuperApp Service Worker (v2 — network-only for authenticated HTML & APIs)
 // Caching static manifest and resort maps only; never caches authenticated HTML pages or user PII
-const CACHE_NAME = 'panoptesh-superapp-v2';
+const CACHE_NAME = 'panoptesh-superapp-v3';
 const OFFLINE_URLS = [
   '/manifest.webmanifest',
   '/certificates/owner-tapu-deed-kmk-634',
@@ -679,6 +679,21 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const reqUrl = new URL(event.request.url);
+  if (reqUrl.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      caches.match(event.request).then((cached) =>
+        cached ||
+        fetch(event.request).then((response) => {
+          if (response.status === 200) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          }
+          return response;
+        })
+      )
+    );
+    return;
+  }
   // NEVER serve cached HTML navigations or /api/* responses (prevents stale redirects & cross-session PII leaks)
   if (
     event.request.mode === 'navigate' ||
@@ -688,9 +703,13 @@ self.addEventListener('fetch', (event) => {
     reqUrl.pathname === '/logout' ||
     reqUrl.pathname === '/change-password' ||
     reqUrl.pathname === '/guest' ||
+    reqUrl.pathname === '/thermal-spa' ||
+    reqUrl.pathname === '/folio-checkout' ||
     reqUrl.pathname === '/owner-portal' ||
     reqUrl.pathname === '/rci-exchange' ||
-    reqUrl.pathname === '/general-assembly'
+    reqUrl.pathname === '/rci' ||
+    reqUrl.pathname === '/general-assembly' ||
+    reqUrl.pathname === '/genel-kurul'
   ) {
     event.respondWith(fetch(event.request));
     return;
@@ -763,7 +782,13 @@ export function renderGuestSuperAppDocumentHtml(options: {
     activeTab = 'THERMAL_SPA';
   } else if (path === '/folio-checkout') {
     activeTab = 'FOLIO_CHECKOUT';
-  } else if (path === '/owner-portal' || path === '/rci-exchange' || path === '/general-assembly') {
+  } else if (
+    path === '/owner-portal' ||
+    path === '/rci-exchange' ||
+    path === '/rci' ||
+    path === '/general-assembly' ||
+    path === '/genel-kurul'
+  ) {
     activeTab = 'OWNER_PORTAL';
   }
 
@@ -776,9 +801,9 @@ export function renderGuestSuperAppDocumentHtml(options: {
     querySubView === 'GENERAL_ASSEMBLY'
   ) {
     activeSubView = querySubView;
-  } else if (path === '/general-assembly') {
+  } else if (path === '/general-assembly' || path === '/genel-kurul') {
     activeSubView = 'GENERAL_ASSEMBLY';
-  } else if (path === '/rci-exchange') {
+  } else if (path === '/rci-exchange' || path === '/rci') {
     activeSubView = 'RCI_EXCHANGE';
   }
 
@@ -793,7 +818,7 @@ export function renderGuestSuperAppDocumentHtml(options: {
           <a href="/" style="display:inline-flex;align-items:center;gap:8px;text-decoration:none;">
             <span style="width:9px;height:9px;border-radius:9999px;background:var(--accent-primary);display:inline-block;" />
             <span style="font-family:var(--font-display);font-weight:700;font-size:15px;letter-spacing:-0.01em;color:var(--text-primary);white-space:nowrap;">
-              Panoptesh Resort
+              Panoptes Resort
             </span>
           </a>
           <span
@@ -818,7 +843,19 @@ export function renderGuestSuperAppDocumentHtml(options: {
             Folio
           </a>
           {allowOwnerUi && (
-            <a href="/owner-portal" class={`nav-link ${path === '/owner-portal' || path === '/rci-exchange' || path === '/general-assembly' ? 'active' : ''}`} data-testid="nav-link-owner">
+            <a
+              href="/owner-portal"
+              class={`nav-link ${
+                path === '/owner-portal' ||
+                path === '/rci-exchange' ||
+                path === '/rci' ||
+                path === '/general-assembly' ||
+                path === '/genel-kurul'
+                  ? 'active'
+                  : ''
+              }`}
+              data-testid="nav-link-owner"
+            >
               Ownership &amp; Tapu
             </a>
           )}
@@ -1049,27 +1086,41 @@ export function renderGuestSuperAppDocumentHtml(options: {
         </div>
       </section>
 
-      {/* Persistent Mobile 4-Item Bottom Tab Bar */}
-      <nav class="neon-bottom-nav" aria-label="Guest Navigation">
+      {/* Persistent Mobile Bottom Tab Bar (5 items: Stay, Key, Spa, Folio, Owner) */}
+      <nav
+        class="neon-bottom-nav"
+        aria-label="Guest Navigation"
+        style={allowOwnerUi ? 'grid-template-columns:repeat(5, minmax(0, 1fr));' : 'grid-template-columns:repeat(4, minmax(0, 1fr));'}
+      >
         <a href="/" class={path === '/' && activeTab === 'ALL' ? 'active' : ''}>
-          <span>Home</span>
+          <span>Stay</span>
         </a>
         <a href="/guest" class={path === '/guest' || activeTab === 'DIGITAL_KEY' ? 'active' : ''}>
-          <span>Door Key</span>
+          <span>Key</span>
         </a>
         <a href="/thermal-spa" class={path === '/thermal-spa' || activeTab === 'THERMAL_SPA' ? 'active' : ''}>
-          <span>Thermal</span>
+          <span>Spa</span>
         </a>
-        <a
-          href={allowOwnerUi ? '/owner-portal' : '/folio-checkout'}
-          class={
-            path === '/owner-portal' || path === '/folio-checkout' || activeTab === 'OWNER_PORTAL' || activeTab === 'FOLIO_CHECKOUT'
-              ? 'active'
-              : ''
-          }
-        >
-          <span>{allowOwnerUi ? 'Ownership' : 'Folio'}</span>
+        <a href="/folio-checkout" class={path === '/folio-checkout' || activeTab === 'FOLIO_CHECKOUT' ? 'active' : ''}>
+          <span>Folio</span>
         </a>
+        {allowOwnerUi && (
+          <a
+            href="/owner-portal"
+            class={
+              path === '/owner-portal' ||
+              path === '/rci-exchange' ||
+              path === '/rci' ||
+              path === '/general-assembly' ||
+              path === '/genel-kurul' ||
+              activeTab === 'OWNER_PORTAL'
+                ? 'active'
+                : ''
+            }
+          >
+            <span>Owner</span>
+          </a>
+        )}
       </nav>
     </div>
   );
@@ -1084,12 +1135,8 @@ export function renderGuestSuperAppDocumentHtml(options: {
   <title>Narven Thermal Resort · Guest &amp; Co-Owner Concierge</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="theme-color" content="#F7F5F0" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet" />
+  ${renderHospitalityAssetHeadLinks()}
   <style>
-${getHospitalityDesignSystemCss()}
-${getHospitalityClientStyles()}
     /* Warm Travertine Hospitality Light (:4103) */
     body {
       background: var(--bg-canvas);
@@ -1106,14 +1153,27 @@ ${getHospitalityClientStyles()}
       padding-bottom: 72px;
     }
     .superapp-container {
-      max-width: 1160px;
+      max-width: 1280px;
       width: 100%;
       margin: 0 auto;
-      padding: 20px 16px 24px;
+      padding: 20px 24px 32px;
       background: transparent;
       display: flex;
       flex-direction: column;
       gap: 18px;
+    }
+    .owner-portal-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .btn-book-slot {
+      max-width: 280px;
+    }
+    @media (max-width: 767px) {
+      .owner-portal-grid {
+        grid-template-columns: 1fr;
+      }
     }
     .superapp-screen-shell {
       display: flex;
@@ -1286,278 +1346,9 @@ ${getHospitalityClientStyles()}
 </head>
 <body>
   ${screenHtml}
-  ${renderHospitalityClientScriptTag('guest-superapp').replace(
-    /\/\/ 3\. SuperApp Book Family Bath Slot[\s\S]*?\/\/ 5\. SuperApp RCI Deposit/,
-    `// 3. SuperApp Book Family Bath Slot (:4103)
-    var bathBtn = target.closest('[data-testid^="book-slot-btn-"], [data-action="superapp-book-bath"], [data-action="book-bath-slot"]');
-    if (bathBtn) {
-      ev.preventDefault();
-      var bds = bathBtn.dataset || {};
-      var slotLabel = bds.suiteName || bds.bathName || bds.slotTime || bds.facilityName || bathBtn.getAttribute('data-testid') || '';
-      postJson('/api/superapp/book-thermal-bath', {
-        bathSuiteId: bds.bathSuiteId || bds.slotId || 'SLOT-BATH-10',
-        suiteName: slotLabel,
-        slotWindow: bds.slotWindow || bds.slotTime || '10:00 - 11:30',
-        guestName: bds.guestName || 'Guest',
-        roomNumber: bds.roomNumber || 'Unassigned',
-        priceTry: bds.priceTry || bds.price || '0.00',
-        guestsCount: parseInt(bds.guestsCount || '4', 10) || 4
-      }).then(function(res) {
-        var rData = (res && res.data) || {};
-        bathBtn.textContent = 'Reserved · 25m Turnaround (' + (rData.updatedFolioBalanceTry || '0.00') + ' TRY)';
-        bathBtn.style.background = '#142F2B';
-        bathBtn.style.color = '#76D1AE';
-        var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');
-        if (balanceBadge && rData.updatedFolioBalanceTry) {
-          balanceBadge.textContent = 'Balance: ' + rData.updatedFolioBalanceTry + ' TRY';
-        }
-        var totalValueEl = document.querySelector('[data-testid="folio-total-value"]');
-        if (totalValueEl && rData.updatedFolioBalanceTry) {
-          totalValueEl.textContent = rData.updatedFolioBalanceTry + ' TRY';
-        }
-        toast('Private Family Bath Reservation Confirmed', slotLabel + ' reserved with 25-min hydro-sanitization turnaround.', 'success');
-      });
-      return;
-    }
-
-    // 4. SuperApp Express Checkout (:4103)
-    var checkoutBtn = target.closest('[data-testid="express-checkout-btn"], [data-action="superapp-express-checkout"], .btn-express-checkout');
-    if (checkoutBtn) {
-      ev.preventDefault();
-      var cds = checkoutBtn.dataset || {};
-      var tokenInput = document.querySelector('#express-checkout-payment-token');
-      var suppliedToken = cds.paymentToken || (tokenInput && tokenInput.value) || '';
-      postJson('/api/superapp/express-checkout', {
-        reservationId: cds.reservationId || '',
-        roomNumber: cds.roomNumber || 'Unassigned',
-        guestName: cds.guestName || 'Guest',
-        paymentMethod: cds.paymentMethod || 'SAVED_VCC_TOKEN',
-        paymentToken: suppliedToken,
-        requestEArsivInvoice: true
-      }).then(function(res) {
-        var rData = (res && res.data) || {};
-        if (!res || !res.ok || rData.ok === false) {
-          toast('Express Checkout Failed', (rData && (rData.message || rData.error)) || 'Valid PCI vault token required.', 'error');
-          return;
-        }
-        var remBal = (rData.data && rData.data.remainingFolioBalanceTry) || rData.remainingFolioBalanceTry || '0.00';
-        var docNo = (rData.data && rData.data.eArchiveDocNo) || rData.eArchiveDocNo || (rData.checkout && rData.checkout.eArchiveDocNo) || 'GIB-EARSHIV';
-        var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');
-        if (balanceBadge) {
-          balanceBadge.textContent = 'Balance: ' + remBal + ' TRY (PAID — e-Arşiv #' + docNo + ')';
-          balanceBadge.style.background = '#142F2B';
-          balanceBadge.style.color = '#76D1AE';
-        }
-        var totalValueEl = document.querySelector('[data-testid="folio-total-value"]');
-        if (totalValueEl) {
-          totalValueEl.textContent = remBal + ' TRY';
-        }
-        checkoutBtn.textContent = 'Express Checkout & e-Arşiv Confirmed (' + remBal + ' TRY)';
-        toast('Express Checkout Completed — e-Arşiv Invoice Ready', 'Folio balance settled (Balance: ' + remBal + ' TRY — e-Arşiv #' + docNo + ').', 'success');
-      });
-      return;
-    }
-
-    // 5. SuperApp RCI Deposit`,
-  )}
+  ${renderHospitalityExternalScriptTag('guest-superapp')}
   <script>
     (function () {
-      document.addEventListener(
-        'click',
-        function (ev) {
-          var target = ev.target;
-          if (!target || typeof target.closest !== 'function') return;
-
-          var bathBtn = target.closest(
-            '.book-bath-btn, [data-action="book-bath-slot"], [data-testid^="book-slot-btn-"], [data-action="superapp-book-bath"]'
-          );
-          if (bathBtn) {
-            ev.preventDefault();
-            ev.stopImmediatePropagation();
-            var bds = bathBtn.dataset || {};
-            var payload = {
-              bathSuiteId: bds.bathSuiteId || bds.slotId || 'SLOT-BATH-10',
-              suiteName: bds.suiteName || bds.bathName || '',
-              slotWindow: bds.slotWindow || bds.slotTime || '10:00 - 11:30',
-              guestName: bds.guestName || 'Guest',
-              roomNumber: bds.roomNumber || 'Unassigned',
-              priceTry: bds.priceTry || bds.price || '0.00',
-              guestsCount: parseInt(bds.guestsCount || '4', 10) || 4,
-            };
-
-            fetch('/api/superapp/book-thermal-bath', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(payload),
-            })
-              .then(function (res) {
-                return res.json().then(function (data) {
-                  return { status: res.status, data: data };
-                });
-              })
-              .then(function (result) {
-                if (result.status === 200 && result.data && result.data.ok) {
-                  bathBtn.textContent =
-                    'Reserved · 25m Turnaround (' + result.data.updatedFolioBalanceTry + ' TRY)';
-                  bathBtn.style.background = '#152A47';
-                  bathBtn.style.borderColor = '#213B5E';
-                  bathBtn.style.color = '#E6EDF7';
-                  var balanceBadge = document.querySelector('[data-testid="folio-balance-badge"]');
-                  if (balanceBadge && result.data.updatedFolioBalanceTry) {
-                    balanceBadge.textContent = 'Balance: ' + result.data.updatedFolioBalanceTry + ' TRY';
-                  }
-                  var totalValueEl = document.querySelector('[data-testid="folio-total-value"]');
-                  if (totalValueEl && result.data.updatedFolioBalanceTry) {
-                    totalValueEl.textContent = result.data.updatedFolioBalanceTry + ' TRY';
-                  }
-                  if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
-                    window.PanopteshUI.toast(
-                      '5D Thermal Family Bath Booked',
-                      payload.suiteName +
-                        ' (' +
-                        payload.slotWindow +
-                        ') booked with 25m hydro-sanitization turnaround. Charged ' +
-                        result.data.chargedTry +
-                        ' TRY to Folio Window 2.',
-                      'success'
-                    );
-                  }
-                } else {
-                  bathBtn.textContent = 'Slot Already Booked (409 GiST Exclusion)';
-                  if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
-                    window.PanopteshUI.toast(
-                      'Thermal Slot Conflict (409)',
-                      (result.data && result.data.error) || 'SLOT_ALREADY_BOOKED_GIST_EXCLUSION',
-                      'error'
-                    );
-                  }
-                }
-              })
-              .catch(function () {});
-            return;
-          }
-
-          var logoutBtn = target.closest('[data-testid="superapp-logout-btn"], [data-action="superapp-logout"]');
-          if (logoutBtn) {
-            ev.preventDefault();
-            ev.stopImmediatePropagation();
-            fetch('/api/superapp/auth/logout', { method: 'POST', credentials: 'same-origin' })
-              .finally(function () {
-                window.location.href = '/login';
-              });
-            return;
-          }
-
-          var checkoutBtn = target.closest(
-            '[data-testid="express-checkout-btn"], [data-action="superapp-express-checkout"], .btn-express-checkout'
-          );
-          if (checkoutBtn) {
-            ev.preventDefault();
-            ev.stopImmediatePropagation();
-            var cds2 = checkoutBtn.dataset || {};
-            var tokEl = document.querySelector('#express-checkout-payment-token');
-            fetch('/api/superapp/express-checkout', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                reservationId: cds2.reservationId || '',
-                roomNumber: cds2.roomNumber || 'Unassigned',
-                guestName: cds2.guestName || 'Guest',
-                paymentMethod: cds2.paymentMethod || 'SAVED_VCC_TOKEN',
-                paymentToken: cds2.paymentToken || (tokEl && tokEl.value) || '',
-                requestEArsivInvoice: true,
-              }),
-            })
-              .then(function (res) {
-                return res.json().then(function (data) {
-                  return { status: res.status, data: data };
-                });
-              })
-              .then(function (result) {
-                if (result.status === 200 && result.data && result.data.ok) {
-                  var remainingFolioBalanceTry =
-                    (result.data.data && result.data.data.remainingFolioBalanceTry) ||
-                    result.data.remainingFolioBalanceTry ||
-                    '0.00';
-                  var docNo =
-                    (result.data.data && result.data.data.eArchiveDocNo) ||
-                    result.data.eArchiveDocNo ||
-                    (result.data.checkout && result.data.checkout.eArchiveDocNo) ||
-                    'GIB-EARSHIV';
-                  var balanceBadge = document.querySelector('[data-testid="folio-balance-badge"]');
-                  if (balanceBadge) {
-                    balanceBadge.textContent =
-                      'Balance: ' + remainingFolioBalanceTry + ' TRY (PAID — e-Arşiv #' + docNo + ')';
-                    balanceBadge.style.background = '#142F2B';
-                    balanceBadge.style.color = '#76D1AE';
-                  }
-                  var totalValueEl = document.querySelector('[data-testid="folio-total-value"]');
-                  if (totalValueEl) {
-                    totalValueEl.textContent = remainingFolioBalanceTry + ' TRY';
-                  }
-                  checkoutBtn.textContent =
-                    'Express Checkout & e-Arşiv Confirmed (' + remainingFolioBalanceTry + ' TRY)';
-                  if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
-                    window.PanopteshUI.toast(
-                      'Express Checkout Completed — e-Arşiv Invoice Ready',
-                      'Folio balance settled (Balance: ' +
-                        remainingFolioBalanceTry +
-                        ' TRY — e-Arşiv #' +
-                        docNo +
-                        ').',
-                      'success'
-                    );
-                  }
-                } else if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
-                  window.PanopteshUI.toast(
-                    'Express Checkout Declined',
-                    (result.data && (result.data.message || result.data.error)) || 'Payment verification failed.',
-                    'error'
-                  );
-                }
-              })
-              .catch(function () {});
-            return;
-          }
-
-          var pdfBtn = target.closest('[data-action="superapp-download-pdf"]');
-          if (pdfBtn) {
-            ev.preventDefault();
-            ev.stopImmediatePropagation();
-            var pds = pdfBtn.dataset || {};
-            var pdfType = pds.pdfType || 'GUEST_FOLIO';
-            var pdfUrl = pds.href || '/api/superapp/documents/pdf?type=' + encodeURIComponent(pdfType);
-            fetch(pdfUrl)
-              .then(function (res) {
-                if (!res.ok) throw new Error('PDF download failed');
-                return res.blob();
-              })
-              .then(function (blob) {
-                var objectUrl = URL.createObjectURL(blob);
-                var link = document.createElement('a');
-                link.href = objectUrl;
-                link.download = 'panoptesh-superapp-' + pdfType.toLowerCase() + '.pdf';
-                document.body.appendChild(link);
-                link.click();
-                link.remove();
-                setTimeout(function () {
-                  URL.revokeObjectURL(objectUrl);
-                }, 1000);
-                if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
-                  window.PanopteshUI.toast(
-                    'Official PDF 1.4 Downloaded',
-                    'Generated ' + pdfType + ' with WinAnsi ISO-8859-9 Turkish glyph table.',
-                    'success'
-                  );
-                }
-              })
-              .catch(function () {});
-            return;
-          }
-        },
-        true
-      );
-
       // Hydrate & submit Guest/Owner Support & Requests (GET/POST /api/superapp/tickets)
       (function initSuperAppSupportTickets() {
         var section = document.querySelector('[data-superapp-support-section="true"]');
@@ -1576,13 +1367,13 @@ ${getHospitalityClientStyles()}
           if (!bannerEl) return;
           bannerEl.style.display = 'block';
           if (isError) {
-            bannerEl.style.background = 'rgba(239, 68, 68, 0.16)';
-            bannerEl.style.border = '1px solid #ef4444';
-            bannerEl.style.color = '#fecaca';
+            bannerEl.style.background = 'var(--status-alert-bg)';
+            bannerEl.style.border = '1px solid rgba(158,51,43,0.35)';
+            bannerEl.style.color = 'var(--status-alert-text)';
           } else {
-            bannerEl.style.background = 'rgba(16, 185, 129, 0.16)';
-            bannerEl.style.border = '1px solid #10b981';
-            bannerEl.style.color = '#a7f3d0';
+            bannerEl.style.background = 'var(--status-ready-bg)';
+            bannerEl.style.border = '1px solid rgba(27,94,67,0.35)';
+            bannerEl.style.color = 'var(--status-ready-text)';
           }
           bannerEl.textContent = msg;
         }
@@ -1595,34 +1386,34 @@ ${getHospitalityClientStyles()}
             if (!resp.ok || !data.ok) {
               var errMsg = 'Unable to load support requests (' + resp.status + '): ' + ((data && (data.message || data.error)) || resp.statusText);
               showBanner(errMsg, true);
-              listEl.innerHTML = '<div style="font-size: 0.8rem; color: #fca5a5; text-align: center; padding: 8px 0;">' + escHtml(errMsg) + '</div>';
+              listEl.innerHTML = '<div style="font-size: 0.8rem; color: var(--status-alert-text); text-align: center; padding: 8px 0;">' + escHtml(errMsg) + '</div>';
               return;
             }
             var rawTickets = Array.isArray(data.tickets) ? data.tickets : [];
             var visibleTickets = rawTickets.filter(function (t) { return t && t.is_guest_visible === true; });
             if (visibleTickets.length === 0) {
-              listEl.innerHTML = '<div style="font-size: 0.82rem; color: #94a3b8; text-align: center; padding: 10px 0;">You have no open support requests yet. Use the form above to contact our resort team.</div>';
+              listEl.innerHTML = '<div style="font-size: 0.82rem; color: var(--text-muted); text-align: center; padding: 10px 0;">You have no open support requests yet. Use the form above to contact our resort team.</div>';
               return;
             }
             listEl.innerHTML = visibleTickets.map(function (t) {
               var st = String(t.ticket_status || 'NEW');
               var whenStr = t.created_at ? new Date(t.created_at).toLocaleString() : '';
-              var stColor = (st === 'RESOLVED' || st === 'VERIFIED_CLOSED') ? '#10b981' : (st === 'IN_PROGRESS' || st === 'ACKNOWLEDGED') ? '#38bdf8' : '#f97316';
-              return '<div data-testid="superapp-ticket-card-' + escHtml(t.ticket_no) + '" style="background: #0f1420; border: 1px solid #242b3d; border-left: 4px solid ' + stColor + '; border-radius: 8px; padding: 10px 12px;">' +
+              var stColor = (st === 'RESOLVED' || st === 'VERIFIED_CLOSED') ? '#1B5E43' : (st === 'IN_PROGRESS' || st === 'ACKNOWLEDGED') ? '#1E4D45' : '#9A6B3B';
+              return '<div data-testid="superapp-ticket-card-' + escHtml(t.ticket_no) + '" style="background: var(--surface-2); border: 1px solid var(--border-hairline); border-left: 4px solid ' + stColor + '; border-radius: 8px; padding: 10px 12px;">' +
                 '<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px;">' +
-                  '<span class="font-mono" style="font-size: 0.78rem; font-weight: 700; color: #F0F6FC;">' + escHtml(t.ticket_no) + ' · ' + escHtml(t.category_code) + '</span>' +
+                  '<span class="font-mono" style="font-size: 0.78rem; font-weight: 700; color: var(--text-primary);">' + escHtml(t.ticket_no) + ' · ' + escHtml(t.category_code) + '</span>' +
                   '<span class="font-mono" style="font-size: 0.72rem; font-weight: 700; color: ' + stColor + ';">' + escHtml(st) + '</span>' +
                 '</div>' +
-                '<div style="font-size: 0.86rem; font-weight: 600; color: #F0F6FC;">' + escHtml(t.subject) + '</div>' +
-                (t.description_text ? '<div style="font-size: 0.78rem; color: #94a3b8; margin-top: 2px;">' + escHtml(t.description_text) + '</div>' : '') +
-                (t.resolution_summary ? '<div style="font-size: 0.78rem; color: #6ee7b7; margin-top: 4px;"><strong>Resolution:</strong> ' + escHtml(t.resolution_summary) + '</div>' : '') +
-                (whenStr ? '<div class="font-mono" style="font-size: 0.7rem; color: #64748b; margin-top: 4px;">Submitted: ' + escHtml(whenStr) + '</div>' : '') +
+                '<div style="font-size: 0.86rem; font-weight: 600; color: var(--text-primary);">' + escHtml(t.subject) + '</div>' +
+                (t.description_text ? '<div style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 2px;">' + escHtml(t.description_text) + '</div>' : '') +
+                (t.resolution_summary ? '<div style="font-size: 0.78rem; color: var(--status-ok-text); margin-top: 4px;"><strong>Resolution:</strong> ' + escHtml(t.resolution_summary) + '</div>' : '') +
+                (whenStr ? '<div class="font-mono" style="font-size: 0.7rem; color: var(--text-muted); margin-top: 4px;">Submitted: ' + escHtml(whenStr) + '</div>' : '') +
               '</div>';
             }).join('');
           } catch (err) {
             var netMsg = 'Network error loading support requests: ' + String(err);
             showBanner(netMsg, true);
-            listEl.innerHTML = '<div style="font-size: 0.8rem; color: #fca5a5; text-align: center; padding: 8px 0;">' + escHtml(netMsg) + '</div>';
+            listEl.innerHTML = '<div style="font-size: 0.8rem; color: var(--status-alert-text); text-align: center; padding: 8px 0;">' + escHtml(netMsg) + '</div>';
           }
         }
 
@@ -2051,6 +1842,10 @@ export function createGuestOwnerSuperAppServer(
     try {
       const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
       const pathname = parsedUrl.pathname;
+
+      if (tryServeStaticUiAsset(req, res, pathname, 'guest-superapp')) {
+        return;
+      }
       const tenantId = parsedUrl.searchParams.get('tenantId') || (req.headers['x-tenant-id'] as string) || defaultTenantId;
       const store = getLiveGuestOwnerSuperAppStore(tenantId);
 
@@ -5024,82 +4819,237 @@ export function createGuestOwnerSuperAppServer(
         }
         const isForceChange = pathname === '/change-password' || ownerTokenCheck.mustChangePassword === true;
         const authHtml = `<!DOCTYPE html>
-<html lang="tr">
+<html lang="en" data-theme="travertine">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Panoptesh Guest & Co-Owner Portal — Sign In</title>
+  <title>Panoptes Resort · Guest &amp; Co-Owner Sign In</title>
+  <link rel="stylesheet" href="/assets/fonts/fonts.css" />
   <style>
-    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #060D1A; color: #F1F5F9; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
-    .card { width: 100%; max-width: 480px; background: #0E1B30; border: 1px solid #1E3252; border-radius: 16px; padding: 28px; box-shadow: 0 24px 48px rgba(0,0,0,0.45); }
-    h1 { margin: 0 0 6px 0; font-size: 22px; color: #F8FAFC; }
-    .sub { margin: 0 0 20px 0; font-size: 13px; color: #94A3B8; }
-    .tabs { display: flex; gap: 8px; margin-bottom: 20px; }
-    .tab-btn { flex: 1; padding: 10px 12px; border-radius: 10px; border: 1px solid #233B60; background: #0A1424; color: #CBD5E1; font-size: 13px; font-weight: 600; cursor: pointer; }
-    .tab-btn.active { background: #1E40AF; border-color: #3B82F6; color: #FFFFFF; }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #F7F5F0;
+      color: #1C1A17;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .split-shell {
+      width: 100%;
+      max-width: 920px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      background: #FFFFFF;
+      border: 1px solid #E6E0D5;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 12px 32px rgba(28, 26, 23, 0.08);
+    }
+    .story-pane {
+      background: linear-gradient(155deg, #1E4D45 0%, #153832 100%);
+      color: #F7F5F0;
+      padding: 36px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 24px;
+    }
+    .story-eyebrow {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: rgba(247, 245, 240, 0.78);
+    }
+    .story-pane h2 {
+      font-family: 'Newsreader', Georgia, serif;
+      font-size: 30px;
+      font-weight: 400;
+      line-height: 1.2;
+      margin: 10px 0 10px;
+      color: #FFFFFF;
+    }
+    .story-pane p {
+      margin: 0;
+      font-size: 14px;
+      line-height: 1.55;
+      color: rgba(247, 245, 240, 0.85);
+    }
+    .story-highlights {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 13px;
+      color: rgba(247, 245, 240, 0.9);
+    }
+    .card {
+      padding: 34px 32px;
+      background: #FFFFFF;
+      display: flex;
+      flex-direction: column;
+    }
+    h1 {
+      margin: 0 0 6px 0;
+      font-family: 'Newsreader', Georgia, serif;
+      font-size: 24px;
+      font-weight: 500;
+      color: #1C1A17;
+    }
+    .sub { margin: 0 0 20px 0; font-size: 13.5px; color: #5C554C; line-height: 1.45; }
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+      padding: 4px;
+      background: #F7F5F0;
+      border: 1px solid #E6E0D5;
+      border-radius: 10px;
+      margin-bottom: 18px;
+    }
+    .tab-btn {
+      padding: 9px 12px;
+      border-radius: 7px;
+      border: none;
+      background: transparent;
+      color: #5C554C;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: #1E4D45;
+      color: #FFFFFF;
+    }
     .panel { display: none; }
     .panel.active { display: block; }
-    label { display: block; font-size: 12px; font-weight: 600; color: #CBD5E1; margin-bottom: 6px; margin-top: 12px; }
-    input { width: 100%; box-sizing: border-box; padding: 11px 12px; border-radius: 10px; border: 1px solid #2A436B; background: #081120; color: #F8FAFC; font-size: 14px; }
-    button.submit { width: 100%; margin-top: 18px; padding: 12px; border-radius: 10px; border: none; background: #2563EB; color: #FFFFFF; font-size: 14px; font-weight: 700; cursor: pointer; }
-    button.submit:hover { background: #1D4ED8; }
-    .msg { margin-top: 14px; padding: 10px 12px; border-radius: 10px; font-size: 13px; display: none; }
-    .msg.ok { display: block; background: rgba(16,185,129,0.14); border: 1px solid #10B981; color: #A7F3D0; }
-    .msg.err { display: block; background: rgba(239,68,68,0.14); border: 1px solid #EF4444; color: #FECACA; }
-    .hint { margin-top: 16px; font-size: 12px; color: #94A3B8; line-height: 1.5; }
+    label { display: block; font-size: 12.5px; font-weight: 600; color: #4A453E; margin-bottom: 6px; margin-top: 12px; }
+    input {
+      width: 100%;
+      padding: 11px 12px;
+      border-radius: 8px;
+      border: 1px solid #D6CFC2;
+      background: #FBF9F5;
+      color: #1C1A17;
+      font-size: 14px;
+    }
+    input:focus {
+      outline: 2px solid rgba(30, 77, 69, 0.25);
+      border-color: #1E4D45;
+      background: #FFFFFF;
+    }
+    button.submit {
+      width: 100%;
+      margin-top: 18px;
+      padding: 12px;
+      min-height: 44px;
+      border-radius: 8px;
+      border: 1px solid #1E4D45;
+      background: #1E4D45;
+      color: #FFFFFF;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.submit:hover { background: #163C35; }
+    .aux-link {
+      background: none;
+      border: none;
+      padding: 0;
+      color: #1E4D45;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: underline;
+      margin-top: 12px;
+    }
+    .msg { margin-top: 14px; padding: 10px 12px; border-radius: 8px; font-size: 13px; display: none; }
+    .msg.ok { display: block; background: #EBF5F0; border: 1px solid #1E4D45; color: #1B5E43; }
+    .msg.err { display: block; background: #FAEAE8; border: 1px solid #9E332B; color: #9E332B; }
+    .hint { margin-top: 14px; font-size: 12.5px; color: #5C554C; line-height: 1.5; }
+    @media (max-width: 780px) {
+      body { padding: 14px; align-items: flex-start; }
+      .split-shell { grid-template-columns: 1fr; }
+      .story-pane { display: none; }
+      .card { padding: 24px 20px; }
+    }
   </style>
 </head>
 <body>
-  <div class="card" data-testid="superapp-auth-card">
-    <h1>Panoptesh Guest & Co-Owner SuperApp</h1>
-    <p class="sub">${isForceChange ? 'First-Login Security: Please set a new personal password to activate your Devremülk session.' : 'Sign in as a Hotel Guest (PNR) or Devremülk Co-Owner (Email/TCKN + Password).'}</p>
-    ${
-      isForceChange
-        ? `<div class="panel active" id="panel-change-password" data-testid="superapp-force-change-password-panel">
-      <form id="form-change-password">
-        <label for="cp-current">Current / Temporary SMS Password</label>
-        <input id="cp-current" name="currentPassword" type="password" required autocomplete="current-password" />
-        <label for="cp-new">New Password (min 10 chars, upper + lower + digit)</label>
-        <input id="cp-new" name="newPassword" type="password" required minlength="10" autocomplete="new-password" />
-        <label for="cp-confirm">Confirm New Password</label>
-        <input id="cp-confirm" name="confirmPassword" type="password" required minlength="10" autocomplete="new-password" />
-        <button class="submit" type="submit">Update Password & Continue</button>
-      </form>
-      <div id="auth-msg" class="msg"></div>
-    </div>`
-        : `<div class="tabs">
-      <button type="button" class="tab-btn active" data-tab="owner" data-testid="tab-owner-login">Devremülk Owner</button>
-      <button type="button" class="tab-btn" data-tab="guest" data-testid="tab-guest-login">Hotel Guest (PNR)</button>
-      <button type="button" class="tab-btn" data-tab="reset" data-testid="tab-owner-reset">Reset Password</button>
+  <div class="split-shell">
+    <aside class="story-pane" aria-hidden="true">
+      <div>
+        <span class="story-eyebrow">Panoptes Thermal Wellness Resort</span>
+        <h2>Mineral Springs, Suite Access &amp; Co-Owner Stewardship.</h2>
+        <p>Sign in with your reservation confirmation or co-owner credentials to unlock your suite key, book private family thermal baths, review your itemized folio, and vote on assembly resolutions.</p>
+      </div>
+      <div class="story-highlights">
+        <div>✓ Digital Bluetooth Room Key</div>
+        <div>✓ Private Aile Banyosu Reservations</div>
+        <div>✓ Itemized Folio &amp; Official e-Arşiv Invoices</div>
+        <div>✓ Devremülk Tapu, Aidat &amp; RCI Exchange</div>
+      </div>
+    </aside>
+
+    <div class="card" data-testid="superapp-auth-card">
+      <h1>Panoptes Guest &amp; Co-Owner SuperApp</h1>
+      <p class="sub">${isForceChange ? 'First-Login Security: Please set a new personal password to activate your Devremülk session.' : 'Access your stay as a Hotel Guest or sign in to the Devremülk Co-Owner Portal.'}</p>
+      ${
+        isForceChange
+          ? `<div class="panel active" id="panel-change-password" data-testid="superapp-force-change-password-panel">
+        <form id="form-change-password">
+          <label for="cp-current">Current / Temporary SMS Password</label>
+          <input id="cp-current" name="currentPassword" type="password" required autocomplete="current-password" />
+          <label for="cp-new">New Password (min 10 chars, upper + lower + digit)</label>
+          <input id="cp-new" name="newPassword" type="password" required minlength="10" autocomplete="new-password" />
+          <label for="cp-confirm">Confirm New Password</label>
+          <input id="cp-confirm" name="confirmPassword" type="password" required minlength="10" autocomplete="new-password" />
+          <button class="submit" type="submit">Update Password &amp; Continue</button>
+        </form>
+        <div id="auth-msg" class="msg"></div>
+      </div>`
+          : `<div class="tabs" role="tablist">
+        <button type="button" class="tab-btn active" data-tab="owner" data-testid="tab-owner-login">Co-Owner</button>
+        <button type="button" class="tab-btn" data-tab="guest" data-testid="tab-guest-login">Hotel Guest</button>
+      </div>
+      <div class="panel active" id="panel-owner" data-testid="superapp-owner-login-panel">
+        <form id="form-owner-login">
+          <label for="owner-id">Email, TCKN, or Owner ID</label>
+          <input id="owner-id" name="identifier" type="text" placeholder="Owner ID or email" required />
+          <label for="owner-pw">Password</label>
+          <input id="owner-pw" name="password" type="password" required autocomplete="current-password" />
+          <button class="submit" type="submit">Sign In to Co-Owner Portal</button>
+        </form>
+        <div>
+          <button type="button" class="aux-link tab-btn-link" data-tab="reset" data-testid="tab-owner-reset">Forgot password? Reset via SMS</button>
+        </div>
+      </div>
+      <div class="panel" id="panel-guest" data-testid="superapp-guest-login-panel">
+        <form id="form-guest-login">
+          <label for="guest-pnr">Reservation Confirmation (PNR)</label>
+          <input id="guest-pnr" name="pnr" type="text" placeholder="Reservation PNR" required />
+          <label for="guest-last">Guest Last Name</label>
+          <input id="guest-last" name="lastName" type="text" placeholder="Last Name" required />
+          <button class="submit" type="submit">Access Stay &amp; Digital Key</button>
+        </form>
+      </div>
+      <div class="panel" id="panel-reset" data-testid="superapp-owner-reset-panel">
+        <form id="form-owner-reset">
+          <label for="reset-phone">Registered Mobile Phone Number</label>
+          <input id="reset-phone" name="phoneNumber" type="tel" placeholder="+90 5XX XXX XX XX" required />
+          <button class="submit" type="submit">Send Temporary Password via SMS</button>
+        </form>
+        <p class="hint">If the phone number matches your registered Devremülk co-owner profile, a temporary password will be sent via SMS.</p>
+        <div>
+          <button type="button" class="aux-link tab-btn-link" data-tab="owner">Back to Co-Owner Sign In</button>
+        </div>
+      </div>
+      <div id="auth-msg" class="msg"></div>`
+      }
     </div>
-    <div class="panel active" id="panel-owner" data-testid="superapp-owner-login-panel">
-      <form id="form-owner-login">
-        <label for="owner-id">Email, TCKN, or Owner ID</label>
-        <input id="owner-id" name="identifier" type="text" placeholder="Owner ID or email" required />
-        <label for="owner-pw">Password</label>
-        <input id="owner-pw" name="password" type="password" required autocomplete="current-password" />
-        <button class="submit" type="submit">Sign In to Devremülk Portal</button>
-      </form>
-    </div>
-    <div class="panel" id="panel-guest" data-testid="superapp-guest-login-panel">
-      <form id="form-guest-login">
-        <label for="guest-pnr">Reservation PNR</label>
-        <input id="guest-pnr" name="pnr" type="text" placeholder="Reservation PNR" required />
-        <label for="guest-last">Guest Last Name</label>
-        <input id="guest-last" name="lastName" type="text" placeholder="Last Name" required />
-        <button class="submit" type="submit">Access Stay & Digital Key</button>
-      </form>
-    </div>
-    <div class="panel" id="panel-reset" data-testid="superapp-owner-reset-panel">
-      <form id="form-owner-reset">
-        <label for="reset-phone">Registered Mobile Phone Number</label>
-        <input id="reset-phone" name="phoneNumber" type="tel" placeholder="+90 5XX XXX XX XX" required />
-        <button class="submit" type="submit">Send Temporary Password via SMS</button>
-      </form>
-      <p class="hint">If the phone number matches your registered Devremülk co-owner profile, a one-time temporary password will be dispatched via SMS. You will be asked to choose a new password on your first sign-in.</p>
-    </div>
-    <div id="auth-msg" class="msg"></div>`
-    }
   </div>
   <script>
     (function () {
@@ -5119,12 +5069,11 @@ export function createGuestOwnerSuperAppServer(
         msgEl.textContent = text;
         msgEl.className = 'msg ' + (ok ? 'ok' : 'err');
       }
-      document.querySelectorAll('.tab-btn').forEach(function (btn) {
+      document.querySelectorAll('.tab-btn, .tab-btn-link').forEach(function (btn) {
         btn.addEventListener('click', function () {
           var target = btn.getAttribute('data-tab');
-          document.querySelectorAll('.tab-btn').forEach(function (b) { b.classList.remove('active'); });
+          document.querySelectorAll('.tab-btn').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-tab') === target); });
           document.querySelectorAll('.panel').forEach(function (p) { p.classList.remove('active'); });
-          btn.classList.add('active');
           var panel = document.getElementById('panel-' + target);
           if (panel) panel.classList.add('active');
           if (msgEl) msgEl.className = 'msg';
@@ -5207,7 +5156,7 @@ export function createGuestOwnerSuperAppServer(
         return;
       }
 
-      // 9. Server-Rendered HTML Workstations (GET /, /guest, /thermal-spa, /folio-checkout, /owner-portal, /rci-exchange, /general-assembly)
+      // 9. Server-Rendered HTML Workstations (GET /, /guest, /thermal-spa, /folio-checkout, /owner-portal, /rci-exchange, /rci, /general-assembly, /genel-kurul)
       if (
         req.method === 'GET' &&
         (pathname === '/' ||
@@ -5216,7 +5165,9 @@ export function createGuestOwnerSuperAppServer(
           pathname === '/folio-checkout' ||
           pathname === '/owner-portal' ||
           pathname === '/rci-exchange' ||
-          pathname === '/general-assembly')
+          pathname === '/rci' ||
+          pathname === '/general-assembly' ||
+          pathname === '/genel-kurul')
       ) {
         if (!staffAuthValid && !guestTokenCheck.valid && !ownerTokenCheck.valid) {
           res.writeHead(302, {
@@ -5242,7 +5193,11 @@ export function createGuestOwnerSuperAppServer(
 
         if (
           sessionRole === 'guest' &&
-          (pathname === '/owner-portal' || pathname === '/rci-exchange' || pathname === '/general-assembly')
+          (pathname === '/owner-portal' ||
+            pathname === '/rci-exchange' ||
+            pathname === '/rci' ||
+            pathname === '/general-assembly' ||
+            pathname === '/genel-kurul')
         ) {
           res.writeHead(302, {
             Location: '/guest',

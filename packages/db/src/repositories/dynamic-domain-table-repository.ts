@@ -1334,6 +1334,21 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
       { column: 'loan_item_barcode', label: 'Item Barcode', type: 'text', required: true },
     ],
   },
+  hk_room_cleaning_task: {
+    key: 'hk_room_cleaning_task',
+    tableName: 'hk_room_cleaning_task',
+    pkColumn: 'hk_task_id',
+    orderByColumn: 'queued_at',
+    fkPreset: 'HK_DEMIRBAS',
+    fields: [
+      { column: 'business_date', label: 'Business Date', type: 'date', required: true },
+      { column: 'task_type', label: 'Task Type', type: 'select', required: true, defaultValue: 'DEPARTURE_CLEAN', options: ['DEPARTURE_CLEAN', 'STAYOVER_REFRESH', 'DEEP_CLEAN', 'TURNDOWN', 'VIP_PREP'] },
+      { column: 'effort_credits', label: 'Effort Credits', type: 'number', required: true, defaultValue: '1.0' },
+      { column: 'queue_position_order', label: 'Priority Order', type: 'number', required: true, defaultValue: '1' },
+      { column: 'task_status', label: 'Status', type: 'select', required: true, defaultValue: 'QUEUED', options: ['QUEUED', 'CLEAN_STARTED', 'CLEAN_DONE', 'INSPECTED', 'FAILED_RECLEAN'] },
+      { column: 'notes', label: 'Notes', type: 'text' },
+    ],
+  },
   cmms_ptw_fleet_and_grounds_log: {
     key: 'cmms_ptw_fleet_and_grounds_log',
     tableName: 'cmms_ptw_fleet_and_grounds_log',

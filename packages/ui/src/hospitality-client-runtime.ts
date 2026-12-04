@@ -552,10 +552,10 @@ export function getHospitalityInteractiveClientScript(
       : (resId || '—');
 
     var bodyHtml = [
-      '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;background:#0B1626;border:1px solid #213B5E;border-radius:6px;margin-bottom:14px;">',
-      '  <div><div style="font-size:11px;color:#7F92AD;">ROOM / UNIT</div><div style="font-size:16px;font-weight:600;color:#E6EDF7;">' + roomNumber + '</div></div>',
-      '  <div><div style="font-size:11px;color:#7F92AD;">GUEST / PNR</div><div style="font-size:13.5px;font-weight:600;color:#E6EDF7;">' + guestDisplay + '</div></div>',
-      '  <div><span style="padding:4px 8px;border-radius:4px;background:#142F2B;border:1px solid #2A6B58;color:#76D1AE;font-size:11px;font-weight:600;">' + foStatus + ' × ' + hkStatus + '</span></div>',
+      '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;background:var(--surface-2, #F7F5F0);border:1px solid var(--border-subtle, #E6E0D5);border-radius:6px;margin-bottom:14px;">',
+      '  <div><div style="font-size:11px;color:var(--text-muted, #6B655D);">ROOM / UNIT</div><div style="font-size:16px;font-weight:600;color:var(--text-primary, #1C1A17);">' + roomNumber + '</div></div>',
+      '  <div><div style="font-size:11px;color:var(--text-muted, #6B655D);">GUEST / PNR</div><div style="font-size:13.5px;font-weight:600;color:var(--text-primary, #1C1A17);">' + guestDisplay + '</div></div>',
+      '  <div><span style="padding:4px 8px;border-radius:4px;background:#EBF5F0;border:1px solid #1E4D45;color:#1E4D45;font-size:11px;font-weight:600;">' + foStatus + ' × ' + hkStatus + '</span></div>',
       '</div>',
       '<div class="panoptesh-modal-field">',
       '  <label>Housekeeping Status (OPS-01)</label>',
@@ -810,19 +810,19 @@ export function getHospitalityInteractiveClientScript(
     ];
     var rowsHtml = shortcuts.map(function(s) {
       var actionCell = s.target && s.target.indexOf('/?') === 0
-        ? '<a href="' + s.target + '" style="color:#5B8BD0;text-decoration:none;font-weight:600;">' + s.label + ' →</a>'
-        : '<span style="color:#E6EDF7;font-weight:600;">' + s.label + '</span>';
-      return '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 10px;border-bottom:1px solid #182D4A;">' +
+        ? '<a href="' + s.target + '" style="color:var(--accent-primary, #1E4D45);text-decoration:none;font-weight:600;">' + s.label + ' →</a>'
+        : '<span style="color:var(--text-primary, #1C1A17);font-weight:600;">' + s.label + '</span>';
+      return '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 10px;border-bottom:1px solid var(--border-hairline, #E6E0D5);">' +
         '<div style="display:flex;align-items:center;gap:10px;">' +
-          '<kbd style="display:inline-block;min-width:44px;text-align:center;padding:2px 6px;border-radius:4px;background:#14263F;border:1px solid #2E4F7A;color:#E6EDF7;font-size:11px;font-family:ui-monospace,monospace;">' + s.key + '</kbd>' +
-          '<div>' + actionCell + '<div style="font-size:11px;color:#7F92AD;">' + s.desc + '</div></div>' +
+          '<kbd style="display:inline-block;min-width:44px;text-align:center;padding:2px 6px;border-radius:4px;background:var(--surface-2, #F7F5F0);border:1px solid var(--border-subtle, #D6CFC2);color:var(--text-primary, #1C1A17);font-size:11px;font-family:ui-monospace,monospace;">' + s.key + '</kbd>' +
+          '<div>' + actionCell + '<div style="font-size:11px;color:var(--text-muted, #6B655D);">' + s.desc + '</div></div>' +
         '</div>' +
       '</div>';
     }).join('');
     openModal({
       title: 'ERP Portal Keyboard Shortcuts (F1–F12)',
       subtitle: 'Direct function-key navigation across core hospitality workstations',
-      bodyHtml: '<div data-testid="shortcuts-help-drawer" style="border:1px solid #213B5E;border-radius:6px;background:#0B1626;overflow:hidden;">' + rowsHtml + '</div>'
+      bodyHtml: '<div data-testid="shortcuts-help-drawer" style="border:1px solid var(--border-subtle, #E6E0D5);border-radius:6px;background:var(--surface-1, #FFFFFF);overflow:hidden;">' + rowsHtml + '</div>'
     });
   }
 
@@ -2429,9 +2429,9 @@ export function getHospitalityInteractiveClientScript(
       '      </select>',
       '    </div>',
       '  </div>',
-      '  <div id="panoptesh-ltb-quote-panel" data-testid="ltb-quote-breakdown" style="display:none;margin:12px 0;padding:12px;border-radius:8px;background:#071324;border:1px solid #1E4D6B;"></div>',
-      '  <div id="panoptesh-ltb-guest-section" data-testid="ltb-guest-portfolio-section" style="display:none;margin-top:12px;padding-top:12px;border-top:1px solid #213B5E;">',
-      '    <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#34D399;margin-bottom:8px;">Step 2 — Guest Portfolio &amp; KBS Identity Details</div>',
+      '  <div id="panoptesh-ltb-quote-panel" data-testid="ltb-quote-breakdown" style="display:none;margin:12px 0;padding:12px;border-radius:8px;background:var(--surface-2, #F7F5F0);border:1px solid var(--border-subtle, #E6E0D5);"></div>',
+      '  <div id="panoptesh-ltb-guest-section" data-testid="ltb-guest-portfolio-section" style="display:none;margin-top:12px;padding-top:12px;border-top:1px solid var(--border-hairline, #E6E0D5);">',
+      '    <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:var(--accent-primary, #1E4D45);margin-bottom:8px;">Step 2 — Guest Portfolio &amp; KBS Identity Details</div>',
       '    <div class="panoptesh-modal-grid">',
       '      <div class="panoptesh-modal-field">',
       '        <label>Guest First Name *</label>',
@@ -2615,18 +2615,18 @@ export function getHospitalityInteractiveClientScript(
             if (quotePanel) {
               quotePanel.innerHTML = [
                 '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">',
-                '  <span style="font-size:12px;font-weight:700;color:#7DD3FC;">LIVE PRICE QUOTE · ' + (rData.nights || 1) + ' NIGHT(S) · ' + boardVal + '</span>',
-                '  <span style="font-size:11px;padding:2px 8px;border-radius:99px;background:#064E3B;color:#6EE7B7;font-weight:600;">' + (rData.availableUnitCount || 0) + ' Units Available · Rec: #' + (rData.recommendedUnitId || '—') + '</span>',
+                '  <span style="font-size:12px;font-weight:700;color:var(--accent-primary, #1E4D45);">LIVE PRICE QUOTE · ' + (rData.nights || 1) + ' NIGHT(S) · ' + boardVal + '</span>',
+                '  <span style="font-size:11px;padding:2px 8px;border-radius:99px;background:#EBF5F0;border:1px solid #1E4D45;color:#1E4D45;font-weight:600;">' + (rData.availableUnitCount || 0) + ' Units Available · Rec: #' + (rData.recommendedUnitId || '—') + '</span>',
                 '</div>',
-                '<div style="display:grid;grid-template-columns:1fr auto;gap:4px 12px;font-size:12px;color:#CBD5E1;font-family:monospace;">',
+                '<div style="display:grid;grid-template-columns:1fr auto;gap:4px 12px;font-size:12px;color:var(--text-secondary, #4A453E);font-family:var(--font-mono, monospace);">',
                 '  <span>Nightly Base Rate (' + boardVal + ', ' + adultsNum + 'A):</span><span>' + (q.nightlyBaseRateTry || '—') + ' TRY / night</span>',
                 '  <span>Room &amp; Child Base Subtotal:</span><span>' + (q.grossTry || '—') + ' TRY</span>',
                 '  <span>Child Supplements:</span><span>' + (q.childSupplementTry || '0.00') + ' TRY</span>',
                 '  <span>Net Accommodation Base (Matrah):</span><span>' + (q.netMatrahTry || '—') + ' TRY</span>',
                 '  <span>Konaklama Vergisi (2%):</span><span>' + (q.konaklamaTax2PctTry || '—') + ' TRY</span>',
                 '  <span>KDV / VAT (10%):</span><span>' + (q.kdv10PctTry || '—') + ' TRY</span>',
-                '  <span style="font-weight:700;color:#F8FAFC;border-top:1px solid #334155;padding-top:6px;">GRAND TOTAL PAYABLE:</span>',
-                '  <span style="font-weight:700;font-size:14px;color:#34D399;border-top:1px solid #334155;padding-top:6px;">' + (q.totalPayableTry || '—') + ' TRY</span>',
+                '  <span style="font-weight:700;color:var(--text-primary, #1C1A17);border-top:1px solid var(--border-subtle, #E6E0D5);padding-top:6px;">GRAND TOTAL PAYABLE:</span>',
+                '  <span style="font-weight:700;font-size:14px;color:var(--accent-primary, #1E4D45);border-top:1px solid var(--border-subtle, #E6E0D5);padding-top:6px;">' + (q.totalPayableTry || '—') + ' TRY</span>',
                 '</div>'
               ].join('');
               quotePanel.style.display = 'block';
@@ -2883,7 +2883,7 @@ export function getHospitalityInteractiveClientScript(
       var primaryRevEls = document.querySelectorAll('[data-testid^="primary-live-revision-"], [data-testid="live-workbench-revision-badge"], [data-testid="live-state-revision-badge"]');
       if (primaryRevEls && typeof primaryRevEls.forEach === 'function' && nextRev) {
         primaryRevEls.forEach(function(el) {
-          el.textContent = 'Revision #' + nextRev;
+          el.textContent = 'Sync #' + nextRev;
           el.setAttribute('data-live-revision', String(nextRev));
         });
       }
@@ -3166,39 +3166,46 @@ export function getHospitalityInteractiveClientScript(
         }
         var statusPill = document.querySelector('#ble-key-status-pill, [data-testid="ble-key-status-pill"], .status-pill');
         if (statusPill) {
-          statusPill.textContent = 'UNLOCKED — KAPI AÇILDI (39.8°C)';
-          statusPill.style.background = '#142F2B';
-          statusPill.style.color = '#76D1AE';
+          statusPill.textContent = 'Unlocked — Door Open (39.8°C)';
+          statusPill.style.background = '#EBF5F0';
+          statusPill.style.color = '#1E4D45';
+          statusPill.style.borderColor = '#1E4D45';
         }
-        bleBtn.textContent = 'UNLOCKED — KAPI AÇILDI (39.8°C)';
+        bleBtn.textContent = 'Unlocked — Door Open (39.8°C)';
         toast('Kale Kilit BLE v5.2 Digital Key Active — Door Unlocked', unitNumber + ' (' + guestName + ') unlocked via BLE v5.2 proximity key.', 'success');
       });
       return;
     }
 
     // 3. SuperApp Book Family Bath Slot (:4103)
-    var bathBtn = target.closest('[data-testid^="book-slot-btn-"], [data-action="superapp-book-bath"], [data-action="book-bath-slot"]');
+    var bathBtn = target.closest('.book-bath-btn, [data-testid^="book-slot-btn-"], [data-action="superapp-book-bath"], [data-action="book-bath-slot"]');
     if (bathBtn) {
       ev.preventDefault();
       var bds = bathBtn.dataset || {};
-      var slotLabel = bds.suiteName || bds.bathName || bds.slotTime || bds.facilityName || bathBtn.getAttribute('data-testid') || 'Sultan Aile Banyosu #1';
+      var slotLabel = bds.suiteName || bds.bathName || bds.slotTime || bds.facilityName || bathBtn.getAttribute('data-testid') || 'Private Thermal Bath';
       postJson('/api/superapp/book-thermal-bath', {
         bathSuiteId: bds.bathSuiteId || bds.slotId || 'SLOT-BATH-10',
         suiteName: slotLabel,
         slotWindow: bds.slotWindow || bds.slotTime || '10:00 - 11:30',
-        guestName: bds.guestName || '',
-        roomNumber: bds.roomNumber || '',
+        guestName: bds.guestName || 'Guest',
+        roomNumber: bds.roomNumber || 'Unassigned',
         priceTry: bds.priceTry || bds.price || '0.00',
         guestsCount: parseInt(bds.guestsCount || '4', 10) || 4
       }).then(function(res) {
         var rData = (res && res.data) || {};
         if (!res || !res.ok || rData.ok === false) {
-          toast('Thermal Bath Reservation Failed', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
+          if (res && res.status === 409) {
+            bathBtn.textContent = 'Slot Already Booked (409 GiST Exclusion)';
+            toast('Thermal Slot Conflict (409)', (rData && (rData.message || rData.error)) || 'SLOT_ALREADY_BOOKED_GIST_EXCLUSION', 'error');
+          } else {
+            toast('Thermal Bath Reservation Failed', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
+          }
           return;
         }
         bathBtn.textContent = 'Reserved · 25m Turnaround (' + (rData.updatedFolioBalanceTry || '0.00') + ' TRY)';
-        bathBtn.style.background = '#142F2B';
-        bathBtn.style.color = '#76D1AE';
+        bathBtn.style.background = '#1E4D45';
+        bathBtn.style.borderColor = '#1E4D45';
+        bathBtn.style.color = '#FFFFFF';
         var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');
         if (balanceBadge && rData.updatedFolioBalanceTry) {
           balanceBadge.textContent = 'Balance: ' + rData.updatedFolioBalanceTry + ' TRY';
@@ -3221,8 +3228,8 @@ export function getHospitalityInteractiveClientScript(
       var methodEl = document.querySelector('#express-checkout-payment-method');
       postJson('/api/superapp/express-checkout', {
         reservationId: cds.reservationId || '',
-        roomNumber: cds.roomNumber || '',
-        guestName: cds.guestName || '',
+        roomNumber: cds.roomNumber || 'Unassigned',
+        guestName: cds.guestName || 'Guest',
         paymentMethod: (methodEl && methodEl.value) || cds.paymentMethod || 'SAVED_VCC_TOKEN',
         paymentToken: cds.paymentToken || (tokenEl && tokenEl.value) || '',
         requestEArsivInvoice: true
@@ -3237,8 +3244,9 @@ export function getHospitalityInteractiveClientScript(
         var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');
         if (balanceBadge) {
           balanceBadge.textContent = 'Balance: ' + remBal + ' TRY (PAID — e-Arşiv #' + docNo + ')';
-          balanceBadge.style.background = '#142F2B';
-          balanceBadge.style.color = '#76D1AE';
+          balanceBadge.style.background = '#EBF5F0';
+          balanceBadge.style.color = '#1E4D45';
+          balanceBadge.style.borderColor = '#1E4D45';
         }
         var totalValueEl = document.querySelector('[data-testid="folio-total-value"]');
         if (totalValueEl) {
@@ -3247,6 +3255,47 @@ export function getHospitalityInteractiveClientScript(
         checkoutBtn.textContent = 'Express Checkout & e-Arşiv Confirmed (' + remBal + ' TRY)';
         toast('Express Checkout Completed — e-Arşiv Invoice Ready', 'Folio balance settled (Balance: ' + remBal + ' TRY — e-Arşiv #' + docNo + ').', 'success');
       });
+      return;
+    }
+
+    // 4A. SuperApp Logout & Official PDF Download (:4103)
+    var superappLogoutBtn = target.closest('[data-testid="superapp-logout-btn"], [data-action="superapp-logout"]');
+    if (superappLogoutBtn) {
+      ev.preventDefault();
+      fetch('/api/superapp/auth/logout', { method: 'POST', credentials: 'same-origin' })
+        .finally(function() {
+          window.location.href = '/login';
+        });
+      return;
+    }
+
+    var superappPdfBtn = target.closest('[data-action="superapp-download-pdf"]');
+    if (superappPdfBtn) {
+      ev.preventDefault();
+      var pdsPdf = superappPdfBtn.dataset || {};
+      var saPdfType = pdsPdf.pdfType || 'GUEST_FOLIO';
+      var saPdfUrl = pdsPdf.href || '/api/superapp/documents/pdf?type=' + encodeURIComponent(saPdfType);
+      fetch(saPdfUrl)
+        .then(function(res) {
+          if (!res.ok) throw new Error('PDF download failed');
+          return res.blob();
+        })
+        .then(function(blob) {
+          var objectUrl = URL.createObjectURL(blob);
+          var link = document.createElement('a');
+          link.href = objectUrl;
+          link.download = 'panoptes-superapp-' + saPdfType.toLowerCase() + '.pdf';
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(function() {
+            URL.revokeObjectURL(objectUrl);
+          }, 1000);
+          toast('Official PDF 1.4 Downloaded', 'Generated ' + saPdfType + ' with Turkish glyph support.', 'success');
+        })
+        .catch(function() {
+          toast('PDF Download Failed', 'Could not generate document ' + saPdfType + '.', 'error');
+        });
       return;
     }
 
@@ -3879,9 +3928,9 @@ export function getHospitalityInteractiveClientScript(
           if (statusSpan) {
             statusSpan.textContent = nextStatusText;
             statusSpan.setAttribute('data-status', nextStatusText);
-            statusSpan.style.background = isVoidAction ? '#2C161D' : '#142F2B';
-            statusSpan.style.color = isVoidAction ? '#E68A8A' : '#76D1AE';
-            statusSpan.style.borderColor = isVoidAction ? '#C25050' : '#3E9C76';
+            statusSpan.style.background = isVoidAction ? '#FDF2F2' : '#EBF5F0';
+            statusSpan.style.color = isVoidAction ? '#9B2C2C' : '#1E4D45';
+            statusSpan.style.borderColor = isVoidAction ? '#D97777' : '#1E4D45';
           }
         }
         if (isVoidAction) {

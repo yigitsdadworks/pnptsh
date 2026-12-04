@@ -1091,12 +1091,11 @@ const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
     </header>
   );
 };
-const CanonicalScreenFooter: FC<{ departmentNumber: number; screenCode: string }> = ({ departmentNumber, screenCode }) => (
-  <footer className="screen-footer mt-4 pt-3 border-t border-slate-800 space-y-3">
-    <Dept01To04InteractiveWorkbench departmentNumber={departmentNumber} screenCode={screenCode} />
-    <PrimaryLiveDomainGrid screenCode={screenCode} />
-  </footer>
-);
+const CanonicalScreenFooter: FC<{ departmentNumber: number; screenCode: string }> = ({ departmentNumber, screenCode }) => {
+  void departmentNumber;
+  void screenCode;
+  return null;
+};
 
 
 // ============================================================================
@@ -1235,7 +1234,7 @@ export const Exec01AMorningFlashScreen: FC<Exec01AMorningFlashScreenProps> = (pr
           </thead>
           <tbody>
             {(() => {
-              const budgetRows = ((props.liveState?.pgTables?.['finance_department_budget_target'] ?? []) as readonly {
+              const budgetRows = (((liveObj['pgTables'] as Record<string, unknown> | undefined)?.['finance_department_budget_target'] ?? []) as readonly {
                 department_code?: string;
                 budget_daily_try?: string;
                 prior_year_try?: string;
@@ -2335,14 +2334,14 @@ export const Pms01CfgTopologyBuilderScreen: FC<{ liveState?: LiveScreenStateSnap
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-bold text-emerald-300">
-              Layer 1 — Facility Buildings / Sections (public.campus_building_block)
+              Layer 1 — Facility Buildings / Sections
             </h3>
             <p className="text-[11px] text-slate-400">
               Create top-level buildings or sections first (e.g. &quot;A Blok&quot;, &quot;Hotel&quot;, &quot;Thermal Villas&quot;). Rooms and flats are attached to these buildings in Layer 2.
             </p>
           </div>
           <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700">
-            ADMIN · POSTGRESQL LIVE
+            Facility Directory
           </span>
         </div>
 
@@ -2426,7 +2425,7 @@ export const Pms01CfgTopologyBuilderScreen: FC<{ liveState?: LiveScreenStateSnap
               {buildings.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-4 text-center text-slate-400">
-                    0 buildings in PostgreSQL <code>public.campus_building_block</code>. Add your first building above (e.g. &quot;A Blok&quot; or &quot;Hotel&quot;).
+                    No buildings configured yet. Add your first building above (e.g. &quot;A Blok&quot; or &quot;Hotel&quot;).
                   </td>
                 </tr>
               ) : (
@@ -2457,17 +2456,17 @@ export const Pms01CfgTopologyBuilderScreen: FC<{ liveState?: LiveScreenStateSnap
       {/* LAYER 2: PHYSICAL ROOMS / FLATS (public.physical_unit) */}
       <div className="bg-slate-800 p-4 rounded-lg border border-slate-700 space-y-4" data-testid="admin-facility-units-panel">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-bold text-sky-300">
-              Layer 2 — Rooms / Flats / Physical Units (public.physical_unit)
-            </h3>
-            <p className="text-[11px] text-slate-400">
-              Attach unique Room or Flat IDs (e.g. &quot;A101&quot;, &quot;H204&quot;) to any Layer 1 Building. Saved immediately to PostgreSQL and synced to Tape Chart &amp; Housekeeping.
-            </p>
-          </div>
-          <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-700">
-            FOREIGN KEY: block_id → campus_building_block
-          </span>
+            <div>
+              <h3 className="text-sm font-bold text-sky-300">
+                Layer 2 — Rooms / Flats / Physical Units
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Attach unique Room or Flat IDs (e.g. &quot;A101&quot;, &quot;H204&quot;) to any Layer 1 Building. Synced immediately to the Tape Chart &amp; Housekeeping boards.
+              </p>
+            </div>
+            <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-700">
+              Linked to Layer 1 Buildings
+            </span>
         </div>
 
         <form
@@ -2566,7 +2565,7 @@ export const Pms01CfgTopologyBuilderScreen: FC<{ liveState?: LiveScreenStateSnap
               {units.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-4 text-center text-slate-400">
-                    0 rooms/flats in PostgreSQL <code>public.physical_unit</code>. Add a room/flat above after creating a building.
+                    No rooms or flats configured yet. Add a room or flat above after creating a building.
                   </td>
                 </tr>
               ) : (
@@ -2600,7 +2599,7 @@ export const Pms01CfgTopologyBuilderScreen: FC<{ liveState?: LiveScreenStateSnap
       {/* UNIT CATEGORIES & LOCK-OFF DAG */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="bg-slate-800 p-4 rounded-lg border border-slate-700 space-y-3">
-          <h3 className="text-sm font-bold text-amber-300">Unit Categories (public.unit_category)</h3>
+          <h3 className="text-sm font-bold text-amber-300">Unit Categories</h3>
           <form
             method="POST"
             action="/api/admin/facility/categories"
@@ -2641,7 +2640,7 @@ export const Pms01CfgTopologyBuilderScreen: FC<{ liveState?: LiveScreenStateSnap
         </div>
 
         <div className="bg-slate-800 p-4 rounded-lg border border-slate-700 space-y-3">
-          <h3 className="text-sm font-bold text-purple-300">Lock-Off DAG Edges (public.lock_off_dag_edge)</h3>
+          <h3 className="text-sm font-bold text-purple-300">Lock-Off Adjoining Room Pairs</h3>
           <form
             method="POST"
             action="/api/admin/facility/lock-off"
@@ -2670,7 +2669,7 @@ export const Pms01CfgTopologyBuilderScreen: FC<{ liveState?: LiveScreenStateSnap
           </form>
           <div className="text-xs space-y-1">
             {lockOffEdges.length === 0 ? (
-              <div className="text-slate-400 py-2">0 lock-off edges in PostgreSQL.</div>
+              <div className="text-slate-400 py-2">No lock-off adjoining pairs configured yet.</div>
             ) : (
               lockOffEdges.map((edge) => (
                 <div key={`${edge.parent_unit_id}-${edge.child_unit_id}`} className="flex justify-between py-1 border-b border-slate-700/60 font-mono">
@@ -2687,7 +2686,7 @@ export const Pms01CfgTopologyBuilderScreen: FC<{ liveState?: LiveScreenStateSnap
       <div className="bg-slate-800 p-4 rounded-lg border border-slate-700 space-y-3" data-testid="property-profile-settings-panel">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-bold text-amber-300">Hotel Property Profile &amp; Operational Policies (public.resort_tenant_campus)</h3>
+            <h3 className="text-sm font-bold text-amber-300">Hotel Property Profile &amp; Operational Policies</h3>
             <p className="text-[11px] text-slate-400">
               Printed on guest folio statements and used for default check-in/check-out policies and timezone.
             </p>
@@ -2711,7 +2710,7 @@ export const Pms01CfgTopologyBuilderScreen: FC<{ liveState?: LiveScreenStateSnap
           <input name="defaultCheckinTime" defaultValue={liveState?.propertyProfile?.default_checkin_time ?? '14:00:00'} placeholder="Check-In (14:00:00)" className="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 font-mono text-slate-100" />
           <input name="defaultCheckoutTime" defaultValue={liveState?.propertyProfile?.default_checkout_time ?? '12:00:00'} placeholder="Check-Out (12:00:00)" className="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 font-mono text-slate-100" />
           <button type="submit" className="sm:col-span-4 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold px-3 py-1.5">
-            Save Property Profile to PostgreSQL
+            Save Property Profile
           </button>
         </form>
       </div>
@@ -2719,19 +2718,19 @@ export const Pms01CfgTopologyBuilderScreen: FC<{ liveState?: LiveScreenStateSnap
       {/* ADMIN STAFF IAM & RBAC DIRECTORY (public.iam_staff_user) */}
       <LiveStaffAdminPanel liveState={liveState} />
 
-      {/* EXTERNAL PARTNER CREDENTIAL VAULT (public.system_integration_credential) */}
+      {/* EXTERNAL PARTNER CREDENTIAL VAULT */}
       <LivePgDomainTable
         tableKey="system_integration_credential"
         liveState={liveState}
-        title="External Integration Credentials Vault (KBS, GIB, VPOS, OTA, SMS)"
-        subtitle="Per-tenant partner endpoints and account IDs stored in public.system_integration_credential (ready for live wire cutover)."
+        title="External Integration Credentials Vault (KBS, GİB, VPOS, OTA, SMS)"
+        subtitle="Per-tenant partner endpoints and account IDs configured for live property cutover."
       />
 
-      {/* GUEST MESSAGE TEMPLATES (public.guest_message_template) */}
+      {/* GUEST MESSAGE TEMPLATES */}
       <LivePgDomainTable
         tableKey="guest_message_template"
         liveState={liveState}
-        title="Guest Email & SMS Message Templates (public.guest_message_template)"
+        title="Guest Email & SMS Message Templates"
         subtitle="Editable multi-language confirmation, pre-arrival, cancellation, and folio receipt templates."
       />
 
@@ -2739,74 +2738,74 @@ export const Pms01CfgTopologyBuilderScreen: FC<{ liveState?: LiveScreenStateSnap
       <LivePgDomainTable
         tableKey="fx_daily_exchange_rate"
         liveState={liveState}
-        title="Daily FX Exchange Rates (public.fx_daily_exchange_rate)"
+        title="Daily FX Exchange Rates"
         subtitle="TCMB / Hotel desk TRY↔EUR/USD/GBP rates for foreign-currency stays & settlements."
       />
       <LivePgDomainTable
         tableKey="rms_board_basis_supplement"
         liveState={liveState}
-        title="Board Basis / Meal Plan Supplements (public.rms_board_basis_supplement)"
+        title="Board Basis / Meal Plan Supplements"
         subtitle="Per-adult & per-child nightly meal supplements (RO, BB, HB, FB, AI) applied automatically during Look-to-Book."
       />
       <LivePgDomainTable
         tableKey="hoa_assembly_agenda_item"
         liveState={liveState}
-        title="HOA General Assembly Agenda Items (public.hoa_assembly_agenda_item)"
-        subtitle="Published Law 634 KMK General Assembly resolutions rendered live on the Co-Owner SuperApp (:4103)."
+        title="HOA General Assembly Agenda Items"
+        subtitle="Published Law 634 KMK General Assembly resolutions synced live to the Co-Owner SuperApp."
       />
       <LivePgDomainTable
         tableKey="statutory_tax_rate_schedule"
         liveState={liveState}
-        title="Statutory Tax Rate Schedule (public.statutory_tax_rate_schedule)"
-        subtitle="Live KDV & Konaklama Vergisi rates read dynamically by Folio posting (zero hardcoded tax rates)."
+        title="Statutory Tax Rate Schedule"
+        subtitle="Live KDV & Konaklama Vergisi rates read dynamically by Folio posting."
       />
       <LivePgDomainTable
         tableKey="payment_card_preauth"
         liveState={liveState}
-        title="Payment Card Pre-Authorizations (public.payment_card_preauth)"
+        title="Payment Card Pre-Authorizations"
         subtitle="Card pre-auth holds & deposit guarantees ready for live VPOS cutover."
       />
       <LivePgDomainTable
         tableKey="cancellation_deposit_policy"
         liveState={liveState}
-        title="Cancellation & Deposit Policies (public.cancellation_deposit_policy)"
+        title="Cancellation & Deposit Policies"
         subtitle="Auto-evaluated when cancelling a reservation (free-cancel window + late-cancel penalty)."
       />
       <LivePgDomainTable
         tableKey="guest_document_attachment"
         liveState={liveState}
-        title="Guest Document & Reg-Card Attachments (public.guest_document_attachment)"
+        title="Guest Document & Reg-Card Attachments"
         subtitle="Passport/TCKN scan & signed registration card storage metadata."
       />
       <LivePgDomainTable
         tableKey="rms_child_age_bracket"
         liveState={liveState}
-        title="Child Age Pricing Brackets (public.rms_child_age_bracket)"
+        title="Child Age Pricing Brackets"
         subtitle="Configurable child age month bands & discount percentages read dynamically by Look-to-Book & Express Check-In."
       />
       <LivePgDomainTable
         tableKey="spa_bath_slot_schedule"
         liveState={liveState}
-        title="Spa & Private Thermal Bath Slot Schedule (public.spa_bath_slot_schedule)"
-        subtitle="Bookable spa/bath time windows & prices served live to Guest SuperApp (:4103)."
+        title="Spa & Private Thermal Bath Slot Schedule"
+        subtitle="Bookable spa/bath time windows & prices served live to the Guest App."
       />
       <LivePgDomainTable
         tableKey="pos_dining_table"
         liveState={liveState}
-        title="POS Restaurant & Bar Dining Tables (public.pos_dining_table)"
-        subtitle="Live dining tables hydrated directly into Touch POS (:4101)."
+        title="POS Restaurant & Bar Dining Tables"
+        subtitle="Live dining tables hydrated directly into Touch POS."
       />
       <LivePgDomainTable
         tableKey="pos_menu_plu_item"
         liveState={liveState}
-        title="POS Menu PLU Items & Prices (public.pos_menu_plu_item)"
-        subtitle="Live F&B menu catalog & KDS station routing hydrated directly into Touch POS (:4101)."
+        title="POS Menu PLU Items & Prices"
+        subtitle="Live F&B menu catalog & KDS station routing hydrated directly into Touch POS."
       />
 
-      {/* TAMPER-EVIDENT AUDIT TRAIL (public.audit_trail_events) & MESSAGE OUTBOX */}
+      {/* AUDIT TRAIL & MESSAGE OUTBOX */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="bg-slate-800 p-4 rounded-lg border border-slate-700 space-y-2" data-testid="live-audit-trail-panel">
-          <h3 className="text-sm font-bold text-cyan-300">Tamper-Evident Audit Trail (public.audit_trail_events)</h3>
+          <h3 className="text-sm font-bold text-cyan-300">Tamper-Evident Audit Trail</h3>
           <div className="overflow-x-auto max-h-64">
             <table className="w-full text-left text-[11px] font-mono">
               <thead className="text-slate-400 border-b border-slate-700">
@@ -2830,7 +2829,7 @@ export const Pms01CfgTopologyBuilderScreen: FC<{ liveState?: LiveScreenStateSnap
         </div>
 
         <div className="bg-slate-800 p-4 rounded-lg border border-slate-700 space-y-2" data-testid="live-message-outbox-panel">
-          <h3 className="text-sm font-bold text-emerald-300">Rendered Guest Message Outbox (public.outbound_iys_message_dispatch_log)</h3>
+          <h3 className="text-sm font-bold text-emerald-300">Rendered Guest Message Outbox</h3>
           <div className="overflow-x-auto max-h-64">
             <table className="w-full text-left text-[11px] font-mono">
               <thead className="text-slate-400 border-b border-slate-700">
@@ -4356,71 +4355,62 @@ export function renderLiveDept01To04OperationalSection(
   screenCode: string,
   deptPrefix: string,
   liveState?: PortalLiveStateViewModel,
-): VNode {
-  const { revision, businessDate, reservations, rooms, folios, outboxQueue } =
+): VNode | null {
+  const { revision, businessDate, reservations, rooms } =
     extractDept01To04LiveState(liveState);
 
   const normDept = deptPrefix.toUpperCase();
+  const normScreen = (screenCode ?? '').trim().toUpperCase();
 
-  // Dept 01: Executive & Maker-Checker Governance
+  // Dept 01: EXEC-03 owns its Maker-Checker inbox + real maker_checker_approval_proposal table;
+  // do not stamp duplicate reservation/folio audit rows onto EXEC-03 or sibling EXEC screens.
   if (normDept === 'EXEC' || normDept === 'DEPT-01' || normDept === '01') {
-    const liveGovRows = [
-      ...outboxQueue.map((o) => ({
-        id: o.eventId,
-        category: o.eventType,
-        subject: `${o.channel} (${o.eventId})`,
-        detail: o.summary,
-        status: o.status,
-      })),
-      ...folios.map((f) => ({
-        id: f.folioId,
-        category: 'FOLIO_AUDIT',
-        subject: `${f.holderName} (${f.folioId})`,
-        detail: `Balance: ${f.balanceFormatted}`,
-        status: f.status,
-      })),
-      ...reservations.map((r) => ({
-        id: r.reservationId,
-        category: 'RESERVATION_AUDIT',
-        subject: `${r.guestName} (PNR: ${r.pnr})`,
-        detail: `Room: ${r.roomAssignment} | ${r.checkInDate} → ${r.checkOutDate}`,
-        status: r.status,
-      })),
-    ];
+    return null;
+  }
+
+  // Dept 02: Revenue Management, BAR Matrix & Lock-Off Yield — strictly on PMS-12 / RMS-03
+  if (normDept === 'RMS' || normDept === 'DEPT-02' || normDept === '02') {
+    if (normScreen !== 'PMS-12' && normScreen !== 'RMS-03') {
+      return null;
+    }
+    const allRooms = [...rooms];
+    const occupiedCount = allRooms.filter((r) => r.foStatus !== 'VACANT').length;
+    const availableCount = allRooms.filter((r) => r.foStatus === 'VACANT').length;
 
     return (
       <section
-        data-testid="dept01-live-governance-grid"
+        data-testid="dept02-live-rms-rate-grid"
         data-screen-code={screenCode}
         data-live-revision={revision}
         data-live-bizdate={businessDate}
-        className="mt-4 p-4 bg-slate-900 rounded-lg border border-slate-700 space-y-3 text-xs"
+        className="mt-4 p-4 rounded-lg space-y-3 text-xs"
+        style="background:var(--surface-1);border:1px solid var(--border-hairline);"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2" style="border-bottom:1px solid var(--border-hairline);">
           <div>
-            <h3 className="text-sm font-bold text-slate-100">
-              Dept 01 Live Maker-Checker &amp; Executive Audit Queue ({screenCode})
+            <h3 className="text-sm font-bold" style="color:var(--text-primary);">
+              Dynamic BAR Hurdle &amp; Lock-Off Parent/Child Yield Matrix
             </h3>
-            <p className="text-[11px] text-slate-400 font-mono">
-              Live Revision #{revision} | Business Date: {businessDate} | Reservations: {reservations.length} | Folios: {folios.length} | Outbox: {outboxQueue.length}
+            <p className="text-[11px]" style="color:var(--text-secondary);">
+              Occupied Units: {occupiedCount} · Available Units: {availableCount} · Parent Composite (2+1) vs. Child Split (1+1 + 1+0)
             </p>
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
-              data-action="maker-checker-approve"
-              data-proposal-id={liveGovRows[0]?.id ?? ''}
-              className="px-2.5 py-1 btn btn-primary text-slate-100 rounded font-mono text-[11px]"
+              data-action="publish-bar-hurdle"
+              data-rpc-router="rmsRateGrid"
+              data-rpc-procedure="publishDynamicBarHurdle"
+              className="neon-row-btn neon-row-btn--accent"
             >
-              Approve Proposal
+              Publish BAR Hurdle
             </button>
             <button
               type="button"
-              data-action="download-pdf-invoice"
-              data-pdf-url="/documents/pdf-download?type=RMS_RATE_AUDIT"
-              className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
+              data-action="toggle-cta-ctd-restriction"
+              className="neon-row-btn"
             >
-              Download Executive Audit PDF
+              Toggle CTA/CTD
             </button>
           </div>
         </div>
@@ -4429,43 +4419,72 @@ export function renderLiveDept01To04OperationalSection(
           <table className="neon-table">
             <thead>
               <tr>
-                <th>Reference</th>
-                <th>Category</th>
-                <th>Subject</th>
-                <th>Details</th>
-                <th>Status</th>
-                <th style="text-align:right;">Actions</th>
+                <th>Unit / Room</th>
+                <th>Topology &amp; Status</th>
+                <th style="text-align:right;">BAR / Hurdle Rate</th>
+                <th style="text-align:right;">Parent (2+1)</th>
+                <th style="text-align:right;">Child Split</th>
+                <th style="text-align:center;">Restriction</th>
+                <th style="text-align:right;">Yield Controls</th>
               </tr>
             </thead>
             <tbody>
-              {liveGovRows.map((row) => (
-                <tr key={row.id} data-testid={`dept01-gov-row-${row.id}`} data-record-id={row.id}>
-                  <td className="font-mono" title={row.id}>{formatDisplayRef(row.id)}</td>
-                  <td>{humanizeEnum(row.category)}</td>
-                  <td>{formatDisplayRef(row.subject)}</td>
-                  <td style="color:var(--text-secondary);">{formatDisplayRef(row.detail)}</td>
+              {allRooms.map((rm) => (
+                <tr key={rm.unitCode} data-testid={`dept02-rms-room-${rm.unitCode}`}>
+                  <td className="font-mono font-bold">{rm.unitCode}</td>
                   <td>
-                    <span style="padding:2px 8px;border-radius:9999px;font-size:11.5px;font-weight:500;background:var(--status-ok-bg);color:var(--status-ok-text);">
-                      {humanizeEnum(row.status)}
+                    {rm.unitType}{' '}
+                    <span style="color:var(--text-muted);font-size:11px;">
+                      ({humanizeEnum(rm.foStatus)} · {humanizeEnum(rm.hkCondition)})
                     </span>
+                  </td>
+                  <td className="font-mono" style="text-align:right;">{rm.barRateTry} / {rm.hurdleRateTry}</td>
+                  <td className="font-mono" style="text-align:right;">{rm.parentCompositeRateTry}</td>
+                  <td className="font-mono" style="text-align:right;">{rm.childSplitRateTry}</td>
+                  <td style="text-align:center;">
+                    <span className="neon-badge neon-badge--muted">{humanizeEnum(rm.restriction)}</span>
                   </td>
                   <td style="text-align:right;white-space:nowrap;">
                     <div style="display:inline-flex;align-items:center;gap:6px;">
                       <button
                         type="button"
-                        data-action="maker-checker-approve"
-                        data-proposal-id={row.id}
+                        data-action="publish-bar-hurdle"
+                        data-unit-code={rm.unitCode}
                         className="neon-row-btn neon-row-btn--accent"
                       >
-                        ✓ Approve
+                        Publish BAR
                       </button>
                       <button
                         type="button"
-                        data-action="download-pdf-invoice"
-                        data-pdf-url="/documents/pdf-download?type=RMS_RATE_AUDIT"
+                        data-action="toggle-cta-ctd-restriction"
+                        data-unit-code={rm.unitCode}
                         className="neon-row-btn"
                       >
-                        ↓ PDF
+                        Toggle CTA/CTD
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {reservations.map((res) => (
+                <tr key={res.reservationId} data-testid={`dept02-rms-res-${res.reservationId}`}>
+                  <td className="font-mono font-bold">{res.roomAssignment}</td>
+                  <td>
+                    {res.guestName} ({formatDisplayRef(res.reservationId)}) — {res.checkInDate} → {res.checkOutDate}
+                  </td>
+                  <td className="font-mono" style="text-align:right;">{res.contractBaseRateTry}</td>
+                  <td className="font-mono" style="text-align:right;">{res.contractBaseRateTry || '—'}</td>
+                  <td style="text-align:right;">{res.roomCategory || '—'}</td>
+                  <td style="text-align:center;">
+                    <span className="neon-badge neon-badge--ok">{humanizeEnum(res.status)}</span>
+                  </td>
+                  <td style="text-align:right;white-space:nowrap;">
+                    <div style="display:inline-flex;align-items:center;gap:6px;">
+                      <button type="button" data-action="publish-bar-hurdle" className="neon-row-btn neon-row-btn--accent">
+                        Publish BAR
+                      </button>
+                      <button type="button" data-action="toggle-cta-ctd-restriction" className="neon-row-btn">
+                        Toggle CTA/CTD
                       </button>
                     </div>
                   </td>
@@ -4478,138 +4497,11 @@ export function renderLiveDept01To04OperationalSection(
     );
   }
 
-  // Dept 02: Revenue Management, BAR Matrix & Lock-Off Yield
-  if (normDept === 'RMS' || normDept === 'DEPT-02' || normDept === '02') {
-    const allRooms = [...rooms];
-    const occupiedCount = allRooms.filter((r) => r.foStatus !== 'VACANT').length;
-    const availableCount = allRooms.filter((r) => r.foStatus === 'VACANT').length;
-
-    return (
-      <section
-        data-testid="dept02-live-rms-rate-grid"
-        data-screen-code={screenCode}
-        data-live-revision={revision}
-        data-live-bizdate={businessDate}
-        className="mt-4 p-4 bg-slate-900 rounded-lg border border-slate-700 space-y-3 text-xs"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
-          <div>
-            <h3 className="text-sm font-bold text-slate-100">
-              Dept 02 Live Dynamic BAR Hurdle &amp; Lock-Off Parent/Child Yield Matrix ({screenCode})
-            </h3>
-            <p className="text-[11px] text-slate-400 font-mono">
-              Occupied Count: {occupiedCount} | Available Units: {availableCount} | Parent Composite (2+1) vs Child Split (1+1 + 1+0) Hurdle Comparison
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              data-action="publish-bar-hurdle"
-              data-rpc-router="rmsRateGrid"
-              data-rpc-procedure="publishDynamicBarHurdle"
-              className="px-2.5 py-1 btn btn-primary text-slate-100 rounded font-mono text-[11px]"
-            >
-              Publish BAR Hurdle
-            </button>
-            <button
-              type="button"
-              data-action="toggle-cta-ctd-restriction"
-              className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
-            >
-              Toggle CTA/CTD Restriction
-            </button>
-          </div>
-        </div>
-
-        <div className="overflow-x-auto rounded border border-slate-800">
-          <table className="w-full text-left font-mono text-[11px] bg-slate-950">
-            <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
-              <tr>
-                <th className="p-2">Unit / Room</th>
-                <th className="p-2">Topology &amp; Status</th>
-                <th className="p-2 text-right">BAR / Hurdle Rate</th>
-                <th className="p-2 text-right">Parent Composite (2+1)</th>
-                <th className="p-2 text-right">Child Split (1+1 + 1+0)</th>
-                <th className="p-2 text-center">Restriction</th>
-                <th className="p-2 text-right">Inline Yield Controls</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800 text-slate-300">
-              {allRooms.map((rm) => (
-                <tr key={rm.unitCode} data-testid={`dept02-rms-room-${rm.unitCode}`} className="hover:bg-slate-900/70">
-                  <td className="p-2 font-bold text-slate-100">{rm.unitCode}</td>
-                  <td className="p-2 font-sans text-slate-200">
-                    {rm.unitType} <span className="font-mono text-slate-400">({rm.foStatus} × {rm.hkCondition})</span>
-                  </td>
-                  <td className="p-2 text-right text-emerald-300">{rm.barRateTry} / {rm.hurdleRateTry}</td>
-                  <td className="p-2 text-right text-slate-200">{rm.parentCompositeRateTry}</td>
-                  <td className="p-2 text-right text-slate-200">{rm.childSplitRateTry}</td>
-                  <td className="p-2 text-center">
-                    <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
-                      {rm.restriction}
-                    </span>
-                  </td>
-                  <td className="p-2 text-right space-x-1.5">
-                    <button
-                      type="button"
-                      data-action="publish-bar-hurdle"
-                      data-unit-code={rm.unitCode}
-                      className="px-2 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
-                    >
-                      Publish BAR Hurdle
-                    </button>
-                    <button
-                      type="button"
-                      data-action="toggle-cta-ctd-restriction"
-                      data-unit-code={rm.unitCode}
-                      className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
-                    >
-                      Toggle CTA/CTD Restriction
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {reservations.map((res) => (
-                <tr key={res.reservationId} data-testid={`dept02-rms-res-${res.reservationId}`} className="hover:bg-slate-900/70">
-                  <td className="p-2 font-bold text-slate-100">{res.roomAssignment}</td>
-                  <td className="p-2 font-sans text-slate-200">
-                    {res.guestName} ({res.reservationId}) — {res.checkInDate} → {res.checkOutDate}
-                  </td>
-                  <td className="p-2 text-right text-emerald-300">{res.contractBaseRateTry}</td>
-                  <td className="p-2 text-right text-slate-200">{res.contractBaseRateTry || '—'}</td>
-                  <td className="p-2 text-right text-slate-200">{res.roomCategory || '—'}</td>
-                  <td className="p-2 text-center">
-                    <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                      {res.status}
-                    </span>
-                  </td>
-                  <td className="p-2 text-right space-x-1.5">
-                    <button
-                      type="button"
-                      data-action="publish-bar-hurdle"
-                      className="px-2 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
-                    >
-                      Publish BAR Hurdle
-                    </button>
-                    <button
-                      type="button"
-                      data-action="toggle-cta-ctd-restriction"
-                      className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
-                    >
-                      Toggle CTA/CTD Restriction
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    );
-  }
-
-  // Dept 03: Central Reservations, GDS/OTA & Child-Month Pricing
+  // Dept 03: Central Reservations, GDS/OTA & Child-Month Pricing — strictly PMS-02 / PMS-02-RES / CRS-*
   if (normDept === 'CRS' || normDept === 'DEPT-03' || normDept === '03') {
+    if (normScreen !== 'PMS-02' && normScreen !== 'PMS-02-RES' && !normScreen.startsWith('CRS-')) {
+      return null;
+    }
     const allCrsReservations = [...reservations];
 
     return (
@@ -4618,78 +4510,79 @@ export function renderLiveDept01To04OperationalSection(
         data-screen-code={screenCode}
         data-live-revision={revision}
         data-live-bizdate={businessDate}
-        className="mt-4 p-4 bg-slate-900 rounded-lg border border-slate-700 space-y-3 text-xs"
+        className="mt-4 p-4 rounded-lg space-y-3 text-xs"
+        style="background:var(--surface-1);border:1px solid var(--border-hairline);"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2" style="border-bottom:1px solid var(--border-hairline);">
           <div>
-            <h3 className="text-sm font-bold text-slate-100">
-              Dept 03 Live Central Reservation &amp; Child-Month Completed-Age Ledger ({screenCode})
+            <h3 className="text-sm font-bold" style="color:var(--text-primary);">
+              Central Reservation &amp; Child-Age Cohort Queue
             </h3>
-            <p className="text-[11px] text-slate-400 font-mono">
-              Active CRS Reservations: {allCrsReservations.length} | Contiguous Child Age Cohorts (0..215 Completed Months)
+            <p className="text-[11px]" style="color:var(--text-secondary);">
+              Active Reservations: {allCrsReservations.length} · Contiguous Child Age Cohorts (0–215 Completed Months)
             </p>
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
               data-action="open-guest-profile-modal"
-              className="px-2.5 py-1 btn btn-primary text-slate-100 rounded font-mono text-[11px]"
+              className="neon-row-btn neon-row-btn--accent"
             >
               Edit Profile &amp; Sharers
             </button>
             <button
               type="button"
               data-action="open-room-modal"
-              className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
+              className="neon-row-btn"
             >
-              Open Room Modal
+              Inspect Room
             </button>
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded border border-slate-800">
-          <table className="w-full text-left font-mono text-[11px] bg-slate-950">
-            <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+        <div className="neon-responsive-table-wrap" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);">
+          <table className="neon-table">
+            <thead>
               <tr>
-                <th className="p-2">PNR / Res ID</th>
-                <th className="p-2">Guest Name</th>
-                <th className="p-2">Check-In / Check-Out</th>
-                <th className="p-2">Room Assignment</th>
-                <th className="p-2">Child Completed-Month Cohort</th>
-                <th className="p-2">Status Badge</th>
-                <th className="p-2 text-right">Quick Actions</th>
+                <th>PNR / Reference</th>
+                <th>Guest Name</th>
+                <th>Stay Dates</th>
+                <th>Room Assignment</th>
+                <th>Child Age Cohort</th>
+                <th>Status</th>
+                <th style="text-align:right;">Quick Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800 text-slate-300">
+            <tbody>
               {allCrsReservations.map((res) => (
-                <tr key={res.reservationId} data-testid={`dept03-crs-row-${res.reservationId}`} className="hover:bg-slate-900/70">
-                  <td className="p-2 font-bold text-slate-100">{res.pnr} ({res.reservationId})</td>
-                  <td className="p-2 font-sans text-slate-100">{res.guestName}</td>
-                  <td className="p-2 text-slate-300">{res.checkInDate} → {res.checkOutDate}</td>
-                  <td className="p-2 text-slate-200">{res.roomAssignment} ({res.roomCategory})</td>
-                  <td className="p-2 text-emerald-300">{res.childCompletedMonths}</td>
-                  <td className="p-2">
-                    <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                      {res.status}
-                    </span>
+                <tr key={res.reservationId} data-testid={`dept03-crs-row-${res.reservationId}`}>
+                  <td className="font-mono font-bold">{res.pnr} ({formatDisplayRef(res.reservationId)})</td>
+                  <td>{res.guestName}</td>
+                  <td className="font-mono">{res.checkInDate} → {res.checkOutDate}</td>
+                  <td>{res.roomAssignment} ({res.roomCategory})</td>
+                  <td>{res.childCompletedMonths}</td>
+                  <td>
+                    <span className="neon-badge neon-badge--ok">{humanizeEnum(res.status)}</span>
                   </td>
-                  <td className="p-2 text-right space-x-1.5">
-                    <button
-                      type="button"
-                      data-action="open-guest-profile-modal"
-                      data-reservation-id={res.reservationId}
-                      className="px-2 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
-                    >
-                      Edit Profile &amp; Sharers
-                    </button>
-                    <button
-                      type="button"
-                      data-action="open-room-modal"
-                      data-unit-code={res.roomAssignment}
-                      className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
-                    >
-                      Open Room Modal
-                    </button>
+                  <td style="text-align:right;white-space:nowrap;">
+                    <div style="display:inline-flex;align-items:center;gap:6px;">
+                      <button
+                        type="button"
+                        data-action="open-guest-profile-modal"
+                        data-reservation-id={res.reservationId}
+                        className="neon-row-btn neon-row-btn--accent"
+                      >
+                        Edit Profile
+                      </button>
+                      <button
+                        type="button"
+                        data-action="open-room-modal"
+                        data-unit-code={res.roomAssignment}
+                        className="neon-row-btn"
+                      >
+                        Room
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -4700,7 +4593,10 @@ export function renderLiveDept01To04OperationalSection(
     );
   }
 
-  // Dept 04: B2B Tour Operators, Chained EB/SPO & Fiyat Kontrol Proforma Reconciliation
+  // Dept 04: B2B Tour Operators & Proforma Reconciliation — strictly PMS-14A / PMS-14 / PMS-14-SPO
+  if (normScreen !== 'PMS-14A' && normScreen !== 'PMS-14' && normScreen !== 'PMS-14-SPO') {
+    return null;
+  }
   const allB2bRows = [...reservations];
 
   return (
@@ -4709,15 +4605,16 @@ export function renderLiveDept01To04OperationalSection(
       data-screen-code={screenCode}
       data-live-revision={revision}
       data-live-bizdate={businessDate}
-      className="mt-4 p-4 bg-slate-900 rounded-lg border border-slate-700 space-y-3 text-xs"
+      className="mt-4 p-4 rounded-lg space-y-3 text-xs"
+      style="background:var(--surface-1);border:1px solid var(--border-hairline);"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2" style="border-bottom:1px solid var(--border-hairline);">
         <div>
-          <h3 className="text-sm font-bold text-slate-100">
-            Dept 04 Live B2B Agency Allotment &amp; Fiyat Kontrol Proforma Variance Reconciler ({screenCode})
+          <h3 className="text-sm font-bold" style="color:var(--text-primary);">
+            B2B Agency Allotment &amp; Proforma Variance Audit
           </h3>
-          <p className="text-[11px] text-slate-400 font-mono">
-            Agencies: ETS, TUI, Jolly, Coral | Chained EB1 × EB2 × SPO Net Calculation | 0.00 TRY — RECONCILED_ZERO_VARIANCE
+          <p className="text-[11px]" style="color:var(--text-secondary);">
+            Agencies: ETS, TUI, Jolly, Coral · Chained EB1 × EB2 × SPO Net Pricing Reconciliation
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -4726,46 +4623,46 @@ export function renderLiveDept01To04OperationalSection(
             data-action="run-fiyat-kontrol-audit"
             data-rpc-router="b2bTourOperator"
             data-rpc-procedure="verifyAgencyProformaFiyatKontrol"
-            className="px-2.5 py-1 btn btn-primary text-slate-100 rounded font-mono text-[11px]"
+            className="neon-row-btn neon-row-btn--accent"
           >
-            Run Fiyat Kontrol Audit (b2bTourOperator.verifyAgencyProformaFiyatKontrol)
+            Run Proforma Audit
           </button>
           <button
             type="button"
             data-action="download-pdf-invoice"
             data-pdf-url="/documents/pdf-download?type=B2B_PROFORMA_INVOICE"
-            className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
+            className="neon-row-btn"
           >
-            Download Proforma Audit PDF
+            Download Proforma PDF
           </button>
         </div>
       </div>
 
-      <div className="overflow-x-auto rounded border border-slate-800">
-        <table className="w-full text-left font-mono text-[11px] bg-slate-950">
-          <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+      <div className="neon-responsive-table-wrap" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);">
+        <table className="neon-table">
+          <thead>
             <tr>
-              <th className="p-2">Agency</th>
-              <th className="p-2">Voucher / PNR</th>
-              <th className="p-2">Guest &amp; Room</th>
-              <th className="p-2 text-right">Contract Base Rate</th>
-              <th className="p-2 text-right">Chained EB1 × EB2 × SPO Net</th>
-              <th className="p-2 text-right">Proforma Variance (TRY)</th>
+              <th>Agency</th>
+              <th>Voucher / PNR</th>
+              <th>Guest &amp; Room</th>
+              <th style="text-align:right;">Contract Base</th>
+              <th style="text-align:right;">Chained EB × SPO Net</th>
+              <th style="text-align:right;">Proforma Variance</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800 text-slate-300">
+          <tbody>
             {allB2bRows.map((row) => (
-              <tr key={row.reservationId} data-testid={`dept04-b2b-row-${row.reservationId}`} className="hover:bg-slate-900/70">
-                <td className="p-2 font-bold text-slate-100">{row.agencyCode}</td>
-                <td className="p-2 text-slate-200">{row.pnr} ({row.reservationId})</td>
-                <td className="p-2 font-sans text-slate-100">
+              <tr key={row.reservationId} data-testid={`dept04-b2b-row-${row.reservationId}`}>
+                <td className="font-mono font-bold">{row.agencyCode}</td>
+                <td className="font-mono">{row.pnr} ({formatDisplayRef(row.reservationId)})</td>
+                <td>
                   {row.guestName} — Room {row.roomAssignment} ({row.checkInDate} → {row.checkOutDate})
                 </td>
-                <td className="p-2 text-right text-slate-200">{row.contractBaseRateTry}</td>
-                <td className="p-2 text-right text-emerald-300">{row.chainedNetRateTry}</td>
-                <td className="p-2 text-right">
-                  <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                    {row.proformaVarianceTry}
+                <td className="font-mono" style="text-align:right;">{row.contractBaseRateTry}</td>
+                <td className="font-mono" style="text-align:right;color:var(--accent-cypress);">{row.chainedNetRateTry}</td>
+                <td style="text-align:right;">
+                  <span className="neon-badge neon-badge--ok">
+                    {humanizeEnum(row.proformaVarianceTry)}
                   </span>
                 </td>
               </tr>
@@ -5007,7 +4904,8 @@ export function renderDept01To04Screen(
   const livePgPanel = renderLivePgPanelForScreen(norm, liveState);
 
   const headerChild = baseVNode.children[0];
-  const finalChildren = [headerChild, livePgPanel, liveOperationalSection].filter(Boolean);
+  const bodyChildren = baseVNode.children.slice(1);
+  const finalChildren = [headerChild, ...bodyChildren, livePgPanel, liveOperationalSection].filter(Boolean);
 
   return {
     ...baseVNode,

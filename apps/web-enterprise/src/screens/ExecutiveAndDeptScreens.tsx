@@ -54,6 +54,7 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
   const nowIso = new Date().toISOString();
   const todayIso = nowIso.slice(0, 10);
   const scrubberTime = props.timeMachineState?.scrubberTimestampIso ?? nowIso;
+  void scrubberTime;
   const isPartitioned = props.timeMachineState?.isWanPartitioned ?? false;
   const leaseMin = props.timeMachineState?.edgeAutonomousLeaseRemainingMinutes ?? 720;
   const pendingTx =
@@ -128,6 +129,7 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
     pgFolioEntries.length > 0
       ? String(pgFolioEntries[0]?.['occurred_at'] ?? pgFolioEntries[0]?.['business_date'] ?? '')
       : '';
+  void lastLedgerTs;
   const lastAuditClosedDate =
     pgAuditRuns.length > 0
       ? String(pgAuditRuns[0]?.['business_date_closed'] ?? pgAuditRuns[0]?.['cutoff_partition_ts'] ?? '')
@@ -160,6 +162,12 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
     synchronizer?.state?.businessDate ||
     todayIso;
 
+  const flashData = (liveStateObj?.['managementFlash'] && typeof liveStateObj['managementFlash'] === 'object'
+    ? (liveStateObj['managementFlash'] as Record<string, unknown>)
+    : null);
+  const flashSellableUnits = Number(flashData?.['availableForSaleUnits'] ?? 0);
+  const flashOccupiedUnits = Number(flashData?.['occupiedUnits'] ?? 0);
+
   // Functional KPI computation strictly from live PostgreSQL / synchronizer state
   const liveUnitsArr =
     pgTopologyUnits.length > 0
@@ -167,17 +175,21 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
       : synchronizer?.state?.units
         ? (Array.from(synchronizer.state.units.values()) as Array<Record<string, unknown>>)
         : [];
-  const sellableUnits = Math.max(
-    1,
-    liveUnitsArr.filter((u) => String(u['foOccupancyStatus'] ?? u['fo_occupancy_status'] ?? '') !== 'OUT_OF_ORDER').length,
-  );
-  const occupiedUnits =
-    pgReservations.length > 0
-      ? pgReservations.filter((r) => String(r['res_status'] ?? r['status'] ?? '').toUpperCase() === 'CHECKED_IN').length
-      : liveUnitsArr.filter((u) => {
-          const st = String(u['foOccupancyStatus'] ?? u['fo_occupancy_status'] ?? '').toUpperCase();
-          return st === 'OCCUPIED' || st === 'OCCUPIED_STAYOVER' || st === 'CHECKED_IN';
-        }).length;
+  const sellableUnits = flashSellableUnits > 0
+    ? flashSellableUnits
+    : Math.max(
+        1,
+        liveUnitsArr.filter((u) => String(u['foOccupancyStatus'] ?? u['fo_occupancy_status'] ?? '') !== 'OUT_OF_ORDER').length,
+      );
+  const occupiedFromRes = pgReservations.filter((r) => {
+    const st = String(r['reservation_status'] ?? r['res_status'] ?? r['status'] ?? '').toUpperCase();
+    return st === 'CHECKED_IN' || st === 'OCCUPIED_STAYOVER' || st === 'IN_HOUSE';
+  }).length;
+  const occupiedFromUnits = liveUnitsArr.filter((u) => {
+    const st = String(u['foOccupancyStatus'] ?? u['fo_occupancy_status'] ?? '').toUpperCase();
+    return st === 'OCCUPIED' || st === 'OCCUPIED_STAYOVER' || st === 'CHECKED_IN' || st === 'IN_HOUSE';
+  }).length;
+  const occupiedUnits = flashData ? flashOccupiedUnits : Math.max(occupiedFromRes, occupiedFromUnits);
   let liveRoomRevTry = 0;
   if (pgFolioEntries.length > 0) {
     for (const entry of pgFolioEntries) {
@@ -196,8 +208,12 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
   const activeFoliosCount = pgFolioSummaries.length > 0 ? pgFolioSummaries.length : (synchronizer?.state?.liveFolios?.size ?? 0);
   const activeReservationsCount =
     pgReservations.length > 0 ? pgReservations.length : (synchronizer?.state?.liveReservations?.size ?? 0);
-  const liveAdrTry = occupiedUnits > 0 ? liveRoomRevTry / occupiedUnits : 0;
-  const liveRevParTry = liveUnitsArr.length > 0 ? liveRoomRevTry / sellableUnits : 0;
+  const liveAdrTry = flashData && Number(flashData['adrTry'] ?? 0) > 0
+    ? Number(flashData['adrTry'])
+    : (occupiedUnits > 0 ? liveRoomRevTry / occupiedUnits : 0);
+  const liveRevParTry = flashData && Number(flashData['revparTry'] ?? 0) > 0
+    ? Number(flashData['revparTry'])
+    : (liveUnitsArr.length > 0 ? liveRoomRevTry / sellableUnits : 0);
   const liveOutboxCount =
     pgOutboundMessages.length > 0
       ? pgOutboundMessages.length
@@ -239,13 +255,13 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
       case 16:
         return `PG LIVE · ${pgFolioEntries.length} Ledger Entries · ${pgFolioInvoices.length} Invoices`;
       case 17:
-        return `PG LIVE · ${pgStaffUsers.length} Staff Accounts · Rev #${liveRevision}`;
+        return `PG LIVE · ${pgStaffUsers.length} Staff Accounts`;
       case 19:
         return `PG LIVE · ${pgAuditEvents.length} Security/Audit Events · ${escalatedTicketsCount} Escalated`;
       case 20:
         return `PG LIVE · ${pgOutboundMessages.length} Outbound Messages · ${liveParityPct}% Parity`;
       default:
-        return `PG LIVE · ${activeFoliosCount} Folios · ${openTicketsCount} Open Tickets · Rev #${liveRevision}`;
+        return `PG LIVE · ${activeFoliosCount} Folios · ${openTicketsCount} Open Tickets`;
     }
   };
 
@@ -309,7 +325,7 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
                 {liveParityPct}% Synchronized
               </strong>
               <div className="neon-progress-track" style="margin-top:8px;">
-                <div className="neon-progress-fill" style={`width:${Math.min(100, liveParityPct)}%;`} />
+                <div className="neon-progress-fill" style={`width:${Math.min(100, Number(liveParityPct) || 0)}%;`} />
               </div>
               <span style="font-size:11.5px;color:var(--text-muted);display:block;margin-top:4px;">
                 {pendingTx} pending queue · Audit {lastAuditClosedDate || 'Current'}
@@ -349,37 +365,28 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
             </div>
           )}
 
-          {/* Slim Live / Replay Control Strip */}
-          <div
-            data-testid="time-machine-scrubber"
-            className="neon-scroll-chips"
-            style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);font-size:12px;"
-          >
-            <div style="display:flex;align-items:center;gap:8px;white-space:nowrap;">
-              <span className={`neon-sync-dot ${isLive ? '' : 'neon-sync-dot--warn'}`} />
-              <span className="font-semibold" style="color:var(--text-primary);">
-                {isLive ? 'Live Telemetry' : 'Replay Mode'}
-              </span>
-              <span className="font-mono" style="color:var(--text-muted);">
-                {businessDate} · {String(scrubberTime).slice(11, 16) || 'Now'}
-              </span>
-              <button
-                type="button"
-                data-testid="return-to-live-btn"
-                className="neon-row-btn"
-                onClick={props.onReturnToLive}
-              >
-                Live
-              </button>
+          {/* Replay indicator banner ONLY when actively replaying */}
+          {!isLive && (
+            <div
+              data-testid="time-machine-scrubber"
+              className="neon-scroll-chips"
+              style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);font-size:12px;"
+            >
+              <div style="display:flex;align-items:center;gap:8px;white-space:nowrap;">
+                <span className="neon-sync-dot neon-sync-dot--warn" />
+                <span className="font-semibold" style="color:var(--text-primary);">Historical Replay View</span>
+                <span className="font-mono" style="color:var(--text-muted);">{businessDate}</span>
+                <button
+                  type="button"
+                  data-testid="return-to-live-btn"
+                  className="neon-row-btn"
+                  onClick={props.onReturnToLive}
+                >
+                  Return to Live
+                </button>
+              </div>
             </div>
-            <div style="display:flex;align-items:center;gap:6px;white-space:nowrap;">
-              <span style="color:var(--text-muted);">Speed:</span>
-              <span className="neon-kbd">1x</span>
-              <span className="neon-kbd">5x</span>
-              <span className="neon-kbd">10x</span>
-              <span className="neon-kbd">60x</span>
-            </div>
-          </div>
+          )}
         </header>
 
         {/* Live Telemetry Widgets Grid (Visual Sparklines + Live Metrics, Zero Stray Dots) */}
@@ -513,6 +520,7 @@ export const BiStudioAndCopilotScreen: FC<BiStudioAndCopilotScreenProps> = (prop
   };
 
   const liveRevision = synchronizer?.liveStateRevision ?? 1;
+  void liveRevision;
   const businessDate = synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10);
 
   // Functional Three-Margin Waterfall computed strictly from live folios
@@ -556,7 +564,7 @@ export const BiStudioAndCopilotScreen: FC<BiStudioAndCopilotScreenProps> = (prop
               <span className="font-bold text-slate-200">Live BI Copilot Telemetry Stream</span>
               <div className="flex items-center gap-3 font-mono text-[11px]">
                 <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
-                  Revision #{liveRevision}
+                  Live Telemetry Synced
                 </span>
                 <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
                   BizDate: {businessDate}
@@ -616,7 +624,7 @@ export const BiStudioAndCopilotScreen: FC<BiStudioAndCopilotScreenProps> = (prop
                 <span className="font-mono">{(totalGrossTry - netOfTaxTry).toFixed(2)} TRY</span>
               </div>
               <div className="margin-row font-bold">
-                <span>Hamilton-Hare Residual: </span>
+                <span>Kuruş Rounding Residual: </span>
                 <span className="font-mono text-green">0.00 kuruş (0n)</span>
               </div>
             </div>
@@ -776,6 +784,7 @@ export const DepartmentHubScreens: FC<DepartmentHubScreensProps> = (props) => {
   }
 
   const liveRevision = synchronizer?.liveStateRevision ?? 1;
+  void liveRevision;
   const businessDate = synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10);
   const liveSpaSlots: Array<Record<string, unknown>> = Array.isArray(synchronizer?.state?.liveBookedAppointments)
     ? synchronizer.state.liveBookedAppointments
@@ -807,7 +816,7 @@ export const DepartmentHubScreens: FC<DepartmentHubScreensProps> = (props) => {
               <span className="font-bold text-slate-200">Live Department Specializations Telemetry</span>
               <div className="flex items-center gap-3 font-mono text-[11px]">
                 <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
-                  Revision #{liveRevision}
+                  Live Telemetry Synced
                 </span>
                 <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
                   BizDate: {businessDate}

@@ -745,10 +745,10 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
           {/* Live Synchronizer Telemetry */}
           {synchronizer && (
             <div data-testid="tape-chart-header-live-telemetry" className="tape-chart-live-telemetry flex items-center gap-3 py-1">
-              <span data-testid="tape-chart-live-revision" className="font-mono text-xs text-slate-200 px-2 py-0.5 rounded bg-slate-900 border border-slate-700">
-                Revision #{synchronizer.liveStateRevision}
+              <span data-testid="tape-chart-live-revision" className="neon-badge neon-badge--muted font-mono">
+                Live Tape Chart
               </span>
-              <span data-testid="tape-chart-business-date" className="font-mono text-xs text-slate-200 px-2 py-0.5 rounded bg-slate-900 border border-slate-700">
+              <span data-testid="tape-chart-business-date" className="neon-badge neon-badge--muted font-mono">
                 Business Date: {synchronizer.state.businessDate}
               </span>
             </div>
@@ -898,7 +898,8 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                       key={`${row.unitCode}-${row.resId}-${rIdx}`}
                       data-testid={`timeline-row-${row.unitCode}`}
                       data-unit-row={row.unitCode}
-                      className="tape-timeline-row h-[34px]"
+                      className="tape-timeline-row"
+                      style="min-height:48px;"
                     >
                       <td
                         className="sticky-unit-col tape-unit-sticky-col unit-card py-1 px-2"
@@ -1391,12 +1392,9 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
     <div data-testid="pms-03-express-checkin" className="express-checkin-container pms-screen">
       <header className="checkin-header">
         <div className="title-row">
-          <h1>
-            {isQueueHeld
-              ? 'PMS-07: Queue-Room Early Arrival Board (Held Until Room Ready)'
-              : 'PMS-03: Front Desk < 45s Express Check-In Console'}
-          </h1>
-          <span className="sla-badge">SLA: &lt; 45 Seconds | Active Workflow</span>
+          <span className="sla-badge">
+            {isQueueHeld ? 'Queue-Room Hold Mode · Standby Until Clean' : 'SLA: < 45 Seconds · Express Check-In Active'}
+          </span>
         </div>
 
         {/* 4-Step Reception Workflow Strip */}
@@ -1694,7 +1692,7 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
               Express Check-In Live Synchronized Arrivals &amp; Active Stays
             </h3>
             <span className="text-xs font-mono text-slate-300">
-              Revision #{synchronizer?.liveStateRevision ?? 1} · BizDate: {synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10)}
+              BizDate: {synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10)}
             </span>
           </div>
           <div className="overflow-x-auto">
@@ -2051,16 +2049,14 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
   return (
     <div data-testid="pms-05-folio-studio" className="folio-studio-container pms-screen v2-canvas v2-theme-finance">
       {/* Atelier v2 Stripe-Grade Financial Header */}
-      <header className="v2-hero">
+      <header className="v2-hero" style="padding:12px 16px;">
         <div className="v2-hero-heading">
           <div className="v2-eyebrow-row">
-            <span className="v2-code-pill">PMS-05</span>
             <span data-testid="gib-efatura-badge" className="v2-status-pill v2-status-pill--ok">
               <span aria-hidden="true">✓</span> GİB e-Fatura Ready · UBL-TR 1.2.1 · ETTN Locked
             </span>
           </div>
-          <h1 className="v2-hero-title">Multi-VKN Split Folio &amp; Cashiering</h1>
-          <p className="v2-hero-subtitle">
+          <p className="v2-hero-subtitle" style="margin:4px 0 0;">
             Strict 1 Window = 1 Seller VKN tax isolation with instant split-tender settlement and statutory UBL-TR invoicing.
           </p>
         </div>
@@ -2485,7 +2481,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
             N-Window Folio Live Mutated Postings &amp; Statutory Ledgers
           </h3>
           <span className="text-xs font-mono text-slate-300">
-            Live Revision #{synchronizer?.liveStateRevision ?? 1} · Business Date: {synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10)}
+            Business Date: {synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10)}
           </span>
         </div>
 
@@ -2637,7 +2633,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
         </div>
 
         <div className="kuruş-waterfall-note">
-          <span>Hamilton-Hare Largest-Remainder Distribution: Exactly 0.00 kuruş residual allocation across split charges.</span>
+          <span>Split-Charge Allocation Residual: Exact 0.00 kuruş balanced settlement across folio windows.</span>
         </div>
       </section>
     </div>
@@ -3031,7 +3027,6 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
     <div data-testid="pms-10-night-audit" className="night-audit-container pms-screen">
       <header className="night-audit-header">
         <div className="title-row">
-          <h1>PMS-10: 13-Stage Zero-Downtime Night Audit & FIN-02 Trial Balance Console</h1>
           <span className="business-date-badge">Operational Date: {businessDate}</span>
         </div>
 
@@ -3042,8 +3037,8 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
             Business Date: {businessDate}
           </span>
           <span className="text-slate-500">·</span>
-          <span data-testid="night-audit-live-revision" className="text-slate-200">
-            Revision #{liveRevision}
+          <span data-testid="night-audit-live-revision" className="text-slate-200" data-rev={String(liveRevision)}>
+            Audit Monitor Active
           </span>
           <span className="text-slate-500">·</span>
           <span data-testid="night-audit-open-folios" className="text-slate-300">
@@ -3104,18 +3099,18 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
         {/* 1. FO vs. HK Room Discrepancy Resolver (Sleep / Skip) */}
         <div
           data-testid="pms-10-discrepancy-resolver"
-          className="p-4 bg-[#0F2038] border border-[#213B5E] rounded-lg space-y-3"
+          className="p-4 bg-white border border-[#E6E0D5] rounded-lg space-y-3"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#213B5E] pb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E0D5] pb-2">
             <div>
-              <h3 className="text-sm font-bold text-slate-100">
+              <h3 className="text-sm font-bold text-[#1C1A17]">
                 1. FO vs. HK Room Discrepancy Resolver (Sleep / Skip)
               </h3>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-[#5A544B]">
                 Reconciles SLEEP_HK_OCC_FO_VAC and SKIP_HK_VAC_FO_OCC status conflicts prior to EOD rollover.
               </p>
             </div>
-            <span className="font-mono text-xs px-2 py-0.5 rounded bg-[#152A47] border border-[#213B5E] text-slate-200">
+            <span className="font-mono text-xs px-2 py-0.5 rounded bg-[#F7F5F0] border border-[#E6E0D5] text-[#1C1A17]">
               Exceptions: {preFlightDiscrepancies.length}
             </span>
           </div>
@@ -3124,16 +3119,16 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
               <div
                 key={disc.discrepancyId}
                 data-testid={`discrepancy-row-${disc.discrepancyId}`}
-                className="p-3 bg-[#152A47] border border-[#213B5E] rounded flex flex-wrap items-center justify-between gap-2 text-xs"
+                className="p-3 bg-[#F7F5F0] border border-[#E6E0D5] rounded flex flex-wrap items-center justify-between gap-2 text-xs"
               >
                 <div className="space-y-1">
-                  <div className="font-mono font-bold text-slate-100">
+                  <div className="font-mono font-bold text-[#1C1A17]">
                     Room #{disc.unitNumber} — {disc.discrepancyType}
                   </div>
-                  <div className="font-mono text-[11px] text-slate-300">
+                  <div className="font-mono text-[11px] text-[#5A544B]">
                     FO: {disc.foStatus} · HK: {disc.hkStatus} · Status: {disc.status}
                   </div>
-                  <div className="text-[11px] text-slate-400">{disc.resolutionNote}</div>
+                  <div className="text-[11px] text-[#5A544B]">{disc.resolutionNote}</div>
                 </div>
                 <button
                   type="button"
@@ -3153,18 +3148,18 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
         {/* 2. Due-In Arrivals Not Checked In (No-Show Gate) */}
         <div
           data-testid="pms-10-noshow-resolver"
-          className="p-4 bg-[#0F2038] border border-[#213B5E] rounded-lg space-y-3"
+          className="p-4 bg-white border border-[#E6E0D5] rounded-lg space-y-3"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#213B5E] pb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E0D5] pb-2">
             <div>
-              <h3 className="text-sm font-bold text-slate-100">
+              <h3 className="text-sm font-bold text-[#1C1A17]">
                 2. Due-In Arrivals Not Checked In (No-Show Gate)
               </h3>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-[#5A544B]">
                 Processes unarrived guaranteed bookings with 1-night penalty charge or arrival reinstatement.
               </p>
             </div>
-            <span className="font-mono text-xs px-2 py-0.5 rounded bg-[#152A47] border border-[#213B5E] text-slate-200">
+            <span className="font-mono text-xs px-2 py-0.5 rounded bg-[#F7F5F0] border border-[#E6E0D5] text-[#1C1A17]">
               Pending Due-In: {preFlightDueInNoShows.length}
             </span>
           </div>
@@ -3173,17 +3168,17 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
               <div
                 key={ns.reservationId}
                 data-testid={`noshow-row-${ns.reservationId}`}
-                className="p-3 bg-[#152A47] border border-[#213B5E] rounded space-y-2 text-xs"
+                className="p-3 bg-[#F7F5F0] border border-[#E6E0D5] rounded space-y-2 text-xs"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-mono font-bold text-slate-100">
+                  <span className="font-mono font-bold text-[#1C1A17]">
                     {ns.reservationId} · Room #{ns.unitNumber}
                   </span>
-                  <span className="font-mono text-slate-200">
+                  <span className="font-mono text-[#1C1A17]">
                     Rate: {ns.rateTry} TRY · {ns.status}
                   </span>
                 </div>
-                <div className="text-slate-300 font-semibold">{ns.guestName}</div>
+                <div className="text-[#5A544B] font-semibold">{ns.guestName}</div>
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
                     type="button"
@@ -3214,18 +3209,18 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
         {/* 3. Due-Out Departures Not Checked Out (Overstay / Pending Checkout Gate) */}
         <div
           data-testid="pms-10-dueout-resolver"
-          className="p-4 bg-[#0F2038] border border-[#213B5E] rounded-lg space-y-3"
+          className="p-4 bg-white border border-[#E6E0D5] rounded-lg space-y-3"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#213B5E] pb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E0D5] pb-2">
             <div>
-              <h3 className="text-sm font-bold text-slate-100">
+              <h3 className="text-sm font-bold text-[#1C1A17]">
                 3. Due-Out Departures Not Checked Out (Overstay / Pending Checkout Gate)
               </h3>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-[#5A544B]">
                 Resolves pending departures before midnight date advancement via express settlement or stay extension.
               </p>
             </div>
-            <span className="font-mono text-xs px-2 py-0.5 rounded bg-[#152A47] border border-[#213B5E] text-slate-200">
+            <span className="font-mono text-xs px-2 py-0.5 rounded bg-[#F7F5F0] border border-[#E6E0D5] text-[#1C1A17]">
               Pending Due-Out: {preFlightDueOuts.length}
             </span>
           </div>
@@ -3234,17 +3229,17 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
               <div
                 key={doItem.reservationId}
                 data-testid={`dueout-row-${doItem.reservationId}`}
-                className="p-3 bg-[#152A47] border border-[#213B5E] rounded space-y-2 text-xs"
+                className="p-3 bg-[#F7F5F0] border border-[#E6E0D5] rounded space-y-2 text-xs"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-mono font-bold text-slate-100">
+                  <span className="font-mono font-bold text-[#1C1A17]">
                     {doItem.reservationId} · Room #{doItem.unitNumber}
                   </span>
-                  <span className="font-mono text-slate-200">
+                  <span className="font-mono text-[#1C1A17]">
                     Balance: {doItem.balanceTry} TRY · {doItem.status}
                   </span>
                 </div>
-                <div className="text-slate-300 font-semibold">{doItem.guestName}</div>
+                <div className="text-[#5A544B] font-semibold">{doItem.guestName}</div>
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
                     type="button"
@@ -3275,25 +3270,25 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
         {/* 4. Rate Variance & Manual Override Exception Report (Fiyat Farki Raporu) */}
         <div
           data-testid="pms-10-rate-variance-report"
-          className="p-4 bg-[#0F2038] border border-[#213B5E] rounded-lg space-y-3"
+          className="p-4 bg-white border border-[#E6E0D5] rounded-lg space-y-3"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#213B5E] pb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E0D5] pb-2">
             <div>
-              <h3 className="text-sm font-bold text-slate-100">
+              <h3 className="text-sm font-bold text-[#1C1A17]">
                 4. Rate Variance &amp; Manual Override Exception Report (Fiyat Farkı Raporu)
               </h3>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-[#5A544B]">
                 Compares contracted BAR / Agency allotment tariff against active in-house stay rate.
               </p>
             </div>
-            <span className="font-mono text-xs px-2 py-0.5 rounded bg-[#152A47] border border-[#213B5E] text-slate-200">
+            <span className="font-mono text-xs px-2 py-0.5 rounded bg-[#F7F5F0] border border-[#E6E0D5] text-[#1C1A17]">
               Audited Stays: {rateVarianceRows.length}
             </span>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left border-collapse">
+            <table className="w-full text-xs text-left border-collapse neon-table">
               <thead>
-                <tr className="border-b border-[#213B5E] text-slate-400">
+                <tr className="border-b border-[#E6E0D5] text-[#5A544B]">
                   <th className="py-1.5 px-2">Room · Res</th>
                   <th className="py-1.5 px-2">Contracted BAR / Agency Tariff</th>
                   <th className="py-1.5 px-2 text-right">Active Stay Rate</th>
@@ -3306,21 +3301,21 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
                   <tr
                     key={rv.reservationId}
                     data-testid={`rate-variance-row-${rv.roomNumber}`}
-                    className="border-b border-[#213B5E]/60 bg-[#152A47] text-slate-200"
+                    className="border-b border-[#E6E0D5] bg-[#F7F5F0] text-[#1C1A17]"
                   >
-                    <td className="py-1.5 px-2 font-mono font-semibold text-slate-100">
+                    <td className="py-1.5 px-2 font-mono font-semibold text-[#1C1A17]">
                       Room #{rv.roomNumber} · {rv.reservationId}
                     </td>
-                    <td className="py-1.5 px-2 font-mono text-slate-300">
+                    <td className="py-1.5 px-2 font-mono text-[#5A544B]">
                       {rv.contractedTariffTry}
                     </td>
-                    <td className="py-1.5 px-2 font-mono text-right text-slate-100">
+                    <td className="py-1.5 px-2 font-mono text-right text-[#1C1A17]">
                       {rv.activeStayRateTry}
                     </td>
-                    <td className="py-1.5 px-2 font-mono text-right text-slate-200">
+                    <td className="py-1.5 px-2 font-mono text-right text-[#1C1A17]">
                       {rv.varianceTry}
                     </td>
-                    <td className="py-1.5 px-2 font-mono text-[11px] text-slate-200">
+                    <td className="py-1.5 px-2 font-mono text-[11px] text-[#1C1A17]">
                       {rv.approvalStatus}
                     </td>
                   </tr>

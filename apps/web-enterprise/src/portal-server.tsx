@@ -102,9 +102,9 @@ import {
   renderToHtml,
   UniversalScreenWorkspace,
   WanPartitionAmberBanner,
-  getHospitalityDesignSystemCss,
-  getHospitalityClientStyles,
-  renderHospitalityClientScriptTag,
+  renderHospitalityAssetHeadLinks,
+  renderHospitalityExternalScriptTag,
+  tryServeStaticUiAsset,
 } from '@panoptesh/ui';
 import {
   EdgeHttpRpcGateway,
@@ -368,13 +368,23 @@ export function resolveDedicatedScreenVNode(
 
     case 'PMS-03':
       return (
-        <div>
+        <div class="space-y-4">
+          <header class="neon-page-header">
+            <div class="neon-page-header-left">
+              <span class="neon-page-code">PMS-03</span>
+              <h1 class="neon-page-title">Express Check-In &amp; KBS Verification</h1>
+            </div>
+            <div class="neon-page-actions">
+              <span class="atelier-pill atelier-pill--neutral">Front Office</span>
+            </div>
+          </header>
           <LiveExpressCheckInPanel liveState={liveSnapshot} />
-          <details className="mt-4 bg-slate-900/50 border border-slate-800 rounded p-2">
-            <summary className="text-[11px] font-mono text-slate-400 cursor-pointer">
-              Legacy Express Check-In Workstation Controls
+          <details className="neon-form-disclosure" style="margin-top: 16px;">
+            <summary>
+              <span>Additional Front Desk Workstation Controls</span>
+              <span style="font-size:12px;color:var(--text-muted);">Passport MRZ &amp; Encoder</span>
             </summary>
-            <div className="mt-2">
+            <div className="neon-form-disclosure-body">
               <ExpressCheckInScreen {...({ liveState: liveSnapshot } as any)} />
             </div>
           </details>
@@ -383,13 +393,23 @@ export function resolveDedicatedScreenVNode(
 
     case 'PMS-05':
       return (
-        <div>
+        <div class="space-y-4">
+          <header class="neon-page-header">
+            <div class="neon-page-header-left">
+              <span class="neon-page-code">PMS-05</span>
+              <h1 class="neon-page-title">Guest Folio &amp; Multi-VKN Billing Studio</h1>
+            </div>
+            <div class="neon-page-actions">
+              <span class="atelier-pill atelier-pill--neutral">Front Office</span>
+            </div>
+          </header>
           <LiveFolioBillingPanel liveState={liveSnapshot} />
-          <details className="mt-4 bg-slate-900/50 border border-slate-800 rounded p-2">
-            <summary className="text-[11px] font-mono text-slate-400 cursor-pointer">
-              Legacy N-Window Folio Controls
+          <details className="neon-form-disclosure" style="margin-top: 16px;">
+            <summary>
+              <span>Additional Folio &amp; Window Controls</span>
+              <span style="font-size:12px;color:var(--text-muted);">Multi-Window Split</span>
             </summary>
-            <div className="mt-2">
+            <div className="neon-form-disclosure-body">
               <NWindowFolioScreen {...({ liveState: liveSnapshot } as any)} />
             </div>
           </details>
@@ -398,13 +418,23 @@ export function resolveDedicatedScreenVNode(
 
     case 'PMS-10':
       return (
-        <div>
+        <div class="space-y-4">
+          <header class="neon-page-header">
+            <div class="neon-page-header-left">
+              <span class="neon-page-code">PMS-10</span>
+              <h1 class="neon-page-title">Night Audit &amp; End-of-Day Rollover</h1>
+            </div>
+            <div class="neon-page-actions">
+              <span class="atelier-pill atelier-pill--neutral">Front Office</span>
+            </div>
+          </header>
           <LiveNightAuditPanel liveState={liveSnapshot} />
-          <details className="mt-4 bg-slate-900/50 border border-slate-800 rounded p-2">
-            <summary className="text-[11px] font-mono text-slate-400 cursor-pointer">
-              Legacy Night Audit Controls
+          <details className="neon-form-disclosure" style="margin-top: 16px;">
+            <summary>
+              <span>Additional Night Audit Stage Controls</span>
+              <span style="font-size:12px;color:var(--text-muted);">Pre-Check &amp; Ledger</span>
             </summary>
-            <div className="mt-2">
+            <div className="neon-form-disclosure-body">
               <NightAuditScreen {...({ liveState: liveSnapshot } as any)} />
             </div>
           </details>
@@ -639,8 +669,16 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
   }
   const linkedDrawers = getDrawersForWorkspace(parentWorkspaceId);
 
-  const actorDisplayName = formatStaffName(actor.fullName || actor.id, 'Staff');
+  const actorFullNameRaw = (actor as unknown as Record<string, unknown>)['fullName'];
+  const actorDisplayName = formatStaffName(
+    (typeof actorFullNameRaw === 'string' && actorFullNameRaw.trim() ? actorFullNameRaw : undefined) || actor.id,
+    'Staff',
+  );
   const actorRoleLabel = humanizeRole(actor.roleCode);
+  const actorChipLabel =
+    actorDisplayName.trim().toLowerCase() === actorRoleLabel.trim().toLowerCase()
+      ? actorRoleLabel
+      : `${actorDisplayName} · ${actorRoleLabel}`;
   const actorInitials = getInitials(actorDisplayName, 'SA');
 
   return (
@@ -714,7 +752,8 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
                 value={searchQuery || ''}
                 data-testid="portal-omnibox-input"
                 class="omnibox-input"
-                placeholder="Search rooms, guests, PNRs, screens..."
+                placeholder="Search..."
+                aria-label="Search rooms, guests, PNRs, screens"
                 autocomplete="off"
                 style="flex:1;min-width:0;background:transparent;border:none;color:var(--text-primary);font-size:12.5px;padding:0;box-shadow:none;"
               />
@@ -757,10 +796,10 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
             data-testid="portal-fast-badge-switch-btn"
             data-action="open-badge-switch-modal"
             class="neon-role-chip"
-            title={`${actorDisplayName} · ${actorRoleLabel}`}
+            title={actorChipLabel}
           >
             <span class="neon-avatar">{actorInitials}</span>
-            <span class="neon-desktop-only" data-testid="operator-role">{actorDisplayName} · {actorRoleLabel}</span>
+            <span class="neon-desktop-only" data-testid="operator-role">{actorChipLabel}</span>
             <span data-testid="operator-id" style="display:none;">{actor.id}</span>
           </button>
         </div>
@@ -838,8 +877,8 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
                   open={isCurrentDept}
                 >
                   <summary class="dept-summary" title={`${meta.shortLabel} — ${dept.departmentName}`}>
-                    <span class="dept-icon-wrap" style={`--dept-accent:${meta.accent};`}>
-                      {renderLucideIcon(meta.paths, meta.accent)}
+                    <span class="dept-icon-wrap">
+                      {renderLucideIcon(meta.paths)}
                     </span>
                     <span class="dept-name-text">{meta.shortLabel}</span>
                     <span class="dept-screen-count">{dept.screens.length}</span>
@@ -877,8 +916,8 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
               open={activeScreenId === 'RPT-STUDIO' || activeScreenId.startsWith('RPT-')}
             >
               <summary class="dept-summary report-summary" title="Operational Reports (32 Families)">
-                <span class="dept-icon-wrap" style={`--dept-accent:${REPORT_SIDEBAR_META.accent};`}>
-                  {renderLucideIcon(REPORT_SIDEBAR_META.paths, REPORT_SIDEBAR_META.accent)}
+                <span class="dept-icon-wrap">
+                  {renderLucideIcon(REPORT_SIDEBAR_META.paths)}
                 </span>
                 <span class="dept-name-text">{REPORT_SIDEBAR_META.shortLabel}</span>
                 <span class="dept-screen-count">{filteredReports.length}</span>
@@ -986,42 +1025,49 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
 
           {/* Contextual Slide-Over Drawer Overlay */}
           {isDrawerScreen && (
-            <aside
-              data-testid="portal-contextual-drawer-overlay"
-              data-drawer-code={effectiveDrawerCode}
-              data-parent-workspace={parentWorkspaceId}
-              data-entity-id={entityId ?? ''}
-              class="portal-contextual-drawer-overlay"
-            >
-              <div class="drawer-header-strip">
-                <div class="drawer-meta-title">
-                  <span class="drawer-code-title ref-code">{effectiveDrawerCode}</span>
-                  {entityId && (
-                    <span data-testid="drawer-entity-context" class="drawer-entity-pill">
-                      {entityId}
-                    </span>
-                  )}
+            <div style="display:contents;">
+              <a
+                href={`/?app=${activeSuite}&screen=${parentWorkspaceId}`}
+                class="portal-drawer-backdrop"
+                aria-label="Close slide-over panel"
+              />
+              <aside
+                data-testid="portal-contextual-drawer-overlay"
+                data-drawer-code={effectiveDrawerCode}
+                data-parent-workspace={parentWorkspaceId}
+                data-entity-id={entityId ?? ''}
+                class="portal-contextual-drawer-overlay"
+              >
+                <div class="drawer-header-strip">
+                  <div class="drawer-meta-title">
+                    <span class="drawer-code-title ref-code">{effectiveDrawerCode}</span>
+                    {entityId && (
+                      <span data-testid="drawer-entity-context" class="drawer-entity-pill">
+                        {entityId}
+                      </span>
+                    )}
+                  </div>
+                  <a
+                    href={`/?app=${activeSuite}&screen=${parentWorkspaceId}`}
+                    data-testid="portal-close-drawer-btn"
+                    class="drawer-close-link"
+                    title="Close Panel"
+                  >
+                    &times; Close
+                  </a>
                 </div>
-                <a
-                  href={`/?app=${activeSuite}&screen=${parentWorkspaceId}`}
-                  data-testid="portal-close-drawer-btn"
-                  class="drawer-close-link"
-                  title="Close Panel"
-                >
-                  &times; Close
-                </a>
-              </div>
-              <div class="drawer-body-viewport">
-                <ContextualDrawerOverlayContent
-                  drawerCode={effectiveDrawerCode}
-                  parentWorkspaceId={parentWorkspaceId}
-                  entityId={entityId}
-                  appSuite={activeSuite}
-                  router={drawerRpc.router}
-                  procedure={drawerRpc.procedure}
-                />
-              </div>
-            </aside>
+                <div class="drawer-body-viewport">
+                  <ContextualDrawerOverlayContent
+                    drawerCode={effectiveDrawerCode}
+                    parentWorkspaceId={parentWorkspaceId}
+                    entityId={entityId}
+                    appSuite={activeSuite}
+                    router={drawerRpc.router}
+                    procedure={drawerRpc.procedure}
+                  />
+                </div>
+              </aside>
+            </div>
           )}
         </main>
       </div>
@@ -1091,13 +1137,9 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#F7F5F0" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet" />
+  ${renderHospitalityAssetHeadLinks()}
   <title>Narven Resort — ${currentScreen || currentSuite.toUpperCase()}</title>
   <style>
-    ${getHospitalityDesignSystemCss()}
-    ${getHospitalityClientStyles()}
 
     /* Reset & Base — Neon Obsidian Precision Surface Hierarchy */
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -1129,12 +1171,11 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       display: flex;
       align-items: center;
       justify-content: space-between;
-      height: 42px;
-      min-height: 42px;
-      max-height: 42px;
-      background: #060D1A;
-      border-bottom: 1px solid #213B5E;
-      padding: 0 14px;
+      height: 48px;
+      min-height: 48px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-hairline);
+      padding: 0 16px;
       flex-shrink: 0;
       gap: 10px;
       flex-wrap: nowrap;
@@ -1153,8 +1194,8 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       width: 24px;
       height: 24px;
       border-radius: 5px;
-      background: #1F4E8C;
-      border: 1px solid #2E4F7A;
+      background: var(--accent-cypress);
+      border: 1px solid var(--accent-cypress);
       font-size: 11px;
       font-weight: 800;
       color: #FFFFFF;
@@ -1166,43 +1207,43 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       line-height: 1.1;
     }
     .brand-title {
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      font-size: 12px;
-      color: #E6EDF7;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      font-size: 12.5px;
+      color: var(--text-primary);
     }
     .brand-tag {
-      font-size: 9.5px;
-      color: #7F92AD;
+      font-size: 10px;
+      color: var(--text-muted);
     }
 
     /* Suite Switcher */
     .suite-switcher {
       display: flex;
       gap: 3px;
-      background: #0A1628;
+      background: var(--bg-subtle);
       padding: 2px;
       border-radius: 6px;
-      border: 1px solid #213B5E;
+      border: 1px solid var(--border-hairline);
       flex-shrink: 0;
     }
     .suite-tab {
       padding: 4px 9px;
       border-radius: 4px;
-      font-size: 11px;
+      font-size: 11.5px;
       font-weight: 600;
-      color: #B4C2D6;
+      color: var(--text-secondary);
       text-decoration: none;
       transition: all 0.15s ease;
       white-space: nowrap;
     }
     .suite-tab:hover {
-      color: #E6EDF7;
-      background: #152A47;
+      color: var(--text-primary);
+      background: var(--surface-3);
     }
     .suite-tab.active {
       color: #FFFFFF;
-      background: #1F4E8C;
+      background: var(--accent-cypress);
     }
 
     /* Hospitality Quick-Launch Ribbon */
@@ -1222,22 +1263,22 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       border-radius: 5px;
       font-size: 11px;
       font-weight: 600;
-      color: #B4C2D6;
-      background: #0F2038;
-      border: 1px solid #213B5E;
+      color: var(--text-secondary);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
       text-decoration: none;
       white-space: nowrap;
       transition: all 0.15s ease;
     }
     .quick-launch-pill:hover {
-      color: #FFFFFF;
-      background: #152A47;
-      border-color: #2E4F7A;
+      color: var(--text-primary);
+      background: var(--surface-3);
+      border-color: var(--border-strong);
     }
     .quick-launch-pill.active {
       color: #FFFFFF;
-      background: #1F4E8C;
-      border-color: #3A7BD5;
+      background: var(--accent-cypress);
+      border-color: var(--accent-cypress);
     }
 
     /* Operator Meta */
@@ -1252,30 +1293,29 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       width: 7px;
       height: 7px;
       border-radius: 50%;
-      background: #38B889;
+      background: var(--status-ok);
     }
-    .operator-id { color: #E6EDF7; font-weight: 600; }
-    .operator-role { color: #B4C2D6; }
+    .operator-id { color: var(--text-primary); font-weight: 600; }
+    .operator-role { color: var(--text-secondary); }
     .station-chip {
-      background: #0F2038;
-      border: 1px solid #213B5E;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
       padding: 2px 6px;
       border-radius: 4px;
-      color: #7F92AD;
-      font-family: monospace;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
       font-size: 10px;
     }
 
-    /* Row 2: Consolidated Secondary Utility Bar (34px) */
+    /* Row 2: Consolidated Secondary Utility Bar */
     .portal-subbar-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      height: 34px;
-      min-height: 34px;
-      max-height: 34px;
-      background: #060D1A;
-      border-bottom: 1px solid #213B5E;
+      height: 36px;
+      min-height: 36px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-hairline);
       padding: 0 14px;
       gap: 10px;
       flex-shrink: 0;
@@ -1309,18 +1349,18 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       display: none !important;
     }
     .wan-partition-banner[data-partitioned="false"] [data-testid="wan-status-badge"] {
-      background: #0F2038 !important;
-      border: 1px solid #213B5E !important;
-      color: #B4C2D6 !important;
+      background: var(--bg-subtle) !important;
+      border: 1px solid var(--border-hairline) !important;
+      color: var(--text-secondary) !important;
       padding: 2px 8px !important;
       border-radius: 4px !important;
       font-size: 10px !important;
       font-weight: 600 !important;
     }
     .wan-partition-banner[data-partitioned="true"] [data-testid="wan-status-badge"] {
-      background: #33250C !important;
-      border: 1px solid #6E511B !important;
-      color: #E0B964 !important;
+      background: var(--status-warn-bg) !important;
+      border: 1px solid rgba(154, 107, 59, 0.35) !important;
+      color: var(--status-warn-text) !important;
       padding: 2px 8px !important;
       border-radius: 4px !important;
       font-size: 10px !important;
@@ -1339,31 +1379,31 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
     .omnibox-field {
       display: flex;
       align-items: center;
-      background: #0F2038;
-      border: 1px solid #213B5E;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
       border-radius: 5px;
       padding: 0 8px;
-      height: 24px;
+      height: 26px;
       gap: 6px;
     }
-    .search-glyph { color: #7F92AD; font-size: 11px; font-family: monospace; font-weight: 700; }
+    .search-glyph { color: var(--text-muted); font-size: 11px; font-family: var(--font-mono); font-weight: 700; }
     .omnibox-input {
       flex: 1;
       background: transparent;
       border: none;
-      color: #E6EDF7;
-      font-size: 11px;
+      color: var(--text-primary);
+      font-size: 12px;
       outline: none;
     }
-    .omnibox-input::placeholder { color: #7F92AD; }
+    .omnibox-input::placeholder { color: var(--text-muted); }
     .shortcut-pill {
-      background: #152A47;
-      color: #B4C2D6;
-      border: 1px solid #213B5E;
+      background: var(--surface-3);
+      color: var(--text-secondary);
+      border: 1px solid var(--border-hairline);
       border-radius: 3px;
       padding: 0 4px;
       font-size: 9.5px;
-      font-family: monospace;
+      font-family: var(--font-mono);
     }
 
     /* Hotkey & Fast Badge Switcher Strip inside Subbar */
@@ -1372,7 +1412,7 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       align-items: center;
       justify-content: flex-end;
       flex: 1;
-      height: 24px;
+      height: 26px;
       background: transparent;
       border: none;
       padding: 0;
@@ -1390,7 +1430,7 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
     .hotkey-label {
       font-size: 9.5px;
       font-weight: 700;
-      color: #7F92AD;
+      color: var(--text-muted);
       letter-spacing: 0.04em;
     }
     .hotkey-chip {
@@ -1398,10 +1438,10 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       align-items: center;
       gap: 3px;
       padding: 1px 5px;
-      background: #0F2038;
-      border: 1px solid #182D4A;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
       border-radius: 4px;
-      color: #B4C2D6;
+      color: var(--text-secondary);
       text-decoration: none;
       font-size: 10px;
       font-weight: 500;
@@ -1409,16 +1449,16 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       transition: all 0.15s ease;
     }
     .hotkey-chip:hover {
-      background: #152A47;
-      color: #E6EDF7;
-      border-color: #213B5E;
+      background: var(--surface-3);
+      color: var(--text-primary);
+      border-color: var(--border-strong);
     }
     .hotkey-chip kbd {
-      background: #152A47;
-      color: #E6EDF7;
+      background: var(--surface-3);
+      color: var(--text-primary);
       border-radius: 2px;
       padding: 0 3px;
-      font-family: monospace;
+      font-family: var(--font-mono);
       font-size: 9px;
       font-weight: 700;
     }
@@ -1426,10 +1466,10 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      background: #152A47;
-      border: 1px solid #213B5E;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
       border-radius: 4px;
-      color: #E6EDF7;
+      color: var(--text-primary);
       padding: 2px 7px;
       font-size: 10px;
       font-weight: 600;
@@ -1438,16 +1478,16 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       transition: all 0.15s ease;
     }
     .hotkey-badge-btn:hover {
-      background: #1F4E8C;
-      border-color: #3A7BD5;
+      background: var(--accent-cypress);
+      border-color: var(--accent-cypress);
       color: #FFFFFF;
     }
     .f12-kbd {
-      background: #1F4E8C;
+      background: var(--accent-cypress);
       color: #FFFFFF;
       border-radius: 2px;
       padding: 0 4px;
-      font-family: monospace;
+      font-family: var(--font-mono);
       font-size: 9px;
     }
 
@@ -1457,13 +1497,13 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       align-items: center;
       gap: 5px;
       padding: 2px 8px;
-      background: #0F2038;
-      border: 1px solid #213B5E;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
       border-radius: 999px;
-      color: #B4C2D6;
-      font-size: 9.5px;
+      color: var(--text-secondary);
+      font-size: 10px;
       font-weight: 600;
-      font-family: monospace;
+      font-family: var(--font-mono);
       white-space: nowrap;
       flex-shrink: 0;
     }
@@ -1471,7 +1511,7 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       width: 6px;
       height: 6px;
       border-radius: 50%;
-      background: #38B889;
+      background: var(--status-ok);
     }
 
     /* Body Layout */
@@ -1555,6 +1595,11 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       flex: 1;
       overflow-y: auto;
       padding: 8px 8px;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+    .sidebar-nav-scroll::-webkit-scrollbar {
+      display: none;
     }
     .dept-group {
       margin-bottom: 2px;
@@ -1762,18 +1807,23 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
     }
     .viewport-canvas {
       flex: 1 0 auto;
-      min-height: calc(100vh - 80px);
-      padding: 20px 28px;
-      max-width: 1440px;
+      min-height: calc(100dvh - 56px);
+      padding: 24px 32px;
+      max-width: none;
       width: 100%;
+    }
+    @media (max-width: 1023px) {
+      .viewport-canvas {
+        padding: 14px 12px 96px !important;
+      }
     }
 
     /* Bottom Developer RPC Inspector & Workbench Drawer (Collapsed by Default) */
     .portal-workbench-drawer {
-      margin: 8px 16px 16px;
-      border: 1px solid #213B5E;
-      border-radius: 8px;
-      background: #0F2038;
+      margin: 8px 24px 20px;
+      border: 1px solid var(--border-hairline);
+      border-radius: 10px;
+      background: var(--bg-surface);
       overflow: hidden;
       flex-shrink: 0;
     }
@@ -1782,12 +1832,12 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 8px 14px;
-      background: #060D1A;
-      border-bottom: 1px solid #182D4A;
-      font-size: 11.5px;
+      padding: 10px 14px;
+      background: var(--bg-subtle);
+      border-bottom: 1px solid var(--border-hairline);
+      font-size: 12px;
       font-weight: 600;
-      color: #B4C2D6;
+      color: var(--text-secondary);
       cursor: pointer;
     }
     .workbench-summary-title {
@@ -1796,30 +1846,30 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       gap: 8px;
     }
     .workbench-summary-icon {
-      background: #152A47;
-      border: 1px solid #213B5E;
-      color: #E6EDF7;
-      font-family: monospace;
-      font-size: 10px;
+      background: var(--accent-primary-bg);
+      border: 1px solid var(--accent-primary-bd);
+      color: var(--accent-cypress);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
       font-weight: 700;
-      padding: 1px 5px;
-      border-radius: 3px;
+      padding: 2px 6px;
+      border-radius: 4px;
     }
     .workbench-summary-title code {
-      color: #E6EDF7;
-      font-family: monospace;
+      color: var(--text-primary);
+      font-family: var(--font-mono);
     }
     .workbench-drawer-toggle-btn {
-      background: #152A47;
-      border: 1px solid #213B5E;
-      color: #E6EDF7;
-      padding: 3px 10px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-primary);
+      padding: 4px 10px;
       border-radius: 6px;
-      font-size: 11px;
+      font-size: 11.5px;
       cursor: pointer;
     }
     .workbench-drawer-toggle-btn:hover {
-      background: #1F4E8C;
+      background: var(--accent-cypress);
       color: #FFFFFF;
     }
     .portal-workbench-drawer[data-workbench-state="collapsed"] .portal-workbench-drawer-content {
@@ -1837,9 +1887,9 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       display: flex;
       align-items: center;
       justify-content: space-between;
-      height: 36px;
-      background: #0F2038;
-      border-bottom: 1px solid #213B5E;
+      height: 40px;
+      background: var(--bg-subtle);
+      border-bottom: 1px solid var(--border-hairline);
       padding: 0 14px;
       flex-shrink: 0;
       gap: 12px;
@@ -1850,39 +1900,39 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       gap: 8px;
     }
     .screen-code-pill {
-      background: #1F4E8C;
+      background: var(--accent-cypress);
       color: #FFFFFF;
-      font-family: monospace;
-      font-weight: 700;
+      font-family: var(--font-mono);
+      font-weight: 600;
       font-size: 11px;
-      padding: 2px 6px;
+      padding: 2px 7px;
       border-radius: 4px;
     }
     .action-router-tag {
-      color: #B4C2D6;
-      font-size: 11px;
+      color: var(--text-secondary);
+      font-size: 11.5px;
     }
     .action-router-tag code {
-      color: #E6EDF7;
-      font-family: monospace;
+      color: var(--text-primary);
+      font-family: var(--font-mono);
       font-weight: 600;
     }
     .execute-screen-action-btn {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      background: #1F4E8C;
-      border: 1px solid #2E4F7A;
-      border-radius: 5px;
+      background: var(--accent-cypress);
+      border: 1px solid var(--accent-cypress);
+      border-radius: 6px;
       color: #FFFFFF;
-      padding: 4px 12px;
-      font-size: 11px;
+      padding: 5px 12px;
+      font-size: 11.5px;
       font-weight: 600;
       cursor: pointer;
       transition: all 0.15s ease;
     }
     .execute-screen-action-btn:hover {
-      background: #275CA3;
+      background: var(--accent-primary-hv);
     }
 
     /* Global ERP Widget Containers — Clean Max 1 Elevation Layer on Warm Travertine Canvas */
@@ -1919,35 +1969,35 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       gap: 6px;
     }
     .badge-revision {
-      background: #152A47;
-      color: #E6EDF7;
-      font-weight: 700;
+      background: var(--bg-subtle);
+      color: var(--text-primary);
+      font-weight: 600;
       font-size: 11px;
       padding: 2px 8px;
       border-radius: 4px;
-      border: 1px solid #213B5E;
+      border: 1px solid var(--border-hairline);
     }
     .badge-bizdate {
-      background: #152A47;
-      color: #B4C2D6;
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
       font-size: 11px;
       padding: 2px 8px;
       border-radius: 4px;
-      border: 1px solid #213B5E;
-      font-family: monospace;
+      border: 1px solid var(--border-hairline);
+      font-family: var(--font-mono);
       font-weight: 600;
     }
     .badge-router-proc {
-      background: #152A47;
+      background: var(--bg-subtle);
       padding: 2px 8px;
       border-radius: 4px;
-      border: 1px solid #213B5E;
+      border: 1px solid var(--border-hairline);
       font-size: 11px;
-      color: #B4C2D6;
+      color: var(--text-secondary);
     }
     .badge-router-proc code {
-      color: #E6EDF7;
-      font-family: monospace;
+      color: var(--text-primary);
+      font-family: var(--font-mono);
     }
     .live-counters-strip {
       display: flex;
@@ -1956,26 +2006,26 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       flex-wrap: wrap;
     }
     .counter-badge {
-      background: #152A47;
-      border: 1px solid #213B5E;
-      color: #B4C2D6;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      color: var(--text-secondary);
       padding: 2px 8px;
       border-radius: 4px;
-      font-size: 10px;
+      font-size: 10.5px;
       font-weight: 600;
-      font-family: monospace;
+      font-family: var(--font-mono);
     }
     .counter-occupied, .counter-stays, .counter-folios, .counter-outbox {
-      color: #E6EDF7;
-      border-color: #213B5E;
+      color: var(--text-primary);
+      border-color: var(--border-hairline);
     }
 
     /* Interactive RPC Mutation Form */
     .live-mutation-form-panel {
-      background: #152A47;
-      border: 1px solid #213B5E;
-      border-radius: 6px;
-      padding: 10px 12px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      border-radius: 8px;
+      padding: 12px 14px;
     }
     .interactive-rpc-form {
       display: flex;
@@ -1990,28 +2040,25 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
     .field-control-group {
       display: flex;
       flex-direction: column;
-      gap: 3px;
+      gap: 4px;
     }
     .field-label {
-      font-size: 10.5px;
+      font-size: 11.5px;
       font-weight: 600;
-      color: #B4C2D6;
-      text-transform: none;
-      letter-spacing: 0.02em;
+      color: var(--text-secondary);
     }
     .form-input-control, .form-select-control {
-      background: #0A1628;
-      border: 1px solid #213B5E;
-      color: #E6EDF7;
-      border-radius: 4px;
-      padding: 5px 8px;
-      font-size: 11px;
-      font-family: monospace;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-primary);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12.5px;
       outline: none;
       transition: border-color 0.15s ease;
     }
     .form-input-control:focus, .form-select-control:focus {
-      border-color: #3A7BD5;
+      border-color: var(--accent-cypress);
     }
     .form-actions-row {
       display: flex;
@@ -2019,27 +2066,27 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       padding-top: 4px;
     }
     .submit-rpc-btn {
-      background: #1F4E8C;
+      background: var(--accent-cypress);
       color: #FFFFFF;
-      border: 1px solid #2E4F7A;
-      border-radius: 5px;
-      padding: 5px 14px;
-      font-size: 11px;
+      border: 1px solid var(--accent-cypress);
+      border-radius: 6px;
+      padding: 6px 14px;
+      font-size: 12px;
       font-weight: 600;
       cursor: pointer;
       transition: all 0.15s ease;
     }
     .submit-rpc-btn:hover {
-      background: #275CA3;
+      background: var(--accent-primary-hv);
     }
 
     /* Live Router State Table */
     .live-router-state-table {
-      background: #152A47;
-      border: 1px solid #213B5E;
-      border-radius: 6px;
-      padding: 8px 12px;
-      max-height: 220px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: 8px;
+      padding: 10px 12px;
+      max-height: 240px;
       overflow-y: auto;
     }
     .table-meta-header {
@@ -2047,82 +2094,78 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       justify-content: space-between;
       align-items: center;
       margin-bottom: 6px;
-      padding-bottom: 4px;
-      border-bottom: 1px solid #213B5E;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border-hairline);
     }
     .table-title {
-      font-size: 11px;
-      font-weight: 700;
-      color: #E6EDF7;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
     }
     .table-subtitle {
-      font-size: 10px;
-      color: #7F92AD;
+      font-size: 11px;
+      color: var(--text-muted);
     }
     .table-subtitle code {
-      color: #B4C2D6;
-      font-family: monospace;
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
     }
     .section-title {
-      font-size: 10.5px;
+      font-size: 11.5px;
       font-weight: 600;
-      color: #B4C2D6;
+      color: var(--text-secondary);
       margin-bottom: 4px;
-      text-transform: none;
-      letter-spacing: 0.02em;
     }
     .live-data-table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 10.5px;
-      font-family: monospace;
+      font-size: 12px;
     }
     .live-data-table th {
-      background: #0F2038;
-      color: #B4C2D6;
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
       text-align: left;
-      padding: 4px 8px;
-      border: 1px solid #213B5E;
+      padding: 6px 10px;
+      border-bottom: 1px solid var(--border-subtle);
       font-weight: 600;
     }
     .live-data-table td {
-      padding: 3px 8px;
-      border: 1px solid #182D4A;
-      color: #E6EDF7;
+      padding: 6px 10px;
+      border-bottom: 1px solid var(--border-hairline);
+      color: var(--text-primary);
     }
     .live-data-table tr:hover td {
-      background: #1C3558;
+      background: var(--bg-subtle);
     }
     .cell-res-id, .cell-unit-id, .cell-id {
-      color: #E6EDF7;
+      color: var(--text-primary);
       font-weight: 600;
+      font-family: var(--font-mono);
     }
     .status-pill {
       display: inline-block;
-      padding: 1px 6px;
-      border-radius: 4px;
-      font-size: 9.5px;
-      font-weight: 600;
-      background: #0F2038;
-      border: 1px solid #213B5E;
-      color: #E6EDF7;
+      padding: 2px 8px;
+      border-radius: 9999px;
+      font-size: 11px;
+      font-weight: 500;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      color: var(--text-primary);
     }
-    .pill-occupied { background: #132540; color: #7CC2F5; border-color: #2A4D7F; }
-    .pill-reserved { background: #33250C; color: #E0B964; border-color: #6E511B; }
-    .pill-vacant { background: #0E2E23; color: #38B889; border-color: #1F634B; }
-    .pill-outbox { background: #152A47; color: #B4C2D6; border-color: #213B5E; }
+    .pill-occupied { background: var(--status-info-bg); color: var(--accent-cypress); border-color: var(--accent-primary-bd); }
+    .pill-reserved { background: var(--status-warm-bg); color: var(--status-warm-text); border-color: rgba(154, 107, 59, 0.3); }
+    .pill-vacant { background: var(--status-ready-bg); color: var(--status-ready-text); border-color: rgba(27, 94, 67, 0.3); }
+    .pill-outbox { background: var(--bg-subtle); color: var(--text-secondary); border-color: var(--border-hairline); }
     .sub-allocations-block {
       margin-top: 6px;
-      padding-top: 4px;
-      border-top: 1px solid #213B5E;
+      padding-top: 6px;
+      border-top: 1px solid var(--border-hairline);
     }
     .sub-title {
-      font-size: 9.5px;
+      font-size: 11px;
       font-weight: 600;
-      color: #B4C2D6;
-      margin-bottom: 3px;
-      text-transform: none;
-      letter-spacing: 0.02em;
+      color: var(--text-secondary);
+      margin-bottom: 4px;
     }
     .allocations-list {
       list-style: none;
@@ -2131,33 +2174,55 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       gap: 6px;
     }
     .alloc-item {
-      background: #0F2038;
-      border: 1px solid #213B5E;
-      border-radius: 3px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      border-radius: 4px;
       padding: 2px 6px;
-      font-size: 9.5px;
+      font-size: 11px;
     }
-    .alloc-res-code { color: #E6EDF7; font-weight: 600; }
-    .alloc-unit-code { color: #38B889; font-weight: 600; }
+    .alloc-res-code { color: var(--text-primary); font-weight: 600; }
+    .alloc-unit-code { color: var(--status-ok-text); font-weight: 600; }
 
-    /* Contextual Right-Docked Slide-Over Stay Sheet / Drawer (440px, Full-Screen on Mobile) */
+    /* Contextual Right-Docked Slide-Over Stay Sheet / Drawer (460px Desktop, 100vw Mobile) + Backdrop Scrim */
+    .portal-drawer-backdrop {
+      position: fixed;
+      inset: 56px 0 0 0;
+      z-index: 9989;
+      background: rgba(28, 26, 23, 0.38);
+      backdrop-filter: blur(2px);
+      display: block;
+    }
     .portal-contextual-drawer-overlay {
       position: fixed;
       top: 56px;
       right: 0;
       bottom: 0;
       left: auto !important;
-      width: 440px;
-      max-width: 96vw;
+      width: min(460px, 100vw);
+      max-width: 100vw;
       background: var(--bg-surface);
       border-left: 1px solid var(--border-hairline);
-      box-shadow: -12px 0 36px rgba(28, 26, 23, 0.12);
+      box-shadow: -12px 0 36px rgba(28, 26, 23, 0.14);
       z-index: 9990;
       display: flex;
       flex-direction: column;
       justify-content: flex-start;
       align-items: stretch;
       overflow: hidden;
+    }
+    @media (max-width: 1023px) {
+      .portal-drawer-backdrop {
+        inset: 0;
+        z-index: 9994;
+      }
+      .portal-contextual-drawer-overlay {
+        inset: 0 !important;
+        top: 0 !important;
+        width: 100vw !important;
+        max-width: 100vw !important;
+        border-left: none;
+        z-index: 9995;
+      }
     }
     .drawer-header-strip {
       display: flex;
@@ -2527,10 +2592,10 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       flyout.addEventListener('mouseleave', scheduleHide);
     })();
 
-    // Real Server-Sent Events (SSE) Bus Listener
+    // Real Server-Sent Events (SSE) Bus Listener with clean HTTP/1.1 connection pool lifecycle
     if (typeof EventSource !== 'undefined') {
-      try {
-        var sseSource = new EventSource('/api/events/stream');
+      (function () {
+        var sseSource = null;
 
         function updateSseStatus(statusText, isWarning) {
           var statusEl = document.querySelector('[data-testid="sse-live-stream-status"]');
@@ -2543,21 +2608,11 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
         function patchRevisionBadge(rev) {
           var badges = document.querySelectorAll('[data-testid="live-workbench-revision-badge"], [data-testid="live-state-revision-badge"]');
           for (var b = 0; b < badges.length; b++) {
-            badges[b].textContent = 'Revision #' + rev;
+            badges[b].textContent = 'Live Synced · #' + rev;
           }
         }
 
-        sseSource.onopen = function() {
-          updateSseStatus('LIVE SSE BUS: SYNCHRONIZED', false);
-        };
-
-        sseSource.onerror = function() {
-          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-            updateSseStatus('LIVE SSE BUS: RECONNECTING', true);
-          }
-        };
-
-        var handleStreamEvent = function(event) {
+        function handleStreamEvent(event) {
           try {
             var data = JSON.parse(event.data || '{}');
             updateSseStatus('LIVE SSE BUS: SYNCHRONIZED (' + event.type + ')', false);
@@ -2573,18 +2628,52 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
                 })
                 .catch(function() {});
             }
-          } catch(e) {}
-        };
+          } catch (e) {}
+        }
 
-        sseSource.addEventListener('SCREEN_ACTION_EXECUTED', handleStreamEvent);
-        sseSource.addEventListener('POS_CHECK_TO_KDS_AND_FOLIO', handleStreamEvent);
-        sseSource.addEventListener('HK_ROOM_INSPECTED_QUEUE_READY', handleStreamEvent);
-        sseSource.addEventListener('TRPC_MUTATION_EXECUTED', handleStreamEvent);
-        sseSource.addEventListener('WAN_PARTITION_STATE_CHANGED', handleStreamEvent);
-        sseSource.addEventListener('OFFLINE_QUEUE_SYNCHRONIZED', handleStreamEvent);
-      } catch (err) {
-        console.warn('SSE EventSource init failed:', err);
-      }
+        function closeSse() {
+          if (sseSource) {
+            try {
+              sseSource.close();
+            } catch (e) {}
+            sseSource = null;
+          }
+        }
+
+        function connectSse() {
+          if (sseSource || document.visibilityState === 'hidden') return;
+          try {
+            sseSource = new EventSource('/api/events/stream');
+            sseSource.onopen = function() {
+              updateSseStatus('LIVE SSE BUS: SYNCHRONIZED', false);
+            };
+            sseSource.onerror = function() {
+              if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                updateSseStatus('LIVE SSE BUS: RECONNECTING', true);
+              }
+            };
+            sseSource.addEventListener('SCREEN_ACTION_EXECUTED', handleStreamEvent);
+            sseSource.addEventListener('POS_CHECK_TO_KDS_AND_FOLIO', handleStreamEvent);
+            sseSource.addEventListener('HK_ROOM_INSPECTED_QUEUE_READY', handleStreamEvent);
+            sseSource.addEventListener('TRPC_MUTATION_EXECUTED', handleStreamEvent);
+            sseSource.addEventListener('WAN_PARTITION_STATE_CHANGED', handleStreamEvent);
+            sseSource.addEventListener('OFFLINE_QUEUE_SYNCHRONIZED', handleStreamEvent);
+          } catch (err) {
+            console.warn('SSE EventSource init failed:', err);
+          }
+        }
+
+        connectSse();
+        window.addEventListener('pagehide', closeSse);
+        window.addEventListener('beforeunload', closeSse);
+        document.addEventListener('visibilitychange', function() {
+          if (document.visibilityState === 'hidden') {
+            closeSse();
+          } else {
+            connectSse();
+          }
+        });
+      })();
     }
 
     // Offline Service Worker Registration & Client-Side HLC Offline Queue Reconnection Sync
@@ -3291,7 +3380,7 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       });
     })();
   </script>
-  ${renderHospitalityClientScriptTag('web-enterprise')}
+  ${renderHospitalityExternalScriptTag('web-enterprise')}
 </body>
 </html>`;
 }
@@ -3519,7 +3608,7 @@ export function renderOfflineServiceWorkerScript(): string {
  * Precaches core shell & API telemetry endpoints and queues offline mutations
  * into IndexedDB ('panoptesh_offline_hlc_queue') with Hybrid Logical Clock (HLC) timestamps.
  */
-const CACHE_NAME = 'panoptesh-edge-offline-v1';
+const CACHE_NAME = 'panoptesh-edge-offline-v2';
 const PRECACHE_URLS = [
   '/',
   '/portal',
@@ -3618,11 +3707,33 @@ self.addEventListener('fetch', (event) => {
     if (url.pathname.startsWith('/api/events') || url.pathname.startsWith('/events')) {
       return;
     }
+    if (url.pathname.startsWith('/assets/')) {
+      event.respondWith(
+        caches.match(req).then((cached) =>
+          cached ||
+          fetch(req).then((networkRes) => {
+            if (networkRes.status === 200) {
+              const clone = networkRes.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
+            }
+            return networkRes;
+          })
+        )
+      );
+      return;
+    }
+    if (event.request.mode === 'navigate' || url.pathname === '/login' || url.pathname === '/logout') {
+      event.respondWith(fetch(req).catch(() => caches.match(req).then((cached) => cached || caches.match('/'))));
+      return;
+    }
     event.respondWith(
       fetch(req)
         .then((networkRes) => {
-          const clone = networkRes.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
+          const cc = networkRes.headers.get('cache-control') || '';
+          if (networkRes.status === 200 && !cc.includes('no-store')) {
+            const clone = networkRes.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
+          }
           return networkRes;
         })
         .catch(() => caches.match(req).then((cached) => cached || caches.match('/')))
@@ -3777,7 +3888,7 @@ export function createPanopteshPortalServer(
         if (matchedPgUnit) {
           void getReservationLifecycleRepo()
             .updateUnitHousekeepingStatus(eventTenantId, matchedPgUnit.unit_id, hkNorm)
-            .then(() => refreshLivePgSnapshot(eventTenantId))
+            .then(() => refreshLivePgSnapshot(eventTenantId, true))
             .catch(() => {});
         }
 
@@ -3907,7 +4018,7 @@ export function createPanopteshPortalServer(
               description: itemLabel,
               referenceNo: postingId,
             })
-            .then(() => refreshLivePgSnapshot(eventTenantId))
+            .then(() => refreshLivePgSnapshot(eventTenantId, true))
             .catch(() => {});
         }
         const targetFolioId =
@@ -4261,7 +4372,7 @@ export function createPanopteshPortalServer(
             holdClassification: severity === 'OOO_BLOCKING' ? 'OOO' : 'OOS',
             issueDescription: description,
           })
-          .then(() => refreshLivePgSnapshot(tenantId))
+          .then(() => refreshLivePgSnapshot(tenantId, true))
           .catch(() => {});
         break;
       }
@@ -4369,7 +4480,7 @@ export function createPanopteshPortalServer(
                 description: `POS Room Charge (${checkId})`,
                 referenceNo: checkId,
               })
-              .then(() => refreshLivePgSnapshot(tenantId))
+              .then(() => refreshLivePgSnapshot(tenantId, true))
               .catch(() => {});
           }
           const targetFolioId = String(payload['folioId'] ?? '');
@@ -5063,6 +5174,10 @@ export function createPanopteshPortalServer(
       const pathname = parsedUrl.pathname;
       const searchParams = parsedUrl.searchParams;
 
+      if (tryServeStaticUiAsset(req, res, pathname, 'web-enterprise')) {
+        return;
+      }
+
       // 1B. PWA Web App Manifest (/manifest.webmanifest)
       if (pathname === '/manifest.webmanifest' && req.method === 'GET') {
         res.writeHead(200, { 'Content-Type': 'application/manifest+json; charset=utf-8' });
@@ -5127,21 +5242,25 @@ export function createPanopteshPortalServer(
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>Panoptesh ERP — Operator Sign-In</title>
+  <title>Panoptes ERP — Operator Sign-In</title>
+  <link rel="stylesheet" href="/assets/fonts/fonts.css" />
   <style>
-    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #090d16; color: #e2e8f0; display: grid; place-items: center; min-height: 100vh; }
-    .card { width: 380px; padding: 28px; background: #111827; border: 1px solid #1f2937; border-radius: 12px; }
-    h1 { margin: 0 0 8px; font-size: 18px; }
-    p { margin: 0 0 18px; font-size: 13px; color: #94a3b8; }
-    label { display: block; font-size: 12px; color: #cbd5e1; margin-bottom: 4px; }
-    input { width: 100%; box-sizing: border-box; padding: 9px 11px; margin-bottom: 14px; background: #0f172a; border: 1px solid #334155; color: #f8fafc; border-radius: 6px; }
-    button { width: 100%; padding: 10px 14px; background: #2563eb; color: #fff; border: 0; border-radius: 6px; font-weight: 600; cursor: pointer; }
-    .err { color: #f87171; font-size: 12.5px; margin-top: 10px; min-height: 18px; }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; font-family: 'Inter', system-ui, -apple-system, sans-serif; background: #F7F5F0; color: #1C1A17; display: grid; place-items: center; min-height: 100vh; padding: 20px; }
+    .card { width: 100%; max-width: 400px; padding: 30px; background: #FFFFFF; border: 1px solid #E6E0D5; border-radius: 14px; box-shadow: 0 10px 28px rgba(28, 26, 23, 0.08); }
+    h1 { margin: 0 0 8px; font-family: 'Newsreader', Georgia, serif; font-size: 22px; font-weight: 500; color: #1C1A17; }
+    p { margin: 0 0 18px; font-size: 13px; color: #5C554C; }
+    label { display: block; font-size: 12px; font-weight: 600; color: #4A453E; margin-bottom: 4px; }
+    input { width: 100%; padding: 10px 12px; margin-bottom: 14px; background: #FBF9F5; border: 1px solid #D6CFC2; color: #1C1A17; border-radius: 6px; font-size: 14px; }
+    input:focus { outline: 2px solid rgba(30, 77, 69, 0.25); border-color: #1E4D45; background: #FFFFFF; }
+    button { width: 100%; min-height: 42px; padding: 10px 14px; background: #1E4D45; color: #FFFFFF; border: 1px solid #1E4D45; border-radius: 6px; font-weight: 600; font-size: 14px; cursor: pointer; }
+    button:hover { background: #163C35; }
+    .err { color: #9E332B; font-size: 12.5px; margin-top: 10px; min-height: 18px; }
   </style>
 </head>
 <body>
   <main class="card">
-    <h1>Panoptesh Enterprise ERP</h1>
+    <h1>Panoptes Enterprise ERP</h1>
     <p>Authenticate with registered staff badge UID and operator PIN.</p>
     <form id="panoptesh-login-form" data-testid="portal-login-form">
       <label for="login-actor">Staff Actor ID</label>
@@ -7731,7 +7850,7 @@ export function createPanopteshPortalServer(
         try {
           if (req.method === 'GET' && subpath === 'topology') {
             const topology = await repo.getFullTopologySnapshot(tenantId);
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, false);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, topology }));
             return;
@@ -7754,7 +7873,7 @@ export function createPanopteshPortalServer(
               defaultCheckinTime: body['defaultCheckinTime'] ? String(body['defaultCheckinTime']) : undefined,
               defaultCheckoutTime: body['defaultCheckoutTime'] ? String(body['defaultCheckoutTime']) : undefined,
             });
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, profile }));
             return;
@@ -7767,7 +7886,7 @@ export function createPanopteshPortalServer(
               kbsAuthorityType: String(body['kbsAuthorityType'] ?? body['kbs_authority_type'] ?? 'JANDARMA'),
               kbsTesisKodu: body['kbsTesisKodu'] ? String(body['kbsTesisKodu']) : null,
             });
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, building }));
             return;
@@ -7775,7 +7894,7 @@ export function createPanopteshPortalServer(
           if (req.method === 'DELETE' && subpath.startsWith('buildings/')) {
             const blockId = decodeURIComponent(subpath.slice('buildings/'.length));
             const deleted = await repo.deleteBuilding(tenantId, blockId);
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, deleted }));
             return;
@@ -7790,7 +7909,7 @@ export function createPanopteshPortalServer(
               maxChildren: Number(body['maxChildren'] ?? 2),
               maxInfants: Number(body['maxInfants'] ?? 1),
             });
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, category }));
             return;
@@ -7805,7 +7924,7 @@ export function createPanopteshPortalServer(
               kaleLockDoorAddr: body['kaleLockDoorAddr'] ? String(body['kaleLockDoorAddr']) : null,
               isWheelchairAccessible: Boolean(body['isWheelchairAccessible']),
             });
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, unit }));
             return;
@@ -7813,7 +7932,7 @@ export function createPanopteshPortalServer(
           if (req.method === 'DELETE' && subpath.startsWith('units/')) {
             const unitId = decodeURIComponent(subpath.slice('units/'.length));
             const deleted = await repo.deleteUnit(tenantId, unitId);
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, deleted }));
             return;
@@ -7825,7 +7944,7 @@ export function createPanopteshPortalServer(
               String(body['childUnitId'] ?? body['child_unit_id'] ?? ''),
               body['connectingDoorId'] ? String(body['connectingDoorId']) : undefined,
             );
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, edge }));
             return;
@@ -8238,14 +8357,14 @@ export function createPanopteshPortalServer(
           }
           if (req.method === 'POST' && tableKey) {
             const row = await repo.insertRow(tenantId, tableKey, body);
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, tableKey, row }));
             return;
           }
           if (req.method === 'DELETE' && tableKey && recordId) {
             const deleted = await repo.deleteRow(tenantId, tableKey, recordId);
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, tableKey, deleted }));
             return;
@@ -8307,7 +8426,7 @@ export function createPanopteshPortalServer(
               externalRateCode: String(body['externalRateCode'] ?? body['external_rate_code'] ?? ''),
               rateMultiplierPct: Number(body['rateMultiplierPct'] ?? body['rate_multiplier_pct'] ?? 100),
             });
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, mapping }));
             return;
@@ -8315,7 +8434,7 @@ export function createPanopteshPortalServer(
           if (req.method === 'DELETE' && subpath.startsWith('sku-mappings/')) {
             const mappingId = decodeURIComponent(subpath.slice('sku-mappings/'.length));
             const deleted = await otaRepo.deleteSkuMapping(tenantId, mappingId);
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, deleted }));
             return;
@@ -8323,7 +8442,7 @@ export function createPanopteshPortalServer(
           if (req.method === 'POST' && subpath === 'push-ari') {
             const channelId = String(body['channelId'] ?? body['channel_id'] ?? '');
             const pushResult = await otaRepo.pushAriInventoryUpdate(tenantId, channelId);
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, pushResult }));
             return;
@@ -8370,7 +8489,7 @@ export function createPanopteshPortalServer(
                 bookNow: true,
               },
             });
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(gwRes.status, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(
               JSON.stringify({
@@ -8484,7 +8603,7 @@ export function createPanopteshPortalServer(
               minLosNights: Number(body['minLosNights'] ?? body['min_los_nights'] ?? 1),
               maxLosNights: Number(body['maxLosNights'] ?? body['max_los_nights'] ?? 30),
             });
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...result }));
             return;
@@ -8506,7 +8625,7 @@ export function createPanopteshPortalServer(
               birthDate: body['birthDate'] ? String(body['birthDate']) : null,
               vipLoyaltyTier: String(body['vipLoyaltyTier'] ?? 'CLASSIC'),
             });
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, profile }));
             return;
@@ -8524,7 +8643,7 @@ export function createPanopteshPortalServer(
               departureDate: body['departureDate'] ? String(body['departureDate']) : undefined,
               assignedUnitId: body['assignedUnitId'] ? String(body['assignedUnitId']) : undefined,
             });
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, reservation }));
             return;
@@ -8607,7 +8726,7 @@ export function createPanopteshPortalServer(
                 },
               }).catch(() => {});
             }
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, reservation }));
             return;
@@ -8618,7 +8737,7 @@ export function createPanopteshPortalServer(
               .trim()
               .toUpperCase() as 'INSPECTED' | 'CLEAN' | 'DIRTY' | 'OUT_OF_ORDER';
             const unit = await resRepo.updateUnitHousekeepingStatus(tenantId, unitId, hkStatus);
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, unit }));
             return;
@@ -8637,7 +8756,7 @@ export function createPanopteshPortalServer(
               description: body['description'] ? String(body['description']) : null,
               referenceNo: body['referenceNo'] ? String(body['referenceNo']) : null,
             });
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, entry }));
             return;
@@ -8652,7 +8771,7 @@ export function createPanopteshPortalServer(
               description: body['description'] ? String(body['description']) : null,
               referenceNo: body['referenceNo'] ? String(body['referenceNo']) : null,
             });
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, entry }));
             return;
@@ -8688,7 +8807,7 @@ export function createPanopteshPortalServer(
                 totalRoomRevenuePostedTry: result.totalRoomRevenuePostedTry,
               },
             }).catch(() => {});
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...result }));
             return;
@@ -8703,7 +8822,7 @@ export function createPanopteshPortalServer(
           if (req.method === 'POST' && subpath === 'night-audit/set-business-date') {
             const folioRepo = getCoreFolioNightAuditRepo();
             const nextDate = await folioRepo.setBusinessDate(tenantId, String(body['businessDate'] ?? ''));
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, businessDate: nextDate }));
             return;
@@ -8721,7 +8840,7 @@ export function createPanopteshPortalServer(
               aggregateId: entryId,
               diffPayload: { reversalBatchId: result.reversalBatchId },
             }).catch(() => {});
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...result }));
             return;
@@ -8731,7 +8850,7 @@ export function createPanopteshPortalServer(
             const entryId = decodeURIComponent(subpath.slice('folio/entries/'.length, -'/transfer'.length));
             const targetWin = Number(body['targetWindowNumber'] ?? 2);
             const result = await folioRepo.transferFolioEntryToWindow(tenantId, entryId, targetWin);
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...result }));
             return;
@@ -8754,7 +8873,7 @@ export function createPanopteshPortalServer(
               aggregateId: invoice.invoice_id,
               diffPayload: { reservationId: resId, invoiceNo: invoice.gib_invoice_number, docType },
             }).catch(() => {});
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, invoice }));
             return;
@@ -8828,7 +8947,7 @@ export function createPanopteshPortalServer(
               tenantId,
               httpTransport,
             );
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(
               JSON.stringify({
@@ -8857,7 +8976,7 @@ export function createPanopteshPortalServer(
                 ? (String(body['connectionStatus']).toUpperCase() as 'UNCONFIGURED' | 'CONFIGURED' | 'VERIFIED' | 'ERROR')
                 : undefined,
             });
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, credential: cred }));
             return;
@@ -8888,7 +9007,7 @@ export function createPanopteshPortalServer(
               contentBase64: String(body['contentBase64'] ?? ''),
               signedByGuest: body['signedByGuest'] === true || body['signedByGuest'] === 'true',
             });
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, attachment: saved }));
             return;
@@ -8935,7 +9054,7 @@ export function createPanopteshPortalServer(
               tcknOrPassport: body['tcknOrPassport'] ? String(body['tcknOrPassport']) : null,
               mobilePhoneE164: body['mobilePhoneE164'] ? String(body['mobilePhoneE164']) : null,
             });
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, occupant: occ }));
             return;
@@ -8971,7 +9090,7 @@ export function createPanopteshPortalServer(
               supervisorOverrideCap: Number(body['supervisorOverrideCap'] ?? 0),
               isActive: body['isActive'] !== false && body['isActive'] !== 'false',
             });
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, user }));
             return;
@@ -8981,7 +9100,7 @@ export function createPanopteshPortalServer(
             const userId = decodeURIComponent(subpath.slice('staff/'.length, -'/active'.length));
             const isActive = body['isActive'] === true || body['isActive'] === 'true';
             const user = await staffRepo.setStaffActive(tenantId, userId, isActive);
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, user }));
             return;
@@ -9002,7 +9121,7 @@ export function createPanopteshPortalServer(
               description: body['description'] ? String(body['description']) : null,
               referenceNo: body['referenceNo'] ? String(body['referenceNo']) : null,
             });
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...posted }));
             return;
@@ -9040,7 +9159,7 @@ export function createPanopteshPortalServer(
               effortCredits: Number(body['effortCredits'] ?? 1.0),
               notes: body['notes'] ? String(body['notes']) : null,
             });
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, task }));
             return;
@@ -9053,7 +9172,7 @@ export function createPanopteshPortalServer(
               | 'CLEAN'
               | 'INSPECTED';
             const task = await hkRepo.advanceHkTaskStatus(tenantId, taskId, nextStatus);
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, task }));
             return;
@@ -9067,7 +9186,7 @@ export function createPanopteshPortalServer(
               holdClassification: String(body['holdClassification'] ?? 'OOO').toUpperCase() as 'NONE' | 'OOS' | 'OOO',
               issueDescription: body['issueDescription'] ? String(body['issueDescription']) : null,
             });
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, workOrder }));
             return;
@@ -9080,7 +9199,7 @@ export function createPanopteshPortalServer(
               woId,
               body['resolutionNotes'] ? String(body['resolutionNotes']) : null,
             );
-            await refreshLivePgSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, workOrder }));
             return;

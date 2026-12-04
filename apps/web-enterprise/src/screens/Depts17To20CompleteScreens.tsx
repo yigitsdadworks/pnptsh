@@ -1066,6 +1066,7 @@ export const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
   void competitorBenchmark;
   void formFactor;
   void targetRoles;
+  void departmentNumber;
   return (
     <div className="mb-3">
       <header className="neon-page-header" title={stripMarkdownSyntax(operationalSummary)}>
@@ -1077,11 +1078,6 @@ export const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
           </span>
         </div>
       </header>
-      {renderLiveDept17To20OperationalSection(
-        screenCode,
-        activeDept17To20LiveState,
-        departmentNumber,
-      )}
     </div>
   );
 };
@@ -1456,7 +1452,7 @@ export function renderLiveDept17To20OperationalSection(
   screenCode: string,
   liveState?: PortalLiveStateViewModel,
   _explicitDepartmentNumber?: number,
-): VNode {
+): VNode | null {
   const effectiveState = liveState ?? activeDept17To20LiveState;
   const raw = (effectiveState && typeof effectiveState === 'object' ? effectiveState : {}) as Record<string, unknown>;
   const tenantId = typeof raw['tenantId'] === 'string' ? raw['tenantId'] : 'default-tenant';
@@ -1623,16 +1619,16 @@ export function renderLiveDept17To20OperationalSection(
         data-screen-code={normCode}
         data-live-revision={revision}
         data-live-bizdate={businessDate}
-        style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
-        className="mt-4 p-4 rounded-lg border space-y-3 text-xs"
+        style="background:var(--surface-1);border:1px solid var(--border-hairline);color:var(--text-primary);"
+        className="mt-4 p-4 rounded-lg space-y-3 text-xs"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2" style="border-bottom:1px solid var(--border-hairline);">
           <div>
-            <h3 className="text-sm font-bold text-slate-100">
-              {normCode}: {rptSpec.title} — Live Consolidated Report Data Table &amp; Statutory Export Bar
+            <h3 className="text-sm font-bold" style="color:var(--text-primary);">
+              {normCode}: {rptSpec.title} — Consolidated Statutory Report Data
             </h3>
-            <p className="text-[11px] text-slate-300 font-mono">
-              Domain: {rptSpec.ledgerDomain} | Revision #{revision} | Business Date: {businessDate} | Rooms: {liveRooms.length} | Reservations: {liveReservations.length} | Folios: {liveFolios.length} | POS Checks: {livePosChecks.length} | HK Tasks: {liveHkTasks.length} | Outbox: {liveOutboxQueue.length}
+            <p className="text-[11px]" style="color:var(--text-secondary);">
+              Domain: {rptSpec.ledgerDomain} · Business Date: {businessDate} · Units: {liveRooms.length} · Reservations: {liveReservations.length} · Folios: {liveFolios.length}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1641,61 +1637,59 @@ export function renderLiveDept17To20OperationalSection(
               data-action="download-pdf-invoice"
               data-pdf-url={`/documents/pdf-download?type=NIGHT_AUDIT_PACK&id=${normCode}`}
               data-testid={`rpt-download-pdf-${normCode}`}
-              className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-mono text-[11px]"
+              className="neon-row-btn neon-row-btn--accent"
             >
-              Download Statutory Report (PDF 1.4)
+              Download Report PDF
             </button>
             <button
               type="button"
               data-action="export-report-snapshot"
               data-report-code={normCode}
               data-testid={`rpt-export-snapshot-${normCode}`}
-              className="btn btn-secondary px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
+              className="neon-row-btn"
             >
-              Export Report Snapshot
+              Export Snapshot
             </button>
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded border border-slate-800">
-          <table className="w-full text-left font-mono text-[11px] bg-slate-950">
-            <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+        <div className="neon-responsive-table-wrap" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);">
+          <table className="neon-table">
+            <thead>
               <tr>
-                <th className="p-2">Record ID</th>
-                <th className="p-2">Source Ledger</th>
-                <th className="p-2">Entity / Guest / Unit</th>
-                <th className="p-2">Metric / Financial Value</th>
-                <th className="p-2">Status</th>
-                <th className="p-2 text-right">Statutory Export</th>
+                <th>Record ID</th>
+                <th>Source Ledger</th>
+                <th>Entity / Guest / Unit</th>
+                <th>Metric / Value</th>
+                <th>Status</th>
+                <th style="text-align:right;">Export</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800 text-slate-300">
+            <tbody>
               {reportRows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-4 text-center text-slate-400">
-                    No live records in database.
+                  <td colSpan={6} style="padding:18px;text-align:center;color:var(--text-muted);">
+                    No live report rows generated yet.
                   </td>
                 </tr>
               ) : (
                 reportRows.map((row) => (
-                  <tr key={`${row.source}-${row.id}`} data-testid={`rpt-live-row-${row.id}`} className="hover:bg-slate-900/70">
-                    <td className="p-2 font-bold text-slate-100">{row.id}</td>
-                    <td className="p-2 text-slate-300">{row.source}</td>
-                    <td className="p-2 font-sans text-slate-100">{row.entityLabel}</td>
-                    <td className="p-2 text-emerald-300">{row.metricDetail}</td>
-                    <td className="p-2">
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                        {row.status}
-                      </span>
+                  <tr key={`${row.source}-${row.id}`} data-testid={`rpt-live-row-${row.id}`}>
+                    <td className="font-mono font-bold">{formatDisplayRef(row.id)}</td>
+                    <td style="color:var(--text-secondary);">{humanizeEnum(row.source)}</td>
+                    <td>{row.entityLabel}</td>
+                    <td className="font-mono" style="color:var(--accent-cypress);">{row.metricDetail}</td>
+                    <td>
+                      <span className="neon-badge neon-badge--ok">{humanizeEnum(row.status)}</span>
                     </td>
-                    <td className="p-2 text-right space-x-1.5">
+                    <td style="text-align:right;">
                       <button
                         type="button"
                         data-action="download-pdf-invoice"
                         data-pdf-url={`/documents/pdf-download?type=NIGHT_AUDIT_PACK&id=${normCode}`}
-                        className="px-2 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
+                        className="neon-row-btn neon-row-btn--accent"
                       >
-                        Download Statutory Report (PDF 1.4)
+                        PDF
                       </button>
                     </td>
                   </tr>
@@ -1708,10 +1702,10 @@ export function renderLiveDept17To20OperationalSection(
     );
   }
 
-  // ==========================================================================
-  // 2. Dept 17 (HR-* Human Resources, PDKS Shift Attendance, SGK Gate & Law 4857 Denkleştirme)
-  // ==========================================================================
+  // 2. Dept 17: PDKS Biometric Attendance & SGK Pre-Shift Verification — strictly HR-01
   if (normCode.startsWith('HR-')) {
+    if (normCode !== 'HR-01') return null;
+
     const hrRows: Array<{
       rowId: string;
       employeeOrAttendant: string;
@@ -1732,13 +1726,13 @@ export function renderLiveDept17To20OperationalSection(
           task['attendantId'] ??
           task['maidId'] ??
           task['assignedMaidId'] ??
-          `EMP-${idx + 1}`,
+          `Staff #${idx + 1}`,
       );
       const unitLabel = String(
-        task['unitNumber'] ?? task['roomNumber'] ?? task['unitId'] ?? task['department'] ?? '',
+        task['unitNumber'] ?? task['roomNumber'] ?? task['unitId'] ?? task['department'] ?? 'Operations',
       );
       const stage = String(
-        task['cleaningStage'] ?? task['stage'] ?? task['hkStatus'] ?? task['status'] ?? 'ON_DUTY_INSPECTED',
+        task['cleaningStage'] ?? task['stage'] ?? task['hkStatus'] ?? task['status'] ?? 'ON_DUTY',
       );
       const credits = String(
         task['denklestirmeHours'] ??
@@ -1751,28 +1745,10 @@ export function renderLiveDept17To20OperationalSection(
       hrRows.push({
         rowId,
         employeeOrAttendant: attendant,
-        assignedZoneOrUnit: `Unit ${unitLabel}`,
+        assignedZoneOrUnit: unitLabel,
         shiftAndStage: stage,
         denklestirmeAndCredits: credits,
         sgkStatus: sgk,
-      });
-    });
-
-    liveRooms.forEach((rm, idx) => {
-      const unitCode = String(rm['unitNumber'] ?? rm['roomNumber'] ?? rm['unitId'] ?? rm['unitCode'] ?? rm['_key'] ?? `RM-${idx + 1}`);
-      const rowId = `HR-RM-${unitCode}`;
-      if (seenHr.has(rowId)) return;
-      seenHr.add(rowId);
-      const attendant = String(rm['attendantId'] ?? rm['maidId'] ?? rm['guestName'] ?? `HK-STAFF-${unitCode}`);
-      const hkCond = String(rm['hkConditionStatus'] ?? rm['hkCondition'] ?? rm['hkStatus'] ?? 'INSPECTED');
-      const foStat = String(rm['foOccupancyStatus'] ?? rm['foStatus'] ?? 'VACANT');
-      hrRows.push({
-        rowId,
-        employeeOrAttendant: attendant,
-        assignedZoneOrUnit: `Unit ${unitCode}`,
-        shiftAndStage: `${foStat} x ${hkCond}`,
-        denklestirmeAndCredits: String(rm['effortCreditMultiplier'] ?? '0.0h'),
-        sgkStatus: 'SGK_4A_VERIFIED_ACTIVE',
       });
     });
 
@@ -1782,16 +1758,16 @@ export function renderLiveDept17To20OperationalSection(
         data-screen-code={normCode}
         data-live-revision={revision}
         data-live-bizdate={businessDate}
-        style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
-        className="mt-4 p-4 rounded-lg border space-y-3 text-xs"
+        style="background:var(--surface-1);border:1px solid var(--border-hairline);color:var(--text-primary);"
+        className="mt-4 p-4 rounded-lg space-y-3 text-xs"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2" style="border-bottom:1px solid var(--border-hairline);">
           <div>
-            <h3 className="text-sm font-bold text-slate-100">
-              Live PDKS Biometric Attendance, SGK Pre-Shift Verification &amp; Law 4857 Denkleştirme Table ({normCode})
+            <h3 className="text-sm font-bold" style="color:var(--text-primary);">
+              PDKS Biometric Attendance, SGK Verification &amp; Law 4857 Denkleştirme Queue
             </h3>
-            <p className="text-[11px] text-slate-300 font-mono">
-              Active Tasks ({liveHkTasks.length}) · Units ({liveRooms.length}) · {businessDate}
+            <p className="text-[11px]" style="color:var(--text-secondary);">
+              Active Shift Assignments ({hrRows.length}) · {businessDate}
             </p>
           </div>
           <button
@@ -1800,55 +1776,53 @@ export function renderLiveDept17To20OperationalSection(
             data-rpc-action="true"
             data-screen-code={normCode}
             data-testid={`dept17-verify-sgk-header-btn-${normCode}`}
-            className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-mono text-[11px]"
+            className="neon-row-btn neon-row-btn--accent"
           >
             Verify SGK &amp; Clock-In Staff
           </button>
         </div>
 
-        <div className="overflow-x-auto rounded border border-slate-800">
-          <table className="w-full text-left font-mono text-[11px] bg-slate-950">
-            <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+        <div className="neon-responsive-table-wrap" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);">
+          <table className="neon-table">
+            <thead>
               <tr>
-                <th className="p-2">Task / Staff ID</th>
-                <th className="p-2">Staff / Attendant</th>
-                <th className="p-2">Assigned Unit / Section</th>
-                <th className="p-2">PDKS &amp; Turnover Stage</th>
-                <th className="p-2">Law 4857 Denkleştirme / Credits</th>
-                <th className="p-2">SGK 4A Gate</th>
-                <th className="p-2 text-right">HR / PDKS Action</th>
+                <th>Shift / Staff ID</th>
+                <th>Staff Member</th>
+                <th>Assigned Section</th>
+                <th>Attendance Stage</th>
+                <th>Hours / Denkleştirme</th>
+                <th>SGK 4A Status</th>
+                <th style="text-align:right;">PDKS Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800 text-slate-300">
+            <tbody>
               {hrRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="p-4 text-center text-slate-400">
-                    No live records in database.
+                  <td colSpan={7} style="padding:18px;text-align:center;color:var(--text-muted);">
+                    No active shift check-ins queued today.
                   </td>
                 </tr>
               ) : (
                 hrRows.map((row) => (
-                  <tr key={row.rowId} data-testid={`dept17-hr-row-${row.rowId}`} className="hover:bg-slate-900/70">
-                    <td className="p-2 font-bold text-slate-100">{row.rowId}</td>
-                    <td className="p-2 font-sans text-slate-100">{row.employeeOrAttendant}</td>
-                    <td className="p-2 text-slate-200">{row.assignedZoneOrUnit}</td>
-                    <td className="p-2 text-slate-300">{row.shiftAndStage}</td>
-                    <td className="p-2 text-emerald-300">{row.denklestirmeAndCredits}</td>
-                    <td className="p-2">
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                        {row.sgkStatus}
-                      </span>
+                  <tr key={row.rowId} data-testid={`dept17-hr-row-${row.rowId}`}>
+                    <td className="font-mono font-bold">{formatDisplayRef(row.rowId)}</td>
+                    <td>{row.employeeOrAttendant}</td>
+                    <td>{row.assignedZoneOrUnit}</td>
+                    <td>{humanizeEnum(row.shiftAndStage)}</td>
+                    <td className="font-mono" style="color:var(--accent-cypress);">{row.denklestirmeAndCredits}</td>
+                    <td>
+                      <span className="neon-badge neon-badge--ok">{humanizeEnum(row.sgkStatus)}</span>
                     </td>
-                    <td className="p-2 text-right">
+                    <td style="text-align:right;">
                       <button
                         type="button"
                         data-action="verify-sgk-clock-in"
                         data-rpc-action="true"
                         data-employee-id={row.rowId}
                         data-testid={`dept17-verify-sgk-btn-${row.rowId}`}
-                        className="px-2.5 py-1 btn btn-primary text-slate-100 rounded text-[10px]"
+                        className="neon-row-btn neon-row-btn--accent"
                       >
-                        Verify SGK &amp; Clock-In Staff
+                        Verify Clock-In
                       </button>
                     </td>
                   </tr>
@@ -1861,15 +1835,15 @@ export function renderLiveDept17To20OperationalSection(
     );
   }
 
-  // ==========================================================================
-  // 3. Dept 18 (APP-* / OWN-* / CMS-01 / KSK-01 Guest, Member & Property Owner Relations)
-  // ==========================================================================
+  // 3. Dept 18: Owner KMK Assembly Voting — STRICTLY APP-04 ONLY (never APP-01/02/03/05/06/08, CMS-01, KSK-01)
   if (
     normCode.startsWith('APP-') ||
     normCode.startsWith('OWN-') ||
     normCode.startsWith('CMS-') ||
     normCode.startsWith('KSK-')
   ) {
+    if (normCode !== 'APP-04') return null;
+
     const ownerRows: Array<{
       rowId: string;
       ownerOrGuestName: string;
@@ -1887,7 +1861,7 @@ export function renderLiveDept17To20OperationalSection(
       const ownerName = String(
         c['buyerFullName'] ?? c['ownerName'] ?? c['guestName'] ?? c['debtorName'] ?? 'Devremülk Co-Owner',
       );
-      const unitPeriod = `${String(c['unitId'] ?? c['unitNumber'] ?? c['roomNumber'] ?? 'Unassigned Unit')} / ${String(c['periodWeek'] ?? c['weekNumber'] ?? 'Unassigned Period')}`;
+      const unitPeriod = `${String(c['unitId'] ?? c['unitNumber'] ?? c['roomNumber'] ?? 'Pending Unit')} / ${String(c['periodWeek'] ?? c['weekNumber'] ?? 'Pending Period')}`;
       const aidatAndStopaj = formatDept17To20TryLabel(
         c['aidatAmountTry'] ?? c['netPayoutTry'] ?? c['totalAmountTry'] ?? c['nominalAmount'],
         '0.00 TRY',
@@ -1897,47 +1871,8 @@ export function renderLiveDept17To20OperationalSection(
         ownerOrGuestName: ownerName,
         deedOrUnitPeriod: unitPeriod,
         aidatAndStopajSummary: aidatAndStopaj,
-        kmkVotingWeight: String(c['kmkVoteWeight'] ?? '1 Vote (Law 634 Art. 31 <= 1/3 Cap)'),
-        status: String(c['status'] ?? 'TAPU_ACTIVE_MAHSUP_READY'),
-      });
-    });
-
-    liveReservations.forEach((res, idx) => {
-      const rowId = String(res['reservationId'] ?? res['id'] ?? res['pnr'] ?? res['_key'] ?? `OWN-RES-${idx + 1}`);
-      if (seenOwner.has(rowId)) return;
-      seenOwner.add(rowId);
-      const guestName = String(res['guestName'] ?? res['guestFullName'] ?? 'Owner / Member Stay');
-      const unitLabel = String(res['assignedUnitId'] ?? res['unitNumber'] ?? res['roomNumber'] ?? 'N/A');
-      const amount = formatDept17To20TryLabel(
-        res['folioBalanceTry'] ?? res['totalAmountTry'] ?? res['agreedNightlyRateTryString'],
-        '0.00 TRY',
-      );
-      ownerRows.push({
-        rowId,
-        ownerOrGuestName: guestName,
-        deedOrUnitPeriod: `Unit ${unitLabel} (${String(res['checkInDate'] ?? new Date().toISOString().slice(0, 10))})`,
-        aidatAndStopajSummary: amount,
-        kmkVotingWeight: '1 Vote (KMK Art. 31 Quorum Verified)',
-        status: String(res['status'] ?? 'OWNER_IN_HOUSE'),
-      });
-    });
-
-    liveFolios.forEach((fol, idx) => {
-      const rowId = String(fol['folioId'] ?? fol['id'] ?? fol['_key'] ?? `OWN-FOL-${idx + 1}`);
-      if (seenOwner.has(rowId)) return;
-      seenOwner.add(rowId);
-      const holder = String(fol['guestName'] ?? fol['holderName'] ?? fol['payerName'] ?? 'Co-Owner Aidat Ledger');
-      const bal = formatDept17To20TryLabel(
-        fol['balanceFormatted'] ?? fol['folioBalanceTry'] ?? fol['balanceTryString'] ?? fol['totalBalanceMoney'],
-        '0.00 TRY',
-      );
-      ownerRows.push({
-        rowId,
-        ownerOrGuestName: holder,
-        deedOrUnitPeriod: `Folio ${rowId} (Unit ${String(fol['unitId'] ?? fol['roomNumber'] ?? 'N/A')})`,
-        aidatAndStopajSummary: bal,
-        kmkVotingWeight: '1 Vote (Proxy / Direct Eligible)',
-        status: String(fol['status'] ?? 'AIDAT_MAHSUP_CLEARED'),
+        kmkVotingWeight: String(c['kmkVoteWeight'] ?? '1 Vote (Law 634 Art. 31)'),
+        status: String(c['status'] ?? 'ACTIVE'),
       });
     });
 
@@ -1947,16 +1882,16 @@ export function renderLiveDept17To20OperationalSection(
         data-screen-code={normCode}
         data-live-revision={revision}
         data-live-bizdate={businessDate}
-        style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
-        className="mt-4 p-4 rounded-lg border space-y-3 text-xs"
+        style="background:var(--surface-1);border:1px solid var(--border-hairline);color:var(--text-primary);"
+        className="mt-4 p-4 rounded-lg space-y-3 text-xs"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2" style="border-bottom:1px solid var(--border-hairline);">
           <div>
-            <h3 className="text-sm font-bold text-slate-100">
-              Live Law 634 KMK Co-Owner Aidat, GVK Art. 94 20% Stopaj Mahsup &amp; General Assembly Voting Ledger ({normCode})
+            <h3 className="text-sm font-bold" style="color:var(--text-primary);">
+              Law 634 KMK Co-Owner Aidat, Stopaj &amp; General Assembly Voting Ledger
             </h3>
-            <p className="text-[11px] text-slate-300 font-mono">
-              Contracts ({liveDevremulkContracts.length}) · Reservations ({liveReservations.length}) · Folios ({liveFolios.length})
+            <p className="text-[11px]" style="color:var(--text-secondary);">
+              Co-Owner Contracts ({ownerRows.length}) · Law 634 Art. 31 Voting Quorum Control
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1966,7 +1901,7 @@ export function renderLiveDept17To20OperationalSection(
               data-rpc-action="true"
               data-screen-code={normCode}
               data-testid={`dept18-cast-vote-header-btn-${normCode}`}
-              className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-mono text-[11px]"
+              className="neon-row-btn neon-row-btn--accent"
             >
               Cast KMK Art. 31 Vote
             </button>
@@ -1975,66 +1910,66 @@ export function renderLiveDept17To20OperationalSection(
               data-action="download-pdf-invoice"
               data-pdf-url="/documents/pdf-download?type=GIDER_PUSULASI_041"
               data-testid={`dept18-gider-pusulasi-pdf-btn-${normCode}`}
-              className="btn btn-secondary px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
+              className="neon-row-btn"
             >
-              Download Gider Pusulası (Code 041) PDF
+              Download Gider Pusulası PDF
             </button>
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded border border-slate-800">
-          <table className="w-full text-left font-mono text-[11px] bg-slate-950">
-            <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+        <div className="neon-responsive-table-wrap" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);">
+          <table className="neon-table">
+            <thead>
               <tr>
-                <th className="p-2">Contract / Folio ID</th>
-                <th className="p-2">Co-Owner / Member Name</th>
-                <th className="p-2">Tapu Deed / Unit &amp; Week</th>
-                <th className="p-2">Aidat &amp; GVK Art. 94 20% Stopaj Mahsup</th>
-                <th className="p-2">KMK Art. 31 Voting Weight</th>
-                <th className="p-2">Status</th>
-                <th className="p-2 text-right">Owner &amp; Statutory Actions</th>
+                <th>Deed / Contract</th>
+                <th>Co-Owner Name</th>
+                <th>Unit &amp; Week</th>
+                <th>Aidat &amp; Stopaj Ledger</th>
+                <th>KMK Voting Weight</th>
+                <th>Status</th>
+                <th style="text-align:right;">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800 text-slate-300">
+            <tbody>
               {ownerRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="p-4 text-center text-slate-400">
-                    No live records in database.
+                  <td colSpan={7} style="padding:18px;text-align:center;color:var(--text-muted);">
+                    No co-owner assembly voting records registered.
                   </td>
                 </tr>
               ) : (
                 ownerRows.map((row) => (
-                  <tr key={row.rowId} data-testid={`dept18-owner-row-${row.rowId}`} className="hover:bg-slate-900/70">
-                    <td className="p-2 font-bold text-slate-100">{row.rowId}</td>
-                    <td className="p-2 font-sans text-slate-100">{row.ownerOrGuestName}</td>
-                    <td className="p-2 text-slate-200">{row.deedOrUnitPeriod}</td>
-                    <td className="p-2 text-emerald-300">{row.aidatAndStopajSummary}</td>
-                    <td className="p-2 text-slate-300">{row.kmkVotingWeight}</td>
-                    <td className="p-2">
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                        {row.status}
-                      </span>
+                  <tr key={row.rowId} data-testid={`dept18-owner-row-${row.rowId}`}>
+                    <td className="font-mono font-bold">{formatDisplayRef(row.rowId)}</td>
+                    <td>{row.ownerOrGuestName}</td>
+                    <td className="font-mono">{row.deedOrUnitPeriod}</td>
+                    <td className="font-mono" style="color:var(--accent-cypress);">{row.aidatAndStopajSummary}</td>
+                    <td style="color:var(--text-secondary);">{row.kmkVotingWeight}</td>
+                    <td>
+                      <span className="neon-badge neon-badge--ok">{humanizeEnum(row.status)}</span>
                     </td>
-                    <td className="p-2 text-right space-x-1.5">
-                      <button
-                        type="button"
-                        data-action="cast-kmk-art31-vote"
-                        data-rpc-action="true"
-                        data-contract-id={row.rowId}
-                        data-testid={`dept18-vote-btn-${row.rowId}`}
-                        className="px-2 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
-                      >
-                        Cast KMK Art. 31 Vote
-                      </button>
-                      <button
-                        type="button"
-                        data-action="download-pdf-invoice"
-                        data-pdf-url="/documents/pdf-download?type=GIDER_PUSULASI_041"
-                        data-testid={`dept18-pdf-btn-${row.rowId}`}
-                        className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
-                      >
-                        Download Gider Pusulası (Code 041) PDF
-                      </button>
+                    <td style="text-align:right;white-space:nowrap;">
+                      <div style="display:inline-flex;align-items:center;gap:6px;">
+                        <button
+                          type="button"
+                          data-action="cast-kmk-art31-vote"
+                          data-rpc-action="true"
+                          data-contract-id={row.rowId}
+                          data-testid={`dept18-vote-btn-${row.rowId}`}
+                          className="neon-row-btn neon-row-btn--accent"
+                        >
+                          Cast Vote
+                        </button>
+                        <button
+                          type="button"
+                          data-action="download-pdf-invoice"
+                          data-pdf-url="/documents/pdf-download?type=GIDER_PUSULASI_041"
+                          data-testid={`dept18-pdf-btn-${row.rowId}`}
+                          className="neon-row-btn"
+                        >
+                          PDF
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -2046,10 +1981,10 @@ export function renderLiveDept17To20OperationalSection(
     );
   }
 
-  // ==========================================================================
-  // 4. Dept 19 (SEC-* / MED-01 Security, Main Gate ANPR, Emergency Muster Roll & KVKK / Law 5651)
-  // ==========================================================================
+  // 4. Dept 19: Main Gate ANPR & Emergency Muster Roll — STRICTLY SEC-01 ONLY (never MED-01, SEC-02/03/04/05/06)
   if (normCode.startsWith('SEC-') || normCode.startsWith('MED-')) {
+    if (normCode !== 'SEC-01') return null;
+
     const securityRows: Array<{
       rowId: string;
       personOrVehicle: string;
@@ -2064,44 +1999,15 @@ export function renderLiveDept17To20OperationalSection(
       if (seenSec.has(rowId)) return;
       seenSec.add(rowId);
       const guestName = String(res['guestName'] ?? res['guestFullName'] ?? 'In-House Guest');
-      const plate = res['licensePlate'] ? ` | Plate: ${String(res['licensePlate'])}` : '';
+      const plate = res['licensePlate'] ? ` · Plate: ${String(res['licensePlate'])}` : '';
       const unitLabel = String(res['assignedUnitId'] ?? res['unitNumber'] ?? res['roomNumber'] ?? '');
-      const blockLabel = String(res['buildingBlock'] ?? res['block'] ?? 'Block A1 (Thermal Wing)');
+      const blockLabel = String(res['buildingBlock'] ?? res['block'] ?? 'Campus Wing');
       securityRows.push({
         rowId,
         personOrVehicle: `${guestName}${plate}`,
-        buildingBlockAndUnit: `${blockLabel} — Unit ${unitLabel}`,
+        buildingBlockAndUnit: unitLabel ? `${blockLabel} — Unit ${unitLabel}` : blockLabel,
         dualKbsStatus: String(res['kbsStatus'] ?? 'EGM_POLIS_AND_JANDARMA_KBS_SYNCED'),
-        musterRollStatus: String(res['musterStatus'] ?? res['status'] ?? 'IN_HOUSE_MUSTER_TRACKED'),
-      });
-    });
-
-    liveRooms.forEach((rm, idx) => {
-      const unitCode = String(rm['unitNumber'] ?? rm['roomNumber'] ?? rm['unitId'] ?? rm['unitCode'] ?? rm['_key'] ?? `RM-${idx + 1}`);
-      const rowId = `SEC-UNIT-${unitCode}`;
-      if (seenSec.has(rowId)) return;
-      seenSec.add(rowId);
-      const guest = String(rm['guestName'] ?? rm['currentGuestName'] ?? `Unit ${unitCode} Occupant`);
-      const blockLabel = String(rm['buildingBlock'] ?? rm['block'] ?? 'Block B2 (Forest Villas)');
-      securityRows.push({
-        rowId,
-        personOrVehicle: guest,
-        buildingBlockAndUnit: `${blockLabel} — Unit ${unitCode}`,
-        dualKbsStatus: 'DUAL_KBS_ACTIVE',
-        musterRollStatus: String(rm['foOccupancyStatus'] ?? rm['foStatus'] ?? 'ACCOUNTED_SAFE'),
-      });
-    });
-
-    liveOutboxQueue.forEach((ob, idx) => {
-      const rowId = String(ob['eventId'] ?? ob['id'] ?? ob['_key'] ?? `SEC-OUTBOX-${idx + 1}`);
-      if (seenSec.has(rowId)) return;
-      seenSec.add(rowId);
-      securityRows.push({
-        rowId,
-        personOrVehicle: String(ob['guestName'] ?? ob['summary'] ?? ob['eventType'] ?? 'KBS XML Notification'),
-        buildingBlockAndUnit: String(ob['buildingBlock'] ?? ob['channel'] ?? 'Campus Main Gate / KBS Outbox'),
-        dualKbsStatus: String(ob['status'] ?? 'TRANSMITTED_KBS_XML'),
-        musterRollStatus: 'MUSTER_ROLL_VERIFIED',
+        musterRollStatus: String(res['musterStatus'] ?? res['status'] ?? 'ACCOUNTED_SAFE'),
       });
     });
 
@@ -2111,16 +2017,16 @@ export function renderLiveDept17To20OperationalSection(
         data-screen-code={normCode}
         data-live-revision={revision}
         data-live-bizdate={businessDate}
-        style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
-        className="mt-4 p-4 rounded-lg border space-y-3 text-xs"
+        style="background:var(--surface-1);border:1px solid var(--border-hairline);color:var(--text-primary);"
+        className="mt-4 p-4 rounded-lg space-y-3 text-xs"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2" style="border-bottom:1px solid var(--border-hairline);">
           <div>
-            <h3 className="text-sm font-bold text-slate-100">
-              Live Main Gate ANPR Vehicle Log, Dual KBS Status &amp; Emergency Muster Roll Table ({normCode})
+            <h3 className="text-sm font-bold" style="color:var(--text-primary);">
+              Main Gate ANPR Vehicle Log, Dual KBS Sync &amp; Emergency Muster Roll
             </h3>
-            <p className="text-[11px] text-slate-300 font-mono">
-              Reservations ({liveReservations.length}) · Units ({liveRooms.length}) · Outbox ({liveOutboxQueue.length})
+            <p className="text-[11px]" style="color:var(--text-secondary);">
+              Tracked Guests ({securityRows.length}) · Physical Units ({liveRooms.length})
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -2129,50 +2035,48 @@ export function renderLiveDept17To20OperationalSection(
               data-action="trigger-emergency-muster-roll"
               data-rpc-action="true"
               data-screen-code={normCode}
-              className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-mono text-[11px]"
+              className="neon-row-btn neon-row-btn--accent"
             >
-              Verify Emergency Muster Roll &amp; KBS
+              Verify Muster Roll &amp; KBS
             </button>
             <button
               type="button"
               data-action="download-pdf-invoice"
               data-pdf-url={`/documents/pdf-download?type=EMERGENCY_MUSTER_ROLL&id=${normCode}`}
-              className="btn btn-secondary px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
+              className="neon-row-btn"
             >
               Download Muster Roll PDF
             </button>
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded border border-slate-800">
-          <table className="w-full text-left font-mono text-[11px] bg-slate-950">
-            <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+        <div className="neon-responsive-table-wrap" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);">
+          <table className="neon-table">
+            <thead>
               <tr>
-                <th className="p-2">Record / Event ID</th>
-                <th className="p-2">In-House Guest / Vehicle Plate</th>
-                <th className="p-2">Building Block &amp; Unit</th>
-                <th className="p-2">Dual KBS Transmission Status</th>
-                <th className="p-2">Emergency Evacuation Muster Status</th>
+                <th>Record ID</th>
+                <th>Guest / Vehicle Plate</th>
+                <th>Building &amp; Unit</th>
+                <th>Dual KBS Transmission</th>
+                <th>Evacuation Muster Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800 text-slate-300">
+            <tbody>
               {securityRows.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="p-4 text-center text-slate-400">
-                    No live records in database.
+                  <td colSpan={5} style="padding:18px;text-align:center;color:var(--text-muted);">
+                    No in-house guest or gate muster entries recorded.
                   </td>
                 </tr>
               ) : (
                 securityRows.map((row) => (
-                  <tr key={row.rowId} data-testid={`dept19-sec-row-${row.rowId}`} className="hover:bg-slate-900/70">
-                    <td className="p-2 font-bold text-slate-100">{row.rowId}</td>
-                    <td className="p-2 font-sans text-slate-100">{row.personOrVehicle}</td>
-                    <td className="p-2 text-slate-200">{row.buildingBlockAndUnit}</td>
-                    <td className="p-2 text-emerald-300">{row.dualKbsStatus}</td>
-                    <td className="p-2">
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                        {row.musterRollStatus}
-                      </span>
+                  <tr key={row.rowId} data-testid={`dept19-sec-row-${row.rowId}`}>
+                    <td className="font-mono font-bold">{formatDisplayRef(row.rowId)}</td>
+                    <td>{row.personOrVehicle}</td>
+                    <td>{row.buildingBlockAndUnit}</td>
+                    <td style="color:var(--accent-cypress);">{humanizeEnum(row.dualKbsStatus)}</td>
+                    <td>
+                      <span className="neon-badge neon-badge--ok">{humanizeEnum(row.musterRollStatus)}</span>
                     </td>
                   </tr>
                 ))
@@ -2184,9 +2088,11 @@ export function renderLiveDept17To20OperationalSection(
     );
   }
 
-  // ==========================================================================
-  // 5. Dept 20 (WEB-* / MKT-* / CRM-* Commercial Marketing, Loyalty, İYS Consent & Reputation)
-  // ==========================================================================
+  // 5. Dept 20: Guest Golden Profile, İYS Consent & Post-Stay NPS — strictly MKT-01 ONLY (never WEB-01/02/03 or MKT-02/03/04)
+  if (normCode !== 'MKT-01') {
+    return null;
+  }
+
   const marketingRows: Array<{
     rowId: string;
     guestGoldenProfile: string;
@@ -2206,7 +2112,7 @@ export function renderLiveDept17To20OperationalSection(
     const nps = String(res['npsScore'] ?? res['reputationScore'] ?? res['status'] ?? 'Pending Survey');
     marketingRows.push({
       rowId,
-      guestGoldenProfile: `${guestName} (Unit ${String(res['assignedUnitId'] ?? res['roomNumber'] ?? res['unitNumber'] ?? 'N/A')})`,
+      guestGoldenProfile: `${guestName} (Unit ${String(res['assignedUnitId'] ?? res['roomNumber'] ?? res['unitNumber'] ?? '—')})`,
       loyaltyAndVipTier: tier,
       iysConsentStatus: iys,
       postStayNpsScore: nps,
@@ -2219,16 +2125,16 @@ export function renderLiveDept17To20OperationalSection(
       data-screen-code={normCode}
       data-live-revision={revision}
       data-live-bizdate={businessDate}
-      style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
-      className="mt-4 p-4 rounded-lg border space-y-3 text-xs"
+      style="background:var(--surface-1);border:1px solid var(--border-hairline);color:var(--text-primary);"
+      className="mt-4 p-4 rounded-lg space-y-3 text-xs"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2" style="border-bottom:1px solid var(--border-hairline);">
         <div>
-          <h3 className="text-sm font-bold text-slate-100">
-            Live Guest Golden Profile, İYS Consent &amp; Post-Stay NPS Ledger ({normCode})
+          <h3 className="text-sm font-bold" style="color:var(--text-primary);">
+            Guest Golden Profile, İYS Consent &amp; Post-Stay NPS Ledger
           </h3>
-          <p className="text-[11px] text-slate-300 font-mono">
-            Active Reservations ({liveReservations.length}) · {businessDate}
+          <p className="text-[11px]" style="color:var(--text-secondary);">
+            Guest Cohorts ({marketingRows.length}) · {businessDate}
           </p>
         </div>
         <button
@@ -2236,41 +2142,39 @@ export function renderLiveDept17To20OperationalSection(
           data-action="sync-iys-consent-ledger"
           data-rpc-action="true"
           data-screen-code={normCode}
-          className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-mono text-[11px]"
+          className="neon-row-btn neon-row-btn--accent"
         >
-          Sync İYS Consent &amp; Dispatch NPS Survey
+          Sync İYS Consent &amp; Dispatch NPS
         </button>
       </div>
 
-      <div className="overflow-x-auto rounded border border-slate-800">
-        <table className="w-full text-left font-mono text-[11px] bg-slate-950">
-          <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+      <div className="neon-responsive-table-wrap" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);">
+        <table className="neon-table">
+          <thead>
             <tr>
-              <th className="p-2">Profile / Reservation ID</th>
-              <th className="p-2">Guest Golden Profile</th>
-              <th className="p-2">Loyalty &amp; VIP Tier</th>
-              <th className="p-2">Statutory İYS Consent Status</th>
-              <th className="p-2">Post-Stay NPS &amp; Sentiment</th>
+              <th>Profile ID</th>
+              <th>Guest Profile</th>
+              <th>Loyalty Tier</th>
+              <th>İYS Consent Status</th>
+              <th>NPS &amp; Sentiment</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800 text-slate-300">
+          <tbody>
             {marketingRows.length === 0 ? (
               <tr>
-                <td colSpan={5} className="p-4 text-center text-slate-400">
-                  No live records in database.
+                <td colSpan={5} style="padding:18px;text-align:center;color:var(--text-muted);">
+                  No guest marketing or consent profiles loaded yet.
                 </td>
               </tr>
             ) : (
               marketingRows.map((row) => (
-                <tr key={row.rowId} data-testid={`dept20-mkt-row-${row.rowId}`} className="hover:bg-slate-900/70">
-                  <td className="p-2 font-bold text-slate-100">{row.rowId}</td>
-                  <td className="p-2 font-sans text-slate-100">{row.guestGoldenProfile}</td>
-                  <td className="p-2 text-slate-200">{row.loyaltyAndVipTier}</td>
-                  <td className="p-2 text-emerald-300">{row.iysConsentStatus}</td>
-                  <td className="p-2">
-                    <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                      {row.postStayNpsScore}
-                    </span>
+                <tr key={row.rowId} data-testid={`dept20-mkt-row-${row.rowId}`}>
+                  <td className="font-mono font-bold">{formatDisplayRef(row.rowId)}</td>
+                  <td>{row.guestGoldenProfile}</td>
+                  <td>{humanizeEnum(row.loyaltyAndVipTier)}</td>
+                  <td style="color:var(--accent-cypress);">{humanizeEnum(row.iysConsentStatus)}</td>
+                  <td>
+                    <span className="neon-badge neon-badge--ok">{humanizeEnum(row.postStayNpsScore)}</span>
                   </td>
                 </tr>
               ))
@@ -2286,15 +2190,12 @@ const CanonicalScreenFooter: FC<{
   departmentNumber: number;
   screenCode: string;
   liveState?: PortalLiveStateViewModel | undefined;
-}> = ({ departmentNumber, screenCode, liveState }) => (
-  <footer className="screen-footer mt-4 pt-3 border-t border-slate-800 space-y-3">
-    <Dept17To20InteractiveWorkbench departmentNumber={departmentNumber} screenCode={screenCode} />
-    <PrimaryLiveDomainGridDept17To20
-      screenCode={screenCode}
-      liveState={liveState ?? activeDept17To20LiveState}
-    />
-  </footer>
-);
+}> = ({ departmentNumber, screenCode, liveState }) => {
+  void departmentNumber;
+  void screenCode;
+  void liveState;
+  return null;
+};
 
 
 // ============================================================================
@@ -4289,9 +4190,9 @@ export function renderDept17To20Screen(
     if (!baseVNode) return null;
 
     const headerChild = baseVNode.children[0];
-    const hasFooter = baseVNode.children.length >= 2;
-    const footerChild = hasFooter ? baseVNode.children[baseVNode.children.length - 1] : null;
-    const livePgPanel = renderLivePgPanelForScreen(norm, liveState);
+    const bodyChildren = baseVNode.children.slice(1);
+    const livePgPanel = norm.startsWith('RPT-') ? null : renderLivePgPanelForScreen(norm, liveState);
+    const liveOperationalSection = renderLiveDept17To20OperationalSection(norm, liveState);
 
     return {
       ...baseVNode,
@@ -4299,7 +4200,7 @@ export function renderDept17To20Screen(
         ...baseVNode.props,
         'data-testid': `screen-${norm}`,
       },
-      children: [headerChild, livePgPanel, footerChild].filter(Boolean),
+      children: [headerChild, ...bodyChildren, livePgPanel, liveOperationalSection].filter(Boolean),
     };
   } finally {
     activeDept17To20LiveState = prevLiveState;

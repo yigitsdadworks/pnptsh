@@ -47,9 +47,9 @@ import {
   h,
   Fragment,
   renderToHtml,
-  getHospitalityDesignSystemCss,
-  getHospitalityClientStyles,
-  renderHospitalityClientScriptTag,
+  renderHospitalityAssetHeadLinks,
+  renderHospitalityExternalScriptTag,
+  tryServeStaticUiAsset,
   type VNode,
 } from '@panoptesh/ui';
 import {
@@ -476,7 +476,7 @@ async function persistPreventiveMaintenanceTx(
 }
 
 const SW_SCRIPT = `
-const CACHE_NAME = 'panoptesh-staff-mobile-v1';
+const CACHE_NAME = 'panoptesh-staff-mobile-v2';
 const PRECACHE_URLS = [
   '/hk',
   '/valet',
@@ -503,7 +503,22 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  if (event.request.method === 'GET' && (url.pathname === '/hk' || url.pathname === '/valet' || url.pathname === '/pool-plant' || url.pathname.startsWith('/api/staff/live-state'))) {
+  if (event.request.method === 'GET' && url.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      caches.match(event.request).then((cached) =>
+        cached ||
+        fetch(event.request).then((networkRes) => {
+          if (networkRes.status === 200) {
+            const clone = networkRes.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          }
+          return networkRes;
+        })
+      )
+    );
+    return;
+  }
+  if (event.request.method === 'GET' && (url.pathname === '/hk' || url.pathname === '/valet' || url.pathname === '/pool-plant' || url.pathname === '/thermal' || url.pathname === '/maintenance' || url.pathname.startsWith('/api/staff/live-state'))) {
     event.respondWith(
       fetch(event.request)
         .then((networkRes) => {
@@ -597,10 +612,10 @@ function renderStaffDocumentHtml(
   activeRoute: 'hk' | 'valet' | 'pool-plant' | 'maintenance',
   formsHtml: string,
 ): string {
+  void formsHtml;
   const renderedContent = renderToHtml(screenVNode);
-  const designSystemCss = getHospitalityDesignSystemCss();
-  const clientStyles = getHospitalityClientStyles();
-  const clientScriptTag = renderHospitalityClientScriptTag('staff-mobile');
+  const assetHeadLinks = renderHospitalityAssetHeadLinks();
+  const clientScriptTag = renderHospitalityExternalScriptTag('staff-mobile');
 
   return `<!DOCTYPE html>
 <html lang="en" data-theme="travertine">
@@ -612,12 +627,8 @@ function renderStaffDocumentHtml(
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <title>${escapeHtml(title)}</title>
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet" />
+  ${assetHeadLinks}
   <style>
-    ${designSystemCss}
-    ${clientStyles}
     body {
       background: var(--bg-canvas);
       color: var(--text-primary);
@@ -676,8 +687,8 @@ function renderStaffDocumentHtml(
     }
     main {
       flex: 1;
-      padding: 16px;
-      max-width: 1200px;
+      padding: 20px 24px 96px;
+      max-width: 1360px;
       margin: 0 auto;
       width: 100%;
     }
@@ -759,7 +770,7 @@ function renderStaffDocumentHtml(
       <a href="/hk" class="nav-link ${activeRoute === 'hk' ? 'active' : ''}">Rooms</a>
       <a href="/pool-plant" class="nav-link ${activeRoute === 'pool-plant' ? 'active' : ''}">Thermal Pool</a>
       <a href="/maintenance" class="nav-link ${activeRoute === 'maintenance' ? 'active' : ''}">Maintenance</a>
-      <a href="/valet" class="nav-link ${activeRoute === 'valet' ? 'active' : ''}">Valet &amp; Spa</a>
+      <a href="/valet" class="nav-link ${activeRoute === 'valet' ? 'active' : ''}">Valet</a>
     </nav>
   </header>
   <main>
@@ -802,7 +813,7 @@ function renderStaffDocumentHtml(
     <a href="/hk" class="${activeRoute === 'hk' ? 'active' : ''}"><span>Rooms</span></a>
     <a href="/pool-plant" class="${activeRoute === 'pool-plant' ? 'active' : ''}"><span>Thermal Pool</span></a>
     <a href="/maintenance" class="${activeRoute === 'maintenance' ? 'active' : ''}"><span>Maintenance</span></a>
-    <a href="/valet" class="${activeRoute === 'valet' ? 'active' : ''}"><span>Valet &amp; Spa</span></a>
+    <a href="/valet" class="${activeRoute === 'valet' ? 'active' : ''}"><span>Valet</span></a>
   </nav>
   <script>
     if ('serviceWorker' in navigator) {
@@ -850,15 +861,15 @@ function renderStaffDocumentHtml(
               if (listEl) {
                 var row = document.createElement('div');
                 row.setAttribute('data-testid', 'live-cmms-ticket-' + data.workOrderId);
-                row.className = 'flex flex-wrap items-center justify-between gap-2 p-2 rounded border text-xs font-mono';
-                row.style.background = '#152A47';
-                row.style.borderColor = '#213B5E';
+                row.className = 'flex flex-wrap items-center justify-between gap-2 p-2.5 rounded border text-xs';
+                row.style.background = 'var(--surface-2)';
+                row.style.borderColor = 'var(--border-hairline)';
                 row.innerHTML =
-                  '<span class="font-bold text-slate-100">' + data.workOrderId + '</span>' +
-                  '<span class="text-slate-300">' + data.unitId + '</span>' +
-                  '<span class="badge badge-blue">' + data.defectCategory + '</span>' +
-                  '<span class="badge badge-amber">' + data.severity + '</span>' +
-                  '<span class="badge badge-green">' + data.status + '</span>';
+                  '<span class="font-mono font-semibold" style="color:var(--text-primary);">' + data.workOrderId + '</span>' +
+                  '<span style="color:var(--text-secondary);">' + data.unitId + '</span>' +
+                  '<span class="atelier-pill atelier-pill--neutral">' + data.defectCategory + '</span>' +
+                  '<span class="atelier-pill atelier-pill--warm">' + data.severity + '</span>' +
+                  '<span class="atelier-pill atelier-pill--ready">' + data.status + '</span>';
                 listEl.appendChild(row);
               }
               if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
@@ -908,15 +919,15 @@ function renderStaffDocumentHtml(
               if (pmListEl) {
                 var pmRow = document.createElement('div');
                 pmRow.setAttribute('data-testid', 'live-pm-log-' + data.logId);
-                pmRow.className = 'flex flex-wrap items-center justify-between gap-2 p-2 rounded border text-xs font-mono';
-                pmRow.style.background = '#152A47';
-                pmRow.style.borderColor = '#213B5E';
+                pmRow.className = 'flex flex-wrap items-center justify-between gap-2 p-2 rounded border text-xs';
+                pmRow.style.background = 'var(--surface-2)';
+                pmRow.style.borderColor = 'var(--border-hairline)';
                 pmRow.innerHTML =
-                  '<span class="font-bold text-slate-100">' + data.logId + '</span>' +
-                  '<span class="text-slate-300">' + data.assetId + '</span>' +
-                  '<span class="badge badge-blue">' + data.taskType + '</span>' +
-                  '<span class="badge badge-amber">' + data.sparePartSku + ' (-' + data.sparePartQtyUsed + ')</span>' +
-                  '<span class="badge badge-green">DEMIRBAŞ OK</span>';
+                  '<span class="font-mono font-semibold" style="color:var(--text-primary);">' + data.logId + '</span>' +
+                  '<span style="color:var(--text-secondary);">' + data.assetId + '</span>' +
+                  '<span class="atelier-pill atelier-pill--neutral">' + data.taskType + '</span>' +
+                  '<span class="atelier-pill atelier-pill--warm">' + data.sparePartSku + ' (-' + data.sparePartQtyUsed + ')</span>' +
+                  '<span class="atelier-pill atelier-pill--ready">Verified</span>';
                 pmListEl.appendChild(pmRow);
               }
               if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
@@ -950,13 +961,13 @@ function renderStaffDocumentHtml(
           if (!bannerEl) return;
           bannerEl.style.display = 'block';
           if (isError) {
-            bannerEl.style.background = 'rgba(244, 63, 94, 0.16)';
-            bannerEl.style.border = '1px solid #f43f5e';
-            bannerEl.style.color = '#fecdd3';
+            bannerEl.style.background = 'var(--status-alert-bg)';
+            bannerEl.style.border = '1px solid rgba(158,51,43,0.35)';
+            bannerEl.style.color = 'var(--status-alert-text)';
           } else {
-            bannerEl.style.background = 'rgba(16, 185, 129, 0.16)';
-            bannerEl.style.border = '1px solid #10b981';
-            bannerEl.style.color = '#a7f3d0';
+            bannerEl.style.background = 'var(--status-ready-bg)';
+            bannerEl.style.border = '1px solid rgba(27,94,67,0.35)';
+            bannerEl.style.color = 'var(--status-ready-text)';
           }
           bannerEl.textContent = msg;
         }
@@ -989,20 +1000,20 @@ function renderStaffDocumentHtml(
             listEl.innerHTML = tickets.map(function(t) {
               var tid = escHtml(t.ticket_id);
               var st = String(t.ticket_status || 'NEW');
-              var prioColor = t.priority_code === 'CRITICAL_VIP' ? '#f43f5e' : t.priority_code === 'HIGH' ? '#f59e0b' : '#14b8a6';
-              return '<div data-testid="staff-ticket-card-' + escHtml(t.ticket_no) + '" style="background: var(--bg-card); border: 1px solid var(--border); border-left: 4px solid ' + prioColor + '; border-radius: 6px; padding: 0.7rem;">' +
+              var prioColor = t.priority_code === 'CRITICAL_VIP' ? '#9E332B' : t.priority_code === 'HIGH' ? '#9A6B3B' : '#1E4D45';
+              return '<div data-testid="staff-ticket-card-' + escHtml(t.ticket_no) + '" style="background: var(--surface-2); border: 1px solid var(--border-hairline); border-left: 4px solid ' + prioColor + '; border-radius: 6px; padding: 0.75rem;">' +
                 '<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.35rem; margin-bottom: 0.35rem;">' +
-                  '<span class="font-mono" style="font-weight: 700; font-size: 0.8rem; color: #f8fafc;">' + escHtml(t.ticket_no) + ' · ' + escHtml(t.priority_code) + '</span>' +
-                  '<span class="badge badge-blue font-mono" style="font-size: 0.68rem;">' + escHtml(st) + '</span>' +
+                  '<span class="font-mono" style="font-weight: 700; font-size: 0.8rem; color: var(--text-primary);">' + escHtml(t.ticket_no) + ' · ' + escHtml(t.priority_code) + '</span>' +
+                  '<span class="atelier-pill atelier-pill--warm" style="font-size: 0.7rem;">' + escHtml(st) + '</span>' +
                 '</div>' +
-                '<div style="font-size: 0.84rem; font-weight: 600; color: #E6EDF7; margin-bottom: 0.2rem;">' + escHtml(t.subject) + '</div>' +
-                (t.description_text ? '<div style="font-size: 0.76rem; color: var(--text-muted); margin-bottom: 0.45rem;">' + escHtml(t.description_text) + '</div>' : '') +
-                '<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem;">' +
-                  '<span class="font-mono" style="font-size: 0.68rem; color: var(--text-muted);">Dept ' + escHtml(t.target_department_no) + ' · ' + escHtml(t.visibility_scope) + (t.caller_name ? ' · ' + escHtml(t.caller_name) : '') + '</span>' +
+                '<div style="font-size: 0.85rem; font-weight: 600; color: var(--text-primary); margin-bottom: 0.25rem;">' + escHtml(t.subject) + '</div>' +
+                (t.description_text ? '<div style="font-size: 0.78rem; color: var(--text-secondary); margin-bottom: 0.5rem;">' + escHtml(t.description_text) + '</div>' : '') +
+                '<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.45rem;">' +
+                  '<span style="font-size: 0.72rem; color: var(--text-muted);">Dept ' + escHtml(t.target_department_no) + (t.caller_name ? ' · ' + escHtml(t.caller_name) : '') + '</span>' +
                   '<div style="display: flex; gap: 0.35rem;">' +
-                    '<button type="button" data-staff-tkt-act="ACKNOWLEDGED" data-staff-tkt-id="' + tid + '" style="background: #1e3a5f; border: 1px solid #3b82f6; color: #dbeafe; padding: 0.3rem 0.6rem; border-radius: 5px; font-size: 0.74rem; font-weight: 600; cursor: pointer;">Ack</button>' +
-                    '<button type="button" data-staff-tkt-act="IN_PROGRESS" data-staff-tkt-id="' + tid + '" style="background: #134e4a; border: 1px solid #14b8a6; color: #ccfbf1; padding: 0.3rem 0.6rem; border-radius: 5px; font-size: 0.74rem; font-weight: 600; cursor: pointer;">Start</button>' +
-                    '<button type="button" data-staff-tkt-act="RESOLVED" data-staff-tkt-id="' + tid + '" style="background: #065f46; border: 1px solid #10b981; color: #d1fae5; padding: 0.3rem 0.6rem; border-radius: 5px; font-size: 0.74rem; font-weight: 600; cursor: pointer;">Resolve</button>' +
+                    '<button type="button" data-staff-tkt-act="ACKNOWLEDGED" data-staff-tkt-id="' + tid + '" class="btn btn-sm btn-secondary">Ack</button>' +
+                    '<button type="button" data-staff-tkt-act="IN_PROGRESS" data-staff-tkt-id="' + tid + '" class="btn btn-sm btn-secondary">Start</button>' +
+                    '<button type="button" data-staff-tkt-act="RESOLVED" data-staff-tkt-id="' + tid + '" class="btn btn-sm btn-primary" style="background: #1E4D45; color: #FFFFFF; border-color: #1E4D45;">Resolve</button>' +
                   '</div>' +
                 '</div>' +
               '</div>';
@@ -1111,6 +1122,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           store.roomTurnovers = topo.units.map((u) => ({
             unitId: u.unit_id,
             roomNumber: `${u.block_name} · ${u.unit_number}`,
+            blockCode: u.block_name || 'Main Wing',
             foStatus: u.fo_occupancy_status || 'VACANT',
             hkCondition: (u.hk_condition_status || 'INSPECTED') as StaffHkCondition,
             assignedMaidId: 'UNASSIGNED',
@@ -1443,6 +1455,10 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
       const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
       const pathname = parsedUrl.pathname;
       const method = (req.method ?? 'GET').toUpperCase();
+
+      if (tryServeStaticUiAsset(req, res, pathname, 'staff-mobile')) {
+        return;
+      }
       let authenticatedActor: ActorContext | null = null;
 
       if (pathname.startsWith('/api/')) {
@@ -2647,12 +2663,17 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
       }
 
       // Helper: verify staff session for SSR HTML pages (fail closed -> 302 to portal /login)
+      let ssrActorDisplayName = 'Floor Attendant';
       const requireStaffSsrAuth = async (): Promise<boolean> => {
         const sessionSecret =
           options?.sessionHmacSecret ?? process.env['PANOPTESH_SESSION_HMAC_SECRET'];
         const actorCtxHdr = req.headers['x-actor-context'] as string | undefined;
         const actorSigHdr = req.headers['x-actor-signature'] as string | undefined;
         if (actorCtxHdr && actorSigHdr && sessionSecret && verifyActorSessionSignature(actorCtxHdr, actorSigHdr, sessionSecret)) {
+          try {
+            const parsed = JSON.parse(actorCtxHdr) as ActorContext & { fullName?: string; name?: string };
+            ssrActorDisplayName = parsed.fullName || parsed.name || parsed.id || ssrActorDisplayName;
+          } catch {}
           return true;
         }
         const rawCookie = String(req.headers['cookie'] ?? '');
@@ -2666,7 +2687,16 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const authRes = verifySignedSessionToken(sessionCandidate, sessionSecret);
         if (authRes.valid && authRes.payload) {
           const revoked = await pgSessionStore.isSessionRevokedAsync(sessionCandidate);
-          if (!revoked) return true;
+          if (!revoked) {
+            const actorId = String(authRes.payload['actorId'] ?? '');
+            const member = actorId ? getStaffDirectoryMember(actorId) : undefined;
+            ssrActorDisplayName =
+              member?.fullName ||
+              (typeof authRes.payload['fullName'] === 'string' ? authRes.payload['fullName'] : '') ||
+              actorId ||
+              ssrActorDisplayName;
+            return true;
+          }
         }
         const portalBase = (process.env['PANOPTESH_PORTAL_URL'] ?? 'http://127.0.0.1:4100').replace(/\/$/, '');
         res.writeHead(302, {
@@ -2677,10 +2707,10 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         return false;
       };
 
-      // 8. GET /valet and GET /pool-plant — Separated Valet vs Thermal Pool Plant views
-      if ((pathname === '/valet' || pathname === '/pool-plant') && method === 'GET') {
+      // 8. GET /valet, GET /pool-plant, and GET /thermal — Separated Valet vs Thermal Pool Plant views
+      if ((pathname === '/valet' || pathname === '/pool-plant' || pathname === '/thermal') && method === 'GET') {
         if (!(await requireStaffSsrAuth())) return;
-        const isPoolPlantView = pathname === '/pool-plant';
+        const isPoolPlantView = pathname === '/pool-plant' || pathname === '/thermal';
         const store = getLiveStaffMobileStore(tenantId);
         const pgStaffSnap = (store as unknown as Record<string, unknown>)['livePgStaffSnapshot'] as
           | {
@@ -2831,7 +2861,9 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const store = getLiveStaffMobileStore(tenantId);
         const maintVNode = h(MaidRoomTurnoverScreen, {
           roomNumber: store.roomTurnovers[0]?.roomNumber ?? 'Unassigned',
+          maidName: ssrActorDisplayName,
           status: 'CLEAN_STARTED',
+          activeView: 'maintenance',
           tenantId,
           liveState: store,
         });
@@ -2898,8 +2930,8 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           return {
             unitCode: parts[parts.length - 1] || r.roomNumber,
             roomNumber: r.roomNumber,
-            unitType: r.foStatus || 'VACANT',
-            blockCode: parts.length > 1 ? parts[0]! : 'MAIN',
+            unitType: 'Suite',
+            blockCode: r.blockCode || (parts.length > 1 ? parts[0]! : 'Main Wing'),
             hkCondition: hkCond,
             foStatus: (r.foStatus === 'DUE_IN' || r.foStatus === 'CHECKED_OUT' || r.foStatus === 'OCCUPIED_STAYOVER' ? r.foStatus : 'VACANT') as 'DUE_IN' | 'VACANT' | 'CHECKED_OUT' | 'OCCUPIED_STAYOVER',
             guestEta: '—',
@@ -2925,7 +2957,9 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         });
         const hkVNode = h(MaidRoomTurnoverScreen, {
           roomNumber: store.roomTurnovers[0]?.roomNumber ?? 'Unassigned',
+          maidName: ssrActorDisplayName,
           status: 'CLEAN_STARTED',
+          activeView: 'hk',
           turnoverRooms: liveTurnoverRooms,
           minibarItems: liveMinibarItems,
           tenantId,

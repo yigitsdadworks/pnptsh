@@ -165,7 +165,7 @@ export const MedicalLiveTelemetryStrip: FC<MedicalLiveTelemetryStripProps> = ({
             data-testid={`${screenSlug}-live-revision`}
             className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700"
           >
-            Revision #{revision}
+            Live Sync Active
           </span>
           <span
             data-testid={`${screenSlug}-live-bizdate`}
@@ -173,6 +173,7 @@ export const MedicalLiveTelemetryStrip: FC<MedicalLiveTelemetryStripProps> = ({
           >
             BizDate: {businessDate}
           </span>
+          <span className="hidden" data-rev={String(revision)} />
         </div>
       </div>
 
@@ -395,33 +396,33 @@ function renderMed01Live13lDossierGrid(liveState: unknown): VNode {
   return (
     <section
       data-testid="med-01-live-13l-dossier-grid"
-      style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
+      style={{ backgroundColor: '#FFFFFF', borderColor: '#E6E0D5', color: '#1C1A17' }}
       className="my-6 p-5 rounded-lg border space-y-3 text-xs font-mono"
     >
       {/* Ministry of Health HBYS HL7/FHIR Bridge Banner */}
       <div
         data-testid="med-01-hbys-hl7-fhir-banner"
-        className="p-3 rounded border border-teal-700/80 bg-slate-900/90 flex flex-wrap items-center justify-between gap-2"
+        className="p-3 rounded border border-[#D4CEC2] bg-[#F7F5F0] flex flex-wrap items-center justify-between gap-2"
       >
         <div>
-          <span className="font-bold text-teal-300 block">
+          <span className="font-bold text-[#1E4D45] block">
             Ministry of Health (T.C. Sağlık Bakanlığı) HBYS / USS / USHAŞ Bridge — Kaplıcalar Yönetmeliği Balneotherapy &amp; Peloid Mud Cure
           </span>
-          <span className="text-[11px] text-slate-300">
+          <span className="text-[11px] text-[#5A544B]">
             FTR Specialist Physician Prescription Tracking • Thermal Hydrotherapy &amp; Peloidoterapi • KDVK Art. 13/l (Code 325) 0% KDV Unbundling
           </span>
         </div>
-        <span className="px-2.5 py-1 rounded bg-slate-950 text-amber-300 border border-amber-700 font-bold text-[11px]">
+        <span className="px-2.5 py-1 rounded bg-[#FFF8EB] text-[#9A5B13] border border-[#D9A760] font-bold text-[11px]">
           {fhirStatusBadge}
         </span>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E6E0D5]">
         <div>
-          <h2 className="text-sm font-bold text-slate-100">
+          <h2 className="text-sm font-bold text-[#1C1A17]">
             MED-01 Live FTR Cure Prescription, Balneotherapy Session &amp; 8-Point KDVK Art. 13/l (Code 325) Dossier Table
           </h2>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-[#5A544B]">
             Checkpoints: Foreign Non-Resident &lt;180d | MoH Clinic License VKN | FTR Physician Prescription | Signed Cure Session Logs | FX Payment Proof | Window 3 Unbundled | Medical Director Sign-Off | Income Auditor Sign-Off
           </p>
         </div>
@@ -429,7 +430,7 @@ function renderMed01Live13lDossierGrid(liveState: unknown): VNode {
           <button
             type="button"
             data-action="verify-seal-kdv-325"
-            className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-semibold text-xs"
+            className="px-3 py-1.5 btn btn-primary text-white rounded font-semibold text-xs"
           >
             Verify &amp; Seal 0% KDV Code 325
           </button>
@@ -585,15 +586,15 @@ function renderRec01LiveCustodyGrid(liveState: unknown): VNode {
   return (
     <section
       data-testid="rec-01-live-custody-grid"
-      style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
+      style={{ backgroundColor: '#FFFFFF', borderColor: '#E6E0D5', color: '#1C1A17' }}
       className="my-6 p-5 rounded-lg border space-y-3 text-xs font-mono"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E6E0D5]">
         <div>
-          <h2 className="text-sm font-bold text-slate-100">
+          <h2 className="text-sm font-bold text-[#1C1A17]">
             REC-01 Live Kids Club Dual-Custodian, Anaphylaxis / EpiPen &amp; Recreation Roster
           </h2>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-[#5A544B]">
             Kids Club &amp; Family Activity Registry · Dual-Custodian Pickup Verification
           </p>
         </div>
@@ -601,7 +602,7 @@ function renderRec01LiveCustodyGrid(liveState: unknown): VNode {
           <button
             type="button"
             data-action="verify-custodian-pin"
-            className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-semibold text-xs"
+            className="px-3 py-1.5 btn btn-primary text-white rounded font-semibold text-xs"
           >
             Verify Dual-Custodian Pickup PIN
           </button>
@@ -609,16 +610,16 @@ function renderRec01LiveCustodyGrid(liveState: unknown): VNode {
             type="button"
             data-action="download-pdf-invoice"
             data-pdf-url="/documents/pdf-download?type=KIDS_CUSTODY_WAIVER"
-            className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-xs"
+            className="px-3 py-1.5 btn btn-secondary rounded font-semibold text-xs"
           >
             Download Custody &amp; Waiver PDF
           </button>
         </div>
       </div>
 
-      <div className="overflow-x-auto rounded border border-slate-800">
-        <table className="w-full text-left text-xs bg-slate-950">
-          <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+      <div className="overflow-x-auto rounded border border-[#E6E0D5]">
+        <table className="w-full text-left text-xs bg-white neon-table">
+          <thead className="bg-[#F7F5F0] text-[#5A544B] border-b border-[#E6E0D5] uppercase">
             <tr>
               <th className="p-2.5">Child / Res ID</th>
               <th className="p-2.5">Child / Guest Name</th>

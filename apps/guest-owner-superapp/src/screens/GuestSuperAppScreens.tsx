@@ -11,7 +11,7 @@
  *   - Live Statutory Ledgers & Quick-Action Governance Cards (data-testid="superapp-live-telemetry-section")
  */
 
-import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
+import { h, Fragment, humanizeEnum, formatDisplayRef, type VNode, type FC } from '@panoptesh/ui';
 import { Money } from '@panoptesh/kernel';
 
 void Fragment;
@@ -199,7 +199,7 @@ export interface LiveGuestOwnerSuperAppStore {
   outboxEvents?: LiveSuperAppOutboxEvent[];
   folioBalanceTry: string;
   folioItems: GuestFolioChargeItem[];
-  reservationStatus: 'CHECKED_IN_BLE_ISSUED' | 'CHECKED_OUT_EXPRESS';
+  reservationStatus: 'CHECKED_IN_BLE_ISSUED' | 'CHECKED_OUT_EXPRESS' | 'NONE';
   maxConcurrentHeaderRefills: number;
   reset: () => void;
 }
@@ -338,6 +338,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
   onBookBathSlot,
   onExpressCheckout,
 }) => {
+  void bleUnlockStatus;
   const showAll = activeTab === 'ALL';
   const isGeneralAssemblyView = activeSubView === 'GENERAL_ASSEMBLY';
   const isRciExchangeView = activeSubView === 'RCI_EXCHANGE';
@@ -389,10 +390,17 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
           : 'Thermal Wellness Resort & Co-Owner Concierge · Digital Key, Spa & Ownership';
 
   const humanKeyStatus =
-    activeBleToken === 'PENDING_FRONT_DESK_ENCODER' ? 'Activated at Check-In' : 'Digital Key Active';
+    activeBleToken === 'PENDING_FRONT_DESK_ENCODER' ? 'Check-In Activation Required' : 'Key Active · Ready';
   const cleanPeriodLabel = String(tapuSummary.periodCode || `Period ${tapuSummary.weekNumber}`)
     .replace(/\s*\([A-Z0-9-]*TEST[A-Z0-9-]*\)/gi, '')
     .replace(/^PERIOD-(\d+)/i, 'Period $1');
+
+  const formatRciStatus = (raw: string): string => {
+    if (raw === 'DEPOSITED_RCI') return 'Deposited in RCI';
+    if (raw === 'HOME_RESORT') return 'Home Resort';
+    if (raw === 'OWNED_ACTIVE') return 'Active Deed';
+    return humanizeEnum(raw);
+  };
 
   const primaryOwnerDeed =
     store.ownerTapuDeeds.find((d) => d.ownerId === effectiveOwnerId) ?? {
@@ -430,7 +438,11 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
       <div class="telemetry-row">
         <span class="label">Eligible Deed Contract:</span>
         {' '}
-        <span class="val font-mono">{primaryOwnerDeed.deedId} ({primaryOwnerDeed.unitNumber})</span>
+        <span class="val font-mono">
+          {primaryOwnerDeed.deedId === '—'
+            ? 'Pending Deed Assignment'
+            : `${primaryOwnerDeed.deedId} (${primaryOwnerDeed.unitNumber})`}
+        </span>
       </div>
 
       <button
@@ -473,7 +485,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                   data-testid={`live-deed-rci-${deed.deedId}`}
                 >
                   <span data-testid={`deed-rci-status-${deed.deedId}`}>
-                    {deed.rciSpacebankStatus}
+                    {formatRciStatus(deed.rciSpacebankStatus)}
                   </span>
                 </span>
               </div>
@@ -523,7 +535,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
       {/* Quick 1-Click General Assembly Voting Bar */}
       <div class="assembly-quick-vote-bar" data-testid="assembly-quick-vote-bar">
         <span class="quick-vote-label font-mono">
-          Quick Vote ({primaryAgendaCode || 'No Active Agenda'} · Deed Share Weight):
+          Quick Vote ({primaryAgendaCode ? `${primaryAgendaCode} · ` : ''}Deed Share Weight):
         </span>
         <div class="quick-vote-buttons">
           <button
@@ -611,119 +623,204 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
     </div>
   );
 
+  const isStayLanding = showAll;
+  const isDoorKeyPage = activeTab === 'DIGITAL_KEY';
+  const contextualHeaderTitle = isDoorKeyPage
+    ? 'Digital Suite Key'
+    : isGeneralAssemblyView
+      ? 'Co-Owner General Assembly'
+      : isRciExchangeView
+        ? 'RCI Week Exchange'
+        : activeTab === 'THERMAL_SPA'
+          ? 'Thermal Spa & Private Baths'
+          : activeTab === 'FOLIO_CHECKOUT'
+            ? 'Live Folio & Express Checkout'
+            : activeTab === 'OWNER_PORTAL'
+              ? 'Devremülk Co-Owner Portal'
+              : heroTitleText;
+
   return (
     <div class="superapp-container" data-testid="guest-owner-superapp-root">
       <div class="superapp-screen-shell" data-testid="guest-owner-superapp-screen">
-        {/* 1. Above-the-Fold 2-Column Bento: Hero Digital Key Card (Left) + Stay & Ownership Summary (Right) */}
-        <section
-          class="superapp-header"
-          data-testid="superapp-header"
-          style="display:grid;grid-template-columns:repeat(auto-fit, minmax(300px, 1fr));gap:18px;align-items:stretch;"
-        >
-          {/* Left Hero Card: Apple-Wallet Style Deep Cypress Digital Room Key (Above the Fold) */}
-          <div class="atelier-wallet-key" data-testid="app-02-digital-key">
-            <div>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;">
-                <span style="font-size:12px;font-weight:500;color:#E6F0EC;background:rgba(255,255,255,0.12);padding:4px 11px;border-radius:9999px;">
-                  {effectiveRoom} · Ready for Arrival
-                </span>
-                <span
-                  data-testid="ble-status-pill"
-                  style="font-size:12px;font-weight:500;color:rgba(247,245,240,0.82);"
-                >
-                  Near your door · {humanKeyStatus}
-                </span>
+        {/* 1. Hero + 4-KPI Bento strictly on My Stay (/); compact 64px contextual header on secondary views */}
+        {isStayLanding ? (
+          <section
+            class="superapp-header"
+            data-testid="superapp-header"
+            style="display:grid;grid-template-columns:repeat(auto-fit, minmax(300px, 1fr));gap:18px;align-items:stretch;"
+          >
+            {/* Left Hero Card: Apple-Wallet Style Deep Cypress Digital Room Key */}
+            <div class="atelier-wallet-key" data-testid="app-02-digital-key">
+              <div>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;">
+                  <span style="font-size:12px;font-weight:500;color:#E6F0EC;background:rgba(255,255,255,0.12);padding:4px 11px;border-radius:9999px;">
+                    {effectiveRoom}
+                  </span>
+                  <span
+                    data-testid="ble-status-pill"
+                    style="font-size:12px;font-weight:500;color:rgba(247,245,240,0.86);"
+                  >
+                    {humanKeyStatus}
+                  </span>
+                </div>
+                <h1 class="brand-title editorial-serif" style="font-size:30px;color:#F7F5F0 !important;margin:0;">
+                  {heroTitleText}
+                </h1>
+                <p class="user-greeting" style="font-size:14px;color:rgba(247,245,240,0.82);margin:6px 0 0;">
+                  {heroSubtitleText}
+                </p>
               </div>
-              <h1 class="brand-title editorial-serif" style="font-size:30px;color:#F7F5F0 !important;margin:0;">
-                {heroTitleText}
-              </h1>
-              <p class="user-greeting" style="font-size:14px;color:rgba(247,245,240,0.82);margin:6px 0 0;">
-                {heroSubtitleText}
-              </p>
-            </div>
 
-            <div style="display:flex;flex-direction:column;gap:10px;">
-              <button
-                type="button"
-                data-testid="ble-unlock-btn"
-                data-action="superapp-ble-unlock"
-                data-room={effectiveRoom}
-                data-guest={effectiveGuestName}
-                data-reservation={effectiveReservationId}
-                data-reservation-id={effectiveReservationId}
-                data-ble-token={activeBleToken}
-                class="atelier-unlock-cta"
-                onClick={onUnlockKaleKilit}
-              >
-                <span>Tap to Unlock {effectiveRoom}</span>
-              </button>
-              <div style="display:flex;flex-wrap:wrap;gap:8px;">
-                <a
-                  href="/thermal-spa"
-                  style="flex:1;min-width:120px;text-align:center;padding:8px 12px;font-size:12.5px;font-weight:500;color:#F7F5F0;background:rgba(255,255,255,0.10);border:1px solid rgba(255,255,255,0.16);border-radius:8px;text-decoration:none;"
+              <div style="display:flex;flex-direction:column;gap:10px;">
+                <button
+                  type="button"
+                  data-testid="ble-unlock-btn"
+                  data-action="superapp-ble-unlock"
+                  data-room={effectiveRoom}
+                  data-guest={effectiveGuestName}
+                  data-reservation={effectiveReservationId}
+                  data-reservation-id={effectiveReservationId}
+                  data-ble-token={activeBleToken}
+                  class="atelier-unlock-cta"
+                  onClick={onUnlockKaleKilit}
                 >
-                  Book Aile Banyosu
-                </a>
-                <a
-                  href="/folio-checkout"
-                  style="flex:1;min-width:120px;text-align:center;padding:8px 12px;font-size:12.5px;font-weight:500;color:#F7F5F0;background:rgba(255,255,255,0.10);border:1px solid rgba(255,255,255,0.16);border-radius:8px;text-decoration:none;"
-                >
-                  Live Stay Folio
-                </a>
-                {sessionRole !== 'guest' && (
+                  <span>Tap to Unlock {effectiveRoom}</span>
+                </button>
+                <div style="display:flex;flex-wrap:wrap;gap:8px;">
                   <a
-                    href="/owner-portal"
+                    href="/thermal-spa"
                     style="flex:1;min-width:120px;text-align:center;padding:8px 12px;font-size:12.5px;font-weight:500;color:#F7F5F0;background:rgba(255,255,255,0.10);border:1px solid rgba(255,255,255,0.16);border-radius:8px;text-decoration:none;"
                   >
-                    Owner Portal
+                    Book Aile Banyosu
                   </a>
-                )}
+                  <a
+                    href="/folio-checkout"
+                    style="flex:1;min-width:120px;text-align:center;padding:8px 12px;font-size:12.5px;font-weight:500;color:#F7F5F0;background:rgba(255,255,255,0.10);border:1px solid rgba(255,255,255,0.16);border-radius:8px;text-decoration:none;"
+                  >
+                    Live Stay Folio
+                  </a>
+                  {sessionRole !== 'guest' && (
+                    <a
+                      href="/owner-portal"
+                      style="flex:1;min-width:120px;text-align:center;padding:8px 12px;font-size:12.5px;font-weight:500;color:#F7F5F0;background:rgba(255,255,255,0.10);border:1px solid rgba(255,255,255,0.16);border-radius:8px;text-decoration:none;"
+                    >
+                      Owner Portal
+                    </a>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
 
-          {/* Right Summary Bento: 4-Tile Concierge Grid (Zero Stray Dots, Tabular UI Sans) */}
-          <div class="hero-metrics-grid" style="align-content:stretch;">
-            <div class="hero-metric-box">
-              <span class="metric-label">Live Stay Folio</span>
-              <span class="metric-value tabular-nums" data-testid="folio-total-value">
-                ₺{effectiveFolioBalanceTry}
-              </span>
-              <span class="metric-sub">Taxes &amp; resort fees included</span>
+            {/* Right Summary Bento: 4-Tile Concierge Grid */}
+            <div class="hero-metrics-grid" style="align-content:stretch;">
+              <div class="hero-metric-box">
+                <span class="metric-label">Live Stay Folio</span>
+                <span class="metric-value tabular-nums" data-testid="folio-total-value">
+                  {effectiveFolioBalanceTry} TRY
+                </span>
+                <span class="metric-sub">Taxes &amp; resort fees included</span>
+              </div>
+              <div class="hero-metric-box">
+                <span class="metric-label">Assigned Suite</span>
+                <span class="metric-value tabular-nums">{effectiveRoom}</span>
+                <span class="metric-sub">{humanKeyStatus}</span>
+              </div>
+              {sessionRole !== 'guest' ? (
+                <div class="hero-metric-box">
+                  <span class="metric-label">Ownership Period</span>
+                  <span class="metric-value">{cleanPeriodLabel} · Week {tapuSummary.weekNumber}</span>
+                  <span class="metric-sub">{tapuSummary.deededShare}</span>
+                </div>
+              ) : (
+                <div class="hero-metric-box">
+                  <span class="metric-label">Thermal Springs</span>
+                  <span class="metric-value">Open Daily</span>
+                  <span class="metric-sub" data-testid="geothermal-spring-pill">Mineral spring active</span>
+                </div>
+              )}
+              {sessionRole !== 'guest' ? (
+                <div class="hero-metric-box">
+                  <span class="metric-label">Deed Share</span>
+                  <span class="metric-value font-mono">{tapuSummary.arsaPayi}</span>
+                  <span class="metric-sub">Co-Owner Ownership &amp; Periods</span>
+                </div>
+              ) : (
+                <div class="hero-metric-box">
+                  <span class="metric-label">Concierge</span>
+                  <span class="metric-value">24/7 Desk</span>
+                  <span class="metric-sub">Housekeeping &amp; room service</span>
+                </div>
+              )}
             </div>
-            <div class="hero-metric-box">
-              <span class="metric-label">Assigned Suite</span>
-              <span class="metric-value tabular-nums">{effectiveRoom}</span>
-              <span class="metric-sub">Digital room key active</span>
-            </div>
-            {sessionRole !== 'guest' ? (
-              <div class="hero-metric-box">
-                <span class="metric-label">Ownership Period</span>
-                <span class="metric-value">{cleanPeriodLabel} · Week {tapuSummary.weekNumber}</span>
-                <span class="metric-sub">{tapuSummary.deededShare}</span>
+          </section>
+        ) : (
+          <div style="display:contents;">
+            <header
+              class="superapp-card"
+              data-testid="superapp-header"
+              style="padding:12px 18px;min-height:64px;display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;"
+            >
+              <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                <span class="font-mono" style="font-size:12px;font-weight:600;padding:3px 9px;border-radius:9999px;background:var(--surface-2);border:1px solid var(--border-hairline);color:var(--text-secondary);">
+                  {effectiveRoom}
+                </span>
+                <h1 class="editorial-serif" style="font-size:20px;font-weight:500;color:var(--text-primary);margin:0;">
+                  {contextualHeaderTitle}
+                </h1>
               </div>
-            ) : (
-              <div class="hero-metric-box">
-                <span class="metric-label">Thermal Springs</span>
-                <span class="metric-value">Open Daily</span>
-                <span class="metric-sub" data-testid="geothermal-spring-pill">Mineral spring active</span>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                {sessionRole !== 'guest' && activeTab === 'OWNER_PORTAL' && !isRciExchangeView && !isGeneralAssemblyView && (
+                  <div style="display:contents;">
+                    <a href="/rci-exchange" class="btn btn-sm btn-secondary" style="text-decoration:none;">
+                      RCI Spacebank
+                    </a>
+                    <a href="/general-assembly" class="btn btn-sm btn-secondary" style="text-decoration:none;">
+                      General Assembly
+                    </a>
+                  </div>
+                )}
+                <span class="atelier-pill atelier-pill--ready">
+                  {effectiveFolioBalanceTry} TRY Balance
+                </span>
               </div>
-            )}
-            {sessionRole !== 'guest' ? (
-              <div class="hero-metric-box">
-                <span class="metric-label">Deed Share</span>
-                <span class="metric-value font-mono">{tapuSummary.arsaPayi}</span>
-                <span class="metric-sub">Co-Owner Ownership &amp; Periods</span>
-              </div>
-            ) : (
-              <div class="hero-metric-box">
-                <span class="metric-label">Concierge</span>
-                <span class="metric-value">24/7 Desk</span>
-                <span class="metric-sub">Housekeeping &amp; room service</span>
-              </div>
+            </header>
+
+            {isDoorKeyPage && (
+              <section class="atelier-wallet-key" data-testid="app-02-digital-key">
+                <div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
+                    <span style="font-size:12px;font-weight:500;color:#E6F0EC;background:rgba(255,255,255,0.12);padding:4px 11px;border-radius:9999px;">
+                      {effectiveRoom}
+                    </span>
+                    <span data-testid="ble-status-pill" style="font-size:12px;font-weight:500;color:rgba(247,245,240,0.86);">
+                      {humanKeyStatus}
+                    </span>
+                  </div>
+                  <h2 class="editorial-serif" style="font-size:26px;color:#F7F5F0 !important;margin:0;">
+                    {effectiveGuestName}
+                  </h2>
+                  <p style="font-size:13.5px;color:rgba(247,245,240,0.82);margin:4px 0 0;">
+                    Bluetooth v5.2 room lock &amp; NFC thermal access key
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="ble-unlock-btn"
+                  data-action="superapp-ble-unlock"
+                  data-room={effectiveRoom}
+                  data-guest={effectiveGuestName}
+                  data-reservation={effectiveReservationId}
+                  data-reservation-id={effectiveReservationId}
+                  data-ble-token={activeBleToken}
+                  class="atelier-unlock-cta"
+                  onClick={onUnlockKaleKilit}
+                >
+                  <span>Tap to Unlock {effectiveRoom}</span>
+                </button>
+              </section>
             )}
           </div>
-        </section>
+        )}
 
         {/* PROMOTED SUBVIEW A: /general-assembly — Co-Owner General Assembly Voting */}
         {sessionRole !== 'guest' && isGeneralAssemblyView && (
@@ -881,6 +978,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                         data-guest-name={guestName}
                         data-room-number={effectiveRoom}
                         class="btn btn-book-slot book-bath-btn"
+                        style="max-width:280px;width:100%;"
                         onClick={() => onBookBathSlot?.(slot.slotId)}
                       >
                         Book Slot &amp; Charge to Room
@@ -963,11 +1061,11 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                   <select
                     id="express-checkout-payment-method"
                     data-testid="express-checkout-payment-method"
-                    style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #233B5B;background:#0F1E36;color:#E6EDF7;font-size:0.8rem;"
+                    style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;"
                   >
-                    <option value="SAVED_VCC_TOKEN">Saved PCI Vault Token</option>
-                    <option value="CARD_3DS_TOKEN">3D-Secure Card Token</option>
-                    <option value="EFT_IBAN_REF">EFT / IBAN Reference</option>
+                    <option value="SAVED_VCC_TOKEN">Saved Card on File</option>
+                    <option value="CARD_3DS_TOKEN">3D-Secure Card</option>
+                    <option value="EFT_IBAN_REF">Bank Transfer / IBAN</option>
                   </select>
                   <input
                     id="express-checkout-payment-token"
@@ -976,7 +1074,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     data-testid="express-checkout-payment-token"
                     value=""
                     placeholder="Enter PCI Vault Payment Token"
-                    style="flex:1;min-width:220px;padding:0.45rem 0.65rem;border-radius:6px;border:1px solid #233B5B;background:#0F1E36;color:#E6EDF7;font-size:0.8rem;font-family:monospace;"
+                    style="flex:1;min-width:220px;padding:0.45rem 0.65rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
                   />
                 </div>
                 <div class="key-badges-row">
@@ -1010,15 +1108,15 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
           </section>
         )}
 
-        {/* 5. APP-06..08: Devremülk Co-Owner Portal */}
-        {sessionRole !== 'guest' && (showAll || activeTab === 'OWNER_PORTAL') && (
+        {/* 5. APP-06..08: Devremülk Co-Owner Portal (hidden when promoted RCI / Assembly dedicated route is active) */}
+        {sessionRole !== 'guest' && !isRciExchangeView && !isGeneralAssemblyView && (showAll || activeTab === 'OWNER_PORTAL') && (
           <section data-testid="app-06-owner-portal" class="superapp-card owner-portal-card">
             <div class="card-header">
               <div>
                 <span class="section-eyebrow">CO-OWNER DEED &amp; FINANCIAL STATEMENT</span>
                 <h3>Devremülk Co-Owner Portal &amp; Statutory Tapu Governance</h3>
               </div>
-              <span class="badge badge-gold">KMK Kat Mülkiyeti Kanunu Law 634</span>
+              <span class="badge badge-gold">Law 634 · KMK Governance</span>
             </div>
 
             <div class="card-body owner-portal-grid">
@@ -1161,7 +1259,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                       class="val font-mono font-bold text-success"
                       data-testid="rental-net-payout"
                     >
-                      {rentalPayout.netPayoutTry} TRY ({rentalPayout.settlementStatus})
+                      {rentalPayout.netPayoutTry} TRY ({humanizeEnum(rentalPayout.settlementStatus)})
                     </span>
                   </div>
 
@@ -1193,8 +1291,8 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
           </section>
         )}
 
-        {/* 6. Live Statutory Ledgers & Quick-Action Governance Cards */}
-        {sessionRole !== 'guest' && (
+        {/* 6. Live Statutory Ledgers & Quick-Action Governance Cards (strictly scoped to Overview / Owner Portal) */}
+        {sessionRole !== 'guest' && !isRciExchangeView && !isGeneralAssemblyView && (activeTab === 'ALL' || activeTab === 'OWNER_PORTAL') && (
         <section
           data-testid="superapp-live-telemetry-section"
           class="superapp-card live-records-card"
@@ -1202,11 +1300,11 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
           <div data-testid="superapp-live-domain-records">
             <div class="card-header">
               <div>
-                <span class="section-eyebrow">VERIFIED STAY &amp; STATUTORY CO-OWNER REGISTRY</span>
+                <span class="section-eyebrow">STATUTORY OWNERSHIP &amp; CREDENTIAL REGISTRY</span>
                 <h3>Active Stay Credentials, Tapu Deeds &amp; Governance Statements</h3>
               </div>
-              <span class="revision-badge font-mono" data-testid="superapp-live-revision">
-                Statement Rev #{store.revision}
+              <span class="atelier-pill atelier-pill--neutral" data-testid="superapp-live-revision">
+                Updated Statement
               </span>
             </div>
 
@@ -1225,18 +1323,18 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                       <div class="deed-card-head">
                         <span class="font-bold">{ci.guestName}</span>
                         {' '}
-                        <span class="status-pill status-checked-in">{ci.status}</span>
+                        <span class="status-pill status-checked-in">{humanizeEnum(ci.status)}</span>
                       </div>
                       <div class="deed-card-meta">
                         <span class="font-mono">Unit: {ci.unitNumber}</span>
                         <span class="meta-sep" aria-hidden="true"> · </span>
-                        <span class="font-mono text-xs">Res: {ci.reservationId}</span>
+                        <span class="font-mono text-xs">Res: {formatDisplayRef(ci.reservationId, 'PNR')}</span>
                         <span class="meta-sep" aria-hidden="true"> · </span>
                         <span
                           class="font-mono badge-token"
                           data-testid={`live-ble-token-${ci.reservationId}`}
                         >
-                          BLE: {ci.bleKeyTokenId ?? 'PENDING_FRONT_DESK_ENCODER'}
+                          Key: {ci.bleKeyTokenId ?? 'Front Desk Key Encoding Pending'}
                         </span>
                       </div>
                     </div>

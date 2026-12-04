@@ -1274,7 +1274,7 @@ export const LiveStatefulScreenWorkbench: FC<LiveStatefulScreenWorkbenchProps> =
       <div class="live-telemetry-header">
         <div class="telemetry-badges-row">
           <span data-testid="live-state-revision-badge" class="badge-revision">
-            Revision #{snapshot.liveStateRevision}
+            Live Synced · #{snapshot.liveStateRevision}
           </span>
           <span
             data-testid="live-workbench-revision-badge"
@@ -1282,15 +1282,10 @@ export const LiveStatefulScreenWorkbench: FC<LiveStatefulScreenWorkbenchProps> =
             class="badge-revision badge-revision-workbench"
             style="display:none;"
           >
-            Revision #{snapshot.liveStateRevision}
+            Sync #{snapshot.liveStateRevision}
           </span>
           <span data-testid="live-business-date-badge" class="badge-bizdate">
             Business Date: {snapshot.businessDate}
-          </span>
-          <span class="badge-router-proc">
-            <code>
-              {router}.{mutationProcedure}
-            </code>
           </span>
         </div>
 
@@ -1835,7 +1830,7 @@ export function renderLiveDomainRecordsTable(
         class="primary-screen-live-ledger-table"
       >
         <caption data-testid="live-ledger-caption">
-          Live Domain Ledger &mdash; Screen: {snapshot.screenCode} &middot; Revision #{snapshot.liveStateRevision}
+          Live Domain Ledger &mdash; {snapshot.screenCode}
         </caption>
         <thead>
           <tr>

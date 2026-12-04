@@ -247,6 +247,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
   liveState,
   tenantId,
 }) => {
+  void waiterBadgeId;
   const liveStore = (liveState as LivePosKdsStore | undefined) ?? getLivePosKdsStore(tenantId);
   const activeChecks = liveStore.openChecks ?? liveStore.checks ?? [];
   const primaryCheck = activeChecks[0];
@@ -312,7 +313,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
     grossAccumulator.toKurus() >= taxAccumulator.toKurus()
       ? grossAccumulator.subtract(taxAccumulator)
       : Money.zero('TRY');
-  const defaultWaterfallShares = allocateKurusWaterfall(grossAccumulator, [1, 1, 1]);
+  const defaultWaterfallShares = allocateKurusWaterfall(grossAccumulator, [1, 1]);
   const activeSubChecks: readonly LivePosSubCheck[] =
     liveStore.lastSplitResult?.subChecks ??
     activeChecks.find((c) => c.subChecks && c.subChecks.length > 0)?.subChecks ??
@@ -398,20 +399,22 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
               class="neon-scroll-chips"
               style="display:flex;align-items:center;gap:6px;"
             >
-              {activeChecks.map((chk) => (
-                <button
-                  key={chk.checkId}
-                  type="button"
-                  data-testid={`pos-floor-table-${chk.checkId}`}
-                  data-table-select={chk.tableCode}
-                  data-table-code={chk.tableCode}
-                  data-check-id={chk.checkId}
-                  data-covers={String(chk.covers)}
-                  style="padding:5px 10px;font-size:12px;font-weight:500;background:var(--surface-2);border:1px solid var(--border-hairline);border-radius:var(--radius-sm);color:var(--text-secondary);white-space:nowrap;"
-                >
-                  {chk.tableCode} ({chk.covers}p)
-                </button>
-              ))}
+              {activeChecks
+                .filter((chk) => chk.checkId !== primaryCheckId)
+                .map((chk) => (
+                  <button
+                    key={chk.checkId}
+                    type="button"
+                    data-testid={`pos-floor-table-${chk.checkId}`}
+                    data-table-select={chk.tableCode}
+                    data-table-code={chk.tableCode}
+                    data-check-id={chk.checkId}
+                    data-covers={String(chk.covers)}
+                    style="padding:5px 10px;font-size:12px;font-weight:500;background:var(--surface-2);border:1px solid var(--border-hairline);border-radius:var(--radius-sm);color:var(--text-secondary);white-space:nowrap;"
+                  >
+                    {chk.tableCode} · {chk.covers}p
+                  </button>
+                ))}
             </div>
           </div>
 
@@ -441,8 +444,8 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
 
         {/* 3-Pane Dusk Charcoal Hospitality Terminal: Left (24%) Floor Plan | Center (46%) Menu Grid | Right (31%) Active Check */}
         <div class="pos-body-layout atelier-pos-3pane" data-mobile-tab="menu">
-          {/* Pane 1 (Left 24%): Visual Floor Plan & Open Table Checks */}
-          <aside class="atelier-pos-pane" data-pos-pane="tables" style="display:flex;flex-direction:column;gap:12px;">
+          {/* Pane 1 (Left): Visual Floor Plan & Open Table Checks */}
+          <aside class="atelier-pos-pane" data-pos-pane="tables" style="flex-direction:column;gap:12px;">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
               <h3 style="font-family:var(--font-sans);font-size:14px;font-weight:600;color:var(--text-primary);margin:0;">
                 Floor &amp; Tables
@@ -490,12 +493,22 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
               <h3 style="font-family:var(--font-sans);font-size:14.5px;font-weight:600;color:var(--text-primary);margin:0;">
                 Menu &amp; Courses
               </h3>
-              <div class="neon-scroll-chips" style="display:flex;gap:6px;">
-                <span style="padding:4px 10px;font-size:12px;font-weight:600;border-radius:9999px;background:var(--accent-primary-bg);color:var(--accent-primary);border:1px solid var(--accent-primary-bd);">All</span>
-                <span style="padding:4px 10px;font-size:12px;font-weight:500;border-radius:9999px;background:var(--surface-2);color:var(--text-secondary);border:1px solid var(--border-hairline);">Mains</span>
-                <span style="padding:4px 10px;font-size:12px;font-weight:500;border-radius:9999px;background:var(--surface-2);color:var(--text-secondary);border:1px solid var(--border-hairline);">Grill</span>
-                <span style="padding:4px 10px;font-size:12px;font-weight:500;border-radius:9999px;background:var(--surface-2);color:var(--text-secondary);border:1px solid var(--border-hairline);">Thermal Café</span>
-                <span style="padding:4px 10px;font-size:12px;font-weight:500;border-radius:9999px;background:var(--surface-2);color:var(--text-secondary);border:1px solid var(--border-hairline);">Desserts</span>
+              <div class="neon-scroll-chips" style="display:flex;gap:6px;max-width:100%;">
+                {['All', 'Mains', 'Grill', 'Thermal Café', 'Desserts'].map((cat, idx) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    data-pos-category={cat}
+                    class={`pos-cat-chip ${idx === 0 ? 'is-active' : ''}`}
+                    style={
+                      idx === 0
+                        ? 'padding:5px 12px;font-size:12px;font-weight:600;border-radius:9999px;background:var(--accent-primary-bg);color:var(--accent-primary);border:1px solid var(--accent-primary-bd);white-space:nowrap;flex-shrink:0;'
+                        : 'padding:5px 12px;font-size:12px;font-weight:500;border-radius:9999px;background:var(--surface-2);color:var(--text-secondary);border:1px solid var(--border-hairline);white-space:nowrap;flex-shrink:0;'
+                    }
+                  >
+                    {cat}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -505,6 +518,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   key={item.code}
                   type="button"
                   data-testid={`pos-menu-item-${item.code}`}
+                  data-category={item.category}
                   class="atelier-pos-dish-tile"
                   data-action="pos-add-item"
                   data-check-id={primaryCheckId}
@@ -528,7 +542,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   <div style="display:flex;align-items:center;justify-content:space-between;width:100%;padding-top:6px;border-top:1px solid var(--border-hairline);">
                     <span style="font-size:11px;color:var(--text-muted);">Course {item.courseNumber}</span>
                     <span class="tabular-nums" style="font-size:13px;font-weight:600;color:var(--accent-primary);">
-                      ₺{item.priceTry}
+                      {item.priceTry} TRY
                     </span>
                   </div>
                 </button>
@@ -641,116 +655,9 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                 </div>
               </div>
             </details>
-
-            {/* Open Checks Summary Grid (Grouped Items, Zero Overflow) */}
-            {activeChecks.length > 0 && (
-              <section data-testid="pos-terminal-live-checks" class="pos-live-checks-section">
-                <div data-testid="pos-live-checks-section" style="display:flex;flex-direction:column;gap:10px;">
-                  <h4 style="font-size:13.5px;font-weight:600;color:var(--text-secondary);margin:0;">
-                    Open Floor Checks ({activeChecks.length})
-                  </h4>
-                  <div data-testid="pos-live-checks-list" class="pos-live-checks-grid">
-                    {activeChecks.map((chk) => {
-                      const groupedChkItems = new Map<string, { name: string; qty: number; total: number }>();
-                      for (const it of chk.items) {
-                        const prev = groupedChkItems.get(it.name);
-                        const amt = Number(it.grossTry || 0);
-                        if (prev) {
-                          prev.qty += it.quantity;
-                          prev.total += amt;
-                        } else {
-                          groupedChkItems.set(it.name, { name: it.name, qty: it.quantity, total: amt });
-                        }
-                      }
-                      const chkRows = Array.from(groupedChkItems.values());
-                      return (
-                        <div
-                          key={chk.checkId}
-                          class={`pos-live-check-card status-${chk.status.toLowerCase()}`}
-                          data-testid={`live-check-${chk.checkId}`}
-                          data-table-select={chk.tableCode}
-                          data-check-id={chk.checkId}
-                          data-covers={String(chk.covers)}
-                        >
-                          <div data-testid={`live-pos-check-${chk.checkId}`} style="display:flex;flex-direction:column;gap:8px;min-width:0;">
-                            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                              <div style="min-width:0;">
-                                <div style="font-size:14px;font-weight:600;color:var(--text-primary);">{chk.tableCode}</div>
-                                <div style="font-size:12px;color:var(--text-muted);">
-                                  {chk.covers} Covers · <span class="font-mono">{chk.checkId}</span>
-                                </div>
-                              </div>
-                              <div style="text-align:right;flex-shrink:0;">
-                                <div class="font-mono" style="font-size:14px;font-weight:600;color:var(--text-primary);">
-                                  {chk.totalTryFormatted}
-                                </div>
-                                <span
-                                  data-testid={`live-check-status-${chk.checkId}`}
-                                  style="font-size:11px;font-weight:600;color:var(--accent-primary);"
-                                >
-                                  {chk.status}
-                                </span>
-                              </div>
-                            </div>
-
-                            <div style="border-top:1px solid var(--border-hairline);padding-top:6px;display:flex;flex-direction:column;gap:4px;">
-                              {chkRows.map((row) => (
-                                <div key={row.name} style="display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;font-size:12.5px;">
-                                  <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary);">
-                                    <strong class="font-mono" style="color:var(--text-primary);">{row.qty}×</strong> {row.name}
-                                  </span>
-                                  <span class="font-mono" style="flex-shrink:0;color:var(--text-primary);">
-                                    {row.total.toFixed(2)}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-
-                            <div style="display:flex;flex-wrap:wrap;gap:6px;padding-top:8px;border-top:1px solid var(--border-hairline);">
-                              <button
-                                type="button"
-                                class="neon-row-btn"
-                                style="flex:1;min-height:36px;"
-                                data-action="pos-fire-course"
-                                data-check-id={chk.checkId}
-                                data-table-code={chk.tableCode}
-                                data-course="2"
-                                data-course-number="2"
-                              >
-                                Fire Course
-                              </button>
-                              <button
-                                type="button"
-                                class="btn btn-primary"
-                                style="flex:1;min-height:36px;font-size:12px;"
-                                data-action="pos-settle-check"
-                                data-check-id={chk.checkId}
-                                data-room={activeRoomCode || ''}
-                                data-room-number={activeRoomCode || ''}
-                                data-tender-type="ROOM_CHARGE"
-                              >
-                                Settle
-                              </button>
-                              <a
-                                href={`/api/pos/adisyon-pdf?checkId=${encodeURIComponent(chk.checkId)}`}
-                                data-testid={`pos-download-adisyon-pdf-${chk.checkId}`}
-                                class="neon-row-btn"
-                                style="min-height:36px;text-decoration:none;"
-                              >
-                                PDF
-                              </a>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </section>
-            )}
           </div>
 
-          {/* Pane 3 (Right 31%): Sticky Active Check Receipt (Grouped Lines + Pinned Totals) */}
+          {/* Pane 3 (Right): Sticky Active Check Receipt (Grouped Lines + Pinned Totals) */}
           <div class="space-y-4" data-pos-pane="check" style="min-width:0;">
             <div data-testid="pos-check-panel" class="neon-pos-cart">
               <div style="padding:14px 16px;border-bottom:1px solid var(--border-hairline);display:flex;align-items:center;justify-content:space-between;gap:8px;">
@@ -846,38 +753,39 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                 </div>
               </div>
 
-              {/* Zero-Residual Split-Check Preview & Seat Modifier Panel */}
+              {/* Split-Check & Seat Allocation Panel */}
               <div
                 data-testid="pos-split-check-panel"
                 class="p-3 mt-3 rounded border space-y-2.5"
-                style="background: #0F2038; border-color: #213B5E;"
+                style="background: var(--surface-2, #25221E); border-color: var(--border-hairline, rgba(255,255,255,0.09)); border-radius: var(--radius-sm);"
               >
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-100">
-                      Zero-Residual Split-Check &amp; Seat Modifier Waterfall
+                    <h4 style="font-size:12.5px;font-weight:600;color:var(--text-primary);margin:0;">
+                      Check Split &amp; Seat Allocation
                     </h4>
-                    <span class="text-[11px] text-slate-400 font-mono">
-                      Hamilton-Hare Largest-Remainder Kuruş Allocation ({activeSplitModeLabel})
+                    <span style="font-size:11.5px;color:var(--text-muted);">
+                      Mode: {activeSplitModeLabel === 'BY_SEAT' ? 'By Seat' : activeSplitModeLabel === 'BY_ITEM' ? 'By Item' : 'Equal Split'}
                     </span>
                   </div>
                   <span
                     data-testid="pos-zero-residual-badge"
-                    class="badge badge-green font-mono"
+                    class="atelier-pill atelier-pill--ready"
+                    style="background:var(--accent-primary-bg);color:#5DA38E;border:1px solid var(--accent-primary-bd);font-size:11px;font-weight:600;"
                   >
-                    ZERO-RESIDUAL VERIFIED
+                    Balanced
                   </span>
                 </div>
 
                 <div class="flex flex-wrap items-center gap-2 text-xs">
-                  <label class="text-slate-300 font-mono">Seat / Split N:</label>
+                  <label style="color:var(--text-secondary);font-size:12px;">Split Count:</label>
                   <select
                     data-testid="pos-split-count-select"
-                    class="px-2 py-1 rounded border text-xs font-mono text-slate-100"
-                    style="background: #0A1628; border-color: #213B5E;"
+                    class="px-2 py-1 rounded border text-xs"
+                    style="background: var(--bg-surface, #1F1D1A); border-color: var(--border-subtle, rgba(255,255,255,0.12)); color: var(--text-primary);"
                   >
                     <option value="2" selected>2-Way Split (Seats 1–2)</option>
-                    <option value="3">3-Way Split (Seats 1–3 · Hamilton-Hare)</option>
+                    <option value="3">3-Way Split (Seats 1–3)</option>
                     <option value="4">4-Way Split (Seats 1–4)</option>
                   </select>
                   <button
@@ -909,26 +817,26 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     data-testid="pos-download-adisyon-pdf-btn"
                     class="btn btn-sm btn-secondary font-mono"
                   >
-                    Download Fiscal Adisyon PDF
+                    Fiscal Receipt PDF
                   </a>
                 </div>
 
                 <div
                   data-testid="pos-split-subchecks-list"
-                  class="space-y-1.5 pt-1 border-t"
-                  style="border-color: #213B5E;"
+                  class="space-y-1.5 pt-2 border-t"
+                  style="border-color: var(--border-hairline, rgba(255,255,255,0.08));"
                 >
                   {activeSubChecks.map((sub) => (
                     <div
                       key={sub.subCheckId}
                       data-testid={`pos-subcheck-${sub.subCheckId}`}
-                      class="flex items-center justify-between text-xs font-mono p-1.5 rounded border"
-                      style="background: #152A47; border-color: #213B5E;"
+                      class="flex items-center justify-between text-xs font-mono p-2 rounded border"
+                      style="background: var(--bg-surface, #1F1D1A); border-color: var(--border-hairline, rgba(255,255,255,0.08));"
                     >
-                      <span class="text-slate-200 font-semibold">
+                      <span style="color:var(--text-secondary);font-weight:600;">
                         {sub.subCheckId} ({sub.seatLabel ?? `Seat ${sub.shareIndex}`})
                       </span>
-                      <span class="text-slate-100 font-bold">{sub.amountTry} TRY</span>
+                      <span style="color:var(--text-primary);font-weight:700;">{sub.amountTry} TRY</span>
                     </div>
                   ))}
                 </div>
@@ -936,24 +844,24 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
             </div>
 
             {/* NFC Wristband Tap-to-Pay & Fiscal Settlement Panel */}
-            <div data-testid="nfc-wristband-panel" class="nfc-wristband-panel">
+            <div data-testid="nfc-wristband-panel" class="nfc-wristband-panel" style="background:var(--bg-surface);border:1px solid var(--border-hairline);border-radius:var(--radius-md);padding:14px;">
               <div class="wristband-header flex items-center justify-between">
                 <div class="flex items-center gap-2">
                   <span class="nfc-icon text-xs font-mono font-bold badge badge-blue">NFC</span>
-                  <h4 class="text-sm font-bold text-slate-100">MIFARE DESFire EV3 Wristband Tap-to-Pay</h4>
+                  <h4 style="font-size:13.5px;font-weight:600;color:var(--text-primary);margin:0;">MIFARE NFC Wristband Tap-to-Pay</h4>
                 </div>
                 <span data-testid="nfc-wristband-uid" class="badge badge-blue font-mono">
                   {wristbandUid}
                 </span>
               </div>
 
-              <div class="wristband-telemetry grid grid-cols-2 gap-2 text-xs">
-                <div class="telemetry-item p-2 bg-slate-900/80 rounded border border-slate-800">
-                  <span class="label block text-slate-400">Offline Floor Limit:</span>
-                  <span class="val font-mono font-bold text-slate-100">{offlineFloorLimitTry} TRY</span>
+              <div class="wristband-telemetry grid grid-cols-2 gap-2 text-xs mt-2">
+                <div class="telemetry-item p-2 rounded border" style="background:var(--surface-2);border-color:var(--border-hairline);">
+                  <span class="label block" style="color:var(--text-muted);">Offline Floor Limit:</span>
+                  <span class="val font-mono font-bold" style="color:var(--text-primary);">{offlineFloorLimitTry} TRY</span>
                 </div>
-                <div class="telemetry-item p-2 bg-slate-900/80 rounded border border-slate-800">
-                  <span class="label block text-slate-400">Zone Age Policy:</span>
+                <div class="telemetry-item p-2 rounded border" style="background:var(--surface-2);border-color:var(--border-hairline);">
+                  <span class="label block" style="color:var(--text-muted);">Zone Age Policy:</span>
                   <span
                     class={`badge ${isAdultZone ? 'badge-amber' : 'badge-green'}`}
                     data-testid="zone-age-badge"
@@ -1096,31 +1004,40 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
             <span class="active-tickets-counter badge font-mono">
               Active Tickets: {effectiveTickets.length}
             </span>
-            <div class="flex flex-wrap gap-1.5">
-              <span class="badge badge-blue">All Stations</span>
-              <span class="badge">Hot Grill</span>
-              <span class="badge">Cold Garde Manger</span>
-              <span class="badge">Pastry &amp; Thermal Bar</span>
-            </div>
-          </div>
-
-          {/* 86'd Item Countdown Bar */}
-          <div data-testid="eighty-six-item-bar" class="eighty-six-bar">
-            <div data-testid="eighty-six-bar" class="eighty-six-bar">
-              <span class="eighty-six-title text-xs font-bold text-rose-400">86&apos;D / LOW STOCK ALERT:</span>
-              {eightySixItems.map((item, idx) => (
-                <span
-                  key={`86-${idx}`}
-                  class={`eighty-six-pill ${item.remainingPortions === 0 ? 'depleted' : 'low'}`}
-                  data-testid={`86-item-${idx}`}
+            <div class="neon-scroll-chips flex gap-1.5" style="max-width:100%;">
+              {['All Stations', 'Hot Grill', 'Cold Garde Manger', 'Pastry & Thermal Bar'].map((stLabel, idx) => (
+                <button
+                  key={stLabel}
+                  type="button"
+                  data-kds-station={stLabel}
+                  class={`badge ${idx === 0 ? 'badge-blue is-active' : ''}`}
+                  style="cursor:pointer;white-space:nowrap;flex-shrink:0;"
                 >
-                  <span data-testid={`eighty-six-item-${idx}`}>
-                    {item.pluName}: {item.remainingPortions} left
-                  </span>
-                </span>
+                  {stLabel}
+                </button>
               ))}
             </div>
           </div>
+
+          {/* 86'd Item Countdown Bar (Hidden cleanly when 0 items are low/out) */}
+          {eightySixItems.length > 0 && (
+            <div data-testid="eighty-six-item-bar" class="eighty-six-bar">
+              <div data-testid="eighty-six-bar" class="eighty-six-bar">
+                <span class="eighty-six-title text-xs font-bold text-rose-400">LOW STOCK / 86&apos;D:</span>
+                {eightySixItems.map((item, idx) => (
+                  <span
+                    key={`86-${idx}`}
+                    class={`eighty-six-pill ${item.remainingPortions === 0 ? 'depleted' : 'low'}`}
+                    data-testid={`86-item-${idx}`}
+                  >
+                    <span data-testid={`eighty-six-item-${idx}`}>
+                      {item.pluName}: {item.remainingPortions} left
+                    </span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
         </header>
 
         {/* Main KDS Grid: High-Contrast Course-Paced Ticket Cards */}
@@ -1161,12 +1078,13 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
                 <div
                   key={ticket.ticketId}
                   data-testid={`kds-ticket-${ticket.ticketId}`}
+                  data-ticket-stations={ticket.items.map((it) => it.stationCode).join(',')}
                   class={`kds-ticket-card state-${ticket.state.toLowerCase()}`}
-                  style={`background: #152A47; border: 1px solid #213B5E; border-top: 4px solid ${slaBarColor};`}
+                  style={`background: var(--bg-surface, #1F1D1A); border: 1px solid var(--border-hairline, rgba(255,255,255,0.08)); border-top: 4px solid ${slaBarColor}; border-radius: var(--radius-md); padding: 14px;`}
                 >
                   <div class="ticket-top flex items-center justify-between gap-2">
-                    <span class="ticket-table font-bold text-slate-100">Table {ticket.tableNumber}</span>
-                    <span class="ticket-id font-mono text-xs text-slate-400">#{ticket.ticketId.slice(-6)}</span>
+                    <span class="ticket-table font-bold" style="color:var(--text-primary);">Table {ticket.tableNumber}</span>
+                    <span class="ticket-id font-mono text-xs" style="color:var(--text-muted);">#{ticket.ticketId.slice(-6)}</span>
                     {/* SLA countdown badge */}
                     <span
                       data-testid={`sla-badge-${ticket.ticketId}`}
@@ -1178,31 +1096,31 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
                           const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
                           const ss = String(elapsedSec % 60).padStart(2, '0');
                           return `${mm}:${ss}`;
-                        })()} ({slaStatus})
+                        })()} ({slaStatus === 'ON_TIME' ? 'On Time' : slaStatus === 'WARNING' ? 'Warning' : 'Urgent'})
                       </span>
                     </span>
                   </div>
 
-                  <div class="ticket-state-pill flex items-center justify-between text-xs">
-                    <span class="font-mono text-slate-300">Status: {ticket.state}</span>
+                  <div class="ticket-state-pill flex items-center justify-between text-xs mt-2">
+                    <span style="color:var(--text-secondary);">Status: {ticket.state === 'HOLD_COURSE' ? 'Held' : ticket.state === 'EXPO_READY' ? 'Plated' : ticket.state === 'TABLE_DELIVERED' ? 'Delivered' : 'Fired'}</span>
                     <span class="badge font-mono">
                       {pacingLabel}
                     </span>
                   </div>
 
-                  <div class="ticket-items-list space-y-1.5">
+                  <div class="ticket-items-list space-y-1.5 mt-2">
                     {ticket.items.map((it, idx) => {
                       const courseName =
                         courseLabels[parseInt(new Decimal(it.courseIndex).minus(new Decimal(1)).toFixed(0), 10)] ??
                         'MAIN';
                       return (
-                        <div key={`item-${idx}`} class="ticket-item-row flex items-center justify-between p-1.5 rounded border" style="background: #0F2038; border-color: #213B5E;">
+                        <div key={`item-${idx}`} class="ticket-item-row flex items-center justify-between p-2 rounded border" style="background: var(--surface-2, #25221E); border-color: var(--border-hairline, rgba(255,255,255,0.08));">
                           <div class="flex items-center gap-2">
                             <span class="item-course-badge badge font-mono">{courseName}</span>
-                            <span class="item-qty font-mono font-bold text-slate-100">{it.quantity}x</span>
-                            <span class="item-name font-medium text-slate-100">{it.pluName}</span>
+                            <span class="item-qty font-mono font-bold" style="color:var(--text-primary);">{it.quantity}×</span>
+                            <span class="item-name font-medium" style="color:var(--text-primary);">{it.pluName}</span>
                           </div>
-                          <span class="text-xs font-mono text-slate-400">{it.stationCode}</span>
+                          <span class="text-xs font-mono" style="color:var(--text-muted);">{it.stationCode}</span>
                         </div>
                       );
                     })}
@@ -1227,103 +1145,48 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
           )}
         </div>
 
-        {/* Live KDS Expediter Queue & Kitchen Tickets Compact Single-Row Status Ledger */}
-        <section data-testid="kds-screen-live-tickets" class="kds-live-tickets-section">
-          <div data-testid="kds-live-tickets-section" class="space-y-2">
-            <div class="kds-live-tickets-header flex items-center justify-between">
-              <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">
-                Live KDS Status Ledger (Revision: {liveStore.revision})
-              </h4>
-              <span class="badge badge-tickets-count font-mono">{liveTickets.length} tickets on board</span>
-            </div>
-            <div data-testid="kds-live-tickets-list" class="flex flex-col gap-1.5">
-              {liveTickets.map((tkt) => (
-                <div
-                  key={tkt.ticketId}
-                  class={`kds-live-ticket-card status-${tkt.status.toLowerCase()} p-2 rounded border`}
-                  style="background: #152A47; border-color: #213B5E;"
-                  data-testid={`live-ticket-${tkt.ticketId}`}
-                >
-                  <div data-testid={`live-kds-ticket-${tkt.ticketId}`} class="flex flex-wrap items-center justify-between gap-3">
-                    <div class="flex flex-wrap items-center gap-2 text-xs">
-                      <span class="tkt-id font-mono font-bold text-slate-100">#{tkt.ticketId}</span>
-                      <span class="text-slate-400">·</span>
-                      <span class="tkt-tbl font-semibold text-slate-100">{tkt.tableCode}</span>
-                      <span class="text-slate-400">·</span>
-                      <span class="tkt-chk font-mono text-slate-400">Check: {tkt.checkId}</span>
-                      <span class="text-slate-400">·</span>
-                      <span class="tkt-station font-mono text-slate-400">{tkt.station} (Course #{tkt.courseNumber})</span>
-                    </div>
-                    <div class="tkt-items-preview flex flex-wrap items-center gap-1.5">
-                      {tkt.items.map((it, idx) => (
-                        <span key={it.itemId || `it-${idx}`} class="tkt-item-pill badge font-mono">
-                          {it.quantity}x {it.name}
-                        </span>
-                      ))}
-                    </div>
-                    <div class="flex items-center gap-2">
-                      <span
-                        data-testid={`live-kds-status-${tkt.ticketId}`}
-                        class={`badge tkt-status-badge status-${tkt.status.toLowerCase()}`}
-                      >
-                        {tkt.status}
-                      </span>
-                      <button
-                        type="button"
-                        class="btn btn-sm btn-secondary"
-                        data-action="kds-bump-ticket"
-                        data-ticket-id={tkt.ticketId}
-                        data-station={tkt.station}
-                      >
-                        Bump ({tkt.ticketId})
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* Open-Buffet Tray Depletion & Turnstile Headcount Widget (FNB-04) */}
-        <footer data-testid="fnb-04-buffet-monitor" class="buffet-monitor-widget">
+        {/* Open-Buffet Stations & Guest Count Strip */}
+        <footer data-testid="fnb-04-buffet-monitor" class="buffet-monitor-widget" style="background:var(--bg-surface);border:1px solid var(--border-hairline);border-radius:var(--radius-md);padding:14px;">
           <div data-testid="buffet-monitor-widget" class="space-y-3">
-            <div class="buffet-widget-header">
-              <div>
-                <h4 class="text-sm font-bold text-slate-100">FNB-04 Open-Buffet Pan Depletion &amp; Turnstile Pacing</h4>
-                <p class="text-xs text-slate-400">Real-Time GN 1/1 Load-Cell Telemetry &amp; M03 Shallow GN 1/2 Waste-Reduction Optimizer</p>
+            <div class="buffet-widget-header flex flex-wrap items-center justify-between gap-2">
+              <div style="min-width:0;">
+                <h4 style="font-size:13.5px;font-weight:600;color:var(--text-primary);margin:0;">Buffet Stations &amp; Guest Count</h4>
+                <p style="font-size:12px;color:var(--text-muted);margin:2px 0 0;">Live serving pan weights and dining room occupancy</p>
               </div>
-              <div class="flex items-center gap-2">
-                <span class="pan-recommendation badge badge-amber">
-                  {buffetPans.some((p) => p.currentNetWeightKg <= p.replenishmentThresholdKg)
-                    ? 'M03: Replenish / Switch Low GN Pan'
-                    : buffetPans.length > 0
-                      ? `M03: ${buffetPans.length} GN Pans Monitored`
-                      : 'M03: No Live GN Telemetry'}
-                </span>
-                <span data-testid="turnstile-headcount-badge" class="headcount-badge badge badge-blue font-mono">
-                  Turnstile Headcount: {turnstileHeadcount} Guests
+              <div class="flex flex-wrap items-center gap-2" style="max-width:100%;">
+                {buffetPans.length > 0 && (
+                  <span class="pan-recommendation badge badge-amber">
+                    {buffetPans.some((p) => p.currentNetWeightKg <= p.replenishmentThresholdKg)
+                      ? 'Replenish Low Pan'
+                      : `${buffetPans.length} Pans Active`}
+                  </span>
+                )}
+                <span data-testid="turnstile-headcount-badge" class="headcount-badge badge badge-blue font-mono" style="white-space:normal;word-break:break-word;">
+                  Guests Seated: {turnstileHeadcount}
                 </span>
               </div>
             </div>
 
-            <div class="buffet-pans-tray grid grid-cols-1 md:grid-cols-3 gap-3">
-              {buffetPans.map((pan) => (
-                <div
-                  key={pan.panId}
-                  data-testid={`buffet-pan-${pan.panId}`}
-                  class="pan-telemetry-item p-3 bg-slate-900 rounded-lg border border-slate-800 flex flex-col gap-1"
-                >
-                  <div class="flex items-center justify-between">
-                    <span class="pan-name font-bold text-slate-100">{pan.foodItemName}</span>
-                    <span class="pan-type badge font-mono">{pan.panStandardType}</span>
+            {buffetPans.length > 0 && (
+              <div class="buffet-pans-tray grid grid-cols-1 md:grid-cols-3 gap-3">
+                {buffetPans.map((pan) => (
+                  <div
+                    key={pan.panId}
+                    data-testid={`buffet-pan-${pan.panId}`}
+                    class="pan-telemetry-item p-3 rounded-lg border flex flex-col gap-1"
+                    style="background:var(--surface-2);border-color:var(--border-hairline);"
+                  >
+                    <div class="flex items-center justify-between">
+                      <span class="pan-name font-bold" style="color:var(--text-primary);">{pan.foodItemName}</span>
+                      <span class="pan-type badge font-mono">{pan.panStandardType}</span>
+                    </div>
+                    <span class="pan-status text-xs font-mono text-emerald-400">
+                      Net: {pan.currentNetWeightKg} kg / {pan.initialIssuedWeightKg} kg
+                    </span>
                   </div>
-                  <span class="pan-status text-xs font-mono text-emerald-400">
-                    Net: {pan.currentNetWeightKg} kg / {pan.initialIssuedWeightKg} kg
-                  </span>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         </footer>
       </div>

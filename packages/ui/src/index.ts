@@ -636,5 +636,6 @@ export * from './hospitality-design-system-css.js';
 export * from './ui-action-registry.js';
 export * from './hospitality-client-runtime.js';
 export * from './neon-formatters.js';
+export * from './assets-loader.js';
 
 

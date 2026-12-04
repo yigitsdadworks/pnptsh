@@ -1141,6 +1141,7 @@ export const PrimaryLiveDomainGridDept13To16: FC<PrimaryLiveDomainGridDept13To16
 };
 
 const PrimaryLiveDomainGrid = PrimaryLiveDomainGridDept13To16;
+void PrimaryLiveDomainGrid;
 
 export const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
   screenCode,
@@ -1155,6 +1156,7 @@ export const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
   void competitorBenchmark;
   void formFactor;
   void targetRoles;
+  void departmentNumber;
   return (
     <div className="mb-3">
       <header className="neon-page-header" title={stripMarkdownSyntax(operationalSummary)}>
@@ -1166,11 +1168,6 @@ export const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
           </span>
         </div>
       </header>
-      {renderLiveDept13To16OperationalSection(
-        screenCode,
-        activeDept13To16LiveState,
-        departmentNumber,
-      )}
     </div>
   );
 };
@@ -1178,12 +1175,12 @@ const CanonicalScreenFooter: FC<{
   departmentNumber: number;
   screenCode: string;
   liveState?: PortalLiveStateViewModel | undefined;
-}> = ({ departmentNumber, screenCode, liveState }) => (
-  <footer className="screen-footer mt-4 pt-3 border-t border-slate-800 space-y-3">
-    <Dept13To16InteractiveWorkbench departmentNumber={departmentNumber} screenCode={screenCode} />
-    <PrimaryLiveDomainGrid screenCode={screenCode} liveState={liveState ?? activeDept13To16LiveState} />
-  </footer>
-);
+}> = ({ departmentNumber, screenCode, liveState }) => {
+  void departmentNumber;
+  void screenCode;
+  void liveState;
+  return null;
+};
 
 // ============================================================================
 // Live State-Driven Operational Workbench for Departments 13–16 (Wave 59)
@@ -1424,11 +1421,12 @@ export function renderLiveDept13To16OperationalSection(
   screenCode: string,
   liveState?: PortalLiveStateViewModel,
   explicitDepartmentNumber?: number,
-): VNode {
+): VNode | null {
   const effectiveState = liveState ?? activeDept13To16LiveState;
   const tenantId =
     typeof effectiveState?.tenantId === 'string' ? effectiveState.tenantId : 'default-tenant';
   const deptNo = inferDept13To16DeptNo(screenCode, explicitDepartmentNumber);
+  const normScreen = (screenCode ?? '').trim().toUpperCase();
 
   let synchronizer: any = null;
   let resortDb: any = null;
@@ -1439,18 +1437,11 @@ export function renderLiveDept13To16OperationalSection(
     // fallback when edge synchronizer is unavailable
   }
 
-  const rawReservations = extractDept13To16Collection<Dept13To16LiveReservationRecord>(
-    effectiveState?.reservations ??
-      effectiveState?.liveReservations ??
-      synchronizer?.state?.liveReservations ??
-      resortDb?.reservations,
+  const effectivePgTables = (
+    (effectiveState as Record<string, unknown> | undefined)?.['pgTables'] as Record<string, unknown> | undefined
   );
-
-  const rawRooms = extractDept13To16Collection<Dept13To16LiveRoomRecord>(
-    effectiveState?.rooms ??
-      effectiveState?.units ??
-      synchronizer?.state?.units ??
-      resortDb?.units,
+  const rawPgKids = extractDept13To16Collection<Record<string, unknown>>(
+    effectivePgTables?.['kids_club_custody_session'],
   );
 
   const rawWmsLots = extractDept13To16Collection<Dept13To16LiveWmsFefoRecord>(
@@ -1458,9 +1449,7 @@ export function renderLiveDept13To16OperationalSection(
       effectiveState?.fefoLots ??
       effectiveState?.['inventoryLots'] ??
       effectiveState?.['purchaseOrders'] ??
-      effectiveState?.['posChecks'] ??
-      effectiveState?.['kdsTickets'] ??
-      effectiveState?.outboxQueue,
+      effectivePgTables?.['wms_depot_physical_lot'],
   );
 
   const rawDevremulkContracts = extractDept13To16Collection<Dept13To16LiveDevremulkContractRecord>(
@@ -1485,10 +1474,10 @@ export function renderLiveDept13To16OperationalSection(
       resortDb?.outboxEvents,
   );
 
-  // ==========================================================================
-  // DEPT 13: Live Kids Club Dual-Custodian & Anaphylaxis / EpiPen Safety Roster
-  // ==========================================================================
+  // DEPT 13: Kids Club Custody — strictly GX-02 with real Kids Club records only (never rooms!)
   if (deptNo === 13) {
+    if (normScreen !== 'GX-02') return null;
+
     interface RecRosterRow {
       readonly rowKey: string;
       readonly childOrResId: string;
@@ -1502,57 +1491,20 @@ export function renderLiveDept13To16OperationalSection(
     const recRows: RecRosterRow[] = [];
     const seenIds = new Set<string>();
 
-    for (let idx = 0; idx < rawReservations.length; idx += 1) {
-      const r = rawReservations[idx]!;
-      const childOrResId = String(
-        r.childId ?? r.reservationId ?? r.id ?? r['_key'] ?? `KID-RES-${idx + 1}`,
-      );
+    for (let idx = 0; idx < rawPgKids.length; idx += 1) {
+      const k = rawPgKids[idx]!;
+      const childOrResId = String(k['custody_session_id'] ?? k['child_id'] ?? `KID-${idx + 1}`);
       if (seenIds.has(childOrResId)) continue;
       seenIds.add(childOrResId);
 
-      const childAndGuestName = String(
-        r.childName ?? r.guestName ?? r.guestFullName ?? 'Unassigned Guest',
-      );
-      const roomNumber = String(r.roomNumber ?? r.assignedUnitId ?? r.unitId ?? '—');
-      const custodianAndWristband = String(
-        r.guardianWristbandUid ?? r.primaryCustodian ?? '—',
-      );
-      const anaphylaxisEpipenStatus = String(
-        r.allergen ?? r.specialTrace ?? 'None recorded',
-      );
-      const custodyState = String(r.status ?? 'PENDING');
-
       recRows.push({
-        rowKey: `rec-res-${childOrResId}-${idx}`,
+        rowKey: `rec-kid-${childOrResId}-${idx}`,
         childOrResId,
-        childAndGuestName,
-        roomNumber,
-        custodianAndWristband,
-        anaphylaxisEpipenStatus,
-        custodyState,
-      });
-    }
-
-    for (let idx = 0; idx < rawRooms.length; idx += 1) {
-      const rm = rawRooms[idx]!;
-      const uId = String(
-        rm.unitId ?? rm.roomNumber ?? rm.unitNumber ?? rm.unitCode ?? rm['_key'] ?? `RM-${idx + 1}`,
-      );
-      if (seenIds.has(uId)) continue;
-      seenIds.add(uId);
-
-      recRows.push({
-        rowKey: `rec-rm-${uId}-${idx}`,
-        childOrResId: uId,
-        childAndGuestName: String(
-          rm.guestName ?? rm.currentGuestName ?? `Unit ${uId}`,
-        ),
-        roomNumber: uId,
-        custodianAndWristband: String(rm['guardianWristbandUid'] ?? '—'),
-        anaphylaxisEpipenStatus: String(
-          rm.unitType ?? rm.categoryCode ?? 'None recorded',
-        ),
-        custodyState: String(rm.foOccupancyStatus ?? rm.foStatus ?? 'VACANT'),
+        childAndGuestName: String(k['child_full_name'] ?? k['child_name'] ?? 'Registered Child'),
+        roomNumber: String(k['unit_number'] ?? k['room_number'] ?? '—'),
+        custodianAndWristband: String(k['guardian_wristband_uid'] ?? k['authorized_guardian_name'] ?? '—'),
+        anaphylaxisEpipenStatus: String(k['allergy_notes'] ?? 'None recorded'),
+        custodyState: String(k['custody_status'] ?? 'CHECKED_IN'),
       });
     }
 
@@ -1560,70 +1512,66 @@ export function renderLiveDept13To16OperationalSection(
       <section
         data-testid="dept13-live-recreation-roster"
         data-screen-code={screenCode}
-        style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
-        className="mt-3 p-4 rounded-lg border space-y-3 text-xs"
+        style="background:var(--surface-1);border:1px solid var(--border-hairline);color:var(--text-primary);"
+        className="mt-3 p-4 rounded-lg space-y-3 text-xs"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2" style="border-bottom:1px solid var(--border-hairline);">
           <div>
-            <h3 className="text-sm font-bold text-slate-100">
-              Live Kids Club Dual-Custodian &amp; Anaphylaxis / EpiPen Safety Roster ({screenCode})
+            <h3 className="text-sm font-bold" style="color:var(--text-primary);">
+              Kids Club Dual-Custodian &amp; Anaphylaxis Safety Roster
             </h3>
-            <p className="text-[11px] text-slate-300 font-mono">
-              Active Reservations ({rawReservations.length}) · Units ({rawRooms.length}) · Dual-Custodian Pickup Verification
+            <p className="text-[11px]" style="color:var(--text-secondary);">
+              Active Kids Club Sessions ({recRows.length}) · Dual-Custodian Pickup Verification
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              data-action="verify-custodian-pin"
-              className="px-2.5 py-1 btn btn-primary text-slate-100 rounded font-semibold text-[11px]"
-            >
-              Verify Dual-Custodian Pickup PIN
-            </button>
-          </div>
+          <button
+            type="button"
+            data-action="verify-custodian-pin"
+            className="neon-row-btn neon-row-btn--accent"
+          >
+            Verify Dual-Custodian Pickup PIN
+          </button>
         </div>
 
-        <div className="overflow-x-auto rounded border border-slate-800">
-          <table className="w-full text-left font-mono text-[11px] bg-slate-950">
-            <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+        <div className="neon-responsive-table-wrap" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);">
+          <table className="neon-table">
+            <thead>
               <tr>
-                <th className="p-2">Child / Res ID</th>
-                <th className="p-2">Child &amp; Family Guest</th>
-                <th className="p-2">Room / Unit</th>
-                <th className="p-2">Authorized Dual-Custodians &amp; Wristband</th>
-                <th className="p-2">Anaphylaxis / EpiPen Protocol</th>
-                <th className="p-2 text-center">Custody State</th>
-                <th className="p-2 text-right">Release Gate</th>
+                <th>Session ID</th>
+                <th>Child &amp; Family Guest</th>
+                <th>Room</th>
+                <th>Authorized Guardians &amp; Wristband</th>
+                <th>Allergy / EpiPen Protocol</th>
+                <th style="text-align:center;">Custody Status</th>
+                <th style="text-align:right;">Release Gate</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800 text-slate-200">
+            <tbody>
               {recRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="p-4 text-center text-slate-400">
-                    No live records in database.
+                  <td colSpan={7} style="padding:18px;text-align:center;color:var(--text-muted);">
+                    No children currently checked into the Kids Club.
                   </td>
                 </tr>
               ) : (
                 recRows.map((row) => (
-                  <tr key={row.rowKey} data-testid={`dept13-rec-row-${row.childOrResId}`} className="hover:bg-slate-900/70">
-                    <td className="p-2 font-bold text-slate-100">{row.childOrResId}</td>
-                    <td className="p-2 font-sans text-slate-100">{row.childAndGuestName}</td>
-                    <td className="p-2 text-slate-200">{row.roomNumber}</td>
-                    <td className="p-2 text-slate-300">{row.custodianAndWristband}</td>
-                    <td className="p-2 text-amber-300">{row.anaphylaxisEpipenStatus}</td>
-                    <td className="p-2 text-center">
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                        {row.custodyState}
-                      </span>
+                  <tr key={row.rowKey} data-testid={`dept13-rec-row-${row.childOrResId}`}>
+                    <td className="font-mono font-bold">{formatDisplayRef(row.childOrResId)}</td>
+                    <td>{row.childAndGuestName}</td>
+                    <td className="font-mono">{row.roomNumber}</td>
+                    <td>{row.custodianAndWristband}</td>
+                    <td style="color:var(--accent-bronze);">{row.anaphylaxisEpipenStatus}</td>
+                    <td style="text-align:center;">
+                      <span className="neon-badge neon-badge--ok">{humanizeEnum(row.custodyState)}</span>
                     </td>
-                    <td className="p-2 text-right">
+                    <td style="text-align:right;">
                       <button
                         type="button"
                         data-action="verify-custodian-pin"
                         data-child-id={row.childOrResId}
-                        className="px-2.5 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
+                        className="neon-row-btn neon-row-btn--accent"
                       >
-                        Verify Dual-Custodian Pickup PIN
+                        Verify Pickup PIN
                       </button>
                     </td>
                   </tr>
@@ -1636,10 +1584,10 @@ export function renderLiveDept13To16OperationalSection(
     );
   }
 
-  // ==========================================================================
-  // DEPT 14: Live Physical FEFO Lot Inventory, 72h Witness Samples & 3-Way Match
-  // ==========================================================================
+  // DEPT 14: WMS Blind Dock & 3-Way Match — strictly WMS-02 / WMS-03
   if (deptNo === 14) {
+    if (normScreen !== 'WMS-02' && normScreen !== 'WMS-03') return null;
+
     interface WmsFefoRow {
       readonly rowKey: string;
       readonly lotOrPoId: string;
@@ -1658,9 +1606,7 @@ export function renderLiveDept13To16OperationalSection(
         lot.lotId ??
           lot.poOrLotId ??
           lot.poId ??
-          lot['checkId'] ??
-          lot['ticketId'] ??
-          lot['eventId'] ??
+          lot['lot_code'] ??
           lot.id ??
           lot['_key'] ??
           `LOT-FEFO-${idx + 1}`,
@@ -1669,27 +1615,15 @@ export function renderLiveDept13To16OperationalSection(
       seenIds.add(lotOrPoId);
 
       const itemAndSupplier = String(
-        lot.itemName ??
-          lot.skuCode ??
-          lot['itemsSummary'] ??
-          lot['summary'] ??
-          lot['outletId'] ??
-          lot['station'] ??
-          '—',
+        lot.itemName ?? lot.skuCode ?? lot['sku_code'] ?? '—',
       );
       const expiryAndFefoRank = String(
-        lot.expiryDate ??
-          (lot.blindCountQty !== undefined ? `Blind Qty: ${String(lot.blindCountQty)}` : undefined) ??
-          '—',
+        lot.expiryDate ?? lot['expiry_date'] ?? (lot.blindCountQty !== undefined ? `Blind Qty: ${String(lot.blindCountQty)}` : '—'),
       );
       const dockTempAndWitness = String(
-        lot.witnessSampleId ??
-          (lot.dockTempCelsius !== undefined ? `${String(lot.dockTempCelsius)}°C` : undefined) ??
-          '—',
+        lot.witnessSampleId ?? (lot.dockTempCelsius !== undefined ? `${String(lot.dockTempCelsius)}°C` : '—'),
       );
-      const matchStatus = String(
-        lot.matchStatus ?? lot.status ?? 'PENDING',
-      );
+      const matchStatus = String(lot.matchStatus ?? lot.status ?? 'PENDING');
 
       wmsRows.push({
         rowKey: `wms-lot-${lotOrPoId}-${idx}`,
@@ -1701,104 +1635,70 @@ export function renderLiveDept13To16OperationalSection(
       });
     }
 
-    for (let idx = 0; idx < rawFolios.length; idx += 1) {
-      const f = rawFolios[idx]!;
-      const fId = String(f.folioId ?? f.id ?? f['_key'] ?? `WMS-FOLIO-${idx + 1}`);
-      if (seenIds.has(fId)) continue;
-      seenIds.add(fId);
-
-      wmsRows.push({
-        rowKey: `wms-folio-${fId}-${idx}`,
-        lotOrPoId: fId,
-        itemAndSupplier: `${String(f.guestName ?? f.payerName ?? 'Supplier AP Ledger')} (${formatDept13To16TryLabel(f.balanceTryString ?? f.folioBalanceTry ?? f.balance)})`,
-        expiryAndFefoRank: '—',
-        dockTempAndWitness: '—',
-        matchStatus: String(f.status ?? 'PENDING'),
-      });
-    }
-
     return (
       <section
         data-testid="dept14-live-wms-fefo-grid"
         data-screen-code={screenCode}
-        style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
-        className="mt-3 p-4 rounded-lg border space-y-3 text-xs"
+        style="background:var(--surface-1);border:1px solid var(--border-hairline);color:var(--text-primary);"
+        className="mt-3 p-4 rounded-lg space-y-3 text-xs"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2" style="border-bottom:1px solid var(--border-hairline);">
           <div>
-            <h3 className="text-sm font-bold text-slate-100">
-              Live Physical FEFO Lot Inventory, 72h Witness Samples &amp; 3-Way Match Grid ({screenCode})
+            <h3 className="text-sm font-bold" style="color:var(--text-primary);">
+              {normScreen === 'WMS-02' ? 'Blind Receiving Dock & Cold-Chain Inspection' : '3-Way Match Verification (PO ↔ Receiving ↔ e-İrsaliye)'}
             </h3>
-            <p className="text-[11px] text-slate-300 font-mono">
-              Blind Receiving Dock (&lt;4.0°C Cold-Chain Gate) | Physical Shelf-Life FEFO Pick | PO ↔ Blind GRN ↔ GİB e-İrsaliye 3-Way Match
+            <p className="text-[11px]" style="color:var(--text-secondary);">
+              Active Dock Lots ({wmsRows.length}) · Cold-Chain Gate (&lt;4.0°C) · Shelf-Life FEFO Control
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              data-action="execute-fefo-pick"
-              className="px-2.5 py-1 btn btn-primary text-slate-100 rounded font-semibold text-[11px]"
-            >
+            <button type="button" data-action="execute-fefo-pick" className="neon-row-btn neon-row-btn--accent">
               Execute FEFO Lot Pick
             </button>
-            <button
-              type="button"
-              data-action="confirm-blind-receiving"
-              className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
-            >
-              Confirm Blind Dock Receiving
+            <button type="button" data-action="confirm-blind-receiving" className="neon-row-btn">
+              Confirm Blind Receiving
             </button>
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded border border-slate-800">
-          <table className="w-full text-left font-mono text-[11px] bg-slate-950">
-            <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+        <div className="neon-responsive-table-wrap" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);">
+          <table className="neon-table">
+            <thead>
               <tr>
-                <th className="p-2">PO / FEFO Lot ID</th>
-                <th className="p-2">Item &amp; Supplier / Blind Count</th>
-                <th className="p-2">Physical FEFO Expiry Rank</th>
-                <th className="p-2">Cold-Chain &amp; 72h Witness Sample</th>
-                <th className="p-2 text-center">3-Way Match Status</th>
-                <th className="p-2 text-right">Dock &amp; Depot Actions</th>
+                <th>PO / FEFO Lot</th>
+                <th>Item &amp; Supplier</th>
+                <th>FEFO Expiry / Qty</th>
+                <th>Cold-Chain &amp; Witness</th>
+                <th style="text-align:center;">Match Status</th>
+                <th style="text-align:right;">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800 text-slate-200">
+            <tbody>
               {wmsRows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-4 text-center text-slate-400">
-                    No live records in database.
+                  <td colSpan={6} style="padding:18px;text-align:center;color:var(--text-muted);">
+                    No pending dock lots or match items right now.
                   </td>
                 </tr>
               ) : (
                 wmsRows.map((row) => (
-                  <tr key={row.rowKey} data-testid={`dept14-wms-row-${row.lotOrPoId}`} className="hover:bg-slate-900/70">
-                    <td className="p-2 font-bold text-slate-100">{row.lotOrPoId}</td>
-                    <td className="p-2 font-sans text-slate-100">{row.itemAndSupplier}</td>
-                    <td className="p-2 text-slate-200">{row.expiryAndFefoRank}</td>
-                    <td className="p-2 text-emerald-300">{row.dockTempAndWitness}</td>
-                    <td className="p-2 text-center">
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                        {row.matchStatus}
-                      </span>
+                  <tr key={row.rowKey} data-testid={`dept14-wms-row-${row.lotOrPoId}`}>
+                    <td className="font-mono font-bold">{formatDisplayRef(row.lotOrPoId)}</td>
+                    <td>{row.itemAndSupplier}</td>
+                    <td className="font-mono">{row.expiryAndFefoRank}</td>
+                    <td className="font-mono" style="color:var(--accent-cypress);">{row.dockTempAndWitness}</td>
+                    <td style="text-align:center;">
+                      <span className="neon-badge neon-badge--ok">{humanizeEnum(row.matchStatus)}</span>
                     </td>
-                    <td className="p-2 text-right space-x-1.5">
-                      <button
-                        type="button"
-                        data-action="execute-fefo-pick"
-                        data-lot-id={row.lotOrPoId}
-                        className="px-2 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
-                      >
-                        Execute FEFO Lot Pick
-                      </button>
-                      <button
-                        type="button"
-                        data-action="confirm-blind-receiving"
-                        data-lot-id={row.lotOrPoId}
-                        className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
-                      >
-                        Confirm Blind Dock Receiving
-                      </button>
+                    <td style="text-align:right;white-space:nowrap;">
+                      <div style="display:inline-flex;align-items:center;gap:6px;">
+                        <button type="button" data-action="execute-fefo-pick" data-lot-id={row.lotOrPoId} className="neon-row-btn neon-row-btn--accent">
+                          Pick FEFO
+                        </button>
+                        <button type="button" data-action="confirm-blind-receiving" data-lot-id={row.lotOrPoId} className="neon-row-btn">
+                          Confirm Dock
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -1810,10 +1710,10 @@ export function renderLiveDept13To16OperationalSection(
     );
   }
 
-  // ==========================================================================
-  // DEPT 15: Live Deeded Devremülk Contract, TKHK Art. 50 14-Day Cooling-Off & NAMA_YAZILI Senet Vault
-  // ==========================================================================
+  // DEPT 15: Timeshare / Devremülk Contracts — strictly TS-01 / TS-05
   if (deptNo === 15) {
+    if (normScreen !== 'TS-01' && normScreen !== 'TS-05') return null;
+
     interface DevremulkSenetRow {
       readonly rowKey: string;
       readonly contractId: string;
@@ -1856,56 +1756,33 @@ export function renderLiveDept13To16OperationalSection(
       });
     }
 
-    for (let idx = 0; idx < rawReservations.length; idx += 1) {
-      const r = rawReservations[idx]!;
-      const resId = String(r.reservationId ?? r.id ?? r['_key'] ?? `TS-RES-${idx + 1}`);
-      if (seenIds.has(resId)) continue;
-      seenIds.add(resId);
-
-      tsRows.push({
-        rowKey: `ts-res-${resId}-${idx}`,
-        contractId: resId,
-        buyerAndDeedRef: `${String(r.guestName ?? r.guestFullName ?? 'Owner Usage Guest')} (Room ${String(r.roomNumber ?? r.assignedUnitId ?? '—')})`,
-        senetSerialAndType: `SNT-${resId} — NAMA_YAZILI`,
-        contractAmountTry: formatDept13To16TryLabel(
-          r['contractAmountTry'] ?? r['amountTry'] ?? r['totalAmountTry'],
-          '0.00 TRY',
-        ),
-        coolingOffState: String(r.status ?? 'PENDING'),
-      });
-    }
-
     return (
       <section
         data-testid="dept15-live-devremulk-senet-grid"
         data-screen-code={screenCode}
-        style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
-        className="mt-3 p-4 rounded-lg border space-y-3 text-xs"
+        style="background:var(--surface-1);border:1px solid var(--border-hairline);color:var(--text-primary);"
+        className="mt-3 p-4 rounded-lg space-y-3 text-xs"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2" style="border-bottom:1px solid var(--border-hairline);">
           <div>
-            <h3 className="text-sm font-bold text-slate-100">
-              Live Deeded Devremülk Contract, TKHK Art. 50 14-Day Cooling-Off &amp; NAMA_YAZILI Senet Vault Ledger ({screenCode})
+            <h3 className="text-sm font-bold" style="color:var(--text-primary);">
+              Devremülk Deed Contracts, TKHK Cooling-Off &amp; Senet Portfolio
             </h3>
-            <p className="text-[11px] text-slate-300 font-mono">
-              Active Ownership Contracts ({rawDevremulkContracts.length}) · Stays ({rawReservations.length})
+            <p className="text-[11px]" style="color:var(--text-secondary);">
+              Active Ownership Contracts ({tsRows.length}) · Law 6502 Art. 50 Compliance
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              data-action="process-tkhk-cayma"
-              className="px-2.5 py-1 btn btn-primary text-slate-100 rounded font-semibold text-[11px]"
-            >
-              Process TKHK Art. 50 Cayma
+            <button type="button" data-action="process-tkhk-cayma" className="neon-row-btn neon-row-btn--accent">
+              Process 14-Day Cooling-Off
             </button>
             <button
               type="button"
               data-action="download-pdf-invoice"
               data-pdf-url="/documents/pdf-download?type=CAYMA_FORM"
-              className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
+              className="neon-row-btn"
             >
-              Download Notary / Cayma Pack PDF
+              Download Notary Pack PDF
             </button>
           </div>
         </div>
@@ -1937,7 +1814,7 @@ export function renderLiveDept13To16OperationalSection(
                     <td style="color:var(--text-secondary);">{humanizeEnum(row.senetSerialAndType)}</td>
                     <td className="num-col font-semibold">{row.contractAmountTry}</td>
                     <td>
-                      <span style="padding:2px 8px;border-radius:9999px;font-size:11.5px;font-weight:500;background:var(--status-ok-bg);color:var(--status-ok-text);">
+                      <span className="neon-badge neon-badge--ok">
                         {humanizeEnum(row.coolingOffState)}
                       </span>
                     </td>
@@ -1972,9 +1849,11 @@ export function renderLiveDept13To16OperationalSection(
     );
   }
 
-  // ==========================================================================
-  // DEPT 16: Live Multi-VKN Folio, 3-Date Kur Farkı (601/646/656) & GİB UBL-TR Outbox Table
-  // ==========================================================================
+  // DEPT 16: GİB UBL-TR Outbox — strictly FIN-02
+  if (normScreen !== 'FIN-02') {
+    return null;
+  }
+
   interface FinanceOutboxRow {
     readonly rowKey: string;
     readonly docOrFolioId: string;
@@ -1997,9 +1876,7 @@ export function renderLiveDept13To16OperationalSection(
     seenFinIds.add(docId);
 
     const vkn = String(o.sellerVkn ?? o.vknEntityId ?? '—');
-    const channel = String(
-      o.channel ?? o.eventType ?? o.voucherType ?? o.type ?? '—',
-    );
+    const channel = String(o.channel ?? o.eventType ?? o.voucherType ?? o.type ?? '—');
     const summary = String(o.summary ?? '—');
     const amountTry = formatDept13To16TryLabel(o.amountTry ?? o['grossTry'], '0.00 TRY');
     const gibStatus = String(o.status ?? 'PENDING');
@@ -2023,9 +1900,7 @@ export function renderLiveDept13To16OperationalSection(
 
     const vkn = String(f.sellerVkn ?? f.vknEntityId ?? '—');
     const holder = String(f.guestName ?? f.payerName ?? `Room ${String(f.roomNumber ?? f.unitId ?? '—')} Folio`);
-    const kurFarki = String(
-      f.kurFarkiAccount ?? '—',
-    );
+    const kurFarki = String(f.kurFarkiAccount ?? '—');
     const amountTry = formatDept13To16TryLabel(
       f.balanceTryString ?? f.folioBalanceTry ?? f.balance ?? f.totalBalanceMoney,
       '0.00 TRY',
@@ -2047,16 +1922,16 @@ export function renderLiveDept13To16OperationalSection(
     <section
       data-testid="dept16-live-finance-outbox-grid"
       data-screen-code={screenCode}
-      style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
-      className="mt-3 p-4 rounded-lg border space-y-3 text-xs"
+      style="background:var(--surface-1);border:1px solid var(--border-hairline);color:var(--text-primary);"
+      className="mt-3 p-4 rounded-lg space-y-3 text-xs"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2" style="border-bottom:1px solid var(--border-hairline);">
         <div>
-          <h3 className="text-sm font-bold text-slate-100">
-            Live Multi-VKN Folio, 3-Date Kur Farkı (601/646/656) &amp; GİB UBL-TR Outbox Table ({screenCode})
+          <h3 className="text-sm font-bold" style="color:var(--text-primary);">
+            Multi-VKN Folio, FX Variance &amp; GİB UBL-TR Outbox
           </h3>
-          <p className="text-[11px] text-slate-300 font-mono">
-            Active Folios ({rawFolios.length}) · Outbox ({rawOutboxQueue.length}) · Multi-Entity Accounting
+          <p className="text-[11px]" style="color:var(--text-secondary);">
+            Active Folios ({rawFolios.length}) · GİB Outbox ({rawOutboxQueue.length}) · Statutory Tax Entity Isolation
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -2064,7 +1939,7 @@ export function renderLiveDept13To16OperationalSection(
             type="button"
             data-action="gib-retry-doc"
             data-doc-id={finRows[0]?.docOrFolioId ?? ''}
-            className="px-2.5 py-1 btn btn-primary text-slate-100 rounded font-semibold text-[11px]"
+            className="neon-row-btn neon-row-btn--accent"
           >
             Retry GİB / Logo
           </button>
@@ -2072,7 +1947,7 @@ export function renderLiveDept13To16OperationalSection(
             type="button"
             data-action="gib-void-doc"
             data-doc-id={finRows[0]?.docOrFolioId ?? ''}
-            className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
+            className="neon-row-btn"
           >
             Void Document
           </button>
@@ -2080,72 +1955,62 @@ export function renderLiveDept13To16OperationalSection(
             type="button"
             data-action="download-pdf-invoice"
             data-pdf-url="/documents/pdf-download?type=UBL_EFATURA"
-            className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
+            className="neon-row-btn"
           >
-            Download UBL-TR Invoice PDF
+            Download UBL-TR PDF
           </button>
         </div>
       </div>
 
-      <div className="overflow-x-auto rounded border border-slate-800">
-        <table className="w-full text-left font-mono text-[11px] bg-slate-950">
-          <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+      <div className="neon-responsive-table-wrap" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);">
+        <table className="neon-table">
+          <thead>
             <tr>
-              <th className="p-2">ETTN / Folio / Doc ID</th>
-              <th className="p-2">Seller VKN Entity</th>
-              <th className="p-2">Counterparty / Channel</th>
-              <th className="p-2">3-Date Kur Farkı (601/646/656) &amp; Tax</th>
-              <th className="p-2 text-right">Amount (TRY)</th>
-              <th className="p-2 text-center">Outbox Status</th>
-              <th className="p-2 text-right">GİB &amp; UBL-TR Actions</th>
+              <th>ETTN / Folio / Doc</th>
+              <th>Seller Tax Entity</th>
+              <th>Counterparty / Channel</th>
+              <th>Tax &amp; FX Details</th>
+              <th style="text-align:right;">Amount (TRY)</th>
+              <th style="text-align:center;">Outbox Status</th>
+              <th style="text-align:right;">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800 text-slate-200">
+          <tbody>
             {finRows.length === 0 ? (
               <tr>
-                <td colSpan={7} className="p-4 text-center text-slate-400">
-                  No live records in database.
+                <td colSpan={7} style="padding:18px;text-align:center;color:var(--text-muted);">
+                  No GİB e-Document outbox events pending.
                 </td>
               </tr>
             ) : (
               finRows.map((row) => (
-                <tr key={row.rowKey} data-testid={`dept16-fin-row-${row.docOrFolioId}`} className="hover:bg-slate-900/70">
-                  <td className="p-2 font-bold text-slate-100">{row.docOrFolioId}</td>
-                  <td className="p-2 text-slate-200">{row.vknEntity}</td>
-                  <td className="p-2 font-sans text-slate-100">{row.counterpartyAndChannel}</td>
-                  <td className="p-2 text-slate-300">{row.kurFarkiAndTaxSplit}</td>
-                  <td className="p-2 text-right font-bold text-emerald-300">{row.amountTry}</td>
-                  <td className="p-2 text-center">
-                    <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                      {row.gibStatus}
-                    </span>
+                <tr key={row.rowKey} data-testid={`dept16-fin-row-${row.docOrFolioId}`}>
+                  <td className="font-mono font-bold">{formatDisplayRef(row.docOrFolioId)}</td>
+                  <td className="font-mono">{row.vknEntity}</td>
+                  <td>{row.counterpartyAndChannel}</td>
+                  <td style="color:var(--text-secondary);">{row.kurFarkiAndTaxSplit}</td>
+                  <td className="font-mono font-bold" style="text-align:right;color:var(--accent-cypress);">{row.amountTry}</td>
+                  <td style="text-align:center;">
+                    <span className="neon-badge neon-badge--ok">{humanizeEnum(row.gibStatus)}</span>
                   </td>
-                  <td className="p-2 text-right space-x-1.5">
-                    <button
-                      type="button"
-                      data-action="gib-retry-doc"
-                      data-doc-id={row.docOrFolioId}
-                      className="px-2 py-0.5 btn btn-primary text-slate-100 rounded text-[10px]"
-                    >
-                      Retry GİB / Logo
-                    </button>
-                    <button
-                      type="button"
-                      data-action="gib-void-doc"
-                      data-doc-id={row.docOrFolioId}
-                      className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
-                    >
-                      Void Document
-                    </button>
-                    <button
-                      type="button"
-                      data-action="download-pdf-invoice"
-                      data-pdf-url="/documents/pdf-download?type=UBL_EFATURA"
-                      data-doc-id={row.docOrFolioId}
-                      className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
-                    >
-                      Download UBL-TR Invoice PDF
-                    </button>
+                  <td style="text-align:right;white-space:nowrap;">
+                    <div style="display:inline-flex;align-items:center;gap:6px;">
+                      <button type="button" data-action="gib-retry-doc" data-doc-id={row.docOrFolioId} className="neon-row-btn neon-row-btn--accent">
+                        Retry
+                      </button>
+                      <button type="button" data-action="gib-void-doc" data-doc-id={row.docOrFolioId} className="neon-row-btn">
+                        Void
+                      </button>
+                      <button
+                        type="button"
+                        data-action="download-pdf-invoice"
+                        data-pdf-url="/documents/pdf-download?type=UBL_EFATURA"
+                        data-doc-id={row.docOrFolioId}
+                        className="neon-row-btn"
+                      >
+                        PDF
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))
@@ -4948,9 +4813,9 @@ export function renderDept13To16Screen(
     if (!baseVNode) return null;
 
     const headerChild = baseVNode.children[0];
-    const hasFooter = baseVNode.children.length >= 2;
-    const footerChild = hasFooter ? baseVNode.children[baseVNode.children.length - 1] : null;
+    const bodyChildren = baseVNode.children.slice(1);
     const livePgPanel = renderLivePgPanelForScreen(norm, liveState);
+    const liveOperationalSection = renderLiveDept13To16OperationalSection(norm, liveState);
 
     return {
       ...baseVNode,
@@ -4958,7 +4823,7 @@ export function renderDept13To16Screen(
         ...baseVNode.props,
         'data-testid': `screen-${norm}`,
       },
-      children: [headerChild, livePgPanel, footerChild].filter(Boolean),
+      children: [headerChild, ...bodyChildren, livePgPanel, liveOperationalSection].filter(Boolean),
     };
   } finally {
     activeDept13To16LiveState = prevLiveState;

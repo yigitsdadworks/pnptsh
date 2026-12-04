@@ -157,97 +157,126 @@ export function getExternalIntegrationHubRepo(): ExternalIntegrationHubRepositor
   return cachedExtHubRepo;
 }
 
+const LIVE_PG_SNAPSHOT_TTL_MS = 3000;
+const tenantPgCacheFetchedAtMs = new Map<string, number>();
+const tenantPgInFlight = new Map<string, Promise<LivePgTenantSnapshot | null>>();
+
 export function getCachedLivePgSnapshot(tenantId = 'default-tenant'): LivePgTenantSnapshot | null {
   return tenantPgCache.get(tenantId) ?? null;
 }
 
 /**
- * Refreshes the live PostgreSQL snapshot for `tenantId` and synchronizes
- * `public.physical_unit` rows into `StatefulRouterSynchronizer.state.units`.
+ * Invalidates the cached snapshot timestamp so the next refresh queries PostgreSQL immediately.
+ */
+export function invalidateLivePgSnapshotCache(tenantId = 'default-tenant'): void {
+  tenantPgCacheFetchedAtMs.delete(tenantId);
+}
+
+/**
+ * Refreshes the live PostgreSQL snapshot for `tenantId` (3000ms TTL cache unless `force = true`)
+ * and synchronizes `public.physical_unit` rows into `StatefulRouterSynchronizer.state.units`.
  */
 export async function refreshLivePgSnapshot(
   tenantId = 'default-tenant',
+  force = false,
 ): Promise<LivePgTenantSnapshot | null> {
-  try {
-    const facilityRepo = getFacilityTopologyRepo();
-    const dynamicRepo = getDynamicDomainTableRepo();
-    const otaRepo = getOtaChannelManagerRepo();
-    const rateRepo = getRmsRateCalendarRepo();
-    const resRepo = getReservationLifecycleRepo();
-    const folioRepo = getCoreFolioNightAuditRepo();
-    const hkCmmsRepo = getCoreHkCmmsRepo();
-    const staffRepo = getCoreStaffIamRepo();
-    const opsRepo = getCorePmsOpsRepo();
+  if (!force) {
+    const cached = tenantPgCache.get(tenantId);
+    const fetchedAtMs = tenantPgCacheFetchedAtMs.get(tenantId) ?? 0;
+    if (cached && Date.now() - fetchedAtMs < LIVE_PG_SNAPSHOT_TTL_MS) {
+      return cached;
+    }
+    const existingInFlight = tenantPgInFlight.get(tenantId);
+    if (existingInFlight) {
+      return existingInFlight;
+    }
+  } else {
+    tenantPgCacheFetchedAtMs.delete(tenantId);
+  }
 
-    const [
-      facilityTopology,
-      propertyProfile,
-      pgTables,
-      otaConnections,
-      otaSkuMappings,
-      dailyRates,
-      guestProfiles,
-      pgReservations,
-      folioSummaries,
-      folioEntries,
-      nightAuditState,
-      nightAuditPreCheck,
-      managementFlash,
-      hkTasks,
-      cmmsWorkOrders,
-      staffUsers,
-      stayOccupants,
-      auditEvents,
-      folioInvoices,
-      outboundMessages,
-    ] = await Promise.all([
-      facilityRepo.getFullTopologySnapshot(tenantId),
-      facilityRepo.getPropertyProfile(tenantId),
-      dynamicRepo.queryAllDomainTablesSnapshot(tenantId, 100),
-      otaRepo.listConnections(tenantId),
-      otaRepo.listSkuMappings(tenantId),
-      rateRepo.listDailyRates(tenantId, { limit: 120 }),
-      resRepo.listProfiles(tenantId, undefined, 100),
-      resRepo.listReservations(tenantId, 100),
-      folioRepo.listFolioSummaries(tenantId, 100),
-      folioRepo.listFolioEntries(tenantId, undefined, 120),
-      folioRepo.listNightAuditRuns(tenantId),
-      folioRepo.getNightAuditPreCheck(tenantId),
-      folioRepo.getLiveManagementFlash(tenantId),
-      hkCmmsRepo.listHkTasks(tenantId, 100),
-      hkCmmsRepo.listWorkOrders(tenantId, 100),
-      staffRepo.listStaffUsers(tenantId, 100),
-      resRepo.listStayOccupants(tenantId, undefined, 100),
-      opsRepo.listAuditEvents(tenantId, 50),
-      opsRepo.listFolioInvoices(tenantId, 50),
-      opsRepo.listOutboundMessages(tenantId, 50),
-    ]);
+  let activePromise: Promise<LivePgTenantSnapshot | null> | undefined;
+  const createdPromise = (async (): Promise<LivePgTenantSnapshot | null> => {
+    try {
+      const facilityRepo = getFacilityTopologyRepo();
+      const dynamicRepo = getDynamicDomainTableRepo();
+      const otaRepo = getOtaChannelManagerRepo();
+      const rateRepo = getRmsRateCalendarRepo();
+      const resRepo = getReservationLifecycleRepo();
+      const folioRepo = getCoreFolioNightAuditRepo();
+      const hkCmmsRepo = getCoreHkCmmsRepo();
+      const staffRepo = getCoreStaffIamRepo();
+      const opsRepo = getCorePmsOpsRepo();
 
-    const snapshot: LivePgTenantSnapshot = {
-      tenantId,
-      refreshedAtIso: new Date().toISOString(),
-      facilityTopology,
-      propertyProfile,
-      pgTables,
-      otaConnections,
-      otaSkuMappings,
-      dailyRates,
-      guestProfiles,
-      pgReservations,
-      folioSummaries,
-      folioEntries,
-      nightAuditState,
-      nightAuditPreCheck,
-      managementFlash,
-      hkTasks,
-      cmmsWorkOrders,
-      staffUsers,
-      stayOccupants,
-      auditEvents,
-      folioInvoices,
-      outboundMessages,
-    };
-    tenantPgCache.set(tenantId, snapshot);
+      const [
+        facilityTopology,
+        propertyProfile,
+        pgTables,
+        otaConnections,
+        otaSkuMappings,
+        dailyRates,
+        guestProfiles,
+        pgReservations,
+        folioSummaries,
+        folioEntries,
+        nightAuditState,
+        nightAuditPreCheck,
+        managementFlash,
+        hkTasks,
+        cmmsWorkOrders,
+        staffUsers,
+        stayOccupants,
+        auditEvents,
+        folioInvoices,
+        outboundMessages,
+      ] = await Promise.all([
+        facilityRepo.getFullTopologySnapshot(tenantId),
+        facilityRepo.getPropertyProfile(tenantId),
+        dynamicRepo.queryAllDomainTablesSnapshot(tenantId, 100),
+        otaRepo.listConnections(tenantId),
+        otaRepo.listSkuMappings(tenantId),
+        rateRepo.listDailyRates(tenantId, { limit: 120 }),
+        resRepo.listProfiles(tenantId, undefined, 100),
+        resRepo.listReservations(tenantId, 100),
+        folioRepo.listFolioSummaries(tenantId, 100),
+        folioRepo.listFolioEntries(tenantId, undefined, 120),
+        folioRepo.listNightAuditRuns(tenantId),
+        folioRepo.getNightAuditPreCheck(tenantId),
+        folioRepo.getLiveManagementFlash(tenantId),
+        hkCmmsRepo.listHkTasks(tenantId, 100),
+        hkCmmsRepo.listWorkOrders(tenantId, 100),
+        staffRepo.listStaffUsers(tenantId, 100),
+        resRepo.listStayOccupants(tenantId, undefined, 100),
+        opsRepo.listAuditEvents(tenantId, 50),
+        opsRepo.listFolioInvoices(tenantId, 50),
+        opsRepo.listOutboundMessages(tenantId, 50),
+      ]);
+
+      const snapshot: LivePgTenantSnapshot = {
+        tenantId,
+        refreshedAtIso: new Date().toISOString(),
+        facilityTopology,
+        propertyProfile,
+        pgTables,
+        otaConnections,
+        otaSkuMappings,
+        dailyRates,
+        guestProfiles,
+        pgReservations,
+        folioSummaries,
+        folioEntries,
+        nightAuditState,
+        nightAuditPreCheck,
+        managementFlash,
+        hkTasks,
+        cmmsWorkOrders,
+        staffUsers,
+        stayOccupants,
+        auditEvents,
+        folioInvoices,
+        outboundMessages,
+      };
+      tenantPgCache.set(tenantId, snapshot);
+      tenantPgCacheFetchedAtMs.set(tenantId, Date.now());
 
     const synchronizer = getRouterStateSynchronizer(tenantId);
     if (nightAuditState?.currentBusinessDate) {
@@ -322,9 +351,20 @@ export async function refreshLivePgSnapshot(
     synchronizer.state.liveOutboxItems.length = 0;
     synchronizer.state.liveLots.length = 0;
 
-    return snapshot;
-  } catch (err) {
-    console.warn(`[live-pg-cache] refreshLivePgSnapshot(${tenantId}) skipped:`, err instanceof Error ? err.message : String(err));
-    return tenantPgCache.get(tenantId) ?? null;
+      return snapshot;
+    } catch (err) {
+      console.warn(`[live-pg-cache] refreshLivePgSnapshot(${tenantId}) skipped:`, err instanceof Error ? err.message : String(err));
+      return tenantPgCache.get(tenantId) ?? null;
+    } finally {
+      if (activePromise && tenantPgInFlight.get(tenantId) === activePromise) {
+        tenantPgInFlight.delete(tenantId);
+      }
+    }
+  })();
+  activePromise = createdPromise;
+
+  if (!force) {
+    tenantPgInFlight.set(tenantId, createdPromise);
   }
+  return createdPromise;
 }

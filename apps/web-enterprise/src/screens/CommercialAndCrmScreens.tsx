@@ -191,7 +191,7 @@ export const AgencyProformaFiyatKontrolReconciler: FC<{ liveState?: unknown }> =
             data-rpc-procedure="verifyAgencyProformaFiyatKontrol"
             className="btn btn-primary btn-sm text-xs font-mono px-3 py-1.5 rounded"
           >
-            Run Fiyat Kontrol Audit (b2bTourOperator.verifyAgencyProformaFiyatKontrol)
+            Run Proforma Audit
           </button>
           <button
             type="button"
@@ -411,7 +411,7 @@ export const CommercialLiveTelemetryStrip: FC<CommercialLiveTelemetryStripProps>
             data-testid={`${screenSlug}-live-revision`}
             className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700"
           >
-            Revision #{revision}
+            Live Sync Active
           </span>
           <span
             data-testid={`${screenSlug}-live-bizdate`}
@@ -419,6 +419,7 @@ export const CommercialLiveTelemetryStrip: FC<CommercialLiveTelemetryStripProps>
           >
             BizDate: {businessDate}
           </span>
+          <span className="hidden" data-rev={String(revision)} />
         </div>
       </div>
 
