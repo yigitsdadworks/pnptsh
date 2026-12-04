@@ -624,9 +624,6 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
           <div className="neon-page-title-row">
             <span className="neon-page-code">PMS-01</span>
             <h1 className="neon-page-title">Lock-Off Tape Chart &amp; Room Rack</h1>
-            <span className="v2-status-pill v2-status-pill--ok">
-              <span aria-hidden="true">●</span> Orthogonal FO × HK Live
-            </span>
           </div>
           <p className="neon-page-subtitle">
             500+ unit room rack with orthogonal FO × HK housekeeping readiness and instant reservation quoting.

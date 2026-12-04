@@ -5970,6 +5970,100 @@ th.num-col,
   border: 1px dashed rgba(196, 147, 94, 0.48);
   color: var(--accent-bronze);
 }
+
+/* ============================================================================
+   UNIVERSAL SINGLE-CANVAS ERP NORMALIZATION (ALL 192 SCREENS IDENTICAL SHELL)
+   Eliminates outer white-box vs bare-canvas divergence so EXEC-01A, PMS-01,
+   and all 192 screens share identical (32px, 24px) header coordinates,
+   identical #F7F5F0/#161513 canvas, and crisp 1st-level white/surface cards.
+   ============================================================================ */
+main.portal-main-content {
+  background: var(--bg-canvas) !important;
+  padding: 24px 32px 48px 32px !important;
+  min-height: calc(100dvh - 56px);
+  box-sizing: border-box;
+}
+@media (max-width: 767px) {
+  main.portal-main-content {
+    padding: 16px 14px 96px 14px !important;
+  }
+}
+
+/* Strip outer screen-level box wrappers so every screen sits directly on canvas */
+main.portal-main-content > div,
+main.portal-main-content > section,
+main.portal-main-content > [data-testid^="screen-"],
+main.portal-main-content > .v2-canvas,
+main.portal-main-content > div > [data-testid^="screen-"] {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  max-width: 100% !important;
+}
+
+/* Identical canonical page header coordinates & rhythm across all 192 screens */
+main.portal-main-content .neon-page-header {
+  display: flex !important;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 0 0 18px 0 !important;
+  margin: 0 0 22px 0 !important;
+  background: transparent !important;
+  border: none !important;
+  border-bottom: 1px solid var(--border-hairline) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+main.portal-main-content .neon-page-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+main.portal-main-content .neon-page-title {
+  font-family: var(--font-display) !important;
+  font-size: 24px !important;
+  font-weight: 500 !important;
+  line-height: 1.2 !important;
+  letter-spacing: -0.015em;
+  color: var(--text-primary) !important;
+  margin: 0 !important;
+}
+main.portal-main-content .neon-page-subtitle {
+  font-family: var(--font-sans) !important;
+  font-size: 13px !important;
+  line-height: 1.45 !important;
+  color: var(--text-secondary) !important;
+  margin: 6px 0 0 0 !important;
+  max-width: 820px;
+}
+
+/* Promote 1st-level KPI & section cards inside stripped screen roots to crisp surface-1 (#FFFFFF / #1F1D1A) */
+main.portal-main-content [data-testid^="screen-"] > .bg-slate-800,
+main.portal-main-content [data-testid^="screen-"] > .bg-slate-800\\/90,
+main.portal-main-content [data-testid^="screen-"] > .bg-slate-900,
+main.portal-main-content [data-testid^="screen-"] > .grid > .bg-slate-800,
+main.portal-main-content [data-testid^="screen-"] > .grid > .bg-slate-900,
+main.portal-main-content [data-testid^="screen-"] > div > .bg-slate-800,
+main.portal-main-content [data-testid^="screen-"] > div > .bg-slate-900 {
+  background-color: var(--bg-surface) !important;
+  border: 1px solid var(--border-hairline) !important;
+  border-radius: 10px !important;
+  box-shadow: var(--shadow-card) !important;
+}
+
+/* Prevent block/wing badges in Room Rack cards from wrapping onto 2 lines */
+.v2-rack-card .v2-badge,
+.v2-rack-card span[class*="badge"],
+.tape-chart-container .v2-chip {
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+}
 `;
 
 export function getHospitalityDesignSystemCss(): string {

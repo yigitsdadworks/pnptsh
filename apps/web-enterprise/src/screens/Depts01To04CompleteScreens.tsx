@@ -1303,8 +1303,7 @@ export const Exec01AMorningFlashScreen: FC<Exec01AMorningFlashScreenProps> = (pr
               name="propertySelect"
               className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200"
             >
-              <option value="BODRUM">Panoptesh Bodrum Luxury Resort &amp; Villas</option>
-              <option value="BURSA">Panoptesh Bursa Thermal Spa &amp; Wellness Resort</option>
+              <option value="ACTIVE_CAMPUS">{String(liveObj['campusName'] ?? 'Active Resort Campus')}</option>
             </select>
           </div>
           <div>
@@ -3351,7 +3350,7 @@ export const Pms02UnifiedQuoteScreen: FC = () => {
           <div>
             <label className="text-slate-400 block mb-1">Property</label>
             <select className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200">
-              <option>Panoptesh Bodrum Luxury Resort &amp; Villas</option>
+              <option>Active Resort Campus</option>
               <option>Panoptesh Bursa Thermal Spa &amp; Wellness</option>
             </select>
           </div>
