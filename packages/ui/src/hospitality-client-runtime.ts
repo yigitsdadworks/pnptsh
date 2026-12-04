@@ -3123,9 +3123,54 @@ export function getHospitalityInteractiveClientScript(
     moveTapeChartReservation(payload);
   }
 
+  function getActiveTheme() {
+    var cur = document.documentElement.getAttribute('data-theme');
+    return cur === 'dusk' || cur === 'obsidian' ? 'dusk' : 'travertine';
+  }
+
+  function syncThemeToggleButtons(theme) {
+    var active = theme === 'dusk' ? 'dusk' : 'travertine';
+    var btns = document.querySelectorAll('.theme-toggle-btn, [data-action="toggle-theme"]');
+    for (var i = 0; i < btns.length; i++) {
+      var btn = btns[i];
+      if (!btn) continue;
+      btn.setAttribute('aria-pressed', active === 'dusk' ? 'true' : 'false');
+      if (active === 'dusk') {
+        btn.innerHTML = '<span class="theme-toggle-icon" aria-hidden="true">☀</span><span class="theme-toggle-label">Light</span>';
+        btn.setAttribute('title', 'Switch to Warm Travertine Daylight');
+      } else {
+        btn.innerHTML = '<span class="theme-toggle-icon" aria-hidden="true">☾</span><span class="theme-toggle-label">Dark</span>';
+        btn.setAttribute('title', 'Switch to Dusk Charcoal Dark');
+      }
+    }
+    var metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', active === 'dusk' ? '#161513' : '#F7F5F0');
+    }
+  }
+
+  function toggleTheme() {
+    var current = getActiveTheme();
+    var next = current === 'dusk' ? 'travertine' : 'dusk';
+    document.documentElement.setAttribute('data-theme', next);
+    try {
+      window.localStorage.setItem('panoptes_theme', next);
+    } catch (_e) {}
+    syncThemeToggleButtons(next);
+    return next;
+  }
+
   function handleInteractiveClick(ev) {
     var target = ev.target;
     if (!target || typeof target.closest !== 'function') return;
+
+    // 0. Persistent Light / Dark Theme Toggle (All 4 Ports)
+    var themeToggleBtn = target.closest('[data-action="toggle-theme"]');
+    if (themeToggleBtn) {
+      ev.preventDefault();
+      toggleTheme();
+      return;
+    }
 
     // Ignore clicks inside modal buttons that have their own handlers
     if (target.closest('#panoptesh-modal-backdrop') && !target.closest('[data-action]')) {
@@ -4266,7 +4311,8 @@ export function getHospitalityInteractiveClientScript(
     openLookToBookModal: openLookToBookModal,
     openGroupRoomingImportModal: openGroupRoomingImportModal,
     applyClientFilterPill: applyClientFilterPill,
-    refreshLiveStateInDom: refreshLiveStateInDom
+    refreshLiveStateInDom: refreshLiveStateInDom,
+    toggleTheme: toggleTheme
   };
 
   window.PanopteshUI = PanopteshUI;
@@ -4279,6 +4325,7 @@ export function getHospitalityInteractiveClientScript(
   function bindRuntimeListeners() {
     ensureStylesInjected();
     ensureToastContainer();
+    syncThemeToggleButtons(getActiveTheme());
     document.addEventListener('click', handleInteractiveClick, false);
     document.addEventListener('submit', handleRpcFormSubmit, true);
     document.addEventListener('keydown', handleGlobalKeyDown, false);

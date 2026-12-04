@@ -625,6 +625,7 @@ function renderStaffDocumentHtml(
   <meta name="theme-color" content="#F7F5F0" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <script>(function(){try{var t=localStorage.getItem('panoptes_theme');if(t==='travertine'||t==='dusk'){document.documentElement.setAttribute('data-theme',t);}}catch(e){}})();</script>
   <title>${escapeHtml(title)}</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   ${assetHeadLinks}
@@ -766,12 +767,15 @@ function renderStaffDocumentHtml(
         <span>Synced</span>
       </span>
     </div>
-    <nav class="nav-links" aria-label="Staff Navigation">
-      <a href="/hk" class="nav-link ${activeRoute === 'hk' ? 'active' : ''}">Rooms</a>
-      <a href="/pool-plant" class="nav-link ${activeRoute === 'pool-plant' ? 'active' : ''}">Thermal Pool</a>
-      <a href="/maintenance" class="nav-link ${activeRoute === 'maintenance' ? 'active' : ''}">Maintenance</a>
-      <a href="/valet" class="nav-link ${activeRoute === 'valet' ? 'active' : ''}">Valet</a>
-    </nav>
+    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+      <nav class="nav-links" aria-label="Staff Navigation">
+        <a href="/hk" class="nav-link ${activeRoute === 'hk' ? 'active' : ''}">Rooms</a>
+        <a href="/pool-plant" class="nav-link ${activeRoute === 'pool-plant' ? 'active' : ''}">Thermal Pool</a>
+        <a href="/maintenance" class="nav-link ${activeRoute === 'maintenance' ? 'active' : ''}">Maintenance</a>
+        <a href="/valet" class="nav-link ${activeRoute === 'valet' ? 'active' : ''}">Valet</a>
+      </nav>
+      <button type="button" class="theme-toggle-btn" data-action="toggle-theme" data-testid="theme-toggle-btn" aria-label="Toggle light and dark theme" title="Switch Light / Dark Theme"><span class="theme-toggle-icon" aria-hidden="true">☾</span><span class="theme-toggle-label">Dark</span></button>
+    </div>
   </header>
   <main>
     ${renderedContent}

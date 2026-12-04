@@ -757,7 +757,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
               <div
                 data-testid="pos-split-check-panel"
                 class="p-3 mt-3 rounded border space-y-2.5"
-                style="background: var(--surface-2, #25221E); border-color: var(--border-hairline, rgba(255,255,255,0.09)); border-radius: var(--radius-sm);"
+                style="background: var(--surface-2); border-color: var(--border-hairline); border-radius: var(--radius-sm);"
               >
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -771,7 +771,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   <span
                     data-testid="pos-zero-residual-badge"
                     class="atelier-pill atelier-pill--ready"
-                    style="background:var(--accent-primary-bg);color:#5DA38E;border:1px solid var(--accent-primary-bd);font-size:11px;font-weight:600;"
+                    style="background:var(--accent-primary-bg);color:var(--accent-primary);border:1px solid var(--accent-primary-bd);font-size:11px;font-weight:600;"
                   >
                     Balanced
                   </span>
@@ -782,7 +782,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   <select
                     data-testid="pos-split-count-select"
                     class="px-2 py-1 rounded border text-xs"
-                    style="background: var(--bg-surface, #1F1D1A); border-color: var(--border-subtle, rgba(255,255,255,0.12)); color: var(--text-primary);"
+                    style="background: var(--bg-surface); border-color: var(--border-subtle); color: var(--text-primary);"
                   >
                     <option value="2" selected>2-Way Split (Seats 1–2)</option>
                     <option value="3">3-Way Split (Seats 1–3)</option>
@@ -824,14 +824,14 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                 <div
                   data-testid="pos-split-subchecks-list"
                   class="space-y-1.5 pt-2 border-t"
-                  style="border-color: var(--border-hairline, rgba(255,255,255,0.08));"
+                  style="border-color: var(--border-hairline);"
                 >
                   {activeSubChecks.map((sub) => (
                     <div
                       key={sub.subCheckId}
                       data-testid={`pos-subcheck-${sub.subCheckId}`}
                       class="flex items-center justify-between text-xs font-mono p-2 rounded border"
-                      style="background: var(--bg-surface, #1F1D1A); border-color: var(--border-hairline, rgba(255,255,255,0.08));"
+                      style="background: var(--bg-surface); border-color: var(--border-hairline);"
                     >
                       <span style="color:var(--text-secondary);font-weight:600;">
                         {sub.subCheckId} ({sub.seatLabel ?? `Seat ${sub.shareIndex}`})
@@ -1068,10 +1068,10 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
                     : 'badge-red';
               const slaBarColor =
                 slaStatus === 'ON_TIME'
-                  ? '#3E9C76'
+                  ? 'var(--status-ok)'
                   : slaStatus === 'WARNING'
-                    ? '#C2953A'
-                    : '#C25050';
+                    ? 'var(--status-warn)'
+                    : 'var(--status-danger)';
               const pacingLabel = ticket.state === 'HOLD_COURSE' ? 'HOLD' : 'FIRED';
 
               return (
@@ -1080,7 +1080,7 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
                   data-testid={`kds-ticket-${ticket.ticketId}`}
                   data-ticket-stations={ticket.items.map((it) => it.stationCode).join(',')}
                   class={`kds-ticket-card state-${ticket.state.toLowerCase()}`}
-                  style={`background: var(--bg-surface, #1F1D1A); border: 1px solid var(--border-hairline, rgba(255,255,255,0.08)); border-top: 4px solid ${slaBarColor}; border-radius: var(--radius-md); padding: 14px;`}
+                  style={`background: var(--bg-surface); border: 1px solid var(--border-hairline); border-top: 4px solid ${slaBarColor}; border-radius: var(--radius-md); padding: 14px;`}
                 >
                   <div class="ticket-top flex items-center justify-between gap-2">
                     <span class="ticket-table font-bold" style="color:var(--text-primary);">Table {ticket.tableNumber}</span>
@@ -1114,7 +1114,7 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
                         courseLabels[parseInt(new Decimal(it.courseIndex).minus(new Decimal(1)).toFixed(0), 10)] ??
                         'MAIN';
                       return (
-                        <div key={`item-${idx}`} class="ticket-item-row flex items-center justify-between p-2 rounded border" style="background: var(--surface-2, #25221E); border-color: var(--border-hairline, rgba(255,255,255,0.08));">
+                        <div key={`item-${idx}`} class="ticket-item-row flex items-center justify-between p-2 rounded border" style="background: var(--surface-2); border-color: var(--border-hairline);">
                           <div class="flex items-center gap-2">
                             <span class="item-course-badge badge font-mono">{courseName}</span>
                             <span class="item-qty font-mono font-bold" style="color:var(--text-primary);">{it.quantity}×</span>

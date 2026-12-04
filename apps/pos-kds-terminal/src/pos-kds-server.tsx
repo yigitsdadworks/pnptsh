@@ -421,6 +421,7 @@ function renderPosDocumentHtml(
   <meta name="theme-color" content="#161513" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <script>(function(){try{var t=localStorage.getItem('panoptes_theme');if(t==='travertine'||t==='dusk'){document.documentElement.setAttribute('data-theme',t);}}catch(e){}})();</script>
   <title>${escapeHtml(title)}</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   ${renderHospitalityAssetHeadLinks()}
@@ -560,10 +561,13 @@ function renderPosDocumentHtml(
         <span>ÖKC Ready</span>
       </span>
     </div>
-    <nav class="nav-links" aria-label="Terminal Mode">
-      <a href="/pos" class="nav-link ${activeRoute === 'pos' ? 'active' : ''}">POS</a>
-      <a href="/kds" class="nav-link ${activeRoute === 'kds' ? 'active' : ''}">KDS</a>
-    </nav>
+    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+      <nav class="nav-links" aria-label="Terminal Mode">
+        <a href="/pos" class="nav-link ${activeRoute === 'pos' ? 'active' : ''}">POS</a>
+        <a href="/kds" class="nav-link ${activeRoute === 'kds' ? 'active' : ''}">KDS</a>
+      </nav>
+      <button type="button" class="theme-toggle-btn" data-action="toggle-theme" data-testid="theme-toggle-btn" aria-label="Toggle light and dark theme" title="Switch Light / Dark Theme"><span class="theme-toggle-icon" aria-hidden="true">☀</span><span class="theme-toggle-label">Light</span></button>
+    </div>
   </header>
   <main>
     ${renderedContent}
@@ -789,7 +793,7 @@ function renderPosDocumentHtml(
                 var subListEl = document.querySelector('[data-testid="pos-split-subchecks-list"]');
                 if (subListEl && Array.isArray(selectedChk.subChecks) && selectedChk.subChecks.length > 0) {
                   subListEl.innerHTML = selectedChk.subChecks.map(function(sub) {
-                    return '<div data-testid="pos-subcheck-' + sub.subCheckId + '" class="flex items-center justify-between text-xs font-mono p-2 rounded border" style="background: var(--bg-surface, #1F1D1A); border-color: var(--border-hairline, rgba(255,255,255,0.08));">' +
+                    return '<div data-testid="pos-subcheck-' + sub.subCheckId + '" class="flex items-center justify-between text-xs font-mono p-2 rounded border" style="background: var(--bg-surface); border-color: var(--border-hairline);">' +
                       '<span style="color:var(--text-secondary);font-weight:600;">' + sub.subCheckId + ' (' + (sub.seatLabel || ('Seat ' + sub.shareIndex)) + ')</span>' +
                       '<span style="color:var(--text-primary);font-weight:700;">' + sub.amountTry + ' TRY</span>' +
                     '</div>';
@@ -828,7 +832,7 @@ function renderPosDocumentHtml(
               var listEl = document.querySelector('[data-testid="pos-split-subchecks-list"]');
               if (listEl) {
                 listEl.innerHTML = data.subChecks.map(function(sub) {
-                  return '<div data-testid="pos-subcheck-' + sub.subCheckId + '" class="flex items-center justify-between text-xs font-mono p-2 rounded border" style="background: var(--bg-surface, #1F1D1A); border-color: var(--border-hairline, rgba(255,255,255,0.08));">' +
+                  return '<div data-testid="pos-subcheck-' + sub.subCheckId + '" class="flex items-center justify-between text-xs font-mono p-2 rounded border" style="background: var(--bg-surface); border-color: var(--border-hairline);">' +
                     '<span style="color:var(--text-secondary);font-weight:600;">' + sub.subCheckId + ' (Seat ' + sub.shareIndex + ')</span>' +
                     '<span style="color:var(--text-primary);font-weight:700;">' + sub.amountTry + ' TRY</span>' +
                   '</div>';
@@ -941,9 +945,9 @@ function renderPosDocumentHtml(
             if (!resp.ok || !data.ok) {
               if (banner) {
                 banner.style.display = 'block';
-                banner.style.background = 'rgba(244, 63, 94, 0.16)';
-                banner.style.border = '1px solid #f43f5e';
-                banner.style.color = '#fecdd3';
+                banner.style.background = 'var(--status-alert-bg)';
+                banner.style.border = '1px solid var(--status-danger)';
+                banner.style.color = 'var(--status-alert-text)';
                 banner.textContent = 'Escalation Failed (' + resp.status + '): ' + ((data && (data.message || data.error)) || resp.statusText);
               }
               return;
@@ -951,9 +955,9 @@ function renderPosDocumentHtml(
             var createdNo = (data.ticket && data.ticket.ticket_no) || 'CREATED';
             if (banner) {
               banner.style.display = 'block';
-              banner.style.background = 'rgba(16, 185, 129, 0.16)';
-              banner.style.border = '1px solid #10b981';
-              banner.style.color = '#a7f3d0';
+              banner.style.background = 'var(--status-ready-bg)';
+              banner.style.border = '1px solid var(--status-ok)';
+              banner.style.color = 'var(--status-ready-text)';
               banner.textContent = 'Confirmed (F&B Lead Only): Escalation ticket ' + createdNo + ' routed to Dept ' + payload.targetDepartmentNo + '.';
             }
             dissatForm.reset();
@@ -963,9 +967,9 @@ function renderPosDocumentHtml(
           } catch (err) {
             if (banner) {
               banner.style.display = 'block';
-              banner.style.background = 'rgba(244, 63, 94, 0.16)';
-              banner.style.border = '1px solid #f43f5e';
-              banner.style.color = '#fecdd3';
+              banner.style.background = 'var(--status-alert-bg)';
+              banner.style.border = '1px solid var(--status-danger)';
+              banner.style.color = 'var(--status-alert-text)';
               banner.textContent = 'Network error submitting dissatisfaction report: ' + String(err);
             }
           } finally {

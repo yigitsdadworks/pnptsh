@@ -861,10 +861,21 @@ export function renderGuestSuperAppDocumentHtml(options: {
           )}
         </nav>
 
-        <div style="display:flex;align-items:center;gap:10px;">
+        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
           <span class="neon-desktop-only" style="font-size:13px;font-weight:500;color:var(--text-secondary);white-space:nowrap;">
             {guestDisplayName}
           </span>
+          <button
+            type="button"
+            class="theme-toggle-btn"
+            data-action="toggle-theme"
+            data-testid="theme-toggle-btn"
+            aria-label="Toggle light and dark theme"
+            title="Switch Light / Dark Theme"
+          >
+            <span class="theme-toggle-icon" aria-hidden="true">☾</span>
+            <span class="theme-toggle-label">Dark</span>
+          </button>
           <button
             type="button"
             class="nav-link"
@@ -1135,6 +1146,7 @@ export function renderGuestSuperAppDocumentHtml(options: {
   <title>Narven Thermal Resort · Guest &amp; Co-Owner Concierge</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="theme-color" content="#F7F5F0" />
+  <script>(function(){try{var t=localStorage.getItem('panoptes_theme');if(t==='travertine'||t==='dusk'){document.documentElement.setAttribute('data-theme',t);}}catch(e){}})();</script>
   ${renderHospitalityAssetHeadLinks()}
   <style>
     /* Warm Travertine Hospitality Light (:4103) */
@@ -1291,7 +1303,7 @@ export function renderGuestSuperAppDocumentHtml(options: {
     .btn-sm-action,
     [data-testid="rci-deposit-btn"] {
       background: var(--accent-primary);
-      color: #FFFFFF;
+      color: var(--tx-on-primary);
       border: 1px solid var(--accent-primary);
       border-radius: var(--radius-sm);
       padding: 10px 16px;
@@ -4824,30 +4836,99 @@ export function createGuestOwnerSuperAppServer(
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Panoptes Resort · Guest &amp; Co-Owner Sign In</title>
+  <script>(function(){try{var t=localStorage.getItem('panoptes_theme');if(t==='travertine'||t==='dusk'){document.documentElement.setAttribute('data-theme',t);}}catch(e){}})();</script>
   <link rel="stylesheet" href="/assets/fonts/fonts.css" />
   <style>
     *, *::before, *::after { box-sizing: border-box; }
+    :root, [data-theme="travertine"] {
+      --a-bg: #F7F5F0;
+      --a-card: #FFFFFF;
+      --a-subtle: #F7F5F0;
+      --a-border: #E6E0D5;
+      --a-text: #1C1A17;
+      --a-sub: #5C554C;
+      --a-label: #4A453E;
+      --a-in-bg: #FBF9F5;
+      --a-in-bd: #D6CFC2;
+      --a-accent: #1E4D45;
+      --a-accent-hv: #163C35;
+      --a-on-accent: #FFFFFF;
+      --a-ok-bg: #EBF5F0;
+      --a-ok-bd: #1E4D45;
+      --a-ok-tx: #1B5E43;
+      --a-err-bg: #FAEAE8;
+      --a-err-bd: #9E332B;
+      --a-err-tx: #9E332B;
+      --a-toggle-bg: #EFECE5;
+      --a-toggle-bd: #DDD6C8;
+    }
+    [data-theme="dusk"] {
+      --a-bg: #161513;
+      --a-card: #1F1D1A;
+      --a-subtle: #272420;
+      --a-border: #2F2B25;
+      --a-text: #F3EFE7;
+      --a-sub: #B4ACA0;
+      --a-label: #B4ACA0;
+      --a-in-bg: #272420;
+      --a-in-bd: #3A352E;
+      --a-accent: #5DA38E;
+      --a-accent-hv: #4D8F7B;
+      --a-on-accent: #161513;
+      --a-ok-bg: rgba(93, 163, 142, 0.14);
+      --a-ok-bd: #5DA38E;
+      --a-ok-tx: #86C5B2;
+      --a-err-bg: rgba(212, 106, 98, 0.14);
+      --a-err-bd: #D46A62;
+      --a-err-tx: #E58C85;
+      --a-toggle-bg: #272420;
+      --a-toggle-bd: #3A352E;
+    }
     body {
       margin: 0;
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: #F7F5F0;
-      color: #1C1A17;
+      background: var(--a-bg);
+      color: var(--a-text);
       min-height: 100vh;
       display: flex;
       align-items: center;
       justify-content: center;
       padding: 20px;
+      position: relative;
+    }
+    .auth-theme-corner {
+      position: fixed;
+      top: 14px;
+      right: 16px;
+      z-index: 20;
+    }
+    .theme-toggle-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 32px;
+      padding: 0 10px;
+      background: var(--a-toggle-bg);
+      border: 1px solid var(--a-toggle-bd);
+      border-radius: 9999px;
+      color: var(--a-text);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1;
+      cursor: pointer;
     }
     .split-shell {
       width: 100%;
       max-width: 920px;
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      background: #FFFFFF;
-      border: 1px solid #E6E0D5;
+      background: var(--a-card);
+      border: 1px solid var(--a-border);
       border-radius: 16px;
       overflow: hidden;
-      box-shadow: 0 12px 32px rgba(28, 26, 23, 0.08);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
     }
     .story-pane {
       background: linear-gradient(155deg, #1E4D45 0%, #153832 100%);
@@ -4888,7 +4969,7 @@ export function createGuestOwnerSuperAppServer(
     }
     .card {
       padding: 34px 32px;
-      background: #FFFFFF;
+      background: var(--a-card);
       display: flex;
       flex-direction: column;
     }
@@ -4897,16 +4978,16 @@ export function createGuestOwnerSuperAppServer(
       font-family: 'Newsreader', Georgia, serif;
       font-size: 24px;
       font-weight: 500;
-      color: #1C1A17;
+      color: var(--a-text);
     }
-    .sub { margin: 0 0 20px 0; font-size: 13.5px; color: #5C554C; line-height: 1.45; }
+    .sub { margin: 0 0 20px 0; font-size: 13.5px; color: var(--a-sub); line-height: 1.45; }
     .tabs {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
       gap: 6px;
       padding: 4px;
-      background: #F7F5F0;
-      border: 1px solid #E6E0D5;
+      background: var(--a-subtle);
+      border: 1px solid var(--a-border);
       border-radius: 10px;
       margin-bottom: 18px;
     }
@@ -4915,31 +4996,31 @@ export function createGuestOwnerSuperAppServer(
       border-radius: 7px;
       border: none;
       background: transparent;
-      color: #5C554C;
+      color: var(--a-sub);
       font-size: 13.5px;
       font-weight: 600;
       cursor: pointer;
     }
     .tab-btn.active {
-      background: #1E4D45;
-      color: #FFFFFF;
+      background: var(--a-accent);
+      color: var(--a-on-accent);
     }
     .panel { display: none; }
     .panel.active { display: block; }
-    label { display: block; font-size: 12.5px; font-weight: 600; color: #4A453E; margin-bottom: 6px; margin-top: 12px; }
+    label { display: block; font-size: 12.5px; font-weight: 600; color: var(--a-label); margin-bottom: 6px; margin-top: 12px; }
     input {
       width: 100%;
       padding: 11px 12px;
       border-radius: 8px;
-      border: 1px solid #D6CFC2;
-      background: #FBF9F5;
-      color: #1C1A17;
+      border: 1px solid var(--a-in-bd);
+      background: var(--a-in-bg);
+      color: var(--a-text);
       font-size: 14px;
     }
     input:focus {
-      outline: 2px solid rgba(30, 77, 69, 0.25);
-      border-color: #1E4D45;
-      background: #FFFFFF;
+      outline: 2px solid rgba(93, 163, 142, 0.3);
+      border-color: var(--a-accent);
+      background: var(--a-card);
     }
     button.submit {
       width: 100%;
@@ -4947,19 +5028,19 @@ export function createGuestOwnerSuperAppServer(
       padding: 12px;
       min-height: 44px;
       border-radius: 8px;
-      border: 1px solid #1E4D45;
-      background: #1E4D45;
-      color: #FFFFFF;
+      border: 1px solid var(--a-accent);
+      background: var(--a-accent);
+      color: var(--a-on-accent);
       font-size: 14px;
       font-weight: 600;
       cursor: pointer;
     }
-    button.submit:hover { background: #163C35; }
+    button.submit:hover { background: var(--a-accent-hv); }
     .aux-link {
       background: none;
       border: none;
       padding: 0;
-      color: #1E4D45;
+      color: var(--a-accent);
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
@@ -4967,18 +5048,24 @@ export function createGuestOwnerSuperAppServer(
       margin-top: 12px;
     }
     .msg { margin-top: 14px; padding: 10px 12px; border-radius: 8px; font-size: 13px; display: none; }
-    .msg.ok { display: block; background: #EBF5F0; border: 1px solid #1E4D45; color: #1B5E43; }
-    .msg.err { display: block; background: #FAEAE8; border: 1px solid #9E332B; color: #9E332B; }
-    .hint { margin-top: 14px; font-size: 12.5px; color: #5C554C; line-height: 1.5; }
+    .msg.ok { display: block; background: var(--a-ok-bg); border: 1px solid var(--a-ok-bd); color: var(--a-ok-tx); }
+    .msg.err { display: block; background: var(--a-err-bg); border: 1px solid var(--a-err-bd); color: var(--a-err-tx); }
+    .hint { margin-top: 14px; font-size: 12.5px; color: var(--a-sub); line-height: 1.5; }
     @media (max-width: 780px) {
-      body { padding: 14px; align-items: flex-start; }
+      body { padding: 54px 14px 14px; align-items: flex-start; }
       .split-shell { grid-template-columns: 1fr; }
       .story-pane { display: none; }
       .card { padding: 24px 20px; }
     }
+    @media (max-width: 480px) {
+      .theme-toggle-btn .theme-toggle-label { display: none; }
+    }
   </style>
 </head>
 <body>
+  <div class="auth-theme-corner">
+    <button type="button" class="theme-toggle-btn" data-action="toggle-theme" data-testid="theme-toggle-btn" aria-label="Toggle light and dark theme" title="Switch Light / Dark Theme"><span class="theme-toggle-icon" aria-hidden="true">☾</span><span class="theme-toggle-label">Dark</span></button>
+  </div>
   <div class="split-shell">
     <aside class="story-pane" aria-hidden="true">
       <div>
@@ -5053,6 +5140,25 @@ export function createGuestOwnerSuperAppServer(
   </div>
   <script>
     (function () {
+      function syncLoginThemeBtns() {
+        var isDusk = document.documentElement.getAttribute('data-theme') === 'dusk';
+        document.querySelectorAll('.theme-toggle-btn, [data-action="toggle-theme"]').forEach(function (b) {
+          b.setAttribute('aria-pressed', isDusk ? 'true' : 'false');
+          b.innerHTML = isDusk
+            ? '<span class="theme-toggle-icon" aria-hidden="true">☀</span><span class="theme-toggle-label">Light</span>'
+            : '<span class="theme-toggle-icon" aria-hidden="true">☾</span><span class="theme-toggle-label">Dark</span>';
+        });
+      }
+      syncLoginThemeBtns();
+      document.addEventListener('click', function (ev) {
+        var btn = ev.target && ev.target.closest && ev.target.closest('[data-action="toggle-theme"]');
+        if (!btn) return;
+        ev.preventDefault();
+        var next = document.documentElement.getAttribute('data-theme') === 'dusk' ? 'travertine' : 'dusk';
+        document.documentElement.setAttribute('data-theme', next);
+        try { localStorage.setItem('panoptes_theme', next); } catch (_e) {}
+        syncLoginThemeBtns();
+      });
       if ('caches' in window) {
         caches.keys().then(function (keys) {
           keys.forEach(function (k) { caches.delete(k); });

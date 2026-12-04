@@ -762,8 +762,20 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
           </form>
         </div>
 
-        {/* Right: Single-dot live sync + Help (?) + Human Role Pill */}
+        {/* Right: Theme Toggle + Help (?) + Single-dot live sync + Human Role Pill */}
         <div class="neon-topbar-right">
+          <button
+            type="button"
+            class="theme-toggle-btn"
+            data-action="toggle-theme"
+            data-testid="theme-toggle-btn"
+            aria-label="Toggle light and dark theme"
+            title="Switch Light / Dark Theme"
+          >
+            <span class="theme-toggle-icon" aria-hidden="true">☾</span>
+            <span class="theme-toggle-label">Dark</span>
+          </button>
+
           <button
             type="button"
             class="neon-row-btn neon-desktop-only"
@@ -1136,6 +1148,7 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#F7F5F0" />
+  <script>(function(){try{var t=localStorage.getItem('panoptes_theme');if(t==='travertine'||t==='dusk'){document.documentElement.setAttribute('data-theme',t);}}catch(e){}})();</script>
   <link rel="manifest" href="/manifest.webmanifest" />
   ${renderHospitalityAssetHeadLinks()}
   <title>Narven Resort — ${currentScreen || currentSuite.toUpperCase()}</title>
@@ -5239,26 +5252,45 @@ export function createPanopteshPortalServer(
         const nextUrl = searchParams.get('next') || '/?screen=PMS-01';
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end(`<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="travertine">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Panoptes ERP — Operator Sign-In</title>
+  <script>(function(){try{var t=localStorage.getItem('panoptes_theme');if(t==='travertine'||t==='dusk'){document.documentElement.setAttribute('data-theme',t);}}catch(e){}})();</script>
   <link rel="stylesheet" href="/assets/fonts/fonts.css" />
   <style>
     *, *::before, *::after { box-sizing: border-box; }
-    body { margin: 0; font-family: 'Inter', system-ui, -apple-system, sans-serif; background: #F7F5F0; color: #1C1A17; display: grid; place-items: center; min-height: 100vh; padding: 20px; }
-    .card { width: 100%; max-width: 400px; padding: 30px; background: #FFFFFF; border: 1px solid #E6E0D5; border-radius: 14px; box-shadow: 0 10px 28px rgba(28, 26, 23, 0.08); }
-    h1 { margin: 0 0 8px; font-family: 'Newsreader', Georgia, serif; font-size: 22px; font-weight: 500; color: #1C1A17; }
-    p { margin: 0 0 18px; font-size: 13px; color: #5C554C; }
-    label { display: block; font-size: 12px; font-weight: 600; color: #4A453E; margin-bottom: 4px; }
-    input { width: 100%; padding: 10px 12px; margin-bottom: 14px; background: #FBF9F5; border: 1px solid #D6CFC2; color: #1C1A17; border-radius: 6px; font-size: 14px; }
-    input:focus { outline: 2px solid rgba(30, 77, 69, 0.25); border-color: #1E4D45; background: #FFFFFF; }
-    button { width: 100%; min-height: 42px; padding: 10px 14px; background: #1E4D45; color: #FFFFFF; border: 1px solid #1E4D45; border-radius: 6px; font-weight: 600; font-size: 14px; cursor: pointer; }
-    button:hover { background: #163C35; }
-    .err { color: #9E332B; font-size: 12.5px; margin-top: 10px; min-height: 18px; }
+    :root, [data-theme="travertine"] {
+      --l-bg: #F7F5F0; --l-card: #FFFFFF; --l-border: #E6E0D5; --l-text: #1C1A17;
+      --l-sub: #5C554C; --l-label: #4A453E; --l-in-bg: #FBF9F5; --l-in-bd: #D6CFC2;
+      --l-btn-bg: #1E4D45; --l-btn-hv: #163C35; --l-btn-tx: #FFFFFF; --l-err: #9E332B;
+      --l-toggle-bg: #EFECE5; --l-toggle-bd: #DDD6C8;
+    }
+    [data-theme="dusk"] {
+      --l-bg: #161513; --l-card: #1F1D1A; --l-border: #2F2B25; --l-text: #F3EFE7;
+      --l-sub: #B4ACA0; --l-label: #B4ACA0; --l-in-bg: #272420; --l-in-bd: #3A352E;
+      --l-btn-bg: #5DA38E; --l-btn-hv: #4D8F7B; --l-btn-tx: #161513; --l-err: #E58C85;
+      --l-toggle-bg: #272420; --l-toggle-bd: #3A352E;
+    }
+    body { margin: 0; font-family: 'Inter', system-ui, -apple-system, sans-serif; background: var(--l-bg); color: var(--l-text); display: grid; place-items: center; min-height: 100vh; padding: 20px; position: relative; }
+    .login-theme-corner { position: fixed; top: 14px; right: 16px; z-index: 20; }
+    .theme-toggle-btn { display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 10px; background: var(--l-toggle-bg); border: 1px solid var(--l-toggle-bd); border-radius: 9999px; color: var(--l-text); font-size: 12px; font-weight: 500; cursor: pointer; }
+    .card { width: 100%; max-width: 400px; padding: 30px; background: var(--l-card); border: 1px solid var(--l-border); border-radius: 14px; box-shadow: 0 10px 28px rgba(28, 26, 23, 0.12); }
+    h1 { margin: 0 0 8px; font-family: 'Newsreader', Georgia, serif; font-size: 22px; font-weight: 500; color: var(--l-text); }
+    p { margin: 0 0 18px; font-size: 13px; color: var(--l-sub); }
+    label { display: block; font-size: 12px; font-weight: 600; color: var(--l-label); margin-bottom: 4px; }
+    input { width: 100%; padding: 10px 12px; margin-bottom: 14px; background: var(--l-in-bg); border: 1px solid var(--l-in-bd); color: var(--l-text); border-radius: 6px; font-size: 14px; }
+    input:focus { outline: 2px solid rgba(93, 163, 142, 0.3); border-color: var(--l-btn-bg); background: var(--l-card); }
+    button[type="submit"] { width: 100%; min-height: 42px; padding: 10px 14px; background: var(--l-btn-bg); color: var(--l-btn-tx); border: 1px solid var(--l-btn-bg); border-radius: 6px; font-weight: 600; font-size: 14px; cursor: pointer; }
+    button[type="submit"]:hover { background: var(--l-btn-hv); }
+    .err { color: var(--l-err); font-size: 12.5px; margin-top: 10px; min-height: 18px; }
   </style>
 </head>
 <body>
+  <div class="login-theme-corner">
+    <button type="button" class="theme-toggle-btn" data-action="toggle-theme" data-testid="theme-toggle-btn" aria-label="Toggle light and dark theme" title="Switch Light / Dark Theme"><span class="theme-toggle-icon" aria-hidden="true">☾</span><span class="theme-toggle-label">Dark</span></button>
+  </div>
   <main class="card">
     <h1>Panoptes Enterprise ERP</h1>
     <p>Authenticate with registered staff badge UID and operator PIN.</p>
@@ -5274,6 +5306,11 @@ export function createPanopteshPortalServer(
     </form>
   </main>
   <script>
+    (function(){
+      function syncBtn(){var d=document.documentElement.getAttribute('data-theme')==='dusk';document.querySelectorAll('.theme-toggle-btn').forEach(function(b){b.innerHTML=d?'<span class="theme-toggle-icon" aria-hidden="true">☀</span><span class="theme-toggle-label">Light</span>':'<span class="theme-toggle-icon" aria-hidden="true">☾</span><span class="theme-toggle-label">Dark</span>';});}
+      syncBtn();
+      document.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('[data-action="toggle-theme"]');if(!b)return;e.preventDefault();var next=document.documentElement.getAttribute('data-theme')==='dusk'?'travertine':'dusk';document.documentElement.setAttribute('data-theme',next);try{localStorage.setItem('panoptes_theme',next);}catch(_){}syncBtn();});
+    })();
     document.getElementById('panoptesh-login-form').addEventListener('submit', async function (e) {
       e.preventDefault();
       var errEl = document.getElementById('login-error');

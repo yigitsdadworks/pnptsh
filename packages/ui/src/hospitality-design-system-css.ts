@@ -4988,24 +4988,27 @@ table.neon-table tbody tr:hover {
 }
 
 /* ============================================================================
-   GUEST & OWNER SUPERAPP (:4103) — Warm Travertine Hospitality Light
+   GUEST & OWNER SUPERAPP (:4103) — Dual-Theme Hospitality Header & Bento
    ============================================================================ */
 [data-theme="travertine"] body,
-body[data-theme="travertine"] {
+body[data-theme="travertine"],
+[data-theme="dusk"] body,
+body[data-theme="dusk"] {
   background: var(--bg-canvas);
   color: var(--text-primary);
 }
-[data-theme="travertine"] .neon-guest-header {
+.neon-guest-header {
   position: sticky;
   top: 0;
   z-index: 60;
   height: 60px;
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--bg-glass);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border-hairline);
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 0 24px;
 }
 .neon-guest-bento {
@@ -5030,7 +5033,7 @@ body[data-theme="travertine"] {
   border-radius: var(--radius-md);
   background: var(--accent-primary);
   border: 1px solid var(--accent-primary);
-  color: #FFFFFF;
+  color: var(--tx-on-primary);
   font-family: var(--font-display);
   font-size: 15px;
   font-weight: 600;
@@ -5047,9 +5050,9 @@ body[data-theme="travertine"] {
 }
 
 @media (max-width: 860px) {
-  [data-theme="travertine"] .neon-guest-header {
+  .neon-guest-header {
     height: 52px;
-    padding: 0 14px;
+    padding: 0 12px;
   }
   .neon-guest-desktop-nav {
     display: none !important;
@@ -5172,7 +5175,7 @@ th.num-col,
 
 .neon-app-switcher a.active {
   background: var(--accent-cypress) !important;
-  color: #FFFFFF !important;
+  color: var(--tx-on-primary) !important;
   font-weight: 600 !important;
 }
 
@@ -5440,7 +5443,7 @@ th.num-col,
 
 .atelier-stay-bar {
   background: var(--accent-cypress);
-  color: #FFFFFF;
+  color: var(--tx-on-primary);
   border-radius: 6px;
   padding: 4px 8px;
   font-size: 12px;
@@ -5773,6 +5776,182 @@ th.num-col,
   .pb-mobile-safe {
     padding-bottom: 96px !important;
   }
+}
+
+/* ============================================================================
+   PERSISTENT LIGHT / DARK THEME TOGGLE BUTTON (ALL 4 PORTS)
+   ============================================================================ */
+.theme-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.theme-toggle-btn:hover {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.theme-toggle-btn .theme-toggle-icon {
+  font-size: 13px;
+  line-height: 1;
+}
+@media (max-width: 480px) {
+  .theme-toggle-btn {
+    padding: 0 8px;
+    min-width: 32px;
+  }
+  .theme-toggle-btn .theme-toggle-label {
+    display: none;
+  }
+}
+
+/* ============================================================================
+   DUSK CHARCOAL DARK — AUTOMATIC LIGHT-UTILITY REMAPPING & HIGH-CONTRAST PARITY
+   Ensures ERP (:4100), POS/KDS (:4101), Staff PWA (:4102) & Guest SuperApp (:4103)
+   render cleanly on #161513 canvas + #1F1D1A cards with #F3EFE7 ink in Dark mode.
+   ============================================================================ */
+[data-theme="dusk"] .bg-white,
+[data-theme="dusk"] .bg-\\[\\#FFFFFF\\],
+[data-theme="dusk"] .bg-\\[\\#ffffff\\],
+[data-theme="obsidian"] .bg-white {
+  background-color: var(--surface-1) !important;
+  color: var(--text-primary) !important;
+}
+[data-theme="dusk"] .bg-slate-50,
+[data-theme="dusk"] .bg-slate-50\\/50,
+[data-theme="dusk"] .bg-slate-100,
+[data-theme="dusk"] .bg-gray-50,
+[data-theme="dusk"] .bg-gray-100,
+[data-theme="dusk"] .bg-zinc-50,
+[data-theme="dusk"] .bg-zinc-100,
+[data-theme="dusk"] .bg-\\[\\#F7F5F0\\],
+[data-theme="dusk"] .bg-\\[\\#EFECE5\\],
+[data-theme="obsidian"] .bg-slate-50,
+[data-theme="obsidian"] .bg-slate-100 {
+  background-color: var(--surface-2) !important;
+  color: var(--text-primary) !important;
+}
+[data-theme="dusk"] .bg-slate-200,
+[data-theme="dusk"] .bg-gray-200,
+[data-theme="dusk"] .hover\\:bg-slate-50:hover,
+[data-theme="dusk"] .hover\\:bg-slate-100:hover,
+[data-theme="dusk"] .hover\\:bg-slate-200:hover {
+  background-color: var(--surface-3) !important;
+}
+[data-theme="dusk"] .border-slate-100,
+[data-theme="dusk"] .border-slate-200,
+[data-theme="dusk"] .border-slate-300,
+[data-theme="dusk"] .border-gray-200,
+[data-theme="dusk"] .border-gray-300,
+[data-theme="dusk"] .border-zinc-200,
+[data-theme="dusk"] .border-\\[\\#E6E0D5\\] {
+  border-color: var(--border-subtle) !important;
+}
+[data-theme="dusk"] .divide-slate-200 > * + *,
+[data-theme="dusk"] .divide-gray-200 > * + * {
+  border-top-color: var(--border-hairline) !important;
+}
+[data-theme="dusk"] .text-slate-900,
+[data-theme="dusk"] .text-slate-800,
+[data-theme="dusk"] .text-gray-900,
+[data-theme="dusk"] .text-gray-800,
+[data-theme="dusk"] .text-zinc-900,
+[data-theme="dusk"] .text-\\[\\#1C1A17\\] {
+  color: var(--text-primary) !important;
+}
+[data-theme="dusk"] .text-slate-700,
+[data-theme="dusk"] .text-slate-600,
+[data-theme="dusk"] .text-gray-700,
+[data-theme="dusk"] .text-gray-600,
+[data-theme="dusk"] .text-\\[\\#635D53\\] {
+  color: var(--text-secondary) !important;
+}
+[data-theme="dusk"] .text-slate-500,
+[data-theme="dusk"] .text-gray-500 {
+  color: var(--text-muted) !important;
+}
+[data-theme="dusk"] input,
+[data-theme="dusk"] select,
+[data-theme="dusk"] textarea {
+  background-color: var(--surface-2);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+[data-theme="dusk"] input::placeholder,
+[data-theme="dusk"] textarea::placeholder {
+  color: var(--text-muted);
+}
+[data-theme="dusk"] table thead th {
+  background-color: var(--surface-2);
+  color: var(--text-secondary);
+  border-color: var(--border-hairline);
+}
+[data-theme="dusk"] table tbody td {
+  border-color: var(--border-hairline);
+  color: var(--text-primary);
+}
+[data-theme="dusk"] .v2-canvas {
+  --v2-bg: var(--bg-canvas);
+  --v2-surface-1: var(--bg-surface);
+  --v2-surface-2: var(--bg-subtle);
+  --v2-surface-3: var(--surface-3);
+  --v2-border: var(--border-hairline);
+  --v2-border-strong: var(--border-strong);
+  --v2-text-primary: var(--text-primary);
+  --v2-text-secondary: var(--text-secondary);
+  --v2-text-muted: var(--text-muted);
+  --v2-accent: var(--accent-cypress);
+  --v2-accent-strong: var(--accent-primary-hv);
+}
+[data-theme="dusk"] .v2-hero,
+[data-theme="dusk"] .v2-panel,
+[data-theme="dusk"] .v2-kpi-card {
+  background: var(--bg-surface) !important;
+  border: 1px solid var(--border-hairline) !important;
+  color: var(--text-primary) !important;
+  box-shadow: var(--shadow-card) !important;
+}
+[data-theme="dusk"] .v2-hero-title,
+[data-theme="dusk"] .v2-panel-title,
+[data-theme="dusk"] .v2-kpi-value {
+  color: var(--text-primary) !important;
+}
+[data-theme="dusk"] .v2-hero-subtitle,
+[data-theme="dusk"] .v2-panel-desc,
+[data-theme="dusk"] .v2-kpi-label,
+[data-theme="dusk"] .v2-kpi-meta {
+  color: var(--text-secondary) !important;
+}
+[data-theme="dusk"] .v2-code-pill {
+  background: var(--bg-subtle) !important;
+  border: 1px solid var(--border-hairline) !important;
+  color: var(--accent-cypress) !important;
+}
+[data-theme="dusk"] .atelier-sanitization-hatch {
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(196, 147, 94, 0.16),
+    rgba(196, 147, 94, 0.16) 5px,
+    rgba(39, 36, 32, 0.72) 5px,
+    rgba(39, 36, 32, 0.72) 10px
+  );
+  border: 1px dashed rgba(196, 147, 94, 0.48);
+  color: var(--accent-bronze);
 }
 `;
 
