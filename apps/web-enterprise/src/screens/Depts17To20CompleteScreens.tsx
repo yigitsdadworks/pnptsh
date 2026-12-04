@@ -1067,18 +1067,22 @@ export const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
   void formFactor;
   void targetRoles;
   void departmentNumber;
+  const cleanTitle = stripMarkdownSyntax(screenTitle).replace(/\s*\(PostgreSQL\)/gi, '').trim();
+  const cleanSummary = stripMarkdownSyntax(operationalSummary).replace(/\s*\(PostgreSQL\)/gi, '').trim();
+  const cleanDept = stripMarkdownSyntax(departmentName);
   return (
-    <div className="mb-3">
-      <header className="neon-page-header" title={stripMarkdownSyntax(operationalSummary)}>
-        <div className="neon-page-header-left">
+    <header className="neon-page-header">
+      <div className="neon-page-main">
+        <div className="neon-page-title-row">
           <span className="neon-page-code">{screenCode}</span>
-          <h1 className="neon-page-title">{stripMarkdownSyntax(screenTitle)}</h1>
-          <span className="neon-desktop-only" style="font-size:12px;color:var(--text-muted);">
-            {stripMarkdownSyntax(departmentName)}
-          </span>
+          <h1 className="neon-page-title">{cleanTitle}</h1>
         </div>
-      </header>
-    </div>
+        {cleanSummary && <p className="neon-page-subtitle">{cleanSummary}</p>}
+      </div>
+      <div className="neon-page-actions">
+        <span className="atelier-pill atelier-pill--neutral neon-desktop-only">{cleanDept}</span>
+      </div>
+    </header>
   );
 };
 // ============================================================================
@@ -2958,7 +2962,7 @@ export const App01ResortHomeAndPreArrivalScreen: FC = () => {
         targetRoles="All Guests & Owners"
         operationalSummary="Pre-arrival countdown, interactive campus map, entertainment schedule, WhatsApp concierge link, and 1-tap valet car retrieval."
       />
-      <GuestAndOwnerSuperAppScreen activeTab="ALL" />
+      <GuestAndOwnerSuperAppScreen activeTab="ALL" embeddedInErp={true} />
       <CanonicalScreenFooter departmentNumber={18} screenCode="APP-01" />
     </div>
   );
@@ -2978,7 +2982,7 @@ export const App02BleRoomKeyAndPreCheckInScreen: FC = () => {
         targetRoles="Arriving Guests & Families"
         operationalSummary="Smartphone camera passport/ID scan, family companion details, digital signature, and vehicle license-plate entry for Main Gate arrival recognition."
       />
-      <GuestAndOwnerSuperAppScreen activeTab="DIGITAL_KEY" />
+      <GuestAndOwnerSuperAppScreen activeTab="DIGITAL_KEY" embeddedInErp={true} />
       <CanonicalScreenFooter departmentNumber={18} screenCode="APP-02" />
     </div>
   );
@@ -2998,7 +3002,7 @@ export const App03ThermalSpaAndSlotBookerScreen: FC = () => {
         targetRoles="In-House Guests & Parents"
         operationalSummary="Optional BLE room key, real-time itemized folio viewer, and parent control sliders to set or freeze children's wristband POS spending caps."
       />
-      <GuestAndOwnerSuperAppScreen activeTab="THERMAL_SPA" />
+      <GuestAndOwnerSuperAppScreen activeTab="THERMAL_SPA" embeddedInErp={true} />
       <CanonicalScreenFooter departmentNumber={18} screenCode="APP-03" />
     </div>
   );
@@ -3018,7 +3022,7 @@ export const App04DevremulkOwnerSelfServiceScreen: FC = () => {
         targetRoles="Deeded Timeshare / HOA Owners"
         operationalSummary="Annual election wizard (Stay, Misafir Kullandırım Guest Authorization, Day-Use, ClubPoints, Rental Pool), live Rental Pool statement, and online Aidat payment."
       />
-      <GuestAndOwnerSuperAppScreen activeTab="OWNER_PORTAL" />
+      <GuestAndOwnerSuperAppScreen activeTab="OWNER_PORTAL" embeddedInErp={true} />
       <CanonicalScreenFooter departmentNumber={18} screenCode="APP-04" />
     </div>
   );
@@ -3038,7 +3042,7 @@ export const App05SubFacilityBookingAndFolioCheckoutScreen: FC = () => {
         targetRoles="Guests, Owners, Day-Pass Visitors"
         operationalSummary="Live slot picker for Spa/Hammam, Private Family Baths, Kids Club, Cabanas, and 1-click folio review and express checkout."
       />
-      <GuestAndOwnerSuperAppScreen activeTab="FOLIO_CHECKOUT" />
+      <GuestAndOwnerSuperAppScreen activeTab="FOLIO_CHECKOUT" embeddedInErp={true} />
       <CanonicalScreenFooter departmentNumber={18} screenCode="APP-05" />
     </div>
   );
@@ -3058,7 +3062,7 @@ export const App06InRoomDiningAndOwnerAidatScreen: FC = () => {
         targetRoles="In-House Guests & Deeded Owners"
         operationalSummary="Allergen-aware interactive menus, order tracker, and Devremülk Owner Portal for KMK Aidat payments, general assembly proxy, and rental yields."
       />
-      <GuestAndOwnerSuperAppScreen activeTab="OWNER_PORTAL" />
+      <GuestAndOwnerSuperAppScreen activeTab="OWNER_PORTAL" embeddedInErp={true} />
       <CanonicalScreenFooter departmentNumber={18} screenCode="APP-06" />
     </div>
   );

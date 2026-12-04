@@ -35,6 +35,7 @@ export interface LivePgDomainTableProps {
   readonly filterColumn?: string;
   readonly filterValue?: string;
   readonly externalLauncher?: ExternalAppLauncher;
+  readonly showSectionLabel?: boolean;
 }
 
 function formatLocalDateYmd(d: Date): string {
@@ -87,6 +88,7 @@ export const LivePgDomainTable: FC<LivePgDomainTableProps> = ({
   filterColumn,
   filterValue,
   externalLauncher,
+  showSectionLabel = false,
 }) => {
   const def = DYNAMIC_DOMAIN_TABLE_REGISTRY[tableKey];
   const allRows = liveState?.pgTables?.[tableKey] ?? [];
@@ -104,7 +106,10 @@ export const LivePgDomainTable: FC<LivePgDomainTableProps> = ({
     );
   }
 
-  const cleanTitle = stripMarkdownSyntax(title);
+  const cleanTitle = stripMarkdownSyntax(title)
+    .replace(/\s*\(PostgreSQL\)/gi, '')
+    .replace(/\s*\(public\.[^)]+\)/gi, '')
+    .trim();
   const cleanSubtitle = subtitle ? sanitizeOperationalText(subtitle) : undefined;
   const cleanSubmitLabel = submitLabel.replace(/\s+to\s+PostgreSQL/gi, '').replace(/\s+in\s+PostgreSQL/gi, '').trim() || 'Save Record';
 
@@ -138,25 +143,24 @@ export const LivePgDomainTable: FC<LivePgDomainTableProps> = ({
         </div>
       ) : null}
 
-      {/* Slim Section Header */}
-      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;border-bottom:1px solid var(--border-hairline);">
-        <div>
-          <h3 style="margin:0;font-size:14.5px;font-weight:600;color:var(--text-primary);">{cleanTitle}</h3>
-          {cleanSubtitle && (
-            <p style="margin:2px 0 0;font-size:12px;color:var(--text-muted);">{cleanSubtitle}</p>
-          )}
-        </div>
-        <span class="font-mono" style="font-size:12px;color:var(--text-secondary);background:var(--surface-2);padding:3px 10px;border-radius:9999px;border:1px solid var(--border-hairline);">
-          {rows.length} {rows.length === 1 ? 'record' : 'records'}
-        </span>
-      </div>
-
-      {/* Collapsible On-Demand Create Form (Keeps Live Table Visible First!) */}
-      {!def.readOnly && (
+      {/* Crisp 1-Line Utility Toolbar + Collapsible On-Demand Create Form */}
+      {!def.readOnly ? (
         <details class="neon-form-disclosure" style="margin:0;border:none;border-bottom:1px solid var(--border-hairline);border-radius:0;">
-          <summary style="padding:9px 16px;background:var(--surface-2);">
-            <span style="font-size:12.5px;font-weight:600;color:var(--accent-primary);">+ {cleanSubmitLabel}</span>
-            <span style="font-size:11.5px;color:var(--text-muted);">Click to open form</span>
+          <summary style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:9px 16px;background:var(--surface-2);list-style:none;">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;">
+              {showSectionLabel && cleanTitle ? (
+                <span style="font-size:12.5px;font-weight:600;color:var(--text-secondary);">{cleanTitle}</span>
+              ) : null}
+              <span class="font-mono" style="font-size:11.5px;color:var(--text-secondary);background:var(--surface-1);padding:2px 9px;border-radius:9999px;border:1px solid var(--border-hairline);">
+                {rows.length} {rows.length === 1 ? 'record' : 'records'}
+              </span>
+              {showSectionLabel && cleanSubtitle ? (
+                <span style="font-size:11.5px;color:var(--text-muted);">{cleanSubtitle}</span>
+              ) : null}
+            </div>
+            <span class="neon-row-btn neon-row-btn--accent" style="font-size:12px;font-weight:600;">
+              + {cleanSubmitLabel}
+            </span>
           </summary>
           <div class="neon-form-disclosure-body" style="background:var(--surface-1);">
             <form
@@ -268,6 +272,18 @@ export const LivePgDomainTable: FC<LivePgDomainTableProps> = ({
             </form>
           </div>
         </details>
+      ) : (
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:9px 16px;background:var(--surface-2);border-bottom:1px solid var(--border-hairline);">
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;">
+            {showSectionLabel && cleanTitle ? (
+              <span style="font-size:12.5px;font-weight:600;color:var(--text-secondary);">{cleanTitle}</span>
+            ) : null}
+            <span class="font-mono" style="font-size:11.5px;color:var(--text-secondary);background:var(--surface-1);padding:2px 9px;border-radius:9999px;border:1px solid var(--border-hairline);">
+              {rows.length} {rows.length === 1 ? 'record' : 'records'}
+            </span>
+          </div>
+          <span style="font-size:11.5px;color:var(--text-muted);">Read-Only Ledger</span>
+        </div>
       )}
 
       {/* Live Records Table */}

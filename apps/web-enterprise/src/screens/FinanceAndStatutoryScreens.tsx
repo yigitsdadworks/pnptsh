@@ -198,7 +198,7 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
     <div data-testid="fin-01-multi-vkn-ledger" className="multi-vkn-container fin-screen">
       <header className="screen-header">
         <div className="title-row">
-          <h1>FIN-01 / FIN-03: Multi-VKN Consolidated Ledger & GİB Statutory Bridge</h1>
+          <h2 className="text-sm font-semibold" style="color:var(--text-secondary);margin:0;">FIN-01 / FIN-03: Multi-VKN Consolidated Ledger & GİB Statutory Bridge</h2>
           <span className="badge font-mono">Consolidated Group Mode ({entities.length} Legal Entities)</span>
         </div>
 
@@ -612,7 +612,7 @@ export const BankPosAndLogoSyncScreen: FC<BankPosAndLogoSyncScreenProps> = (prop
       <header className="screen-header mb-6">
         <div className="title-row flex justify-between items-center">
           <div>
-            <h1 className="text-xl font-bold">FIN-04 / FIN-05: Turkish Bank POS Settlement & Logo Tiger GL Bridge</h1>
+            <h2 className="text-sm font-semibold" style="color:var(--text-secondary);margin:0;">FIN-04 / FIN-05: Turkish Bank POS Settlement & Logo Tiger GL Bridge</h2>
             <p className="text-sm text-slate-400">
               Virtual POS Valör Reconciliations, Physical ÖKC GMP-3 Sync & Idempotent Logo REST GL Voucher Dispatch
             </p>
@@ -926,9 +926,9 @@ export const ElektraCutoverCommandScreen: FC<ElektraCutoverCommandScreenProps> =
       <header className="screen-header mb-6">
         <div className="title-row flex justify-between items-center">
           <div>
-            <h1 className="text-xl font-bold">
+            <h2 className="text-sm font-semibold" style="color:var(--text-secondary);margin:0;">
               EXEC-06B / EXEC-10: ElektraWeb Strangler-Fig Cutover Command Center
-            </h1>
+            </h2>
             <p className="text-sm text-slate-400">
               Penny-by-Penny Shadow Replay & Overnight Cutover Reconciliation Gate
             </p>
@@ -1145,9 +1145,9 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
       <header className="screen-header mb-6">
         <div className="title-row flex justify-between items-center">
           <div>
-            <h1 className="text-xl font-bold">
+            <h2 className="text-sm font-semibold" style="color:var(--text-secondary);margin:0;">
               RPT-STUDIO: Canonical Hospitality Report Studio (32 Families / 142 Views)
-            </h1>
+            </h2>
             <p className="text-sm text-slate-400">
               Interactive USALI 12th Ed., Statutory Tax, Operations &amp; Audit Report Generator
             </p>

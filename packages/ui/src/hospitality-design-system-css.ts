@@ -4537,11 +4537,27 @@ details.inspector-drawer[open] > summary {
   margin-bottom: 12px;
   border-bottom: 1px solid var(--border-hairline);
 }
-.neon-page-header-left {
+.neon-page-header-left,
+.neon-page-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.neon-page-title-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   min-width: 0;
+}
+.neon-page-subtitle {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  max-width: 86ch;
 }
 .neon-page-title {
   font-family: var(--font-display);
@@ -4750,10 +4766,11 @@ table.neon-table tbody tr:hover {
   .neon-page-header {
     padding: 4px 0 10px;
   }
-  .neon-page-header-left {
+  .neon-page-header-left,
+  .neon-page-main {
     flex-direction: column;
     align-items: flex-start;
-    gap: 6px;
+    gap: 4px;
   }
   .neon-page-title {
     font-size: 18px !important;

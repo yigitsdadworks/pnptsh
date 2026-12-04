@@ -307,6 +307,7 @@ export interface GuestAndOwnerSuperAppScreenProps {
   }[];
   readonly liveState?: unknown | undefined;
   readonly tenantId?: string | undefined;
+  readonly embeddedInErp?: boolean | undefined;
   readonly onUnlockKaleKilit?: () => void;
   readonly onBookBathSlot?: (slotId: string) => void;
   readonly onExpressCheckout?: () => void;
@@ -334,6 +335,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
   agendaItems = [],
   liveState,
   tenantId,
+  embeddedInErp = false,
   onUnlockKaleKilit,
   onBookBathSlot,
   onExpressCheckout,
@@ -663,9 +665,15 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     {humanKeyStatus}
                   </span>
                 </div>
-                <h1 class="brand-title editorial-serif" style="font-size:30px;color:#F7F5F0 !important;margin:0;">
-                  {heroTitleText}
-                </h1>
+                {embeddedInErp ? (
+                  <h2 class="brand-title editorial-serif" style="font-size:26px;color:#F7F5F0 !important;margin:0;">
+                    {heroTitleText}
+                  </h2>
+                ) : (
+                  <h1 class="brand-title editorial-serif" style="font-size:30px;color:#F7F5F0 !important;margin:0;">
+                    {heroTitleText}
+                  </h1>
+                )}
                 <p class="user-greeting" style="font-size:14px;color:rgba(247,245,240,0.82);margin:6px 0 0;">
                   {heroSubtitleText}
                 </p>
@@ -764,9 +772,15 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                 <span class="font-mono" style="font-size:12px;font-weight:600;padding:3px 9px;border-radius:9999px;background:var(--surface-2);border:1px solid var(--border-hairline);color:var(--text-secondary);">
                   {effectiveRoom}
                 </span>
-                <h1 class="editorial-serif" style="font-size:20px;font-weight:500;color:var(--text-primary);margin:0;">
-                  {contextualHeaderTitle}
-                </h1>
+                {embeddedInErp ? (
+                  <h2 class="editorial-serif" style="font-size:18px;font-weight:500;color:var(--text-primary);margin:0;">
+                    {contextualHeaderTitle}
+                  </h2>
+                ) : (
+                  <h1 class="editorial-serif" style="font-size:20px;font-weight:500;color:var(--text-primary);margin:0;">
+                    {contextualHeaderTitle}
+                  </h1>
+                )}
               </div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                 {sessionRole !== 'guest' && activeTab === 'OWNER_PORTAL' && !isRciExchangeView && !isGeneralAssemblyView && (

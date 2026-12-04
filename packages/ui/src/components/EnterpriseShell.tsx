@@ -440,14 +440,18 @@ export const UniversalScreenWorkspace: FC<UniversalScreenWorkspaceProps> = ({
   const isReport = Boolean(reportDef);
 
   const codeDisplay = screenDef?.code ?? reportDef?.code ?? targetId;
-  const titleDisplay = stripMarkdownSyntax(screenDef?.name ?? reportDef?.familyName ?? targetId);
+  const titleDisplay = stripMarkdownSyntax(screenDef?.name ?? reportDef?.familyName ?? targetId)
+    .replace(/\s*\(PostgreSQL\)/gi, '')
+    .trim();
   const deptNoDisplay = screenDef?.departmentNo ?? reportDef?.departmentNo ?? 1;
   const deptNameDisplay = stripMarkdownSyntax(
     screenDef?.departmentName ?? reportDef?.departmentName ?? 'Platform Management',
   );
   const summaryDisplay = stripMarkdownSyntax(
     screenDef?.operationalSummary ?? reportDef?.description ?? 'Hospitality Operations Workspace',
-  );
+  )
+    .replace(/\s*\(PostgreSQL\)/gi, '')
+    .trim();
 
   const effectiveSyncClass =
     syncClass ??
@@ -464,23 +468,28 @@ export const UniversalScreenWorkspace: FC<UniversalScreenWorkspaceProps> = ({
       data-screen-type={screenDef?.type ?? (isReport ? 'REPORT' : 'WORKSPACE')}
       data-sync-class={effectiveSyncClass}
     >
-      {/* Slim 44px Neon Page Header Strip */}
-      <header class="canonical-screen-header neon-page-header" title={summaryDisplay}>
-        <div class="header-main neon-page-header-left">
-          <span data-testid="screen-code" class="screen-code-badge neon-page-code">
-            {codeDisplay}
-          </span>
-          <h1 data-testid="screen-title" class="screen-title neon-page-title">
-            {titleDisplay}
-          </h1>
-          <span
-            data-testid="department-badge"
-            class="department-badge neon-desktop-only"
-            data-department-no={deptNoDisplay}
-            style="font-size:12px;color:var(--text-muted);"
-          >
-            {deptNameDisplay}
-          </span>
+      {/* Canonical Single-Header Strip */}
+      <header class="canonical-screen-header neon-page-header">
+        <div class="header-main neon-page-main">
+          <div class="neon-page-title-row">
+            <span data-testid="screen-code" class="screen-code-badge neon-page-code">
+              {codeDisplay}
+            </span>
+            <h1 data-testid="screen-title" class="screen-title neon-page-title">
+              {titleDisplay}
+            </h1>
+            <span
+              data-testid="department-badge"
+              class="department-badge neon-desktop-only"
+              data-department-no={deptNoDisplay}
+              style="font-size:12px;color:var(--text-muted);"
+            >
+              {deptNameDisplay}
+            </span>
+          </div>
+          {summaryDisplay && (
+            <p class="neon-page-subtitle">{summaryDisplay}</p>
+          )}
         </div>
 
         <nav data-testid="screen-action-toolbar" class="screen-action-toolbar neon-page-actions">

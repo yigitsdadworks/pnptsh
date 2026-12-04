@@ -618,23 +618,23 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
 
   return (
     <div data-testid="pms-01-tape-chart" className="tape-chart-container pms-screen v2-canvas v2-theme-frontoffice">
-      {/* Atelier v2 Compact Single-Row Command Hero */}
-      <header className="v2-hero">
-        <div className="v2-hero-heading">
-          <div className="v2-eyebrow-row">
-            <span className="v2-code-pill">PMS-01</span>
+      {/* Canonical Single-Header Strip */}
+      <header className="neon-page-header">
+        <div className="neon-page-main">
+          <div className="neon-page-title-row">
+            <span className="neon-page-code">PMS-01</span>
+            <h1 className="neon-page-title">Lock-Off Tape Chart &amp; Room Rack</h1>
             <span className="v2-status-pill v2-status-pill--ok">
               <span aria-hidden="true">●</span> Orthogonal FO × HK Live
             </span>
           </div>
-          <h1 className="v2-hero-title">PMS-01: 500+ Unit Virtualized Lock-Off Tape Chart &amp; Room Rack</h1>
-          <p className="v2-hero-subtitle">
-            Room rack with orthogonal FO × HK housekeeping readiness and instant reservation quoting.
+          <p className="neon-page-subtitle">
+            500+ unit room rack with orthogonal FO × HK housekeeping readiness and instant reservation quoting.
           </p>
         </div>
 
         {/* Date Horizon Segmented Control + Primary Actions */}
-        <div data-testid="tape-horizon-controls" className="v2-action-bar">
+        <div data-testid="tape-horizon-controls" className="neon-page-actions v2-action-bar">
           <div className="v2-segmented" role="group" aria-label="Tape chart date horizon">
             <button
               type="button"
@@ -738,7 +738,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
         </div>
       </section>
 
-      <header className="tape-chart-header" style="background:transparent;border:none;padding:0;">
+      <div className="tape-chart-header" style="background:transparent;border:none;padding:0;">
         <div>
           </div>
 
@@ -764,7 +764,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
               Edge Autonomy Active ({leaseRemainingMin}m remaining · {pendingOutboxTx} queued)
             </div>
           )}
-        </header>
+        </div>
 
         {/* ElektraWeb / Amadeus 2D Date × Room Blokaj Timeline Grid */}
         <section className="tape-timeline-section" data-testid="pms-01-blokaj-timeline-grid">

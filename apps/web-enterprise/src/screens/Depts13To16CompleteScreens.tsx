@@ -1157,18 +1157,22 @@ export const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
   void formFactor;
   void targetRoles;
   void departmentNumber;
+  const cleanTitle = stripMarkdownSyntax(screenTitle).replace(/\s*\(PostgreSQL\)/gi, '').trim();
+  const cleanSummary = stripMarkdownSyntax(operationalSummary).replace(/\s*\(PostgreSQL\)/gi, '').trim();
+  const cleanDept = stripMarkdownSyntax(departmentName);
   return (
-    <div className="mb-3">
-      <header className="neon-page-header" title={stripMarkdownSyntax(operationalSummary)}>
-        <div className="neon-page-header-left">
+    <header className="neon-page-header">
+      <div className="neon-page-main">
+        <div className="neon-page-title-row">
           <span className="neon-page-code">{screenCode}</span>
-          <h1 className="neon-page-title">{stripMarkdownSyntax(screenTitle)}</h1>
-          <span className="neon-desktop-only" style="font-size:12px;color:var(--text-muted);">
-            {stripMarkdownSyntax(departmentName)}
-          </span>
+          <h1 className="neon-page-title">{cleanTitle}</h1>
         </div>
-      </header>
-    </div>
+        {cleanSummary && <p className="neon-page-subtitle">{cleanSummary}</p>}
+      </div>
+      <div className="neon-page-actions">
+        <span className="atelier-pill atelier-pill--neutral neon-desktop-only">{cleanDept}</span>
+      </div>
+    </header>
   );
 };
 const CanonicalScreenFooter: FC<{

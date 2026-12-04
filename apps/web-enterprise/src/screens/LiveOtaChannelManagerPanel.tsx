@@ -24,9 +24,10 @@ export const LiveOtaChannelManagerPanel: FC<{ liveState?: LiveScreenStateSnapsho
       <LivePgDomainTable
         tableKey="channel_manager_connection"
         liveState={liveState}
-        title="1. OTA Channel Manager Connections (public.channel_manager_connection)"
+        title="OTA Channel Manager Connections"
         subtitle="Connect Booking.com, Expedia, HotelRunner, SiteMinder, ETS Tur, or Otelz endpoints."
         submitLabel="Add OTA Channel"
+        showSectionLabel={true}
       />
 
       {/* 2. Live ARI Push Bar per Connected Channel */}

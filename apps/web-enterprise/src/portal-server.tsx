@@ -370,9 +370,12 @@ export function resolveDedicatedScreenVNode(
       return (
         <div class="space-y-4">
           <header class="neon-page-header">
-            <div class="neon-page-header-left">
-              <span class="neon-page-code">PMS-03</span>
-              <h1 class="neon-page-title">Express Check-In &amp; KBS Verification</h1>
+            <div class="neon-page-main">
+              <div class="neon-page-title-row">
+                <span class="neon-page-code">PMS-03</span>
+                <h1 class="neon-page-title">Express Check-In &amp; KBS Verification</h1>
+              </div>
+              <p class="neon-page-subtitle">Passport MRZ scanning, Law 1774 KBS police dispatch, and digital room key encoding.</p>
             </div>
             <div class="neon-page-actions">
               <span class="atelier-pill atelier-pill--neutral">Front Office</span>
@@ -395,9 +398,12 @@ export function resolveDedicatedScreenVNode(
       return (
         <div class="space-y-4">
           <header class="neon-page-header">
-            <div class="neon-page-header-left">
-              <span class="neon-page-code">PMS-05</span>
-              <h1 class="neon-page-title">Guest Folio &amp; Multi-VKN Billing Studio</h1>
+            <div class="neon-page-main">
+              <div class="neon-page-title-row">
+                <span class="neon-page-code">PMS-05</span>
+                <h1 class="neon-page-title">Guest Folio &amp; Multi-VKN Billing Studio</h1>
+              </div>
+              <p class="neon-page-subtitle">Multi-window split folios, 8-step hospitality tax waterfall, and GİB e-Fatura / e-Arşiv billing.</p>
             </div>
             <div class="neon-page-actions">
               <span class="atelier-pill atelier-pill--neutral">Front Office</span>
@@ -420,9 +426,12 @@ export function resolveDedicatedScreenVNode(
       return (
         <div class="space-y-4">
           <header class="neon-page-header">
-            <div class="neon-page-header-left">
-              <span class="neon-page-code">PMS-10</span>
-              <h1 class="neon-page-title">Night Audit &amp; End-of-Day Rollover</h1>
+            <div class="neon-page-main">
+              <div class="neon-page-title-row">
+                <span class="neon-page-code">PMS-10</span>
+                <h1 class="neon-page-title">Night Audit &amp; End-of-Day Rollover</h1>
+              </div>
+              <p class="neon-page-subtitle">Pre-audit variance checks, automated room &amp; tax posting, and business-date rollover.</p>
             </div>
             <div class="neon-page-actions">
               <span class="atelier-pill atelier-pill--neutral">Front Office</span>

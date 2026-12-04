@@ -612,9 +612,9 @@ export const ChannelAndRmsScreen: FC<ChannelAndRmsScreenProps> = (props) => {
       <header className="screen-header mb-6">
         <div className="title-row flex justify-between items-center">
           <div>
-            <h1 className="text-xl font-bold">
+            <h2 className="text-sm font-semibold" style="color:var(--text-secondary);margin:0;">
               RMS-01 / RMS-03: Two-Way OTA Channel Distribution &amp; Dynamic Pricing
-            </h1>
+            </h2>
             <p className="text-sm text-slate-400">
               Real-Time SAN TSG / Paximum / Bedsopia / HotelRunner Rate Push &amp; Turkish Child Age-Tier Calculation
             </p>
@@ -1016,9 +1016,9 @@ export const BanquetAndMiceScreen: FC<BanquetAndMiceScreenProps> = (props) => {
       <header className="screen-header mb-6">
         <div className="title-row flex justify-between items-center">
           <div>
-            <h1 className="text-xl font-bold">
+            <h2 className="text-sm font-semibold" style="color:var(--text-secondary);margin:0;">
               MICE-01 / MICE-02: Banquet Event Order (BEO) Studio &amp; Group Block Pick-Up
-            </h1>
+            </h2>
             <p className="text-sm text-slate-400">
               Interactive BEO Designer, Group Pick-Up Curve &amp; Master vs. Individual Split-Folio Routing
             </p>
@@ -1292,9 +1292,9 @@ export const HrPdksAndKvkkScreen: FC<HrPdksAndKvkkScreenProps> = (props) => {
       <header className="screen-header mb-6">
         <div className="title-row flex justify-between items-center">
           <div>
-            <h1 className="text-xl font-bold">
+            <h2 className="text-sm font-semibold" style="color:var(--text-secondary);margin:0;">
               HR-01 / HR-02 / SEC-02: Biometric PDKS Roster, SGK Gate &amp; KVKK Privacy Vault
-            </h1>
+            </h2>
             <p className="text-sm text-slate-400">
               Turnstile Shift Roster, Law 4857 Tourism Denkleştirme Hours &amp; Crypto-Shredding Privacy Vault
             </p>

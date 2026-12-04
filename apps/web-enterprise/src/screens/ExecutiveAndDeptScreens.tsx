@@ -268,18 +268,24 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
   return (
     <div data-testid="exec-01b-god-view" className="god-view-container exec-screen">
       <div data-testid="exec-01-god-view">
-        <header className="god-view-header">
-          <div className="title-row" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
-            <div>
-              <h1 className="editorial-serif" style="font-size:28px;margin:0;">Campus Pulse &amp; Resort Overview</h1>
-              <p style="font-size:13px;color:var(--text-secondary);margin-top:4px;">
-                Live occupancy, housekeeping readiness, revenue pacing, and guest service health for {businessDate}.
-              </p>
+        <header className="neon-page-header">
+          <div className="neon-page-main">
+            <div className="neon-page-title-row">
+              <span className="neon-page-code">EXEC-01B</span>
+              <h1 className="neon-page-title">Campus Pulse &amp; Resort Overview</h1>
             </div>
+            <p className="neon-page-subtitle">
+              Live occupancy, housekeeping readiness, revenue pacing, and guest service health for {businessDate}.
+            </p>
+          </div>
+          <div className="neon-page-actions">
             <span className={`atelier-pill ${isLive ? 'atelier-pill--ready' : 'atelier-pill--warm'}`}>
               {isLive ? '● Live Campus Pulse' : '● Replay View'}
             </span>
           </div>
+        </header>
+
+        <div className="god-view-header">
 
           {/* 4 Visual Executive Telemetry Tiles — Computed Live from Property State */}
           <div className="exec-kpi-summary-grid grid grid-cols-2 md:grid-cols-4 gap-3 my-3">
@@ -387,7 +393,7 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
               </div>
             </div>
           )}
-        </header>
+        </div>
 
         {/* Live Telemetry Widgets Grid (Visual Sparklines + Live Metrics, Zero Stray Dots) */}
         <section className="widgets-grid-18" style="display:grid;grid-template-columns:repeat(auto-fill, minmax(260px, 1fr));gap:12px;">
@@ -549,8 +555,8 @@ export const BiStudioAndCopilotScreen: FC<BiStudioAndCopilotScreenProps> = (prop
   return (
     <div data-testid="bi-studio-and-copilot" className="bi-copilot-container exec-screen">
       <div data-testid="exec-02-bi-copilot">
-        <header className="screen-header">
-          <h1>EXEC-02: USALI 12th Rev BI Studio & Scoped AI Copilot Center</h1>
+        <div className="screen-subbar">
+          <h2 className="text-sm font-semibold" style="color:var(--text-secondary);margin:0;">EXEC-02: USALI 12th Rev BI Studio & Scoped AI Copilot Center</h2>
           <span className="subtitle">
             Three-Margin Truth (T-440), Maker-Checker 2FA Approvals (EXEC-03) & Frontier Structural Plane (EXEC-06A)
           </span>
@@ -575,7 +581,7 @@ export const BiStudioAndCopilotScreen: FC<BiStudioAndCopilotScreenProps> = (prop
               </div>
             </div>
           </div>
-        </header>
+        </div>
 
         {/* EXEC-02: USALI 12th Rev Three-Margin Waterfall BI Studio — Computed Live from Folios */}
         <section data-testid="usali-three-margin-waterfall" className="usali-waterfall-card">
@@ -803,8 +809,8 @@ export const DepartmentHubScreens: FC<DepartmentHubScreensProps> = (props) => {
   return (
     <div data-testid="department-hub-screens" className="department-hub-container exec-screen">
       <div data-testid="dept-hub-screens">
-        <header className="hub-header">
-          <h1>Department Hub: Operational Specializations</h1>
+        <div className="hub-subbar">
+          <h2 className="text-sm font-semibold" style="color:var(--text-secondary);margin:0;">Department Hub: Operational Specializations</h2>
           <span className="subtitle">SPA-01 Thermal Spa, TS-02/04 Devremülk, WMS-04 Cold-Chain, OPS-01 Housekeeping</span>
 
           {/* Live Dept Hub Telemetry Strip */}
@@ -827,7 +833,7 @@ export const DepartmentHubScreens: FC<DepartmentHubScreensProps> = (props) => {
               </div>
             </div>
           </div>
-        </header>
+        </div>
 
         {/* SPA-01: 5D Thermal Spa & Aile Banyoları Gantt */}
         <section data-testid="spa-01-gantt" className="dept-card spa-card">

@@ -169,8 +169,9 @@ export const LiveRmsRateCalendarPanel: FC<{ liveState?: LiveScreenStateSnapshot 
       <LivePgDomainTable
         tableKey="rms_rate_plan"
         liveState={liveState}
-        title="2. Rate Plans Master"
+        title="Rate Plans Master"
         submitLabel="Add Rate Plan"
+        showSectionLabel={true}
       />
     </div>
   );

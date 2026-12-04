@@ -447,9 +447,9 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
       <header className="screen-header mb-6">
         <div className="title-row flex justify-between items-center mb-4">
           <div>
-            <h1 className="text-xl font-bold">
+            <h2 className="text-sm font-semibold" style="color:var(--text-secondary);margin:0;">
               ENG-01..08: Technical Services (CMMS) Work Order Dispatch &amp; Utility Plant Hub
-            </h1>
+            </h2>
             <p className="text-sm text-slate-400">
               Real-Time BMS Telemetry, Geothermal Heat-Exchangers, Legionella Auto-Flush &amp; Taşeron Hakediş Subcontractor Governance
             </p>
@@ -824,9 +824,9 @@ export const IndustrialLaundryAndDemirbasScreen: FC<IndustrialLaundryAndDemirbas
       <header className="screen-header mb-6">
         <div className="title-row flex justify-between items-center mb-4">
           <div>
-            <h1 className="text-xl font-bold">
+            <h2 className="text-sm font-semibold" style="color:var(--text-secondary);margin:0;">
               OPS-04 / OPS-06 / OPS-07: Industrial Laundry, Par-Level &amp; Demirbaş Audit Matrix
-            </h1>
+            </h2>
             <p className="text-sm text-slate-400">
               UHF-RFID Tunnel Chute Scanning, 150-Wash Cycle Lifespan Guards &amp; Checkout Room Asset Damage Interlock
             </p>
@@ -1219,9 +1219,9 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
       <header className="screen-header mb-6">
         <div className="title-row flex justify-between items-center mb-4">
           <div>
-            <h1 className="text-xl font-bold">
+            <h2 className="text-sm font-semibold" style="color:var(--text-secondary);margin:0;">
               SEC-01..07: Main Gate ANPR, Kale Kilit Lock Audit &amp; Emergency Muster Hub
-            </h1>
+            </h2>
             <p className="text-sm text-slate-400">
               Automated License Plate Recognition, Offline Door Access Forensics &amp; Seismic / Fire Roll-Call
             </p>
@@ -1592,9 +1592,9 @@ export const TwoTierPolicyGovernanceScreen: FC<TwoTierPolicyGovernanceScreenProp
     >
       <header className="screen-header mb-6">
         <div className="title-row mb-4">
-          <h1 className="text-xl font-bold">
+          <h2 className="text-sm font-semibold" style="color:var(--text-secondary);margin:0;">
             EXEC-04C: Founder&apos;s Two-Tier Policy Toggle &amp; Statutory Parameter Console
-          </h1>
+          </h2>
           <p className="text-sm text-slate-400">
             Strict separation of Tier 1 Operational Policies from Tier 2 Protected Statutory Turkish Compliance Guards
           </p>

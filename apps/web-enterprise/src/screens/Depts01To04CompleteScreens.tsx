@@ -1079,14 +1079,20 @@ const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
   void formFactor;
   void targetRoles;
   void departmentNumber;
+  const cleanTitle = stripMarkdownSyntax(screenTitle).replace(/\s*\(PostgreSQL\)/gi, '').trim();
+  const cleanSummary = stripMarkdownSyntax(operationalSummary).replace(/\s*\(PostgreSQL\)/gi, '').trim();
+  const cleanDept = stripMarkdownSyntax(departmentName);
   return (
-    <header className="neon-page-header" title={stripMarkdownSyntax(operationalSummary)}>
-      <div className="neon-page-header-left">
-        <span className="neon-page-code">{screenCode}</span>
-        <h1 className="neon-page-title">{stripMarkdownSyntax(screenTitle)}</h1>
-        <span className="neon-desktop-only" style="font-size:12px;color:var(--text-muted);">
-          {stripMarkdownSyntax(departmentName)}
-        </span>
+    <header className="neon-page-header">
+      <div className="neon-page-main">
+        <div className="neon-page-title-row">
+          <span className="neon-page-code">{screenCode}</span>
+          <h1 className="neon-page-title">{cleanTitle}</h1>
+        </div>
+        {cleanSummary && <p className="neon-page-subtitle">{cleanSummary}</p>}
+      </div>
+      <div className="neon-page-actions">
+        <span className="atelier-pill atelier-pill--neutral neon-desktop-only">{cleanDept}</span>
       </div>
     </header>
   );
@@ -2724,6 +2730,7 @@ export const Pms01CfgTopologyBuilderScreen: FC<{ liveState?: LiveScreenStateSnap
         liveState={liveState}
         title="External Integration Credentials Vault (KBS, GİB, VPOS, OTA, SMS)"
         subtitle="Per-tenant partner endpoints and account IDs configured for live property cutover."
+        showSectionLabel={true}
       />
 
       {/* GUEST MESSAGE TEMPLATES */}
@@ -2732,6 +2739,7 @@ export const Pms01CfgTopologyBuilderScreen: FC<{ liveState?: LiveScreenStateSnap
         liveState={liveState}
         title="Guest Email & SMS Message Templates"
         subtitle="Editable multi-language confirmation, pre-arrival, cancellation, and folio receipt templates."
+        showSectionLabel={true}
       />
 
       {/* MULTI-CURRENCY FX RATES, BOARD BASIS SUPPLEMENTS, STATUTORY TAX SCHEDULE & PRE-AUTHS */}
@@ -2740,66 +2748,77 @@ export const Pms01CfgTopologyBuilderScreen: FC<{ liveState?: LiveScreenStateSnap
         liveState={liveState}
         title="Daily FX Exchange Rates"
         subtitle="TCMB / Hotel desk TRY↔EUR/USD/GBP rates for foreign-currency stays & settlements."
+        showSectionLabel={true}
       />
       <LivePgDomainTable
         tableKey="rms_board_basis_supplement"
         liveState={liveState}
         title="Board Basis / Meal Plan Supplements"
         subtitle="Per-adult & per-child nightly meal supplements (RO, BB, HB, FB, AI) applied automatically during Look-to-Book."
+        showSectionLabel={true}
       />
       <LivePgDomainTable
         tableKey="hoa_assembly_agenda_item"
         liveState={liveState}
         title="HOA General Assembly Agenda Items"
         subtitle="Published Law 634 KMK General Assembly resolutions synced live to the Co-Owner SuperApp."
+        showSectionLabel={true}
       />
       <LivePgDomainTable
         tableKey="statutory_tax_rate_schedule"
         liveState={liveState}
         title="Statutory Tax Rate Schedule"
         subtitle="Live KDV & Konaklama Vergisi rates read dynamically by Folio posting."
+        showSectionLabel={true}
       />
       <LivePgDomainTable
         tableKey="payment_card_preauth"
         liveState={liveState}
         title="Payment Card Pre-Authorizations"
         subtitle="Card pre-auth holds & deposit guarantees ready for live VPOS cutover."
+        showSectionLabel={true}
       />
       <LivePgDomainTable
         tableKey="cancellation_deposit_policy"
         liveState={liveState}
         title="Cancellation & Deposit Policies"
         subtitle="Auto-evaluated when cancelling a reservation (free-cancel window + late-cancel penalty)."
+        showSectionLabel={true}
       />
       <LivePgDomainTable
         tableKey="guest_document_attachment"
         liveState={liveState}
         title="Guest Document & Reg-Card Attachments"
         subtitle="Passport/TCKN scan & signed registration card storage metadata."
+        showSectionLabel={true}
       />
       <LivePgDomainTable
         tableKey="rms_child_age_bracket"
         liveState={liveState}
         title="Child Age Pricing Brackets"
         subtitle="Configurable child age month bands & discount percentages read dynamically by Look-to-Book & Express Check-In."
+        showSectionLabel={true}
       />
       <LivePgDomainTable
         tableKey="spa_bath_slot_schedule"
         liveState={liveState}
         title="Spa & Private Thermal Bath Slot Schedule"
         subtitle="Bookable spa/bath time windows & prices served live to the Guest App."
+        showSectionLabel={true}
       />
       <LivePgDomainTable
         tableKey="pos_dining_table"
         liveState={liveState}
         title="POS Restaurant & Bar Dining Tables"
         subtitle="Live dining tables hydrated directly into Touch POS."
+        showSectionLabel={true}
       />
       <LivePgDomainTable
         tableKey="pos_menu_plu_item"
         liveState={liveState}
         title="POS Menu PLU Items & Prices"
         subtitle="Live F&B menu catalog & KDS station routing hydrated directly into Touch POS."
+        showSectionLabel={true}
       />
 
       {/* AUDIT TRAIL & MESSAGE OUTBOX */}

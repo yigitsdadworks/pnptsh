@@ -1306,18 +1306,22 @@ const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
   void formFactor;
   void targetRoles;
   void departmentNumber;
+  const cleanTitle = stripMarkdownSyntax(screenTitle).replace(/\s*\(PostgreSQL\)/gi, '').trim();
+  const cleanSummary = stripMarkdownSyntax(operationalSummary).replace(/\s*\(PostgreSQL\)/gi, '').trim();
+  const cleanDept = stripMarkdownSyntax(departmentName);
   return (
-    <div className="mb-3">
-      <header className="neon-page-header" title={stripMarkdownSyntax(operationalSummary)}>
-        <div className="neon-page-header-left">
+    <header className="neon-page-header">
+      <div className="neon-page-main">
+        <div className="neon-page-title-row">
           <span className="neon-page-code">{screenCode}</span>
-          <h1 className="neon-page-title">{stripMarkdownSyntax(screenTitle)}</h1>
-          <span className="neon-desktop-only" style="font-size:12px;color:var(--text-muted);">
-            {stripMarkdownSyntax(departmentName)}
-          </span>
+          <h1 className="neon-page-title">{cleanTitle}</h1>
         </div>
-      </header>
-    </div>
+        {cleanSummary && <p className="neon-page-subtitle">{cleanSummary}</p>}
+      </div>
+      <div className="neon-page-actions">
+        <span className="atelier-pill atelier-pill--neutral neon-desktop-only">{cleanDept}</span>
+      </div>
+    </header>
   );
 };
 const CanonicalScreenFooter: FC<{
@@ -3264,11 +3268,12 @@ export const Spa01ThermalGanttScreen: FC = () => {
   ).length;
   return (
     <div data-testid="screen-SPA-01" className="dept-screen-wrapper v2-canvas v2-theme-thermal">
-      {/* Atelier v2 Compact Single-Row Command Hero */}
-      <header className="v2-hero">
-        <div className="v2-hero-heading">
-          <div className="v2-eyebrow-row">
-            <span className="v2-code-pill ref-code">SPA-01</span>
+      {/* Canonical Single-Header Strip */}
+      <header className="neon-page-header">
+        <div className="neon-page-main">
+          <div className="neon-page-title-row">
+            <span className="neon-page-code ref-code">SPA-01</span>
+            <h1 className="neon-page-title">Thermal Spa &amp; Aile Banyosu</h1>
             <span className="atelier-pill atelier-pill--ready">
               <span aria-hidden="true">●</span> Conflict Guard Active
             </span>
@@ -3276,13 +3281,12 @@ export const Spa01ThermalGanttScreen: FC = () => {
               25m Sanitization &amp; Refill Buffer
             </span>
           </div>
-          <h1 className="v2-hero-title editorial-serif">Thermal Spa &amp; Aile Banyosu</h1>
-          <p className="v2-hero-subtitle">
+          <p className="neon-page-subtitle">
             Private thermal baths, treatment cabins, and therapist schedules with automated 25-minute drain &amp; refill buffers.
           </p>
         </div>
 
-        <div className="v2-action-bar">
+        <div className="neon-page-actions v2-action-bar">
           <button
             type="button"
             data-action="complete-25m-turnaround"

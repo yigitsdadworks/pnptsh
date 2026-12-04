@@ -785,12 +785,12 @@ export const MedicalFtrAndHealthTourismScreen: FC<MedicalFtrAndHealthTourismScre
       <header className="screen-header mb-6 pb-4 border-b border-slate-800">
         <div className="flex justify-between items-center">
           <div>
-            <h1 className="text-xl font-bold text-white flex items-center gap-2">
+            <h2 className="text-sm font-semibold flex items-center gap-2" style="color:var(--text-secondary);margin:0;">
               <span className="px-2.5 py-0.5 rounded bg-teal-900 border border-teal-600 text-teal-300 font-mono text-xs">
                 MED-01..04
               </span>
               Physical Therapy & Rehabilitation (FTR) Clinic & International Health Tourism Hub
-            </h1>
+            </h2>
             <p className="text-sm text-slate-400 mt-1">
               Balneotherapy / Radon / Mud Bath Cure Scheduling, KDVK Art. 13/l 8-Point Unbundling Audit & Resort Infirmary Revir Triage
             </p>
@@ -1266,12 +1266,12 @@ export const KidsClubAndRecreationScreen: FC<KidsClubAndRecreationScreenProps> =
       <header className="screen-header mb-6 pb-4 border-b border-slate-800">
         <div className="flex justify-between items-center">
           <div>
-            <h1 className="text-xl font-bold text-white flex items-center gap-2">
+            <h2 className="text-sm font-semibold flex items-center gap-2" style="color:var(--text-secondary);margin:0;">
               <span className="px-2.5 py-0.5 rounded bg-amber-900 border border-amber-600 text-amber-300 font-mono text-xs">
                 REC-01..08
               </span>
               Kids Club (Smiling Babies / Mini Club) & Recreation Fleet Studio
-            </h1>
+            </h2>
             <p className="text-sm text-slate-400 mt-1">
               Dual-Custodian Anti-Stranger Release Locks, Severe Allergy Epipen Alerts, Activity Waivers & ATV Fleet Custody
             </p>
@@ -1623,12 +1623,12 @@ export const RetailAndConcessionLeasingScreen: FC<RetailAndConcessionLeasingScre
       <header className="screen-header mb-6 pb-4 border-b border-slate-800">
         <div className="flex justify-between items-center">
           <div>
-            <h1 className="text-xl font-bold text-white flex items-center gap-2">
+            <h2 className="text-sm font-semibold flex items-center gap-2" style="color:var(--text-secondary);margin:0;">
               <span className="px-2.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 font-mono text-xs">
                 FNB-09 / FIN-09
               </span>
               Kapalı Sokaklar Commercial Arcade Tenant Lease Studio & Sub-Meter Utility Engine
-            </h1>
+            </h2>
             <p className="text-sm text-slate-400 mt-1">
               Minimum Guaranteed Base Rent vs. Turnover Percentage (Ciro Kirası) Comparison & Automated City Ledger Chargebacks
             </p>
