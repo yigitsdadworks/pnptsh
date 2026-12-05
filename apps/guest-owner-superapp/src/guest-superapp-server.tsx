@@ -3999,13 +3999,28 @@ export function createGuestOwnerSuperAppServer(
           res.end(JSON.stringify({ ok: false, error: 'INVALID_PAYMENT_INTENT_ID' }));
           return;
         }
-        const allowedWebhookStatuses = new Set(['AUTHORIZED', 'PRE_AUTH_HELD', 'CAPTURED', 'DECLINED', 'FAILED', 'CANCELLED']);
+        const allowedWebhookStatuses = new Set([
+          'AUTHORIZED',
+          'VERIFIED',
+          'BANK_CONFIRMED',
+          'PRE_AUTH_HELD',
+          'CAPTURED',
+          'DECLINED',
+          'FAILED',
+          'CANCELLED',
+        ]);
         if (!allowedWebhookStatuses.has(nextStatus)) {
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ ok: false, error: 'INVALID_WEBHOOK_STATUS', status: nextStatus }));
           return;
         }
-        if ((nextStatus === 'AUTHORIZED' || nextStatus === 'CAPTURED') && !bankRrnAuthCode) {
+        if (
+          (nextStatus === 'AUTHORIZED' ||
+            nextStatus === 'CAPTURED' ||
+            nextStatus === 'VERIFIED' ||
+            nextStatus === 'BANK_CONFIRMED') &&
+          !bankRrnAuthCode
+        ) {
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ ok: false, error: 'BANK_RRN_AUTH_CODE_REQUIRED' }));
           return;
@@ -4025,7 +4040,7 @@ export function createGuestOwnerSuperAppServer(
                 SET webhook_status = $3::varchar,
                     bank_rrn_auth_code = COALESCE(NULLIF($4::varchar, ''), bank_rrn_auth_code),
                     webhook_verified_at = NOW(),
-                    captured_at = CASE WHEN $3::varchar = 'CAPTURED' THEN NOW() ELSE captured_at END,
+                    captured_at = CASE WHEN $3::varchar IN ('CAPTURED', 'VERIFIED', 'BANK_CONFIRMED') THEN NOW() ELSE captured_at END,
                     updated_at = NOW()
               WHERE tenant_id = $1::uuid
                 AND payment_intent_id = $2::uuid
@@ -4137,10 +4152,14 @@ export function createGuestOwnerSuperAppServer(
         const nowIso = new Date().toISOString();
         const nextSequenceCounter = store.revision + 1;
 
-        // First look up real reservation + profile + assigned physical_unit in PostgreSQL
-        const preLookup = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-          return resolveReservationForSuperAppTx(client, tenantUuid, reservationRef);
+        // First look up real reservation + profile + assigned physical_unit + live tenant business_date in PostgreSQL
+        const preLookupResult = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+          const resolved = await resolveReservationForSuperAppTx(client, tenantUuid, reservationRef);
+          const liveBusinessDate = await resolveBusinessDateTx(client, tenantUuid);
+          return { resolved, liveBusinessDate };
         });
+        const preLookup = preLookupResult.resolved;
+        const preBusinessDate = preLookupResult.liveBusinessDate;
 
         if (!preLookup) {
           res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -4152,6 +4171,52 @@ export function createGuestOwnerSuperAppServer(
             }),
           );
           return;
+        }
+
+        // Validate optional companions (sharers) array for KBS Law 1774 compliance
+        interface NormalizedCompanion {
+          readonly firstName: string;
+          readonly lastName: string;
+          readonly identityDocType: 'TCKK' | 'PASSPORT';
+          readonly tcknOrPassport: string;
+          readonly citizenshipCountry: string;
+          readonly birthDate: string;
+        }
+        const normalizedCompanions: NormalizedCompanion[] = [];
+        if (Array.isArray(body.companions)) {
+          for (let idx = 0; idx < body.companions.length; idx++) {
+            const rawComp = body.companions[idx] as Record<string, unknown> | null;
+            if (!rawComp || typeof rawComp !== 'object') continue;
+            const cFirst = String(rawComp.firstName ?? '').trim();
+            const cLast = String(rawComp.lastName ?? '').trim();
+            const cDoc = String(rawComp.tcknOrPassport ?? rawComp.tckn ?? rawComp.passportNo ?? '').trim();
+            const cIsTckn = /^\d{11}$/.test(cDoc) && isValidTckn(cDoc);
+            const cIsPassport = !cIsTckn && cDoc.length >= 5 && /^[A-Z0-9-]{5,24}$/i.test(cDoc);
+            const cCitRaw = String(rawComp.citizenshipCountry ?? '').trim().toUpperCase();
+            const cCit = /^[A-Z]{2}$/.test(cCitRaw) ? cCitRaw : cIsTckn ? 'TR' : 'DE';
+            const cBirth = String(rawComp.birthDate ?? '').trim();
+            if (!cFirst || !cLast || (!cIsTckn && !cIsPassport) || !/^\d{4}-\d{2}-\d{2}$/.test(cBirth)) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'COMPANION_KBS_IDENTITY_INVALID',
+                  companionIndex: idx,
+                  message:
+                    'Each companion requires firstName, lastName, valid TCKN or passportNo, and birthDate (YYYY-MM-DD).',
+                }),
+              );
+              return;
+            }
+            normalizedCompanions.push({
+              firstName: cFirst,
+              lastName: cLast,
+              identityDocType: cIsTckn ? 'TCKK' : 'PASSPORT',
+              tcknOrPassport: cDoc,
+              citizenshipCountry: cCit,
+              birthDate: cBirth,
+            });
+          }
         }
 
         const resolvedGuestName =
@@ -4202,12 +4267,17 @@ export function createGuestOwnerSuperAppServer(
           return;
         }
 
+        // Wave-2 Sprint 03 (W2-3.2): Enforce businessDate >= arrivalDate gate!
+        // Never flip reservation_status = 'CHECKED_IN' or issue active door keys before arrival_date.
+        const isBeforeArrivalDate = preBusinessDate < preLookup.arrivalDate;
+
         // Check HK INSPECTED & FO availability gate on assigned physical_unit
         const isAlreadyCheckedInSameRoom =
           preLookup.reservationStatus === 'CHECKED_IN' &&
           Boolean(preLookup.assignedUnitId) &&
           preLookup.foOccupancyStatus === 'OCCUPIED';
         const roomIsReadyForCheckIn =
+          !isBeforeArrivalDate &&
           Boolean(preLookup.assignedUnitId) &&
           ((preLookup.hkConditionStatus === 'INSPECTED' &&
             (preLookup.foOccupancyStatus === 'VACANT' || preLookup.foOccupancyStatus === 'RESERVED')) ||
@@ -4219,11 +4289,20 @@ export function createGuestOwnerSuperAppServer(
           process.env['PANOPTESH_USB_BRIDGE_URL'];
 
         let bleKeyTokenId: string | null = null;
-        let checkInStatus: LiveMobileCheckInRecord['status'] = roomIsReadyForCheckIn
-          ? 'PENDING_FRONT_DESK_ENCODER'
-          : 'PRE_CHECKED_IN_AWAITING_ROOM';
-        let encoderSource: 'STATION_USB_BRIDGE' | 'OFFLINE_PENDING_ENCODER' | 'AWAITING_ROOM_READY' =
-          roomIsReadyForCheckIn ? 'OFFLINE_PENDING_ENCODER' : 'AWAITING_ROOM_READY';
+        let checkInStatus: LiveMobileCheckInRecord['status'] = isBeforeArrivalDate
+          ? 'PRE_CHECKED_IN_AWAITING_ARRIVAL_DATE'
+          : roomIsReadyForCheckIn
+            ? 'PENDING_FRONT_DESK_ENCODER'
+            : 'PRE_CHECKED_IN_AWAITING_ROOM';
+        let encoderSource:
+          | 'STATION_USB_BRIDGE'
+          | 'OFFLINE_PENDING_ENCODER'
+          | 'AWAITING_ROOM_READY'
+          | 'AWAITING_ARRIVAL_DATE' = isBeforeArrivalDate
+          ? 'AWAITING_ARRIVAL_DATE'
+          : roomIsReadyForCheckIn
+            ? 'OFFLINE_PENDING_ENCODER'
+            : 'AWAITING_ROOM_READY';
 
         // Only call Kale BLE encoder if the assigned room is actually INSPECTED and ready!
         if (roomIsReadyForCheckIn && usbBridgeUrl) {
@@ -4360,9 +4439,178 @@ export function createGuestOwnerSuperAppServer(
 
           const stayUuid = toDeterministicUuid(`stay:${tenantUuid}`, preLookup.reservationId);
           const sigUri = rawSignature ? rawSignature.slice(0, 512) : preLookup.pnrCode;
+          const isPreArrivalTx = businessDate < preLookup.arrivalDate;
+          const awaitingStatus = isPreArrivalTx
+            ? ('PRE_CHECKED_IN_AWAITING_ARRIVAL_DATE' as const)
+            : ('PRE_CHECKED_IN_AWAITING_ROOM' as const);
 
-          if (!roomIsReadyForCheckIn) {
-            // Room is NOT INSPECTED / NOT READY: record PRE_CHECKED_IN_AWAITING_ROOM without flipping physical_unit or reservation_master!
+          // Helper to persist companion sharers into golden_profile + reservation_stay_occupant (+ optional KBS_EGM outbox)
+          const persistCompanionsTx = async (checkedInNow: boolean): Promise<Array<{ profileId: string; stayId: string; fullName: string }>> => {
+            const persisted: Array<{ profileId: string; stayId: string; fullName: string }> = [];
+            for (const comp of normalizedCompanions) {
+              const existingProf = await client.query<{ profile_id: string }>(
+                `SELECT profile_id::text FROM public.golden_profile
+                  WHERE tenant_id = $1::uuid AND tckn_or_passport = $2
+                  LIMIT 1`,
+                [tenantUuid, comp.tcknOrPassport],
+              );
+              const compProfileId =
+                existingProf.rows[0]?.profile_id ??
+                toDeterministicUuid(`companion:${tenantUuid}`, `${preLookup.reservationId}:${comp.tcknOrPassport}`);
+
+              if (existingProf.rows[0]) {
+                await client.query(
+                  `UPDATE public.golden_profile
+                      SET identity_doc_type = $3,
+                          citizenship_country = $4,
+                          birth_date = $5::date,
+                          first_name = $6,
+                          last_name = $7,
+                          kvkk_consent_accepted = $8::boolean,
+                          kvkk_consent_at = CASE WHEN $8::boolean THEN COALESCE(kvkk_consent_at, NOW()) ELSE kvkk_consent_at END
+                    WHERE tenant_id = $1::uuid AND profile_id = $2::uuid`,
+                  [
+                    tenantUuid,
+                    compProfileId,
+                    comp.identityDocType,
+                    comp.citizenshipCountry,
+                    comp.birthDate,
+                    comp.firstName,
+                    comp.lastName,
+                    kvkkConsentAccepted,
+                  ],
+                );
+              } else {
+                await client.query(
+                  `INSERT INTO public.golden_profile (
+                     profile_id, tenant_id, identity_doc_type, tckn_or_passport,
+                     citizenship_country, first_name, last_name, birth_date,
+                     kvkk_consent_accepted, kvkk_consent_at
+                   ) VALUES (
+                     $1::uuid, $2::uuid, $3, $4,
+                     $5, $6, $7, $8::date,
+                     $9::boolean, NOW()
+                   )
+                   ON CONFLICT (profile_id) DO UPDATE SET
+                     first_name = EXCLUDED.first_name,
+                     last_name = EXCLUDED.last_name,
+                     birth_date = EXCLUDED.birth_date,
+                     kvkk_consent_accepted = EXCLUDED.kvkk_consent_accepted`,
+                  [
+                    compProfileId,
+                    tenantUuid,
+                    comp.identityDocType,
+                    comp.tcknOrPassport,
+                    comp.citizenshipCountry,
+                    comp.firstName,
+                    comp.lastName,
+                    comp.birthDate,
+                    kvkkConsentAccepted,
+                  ],
+                );
+              }
+
+              const compBirthMs = Date.parse(`${comp.birthDate}T00:00:00Z`);
+              const compMonths =
+                Number.isFinite(compBirthMs) && Number.isFinite(arrivalMs) && arrivalMs >= compBirthMs
+                  ? Math.min(1200, Math.max(0, Math.floor((arrivalMs - compBirthMs) / (30.4375 * 86_400_000))))
+                  : 360;
+              const compStayId = toDeterministicUuid(
+                `stay:${tenantUuid}`,
+                `${preLookup.reservationId}:companion:${compProfileId}`,
+              );
+
+              if (preLookup.assignedUnitId) {
+                await client.query(
+                  `INSERT INTO public.reservation_stay_occupant (
+                     stay_id, tenant_id, seller_vkn_id, unit_id, arrival_date, departure_date,
+                     reservation_id, profile_id, sharer_arrival_date, sharer_departure_date,
+                     completed_months_at_ref, target_folio_window_id, reg_card_signature_uri,
+                     kbs_arrival_status, occupant_status, pre_checkin_status,
+                     kvkk_consent_accepted, kvkk_consent_at, digital_signature_hash, business_date
+                   ) VALUES (
+                     $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date, $6::date,
+                     $7::uuid, $8::uuid, $5::date, $6::date,
+                     $9::smallint, $10::uuid, $11,
+                     $12, $13, $14,
+                     $15::boolean, NOW(), $16, $17::date
+                   )
+                   ON CONFLICT (tenant_id, reservation_id, profile_id) DO UPDATE SET
+                     kbs_arrival_status = EXCLUDED.kbs_arrival_status,
+                     occupant_status = EXCLUDED.occupant_status,
+                     pre_checkin_status = EXCLUDED.pre_checkin_status,
+                     kvkk_consent_accepted = EXCLUDED.kvkk_consent_accepted,
+                     kvkk_consent_at = NOW()`,
+                  [
+                    compStayId,
+                    tenantUuid,
+                    sellerVknId,
+                    preLookup.assignedUnitId,
+                    preLookup.arrivalDate,
+                    preLookup.departureDate,
+                    preLookup.reservationId,
+                    compProfileId,
+                    compMonths,
+                    resolvedPrimaryWindowId,
+                    sigUri,
+                    checkedInNow ? 'PENDING_KBS_DISPATCH' : 'PENDING_CHECKIN',
+                    checkedInNow ? 'IN_HOUSE' : 'PRE_CHECKED_IN',
+                    checkedInNow ? 'CHECKED_IN' : awaitingStatus,
+                    kvkkConsentAccepted,
+                    digitalSignatureHash,
+                    businessDate,
+                  ],
+                );
+              }
+
+              if (checkedInNow) {
+                await client.query(
+                  `INSERT INTO public.integration_transactional_outbox (
+                     outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
+                     payload_jsonb, delivery_status
+                   ) VALUES (
+                     $1::uuid, $2::uuid, $3::uuid, 'KBS_EGM', $4, $5::jsonb, 'PENDING'
+                   )
+                   ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+                  [
+                    randomUUID(),
+                    tenantUuid,
+                    sellerVknId,
+                    `KBS_GIRIS:${preLookup.reservationId}:${compStayId}`,
+                    JSON.stringify({
+                      eventType: 'KBS_1774_ARRIVAL',
+                      occupantRole: 'COMPANION_SHARER',
+                      reservationId: preLookup.reservationId,
+                      pnrCode: preLookup.pnrCode,
+                      stayId: compStayId,
+                      profileId: compProfileId,
+                      unitNumber,
+                      identityDocType: comp.identityDocType,
+                      tcknOrPassport: comp.tcknOrPassport,
+                      citizenshipCountry: comp.citizenshipCountry,
+                      birthDate: comp.birthDate,
+                      firstName: comp.firstName,
+                      lastName: comp.lastName,
+                      arrivalDate: preLookup.arrivalDate,
+                      departureDate: preLookup.departureDate,
+                      kvkkConsentAccepted,
+                    }),
+                  ],
+                );
+              }
+
+              persisted.push({
+                profileId: compProfileId,
+                stayId: compStayId,
+                fullName: `${comp.firstName} ${comp.lastName}`.trim(),
+              });
+            }
+            return persisted;
+          };
+
+          if (isPreArrivalTx || !roomIsReadyForCheckIn) {
+            // Either businessDate < arrivalDate OR room is NOT INSPECTED / NOT READY:
+            // Record pre-check-in data without flipping reservation_master, physical_unit, or issuing active door keys!
             if (preLookup.assignedUnitId) {
               await client.query(
                 `INSERT INTO public.reservation_stay_occupant (
@@ -4375,7 +4623,7 @@ export function createGuestOwnerSuperAppServer(
                    $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date, $6::date,
                    $7::uuid, $8::uuid, $5::date, $6::date,
                    $9::smallint, $10::uuid, $11,
-                   'PENDING_CHECKIN', 'PRE_CHECKED_IN', 'PRE_CHECKED_IN_AWAITING_ROOM',
+                   'PENDING_CHECKIN', 'PRE_CHECKED_IN', $15,
                    $12::boolean, NOW(), $13, $14::date
                  )
                  ON CONFLICT (stay_id) DO UPDATE SET
@@ -4383,7 +4631,7 @@ export function createGuestOwnerSuperAppServer(
                    reg_card_signature_uri = EXCLUDED.reg_card_signature_uri,
                    kbs_arrival_status = 'PENDING_CHECKIN',
                    occupant_status = 'PRE_CHECKED_IN',
-                   pre_checkin_status = 'PRE_CHECKED_IN_AWAITING_ROOM',
+                   pre_checkin_status = EXCLUDED.pre_checkin_status,
                    kvkk_consent_accepted = EXCLUDED.kvkk_consent_accepted,
                    kvkk_consent_at = NOW(),
                    digital_signature_hash = COALESCE(EXCLUDED.digital_signature_hash, reservation_stay_occupant.digital_signature_hash)`,
@@ -4402,15 +4650,19 @@ export function createGuestOwnerSuperAppServer(
                   kvkkConsentAccepted,
                   digitalSignatureHash,
                   businessDate,
+                  awaitingStatus,
                 ],
               );
             }
+            const persistedCompanions = await persistCompanionsTx(false);
             applyCheckInMemory();
             return {
-              preCheckInStatus: 'PRE_CHECKED_IN_AWAITING_ROOM' as const,
+              preCheckInStatus: awaitingStatus,
               roomReady: false,
               kbsOutboxQueued: false,
               credentialId: null as string | null,
+              businessDate,
+              companions: persistedCompanions,
             };
           }
 
@@ -4536,12 +4788,16 @@ export function createGuestOwnerSuperAppServer(
             ],
           );
 
+          const persistedCompanions = await persistCompanionsTx(true);
+
           applyCheckInMemory();
           return {
             preCheckInStatus: 'CHECKED_IN' as const,
             roomReady: true,
             kbsOutboxQueued: true,
             credentialId: credUuid,
+            businessDate,
+            companions: persistedCompanions,
           };
         });
 
@@ -4557,6 +4813,7 @@ export function createGuestOwnerSuperAppServer(
             preCheckInStatus: txOutcome.preCheckInStatus,
             roomReady: txOutcome.roomReady,
             kbsOutboxQueued: txOutcome.kbsOutboxQueued,
+            companionsPersistedCount: txOutcome.companions.length,
             encoderSource,
           },
           tenantId,
@@ -4571,10 +4828,13 @@ export function createGuestOwnerSuperAppServer(
             roomReady: txOutcome.roomReady,
             roomHkCondition: preLookup.hkConditionStatus,
             roomFoOccupancy: txOutcome.roomReady ? 'OCCUPIED' : preLookup.foOccupancyStatus,
+            businessDate: txOutcome.businessDate,
             arrivalDate: preLookup.arrivalDate,
             departureDate: preLookup.departureDate,
             kbsOutboxQueued: txOutcome.kbsOutboxQueued,
             credentialId: txOutcome.credentialId,
+            companionsPersistedCount: txOutcome.companions.length,
+            companions: txOutcome.companions,
             encoderSource,
             revision: store.revision,
           }),
@@ -5001,10 +5261,14 @@ export function createGuestOwnerSuperAppServer(
         let finalStatement: LiveAidatMahsupStatementRecord = statement;
         let finalRemainingAidatDueMoney: Money = remainingAidatDueMoney;
         let finalOverduePenaltyMoney: Money = overdueInterestPenaltyMoney;
+        let mahsupJournalBatchId: string | null = null;
+        let mahsupSettledPayoutIds: string[] = [];
+        let mahsupAlreadySettled = false;
+        let mahsupAidatPaymentResult: unknown = null;
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           try {
-            await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const resolvedContract = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
               const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
               const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
               const ownerContracts = await resolveAuthenticatedOwnerContractsTx(
@@ -5014,126 +5278,83 @@ export function createGuestOwnerSuperAppServer(
                 ownerId,
                 body.contractId ? String(body.contractId) : undefined,
               );
-              const targetContract = ownerContracts[0]!;
-
-              // Compute grossRentalShareTry & aidatDueTry strictly from PostgreSQL (ignore client overrides!)
-              const payoutLedgerRes = await client.query<{ total_gross_try: string }>(
-                `SELECT COALESCE(SUM(gross_room_revenue_try), 0)::numeric(18,2)::text AS total_gross_try
-                   FROM public.rental_pool_consignment_payout
-                  WHERE tenant_id = $1::uuid
-                    AND ts_contract_id = $2::uuid`,
-                [baseline.tenantUuid, targetContract.tsContractId],
-              );
-              const aidatLedgerRes = await client.query<{
-                unpaid_principal_try: string;
-                accrued_penalty_try: string;
-              }>(
-                `SELECT COALESCE(SUM(GREATEST(0, principal_amount_try - paid_principal_try)), 0)::numeric(18,2)::text AS unpaid_principal_try,
-                        COALESCE(SUM(COALESCE(simple_delay_comp_try, 0)), 0)::numeric(18,2)::text AS accrued_penalty_try
-                   FROM public.hoa_aidat_installment_accrual
-                  WHERE tenant_id = $1::uuid
-                    AND ts_contract_id = $2::uuid`,
-                [baseline.tenantUuid, targetContract.tsContractId],
-              );
-
-              const dbGrossOwnerShareMoney = Money.from(payoutLedgerRes.rows[0]?.total_gross_try ?? '0.00', 'TRY');
-              const dbStopajMoney = dbGrossOwnerShareMoney.multiply('0.20');
-              const dbNetAfterTaxMoney = dbGrossOwnerShareMoney.subtract(dbStopajMoney);
-
-              const dbBaseAidatMoney = Money.from(aidatLedgerRes.rows[0]?.unpaid_principal_try ?? '0.00', 'TRY');
-              const dbDelayCompMoney = Money.from(aidatLedgerRes.rows[0]?.accrued_penalty_try ?? '0.00', 'TRY');
-              finalOverduePenaltyMoney = dbDelayCompMoney;
-              const dbTotalAidatDueMoney = dbBaseAidatMoney.add(dbDelayCompMoney);
-
-              const dbAidatOffsetMoney =
-                dbNetAfterTaxMoney.toKurus() >= dbTotalAidatDueMoney.toKurus()
-                  ? dbTotalAidatDueMoney
-                  : dbNetAfterTaxMoney;
-              finalRemainingAidatDueMoney =
-                dbTotalAidatDueMoney.toKurus() > dbAidatOffsetMoney.toKurus()
-                  ? dbTotalAidatDueMoney.subtract(dbAidatOffsetMoney)
-                  : Money.zero('TRY');
-              const dbNetPayoutMoney = dbNetAfterTaxMoney.subtract(dbAidatOffsetMoney);
-
-              finalStatement = {
-                statementId,
-                ownerId,
-                grossRentalShareTry: dbGrossOwnerShareMoney.amount.toFixed(2),
-                stopajWithholding20PctTry: dbStopajMoney.amount.toFixed(2),
-                netAfterTaxTry: dbNetAfterTaxMoney.amount.toFixed(2),
-                aidatOffsetTry: dbAidatOffsetMoney.amount.toFixed(2),
-                netPayoutTry: dbNetPayoutMoney.amount.toFixed(2),
-                ...(dbDelayCompMoney.toKurus() > 0n
-                  ? { overdueInterestPenaltyTry: dbDelayCompMoney.amount.toFixed(2) }
-                  : {}),
-                giderPusulasiDocNo,
-                muhtasarCode: '041',
-                settledAtIso: new Date().toISOString(),
+              return {
+                tenantUuid: baseline.tenantUuid,
+                businessDate,
+                targetContract: ownerContracts[0]!,
               };
-
-              const aidatUuid = toDeterministicUuid(`aidat:${baseline.tenantUuid}`, `${targetContract.tsContractId}:${statementId}`);
-              const payoutUuid = toDeterministicUuid(`payout:${baseline.tenantUuid}`, `${targetContract.tsContractId}:${statementId}`);
-
-              await client.query(
-                `INSERT INTO public.hoa_aidat_installment_accrual (
-                   aidat_id, tenant_id, seller_vkn_id, budget_project_id, ts_contract_id,
-                   due_date, principal_amount_try, paid_principal_try, simple_delay_comp_try, settlement_source
-                 ) VALUES (
-                   $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-                   $6::date, $7::numeric(18,2), $8::numeric(18,2), $9::numeric(18,2), 'RENTAL_POOL_MAHSUP'
-                 )
-                 ON CONFLICT (aidat_id) DO UPDATE SET
-                   paid_principal_try = EXCLUDED.paid_principal_try,
-                   simple_delay_comp_try = EXCLUDED.simple_delay_comp_try`,
-                [
-                  aidatUuid,
-                  baseline.tenantUuid,
-                  baseline.vknUuid,
-                  baseline.hoaBudgetUuid,
-                  targetContract.tsContractId,
-                  businessDate,
-                  dbBaseAidatMoney.amount.toFixed(2),
-                  dbAidatOffsetMoney.amount.toFixed(2),
-                  dbDelayCompMoney.amount.toFixed(2),
-                ],
-              );
-
-              await client.query(
-                `INSERT INTO public.rental_pool_consignment_payout (
-                   payout_id, tenant_id, ts_contract_id, owner_profile_id, fiscal_year,
-                   tri_party_mandate_signed, payout_tax_regime, gross_room_revenue_try,
-                   ota_agency_comm_try, hk_turnover_fee_try, operator_mgmt_share_try,
-                   net_distributable_try, aidat_mahsup_offset_try, gvk_stopaj_rate_pct,
-                   gvk_stopaj_amount_try, net_bank_payout_try
-                 ) VALUES (
-                   $1::uuid, $2::uuid, $3::uuid, $4::uuid, EXTRACT(YEAR FROM $5::date)::smallint,
-                   true, 'KDVK_17_4D_EXEMPT_STOPAJ_ONLY', $6::numeric(18,2),
-                   0.00, 0.00, 0.00,
-                   $7::numeric(18,2), $8::numeric(18,2), 20.00,
-                   $9::numeric(18,2), $10::numeric(18,2)
-                 )
-                 ON CONFLICT (payout_id) DO UPDATE SET
-                   aidat_mahsup_offset_try = EXCLUDED.aidat_mahsup_offset_try,
-                   net_bank_payout_try = EXCLUDED.net_bank_payout_try`,
-                [
-                  payoutUuid,
-                  baseline.tenantUuid,
-                  targetContract.tsContractId,
-                  targetContract.buyerProfileId,
-                  businessDate,
-                  finalStatement.grossRentalShareTry,
-                  finalStatement.netAfterTaxTry,
-                  finalStatement.aidatOffsetTry,
-                  finalStatement.stopajWithholding20PctTry,
-                  finalStatement.netPayoutTry,
-                ],
-              );
-
-              store.aidatMahsupStatements.push(finalStatement);
-              store.revision = nextRevision;
             });
+
+            // Wave-2 Sprint 03 (W2-3.3): Delegate directly to TimeshareHoaRepository.executeRentalPoolMahsup
+            // Processes ONLY UNSETTLED consignment payouts, applies FIFO against existing unpaid hoa_aidat_installment_accrual rows,
+            // and posts balanced hoa_gl_journal_entry rows (zero double-counting, 100% idempotent on replay).
+            const tsHoaRepo = new TimeshareHoaRepository(pgDriver);
+            const mahsupResult = await tsHoaRepo.executeRentalPoolMahsup(resolvedContract.tenantUuid, {
+              tsContractId: resolvedContract.targetContract.tsContractId,
+              fiscalYear: Number(resolvedContract.businessDate.slice(0, 4)) || new Date().getUTCFullYear(),
+              paymentDate: resolvedContract.businessDate,
+              settleUnsettledPayoutsOnly: true,
+            });
+
+            const dbNetDistMoney = Money.from(mahsupResult.netDistributableTry, 'TRY');
+            const dbStopajMoney = Money.from(mahsupResult.gvkStopajAmountTry, 'TRY');
+            const dbNetAfterTaxMoney = dbNetDistMoney.subtract(dbStopajMoney);
+            const dbAidatOffsetMoney = Money.from(mahsupResult.aidatMahsupOffsetTry, 'TRY');
+            const dbNetPayoutMoney = Money.from(mahsupResult.netBankPayoutTry, 'TRY');
+            const dbDelayCompMoney = Money.from(
+              mahsupResult.aidatPaymentResult?.allocatedDelayCompTry ?? '0.00',
+              'TRY',
+            );
+            finalOverduePenaltyMoney = dbDelayCompMoney;
+
+            // Compute live remaining unpaid Aidat balance from PG after FIFO settlement
+            const remAidatStr =
+              mahsupResult.aidatPaymentResult?.remainingAidatBalanceTry ??
+              (await pgDriver.withTenantTransaction(resolvedContract.tenantUuid, async (client) => {
+                const r = await client.query<{ rem: string }>(
+                  `SELECT COALESCE(SUM(
+                            GREATEST(0, principal_amount_try - paid_principal_try) +
+                            GREATEST(0, simple_delay_comp_try - COALESCE(paid_delay_comp_try, 0.00))
+                          ), 0.00)::numeric(18,2)::text AS rem
+                     FROM public.hoa_aidat_installment_accrual
+                    WHERE tenant_id = $1::uuid
+                      AND ts_contract_id = $2::uuid
+                      AND accrual_status <> 'SETTLED'`,
+                  [resolvedContract.tenantUuid, resolvedContract.targetContract.tsContractId],
+                );
+                return r.rows[0]?.rem ?? '0.00';
+              }));
+            finalRemainingAidatDueMoney = Money.from(remAidatStr, 'TRY');
+            mahsupJournalBatchId = mahsupResult.aidatPaymentResult?.journalBatchId ?? null;
+            mahsupSettledPayoutIds = mahsupResult.settledPayoutIds;
+            mahsupAlreadySettled = mahsupResult.alreadySettled;
+            mahsupAidatPaymentResult = mahsupResult.aidatPaymentResult;
+
+            finalStatement = {
+              statementId: mahsupResult.payoutId ?? statementId,
+              ownerId,
+              grossRentalShareTry: mahsupResult.grossRoomRevenueTry,
+              stopajWithholding20PctTry: mahsupResult.gvkStopajAmountTry,
+              netAfterTaxTry: dbNetAfterTaxMoney.amount.toFixed(2),
+              aidatOffsetTry: dbAidatOffsetMoney.amount.toFixed(2),
+              netPayoutTry: dbNetPayoutMoney.amount.toFixed(2),
+              ...(dbDelayCompMoney.toKurus() > 0n
+                ? { overdueInterestPenaltyTry: dbDelayCompMoney.amount.toFixed(2) }
+                : {}),
+              giderPusulasiDocNo,
+              muhtasarCode: '041',
+              settledAtIso: new Date().toISOString(),
+            };
+
+            store.aidatMahsupStatements.push(finalStatement);
+            store.revision = nextRevision;
           } catch (txErr: unknown) {
             if (txErr instanceof FolioResolutionError) {
+              res.writeHead(txErr.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: txErr.code, message: txErr.message }));
+              return;
+            }
+            if (txErr instanceof TimeshareConflictError) {
               res.writeHead(txErr.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(JSON.stringify({ ok: false, error: txErr.code, message: txErr.message }));
               return;
@@ -5172,6 +5393,10 @@ export function createGuestOwnerSuperAppServer(
             remainingAidatDueTry: finalRemainingAidatDueMoney.amount.toFixed(2),
             overdueInterestPenaltyTry: finalOverduePenaltyMoney.amount.toFixed(2),
             monthsOverdue,
+            journalBatchId: mahsupJournalBatchId,
+            settledPayoutIds: mahsupSettledPayoutIds,
+            alreadySettled: mahsupAlreadySettled,
+            aidatPaymentResult: mahsupAidatPaymentResult,
             revision: store.revision,
           }),
         );
@@ -5290,40 +5515,18 @@ export function createGuestOwnerSuperAppServer(
               : Math.max(1, parseInt(String(body.totalResortOwners), 10) || 1)
             : Math.max(1, new Set(store.ownerTapuDeeds.map((d) => d.ownerId).filter(Boolean)).size);
 
-        // Canonical KMK Law 634 Art. 31/4 Proxy Limit Check (<=40 units: max 2; >40 units: max 5% / 1/20)
-        if (proxyRepresentativeId && proxyRepresentativeId !== voterOwnerId) {
-          const heldProxyCount =
-            body.heldProxyCount !== undefined && Number.isFinite(Number(body.heldProxyCount))
-              ? Math.max(1, Math.trunc(Number(body.heldProxyCount)))
-              : nextBallots.filter(
-                  (b) =>
-                    b.resolutionId === resolutionId &&
-                    b.proxyRepresentativeId === proxyRepresentativeId &&
-                    b.voterOwnerId !== proxyRepresentativeId,
-                ).length;
-          const proxyEval = evaluateKmkArt31ProxyLimit(totalOwners, heldProxyCount);
-          if (!proxyEval.allowed) {
-            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(
-              JSON.stringify({
-                ok: false,
-                error: 'KMK_ART_31_PROXY_CAP_EXCEEDED',
-                message: `Proxy holder ${proxyRepresentativeId} exceeds KMK Art. 31 statutory cap (${proxyEval.heldProxyCount} > ${proxyEval.maxProxiesAllowed} for ${proxyEval.totalIndependentUnits} units).`,
-                proxyLimitEvaluation: proxyEval,
-              }),
-            );
-            return;
-          }
-        }
-
+        // Wave-2 Sprint 03 (W2-3.3): Persist proxy_holder_profile_id + assembly_session_id in PostgreSQL
+        // and enforce KMK Art. 31 5% (1/20) proxy cap purely from live PostgreSQL counts inside the transaction!
         const nextRevision = store.revision + 1;
         let finalBallotRecord: LiveAssemblyBallotRecord = ballotRecord;
         let finalArsaShare: RationalShare = arsaShare;
         let finalCappedAtOneThird = cappedAtOneThird;
+        let persistedProxyHolderProfileId: string | null = null;
+        let persistedAssemblySessionId: string | null = null;
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           try {
-            await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const pgVoteResult = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
               const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
               const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
               const ownerContracts = await resolveAuthenticatedOwnerContractsTx(
@@ -5344,6 +5547,71 @@ export function createGuestOwnerSuperAppServer(
               finalArsaShare = dbArsaShare;
               finalCappedAtOneThird = dbArsaShare.greaterThan(ONE_THIRD);
               const resolvedOwnerProfileId = ownerContracts[0]!.buyerProfileId;
+              const assemblySessionId = String(body.assemblySessionId || resolutionId || businessDate).slice(0, 64);
+
+              if (body.totalResortOwners === undefined) {
+                const ownerCountRes = await client.query<{ cnt: number }>(
+                  `SELECT COUNT(DISTINCT buyer_profile_id)::int AS cnt
+                   FROM public.timeshare_deed_contract
+                   WHERE tenant_id = $1::uuid`,
+                  [baseline.tenantUuid],
+                );
+                const dbCount = Number(ownerCountRes.rows[0]?.cnt ?? 0);
+                totalOwners = dbCount > 0 ? dbCount : 1;
+              }
+
+              // Resolve proxy_holder_profile_id as a real golden_profile UUID when proxyRepresentativeId is provided
+              let resolvedProxyHolderProfileId: string | null = null;
+              if (proxyRepresentativeId && proxyRepresentativeId !== voterOwnerId) {
+                if (SUPERAPP_UUID_RE.test(proxyRepresentativeId)) {
+                  const foundProxy = await client.query<{ profile_id: string }>(
+                    `SELECT profile_id::text FROM public.golden_profile
+                      WHERE tenant_id = $1::uuid AND profile_id = $2::uuid
+                      LIMIT 1`,
+                    [baseline.tenantUuid, proxyRepresentativeId],
+                  );
+                  if (foundProxy.rows[0]?.profile_id) {
+                    resolvedProxyHolderProfileId = foundProxy.rows[0].profile_id;
+                  }
+                }
+                if (!resolvedProxyHolderProfileId) {
+                  const detProxyUuid = toDeterministicUuid(
+                    `proxy_holder:${baseline.tenantUuid}`,
+                    proxyRepresentativeId,
+                  );
+                  await client.query(
+                    `INSERT INTO public.golden_profile (
+                       profile_id, tenant_id, first_name, last_name, citizenship_country
+                     ) VALUES ($1::uuid, $2::uuid, 'Proxy', $3, 'TR')
+                     ON CONFLICT (profile_id) DO NOTHING`,
+                    [detProxyUuid, baseline.tenantUuid, proxyRepresentativeId.slice(0, 64)],
+                  );
+                  resolvedProxyHolderProfileId = detProxyUuid;
+                }
+              }
+
+              // Enforce Law 634 KMK Art. 31/4 Proxy Limit purely from live PostgreSQL counts inside the transaction!
+              if (resolvedProxyHolderProfileId && resolvedProxyHolderProfileId !== resolvedOwnerProfileId) {
+                const pgCountRes = await client.query<{ held_cnt: number }>(
+                  `SELECT COUNT(DISTINCT owner_profile_id)::int AS held_cnt
+                     FROM public.hoa_general_assembly_proxy_vote
+                    WHERE tenant_id = $1::uuid
+                      AND assembly_session_id = $2
+                      AND proxy_holder_profile_id = $3::uuid
+                      AND owner_profile_id <> $4::uuid`,
+                  [baseline.tenantUuid, assemblySessionId, resolvedProxyHolderProfileId, resolvedOwnerProfileId],
+                );
+                const pgHeldWithCurrent = Number(pgCountRes.rows[0]?.held_cnt ?? 0) + 1;
+                const explicitHeld =
+                  body.heldProxyCount !== undefined && Number.isFinite(Number(body.heldProxyCount))
+                    ? Math.trunc(Number(body.heldProxyCount))
+                    : 0;
+                const effectiveHeldProxyCount = Math.max(pgHeldWithCurrent, explicitHeld);
+                const proxyEval = evaluateKmkArt31ProxyLimit(totalOwners, effectiveHeldProxyCount);
+                if (!proxyEval.allowed) {
+                  return { rejected: true as const, proxyEval };
+                }
+              }
 
               finalBallotRecord = {
                 ...ballotRecord,
@@ -5356,19 +5624,9 @@ export function createGuestOwnerSuperAppServer(
                 nextBallots[nextBallots.length - 1] = finalBallotRecord;
               }
 
-              if (body.totalResortOwners === undefined) {
-                const ownerCountRes = await client.query<{ cnt: number }>(
-                  `SELECT COUNT(DISTINCT buyer_profile_id)::int AS cnt
-                   FROM public.timeshare_deed_contract
-                   WHERE tenant_id = $1::uuid`,
-                  [baseline.tenantUuid],
-                );
-                const dbCount = Number(ownerCountRes.rows[0]?.cnt ?? 0);
-                totalOwners = dbCount > 0 ? dbCount : 1;
-              }
               const assemblyVoteUuid = toDeterministicUuid(
                 `hoa_proxy:${baseline.tenantUuid}`,
-                `${resolutionId}:${resolvedOwnerProfileId}`,
+                `${assemblySessionId}:${resolvedOwnerProfileId}`,
               );
               const resolutionNo =
                 (Math.abs(createHash('sha256').update(resolutionId).digest().readInt16BE(0)) % 30000) + 1;
@@ -5377,10 +5635,13 @@ export function createGuestOwnerSuperAppServer(
 
               await client.query(
                 `INSERT INTO public.hoa_general_assembly_proxy_vote (
-                   assembly_vote_id, tenant_id, assembly_date, owner_profile_id,
+                   assembly_vote_id, tenant_id, assembly_date, assembly_session_id,
+                   owner_profile_id, proxy_holder_profile_id,
                    raw_share_votes, capped_effective_votes, ibra_conflict_excluded
-                 ) VALUES ($1::uuid, $2::uuid, $3::date, $4::uuid, $5::numeric(10,4), $6::numeric(10,4), $7)
+                 ) VALUES ($1::uuid, $2::uuid, $3::date, $4, $5::uuid, $6::uuid, $7::numeric(10,4), $8::numeric(10,4), $9)
                  ON CONFLICT (assembly_vote_id) DO UPDATE SET
+                   assembly_session_id = EXCLUDED.assembly_session_id,
+                   proxy_holder_profile_id = EXCLUDED.proxy_holder_profile_id,
                    raw_share_votes = EXCLUDED.raw_share_votes,
                    capped_effective_votes = EXCLUDED.capped_effective_votes,
                    ibra_conflict_excluded = EXCLUDED.ibra_conflict_excluded`,
@@ -5388,7 +5649,9 @@ export function createGuestOwnerSuperAppServer(
                   assemblyVoteUuid,
                   baseline.tenantUuid,
                   businessDate,
+                  assemblySessionId,
                   resolvedOwnerProfileId,
+                  resolvedProxyHolderProfileId,
                   rawShareStr,
                   finalCappedAtOneThird ? '0.3333' : rawShareStr,
                   boardIbraExcluded,
@@ -5417,7 +5680,27 @@ export function createGuestOwnerSuperAppServer(
 
               store.assemblyBallots = nextBallots;
               store.revision = nextRevision;
+              return {
+                rejected: false as const,
+                proxyHolderProfileId: resolvedProxyHolderProfileId,
+                assemblySessionId,
+              };
             });
+
+            if (pgVoteResult.rejected) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'KMK_ART_31_PROXY_CAP_EXCEEDED',
+                  message: `Proxy holder ${proxyRepresentativeId} exceeds KMK Art. 31 statutory cap (${pgVoteResult.proxyEval.heldProxyCount} > ${pgVoteResult.proxyEval.maxProxiesAllowed} for ${pgVoteResult.proxyEval.totalIndependentUnits} units).`,
+                  proxyLimitEvaluation: pgVoteResult.proxyEval,
+                }),
+              );
+              return;
+            }
+            persistedProxyHolderProfileId = pgVoteResult.proxyHolderProfileId;
+            persistedAssemblySessionId = pgVoteResult.assemblySessionId;
           } catch (txErr: unknown) {
             if (txErr instanceof FolioResolutionError) {
               res.writeHead(txErr.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -5427,6 +5710,31 @@ export function createGuestOwnerSuperAppServer(
             throw txErr;
           }
         } else {
+          // Non-PG fallback (unit tests without DB)
+          if (proxyRepresentativeId && proxyRepresentativeId !== voterOwnerId) {
+            const heldProxyCount =
+              body.heldProxyCount !== undefined && Number.isFinite(Number(body.heldProxyCount))
+                ? Math.max(1, Math.trunc(Number(body.heldProxyCount)))
+                : nextBallots.filter(
+                    (b) =>
+                      b.resolutionId === resolutionId &&
+                      b.proxyRepresentativeId === proxyRepresentativeId &&
+                      b.voterOwnerId !== proxyRepresentativeId,
+                  ).length;
+            const proxyEval = evaluateKmkArt31ProxyLimit(totalOwners, heldProxyCount);
+            if (!proxyEval.allowed) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'KMK_ART_31_PROXY_CAP_EXCEEDED',
+                  message: `Proxy holder ${proxyRepresentativeId} exceeds KMK Art. 31 statutory cap (${proxyEval.heldProxyCount} > ${proxyEval.maxProxiesAllowed} for ${proxyEval.totalIndependentUnits} units).`,
+                  proxyLimitEvaluation: proxyEval,
+                }),
+              );
+              return;
+            }
+          }
           store.assemblyBallots = nextBallots;
           store.revision = nextRevision;
         }
@@ -5488,6 +5796,8 @@ export function createGuestOwnerSuperAppServer(
         const jsonOut = safeJsonStringify({
           ok: true,
           ballot: finalBallotRecord,
+          proxyHolderProfileId: persistedProxyHolderProfileId,
+          assemblySessionId: persistedAssemblySessionId,
           tally: serializedTally,
           revision: store.revision,
         });
@@ -6125,7 +6435,6 @@ export function createGuestOwnerSuperAppServer(
             : null;
 
         const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
-        const folioRepo = new CoreFolioAndNightAuditRepository(pgDriver);
 
         // 1. Resolve real reservation & true 120.01.% Guest Ledger AR balance from PostgreSQL (NEVER global RAM!)
         const preSnapshot = await loadGuestLiveFolioFromPg(pgDriver, tenantId, reservationRef);
@@ -6142,8 +6451,62 @@ export function createGuestOwnerSuperAppServer(
         }
 
         const resolvedRes = preSnapshot.reservation;
-        const liveBalanceTry = await folioRepo.getReservationBalanceTry(tenantId, resolvedRes.reservationId);
-        const settledMoney = Money.from(liveBalanceTry, 'TRY');
+
+        // Wave-2 Sprint 03 (W2-3.1): Scope Express Checkout STRICTLY to guest-payable windows!
+        // Never auto-settle AGENCY / CORPORATE / GROUP_MASTER / CITY_LEDGER / CLINIC or payer_cari_id != null windows.
+        const isGuestPayableWindow = (w: {
+          window_number: number;
+          window_purpose: string | null;
+          payer_cari_id: string | null;
+        }): boolean => {
+          if (w.payer_cari_id !== null) return false;
+          const purpose = String(w.window_purpose ?? '').toUpperCase();
+          if (/(AGENCY|CORPORATE|GROUP_MASTER|CITY_LEDGER|B2B|TOUR_OPERATOR|COMPANY|CLINIC|MEDICAL|SGK)/.test(purpose)) {
+            return false;
+          }
+          return w.window_number === 1 || w.window_number === 2 || w.window_number === 4 || purpose.startsWith('GUEST');
+        };
+
+        const preWindowRows = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+          const r = await client.query<{
+            folio_window_id: string;
+            window_number: number;
+            window_purpose: string | null;
+            payer_cari_id: string | null;
+            seller_vkn_id: string;
+            balance_try: string;
+          }>(
+            `SELECT fw.folio_window_id::text,
+                    fw.window_number,
+                    fw.window_purpose,
+                    fw.payer_cari_id::text,
+                    fw.seller_vkn_id::text,
+                    COALESCE(SUM(
+                      CASE WHEN le.logo_gl_account_code LIKE '120.01.%'
+                           THEN COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0)
+                           ELSE 0 END
+                    ), 0)::numeric(18,2)::text AS balance_try
+               FROM public.folio_window fw
+               LEFT JOIN public.folio_ledger_entry le
+                 ON le.folio_window_id = fw.folio_window_id AND le.tenant_id = fw.tenant_id
+              WHERE fw.tenant_id = $1::uuid
+                AND fw.reservation_id = $2::uuid
+              GROUP BY fw.folio_window_id, fw.window_number, fw.window_purpose, fw.payer_cari_id, fw.seller_vkn_id
+              ORDER BY fw.window_number ASC`,
+            [tenantUuid, resolvedRes.reservationId],
+          );
+          return r.rows;
+        });
+
+        const guestPayablePreWindows = preWindowRows.filter(isGuestPayableWindow);
+        let guestPayableMoney = Money.zero('TRY');
+        for (const w of guestPayablePreWindows) {
+          const wm = Money.from(w.balance_try ?? '0.00', 'TRY');
+          if (wm.toKurus() > 0n) {
+            guestPayableMoney = guestPayableMoney.add(wm);
+          }
+        }
+        const settledMoney = guestPayableMoney;
 
         if (body.expectedAmountTry !== undefined) {
           const expectedMoney = Money.from(String(body.expectedAmountTry), 'TRY');
@@ -6223,10 +6586,11 @@ export function createGuestOwnerSuperAppServer(
               return r.rows[0] ?? null;
             });
 
+            const verifiedIntentStatuses = new Set(['AUTHORIZED', 'CAPTURED', 'VERIFIED', 'BANK_CONFIRMED']);
             if (
               !intentRow ||
               intentRow.reservation_id !== resolvedRes.reservationId ||
-              (intentRow.webhook_status !== 'AUTHORIZED' && intentRow.webhook_status !== 'CAPTURED') ||
+              !verifiedIntentStatuses.has(intentRow.webhook_status) ||
               !intentRow.bank_rrn_auth_code
             ) {
               res.writeHead(402, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -6234,7 +6598,7 @@ export function createGuestOwnerSuperAppServer(
                 JSON.stringify({
                   ok: false,
                   error: 'PAYMENT_INTENT_NOT_AUTHORIZED',
-                  message: 'Persisted payment intent must be AUTHORIZED or CAPTURED via verified webhook before checkout.',
+                  message: 'Persisted payment intent must be AUTHORIZED, CAPTURED, VERIFIED, or BANK_CONFIRMED via verified webhook before checkout.',
                   webhookStatus: intentRow?.webhook_status ?? 'NOT_FOUND',
                   folioBalanceTry: settledAmountTry,
                 }),
@@ -6270,7 +6634,120 @@ export function createGuestOwnerSuperAppServer(
               );
               return;
             }
-            vposAuthCode = `EFT-${paymentToken.replace(/[^A-Za-z0-9]/g, '').slice(0, 20).toUpperCase()}`;
+
+            // Wave-2 Sprint 03 (W2-3.1): NEVER settle or check out immediately on an unverified self-attested EFT string!
+            // Check if a bank/cashier-verified pay_by_link_intent already exists for this reservation & reference.
+            const verifiedEftIntent = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+              const r = await client.query<{
+                payment_intent_id: string;
+                amount_requested: string;
+                webhook_status: string;
+                bank_rrn_auth_code: string | null;
+              }>(
+                `SELECT payment_intent_id::text, amount_requested::text, webhook_status, bank_rrn_auth_code
+                   FROM public.pay_by_link_intent
+                  WHERE tenant_id = $1::uuid
+                    AND reservation_id = $2::uuid
+                    AND payment_method = 'EFT_IBAN_REF'
+                    AND payment_token_ref = $3
+                    AND webhook_status IN ('VERIFIED', 'BANK_CONFIRMED', 'AUTHORIZED', 'CAPTURED')
+                    AND bank_rrn_auth_code IS NOT NULL
+                  ORDER BY updated_at DESC
+                  LIMIT 1`,
+                [tenantUuid, resolvedRes.reservationId, paymentToken.slice(0, 128)],
+              );
+              return r.rows[0] ?? null;
+            });
+
+            if (
+              verifiedEftIntent &&
+              verifiedEftIntent.bank_rrn_auth_code &&
+              Money.from(verifiedEftIntent.amount_requested, 'TRY').toKurus() >= settledMoney.toKurus()
+            ) {
+              settledIntentId = verifiedEftIntent.payment_intent_id;
+              vposAuthCode = verifiedEftIntent.bank_rrn_auth_code;
+            } else {
+              // Persist PENDING_VERIFICATION payment intent + Front Desk notification service_ticket and return HTTP 202!
+              const primaryGuestWinId = guestPayablePreWindows[0]?.folio_window_id ?? null;
+              const pendingIntentId = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+                const newId = randomUUID();
+                const idempKey = `EFT_PENDING:${resolvedRes.reservationId}:${paymentToken.slice(0, 48).toUpperCase()}`;
+                const ins = await client.query<{ payment_intent_id: string }>(
+                  `INSERT INTO public.pay_by_link_intent (
+                     payment_intent_id, tenant_id, reservation_id, hold_generation_token,
+                     amount_requested, currency_code, installment_count, vpos_gateway_code,
+                     webhook_status, expires_at, payment_method, intent_type,
+                     payment_token_ref, idempotency_key, folio_window_id
+                   ) VALUES (
+                     $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+                     $5::numeric(18,2), 'TRY', 1, 'EFT_FAST_IBAN',
+                     'PENDING_VERIFICATION', NOW() + INTERVAL '24 hours', 'EFT_IBAN_REF', 'EFT_IBAN',
+                     $6, $7, $8::uuid
+                   )
+                   ON CONFLICT (tenant_id, idempotency_key) WHERE idempotency_key IS NOT NULL
+                   DO UPDATE SET updated_at = NOW()
+                   RETURNING payment_intent_id::text`,
+                  [
+                    newId,
+                    tenantUuid,
+                    resolvedRes.reservationId,
+                    randomUUID(),
+                    settledAmountTry,
+                    paymentToken.slice(0, 128),
+                    idempKey,
+                    primaryGuestWinId,
+                  ],
+                );
+                return ins.rows[0]!.payment_intent_id;
+              });
+
+              const ticketRepo = new ServiceTicketRepository(pgDriver);
+              const frontDeskTicket = await ticketRepo.createTicket(
+                {
+                  tenantId: tenantUuid,
+                  actorUserUuid: resolvedRes.primaryProfileId,
+                  actorRoleCode: 'GUEST',
+                  actorKind: 'GUEST',
+                  departmentNo: 18,
+                  privilegeTier: 0,
+                },
+                {
+                  inboundChannel: 'GUEST_SUPERAPP',
+                  callerName: guestName,
+                  categoryCode: 'BILLING_FINANCE_DISPUTE',
+                  subcategoryCode: 'EFT_BANK_VERIFICATION',
+                  priorityCode: 'HIGH',
+                  subject: `EFT/IBAN Bank Verification Required — ${resolvedRes.pnrCode} (${settledAmountTry} TRY)`,
+                  descriptionText: `Guest submitted unverified EFT/IBAN reference "${paymentToken}" for Express Checkout (${settledAmountTry} TRY). Payment Intent ${pendingIntentId} is PENDING_VERIFICATION. Verify bank dekont or HMAC webhook before completing checkout.`,
+                  targetDepartmentNo: 2,
+                  visibilityScope: 'DEPARTMENT_ALL',
+                  isGuestVisible: true,
+                  unitId: resolvedRes.assignedUnitId,
+                  profileId: resolvedRes.primaryProfileId,
+                  reservationId: resolvedRes.reservationId,
+                  folioWindowId: primaryGuestWinId,
+                  clientIdempotencyKey: `EFT_VERIFY_TKT:${pendingIntentId}`,
+                },
+              );
+
+              res.writeHead(202, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  status: 'PENDING_BANK_VERIFICATION',
+                  checkoutCompleted: false,
+                  reservationStatus: resolvedRes.reservationStatus,
+                  paymentIntentId: pendingIntentId,
+                  webhookStatus: 'PENDING_VERIFICATION',
+                  frontDeskTicketId: frontDeskTicket.ticket_id,
+                  frontDeskTicketNo: frontDeskTicket.ticket_no,
+                  folioBalanceTry: settledAmountTry,
+                  message:
+                    'EFT/IBAN reference recorded and queued for bank/cashier verification. Stay remains CHECKED_IN and folio balance remains open until verified.',
+                }),
+              );
+              return;
+            }
           } else {
             // Card-based payment (3DS_CREDIT_CARD | CARD_3DS_TOKEN | SAVED_VCC_TOKEN | APPLE_GOOGLE_PAY)
             if (
@@ -6426,6 +6903,10 @@ export function createGuestOwnerSuperAppServer(
         let checkoutTxSummary: {
           remainingBalanceTry: string;
           closedWindowsCount: number;
+          settledWindowIds: string[];
+          untouchedNonGuestWindowIds: string[];
+          eDocumentInvoiceId: string;
+          cashierShiftSessionId: string;
           revokedKeysCount: number;
           hkTaskId: string | null;
           gibOutboxId: string;
@@ -6437,16 +6918,22 @@ export function createGuestOwnerSuperAppServer(
           checkoutTxSummary = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const businessDate = await resolveBusinessDateTx(client, tenantUuid);
 
-            // Resolve all folio windows for this reservation and their exact 120.01.% balances
+            // Resolve all folio windows & per-120.01.% AR sub-account balances for this reservation
             const winBalRes = await client.query<{
               folio_window_id: string;
               window_number: number;
+              window_purpose: string | null;
+              payer_cari_id: string | null;
               seller_vkn_id: string;
+              gl_account_code: string;
               balance_try: string;
             }>(
               `SELECT fw.folio_window_id::text,
                       fw.window_number,
+                      fw.window_purpose,
+                      fw.payer_cari_id::text,
                       fw.seller_vkn_id::text,
+                      COALESCE(le.logo_gl_account_code, '120.01.001') AS gl_account_code,
                       COALESCE(SUM(
                         CASE WHEN le.logo_gl_account_code LIKE '120.01.%'
                              THEN COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0)
@@ -6454,12 +6941,24 @@ export function createGuestOwnerSuperAppServer(
                       ), 0)::numeric(18,2)::text AS balance_try
                  FROM public.folio_window fw
                  LEFT JOIN public.folio_ledger_entry le
-                   ON le.folio_window_id = fw.folio_window_id AND le.tenant_id = fw.tenant_id
+                   ON le.folio_window_id = fw.folio_window_id
+                  AND le.tenant_id = fw.tenant_id
+                  AND le.logo_gl_account_code LIKE '120.01.%'
                 WHERE fw.tenant_id = $1::uuid
                   AND fw.reservation_id = $2::uuid
-                GROUP BY fw.folio_window_id, fw.window_number, fw.seller_vkn_id
-                ORDER BY fw.window_number ASC`,
+                GROUP BY fw.folio_window_id, fw.window_number, fw.window_purpose, fw.payer_cari_id, fw.seller_vkn_id, le.logo_gl_account_code
+                ORDER BY fw.window_number ASC, gl_account_code ASC`,
               [tenantUuid, resolvedRes.reservationId],
+            );
+
+            const guestPayableRows = winBalRes.rows.filter(isGuestPayableWindow);
+            const guestWindowIdList = Array.from(new Set(guestPayableRows.map((r) => r.folio_window_id)));
+            const untouchedNonGuestWindowIds = Array.from(
+              new Set(
+                winBalRes.rows
+                  .filter((r) => !isGuestPayableWindow(r))
+                  .map((r) => r.folio_window_id),
+              ),
             );
 
             const stayLookup = await client.query<{ stay_id: string }>(
@@ -6469,7 +6968,7 @@ export function createGuestOwnerSuperAppServer(
               [tenantUuid, resolvedRes.reservationId],
             );
             const primaryStayId = stayLookup.rows[0]?.stay_id ?? null;
-            const primaryWindow = winBalRes.rows[0];
+            const primaryWindow = guestPayableRows[0] ?? winBalRes.rows[0];
             const fallbackVknRes = !primaryWindow?.seller_vkn_id && !resolvedRes.sellerVknId
               ? await client.query<{ vkn_id: string }>(
                   `SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
@@ -6481,17 +6980,18 @@ export function createGuestOwnerSuperAppServer(
               throw new Error('LEGAL_ENTITY_VKN_NOT_FOUND');
             }
 
-            // 3a. Settle every folio window with positive 120.01.% balance (DEBIT 102.01.001 / CREDIT 120.01.001)
+            // 3a. Settle ONLY guest-payable folio windows with positive 120.01.% balance (per actual 120.01.% GL sub-account!)
             const tenderCode = isEftMethod
               ? 'EFT_IBAN'
               : paymentMethod === 'APPLE_GOOGLE_PAY'
                 ? 'APPLE_PAY'
                 : 'CARD_3DS';
             if (hasPositiveBalance) {
-              for (const w of winBalRes.rows) {
+              for (const w of guestPayableRows) {
                 const wMoney = Money.from(w.balance_try ?? '0.00', 'TRY');
                 if (wMoney.toKurus() <= 0n) continue;
                 const wAmtStr = wMoney.amount.toFixed(2);
+                const arGlAccount = w.gl_account_code.startsWith('120.01.') ? w.gl_account_code : '120.01.001';
                 const payBatchId = randomUUID();
                 const trxCredit = `PAY_${tenderCode}`.slice(0, 24);
                 const trxDebit = `PAY_${tenderCode}_DR`.slice(0, 24);
@@ -6541,7 +7041,7 @@ export function createGuestOwnerSuperAppServer(
                      transaction_group, journal_batch_id, description, reference_no
                    ) VALUES (
                      $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid,
-                     $7::date, 'C', $8, 'SETTLEMENT', '120.01.001',
+                     $7::date, 'C', $8, 'SETTLEMENT', $13,
                      true, $9::numeric(18,2), 0, 0.00,
                      0, 0.00, $9::numeric(18,2),
                      'TRY', $9::numeric(18,2), 1.000000, $10,
@@ -6561,6 +7061,7 @@ export function createGuestOwnerSuperAppServer(
                     refText,
                     payBatchId,
                     settlementDescription,
+                    arGlAccount,
                   ],
                 );
               }
@@ -6610,32 +7111,155 @@ export function createGuestOwnerSuperAppServer(
               }
             }
 
-            // Verify post-settlement 120.01.% Guest Ledger AR balance is strictly 0.00 TRY
-            const postBalRes = await client.query<{ balance_try: string }>(
-              `SELECT COALESCE(SUM(
-                        CASE WHEN le.logo_gl_account_code LIKE '120.01.%'
-                             THEN COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0)
-                             ELSE 0 END
-                      ), 0)::numeric(18,2)::text AS balance_try
-                 FROM public.folio_window fw
-                 LEFT JOIN public.folio_ledger_entry le
-                   ON le.folio_window_id = fw.folio_window_id AND le.tenant_id = fw.tenant_id
-                WHERE fw.tenant_id = $1::uuid AND fw.reservation_id = $2::uuid`,
-              [tenantUuid, resolvedRes.reservationId],
-            );
+            // Verify post-settlement 120.01.% Guest Ledger AR balance across GUEST-PAYABLE windows is strictly 0.00 TRY
+            const postBalRes =
+              guestWindowIdList.length > 0
+                ? await client.query<{ balance_try: string }>(
+                    `SELECT COALESCE(SUM(
+                              CASE WHEN le.logo_gl_account_code LIKE '120.01.%'
+                                   THEN COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0)
+                                   ELSE 0 END
+                            ), 0)::numeric(18,2)::text AS balance_try
+                       FROM public.folio_window fw
+                       LEFT JOIN public.folio_ledger_entry le
+                         ON le.folio_window_id = fw.folio_window_id AND le.tenant_id = fw.tenant_id
+                      WHERE fw.tenant_id = $1::uuid
+                        AND fw.folio_window_id = ANY($2::uuid[])`,
+                    [tenantUuid, guestWindowIdList],
+                  )
+                : { rows: [{ balance_try: '0.00' }] };
             const remainingBalanceTry = Money.from(postBalRes.rows[0]?.balance_try ?? '0.00', 'TRY').amount.toFixed(2);
             if (Money.from(remainingBalanceTry, 'TRY').toKurus() !== 0n) {
               throw new Error(`POST_SETTLEMENT_BALANCE_NOT_ZERO:${remainingBalanceTry}`);
             }
 
-            // 3b. Close all folio windows for this reservation
-            const closedWinRes = await client.query<{ folio_window_id: string }>(
-              `UPDATE public.folio_window
-                  SET window_status = 'CLOSED'
-                WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
-                RETURNING folio_window_id::text`,
-              [tenantUuid, resolvedRes.reservationId],
+            // 3b-i. Insert real public.e_document_invoice row linked to settled guest-payable windows
+            const eDocumentInvoiceId = randomUUID();
+            const invoiceDocNumber = eArchiveDocNo.slice(0, 16);
+            await client.query(
+              `INSERT INTO public.e_document_invoice (
+                 invoice_id, tenant_id, folio_window_id, seller_vkn_id, buyer_cari_id,
+                 gib_ettn_uuid, document_type, gib_invoice_number, fiscal_document_ts,
+                 business_date, earliest_checkout_date, already_sent_to_gib, logo_sync_status
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4::uuid, NULL,
+                 $5::uuid, $6, $7, NOW(),
+                 $8::date, $8::date, false, 'PENDING'
+               )`,
+              [
+                eDocumentInvoiceId,
+                tenantUuid,
+                primaryWindow?.folio_window_id ?? null,
+                sellerVknId,
+                ettnUuid,
+                invoiceProfile,
+                invoiceDocNumber,
+                businessDate,
+              ],
             );
+
+            // 3b-ii. Close ONLY guest-payable folio windows and stamp e_document_invoice_id (never close AGENCY/CORPORATE windows!)
+            const closedWinRes =
+              guestWindowIdList.length > 0
+                ? await client.query<{ folio_window_id: string }>(
+                    `UPDATE public.folio_window
+                        SET window_status = 'CLOSED',
+                            e_document_invoice_id = $3::uuid
+                      WHERE tenant_id = $1::uuid
+                        AND folio_window_id = ANY($2::uuid[])
+                      RETURNING folio_window_id::text`,
+                    [tenantUuid, guestWindowIdList, eDocumentInvoiceId],
+                  )
+                : { rows: [] as Array<{ folio_window_id: string }> };
+
+            // 3b-iii. Attach / credit active online self-service public.cashier_shift_session for this business_date
+            const openShiftRes = await client.query<{ shift_session_id: string }>(
+              `SELECT shift_session_id::text
+                 FROM public.cashier_shift_session
+                WHERE tenant_id = $1::uuid
+                  AND business_date = $2::date
+                  AND shift_status = 'OPEN'
+                ORDER BY opened_at DESC
+                LIMIT 1
+                FOR UPDATE`,
+              [tenantUuid, businessDate],
+            );
+            let cashierShiftSessionId = openShiftRes.rows[0]?.shift_session_id ?? null;
+            if (!cashierShiftSessionId) {
+              const staffLookup = await client.query<{ user_id: string }>(
+                `SELECT user_id::text FROM public.iam_staff_user
+                  WHERE tenant_id = $1::uuid AND is_active = true
+                  ORDER BY privilege_tier DESC LIMIT 1`,
+                [tenantUuid],
+              );
+              let cashierUserId = staffLookup.rows[0]?.user_id ?? null;
+              if (!cashierUserId) {
+                cashierUserId = toDeterministicUuid(`superapp_cashier:${tenantUuid}`, 'online_cashier');
+                await client.query(
+                  `INSERT INTO public.iam_staff_user (
+                     user_id, tenant_id, username, full_name, role_code, department_no, privilege_tier, is_active
+                   ) VALUES (
+                     $1::uuid, $2::uuid, 'superapp_online_cashier', 'Guest SuperApp Online Cashier',
+                     'D02_FRONT_DESK_CASHIER', 2, 20, true
+                   )
+                   ON CONFLICT (tenant_id, username) DO UPDATE SET is_active = true
+                   RETURNING user_id::text`,
+                  [cashierUserId, tenantUuid],
+                );
+              }
+
+              const pcLookup = await client.query<{ profit_center_id: string }>(
+                `SELECT profit_center_id::text FROM public.profit_center_facility
+                  WHERE tenant_id = $1::uuid AND is_active = true
+                  ORDER BY department_no ASC LIMIT 1`,
+                [tenantUuid],
+              );
+              let profitCenterId = pcLookup.rows[0]?.profit_center_id ?? null;
+              if (!profitCenterId) {
+                profitCenterId = toDeterministicUuid(`superapp_pc:${tenantUuid}`, 'SUPERAPP_ONLINE');
+                await client.query(
+                  `INSERT INTO public.profit_center_facility (
+                     profit_center_id, tenant_id, seller_vkn_id, facility_code, facility_name_tr,
+                     department_no, usali_schedule_code, logo_cost_center_code, is_active
+                   ) VALUES (
+                     $1::uuid, $2::uuid, $3::uuid, 'SUPERAPP_ONLINE', 'Guest SuperApp Self-Service Checkout',
+                     2, 'ROOMS', '02.01', true
+                   )
+                   ON CONFLICT (tenant_id, facility_code) DO UPDATE SET is_active = true
+                   RETURNING profit_center_id::text`,
+                  [profitCenterId, tenantUuid, sellerVknId],
+                );
+              }
+
+              cashierShiftSessionId = randomUUID();
+              await client.query(
+                `INSERT INTO public.cashier_shift_session (
+                   shift_session_id, tenant_id, cashier_user_id, profit_center_id,
+                   business_date, opening_float_try, system_expected_cash, system_expected_card,
+                   shift_status, opened_at
+                 ) VALUES (
+                   $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+                   $5::date, 0.00, 0.00, $6::numeric(18,2),
+                   'OPEN', NOW()
+                 )`,
+                [
+                  cashierShiftSessionId,
+                  tenantUuid,
+                  cashierUserId,
+                  profitCenterId,
+                  businessDate,
+                  hasPositiveBalance ? settledAmountTry : '0.00',
+                ],
+              );
+            } else if (hasPositiveBalance) {
+              await client.query(
+                `UPDATE public.cashier_shift_session
+                    SET system_expected_card = COALESCE(system_expected_card, 0.00) + $3::numeric(18,2)
+                  WHERE tenant_id = $1::uuid
+                    AND shift_session_id = $2::uuid`,
+                [tenantUuid, cashierShiftSessionId, settledAmountTry],
+              );
+            }
 
             // 3c. Transition reservation_master & ALL reservation_stay_occupant rows to CHECKED_OUT
             await client.query(
@@ -6723,11 +7347,15 @@ export function createGuestOwnerSuperAppServer(
                 `GIB_CO:${resolvedRes.reservationId}:${ettnUuid}`,
                 JSON.stringify({
                   eventType: invoiceProfile,
+                  e_document_invoice_id: eDocumentInvoiceId,
+                  eDocumentInvoiceId,
+                  cashierShiftSessionId,
+                  settledWindowIds: guestWindowIdList,
                   folioId: primaryWindow?.folio_window_id ?? folioId,
                   reservationId: resolvedRes.reservationId,
                   pnrCode: resolvedRes.pnrCode,
                   ettnUuid,
-                  eArchiveDocNo,
+                  eArchiveDocNo: invoiceDocNumber,
                   settledAmountTry,
                   vposAuthCode,
                   paymentMethod,
@@ -6770,6 +7398,10 @@ export function createGuestOwnerSuperAppServer(
             return {
               remainingBalanceTry,
               closedWindowsCount: closedWinRes.rows.length,
+              settledWindowIds: guestWindowIdList,
+              untouchedNonGuestWindowIds,
+              eDocumentInvoiceId,
+              cashierShiftSessionId,
               revokedKeysCount: revokedKeysRes.rows.length,
               hkTaskId,
               gibOutboxId,
@@ -6828,6 +7460,10 @@ export function createGuestOwnerSuperAppServer(
               paymentMethod,
               vposAuthCode,
               paymentIntentId: checkoutTxSummary.paymentIntentId,
+              eDocumentInvoiceId: checkoutTxSummary.eDocumentInvoiceId,
+              cashierShiftSessionId: checkoutTxSummary.cashierShiftSessionId,
+              settledWindowIds: checkoutTxSummary.settledWindowIds,
+              untouchedNonGuestWindowIds: checkoutTxSummary.untouchedNonGuestWindowIds,
               ettnUuid,
               eArchiveDocNo,
               outboxEventId,
@@ -6849,6 +7485,10 @@ export function createGuestOwnerSuperAppServer(
             paymentMethod,
             vposAuthCode,
             paymentIntentId: checkoutTxSummary.paymentIntentId,
+            eDocumentInvoiceId: checkoutTxSummary.eDocumentInvoiceId,
+            cashierShiftSessionId: checkoutTxSummary.cashierShiftSessionId,
+            settledWindowIds: checkoutTxSummary.settledWindowIds,
+            untouchedNonGuestWindowIds: checkoutTxSummary.untouchedNonGuestWindowIds,
             ...(maskedPan ? { maskedPan } : {}),
             ...(cardBrand ? { cardBrand } : {}),
             ettnUuid,

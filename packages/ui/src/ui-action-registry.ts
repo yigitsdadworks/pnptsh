@@ -63,6 +63,7 @@ export const DEDICATED_CLIENT_UI_ACTIONS: ReadonlySet<string> = new Set([
   'superapp-book-bath',
   'superapp-download-pdf',
   'superapp-express-checkout',
+  'superapp-pay-aidat',
   'superapp-rci-deposit',
   'superapp-revoke-digital-key',
   'tape-pan-next',

@@ -112,6 +112,7 @@ export interface LiveMobileCheckInRecord {
   readonly unitNumber: string;
   bleKeyTokenId: string | null;
   status:
+    | 'PRE_CHECKED_IN_AWAITING_ARRIVAL_DATE'
     | 'PRE_CHECKED_IN_AWAITING_ROOM'
     | 'PENDING_FRONT_DESK_ENCODER'
     | 'CHECKED_IN_BLE_ISSUED'
@@ -912,6 +913,69 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
               </div>
 
               {liveBallotsSubpanelNode}
+
+              {/* General Assembly Arsa Payı & Proxy Voting Ballot Form */}
+              <div class="owner-grid-panel assembly-vote-form-card" data-testid="owner-assembly-vote-card" style="margin-top:1rem;">
+                <div class="panel-header-row">
+                  <span class="tkgm-crest">LAW 634 KMK ART. 31 · ARSA PAYI &amp; PROXY BALLOT</span>
+                  <span class="badge badge-gold">5% (1/20) Proxy Cap Enforced</span>
+                </div>
+                <h4>Cast General Assembly Vote</h4>
+                <form
+                  data-testid="owner-assembly-vote-form"
+                  class="owner-inline-form"
+                  style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0.5rem;margin-top:0.5rem;"
+                >
+                  <input
+                    id="owner-assembly-resolution-id"
+                    name="resolutionId"
+                    type="text"
+                    data-testid="owner-assembly-resolution-id"
+                    value={agendaItems[0]?.agendaCode ?? 'GA-2026-RES-01'}
+                    placeholder="Resolution / Agenda Code"
+                    style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
+                  />
+                  <select
+                    id="owner-assembly-vote-choice"
+                    name="vote"
+                    data-testid="owner-assembly-vote-choice"
+                    style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;"
+                  >
+                    <option value="KABUL">KABUL (Approve)</option>
+                    <option value="RED">RED (Reject)</option>
+                    <option value="CEKIMSER">ÇEKİMSER (Abstain)</option>
+                  </select>
+                  <select
+                    id="owner-assembly-agenda-type"
+                    name="agendaType"
+                    data-testid="owner-assembly-agenda-type"
+                    style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;"
+                  >
+                    <option value="STANDARD">Standard Resolution</option>
+                    <option value="BOARD_DISCHARGE_IBRA">Board Discharge (İbra)</option>
+                    <option value="MANAGER_AUDIT_DISPUTE">Manager Audit Dispute</option>
+                  </select>
+                  <input
+                    id="owner-assembly-proxy-id"
+                    name="proxyRepresentativeId"
+                    type="text"
+                    data-testid="owner-assembly-proxy-id"
+                    value=""
+                    placeholder="Proxy Holder Profile ID (Optional)"
+                    style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
+                  />
+                  <button
+                    type="button"
+                    data-testid="owner-assembly-vote-submit"
+                    data-action="superapp-assembly-vote"
+                    data-owner-id={effectiveOwnerId}
+                    data-arsa-payi={tapuSummary.arsaPayi}
+                    class="btn btn-owner-action"
+                  >
+                    Submit KMK Art. 31 Vote
+                  </button>
+                </form>
+              </div>
             </div>
           </section>
         )}
@@ -1286,6 +1350,51 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     </span>
                   </div>
 
+                  {/* Direct Aidat Payment Form (/api/superapp/pay-aidat -> FIFO Interest-First + Balanced GL) */}
+                  <form
+                    data-testid="owner-pay-aidat-form"
+                    class="owner-inline-form"
+                    style="display:flex;flex-wrap:wrap;gap:0.45rem;align-items:center;margin:0.75rem 0 0.5rem;"
+                  >
+                    <input
+                      id="owner-pay-aidat-amount"
+                      name="amountTry"
+                      type="text"
+                      inputMode="decimal"
+                      data-testid="owner-pay-aidat-amount"
+                      value={aidatLedger.remainingBalanceTry}
+                      placeholder="Amount (TRY)"
+                      style="width:110px;padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
+                    />
+                    <select
+                      id="owner-pay-aidat-method"
+                      name="paymentMethod"
+                      data-testid="owner-pay-aidat-method"
+                      style="padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;"
+                    >
+                      <option value="CARD_3DS">3D-Secure Card</option>
+                      <option value="EFT_IBAN">Bank Transfer / EFT IBAN</option>
+                    </select>
+                    <input
+                      id="owner-pay-aidat-ref"
+                      name="paymentRef"
+                      type="text"
+                      data-testid="owner-pay-aidat-ref"
+                      value=""
+                      placeholder="Card Token or EFT Reference"
+                      style="flex:1;min-width:150px;padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
+                    />
+                    <button
+                      type="button"
+                      data-testid="owner-pay-aidat-submit"
+                      data-action="superapp-pay-aidat"
+                      data-owner-id={effectiveOwnerId}
+                      class="btn btn-owner-action"
+                    >
+                      Pay Aidat Direct (FIFO)
+                    </button>
+                  </form>
+
                   <button
                     type="button"
                     data-action="superapp-aidat-mahsup"
@@ -1365,6 +1474,69 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     </button>
                   </div>
                 </div>
+              </div>
+
+              {/* Card 5: General Assembly Arsa Payı & Proxy Voting Card (/api/superapp/assembly-vote) */}
+              <div class="owner-grid-panel assembly-vote-card" data-testid="owner-portal-assembly-vote-card">
+                <div class="panel-header-row">
+                  <span class="tkgm-crest">LAW 634 KMK ART. 31 · GENERAL ASSEMBLY</span>
+                  <span class="badge badge-gold">1/3 Share &amp; 5% Proxy Cap</span>
+                </div>
+                <h4>General Assembly Arsa Payı &amp; Proxy Voting</h4>
+                <form
+                  data-testid="owner-assembly-vote-form"
+                  class="owner-inline-form"
+                  style="display:flex;flex-direction:column;gap:0.5rem;margin-top:0.5rem;"
+                >
+                  <div style="display:flex;flex-wrap:wrap;gap:0.45rem;">
+                    <input
+                      name="resolutionId"
+                      type="text"
+                      data-testid="owner-assembly-resolution-id"
+                      value={agendaItems[0]?.agendaCode ?? 'GA-2026-RES-01'}
+                      placeholder="Resolution / Agenda Code"
+                      style="flex:1;min-width:140px;padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
+                    />
+                    <select
+                      name="vote"
+                      data-testid="owner-assembly-vote-choice"
+                      style="padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;"
+                    >
+                      <option value="KABUL">KABUL (Approve)</option>
+                      <option value="RED">RED (Reject)</option>
+                      <option value="CEKIMSER">ÇEKİMSER (Abstain)</option>
+                    </select>
+                  </div>
+                  <div style="display:flex;flex-wrap:wrap;gap:0.45rem;">
+                    <select
+                      name="agendaType"
+                      data-testid="owner-assembly-agenda-type"
+                      style="flex:1;min-width:140px;padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;"
+                    >
+                      <option value="STANDARD">Standard Resolution</option>
+                      <option value="BOARD_DISCHARGE_IBRA">Board Discharge (İbra)</option>
+                      <option value="MANAGER_AUDIT_DISPUTE">Manager Audit Dispute</option>
+                    </select>
+                    <input
+                      name="proxyRepresentativeId"
+                      type="text"
+                      data-testid="owner-assembly-proxy-id"
+                      value=""
+                      placeholder="Proxy Holder Profile ID (Optional)"
+                      style="flex:1;min-width:160px;padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="owner-assembly-vote-submit"
+                    data-action="superapp-assembly-vote"
+                    data-owner-id={effectiveOwnerId}
+                    data-arsa-payi={tapuSummary.arsaPayi}
+                    class="btn btn-owner-action"
+                  >
+                    Submit KMK Art. 31 Vote
+                  </button>
+                </form>
               </div>
             </div>
           </section>

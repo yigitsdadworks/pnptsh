@@ -3535,6 +3535,13 @@ export function getHospitalityInteractiveClientScript(
             toast('Express Checkout Failed', (rData && (rData.message || rData.error)) || 'Payment settlement failed.', 'error');
             return;
           }
+          if (res.status === 202 || rData.status === 'PENDING_BANK_VERIFICATION') {
+            var pendingBal = rData.folioBalanceTry || '0.00';
+            var pendingTkt = rData.frontDeskTicketNo || rData.frontDeskTicketId || 'FD-VERIFY';
+            checkoutBtn.textContent = 'Pending Bank Verification (' + pendingTkt + ')';
+            toast('EFT / IBAN Pending Bank Verification', 'Reference recorded (' + pendingBal + ' TRY). Front Desk notified (' + pendingTkt + '). Stay remains CHECKED_IN until bank confirmation.', 'info');
+            return;
+          }
           var remBal = (rData.data && rData.data.remainingFolioBalanceTry) || rData.remainingFolioBalanceTry || '0.00';
           var docNo = (rData.data && rData.data.eArchiveDocNo) || rData.eArchiveDocNo || (rData.checkout && rData.checkout.eArchiveDocNo) || 'GIB-EARSHIV';
           var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');
@@ -3688,25 +3695,70 @@ export function getHospitalityInteractiveClientScript(
       return;
     }
 
+    // 6b. SuperApp Direct Aidat Payment (:4103 -> POST /api/superapp/pay-aidat)
+    var payAidatBtn = target.closest('[data-action="superapp-pay-aidat"]');
+    if (payAidatBtn) {
+      ev.preventDefault();
+      var pads = payAidatBtn.dataset || {};
+      var payAidatForm = payAidatBtn.closest('form');
+      var amtInput = payAidatForm ? payAidatForm.querySelector('[name="amountTry"]') : document.querySelector('#owner-pay-aidat-amount');
+      var methodInput = payAidatForm ? payAidatForm.querySelector('[name="paymentMethod"]') : document.querySelector('#owner-pay-aidat-method');
+      var refInput = payAidatForm ? payAidatForm.querySelector('[name="paymentRef"]') : document.querySelector('#owner-pay-aidat-ref');
+      var payAidatPayload = {
+        ownerId: pads.ownerId || '',
+        amountTry: (amtInput && amtInput.value ? String(amtInput.value).trim() : '') || pads.amountTry || '',
+        paymentMethod: (methodInput && methodInput.value ? String(methodInput.value).trim() : '') || 'CARD_3DS',
+        paymentRef: (refInput && refInput.value ? String(refInput.value).trim() : '') || undefined
+      };
+      postJson('/api/superapp/pay-aidat', payAidatPayload).then(function(res) {
+        var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          toast('Direct Aidat Payment Failed', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
+          return;
+        }
+        var remAidat = rData.remainingAidatBalanceTry || '0.00';
+        var remEl = document.querySelector('[data-testid="aidat-remaining-balance"]');
+        if (remEl) {
+          remEl.textContent = remAidat + ' TRY';
+        }
+        payAidatBtn.textContent = 'Aidat Paid (Remaining: ' + remAidat + ' TRY)';
+        toast('Direct Aidat Payment Settled (FIFO)', 'Allocated delay interest first & posted balanced HOA GL journal (Remaining: ' + remAidat + ' TRY).', 'success');
+        refreshLiveStateInDom();
+      });
+      return;
+    }
+
     // 7. SuperApp Assembly Vote (:4103)
     var voteBtn = target.closest('[data-action="superapp-assembly-vote"]');
     if (voteBtn) {
       ev.preventDefault();
       var vds = voteBtn.dataset || {};
-      postJson('/api/superapp/assembly-vote', {
-        resolutionId: vds.resolutionId || vds.resolution || '',
+      var voteForm = voteBtn.closest('form');
+      var resInput = voteForm ? voteForm.querySelector('[name="resolutionId"]') : null;
+      var voteInput = voteForm ? voteForm.querySelector('[name="vote"]') : null;
+      var agendaInput = voteForm ? voteForm.querySelector('[name="agendaType"]') : null;
+      var proxyInput = voteForm ? voteForm.querySelector('[name="proxyRepresentativeId"]') : null;
+      var resolvedVoteChoice = (voteInput && voteInput.value ? String(voteInput.value).trim() : '') || vds.vote || 'KABUL';
+      var resolvedProxyId = (proxyInput && proxyInput.value ? String(proxyInput.value).trim() : '') || vds.proxyRepresentativeId || '';
+      var votePayload = {
+        resolutionId: (resInput && resInput.value ? String(resInput.value).trim() : '') || vds.resolutionId || vds.resolution || 'GA-2026-RES-01',
         voterOwnerId: vds.ownerId || '',
-        vote: vds.vote || 'KABUL',
+        vote: resolvedVoteChoice,
         arsaPayi: vds.arsaPayi || '1/24',
-        agendaType: vds.agendaType || 'STANDARD'
-      }).then(function(res) {
+        agendaType: (agendaInput && agendaInput.value ? String(agendaInput.value).trim() : '') || vds.agendaType || 'STANDARD'
+      };
+      if (resolvedProxyId) {
+        votePayload.proxyRepresentativeId = resolvedProxyId;
+      }
+      postJson('/api/superapp/assembly-vote', votePayload).then(function(res) {
         var rData = (res && res.data) || {};
         if (!res || !res.ok || rData.ok === false) {
           toast('General Assembly Vote Rejected', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
           return;
         }
-        voteBtn.textContent = 'Vote Recorded (' + (vds.vote || 'KABUL') + ')';
+        voteBtn.textContent = 'Vote Recorded (' + resolvedVoteChoice + ')';
         toast('General Assembly Vote Recorded (KMK Art. 31 Verified)', 'Dual-majority (Headcount and Land Share) cryptographic ballot processed.', 'success');
+        refreshLiveStateInDom();
       });
       return;
     }

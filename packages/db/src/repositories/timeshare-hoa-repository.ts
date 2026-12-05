@@ -1958,15 +1958,18 @@ export class TimeshareHoaRepository {
     params: {
       tsContractId: string;
       fiscalYear: number;
-      grossRoomRevenueTry: string | number;
+      grossRoomRevenueTry?: string | number;
       otaAgencyCommTry?: string | number;
       hkTurnoverFeeTry?: string | number;
       operatorMgmtShareTry?: string | number;
       offsetAmountTry?: string | number;
       paymentDate?: string;
+      settleUnsettledPayoutsOnly?: boolean;
     },
   ): Promise<{
-    payoutId: string;
+    payoutId: string | null;
+    settledPayoutIds: string[];
+    alreadySettled: boolean;
     tsContractId: string;
     ownerProfileId: string;
     grossRoomRevenueTry: string;
@@ -1976,6 +1979,207 @@ export class TimeshareHoaRepository {
     netBankPayoutTry: string;
     aidatPaymentResult: PostAidatPartialPaymentResult | null;
   }> {
+    if (params.settleUnsettledPayoutsOnly || params.grossRoomRevenueTry === undefined) {
+      // Process ONLY UNSETTLED rental_pool_consignment_payout rows for this contract (idempotent on replay, zero double-count!)
+      const pendingBatch = await this.driver.withTenantTransaction(tenantId, async (client) => {
+        const cRes = await client.query<{ buyer_profile_id: string }>(
+          `SELECT buyer_profile_id::text FROM public.timeshare_deed_contract
+            WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid`,
+          [tenantId, params.tsContractId],
+        );
+        const ownerProfileId = cRes.rows[0]?.buyer_profile_id;
+        if (!ownerProfileId) {
+          throw new TimeshareConflictError(
+            'CONTRACT_NOT_FOUND',
+            `Contract ${params.tsContractId} not found.`,
+            404,
+          );
+        }
+
+        const unsettledRes = await client.query<{
+          payout_id: string;
+          gross_room_revenue_try: string;
+          ota_agency_comm_try: string;
+          hk_turnover_fee_try: string;
+          operator_mgmt_share_try: string;
+          net_distributable_try: string;
+        }>(
+          `SELECT payout_id::text,
+                  gross_room_revenue_try::text,
+                  ota_agency_comm_try::text,
+                  hk_turnover_fee_try::text,
+                  operator_mgmt_share_try::text,
+                  net_distributable_try::text
+             FROM public.rental_pool_consignment_payout
+            WHERE tenant_id = $1::uuid
+              AND ts_contract_id = $2::uuid
+              AND mahsup_settlement_status = 'UNSETTLED'
+            ORDER BY fiscal_year ASC, payout_id ASC
+            FOR UPDATE`,
+          [tenantId, params.tsContractId],
+        );
+
+        const openInstRes = await client.query<{
+          due_date: string;
+          principal_amount_try: string;
+          paid_principal_try: string;
+          simple_delay_comp_try: string;
+          paid_delay_comp_try: string;
+        }>(
+          `SELECT TO_CHAR(due_date, 'YYYY-MM-DD') AS due_date,
+                  principal_amount_try::text,
+                  paid_principal_try::text,
+                  simple_delay_comp_try::text,
+                  COALESCE(paid_delay_comp_try, 0.00)::text AS paid_delay_comp_try
+             FROM public.hoa_aidat_installment_accrual
+            WHERE tenant_id = $1::uuid
+              AND ts_contract_id = $2::uuid
+              AND accrual_status <> 'SETTLED'`,
+          [tenantId, params.tsContractId],
+        );
+
+        const bdRes = await client.query<{ bd: string }>(
+          `SELECT TO_CHAR(COALESCE(current_business_date, CURRENT_DATE), 'YYYY-MM-DD') AS bd
+             FROM public.resort_tenant_campus
+            WHERE tenant_id = $1::uuid`,
+          [tenantId],
+        );
+        const effPaymentDate =
+          params.paymentDate && /^\d{4}-\d{2}-\d{2}$/.test(params.paymentDate)
+            ? params.paymentDate
+            : (bdRes.rows[0]?.bd ?? new Date().toISOString().slice(0, 10));
+
+        let totalOpenAidatDueKurus = 0n;
+        for (const row of openInstRes.rows) {
+          const pK = parseKurus(row.principal_amount_try);
+          const ppK = parseKurus(row.paid_principal_try);
+          const unpaidP = pK > ppK ? pK - ppK : 0n;
+          const existingD = parseKurus(row.simple_delay_comp_try);
+          const paidD = parseKurus(row.paid_delay_comp_try);
+          const { delayKurus } = computeKmkArt20DelayKurus(unpaidP, row.due_date, effPaymentDate);
+          const effD = delayKurus > existingD ? delayKurus : existingD;
+          const unpaidD = effD > paidD ? effD - paidD : 0n;
+          totalOpenAidatDueKurus += unpaidP + unpaidD;
+        }
+
+        return {
+          ownerProfileId,
+          rows: unsettledRes.rows,
+          totalOpenAidatDueKurus,
+        };
+      });
+
+      if (pendingBatch.rows.length === 0) {
+        return {
+          payoutId: null,
+          settledPayoutIds: [],
+          alreadySettled: true,
+          tsContractId: params.tsContractId,
+          ownerProfileId: pendingBatch.ownerProfileId,
+          grossRoomRevenueTry: '0.00',
+          netDistributableTry: '0.00',
+          aidatMahsupOffsetTry: '0.00',
+          gvkStopajAmountTry: '0.00',
+          netBankPayoutTry: '0.00',
+          aidatPaymentResult: null,
+        };
+      }
+
+      let totalGrossKurus = 0n;
+      let totalNetDistKurus = 0n;
+      for (const r of pendingBatch.rows) {
+        const g = parseKurus(r.gross_room_revenue_try);
+        const ota = parseKurus(r.ota_agency_comm_try);
+        const hk = parseKurus(r.hk_turnover_fee_try);
+        const mgmt = parseKurus(r.operator_mgmt_share_try);
+        const storedNet = parseKurus(r.net_distributable_try);
+        const computedNet = g > ota + hk + mgmt ? g - ota - hk - mgmt : 0n;
+        totalGrossKurus += g;
+        totalNetDistKurus += storedNet > 0n ? storedNet : computedNet;
+      }
+
+      // GVK Art. 94 20% Stopaj on net distributable rental share
+      const stopajKurus = BigInt(
+        new Decimal(totalNetDistKurus.toString())
+          .times('0.20')
+          .toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
+          .toFixed(0),
+      );
+      const afterStopajKurus =
+        totalNetDistKurus > stopajKurus ? totalNetDistKurus - stopajKurus : 0n;
+
+      // Apply FIFO payment strictly to existing unpaid hoa_aidat_installment_accrual rows (capped at exact open Aidat due so net bank payout is not booked as advance credit!)
+      let aidatPaymentResult: PostAidatPartialPaymentResult | null = null;
+      const requestedOffsetKurus =
+        params.offsetAmountTry !== undefined
+          ? parseKurus(params.offsetAmountTry)
+          : afterStopajKurus;
+      const cappedByAvailable =
+        requestedOffsetKurus > afterStopajKurus ? afterStopajKurus : requestedOffsetKurus;
+      const effectiveOffsetKurus =
+        cappedByAvailable > pendingBatch.totalOpenAidatDueKurus
+          ? pendingBatch.totalOpenAidatDueKurus
+          : cappedByAvailable;
+
+      if (effectiveOffsetKurus > 0n) {
+        aidatPaymentResult = await this.postAidatPartialPaymentFifo(tenantId, {
+          tsContractId: params.tsContractId,
+          paidAmountTry: formatKurus(effectiveOffsetKurus),
+          paymentMethod: 'RENTAL_POOL_MAHSUP',
+          ...(params.paymentDate ? { paymentDate: params.paymentDate } : {}),
+          paymentRef: `MAHSUP-${params.fiscalYear}-${params.tsContractId.slice(0, 8).toUpperCase()}`,
+        });
+      }
+
+      const actualAppliedOffsetKurus = aidatPaymentResult
+        ? parseKurus(aidatPaymentResult.allocatedDelayCompTry) +
+          parseKurus(aidatPaymentResult.allocatedPrincipalTry)
+        : 0n;
+      const netBankPayoutKurus =
+        afterStopajKurus > actualAppliedOffsetKurus
+          ? afterStopajKurus - actualAppliedOffsetKurus
+          : 0n;
+
+      const settledPayoutIds = pendingBatch.rows.map((r) => r.payout_id);
+      const primaryPayoutId = settledPayoutIds[0]!;
+
+      await this.driver.withTenantTransaction(tenantId, async (client) => {
+        // Mark all processed unsettled payouts as SETTLED so replays never double-count
+        await client.query(
+          `UPDATE public.rental_pool_consignment_payout
+              SET mahsup_settlement_status = 'SETTLED',
+                  mahsup_settled_at = NOW(),
+                  aidat_mahsup_offset_try = CASE WHEN payout_id = $3::uuid THEN $4::numeric ELSE 0.00 END,
+                  gvk_stopaj_amount_try = CASE WHEN payout_id = $3::uuid THEN $5::numeric ELSE 0.00 END,
+                  net_bank_payout_try = CASE WHEN payout_id = $3::uuid THEN $6::numeric ELSE 0.00 END
+            WHERE tenant_id = $1::uuid
+              AND payout_id = ANY($2::uuid[])`,
+          [
+            tenantId,
+            settledPayoutIds,
+            primaryPayoutId,
+            formatKurus(actualAppliedOffsetKurus),
+            formatKurus(stopajKurus),
+            formatKurus(netBankPayoutKurus),
+          ],
+        );
+      });
+
+      return {
+        payoutId: primaryPayoutId,
+        settledPayoutIds,
+        alreadySettled: false,
+        tsContractId: params.tsContractId,
+        ownerProfileId: pendingBatch.ownerProfileId,
+        grossRoomRevenueTry: formatKurus(totalGrossKurus),
+        netDistributableTry: formatKurus(totalNetDistKurus),
+        aidatMahsupOffsetTry: formatKurus(actualAppliedOffsetKurus),
+        gvkStopajAmountTry: formatKurus(stopajKurus),
+        netBankPayoutTry: formatKurus(netBankPayoutKurus),
+        aidatPaymentResult,
+      };
+    }
+
     const grossKurus = parseKurus(params.grossRoomRevenueTry);
     const otaKurus = parseKurus(params.otaAgencyCommTry ?? '0.00');
     const hkKurus = parseKurus(params.hkTurnoverFeeTry ?? '0.00');
@@ -2052,14 +2256,14 @@ export class TimeshareHoaRepository {
            gross_room_revenue_try, ota_agency_comm_try, hk_turnover_fee_try,
            operator_mgmt_share_try, net_distributable_try, aidat_mahsup_offset_try,
            gvk_stopaj_rate_pct, gvk_stopaj_amount_try, kdv2_reverse_charge_try,
-           net_bank_payout_try
+           net_bank_payout_try, mahsup_settlement_status, mahsup_settled_at
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4,
            true, 'KDVK_17_4D_EXEMPT_STOPAJ_ONLY',
            $5::numeric, $6::numeric, $7::numeric,
            $8::numeric, $9::numeric, $10::numeric,
            20.00, $11::numeric, 0.00,
-           $12::numeric
+           $12::numeric, 'SETTLED', NOW()
          ) RETURNING payout_id::text`,
         [
           tenantId,
@@ -2081,6 +2285,8 @@ export class TimeshareHoaRepository {
 
     return {
       payoutId: payoutRow.payoutId,
+      settledPayoutIds: [payoutRow.payoutId],
+      alreadySettled: false,
       tsContractId: params.tsContractId,
       ownerProfileId: payoutRow.ownerProfileId,
       grossRoomRevenueTry: formatKurus(grossKurus),

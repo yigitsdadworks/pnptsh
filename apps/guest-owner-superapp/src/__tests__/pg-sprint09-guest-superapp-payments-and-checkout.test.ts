@@ -536,8 +536,50 @@ describe('Sprint 09 — Guest SuperApp Express Checkout, Payment Intents, Mobile
     });
     expect(intentState).toBe('SETTLED');
 
-    // 4f. EFT_IBAN_REF Express Checkout on room 205 (420.00 TRY -> 0.00 TRY, no 400!)
+    // 4f. EFT_IBAN_REF Express Checkout on room 205 (Wave-2 Sprint 03: unverified EFT returns 202 PENDING_BANK_VERIFICATION, then settles after HMAC bank webhook!)
     const cookie205 = await guestLogin(pnr205, 'Acar');
+    const pending205Res = await fetch(`${superAppBaseUrl}/api/superapp/express-checkout`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: cookie205 },
+      body: JSON.stringify({
+        paymentMethod: 'EFT_IBAN_REF',
+        ibanReference: 'TR330006100519786457841326',
+      }),
+    });
+    const pending205Text = await pending205Res.text();
+    expect(pending205Res.status, pending205Text).toBe(202);
+    const pending205Json = JSON.parse(pending205Text) as {
+      ok: boolean;
+      status: string;
+      paymentIntentId: string;
+      frontDeskTicketId: string;
+    };
+    expect(pending205Json.status).toBe('PENDING_BANK_VERIFICATION');
+    expect(pending205Json.paymentIntentId).toBeTruthy();
+    expect(pending205Json.frontDeskTicketId).toBeTruthy();
+    expect(await folioRepo.getReservationBalanceTry(tenantKey, res205Id)).toBe('420.00');
+
+    // Verify EFT via HMAC bank webhook -> BANK_CONFIRMED
+    const eftBankRef = 'EFT-BANK-CONF-205';
+    const eftSig = crypto
+      .createHmac('sha256', webhookHmacSecret)
+      .update(`${pending205Json.paymentIntentId}:BANK_CONFIRMED:${eftBankRef}`)
+      .digest('hex');
+    const eftHookRes = await fetch(`${superAppBaseUrl}/api/superapp/payments/intents/webhook`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-payment-webhook-signature': eftSig,
+      },
+      body: JSON.stringify({
+        paymentIntentId: pending205Json.paymentIntentId,
+        status: 'BANK_CONFIRMED',
+        bankRrnAuthCode: eftBankRef,
+      }),
+    });
+    expect(eftHookRes.status).toBe(200);
+
+    // Now Express Checkout with verified EFT succeeds & settles 420.00 -> 0.00
     const co205Res = await fetch(`${superAppBaseUrl}/api/superapp/express-checkout`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: cookie205 },
