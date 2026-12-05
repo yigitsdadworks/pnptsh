@@ -317,13 +317,13 @@ describe('Sprint 07 — Live PostgreSQL 17.11 Thermal Spa 25m Buffer GiST, Thera
       }),
     ).rejects.toMatchObject({ code: 'THERAPIST_FATIGUE_LIMIT_EXCEEDED' });
 
-    // 3. Off-shift check: 06:00-07:00 is before 08:00 shift_start_time
+    // 3. Off-shift check: 06:00-07:00 TRT (+03:00) is before 08:00 shift_start_time
     await expect(
       spaRepo.bookSpaAppointmentAtomic(tenantId, {
         guestProfileId: guestDomesticId,
         cabinId: cabinThermalBId,
         therapistUserId: therapistFemaleId,
-        appointmentStartTs: `${businessDate}T06:00:00.000Z`,
+        appointmentStartTs: `${businessDate}T06:00:00+03:00`,
         durationMinutes: 60,
         postToFolio: false,
       }),

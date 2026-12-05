@@ -128,6 +128,14 @@ export interface HandlerVerificationResult {
   readonly missing: readonly string[];
 }
 
+// Helper: resolve raw tenant key or UUID into canonical PostgreSQL UUID
+const PG_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function resolvePgTenantUuid(tenantId: string): string {
+  const trimmed = (tenantId ?? '').trim();
+  if (PG_UUID_REGEX.test(trimmed)) return trimmed;
+  return toDeterministicUuid('tenant', trimmed || 'DEFAULT');
+}
+
 // Helper: safely construct Money without raw float coercion
 function safeMoney(val: unknown, currency = 'TRY'): Money {
   if (val instanceof Money) return val;
@@ -3021,14 +3029,28 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       });
     },
 
-    retryFailedOutboxVoucher: (input, ctx) => {
-      const rawExtRef = (input['panopteshExtRefUid'] as string) ?? randomUUID();
+    retryFailedOutboxVoucher: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const pgTenantUuid = resolvePgTenantUuid(tenantId);
+      const hubRepo = new ExternalIntegrationHubRepository(getSharedPostgresPoolDriver());
+      const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+      const rawOutboxId = typeof input['outboxId'] === 'string' ? input['outboxId'].trim() : '';
+      const rawExtRef =
+        (typeof input['panopteshExtRefUid'] === 'string' && input['panopteshExtRefUid'].trim()) ||
+        (typeof input['idempotencyKey'] === 'string' && input['idempotencyKey'].trim()) ||
+        (rawOutboxId || randomUUID());
       const rawAuxil = (input['auxilCode'] as string) ?? 'HOTEL_VUK';
       const existingRef = parseInt(String(input['existingLogicalRef'] ?? 0), 10) || 0;
+      const voucherType = (input['voucherType'] as 'SALES_INVOICE' | 'GL_VOUCHER') ?? 'SALES_INVOICE';
+      const targetSystem =
+        typeof input['targetSystem'] === 'string' && input['targetSystem'].trim()
+          ? input['targetSystem'].trim().toUpperCase().slice(0, 24)
+          : 'LOGO_REST';
 
       const dispatchResult = buildLogoRestPayloadAndDeduplicate(
         {
-          voucherType: (input['voucherType'] as 'SALES_INVOICE' | 'GL_VOUCHER') ?? 'SALES_INVOICE',
+          voucherType,
           panopteshExtRefUid: rawExtRef,
           auxilCode: rawAuxil,
           date: new Date(new Date().toISOString().slice(0, 10)),
@@ -3037,7 +3059,89 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         existingRef > 0 ? existingRef : undefined,
       );
 
+      let persistedRow: {
+        readonly outbox_id: string;
+        readonly target_system: string;
+        readonly idempotency_key: string;
+        readonly delivery_status: string;
+        readonly retry_count: number;
+      };
+
+      if (rawOutboxId && UUID_RE.test(rawOutboxId)) {
+        const requeued = await hubRepo.requeueOutboxItem(pgTenantUuid, rawOutboxId);
+        persistedRow = {
+          outbox_id: requeued.outbox_id,
+          target_system: requeued.target_system,
+          idempotency_key: requeued.idempotency_key,
+          delivery_status: requeued.delivery_status,
+          retry_count: requeued.retry_count,
+        };
+      } else {
+        persistedRow = await getSharedPostgresPoolDriver().withTenantTransaction(pgTenantUuid, async (client) => {
+          const existing = await client.query<{
+            outbox_id: string;
+            target_system: string;
+            idempotency_key: string;
+            delivery_status: string;
+            retry_count: number;
+          }>(
+            `UPDATE public.integration_transactional_outbox
+                SET delivery_status = 'PENDING',
+                    retry_count = 0,
+                    next_retry_at = NOW(),
+                    last_error_detail = NULL
+              WHERE tenant_id = $1::uuid
+                AND idempotency_key = $2
+              RETURNING outbox_id::text, target_system, idempotency_key, delivery_status, retry_count`,
+            [pgTenantUuid, rawExtRef],
+          );
+          if (existing.rows[0]) {
+            return existing.rows[0];
+          }
+
+          const newOutboxId = randomUUID();
+          const inserted = await client.query<{
+            outbox_id: string;
+            target_system: string;
+            idempotency_key: string;
+            delivery_status: string;
+            retry_count: number;
+          }>(
+            `INSERT INTO public.integration_transactional_outbox (
+               outbox_id, tenant_id, target_system, idempotency_key, payload_jsonb, delivery_status, retry_count, next_retry_at
+             ) VALUES (
+               $1::uuid, $2::uuid, $3, $4, $5::jsonb, 'PENDING', 0, NOW()
+             )
+             ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET
+               delivery_status = 'PENDING',
+               retry_count = 0,
+               next_retry_at = NOW(),
+               last_error_detail = NULL
+             RETURNING outbox_id::text, target_system, idempotency_key, delivery_status, retry_count`,
+            [
+              newOutboxId,
+              pgTenantUuid,
+              targetSystem,
+              rawExtRef,
+              JSON.stringify({
+                voucherType,
+                docNumber: dispatchResult.docNumber,
+                auxilCode: sanitizeLogoAuxilCode(rawAuxil),
+                normalizedDocNumber32Hex: normalizePanopteshDocNumber(rawExtRef),
+                requeuedAt: new Date().toISOString(),
+              }),
+            ],
+          );
+          return inserted.rows[0]!;
+        });
+      }
+
       const domainResult = {
+        outboxId: persistedRow.outbox_id,
+        targetSystem: persistedRow.target_system,
+        idempotencyKey: persistedRow.idempotency_key,
+        deliveryStatus: persistedRow.delivery_status,
+        retryCount: persistedRow.retry_count,
         docNumber: dispatchResult.docNumber,
         status: dispatchResult.status,
         internalReference: dispatchResult.internalReference,
@@ -3048,6 +3152,8 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       };
 
       return baseEnvelope(ctx, input, domainResult, {
+        outboxId: persistedRow.outbox_id,
+        deliveryStatus: persistedRow.delivery_status,
         docNumber: dispatchResult.docNumber,
         status: dispatchResult.status,
         isPeriodLocked: dispatchResult.isPeriodLocked,
@@ -4199,84 +4305,413 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   },
 
   // ---------------------------------------------------------------------------
-  // 23. aileBanyosuTurnaround (SPA-05)
+  // 23. aileBanyosuTurnaround (SPA-05) — Real PostgreSQL Thermal Bath Turnaround
   // ---------------------------------------------------------------------------
   aileBanyosuTurnaround: {
-    getTurnaroundSchedule: (input, ctx) => {
-      const suites: Array<Record<string, unknown>> = [];
+    getTurnaroundSchedule: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const pgTenantUuid = resolvePgTenantUuid(tenantId);
+      const includeAllCabins = Boolean(input['includeAllCabins'] ?? false);
+
+      const rows = await getSharedPostgresPoolDriver().withTenantTransaction(pgTenantUuid, async (client) => {
+        const res = await client.query<{
+          cabin_id: string;
+          cabin_code: string;
+          is_private_family_bath: boolean;
+          aile_banyosu_state: string;
+          pull_cord_tested_ok: boolean;
+          drain_started_at: string | null;
+          refill_completed_at: string | null;
+          sanitization_task_id: string | null;
+          spa_booking_id: string | null;
+          task_status: string | null;
+          window_start_ts: string | null;
+          window_end_ts: string | null;
+          buffer_minutes: number | null;
+          completed_at: string | null;
+        }>(
+          `SELECT c.cabin_id::text,
+                  c.cabin_code,
+                  c.is_private_family_bath,
+                  c.aile_banyosu_state,
+                  c.pull_cord_tested_ok,
+                  c.drain_started_at::text,
+                  c.refill_completed_at::text,
+                  t.sanitization_task_id::text,
+                  t.spa_booking_id::text,
+                  t.task_status,
+                  t.window_start_ts::text,
+                  t.window_end_ts::text,
+                  t.buffer_minutes::int,
+                  t.completed_at::text
+             FROM public.spa_cabin_resource c
+             LEFT JOIN LATERAL (
+               SELECT st.sanitization_task_id, st.spa_booking_id, st.task_status,
+                      st.window_start_ts, st.window_end_ts, st.buffer_minutes, st.completed_at
+                 FROM public.spa_cabin_sanitization_task st
+                WHERE st.tenant_id = c.tenant_id
+                  AND st.cabin_id = c.cabin_id
+                ORDER BY CASE WHEN st.task_status = 'PENDING_SANITIZATION' THEN 0 ELSE 1 END,
+                         st.created_at DESC
+                LIMIT 1
+             ) t ON true
+            WHERE c.tenant_id = $1::uuid
+              AND ($2::boolean OR c.is_private_family_bath = true)
+            ORDER BY c.cabin_code ASC`,
+          [pgTenantUuid, includeAllCabins],
+        );
+        return res.rows;
+      });
+
+      const suites = rows.map((r) => ({
+        cabinId: r.cabin_id,
+        suiteId: r.cabin_id,
+        cabinCode: r.cabin_code,
+        isPrivateFamilyBath: r.is_private_family_bath,
+        turnaroundStatus: r.aile_banyosu_state,
+        pullCordTestedOk: r.pull_cord_tested_ok,
+        drainStartedAt: r.drain_started_at,
+        refillCompletedAt: r.refill_completed_at,
+        sanitizationTaskId: r.sanitization_task_id,
+        spaBookingId: r.spa_booking_id,
+        sanitizationTaskStatus: r.task_status,
+        sanitizationWindowStartTs: r.window_start_ts,
+        sanitizationWindowEndTs: r.window_end_ts,
+        bufferMinutes: r.buffer_minutes ?? 25,
+        sanitizationCompletedAt: r.completed_at,
+      }));
+
+      const pendingSanitizationCount = suites.filter(
+        (s) => s.sanitizationTaskStatus === 'PENDING_SANITIZATION' || s.turnaroundStatus === 'DRAINING_SANITIZING',
+      ).length;
 
       const domainResult = {
-        totalFamilyBathsCount: 24,
+        totalFamilyBathsCount: suites.length,
+        pendingSanitizationCount,
         suites,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
         suites,
-        totalFamilyBathsCount: 24,
+        totalFamilyBathsCount: suites.length,
+        pendingSanitizationCount,
       });
     },
 
-    completeBathCleaningTurnaround: (input, ctx) => {
-      const suiteId = (input['suiteId'] as string) ?? 'SPA-AILE-BANYOSU-1';
-      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
+    completeBathCleaningTurnaround: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const pgTenantUuid = resolvePgTenantUuid(tenantId);
+      const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-      const db = getStatefulResortDatabase(tenantId);
-      const existingSuite = db.aileBanyosuSuites.get(suiteId);
-      const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? ((existingSuite as any)?.status ?? (existingSuite as any)?.turnaroundStatus ?? existingSuite?.state) ?? 'DISINFECTION_IN_PROGRESS';
-      const toState = (input['targetStatus'] as string) ?? 'GEOTHERMAL_REFILLING';
+      const rawCabinRef = String(input['cabinId'] ?? input['suiteId'] ?? input['cabinCode'] ?? '').trim();
+      if (!rawCabinRef) {
+        throw new Error('VALIDATION_ERROR: cabinId, suiteId, or cabinCode is strictly required.');
+      }
 
-      assertValidTransition('thermal_spa_turnaround', fromState, toState);
+      const rawTargetState = typeof input['targetStatus'] === 'string' && input['targetStatus'].trim()
+        ? input['targetStatus'].trim().toUpperCase()
+        : 'READY_INSPECTED';
+      const normalizedDbState =
+        rawTargetState === 'INSPECTED_READY' || rawTargetState === 'READY_INSPECTED'
+          ? 'READY_INSPECTED'
+          : rawTargetState.slice(0, 32);
+
+      const pullCordTestedOk =
+        input['pullCordTestedOk'] !== undefined ? Boolean(input['pullCordTestedOk']) : null;
+      const explicitTaskId =
+        typeof input['sanitizationTaskId'] === 'string' && UUID_RE.test(input['sanitizationTaskId'].trim())
+          ? input['sanitizationTaskId'].trim()
+          : null;
+      const explicitBookingId =
+        typeof input['spaBookingId'] === 'string' && UUID_RE.test(input['spaBookingId'].trim())
+          ? input['spaBookingId'].trim()
+          : null;
+
+      const pgRes = await getSharedPostgresPoolDriver().withTenantTransaction(pgTenantUuid, async (client) => {
+        const isUuid = UUID_RE.test(rawCabinRef);
+        const cabinLookup = await client.query<{
+          cabin_id: string;
+          cabin_code: string;
+          aile_banyosu_state: string;
+          pull_cord_tested_ok: boolean;
+        }>(
+          `SELECT cabin_id::text, cabin_code, aile_banyosu_state, pull_cord_tested_ok
+             FROM public.spa_cabin_resource
+            WHERE tenant_id = $1::uuid
+              AND ${isUuid ? 'cabin_id = $2::uuid' : 'UPPER(cabin_code) = UPPER($2)'}
+            LIMIT 1
+            FOR UPDATE`,
+          [pgTenantUuid, rawCabinRef],
+        );
+        const cabin = cabinLookup.rows[0];
+        if (!cabin) {
+          throw new Error(`SPA_CABIN_NOT_FOUND: ${rawCabinRef}`);
+        }
+
+        // Complete pending sanitization task(s) in public.spa_cabin_sanitization_task
+        let completedTaskIds: string[] = [];
+        if (explicitTaskId) {
+          const updTask = await client.query<{ sanitization_task_id: string }>(
+            `UPDATE public.spa_cabin_sanitization_task
+                SET task_status = 'COMPLETED',
+                    completed_at = NOW()
+              WHERE tenant_id = $1::uuid
+                AND sanitization_task_id = $2::uuid
+                AND cabin_id = $3::uuid
+              RETURNING sanitization_task_id::text`,
+            [pgTenantUuid, explicitTaskId, cabin.cabin_id],
+          );
+          completedTaskIds = updTask.rows.map((r) => r.sanitization_task_id);
+        } else if (explicitBookingId) {
+          const upsertTask = await client.query<{ sanitization_task_id: string }>(
+            `INSERT INTO public.spa_cabin_sanitization_task (
+               sanitization_task_id, tenant_id, spa_booking_id, cabin_id,
+               window_start_ts, window_end_ts, buffer_minutes, task_status, completed_at, created_at
+             ) VALUES (
+               gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid,
+               NOW() - INTERVAL '25 minutes', NOW(), 25, 'COMPLETED', NOW(), NOW()
+             )
+             ON CONFLICT (spa_booking_id) DO UPDATE SET
+               task_status = 'COMPLETED',
+               completed_at = COALESCE(public.spa_cabin_sanitization_task.completed_at, NOW())
+             RETURNING sanitization_task_id::text`,
+            [pgTenantUuid, explicitBookingId, cabin.cabin_id],
+          );
+          completedTaskIds = upsertTask.rows.map((r) => r.sanitization_task_id);
+        } else {
+          const updPending = await client.query<{ sanitization_task_id: string }>(
+            `UPDATE public.spa_cabin_sanitization_task
+                SET task_status = 'COMPLETED',
+                    completed_at = NOW()
+              WHERE tenant_id = $1::uuid
+                AND cabin_id = $2::uuid
+                AND task_status <> 'COMPLETED'
+              RETURNING sanitization_task_id::text`,
+            [pgTenantUuid, cabin.cabin_id],
+          );
+          completedTaskIds = updPending.rows.map((r) => r.sanitization_task_id);
+        }
+
+        // Update cabin state in public.spa_cabin_resource
+        const updCabin = await client.query<{
+          cabin_id: string;
+          cabin_code: string;
+          aile_banyosu_state: string;
+          pull_cord_tested_ok: boolean;
+          refill_completed_at: string | null;
+        }>(
+          `UPDATE public.spa_cabin_resource
+              SET aile_banyosu_state = $3,
+                  refill_completed_at = NOW(),
+                  pull_cord_tested_ok = COALESCE($4::boolean, pull_cord_tested_ok)
+            WHERE tenant_id = $1::uuid
+              AND cabin_id = $2::uuid
+            RETURNING cabin_id::text, cabin_code, aile_banyosu_state, pull_cord_tested_ok, refill_completed_at::text`,
+          [pgTenantUuid, cabin.cabin_id, normalizedDbState, pullCordTestedOk],
+        );
+
+        return {
+          previousState: cabin.aile_banyosu_state,
+          cabin: updCabin.rows[0]!,
+          completedTaskIds,
+        };
+      });
 
       const domainResult = {
-        suiteId,
-        turnaroundStatus: 'INSPECTED_READY',
-        waterTempC: '41.2',
-        turbidityNtu: '0.45',
-        hygieneStandardMet: true,
-        suiteUnlocked: true,
+        cabinId: pgRes.cabin.cabin_id,
+        suiteId: pgRes.cabin.cabin_id,
+        cabinCode: pgRes.cabin.cabin_code,
+        previousStatus: pgRes.previousState,
+        turnaroundStatus: pgRes.cabin.aile_banyosu_state,
+        pullCordTestedOk: pgRes.cabin.pull_cord_tested_ok,
+        refillCompletedAt: pgRes.cabin.refill_completed_at,
+        completedSanitizationTaskIds: pgRes.completedTaskIds,
+        hygieneStandardMet: pgRes.cabin.aile_banyosu_state === 'READY_INSPECTED' && pgRes.cabin.pull_cord_tested_ok,
+        suiteUnlocked: pgRes.cabin.aile_banyosu_state === 'READY_INSPECTED',
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        suiteId,
-        turnaroundStatus: 'INSPECTED_READY',
-        hygieneCompliance: true,
+        cabinId: pgRes.cabin.cabin_id,
+        suiteId: pgRes.cabin.cabin_id,
+        turnaroundStatus: pgRes.cabin.aile_banyosu_state,
+        hygieneCompliance: domainResult.hygieneStandardMet,
+        completedSanitizationTasksCount: pgRes.completedTaskIds.length,
       });
     },
   },
 
   // ---------------------------------------------------------------------------
-  // 24. ftrClinic13l (SPA-04)
+  // 24. ftrClinic13l (SPA-04) — Real PostgreSQL KDVK Art. 13/l (Code 325)
   // ---------------------------------------------------------------------------
   ftrClinic13l: {
-    getHealthTourismDossier: (input, ctx) => {
-      const dossierId = (input['dossierId'] as string) ?? 'DOS-13L-001';
+    getHealthTourismDossier: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const pgTenantUuid = resolvePgTenantUuid(tenantId);
+      const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+      const dossierIdInput = typeof input['dossierId'] === 'string' && UUID_RE.test(input['dossierId'].trim())
+        ? input['dossierId'].trim()
+        : null;
+      const folioWindowIdInput = typeof input['folioWindowId'] === 'string' && UUID_RE.test(input['folioWindowId'].trim())
+        ? input['folioWindowId'].trim()
+        : null;
+      const patientProfileIdInput =
+        typeof input['patientProfileId'] === 'string' && UUID_RE.test(input['patientProfileId'].trim())
+          ? input['patientProfileId'].trim()
+          : typeof input['guestId'] === 'string' && UUID_RE.test(input['guestId'].trim())
+            ? input['guestId'].trim()
+            : null;
+
+      const pgData = await getSharedPostgresPoolDriver().withTenantTransaction(pgTenantUuid, async (client) => {
+        const params: unknown[] = [pgTenantUuid];
+        const conds: string[] = ['d.tenant_id = $1::uuid'];
+        if (dossierIdInput) {
+          params.push(dossierIdInput);
+          conds.push(`d.dossier_id = $${params.length}::uuid`);
+        } else if (folioWindowIdInput) {
+          params.push(folioWindowIdInput);
+          conds.push(`d.folio_window_id = $${params.length}::uuid`);
+        } else if (patientProfileIdInput) {
+          params.push(patientProfileIdInput);
+          conds.push(`d.patient_profile_id = $${params.length}::uuid`);
+        }
+
+        const res = await client.query<{
+          dossier_id: string;
+          folio_window_id: string;
+          window_number: number | null;
+          patient_profile_id: string;
+          seller_vkn_id: string | null;
+          clinic_vkn_id: string;
+          citizenship_country: string;
+          holds_tr_ykn_residence: boolean;
+          days_in_tr_last_365d: number;
+          passport_no: string;
+          foreign_home_address: string;
+          entry_stamp_scan_uri: string;
+          licensed_clinic_premise: boolean;
+          service_class: string;
+          gib_exemption_code: string;
+          physician_approved_by: string;
+          auditor_approved_by: string;
+          has_mixed_items: boolean;
+          has_fx_payment: boolean;
+        }>(
+          `SELECT d.dossier_id::text,
+                  d.folio_window_id::text,
+                  fw.window_number::int,
+                  d.patient_profile_id::text,
+                  d.seller_vkn_id::text,
+                  d.clinic_vkn_id::text,
+                  TRIM(d.citizenship_country) AS citizenship_country,
+                  d.holds_tr_ykn_residence,
+                  d.days_in_tr_last_365d::int,
+                  d.passport_no,
+                  d.foreign_home_address,
+                  d.entry_stamp_scan_uri,
+                  d.licensed_clinic_premise,
+                  d.service_class,
+                  d.gib_exemption_code,
+                  d.physician_approved_by::text,
+                  d.auditor_approved_by::text,
+                  EXISTS (
+                    SELECT 1 FROM public.folio_ledger_entry fle
+                     WHERE fle.tenant_id = d.tenant_id
+                       AND fle.folio_window_id = d.folio_window_id
+                       AND (fle.usali_schedule_code IN ('ROOMS', 'FNB', 'SCH-01', 'SCH-02') OR fle.konaklama_tax_rate_pct > 0)
+                  ) AS has_mixed_items,
+                  EXISTS (
+                    SELECT 1 FROM public.folio_ledger_entry fle
+                     WHERE fle.tenant_id = d.tenant_id
+                       AND fle.folio_window_id = d.folio_window_id
+                       AND fle.fx_currency_code <> 'TRY'
+                  ) AS has_fx_payment
+             FROM public.health_tourism_exemption_dossier d
+             LEFT JOIN public.folio_window fw
+               ON fw.folio_window_id = d.folio_window_id
+              AND fw.tenant_id = d.tenant_id
+            WHERE ${conds.join(' AND ')}
+            LIMIT 1`,
+          params,
+        );
+        return res.rows[0] ?? null;
+      });
+
+      if (!pgData) {
+        throw new Error(`HEALTH_TOURISM_DOSSIER_NOT_FOUND: ${dossierIdInput ?? folioWindowIdInput ?? patientProfileIdInput ?? 'NONE'}`);
+      }
+
+      const effectiveSellerVkn = pgData.seller_vkn_id ?? pgData.clinic_vkn_id;
+      const effectiveWindowNo = pgData.window_number ?? 3;
+      const hasFxPaymentProof =
+        input['hasFxPaymentProof'] !== undefined
+          ? Boolean(input['hasFxPaymentProof'])
+          : pgData.has_fx_payment || pgData.gib_exemption_code === '325';
+
+      const evalRes = evaluateHealthTourism13lExemption({
+        dossierId: pgData.dossier_id,
+        guestId: pgData.patient_profile_id,
+        citizenship: pgData.citizenship_country,
+        hasTurkishCitizenshipOrMaviKart: pgData.citizenship_country.toUpperCase() === 'TR',
+        hasYknResidencyPermit: pgData.holds_tr_ykn_residence,
+        daysInTurkeyLast12Months: pgData.days_in_tr_last_365d,
+        foreignPassportNumber: pgData.passport_no,
+        hasPassportBioScan: Boolean(pgData.passport_no),
+        hasEntryStampOrETicket: Boolean(pgData.entry_stamp_scan_uri),
+        isMinistryLicensedPremises: pgData.licensed_clinic_premise,
+        sellerVknId: effectiveSellerVkn,
+        clinicVknId: pgData.clinic_vkn_id,
+        serviceClassification: pgData.service_class === 'MEDICAL_FTR_CURE' ? 'MEDICAL_FTR_CURE' : 'AESTHETIC_WELLNESS',
+        ftrDoctorPrescriptionId: pgData.physician_approved_by ? `RX-${pgData.dossier_id.slice(0, 8)}` : '',
+        hasSignedClinicalCureLogs: Boolean(pgData.physician_approved_by),
+        hasFxPaymentProof,
+        folioWindowNumber: effectiveWindowNo,
+        hasAccommodationOrFnbItemsInWindow: pgData.has_mixed_items,
+        hasMedicalDirectorSignOff: Boolean(pgData.physician_approved_by),
+        hasIncomeAuditorSignOff: Boolean(pgData.auditor_approved_by),
+        invoiceGrossMatrah: safeMoney(input['invoiceGrossMatrah'] ?? '0.00'),
+      });
 
       const domainResult = {
-        dossierId,
-        guestId: 'GST-FOR-771',
-        citizenship: 'DEU',
+        dossierId: pgData.dossier_id,
+        folioWindowId: pgData.folio_window_id,
+        folioWindowNumber: effectiveWindowNo,
+        guestId: pgData.patient_profile_id,
+        citizenship: pgData.citizenship_country,
+        passportNo: pgData.passport_no,
+        daysInTurkeyLast12Months: pgData.days_in_tr_last_365d,
+        serviceClass: pgData.service_class,
+        gibExemptionCode: pgData.gib_exemption_code,
         allEightStatutoryPointsAudit: {
-          point1ForeignPassportBioScan: true,
-          point2EntryStampUnder180Days: true,
-          point3LicensedClinicVknMatch: true,
-          point4FtrCurativePhysicianRx: true,
-          point5SignedCureLogs: true,
-          point6FxPaymentProof: true,
-          point7Window3ExclusiveUnbundled: true,
-          point8DualSignOffMedicalAndIncome: true,
+          point1ForeignPassportBioScan:
+            pgData.citizenship_country.toUpperCase() !== 'TR' &&
+            !pgData.holds_tr_ykn_residence &&
+            Boolean(pgData.passport_no),
+          point2EntryStampUnder180Days: pgData.days_in_tr_last_365d < 180 && Boolean(pgData.entry_stamp_scan_uri),
+          point3LicensedClinicVknMatch: pgData.licensed_clinic_premise && effectiveSellerVkn === pgData.clinic_vkn_id,
+          point4FtrCurativePhysicianRx: pgData.service_class === 'MEDICAL_FTR_CURE' && Boolean(pgData.physician_approved_by),
+          point5SignedCureLogs: Boolean(pgData.physician_approved_by),
+          point6FxPaymentProof: hasFxPaymentProof,
+          point7Window3ExclusiveUnbundled: effectiveWindowNo === 3 && !pgData.has_mixed_items,
+          point8DualSignOffMedicalAndIncome: Boolean(pgData.physician_approved_by) && Boolean(pgData.auditor_approved_by),
         },
-        eligibleForCode325: true,
+        eligibleForCode325: evalRes.isExempt,
+        missingRequirements: evalRes.missingRequirements,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        dossierId,
-        eligibleForCode325: true,
+        dossierId: pgData.dossier_id,
+        eligibleForCode325: evalRes.isExempt,
+        gibExemptionCode: pgData.gib_exemption_code,
       });
     },
 
-    approveKdvk13lExemption: (input, ctx) => {
-      const dossierId = (input['dossierId'] as string) ?? 'DOS-13L-001';
-      const matrahMoney = safeMoney(input['invoiceGrossMatrah'] ?? '50000.00');
+    approveKdvk13lExemption: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const pgTenantUuid = resolvePgTenantUuid(tenantId);
+      const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+      const matrahMoney = safeMoney(input['invoiceGrossMatrah'] ?? '0.00');
       const parseBool = (val: unknown, fallback: boolean): boolean => {
         if (val === undefined || val === null) return fallback;
         if (typeof val === 'boolean') return val;
@@ -4288,67 +4723,263 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         return Boolean(val);
       };
 
-      const hasTurkishCitizenshipOrMaviKart = parseBool(input['hasTurkishCitizenshipOrMaviKart'], false);
-      const residesInTurkey = parseBool(input['residesInTurkey'] ?? input['hasYknResidencyPermit'], false);
-      const daysInTurkeyLast12Months = Number(input['daysInTurkeyLast12Months'] ?? 14);
-      const hasPassportBioScan = parseBool(input['hasPassportBioScan'], true);
-      const hasMinistryLicensedClinicPlan = parseBool(
-        input['hasMinistryLicensedClinicPlan'] ?? input['isMinistryLicensedPremises'],
-        true,
-      );
-      const hasPhysicianOrderAndIcd10 = parseBool(input['hasPhysicianOrderAndIcd10'], true);
-      const hasFxPaymentProof = parseBool(input['hasFxPaymentProof'], true);
-      const folioWindowNumber = Number(input['folioWindowNumber'] ?? 3);
-      const hasAccommodationOrFnbItemsInWindow = parseBool(input['hasAccommodationOrFnbItemsInWindow'], false);
-      const citizenship = String(input['citizenship'] ?? (hasTurkishCitizenshipOrMaviKart ? 'TR' : 'DEU'));
+      const rawDossierId =
+        typeof input['dossierId'] === 'string' && UUID_RE.test(input['dossierId'].trim())
+          ? input['dossierId'].trim()
+          : null;
+      const rawFolioWindowId =
+        typeof input['folioWindowId'] === 'string' && UUID_RE.test(input['folioWindowId'].trim())
+          ? input['folioWindowId'].trim()
+          : null;
 
-      const exemptionRes = evaluateHealthTourism13lExemption({
-        dossierId,
-        guestId: String(input['guestId'] ?? 'GST-FOR-771'),
-        citizenship,
-        hasTurkishCitizenshipOrMaviKart,
-        hasYknResidencyPermit: residesInTurkey,
-        daysInTurkeyLast12Months,
-        foreignPassportNumber: String(input['foreignPassportNumber'] ?? 'C44889911'),
-        hasPassportBioScan,
-        hasEntryStampOrETicket: parseBool(input['hasEntryStampOrETicket'], hasPassportBioScan),
-        isMinistryLicensedPremises: hasMinistryLicensedClinicPlan,
-        sellerVknId: String(input['sellerVknId'] ?? 'TENANT_VKN_02'),
-        clinicVknId: String(input['clinicVknId'] ?? 'TENANT_VKN_02'),
-        serviceClassification:
-          hasPhysicianOrderAndIcd10
-            ? ((input['serviceClassification'] as 'MEDICAL_FTR_CURE' | 'AESTHETIC_WELLNESS') ?? 'MEDICAL_FTR_CURE')
-            : 'AESTHETIC_WELLNESS',
-        ftrDoctorPrescriptionId: hasPhysicianOrderAndIcd10
-          ? String(input['ftrDoctorPrescriptionId'] ?? 'RX-FTR-881')
-          : '',
-        hasSignedClinicalCureLogs: parseBool(input['hasSignedClinicalCureLogs'], hasPhysicianOrderAndIcd10),
-        hasFxPaymentProof,
-        folioWindowNumber,
-        hasAccommodationOrFnbItemsInWindow,
-        hasMedicalDirectorSignOff: parseBool(input['hasMedicalDirectorSignOff'], true),
-        hasIncomeAuditorSignOff: parseBool(input['hasIncomeAuditorSignOff'], true),
-        invoiceGrossMatrah: matrahMoney,
+      const pgRes = await getSharedPostgresPoolDriver().withTenantTransaction(pgTenantUuid, async (client) => {
+        // 1. Load existing dossier from PG if dossierId or folioWindowId matches
+        interface HealthTourismDossierPgRow {
+          dossier_id: string;
+          folio_window_id: string;
+          window_number: number | null;
+          patient_profile_id: string;
+          seller_vkn_id: string | null;
+          clinic_vkn_id: string;
+          citizenship_country: string;
+          holds_tr_ykn_residence: boolean;
+          days_in_tr_last_365d: number;
+          passport_no: string;
+          foreign_home_address: string;
+          entry_stamp_scan_uri: string;
+          licensed_clinic_premise: boolean;
+          service_class: string;
+          gib_exemption_code: string;
+          physician_approved_by: string;
+          auditor_approved_by: string;
+        }
+        let existing: HealthTourismDossierPgRow | null = null;
+
+        if (rawDossierId || rawFolioWindowId) {
+          const lookupRes = await client.query<HealthTourismDossierPgRow>(
+            `SELECT d.dossier_id::text, d.folio_window_id::text, fw.window_number::int,
+                    d.patient_profile_id::text, d.seller_vkn_id::text, d.clinic_vkn_id::text,
+                    TRIM(d.citizenship_country) AS citizenship_country, d.holds_tr_ykn_residence,
+                    d.days_in_tr_last_365d::int, d.passport_no, d.foreign_home_address,
+                    d.entry_stamp_scan_uri, d.licensed_clinic_premise, d.service_class,
+                    d.gib_exemption_code, d.physician_approved_by::text, d.auditor_approved_by::text
+               FROM public.health_tourism_exemption_dossier d
+               LEFT JOIN public.folio_window fw
+                 ON fw.folio_window_id = d.folio_window_id
+                AND fw.tenant_id = d.tenant_id
+              WHERE d.tenant_id = $1::uuid
+                AND ${rawDossierId ? 'd.dossier_id = $2::uuid' : 'd.folio_window_id = $2::uuid'}
+              LIMIT 1
+              FOR UPDATE OF d`,
+            [pgTenantUuid, rawDossierId ?? rawFolioWindowId],
+          );
+          existing = lookupRes.rows[0] ?? null;
+        }
+
+        const effectiveFolioWindowId = existing?.folio_window_id ?? rawFolioWindowId;
+        let hasMixedPgItems = false;
+        let resolvedWindowNumber = existing?.window_number ?? Number(input['folioWindowNumber'] ?? 3);
+
+        if (effectiveFolioWindowId) {
+          const winMeta = await client.query<{ window_number: number; has_mixed: boolean }>(
+            `SELECT fw.window_number::int,
+                    EXISTS (
+                      SELECT 1 FROM public.folio_ledger_entry fle
+                       WHERE fle.tenant_id = fw.tenant_id
+                         AND fle.folio_window_id = fw.folio_window_id
+                         AND (fle.usali_schedule_code IN ('ROOMS', 'FNB', 'SCH-01', 'SCH-02') OR fle.konaklama_tax_rate_pct > 0)
+                    ) AS has_mixed
+               FROM public.folio_window fw
+              WHERE fw.tenant_id = $1::uuid AND fw.folio_window_id = $2::uuid
+              LIMIT 1`,
+            [pgTenantUuid, effectiveFolioWindowId],
+          );
+          if (winMeta.rows[0]) {
+            resolvedWindowNumber = winMeta.rows[0].window_number;
+            hasMixedPgItems = winMeta.rows[0].has_mixed;
+          }
+        }
+
+        const citizenship = String(input['citizenship'] ?? existing?.citizenship_country ?? 'TR').trim().slice(0, 2);
+        const hasTurkishCitizenshipOrMaviKart = parseBool(
+          input['hasTurkishCitizenshipOrMaviKart'],
+          citizenship.toUpperCase() === 'TR',
+        );
+        const residesInTurkey = parseBool(
+          input['residesInTurkey'] ?? input['hasYknResidencyPermit'],
+          existing?.holds_tr_ykn_residence ?? false,
+        );
+        const daysInTurkeyLast12Months = Number(
+          input['daysInTurkeyLast12Months'] ?? existing?.days_in_tr_last_365d ?? 365,
+        );
+        const foreignPassportNumber = String(input['foreignPassportNumber'] ?? existing?.passport_no ?? '').trim();
+        const hasPassportBioScan = parseBool(input['hasPassportBioScan'], Boolean(foreignPassportNumber));
+        const entryStampUri = String(input['entryStampScanUri'] ?? existing?.entry_stamp_scan_uri ?? '').trim();
+        const hasEntryStampOrETicket = parseBool(input['hasEntryStampOrETicket'], Boolean(entryStampUri));
+        const isMinistryLicensedPremises = parseBool(
+          input['hasMinistryLicensedClinicPlan'] ?? input['isMinistryLicensedPremises'],
+          existing?.licensed_clinic_premise ?? false,
+        );
+        const sellerVknId = String(input['sellerVknId'] ?? existing?.seller_vkn_id ?? existing?.clinic_vkn_id ?? '').trim();
+        const clinicVknId = String(input['clinicVknId'] ?? existing?.clinic_vkn_id ?? '').trim();
+        const serviceClassification: 'MEDICAL_FTR_CURE' | 'AESTHETIC_WELLNESS' =
+          (input['serviceClassification'] ?? existing?.service_class) === 'MEDICAL_FTR_CURE' &&
+          parseBool(input['hasPhysicianOrderAndIcd10'], true)
+            ? 'MEDICAL_FTR_CURE'
+            : 'AESTHETIC_WELLNESS';
+        const physicianApprovedBy =
+          typeof input['physicianApprovedBy'] === 'string' && UUID_RE.test(input['physicianApprovedBy'].trim())
+            ? input['physicianApprovedBy'].trim()
+            : existing?.physician_approved_by ?? null;
+        const auditorApprovedBy =
+          typeof input['auditorApprovedBy'] === 'string' && UUID_RE.test(input['auditorApprovedBy'].trim())
+            ? input['auditorApprovedBy'].trim()
+            : existing?.auditor_approved_by ?? null;
+
+        const hasMedicalDirectorSignOff = parseBool(input['hasMedicalDirectorSignOff'], Boolean(physicianApprovedBy));
+        const hasIncomeAuditorSignOff = parseBool(input['hasIncomeAuditorSignOff'], Boolean(auditorApprovedBy));
+        const hasFxPaymentProof = parseBool(input['hasFxPaymentProof'], false);
+        const hasAccommodationOrFnbItemsInWindow =
+          hasMixedPgItems || parseBool(input['hasAccommodationOrFnbItemsInWindow'], false);
+
+        const dossierId = existing?.dossier_id ?? rawDossierId ?? randomUUID();
+        const patientProfileId =
+          typeof input['patientProfileId'] === 'string' && UUID_RE.test(input['patientProfileId'].trim())
+            ? input['patientProfileId'].trim()
+            : typeof input['guestId'] === 'string' && UUID_RE.test(input['guestId'].trim())
+              ? input['guestId'].trim()
+              : existing?.patient_profile_id ?? '';
+
+        const exemptionRes = evaluateHealthTourism13lExemption({
+          dossierId,
+          guestId: patientProfileId,
+          citizenship,
+          hasTurkishCitizenshipOrMaviKart,
+          hasYknResidencyPermit: residesInTurkey,
+          daysInTurkeyLast12Months,
+          ...(foreignPassportNumber ? { foreignPassportNumber } : {}),
+          hasPassportBioScan,
+          hasEntryStampOrETicket,
+          isMinistryLicensedPremises,
+          sellerVknId,
+          clinicVknId,
+          serviceClassification,
+          ftrDoctorPrescriptionId:
+            typeof input['ftrDoctorPrescriptionId'] === 'string'
+              ? input['ftrDoctorPrescriptionId']
+              : physicianApprovedBy
+                ? `RX-${dossierId.slice(0, 8)}`
+                : '',
+          hasSignedClinicalCureLogs: parseBool(input['hasSignedClinicalCureLogs'], Boolean(physicianApprovedBy)),
+          hasFxPaymentProof,
+          folioWindowNumber: resolvedWindowNumber,
+          hasAccommodationOrFnbItemsInWindow,
+          hasMedicalDirectorSignOff,
+          hasIncomeAuditorSignOff,
+          invoiceGrossMatrah: matrahMoney,
+        });
+
+        const persistedGibCode = exemptionRes.isExempt ? (exemptionRes.ublTrExemptionReasonCode ?? '325') : 'NONE';
+        let persistedToPostgres = false;
+
+        if (existing) {
+          await client.query(
+            `UPDATE public.health_tourism_exemption_dossier
+                SET citizenship_country = $3,
+                    holds_tr_ykn_residence = $4,
+                    days_in_tr_last_365d = $5,
+                    licensed_clinic_premise = $6,
+                    service_class = $7,
+                    gib_exemption_code = $8,
+                    physician_approved_by = COALESCE($9::uuid, physician_approved_by),
+                    auditor_approved_by = COALESCE($10::uuid, auditor_approved_by)
+              WHERE tenant_id = $1::uuid AND dossier_id = $2::uuid`,
+            [
+              pgTenantUuid,
+              existing.dossier_id,
+              citizenship,
+              residesInTurkey,
+              Math.max(0, Math.min(365, Math.trunc(daysInTurkeyLast12Months))),
+              isMinistryLicensedPremises,
+              serviceClassification,
+              persistedGibCode,
+              physicianApprovedBy,
+              auditorApprovedBy,
+            ],
+          );
+          persistedToPostgres = true;
+        } else if (
+          effectiveFolioWindowId &&
+          UUID_RE.test(patientProfileId) &&
+          UUID_RE.test(clinicVknId) &&
+          physicianApprovedBy &&
+          auditorApprovedBy
+        ) {
+          await client.query(
+            `INSERT INTO public.health_tourism_exemption_dossier (
+               dossier_id, tenant_id, seller_vkn_id, folio_window_id, patient_profile_id, clinic_vkn_id,
+               citizenship_country, holds_tr_ykn_residence, days_in_tr_last_365d, passport_no,
+               foreign_home_address, entry_stamp_scan_uri, licensed_clinic_premise, service_class,
+               gib_exemption_code, physician_approved_by, auditor_approved_by
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid,
+               $7, $8, $9, $10,
+               $11, $12, $13, $14,
+               $15, $16::uuid, $17::uuid
+             )
+             ON CONFLICT (folio_window_id) DO UPDATE SET
+               gib_exemption_code = EXCLUDED.gib_exemption_code,
+               licensed_clinic_premise = EXCLUDED.licensed_clinic_premise,
+               service_class = EXCLUDED.service_class,
+               physician_approved_by = EXCLUDED.physician_approved_by,
+               auditor_approved_by = EXCLUDED.auditor_approved_by`,
+            [
+              dossierId,
+              pgTenantUuid,
+              UUID_RE.test(sellerVknId) ? sellerVknId : clinicVknId,
+              effectiveFolioWindowId,
+              patientProfileId,
+              clinicVknId,
+              citizenship,
+              residesInTurkey,
+              Math.max(0, Math.min(365, Math.trunc(daysInTurkeyLast12Months))),
+              foreignPassportNumber || 'UNVERIFIED',
+              String(input['foreignHomeAddress'] ?? 'PENDING_VERIFICATION'),
+              entryStampUri || 'PENDING_SCAN',
+              isMinistryLicensedPremises,
+              serviceClassification,
+              persistedGibCode,
+              physicianApprovedBy,
+              auditorApprovedBy,
+            ],
+          );
+          persistedToPostgres = true;
+        }
+
+        return { dossierId, exemptionRes, persistedToPostgres, persistedGibCode };
       });
 
       const domainResult = {
-        dossierId,
-        status: exemptionRes.status,
-        isExempt: exemptionRes.isExempt,
-        eligibleForZeroVat: exemptionRes.isExempt,
-        missingRequirements: exemptionRes.missingRequirements,
-        effectiveKdvRateDecimal: exemptionRes.effectiveKdvRateDecimal.toString(),
-        calculatedKdvMoney: exemptionRes.calculatedKdvMoney.format(),
-        ublTrExemptionReasonCode: exemptionRes.ublTrExemptionReasonCode,
-        ublTrExemptionReasonText: exemptionRes.ublTrExemptionReasonText,
+        dossierId: pgRes.dossierId,
+        status: pgRes.exemptionRes.status,
+        isExempt: pgRes.exemptionRes.isExempt,
+        eligibleForZeroVat: pgRes.exemptionRes.isExempt,
+        missingRequirements: pgRes.exemptionRes.missingRequirements,
+        effectiveKdvRateDecimal: pgRes.exemptionRes.effectiveKdvRateDecimal.toString(),
+        calculatedKdvMoney: pgRes.exemptionRes.calculatedKdvMoney.format(),
+        ublTrExemptionReasonCode: pgRes.exemptionRes.ublTrExemptionReasonCode,
+        ublTrExemptionReasonText: pgRes.exemptionRes.ublTrExemptionReasonText,
+        gibExemptionCode: pgRes.persistedGibCode,
+        persistedToPostgres: pgRes.persistedToPostgres,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        dossierId,
-        status: exemptionRes.status,
-        isExempt: exemptionRes.isExempt,
-        eligibleForZeroVat: exemptionRes.isExempt,
-        ublTrExemptionReasonCode: exemptionRes.ublTrExemptionReasonCode,
+        dossierId: pgRes.dossierId,
+        status: pgRes.exemptionRes.status,
+        isExempt: pgRes.exemptionRes.isExempt,
+        eligibleForZeroVat: pgRes.exemptionRes.isExempt,
+        ublTrExemptionReasonCode: pgRes.exemptionRes.ublTrExemptionReasonCode,
+        persistedToPostgres: pgRes.persistedToPostgres,
       });
     },
   },

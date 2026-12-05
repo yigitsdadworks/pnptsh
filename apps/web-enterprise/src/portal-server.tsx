@@ -8784,9 +8784,7 @@ export function createPanopteshPortalServer(
         const otaActions =
           req.method === 'GET'
             ? ['FO_RESERVATION_READ', 'FIN_AUDIT_VERIFY']
-            : subpath === 'webhook/reservation-ingest'
-              ? ['FO_CHECKIN_EXECUTE', 'RMS_CANCELLATION_POLICY_UPSERT']
-              : ['RMS_CANCELLATION_POLICY_UPSERT'];
+            : ['RMS_CANCELLATION_POLICY_UPSERT'];
         if (!enforcePortalAbacAny(res, proxyCtx.reqActor, otaActions)) {
           return;
         }
@@ -8838,61 +8836,6 @@ export function createPanopteshPortalServer(
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, pushResult }));
-            return;
-          }
-          if (req.method === 'POST' && subpath === 'webhook/reservation-ingest') {
-            const channelCode = String(body['channelCode'] ?? body['channel_code'] ?? '').trim();
-            const externalRoomCode = String(body['externalRoomCode'] ?? body['external_room_code'] ?? '').trim();
-            const externalRateCode = String(body['externalRateCode'] ?? body['external_rate_code'] ?? '').trim();
-            const otaBookingRef = String(body['otaBookingRef'] ?? body['externalBookingId'] ?? `OTA-${Date.now()}`).trim();
-            const mapping = await otaRepo.resolveInboundSkuMapping(tenantId, channelCode, externalRoomCode, externalRateCode);
-            if (!mapping) {
-              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
-              res.end(
-                JSON.stringify({
-                  ok: false,
-                  error: 'OTA_SKU_MAPPING_NOT_FOUND',
-                  message: `No channel_sku_mapping found for ${channelCode} / room=${externalRoomCode} / rate=${externalRateCode}`,
-                }),
-              );
-              return;
-            }
-            const gwRes = await gateway.handleRpcRequest({
-              method: 'POST',
-              path: '/api/pms/look-to-book-quote',
-              headers: proxyCtx.headers,
-              body: {
-                tenantId,
-                reservationId: otaBookingRef,
-                checkInDate: body['checkInDate'],
-                checkOutDate: body['checkOutDate'],
-                adults: Number(body['adults'] ?? 2),
-                roomCategory: mapping.category_code,
-                ratePlanCode: mapping.rate_plan_code,
-                boardBasis: String(body['boardBasis'] ?? 'BB'),
-                guestName: String(body['guestName'] ?? 'OTA Guest'),
-                guestFirstName: String(body['guestFirstName'] ?? ''),
-                guestLastName: String(body['guestLastName'] ?? ''),
-                citizenshipCountry: String(body['citizenshipCountry'] ?? 'DE'),
-                tcknOrPassport: String(body['tcknOrPassport'] ?? ''),
-                guestEmail: String(body['guestEmail'] ?? ''),
-                guestPhone: String(body['guestPhone'] ?? ''),
-                paymentMethod: 'AGENCY_VOUCHER',
-                specialRequests: `OTA ${mapping.channel_code} #${otaBookingRef}`,
-                bookNow: true,
-              },
-            });
-            await refreshLivePgSnapshot(tenantId, true);
-            res.writeHead(gwRes.status, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(
-              JSON.stringify({
-                ok: gwRes.status >= 200 && gwRes.status < 300,
-                otaChannel: mapping.channel_code,
-                mappedCategory: mapping.category_code,
-                mappedRatePlan: mapping.rate_plan_code,
-                booking: gwRes.body,
-              }),
-            );
             return;
           }
           res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });

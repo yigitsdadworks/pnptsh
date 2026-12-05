@@ -615,13 +615,20 @@ export class CanonicalFnbSpaRepository {
         throw createSpaDomainError('INVALID_DURATION_MINUTES', 'durationMinutes must be > 0', 400);
       }
 
+      const tzRes = await client.query<{ timezone: string | null }>(
+        `SELECT timezone FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid LIMIT 1`,
+        [tenantId],
+      );
+      const propertyTimeZone = tzRes.rows[0]?.timezone?.trim() || 'Europe/Istanbul';
+
       const requiresThermalRefill = Boolean(
         input.requiresThermalRefill ?? serviceRow?.requires_thermal_refill ?? cabin.is_private_family_bath,
       );
       const bufferMinutes = requiresThermalRefill ? 25 : 0;
       const endTs = new Date(startTs.getTime() + durationMinutes * 60_000);
       const effectiveBlockEndTs = new Date(endTs.getTime() + bufferMinutes * 60_000);
-      const appointmentDate = startTs.toISOString().slice(0, 10);
+      const appointmentDate = formatDateInPropertyTimezone(startTs, propertyTimeZone);
+      const appointmentEndDate = formatDateInPropertyTimezone(endTs, propertyTimeZone);
 
       const requiresMedicalClearance = Boolean(
         input.requiresMedicalClearance ??
@@ -672,15 +679,17 @@ export class CanonicalFnbSpaRepository {
           );
         }
 
-        // Shift window check (compare HH:MM:SS in UTC against shift_start_time..shift_end_time)
-        const startHms = startTs.toISOString().slice(11, 19);
-        const endHms = endTs.toISOString().slice(11, 19);
+        // Shift window check (compare HH:MM:SS in property local timezone, e.g. Europe/Istanbul UTC+3,
+        // against spa_therapist_roster.shift_start_time..shift_end_time)
+        const startHms = formatTimeInPropertyTimezone(startTs, propertyTimeZone);
+        const endHms = formatTimeInPropertyTimezone(endTs, propertyTimeZone);
         const shiftStart = roster.shift_start_time.slice(0, 8);
         const shiftEnd = roster.shift_end_time.slice(0, 8);
-        if (startHms < shiftStart || endHms > shiftEnd) {
+        const crossesMidnight = appointmentEndDate !== appointmentDate && endHms !== '00:00:00';
+        if (startHms < shiftStart || endHms > shiftEnd || crossesMidnight) {
           throw createSpaDomainError(
             'THERAPIST_OFF_SHIFT',
-            `Therapist ${input.therapistUserId} shift is ${shiftStart}-${shiftEnd}; requested ${startHms}-${endHms}`,
+            `Therapist ${input.therapistUserId} shift is ${shiftStart}-${shiftEnd} (${propertyTimeZone}); requested ${startHms}-${endHms}`,
             422,
           );
         }
@@ -1486,11 +1495,16 @@ export class CanonicalFnbSpaRepository {
     const endTs = new Date(startTs.getTime() + input.durationMinutes * 60_000);
     const bufferMins = input.requiresThermalRefill ? 25 : 0;
     const effectiveEndTs = new Date(endTs.getTime() + bufferMins * 60_000);
-    const appointmentDate = startTs.toISOString().slice(0, 10);
-    const startHms = startTs.toISOString().slice(11, 19);
-    const endHms = endTs.toISOString().slice(11, 19);
 
     return this.driver.withTenantTransaction(tenantId, async (client) => {
+      const tzRes = await client.query<{ timezone: string | null }>(
+        `SELECT timezone FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid LIMIT 1`,
+        [tenantId],
+      );
+      const propertyTimeZone = tzRes.rows[0]?.timezone?.trim() || 'Europe/Istanbul';
+      const appointmentDate = formatDateInPropertyTimezone(startTs, propertyTimeZone);
+      const startHms = formatTimeInPropertyTimezone(startTs, propertyTimeZone);
+      const endHms = formatTimeInPropertyTimezone(endTs, propertyTimeZone);
       const cabinRes = await client.query<{
         cabin_id: string;
         cabin_code: string;
@@ -1763,6 +1777,40 @@ export interface SpaAvailabilityResult {
     readonly daily_fatigue_cap_pts: string;
     readonly used_fatigue_pts: string;
   }>;
+}
+
+export function formatTimeInPropertyTimezone(
+  isoTs: string | Date,
+  timeZone = 'Europe/Istanbul',
+): string {
+  const date = isoTs instanceof Date ? isoTs : new Date(isoTs);
+  if (!Number.isFinite(date.getTime())) {
+    throw createSpaDomainError('INVALID_APPOINTMENT_TS', `Invalid timestamp: ${String(isoTs)}`, 400);
+  }
+  const formatted = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(date);
+  return formatted.startsWith('24:') ? `00:${formatted.slice(3)}` : formatted;
+}
+
+export function formatDateInPropertyTimezone(
+  isoTs: string | Date,
+  timeZone = 'Europe/Istanbul',
+): string {
+  const date = isoTs instanceof Date ? isoTs : new Date(isoTs);
+  if (!Number.isFinite(date.getTime())) {
+    throw createSpaDomainError('INVALID_APPOINTMENT_TS', `Invalid timestamp: ${String(isoTs)}`, 400);
+  }
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
 }
 
 function createSpaDomainError(code: string, message: string, httpStatus = 422): Error & { code: string; httpStatus: number } {
