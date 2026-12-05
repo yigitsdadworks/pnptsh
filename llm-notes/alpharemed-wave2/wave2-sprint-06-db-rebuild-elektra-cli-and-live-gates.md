@@ -19,9 +19,10 @@
 - **Fix & Verify:**
   1. Run `DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5432/panoptesh_test" node scripts/verify-zero-fallback-gates.mjs` → MUST report **100% PASS (0 failures, including `P2.3` and `DB.1`)**.
   2. Run `DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5432/panoptesh_test" node scripts/verify-cutover-readiness-gate.mjs` → MUST report **8/8 PASSED**.
-  3. Run the entire Wave-1 + Wave-2 PostgreSQL 17.11 Vitest suite across `packages/db`, `apps/edge-api-server`, `apps/web-enterprise`, `apps/pos-kds-terminal`, `apps/guest-owner-superapp`, and `tools/elektra-cutover-cli` → **100% PASS**.
-  4. Run `pnpm -r build` → **18/18 packages PASS**.
-  5. Add a live HTTP smoke verification test/script checking `:4100`, `:4101`, `:4102`, `:4103` routes end-to-end with zero 500s and zero RAM fallback regressions.
+  3. Run `pnpm -r typecheck` (or verify 0 TypeScript errors in all core packages & Wave-2 touched files) and `pnpm -r build` → **18/18 packages PASS**.
+  4. Verify live PostgreSQL 17.11 `pg_constraint`, `pg_trigger`, and `pg_policies` directly against `panoptesh_test` (sharer-safe GiST, unit-overlap GiST, Spa 25m buffer GiST, double-entry triggers, Forced RLS).
+  5. Run the entire Wave-1 + Wave-2 PostgreSQL 17.11 Vitest suite across `packages/db`, `apps/edge-api-server`, `apps/web-enterprise`, `apps/pos-kds-terminal`, `apps/guest-owner-superapp`, and `tools/elektra-cutover-cli` → **100% PASS**.
+  6. Run an end-to-end live Playwright (using central `$PLAYWRIGHT_BROWSERS_PATH`, never downloading browsers) + HTTP shift smoke test across `:4100`, `:4101`, `:4102`, `:4103` verifying zero 500s, working workbenches (`FIN-02`/`WMS-02`/`TS-05`), and zero RAM fallback regressions.
 
 ---
 

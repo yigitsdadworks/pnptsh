@@ -25,3 +25,4 @@
 3. **Zero-Mock PostgreSQL 17.11**: Every test runs against `DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5432/panoptesh_test"`.
 4. **Package Manager**: Always use `pnpm` (never `npm`/`npx`/`yarn`).
 5. **Sequential Verification & Commit**: Coordinator verifies tests, builds, and gates after each sprint and commits with detailed notes before launching the next sprint.
+6. **Scope Boundary Note (`P2-15` Secondary Catalog Screens)**: Upgrading the remaining ~120 secondary configuration/catalog `LivePgDomainTable` screens (`PMS-12*`, `PMS-14*`, `SPA-*`, `MED-*`, `FIN-04/12/13/15`, `TS-01..14`) into custom non-CRUD workbenches is intentionally deferred to a post-Wave-2 UX polish phase; Wave-2 focuses 100% on eliminating every Day-1 operational blocker, financial/compliance hole, and RAM split-brain across all 4 live apps.

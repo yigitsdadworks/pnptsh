@@ -21,15 +21,16 @@
   - `CoreFolioAndNightAuditRepository.generateBatchAgencyInvoice` (`2640-2667`) only links `primaryWindowId` into `e_document_invoice`, allowing windows 2..N of the same batch to be double-billed.
 - **Fix:**
   1. Add `AND rm.arrival_date <= $2::date AND rm.departure_date > $2::date` to `executeNightAuditRollover` and route nightly `ROOM_CHARGE` through `resolveActiveFolioWindowByRoomOrReservation` (honoring `folio_routing_rule` / `folio_routing_rules_jsonb`, defaulting to W1 only when no rule matches).
-  2. Update `postPosRoomChargeByUnit` to resolve the target window via `resolveActiveFolioWindowByRoomOrReservation` (`trxCode: 'POS_ROOM_CHARGE'`) instead of forcing `windowNumber: 1`.
+  2. Update `postPosRoomChargeByUnit` AND `:4102` Staff PWA `persistMinibarPostTx` (`apps/staff-mobile-pwa/src/staff-pwa-server.tsx`) to resolve the target folio window via `resolveActiveFolioWindowByRoomOrReservation` (`trxCode: 'POS_ROOM_CHARGE'` / `'MINIBAR_AR'`) honoring `folio_routing_rule` / `folio_routing_rules_jsonb` (e.g. POS -> W2, Minibar -> W4) instead of forcing `windowNumber: 1`.
   3. Update `transferFolioEntryToWindow` to query and reuse the original debit row's `logo_gl_account_code` (`120.01.%` / `120.02.%`) instead of hardcoding `'120.01.001'`.
   4. Update `reservation-lifecycle-repository.ts:1628` to filter `logo_gl_account_code LIKE '120.01.%'`.
   5. Update `generateBatchAgencyInvoice` to stamp `e_document_invoice_id` (or insert per-window/entry linkage in `city_ledger_ar_settlement` / `folio_ledger_entry`) across ALL included windows so a second batch run cannot double-bill windows 2..N.
 
-## Step W2-2.3: Expand `PMS-05` Folio UI From 4 Windows to Full W1–W8
-- **Problem:** `apps/web-enterprise/src/screens/PMSScreens.tsx:2393-2672` and `hospitality-client-runtime.ts` still render only Windows 1–4.
+## Step W2-2.3: Expand `PMS-05` Folio UI From 4 Windows to Full W1–W8 & Fix Printable PDF Links
+- **Problem:** `apps/web-enterprise/src/screens/PMSScreens.tsx:2393-2672` and `hospitality-client-runtime.ts` still render only Windows 1–4, and printable folio/invoice PDF links at `PMSScreens.tsx:2659, 3350` are incomplete/broken.
 - **Fix:**
   1. Render all 8 canonical folio windows (`W1` Room & Tax, `W2` Guest Extras/F&B, `W3` Thermal Spa/Medical, `W4` Minibar/Laundry, `W5` Agency/B2B Master, `W6` Corporate/Group Master, `W7` Devremülk/Owner Mahsup, `W8` Deposits/Incidental Hold) in `PMSScreens.tsx` (`PMS-05`), displaying active `folio_routing_rules_jsonb` / `folio_routing_rule` badges and a live routing-rule editor wired to `POST /api/core-pms/reservations/:id/folio-routing`.
+  2. Wire the printable folio/invoice links at `PMSScreens.tsx:2659, 3350` to the live PostgreSQL printable statement endpoint (`/api/core-pms/folio/printable-statement` with `reservationId` & `windowNumber`) so front-desk staff can print real guest/agency folio statements.
 
 ---
 

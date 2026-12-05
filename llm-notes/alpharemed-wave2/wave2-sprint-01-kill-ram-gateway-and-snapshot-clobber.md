@@ -21,14 +21,14 @@
   3. Rewire `PMS-10` Night Audit actions (precheck, rollover, no-show batch, HK discrepancy resolution) to call `/api/core-pms/night-audit/...`, `/api/core-pms/reservations/no-show-batch`, and `/api/core-pms/hk/discrepancies/:id/resolve`.
   4. In `packages/db/src/live-postgres-write-through-adapter.ts` (`~L420-480`), change `physical_unit` and `reservation_master` snapshot sync from `ON CONFLICT DO UPDATE` to `ON CONFLICT DO NOTHING` (never overwrite live operational columns written by normalized repositories or `:4101`–`:4103`).
 
-## Step W2-1.3: Fix `:4100` Embedded `/api/superapp/express-checkout`, Look-to-Book Math & `moveRoomAtomic` Rate Math
+## Step W2-1.3: Fix `:4100` Embedded `/api/superapp/*` Routes (`L7932-7940`), Look-to-Book Math & `moveRoomAtomic` Rate Math
 - **Problem:**
-  - `apps/web-enterprise/src/portal-server.tsx:7939` maps embedded `'/api/superapp/express-checkout'` to `folioBilling.postFolioCharge` (adding a new charge instead of checking out!).
+  - `apps/web-enterprise/src/portal-server.tsx:7932-7940` maps embedded `/api/superapp/*` routes to broken/stub handlers — including `'/api/superapp/express-checkout'` routing to `folioBilling.postFolioCharge` (`L7939`, adding a new charge instead of checking out!) and the embedded thermal bath route hitting a stub.
   - Look-to-Book client (`hospitality-client-runtime.ts:2786-2794`) sends `boardBasis` while Gateway (`http-rpc-gateway.ts:4462`) reads `boardBasisCode` (defaulting to `'BB'`), and `http-rpc-gateway.ts:4485` multiplies child `%` against the entire multi-adult stay `baseContractRate` instead of per-adult/child bracket base (diverging from Night Audit).
   - `ReservationLifecycleRepository.moveRoomAtomic` (`packages/db/src/repositories/reservation-lifecycle-repository.ts:1299-1307`) writes `adjustmentTry` delta into `nightly_rate_try` instead of actual nightly rate and uses JS float math.
   - `openRoomModal` (`hospitality-client-runtime.ts:707-804`) needs clean lost-key re-encode trigger wired to `POST /api/core-pms/reservations/:id/reissue-keycard`.
 - **Fix:**
-  1. Rewire `portal-server.tsx:7939` (`/api/superapp/express-checkout` embedded proxy) to real checkout/settlement logic (or reject/forward cleanly to `:4103` checkout handler — never `postFolioCharge`).
+  1. Rewire ALL embedded `/api/superapp/*` routes at `portal-server.tsx:7932-7940` (both embedded express-checkout and embedded bath booking) to real PostgreSQL repository logic (or clean proxy to `:4103` handlers — never `postFolioCharge` or RAM stubs).
   2. Rewire Look-to-Book quote & book in `hospitality-client-runtime.ts` to `/api/core-pms/rms/quote` & `POST /api/core-pms/reservations` using `RmsRateCalendarRepository.quoteStayPricing` (and also accept `boardBasis || boardBasisCode` + fix child surcharge math in `http-rpc-gateway.ts:4462-4486` so both paths match Night Audit kuruş-for-kuruş).
   3. Fix `moveRoomAtomic` (`reservation-lifecycle-repository.ts:1299-1307`) to use `@panoptesh/kernel` `Money` / `Decimal` and persist the true `newNightlyRateTry` (base nightly rate + upgrade delta) on `reservation_stay_segment`.
   4. Verify `openRoomModal` exposes and calls `POST /api/core-pms/reservations/:id/reissue-keycard` cleanly.
