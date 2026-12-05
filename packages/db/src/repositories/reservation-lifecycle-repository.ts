@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
+import { quoteAndValidateStayPricing, type StayNightlyBreakdownItem } from './rms-rate-calendar-repository.js';
 
 export interface GuestProfile360Row {
   readonly profile_id: string;
@@ -56,6 +57,7 @@ export interface ReservationLifecycleRow {
   readonly child_count?: number;
   readonly board_basis_code?: string;
   readonly agreed_total_try?: string;
+  readonly agreed_nightly_breakdown_jsonb?: readonly StayNightlyBreakdownItem[] | null;
   readonly payment_guarantee_method?: string;
   readonly special_requests?: string | null;
   readonly ota_booking_ref?: string | null;
@@ -95,6 +97,10 @@ export interface CreateLifecycleReservationInput {
   readonly paymentGuaranteeMethod?: string;
   readonly specialRequests?: string | null;
   readonly otaBookingRef?: string | null;
+  readonly agencyCariId?: string | null;
+  readonly overrideRestrictions?: boolean;
+  readonly overrideReason?: string;
+  readonly actorUserId?: string;
 }
 
 export interface MoveRoomAtomicOptions {
@@ -692,6 +698,12 @@ export class ReservationLifecycleRepository {
           resolvedUnitId = uRes.rows[0].unit_id;
           resolvedCategoryId = resolvedCategoryId ?? uRes.rows[0].category_id;
         }
+      } else if (resolvedUnitId && !resolvedCategoryId) {
+        const uRes = await client.query<{ category_id: string }>(
+          `SELECT category_id FROM public.physical_unit WHERE tenant_id = $1::uuid AND unit_id = $2::uuid LIMIT 1`,
+          [tenantUuid, resolvedUnitId],
+        );
+        resolvedCategoryId = uRes.rows[0]?.category_id ?? null;
       }
 
       const resId = crypto.randomUUID();
@@ -720,24 +732,61 @@ export class ReservationLifecycleRepository {
       const adultCount = Math.max(1, Math.trunc(Number(input.adultCount ?? 2)));
       const childAges = Array.isArray(input.childAgesMonths) ? input.childAgesMonths.map((n) => Math.max(0, Math.trunc(Number(n) || 0))) : [];
       const boardBasis = (input.boardBasisCode || 'BB').trim().toUpperCase().slice(0, 8);
-      const agreedTotal = Number.isFinite(Number(input.agreedTotalTry)) ? Number(input.agreedTotalTry).toFixed(2) : '0.00';
+
+      // Sprint 04: Live CTA / CTD / MinLOS / MaxLOS / Stop-Sale, Derived Rate Plan & Child-Age Bracket Pricing
+      let quotedTotalTry: string | null = null;
+      let quotedBreakdown: readonly StayNightlyBreakdownItem[] | null = null;
+      let overriddenViolations: readonly string[] = [];
+
+      if (resolvedCategoryId && input.ratePlanId) {
+        const hasExplicitTotal =
+          input.agreedTotalTry !== undefined &&
+          Number.isFinite(Number(input.agreedTotalTry)) &&
+          Number(input.agreedTotalTry) > 0;
+        const quote = await quoteAndValidateStayPricing(client, tenantUuid, {
+          categoryId: resolvedCategoryId,
+          ratePlanId: input.ratePlanId,
+          arrivalDate: input.arrivalDate,
+          departureDate: input.departureDate,
+          adultCount,
+          childAgesMonths: childAges,
+          boardBasisCode: boardBasis,
+          overrideRestrictions: Boolean(input.overrideRestrictions),
+          allowUnconfiguredDates: hasExplicitTotal,
+        });
+        overriddenViolations = quote.overriddenViolations;
+        if (quote.ok) {
+          quotedTotalTry = quote.agreedTotalTry;
+          quotedBreakdown = quote.agreedNightlyBreakdownJsonb;
+        }
+      }
+
+      const explicitTotalNum = Number(input.agreedTotalTry);
+      const agreedTotal =
+        input.agreedTotalTry !== undefined && Number.isFinite(explicitTotalNum) && explicitTotalNum > 0
+          ? explicitTotalNum.toFixed(2)
+          : (quotedTotalTry ?? (Number.isFinite(explicitTotalNum) ? explicitTotalNum.toFixed(2) : '0.00'));
       const payMethod = (input.paymentGuaranteeMethod || 'PAY_AT_HOTEL').trim().toUpperCase().slice(0, 32);
       const specReq = input.specialRequests?.trim() || null;
       const otaRef = input.otaBookingRef?.trim().slice(0, 64) || null;
-      const nightlyJson = input.agreedNightlyBreakdown ? JSON.stringify(input.agreedNightlyBreakdown) : null;
+      const effectiveBreakdown =
+        input.agreedNightlyBreakdown && input.agreedNightlyBreakdown.length > 0
+          ? input.agreedNightlyBreakdown
+          : quotedBreakdown;
+      const nightlyJson = effectiveBreakdown ? JSON.stringify(effectiveBreakdown) : null;
 
       const insRes = await client.query<{ reservation_id: string }>(
         `INSERT INTO public.reservation_master (
            reservation_id, tenant_id, pnr_code, primary_profile_id, group_id,
            booked_category_id, assigned_unit_id, rate_plan_id,
-           channel_source_code, arrival_date, departure_date, reservation_status,
+           channel_source_code, agency_cari_id, arrival_date, departure_date, reservation_status,
            adult_count, child_count, child_ages_months, board_basis_code,
            agreed_total_try, agreed_nightly_breakdown_jsonb, payment_guarantee_method,
            special_requests, ota_booking_ref
          ) VALUES (
            $1::uuid, $2::uuid, $3, $4::uuid, $20::uuid,
            $5::uuid, $6::uuid, $7::uuid,
-           $8, $9::date, $10::date, 'CONFIRMED',
+           $8, $21::uuid, $9::date, $10::date, 'CONFIRMED',
            $11, $12, $13::smallint[], $14,
            $15, $16::jsonb, $17, $18, $19
          )
@@ -747,6 +796,7 @@ export class ReservationLifecycleRepository {
            booked_category_id = EXCLUDED.booked_category_id,
            assigned_unit_id = EXCLUDED.assigned_unit_id,
            rate_plan_id = EXCLUDED.rate_plan_id,
+           agency_cari_id = COALESCE(EXCLUDED.agency_cari_id, public.reservation_master.agency_cari_id),
            arrival_date = EXCLUDED.arrival_date,
            departure_date = EXCLUDED.departure_date,
            adult_count = EXCLUDED.adult_count,
@@ -780,9 +830,27 @@ export class ReservationLifecycleRepository {
           specReq,
           otaRef,
           input.groupId ?? null,
+          input.agencyCariId ?? null,
         ],
       );
       const effectiveResId = insRes.rows[0]?.reservation_id ?? resId;
+
+      if (input.overrideRestrictions && overriddenViolations.length > 0) {
+        await recordLifecycleAuditEventTx(client, tenantUuid, {
+          actorUserId: input.actorUserId,
+          actionType: 'RESTRICTION_OVERRIDE',
+          aggregateId: effectiveResId,
+          reasonCode: input.overrideReason ?? 'SUPERVISOR_OVERRIDE',
+          diffPayload: {
+            pnrCode,
+            ratePlanId: input.ratePlanId,
+            categoryId: resolvedCategoryId,
+            arrivalDate: input.arrivalDate,
+            departureDate: input.departureDate,
+            overriddenViolations,
+          },
+        });
+      }
 
       if (resolvedUnitId) {
         await client.query(
@@ -810,6 +878,7 @@ export class ReservationLifecycleRepository {
                 r.child_count,
                 r.board_basis_code,
                 r.agreed_total_try::text,
+                r.agreed_nightly_breakdown_jsonb,
                 r.payment_guarantee_method,
                 r.special_requests,
                 r.ota_booking_ref,

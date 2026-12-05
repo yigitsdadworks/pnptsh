@@ -8518,7 +8518,168 @@ export function createPanopteshPortalServer(
         }
       }
 
-      // 8E. Live OTA Channel Manager API (/api/ota/state, /api/ota/sku-mappings, /api/ota/push-ari, /api/ota/webhook/reservation-ingest)
+      // 8E-0. Public HMAC-SHA256 / BasicAuth OTA Webhook (/api/ota/webhook/reservation-ingest)
+      // Bypasses staff session cookie + RBAC when valid X-OTA-Signature or Authorization: Basic
+      // matches channel_manager_connection, while still permitting authenticated ERP staff testing (PMS-11).
+      if (req.method === 'POST' && pathname === '/api/ota/webhook/reservation-ingest') {
+        try {
+          const rawBody = await readRawRequestBody(req);
+          let body: Record<string, unknown> = {};
+          if (rawBody.trim()) {
+            try {
+              const parsed = JSON.parse(rawBody);
+              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                body = parsed as Record<string, unknown>;
+              }
+            } catch {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'INVALID_JSON_PAYLOAD' }));
+              return;
+            }
+          }
+
+          const tenantId =
+            (typeof body['tenantId'] === 'string' && body['tenantId'].trim()) ||
+            (typeof req.headers['x-tenant-id'] === 'string' && req.headers['x-tenant-id'].trim()) ||
+            searchParams.get('tenantId') ||
+            'default-tenant';
+          const channelCode = String(
+            body['channelCode'] ??
+              body['channel_code'] ??
+              (typeof req.headers['x-ota-channel'] === 'string' ? req.headers['x-ota-channel'] : '') ??
+              '',
+          ).trim();
+
+          const signatureHeader =
+            typeof req.headers['x-ota-signature'] === 'string'
+              ? req.headers['x-ota-signature']
+              : typeof req.headers['x-hub-signature-256'] === 'string'
+                ? req.headers['x-hub-signature-256']
+                : undefined;
+          const authorizationHeader =
+            typeof req.headers['authorization'] === 'string' ? req.headers['authorization'] : undefined;
+
+          const otaRepo = getOtaChannelManagerRepo();
+          let authMeta: { readonly signatureSha256?: string | undefined; readonly authMethod?: string | undefined } | null = null;
+
+          if (signatureHeader || (authorizationHeader && authorizationHeader.toLowerCase().startsWith('basic '))) {
+            const verify = await otaRepo.verifyWebhookCredentials(tenantId, {
+              channelCode,
+              rawBody,
+              signatureHeader,
+              authorizationHeader,
+            });
+            if (!verify.authenticated) {
+              res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'OTA_WEBHOOK_UNAUTHORIZED',
+                  reason: verify.reason ?? 'INVALID_SIGNATURE',
+                }),
+              );
+              return;
+            }
+            authMeta = {
+              authMethod: verify.authMethod,
+              ...(verify.signatureSha256 ? { signatureSha256: verify.signatureSha256 } : {}),
+            };
+          } else {
+            // Fallback: allow authenticated ERP staff testing from PMS-11 only when valid staff session + RBAC present
+            const proxyCtx = await buildPortalGatewayProxyContextAsync(req);
+            if (proxyCtx.errorStatus) {
+              res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'OTA_WEBHOOK_UNAUTHORIZED',
+                  reason: 'MISSING_HMAC_OR_BASIC_AUTH_SIGNATURE',
+                }),
+              );
+              return;
+            }
+            if (!enforcePortalAbacAny(res, proxyCtx.reqActor, ['FO_CHECKIN_EXECUTE', 'RMS_CANCELLATION_POLICY_UPSERT'])) {
+              return;
+            }
+            authMeta = { authMethod: 'STAFF_SESSION_RBAC' };
+          }
+
+          const ingestResult = await otaRepo.ingestOtaReservationWebhook(
+            tenantId,
+            {
+              action: typeof body['action'] === 'string' ? body['action'] : 'CREATE',
+              channelCode,
+              externalReservationId:
+                typeof body['externalReservationId'] === 'string'
+                  ? body['externalReservationId']
+                  : typeof body['external_reservation_id'] === 'string'
+                    ? body['external_reservation_id']
+                    : typeof body['otaBookingRef'] === 'string'
+                      ? body['otaBookingRef']
+                      : typeof body['externalBookingId'] === 'string'
+                        ? body['externalBookingId']
+                        : undefined,
+              idempotencyKey:
+                typeof body['idempotencyKey'] === 'string'
+                  ? body['idempotencyKey']
+                  : typeof req.headers['x-idempotency-key'] === 'string'
+                    ? req.headers['x-idempotency-key']
+                    : undefined,
+              revision:
+                typeof body['revision'] === 'string' || typeof body['revision'] === 'number'
+                  ? body['revision']
+                  : undefined,
+              externalRoomCode:
+                typeof body['externalRoomCode'] === 'string'
+                  ? body['externalRoomCode']
+                  : typeof body['external_room_code'] === 'string'
+                    ? body['external_room_code']
+                    : undefined,
+              externalRateCode:
+                typeof body['externalRateCode'] === 'string'
+                  ? body['externalRateCode']
+                  : typeof body['external_rate_code'] === 'string'
+                    ? body['external_rate_code']
+                    : undefined,
+              checkInDate: typeof body['checkInDate'] === 'string' ? body['checkInDate'] : undefined,
+              checkOutDate: typeof body['checkOutDate'] === 'string' ? body['checkOutDate'] : undefined,
+              adults: body['adults'] !== undefined ? Number(body['adults']) : undefined,
+              childAgesMonths: Array.isArray(body['childAgesMonths'])
+                ? (body['childAgesMonths'] as number[])
+                : undefined,
+              boardBasis: typeof body['boardBasis'] === 'string' ? body['boardBasis'] : undefined,
+              agreedTotalTry:
+                typeof body['agreedTotalTry'] === 'string' || typeof body['agreedTotalTry'] === 'number'
+                  ? body['agreedTotalTry']
+                  : undefined,
+              guestName: typeof body['guestName'] === 'string' ? body['guestName'] : undefined,
+              guestFirstName: typeof body['guestFirstName'] === 'string' ? body['guestFirstName'] : undefined,
+              guestLastName: typeof body['guestLastName'] === 'string' ? body['guestLastName'] : undefined,
+              citizenshipCountry: typeof body['citizenshipCountry'] === 'string' ? body['citizenshipCountry'] : undefined,
+              tcknOrPassport: typeof body['tcknOrPassport'] === 'string' ? body['tcknOrPassport'] : undefined,
+              guestEmail: typeof body['guestEmail'] === 'string' ? body['guestEmail'] : undefined,
+              guestPhone: typeof body['guestPhone'] === 'string' ? body['guestPhone'] : undefined,
+              specialRequests: typeof body['specialRequests'] === 'string' ? body['specialRequests'] : undefined,
+              cancellationReason: typeof body['cancellationReason'] === 'string' ? body['cancellationReason'] : undefined,
+            },
+            authMeta,
+          );
+
+          if (ingestResult.ok) {
+            await refreshLivePgSnapshot(tenantId, true).catch(() => {});
+          }
+
+          res.writeHead(ingestResult.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(ingestResult));
+          return;
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'OTA_WEBHOOK_ERROR', message: (err as Error).message }));
+          return;
+        }
+      }
+
+      // 8E. Live OTA Channel Manager API (/api/ota/state, /api/ota/sku-mappings, /api/ota/push-ari)
       if (pathname.startsWith('/api/ota/')) {
         const proxyCtx = await buildPortalGatewayProxyContextAsync(req);
         if (proxyCtx.errorStatus) {
@@ -9708,6 +9869,14 @@ async function readRequestRawText(req: IncomingMessage): Promise<string> {
 /**
  * Safely parses JSON request body or returns raw string / empty object.
  */
+async function readRawRequestBody(req: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+  }
+  return Buffer.concat(chunks).toString('utf-8');
+}
+
 async function parseRequestBody(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) {

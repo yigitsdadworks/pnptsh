@@ -1199,7 +1199,10 @@ export class OtaChannelPollingCoordinator {
 
       for (const u of updates) {
         const dbl = new Decimal(u.doubleRateTry).toFixed(2);
-        const sgl = new Decimal(u.singleRateTry ?? u.doubleRateTry).times('0.85').toFixed(2);
+        const sgl =
+          u.singleRateTry !== undefined && u.singleRateTry !== null && String(u.singleRateTry).trim() !== ''
+            ? new Decimal(u.singleRateTry).toFixed(2)
+            : new Decimal(u.doubleRateTry).times('0.85').toFixed(2);
         const extra = new Decimal(u.doubleRateTry).times('0.35').toFixed(2);
         await client.query(
           `INSERT INTO public.rms_daily_rate_restriction_grid (

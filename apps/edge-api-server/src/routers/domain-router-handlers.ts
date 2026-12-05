@@ -60,6 +60,8 @@ import {
 } from '../state/stateful-resort-database.js';
 import {
   CoreFolioAndNightAuditRepository,
+  RmsRateCalendarRepository,
+  OtaChannelManagerRepository,
   getSharedPostgresPoolDriver,
   toDeterministicUuid,
   isPgConnectivityError,
@@ -71,6 +73,22 @@ function getCoreFolioRepo(): CoreFolioAndNightAuditRepository {
     _coreFolioRepo = new CoreFolioAndNightAuditRepository(getSharedPostgresPoolDriver());
   }
   return _coreFolioRepo;
+}
+
+let _rmsRateRepo: RmsRateCalendarRepository | null = null;
+function getRmsRateRepo(): RmsRateCalendarRepository {
+  if (!_rmsRateRepo) {
+    _rmsRateRepo = new RmsRateCalendarRepository(getSharedPostgresPoolDriver());
+  }
+  return _rmsRateRepo;
+}
+
+let _otaChannelRepo: OtaChannelManagerRepository | null = null;
+function getOtaChannelRepo(): OtaChannelManagerRepository {
+  if (!_otaChannelRepo) {
+    _otaChannelRepo = new OtaChannelManagerRepository(getSharedPostgresPoolDriver());
+  }
+  return _otaChannelRepo;
 }
 
 // =============================================================================
@@ -2006,66 +2024,300 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   },
 
   // ---------------------------------------------------------------------------
-  // 7. rmsRateGrid (RMS-01)
+  // 7. rmsRateGrid (RMS-01) — Real PostgreSQL Rate Grid, Derived Cascade & ARI Push
   // ---------------------------------------------------------------------------
   rmsRateGrid: {
-    getDynamicRateGrid: (input, ctx) => {
-      const rateGrid: Array<Record<string, unknown>> = [];
+    getDynamicRateGrid: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const startDate = typeof input['startDate'] === 'string' && input['startDate'].trim() ? input['startDate'].trim() : undefined;
+      const endDate = typeof input['endDate'] === 'string' && input['endDate'].trim() ? input['endDate'].trim() : undefined;
+      const ratePlanId = typeof input['ratePlanId'] === 'string' && input['ratePlanId'].trim() ? input['ratePlanId'].trim() : undefined;
+      const categoryId = typeof input['categoryId'] === 'string' && input['categoryId'].trim() ? input['categoryId'].trim() : undefined;
+      const limit = Number.isFinite(Number(input['limit'])) ? Number(input['limit']) : 180;
+
+      const rows = await getRmsRateRepo().listDailyRates(tenantId, {
+        ...(ratePlanId ? { ratePlanId } : {}),
+        ...(categoryId ? { categoryId } : {}),
+        ...(startDate ? { startDate } : {}),
+        ...(endDate ? { endDate } : {}),
+        limit,
+      });
+
+      const rateGrid = rows.map((r) => ({
+        ratePlanId: r.rate_plan_id,
+        ratePlanCode: r.rate_plan_code,
+        ratePlanNameTr: r.rate_plan_name_tr,
+        categoryId: r.category_id,
+        categoryCode: r.category_code,
+        categoryNameTr: r.category_name_tr,
+        stayDate: r.stay_date,
+        singleRateTry: r.single_rate,
+        doubleRateTry: r.double_rate,
+        extraAdultRateTry: r.extra_adult_rate,
+        bidHurdlePriceTry: r.bid_hurdle_price,
+        stopSell: r.stop_sell,
+        closedToArrivalCta: r.closed_to_arrival_cta,
+        closedToDepartureCtd: r.closed_to_departure_ctd,
+        minLosNights: r.min_los_nights,
+        maxLosNights: r.max_los_nights,
+      }));
 
       const domainResult = {
         rateGrid,
-        horizonDays: 365,
+        horizonDays: rateGrid.length,
         yieldHurdleCount: rateGrid.length,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
         rateGrid,
-        horizonDays: 365,
+        horizonDays: rateGrid.length,
       });
     },
 
-    updateRateHurdle: (input, ctx) => {
-      const categoryCode = (input['categoryCode'] as string) ?? 'STD_ROOM_A';
-      const hurdleMultiplier = toDecimal((input['hurdleMultiplier'] as string | number) ?? '1.15');
+    updateRateHurdle: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const startDate =
+        typeof input['startDate'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input['startDate'].trim())
+          ? input['startDate'].trim()
+          : todayIso;
+      const endDate =
+        typeof input['endDate'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input['endDate'].trim())
+          ? input['endDate'].trim()
+          : startDate;
+
+      const updated = await getRmsRateRepo().updateRateHurdleAndCascade(tenantId, {
+        ...(typeof input['categoryId'] === 'string' ? { categoryId: input['categoryId'] } : {}),
+        ...(typeof input['categoryCode'] === 'string' ? { categoryCode: input['categoryCode'] } : {}),
+        ...(typeof input['ratePlanId'] === 'string' ? { ratePlanId: input['ratePlanId'] } : {}),
+        ...(typeof input['ratePlanCode'] === 'string' ? { ratePlanCode: input['ratePlanCode'] } : {}),
+        startDate,
+        endDate,
+        ...(input['hurdleMultiplier'] !== undefined ? { hurdleMultiplier: input['hurdleMultiplier'] as string | number } : {}),
+        ...(input['singleRateTry'] !== undefined ? { singleRateTry: input['singleRateTry'] as string | number } : {}),
+        ...(input['doubleRateTry'] !== undefined ? { doubleRateTry: input['doubleRateTry'] as string | number } : {}),
+        ...(input['extraAdultRateTry'] !== undefined ? { extraAdultRateTry: input['extraAdultRateTry'] as string | number } : {}),
+        ...(input['bidHurdlePriceTry'] !== undefined ? { bidHurdlePriceTry: input['bidHurdlePriceTry'] as string | number } : {}),
+        ...(input['stopSell'] !== undefined ? { stopSell: Boolean(input['stopSell']) } : {}),
+        ...(input['closedToArrival'] !== undefined ? { closedToArrival: Boolean(input['closedToArrival']) } : {}),
+        ...(input['closedToDeparture'] !== undefined ? { closedToDeparture: Boolean(input['closedToDeparture']) } : {}),
+        ...(input['minLosNights'] !== undefined ? { minLosNights: Number(input['minLosNights']) } : {}),
+        ...(input['maxLosNights'] !== undefined ? { maxLosNights: Number(input['maxLosNights']) } : {}),
+      });
+
+      // Trigger real OTA ARI outbound push via integration_transactional_outbox
+      const horizonDays = Math.max(
+        1,
+        Math.round(
+          (new Date(`${updated.endDate}T00:00:00Z`).getTime() - new Date(`${updated.startDate}T00:00:00Z`).getTime()) /
+            86400000,
+        ) + 1,
+      );
+      const ariPushes = await getOtaChannelRepo().pushAriToAllActiveChannels(tenantId, {
+        startDate: updated.startDate,
+        days: horizonDays,
+      });
 
       const domainResult = {
-        categoryCode,
-        appliedHurdleMultiplier: hurdleMultiplier.toString(),
-        minLosUpdated: 2,
-        ctaUpdated: false,
-        publishedToDistributionChannels: true,
-        effectiveFrom: new Date().toISOString(),
+        ratePlanId: updated.ratePlanId,
+        ratePlanCode: updated.ratePlanCode,
+        categoryId: updated.categoryId,
+        categoryCode: updated.categoryCode,
+        updatedCount: updated.updatedCount,
+        cascadedPlansCount: updated.cascadedPlansCount,
+        cascadedRowsCount: updated.cascadedRowsCount,
+        appliedHurdleMultiplier: updated.appliedHurdleMultiplier,
+        minLosUpdated: updated.minLosUpdated,
+        maxLosUpdated: updated.maxLosUpdated,
+        ctaUpdated: updated.ctaUpdated,
+        ctdUpdated: updated.ctdUpdated,
+        stopSellUpdated: updated.stopSellUpdated,
+        publishedToDistributionChannels: ariPushes.length > 0,
+        otaChannelsPushed: ariPushes.length,
+        otaOutboxIds: ariPushes.map((p) => p.outboxId),
+        effectiveFrom: updated.startDate,
+        effectiveTo: updated.endDate,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        categoryCode,
-        published: true,
-        hurdleMultiplier: hurdleMultiplier.toString(),
+        categoryCode: updated.categoryCode,
+        published: ariPushes.length > 0,
+        hurdleMultiplier: updated.appliedHurdleMultiplier,
+        updatedCount: updated.updatedCount,
+        cascadedRowsCount: updated.cascadedRowsCount,
       });
     },
 
-    upsertCancellationPolicy: (input, ctx) => {
-      const policyCode = String(input['policyCode'] ?? 'FLEX_7D');
-      const depositPctAtBooking = String(input['depositPctAtBooking'] ?? '25.00');
-      const freeCancelDaysBefore = Number(input['freeCancelDaysBefore'] ?? 7);
+    upsertCancellationPolicy: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const policyCode = String(input['policyCode'] ?? 'FLEX_7D').trim().slice(0, 24);
+      const depositPctAtBooking = toDecimal(String(input['depositPctAtBooking'] ?? '25.00')).toFixed(2);
+      const freeCancelDaysBefore = Math.max(0, Math.trunc(Number(input['freeCancelDaysBefore'] ?? 7)));
+      const lateCancelPenaltyType = String(input['lateCancelPenaltyType'] ?? 'FIRST_NIGHT').trim().slice(0, 24);
+      const penaltyFlatOrPct = toDecimal(String(input['penaltyFlatOrPct'] ?? '100.00')).toFixed(2);
+
+      const policyId = await getSharedPostgresPoolDriver().withTenantTransaction(tenantUuid, async (client) => {
+        const res = await client.query<{ policy_id: string }>(
+          `INSERT INTO public.cancellation_deposit_policy (
+             policy_id, tenant_id, policy_code, deposit_pct_at_booking,
+             free_cancel_days_before, late_cancel_penalty_type, late_cancel_penalty_val
+           ) VALUES (
+             $1::uuid, $2::uuid, $3, $4::numeric, $5, $6, $7::numeric
+           )
+           ON CONFLICT (tenant_id, policy_code) DO UPDATE SET
+             deposit_pct_at_booking = EXCLUDED.deposit_pct_at_booking,
+             free_cancel_days_before = EXCLUDED.free_cancel_days_before,
+             late_cancel_penalty_type = EXCLUDED.late_cancel_penalty_type,
+             late_cancel_penalty_val = EXCLUDED.late_cancel_penalty_val
+           RETURNING policy_id::text`,
+          [randomUUID(), tenantUuid, policyCode, depositPctAtBooking, freeCancelDaysBefore, lateCancelPenaltyType, penaltyFlatOrPct],
+        );
+        return res.rows[0]!.policy_id;
+      });
+
       const domainResult = {
+        policyId,
         policyCode,
         depositPctAtBooking,
         freeCancelDaysBefore,
-        lateCancelPenaltyType: String(input['lateCancelPenaltyType'] ?? 'FIRST_NIGHT'),
+        lateCancelPenaltyType,
+        penaltyFlatOrPct,
         upsertedAt: new Date().toISOString(),
       };
-      return baseEnvelope(ctx, input, domainResult, { policyCode, upserted: true });
+      return baseEnvelope(ctx, input, domainResult, { policyId, policyCode, upserted: true });
     },
   },
 
   // ---------------------------------------------------------------------------
-  // 8. b2bTourOperator (B2B-01)
+  // 8. b2bTourOperator (B2B-01) — Real PostgreSQL Allotments, Stop-Sale & Fiyat Kontrol
   // ---------------------------------------------------------------------------
   b2bTourOperator: {
-    getAgencyAllotmentStatus: (input, ctx) => {
-      const agencyCode = (input['agencyCode'] as string) ?? '';
-      const contracts: Array<Record<string, unknown>> = [];
+    getAgencyAllotmentStatus: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const agencyCode = typeof input['agencyCode'] === 'string' ? input['agencyCode'].trim() : '';
+      const startDate = typeof input['startDate'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input['startDate'].trim()) ? input['startDate'].trim() : null;
+      const endDate = typeof input['endDate'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input['endDate'].trim()) ? input['endDate'].trim() : null;
+
+      const rows = await getSharedPostgresPoolDriver().withTenantTransaction(tenantUuid, async (client) => {
+        const bdRes = await client.query<{ bd: string }>(
+          `SELECT TO_CHAR(COALESCE(current_business_date, CURRENT_DATE), 'YYYY-MM-DD') AS bd
+           FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid`,
+          [tenantUuid],
+        );
+        const bizDate = bdRes.rows[0]?.bd ?? new Date().toISOString().slice(0, 10);
+
+        const params: unknown[] = [tenantUuid, bizDate];
+        const conds: string[] = ['c.tenant_id = $1::uuid'];
+        if (agencyCode) {
+          params.push(agencyCode);
+          conds.push(`(UPPER(ca.logo_arp_code) = UPPER($${params.length}) OR UPPER(c.contract_code) = UPPER($${params.length}))`);
+        }
+        if (startDate) {
+          params.push(startDate);
+          conds.push(`b.stay_date >= $${params.length}::date`);
+        }
+        if (endDate) {
+          params.push(endDate);
+          conds.push(`b.stay_date <= $${params.length}::date`);
+        }
+
+        const res = await client.query<{
+          to_contract_id: string;
+          contract_code: string;
+          cari_id: string;
+          cari_code: string;
+          legal_name: string;
+          season_year: number;
+          contract_currency: string;
+          contract_status: string;
+          contract_stop_sell: boolean;
+          release_days_override: number | null;
+          category_id: string | null;
+          category_code: string | null;
+          stay_date: string | null;
+          allotment_type: string | null;
+          allocated_rooms: number | null;
+          sold_rooms: number | null;
+          release_days_before: number | null;
+          block_stop_sell: boolean | null;
+          active_reservations_count: number;
+          days_until_stay: number | null;
+        }>(
+          `SELECT c.to_contract_id::text,
+                  c.contract_code,
+                  c.cari_id::text,
+                  ca.logo_arp_code AS cari_code,
+                  ca.legal_title AS legal_name,
+                  c.season_year::int,
+                  TRIM(c.contract_currency) AS contract_currency,
+                  c.contract_status,
+                  COALESCE(c.stop_sell, false) AS contract_stop_sell,
+                  c.release_days_override::int,
+                  b.category_id::text,
+                  u.category_code,
+                  TO_CHAR(b.stay_date, 'YYYY-MM-DD') AS stay_date,
+                  b.allotment_type,
+                  b.allocated_rooms::int,
+                  b.sold_rooms::int,
+                  b.release_days_before::int,
+                  COALESCE(b.stop_sell, false) AS block_stop_sell,
+                  COALESCE((
+                    SELECT COUNT(*)::int
+                    FROM public.reservation_master rm
+                    WHERE rm.tenant_id = c.tenant_id
+                      AND rm.agency_cari_id = c.cari_id
+                      AND rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
+                      AND b.stay_date IS NOT NULL
+                      AND rm.arrival_date <= b.stay_date
+                      AND rm.departure_date > b.stay_date
+                      AND (rm.booked_category_id = b.category_id OR b.category_id IS NULL)
+                  ), 0)::int AS active_reservations_count,
+                  CASE WHEN b.stay_date IS NOT NULL THEN (b.stay_date - $2::date)::int ELSE NULL END AS days_until_stay
+           FROM public.b2b_tour_operator_contract c
+           INNER JOIN public.b2b_cari_account ca ON ca.cari_id = c.cari_id
+           LEFT JOIN public.b2b_allotment_daily_block b ON b.to_contract_id = c.to_contract_id AND b.tenant_id = c.tenant_id
+           LEFT JOIN public.unit_category u ON u.category_id = b.category_id
+           WHERE ${conds.join(' AND ')}
+           ORDER BY c.contract_code ASC, b.stay_date ASC NULLS LAST`,
+          params,
+        );
+        return res.rows;
+      });
+
+      const contracts = rows.map((r) => {
+        const allocated = r.allocated_rooms ?? 0;
+        const consumed = Math.max(r.sold_rooms ?? 0, r.active_reservations_count);
+        const effectiveReleaseDays = r.release_days_override ?? r.release_days_before ?? 14;
+        const isReleased = r.days_until_stay !== null ? r.days_until_stay <= effectiveReleaseDays : false;
+        const stopSellActive = Boolean(r.contract_stop_sell || r.block_stop_sell);
+        const remainingAllotment = stopSellActive || isReleased ? 0 : Math.max(0, allocated - consumed);
+
+        return {
+          toContractId: r.to_contract_id,
+          contractCode: r.contract_code,
+          cariId: r.cari_id,
+          agencyCode: r.cari_code,
+          agencyLegalName: r.legal_name,
+          seasonYear: r.season_year,
+          contractCurrency: r.contract_currency,
+          contractStatus: r.contract_status,
+          categoryId: r.category_id,
+          categoryCode: r.category_code,
+          stayDate: r.stay_date,
+          allotmentType: r.allotment_type,
+          allocatedRooms: allocated,
+          soldRooms: r.sold_rooms ?? 0,
+          activeReservationsCount: r.active_reservations_count,
+          consumedRooms: consumed,
+          remainingAllotment,
+          releaseDaysBefore: effectiveReleaseDays,
+          daysUntilStay: r.days_until_stay,
+          isReleased,
+          stopSellActive,
+        };
+      });
 
       const domainResult = {
         agencyCode,
@@ -2079,75 +2331,272 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       });
     },
 
-    updateStopSaleRelease: (input, ctx) => {
-      const contractCode = (input['contractCode'] as string) ?? 'CTR-ETS-2026';
+    updateStopSaleRelease: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const contractCode = String(input['contractCode'] ?? '').trim();
       const stopSale = Boolean(input['stopSale'] ?? false);
+      const releaseDaysOverride =
+        input['releaseDaysBefore'] !== undefined && Number.isFinite(Number(input['releaseDaysBefore']))
+          ? Math.max(0, Math.trunc(Number(input['releaseDaysBefore'])))
+          : null;
+      const startDate = typeof input['startDate'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input['startDate'].trim()) ? input['startDate'].trim() : null;
+      const endDate = typeof input['endDate'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input['endDate'].trim()) ? input['endDate'].trim() : null;
+
+      if (!contractCode) {
+        throw new Error('CONTRACT_CODE_REQUIRED');
+      }
+
+      const pgResult = await getSharedPostgresPoolDriver().withTenantTransaction(tenantUuid, async (client) => {
+        const ctrRes = await client.query<{
+          to_contract_id: string;
+          cari_id: string;
+          rate_plan_id: string;
+          free_pax_group_ratio: number;
+        }>(
+          `UPDATE public.b2b_tour_operator_contract
+           SET stop_sell = $3,
+               release_days_override = COALESCE($4::smallint, release_days_override)
+           WHERE tenant_id = $1::uuid AND UPPER(contract_code) = UPPER($2)
+           RETURNING to_contract_id::text, cari_id::text, rate_plan_id::text, free_pax_group_ratio::int`,
+          [tenantUuid, contractCode, stopSale, releaseDaysOverride],
+        );
+        const ctr = ctrRes.rows[0];
+        if (!ctr) {
+          throw new Error(`B2B_CONTRACT_NOT_FOUND: ${contractCode}`);
+        }
+
+        // Update matching allotment daily blocks
+        const blockParams: unknown[] = [tenantUuid, ctr.to_contract_id, stopSale, releaseDaysOverride];
+        const blockConds: string[] = ['tenant_id = $1::uuid', 'to_contract_id = $2::uuid'];
+        if (startDate) {
+          blockParams.push(startDate);
+          blockConds.push(`stay_date >= $${blockParams.length}::date`);
+        }
+        if (endDate) {
+          blockParams.push(endDate);
+          blockConds.push(`stay_date <= $${blockParams.length}::date`);
+        }
+        const blkUpd = await client.query(
+          `UPDATE public.b2b_allotment_daily_block
+           SET stop_sell = $3,
+               release_days_before = COALESCE($4::smallint, release_days_before),
+               updated_at = NOW()
+           WHERE ${blockConds.join(' AND ')}`,
+          blockParams,
+        );
+
+        // Compute real chained Early-Bird discount from public.b2b_contract_eb_tier
+        const ebRes = await client.query<{ discount_pct: string }>(
+          `SELECT discount_pct::text
+           FROM public.b2b_contract_eb_tier
+           WHERE tenant_id = $1::uuid AND to_contract_id = $2::uuid
+           ORDER BY tier_code ASC`,
+          [tenantUuid, ctr.to_contract_id],
+        );
+        let retainedFactor = new Decimal(1);
+        for (const t of ebRes.rows) {
+          retainedFactor = retainedFactor.times(new Decimal(1).minus(toDecimal(t.discount_pct).dividedBy(100)));
+        }
+        const chainedEbDiscountPct = new Decimal(1).minus(retainedFactor).toFixed(4);
+
+        // Compute real live reservation vs contract grid variance for this agency
+        const varRes = await client.query<{
+          reservation_total: string;
+          computed_grid_total: string;
+          active_pax: number;
+        }>(
+          `SELECT COALESCE(SUM(rm.agreed_total_try), 0)::numeric(18,2)::text AS reservation_total,
+                  COALESCE(SUM(
+                    COALESCE((
+                      SELECT SUM(
+                        CASE WHEN rm.adult_count = 1 THEN g.single_rate ELSE g.double_rate END
+                      )
+                      FROM public.rms_daily_rate_restriction_grid g
+                      WHERE g.tenant_id = rm.tenant_id
+                        AND g.rate_plan_id = $3::uuid
+                        AND g.category_id = rm.booked_category_id
+                        AND g.stay_date >= rm.arrival_date
+                        AND g.stay_date < rm.departure_date
+                    ), rm.agreed_total_try)
+                  ), 0)::numeric(18,2)::text AS computed_grid_total,
+                  COALESCE(SUM(rm.adult_count), 0)::int AS active_pax
+           FROM public.reservation_master rm
+           WHERE rm.tenant_id = $1::uuid
+             AND rm.agency_cari_id = $2::uuid
+             AND rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')`,
+          [tenantUuid, ctr.cari_id, ctr.rate_plan_id],
+        );
+        const bookedMoney = Money.from(varRes.rows[0]?.reservation_total ?? '0.00', 'TRY');
+        const gridMoney = Money.from(varRes.rows[0]?.computed_grid_total ?? '0.00', 'TRY');
+        const varianceMoney = bookedMoney.subtract(gridMoney);
+        const activePax = varRes.rows[0]?.active_pax ?? 0;
+
+        return {
+          toContractId: ctr.to_contract_id,
+          updatedBlocksCount: blkUpd.rowCount ?? 0,
+          chainedEbDiscountPct,
+          varianceTry: varianceMoney.amount.toFixed(2),
+          freePaxGroupRatio: ctr.free_pax_group_ratio,
+          activePax,
+          freePaxEligible: activePax >= ctr.free_pax_group_ratio,
+        };
+      });
 
       const domainResult = {
+        toContractId: pgResult.toContractId,
         contractCode,
         stopSaleActive: stopSale,
-        proformaFiyatKontrolVarianceTry: '0.00',
-        chainedEarlyBirdDiscountPct: '0.1925',
-        freePax20Plus1Verified: true,
+        releaseDaysOverride,
+        updatedAllotmentBlocksCount: pgResult.updatedBlocksCount,
+        proformaFiyatKontrolVarianceTry: pgResult.varianceTry,
+        chainedEarlyBirdDiscountPct: pgResult.chainedEbDiscountPct,
+        freePaxGroupRatio: pgResult.freePaxGroupRatio,
+        activePax: pgResult.activePax,
+        freePaxEligible: pgResult.freePaxEligible,
         updatedAt: new Date().toISOString(),
       };
 
       return baseEnvelope(ctx, input, domainResult, {
         contractCode,
         stopSaleActive: stopSale,
-        fiyatKontrolVarianceTry: '0.00',
+        fiyatKontrolVarianceTry: pgResult.varianceTry,
+        updatedAllotmentBlocksCount: pgResult.updatedBlocksCount,
       });
     },
 
-    verifyAgencyProformaFiyatKontrol: (input, ctx) => {
-      const contractCode = (input['contractCode'] as string) ?? 'CTR-ETS-2026';
-      const agencyCode = (input['agencyCode'] as string) ?? '';
-      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'default-tenant';
-      const contractedMoney = safeMoney(input['contractedTariffTry'] ?? input['expectedAmountTry'] ?? '42500.00');
-      const proformaMoney = safeMoney(input['proformaGrossTry'] ?? input['billedAmountTry'] ?? input['contractedTariffTry'] ?? '42500.00');
-      const varianceMoney = proformaMoney.subtract(contractedMoney);
-      const isZeroVariance = varianceMoney.isZero();
-      const fiyatKontrolStatus = isZeroVariance ? 'VERIFIED_ZERO_VARIANCE' : 'DISCREPANCY_QUARANTINED';
+    verifyAgencyProformaFiyatKontrol: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const contractCode = String(input['contractCode'] ?? '').trim();
+      const agencyVoucherNo = String(input['agencyVoucherNo'] ?? input['voucherNo'] ?? `VCH-${Date.now()}`).trim().slice(0, 64);
 
-      const db = getStatefulResortDatabase(tenantId);
-      const existingContract = db.b2bContracts.get(contractCode);
-      if (existingContract) {
-        (existingContract as unknown as Record<string, unknown>)['lastFiyatKontrolStatus'] = fiyatKontrolStatus;
-        (existingContract as unknown as Record<string, unknown>)['lastProformaVarianceTry'] = varianceMoney.format();
+      if (!contractCode) {
+        throw new Error('CONTRACT_CODE_REQUIRED');
       }
-      const synchronizer = getTenantRouterState(tenantId);
-      const syncState = synchronizer as unknown as Record<string, unknown>;
-      const liveB2bList = (syncState['liveB2bContracts'] as Array<Record<string, unknown>> | undefined) ?? [];
-      liveB2bList.push({
-        contractCode,
-        agencyCode,
-        contractedTariffTry: contractedMoney.format(),
-        proformaGrossTry: proformaMoney.format(),
-        proformaVarianceTry: varianceMoney.format(),
-        fiyatKontrolStatus,
-        verifiedAt: new Date().toISOString(),
+
+      const pgCheck = await getSharedPostgresPoolDriver().withTenantTransaction(tenantUuid, async (client) => {
+        const ctrRes = await client.query<{
+          to_contract_id: string;
+          cari_id: string;
+          cari_code: string;
+          rate_plan_id: string;
+          free_pax_group_ratio: number;
+        }>(
+          `SELECT c.to_contract_id::text, c.cari_id::text, ca.logo_arp_code AS cari_code, c.rate_plan_id::text, c.free_pax_group_ratio::int
+           FROM public.b2b_tour_operator_contract c
+           INNER JOIN public.b2b_cari_account ca ON ca.cari_id = c.cari_id
+           WHERE c.tenant_id = $1::uuid AND UPPER(c.contract_code) = UPPER($2)
+           LIMIT 1`,
+          [tenantUuid, contractCode],
+        );
+        const ctr = ctrRes.rows[0];
+        if (!ctr) {
+          throw new Error(`B2B_CONTRACT_NOT_FOUND: ${contractCode}`);
+        }
+
+        // Compute real Panoptes contract net from live reservations for this agency + contract rate plan
+        const resTotals = await client.query<{
+          live_reservation_count: number;
+          live_agreed_total: string;
+          contract_grid_total: string;
+          first_reservation_id: string | null;
+        }>(
+          `SELECT COUNT(*)::int AS live_reservation_count,
+                  COALESCE(SUM(rm.agreed_total_try), 0)::numeric(18,2)::text AS live_agreed_total,
+                  COALESCE(SUM(
+                    COALESCE((
+                      SELECT SUM(
+                        CASE WHEN rm.adult_count = 1 THEN g.single_rate ELSE g.double_rate END
+                      )
+                      FROM public.rms_daily_rate_restriction_grid g
+                      WHERE g.tenant_id = rm.tenant_id
+                        AND g.rate_plan_id = $3::uuid
+                        AND g.category_id = rm.booked_category_id
+                        AND g.stay_date >= rm.arrival_date
+                        AND g.stay_date < rm.departure_date
+                    ), rm.agreed_total_try)
+                  ), 0)::numeric(18,2)::text AS contract_grid_total,
+                  (ARRAY_AGG(rm.reservation_id::text ORDER BY rm.created_at DESC))[1] AS first_reservation_id
+           FROM public.reservation_master rm
+           WHERE rm.tenant_id = $1::uuid
+             AND rm.agency_cari_id = $2::uuid
+             AND rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')`,
+          [tenantUuid, ctr.cari_id, ctr.rate_plan_id],
+        );
+
+        const row = resTotals.rows[0];
+        const panopteshComputedMoney = Money.from(row?.contract_grid_total ?? '0.00', 'TRY');
+        const voucherClaimedRaw =
+          input['proformaGrossTry'] ??
+          input['voucherClaimedNet'] ??
+          input['billedAmountTry'] ??
+          row?.live_agreed_total ??
+          '0.00';
+        const voucherClaimedMoney = Money.from(toDecimal(voucherClaimedRaw as string | number), 'TRY');
+        const varianceMoney = voucherClaimedMoney.subtract(panopteshComputedMoney);
+        const isZeroVariance = varianceMoney.isZero();
+        const auditStatus = isZeroVariance ? 'VERIFIED' : 'DISCREPANCY_QUARANTINED';
+        const voucherCheckId = randomUUID();
+
+        await client.query(
+          `INSERT INTO public.to_voucher_price_check_queue (
+             voucher_check_id, tenant_id, to_contract_id, reservation_id,
+             agency_voucher_no, voucher_claimed_net, panoptesh_computed_net,
+             discrepancy_diff, discrepancy_reason_code, audit_status
+           ) VALUES (
+             $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+             $5, $6::numeric, $7::numeric,
+             $8::numeric, $9, $10
+           )`,
+          [
+            voucherCheckId,
+            tenantUuid,
+            ctr.to_contract_id,
+            row?.first_reservation_id ?? null,
+            agencyVoucherNo,
+            voucherClaimedMoney.amount.toFixed(2),
+            panopteshComputedMoney.amount.toFixed(2),
+            varianceMoney.amount.toFixed(2),
+            isZeroVariance ? null : 'CONTRACT_TARIFF_MISMATCH',
+            auditStatus,
+          ],
+        );
+
+        return {
+          voucherCheckId,
+          toContractId: ctr.to_contract_id,
+          agencyCode: ctr.cari_code,
+          liveReservationCount: row?.live_reservation_count ?? 0,
+          contractedTariffTry: panopteshComputedMoney.amount.toFixed(2),
+          proformaGrossTry: voucherClaimedMoney.amount.toFixed(2),
+          proformaFiyatKontrolVarianceTry: varianceMoney.amount.toFixed(2),
+          fiyatKontrolStatus: isZeroVariance ? 'VERIFIED_ZERO_VARIANCE' : 'DISCREPANCY_QUARANTINED',
+          isZeroVariance,
+        };
       });
-      syncState['liveB2bContracts'] = liveB2bList;
 
       const domainResult = {
+        voucherCheckId: pgCheck.voucherCheckId,
+        toContractId: pgCheck.toContractId,
         contractCode,
-        agencyCode,
-        contractedTariffTry: contractedMoney.format(),
-        proformaGrossTry: proformaMoney.format(),
-        proformaFiyatKontrolVarianceTry: varianceMoney.format(),
-        fiyatKontrolStatus,
-        isZeroVariance,
-        chainedEarlyBirdAndSpoApplied: true,
-        freePax20Plus1Audited: true,
+        agencyCode: pgCheck.agencyCode,
+        agencyVoucherNo,
+        liveReservationCount: pgCheck.liveReservationCount,
+        contractedTariffTry: pgCheck.contractedTariffTry,
+        proformaGrossTry: pgCheck.proformaGrossTry,
+        proformaFiyatKontrolVarianceTry: pgCheck.proformaFiyatKontrolVarianceTry,
+        fiyatKontrolStatus: pgCheck.fiyatKontrolStatus,
+        isZeroVariance: pgCheck.isZeroVariance,
         verifiedAt: new Date().toISOString(),
       };
 
       return baseEnvelope(ctx, input, domainResult, {
         contractCode,
-        agencyCode,
-        fiyatKontrolStatus,
-        proformaFiyatKontrolVarianceTry: varianceMoney.format(),
-        isZeroVariance,
+        agencyCode: pgCheck.agencyCode,
+        fiyatKontrolStatus: pgCheck.fiyatKontrolStatus,
+        proformaFiyatKontrolVarianceTry: pgCheck.proformaFiyatKontrolVarianceTry,
+        isZeroVariance: pgCheck.isZeroVariance,
       });
     },
   },
