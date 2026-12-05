@@ -377,6 +377,9 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
           style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);"
         >
           <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;">
+            <h1 class="editorial-serif" style="font-size:19px;font-weight:500;color:var(--text-primary);margin:0 4px 0 0;line-height:1.2;">
+              Touch POS
+            </h1>
             <button
               type="button"
               data-testid="waiter-badge-id"
@@ -998,6 +1001,9 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
         {/* KDS Header with Station Filter Pills & 86'd Item Countdown Bar */}
         <header data-testid="kds-header" class="kds-header">
           <div class="station-meta">
+            <h1 class="editorial-serif" style="font-size:19px;font-weight:500;color:var(--text-primary);margin:0 6px 0 0;line-height:1.2;">
+              Kitchen Display
+            </h1>
             <span class="station-badge badge badge-blue font-mono" data-testid="kds-station-badge">
               Station: {stationCode}
             </span>

@@ -319,9 +319,9 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                 {staffInitials}
               </span>
               <div style="min-width:0;">
-                <div class="pwa-unit editorial-serif" style="font-size:19px;color:var(--text-primary);">
+                <h1 class="pwa-unit editorial-serif" style="font-size:21px;font-weight:500;color:var(--text-primary);margin:0;">
                   {displayStaffName}
-                </div>
+                </h1>
                 <div style="font-size:12.5px;color:var(--text-secondary);">
                   Floor Queue · {turnoverRooms.length} Rooms Assigned
                 </div>
@@ -602,9 +602,9 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
             <header class="pwa-header" data-testid="maintenance-header">
               <div class="pwa-title-row">
                 <div>
-                  <h2 class="editorial-serif" style="font-size:21px;font-weight:500;color:var(--text-primary);margin:0;">
+                  <h1 class="editorial-serif" style="font-size:21px;font-weight:500;color:var(--text-primary);margin:0;">
                     Maintenance &amp; Engineering
-                  </h2>
+                  </h1>
                   <p style="font-size:12.5px;color:var(--text-secondary);margin:2px 0 0;">
                     Dispatch room repair work orders and log preventive maintenance inspections
                   </p>
@@ -974,9 +974,9 @@ export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
       <header class="pwa-header" data-testid={isPoolFocus ? 'pool-plant-mode-header' : 'valet-mode-header'}>
         <div class="pwa-title-row">
           <div>
-            <h2 class="editorial-serif" style="font-size:21px;font-weight:500;color:var(--text-primary);margin:0;">
+            <h1 class="editorial-serif" style="font-size:21px;font-weight:500;color:var(--text-primary);margin:0;">
               {isPoolFocus ? 'Thermal Pool & Water Plant' : 'Valet & Vehicle Custody'}
-            </h2>
+            </h1>
             <p style="font-size:12.5px;color:var(--text-secondary);margin:2px 0 0;">
               {isPoolFocus
                 ? 'Geothermal water chemistry, temperature & health compliance checks'

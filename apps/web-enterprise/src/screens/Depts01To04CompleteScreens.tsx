@@ -2311,7 +2311,7 @@ export const Pms01CfgTopologyBuilderScreen: FC<{ liveState?: LiveScreenStateSnap
         competitorBenchmark="Opera *Component Rooms* / ElektraWeb *Blok & Oda Tanımları*"
         formFactor="WORKSPACE"
         targetRoles="System Admin, General Manager, Rooms Div Dir"
-        operationalSummary="ADMIN SCREEN: Layer 1 Facility Buildings / Sections (e.g. A Blok, Hotel) -> Layer 2 Unique Rooms / Flats (e.g. A101) persisted directly to PostgreSQL public.campus_building_block & public.physical_unit."
+        operationalSummary="Configure resort buildings, wings, and individual rooms or suites with live inventory binding."
       />
 
       {/* Live PostgreSQL Summary Bar */}
@@ -3395,8 +3395,7 @@ export const Pms02UnifiedQuoteScreen: FC = () => {
               name="fastQuoteProperty"
               className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200"
             >
-              <option value="BODRUM">Panoptesh Bodrum Luxury Resort &amp; Villas</option>
-              <option value="BURSA">Panoptesh Bursa Thermal Spa &amp; Wellness</option>
+              <option value="ACTIVE_CAMPUS">Active Resort Campus</option>
             </select>
           </div>
           <div>

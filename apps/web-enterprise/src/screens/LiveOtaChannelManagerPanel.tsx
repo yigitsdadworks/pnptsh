@@ -34,9 +34,9 @@ export const LiveOtaChannelManagerPanel: FC<{ liveState?: LiveScreenStateSnapsho
       <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3">
           <div>
-            <h3 className="text-sm font-bold text-slate-900">2. Live ARI Inventory &amp; Rate Push (PostgreSQL → OTA)</h3>
+            <h3 className="text-sm font-bold text-slate-900">2. Live ARI Inventory &amp; Rate Push</h3>
             <p className="text-[11px] text-slate-500">
-              Computes live vacant unit counts per mapped category from <code>public.physical_unit</code> and advances <code>last_pushed_seq_no</code>.
+              Computes live available room counts per mapped category across the booking horizon and queues OTA inventory updates.
             </p>
           </div>
           <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-semibold text-sky-800">
@@ -83,13 +83,13 @@ export const LiveOtaChannelManagerPanel: FC<{ liveState?: LiveScreenStateSnapsho
       <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3">
           <div>
-            <h3 className="text-sm font-bold text-slate-900">3. OTA Room &amp; Rate SKU Mapping Studio (public.channel_sku_mapping)</h3>
+            <h3 className="text-sm font-bold text-slate-900">3. OTA Room &amp; Rate SKU Mapping Studio</h3>
             <p className="text-[11px] text-slate-500">
-              Map your PostgreSQL Unit Categories &amp; Rate Plans to external OTA Room IDs &amp; Rate IDs with channel markup %.
+              Map resort unit categories &amp; rate plans to external OTA Room IDs &amp; Rate IDs with channel markup %.
             </p>
           </div>
           <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
-            PostgreSQL Live · {skuMappings.length} mappings
+            Live · {skuMappings.length} mappings
           </span>
         </div>
 
@@ -161,7 +161,7 @@ export const LiveOtaChannelManagerPanel: FC<{ liveState?: LiveScreenStateSnapsho
               {skuMappings.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-3 py-4 text-center text-slate-400">
-                    0 SKU mappings in <code>public.channel_sku_mapping</code>. Map a channel + category + rate plan above.
+                    No SKU mappings configured yet. Map a channel, category, and rate plan above.
                   </td>
                 </tr>
               ) : (
@@ -193,9 +193,9 @@ export const LiveOtaChannelManagerPanel: FC<{ liveState?: LiveScreenStateSnapsho
       {/* 4. Inbound OTA Booking Webhook Endpoint & Live Tester */}
       <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
         <div className="border-b border-slate-200 bg-slate-50 px-4 py-3">
-          <h3 className="text-sm font-bold text-slate-900">4. Inbound OTA Reservation Webhook (POST /api/ota/webhook/reservation-ingest)</h3>
+          <h3 className="text-sm font-bold text-slate-900">4. Inbound OTA Reservation Webhook</h3>
           <p className="text-[11px] text-slate-500">
-            Resolves external OTA Room/Rate codes via <code>public.channel_sku_mapping</code>, verifies live availability, and creates a live reservation on the Tape Chart.
+            Resolves external OTA Room/Rate codes via channel SKU mappings, verifies live availability, and creates a live reservation on the Tape Chart.
           </p>
         </div>
         <form
