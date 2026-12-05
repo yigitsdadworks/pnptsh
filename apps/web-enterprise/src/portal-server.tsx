@@ -7082,6 +7082,99 @@ export function createPanopteshPortalServer(
             : pathname.slice('/pms/'.length);
 
         const body = req.method === 'GET' ? undefined : await parseRequestBody(req);
+
+        // Sprint 01 Step 1.5 — Enforce Supervisor PIN / RFID Badge Override on Folio Void / Rebate
+        if (req.method === 'POST' && pmsSubpath === 'folio-void-rebate') {
+          const voidBody = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+          const voidTenantId =
+            (typeof voidBody['tenantId'] === 'string' && voidBody['tenantId'].trim()) ||
+            searchParams.get('tenantId') ||
+            'default-tenant';
+          const voidTenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(voidTenantId)
+            ? voidTenantId.toLowerCase()
+            : toDeterministicUuid('tenant', voidTenantId);
+
+          const rawVoidAmt = Number(String(voidBody['rebateAmountTry'] ?? voidBody['amountTry'] ?? '0').replace(/[^0-9.-]/g, ''));
+          const voidAmtTry = Number.isFinite(rawVoidAmt) && rawVoidAmt > 0 ? rawVoidAmt : 0;
+
+          // Look up acting user's supervisor_override_cap from public.iam_staff_user
+          let actorOverrideCap = 0;
+          try {
+            const capRes = await getSharedPostgresPoolDriver().withTenantTransaction(voidTenantUuid, async (client) =>
+              client.query<{ supervisor_override_cap: string }>(
+                `SELECT COALESCE(supervisor_override_cap, 0)::numeric(18,2)::text AS supervisor_override_cap
+                 FROM public.iam_staff_user
+                 WHERE tenant_id = $1::uuid
+                   AND (LOWER(username) = LOWER($2) OR user_id::text = $2)
+                 LIMIT 1`,
+                [voidTenantUuid, reqActor.id],
+              ),
+            );
+            actorOverrideCap = Number(capRes.rows[0]?.supervisor_override_cap ?? '0');
+          } catch {
+            actorOverrideCap = 0;
+          }
+
+          const supervisorPin = String(voidBody['supervisorPin'] ?? voidBody['pinCode'] ?? '').trim();
+          const badgeUidHex = String(voidBody['badgeUidHex'] ?? '').trim();
+          const supervisorActorId = String(voidBody['supervisorActorId'] ?? reqActor.id).trim();
+          const requiresSupervisorOverride = voidAmtTry <= 0 || voidAmtTry > actorOverrideCap || actorOverrideCap <= 0;
+
+          if (requiresSupervisorOverride) {
+            if (!supervisorPin && !badgeUidHex) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'SUPERVISOR_PIN_REQUIRED',
+                  message: `Supervisor PIN or RFID badge override is required to void/rebate posted folio charges (actor override cap: ${actorOverrideCap.toFixed(2)} TRY).`,
+                }),
+              );
+              return;
+            }
+
+            // Hydrate staff directory from PostgreSQL public.iam_staff_user if not cached
+            if (!getStaffDirectoryMember(supervisorActorId)) {
+              try {
+                await getSharedPostgresPoolDriver().withTenantTransaction(voidTenantUuid, async (client) => {
+                  await loadStaffDirectoryFromPostgres(client, voidTenantUuid);
+                });
+              } catch {
+                // Non-fatal: verifyStaffBadgeSwitchAsync will fail closed if unknown
+              }
+            }
+
+            const supHmacSecret = resolvePortalHmacSecret();
+            if (!supHmacSecret) {
+              res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'SESSION_HMAC_SECRET_NOT_CONFIGURED' }));
+              return;
+            }
+            const supVerify = await verifyStaffBadgeSwitchAsync(
+              {
+                actorId: supervisorActorId,
+                pinCode: supervisorPin,
+                ...(badgeUidHex ? { badgeUidHex } : {}),
+                stationId: 'PMS-05-FOLIO-VOID',
+              },
+              supHmacSecret,
+            );
+            if (!supVerify.authenticated || !supVerify.staffMember) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'SUPERVISOR_PIN_INVALID',
+                  reason: supVerify.reason ?? 'INVALID_SUPERVISOR_CREDENTIALS',
+                  message: 'Supervisor PIN / badge verification failed for folio void/rebate override.',
+                }),
+              );
+              return;
+            }
+            voidBody['authorizedByActorId'] = supVerify.staffMember.actorId;
+          }
+        }
+
         let gwRes = await gateway.handleRpcRequest({
           method: (req.method as 'GET' | 'POST') ?? 'POST',
           path: `/api/pms/${pmsSubpath}${parsedUrl.search ? parsedUrl.search : ''}`,
@@ -8876,7 +8969,103 @@ export function createPanopteshPortalServer(
           if (req.method === 'POST' && subpath.startsWith('folio/entries/') && subpath.endsWith('/reverse')) {
             const folioRepo = getCoreFolioNightAuditRepo();
             const entryId = decodeURIComponent(subpath.slice('folio/entries/'.length, -'/reverse'.length));
-            const result = await folioRepo.reverseFolioEntry(tenantId, entryId);
+            const revTenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
+              ? tenantId.toLowerCase()
+              : toDeterministicUuid('tenant', tenantId);
+
+            // Sprint 01 Step 1.5 — Validate Supervisor PIN / Badge via verifyStaffBadgeSwitchAsync before reverseFolioEntry
+            const supervisorPin = String(body['supervisorPin'] ?? body['pinCode'] ?? '').trim();
+            const badgeUidHex = String(body['badgeUidHex'] ?? '').trim();
+            const supervisorActorId = String(body['supervisorActorId'] ?? proxyCtx.reqActor.id).trim();
+
+            let actorOverrideCap = 0;
+            let entryGrossTry = 0;
+            try {
+              const checkRes = await getSharedPostgresPoolDriver().withTenantTransaction(revTenantUuid, async (client) => {
+                const [uRes, eRes] = await Promise.all([
+                  client.query<{ supervisor_override_cap: string }>(
+                    `SELECT COALESCE(supervisor_override_cap, 0)::numeric(18,2)::text AS supervisor_override_cap
+                     FROM public.iam_staff_user
+                     WHERE tenant_id = $1::uuid AND (LOWER(username) = LOWER($2) OR user_id::text = $2)
+                     LIMIT 1`,
+                    [revTenantUuid, proxyCtx.reqActor.id],
+                  ),
+                  client.query<{ gross_amount_try: string }>(
+                    `SELECT COALESCE(gross_amount_try, 0)::numeric(18,2)::text AS gross_amount_try
+                     FROM public.folio_ledger_entry
+                     WHERE tenant_id = $1::uuid AND entry_id = $2::uuid
+                     LIMIT 1`,
+                    [revTenantUuid, entryId],
+                  ),
+                ]);
+                return {
+                  cap: Number(uRes.rows[0]?.supervisor_override_cap ?? '0'),
+                  gross: Number(eRes.rows[0]?.gross_amount_try ?? '0'),
+                };
+              });
+              actorOverrideCap = checkRes.cap;
+              entryGrossTry = checkRes.gross;
+            } catch {
+              actorOverrideCap = 0;
+            }
+
+            let verifiedSupervisorId = proxyCtx.reqActor.id;
+            const needsSupAuth = actorOverrideCap <= 0 || entryGrossTry > actorOverrideCap || Boolean(supervisorPin || badgeUidHex);
+            if (needsSupAuth) {
+              if (!supervisorPin && !badgeUidHex) {
+                res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: 'SUPERVISOR_PIN_REQUIRED',
+                    message: `Supervisor PIN or RFID badge override is required to reverse entry (${entryGrossTry.toFixed(2)} TRY > cap ${actorOverrideCap.toFixed(2)} TRY).`,
+                  }),
+                );
+                return;
+              }
+              if (!getStaffDirectoryMember(supervisorActorId)) {
+                try {
+                  await getSharedPostgresPoolDriver().withTenantTransaction(revTenantUuid, async (client) => {
+                    await loadStaffDirectoryFromPostgres(client, revTenantUuid);
+                  });
+                } catch {
+                  // fail closed in verifyStaffBadgeSwitchAsync
+                }
+              }
+              const revHmacSecret = resolvePortalHmacSecret();
+              if (!revHmacSecret) {
+                res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(JSON.stringify({ ok: false, error: 'SESSION_HMAC_SECRET_NOT_CONFIGURED' }));
+                return;
+              }
+              const supAuth = await verifyStaffBadgeSwitchAsync(
+                {
+                  actorId: supervisorActorId,
+                  pinCode: supervisorPin,
+                  ...(badgeUidHex ? { badgeUidHex } : {}),
+                  stationId: 'PMS-05-FOLIO-REVERSE',
+                },
+                revHmacSecret,
+              );
+              if (!supAuth.authenticated || !supAuth.staffMember) {
+                res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: 'SUPERVISOR_PIN_INVALID',
+                    reason: supAuth.reason ?? 'INVALID_SUPERVISOR_CREDENTIALS',
+                  }),
+                );
+                return;
+              }
+              verifiedSupervisorId = supAuth.staffMember.actorId;
+            }
+
+            const result = await folioRepo.reverseFolioEntry(tenantId, entryId, {
+              reasonCode: typeof body['reasonCode'] === 'string' ? body['reasonCode'] : null,
+              allowanceAmountTry:
+                body['allowanceAmountTry'] !== undefined ? (body['allowanceAmountTry'] as number | string) : null,
+            });
             await getCorePmsOpsRepo().recordAuditEvent(tenantId, {
               actorId: proxyCtx.reqActor.id,
               departmentCode: 'FIN',
@@ -8884,11 +9073,15 @@ export function createPanopteshPortalServer(
               actionType: 'FOLIO_ENTRY_REVERSED',
               aggregateType: 'FOLIO_LEDGER',
               aggregateId: entryId,
-              diffPayload: { reversalBatchId: result.reversalBatchId },
+              diffPayload: {
+                reversalBatchId: result.reversalBatchId,
+                revenueGlAccountCode: result.revenueGlAccountCode,
+                authorizedBySupervisorId: verifiedSupervisorId,
+              },
             }).catch(() => {});
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: true, ...result }));
+            res.end(JSON.stringify({ ok: true, ...result, authorizedBySupervisorId: verifiedSupervisorId }));
             return;
           }
           if (req.method === 'POST' && subpath.startsWith('folio/entries/') && subpath.endsWith('/transfer')) {

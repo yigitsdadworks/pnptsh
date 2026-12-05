@@ -59,10 +59,19 @@ import {
   getDefaultStatefulResortDb as getStatefulResortDatabase,
 } from '../state/stateful-resort-database.js';
 import {
+  CoreFolioAndNightAuditRepository,
   getSharedPostgresPoolDriver,
   toDeterministicUuid,
   isPgConnectivityError,
 } from '@panoptesh/db';
+
+let _coreFolioRepo: CoreFolioAndNightAuditRepository | null = null;
+function getCoreFolioRepo(): CoreFolioAndNightAuditRepository {
+  if (!_coreFolioRepo) {
+    _coreFolioRepo = new CoreFolioAndNightAuditRepository(getSharedPostgresPoolDriver());
+  }
+  return _coreFolioRepo;
+}
 
 // =============================================================================
 // Domain Procedure Handler Signature & Verification Interfaces
@@ -1324,6 +1333,79 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         kurusConservationVerified: true,
       });
     },
+
+    postAdvanceDeposit: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const reservationId = String(input['reservationId'] ?? '').trim();
+      if (!reservationId) {
+        throw new Error('RESERVATION_ID_REQUIRED');
+      }
+      const res = await getCoreFolioRepo().postAdvanceDeposit(tenantId, {
+        reservationId,
+        windowNumber: input['windowNumber'] !== undefined ? Number(input['windowNumber']) : 1,
+        amountTry: (input['amountTry'] as number | string) ?? '0.00',
+        tenderCode: typeof input['tenderCode'] === 'string' ? input['tenderCode'] : 'BANK',
+        description: typeof input['description'] === 'string' ? input['description'] : null,
+        referenceNo: typeof input['referenceNo'] === 'string' ? input['referenceNo'] : null,
+      });
+      return baseEnvelope(ctx, input, res as unknown as Record<string, unknown>, {
+        entryId: res.entryId,
+        journalBatchId: res.journalBatchId,
+        amountTry: res.amountTry,
+        remainingDepositBalanceTry: res.remainingDepositBalanceTry,
+      });
+    },
+
+    applyDepositToStayFolio: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const reservationId = String(input['reservationId'] ?? '').trim();
+      if (!reservationId) {
+        throw new Error('RESERVATION_ID_REQUIRED');
+      }
+      const applyPayload: {
+        readonly reservationId: string;
+        readonly windowNumber?: number;
+        readonly amountTry?: number | string;
+        readonly description?: string | null;
+        readonly referenceNo?: string | null;
+      } = {
+        reservationId,
+        windowNumber: input['windowNumber'] !== undefined ? Number(input['windowNumber']) : 1,
+        description: typeof input['description'] === 'string' ? input['description'] : null,
+        referenceNo: typeof input['referenceNo'] === 'string' ? input['referenceNo'] : null,
+        ...(input['amountTry'] !== undefined ? { amountTry: input['amountTry'] as number | string } : {}),
+      };
+      const res = await getCoreFolioRepo().applyDepositToStayFolio(tenantId, applyPayload);
+      return baseEnvelope(ctx, input, res as unknown as Record<string, unknown>, {
+        entryId: res.entryId,
+        journalBatchId: res.journalBatchId,
+        amountTry: res.amountTry,
+        remainingDepositBalanceTry: res.remainingDepositBalanceTry,
+      });
+    },
+
+    refundAdvanceDeposit: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const reservationId = String(input['reservationId'] ?? '').trim();
+      if (!reservationId) {
+        throw new Error('RESERVATION_ID_REQUIRED');
+      }
+      const res = await getCoreFolioRepo().refundAdvanceDeposit(tenantId, {
+        reservationId,
+        windowNumber: input['windowNumber'] !== undefined ? Number(input['windowNumber']) : 1,
+        amountTry: (input['amountTry'] as number | string) ?? '0.00',
+        tenderCode: typeof input['tenderCode'] === 'string' ? input['tenderCode'] : 'BANK',
+        reasonCode: typeof input['reasonCode'] === 'string' ? input['reasonCode'] : null,
+        description: typeof input['description'] === 'string' ? input['description'] : null,
+        referenceNo: typeof input['referenceNo'] === 'string' ? input['referenceNo'] : null,
+      });
+      return baseEnvelope(ctx, input, res as unknown as Record<string, unknown>, {
+        entryId: res.entryId,
+        journalBatchId: res.journalBatchId,
+        amountTry: res.amountTry,
+        remainingDepositBalanceTry: res.remainingDepositBalanceTry,
+      });
+    },
   },
 
   // ---------------------------------------------------------------------------
@@ -1389,22 +1471,40 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         (d) => d.status === 'OPEN_EXCEPTION',
       ).length;
 
+      const opsReadiness = await getCoreFolioRepo().getNightAuditOperationalReadiness(
+        tenantId,
+        targetBizDate,
+      );
+
+      const isReadyForRollover =
+        residualStr === '0.00' &&
+        opsReadiness.openCashierShiftsCount === 0 &&
+        opsReadiness.unbatchedEftPosTerminalsCount === 0 &&
+        opsReadiness.pendingDueInsCount === 0 &&
+        opsReadiness.pendingDueOutsCount === 0;
+
       const domainResult = {
         stagesCount: stages.length,
         stages,
-        openCashierShiftsCount: 0,
-        unbatchedEftPosTerminalsCount: 0,
+        openCashierShiftsCount: opsReadiness.openCashierShiftsCount,
+        unbatchedEftPosTerminalsCount: opsReadiness.unbatchedEftPosTerminalsCount,
+        pendingDueInsCount: opsReadiness.pendingDueInsCount,
+        pendingDueOutsCount: opsReadiness.pendingDueOutsCount,
         openDiscrepanciesCount,
         totalDebitTry: totalDebitMoney.amount.toFixed(2),
         totalCreditTry: totalCreditMoney.amount.toFixed(2),
         trialBalanceResidualTry: residualStr,
         trialBalanceSource: hasPgEntries ? 'POSTGRES_FOLIO_LEDGER' : 'IN_MEMORY_LEDGER',
-        isReadyForRollover: residualStr === '0.00',
+        isReadyForRollover,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
         isReadyForRollover: domainResult.isReadyForRollover,
         stagesCount: 13,
+        openCashierShiftsCount: opsReadiness.openCashierShiftsCount,
+        unbatchedEftPosTerminalsCount: opsReadiness.unbatchedEftPosTerminalsCount,
+        pendingDueInsCount: opsReadiness.pendingDueInsCount,
+        pendingDueOutsCount: opsReadiness.pendingDueOutsCount,
         trialBalanceResidualTry: residualStr,
         totalDebitTry: domainResult.totalDebitTry,
         totalCreditTry: domainResult.totalCreditTry,
@@ -1505,6 +1605,11 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         });
       }
 
+      const opsReadinessForRollover = await getCoreFolioRepo().getNightAuditOperationalReadiness(
+        tenantId,
+        bDateClose,
+      );
+
       const auditRes = runNightAuditPipeline({
         businessDateToClose: bDateClose,
         nextBusinessDate: bDateNext,
@@ -1515,7 +1620,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           totalRoomRevenue,
           posBatchZSummaryCount: syncState.livePosChecks.size + db.posChecks.size,
           kbsTransmittedAckCount: syncState.liveOutboxItems.length + db.outboxEvents.length,
-          unverifiedCashierShiftsCount: 0,
+          unverifiedCashierShiftsCount: opsReadinessForRollover.openCashierShiftsCount,
         },
       });
 
@@ -1572,6 +1677,73 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         })),
         passphraseKeyHex: packKeyHex,
       });
+      const sixPackPgData = await getSharedPostgresPoolDriver().withTenantTransaction(
+        tenantUuid,
+        async (client) => {
+          const [arrRes, depRes, roomRes] = await Promise.all([
+            client.query<{
+              reservation_id: string;
+              pnr_code: string;
+              guest_name: string;
+              unit_number: string | null;
+              arrival_date: string;
+              party_size: number;
+              payment_guarantee_method: string;
+            }>(
+              `SELECT r.reservation_id::text, r.pnr_code, (p.first_name || ' ' || p.last_name) AS guest_name,
+                      u.unit_number, TO_CHAR(r.arrival_date, 'YYYY-MM-DD') AS arrival_date,
+                      (COALESCE(r.adult_count, 2) + COALESCE(r.child_count, 0))::int AS party_size,
+                      COALESCE(r.payment_guarantee_method, 'PAY_AT_HOTEL') AS payment_guarantee_method
+               FROM public.reservation_master r
+               INNER JOIN public.golden_profile p ON p.profile_id = r.primary_profile_id
+               LEFT JOIN public.physical_unit u ON u.unit_id = r.assigned_unit_id
+               WHERE r.tenant_id = $1::uuid AND r.arrival_date = $2::date AND r.reservation_status = 'CONFIRMED'
+               LIMIT 100`,
+              [tenantUuid, bDateNext],
+            ),
+            client.query<{
+              pnr_code: string;
+              guest_name: string;
+              unit_number: string | null;
+              departure_date: string;
+              open_balance_try: string;
+            }>(
+              `SELECT r.pnr_code, (p.first_name || ' ' || p.last_name) AS guest_name,
+                      u.unit_number, TO_CHAR(r.departure_date, 'YYYY-MM-DD') AS departure_date,
+                      COALESCE((
+                        SELECT SUM(COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0))
+                        FROM public.folio_window fw
+                        INNER JOIN public.folio_ledger_entry le ON le.folio_window_id = fw.folio_window_id
+                        WHERE fw.tenant_id = r.tenant_id AND fw.reservation_id = r.reservation_id
+                          AND le.logo_gl_account_code LIKE '120.01.%'
+                      ), 0)::numeric(18,2)::text AS open_balance_try
+               FROM public.reservation_master r
+               INNER JOIN public.golden_profile p ON p.profile_id = r.primary_profile_id
+               LEFT JOIN public.physical_unit u ON u.unit_id = r.assigned_unit_id
+               WHERE r.tenant_id = $1::uuid AND r.departure_date = $2::date AND r.reservation_status = 'CHECKED_IN'
+               LIMIT 100`,
+              [tenantUuid, bDateNext],
+            ),
+            client.query<{
+              unit_number: string;
+              block_name: string;
+              fo_occupancy_status: string;
+              hk_condition_status: string;
+            }>(
+              `SELECT u.unit_number, COALESCE(b.block_name, 'Main Block') AS block_name,
+                      u.fo_occupancy_status, u.hk_condition_status
+               FROM public.physical_unit u
+               LEFT JOIN public.campus_building_block b ON b.block_id = u.block_id
+               WHERE u.tenant_id = $1::uuid
+               ORDER BY u.unit_number ASC
+               LIMIT 200`,
+              [tenantUuid],
+            ),
+          ]);
+          return { arrivals: arrRes.rows, departures: depRes.rows, rooms: roomRes.rows };
+        },
+      );
+
       const sixPackBundle = generateSixPackOfflineDowntimeReportBundle({
         facilityId: tenantId,
         facilityName: 'Hotel Property (Night Audit)',
@@ -1590,9 +1762,50 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           folioBalancesByWindow: {},
           wristbandBalance: Money.zero('TRY'),
         })),
-        todayArrivals: [],
-        todayDepartures: [],
-        roomConditions: [],
+        todayArrivals: sixPackPgData.arrivals.map((a) => ({
+          reservationId: a.reservation_id,
+          guestName: a.guest_name,
+          etaTime: '14:00',
+          preAssignedRoomNumber: a.unit_number ?? undefined,
+          partySize: a.party_size,
+          vipTier: 'STD',
+          paymentStatus: a.payment_guarantee_method,
+        })),
+        todayDepartures: sixPackPgData.departures.map((d) => {
+          const openBal = Money.from(d.open_balance_try ?? '0.00', 'TRY');
+          return {
+            roomNumber: d.unit_number ?? 'UNASSIGNED',
+            guestName: d.guest_name,
+            departureTime: '11:00',
+            openBalanceMoney: openBal,
+            wristbandDepositMoney: Money.zero('TRY'),
+            settlementStatus: openBal.toKurus() > 0n ? 'UNSETTLED_OPEN_FOLIO' : 'SETTLED',
+          };
+        }),
+        roomConditions: sixPackPgData.rooms.map((r) => {
+          const normFo = r.fo_occupancy_status === 'OCCUPIED' || r.fo_occupancy_status === 'OCCUPIED_STAYOVER' ? 'OCCUPIED' : 'VACANT';
+          const normHk: 'DIRTY' | 'CLEAN' | 'INSPECTED' | 'TOUCH_UP' =
+            r.hk_condition_status === 'INSPECTED'
+              ? 'INSPECTED'
+              : r.hk_condition_status === 'CLEAN'
+                ? 'CLEAN'
+                : r.hk_condition_status === 'TOUCH_UP'
+                  ? 'TOUCH_UP'
+                  : 'DIRTY';
+          const oooStatus: 'OOO' | 'OOS' | 'NONE' =
+            r.hk_condition_status === 'OUT_OF_ORDER'
+              ? 'OOO'
+              : r.hk_condition_status === 'OUT_OF_SERVICE'
+                ? 'OOS'
+                : 'NONE';
+          return {
+            roomNumber: r.unit_number,
+            block: r.block_name,
+            foStatus: normFo,
+            hkStatus: normHk,
+            oooStatus,
+          };
+        }),
         severeAllergies: [],
         evacuationMuster: {
           priority1MobilityAndClinic: [],
@@ -1777,46 +1990,32 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // 9. cityLedgerAr (FIN-05)
   // ---------------------------------------------------------------------------
   cityLedgerAr: {
-    getCityLedgerAging: (input, ctx) => {
-      const agingBuckets = {
-        current0To30DaysTry: '0.00',
-        aging31To60DaysTry: '0.00',
-        aging61To90DaysTry: '0.00',
-        agingOver90DaysTry: '0.00',
-        totalArBalanceTry: '0.00',
-        vuk231SevenDayCountdownEntries: [
-          { stayId: '', checkoutDate: new Date().toISOString().slice(0, 10), daysRemainingToInvoice: 4, grossMatrahTry: '0.00' },
-        ],
-      };
+    getCityLedgerAging: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const agingBuckets = await getCoreFolioRepo().getCityLedgerAging(tenantId);
 
-      return baseEnvelope(ctx, input, agingBuckets, {
+      return baseEnvelope(ctx, input, agingBuckets as unknown as Record<string, unknown>, {
         totalArBalanceTry: agingBuckets.totalArBalanceTry,
-        vuk231ApproachingDeadlineCount: 1,
+        vuk231ApproachingDeadlineCount: agingBuckets.vuk231SevenDayCountdownEntries.length,
       });
     },
 
-    generateBatchAgencyInvoice: (input, ctx) => {
+    generateBatchAgencyInvoice: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
       const agencyCode = (input['agencyCode'] as string) ?? '';
-      const invoiceNumber = `GIB2026${Date.now().toString().slice(-9)}`;
-      const ettnGuid = randomUUID();
+      const cariId = typeof input['cariId'] === 'string' ? input['cariId'] : null;
 
-      const domainResult = {
+      const domainResult = await getCoreFolioRepo().generateBatchAgencyInvoice(tenantId, {
         agencyCode,
-        invoiceNumber,
-        ettnGuid,
-        settledStaysCount: 3,
-        totalGrossTry: '0.00',
-        kdvTotalTry: '6428.57',
-        konaklamaTaxTotalTry: '1285.71',
-        vuk231StatutoryDeadlineMet: true,
-        eFaturaOutboxStaged: true,
-      };
+        cariId,
+      });
 
-      return baseEnvelope(ctx, input, domainResult, {
-        invoiceNumber,
-        ettnGuid,
-        vuk231Compliant: true,
-        totalGrossTry: '0.00',
+      return baseEnvelope(ctx, input, domainResult as unknown as Record<string, unknown>, {
+        invoiceId: domainResult.invoiceId,
+        invoiceNumber: domainResult.invoiceNumber,
+        ettnGuid: domainResult.ettnGuid,
+        vuk231Compliant: domainResult.vuk231StatutoryDeadlineMet,
+        totalGrossTry: domainResult.totalGrossTry,
       });
     },
   },
@@ -1885,7 +2084,8 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       return baseEnvelope(ctx, input, domainResult, domainResult);
     },
 
-    postKurFarkiInvoice: (input, ctx) => {
+    postKurFarkiInvoice: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
       const netAmountFx = safeMoney(input['netAmountFx'] ?? '0.00', 'EUR');
       const fxQuoted = toDecimal((input['fxQuoted'] as string | number) ?? '1.00');
       const fxInvoiced = toDecimal((input['fxInvoiced'] as string | number) ?? '1.00');
@@ -1898,20 +2098,25 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         fxSettledOrTcmbMark: fxSettled,
       });
 
-      const voucherId = `KF-${Date.now().toString().slice(-8)}`;
-      const domainResult = {
-        voucherId,
-        postingStatus: 'POSTED_TO_GL',
+      const persisted = await getCoreFolioRepo().postKurFarkiInvoice(tenantId, {
+        reservationId: typeof input['reservationId'] === 'string' ? input['reservationId'] : null,
+        folioWindowId: typeof input['folioWindowId'] === 'string' ? input['folioWindowId'] : null,
+        cariId: typeof input['cariId'] === 'string' ? input['cariId'] : null,
         routedGlAccount: split.logoGlAccountCode,
-        grossKurFarkiTry: split.accountingKurFarkiGrossTry.format(),
-        kdvInternalTry: split.accountingKurFarkiKdvTry.format(),
-        netKurFarkiTry: split.accountingKurFarkiNetTry.format(),
-      };
+        grossKurFarkiTry: split.accountingKurFarkiGrossTry.amount.toFixed(2),
+        kdvInternalTry: split.accountingKurFarkiKdvTry.amount.toFixed(2),
+        netKurFarkiTry: split.accountingKurFarkiNetTry.amount.toFixed(2),
+        fxCurrencyCode: netAmountFx.currency,
+        fxAmount: netAmountFx.amount.toFixed(2),
+        description: typeof input['description'] === 'string' ? input['description'] : null,
+      });
 
-      return baseEnvelope(ctx, input, domainResult, {
-        voucherId,
-        logoGlAccountCode: split.logoGlAccountCode,
-        postingStatus: 'POSTED_TO_GL',
+      return baseEnvelope(ctx, input, persisted as unknown as Record<string, unknown>, {
+        voucherId: persisted.voucherId,
+        invoiceId: persisted.invoiceId,
+        journalBatchId: persisted.journalBatchId,
+        logoGlAccountCode: persisted.routedGlAccount,
+        postingStatus: persisted.postingStatus,
       });
     },
   },

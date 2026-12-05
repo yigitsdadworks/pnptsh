@@ -2287,12 +2287,26 @@ export function getHospitalityInteractiveClientScript(
       '    <label>Audit Reason Code (Mandatory)</label>',
       '    <input type="text" name="reasonCode" id="panoptesh-fv-reason" data-testid="folio-void-reason-input" value="' + reasonCode + '" />',
       '  </div>',
+      '  <div class="panoptesh-modal-grid">',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Supervisor Actor ID / Username</label>',
+      '      <input type="text" name="supervisorActorId" id="panoptesh-fv-sup-actor" data-testid="folio-void-supervisor-actor-input" placeholder="e.g. FOM-01 or supervisor username" value="' + String(data.supervisorActorId || '') + '" />',
+      '    </div>',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Supervisor PIN (Override Authorization)</label>',
+      '      <input type="password" name="supervisorPin" id="panoptesh-fv-sup-pin" data-testid="folio-void-supervisor-pin-input" autocomplete="off" placeholder="4-6 digit Manager PIN" value="" />',
+      '    </div>',
+      '  </div>',
+      '  <div class="panoptesh-modal-field">',
+      '    <label>Supervisor RFID Badge UID (Optional Alternative to PIN)</label>',
+      '    <input type="text" name="badgeUidHex" id="panoptesh-fv-badge-uid" data-testid="folio-void-badge-uid-input" autocomplete="off" placeholder="Hex Badge UID" value="" />',
+      '  </div>',
       '</form>'
     ].join('\\n');
 
     return openModal({
       title: 'PMS-05 Folio Line Void & Commercial Rebate Authorization',
-      subtitle: 'Folio ' + folioId + ' · Entry ' + entryId + ' · Mandatory Audit Trail',
+      subtitle: 'Folio ' + folioId + ' · Entry ' + entryId + ' · Mandatory Audit Trail & Supervisor Override',
       bodyHtml: bodyHtml,
       primaryLabel: 'Authorize Void / Rebate',
       onConfirm: function(modalCard) {
@@ -2301,6 +2315,9 @@ export function getHospitalityInteractiveClientScript(
         var opVal = ((modalCard.querySelector('select[name="operation"]') || {}).value || operation).trim();
         var amtVal = ((modalCard.querySelector('input[name="rebateAmountTry"]') || {}).value || rebateAmountTry).replace(/\s*TRY$/i, '').replace(/,/g, '').replace(/^-/, '').trim();
         var reasonVal = ((modalCard.querySelector('input[name="reasonCode"]') || {}).value || '').trim();
+        var supActorVal = ((modalCard.querySelector('input[name="supervisorActorId"]') || {}).value || '').trim();
+        var supPinVal = ((modalCard.querySelector('input[name="supervisorPin"]') || {}).value || '').trim();
+        var badgeUidVal = ((modalCard.querySelector('input[name="badgeUidHex"]') || {}).value || '').trim();
 
         postJson('/api/pms/folio-void-rebate', {
           folioId: folioId,
@@ -2308,7 +2325,10 @@ export function getHospitalityInteractiveClientScript(
           entryId: entryVal,
           operation: opVal,
           rebateAmountTry: amtVal,
-          reasonCode: reasonVal
+          reasonCode: reasonVal,
+          supervisorActorId: supActorVal || undefined,
+          supervisorPin: supPinVal || undefined,
+          badgeUidHex: badgeUidVal || undefined
         }).then(function(res) {
           var rData = (res && res.data) || {};
           if (!res.ok || rData.ok === false) {

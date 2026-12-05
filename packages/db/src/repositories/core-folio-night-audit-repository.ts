@@ -11,6 +11,7 @@
  */
 
 import crypto from 'node:crypto';
+import { Decimal, Money, toDecimal } from '@panoptesh/kernel';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
@@ -71,7 +72,100 @@ export interface NightAuditRolloverResult {
   readonly inHouseStaysProcessed: number;
   readonly roomChargesPostedCount: number;
   readonly totalRoomRevenuePostedTry: string;
+  readonly occupiedUnitsDirtiedCount: number;
+  readonly stayoverTasksCreatedCount: number;
+  readonly logoMahsupOutboxId: string;
   readonly unpricedStays: readonly { readonly reservationId: string; readonly pnrCode: string }[];
+}
+
+export interface NightAuditOperationalReadiness {
+  readonly businessDate: string;
+  readonly openCashierShiftsCount: number;
+  readonly unbatchedEftPosTerminalsCount: number;
+  readonly pendingDueInsCount: number;
+  readonly pendingDueOutsCount: number;
+}
+
+export interface CashierShiftSessionRow {
+  readonly shift_session_id: string;
+  readonly tenant_id: string;
+  readonly cashier_user_id: string;
+  readonly profit_center_id: string;
+  readonly business_date: string;
+  readonly opening_float_try: string;
+  readonly system_expected_cash: string;
+  readonly blind_declared_cash: string | null;
+  readonly over_short_variance_try: string | null;
+  readonly variance_reason_code: string | null;
+  readonly shift_status: string;
+  readonly opened_at: string;
+  readonly closed_at: string | null;
+}
+
+export interface CityLedgerAgingAgencyBucket {
+  readonly cariId: string | null;
+  readonly agencyCode: string;
+  readonly legalTitle: string;
+  readonly current0To30DaysTry: string;
+  readonly aging31To60DaysTry: string;
+  readonly aging61To90DaysTry: string;
+  readonly agingOver90DaysTry: string;
+  readonly totalArBalanceTry: string;
+}
+
+export interface CityLedgerAgingReport {
+  readonly businessDate: string;
+  readonly current0To30DaysTry: string;
+  readonly aging31To60DaysTry: string;
+  readonly aging61To90DaysTry: string;
+  readonly agingOver90DaysTry: string;
+  readonly totalArBalanceTry: string;
+  readonly agencies: readonly CityLedgerAgingAgencyBucket[];
+  readonly vuk231SevenDayCountdownEntries: readonly {
+    readonly stayId: string;
+    readonly reservationId: string;
+    readonly pnrCode: string;
+    readonly agencyCode: string;
+    readonly checkoutDate: string;
+    readonly daysRemainingToInvoice: number;
+    readonly grossMatrahTry: string;
+  }[];
+}
+
+export interface BatchAgencyInvoiceResult {
+  readonly invoiceId: string;
+  readonly outboxId: string;
+  readonly agencyCode: string;
+  readonly cariId: string | null;
+  readonly invoiceNumber: string;
+  readonly ettnGuid: string;
+  readonly settledStaysCount: number;
+  readonly totalNetTry: string;
+  readonly kdvTotalTry: string;
+  readonly konaklamaTaxTotalTry: string;
+  readonly totalGrossTry: string;
+  readonly vuk231StatutoryDeadlineMet: boolean;
+  readonly eFaturaOutboxStaged: boolean;
+}
+
+export interface KurFarkiPostingResult {
+  readonly voucherId: string;
+  readonly invoiceId: string;
+  readonly journalBatchId: string;
+  readonly outboxId: string;
+  readonly postingStatus: 'POSTED_TO_GL';
+  readonly routedGlAccount: string;
+  readonly grossKurFarkiTry: string;
+  readonly kdvInternalTry: string;
+  readonly netKurFarkiTry: string;
+}
+
+export interface AdvanceDepositResult {
+  readonly entryId: string;
+  readonly journalBatchId: string;
+  readonly folioWindowId: string;
+  readonly amountTry: string;
+  readonly remainingDepositBalanceTry: string;
 }
 
 export interface NightAuditPreCheckReport {
@@ -130,6 +224,186 @@ function normalizeTenantUuid(tenantId: string): string {
   const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if (uuidRe.test(tenantId)) return tenantId.toLowerCase();
   return toDeterministicUuid('tenant', tenantId);
+}
+
+function normalizeStatutoryKdvPct(rawPct: number): 0 | 1 | 10 | 20 {
+  if (rawPct === 0 || rawPct === 1 || rawPct === 10 || rawPct === 20) return rawPct;
+  if (rawPct >= 15) return 20;
+  if (rawPct >= 5) return 10;
+  if (rawPct > 0) return 1;
+  return 0;
+}
+
+function normalizeStatutoryKonaklamaPct(rawPct: number): 0 | 1 | 2 {
+  if (rawPct === 0 || rawPct === 1 || rawPct === 2) return rawPct;
+  if (rawPct >= 1.5) return 2;
+  if (rawPct > 0) return 1;
+  return 0;
+}
+
+async function resolveStatutoryTaxRatesTx(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+  businessDate: string,
+  isRoom: boolean,
+): Promise<{ readonly kdvPct: 0 | 1 | 10 | 20; readonly konaklamaPct: 0 | 1 | 2 }> {
+  const taxRes = await client.query<{ tax_type_code: string; rate_percent: string }>(
+    `SELECT UPPER(tax_type_code) AS tax_type_code, rate_percent::text
+     FROM public.statutory_tax_rate_schedule
+     WHERE tenant_id = $1::uuid
+       AND effective_from <= $2::date
+       AND (effective_to IS NULL OR effective_to >= $2::date)
+     ORDER BY effective_from DESC`,
+    [tenantUuid, businessDate],
+  );
+  let kdvPct: 0 | 1 | 10 | 20 = 10;
+  let konaklamaPct: 0 | 1 | 2 = isRoom ? 2 : 0;
+  let kdvSet = false;
+  let konakSet = false;
+  for (const row of taxRes.rows) {
+    const pct = Number(row.rate_percent);
+    if (!Number.isFinite(pct) || pct < 0) continue;
+    if (!kdvSet && (row.tax_type_code.includes('KDV') || row.tax_type_code.includes('VAT'))) {
+      kdvPct = normalizeStatutoryKdvPct(pct);
+      kdvSet = true;
+    } else if (isRoom && !konakSet && (row.tax_type_code.includes('KONAK') || row.tax_type_code.includes('ACCOM'))) {
+      konaklamaPct = normalizeStatutoryKonaklamaPct(pct);
+      konakSet = true;
+    }
+  }
+  return { kdvPct, konaklamaPct };
+}
+
+function computeGrossInclusiveTaxBreakdown(
+  grossMoney: Money,
+  kdvPct: number,
+  konaklamaPct: number,
+): {
+  readonly netMoney: Money;
+  readonly konaklamaMoney: Money;
+  readonly kdvMoney: Money;
+  readonly grossMoney: Money;
+} {
+  const divisor = new Decimal(100).plus(kdvPct).plus(konaklamaPct);
+  const netMoney = Money.from(grossMoney.amount.times(100).dividedBy(divisor), 'TRY');
+  const konaklamaMoney =
+    konaklamaPct > 0
+      ? Money.from(netMoney.amount.times(konaklamaPct).dividedBy(100), 'TRY')
+      : Money.zero('TRY');
+  const kdvMoney = grossMoney.subtract(netMoney).subtract(konaklamaMoney);
+  return { netMoney, konaklamaMoney, kdvMoney, grossMoney };
+}
+
+function computeNetExclusiveTaxBreakdown(
+  netMoney: Money,
+  kdvPct: number,
+  konaklamaPct: number,
+): {
+  readonly netMoney: Money;
+  readonly konaklamaMoney: Money;
+  readonly kdvMoney: Money;
+  readonly grossMoney: Money;
+} {
+  const konaklamaMoney =
+    konaklamaPct > 0
+      ? Money.from(netMoney.amount.times(konaklamaPct).dividedBy(100), 'TRY')
+      : Money.zero('TRY');
+  const kdvMoney =
+    kdvPct > 0
+      ? Money.from(netMoney.amount.times(kdvPct).dividedBy(100), 'TRY')
+      : Money.zero('TRY');
+  const grossMoney = netMoney.add(konaklamaMoney).add(kdvMoney);
+  return { netMoney, konaklamaMoney, kdvMoney, grossMoney };
+}
+
+function extractNightlyBreakdownAmountTry(breakdownJsonb: unknown, businessDate: string): Money | null {
+  if (!breakdownJsonb || typeof breakdownJsonb !== 'object') return null;
+  const parseCandidate = (val: unknown): Money | null => {
+    if (typeof val === 'number' || typeof val === 'string') {
+      const m = Money.from(val, 'TRY');
+      return m.toKurus() > 0n ? m : null;
+    }
+    if (val && typeof val === 'object') {
+      const obj = val as Record<string, unknown>;
+      const raw = obj['grossTry'] ?? obj['amountTry'] ?? obj['rateTry'] ?? obj['totalTry'] ?? obj['priceTry'];
+      if (typeof raw === 'number' || typeof raw === 'string') {
+        const m = Money.from(raw, 'TRY');
+        return m.toKurus() > 0n ? m : null;
+      }
+    }
+    return null;
+  };
+  if (Array.isArray(breakdownJsonb)) {
+    for (const item of breakdownJsonb) {
+      if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        const d = String(rec['date'] ?? rec['stayDate'] ?? rec['businessDate'] ?? '').slice(0, 10);
+        if (d === businessDate) {
+          return parseCandidate(rec);
+        }
+      }
+    }
+    return null;
+  }
+  const map = breakdownJsonb as Record<string, unknown>;
+  if (businessDate in map) {
+    return parseCandidate(map[businessDate]);
+  }
+  return null;
+}
+
+function computeTotalStayNights(arrivalDate: string, departureDate: string): number {
+  const aMs = Date.parse(`${arrivalDate.slice(0, 10)}T00:00:00Z`);
+  const dMs = Date.parse(`${departureDate.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(aMs) || !Number.isFinite(dMs)) return 1;
+  return Math.max(1, Math.round((dMs - aMs) / 86_400_000));
+}
+
+async function resolvePairedRevenueGlTx(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+  orig: {
+    readonly folio_window_id: string;
+    readonly journal_batch_id: string | null;
+    readonly reference_no: string | null;
+    readonly usali_schedule_code: string;
+    readonly trx_code: string;
+    readonly konaklama_tax_rate_pct: string;
+  },
+): Promise<string> {
+  if (orig.journal_batch_id || orig.reference_no) {
+    const pairRes = await client.query<{ logo_gl_account_code: string }>(
+      `SELECT logo_gl_account_code
+       FROM public.folio_ledger_entry
+       WHERE tenant_id = $1::uuid
+         AND folio_window_id = $2::uuid
+         AND TRIM(entry_direction) = 'C'
+         AND logo_gl_account_code LIKE '600.%'
+         AND (
+           ($3::uuid IS NOT NULL AND journal_batch_id = $3::uuid)
+           OR ($4::text IS NOT NULL AND reference_no = $4::text)
+         )
+       ORDER BY (CASE WHEN $3::uuid IS NOT NULL AND journal_batch_id = $3::uuid THEN 0 ELSE 1 END) ASC,
+                occurred_at DESC
+       LIMIT 1`,
+      [tenantUuid, orig.folio_window_id, orig.journal_batch_id, orig.reference_no],
+    );
+    if (pairRes.rows[0]?.logo_gl_account_code) {
+      return pairRes.rows[0].logo_gl_account_code;
+    }
+  }
+  const isRoom =
+    Number(orig.konaklama_tax_rate_pct) > 0 ||
+    orig.usali_schedule_code === 'ROOMS' ||
+    orig.usali_schedule_code === 'SCH-01';
+  if (isRoom) return '600.01.001';
+  if (orig.usali_schedule_code === 'SPA_WELLNESS' || /SPA|THERM|CLIN/i.test(orig.trx_code)) {
+    return '600.03.001';
+  }
+  if (orig.usali_schedule_code === 'FNB' || orig.usali_schedule_code === 'SCH-02' || /FNB|POS|BAR|REST/i.test(orig.trx_code)) {
+    return '600.02.001';
+  }
+  return '600.09.001';
 }
 
 async function ensureDefaultVknId(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
@@ -218,10 +492,10 @@ export class CoreFolioAndNightAuditRepository {
                 fw.window_purpose,
                 fw.window_status,
                 r.reservation_status,
-                COUNT(le.entry_id) FILTER (WHERE le.logo_gl_account_code = '120.01.001')::int AS entry_count,
-                COALESCE(SUM(CASE WHEN le.logo_gl_account_code = '120.01.001' THEN COALESCE(le.debit_amount_try, 0) ELSE 0 END), 0)::numeric(18,2)::text AS total_debits_try,
-                COALESCE(SUM(CASE WHEN le.logo_gl_account_code = '120.01.001' THEN COALESCE(le.credit_amount_try, 0) ELSE 0 END), 0)::numeric(18,2)::text AS total_credits_try,
-                COALESCE(SUM(CASE WHEN le.logo_gl_account_code = '120.01.001' THEN COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0) ELSE 0 END), 0)::numeric(18,2)::text AS balance_try
+                COUNT(le.entry_id) FILTER (WHERE le.logo_gl_account_code LIKE '120.01.%')::int AS entry_count,
+                COALESCE(SUM(CASE WHEN le.logo_gl_account_code LIKE '120.01.%' THEN COALESCE(le.debit_amount_try, 0) ELSE 0 END), 0)::numeric(18,2)::text AS total_debits_try,
+                COALESCE(SUM(CASE WHEN le.logo_gl_account_code LIKE '120.01.%' THEN COALESCE(le.credit_amount_try, 0) ELSE 0 END), 0)::numeric(18,2)::text AS total_credits_try,
+                COALESCE(SUM(CASE WHEN le.logo_gl_account_code LIKE '120.01.%' THEN COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0) ELSE 0 END), 0)::numeric(18,2)::text AS balance_try
          FROM public.folio_window fw
          INNER JOIN public.reservation_master r ON r.reservation_id = fw.reservation_id
          INNER JOIN public.golden_profile p ON p.profile_id = r.primary_profile_id
@@ -281,17 +555,54 @@ export class CoreFolioAndNightAuditRepository {
     });
   }
 
-  public async getReservationBalanceTry(tenantId: string, reservationId: string): Promise<number> {
+  public async getReservationBalanceTry(tenantId: string, reservationId: string): Promise<string> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const res = await client.query<{ balance_try: string }>(
-        `SELECT COALESCE(SUM(COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0)), 0)::numeric(18,2)::text AS balance_try
+        `SELECT COALESCE(SUM(
+                  CASE WHEN le.logo_gl_account_code LIKE '120.01.%'
+                       THEN COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0)
+                       ELSE 0 END
+                ), 0)::numeric(18,2)::text AS balance_try
          FROM public.folio_window fw
          LEFT JOIN public.folio_ledger_entry le ON le.folio_window_id = fw.folio_window_id
          WHERE fw.tenant_id = $1::uuid AND fw.reservation_id = $2::uuid`,
         [tenantUuid, reservationId],
       );
-      return Number(res.rows[0]?.balance_try ?? '0');
+      return Money.from(res.rows[0]?.balance_try ?? '0.00', 'TRY').amount.toFixed(2);
+    });
+  }
+
+  public async getFolioWindowBalanceTry(tenantId: string, folioWindowId: string): Promise<string> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const res = await client.query<{ balance_try: string }>(
+        `SELECT COALESCE(SUM(COALESCE(debit_amount_try, 0) - COALESCE(credit_amount_try, 0)), 0)::numeric(18,2)::text AS balance_try
+         FROM public.folio_ledger_entry
+         WHERE tenant_id = $1::uuid
+           AND folio_window_id = $2::uuid
+           AND logo_gl_account_code LIKE '120.01.%'`,
+        [tenantUuid, folioWindowId],
+      );
+      return Money.from(res.rows[0]?.balance_try ?? '0.00', 'TRY').amount.toFixed(2);
+    });
+  }
+
+  public async getReservationDepositBalanceTry(tenantId: string, reservationId: string): Promise<string> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const res = await client.query<{ balance_try: string }>(
+        `SELECT COALESCE(SUM(
+                  CASE WHEN le.logo_gl_account_code LIKE '340.%'
+                       THEN COALESCE(le.credit_amount_try, 0) - COALESCE(le.debit_amount_try, 0)
+                       ELSE 0 END
+                ), 0)::numeric(18,2)::text AS balance_try
+         FROM public.folio_window fw
+         LEFT JOIN public.folio_ledger_entry le ON le.folio_window_id = fw.folio_window_id
+         WHERE fw.tenant_id = $1::uuid AND fw.reservation_id = $2::uuid`,
+        [tenantUuid, reservationId],
+      );
+      return Money.from(res.rows[0]?.balance_try ?? '0.00', 'TRY').amount.toFixed(2);
     });
   }
 
@@ -301,18 +612,18 @@ export class CoreFolioAndNightAuditRepository {
       readonly reservationId: string;
       readonly windowNumber?: number;
       readonly trxCode: string;
-      readonly grossAmountTry: number;
+      readonly grossAmountTry: number | string;
       readonly applyAccommodationTax?: boolean;
       readonly description?: string | null;
       readonly referenceNo?: string | null;
     },
   ): Promise<FolioLedgerEntryRow> {
     const tenantUuid = normalizeTenantUuid(tenantId);
-    const grossCents = Math.round(Number(input.grossAmountTry) * 100);
-    if (!Number.isFinite(grossCents) || grossCents <= 0) {
+    const grossMoney = Money.from(input.grossAmountTry, 'TRY');
+    if (grossMoney.toKurus() <= 0n) {
       throw new Error('CHARGE_AMOUNT_MUST_BE_POSITIVE');
     }
-    const trx = input.trxCode.trim().toUpperCase().slice(0, 32);
+    const trx = input.trxCode.trim().toUpperCase().slice(0, 20);
     if (!trx) throw new Error('TRX_CODE_REQUIRED');
 
     const isRoom = input.applyAccommodationTax ?? /ROOM|ACCOM/i.test(trx);
@@ -322,31 +633,13 @@ export class CoreFolioAndNightAuditRepository {
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const businessDate = await getTenantBusinessDate(client, tenantUuid);
 
-      // Read live statutory tax rates from public.statutory_tax_rate_schedule (fallback 10% KDV, 2% Konaklama)
-      const taxRes = await client.query<{ tax_type_code: string; rate_percent: string }>(
-        `SELECT UPPER(tax_type_code) AS tax_type_code, rate_percent::text
-         FROM public.statutory_tax_rate_schedule
-         WHERE tenant_id = $1::uuid
-           AND effective_from <= $2::date
-           AND (effective_to IS NULL OR effective_to >= $2::date)
-         ORDER BY effective_from DESC`,
-        [tenantUuid, businessDate],
+      // Read live statutory tax rates from public.statutory_tax_rate_schedule & compute exact integer-kurus breakdown
+      const { kdvPct, konaklamaPct } = await resolveStatutoryTaxRatesTx(client, tenantUuid, businessDate, isRoom);
+      const { netMoney, konaklamaMoney, kdvMoney } = computeGrossInclusiveTaxBreakdown(
+        grossMoney,
+        kdvPct,
+        konaklamaPct,
       );
-      let kdvPct = 10;
-      let konaklamaPct = isRoom ? 2 : 0;
-      for (const row of taxRes.rows) {
-        const pct = Number(row.rate_percent);
-        if (!Number.isFinite(pct) || pct < 0) continue;
-        if (row.tax_type_code.includes('KDV') || row.tax_type_code.includes('VAT')) {
-          kdvPct = pct;
-        } else if (isRoom && (row.tax_type_code.includes('KONAK') || row.tax_type_code.includes('ACCOM'))) {
-          konaklamaPct = pct;
-        }
-      }
-      const divisor = 100 + kdvPct + konaklamaPct;
-      const netCents = Math.round((grossCents * 100) / divisor);
-      const konaklamaCents = isRoom ? Math.round((netCents * konaklamaPct) / 100) : 0;
-      const kdvCents = grossCents - netCents - konaklamaCents;
 
       // Check public.folio_routing_rule if no explicit non-default windowNumber was forced
       let routedWindowId: string | null = null;
@@ -372,10 +665,10 @@ export class CoreFolioAndNightAuditRepository {
       const entryId = crypto.randomUUID();
       const offsetId = crypto.randomUUID();
       const batchId = crypto.randomUUID();
-      const grossStr = (grossCents / 100).toFixed(2);
-      const netStr = (netCents / 100).toFixed(2);
-      const kdvStr = (kdvCents / 100).toFixed(2);
-      const konakStr = (konaklamaCents / 100).toFixed(2);
+      const grossStr = grossMoney.amount.toFixed(2);
+      const netStr = netMoney.amount.toFixed(2);
+      const kdvStr = kdvMoney.amount.toFixed(2);
+      const konakStr = konaklamaMoney.amount.toFixed(2);
 
       const descText = input.description?.trim() || null;
       const refText = input.referenceNo?.trim().slice(0, 64) || null;
@@ -420,7 +713,7 @@ export class CoreFolioAndNightAuditRepository {
          )`,
         [
           offsetId, tenantUuid, folioWindowId, sellerVknId, unitId,
-          businessDate, `${trx}_REV`.slice(0, 32), usali, glCode,
+          businessDate, `${trx}_REV`.slice(0, 24), usali, glCode,
           netStr, kdvPct, kdvStr, konaklamaPct, konakStr,
           grossStr, batchId, descText, refText,
         ],
@@ -451,17 +744,17 @@ export class CoreFolioAndNightAuditRepository {
       readonly reservationId: string;
       readonly windowNumber?: number;
       readonly tenderCode: string;
-      readonly amountTry: number;
+      readonly amountTry: number | string;
       readonly description?: string | null;
       readonly referenceNo?: string | null;
     },
   ): Promise<FolioLedgerEntryRow> {
     const tenantUuid = normalizeTenantUuid(tenantId);
-    const payCents = Math.round(Number(input.amountTry) * 100);
-    if (!Number.isFinite(payCents) || payCents <= 0) {
+    const payMoney = Money.from(input.amountTry, 'TRY');
+    if (payMoney.toKurus() <= 0n) {
       throw new Error('PAYMENT_AMOUNT_MUST_BE_POSITIVE');
     }
-    const trx = `PAY_${input.tenderCode.trim().toUpperCase()}`.slice(0, 32);
+    const trx = `PAY_${input.tenderCode.trim().toUpperCase()}`.slice(0, 20);
 
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const { folioWindowId, sellerVknId, unitId } = await ensureWindowTx(
@@ -474,7 +767,7 @@ export class CoreFolioAndNightAuditRepository {
       const entryId = crypto.randomUUID();
       const bankDrId = crypto.randomUUID();
       const batchId = crypto.randomUUID();
-      const amtStr = (payCents / 100).toFixed(2);
+      const amtStr = payMoney.amount.toFixed(2);
       const descText = input.description?.trim() || null;
       const refText = input.referenceNo?.trim().slice(0, 64) || null;
 
@@ -495,7 +788,7 @@ export class CoreFolioAndNightAuditRepository {
            $8, 'TRY', $8, $8, 0.00,
            $8, false, 'PAYMENT', $9::uuid, $10, $11
          )`,
-        [bankDrId, tenantUuid, folioWindowId, sellerVknId, unitId, businessDate, `${trx}_DR`.slice(0, 32), amtStr, batchId, descText, refText],
+        [bankDrId, tenantUuid, folioWindowId, sellerVknId, unitId, businessDate, `${trx}_DR`.slice(0, 24), amtStr, batchId, descText, refText],
       );
       await client.query(
         `INSERT INTO public.folio_ledger_entry (
@@ -593,6 +886,8 @@ export class CoreFolioAndNightAuditRepository {
           `SELECT r.reservation_id, r.pnr_code
            FROM public.reservation_master r
            WHERE r.tenant_id = $1::uuid AND r.reservation_status = 'CHECKED_IN'
+             AND COALESCE(r.agreed_total_try, 0) <= 0
+             AND (r.agreed_nightly_breakdown_jsonb IS NULL OR r.agreed_nightly_breakdown_jsonb = '{}'::jsonb OR r.agreed_nightly_breakdown_jsonb = '[]'::jsonb)
              AND NOT EXISTS (
                SELECT 1 FROM public.rms_daily_rate_restriction_grid g
                WHERE g.tenant_id = r.tenant_id AND g.stay_date = $2::date
@@ -620,20 +915,36 @@ export class CoreFolioAndNightAuditRepository {
         throw new Error(`NIGHT_AUDIT_PRECHECK_FAILED (${closedDate}): ${reasons.join('; ')}`);
       }
 
+      const { kdvPct, konaklamaPct } = await resolveStatutoryTaxRatesTx(client, tenantUuid, closedDate, true);
+
       const inHouse = await client.query<{
         reservation_id: string;
         pnr_code: string;
         booked_category_id: string | null;
         rate_plan_id: string | null;
+        arrival_date: string;
+        departure_date: string;
+        adult_count: number;
+        child_count: number;
+        child_ages_months: number[] | null;
+        agreed_total_try: string;
+        agreed_nightly_breakdown_jsonb: unknown;
       }>(
-        `SELECT reservation_id, pnr_code, booked_category_id, rate_plan_id
+        `SELECT reservation_id, pnr_code, booked_category_id, rate_plan_id,
+                TO_CHAR(arrival_date, 'YYYY-MM-DD') AS arrival_date,
+                TO_CHAR(departure_date, 'YYYY-MM-DD') AS departure_date,
+                COALESCE(adult_count, 2)::int AS adult_count,
+                COALESCE(child_count, 0)::int AS child_count,
+                child_ages_months,
+                COALESCE(agreed_total_try, 0)::numeric(18,2)::text AS agreed_total_try,
+                agreed_nightly_breakdown_jsonb
          FROM public.reservation_master
          WHERE tenant_id = $1::uuid AND reservation_status = 'CHECKED_IN'`,
         [tenantUuid],
       );
 
       let postedCount = 0;
-      let totalPostedCents = 0;
+      let totalPostedMoney = Money.zero('TRY');
       const unpricedStays: { readonly reservationId: string; readonly pnrCode: string }[] = [];
 
       for (const stay of inHouse.rows) {
@@ -648,30 +959,113 @@ export class CoreFolioAndNightAuditRepository {
         );
         if ((dup.rows[0]?.cnt ?? 0) > 0) continue;
 
-        // Look up real DB rate from rms_daily_rate_restriction_grid for closedDate
-        const rateRes = await client.query<{ double_rate: string }>(
-          `SELECT double_rate::text FROM public.rms_daily_rate_restriction_grid
-           WHERE tenant_id = $1::uuid AND stay_date = $2::date
-             AND ($3::uuid IS NULL OR rate_plan_id = $3::uuid)
-             AND ($4::uuid IS NULL OR category_id = $4::uuid)
-           ORDER BY updated_at DESC LIMIT 1`,
-          [tenantUuid, closedDate, stay.rate_plan_id, stay.booked_category_id],
+        // Priority (a): agreed_nightly_breakdown_jsonb[closedDate] (GROSS-inclusive)
+        let breakdown: ReturnType<typeof computeGrossInclusiveTaxBreakdown> | null = null;
+        const nightlyGrossFromJson = extractNightlyBreakdownAmountTry(
+          stay.agreed_nightly_breakdown_jsonb,
+          closedDate,
         );
-        const baseCents = rateRes.rows[0]?.double_rate ? Math.round(Number(rateRes.rows[0].double_rate) * 100) : 0;
-        if (baseCents <= 0) {
+        if (nightlyGrossFromJson && nightlyGrossFromJson.toKurus() > 0n) {
+          breakdown = computeGrossInclusiveTaxBreakdown(nightlyGrossFromJson, kdvPct, konaklamaPct);
+        }
+
+        // Priority (b): agreed_total_try / totalNights if agreed_total_try > 0 (GROSS-inclusive)
+        if (!breakdown) {
+          const agreedTotal = Money.from(stay.agreed_total_try ?? '0.00', 'TRY');
+          if (agreedTotal.toKurus() > 0n) {
+            const totalNights = computeTotalStayNights(stay.arrival_date, stay.departure_date);
+            const perNightGross = Money.from(agreedTotal.amount.dividedBy(totalNights), 'TRY');
+            breakdown = computeGrossInclusiveTaxBreakdown(perNightGross, kdvPct, konaklamaPct);
+          }
+        }
+
+        // Priority (c): rms_daily_rate_restriction_grid + child-age bracket adjustments (NET-exclusive)
+        if (!breakdown) {
+          const rateRes = await client.query<{
+            single_rate: string | null;
+            double_rate: string | null;
+            extra_adult_rate: string | null;
+          }>(
+            `SELECT single_rate::text, double_rate::text, extra_adult_rate::text
+             FROM public.rms_daily_rate_restriction_grid
+             WHERE tenant_id = $1::uuid AND stay_date = $2::date
+               AND ($3::uuid IS NULL OR rate_plan_id = $3::uuid)
+               AND ($4::uuid IS NULL OR category_id = $4::uuid)
+             ORDER BY updated_at DESC LIMIT 1`,
+            [tenantUuid, closedDate, stay.rate_plan_id, stay.booked_category_id],
+          );
+          const gridRow = rateRes.rows[0];
+          const adults = Math.max(1, stay.adult_count || 2);
+          const doubleRate = Money.from(gridRow?.double_rate ?? '0.00', 'TRY');
+          const singleRate =
+            gridRow?.single_rate && Money.from(gridRow.single_rate, 'TRY').toKurus() > 0n
+              ? Money.from(gridRow.single_rate, 'TRY')
+              : doubleRate;
+          const extraAdultRate = Money.from(gridRow?.extra_adult_rate ?? '0.00', 'TRY');
+
+          let netRate = adults === 1 ? singleRate : doubleRate;
+          if (adults > 2 && extraAdultRate.toKurus() > 0n) {
+            netRate = netRate.add(Money.from(extraAdultRate.amount.times(adults - 2), 'TRY'));
+          }
+
+          // Child-age bracket adjustments from stay.child_ages_months & public.rms_child_age_bracket
+          const childAges = Array.isArray(stay.child_ages_months) ? stay.child_ages_months : [];
+          if (netRate.toKurus() > 0n && childAges.length > 0) {
+            const bracketsRes = await client.query<{
+              min_months: number;
+              max_months: number;
+              discount_percent: string;
+              first_child_free: boolean;
+            }>(
+              `SELECT min_months::int, max_months::int, discount_percent::text, first_child_free
+               FROM public.rms_child_age_bracket
+               WHERE tenant_id = $1::uuid
+                 AND is_active = true
+                 AND (rate_plan_id = $2::uuid OR rate_plan_id IS NULL)
+               ORDER BY (CASE WHEN rate_plan_id = $2::uuid THEN 0 ELSE 1 END) ASC, min_months ASC`,
+              [tenantUuid, stay.rate_plan_id],
+            );
+            const childBaseRef =
+              extraAdultRate.toKurus() > 0n
+                ? extraAdultRate
+                : Money.from(doubleRate.amount.dividedBy(2), 'TRY');
+            let firstFreeConsumed = false;
+            for (const ageMonths of childAges) {
+              const matched = bracketsRes.rows.find(
+                (b) => ageMonths >= b.min_months && ageMonths <= b.max_months,
+              );
+              if (!matched) continue;
+              if (matched.first_child_free && !firstFreeConsumed) {
+                firstFreeConsumed = true;
+                continue;
+              }
+              const discountDec = toDecimal(matched.discount_percent);
+              const payablePct = Decimal.max(new Decimal(0), new Decimal(100).minus(discountDec));
+              const childCharge = Money.from(
+                childBaseRef.amount.times(payablePct).dividedBy(100),
+                'TRY',
+              );
+              if (childCharge.toKurus() > 0n) {
+                netRate = netRate.add(childCharge);
+              }
+            }
+          }
+
+          if (netRate.toKurus() > 0n) {
+            breakdown = computeNetExclusiveTaxBreakdown(netRate, kdvPct, konaklamaPct);
+          }
+        }
+
+        if (!breakdown || breakdown.grossMoney.toKurus() <= 0n) {
           unpricedStays.push({ reservationId: stay.reservation_id, pnrCode: stay.pnr_code });
           continue;
         }
 
-        const konakCents = Math.round((baseCents * 2) / 100);
-        const kdvCents = Math.round((baseCents * 10) / 100);
-        const grossCents = baseCents + konakCents + kdvCents;
-
         const batchId = crypto.randomUUID();
-        const netStr = (baseCents / 100).toFixed(2);
-        const kdvStr = (kdvCents / 100).toFixed(2);
-        const konakStr = (konakCents / 100).toFixed(2);
-        const grossStr = (grossCents / 100).toFixed(2);
+        const netStr = breakdown.netMoney.amount.toFixed(2);
+        const kdvStr = breakdown.kdvMoney.amount.toFixed(2);
+        const konakStr = breakdown.konaklamaMoney.amount.toFixed(2);
+        const grossStr = breakdown.grossMoney.amount.toFixed(2);
 
         await client.query(
           `INSERT INTO public.folio_ledger_entry (
@@ -683,11 +1077,14 @@ export class CoreFolioAndNightAuditRepository {
            ) VALUES (
              $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
              $6::date, 'D', 'ROOM_NIGHT_AUDIT', 'ROOMS', '120.01.001',
-             $7, 10, $8, 2, $9,
-             $10, 'TRY', $10, $10, 0.00,
-             $7, true, 'ROOMS', $11::uuid
+             $7, $8, $9, $10, $11,
+             $12, 'TRY', $12, $12, 0.00,
+             $7, true, 'ROOMS', $13::uuid
            )`,
-          [crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId, closedDate, netStr, kdvStr, konakStr, grossStr, batchId],
+          [
+            crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId,
+            closedDate, netStr, kdvPct, kdvStr, konaklamaPct, konakStr, grossStr, batchId,
+          ],
         );
         await client.query(
           `INSERT INTO public.folio_ledger_entry (
@@ -699,14 +1096,17 @@ export class CoreFolioAndNightAuditRepository {
            ) VALUES (
              $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
              $6::date, 'C', 'ROOM_NIGHT_AUDIT_REV', 'ROOMS', '600.01.001',
-             $7, 10, $8, 2, $9,
-             $10, 'TRY', $10, 0.00, $10,
-             $7, false, 'ROOMS', $11::uuid
+             $7, $8, $9, $10, $11,
+             $12, 'TRY', $12, 0.00, $12,
+             $7, false, 'ROOMS', $13::uuid
            )`,
-          [crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId, closedDate, netStr, kdvStr, konakStr, grossStr, batchId],
+          [
+            crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId,
+            closedDate, netStr, kdvPct, kdvStr, konaklamaPct, konakStr, grossStr, batchId,
+          ],
         );
         postedCount += 1;
-        totalPostedCents += grossCents;
+        totalPostedMoney = totalPostedMoney.add(breakdown.grossMoney);
       }
 
       if (unpricedStays.length > 0 && !options?.forceRollover) {
@@ -715,32 +1115,23 @@ export class CoreFolioAndNightAuditRepository {
         );
       }
 
-      // Compute real Guest Ledger balance from PostgreSQL folio_ledger_entry
-      const glBalRes = await client.query<{ bal: string }>(
-        `SELECT COALESCE(SUM(COALESCE(debit_amount_try, 0) - COALESCE(credit_amount_try, 0)), 0)::numeric(18,2)::text AS bal
+      // Compute real Guest Ledger (120.01.%), City Ledger (120.02.%), and Deposit Ledger (340.%) balances
+      const ledgerRollupRes = await client.query<{
+        guest_bal: string;
+        city_bal: string;
+        deposit_bal: string;
+      }>(
+        `SELECT
+           COALESCE(SUM(CASE WHEN logo_gl_account_code LIKE '120.01.%' THEN COALESCE(debit_amount_try, 0) - COALESCE(credit_amount_try, 0) ELSE 0 END), 0)::numeric(18,2)::text AS guest_bal,
+           COALESCE(SUM(CASE WHEN logo_gl_account_code LIKE '120.02.%' THEN COALESCE(debit_amount_try, 0) - COALESCE(credit_amount_try, 0) ELSE 0 END), 0)::numeric(18,2)::text AS city_bal,
+           COALESCE(SUM(CASE WHEN logo_gl_account_code LIKE '340.%' THEN COALESCE(credit_amount_try, 0) - COALESCE(debit_amount_try, 0) ELSE 0 END), 0)::numeric(18,2)::text AS deposit_bal
          FROM public.folio_ledger_entry
          WHERE tenant_id = $1::uuid`,
         [tenantUuid],
       );
-      const guestLedgerBal = glBalRes.rows[0]?.bal ?? '0.00';
-
-      const auditId = crypto.randomUUID();
-      const runIns = await client.query<NightAuditRunRow>(
-        `INSERT INTO public.night_audit_run_log (
-           audit_run_id, tenant_id, business_date_closed, cutoff_partition_ts,
-           guest_ledger_balance, city_ledger_balance, deposit_ledger_balance, logo_mahsup_pushed
-         ) VALUES (
-           $1::uuid, $2::uuid, $3::date, NOW(), $4, 0.00, 0.00, false
-         )
-         RETURNING audit_run_id,
-                   TO_CHAR(business_date_closed, 'YYYY-MM-DD') AS business_date_closed,
-                   cutoff_partition_ts::text,
-                   guest_ledger_balance::text,
-                   city_ledger_balance::text,
-                   deposit_ledger_balance::text,
-                   logo_mahsup_pushed`,
-        [auditId, tenantUuid, closedDate, guestLedgerBal],
-      );
+      const guestLedgerBal = ledgerRollupRes.rows[0]?.guest_bal ?? '0.00';
+      const cityLedgerBal = ledgerRollupRes.rows[0]?.city_bal ?? '0.00';
+      const depositLedgerBal = ledgerRollupRes.rows[0]?.deposit_bal ?? '0.00';
 
       // Advance tenant business_date to closedDate + 1 day
       const nextDateRes = await client.query<{ next_bd: string }>(
@@ -752,13 +1143,94 @@ export class CoreFolioAndNightAuditRepository {
       );
       const nextBusinessDate = nextDateRes.rows[0]?.next_bd ?? closedDate;
 
+      // Auto-dirty all OCCUPIED / OCCUPIED_STAYOVER physical units and create idempotent morning STAYOVER_REFRESH HK tasks
+      const defaultVknId = await ensureDefaultVknId(client, tenantUuid);
+      const dirtiedUnitsRes = await client.query<{ unit_id: string }>(
+        `UPDATE public.physical_unit
+         SET hk_condition_status = 'DIRTY'
+         WHERE tenant_id = $1::uuid
+           AND fo_occupancy_status IN ('OCCUPIED', 'OCCUPIED_STAYOVER')
+         RETURNING unit_id`,
+        [tenantUuid],
+      );
+      let stayoverTasksCreatedCount = 0;
+      for (let i = 0; i < dirtiedUnitsRes.rows.length; i += 1) {
+        const u = dirtiedUnitsRes.rows[i]!;
+        const insTask = await client.query<{ hk_task_id: string }>(
+          `INSERT INTO public.hk_room_cleaning_task (
+             hk_task_id, tenant_id, seller_vkn_id, unit_id, business_date,
+             task_type, effort_credits, queue_position_order, task_status, task_kind
+           ) VALUES (
+             $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date,
+             'STAYOVER_REFRESH', 1.00, $6, 'QUEUED', 'STAYOVER_REFRESH'
+           )
+           ON CONFLICT (tenant_id, unit_id, business_date, task_type)
+           WHERE task_type = 'STAYOVER_REFRESH'
+           DO NOTHING
+           RETURNING hk_task_id`,
+          [crypto.randomUUID(), tenantUuid, defaultVknId, u.unit_id, nextBusinessDate, i + 1],
+        );
+        if (insTask.rows.length > 0) stayoverTasksCreatedCount += 1;
+      }
+
+      // Enqueue real PENDING LOGO_REST daily mahsup outbox row & derive logo_mahsup_pushed from real outbox ACK state
+      const mahsupIdempotencyKey = `logo_mahsup:${tenantUuid}:${closedDate}`;
+      const mahsupPayload = {
+        voucherType: 'DAILY_MAHSUP',
+        tenantId: tenantUuid,
+        businessDateClosed: closedDate,
+        nextBusinessDate,
+        guestLedgerBalanceTry: guestLedgerBal,
+        cityLedgerBalanceTry: cityLedgerBal,
+        depositLedgerBalanceTry: depositLedgerBal,
+        roomChargesPostedCount: postedCount,
+        totalRoomRevenuePostedTry: totalPostedMoney.amount.toFixed(2),
+      };
+      const outboxIns = await client.query<{ outbox_id: string; delivery_status: string }>(
+        `INSERT INTO public.integration_transactional_outbox (
+           outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
+           payload_jsonb, delivery_status
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, 'LOGO_REST', $4, $5::jsonb, 'PENDING'
+         )
+         ON CONFLICT (tenant_id, idempotency_key) DO UPDATE
+           SET payload_jsonb = EXCLUDED.payload_jsonb
+         RETURNING outbox_id, delivery_status`,
+        [crypto.randomUUID(), tenantUuid, defaultVknId, mahsupIdempotencyKey, JSON.stringify(mahsupPayload)],
+      );
+      const outboxRow = outboxIns.rows[0]!;
+      const logoMahsupPushed = ['ACKED', 'ACK_LINKED', 'DISPATCHED_ACK', 'DELIVERED'].includes(
+        String(outboxRow.delivery_status).toUpperCase(),
+      );
+
+      const auditId = crypto.randomUUID();
+      const runIns = await client.query<NightAuditRunRow>(
+        `INSERT INTO public.night_audit_run_log (
+           audit_run_id, tenant_id, business_date_closed, cutoff_partition_ts,
+           guest_ledger_balance, city_ledger_balance, deposit_ledger_balance, logo_mahsup_pushed
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::date, NOW(), $4, $5, $6, $7
+         )
+         RETURNING audit_run_id,
+                   TO_CHAR(business_date_closed, 'YYYY-MM-DD') AS business_date_closed,
+                   cutoff_partition_ts::text,
+                   guest_ledger_balance::text,
+                   city_ledger_balance::text,
+                   deposit_ledger_balance::text,
+                   logo_mahsup_pushed`,
+        [auditId, tenantUuid, closedDate, guestLedgerBal, cityLedgerBal, depositLedgerBal, logoMahsupPushed],
+      );
+
       return {
         auditRun: runIns.rows[0]!,
         closedBusinessDate: closedDate,
         nextBusinessDate,
         inHouseStaysProcessed: inHouse.rows.length,
         roomChargesPostedCount: postedCount,
-        totalRoomRevenuePostedTry: (totalPostedCents / 100).toFixed(2),
+        totalRoomRevenuePostedTry: totalPostedMoney.amount.toFixed(2),
+        occupiedUnitsDirtiedCount: dirtiedUnitsRes.rows.length,
+        stayoverTasksCreatedCount,
+        logoMahsupOutboxId: outboxRow.outbox_id,
         unpricedStays,
       };
     });
@@ -767,7 +1239,8 @@ export class CoreFolioAndNightAuditRepository {
   public async reverseFolioEntry(
     tenantId: string,
     entryId: string,
-  ): Promise<{ readonly reversedEntryId: string; readonly reversalBatchId: string }> {
+    options?: { readonly reasonCode?: string | null; readonly allowanceAmountTry?: number | string | null },
+  ): Promise<{ readonly reversedEntryId: string; readonly reversalBatchId: string; readonly revenueGlAccountCode: string }> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const origRes = await client.query<{
@@ -777,6 +1250,7 @@ export class CoreFolioAndNightAuditRepository {
         unit_id: string | null;
         trx_code: string;
         usali_schedule_code: string;
+        logo_gl_account_code: string;
         net_amount_try: string;
         kdv_rate_pct: string;
         kdv_amount_try: string;
@@ -784,56 +1258,99 @@ export class CoreFolioAndNightAuditRepository {
         konaklama_tax_amt_try: string;
         gross_amount_try: string;
         debit_amount_try: string;
+        journal_batch_id: string | null;
+        description: string | null;
+        reference_no: string | null;
       }>(
         `SELECT entry_id, folio_window_id, seller_vkn_id, unit_id, trx_code, usali_schedule_code,
+                logo_gl_account_code,
                 net_amount_try::text, kdv_rate_pct::text, kdv_amount_try::text,
                 konaklama_tax_rate_pct::text, konaklama_tax_amt_try::text,
-                gross_amount_try::text, COALESCE(debit_amount_try, 0)::numeric(18,2)::text AS debit_amount_try
+                gross_amount_try::text, COALESCE(debit_amount_try, 0)::numeric(18,2)::text AS debit_amount_try,
+                journal_batch_id::text, description, reference_no
          FROM public.folio_ledger_entry
-         WHERE tenant_id = $1::uuid AND entry_id = $2::uuid AND logo_gl_account_code = '120.01.001'`,
+         WHERE tenant_id = $1::uuid AND entry_id = $2::uuid AND logo_gl_account_code LIKE '120.01.%'`,
         [tenantUuid, entryId],
       );
       const orig = origRes.rows[0];
       if (!orig) throw new Error(`FOLIO_ENTRY_NOT_FOUND_OR_NOT_GUEST_LINE: ${entryId}`);
 
-      const already = await client.query<{ cnt: number }>(
-        `SELECT COUNT(*)::int AS cnt FROM public.folio_ledger_entry
-         WHERE tenant_id = $1::uuid AND reverses_entry_id = $2::uuid`,
+      const origGross = Money.from(orig.debit_amount_try, 'TRY');
+      if (origGross.toKurus() <= 0n) throw new Error('ONLY_DEBIT_CHARGES_CAN_BE_REVERSED');
+
+      const alreadyRes = await client.query<{ reversed_sum: string; cnt: number }>(
+        `SELECT COALESCE(SUM(COALESCE(credit_amount_try, 0)), 0)::numeric(18,2)::text AS reversed_sum,
+                COUNT(*)::int AS cnt
+         FROM public.folio_ledger_entry
+         WHERE tenant_id = $1::uuid AND reverses_entry_id = $2::uuid AND logo_gl_account_code LIKE '120.01.%'`,
         [tenantUuid, entryId],
       );
-      if ((already.rows[0]?.cnt ?? 0) > 0) {
+      const alreadyReversed = Money.from(alreadyRes.rows[0]?.reversed_sum ?? '0.00', 'TRY');
+      const remainingReversible = origGross.subtract(alreadyReversed);
+      if (remainingReversible.toKurus() <= 0n) {
         throw new Error(`FOLIO_ENTRY_ALREADY_REVERSED: ${entryId}`);
       }
 
-      const amt = Number(orig.debit_amount_try);
-      if (amt <= 0) throw new Error('ONLY_DEBIT_CHARGES_CAN_BE_REVERSED');
+      const requestedAllowance =
+        options?.allowanceAmountTry !== undefined && options?.allowanceAmountTry !== null && String(options.allowanceAmountTry).trim() !== ''
+          ? Money.from(options.allowanceAmountTry, 'TRY')
+          : null;
+      if (requestedAllowance && (requestedAllowance.toKurus() <= 0n || requestedAllowance.toKurus() > remainingReversible.toKurus())) {
+        throw new Error(`INVALID_ALLOWANCE_AMOUNT: max reversible is ${remainingReversible.amount.toFixed(2)} TRY`);
+      }
+
+      const isPartialAllowance =
+        requestedAllowance !== null && requestedAllowance.toKurus() < origGross.toKurus();
+
+      const kdvPct = normalizeStatutoryKdvPct(Number(orig.kdv_rate_pct));
+      const konaklamaPct = normalizeStatutoryKonaklamaPct(Number(orig.konaklama_tax_rate_pct));
+      let netStr = orig.net_amount_try;
+      let kdvStr = orig.kdv_amount_try;
+      let konakStr = orig.konaklama_tax_amt_try;
+      let grossStr = orig.gross_amount_try;
+      if (isPartialAllowance && requestedAllowance) {
+        const split = computeGrossInclusiveTaxBreakdown(requestedAllowance, kdvPct, konaklamaPct);
+        netStr = split.netMoney.amount.toFixed(2);
+        kdvStr = split.kdvMoney.amount.toFixed(2);
+        konakStr = split.konaklamaMoney.amount.toFixed(2);
+        grossStr = split.grossMoney.amount.toFixed(2);
+      }
+
+      // Resolve exact original paired revenue GL account (600.01.001, 600.02.001, 600.03.001, etc.)
+      const revGlCode = await resolvePairedRevenueGlTx(client, tenantUuid, orig);
 
       const businessDate = await getTenantBusinessDate(client, tenantUuid);
       const batchId = crypto.randomUUID();
-      const revTrx = `VOID_${orig.trx_code}`.slice(0, 32);
+      const revPrefix = isPartialAllowance ? 'ALW_' : 'VOID_';
+      const revTrx = `${revPrefix}${orig.trx_code}`.slice(0, 20);
+      const descText = options?.reasonCode
+        ? `${orig.description ?? orig.trx_code} [${options.reasonCode.trim()}]`
+        : orig.description;
 
-      // Balanced Double-Entry Reversal:
-      //   1. CREDIT 120.01.001 (reduces Guest Receivable)
-      //   2. DEBIT  600.01.001 (reduces Revenue/Tax)
+      // Balanced Double-Entry Reversal / Allowance:
+      //   1. CREDIT exact original AR control account (e.g. 120.01.001)
+      //   2. DEBIT  exact original revenue GL account (e.g. 600.01.001 / 600.02.001 / 600.03.001)
       await client.query(
         `INSERT INTO public.folio_ledger_entry (
            entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
            business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
            net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
            gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-           amount_net_try, is_revenue, transaction_group, reverses_entry_id, journal_batch_id
+           amount_net_try, is_revenue, transaction_group, reverses_entry_id, journal_batch_id,
+           description, reference_no
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-           $6::date, 'C', $7, $8, '120.01.001',
-           $9, $10, $11, $12, $13,
-           $14, 'TRY', $14, 0.00, $14,
-           $9, false, 'REVERSAL', $15::uuid, $16::uuid
+           $6::date, 'C', $7, $8, $9,
+           $10, $11, $12, $13, $14,
+           $15, 'TRY', $15, 0.00, $15,
+           $10, false, 'REVERSAL', $16::uuid, $17::uuid,
+           $18, $19
          )`,
         [
           crypto.randomUUID(), tenantUuid, orig.folio_window_id, orig.seller_vkn_id, orig.unit_id,
-          businessDate, revTrx, orig.usali_schedule_code,
-          orig.net_amount_try, orig.kdv_rate_pct, orig.kdv_amount_try, orig.konaklama_tax_rate_pct, orig.konaklama_tax_amt_try,
-          orig.gross_amount_try, entryId, batchId,
+          businessDate, revTrx, orig.usali_schedule_code, orig.logo_gl_account_code,
+          netStr, kdvPct, kdvStr, konaklamaPct, konakStr,
+          grossStr, entryId, batchId, descText, orig.reference_no,
         ],
       );
       await client.query(
@@ -842,22 +1359,24 @@ export class CoreFolioAndNightAuditRepository {
            business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
            net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
            gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-           amount_net_try, is_revenue, transaction_group, reverses_entry_id, journal_batch_id
+           amount_net_try, is_revenue, transaction_group, reverses_entry_id, journal_batch_id,
+           description, reference_no
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-           $6::date, 'D', $7, $8, '600.01.001',
-           $9, $10, $11, $12, $13,
-           $14, 'TRY', $14, $14, 0.00,
-           $9, false, 'REVERSAL', $15::uuid, $16::uuid
+           $6::date, 'D', $7, $8, $9,
+           $10, $11, $12, $13, $14,
+           $15, 'TRY', $15, $15, 0.00,
+           $10, false, 'REVERSAL', $16::uuid, $17::uuid,
+           $18, $19
          )`,
         [
           crypto.randomUUID(), tenantUuid, orig.folio_window_id, orig.seller_vkn_id, orig.unit_id,
-          businessDate, `${revTrx}_DR`.slice(0, 32), orig.usali_schedule_code,
-          orig.net_amount_try, orig.kdv_rate_pct, orig.kdv_amount_try, orig.konaklama_tax_rate_pct, orig.konaklama_tax_amt_try,
-          orig.gross_amount_try, entryId, batchId,
+          businessDate, `${revTrx}_DR`.slice(0, 24), orig.usali_schedule_code, revGlCode,
+          netStr, kdvPct, kdvStr, konaklamaPct, konakStr,
+          grossStr, entryId, batchId, descText, orig.reference_no,
         ],
       );
-      return { reversedEntryId: entryId, reversalBatchId: batchId };
+      return { reversedEntryId: entryId, reversalBatchId: batchId, revenueGlAccountCode: revGlCode };
     });
   }
 
@@ -876,6 +1395,7 @@ export class CoreFolioAndNightAuditRepository {
         unit_id: string | null;
         trx_code: string;
         usali_schedule_code: string;
+        logo_gl_account_code: string;
         net_amount_try: string;
         kdv_rate_pct: string;
         kdv_amount_try: string;
@@ -883,19 +1403,21 @@ export class CoreFolioAndNightAuditRepository {
         konaklama_tax_amt_try: string;
         gross_amount_try: string;
         debit_amount_try: string;
+        journal_batch_id: string | null;
         description: string | null;
         reference_no: string | null;
       }>(
         `SELECT le.entry_id, fw.reservation_id, le.folio_window_id, le.seller_vkn_id, le.unit_id,
-                le.trx_code, le.usali_schedule_code,
+                le.trx_code, le.usali_schedule_code, le.logo_gl_account_code,
                 le.net_amount_try::text, le.kdv_rate_pct::text, le.kdv_amount_try::text,
                 le.konaklama_tax_rate_pct::text, le.konaklama_tax_amt_try::text,
                 le.gross_amount_try::text,
                 COALESCE(le.debit_amount_try, 0)::numeric(18,2)::text AS debit_amount_try,
+                le.journal_batch_id::text,
                 le.description, le.reference_no
          FROM public.folio_ledger_entry le
          INNER JOIN public.folio_window fw ON fw.folio_window_id = le.folio_window_id
-         WHERE le.tenant_id = $1::uuid AND le.entry_id = $2::uuid AND le.logo_gl_account_code = '120.01.001'`,
+         WHERE le.tenant_id = $1::uuid AND le.entry_id = $2::uuid AND le.logo_gl_account_code LIKE '120.01.%'`,
         [tenantUuid, entryId],
       );
       const orig = origRes.rows[0];
@@ -909,15 +1431,13 @@ export class CoreFolioAndNightAuditRepository {
       if ((already.rows[0]?.cnt ?? 0) > 0) {
         throw new Error(`FOLIO_ENTRY_ALREADY_REVERSED: ${entryId}`);
       }
-      if (Number(orig.debit_amount_try) <= 0) {
+      if (Money.from(orig.debit_amount_try, 'TRY').toKurus() <= 0n) {
         throw new Error('ONLY_DEBIT_CHARGES_CAN_BE_REVERSED');
       }
 
       const businessDate = await getTenantBusinessDate(client, tenantUuid);
-      const isRoom = Number(orig.konaklama_tax_rate_pct) > 0 || orig.usali_schedule_code === 'ROOMS' || orig.usali_schedule_code === 'SCH-01';
-      const isSpa = orig.usali_schedule_code === 'SPA_WELLNESS' || /SPA|THERM|CLIN/i.test(orig.trx_code);
-      const revGlCode = isRoom ? '600.01.001' : isSpa ? '600.03.001' : '600.02.001';
-      const revTrx = `VOID_${orig.trx_code}`.slice(0, 24);
+      const revGlCode = await resolvePairedRevenueGlTx(client, tenantUuid, orig);
+      const revTrx = `VOID_${orig.trx_code}`.slice(0, 20);
       const reversalBatchId = crypto.randomUUID();
 
       // 1. Atomic Reversal on source window (preserving description & reference_no)
@@ -1079,30 +1599,37 @@ export class CoreFolioAndNightAuditRepository {
          ORDER BY le.occurred_at ASC`,
         [tenantUuid, reservationId],
       );
-      let netC = 0, konakC = 0, kdvC = 0, drC = 0, crC = 0;
+      let netMoney = Money.zero('TRY');
+      let konakMoney = Money.zero('TRY');
+      let kdvMoney = Money.zero('TRY');
+      let drMoney = Money.zero('TRY');
+      let crMoney = Money.zero('TRY');
       for (const e of eRes.rows) {
-        const dr = Math.round(Number(e.debit_amount_try) * 100);
-        const cr = Math.round(Number(e.credit_amount_try) * 100);
-        drC += dr;
-        crC += cr;
-        if (dr > 0) {
-          netC += Math.round(Number(e.net_amount_try) * 100);
-          konakC += Math.round(Number(e.konaklama_tax_amt_try) * 100);
-          kdvC += Math.round(Number(e.kdv_amount_try) * 100);
-        } else if (cr > 0) {
+        const dr = Money.from(e.debit_amount_try, 'TRY');
+        const cr = Money.from(e.credit_amount_try, 'TRY');
+        drMoney = drMoney.add(dr);
+        crMoney = crMoney.add(cr);
+        if (dr.toKurus() > 0n) {
+          netMoney = netMoney.add(Money.from(e.net_amount_try, 'TRY'));
+          konakMoney = konakMoney.add(Money.from(e.konaklama_tax_amt_try, 'TRY'));
+          kdvMoney = kdvMoney.add(Money.from(e.kdv_amount_try, 'TRY'));
+        } else if (cr.toKurus() > 0n) {
           const isSettlementPayment =
             e.usali_schedule_code === 'SETTLEMENT' ||
             e.transaction_group === 'PAYMENT' ||
-            e.trx_code.startsWith('PAY_');
+            e.transaction_group === 'DEPOSIT_APPLICATION' ||
+            e.trx_code.startsWith('PAY_') ||
+            e.trx_code.startsWith('DEP_');
           const isReversalOrCreditMemo =
             Boolean(e.reverses_entry_id) ||
             e.transaction_group === 'REVERSAL' ||
             e.trx_code.startsWith('VOID_') ||
+            e.trx_code.startsWith('ALW_') ||
             !isSettlementPayment;
           if (isReversalOrCreditMemo) {
-            netC -= Math.round(Number(e.net_amount_try) * 100);
-            konakC -= Math.round(Number(e.konaklama_tax_amt_try) * 100);
-            kdvC -= Math.round(Number(e.kdv_amount_try) * 100);
+            netMoney = netMoney.subtract(Money.from(e.net_amount_try, 'TRY'));
+            konakMoney = konakMoney.subtract(Money.from(e.konaklama_tax_amt_try, 'TRY'));
+            kdvMoney = kdvMoney.subtract(Money.from(e.kdv_amount_try, 'TRY'));
           }
         }
       }
@@ -1134,12 +1661,12 @@ export class CoreFolioAndNightAuditRepository {
         arrivalDate: r.arrival_date,
         departureDate: r.departure_date,
         entries: eRes.rows,
-        totalNetTry: (netC / 100).toFixed(2),
-        totalKonaklamaTry: (konakC / 100).toFixed(2),
-        totalKdvTry: (kdvC / 100).toFixed(2),
-        totalDebitsTry: (drC / 100).toFixed(2),
-        totalCreditsTry: (crC / 100).toFixed(2),
-        balanceDueTry: ((drC - crC) / 100).toFixed(2),
+        totalNetTry: netMoney.amount.toFixed(2),
+        totalKonaklamaTry: konakMoney.amount.toFixed(2),
+        totalKdvTry: kdvMoney.amount.toFixed(2),
+        totalDebitsTry: drMoney.amount.toFixed(2),
+        totalCreditsTry: crMoney.amount.toFixed(2),
+        balanceDueTry: drMoney.subtract(crMoney).amount.toFixed(2),
       };
     });
   }
@@ -1173,11 +1700,14 @@ export class CoreFolioAndNightAuditRepository {
            INNER JOIN public.golden_profile p ON p.profile_id = r.primary_profile_id
            LEFT JOIN public.physical_unit u ON u.unit_id = r.assigned_unit_id
            WHERE r.tenant_id = $1::uuid AND r.reservation_status = 'CHECKED_IN'
+             AND COALESCE(r.agreed_total_try, 0) <= 0
+             AND (r.agreed_nightly_breakdown_jsonb IS NULL OR r.agreed_nightly_breakdown_jsonb = '{}'::jsonb OR r.agreed_nightly_breakdown_jsonb = '[]'::jsonb)
              AND NOT EXISTS (
                SELECT 1 FROM public.rms_daily_rate_restriction_grid g
                WHERE g.tenant_id = r.tenant_id AND g.stay_date = $2::date
                  AND (r.rate_plan_id IS NULL OR g.rate_plan_id = r.rate_plan_id)
                  AND (r.booked_category_id IS NULL OR g.category_id = r.booked_category_id)
+                 AND COALESCE(g.double_rate, 0) > 0
              )
            LIMIT 50`,
           [tenantUuid, currentBusinessDate],
@@ -1312,24 +1842,27 @@ export class CoreFolioAndNightAuditRepository {
       const availForSale = Math.max(0, u.total_units - u.ooo_units);
       const occPct = availForSale > 0 ? ((u.occupied_units / availForSale) * 100).toFixed(1) : '0.0';
 
-      let roomsCents = 0, fnbCents = 0, spaCents = 0, otherCents = 0;
+      let roomsMoney = Money.zero('TRY');
+      let fnbMoney = Money.zero('TRY');
+      let spaMoney = Money.zero('TRY');
+      let otherMoney = Money.zero('TRY');
       for (const r of revRes.rows) {
-        const c = Math.round(Number(r.gross_sum) * 100);
+        const m = Money.from(r.gross_sum, 'TRY');
         const sched = (r.usali_schedule_code || '').toUpperCase();
         const grp = (r.transaction_group || '').toUpperCase();
         if (sched === 'ROOMS' || sched === 'SCH-01' || grp === 'ROOM_REVENUE') {
-          roomsCents += c;
+          roomsMoney = roomsMoney.add(m);
         } else if (sched === 'FNB' || sched === 'SCH-02' || grp === 'FNB_REVENUE' || grp === 'FNB') {
-          fnbCents += c;
+          fnbMoney = fnbMoney.add(m);
         } else if (sched === 'SPA_WELLNESS' || sched === 'SCH-03' || grp === 'SPA_WELLNESS' || grp === 'SPA_REVENUE') {
-          spaCents += c;
-        } else if (sched !== 'SETTLEMENT' && grp !== 'PAYMENT') {
-          otherCents += c;
+          spaMoney = spaMoney.add(m);
+        } else if (sched !== 'SETTLEMENT' && sched !== 'DEPOSIT' && grp !== 'PAYMENT' && grp !== 'ADVANCE_DEPOSIT' && grp !== 'DEPOSIT_APPLICATION') {
+          otherMoney = otherMoney.add(m);
         }
       }
-      const totalCents = roomsCents + fnbCents + spaCents + otherCents;
-      const adrCents = u.occupied_units > 0 ? Math.round(roomsCents / u.occupied_units) : 0;
-      const revparCents = availForSale > 0 ? Math.round(roomsCents / availForSale) : 0;
+      const totalMoney = roomsMoney.add(fnbMoney).add(spaMoney).add(otherMoney);
+      const adrMoney = u.occupied_units > 0 ? Money.from(roomsMoney.amount.dividedBy(u.occupied_units), 'TRY') : Money.zero('TRY');
+      const revparMoney = availForSale > 0 ? Money.from(roomsMoney.amount.dividedBy(availForSale), 'TRY') : Money.zero('TRY');
 
       const reservationsByStatus: Record<string, number> = {};
       for (const s of stRes.rows) {
@@ -1346,15 +1879,1032 @@ export class CoreFolioAndNightAuditRepository {
         oooUnits: u.ooo_units,
         availableForSaleUnits: availForSale,
         occupancyPct: occPct,
-        roomsRevenueTry: (roomsCents / 100).toFixed(2),
-        fnbRevenueTry: (fnbCents / 100).toFixed(2),
-        spaRevenueTry: (spaCents / 100).toFixed(2),
-        otherRevenueTry: (otherCents / 100).toFixed(2),
-        totalRevenueTry: (totalCents / 100).toFixed(2),
-        adrTry: (adrCents / 100).toFixed(2),
-        revparTry: (revparCents / 100).toFixed(2),
+        roomsRevenueTry: roomsMoney.amount.toFixed(2),
+        fnbRevenueTry: fnbMoney.amount.toFixed(2),
+        spaRevenueTry: spaMoney.amount.toFixed(2),
+        otherRevenueTry: otherMoney.amount.toFixed(2),
+        totalRevenueTry: totalMoney.amount.toFixed(2),
+        adrTry: adrMoney.amount.toFixed(2),
+        revparTry: revparMoney.amount.toFixed(2),
         openGuestLedgerTry: glRes.rows[0]?.open_bal ?? '0.00',
         reservationsByStatus,
+      };
+    });
+  }
+
+  // ===========================================================================
+  // Advance Deposits (340 Avanslar): Post, Apply to Stay Folio, Partial Refund
+  // ===========================================================================
+
+  public async postAdvanceDeposit(
+    tenantId: string,
+    input: {
+      readonly reservationId: string;
+      readonly windowNumber?: number;
+      readonly amountTry: number | string;
+      readonly tenderCode?: string;
+      readonly description?: string | null;
+      readonly referenceNo?: string | null;
+    },
+  ): Promise<AdvanceDepositResult> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const depMoney = Money.from(input.amountTry, 'TRY');
+    if (depMoney.toKurus() <= 0n) {
+      throw new Error('ADVANCE_DEPOSIT_AMOUNT_MUST_BE_POSITIVE');
+    }
+    const tender = (input.tenderCode || 'BANK').trim().toUpperCase().slice(0, 10);
+    const trx = `DEP_ADV_${tender}`.slice(0, 20);
+
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const { folioWindowId, sellerVknId, unitId } = await ensureWindowTx(
+        client,
+        tenantUuid,
+        input.reservationId,
+        input.windowNumber ?? 1,
+      );
+      const businessDate = await getTenantBusinessDate(client, tenantUuid);
+      const bankDrId = crypto.randomUUID();
+      const depCrId = crypto.randomUUID();
+      const batchId = crypto.randomUUID();
+      const amtStr = depMoney.amount.toFixed(2);
+      const descText = input.description?.trim() || 'Advance Deposit (340 Avanslar)';
+      const refText = input.referenceNo?.trim().slice(0, 64) || null;
+
+      // Balanced Double-Entry Advance Deposit:
+      //   1. DEBIT  102.01.001 (Cash / Bank Clearing)
+      //   2. CREDIT 340.01.001 (Alinan Siparis Avanslari — Advance Deposits)
+      await client.query(
+        `INSERT INTO public.folio_ledger_entry (
+           entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+           business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+           net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+           gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+           $6::date, 'D', $7, 'DEPOSIT', '102.01.001',
+           $8, 0, 0.00, 0, 0.00,
+           $8, 'TRY', $8, $8, 0.00,
+           $8, false, 'ADVANCE_DEPOSIT', $9::uuid, $10, $11
+         )`,
+        [bankDrId, tenantUuid, folioWindowId, sellerVknId, unitId, businessDate, `${trx}_DR`.slice(0, 24), amtStr, batchId, descText, refText],
+      );
+      await client.query(
+        `INSERT INTO public.folio_ledger_entry (
+           entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+           business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+           net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+           gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+           $6::date, 'C', $7, 'DEPOSIT', '340.01.001',
+           $8, 0, 0.00, 0, 0.00,
+           $8, 'TRY', $8, 0.00, $8,
+           $8, false, 'ADVANCE_DEPOSIT', $9::uuid, $10, $11
+         )`,
+        [depCrId, tenantUuid, folioWindowId, sellerVknId, unitId, businessDate, trx, amtStr, batchId, descText, refText],
+      );
+
+      const balRes = await client.query<{ bal: string }>(
+        `SELECT COALESCE(SUM(
+                  CASE WHEN le.logo_gl_account_code LIKE '340.%'
+                       THEN COALESCE(le.credit_amount_try, 0) - COALESCE(le.debit_amount_try, 0)
+                       ELSE 0 END
+                ), 0)::numeric(18,2)::text AS bal
+         FROM public.folio_window fw
+         LEFT JOIN public.folio_ledger_entry le ON le.folio_window_id = fw.folio_window_id
+         WHERE fw.tenant_id = $1::uuid AND fw.reservation_id = $2::uuid`,
+        [tenantUuid, input.reservationId],
+      );
+
+      return {
+        entryId: depCrId,
+        journalBatchId: batchId,
+        folioWindowId,
+        amountTry: amtStr,
+        remainingDepositBalanceTry: Money.from(balRes.rows[0]?.bal ?? '0.00', 'TRY').amount.toFixed(2),
+      };
+    });
+  }
+
+  public async applyDepositToStayFolio(
+    tenantId: string,
+    input: {
+      readonly reservationId: string;
+      readonly windowNumber?: number;
+      readonly amountTry?: number | string;
+      readonly description?: string | null;
+      readonly referenceNo?: string | null;
+    },
+  ): Promise<AdvanceDepositResult> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const availRes = await client.query<{ bal: string }>(
+        `SELECT COALESCE(SUM(
+                  CASE WHEN le.logo_gl_account_code LIKE '340.%'
+                       THEN COALESCE(le.credit_amount_try, 0) - COALESCE(le.debit_amount_try, 0)
+                       ELSE 0 END
+                ), 0)::numeric(18,2)::text AS bal
+         FROM public.folio_window fw
+         LEFT JOIN public.folio_ledger_entry le ON le.folio_window_id = fw.folio_window_id
+         WHERE fw.tenant_id = $1::uuid AND fw.reservation_id = $2::uuid`,
+        [tenantUuid, input.reservationId],
+      );
+      const availMoney = Money.from(availRes.rows[0]?.bal ?? '0.00', 'TRY');
+      if (availMoney.toKurus() <= 0n) {
+        throw new Error('NO_AVAILABLE_ADVANCE_DEPOSIT_BALANCE');
+      }
+
+      const applyMoney =
+        input.amountTry !== undefined ? Money.from(input.amountTry, 'TRY') : availMoney;
+      if (applyMoney.toKurus() <= 0n) {
+        throw new Error('DEPOSIT_APPLICATION_AMOUNT_MUST_BE_POSITIVE');
+      }
+      if (applyMoney.toKurus() > availMoney.toKurus()) {
+        throw new Error(
+          `INSUFFICIENT_ADVANCE_DEPOSIT_BALANCE: requested ${applyMoney.amount.toFixed(2)}, available ${availMoney.amount.toFixed(2)}`,
+        );
+      }
+
+      const { folioWindowId, sellerVknId, unitId } = await ensureWindowTx(
+        client,
+        tenantUuid,
+        input.reservationId,
+        input.windowNumber ?? 1,
+      );
+      const businessDate = await getTenantBusinessDate(client, tenantUuid);
+      const depDrId = crypto.randomUUID();
+      const arCrId = crypto.randomUUID();
+      const batchId = crypto.randomUUID();
+      const amtStr = applyMoney.amount.toFixed(2);
+      const descText = input.description?.trim() || 'Apply 340 Advance Deposit to Guest Folio';
+      const refText = input.referenceNo?.trim().slice(0, 64) || null;
+
+      // Balanced Double-Entry Deposit Application:
+      //   1. DEBIT  340.01.001 (Release Advance Deposit Liability)
+      //   2. CREDIT 120.01.001 (Credit Guest Ledger Receivable)
+      await client.query(
+        `INSERT INTO public.folio_ledger_entry (
+           entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+           business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+           net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+           gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+           $6::date, 'D', 'DEP_APPLY_DR', 'SETTLEMENT', '340.01.001',
+           $7, 0, 0.00, 0, 0.00,
+           $7, 'TRY', $7, $7, 0.00,
+           $7, false, 'DEPOSIT_APPLICATION', $8::uuid, $9, $10
+         )`,
+        [depDrId, tenantUuid, folioWindowId, sellerVknId, unitId, businessDate, amtStr, batchId, descText, refText],
+      );
+      await client.query(
+        `INSERT INTO public.folio_ledger_entry (
+           entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+           business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+           net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+           gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+           $6::date, 'C', 'DEP_APPLY', 'SETTLEMENT', '120.01.001',
+           $7, 0, 0.00, 0, 0.00,
+           $7, 'TRY', $7, 0.00, $7,
+           $7, false, 'DEPOSIT_APPLICATION', $8::uuid, $9, $10
+         )`,
+        [arCrId, tenantUuid, folioWindowId, sellerVknId, unitId, businessDate, amtStr, batchId, descText, refText],
+      );
+
+      const remaining = availMoney.subtract(applyMoney).amount.toFixed(2);
+      return {
+        entryId: arCrId,
+        journalBatchId: batchId,
+        folioWindowId,
+        amountTry: amtStr,
+        remainingDepositBalanceTry: remaining,
+      };
+    });
+  }
+
+  public async refundAdvanceDeposit(
+    tenantId: string,
+    input: {
+      readonly reservationId: string;
+      readonly windowNumber?: number;
+      readonly amountTry: number | string;
+      readonly tenderCode?: string;
+      readonly reasonCode?: string | null;
+      readonly description?: string | null;
+      readonly referenceNo?: string | null;
+    },
+  ): Promise<AdvanceDepositResult> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const refundMoney = Money.from(input.amountTry, 'TRY');
+    if (refundMoney.toKurus() <= 0n) {
+      throw new Error('DEPOSIT_REFUND_AMOUNT_MUST_BE_POSITIVE');
+    }
+    const tender = (input.tenderCode || 'BANK').trim().toUpperCase().slice(0, 10);
+    const trx = `DEP_REF_${tender}`.slice(0, 20);
+
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const availRes = await client.query<{ bal: string }>(
+        `SELECT COALESCE(SUM(
+                  CASE WHEN le.logo_gl_account_code LIKE '340.%'
+                       THEN COALESCE(le.credit_amount_try, 0) - COALESCE(le.debit_amount_try, 0)
+                       ELSE 0 END
+                ), 0)::numeric(18,2)::text AS bal
+         FROM public.folio_window fw
+         LEFT JOIN public.folio_ledger_entry le ON le.folio_window_id = fw.folio_window_id
+         WHERE fw.tenant_id = $1::uuid AND fw.reservation_id = $2::uuid`,
+        [tenantUuid, input.reservationId],
+      );
+      const availMoney = Money.from(availRes.rows[0]?.bal ?? '0.00', 'TRY');
+      if (refundMoney.toKurus() > availMoney.toKurus()) {
+        throw new Error(
+          `INSUFFICIENT_ADVANCE_DEPOSIT_BALANCE: requested refund ${refundMoney.amount.toFixed(2)}, available ${availMoney.amount.toFixed(2)}`,
+        );
+      }
+
+      const { folioWindowId, sellerVknId, unitId } = await ensureWindowTx(
+        client,
+        tenantUuid,
+        input.reservationId,
+        input.windowNumber ?? 1,
+      );
+      const businessDate = await getTenantBusinessDate(client, tenantUuid);
+      const depDrId = crypto.randomUUID();
+      const bankCrId = crypto.randomUUID();
+      const batchId = crypto.randomUUID();
+      const amtStr = refundMoney.amount.toFixed(2);
+      const descText =
+        input.description?.trim() ||
+        `Advance Deposit Refund${input.reasonCode ? ` [${input.reasonCode.trim()}]` : ''}`;
+      const refText = input.referenceNo?.trim().slice(0, 64) || null;
+
+      // Balanced Double-Entry Advance Deposit Refund:
+      //   1. DEBIT  340.01.001 (Reduce Advance Deposit Liability)
+      //   2. CREDIT 102.01.001 (Cash / Bank Outflow)
+      await client.query(
+        `INSERT INTO public.folio_ledger_entry (
+           entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+           business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+           net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+           gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+           $6::date, 'D', $7, 'DEPOSIT', '340.01.001',
+           $8, 0, 0.00, 0, 0.00,
+           $8, 'TRY', $8, $8, 0.00,
+           $8, false, 'DEPOSIT_REFUND', $9::uuid, $10, $11
+         )`,
+        [depDrId, tenantUuid, folioWindowId, sellerVknId, unitId, businessDate, trx, amtStr, batchId, descText, refText],
+      );
+      await client.query(
+        `INSERT INTO public.folio_ledger_entry (
+           entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+           business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+           net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+           gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+           $6::date, 'C', $7, 'DEPOSIT', '102.01.001',
+           $8, 0, 0.00, 0, 0.00,
+           $8, 'TRY', $8, 0.00, $8,
+           $8, false, 'DEPOSIT_REFUND', $9::uuid, $10, $11
+         )`,
+        [bankCrId, tenantUuid, folioWindowId, sellerVknId, unitId, businessDate, `${trx}_CR`.slice(0, 24), amtStr, batchId, descText, refText],
+      );
+
+      const remaining = availMoney.subtract(refundMoney).amount.toFixed(2);
+      return {
+        entryId: depDrId,
+        journalBatchId: batchId,
+        folioWindowId,
+        amountTry: amtStr,
+        remainingDepositBalanceTry: remaining,
+      };
+    });
+  }
+
+  // ===========================================================================
+  // Cashier Shift Open / Blind Close / Variance & Night Audit Readiness
+  // ===========================================================================
+
+  public async openCashierShift(
+    tenantId: string,
+    input: {
+      readonly cashierUserId: string;
+      readonly profitCenterId: string;
+      readonly openingFloatTry: number | string;
+      readonly businessDate?: string;
+    },
+  ): Promise<CashierShiftSessionRow> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const openingFloat = Money.from(input.openingFloatTry, 'TRY');
+    if (openingFloat.toKurus() < 0n) {
+      throw new Error('OPENING_FLOAT_CANNOT_BE_NEGATIVE');
+    }
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const businessDate = input.businessDate?.trim() || (await getTenantBusinessDate(client, tenantUuid));
+      const shiftId = crypto.randomUUID();
+      const amtStr = openingFloat.amount.toFixed(2);
+      const res = await client.query<CashierShiftSessionRow>(
+        `INSERT INTO public.cashier_shift_session (
+           shift_session_id, tenant_id, cashier_user_id, profit_center_id,
+           business_date, opening_float_try, system_expected_cash, shift_status, opened_at, closed_at
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+           $5::date, $6, $6, 'OPEN', NOW(), NULL
+         )
+         RETURNING shift_session_id, tenant_id, cashier_user_id, profit_center_id,
+                   TO_CHAR(business_date, 'YYYY-MM-DD') AS business_date,
+                   opening_float_try::text, system_expected_cash::text,
+                   blind_declared_cash::text, over_short_variance_try::text,
+                   variance_reason_code, shift_status, opened_at::text, closed_at::text`,
+        [shiftId, tenantUuid, input.cashierUserId, input.profitCenterId, businessDate, amtStr],
+      );
+      return res.rows[0]!;
+    });
+  }
+
+  public async closeCashierShiftBlind(
+    tenantId: string,
+    input: {
+      readonly shiftSessionId: string;
+      readonly blindDeclaredCashTry: number | string;
+      readonly closedByUserId?: string | null;
+      readonly varianceReasonCode?: string | null;
+    },
+  ): Promise<CashierShiftSessionRow> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const blindDeclared = Money.from(input.blindDeclaredCashTry, 'TRY');
+    if (blindDeclared.toKurus() < 0n) {
+      throw new Error('BLIND_DECLARED_CASH_CANNOT_BE_NEGATIVE');
+    }
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const curRes = await client.query<{
+        shift_session_id: string;
+        business_date: string;
+        opening_float_try: string;
+        shift_status: string;
+      }>(
+        `SELECT shift_session_id, TO_CHAR(business_date, 'YYYY-MM-DD') AS business_date,
+                opening_float_try::text, shift_status
+         FROM public.cashier_shift_session
+         WHERE tenant_id = $1::uuid AND shift_session_id = $2::uuid
+         FOR UPDATE`,
+        [tenantUuid, input.shiftSessionId],
+      );
+      const cur = curRes.rows[0];
+      if (!cur) throw new Error(`CASHIER_SHIFT_NOT_FOUND: ${input.shiftSessionId}`);
+      if (cur.shift_status === 'CLOSED') throw new Error(`CASHIER_SHIFT_ALREADY_CLOSED: ${input.shiftSessionId}`);
+
+      // Compute real cash net movement on business_date from folio_ledger_entry (102.01.001 PAY_CASH / DEP_ADV_CASH / DEP_REF_CASH)
+      const cashRes = await client.query<{ net_cash: string }>(
+        `SELECT COALESCE(SUM(COALESCE(debit_amount_try, 0) - COALESCE(credit_amount_try, 0)), 0)::numeric(18,2)::text AS net_cash
+         FROM public.folio_ledger_entry
+         WHERE tenant_id = $1::uuid
+           AND business_date = $2::date
+           AND logo_gl_account_code = '102.01.001'
+           AND (trx_code LIKE 'PAY_CASH%' OR trx_code LIKE 'DEP_ADV_CASH%' OR trx_code LIKE 'DEP_REF_CASH%')`,
+        [tenantUuid, cur.business_date],
+      );
+      const openingFloat = Money.from(cur.opening_float_try, 'TRY');
+      const netCashCollected = Money.from(cashRes.rows[0]?.net_cash ?? '0.00', 'TRY');
+      const expectedCash = openingFloat.add(netCashCollected);
+      const variance = blindDeclared.subtract(expectedCash);
+      const reasonCode =
+        input.varianceReasonCode?.trim().slice(0, 32) ||
+        (variance.toKurus() === 0n ? 'EXACT_MATCH' : variance.toKurus() > 0n ? 'OVERAGE' : 'SHORTAGE');
+
+      const upd = await client.query<CashierShiftSessionRow>(
+        `UPDATE public.cashier_shift_session
+         SET system_expected_cash = $3,
+             blind_declared_cash = $4,
+             over_short_variance_try = $5,
+             variance_reason_code = $6,
+             shift_status = 'CLOSED',
+             closed_at = NOW(),
+             closed_by_user_id = $7::uuid
+         WHERE tenant_id = $1::uuid AND shift_session_id = $2::uuid
+         RETURNING shift_session_id, tenant_id, cashier_user_id, profit_center_id,
+                   TO_CHAR(business_date, 'YYYY-MM-DD') AS business_date,
+                   opening_float_try::text, system_expected_cash::text,
+                   blind_declared_cash::text, over_short_variance_try::text,
+                   variance_reason_code, shift_status, opened_at::text, closed_at::text`,
+        [
+          tenantUuid,
+          input.shiftSessionId,
+          expectedCash.amount.toFixed(2),
+          blindDeclared.amount.toFixed(2),
+          variance.amount.toFixed(2),
+          reasonCode,
+          input.closedByUserId ?? null,
+        ],
+      );
+      return upd.rows[0]!;
+    });
+  }
+
+  public async getNightAuditOperationalReadiness(
+    tenantId: string,
+    businessDateOverride?: string,
+  ): Promise<NightAuditOperationalReadiness> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const businessDate = businessDateOverride?.trim() || (await getTenantBusinessDate(client, tenantUuid));
+      const [shiftsRes, eftPosRes, dueInsRes, dueOutsRes] = await Promise.all([
+        client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt
+           FROM public.cashier_shift_session
+           WHERE tenant_id = $1::uuid
+             AND (shift_status = 'OPEN' OR closed_at IS NULL)`,
+          [tenantUuid],
+        ),
+        client.query<{ cnt: number }>(
+          `SELECT (
+             (SELECT COUNT(DISTINCT bank_terminal_id)::int
+              FROM public.bank_pos_valor_settlement
+              WHERE tenant_id = $1::uuid
+                AND UPPER(chargeback_case_status) = 'UNBATCHED')
+             +
+             (SELECT COUNT(*)::int
+              FROM public.folio_ledger_entry le
+              WHERE le.tenant_id = $1::uuid
+                AND le.business_date = $2::date
+                AND le.logo_gl_account_code = '102.01.001'
+                AND (le.trx_code LIKE 'PAY_CARD%' OR le.trx_code LIKE 'PAY_POS%' OR le.trx_code LIKE 'PAY_CC%')
+                AND NOT EXISTS (
+                  SELECT 1 FROM public.bank_pos_valor_settlement bp
+                  WHERE bp.tenant_id = le.tenant_id AND bp.folio_entry_id = le.entry_id
+                ))
+           )::int AS cnt`,
+          [tenantUuid, businessDate],
+        ),
+        client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt
+           FROM public.reservation_master
+           WHERE tenant_id = $1::uuid
+             AND reservation_status = 'CONFIRMED'
+             AND arrival_date <= $2::date`,
+          [tenantUuid, businessDate],
+        ),
+        client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt
+           FROM public.reservation_master
+           WHERE tenant_id = $1::uuid
+             AND reservation_status = 'CHECKED_IN'
+             AND departure_date <= $2::date`,
+          [tenantUuid, businessDate],
+        ),
+      ]);
+      return {
+        businessDate,
+        openCashierShiftsCount: shiftsRes.rows[0]?.cnt ?? 0,
+        unbatchedEftPosTerminalsCount: eftPosRes.rows[0]?.cnt ?? 0,
+        pendingDueInsCount: dueInsRes.rows[0]?.cnt ?? 0,
+        pendingDueOutsCount: dueOutsRes.rows[0]?.cnt ?? 0,
+      };
+    });
+  }
+
+  // ===========================================================================
+  // City Ledger AR (120.02.%) — Transfer, Aging Buckets & Batch Agency Invoice
+  // ===========================================================================
+
+  public async postCityLedgerTransfer(
+    tenantId: string,
+    input: {
+      readonly reservationId: string;
+      readonly windowNumber?: number;
+      readonly payerCariId?: string | null;
+      readonly grossAmountTry: number | string;
+      readonly businessDateOverride?: string;
+      readonly description?: string | null;
+      readonly referenceNo?: string | null;
+    },
+  ): Promise<{ readonly entryId: string; readonly journalBatchId: string; readonly folioWindowId: string }> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const amtMoney = Money.from(input.grossAmountTry, 'TRY');
+    if (amtMoney.toKurus() <= 0n) {
+      throw new Error('CITY_LEDGER_AMOUNT_MUST_BE_POSITIVE');
+    }
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const { folioWindowId, sellerVknId, unitId } = await ensureWindowTx(
+        client,
+        tenantUuid,
+        input.reservationId,
+        input.windowNumber ?? 1,
+      );
+      if (input.payerCariId) {
+        await client.query(
+          `UPDATE public.folio_window SET payer_cari_id = $3::uuid
+           WHERE tenant_id = $1::uuid AND folio_window_id = $2::uuid`,
+          [tenantUuid, folioWindowId, input.payerCariId],
+        );
+      }
+      const businessDate = input.businessDateOverride?.trim() || (await getTenantBusinessDate(client, tenantUuid));
+      const { kdvPct, konaklamaPct } = await resolveStatutoryTaxRatesTx(client, tenantUuid, businessDate, true);
+      const { netMoney, konaklamaMoney, kdvMoney } = computeGrossInclusiveTaxBreakdown(amtMoney, kdvPct, konaklamaPct);
+      const arDrId = crypto.randomUUID();
+      const guestCrId = crypto.randomUUID();
+      const batchId = crypto.randomUUID();
+      const amtStr = amtMoney.amount.toFixed(2);
+      const netStr = netMoney.amount.toFixed(2);
+      const kdvStr = kdvMoney.amount.toFixed(2);
+      const konakStr = konaklamaMoney.amount.toFixed(2);
+      const descText = input.description?.trim() || 'City Ledger AR Transfer (120.02.001)';
+      const refText = input.referenceNo?.trim().slice(0, 64) || null;
+
+      // Balanced Double-Entry City Ledger Transfer:
+      //   1. DEBIT  120.02.001 (City Ledger Corporate/Agency AR)
+      //   2. CREDIT 120.01.001 (Guest Ledger Receivable)
+      await client.query(
+        `INSERT INTO public.folio_ledger_entry (
+           entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+           business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+           net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+           gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+           $6::date, 'D', 'CITY_LEDGER_AR', 'SETTLEMENT', '120.02.001',
+           $7, $8, $9, $10, $11,
+           $12, 'TRY', $12, $12, 0.00,
+           $7, false, 'CITY_LEDGER', $13::uuid, $14, $15
+         )`,
+        [arDrId, tenantUuid, folioWindowId, sellerVknId, unitId, businessDate, netStr, kdvPct, kdvStr, konaklamaPct, konakStr, amtStr, batchId, descText, refText],
+      );
+      await client.query(
+        `INSERT INTO public.folio_ledger_entry (
+           entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+           business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+           net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+           gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+           $6::date, 'C', 'CITY_LEDGER_XFER', 'SETTLEMENT', '120.01.001',
+           $7, $8, $9, $10, $11,
+           $12, 'TRY', $12, 0.00, $12,
+           $7, false, 'CITY_LEDGER', $13::uuid, $14, $15
+         )`,
+        [guestCrId, tenantUuid, folioWindowId, sellerVknId, unitId, businessDate, netStr, kdvPct, kdvStr, konaklamaPct, konakStr, amtStr, batchId, descText, refText],
+      );
+      return { entryId: arDrId, journalBatchId: batchId, folioWindowId };
+    });
+  }
+
+  public async getCityLedgerAging(tenantId: string): Promise<CityLedgerAgingReport> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const businessDate = await getTenantBusinessDate(client, tenantUuid);
+
+      const agingRes = await client.query<{
+        cari_id: string | null;
+        agency_code: string;
+        legal_title: string;
+        b_0_30: string;
+        b_31_60: string;
+        b_61_90: string;
+        b_90_plus: string;
+        total_bal: string;
+      }>(
+        `SELECT
+           COALESCE(fw.payer_cari_id, r.agency_cari_id)::text AS cari_id,
+           COALESCE(c.logo_arp_code, 'UNASSIGNED_AR') AS agency_code,
+           COALESCE(c.legal_title, 'Direct Corporate AR') AS legal_title,
+           COALESCE(SUM(CASE WHEN ($2::date - le.business_date) <= 30 THEN COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0) ELSE 0 END), 0)::numeric(18,2)::text AS b_0_30,
+           COALESCE(SUM(CASE WHEN ($2::date - le.business_date) BETWEEN 31 AND 60 THEN COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0) ELSE 0 END), 0)::numeric(18,2)::text AS b_31_60,
+           COALESCE(SUM(CASE WHEN ($2::date - le.business_date) BETWEEN 61 AND 90 THEN COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0) ELSE 0 END), 0)::numeric(18,2)::text AS b_61_90,
+           COALESCE(SUM(CASE WHEN ($2::date - le.business_date) > 90 THEN COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0) ELSE 0 END), 0)::numeric(18,2)::text AS b_90_plus,
+           COALESCE(SUM(COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0)), 0)::numeric(18,2)::text AS total_bal
+         FROM public.folio_ledger_entry le
+         INNER JOIN public.folio_window fw ON fw.folio_window_id = le.folio_window_id
+         LEFT JOIN public.reservation_master r ON r.reservation_id = fw.reservation_id
+         LEFT JOIN public.b2b_cari_account c ON c.cari_id = COALESCE(fw.payer_cari_id, r.agency_cari_id)
+         WHERE le.tenant_id = $1::uuid
+           AND le.logo_gl_account_code LIKE '120.02.%'
+         GROUP BY COALESCE(fw.payer_cari_id, r.agency_cari_id), COALESCE(c.logo_arp_code, 'UNASSIGNED_AR'), COALESCE(c.legal_title, 'Direct Corporate AR')
+         ORDER BY total_bal DESC`,
+        [tenantUuid, businessDate],
+      );
+
+      let t0_30 = Money.zero('TRY');
+      let t31_60 = Money.zero('TRY');
+      let t61_90 = Money.zero('TRY');
+      let t90p = Money.zero('TRY');
+      let tAll = Money.zero('TRY');
+
+      const agencies: CityLedgerAgingAgencyBucket[] = agingRes.rows.map((row) => {
+        const m0 = Money.from(row.b_0_30, 'TRY');
+        const m31 = Money.from(row.b_31_60, 'TRY');
+        const m61 = Money.from(row.b_61_90, 'TRY');
+        const m90 = Money.from(row.b_90_plus, 'TRY');
+        const mTot = Money.from(row.total_bal, 'TRY');
+        t0_30 = t0_30.add(m0);
+        t31_60 = t31_60.add(m31);
+        t61_90 = t61_90.add(m61);
+        t90p = t90p.add(m90);
+        tAll = tAll.add(mTot);
+        return {
+          cariId: row.cari_id,
+          agencyCode: row.agency_code,
+          legalTitle: row.legal_title,
+          current0To30DaysTry: m0.amount.toFixed(2),
+          aging31To60DaysTry: m31.amount.toFixed(2),
+          aging61To90DaysTry: m61.amount.toFixed(2),
+          agingOver90DaysTry: m90.amount.toFixed(2),
+          totalArBalanceTry: mTot.amount.toFixed(2),
+        };
+      });
+
+      const vukRes = await client.query<{
+        reservation_id: string;
+        pnr_code: string;
+        agency_code: string;
+        checkout_date: string;
+        days_elapsed: number;
+        gross_matrah: string;
+      }>(
+        `SELECT
+           r.reservation_id::text,
+           r.pnr_code,
+           COALESCE(c.logo_arp_code, 'UNASSIGNED_AR') AS agency_code,
+           TO_CHAR(r.departure_date, 'YYYY-MM-DD') AS checkout_date,
+           GREATEST(0, ($2::date - r.departure_date))::int AS days_elapsed,
+           COALESCE(SUM(COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0)), 0)::numeric(18,2)::text AS gross_matrah
+         FROM public.folio_ledger_entry le
+         INNER JOIN public.folio_window fw ON fw.folio_window_id = le.folio_window_id
+         INNER JOIN public.reservation_master r ON r.reservation_id = fw.reservation_id
+         LEFT JOIN public.b2b_cari_account c ON c.cari_id = COALESCE(fw.payer_cari_id, r.agency_cari_id)
+         WHERE le.tenant_id = $1::uuid
+           AND le.logo_gl_account_code LIKE '120.02.%'
+           AND NOT EXISTS (
+             SELECT 1 FROM public.e_document_invoice inv
+             WHERE inv.tenant_id = le.tenant_id AND inv.folio_window_id = fw.folio_window_id
+           )
+         GROUP BY r.reservation_id, r.pnr_code, COALESCE(c.logo_arp_code, 'UNASSIGNED_AR'), r.departure_date
+         HAVING SUM(COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0)) > 0
+         ORDER BY r.departure_date ASC
+         LIMIT 50`,
+        [tenantUuid, businessDate],
+      );
+
+      return {
+        businessDate,
+        current0To30DaysTry: t0_30.amount.toFixed(2),
+        aging31To60DaysTry: t31_60.amount.toFixed(2),
+        aging61To90DaysTry: t61_90.amount.toFixed(2),
+        agingOver90DaysTry: t90p.amount.toFixed(2),
+        totalArBalanceTry: tAll.amount.toFixed(2),
+        agencies,
+        vuk231SevenDayCountdownEntries: vukRes.rows.map((v) => ({
+          stayId: v.reservation_id,
+          reservationId: v.reservation_id,
+          pnrCode: v.pnr_code,
+          agencyCode: v.agency_code,
+          checkoutDate: v.checkout_date,
+          daysRemainingToInvoice: Math.max(0, 7 - v.days_elapsed),
+          grossMatrahTry: Money.from(v.gross_matrah, 'TRY').amount.toFixed(2),
+        })),
+      };
+    });
+  }
+
+  public async generateBatchAgencyInvoice(
+    tenantId: string,
+    input: { readonly agencyCode?: string; readonly cariId?: string | null },
+  ): Promise<BatchAgencyInvoiceResult> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const agencyCode = (input.agencyCode || '').trim();
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const businessDate = await getTenantBusinessDate(client, tenantUuid);
+      const sellerVknId = await ensureDefaultVknId(client, tenantUuid);
+
+      let resolvedCariId: string | null = input.cariId ?? null;
+      let resolvedAgencyCode = agencyCode;
+      if (!resolvedCariId && agencyCode) {
+        const cRes = await client.query<{ cari_id: string; logo_arp_code: string }>(
+          `SELECT cari_id::text, logo_arp_code FROM public.b2b_cari_account
+           WHERE tenant_id = $1::uuid AND UPPER(logo_arp_code) = UPPER($2) LIMIT 1`,
+          [tenantUuid, agencyCode],
+        );
+        resolvedCariId = cRes.rows[0]?.cari_id ?? null;
+        resolvedAgencyCode = cRes.rows[0]?.logo_arp_code ?? agencyCode;
+      }
+
+      const entriesRes = await client.query<{
+        folio_window_id: string;
+        reservation_id: string | null;
+        departure_date: string | null;
+        net_amount_try: string;
+        kdv_amount_try: string;
+        konaklama_tax_amt_try: string;
+        gross_amount_try: string;
+      }>(
+        `SELECT le.folio_window_id::text,
+                fw.reservation_id::text,
+                TO_CHAR(r.departure_date, 'YYYY-MM-DD') AS departure_date,
+                le.net_amount_try::text,
+                le.kdv_amount_try::text,
+                le.konaklama_tax_amt_try::text,
+                le.gross_amount_try::text
+         FROM public.folio_ledger_entry le
+         INNER JOIN public.folio_window fw ON fw.folio_window_id = le.folio_window_id
+         LEFT JOIN public.reservation_master r ON r.reservation_id = fw.reservation_id
+         WHERE le.tenant_id = $1::uuid
+           AND le.logo_gl_account_code LIKE '120.02.%'
+           AND TRIM(le.entry_direction) = 'D'
+           AND ($2::uuid IS NULL OR COALESCE(fw.payer_cari_id, r.agency_cari_id) = $2::uuid)
+           AND NOT EXISTS (
+             SELECT 1 FROM public.e_document_invoice inv
+             WHERE inv.tenant_id = le.tenant_id AND inv.folio_window_id = fw.folio_window_id
+           )`,
+        [tenantUuid, resolvedCariId],
+      );
+
+      let totalNet = Money.zero('TRY');
+      let totalKdv = Money.zero('TRY');
+      let totalKonak = Money.zero('TRY');
+      let totalGross = Money.zero('TRY');
+      const distinctStays = new Set<string>();
+      let earliestCheckout: string | null = null;
+      let primaryWindowId: string | null = null;
+
+      for (const row of entriesRes.rows) {
+        if (!primaryWindowId) primaryWindowId = row.folio_window_id;
+        if (row.reservation_id) distinctStays.add(row.reservation_id);
+        if (row.departure_date && (!earliestCheckout || row.departure_date < earliestCheckout)) {
+          earliestCheckout = row.departure_date;
+        }
+        totalNet = totalNet.add(Money.from(row.net_amount_try, 'TRY'));
+        totalKdv = totalKdv.add(Money.from(row.kdv_amount_try, 'TRY'));
+        totalKonak = totalKonak.add(Money.from(row.konaklama_tax_amt_try, 'TRY'));
+        totalGross = totalGross.add(Money.from(row.gross_amount_try, 'TRY'));
+      }
+
+      const invoiceId = crypto.randomUUID();
+      const ettnGuid = crypto.randomUUID();
+      const seqSuffix = `${Date.now().toString().slice(-6)}${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`;
+      const invoiceNumber = `GIB2026${seqSuffix}`.slice(0, 16);
+
+      await client.query(
+        `INSERT INTO public.e_document_invoice (
+           invoice_id, tenant_id, folio_window_id, seller_vkn_id, buyer_cari_id,
+           gib_ettn_uuid, document_type, gib_invoice_number, fiscal_document_ts,
+           business_date, earliest_checkout_date, already_sent_to_gib, logo_sync_status
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+           $6::uuid, 'E_FATURA', $7, NOW(),
+           $8::date, $9::date, false, 'PENDING'
+         )`,
+        [invoiceId, tenantUuid, primaryWindowId, sellerVknId, resolvedCariId, ettnGuid, invoiceNumber, businessDate, earliestCheckout],
+      );
+
+      if (resolvedCariId) {
+        await client.query(
+          `INSERT INTO public.city_ledger_ar_settlement (
+             settlement_id, tenant_id, invoice_id, cari_id,
+             logo_bank_voucher_ref, invoice_fx_rate, payment_fx_rate,
+             settled_fx_amount, realized_kur_farki_try,
+             pro_rata_kdv_10_try, konaklama_vergisi_excluded_try,
+             open_balance_try, settlement_status, invoice_date
+           ) VALUES (
+             $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+             0, 1.000000, 1.000000,
+             0.00, 0.00,
+             $5, $6,
+             $7, 'OPEN_RECEIVABLE', $8::date
+           )`,
+          [
+            crypto.randomUUID(),
+            tenantUuid,
+            invoiceId,
+            resolvedCariId,
+            totalKdv.amount.toFixed(2),
+            totalKonak.amount.toFixed(2),
+            totalGross.amount.toFixed(2),
+            businessDate,
+          ],
+        );
+      }
+
+      const outboxId = crypto.randomUUID();
+      await client.query(
+        `INSERT INTO public.integration_transactional_outbox (
+           outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
+           payload_jsonb, delivery_status
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, 'GIB_EFATURA', $4, $5::jsonb, 'PENDING'
+         )`,
+        [
+          outboxId,
+          tenantUuid,
+          sellerVknId,
+          `gib_batch_invoice:${tenantUuid}:${invoiceId}`,
+          JSON.stringify({
+            invoiceId,
+            ettnGuid,
+            invoiceNumber,
+            agencyCode: resolvedAgencyCode,
+            cariId: resolvedCariId,
+            settledStaysCount: distinctStays.size,
+            totalNetTry: totalNet.amount.toFixed(2),
+            kdvTotalTry: totalKdv.amount.toFixed(2),
+            konaklamaTaxTotalTry: totalKonak.amount.toFixed(2),
+            totalGrossTry: totalGross.amount.toFixed(2),
+          }),
+        ],
+      );
+
+      const vukDeadlineMet = earliestCheckout
+        ? computeTotalStayNights(earliestCheckout, businessDate) <= 7
+        : true;
+
+      return {
+        invoiceId,
+        outboxId,
+        agencyCode: resolvedAgencyCode,
+        cariId: resolvedCariId,
+        invoiceNumber,
+        ettnGuid,
+        settledStaysCount: distinctStays.size,
+        totalNetTry: totalNet.amount.toFixed(2),
+        kdvTotalTry: totalKdv.amount.toFixed(2),
+        konaklamaTaxTotalTry: totalKonak.amount.toFixed(2),
+        totalGrossTry: totalGross.amount.toFixed(2),
+        vuk231StatutoryDeadlineMet: vukDeadlineMet,
+        eFaturaOutboxStaged: true,
+      };
+    });
+  }
+
+  // ===========================================================================
+  // Kur Farki FX Variance Settlement (601 / 646 / 656)
+  // ===========================================================================
+
+  public async postKurFarkiInvoice(
+    tenantId: string,
+    input: {
+      readonly reservationId?: string | null;
+      readonly folioWindowId?: string | null;
+      readonly cariId?: string | null;
+      readonly routedGlAccount: string;
+      readonly grossKurFarkiTry: number | string;
+      readonly kdvInternalTry: number | string;
+      readonly netKurFarkiTry: number | string;
+      readonly kdvRatePct?: number;
+      readonly fxCurrencyCode?: string;
+      readonly fxAmount?: number | string;
+      readonly description?: string | null;
+    },
+  ): Promise<KurFarkiPostingResult> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const grossSigned = Money.from(input.grossKurFarkiTry, 'TRY');
+    const netSigned = Money.from(input.netKurFarkiTry, 'TRY');
+    const kdvSigned = Money.from(input.kdvInternalTry, 'TRY');
+    const absGross = Money.from(grossSigned.amount.abs(), 'TRY');
+    const absNet = Money.from(netSigned.amount.abs(), 'TRY');
+    const absKdv = Money.from(kdvSigned.amount.abs(), 'TRY');
+    const isGain = grossSigned.toKurus() >= 0n;
+    const glCode = input.routedGlAccount.trim() || (isGain ? '646.01.001' : '656.01.001');
+    const kdvPct = normalizeStatutoryKdvPct(input.kdvRatePct ?? (absKdv.toKurus() > 0n ? 20 : 0));
+
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const businessDate = await getTenantBusinessDate(client, tenantUuid);
+      const sellerVknId = await ensureDefaultVknId(client, tenantUuid);
+
+      let folioWindowId = input.folioWindowId ?? null;
+      if (!folioWindowId && input.reservationId) {
+        const win = await ensureWindowTx(client, tenantUuid, input.reservationId, 1);
+        folioWindowId = win.folioWindowId;
+      }
+      if (!folioWindowId) {
+        const anyWin = await client.query<{ folio_window_id: string }>(
+          `SELECT folio_window_id::text FROM public.folio_window
+           WHERE tenant_id = $1::uuid ORDER BY created_at DESC LIMIT 1`,
+          [tenantUuid],
+        );
+        folioWindowId = anyWin.rows[0]?.folio_window_id ?? null;
+      }
+      if (!folioWindowId) {
+        throw new Error('KUR_FARKI_FOLIO_WINDOW_REQUIRED');
+      }
+
+      const journalBatchId = crypto.randomUUID();
+      const invoiceId = crypto.randomUUID();
+      const outboxId = crypto.randomUUID();
+      const voucherId = `KF-${Date.now().toString().slice(-8)}`;
+      const ettnGuid = crypto.randomUUID();
+      const invoiceNumber = `KRF2026${Date.now().toString().slice(-6)}${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`.slice(0, 16);
+      const descText = input.description?.trim() || `Kur Farki Settlement (${glCode})`;
+      const fxCcy = (input.fxCurrencyCode || 'EUR').trim().toUpperCase().slice(0, 3);
+      const fxAmtStr = Money.from(input.fxAmount ?? absGross.amount, 'TRY').amount.toFixed(2);
+
+      // Balanced Double-Entry FX Variance (601 / 646 gain vs 656 loss)
+      const arDirection = isGain ? 'D' : 'C';
+      const fxDirection = isGain ? 'C' : 'D';
+      const arDebit = isGain ? absGross.amount.toFixed(2) : '0.00';
+      const arCredit = isGain ? '0.00' : absGross.amount.toFixed(2);
+      const fxDebit = isGain ? '0.00' : absGross.amount.toFixed(2);
+      const fxCredit = isGain ? absGross.amount.toFixed(2) : '0.00';
+
+      await client.query(
+        `INSERT INTO public.folio_ledger_entry (
+           entry_id, tenant_id, folio_window_id, seller_vkn_id,
+           business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+           net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+           gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+           $5::date, $6, 'KUR_FARKI_AR', 'FX_SETTLEMENT', '120.02.001',
+           $7, $8, $9, 0, 0.00,
+           $10, $11, $12, $13, $14,
+           $7, false, 'KUR_FARKI', $15::uuid, $16, $17
+         )`,
+        [
+          crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId,
+          businessDate, arDirection, absNet.amount.toFixed(2), kdvPct, absKdv.amount.toFixed(2),
+          absGross.amount.toFixed(2), fxCcy, fxAmtStr, arDebit, arCredit,
+          journalBatchId, descText, voucherId,
+        ],
+      );
+      await client.query(
+        `INSERT INTO public.folio_ledger_entry (
+           entry_id, tenant_id, folio_window_id, seller_vkn_id,
+           business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+           net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+           gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+           $5::date, $6, 'KUR_FARKI_FX', 'FX_SETTLEMENT', $7,
+           $8, $9, $10, 0, 0.00,
+           $11, $12, $13, $14, $15,
+           $8, $16, 'KUR_FARKI', $17::uuid, $18, $19
+         )`,
+        [
+          crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId,
+          businessDate, fxDirection, glCode,
+          absNet.amount.toFixed(2), kdvPct, absKdv.amount.toFixed(2),
+          absGross.amount.toFixed(2), fxCcy, fxAmtStr, fxDebit, fxCredit,
+          isGain, journalBatchId, descText, voucherId,
+        ],
+      );
+
+      await client.query(
+        `INSERT INTO public.e_document_invoice (
+           invoice_id, tenant_id, folio_window_id, seller_vkn_id, buyer_cari_id,
+           gib_ettn_uuid, document_type, gib_invoice_number, fiscal_document_ts,
+           business_date, already_sent_to_gib, logo_sync_status
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+           $6::uuid, 'KUR_FARKI_EFATURA', $7, NOW(),
+           $8::date, false, 'PENDING'
+         )`,
+        [invoiceId, tenantUuid, folioWindowId, sellerVknId, input.cariId ?? null, ettnGuid, invoiceNumber, businessDate],
+      );
+
+      await client.query(
+        `INSERT INTO public.integration_transactional_outbox (
+           outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
+           payload_jsonb, delivery_status
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, 'LOGO_REST', $4, $5::jsonb, 'PENDING'
+         )`,
+        [
+          outboxId,
+          tenantUuid,
+          sellerVknId,
+          `logo_kur_farki:${tenantUuid}:${invoiceId}`,
+          JSON.stringify({
+            voucherId,
+            invoiceId,
+            journalBatchId,
+            routedGlAccount: glCode,
+            grossKurFarkiTry: grossSigned.amount.toFixed(2),
+            kdvInternalTry: kdvSigned.amount.toFixed(2),
+            netKurFarkiTry: netSigned.amount.toFixed(2),
+          }),
+        ],
+      );
+
+      return {
+        voucherId,
+        invoiceId,
+        journalBatchId,
+        outboxId,
+        postingStatus: 'POSTED_TO_GL',
+        routedGlAccount: glCode,
+        grossKurFarkiTry: grossSigned.amount.toFixed(2),
+        kdvInternalTry: kdvSigned.amount.toFixed(2),
+        netKurFarkiTry: netSigned.amount.toFixed(2),
       };
     });
   }
