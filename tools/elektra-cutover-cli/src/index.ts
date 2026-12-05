@@ -1165,10 +1165,10 @@ function executeParsedCutoverPayload(
       elektraWebClosingBalance: openingBalance,
       panopteshOpeningBalance,
     },
-    roomCountInHouseAndOtbParity: parsedExternal.roomCountInHouseAndOtbParity ?? true,
-    physicalKaleJoinCardTestPass: parsedExternal.physicalKaleJoinCardTestPass ?? true,
-    gmp3TestReceiptPass: parsedExternal.gmp3TestReceiptPass ?? true,
-    logoKbsHeartbeatPass: parsedExternal.logoKbsHeartbeatPass ?? true,
+    roomCountInHouseAndOtbParity: parsedExternal.roomCountInHouseAndOtbParity ?? false,
+    physicalKaleJoinCardTestPass: parsedExternal.physicalKaleJoinCardTestPass ?? false,
+    gmp3TestReceiptPass: parsedExternal.gmp3TestReceiptPass ?? false,
+    logoKbsHeartbeatPass: parsedExternal.logoKbsHeartbeatPass ?? false,
   });
 
   const decision = runbook.goNoGoEvaluation.decision;
@@ -1371,6 +1371,27 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
       LIMIT 7`,
   );
 
+  const childPricingRes = await driver.query<{
+    business_date: string;
+    child_pricing_total: string;
+  }>(
+    `SELECT COALESCE(elem->>'stayDate', TO_CHAR(rm.arrival_date, 'YYYY-MM-DD')) AS business_date,
+            COALESCE(SUM(COALESCE((elem->>'childSurchargeTry')::numeric, 0)), 0)::numeric(18,2)::text AS child_pricing_total
+       FROM public.reservation_master rm
+       LEFT JOIN LATERAL jsonb_array_elements(
+         CASE
+           WHEN jsonb_typeof(rm.agreed_nightly_breakdown_jsonb) = 'array' THEN rm.agreed_nightly_breakdown_jsonb
+           ELSE '[]'::jsonb
+         END
+       ) elem ON TRUE
+      WHERE rm.child_count > 0
+        AND rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'CHECKED_OUT')
+      GROUP BY 1`,
+  );
+  const childPricingByDate = new Map(
+    childPricingRes.rows.map((r) => [r.business_date.slice(0, 10), r.child_pricing_total]),
+  );
+
   const dailyComparisons = ledgerRes.rows
     .filter((r) => legacyByDate.has(r.business_date.slice(0, 10)))
     .map((r) => {
@@ -1381,7 +1402,7 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
         legacyRoomRevenue: leg.legacyRoomRevenue,
         panopteshRoomRevenue: r.room_rev,
         legacyChildPricing: leg.legacyChildPricing ?? '0.00',
-        panopteshChildPricing: '0.00',
+        panopteshChildPricing: childPricingByDate.get(dateKey) ?? '0.00',
         legacyKdv: leg.legacyKdv ?? '0.00',
         panopteshKdv: r.kdv_total,
         legacyKv: leg.legacyKv ?? '0.00',
@@ -1462,10 +1483,14 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
         elektraWebClosingBalance: openingBalance,
         panopteshOpeningBalance,
       },
-      roomCountInHouseAndOtbParity: payload.roomCountInHouseAndOtbParity ?? true,
-      physicalKaleJoinCardTestPass: payload.physicalKaleJoinCardTestPass ?? true,
-      gmp3TestReceiptPass: payload.gmp3TestReceiptPass ?? true,
-      logoKbsHeartbeatPass: payload.logoKbsHeartbeatPass ?? true,
+      roomCountInHouseAndOtbParity:
+        payload.roomCountInHouseAndOtbParity ?? argv.includes('--verify-otb'),
+      physicalKaleJoinCardTestPass:
+        payload.physicalKaleJoinCardTestPass ?? argv.includes('--verify-kale'),
+      gmp3TestReceiptPass:
+        payload.gmp3TestReceiptPass ?? argv.includes('--verify-gmp3'),
+      logoKbsHeartbeatPass:
+        payload.logoKbsHeartbeatPass ?? argv.includes('--verify-logo-kbs'),
     },
   );
 

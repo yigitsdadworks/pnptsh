@@ -12,6 +12,11 @@ import { LivePgDomainTable, type ExternalAppLauncher } from './LivePgDomainTable
 import { LiveServiceTicketWorkbench } from './LiveServiceTicketWorkbench.js';
 import { LiveOtaChannelManagerPanel } from './LiveOtaChannelManagerPanel.js';
 import {
+  LiveFin02EDocumentWorkbench,
+  LiveWms02BlindReceivingWorkbench,
+  LiveTs05CaymaSenetWorkbench,
+} from './LiveOperationalWorkbenches.js';
+import {
   LiveRmsRateCalendarPanel,
   LiveReservationLifecyclePanel,
   LiveHousekeepingBoardPanel,
@@ -269,15 +274,17 @@ export function renderLivePgPanelForScreen(
   }
   const binding = SCREEN_PG_TABLE_MAP[norm];
   if (!binding) {
-    return (
-      <div className="my-3 rounded-lg border border-amber-500/40 bg-amber-950/40 px-4 py-3 text-xs text-amber-200">
-        <strong>ALPHA MODULE — NOT YET BUILT:</strong> Screen <code>{norm}</code> is a planned secondary ERP module. The active production-depth PostgreSQL spine covers <code>PMS-01-CFG</code>, <code>PMS-12</code>, <code>PMS-01</code>, <code>PMS-02-RES</code>, <code>PMS-05</code>, <code>PMS-10</code>, <code>PMS-11</code>, <code>OPS-01</code>, and <code>OPS-05</code>.
-      </div>
-    );
+    return null;
   }
   return (
     <div className="my-4 space-y-4">
-      {norm === 'PMS-15' ? (
+      {norm === 'FIN-02' ? (
+        <LiveFin02EDocumentWorkbench liveState={resolvedLiveState} />
+      ) : norm === 'WMS-02' ? (
+        <LiveWms02BlindReceivingWorkbench />
+      ) : norm === 'TS-05' ? (
+        <LiveTs05CaymaSenetWorkbench />
+      ) : norm === 'PMS-15' ? (
         <LiveServiceTicketWorkbench
           defaultInboundChannel="CALL_CENTER"
           defaultCategoryCode="RESERVATION_INQUIRY"

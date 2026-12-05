@@ -77,6 +77,76 @@ export interface ExternalMessageTransport {
   }): Promise<{ readonly ok: boolean; readonly providerRef?: string; readonly error?: string }>;
 }
 
+export interface StatutoryOutboxTransport {
+  dispatch(req: {
+    readonly outboxId: string;
+    readonly targetSystem: string;
+    readonly idempotencyKey: string;
+    readonly contentType: 'application/xml' | 'application/json';
+    readonly payloadText: string;
+    readonly endpointUrl: string | null;
+    readonly environmentMode: 'SANDBOX' | 'PRODUCTION';
+  }): Promise<{
+    readonly ok: boolean;
+    readonly ackRef?: string;
+    readonly error?: string;
+    readonly retryable?: boolean;
+  }>;
+}
+
+export interface StatutoryOutboxDispatchItemResult {
+  readonly outboxId: string;
+  readonly targetSystem: string;
+  readonly deliveryStatus:
+    | 'ACK_CONFIRMED'
+    | 'SANDBOX_DISPATCHED'
+    | 'PENDING_TRANSPORT'
+    | 'FAILED_RETRY'
+    | 'DEAD_LETTER';
+  readonly transportMode: 'LIVE_HTTP' | 'SANDBOX' | 'PENDING_EXTERNAL_TRANSPORT';
+  readonly retryCount: number;
+  readonly providerAckRef: string | null;
+  readonly errorDetail: string | null;
+}
+
+export interface StatutoryOutboxDispatchBatchResult {
+  readonly processed: number;
+  readonly ackConfirmed: number;
+  readonly sandboxDispatched: number;
+  readonly pendingExternalTransport: number;
+  readonly failedRetry: number;
+  readonly deadLetter: number;
+  readonly items: readonly StatutoryOutboxDispatchItemResult[];
+}
+
+export interface OutboxQueueStatusSummary {
+  readonly stagedCount: number;
+  readonly dispatchedCount: number;
+  readonly ackLinkedCount: number;
+  readonly failedPendingRetryCount: number;
+  readonly deadLetterCount: number;
+  readonly pendingExternalTransportCount: number;
+  readonly sandboxDispatchedCount: number;
+  readonly totalCount: number;
+}
+
+export interface StatutoryOutboxItemRow {
+  readonly outbox_id: string;
+  readonly target_system: string;
+  readonly idempotency_key: string;
+  readonly delivery_status: string;
+  readonly transport_mode: string;
+  readonly retry_count: number;
+  readonly max_retries: number;
+  readonly next_retry_at: string;
+  readonly dispatched_at: string | null;
+  readonly provider_ack_ref: string | null;
+  readonly last_error_detail: string | null;
+  readonly generated_payload_text: string | null;
+  readonly payload_jsonb: Record<string, unknown>;
+  readonly created_at: string;
+}
+
 function normalizeTenantUuid(tenantId: string): string {
   const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if (uuidRe.test(tenantId)) return tenantId.toLowerCase();
@@ -754,5 +824,548 @@ export class ExternalIntegrationHubRepository {
     if (!res.ok) throw new Error(`BLOB_DOWNLOAD_FAILED: HTTP ${res.status}`);
     const buffer = Buffer.from(await res.arrayBuffer());
     return { fileName: meta.file_name, mimeType: meta.mime_type, buffer };
+  }
+
+  /**
+   * Resolves the real statutory XML/JSON wire payload for an `integration_transactional_outbox` row.
+   * Covers GİB UBL-TR 1.2 (e-Fatura / e-Arşiv), EGM/Jandarma KBS 1774 (Giriş / Çıkış),
+   * Logo Tiger REST Mahsup JSON, Kale BLE/MIFARE lock commands, GMP-3 fiscal receipts, and SMS.
+   */
+  public buildStatutoryWirePayload(
+    targetSystem: string,
+    idempotencyKey: string,
+    payload: Record<string, unknown>,
+  ): { readonly contentType: 'application/xml' | 'application/json'; readonly payloadText: string } {
+    const sys = targetSystem.trim().toUpperCase();
+
+    if (sys.startsWith('GIB') || sys.includes('UBL') || sys.includes('EFATURA') || sys.includes('EARSIV')) {
+      const ettn = String(payload['gibEttnUuid'] ?? payload['ettn'] ?? crypto.randomUUID());
+      const docType = String(payload['documentType'] ?? (sys.includes('EARSIV') ? 'E_ARSIV' : 'E_FATURA')).toUpperCase();
+      const invNo = String(payload['gibInvoiceNumber'] ?? payload['invoiceNumber'] ?? `PNT${new Date().getUTCFullYear()}${idempotencyKey.replace(/[^0-9]/g, '').padStart(9, '0').slice(-9)}`);
+      const issueDate = String(payload['businessDate'] ?? payload['issueDate'] ?? new Date().toISOString().slice(0, 10));
+      const supplierVkn = String(payload['sellerVkn'] ?? payload['supplierVkn'] ?? '');
+      const supplierTitle = String(payload['sellerTitle'] ?? payload['legalTitle'] ?? '');
+      const buyerName = String(payload['buyerName'] ?? payload['guestName'] ?? 'MISAFIR');
+      const buyerTaxId = String(payload['buyerTaxId'] ?? payload['tcknOrVkn'] ?? '11111111111');
+      const grossTry = String(payload['grossAmountTry'] ?? payload['totalAmountTry'] ?? '0.00');
+      const netTry = String(payload['netAmountTry'] ?? grossTry);
+      const kdvTry = String(payload['kdvAmountTry'] ?? '0.00');
+      const kvTry = String(payload['konaklamaTaxTry'] ?? '0.00');
+
+      const xml = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2">',
+        '  <cbc:UBLVersionID>2.1</cbc:UBLVersionID>',
+        '  <cbc:CustomizationID>TR1.2</cbc:CustomizationID>',
+        `  <cbc:ProfileID>${docType === 'E_FATURA' ? 'TICARIFATURA' : 'EARSIVFATURA'}</cbc:ProfileID>`,
+        `  <cbc:ID>${escapeXml(invNo)}</cbc:ID>`,
+        `  <cbc:UUID>${escapeXml(ettn)}</cbc:UUID>`,
+        `  <cbc:IssueDate>${escapeXml(issueDate)}</cbc:IssueDate>`,
+        '  <cbc:DocumentCurrencyCode>TRY</cbc:DocumentCurrencyCode>',
+        '  <cac:AccountingSupplierParty>',
+        `    <cbc:ID schemeID="VKN">${escapeXml(supplierVkn)}</cbc:ID>`,
+        `    <cbc:Name>${escapeXml(supplierTitle)}</cbc:Name>`,
+        '  </cac:AccountingSupplierParty>',
+        '  <cac:AccountingCustomerParty>',
+        `    <cbc:ID schemeID="${buyerTaxId.length === 10 ? 'VKN' : 'TCKN'}">${escapeXml(buyerTaxId)}</cbc:ID>`,
+        `    <cbc:Name>${escapeXml(buyerName)}</cbc:Name>`,
+        '  </cac:AccountingCustomerParty>',
+        '  <cac:TaxTotal>',
+        `    <cbc:TaxAmount currencyID="TRY">${escapeXml(kdvTry)}</cbc:TaxAmount>`,
+        '    <cac:TaxSubtotal>',
+        `      <cbc:TaxAmount currencyID="TRY">${escapeXml(kvTry)}</cbc:TaxAmount>`,
+        '      <cac:TaxCategory><cac:TaxScheme><cbc:TaxTypeCode>0059</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory>',
+        '    </cac:TaxSubtotal>',
+        '  </cac:TaxTotal>',
+        '  <cac:LegalMonetaryTotal>',
+        `    <cbc:TaxExclusiveAmount currencyID="TRY">${escapeXml(netTry)}</cbc:TaxExclusiveAmount>`,
+        `    <cbc:PayableAmount currencyID="TRY">${escapeXml(grossTry)}</cbc:PayableAmount>`,
+        '  </cac:LegalMonetaryTotal>',
+        '</Invoice>',
+      ].join('\n');
+      return { contentType: 'application/xml', payloadText: xml };
+    }
+
+    if (sys.startsWith('KBS')) {
+      const isCheckout = sys.includes('CIKIS') || String(payload['eventType'] ?? '').toUpperCase().includes('CHECKOUT');
+      const rootTag = isCheckout ? 'KbsCikisBildirim' : 'KbsKonaklamaBildirim';
+      const xml = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        `<${rootTag} kanun="1774">`,
+        `  <IdempotencyKey>${escapeXml(idempotencyKey)}</IdempotencyKey>`,
+        `  <PnrKodu>${escapeXml(String(payload['pnrCode'] ?? ''))}</PnrKodu>`,
+        `  <OdaNo>${escapeXml(String(payload['roomNumber'] ?? payload['unitNumber'] ?? ''))}</OdaNo>`,
+        `  <GirisTarihi>${escapeXml(String(payload['arrivalDate'] ?? ''))}</GirisTarihi>`,
+        `  <CikisTarihi>${escapeXml(String(payload['departureDate'] ?? ''))}</CikisTarihi>`,
+        '  <Misafir>',
+        `    <Ad>${escapeXml(String(payload['firstName'] ?? ''))}</Ad>`,
+        `    <Soyad>${escapeXml(String(payload['lastName'] ?? ''))}</Soyad>`,
+        `    <Uyruk>${escapeXml(String(payload['citizenshipCountry'] ?? payload['nationalityCode'] ?? 'TUR'))}</Uyruk>`,
+        `    <KimlikVeyaPasaportNo>${escapeXml(String(payload['tcknOrPassport'] ?? ''))}</KimlikVeyaPasaportNo>`,
+        `    <BabaAdi>${escapeXml(String(payload['fatherName'] ?? ''))}</BabaAdi>`,
+        '  </Misafir>',
+        `</${rootTag}>`,
+      ].join('\n');
+      return { contentType: 'application/xml', payloadText: xml };
+    }
+
+    if (sys.startsWith('LOGO')) {
+      const normalizedDocNo = crypto.createHash('md5').update(idempotencyKey).digest('hex').toUpperCase();
+      const auxil = String(payload['auxilCode'] ?? 'HOTEL_VUK').replace(/[^A-Z0-9_]/gi, '').slice(0, 10).toUpperCase();
+      const logoPayload = {
+        voucherType: String(payload['voucherType'] ?? 'GL_VOUCHER'),
+        DOC_NUMBER: normalizedDocNo,
+        AUXIL_CODE: auxil,
+        DATE: String(payload['businessDate'] ?? new Date().toISOString().slice(0, 10)),
+        NOTES1: String(payload['notes'] ?? `Panoptes Night Audit / GL Sync ${idempotencyKey}`),
+        TRANSACTIONS: Array.isArray(payload['lines']) ? payload['lines'] : [],
+        TOTAL_DEBIT: String(payload['totalDebitTry'] ?? payload['grossAmountTry'] ?? '0.00'),
+        TOTAL_CREDIT: String(payload['totalCreditTry'] ?? payload['grossAmountTry'] ?? '0.00'),
+      };
+      return { contentType: 'application/json', payloadText: JSON.stringify(logoPayload, null, 2) };
+    }
+
+    if (sys.startsWith('KALE')) {
+      const kalePayload = {
+        command: sys.includes('REVOKE') ? 'REVOKE_KEY' : 'ENCODE_KEY',
+        idempotencyKey,
+        roomNumber: payload['roomNumber'] ?? payload['unitNumber'] ?? null,
+        reservationId: payload['reservationId'] ?? null,
+        cardUid: payload['cardUid'] ?? payload['keyUid'] ?? null,
+        validUntil: payload['validUntil'] ?? null,
+      };
+      return { contentType: 'application/json', payloadText: JSON.stringify(kalePayload, null, 2) };
+    }
+
+    if (sys.startsWith('GMP3')) {
+      const gmp3Payload = {
+        fiscalProtocol: 'GMP-3',
+        idempotencyKey,
+        checkId: payload['checkId'] ?? null,
+        totalTry: payload['totalTry'] ?? payload['amountTry'] ?? '0.00',
+        tenderType: payload['tenderType'] ?? 'CASH_TRY',
+        items: Array.isArray(payload['items']) ? payload['items'] : [],
+      };
+      return { contentType: 'application/json', payloadText: JSON.stringify(gmp3Payload, null, 2) };
+    }
+
+    return { contentType: 'application/json', payloadText: JSON.stringify(payload, null, 2) };
+  }
+
+  /**
+   * Real PostgreSQL-backed outbox dispatch worker for `public.integration_transactional_outbox`.
+   *
+   * Transport Gate (Zero Silent Fabrication):
+   * - Never fabricates `'ACK_CONFIRMED'` without either a real HTTP 2xx endpoint response
+   *   or an injected `transport` returning `{ ok: true }`.
+   * - If no endpoint URL is configured and `sandboxMode !== true`, persists the generated
+   *   UBL-TR/KBS XML or Logo JSON cleanly and sets `delivery_status = 'PENDING_EXTERNAL_TRANSPORT'`.
+   * - If `sandboxMode === true` (explicitly passed or `PANOPTES_INTEGRATION_SANDBOX_MODE=true`),
+   *   marks `delivery_status = 'SANDBOX_DISPATCHED'` (distinct from live `'ACK_CONFIRMED'`).
+   * - On transport error, increments `retry_count`, applies exponential backoff to `next_retry_at`,
+   *   and transitions to `'DEAD_LETTER'` when `retry_count >= max_retries`.
+   */
+  public async dispatchStatutoryOutboxBatch(
+    tenantId: string,
+    options?: {
+      readonly transport?: StatutoryOutboxTransport;
+      readonly sandboxMode?: boolean;
+      readonly targetSystems?: readonly string[];
+      readonly limit?: number;
+      readonly ignoreNextRetryAt?: boolean;
+    },
+  ): Promise<StatutoryOutboxDispatchBatchResult> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const limit = Math.min(Math.max(1, options?.limit ?? 25), 100);
+    const sandboxFlag =
+      options?.sandboxMode ??
+      (process.env['PANOPTES_INTEGRATION_SANDBOX_MODE']?.trim().toLowerCase() === 'true');
+
+    const envEndpointForTarget = (targetSys: string): string | null => {
+      const sys = targetSys.trim().toUpperCase();
+      if (sys.startsWith('GIB')) return process.env['PANOPTES_GIB_ENDPOINT_URL']?.trim() || null;
+      if (sys.startsWith('KBS')) return process.env['PANOPTES_KBS_ENDPOINT_URL']?.trim() || null;
+      if (sys.startsWith('LOGO')) return process.env['PANOPTES_LOGO_REST_URL']?.trim() || null;
+      if (sys.startsWith('KALE')) return process.env['PANOPTES_KALE_BRIDGE_URL']?.trim() || null;
+      if (sys.startsWith('GMP3')) return process.env['PANOPTES_GMP3_ENDPOINT_URL']?.trim() || null;
+      if (sys.startsWith('SMS') || sys.startsWith('QUEUE')) {
+        return process.env['PANOPTES_SMS_GATEWAY_URL']?.trim() || null;
+      }
+      return null;
+    };
+
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const credRes = await client.query<{
+        integration_code: string;
+        endpoint_url: string | null;
+        environment_mode: string;
+      }>(
+        `SELECT integration_code, endpoint_url, environment_mode
+         FROM public.system_integration_credential
+         WHERE tenant_id = $1::uuid`,
+        [tenantUuid],
+      );
+      const credMap = new Map<string, { endpointUrl: string | null; envMode: 'SANDBOX' | 'PRODUCTION' }>();
+      for (const c of credRes.rows) {
+        credMap.set(c.integration_code.trim().toUpperCase(), {
+          endpointUrl: c.endpoint_url?.trim() || null,
+          envMode: c.environment_mode.toUpperCase() === 'PRODUCTION' ? 'PRODUCTION' : 'SANDBOX',
+        });
+      }
+
+      const targetFilter = options?.targetSystems?.map((s) => s.trim().toUpperCase()).filter(Boolean) ?? [];
+      const pollParams: unknown[] = [tenantUuid, limit];
+      let targetClause = '';
+      if (targetFilter.length > 0) {
+        pollParams.push(targetFilter);
+        targetClause = `AND UPPER(target_system) = ANY($3::text[])`;
+      }
+      const retryTimeClause = options?.ignoreNextRetryAt ? '' : `AND next_retry_at <= NOW()`;
+
+      const rowsRes = await client.query<{
+        outbox_id: string;
+        target_system: string;
+        idempotency_key: string;
+        payload_jsonb: Record<string, unknown>;
+        delivery_status: string;
+        retry_count: number;
+        max_retries: number;
+      }>(
+        `SELECT outbox_id::text, target_system, idempotency_key, payload_jsonb,
+                delivery_status, retry_count, COALESCE(max_retries, 5) AS max_retries
+         FROM public.integration_transactional_outbox
+         WHERE tenant_id = $1::uuid
+           AND delivery_status IN ('PENDING', 'FAILED_RETRY')
+           ${retryTimeClause}
+           ${targetClause}
+         ORDER BY created_at ASC
+         LIMIT $2
+         FOR UPDATE SKIP LOCKED`,
+        pollParams,
+      );
+
+      let ackConfirmed = 0;
+      let sandboxDispatched = 0;
+      let pendingExternalTransport = 0;
+      let failedRetry = 0;
+      let deadLetter = 0;
+      const items: StatutoryOutboxDispatchItemResult[] = [];
+
+      for (const row of rowsRes.rows) {
+        const wire = this.buildStatutoryWirePayload(
+          row.target_system,
+          row.idempotency_key,
+          row.payload_jsonb ?? {},
+        );
+        const sysKey = row.target_system.trim().toUpperCase();
+        const cred =
+          credMap.get(sysKey) ??
+          credMap.get(sysKey.split('_')[0] ?? sysKey) ??
+          null;
+        const endpointUrl = cred?.endpointUrl || envEndpointForTarget(sysKey);
+        const envMode = cred?.envMode ?? (sandboxFlag ? 'SANDBOX' : 'PRODUCTION');
+
+        // Case 1: Injected transport or live configured HTTP endpoint
+        if (options?.transport || endpointUrl) {
+          let outcome: { ok: boolean; ackRef?: string; error?: string; retryable?: boolean };
+          try {
+            if (options?.transport) {
+              outcome = await options.transport.dispatch({
+                outboxId: row.outbox_id,
+                targetSystem: row.target_system,
+                idempotencyKey: row.idempotency_key,
+                contentType: wire.contentType,
+                payloadText: wire.payloadText,
+                endpointUrl,
+                environmentMode: envMode,
+              });
+            } else {
+              const httpRes = await fetch(endpointUrl!, {
+                method: 'POST',
+                headers: {
+                  'content-type': wire.contentType,
+                  'x-idempotency-key': row.idempotency_key,
+                  'x-panoptes-target-system': row.target_system,
+                },
+                body: wire.payloadText,
+                signal: AbortSignal.timeout(8000),
+              });
+              if (httpRes.ok) {
+                const bodyText = await httpRes.text().catch(() => '');
+                outcome = {
+                  ok: true,
+                  ackRef: httpRes.headers.get('x-provider-ack-ref') || bodyText.slice(0, 96) || `HTTP-${httpRes.status}-${row.outbox_id.slice(0, 8)}`,
+                };
+              } else {
+                const errText = await httpRes.text().catch(() => '');
+                outcome = {
+                  ok: false,
+                  error: `HTTP_${httpRes.status}: ${errText.slice(0, 240)}`,
+                  retryable: httpRes.status >= 500 || httpRes.status === 429,
+                };
+              }
+            }
+          } catch (err) {
+            outcome = {
+              ok: false,
+              error: err instanceof Error ? err.message : String(err),
+              retryable: true,
+            };
+          }
+
+          if (outcome.ok) {
+            const ackRef = outcome.ackRef || `ACK-${row.outbox_id.slice(0, 8).toUpperCase()}`;
+            await client.query(
+              `UPDATE public.integration_transactional_outbox
+               SET delivery_status = 'ACK_CONFIRMED',
+                   transport_mode = 'LIVE_HTTP',
+                   generated_payload_text = $3,
+                   provider_ack_ref = $4,
+                   dispatched_at = NOW(),
+                   last_error_detail = NULL
+               WHERE tenant_id = $1::uuid AND outbox_id = $2::uuid`,
+              [tenantUuid, row.outbox_id, wire.payloadText, ackRef],
+            );
+            ackConfirmed += 1;
+            items.push({
+              outboxId: row.outbox_id,
+              targetSystem: row.target_system,
+              deliveryStatus: 'ACK_CONFIRMED',
+              transportMode: 'LIVE_HTTP',
+              retryCount: row.retry_count,
+              providerAckRef: ackRef,
+              errorDetail: null,
+            });
+          } else {
+            const nextRetryCount = row.retry_count + 1;
+            const isDeadLetter = outcome.retryable === false || nextRetryCount >= row.max_retries;
+            const nextStatus = isDeadLetter ? 'DEAD_LETTER' : 'FAILED_RETRY';
+            const backoffSeconds = Math.min(3600, 30 * Math.pow(2, nextRetryCount));
+            const errDetail = (outcome.error || 'UNKNOWN_TRANSPORT_FAILURE').slice(0, 1000);
+            await client.query(
+              `UPDATE public.integration_transactional_outbox
+               SET delivery_status = $3,
+                   transport_mode = 'LIVE_HTTP',
+                   generated_payload_text = $4,
+                   retry_count = $5,
+                   next_retry_at = NOW() + make_interval(secs => $6::double precision),
+                   last_error_detail = $7
+               WHERE tenant_id = $1::uuid AND outbox_id = $2::uuid`,
+              [tenantUuid, row.outbox_id, nextStatus, wire.payloadText, nextRetryCount, backoffSeconds, errDetail],
+            );
+            if (isDeadLetter) deadLetter += 1;
+            else failedRetry += 1;
+            items.push({
+              outboxId: row.outbox_id,
+              targetSystem: row.target_system,
+              deliveryStatus: nextStatus,
+              transportMode: 'LIVE_HTTP',
+              retryCount: nextRetryCount,
+              providerAckRef: null,
+              errorDetail: errDetail,
+            });
+          }
+          continue;
+        }
+
+        // Case 2: No live endpoint configured, explicit sandboxMode enabled
+        if (sandboxFlag) {
+          const sandboxAck = `SANDBOX-${sysKey.slice(0, 8)}-${row.outbox_id.slice(0, 8).toUpperCase()}`;
+          await client.query(
+            `UPDATE public.integration_transactional_outbox
+             SET delivery_status = 'SANDBOX_DISPATCHED',
+                 transport_mode = 'SANDBOX',
+                 generated_payload_text = $3,
+                 provider_ack_ref = $4,
+                 dispatched_at = NOW(),
+                 last_error_detail = NULL
+             WHERE tenant_id = $1::uuid AND outbox_id = $2::uuid`,
+            [tenantUuid, row.outbox_id, wire.payloadText, sandboxAck],
+          );
+          sandboxDispatched += 1;
+          items.push({
+            outboxId: row.outbox_id,
+            targetSystem: row.target_system,
+            deliveryStatus: 'SANDBOX_DISPATCHED',
+            transportMode: 'SANDBOX',
+            retryCount: row.retry_count,
+            providerAckRef: sandboxAck,
+            errorDetail: null,
+          });
+          continue;
+        }
+
+        // Case 3: No endpoint & not sandbox -> PENDING_TRANSPORT (never fabricate ACK_CONFIRMED)
+        await client.query(
+          `UPDATE public.integration_transactional_outbox
+           SET delivery_status = 'PENDING_TRANSPORT',
+               transport_mode = 'PENDING_EXTERNAL_TRANSPORT',
+               generated_payload_text = $3,
+               last_error_detail = 'No live transport endpoint configured for ' || target_system || '; statutory payload staged.'
+           WHERE tenant_id = $1::uuid AND outbox_id = $2::uuid`,
+          [tenantUuid, row.outbox_id, wire.payloadText],
+        );
+        pendingExternalTransport += 1;
+        items.push({
+          outboxId: row.outbox_id,
+          targetSystem: row.target_system,
+          deliveryStatus: 'PENDING_TRANSPORT',
+          transportMode: 'PENDING_EXTERNAL_TRANSPORT',
+          retryCount: row.retry_count,
+          providerAckRef: null,
+          errorDetail: `No live transport endpoint configured for ${row.target_system}; statutory payload staged.`,
+        });
+      }
+
+      return {
+        processed: rowsRes.rows.length,
+        ackConfirmed,
+        sandboxDispatched,
+        pendingExternalTransport,
+        failedRetry,
+        deadLetter,
+        items,
+      };
+    });
+  }
+
+  /**
+   * Live PostgreSQL aggregation over `public.integration_transactional_outbox`.
+   */
+  public async getOutboxQueueSummary(tenantId: string): Promise<OutboxQueueStatusSummary> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const res = await client.query<{ delivery_status: string; cnt: number }>(
+        `SELECT delivery_status, COUNT(*)::int AS cnt
+         FROM public.integration_transactional_outbox
+         WHERE tenant_id = $1::uuid
+         GROUP BY delivery_status`,
+        [tenantUuid],
+      );
+      let stagedCount = 0;
+      let dispatchedCount = 0;
+      let ackLinkedCount = 0;
+      let failedPendingRetryCount = 0;
+      let deadLetterCount = 0;
+      let pendingExternalTransportCount = 0;
+      let sandboxDispatchedCount = 0;
+      let totalCount = 0;
+
+      for (const r of res.rows) {
+        const s = r.delivery_status.toUpperCase();
+        const c = Number(r.cnt) || 0;
+        totalCount += c;
+        if (s === 'PENDING' || s === 'STAGED' || s === 'QUEUED') stagedCount += c;
+        else if (s === 'PENDING_TRANSPORT' || s === 'PENDING_EXTERNAL_TRANSPORT') {
+          pendingExternalTransportCount += c;
+          stagedCount += c;
+        } else if (s === 'ACK_CONFIRMED' || s === 'CONFIRMED' || s === 'ACK_LINKED') {
+          ackLinkedCount += c;
+          dispatchedCount += c;
+        } else if (s === 'SANDBOX_DISPATCHED') {
+          sandboxDispatchedCount += c;
+          dispatchedCount += c;
+        } else if (s === 'DISPATCHED' || s === 'SENT') {
+          dispatchedCount += c;
+        } else if (s === 'FAILED_RETRY' || s === 'FAILED') {
+          failedPendingRetryCount += c;
+        } else if (s === 'DEAD_LETTER') {
+          deadLetterCount += c;
+        }
+      }
+
+      return {
+        stagedCount,
+        dispatchedCount,
+        ackLinkedCount,
+        failedPendingRetryCount,
+        deadLetterCount,
+        pendingExternalTransportCount,
+        sandboxDispatchedCount,
+        totalCount,
+      };
+    });
+  }
+
+  public async listOutboxItems(
+    tenantId: string,
+    options?: { readonly targetSystem?: string; readonly deliveryStatus?: string; readonly limit?: number },
+  ): Promise<StatutoryOutboxItemRow[]> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const limit = Math.min(Math.max(1, options?.limit ?? 50), 200);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const params: unknown[] = [tenantUuid];
+      const clauses: string[] = ['tenant_id = $1::uuid'];
+      if (options?.targetSystem) {
+        params.push(options.targetSystem.trim().toUpperCase());
+        clauses.push(`UPPER(target_system) = $${params.length}`);
+      }
+      if (options?.deliveryStatus) {
+        params.push(options.deliveryStatus.trim().toUpperCase());
+        clauses.push(`UPPER(delivery_status) = $${params.length}`);
+      }
+      params.push(limit);
+      const res = await client.query<StatutoryOutboxItemRow>(
+        `SELECT outbox_id::text, target_system, idempotency_key, delivery_status,
+                COALESCE(transport_mode, 'UNCONFIGURED') AS transport_mode,
+                retry_count, COALESCE(max_retries, 5) AS max_retries,
+                next_retry_at::text, dispatched_at::text, provider_ack_ref,
+                last_error_detail, generated_payload_text, payload_jsonb, created_at::text
+         FROM public.integration_transactional_outbox
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY created_at DESC
+         LIMIT $${params.length}`,
+        params,
+      );
+      return res.rows;
+    });
+  }
+
+  public async requeueOutboxItem(tenantId: string, outboxId: string): Promise<StatutoryOutboxItemRow> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const res = await client.query<StatutoryOutboxItemRow>(
+        `UPDATE public.integration_transactional_outbox
+         SET delivery_status = 'PENDING',
+             retry_count = 0,
+             next_retry_at = NOW(),
+             last_error_detail = NULL
+         WHERE tenant_id = $1::uuid AND outbox_id = $2::uuid
+         RETURNING outbox_id::text, target_system, idempotency_key, delivery_status,
+                   COALESCE(transport_mode, 'UNCONFIGURED') AS transport_mode,
+                   retry_count, COALESCE(max_retries, 5) AS max_retries,
+                   next_retry_at::text, dispatched_at::text, provider_ack_ref,
+                   last_error_detail, generated_payload_text, payload_jsonb, created_at::text`,
+        [tenantUuid, outboxId],
+      );
+      const row = res.rows[0];
+      if (!row) throw new Error(`OUTBOX_ITEM_NOT_FOUND: ${outboxId}`);
+      return row;
+    });
+  }
+}
+
+export class StatutoryTransactionalOutboxWorker {
+  private readonly hub: ExternalIntegrationHubRepository;
+
+  constructor(driver: SqlQueryDriver) {
+    this.hub = new ExternalIntegrationHubRepository(driver);
+  }
+
+  public async runBatch(
+    tenantId: string,
+    options?: {
+      readonly transport?: StatutoryOutboxTransport;
+      readonly sandboxMode?: boolean;
+      readonly targetSystems?: readonly string[];
+      readonly limit?: number;
+      readonly ignoreNextRetryAt?: boolean;
+    },
+  ): Promise<StatutoryOutboxDispatchBatchResult> {
+    return this.hub.dispatchStatutoryOutboxBatch(tenantId, options);
+  }
+
+  public async getQueueSummary(tenantId: string): Promise<OutboxQueueStatusSummary> {
+    return this.hub.getOutboxQueueSummary(tenantId);
   }
 }

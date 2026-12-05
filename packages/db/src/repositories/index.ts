@@ -19,6 +19,8 @@ export * from './reservation-lifecycle-repository.js';
 export {
   CoreFolioAndNightAuditRepository,
   FolioResolutionError,
+  CANONICAL_FOLIO_WINDOW_PURPOSES,
+  setReservationFolioRoutingRules,
   resolveActiveFolioWindowByRoomOrReservation,
   resolveStatutoryTaxRateTx,
   type ResolveActiveFolioWindowParams,

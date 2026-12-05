@@ -9554,6 +9554,182 @@ export function createPanopteshPortalServer(
             res.end(xml);
             return;
           }
+          if (req.method === 'GET' && subpath === 'integrations/outbox/status') {
+            const hub = getExternalIntegrationHubRepo();
+            const [summary, items] = await Promise.all([
+              hub.getOutboxQueueSummary(tenantId),
+              hub.listOutboxItems(tenantId, { limit: 50 }),
+            ]);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, summary, items }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'integrations/outbox/dispatch') {
+            const sandboxMode =
+              body['sandboxMode'] === true ||
+              body['sandboxMode'] === 'true' ||
+              process.env['PANOPTES_INTEGRATION_SANDBOX_MODE']?.trim().toLowerCase() === 'true';
+            const result = await getExternalIntegrationHubRepo().dispatchStatutoryOutboxBatch(
+              tenantId,
+              { sandboxMode },
+            );
+            await refreshLivePgSnapshot(tenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...result }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'integrations/gib/xml-preview') {
+            const invId = parsedUrl.searchParams.get('invoiceId')?.trim() ?? '';
+            if (!invId) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'MISSING_INVOICE_ID' }));
+              return;
+            }
+            const xml = await getExternalIntegrationHubRepo().buildGibUblTrXmlPreview(tenantId, invId);
+            res.writeHead(200, {
+              'Content-Type': 'application/xml; charset=utf-8',
+              'Content-Disposition': `inline; filename="gib-ubl-tr-${invId.slice(0, 8)}.xml"`,
+            });
+            res.end(xml);
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'wms/blind-receive-and-create-lot') {
+            const skuId = String(body['skuId'] ?? '').trim();
+            const depotCode = String(body['depotCode'] ?? 'MAIN_KITCHEN').trim().toUpperCase().slice(0, 32);
+            const poExpectedQty = Number(body['poExpectedQty'] ?? 0);
+            const actualReceivedQty = Number(body['actualReceivedQty'] ?? 0);
+            const unitCostTry = Number(body['unitCostTry'] ?? 0);
+            const expiryDateSkt = String(body['expiryDateSkt'] ?? '').trim();
+            const measuredTempCelsius = Number(body['measuredTempCelsius'] ?? 0);
+            if (!skuId || !expiryDateSkt || !Number.isFinite(actualReceivedQty) || actualReceivedQty <= 0) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'INVALID_WMS_RECEIVING_INPUT' }));
+              return;
+            }
+            const varianceQty = Number((actualReceivedQty - poExpectedQty).toFixed(3));
+            const variancePct =
+              poExpectedQty > 0 ? Number(((varianceQty / poExpectedQty) * 100).toFixed(2)) : 0;
+            const coldChainCompliant = measuredTempCelsius <= 4.0;
+            const wmsTenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
+              ? tenantId
+              : toDeterministicUuid('tenant', tenantId);
+            const lotId = crypto.randomUUID();
+            const createdLot = await getSharedPostgresPoolDriver().withTenantTransaction(
+              wmsTenantUuid,
+              async (client) => {
+                const depRes = await client.query<{ depot_id: string }>(
+                  `INSERT INTO public.wms_depot_location (depot_id, tenant_id, depot_code, depot_name_tr, temperature_regime)
+                   VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4)
+                   ON CONFLICT (tenant_id, depot_code) DO UPDATE SET depot_name_tr = EXCLUDED.depot_name_tr
+                   RETURNING depot_id::text`,
+                  [
+                    wmsTenantUuid,
+                    depotCode,
+                    depotCode,
+                    coldChainCompliant ? 'CHILLED_0_4C' : 'AMBIENT',
+                  ],
+                );
+                const depotId = depRes.rows[0]!.depot_id;
+                const ins = await client.query<{
+                  lot_id: string;
+                  depot_id: string;
+                  qty_on_hand_stock_uom: string;
+                  expiry_date_skt: string;
+                }>(
+                  `INSERT INTO public.wms_depot_physical_lot (
+                     lot_id, tenant_id, depot_id, sku_id, lot_allergen_mask,
+                     received_date, expiry_date_skt, qty_on_hand_stock_uom, lot_purchase_unit_cost
+                   ) VALUES (
+                     $1::uuid, $2::uuid, $3::uuid, $4::uuid, 0,
+                     CURRENT_DATE, $5::date, $6::numeric, $7::numeric
+                   )
+                   RETURNING lot_id::text, depot_id::text, qty_on_hand_stock_uom::text, TO_CHAR(expiry_date_skt, 'YYYY-MM-DD') AS expiry_date_skt`,
+                  [
+                    lotId,
+                    wmsTenantUuid,
+                    depotId,
+                    skuId,
+                    expiryDateSkt,
+                    actualReceivedQty.toFixed(3),
+                    Math.max(0, unitCostTry).toFixed(2),
+                  ],
+                );
+                return ins.rows[0]!;
+              },
+            );
+            await refreshLivePgSnapshot(tenantId, true);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: true,
+                lot: createdLot,
+                poVarianceQty: varianceQty,
+                poVariancePct: variancePct,
+                coldChainCompliant,
+              }),
+            );
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'timeshare/trigger-cayma-clawback') {
+            const tsContractId = String(body['tsContractId'] ?? '').trim();
+            const noticeDate = String(body['noticeDate'] ?? new Date().toISOString().slice(0, 10)).trim();
+            if (!tsContractId) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'MISSING_TS_CONTRACT_ID' }));
+              return;
+            }
+            const tsTenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
+              ? tenantId
+              : toDeterministicUuid('tenant', tenantId);
+            const caymaResult = await getSharedPostgresPoolDriver().withTenantTransaction(
+              tsTenantUuid,
+              async (client) => {
+                const cRes = await client.query<{
+                  ts_contract_id: string;
+                  contract_date: string;
+                  cooling_off_deadline: string;
+                  contract_status: string;
+                }>(
+                  `SELECT ts_contract_id::text,
+                          TO_CHAR(contract_date, 'YYYY-MM-DD') AS contract_date,
+                          TO_CHAR(cooling_off_deadline, 'YYYY-MM-DD') AS cooling_off_deadline,
+                          contract_status
+                     FROM public.timeshare_deed_contract
+                    WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
+                    FOR UPDATE`,
+                  [tsTenantUuid, tsContractId],
+                );
+                const c = cRes.rows[0];
+                if (!c) throw new Error(`TIMESHARE_CONTRACT_NOT_FOUND: ${tsContractId}`);
+                const withinStatutoryWindow = noticeDate <= c.cooling_off_deadline;
+                await client.query(
+                  `UPDATE public.timeshare_deed_contract
+                      SET contract_status = 'CANCELLED_CAYMA'
+                    WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid`,
+                  [tsTenantUuid, tsContractId],
+                );
+                const voidedSenets = await client.query<{ senet_id: string }>(
+                  `UPDATE public.promissory_senet_note
+                      SET custody_status = 'VOIDED_CAYMA_RETURNED'
+                    WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
+                    RETURNING senet_id::text`,
+                  [tsTenantUuid, tsContractId],
+                );
+                return {
+                  tsContractId,
+                  noticeDate,
+                  coolingOffDeadline: c.cooling_off_deadline,
+                  withinStatutoryWindow,
+                  voidedSenetCount: voidedSenets.rows.length,
+                  commissionClawbackTriggered: true,
+                };
+              },
+            );
+            await refreshLivePgSnapshot(tenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...caymaResult }));
+            return;
+          }
           if (req.method === 'GET' && subpath.startsWith('folio/') && subpath.endsWith('/statement')) {
             const folioRepo = getCoreFolioNightAuditRepo();
             const resId = decodeURIComponent(subpath.slice('folio/'.length, -'/statement'.length));

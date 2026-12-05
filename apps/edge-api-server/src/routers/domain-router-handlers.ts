@@ -61,6 +61,7 @@ import {
 import {
   CanonicalFnbSpaRepository,
   CoreFolioAndNightAuditRepository,
+  ExternalIntegrationHubRepository,
   RmsRateCalendarRepository,
   OtaChannelManagerRepository,
   TimeshareHoaRepository,
@@ -1255,14 +1256,152 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // 4. queueRoom (PMS-07)
   // ---------------------------------------------------------------------------
   queueRoom: {
-    getQueuedArrivals: (input, ctx) => {
-      const queueEntries: Array<Record<string, unknown>> = [];
+    getQueuedArrivals: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const pgTenantUuid = resolvePgTenantUuid(tenantId);
+      const businessDateOverride =
+        typeof input['businessDate'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input['businessDate'])
+          ? input['businessDate']
+          : null;
+
+      const pgData = await getSharedPostgresPoolDriver().withTenantTransaction(
+        pgTenantUuid,
+        async (client) => {
+          const bDateRes = await client.query<{ bdate: string }>(
+            `SELECT TO_CHAR(COALESCE($2::date, current_business_date, CURRENT_DATE), 'YYYY-MM-DD') AS bdate
+               FROM public.resort_tenant_campus
+              WHERE tenant_id = $1::uuid`,
+            [pgTenantUuid, businessDateOverride],
+          );
+          const businessDate = bDateRes.rows[0]?.bdate ?? new Date().toISOString().slice(0, 10);
+
+          const res = await client.query<{
+            reservation_id: string;
+            pnr_code: string;
+            guest_name: string;
+            mobile_phone_e164: string | null;
+            unit_id: string | null;
+            unit_number: string | null;
+            hk_condition_status: string | null;
+            fo_occupancy_status: string | null;
+            queue_priority_score: number;
+            queue_escalated_at: string | null;
+            queue_room_ready_sms_sent: boolean;
+            wait_minutes: number;
+          }>(
+            `SELECT rm.reservation_id::text,
+                    rm.pnr_code,
+                    TRIM(COALESCE(gp.first_name, '') || ' ' || COALESCE(gp.last_name, '')) AS guest_name,
+                    gp.mobile_phone_e164,
+                    rm.assigned_unit_id::text AS unit_id,
+                    pu.unit_number,
+                    pu.hk_condition_status,
+                    pu.fo_occupancy_status,
+                    COALESCE(rm.queue_priority_score, 0)::int AS queue_priority_score,
+                    rm.queue_escalated_at::text,
+                    COALESCE(rm.queue_room_ready_sms_sent, FALSE) AS queue_room_ready_sms_sent,
+                    GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW() - COALESCE(rm.queue_escalated_at, rm.created_at))) / 60))::int AS wait_minutes
+               FROM public.reservation_master rm
+               INNER JOIN public.golden_profile gp ON gp.profile_id = rm.primary_profile_id
+               LEFT JOIN public.physical_unit pu ON pu.unit_id = rm.assigned_unit_id
+              WHERE rm.tenant_id = $1::uuid
+                AND rm.reservation_status = 'CONFIRMED'
+                AND rm.arrival_date = $2::date
+                AND (rm.assigned_unit_id IS NULL OR COALESCE(pu.hk_condition_status, 'DIRTY') <> 'INSPECTED')
+              ORDER BY COALESCE(rm.queue_priority_score, 0) DESC, rm.created_at ASC
+              LIMIT 100`,
+            [pgTenantUuid, businessDate],
+          );
+
+          // Automatically enqueue room-ready SMS in outbox for any escalated arrivals whose room just reached INSPECTED
+          const readyRes = await client.query<{
+            reservation_id: string;
+            pnr_code: string;
+            unit_number: string;
+            mobile_phone_e164: string | null;
+          }>(
+            `SELECT rm.reservation_id::text, rm.pnr_code, pu.unit_number, gp.mobile_phone_e164
+               FROM public.reservation_master rm
+               INNER JOIN public.golden_profile gp ON gp.profile_id = rm.primary_profile_id
+               INNER JOIN public.physical_unit pu ON pu.unit_id = rm.assigned_unit_id
+              WHERE rm.tenant_id = $1::uuid
+                AND rm.reservation_status = 'CONFIRMED'
+                AND rm.arrival_date = $2::date
+                AND pu.hk_condition_status = 'INSPECTED'
+                AND COALESCE(rm.queue_priority_score, 0) > 0
+                AND COALESCE(rm.queue_room_ready_sms_sent, FALSE) = FALSE`,
+            [pgTenantUuid, businessDate],
+          );
+
+          let readySmsEnqueued = 0;
+          for (const ready of readyRes.rows) {
+            await client.query(
+              `INSERT INTO public.integration_transactional_outbox (
+                 outbox_id, tenant_id, target_system, idempotency_key, payload_jsonb, delivery_status
+               ) VALUES ($1::uuid, $2::uuid, 'QUEUE_ROOM_SMS', $3, $4::jsonb, 'PENDING')
+               ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+              [
+                randomUUID(),
+                pgTenantUuid,
+                `QUEUE_ROOM_READY_SMS_${ready.reservation_id}`,
+                JSON.stringify({
+                  reservationId: ready.reservation_id,
+                  pnrCode: ready.pnr_code,
+                  roomNumber: ready.unit_number,
+                  mobilePhone: ready.mobile_phone_e164,
+                  message: `Room ${ready.unit_number} is INSPECTED and ready for check-in (PNR ${ready.pnr_code}).`,
+                }),
+              ],
+            );
+            await client.query(
+              `UPDATE public.reservation_master
+                  SET queue_room_ready_sms_sent = TRUE
+                WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid`,
+              [pgTenantUuid, ready.reservation_id],
+            );
+            readySmsEnqueued += 1;
+          }
+
+          return { businessDate, rows: res.rows, readySmsEnqueued };
+        },
+      );
+
+      const queueEntries = pgData.rows.map((r) => ({
+        queueId: r.reservation_id,
+        reservationId: r.reservation_id,
+        pnrCode: r.pnr_code,
+        guestName: r.guest_name,
+        mobilePhone: r.mobile_phone_e164,
+        unitId: r.unit_id,
+        roomNumber: r.unit_number ?? 'UNASSIGNED',
+        hkConditionStatus: r.hk_condition_status ?? 'UNASSIGNED',
+        foOccupancyStatus: r.fo_occupancy_status ?? 'UNASSIGNED',
+        priorityScore: r.queue_priority_score,
+        priorityTier:
+          r.queue_priority_score >= 100
+            ? 'P1_EMERGENCY_EXPEDITE'
+            : r.queue_priority_score >= 50
+              ? 'P2_VIP_PRIORITY'
+              : 'P3_STANDARD_QUEUE',
+        escalatedAt: r.queue_escalated_at,
+        waitMinutes: r.wait_minutes,
+        roomReadySmsSent: r.queue_room_ready_sms_sent,
+      }));
+
+      const averageWaitMinutes =
+        queueEntries.length > 0
+          ? Math.round(
+              queueEntries.reduce((acc, q) => acc + q.waitMinutes, 0) / queueEntries.length,
+            )
+          : 0;
 
       const domainResult = {
+        businessDate: pgData.businessDate,
         queueEntries,
         totalQueuedCount: queueEntries.length,
-        averageWaitMinutes: 0,
-        fridayPeakWaveActive: false,
+        averageWaitMinutes,
+        fridayPeakWaveActive: queueEntries.length >= 10,
+        readySmsEnqueuedCount: pgData.readySmsEnqueued,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
@@ -1271,24 +1410,112 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       });
     },
 
-    escalateQueuePriority: (input, ctx) => {
-      const queueId = (input['queueId'] as string) ?? 'Q-002';
-      const escalatedScore = 150;
+    escalateQueuePriority: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const pgTenantUuid = resolvePgTenantUuid(tenantId);
+      const rawTarget = String(input['reservationId'] ?? input['queueId'] ?? '').trim();
+      if (!rawTarget) {
+        throw new Error('VALIDATION_ERROR: reservationId or queueId is strictly required to escalate queue priority.');
+      }
+      const boostPoints = Math.min(200, Math.max(10, Number(input['priorityBoost'] ?? 100) || 100));
+
+      const pgRes = await getSharedPostgresPoolDriver().withTenantTransaction(
+        pgTenantUuid,
+        async (client) => {
+          const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawTarget);
+          const lookup = await client.query<{
+            reservation_id: string;
+            pnr_code: string;
+            assigned_unit_id: string | null;
+            unit_number: string | null;
+            hk_condition_status: string | null;
+            queue_priority_score: number;
+            mobile_phone_e164: string | null;
+          }>(
+            `SELECT rm.reservation_id::text, rm.pnr_code, rm.assigned_unit_id::text,
+                    pu.unit_number, pu.hk_condition_status,
+                    COALESCE(rm.queue_priority_score, 0)::int AS queue_priority_score,
+                    gp.mobile_phone_e164
+               FROM public.reservation_master rm
+               INNER JOIN public.golden_profile gp ON gp.profile_id = rm.primary_profile_id
+               LEFT JOIN public.physical_unit pu ON pu.unit_id = rm.assigned_unit_id
+              WHERE rm.tenant_id = $1::uuid
+                AND ${isUuid ? 'rm.reservation_id = $2::uuid' : 'UPPER(rm.pnr_code) = UPPER($2)'}
+              LIMIT 1`,
+            [pgTenantUuid, rawTarget],
+          );
+          const row = lookup.rows[0];
+          if (!row) {
+            throw new Error(`QUEUE_RESERVATION_NOT_FOUND: ${rawTarget}`);
+          }
+
+          const previousScore = row.queue_priority_score;
+          const escalatedScore = Math.min(500, previousScore + boostPoints);
+
+          await client.query(
+            `UPDATE public.reservation_master
+                SET queue_priority_score = $3,
+                    queue_escalated_at = NOW()
+              WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid`,
+            [pgTenantUuid, row.reservation_id, escalatedScore],
+          );
+
+          // Stage outbox SMS / HK rush dispatch notification cleanly in PostgreSQL
+          const smsOutboxId = randomUUID();
+          await client.query(
+            `INSERT INTO public.integration_transactional_outbox (
+               outbox_id, tenant_id, target_system, idempotency_key, payload_jsonb, delivery_status
+             ) VALUES ($1::uuid, $2::uuid, 'QUEUE_ROOM_SMS', $3, $4::jsonb, 'PENDING')
+             ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+            [
+              smsOutboxId,
+              pgTenantUuid,
+              `QUEUE_ESCALATE_${row.reservation_id}_${escalatedScore}`,
+              JSON.stringify({
+                reservationId: row.reservation_id,
+                pnrCode: row.pnr_code,
+                roomNumber: row.unit_number ?? 'UNASSIGNED',
+                mobilePhone: row.mobile_phone_e164,
+                escalatedScore,
+                message: `Your room (${row.unit_number ?? 'assigned suite'}) has been prioritized with Housekeeping. We will notify you as soon as inspection completes.`,
+              }),
+            ],
+          );
+
+          return {
+            reservationId: row.reservation_id,
+            pnrCode: row.pnr_code,
+            roomNumber: row.unit_number ?? 'UNASSIGNED',
+            hkConditionStatus: row.hk_condition_status ?? 'UNASSIGNED',
+            previousScore,
+            escalatedScore,
+            smsOutboxId,
+          };
+        },
+      );
+
+      const priorityTier =
+        pgRes.escalatedScore >= 100 ? 'P1_EMERGENCY_EXPEDITE' : 'P2_VIP_PRIORITY';
 
       const domainResult = {
-        queueId,
-        previousPriorityScore: 20,
-        escalatedScore,
-        priorityTier: 'P1_EMERGENCY_EXPEDITE',
+        queueId: pgRes.reservationId,
+        reservationId: pgRes.reservationId,
+        pnrCode: pgRes.pnrCode,
+        roomNumber: pgRes.roomNumber,
+        hkConditionStatus: pgRes.hkConditionStatus,
+        previousPriorityScore: pgRes.previousScore,
+        escalatedScore: pgRes.escalatedScore,
+        priorityTier,
         hkDispatchStatus: 'DISPATCHED_TO_FLOOR_SUPERVISOR',
         escalatedAt: new Date().toISOString(),
         guestSmsNotificationStaged: true,
+        smsOutboxId: pgRes.smsOutboxId,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        queueId,
-        escalatedScore,
-        priorityTier: 'P1_EMERGENCY_EXPEDITE',
+        queueId: pgRes.reservationId,
+        escalatedScore: pgRes.escalatedScore,
+        priorityTier,
         hkDispatchStatus: 'DISPATCHED_TO_FLOOR_SUPERVISOR',
       });
     },
@@ -2759,20 +2986,38 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // 11. logoAndGibOutbox (EXEC-06A)
   // ---------------------------------------------------------------------------
   logoAndGibOutbox: {
-    getOutboxQueueStatus: (input, ctx) => {
+    getOutboxQueueStatus: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const pgTenantUuid = resolvePgTenantUuid(tenantId);
+      const hubRepo = new ExternalIntegrationHubRepository(getSharedPostgresPoolDriver());
+      const summary = await hubRepo.getOutboxQueueSummary(pgTenantUuid);
+
+      const gibConnectionHealth =
+        summary.deadLetterCount > 0
+          ? 'DEGRADED_DEAD_LETTER_PRESENT'
+          : summary.failedPendingRetryCount > 0
+            ? 'RETRY_BACKOFF_ACTIVE'
+            : summary.pendingExternalTransportCount > 0
+              ? 'PENDING_EXTERNAL_TRANSPORT'
+              : 'OPERATIONAL';
+
       const domainResult = {
-        stagedCount: 2,
-        dispatchedCount: 145,
-        ackLinkedCount: 140,
-        failedPendingRetryCount: 3,
+        stagedCount: summary.stagedCount,
+        dispatchedCount: summary.dispatchedCount,
+        ackLinkedCount: summary.ackLinkedCount,
+        failedPendingRetryCount: summary.failedPendingRetryCount,
+        deadLetterCount: summary.deadLetterCount,
+        pendingExternalTransportCount: summary.pendingExternalTransportCount,
+        sandboxDispatchedCount: summary.sandboxDispatchedCount,
+        totalOutboxRows: summary.totalCount,
         eDefterLockedUntilDate: '',
-        gibConnectionHealth: 'OPERATIONAL',
+        gibConnectionHealth,
         fiveIroncladLawsEnforced: true,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        status: 'OPERATIONAL',
-        pendingVouchersCount: 5,
+        status: gibConnectionHealth,
+        pendingVouchersCount: summary.stagedCount + summary.failedPendingRetryCount,
       });
     },
 

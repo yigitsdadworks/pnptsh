@@ -177,10 +177,64 @@ export function buildForwardOnlyMigrationPlan() {
       ],
     },
     {
-      migrationId: '019_sprint07_thermal_spa_25m_buffer_and_code325_ddl',
+      migrationId: '019_sprint04_rms_rates_b2b_and_ota_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/016_sprint04_rms_rates_b2b_and_ota.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '020_sprint05_pos_kds_and_bom_fefo_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/017_sprint05_pos_kds_and_bom_fefo.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '021_sprint06_hk_cmms_and_discrepancy_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/018_sprint06_hk_cmms_and_discrepancy.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '022_sprint07_thermal_spa_25m_buffer_and_code325_ddl',
       statements: [
         readFileSync(
           path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/019_sprint07_thermal_spa_25m_buffer_and_code325.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '023_sprint08_devremulk_timeshare_and_hoa_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/020_sprint08_devremulk_timeshare_and_hoa.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '024_sprint09_guest_superapp_payments_and_checkout_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/021_sprint09_guest_superapp_payments_and_checkout.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '025_sprint10_statutory_outbox_and_folio_routing_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/022_sprint10_statutory_outbox_and_folio_routing.sql'),
           'utf8',
         ),
       ],

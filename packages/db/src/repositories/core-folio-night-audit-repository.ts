@@ -2995,6 +2995,7 @@ export async function resolveActiveFolioWindowByRoomOrReservation(
     readonly unit_number: string | null;
     readonly reservation_status: string;
     readonly no_post_flag: boolean;
+    readonly folio_routing_rules_jsonb?: Record<string, unknown> | null;
   }
 
   let resRow: ResLookupRow | undefined;
@@ -3010,7 +3011,8 @@ export async function resolveActiveFolioWindowByRoomOrReservation(
       const r = await tx.query<ResLookupRow>(
         `SELECT rm.reservation_id::text, rm.pnr_code, rm.primary_profile_id::text,
                 rm.group_id::text, rm.assigned_unit_id::text, pu.unit_number,
-                rm.reservation_status, COALESCE(rm.no_post_flag, FALSE) AS no_post_flag
+                rm.reservation_status, COALESCE(rm.no_post_flag, FALSE) AS no_post_flag,
+                COALESCE(rm.folio_routing_rules_jsonb, '{}'::jsonb) AS folio_routing_rules_jsonb
            FROM public.reservation_master rm
            LEFT JOIN public.physical_unit pu ON pu.unit_id = rm.assigned_unit_id
           WHERE rm.tenant_id = $1::uuid
@@ -3023,7 +3025,8 @@ export async function resolveActiveFolioWindowByRoomOrReservation(
       const r = await tx.query<ResLookupRow>(
         `SELECT rm.reservation_id::text, rm.pnr_code, rm.primary_profile_id::text,
                 rm.group_id::text, rm.assigned_unit_id::text, pu.unit_number,
-                rm.reservation_status, COALESCE(rm.no_post_flag, FALSE) AS no_post_flag
+                rm.reservation_status, COALESCE(rm.no_post_flag, FALSE) AS no_post_flag,
+                COALESCE(rm.folio_routing_rules_jsonb, '{}'::jsonb) AS folio_routing_rules_jsonb
            FROM public.reservation_master rm
            LEFT JOIN public.physical_unit pu ON pu.unit_id = rm.assigned_unit_id
           WHERE rm.tenant_id = $1::uuid
@@ -3039,7 +3042,8 @@ export async function resolveActiveFolioWindowByRoomOrReservation(
     const r = await tx.query<ResLookupRow>(
       `SELECT rm.reservation_id::text, rm.pnr_code, rm.primary_profile_id::text,
               rm.group_id::text, rm.assigned_unit_id::text, pu.unit_number,
-              rm.reservation_status, COALESCE(rm.no_post_flag, FALSE) AS no_post_flag
+              rm.reservation_status, COALESCE(rm.no_post_flag, FALSE) AS no_post_flag,
+              COALESCE(rm.folio_routing_rules_jsonb, '{}'::jsonb) AS folio_routing_rules_jsonb
          FROM public.credential_media_pass cmp
          JOIN public.reservation_stay_occupant rso
            ON rso.stay_id = cmp.stay_id AND rso.tenant_id = cmp.tenant_id
@@ -3060,7 +3064,8 @@ export async function resolveActiveFolioWindowByRoomOrReservation(
     const r = await tx.query<ResLookupRow>(
       `SELECT rm.reservation_id::text, rm.pnr_code, rm.primary_profile_id::text,
               rm.group_id::text, rm.assigned_unit_id::text, pu.unit_number,
-              rm.reservation_status, COALESCE(rm.no_post_flag, FALSE) AS no_post_flag
+              rm.reservation_status, COALESCE(rm.no_post_flag, FALSE) AS no_post_flag,
+              COALESCE(rm.folio_routing_rules_jsonb, '{}'::jsonb) AS folio_routing_rules_jsonb
          FROM public.reservation_master rm
          JOIN public.physical_unit pu
            ON pu.unit_id = rm.assigned_unit_id AND pu.tenant_id = rm.tenant_id
@@ -3171,8 +3176,30 @@ export async function resolveActiveFolioWindowByRoomOrReservation(
     }
   }
 
-  // No routing rule matched — use target windowNumber (default W1)
-  const targetWindowNumber = Math.min(8, Math.max(1, params.defaultWindowNumber ?? 1));
+  // Check per-reservation JSONB charge-code routing rules (e.g. {"ROOM":1,"FNB":2,"SPA":3,"MINIBAR":4,"AGENCY":8})
+  let jsonbRoutedWindow: number | null = null;
+  if (resRow.folio_routing_rules_jsonb && typeof resRow.folio_routing_rules_jsonb === 'object') {
+    for (const [patternKey, rawWin] of Object.entries(resRow.folio_routing_rules_jsonb)) {
+      if (
+        matchesRoutingPattern(patternKey, params.trxCode) ||
+        matchesRoutingPattern(patternKey, params.departmentCode)
+      ) {
+        const parsedWin = typeof rawWin === 'number'
+          ? rawWin
+          : parseInt(String(rawWin).replace(/^W/i, ''), 10);
+        if (Number.isInteger(parsedWin) && parsedWin >= 1 && parsedWin <= 8) {
+          jsonbRoutedWindow = parsedWin;
+          break;
+        }
+      }
+    }
+  }
+
+  // Use JSONB-routed window or caller default (W1..W8)
+  const targetWindowNumber = Math.min(
+    8,
+    Math.max(1, jsonbRoutedWindow ?? params.defaultWindowNumber ?? 1),
+  );
   const existingWinRes = await tx.query<{
     folio_window_id: string;
     window_number: number;
@@ -3228,11 +3255,7 @@ export async function resolveActiveFolioWindowByRoomOrReservation(
   }
 
   const windowPurpose =
-    targetWindowNumber === 1
-      ? 'GUEST_PRIMARY'
-      : targetWindowNumber === 2
-        ? 'INCIDENTALS'
-        : `GUEST_W${targetWindowNumber}`;
+    CANONICAL_FOLIO_WINDOW_PURPOSES[targetWindowNumber] ?? `GUEST_W${targetWindowNumber}`;
   const createdWinRes = await tx.query<{
     folio_window_id: string;
     window_number: number;
@@ -3302,4 +3325,53 @@ export async function resolveStatutoryTaxRateTx(
     return Number(raw);
   }
   return fallbackRatePct;
+}
+
+export const CANONICAL_FOLIO_WINDOW_PURPOSES: Readonly<Record<number, string>> = {
+  1: 'GUEST_PRIMARY',
+  2: 'INCIDENTALS_FNB',
+  3: 'SPA_WELLNESS',
+  4: 'MINIBAR_RETAIL',
+  5: 'DEPOSIT_ADVANCE',
+  6: 'GROUP_MASTER',
+  7: 'CORPORATE_ACCOUNT',
+  8: 'AGENCY_CITY_LEDGER',
+};
+
+/**
+ * Persists per-reservation W1–W8 charge-code routing rules (e.g. ROOM->1, FNB->2, SPA->3, AGENCY->8)
+ * onto `public.reservation_master.folio_routing_rules_jsonb`.
+ */
+export async function setReservationFolioRoutingRules(
+  driver: SqlQueryDriver,
+  tenantId: string,
+  reservationId: string,
+  rules: Record<string, number>,
+): Promise<Record<string, number>> {
+  const tenantUuid = UUID_REGEX.test(tenantId.trim())
+    ? tenantId.trim()
+    : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+
+  const sanitized: Record<string, number> = {};
+  for (const [k, v] of Object.entries(rules)) {
+    const cleanKey = k.trim().toUpperCase().slice(0, 32);
+    const win = Number(v);
+    if (cleanKey && Number.isInteger(win) && win >= 1 && win <= 8) {
+      sanitized[cleanKey] = win;
+    }
+  }
+
+  return driver.withTenantTransaction(tenantUuid, async (client) => {
+    const res = await client.query<{ folio_routing_rules_jsonb: Record<string, number> }>(
+      `UPDATE public.reservation_master
+          SET folio_routing_rules_jsonb = $3::jsonb
+        WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
+        RETURNING folio_routing_rules_jsonb`,
+      [tenantUuid, reservationId, JSON.stringify(sanitized)],
+    );
+    if (!res.rows[0]) {
+      throw new Error(`RESERVATION_NOT_FOUND: ${reservationId}`);
+    }
+    return res.rows[0].folio_routing_rules_jsonb;
+  });
 }
