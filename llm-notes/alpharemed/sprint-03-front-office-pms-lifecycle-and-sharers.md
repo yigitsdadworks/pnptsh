@@ -46,6 +46,8 @@
      - Set `physical_unit` to `VACANT` + `DIRTY`, spawn `DEPARTURE_CLEAN` HK task, revoke active `credential_media_pass` keys for the stay, and enqueue `KBS_CIKIS` in `integration_transactional_outbox`.
   3. Add `processNoShowBatch(tenantId, businessDate)`: marks past-due `CONFIRMED` reservations `NO_SHOW`, evaluates cancellation/no-show penalty using the reservation's actual `rate_plan_id` / `cancel_policy_id`, posts penalty if applicable, and releases `RESERVED` units to `VACANT`.
   4. Fix `evaluateCancellationPolicyPenalty` (`external-integration-adapters.ts:307-319`) to join `reservation_master` -> `rate_plan` -> `cancellation_deposit_policy` (never `ORDER BY ... LIMIT 1` across the whole tenant).
+  5. Fix Edge `executeFrontDeskCheckIn` (`apps/edge-api-server/src/routers/domain-router-handlers.ts:801-1039`) and `/workflows/express-checkin` (`apps/edge-api-server/src/http-rpc-gateway.ts:11447-11600`): remove default `unitFromState = 'VACANT'` / `hkCondition = 'INSPECTED'` bypasses, read real unit state from PostgreSQL, update `reservation_master` in PostgreSQL, and enqueue KBS to `public.integration_transactional_outbox` instead of in-memory `db.outboxEvents`.
+  6. **Group Master Folios & Rooming List Import (`PMS-12-GRP`, `PMS-08`)**: wire group block header creation + batch rooming-list import to create linked `reservation_master` records attached to a shared `group_master_folio_id` with default group charge-routing (Room & Tax → Group Master Window, Incidentals → Guest Window).
 
 ### Step 3.4 — Upgrade Front Desk Room Modal & Tape Chart Resize (`packages/ui` + `portal-server.tsx`)
 - **Files:** `packages/ui/src/hospitality-client-runtime.ts`, `apps/web-enterprise/src/portal-server.tsx`

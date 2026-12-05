@@ -30,6 +30,8 @@
      - Iterates all active `timeshare_deed_contract` rows, allocates each owner's exact share using `@panoptesh/kernel` `RationalShare` (`arsa_payi_numerator / arsa_payi_denominator`) with largest-remainder kuruş balancing (0.00 kuruş rounding leak!), and inserts idempotent `ts_hoa_aidat_ledger` rows.
   2. Add `postAidatPartialPaymentFifo(tenantId, contractId, paidAmountTry, paymentMethod)`:
      - Computes statutory 5%/month daily late interest (`KMK Art. 20`) on overdue periods, allocates payment FIFO (accrued late interest first, then oldest unpaid principal periods), and posts balanced double-entry accounting entries (`102.01.001` / `120.03.001` HOA Receivable).
+  3. Wire direct owner Aidat Card/EFT payment (`POST /api/superapp/pay-aidat` on `:4103` Owner Portal) to `postAidatPartialPaymentFifo` via PCI Vault / 3DS so co-owners can pay Aidat directly without waiting for rental-pool Mahsup.
+  4. Wire `POST /api/superapp/rci-deposit` to persist the locked week directly into `public.ts_annual_usage_election` (keyed by the authenticated owner's real `ts_contract_id`, removing all RAM/baseline state shortcuts) and mark the period `DEPOSITED_RCI` so it cannot be double-booked or transferred.
 
 ### Step 8.3 — Real PG Tour/Çark, TKHK Art. 50 Cayma, Senet Vault & WebTapu 4-Gate Transfer
 - **Files:** `packages/db/src/repositories/timeshare-hoa-repository.ts`, `apps/edge-api-server/src/routers/domain-router-handlers.ts`

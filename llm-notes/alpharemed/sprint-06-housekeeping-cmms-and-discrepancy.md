@@ -32,6 +32,7 @@
 - **Changes:**
   1. Remove page-level `roomTurnovers[0]?.roomNumber` binding from the minibar logger.
   2. Put an explicit room selector defaulting to the active card's `room.unitCode` AND a per-card `Minibar` action button passing `data-room-number={room.unitCode}` so minibar postings always target the exact room being serviced (and post via Sprint 02's real folio binding to GL `'120.01.001'`).
+  3. Inside the same minibar posting transaction, deplete the consumed SKU quantity from the Minibar depot/cart in `public.wms_depot_physical_lot` using `CanonicalFnbSpaRepository.depleteFefoLotAtomic` (filtered by `WHERE sku_id = $2`).
 
 ### Step 6.3 — Real DND & FO-vs-HK Discrepancy (`SLEEP_OUT` / `SKIP`) Workflow
 - **Files:** `packages/db/src/repositories/operations-repository.ts`, `packages/db/src/repositories/core-hk-cmms-repository.ts`, `apps/staff-mobile-pwa/src/staff-pwa-server.tsx`, `apps/web-enterprise/src/screens/Depts05To08CompleteScreens.tsx` (`OPS-01` / `OPS-04`)

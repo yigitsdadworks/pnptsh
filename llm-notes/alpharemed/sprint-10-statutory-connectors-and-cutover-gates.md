@@ -40,7 +40,13 @@
      - Replace hardcoded `panopteshChildPricing: '0.00'` (`L1384`) with a real live quote via `quoteAndValidateStayPricing` (Sprint 04).
      - Remove `?? true` defaults on KALE/GMP-3/Logo/OTB cutover parity gates (`L1465-1468`) — fail closed (`false`) unless explicitly verified!
 
-### Step 10.4 — Full Zero-Mock PostgreSQL Operational Readiness Certification Suite
+### Step 10.4 — Upgrade High-Traffic CRUD Workbenches & Confirm Zero `"ALPHA MODULE"` Fallbacks
+- **Files:** `apps/web-enterprise/src/screens/screen-pg-table-map.tsx`, `apps/web-enterprise/src/screens/Depts13To16CompleteScreens.tsx`
+- **Changes:**
+  1. Audit `screen-pg-table-map.tsx` to ensure `0` registered screens ever hit the `"ALPHA MODULE — NOT YET BUILT"` fallback.
+  2. Upgrade the highest-traffic secondary CRUD screens (`FIN-02` E-Document Hub with GİB status & XML/PDF download actions, `WMS-02` Blind Receiving Dock with PO variance & lot creation, and `TS-05` Cayma/Senet Workbench with live 14-day countdown & clawback trigger) from raw single-table editors to operational action workbenches.
+
+### Step 10.5 — Full Zero-Mock PostgreSQL Operational Readiness Certification Suite
 - **File:** `packages/db/src/__tests__/pg-alpharemed-day1-shift.test.ts` (NEW)
 - **Coverage:** End-to-end automated shift simulation against live PostgreSQL 17.11:
   - Create reservation with child-age bracket + CTA/MinLOS check + 2 guest sharers -> Check-In (INSPECTED gate + KBS outbox) -> POS order + line void + split check + BOM FEFO depletion + Room Charge to real folio -> Minibar post -> Spa booking with 25m buffer GiST check -> Mid-stay Room Move -> Night Audit rollover (agreed rate + auto-dirty occupied rooms + real `120.01.001` balance) -> Maid clean -> Supervisor fail → re-clean → Supervisor approve `INSPECTED` -> Express Checkout (`CHECKED_OUT` + `VACANT`/`DIRTY` + key revoke + e-Arşiv outbox).

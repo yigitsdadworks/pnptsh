@@ -25,7 +25,8 @@
      - Enforces `stop_sell = false`, `closed_to_arrival = false` on `arrivalDate`, `closed_to_departure = false` on `departureDate`, and `nights >= min_los` (throws structured `422 RESTRICTION_VIOLATION: CTA|CTD|MIN_LOS|STOP_SELL`).
      - Queries `rate_plan_child_age_bracket` (from `006_child_brackets_and_spa_slots.sql`) to price each child in `childAgesMonths` accurately (free vs `%` supplement vs fixed supplement) using `@panoptesh/kernel` integer kuruş math.
      - Returns exact `agreedNightlyBreakdownJsonb` + `agreedTotalTry`.
-  2. Call `quoteAndValidateStayPricing` inside `createReservation` (unless explicit supervisor `overrideRestrictions: true` with audit log) and persist `agreed_nightly_breakdown_jsonb` + `agreed_total_try`.
+  2. **Derived Rate Plan Inheritance**: when a rate plan has `parent_rate_plan_id` + `derivation_offset_pct` / `derivation_offset_try` (e.g., `NR = BAR * 0.90`, `HB = BB + 1200 TRY`), resolve derived nightly rates dynamically in `quoteAndValidateStayPricing` and cascade parent BAR updates in `rmsRateGrid.updateRateHurdle`.
+  3. Call `quoteAndValidateStayPricing` inside `createReservation` (unless explicit supervisor `overrideRestrictions: true` with audit log) and persist `agreed_nightly_breakdown_jsonb` + `agreed_total_try`.
 
 ### Step 4.2 — Replace Hardcoded RMS & B2B Agency Stubs With Real PG Queries
 - **File:** `apps/edge-api-server/src/routers/domain-router-handlers.ts`

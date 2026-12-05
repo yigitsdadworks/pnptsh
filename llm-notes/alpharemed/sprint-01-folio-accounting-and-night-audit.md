@@ -53,6 +53,7 @@
   2. `cityLedgerAr.getCityLedgerAging`: query real `folio_ledger_entry` (`120.02.%`) grouped into `0-30`, `31-60`, `61-90`, `90+` day buckets by corporate/agency account.
   3. `cityLedgerAr.generateBatchAgencyInvoice`: query real uninvoiced `120.02.%` entries for the selected agency, compute exact KDV & Konaklama tax sums via `@panoptesh/kernel`, insert a real `e_document_invoice` + `integration_transactional_outbox` row (remove hardcoded `'6428.57'`, `'1285.71'`, `settledStaysCount: 3`).
   4. `kurFarkiSettlement.postKurFarkiInvoice`: persist real balanced `601`/`646`/`656` FX variance journal entries into `folio_ledger_entry` + `e_document_invoice` inside a PG transaction before returning `POSTED_TO_GL`.
+  5. **Advance Deposits (`340 Avanslar`)**: add `postAdvanceDeposit` (`DR 102.01.001 / CR 340.01.001`) and `applyDepositToStayFolio` (`DR 340.01.001 / CR 120.01.001`) + partial refund support so pre-arrival deposits reconcile cleanly into `deposit_ledger_balance` during Night Audit.
 
 ### Step 1.5 — Enforce Supervisor PIN on Folio Void / Rebate Modal
 - **Files:** `packages/ui/src/hospitality-client-runtime.ts`, `apps/web-enterprise/src/portal-server.tsx`

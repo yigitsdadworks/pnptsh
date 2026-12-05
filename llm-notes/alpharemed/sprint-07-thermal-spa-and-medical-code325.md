@@ -30,7 +30,7 @@
      - Queries the real therapist row (`iam_staff_user` + `spa_therapist_skill_matrix`) and computes real today's fatigue credits (`SUM(therapist_fatigue_points)` from today's `spa_appointment_booking` rows) — rejecting with `422 THERAPIST_FATIGUE_LIMIT_EXCEEDED` or `THERAPIST_SKILL_MISMATCH`.
      - For thermal/medical cures (`requires_medical_clearance = true`), verifies a valid signed medical clearance exists for `guest_profile_id` (`health_intake_signed = true` and no uncleared hypertension/cardiac contraindication flag) — rejecting with `422 MEDICAL_CONTRAINDICATION_CLEARANCE_REQUIRED`.
      - Inserts into `public.spa_appointment_booking` (relying on the new 25-min GiST exclusion constraint to prevent cabin overlap atomically!).
-     - Posts the treatment charge to the guest's real in-house folio window (`120.01.001` / `600.03.001`) if in-house.
+     - Posts the treatment charge to the guest's real in-house folio window (`120.01.001` / `600.03.001`) if in-house, calling `evaluateHealthTourism13lExemption` (`packages/domain/src/operations/spa-timeshare-pos-wms-engine.ts:281-416`) so verified foreign health-tourism medical cures (`Code 325`) post with 0% KDV exemption and link to the clinical cure dossier.
   2. Add `completeSpaAppointmentAndAccrueCommission(tenantId, bookingId)`: marks booking `COMPLETED`, accrues the therapist's commission percentage into `spa_therapist_commission_ledger` (or `hr_payroll_allowance_ledger`), and spawns a `25m` cabin sanitization turnaround task if `thermal_refill_required = true`.
   3. Replace the RAM-only handler in `domain-router-handlers.ts:2741-2910` to delegate directly to `CanonicalFnbSpaRepository.bookSpaAppointmentAtomic`.
 

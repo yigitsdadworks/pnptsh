@@ -45,6 +45,13 @@
   1. When GMP-3 fiscal device (`10.10.0.10:4444`) is unreachable, do NOT block guest settlement with `503`: complete payment in PG and enqueue a `PENDING` `GMP3_FISCAL_RECEIPT` retry row in `public.integration_transactional_outbox` with `fiscalSyncStatus: 'QUEUED_OFFLINE_RETRY'`.
   2. Add `POST /api/pos/z-report/blind-drop` (`{ shiftId, declaredCashTry, declaredCardTry }`): compares blind cashier count against PG settled totals for that shift, records exact over/short variance in `pos_cashier_shift_session`, and closes the shift.
 
+### Step 5.5 — Course Hold/Fire State Machine, Forced Modifiers/Allergies & Tip Handling
+- **Files:** `apps/pos-kds-terminal/src/pos-kds-server.tsx`, `apps/pos-kds-terminal/src/screens/PosAndKdsScreens.tsx`
+- **Changes:**
+  1. Persist per-line `course_number` (`1 | 2 | 3`), `fire_status` (`HELD | FIRED | BUMPED | VOIDED`), `modifiers_jsonb`, and `allergy_notes` on POS check lines; enforce required modifiers on items marked `requires_modifier` before firing, and highlight `allergy_notes` prominently on `:4101/kds`.
+  2. Add `POST /api/pos/fire-course` (`{ checkId, courseNumber }`) to release held Course 2/3 items to KDS stations on demand.
+  3. Add optional `tipAmountTry` on `POST /api/pos/settle-check`, posting tip cleanly to a dedicated tip liability GL (`335.02.001` Staff Tip Pool) separate from F&B revenue (`600.02.001`).
+
 ---
 
 ## Verification Gate (Live PostgreSQL 17.11)
