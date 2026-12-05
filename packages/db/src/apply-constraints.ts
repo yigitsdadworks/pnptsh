@@ -121,6 +121,11 @@ $$;`);
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'metric_eval_ro') THEN
         CREATE ROLE metric_eval_ro WITH NOLOGIN;
     END IF;
+    BEGIN
+        EXECUTE format('GRANT app_user, ai_view_definer, ai_copilot_ro, ai_stage_writer, metric_eval_ro TO %I', current_user);
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
     GRANT USAGE ON SCHEMA public TO app_user, ai_view_definer, ai_copilot_ro, ai_stage_writer, metric_eval_ro;
     GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_user;
     GRANT SELECT ON ALL TABLES IN SCHEMA public TO ai_view_definer, metric_eval_ro;
@@ -559,7 +564,11 @@ FROM ${resolveBaseTableForView(viewName)}
 WHERE tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid
   AND (seller_vkn_id IS NULL OR seller_vkn_id = ANY(string_to_array(NULLIF(current_setting('app.allowed_vkn_ids', true), ''), ',')::uuid[]));`);
 
-    statements.push(`ALTER VIEW ${viewName} OWNER TO ai_view_definer;`);
+    statements.push(`DO $$ BEGIN
+  ALTER VIEW ${viewName} OWNER TO ai_view_definer;
+EXCEPTION WHEN insufficient_privilege THEN
+  NULL;
+END $$;`);
     statements.push(`GRANT SELECT ON ${viewName} TO ai_copilot_ro;`);
   }
 

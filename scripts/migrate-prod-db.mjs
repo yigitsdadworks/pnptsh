@@ -341,8 +341,17 @@ export async function runProdMigration(options = {}) {
           continue;
         }
 
-        for (const stmt of step.statements) {
-          await txClient.query(stmt);
+        const CHUNK_SIZE = 50;
+        for (let i = 0; i < step.statements.length; i += CHUNK_SIZE) {
+          const batchSql = step.statements
+            .slice(i, i + CHUNK_SIZE)
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .map((s) => (s.endsWith(';') ? s : `${s};`))
+            .join('\n');
+          if (batchSql.length > 0) {
+            await txClient.query(batchSql);
+          }
         }
 
         await txClient.query(
