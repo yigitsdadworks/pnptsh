@@ -1,7 +1,7 @@
 # Panoptes Resort OS — Wave-2 Remediation Master Roadmap (Post-Re-Audit)
 
-**Source Audit:** [real-world-competitor-readiness-reaudit.md](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/real-world-competitor-readiness-reaudit.md) (`HEAD: dcc98e0`, Score: **41% — DO NOT CUT OVER YET**)  
-**Companion Pack:** `llm-notes/alpharemed/` (Wave-1 Sprints 01–10, preserved untouched)  
+**Source Audit:** [real-world-competitor-readiness-audit-2.md](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/real-world-competitor-readiness-audit-2.md) (`HEAD: dcc98e0`, Score: **41% — DO NOT CUT OVER YET**)  
+**Companion Pack:** `llm-notes/z-archive/alpharemed/` (Wave-1 Sprints 01–10, preserved untouched)  
 **Target:** Close **100%** of the 9 P0 blockers, 5 P1 shift-pain bugs, and 3 P2 tooling/parity defects identified in the Neon High post-remediation re-audit, achieving `72/72` on `verify-zero-fallback-gates.mjs`, `8/8` on `verify-cutover-readiness-gate.mjs`, and zero RAM split-brain across `:4100`–`:4103`.
 
 ---
