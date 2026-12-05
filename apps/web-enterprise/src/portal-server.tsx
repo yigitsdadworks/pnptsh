@@ -65,6 +65,8 @@ import {
   getSharedPostgresPoolDriver,
   toDeterministicUuid,
   ServiceTicketRepository,
+  HkAuthorizationError,
+  HkInterlockError,
   type TicketActorContext,
   type TicketInboundChannel,
   type TicketCategoryCode,
@@ -8824,11 +8826,22 @@ export function createPanopteshPortalServer(
         const corePmsActions: string[] = (() => {
           if (subpath === 'rates/bulk-upsert') return ['RMS_CANCELLATION_POLICY_UPSERT'];
           if (subpath === 'rates/grid' || subpath === 'guest-portal/rates') return ['FO_RESERVATION_READ'];
-          if (subpath === 'housekeeping/unit-status' || subpath === 'hk/tasks' || subpath.startsWith('hk/tasks/')) {
-            return ['HK_STATUS_SET'];
+          if (
+            subpath === 'housekeeping/unit-status' ||
+            subpath === 'hk/tasks' ||
+            subpath.startsWith('hk/tasks/') ||
+            subpath === 'hk/discrepancies' ||
+            subpath.startsWith('hk/discrepancies/')
+          ) {
+            return ['HK_STATUS_SET', 'FO_RESERVATION_READ'];
           }
           if (subpath === 'cmms/work-orders') return ['ENG_PROPOSE_WO'];
-          if (subpath.startsWith('cmms/work-orders/') && subpath.endsWith('/complete')) return ['ENG_WO_CLOSE'];
+          if (
+            subpath.startsWith('cmms/work-orders/') &&
+            (subpath.endsWith('/complete') || subpath.endsWith('/transition'))
+          ) {
+            return ['ENG_WO_CLOSE', 'ENG_PROPOSE_WO'];
+          }
           if (subpath === 'night-audit/rollover' || subpath === 'night-audit/set-business-date') {
             return ['FO_FOLIO_POST', 'FIN_REBATE_POST'];
           }
@@ -9679,11 +9692,87 @@ export function createPanopteshPortalServer(
           if (req.method === 'POST' && subpath.startsWith('hk/tasks/') && subpath.endsWith('/advance')) {
             const hkRepo = getCoreHkCmmsRepo();
             const taskId = decodeURIComponent(subpath.slice('hk/tasks/'.length, -'/advance'.length));
-            const nextStatus = String(body['nextStatus'] ?? 'INSPECTED').trim().toUpperCase() as
+            const nextStatus = String(body['nextStatus'] ?? 'CLEAN_UNINSPECTED').trim().toUpperCase() as
               | 'IN_PROGRESS'
+              | 'CLEANING_IN_PROGRESS'
               | 'CLEAN'
-              | 'INSPECTED';
-            const task = await hkRepo.advanceHkTaskStatus(tenantId, taskId, nextStatus);
+              | 'CLEAN_DONE'
+              | 'CLEAN_UNINSPECTED'
+              | 'INSPECTED'
+              | 'FAILED_RECLEAN';
+            const hkActor = {
+              userId: proxyCtx.actor.id,
+              roleCode: proxyCtx.actor.roleCode,
+              privilegeTier: resolveRolePrivilegeTier(proxyCtx.actor.roleCode),
+              supervisedDeptNos: proxyCtx.actor.supervisedDeptNos,
+            };
+            const task = await hkRepo.advanceHkTaskStatus(tenantId, taskId, nextStatus, hkActor);
+            await refreshLivePgSnapshot(tenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, task }));
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('hk/tasks/') && subpath.endsWith('/fail-inspection')) {
+            const hkRepo = getCoreHkCmmsRepo();
+            const taskId = decodeURIComponent(subpath.slice('hk/tasks/'.length, -'/fail-inspection'.length));
+            const failedReason = String(body['failedReason'] ?? body['reason'] ?? '').trim();
+            const hkActor = {
+              userId: proxyCtx.actor.id,
+              roleCode: proxyCtx.actor.roleCode,
+              privilegeTier: resolveRolePrivilegeTier(proxyCtx.actor.roleCode),
+              supervisedDeptNos: proxyCtx.actor.supervisedDeptNos,
+            };
+            const task = await hkRepo.failInspection(tenantId, { hkTaskId: taskId }, failedReason, hkActor);
+            await refreshLivePgSnapshot(tenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, task }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'hk/discrepancies') {
+            const hkRepo = getCoreHkCmmsRepo();
+            const discrepancies = await hkRepo.listDiscrepancies(tenantId, 100);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, discrepancies }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'hk/discrepancies') {
+            const hkRepo = getCoreHkCmmsRepo();
+            const hkActor = {
+              userId: proxyCtx.actor.id,
+              roleCode: proxyCtx.actor.roleCode,
+              privilegeTier: resolveRolePrivilegeTier(proxyCtx.actor.roleCode),
+              supervisedDeptNos: proxyCtx.actor.supervisedDeptNos,
+            };
+            const report = await hkRepo.flagRoomDiscrepancy(
+              tenantId,
+              {
+                unitId: body['unitId'] ? String(body['unitId']) : undefined,
+                unitNumber: body['unitNumber'] || body['roomNumber'] ? String(body['unitNumber'] || body['roomNumber']) : undefined,
+                hkTaskId: body['hkTaskId'] ? String(body['hkTaskId']) : undefined,
+                discrepancyType: body['discrepancyType']
+                  ? (String(body['discrepancyType']).trim().toUpperCase() as 'NONE' | 'DND' | 'SLEEP_OUT' | 'SLEEP' | 'SKIP')
+                  : undefined,
+                maidPhysicalOccupancy: body['maidPhysicalOccupancy']
+                  ? (String(body['maidPhysicalOccupancy']).trim().toUpperCase() as 'OCCUPIED' | 'VACANT' | 'DND')
+                  : undefined,
+                notes: body['notes'] ? String(body['notes']) : null,
+                dndDoorPhotoUri: body['dndDoorPhotoUri'] ? String(body['dndDoorPhotoUri']) : null,
+              },
+              hkActor,
+            );
+            await refreshLivePgSnapshot(tenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...report }));
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('hk/discrepancies/') && subpath.endsWith('/resolve')) {
+            const hkRepo = getCoreHkCmmsRepo();
+            const taskId = decodeURIComponent(subpath.slice('hk/discrepancies/'.length, -'/resolve'.length));
+            const task = await hkRepo.resolveDiscrepancy(
+              tenantId,
+              taskId,
+              body['resolutionNotes'] ? String(body['resolutionNotes']) : null,
+            );
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, task }));
@@ -9697,9 +9786,38 @@ export function createPanopteshPortalServer(
               woPriority: String(body['woPriority'] ?? 'HIGH'),
               holdClassification: String(body['holdClassification'] ?? 'OOO').toUpperCase() as 'NONE' | 'OOS' | 'OOO',
               issueDescription: body['issueDescription'] ? String(body['issueDescription']) : null,
+              assignedTechUserId: body['assignedTechUserId'] ? String(body['assignedTechUserId']) : null,
             });
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, workOrder }));
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('cmms/work-orders/') && subpath.endsWith('/transition')) {
+            const hkRepo = getCoreHkCmmsRepo();
+            const woId = decodeURIComponent(subpath.slice('cmms/work-orders/'.length, -'/transition'.length));
+            const nextStatus = String(body['nextStatus'] ?? 'IN_PROGRESS').trim().toUpperCase() as
+              | 'ASSIGNED'
+              | 'IN_PROGRESS'
+              | 'RESOLVED'
+              | 'VERIFIED'
+              | 'COMPLETED';
+            const workOrder = await hkRepo.transitionWorkOrderStatus(
+              tenantId,
+              woId,
+              {
+                nextStatus,
+                assignedTechUserId: body['assignedTechUserId'] ? String(body['assignedTechUserId']) : null,
+                resolutionNotes: body['resolutionNotes'] ? String(body['resolutionNotes']) : null,
+              },
+              {
+                userId: proxyCtx.actor.id,
+                roleCode: proxyCtx.actor.roleCode,
+                privilegeTier: resolveRolePrivilegeTier(proxyCtx.actor.roleCode),
+              },
+            );
+            await refreshLivePgSnapshot(tenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, workOrder }));
             return;
           }
@@ -9720,6 +9838,23 @@ export function createPanopteshPortalServer(
           res.end(JSON.stringify({ ok: false, error: 'UNKNOWN_CORE_PMS_ROUTE' }));
           return;
         } catch (err) {
+          if (err instanceof HkAuthorizationError) {
+            res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+            return;
+          }
+          if (err instanceof HkInterlockError) {
+            res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: err.code,
+                message: err.message,
+                blockingWorkOrderId: err.blockingWorkOrderId,
+              }),
+            );
+            return;
+          }
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ ok: false, error: 'CORE_PMS_ERROR', message: (err as Error).message }));
           return;

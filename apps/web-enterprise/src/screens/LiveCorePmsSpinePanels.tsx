@@ -527,44 +527,103 @@ export const LiveHousekeepingBoardPanel: FC<{ liveState?: LiveScreenStateSnapsho
                 <th className="px-3 py-2">Building · Room</th>
                 <th className="px-3 py-2">Task Type</th>
                 <th className="px-3 py-2">Credits</th>
-                <th className="px-3 py-2">Status</th>
-                <th className="px-3 py-2 text-right">Advance Stage</th>
+                <th className="px-3 py-2">Status / Discrepancy</th>
+                <th className="px-3 py-2 text-right">Supervisor &amp; Stage Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-[11px]">
               {hkTasks.length === 0 ? (
                 <tr><td colSpan={5} className="px-3 py-4 text-center text-slate-400">No housekeeping tasks queued yet.</td></tr>
               ) : (
-                hkTasks.slice(0, 30).map((t) => (
-                  <tr key={t.hk_task_id} className="hover:bg-slate-50">
-                    <td className="px-3 py-2 font-mono font-bold text-slate-900">{t.block_name} · {t.unit_number}</td>
-                    <td className="px-3 py-2 font-mono text-slate-700">{t.task_type}</td>
-                    <td className="px-3 py-2 font-mono text-slate-700">{t.effort_credits}</td>
-                    <td className="px-3 py-2 font-mono font-bold text-sky-700">{t.task_status}</td>
-                    <td className="px-3 py-2 text-right">
-                      <div className="inline-flex gap-1">
-                        {(['IN_PROGRESS', 'CLEAN', 'INSPECTED'] as const).map((st) => (
+                hkTasks.slice(0, 30).map((t) => {
+                  const disc = (t as unknown as { sleep_skip_discrepancy?: string }).sleep_skip_discrepancy;
+                  return (
+                    <tr key={t.hk_task_id} className="hover:bg-slate-50">
+                      <td className="px-3 py-2 font-mono font-bold text-slate-900">{t.block_name} · {t.unit_number}</td>
+                      <td className="px-3 py-2 font-mono text-slate-700">{t.task_type}</td>
+                      <td className="px-3 py-2 font-mono text-slate-700">{t.effort_credits}</td>
+                      <td className="px-3 py-2">
+                        <div className="font-mono font-bold text-sky-700">{t.task_status}</div>
+                        {disc && disc !== 'NONE' ? (
+                          <span className="inline-block mt-0.5 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-800">
+                            {disc}
+                          </span>
+                        ) : null}
+                        {t.inspection_failed_reason ? (
+                          <div className="text-[10px] text-amber-700">Re-clean: {t.inspection_failed_reason}</div>
+                        ) : null}
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        <div className="inline-flex flex-wrap justify-end gap-1">
+                          {(['IN_PROGRESS', 'CLEAN_UNINSPECTED', 'INSPECTED'] as const).map((st) => (
+                            <form
+                              key={st}
+                              method="POST"
+                              action={`/api/core-pms/hk/tasks/${encodeURIComponent(t.hk_task_id)}/advance`}
+                              data-pg-crud-form="true"
+                              data-pg-endpoint={`/api/core-pms/hk/tasks/${encodeURIComponent(t.hk_task_id)}/advance`}
+                            >
+                              <input type="hidden" name="nextStatus" value={st} />
+                              <button type="submit" className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100">
+                                {st === 'CLEAN_UNINSPECTED' ? 'CLEAN (REQ INSP)' : st}
+                              </button>
+                            </form>
+                          ))}
                           <form
-                            key={st}
                             method="POST"
-                            action={`/api/core-pms/hk/tasks/${encodeURIComponent(t.hk_task_id)}/advance`}
+                            action={`/api/core-pms/hk/tasks/${encodeURIComponent(t.hk_task_id)}/fail-inspection`}
                             data-pg-crud-form="true"
-                            data-pg-endpoint={`/api/core-pms/hk/tasks/${encodeURIComponent(t.hk_task_id)}/advance`}
+                            data-pg-endpoint={`/api/core-pms/hk/tasks/${encodeURIComponent(t.hk_task_id)}/fail-inspection`}
                           >
-                            <input type="hidden" name="nextStatus" value={st} />
-                            <button type="submit" className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100">
-                              {st}
+                            <input type="hidden" name="failedReason" value="Supervisor quality check failed — re-clean required" />
+                            <button type="submit" className="rounded border border-rose-300 bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-100">
+                              ✕ Fail → Re-Clean
                             </button>
                           </form>
-                        ))}
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* 3. FO vs. HK Room Discrepancy & DND Reconciliation (SLEEP_OUT / SKIP / DND) */}
+      <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden" data-testid="ops-01-discrepancy-panel">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-amber-50/70 px-4 py-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">3. DND &amp; FO-vs-HK Discrepancy Reconciliation (SLEEP_OUT / SKIP)</h3>
+            <p className="text-[11px] text-slate-600">
+              Flagging SLEEP_OUT or SKIP compares maid physical occupancy against live reservation_master (CHECKED_IN) and opens a Dept 05 Front Office alert ticket.
+            </p>
+          </div>
+        </div>
+        <form
+          method="POST"
+          action="/api/core-pms/hk/discrepancies"
+          data-pg-crud-form="true"
+          data-pg-endpoint="/api/core-pms/hk/discrepancies"
+          className="grid grid-cols-1 gap-2 border-b border-slate-200 bg-slate-50/50 p-3 sm:grid-cols-4 text-xs"
+        >
+          <select name="unitId" required className="rounded border border-slate-300 bg-white px-2 py-1">
+            <option value="">Select Room...</option>
+            {units.map((u) => (
+              <option key={u.unit_id} value={u.unit_id}>{u.block_name} · {u.unit_number} (FO: {u.fo_occupancy_status})</option>
+            ))}
+          </select>
+          <select name="discrepancyType" defaultValue="SLEEP_OUT" className="rounded border border-slate-300 bg-white px-2 py-1">
+            <option value="DND">DND (Do Not Disturb)</option>
+            <option value="SLEEP_OUT">SLEEP_OUT (FO Occupied, No Luggage)</option>
+            <option value="SKIP">SKIP (FO Vacant, Luggage Present)</option>
+          </select>
+          <input name="notes" placeholder="Discrepancy notes..." className="rounded border border-slate-300 bg-white px-2 py-1" />
+          <button type="submit" className="rounded bg-amber-700 px-3 py-1.5 font-semibold text-white hover:bg-amber-600">
+            Flag Discrepancy
+          </button>
+        </form>
       </div>
     </div>
   );
@@ -640,19 +699,63 @@ export const LiveCmmsWorkOrderPanel: FC<{ liveState?: LiveScreenStateSnapshot }>
                   <td className="px-3 py-2 font-mono font-bold text-rose-700">{w.hold_classification}</td>
                   <td className="px-3 py-2 font-mono text-sky-700">{w.wo_status}</td>
                   <td className="px-3 py-2 text-right">
-                    {w.wo_status !== 'COMPLETED' ? (
-                      <form
-                        method="POST"
-                        action={`/api/core-pms/cmms/work-orders/${encodeURIComponent(w.wo_id)}/complete`}
-                        data-pg-crud-form="true"
-                        data-pg-endpoint={`/api/core-pms/cmms/work-orders/${encodeURIComponent(w.wo_id)}/complete`}
-                      >
-                        <button type="submit" className="rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-500">
-                          Complete &amp; Spawn HK
-                        </button>
-                      </form>
+                    {w.wo_status !== 'VERIFIED' ? (
+                      <div className="inline-flex flex-wrap justify-end gap-1">
+                        {w.wo_status === 'OPEN' && (
+                          <form
+                            method="POST"
+                            action={`/api/core-pms/cmms/work-orders/${encodeURIComponent(w.wo_id)}/transition`}
+                            data-pg-crud-form="true"
+                            data-pg-endpoint={`/api/core-pms/cmms/work-orders/${encodeURIComponent(w.wo_id)}/transition`}
+                          >
+                            <input type="hidden" name="nextStatus" value="ASSIGNED" />
+                            <button type="submit" className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100">
+                              Assign
+                            </button>
+                          </form>
+                        )}
+                        {(w.wo_status === 'OPEN' || w.wo_status === 'ASSIGNED') && (
+                          <form
+                            method="POST"
+                            action={`/api/core-pms/cmms/work-orders/${encodeURIComponent(w.wo_id)}/transition`}
+                            data-pg-crud-form="true"
+                            data-pg-endpoint={`/api/core-pms/cmms/work-orders/${encodeURIComponent(w.wo_id)}/transition`}
+                          >
+                            <input type="hidden" name="nextStatus" value="IN_PROGRESS" />
+                            <button type="submit" className="rounded border border-sky-300 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 hover:bg-sky-100">
+                              Start Work
+                            </button>
+                          </form>
+                        )}
+                        {w.wo_status !== 'RESOLVED' && w.wo_status !== 'COMPLETED' && (
+                          <form
+                            method="POST"
+                            action={`/api/core-pms/cmms/work-orders/${encodeURIComponent(w.wo_id)}/transition`}
+                            data-pg-crud-form="true"
+                            data-pg-endpoint={`/api/core-pms/cmms/work-orders/${encodeURIComponent(w.wo_id)}/transition`}
+                          >
+                            <input type="hidden" name="nextStatus" value="RESOLVED" />
+                            <button type="submit" className="rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-500">
+                              Resolve &amp; Release
+                            </button>
+                          </form>
+                        )}
+                        {(w.wo_status === 'RESOLVED' || w.wo_status === 'COMPLETED') && (
+                          <form
+                            method="POST"
+                            action={`/api/core-pms/cmms/work-orders/${encodeURIComponent(w.wo_id)}/transition`}
+                            data-pg-crud-form="true"
+                            data-pg-endpoint={`/api/core-pms/cmms/work-orders/${encodeURIComponent(w.wo_id)}/transition`}
+                          >
+                            <input type="hidden" name="nextStatus" value="VERIFIED" />
+                            <button type="submit" className="rounded bg-indigo-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-indigo-500">
+                              Verify Closed
+                            </button>
+                          </form>
+                        )}
+                      </div>
                     ) : (
-                      <span className="text-emerald-700 font-semibold">Done</span>
+                      <span className="text-emerald-700 font-semibold">Verified</span>
                     )}
                   </td>
                 </tr>

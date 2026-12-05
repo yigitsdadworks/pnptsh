@@ -3745,17 +3745,82 @@ export function getHospitalityInteractiveClientScript(
     if (hkStatusBtn) {
       ev.preventDefault();
       var hds = hkStatusBtn.dataset || {};
-      var cond = hds.condition || 'INSPECTED';
+      var cond = hds.condition || 'CLEAN_UNINSPECTED';
       var roomNo = hds.roomNumber || hds.unitId || '';
-      postJson('/api/staff/hk-room-status', {
+      postJson('/api/staff/hk/stage', {
         unitId: hds.unitId || roomNo,
         roomNumber: roomNo,
         newCondition: cond,
         attendantName: hds.attendantName || '',
         effortCredits: '1.5'
-      }).then(function() {
+      }).then(function(res) {
+        if (res && res.ok === false) {
+          toast('HK Status Blocked', (res.error || 'ERROR') + ': ' + (res.message || 'Transition rejected.'), 'error');
+          return;
+        }
         toast('Room Status Updated: ' + cond, roomNo + ' synchronized to PMS Tape Chart as ' + cond + '.', 'success');
       });
+      return;
+    }
+
+    var hkFailBtn = target.closest('[data-action="staff-hk-fail-inspection"]');
+    if (hkFailBtn) {
+      ev.preventDefault();
+      var fds = hkFailBtn.dataset || {};
+      var failRoomNo = fds.unitNumber || fds.roomNumber || fds.unitId || '';
+      var reason = typeof window !== 'undefined' && typeof window.prompt === 'function'
+        ? window.prompt('Inspection fail reason for Room ' + failRoomNo + ':', 'Bathroom mirror streaks')
+        : 'Supervisor inspection failed';
+      if (!reason || !reason.trim()) return;
+      postJson('/api/staff/hk/fail-inspection', {
+        unitId: fds.unitId || failRoomNo,
+        roomNumber: failRoomNo,
+        failedReason: reason.trim()
+      }).then(function(res) {
+        if (res && res.ok === false) {
+          toast('Inspection Fail Blocked', (res.error || 'ERROR') + ': ' + (res.message || 'Not authorized.'), 'error');
+          return;
+        }
+        toast('Inspection Failed → Re-Clean', 'Room ' + failRoomNo + ' returned to DIRTY: ' + reason.trim(), 'warn');
+      });
+      return;
+    }
+
+    var hkDiscBtn = target.closest('[data-action="staff-hk-flag-discrepancy"]');
+    if (hkDiscBtn) {
+      ev.preventDefault();
+      var dds = hkDiscBtn.dataset || {};
+      var discRoomNo = dds.unitNumber || dds.roomNumber || dds.unitId || '';
+      var discType = dds.discrepancyType || 'DND';
+      postJson('/api/staff/hk/flag-discrepancy', {
+        unitId: discRoomNo,
+        roomNumber: discRoomNo,
+        discrepancyType: discType,
+        notes: 'Reported from Staff PWA room card'
+      }).then(function(res) {
+        if (res && res.ok === false) {
+          toast('Discrepancy Error', (res.error || 'ERROR') + ': ' + (res.message || 'Failed to flag discrepancy.'), 'error');
+          return;
+        }
+        toast('Discrepancy Recorded: ' + discType, 'Room ' + discRoomNo + ' flagged as ' + discType + '.', 'warn');
+      });
+      return;
+    }
+
+    var selectMinibarRoomBtn = target.closest('[data-action="staff-select-minibar-room"]');
+    if (selectMinibarRoomBtn) {
+      ev.preventDefault();
+      var sds = selectMinibarRoomBtn.dataset || {};
+      var chosenRoom = sds.roomNumber || '';
+      var selEl = document.getElementById('minibarRoomSelector');
+      if (selEl && chosenRoom) {
+        selEl.value = chosenRoom;
+      }
+      var mbSection = document.querySelector('[data-testid="ops-03-minibar-logger"]');
+      if (mbSection && typeof mbSection.scrollIntoView === 'function') {
+        mbSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      toast('Minibar Room Selected', 'Minibar charges will now post to Room ' + chosenRoom + '.', 'info');
       return;
     }
 
@@ -3763,14 +3828,26 @@ export function getHospitalityInteractiveClientScript(
     if (minibarBtn) {
       ev.preventDefault();
       var mbds = minibarBtn.dataset || {};
+      var selectorId = mbds.roomSelector || 'minibarRoomSelector';
+      var selectorEl = document.getElementById(selectorId);
+      var targetRoom = mbds.roomNumber || (selectorEl ? selectorEl.value : '') || '';
+      if (!targetRoom) {
+        toast('Select Room First', 'Please select a target room before posting a minibar charge.', 'error');
+        return;
+      }
       postJson('/api/staff/minibar-post', {
-        roomNumber: mbds.roomNumber || '',
-        itemCode: mbds.itemCode || 'MB-WATER',
-        itemName: mbds.itemName || 'Minibar Consumption Package',
+        roomNumber: targetRoom,
+        itemCode: mbds.itemCode || '',
+        itemName: mbds.itemName || '',
+        quantity: Number(mbds.qty || '1') || 1,
         amountTryFormatted: mbds.amountTry || '0.00 TRY',
         folioId: mbds.folioId || ''
-      }).then(function() {
-        toast('Minibar Charge Posted to Folio', 'Minibar charge recorded on folio for ' + (mbds.roomNumber || '') + '.', 'success');
+      }).then(function(res) {
+        if (res && res.ok === false) {
+          toast('Minibar Post Failed', (res.error || 'ERROR') + ': ' + (res.message || 'Could not post minibar charge.'), 'error');
+          return;
+        }
+        toast('Minibar Charge Posted to Folio', 'Minibar charge recorded on folio for Room ' + targetRoom + '.', 'success');
       });
       return;
     }

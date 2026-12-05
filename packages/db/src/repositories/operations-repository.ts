@@ -6,6 +6,8 @@
 import crypto from 'node:crypto';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 
+export type SleepSkipDiscrepancyType = 'NONE' | 'DND' | 'SLEEP_OUT' | 'SKIP';
+
 export interface HkCleaningTaskRow {
   readonly hk_task_id: string;
   readonly tenant_id: string;
@@ -13,6 +15,8 @@ export interface HkCleaningTaskRow {
   readonly business_date: string;
   readonly task_type: string;
   readonly effort_credits: string;
+  readonly sleep_skip_discrepancy: SleepSkipDiscrepancyType;
+  readonly dnd_door_photo_uri: string | null;
   readonly task_status: string;
   readonly queued_at: string;
 }
@@ -49,28 +53,42 @@ export class CanonicalOperationsRepository {
       readonly taskType: string;
       readonly effortCredits: string;
       readonly queuePositionOrder?: number;
+      readonly sleepSkipDiscrepancy?: SleepSkipDiscrepancyType | 'SLEEP';
+      readonly dndDoorPhotoUri?: string | null;
       readonly taskStatus?: string;
     },
   ): Promise<HkCleaningTaskRow> {
     const hkTaskId = input.hkTaskId ?? crypto.randomUUID();
+    const rawDisc = (input.sleepSkipDiscrepancy ?? 'NONE').trim().toUpperCase();
+    const normalizedDiscrepancy: SleepSkipDiscrepancyType =
+      rawDisc === 'SLEEP'
+        ? 'SLEEP_OUT'
+        : rawDisc === 'DND' || rawDisc === 'SLEEP_OUT' || rawDisc === 'SKIP'
+          ? rawDisc
+          : 'NONE';
     return this.driver.withTenantTransaction(tenantId, async (client) => {
       const res = await client.query<HkCleaningTaskRow>(
         `INSERT INTO public.hk_room_cleaning_task (
            hk_task_id, task_id, tenant_id, seller_vkn_id, unit_id, business_date,
            task_type, effort_credits, queue_position_order,
            is_locked_current_next1, hypoallergenic_kit_req, sleep_skip_discrepancy,
+           dnd_door_photo_uri,
            task_status, queued_at, is_experiment, is_reconstructed
          ) VALUES (
            $1::uuid, $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date,
            $6, $7::numeric, $8,
-           false, false, 'NONE',
-           $9, NOW(), false, false
+           false, false, $9,
+           $10,
+           $11, NOW(), false, false
          )
          ON CONFLICT (hk_task_id) DO UPDATE SET
            task_status = EXCLUDED.task_status,
+           sleep_skip_discrepancy = EXCLUDED.sleep_skip_discrepancy,
+           dnd_door_photo_uri = COALESCE(EXCLUDED.dnd_door_photo_uri, public.hk_room_cleaning_task.dnd_door_photo_uri),
            inspected_at = CASE WHEN EXCLUDED.task_status = 'INSPECTED' THEN NOW() ELSE public.hk_room_cleaning_task.inspected_at END
          RETURNING hk_task_id, tenant_id, unit_id, business_date::text,
-                   task_type, effort_credits::text, task_status, queued_at::text`,
+                   task_type, effort_credits::text, sleep_skip_discrepancy, dnd_door_photo_uri,
+                   task_status, queued_at::text`,
         [
           hkTaskId,
           tenantId,
@@ -80,6 +98,8 @@ export class CanonicalOperationsRepository {
           input.taskType,
           input.effortCredits,
           input.queuePositionOrder ?? 1,
+          normalizedDiscrepancy,
+          input.dndDoorPhotoUri ?? null,
           input.taskStatus ?? 'QUEUED',
         ],
       );
@@ -98,11 +118,13 @@ export class CanonicalOperationsRepository {
       const res = await client.query<HkCleaningTaskRow>(
         `UPDATE public.hk_room_cleaning_task
          SET task_status = $3::varchar,
-             clean_done_at = CASE WHEN $3::varchar = 'CLEAN' THEN NOW() ELSE clean_done_at END,
+             clean_done_at = CASE WHEN $3::varchar IN ('CLEAN', 'CLEAN_DONE', 'CLEAN_UNINSPECTED') THEN NOW() ELSE clean_done_at END,
+             inspector_requested_at = CASE WHEN $3::varchar IN ('CLEAN', 'CLEAN_DONE', 'CLEAN_UNINSPECTED') THEN COALESCE(inspector_requested_at, NOW()) ELSE inspector_requested_at END,
              inspected_at = CASE WHEN $3::varchar = 'INSPECTED' THEN NOW() ELSE inspected_at END
          WHERE tenant_id = $1::uuid AND hk_task_id = $2::uuid
          RETURNING hk_task_id, tenant_id, unit_id, business_date::text,
-                   task_type, effort_credits::text, task_status, queued_at::text`,
+                   task_type, effort_credits::text, sleep_skip_discrepancy, dnd_door_photo_uri,
+                   task_status, queued_at::text`,
         [tenantId, hkTaskId, taskStatus],
       );
       return res.rows[0] ?? null;
@@ -202,7 +224,8 @@ export class CanonicalOperationsRepository {
     return this.driver.withTenantTransaction(tenantId, async (client) => {
       const res = await client.query<HkCleaningTaskRow>(
         `SELECT hk_task_id, tenant_id, unit_id, business_date::text, task_type,
-                effort_credits::text, task_status, queued_at::text
+                effort_credits::text, sleep_skip_discrepancy, dnd_door_photo_uri,
+                task_status, queued_at::text
            FROM public.hk_room_cleaning_task
           WHERE tenant_id = $1::uuid
           ORDER BY business_date DESC

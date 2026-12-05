@@ -19,7 +19,14 @@ export type StaffMobileNode = VNode;
 // 0. Live In-Memory Staff Mobile State Store & Default Fixtures
 // ============================================================================
 
-export type StaffHkCondition = 'DIRTY' | 'CLEANING_IN_PROGRESS' | 'CLEAN' | 'INSPECTED';
+export type StaffHkCondition =
+  | 'DIRTY'
+  | 'CLEANING_IN_PROGRESS'
+  | 'CLEAN'
+  | 'CLEAN_UNINSPECTED'
+  | 'INSPECTED'
+  | 'OUT_OF_ORDER'
+  | 'OUT_OF_SERVICE';
 export type StaffValetStatus = 'PARKED' | 'REQUESTED' | 'RETRIEVING' | 'DELIVERED';
 export type StaffCmmsDefectCategory =
   | 'HVAC_GEOTHERMAL'
@@ -40,6 +47,8 @@ export interface LiveRoomTurnover {
   cleanStartedAtIso?: string;
   cleanDoneAtIso?: string;
   inspectedAtIso?: string;
+  inspectionFailedReason?: string | null;
+  sleepSkipDiscrepancy?: 'NONE' | 'DND' | 'SLEEP_OUT' | 'SKIP';
 }
 
 export interface LiveMinibarPosting {
@@ -221,6 +230,7 @@ export interface MaidRoomTurnoverScreenProps {
   readonly effortCredits?: string;
   readonly offlineQueueCount?: number;
   readonly activeView?: 'hk' | 'maintenance';
+  readonly isSupervisor?: boolean;
   readonly turnoverRooms?: readonly TurnoverRoomCard[];
   readonly minibarItems?: readonly MinibarItemDisplay[];
   readonly assets?: readonly {
@@ -244,7 +254,11 @@ function getConditionBorderStyle(condition: StaffHkCondition): string {
     case 'CLEANING_IN_PROGRESS':
       return 'background: var(--surface-1); border: 1px solid var(--border-hairline); border-left: 4px solid var(--status-info);';
     case 'CLEAN':
+    case 'CLEAN_UNINSPECTED':
       return 'background: var(--surface-1); border: 1px solid var(--border-hairline); border-left: 4px solid var(--accent-primary);';
+    case 'OUT_OF_ORDER':
+    case 'OUT_OF_SERVICE':
+      return 'background: var(--surface-1); border: 1px solid var(--border-hairline); border-left: 4px solid var(--status-crit);';
     case 'INSPECTED':
       return 'background: var(--surface-1); border: 1px solid var(--border-hairline); border-left: 4px solid var(--status-ok);';
   }
@@ -259,6 +273,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
   effortCredits = '0.0',
   offlineQueueCount,
   activeView = 'hk',
+  isSupervisor = false,
   turnoverRooms = DEFAULT_TURNOVER_ROOMS,
   minibarItems = DEFAULT_MINIBAR_ITEMS,
   assets = [],
@@ -293,14 +308,62 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
   const getRoomCtaMeta = (hkCondition: StaffHkCondition) => {
     switch (hkCondition) {
       case 'DIRTY':
-        return { label: 'Start Cleaning', nextCondition: 'CLEANING_IN_PROGRESS' as StaffHkCondition, ready: false };
+        return {
+          label: 'Start Cleaning',
+          nextCondition: 'CLEANING_IN_PROGRESS' as StaffHkCondition,
+          ready: false,
+          awaitingSupervisor: false,
+          supervisorInspect: false,
+          lockedOoo: false,
+        };
       case 'CLEANING_IN_PROGRESS':
-        return { label: 'Mark Clean', nextCondition: 'CLEAN' as StaffHkCondition, ready: false };
+        return {
+          label: 'Mark Clean (Request Inspection)',
+          nextCondition: 'CLEAN_UNINSPECTED' as StaffHkCondition,
+          ready: false,
+          awaitingSupervisor: false,
+          supervisorInspect: false,
+          lockedOoo: false,
+        };
       case 'CLEAN':
-        return { label: 'Request Inspection', nextCondition: 'INSPECTED' as StaffHkCondition, ready: false };
+      case 'CLEAN_UNINSPECTED':
+        return isSupervisor
+          ? {
+              label: '✓ Approve Inspected',
+              nextCondition: 'INSPECTED' as StaffHkCondition,
+              ready: false,
+              awaitingSupervisor: false,
+              supervisorInspect: true,
+              lockedOoo: false,
+            }
+          : {
+              label: 'Awaiting Supervisor Inspection',
+              nextCondition: 'CLEAN_UNINSPECTED' as StaffHkCondition,
+              ready: false,
+              awaitingSupervisor: true,
+              supervisorInspect: false,
+              lockedOoo: false,
+            };
+      case 'OUT_OF_ORDER':
+      case 'OUT_OF_SERVICE':
+        return {
+          label: hkCondition === 'OUT_OF_ORDER' ? 'Out of Order (CMMS Hold)' : 'Out of Service (CMMS Hold)',
+          nextCondition: hkCondition,
+          ready: false,
+          awaitingSupervisor: false,
+          supervisorInspect: false,
+          lockedOoo: true,
+        };
       case 'INSPECTED':
       default:
-        return { label: 'Ready for Guest', nextCondition: 'INSPECTED' as StaffHkCondition, ready: true };
+        return {
+          label: 'Ready for Guest',
+          nextCondition: 'INSPECTED' as StaffHkCondition,
+          ready: true,
+          awaitingSupervisor: false,
+          supervisorInspect: false,
+          lockedOoo: false,
+        };
     }
   };
 
@@ -425,13 +488,58 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                     )}
                   </div>
 
-                  <div style="margin-top:4px;">
+                  <div style="margin-top:4px;display:flex;flex-direction:column;gap:6px;">
                     {cta.ready ? (
                       <div
                         data-testid={`advance-stage-btn-${room.unitCode}`}
                         style="min-height:44px;display:flex;align-items:center;justify-content:center;gap:6px;border-radius:var(--radius-sm);background:var(--status-ok-bg);color:var(--status-ok-text);font-size:13px;font-weight:600;border:1px solid rgba(34,197,94,0.25);"
                       >
                         ✓ Ready for Guest
+                      </div>
+                    ) : cta.lockedOoo ? (
+                      <div
+                        data-testid={`advance-stage-btn-${room.unitCode}`}
+                        style="min-height:44px;display:flex;align-items:center;justify-content:center;gap:6px;border-radius:var(--radius-sm);background:var(--status-danger-bg);color:var(--status-crit-text);font-size:12.5px;font-weight:600;border:1px solid rgba(239,68,68,0.25);"
+                      >
+                        {cta.label}
+                      </div>
+                    ) : cta.awaitingSupervisor ? (
+                      <div
+                        data-testid={`awaiting-supervisor-badge-${room.unitCode}`}
+                        style="min-height:44px;display:flex;align-items:center;justify-content:center;gap:6px;border-radius:var(--radius-sm);background:var(--status-info-bg);color:var(--status-info-text);font-size:12.5px;font-weight:600;border:1px solid rgba(56,189,248,0.3);"
+                      >
+                        ⏳ Awaiting Supervisor
+                      </div>
+                    ) : cta.supervisorInspect ? (
+                      <div style="display:flex;gap:6px;">
+                        <button
+                          type="button"
+                          data-testid={`approve-inspected-btn-${room.unitCode}`}
+                          class="btn btn-primary"
+                          style="flex:1;min-height:44px;font-size:13px;"
+                          data-action="staff-hk-status"
+                          data-unit-id={room.roomNumber}
+                          data-unit-number={room.unitCode}
+                          data-room-number={room.roomNumber}
+                          data-condition="INSPECTED"
+                          data-status="INSPECTED"
+                          data-attendant-name={displayStaffName}
+                          onClick={() => onAdvanceStage?.(room.unitCode)}
+                        >
+                          ✓ Approve Inspected
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`fail-inspection-btn-${room.unitCode}`}
+                          class="btn btn-secondary"
+                          style="flex:1;min-height:44px;font-size:12.5px;border-color:rgba(239,68,68,0.45);color:var(--status-crit-text);"
+                          data-action="staff-hk-fail-inspection"
+                          data-unit-id={room.roomNumber}
+                          data-unit-number={room.unitCode}
+                          data-room-number={room.unitCode}
+                        >
+                          ✕ Fail → Re-Clean
+                        </button>
                       </div>
                     ) : (
                       <button
@@ -451,6 +559,56 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                         {cta.label}
                       </button>
                     )}
+
+                    {/* Per-room Minibar & DND/Discrepancy quick actions (strictly bound to THIS room.unitCode) */}
+                    <div style="display:flex;flex-wrap:wrap;gap:4px;">
+                      <button
+                        type="button"
+                        data-testid={`card-minibar-btn-${room.unitCode}`}
+                        class="btn btn-secondary"
+                        style="flex:1;min-height:34px;font-size:11.5px;padding:4px 8px;"
+                        data-action="staff-select-minibar-room"
+                        data-room-number={room.unitCode}
+                      >
+                        Minibar ({room.unitCode})
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`card-dnd-btn-${room.unitCode}`}
+                        class="btn btn-secondary"
+                        style="min-height:34px;font-size:11px;padding:4px 8px;"
+                        data-action="staff-hk-flag-discrepancy"
+                        data-unit-number={room.unitCode}
+                        data-room-number={room.unitCode}
+                        data-discrepancy-type="DND"
+                      >
+                        DND
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`card-sleepout-btn-${room.unitCode}`}
+                        class="btn btn-secondary"
+                        style="min-height:34px;font-size:11px;padding:4px 8px;"
+                        data-action="staff-hk-flag-discrepancy"
+                        data-unit-number={room.unitCode}
+                        data-room-number={room.unitCode}
+                        data-discrepancy-type="SLEEP_OUT"
+                      >
+                        Sleep-Out
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`card-skip-btn-${room.unitCode}`}
+                        class="btn btn-secondary"
+                        style="min-height:34px;font-size:11px;padding:4px 8px;"
+                        data-action="staff-hk-flag-discrepancy"
+                        data-unit-number={room.unitCode}
+                        data-room-number={room.unitCode}
+                        data-discrepancy-type="SKIP"
+                      >
+                        Skip
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -484,7 +642,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
               data-action="staff-hk-status"
               data-unit-id={roomNumber}
               data-room-number={roomNumber}
-              data-condition="CLEAN"
+              data-condition="CLEAN_UNINSPECTED"
               onClick={() => onTransitionStage?.('CLEAN_DONE')}
             >
               Mark Clean
@@ -496,7 +654,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
               data-action="staff-hk-status"
               data-unit-id={roomNumber}
               data-room-number={roomNumber}
-              data-condition="INSPECTED"
+              data-condition="CLEAN_UNINSPECTED"
               onClick={() => onTransitionStage?.('INSPECTOR_REQUESTED')}
             >
               Request Inspection
@@ -506,14 +664,34 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
 
         {/* Minibar Quick-Tap Logger */}
         <section data-testid="ops-03-minibar-logger" class="minibar-logger-section" style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);padding:14px 16px;">
-          <div class="minibar-header" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
+          <div class="minibar-header" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
             <div>
               <h3 style="font-size:14.5px;font-weight:600;color:var(--text-primary);margin:0;">
                 Minibar Consumption Logger
               </h3>
               <span style="font-size:12px;color:var(--text-muted);">
-                Posts directly to guest room folio
+                Posts directly to selected room folio &amp; depletes FEFO cart stock
               </span>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <label for="minibarRoomSelector" style="font-size:12px;font-weight:600;color:var(--text-secondary);">
+                Target Room:
+              </label>
+              <select
+                id="minibarRoomSelector"
+                data-testid="minibar-room-selector"
+                style="background:var(--surface-2);color:var(--text-primary);border:1px solid var(--border-hairline);border-radius:6px;padding:4px 8px;font-size:12.5px;font-weight:600;"
+              >
+                {turnoverRooms.length > 0 ? (
+                  turnoverRooms.map((r) => (
+                    <option key={r.unitCode} value={r.unitCode}>
+                      Room {r.unitCode}
+                    </option>
+                  ))
+                ) : (
+                  <option value="">Select Room</option>
+                )}
+              </select>
             </div>
           </div>
 
@@ -546,8 +724,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                     class="btn btn-secondary w-full"
                     style="min-height:40px;font-size:12.5px;"
                     data-action="staff-minibar-post"
-                    data-room={roomNumber}
-                    data-room-number={roomNumber}
+                    data-room-selector="minibarRoomSelector"
                     data-item-code={item.itemCode}
                     data-item={item.name}
                     data-item-name={item.name}

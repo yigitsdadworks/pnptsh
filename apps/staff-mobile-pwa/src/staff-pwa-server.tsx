@@ -33,7 +33,12 @@ import {
   CoreHkAndCmmsRepository,
   CorePmsOperationsRepository,
   ServiceTicketRepository,
+  depleteFefoBySkuAtomicTx,
+  isHkSupervisorActor,
+  HkAuthorizationError,
   toDeterministicUuid,
+  type FefoSkuDepletionResult,
+  type HkActorContext,
   type TicketStatus,
   ensureSisterAppBaselineTx,
   loadStaffPwaCanonicalStateAsync,
@@ -177,7 +182,7 @@ async function queryLiveEarnedEffortCreditsTx(
   const creditsRes = await client.query<{ total_credits: string }>(
     `SELECT COALESCE(
        SUM(effort_credits) FILTER (
-         WHERE task_status IN ('CLEAN', 'INSPECTED') AND business_date = $2::date
+         WHERE task_status IN ('CLEAN', 'CLEAN_DONE', 'CLEAN_UNINSPECTED', 'INSPECTED') AND business_date = $2::date
        ),
        0
      )::numeric(8,2)::text AS total_credits
@@ -199,16 +204,21 @@ async function persistHkTurnoverTx(
   const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
   const isSuite = room.isLockOffVilla === true || /suite|villa|thermal|lock-off|deluxe/i.test(room.roomNumber);
   const effortCredits = typeof room.effortCredits === 'number' ? room.effortCredits : isSuite ? 2.5 : 1.0;
+  const persistedTaskStatus =
+    room.hkCondition === 'CLEAN' || room.hkCondition === 'CLEAN_UNINSPECTED'
+      ? 'CLEAN_DONE'
+      : room.hkCondition.slice(0, 24);
+  const isCleanDone = persistedTaskStatus === 'CLEAN_DONE';
 
   await client.query(
     `INSERT INTO public.hk_room_cleaning_task (
        hk_task_id, tenant_id, seller_vkn_id, unit_id, business_date, assigned_attendant_id,
        task_type, effort_credits, queue_position_order, task_status,
-       clean_started_at, clean_done_at, inspected_at
+       clean_started_at, clean_done_at, inspector_requested_at, inspected_at
      ) VALUES (
        $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date, $6::uuid,
        'CHECKOUT_TURNOVER', $7::numeric(5,2), $8, $9,
-       $10::timestamptz, $11::timestamptz, $12::timestamptz
+       $10::timestamptz, $11::timestamptz, $12::timestamptz, $13::timestamptz
      )
      ON CONFLICT (hk_task_id) DO UPDATE SET
        unit_id = EXCLUDED.unit_id,
@@ -216,6 +226,7 @@ async function persistHkTurnoverTx(
        task_status = EXCLUDED.task_status,
        clean_started_at = COALESCE(EXCLUDED.clean_started_at, public.hk_room_cleaning_task.clean_started_at),
        clean_done_at = COALESCE(EXCLUDED.clean_done_at, public.hk_room_cleaning_task.clean_done_at),
+       inspector_requested_at = COALESCE(EXCLUDED.inspector_requested_at, public.hk_room_cleaning_task.inspector_requested_at),
        inspected_at = COALESCE(EXCLUDED.inspected_at, public.hk_room_cleaning_task.inspected_at)`,
     [
       hkTaskUuid,
@@ -226,9 +237,10 @@ async function persistHkTurnoverTx(
       baseline.staffUserUuid,
       effortCredits.toFixed(2),
       Math.max(1, queueOrder),
-      room.hkCondition.slice(0, 24),
+      persistedTaskStatus,
       room.cleanStartedAtIso ?? null,
       room.cleanDoneAtIso ?? null,
+      isCleanDone ? room.cleanDoneAtIso ?? new Date().toISOString() : null,
       room.inspectedAtIso ?? null,
     ],
   );
@@ -239,7 +251,12 @@ async function persistMinibarPostTx(
   baseline: SisterAppBaselineUuids,
   posting: LiveMinibarPosting,
   quantity = 1,
-): Promise<{ readonly folioWindowId: string; readonly reservationId: string; readonly grossAmountTry: string }> {
+): Promise<{
+  readonly folioWindowId: string;
+  readonly reservationId: string;
+  readonly grossAmountTry: string;
+  readonly fefoDepletion: FefoSkuDepletionResult | null;
+}> {
   const resolvedFolio = await resolveActiveFolioWindowByRoomOrReservation(client, baseline.tenantUuid, {
     unitNumber: posting.roomNumber,
     departmentCode: 'MINIBAR',
@@ -349,56 +366,42 @@ async function persistMinibarPostTx(
     },
   });
 
-  const skuCode = canonicalSkuCode || 'MB-ITEM';
-  const skuRes = await client.query<{ sku_id: string }>(
-    `INSERT INTO public.wms_sku_master (
-       sku_id, tenant_id, sku_code, sku_name_tr, purchasing_uom, stocking_uom, recipe_uom,
-       moving_weighted_avg_try, logo_inventory_gl_code, logo_cogs_gl_code
-     ) VALUES ($1::uuid, $2::uuid, $3, $4, 'UNIT', 'UNIT', 'UNIT', $5::numeric(18,4), '150.02.001', '740.02.001')
-     ON CONFLICT (tenant_id, sku_code) DO UPDATE SET
-       sku_name_tr = EXCLUDED.sku_name_tr
-     RETURNING sku_id::text`,
-    [
-      toDeterministicUuid(`sku:${baseline.tenantUuid}`, skuCode),
-      baseline.tenantUuid,
-      skuCode,
-      skuCode,
-      unitPriceDec.toFixed(4),
-    ],
+  // Real FEFO Minibar Depot/Cart Stock Depletion (strictly filtered by WHERE sku_id = $2)
+  const skuLookupRes = await client.query<{ sku_id: string }>(
+    `SELECT sku_id::text
+       FROM public.wms_sku_master
+      WHERE tenant_id = $1::uuid
+        AND (
+          UPPER(sku_code) = UPPER($2)
+          OR UPPER(sku_code) = UPPER($3)
+          OR LOWER(sku_name_tr) = LOWER($3)
+          OR sku_id::text = $3
+        )
+      LIMIT 1`,
+    [baseline.tenantUuid, canonicalSkuCode, lookupKey],
   );
-  const resolvedSkuId = skuRes.rows[0]?.sku_id ?? baseline.skuUuid;
-  const lotUuid = toDeterministicUuid(`wms_lot:${baseline.tenantUuid}`, `MB-${skuCode}`);
-  await client.query(
-    `INSERT INTO public.wms_depot_physical_lot (
-       lot_id, tenant_id, seller_vkn_id, depot_id, sku_id, lot_allergen_mask,
-       received_date, expiry_date_skt, qty_on_hand_stock_uom, lot_purchase_unit_cost
-     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '00000000000000', $6::date, (CURRENT_DATE + INTERVAL '180 days')::date, 250.0000, $7::numeric(18,4))
-     ON CONFLICT (lot_id) DO NOTHING`,
-    [lotUuid, baseline.tenantUuid, baseline.vknUuid, baseline.depotUuid, resolvedSkuId, businessDate, unitPriceDec.toFixed(4)],
-  );
-
-  await client.query(
-    `INSERT INTO public.wms_stock_movement_ledger (
-       movement_id, tenant_id, seller_vkn_id, lot_id, sku_id, movement_type,
-       qty_delta_stock_uom, weighted_avg_unit_cost, actual_consumption_qty, theoretical_recipe_qty, business_date
-     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'MINIBAR_ISSUE', $6::numeric(18,4), $7::numeric(18,4), $8::numeric(18,4), $8::numeric(18,4), $9::date)`,
-    [
-      randomUUID(),
+  const matchedSkuId = skuLookupRes.rows[0]?.sku_id ?? null;
+  let fefoDepletion: FefoSkuDepletionResult | null = null;
+  if (matchedSkuId) {
+    fefoDepletion = await depleteFefoBySkuAtomicTx(
+      client,
       baseline.tenantUuid,
-      baseline.vknUuid,
-      lotUuid,
-      resolvedSkuId,
-      (-safeQty).toFixed(4),
-      unitPriceDec.toFixed(4),
+      matchedSkuId,
       safeQty.toFixed(4),
-      businessDate,
-    ],
-  );
+      {
+        movementType: 'MINIBAR_ISSUE',
+        businessDate,
+        sellerVknId: resolvedFolio.sellerVknId,
+        requireFullStock: false,
+      },
+    );
+  }
 
   return {
     folioWindowId: resolvedFolio.folioWindowId,
     reservationId: resolvedFolio.reservationId,
     grossAmountTry: cleanGrossDec.toFixed(2),
+    fefoDepletion,
   };
 }
 
@@ -1459,7 +1462,12 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
       const res = can(actor, actionKey);
       return { allowed: res.allowed, reason: res.reason, actionKey };
     }
-    if (pathname === '/api/staff/hk-room-status') {
+    if (
+      pathname === '/api/staff/hk-room-status' ||
+      pathname === '/api/staff/hk/stage' ||
+      pathname === '/api/staff/hk/fail-inspection' ||
+      pathname === '/api/staff/hk/flag-discrepancy'
+    ) {
       const res = can(actor, 'HK_STATUS_SET');
       return { allowed: res.allowed, reason: res.reason, actionKey: 'HK_STATUS_SET' };
     }
@@ -1899,18 +1907,31 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
               p['roomNumber'] || p['unitId'] || p['room'] || 'Unassigned',
             );
             const rawCond = String(
-              p['newCondition'] || p['hkCondition'] || p['stage'] || 'INSPECTED',
+              p['newCondition'] || p['hkCondition'] || p['stage'] || 'CLEAN_UNINSPECTED',
             ).toUpperCase();
             const mappedCond: StaffHkCondition =
               rawCond === 'INSPECTED_PASSED' || rawCond === 'INSPECTED'
                 ? 'INSPECTED'
-                : rawCond === 'CLEAN_DONE' || rawCond === 'CLEAN'
-                  ? 'CLEAN'
+                : rawCond === 'CLEAN_DONE' || rawCond === 'CLEAN' || rawCond === 'CLEAN_UNINSPECTED' || rawCond === 'INSPECTOR_REQUESTED'
+                  ? 'CLEAN_UNINSPECTED'
                   : rawCond === 'STRIP_DONE' ||
                       rawCond === 'CLEAN_STARTED' ||
                       rawCond === 'CLEANING_IN_PROGRESS'
                     ? 'CLEANING_IN_PROGRESS'
                     : 'DIRTY';
+
+            if (
+              mappedCond === 'INSPECTED' &&
+              !isHkSupervisorActor({
+                roleCode: authenticatedActor?.roleCode,
+                privilegeTier: (authenticatedActor as unknown as { privilegeTier?: number } | null)?.privilegeTier ?? null,
+              })
+            ) {
+              return {
+                success: false,
+                message: 'SUPERVISOR_INSPECTION_REQUIRED: Room attendants cannot self-inspect rooms to INSPECTED.',
+              };
+            }
 
             if (mappedCond === 'INSPECTED' && Array.isArray(store.cmmsWorkOrders)) {
               const blockingWo = store.cmmsWorkOrders.find(
@@ -2163,8 +2184,60 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         return;
       }
 
-      // 4. HK Room Status Update API
-      if (pathname === '/api/staff/hk-room-status' && method === 'POST') {
+      // Helper: resolve authoritative HK actor context (including DB privilege_tier & user_id)
+      const resolveActorHkContext = async (): Promise<HkActorContext> => {
+        const actorRole = authenticatedActor?.roleCode ?? null;
+        const actorPriv = (authenticatedActor as unknown as { privilegeTier?: number } | null)?.privilegeTier;
+        const actorDept = (authenticatedActor as unknown as { departmentNo?: number } | null)?.departmentNo;
+        const fallbackCtx: HkActorContext = {
+          userId: authenticatedActor?.id ?? null,
+          roleCode: actorRole,
+          privilegeTier: typeof actorPriv === 'number' ? actorPriv : null,
+          departmentNo: typeof actorDept === 'number' ? actorDept : 7,
+          supervisedDeptNos: authenticatedActor?.supervisedDeptNos,
+        };
+        if (!pgDriver || !authenticatedActor) return fallbackCtx;
+        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        try {
+          const staffRow = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const found = await client.query<{
+              user_id: string;
+              role_code: string;
+              department_no: number;
+              privilege_tier: number;
+              supervised_dept_nos: number[] | null;
+            }>(
+              `SELECT user_id::text, role_code, department_no, privilege_tier, supervised_dept_nos
+                 FROM public.iam_staff_user
+                WHERE tenant_id = $1::uuid AND is_active = true
+                  AND (LOWER(username) = LOWER($2) OR user_id::text = $2)
+                LIMIT 1`,
+              [tenantUuid, authenticatedActor.id],
+            );
+            return found.rows[0] ?? null;
+          });
+          if (staffRow) {
+            return {
+              userId: staffRow.user_id,
+              roleCode: staffRow.role_code || actorRole,
+              privilegeTier: staffRow.privilege_tier,
+              departmentNo: staffRow.department_no || 7,
+              supervisedDeptNos: Array.isArray(staffRow.supervised_dept_nos)
+                ? staffRow.supervised_dept_nos
+                : authenticatedActor.supervisedDeptNos,
+            };
+          }
+        } catch {
+          // Fall back to verified session actor context
+        }
+        return fallbackCtx;
+      };
+
+      // 4. HK Room Status Update API (supports both /api/staff/hk-room-status and /api/staff/hk/stage)
+      if (
+        (pathname === '/api/staff/hk-room-status' || pathname === '/api/staff/hk/stage') &&
+        method === 'POST'
+      ) {
         const body = await parseRequestBody(req);
         const store = getLiveStaffMobileStore(tenantId);
         const roomNumber = String(
@@ -2172,46 +2245,128 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             body['unitNumber'] ||
             body['unitId'] ||
             body['room'] ||
-            store.roomTurnovers[0]?.roomNumber ||
-            'Unassigned',
-        );
+            '',
+        ).trim();
+        if (!roomNumber) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'ROOM_NUMBER_REQUIRED',
+              message: 'roomNumber or unitId is required for housekeeping status updates.',
+            }),
+          );
+          return;
+        }
         const unitId = String(body['unitId'] || body['unitNumber'] || roomNumber);
         const rawCondition = String(
-          body['newCondition'] || body['hkCondition'] || body['condition'] || body['status'] || 'INSPECTED',
-        ).toUpperCase();
-        const hkCondition = (
-          rawCondition === 'INSPECTED_PASSED' ? 'INSPECTED' : rawCondition
-        ) as StaffHkCondition;
-        const newCondition = String(body['newCondition'] || hkCondition);
+          body['nextCondition'] ||
+            body['newCondition'] ||
+            body['hkCondition'] ||
+            body['condition'] ||
+            body['status'] ||
+            'CLEAN_UNINSPECTED',
+        )
+          .trim()
+          .toUpperCase();
+
+        const hkCondition: StaffHkCondition =
+          rawCondition === 'INSPECTED_PASSED' || rawCondition === 'INSPECTED'
+            ? 'INSPECTED'
+            : rawCondition === 'FAILED_RECLEAN' || rawCondition === 'DIRTY'
+              ? 'DIRTY'
+              : rawCondition === 'CLEAN' ||
+                  rawCondition === 'CLEAN_DONE' ||
+                  rawCondition === 'CLEAN_UNINSPECTED' ||
+                  rawCondition === 'INSPECTOR_REQUESTED'
+                ? 'CLEAN_UNINSPECTED'
+                : rawCondition === 'STRIP_DONE' ||
+                    rawCondition === 'CLEAN_STARTED' ||
+                    rawCondition === 'IN_PROGRESS' ||
+                    rawCondition === 'CLEANING_IN_PROGRESS'
+                  ? 'CLEANING_IN_PROGRESS'
+                  : (rawCondition as StaffHkCondition);
+        const newCondition = hkCondition;
+
+        // Supervisor Inspection Gate: ROOM_ATTENDANT cannot self-promote to INSPECTED or FAILED_RECLEAN
+        const isInspecting = hkCondition === 'INSPECTED' || rawCondition === 'INSPECTED_PASSED';
+        const isFailingReclean = rawCondition === 'FAILED_RECLEAN';
+        const actorHkCtx = await resolveActorHkContext();
+        if ((isInspecting || isFailingReclean) && !isHkSupervisorActor(actorHkCtx)) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'SUPERVISOR_INSPECTION_REQUIRED',
+              message:
+                'Only Housekeeping Supervisors or Managers (privilegeTier >= 30) may approve INSPECTED or fail inspection.',
+              actorRole: actorHkCtx.roleCode,
+              actorPrivilegeTier: actorHkCtx.privilegeTier,
+            }),
+          );
+          return;
+        }
 
         // CMMS <-> HK Reclean Interlock: Block transition to INSPECTED if an open OOO_BLOCKING or URGENT work order exists on this room
-        const isInspecting = hkCondition === 'INSPECTED' || rawCondition === 'INSPECTED_PASSED';
         const forceInspectorOverride =
           body['forceInspectorOverride'] === true || body['forceInspectorOverride'] === 'true';
-        if (isInspecting && !forceInspectorOverride && Array.isArray(store.cmmsWorkOrders)) {
-          const blockingWo = store.cmmsWorkOrders.find((wo) => {
-            const isOpen = wo.status !== 'VERIFIED_CLOSED';
-            const isBlockingSev = wo.severity === 'OOO_BLOCKING' || wo.severity === 'URGENT';
-            const matchesRoom =
-              wo.roomNumber === roomNumber ||
-              wo.unitId === unitId ||
-              wo.unitId === roomNumber ||
-              wo.roomNumber === unitId;
-            return isOpen && isBlockingSev && matchesRoom;
-          });
-          if (blockingWo) {
-            res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(
-              JSON.stringify({
-                ok: false,
-                error: 'CMMS_HK_RECLEAN_INTERLOCK_ACTIVE',
-                roomNumber,
-                unitId,
-                blockingWorkOrderId: blockingWo.workOrderId,
-                severity: blockingWo.severity,
-              }),
-            );
-            return;
+        if (isInspecting && !forceInspectorOverride) {
+          if (Array.isArray(store.cmmsWorkOrders)) {
+            const blockingWo = store.cmmsWorkOrders.find((wo) => {
+              const isOpen = wo.status !== 'VERIFIED_CLOSED';
+              const isBlockingSev = wo.severity === 'OOO_BLOCKING' || wo.severity === 'URGENT';
+              const matchesRoom =
+                wo.roomNumber === roomNumber ||
+                wo.unitId === unitId ||
+                wo.unitId === roomNumber ||
+                wo.roomNumber === unitId;
+              return isOpen && isBlockingSev && matchesRoom;
+            });
+            if (blockingWo) {
+              res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'CMMS_HK_RECLEAN_INTERLOCK_ACTIVE',
+                  roomNumber,
+                  unitId,
+                  blockingWorkOrderId: blockingWo.workOrderId,
+                  severity: blockingWo.severity,
+                }),
+              );
+              return;
+            }
+          }
+          if (pgDriver) {
+            const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+            const pgBlockingWo = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+              const resWo = await client.query<{ wo_id: string; hold_classification: string }>(
+                `SELECT w.wo_id::text, w.hold_classification
+                   FROM public.cmms_engineering_work_order w
+                   INNER JOIN public.physical_unit u ON u.unit_id = w.unit_id
+                  WHERE w.tenant_id = $1::uuid
+                    AND (u.unit_id::text = $2 OR UPPER(u.unit_number) = UPPER($3))
+                    AND w.hold_classification IN ('OOO', 'OOO_BLOCK')
+                    AND w.wo_status NOT IN ('COMPLETED', 'RESOLVED', 'VERIFIED', 'VERIFIED_CLOSED', 'CLOSED')
+                  LIMIT 1`,
+                [tenantUuid, unitId, toShortUnitNumberKey(roomNumber)],
+              );
+              return resWo.rows[0] ?? null;
+            });
+            if (pgBlockingWo) {
+              res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'CMMS_HK_RECLEAN_INTERLOCK_ACTIVE',
+                  roomNumber,
+                  unitId,
+                  blockingWorkOrderId: pgBlockingWo.wo_id,
+                  severity: pgBlockingWo.hold_classification,
+                }),
+              );
+              return;
+            }
           }
         }
 
@@ -2255,7 +2410,9 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
                   cleanStartedAtIso: prev.cleanStartedAtIso ?? nowIso,
                 }
               : {}),
-            ...(rawCondition === 'CLEAN_DONE' || hkCondition === 'CLEAN'
+            ...(rawCondition === 'CLEAN_DONE' ||
+            hkCondition === 'CLEAN' ||
+            hkCondition === 'CLEAN_UNINSPECTED'
               ? {
                   cleanStartedAtIso: prev.cleanStartedAtIso ?? nowIso,
                   cleanDoneAtIso: nowIso,
@@ -2280,7 +2437,9 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             isLockOffVilla: isLockOffOrSuite,
             stripDoneAtIso: nowIso,
             cleanStartedAtIso: nowIso,
-            ...(hkCondition === 'CLEAN' || isInspecting ? { cleanDoneAtIso: nowIso } : {}),
+            ...(hkCondition === 'CLEAN' || hkCondition === 'CLEAN_UNINSPECTED' || isInspecting
+              ? { cleanDoneAtIso: nowIso }
+              : {}),
             ...(isInspecting ? { inspectedAtIso: nowIso } : {}),
           };
         }
@@ -2321,7 +2480,11 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
               rt.isLockOffVilla === true ||
               /suite|villa|thermal|lock-off|deluxe/i.test(rt.roomNumber);
             const rtWeight = typeof rt.effortCredits === 'number' ? rt.effortCredits : rtIsSuite ? 2.5 : 1.0;
-            if (rt.hkCondition === 'INSPECTED' || rt.hkCondition === 'CLEAN') {
+            if (
+              rt.hkCondition === 'INSPECTED' ||
+              rt.hkCondition === 'CLEAN' ||
+              rt.hkCondition === 'CLEAN_UNINSPECTED'
+            ) {
               cumulativeCredits += rtWeight;
             }
           }
@@ -2353,6 +2516,135 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         return;
       }
 
+      // 4b. Supervisor Fail Inspection -> Re-Clean Loop (POST /api/staff/hk/fail-inspection)
+      if (pathname === '/api/staff/hk/fail-inspection' && method === 'POST') {
+        const body = await parseRequestBody(req);
+        const actorHkCtx = await resolveActorHkContext();
+        if (!isHkSupervisorActor(actorHkCtx)) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'SUPERVISOR_INSPECTION_REQUIRED',
+              message: 'Only Housekeeping Supervisors or Managers (privilegeTier >= 30) may fail a room inspection.',
+            }),
+          );
+          return;
+        }
+        const failedReason = String(body['failedReason'] || body['reason'] || '').trim();
+        if (!failedReason) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'INSPECTION_FAILED_REASON_REQUIRED',
+              message: 'A non-empty failedReason is required when failing a room inspection.',
+            }),
+          );
+          return;
+        }
+        const driver = pgDriver ?? getSharedPostgresPoolDriver();
+        const hkRepo = new CoreHkAndCmmsRepository(driver);
+        try {
+          const task = await hkRepo.failInspection(
+            tenantId,
+            {
+              hkTaskId: body['hkTaskId'] || body['taskId'] ? String(body['hkTaskId'] || body['taskId']) : undefined,
+              unitId: body['unitId'] ? String(body['unitId']) : undefined,
+              unitNumber: body['roomNumber'] || body['unitNumber']
+                ? toShortUnitNumberKey(String(body['roomNumber'] || body['unitNumber']))
+                : undefined,
+            },
+            failedReason,
+            actorHkCtx,
+          );
+          const store = getLiveStaffMobileStore(tenantId);
+          const idx = store.roomTurnovers.findIndex(
+            (r) => toShortUnitNumberKey(r.roomNumber) === task.unit_number || r.roomNumber === task.unit_number,
+          );
+          if (idx >= 0) {
+            store.roomTurnovers[idx] = {
+              ...store.roomTurnovers[idx]!,
+              hkCondition: 'DIRTY',
+              inspectionFailedReason: failedReason,
+            };
+          }
+          store.revision += 1;
+          await emitCrossAppBridgeEvent('STAFF_HK_INSPECTION_FAILED', {
+            hkTaskId: task.hk_task_id,
+            unitId: task.unit_id,
+            roomNumber: task.unit_number,
+            failedReason,
+            supervisorId: actorHkCtx.userId,
+          });
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true, task, revision: store.revision }));
+          return;
+        } catch (err: unknown) {
+          if (err instanceof HkAuthorizationError) {
+            res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+            return;
+          }
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'FAIL_INSPECTION_ERROR', message: (err as Error).message }));
+          return;
+        }
+      }
+
+      // 4c. Real DND & FO-vs-HK Discrepancy (SLEEP_OUT / SKIP) Reporting (POST /api/staff/hk/flag-discrepancy)
+      if (pathname === '/api/staff/hk/flag-discrepancy' && method === 'POST') {
+        const body = await parseRequestBody(req);
+        const actorHkCtx = await resolveActorHkContext();
+        const driver = pgDriver ?? getSharedPostgresPoolDriver();
+        const hkRepo = new CoreHkAndCmmsRepository(driver);
+        try {
+          const result = await hkRepo.flagRoomDiscrepancy(
+            tenantId,
+            {
+              unitId: body['unitId'] ? String(body['unitId']) : undefined,
+              unitNumber: body['unitNumber'] || body['roomNumber']
+                ? toShortUnitNumberKey(String(body['unitNumber'] || body['roomNumber']))
+                : undefined,
+              hkTaskId: body['hkTaskId'] || body['taskId'] ? String(body['hkTaskId'] || body['taskId']) : undefined,
+              discrepancyType: body['discrepancyType']
+                ? (String(body['discrepancyType']).trim().toUpperCase() as 'NONE' | 'DND' | 'SLEEP_OUT' | 'SLEEP' | 'SKIP')
+                : undefined,
+              maidPhysicalOccupancy: body['maidPhysicalOccupancy']
+                ? (String(body['maidPhysicalOccupancy']).trim().toUpperCase() as 'OCCUPIED' | 'VACANT' | 'DND')
+                : undefined,
+              notes: body['notes'] ? String(body['notes']) : null,
+              dndDoorPhotoUri: body['dndDoorPhotoUri'] ? String(body['dndDoorPhotoUri']) : null,
+            },
+            actorHkCtx,
+          );
+          const store = getLiveStaffMobileStore(tenantId);
+          const idx = store.roomTurnovers.findIndex(
+            (r) => toShortUnitNumberKey(r.roomNumber) === result.unitNumber || r.roomNumber === result.unitNumber,
+          );
+          if (idx >= 0) {
+            store.roomTurnovers[idx] = {
+              ...store.roomTurnovers[idx]!,
+              sleepSkipDiscrepancy: result.discrepancyType,
+            };
+          }
+          store.revision += 1;
+          await emitCrossAppBridgeEvent('STAFF_HK_DISCREPANCY_FLAGGED', {
+            unitId: result.unitId,
+            roomNumber: result.unitNumber,
+            discrepancyType: result.discrepancyType,
+            alertTicketId: result.alertTicketId,
+          });
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true, ...result, revision: store.revision }));
+          return;
+        } catch (err: unknown) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'DISCREPANCY_FLAG_ERROR', message: (err as Error).message }));
+          return;
+        }
+      }
+
       // 5. Minibar Consumption Posting API
       if (pathname === '/api/staff/minibar-post' && method === 'POST') {
         const body = await parseRequestBody(req);
@@ -2360,9 +2652,18 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const postingId = String(
           body['postingId'] || `MB-POST-${Date.now().toString(36).toUpperCase()}`,
         );
-        const roomNumber = String(
-          body['roomNumber'] || body['room'] || 'Unassigned',
-        );
+        const roomNumber = String(body['roomNumber'] || body['room'] || '').trim();
+        if (!roomNumber || roomNumber.toLowerCase() === 'unassigned') {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'MINIBAR_ROOM_REQUIRED',
+              message: 'Explicit roomNumber is required to post a minibar charge.',
+            }),
+          );
+          return;
+        }
         const itemCode = String(
           body['itemCode'] || body['sku'] || body['itemName'] || body['item'] || '',
         );
@@ -2393,6 +2694,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
 
         let resolvedMinibarFolioWindowId: string | null = null;
         let resolvedMinibarReservationId: string | null = null;
+        let resolvedFefoDepletion: FefoSkuDepletionResult | null = null;
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           try {
@@ -2401,6 +2703,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
               const posted = await persistMinibarPostTx(client, baseline, posting, quantity);
               resolvedMinibarFolioWindowId = posted.folioWindowId;
               resolvedMinibarReservationId = posted.reservationId;
+              resolvedFefoDepletion = posted.fefoDepletion;
               const authoritativePosting: LiveMinibarPosting = {
                 ...posting,
                 amountTryFormatted: `${posted.grossAmountTry} TRY`,
@@ -2447,6 +2750,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             posting: finalPosting,
             ...(resolvedMinibarFolioWindowId ? { folioWindowId: resolvedMinibarFolioWindowId } : {}),
             ...(resolvedMinibarReservationId ? { reservationId: resolvedMinibarReservationId } : {}),
+            ...(resolvedFefoDepletion ? { fefoDepletion: resolvedFefoDepletion } : {}),
             revision: store.revision,
           }),
         );
@@ -2790,6 +3094,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
 
       // Helper: verify staff session for SSR HTML pages (fail closed -> 302 to portal /login)
       let ssrActorDisplayName = 'Floor Attendant';
+      let ssrIsSupervisor = false;
       const requireStaffSsrAuth = async (): Promise<boolean> => {
         const sessionSecret =
           options?.sessionHmacSecret ?? process.env['PANOPTESH_SESSION_HMAC_SECRET'];
@@ -2797,8 +3102,16 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const actorSigHdr = req.headers['x-actor-signature'] as string | undefined;
         if (actorCtxHdr && actorSigHdr && sessionSecret && verifyActorSessionSignature(actorCtxHdr, actorSigHdr, sessionSecret)) {
           try {
-            const parsed = JSON.parse(actorCtxHdr) as ActorContext & { fullName?: string; name?: string };
+            const parsed = JSON.parse(actorCtxHdr) as ActorContext & {
+              fullName?: string;
+              name?: string;
+              privilegeTier?: number;
+            };
             ssrActorDisplayName = parsed.fullName || parsed.name || parsed.id || ssrActorDisplayName;
+            ssrIsSupervisor = isHkSupervisorActor({
+              roleCode: parsed.roleCode,
+              privilegeTier: typeof parsed.privilegeTier === 'number' ? parsed.privilegeTier : null,
+            });
           } catch {}
           return true;
         }
@@ -2821,6 +3134,15 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
               (typeof authRes.payload['fullName'] === 'string' ? authRes.payload['fullName'] : '') ||
               actorId ||
               ssrActorDisplayName;
+            const roleFromSession =
+              member?.roleCode ||
+              (typeof authRes.payload['roleCode'] === 'string' ? authRes.payload['roleCode'] : null);
+            const tierFromSession =
+              typeof authRes.payload['privilegeTier'] === 'number' ? authRes.payload['privilegeTier'] : null;
+            ssrIsSupervisor = isHkSupervisorActor({
+              roleCode: roleFromSession,
+              privilegeTier: tierFromSession,
+            });
             return true;
           }
         }
@@ -3051,7 +3373,13 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const liveTurnoverRooms = store.roomTurnovers.map((r) => {
           const hkCond = (r.hkCondition || 'DIRTY') as StaffHkCondition;
           const nextCond: StaffHkCondition =
-            hkCond === 'DIRTY' ? 'CLEANING_IN_PROGRESS' : hkCond === 'CLEANING_IN_PROGRESS' ? 'CLEAN' : 'INSPECTED';
+            hkCond === 'DIRTY'
+              ? 'CLEANING_IN_PROGRESS'
+              : hkCond === 'CLEANING_IN_PROGRESS'
+                ? 'CLEAN_UNINSPECTED'
+                : ssrIsSupervisor
+                  ? 'INSPECTED'
+                  : 'CLEAN_UNINSPECTED';
           const parts = r.roomNumber.split('·').map((s) => s.trim());
           return {
             unitCode: parts[parts.length - 1] || r.roomNumber,
@@ -3086,6 +3414,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           maidName: ssrActorDisplayName,
           status: 'CLEAN_STARTED',
           activeView: 'hk',
+          isSupervisor: ssrIsSupervisor,
           turnoverRooms: liveTurnoverRooms,
           minibarItems: liveMinibarItems,
           tenantId,
@@ -3095,7 +3424,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const hkFormsHtml = `
           <div class="rpc-form-card">
             <h4>Update Room HK Turnover</h4>
-            <form action="/api/staff/hk-room-status" method="POST" data-rpc-form="true">
+            <form action="/api/staff/hk/stage" method="POST" data-rpc-form="true">
               <div class="form-group">
                 <label for="hkRoomNumber">Room</label>
                 <select id="hkRoomNumber" name="roomNumber">
@@ -3114,8 +3443,8 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
                 <select id="hkCondition" name="hkCondition">
                   <option value="DIRTY">DIRTY</option>
                   <option value="CLEANING_IN_PROGRESS">CLEANING_IN_PROGRESS</option>
-                  <option value="CLEAN">CLEAN</option>
-                  <option value="INSPECTED">INSPECTED (Ready for Check-in)</option>
+                  <option value="CLEAN_UNINSPECTED">CLEAN_UNINSPECTED (Request Inspection)</option>
+                  ${ssrIsSupervisor ? '<option value="INSPECTED">INSPECTED (Supervisor Approved)</option>' : ''}
                 </select>
               </div>
               <button type="submit" class="btn-submit">✓ Update Room Condition</button>

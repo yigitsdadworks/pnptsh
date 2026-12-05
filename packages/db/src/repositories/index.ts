@@ -32,6 +32,16 @@ export {
 } from './core-folio-night-audit-repository.js';
 export {
   CoreHkAndCmmsRepository,
+  HK_SUPERVISOR_ROLE_CODES,
+  isHkSupervisorActor,
+  HkAuthorizationError,
+  HkInterlockError,
+  type HkActorContext,
+  type HkDiscrepancyType,
+  type HkMaidPhysicalOccupancy,
+  type HkDiscrepancyReportResult,
+  type HkDiscrepancyBoardRow,
+  type CmmsWorkOrderStatus,
   type HkCleaningTaskRow as CoreHkCleaningTaskRow,
   type CmmsWorkOrderRow as CoreCmmsWorkOrderRow,
 } from './core-hk-cmms-repository.js';
