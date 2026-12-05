@@ -225,13 +225,64 @@ $$;`);
     );`);
 
   statements.push(`ALTER TABLE reservation_stay_occupant
-    DROP CONSTRAINT IF EXISTS unit_stay_occupant_excl,
-    ADD CONSTRAINT unit_stay_occupant_excl
+    DROP CONSTRAINT IF EXISTS unit_stay_occupant_excl;`);
+
+  statements.push(`ALTER TABLE reservation_stay_occupant
+    DROP CONSTRAINT IF EXISTS uq_reservation_stay_occupant_res_profile,
+    ADD CONSTRAINT uq_reservation_stay_occupant_res_profile
+    UNIQUE (tenant_id, reservation_id, profile_id);`);
+
+  statements.push(`ALTER TABLE reservation_master
+    DROP CONSTRAINT IF EXISTS reservation_master_unit_date_excl,
+    ADD CONSTRAINT reservation_master_unit_date_excl
     EXCLUDE USING gist (
         tenant_id WITH =,
-        unit_id WITH =,
+        assigned_unit_id WITH =,
         daterange(arrival_date, departure_date, '[)') WITH &&
-    ) WHERE (occupant_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW', 'CHECKED_OUT'));`);
+    ) WHERE (assigned_unit_id IS NOT NULL AND reservation_status IN ('CONFIRMED', 'CHECKED_IN'));`);
+
+  statements.push(`CREATE OR REPLACE FUNCTION public.enforce_lock_off_unit_exclusivity()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+DECLARE
+    v_conflict RECORD;
+BEGIN
+    IF NEW.assigned_unit_id IS NULL OR NEW.reservation_status NOT IN ('CONFIRMED', 'CHECKED_IN') THEN
+        RETURN NEW;
+    END IF;
+    SELECT r.reservation_id, r.pnr_code, r.assigned_unit_id, r.reservation_status
+      INTO v_conflict
+      FROM public.reservation_master r
+     WHERE r.tenant_id = NEW.tenant_id
+       AND r.reservation_id <> NEW.reservation_id
+       AND r.assigned_unit_id IS NOT NULL
+       AND r.reservation_status IN ('CONFIRMED', 'CHECKED_IN')
+       AND daterange(r.arrival_date, r.departure_date, '[)') && daterange(NEW.arrival_date, NEW.departure_date, '[)')
+       AND EXISTS (
+         SELECT 1
+           FROM public.lock_off_dag_edge e
+          WHERE e.tenant_id = NEW.tenant_id
+            AND (
+              (e.parent_unit_id = NEW.assigned_unit_id AND e.child_unit_id = r.assigned_unit_id)
+              OR
+              (e.child_unit_id = NEW.assigned_unit_id AND e.parent_unit_id = r.assigned_unit_id)
+            )
+       )
+     LIMIT 1;
+    IF FOUND THEN
+        RAISE EXCEPTION 'LOCK_OFF_EXCLUSIVITY_CONFLICT: Unit % cannot be assigned (% to %) because linked lock-off unit % is active under reservation % (%)',
+            NEW.assigned_unit_id, NEW.arrival_date, NEW.departure_date,
+            v_conflict.assigned_unit_id, v_conflict.pnr_code, v_conflict.reservation_status
+            USING ERRCODE = '23P01';
+    END IF;
+    RETURN NEW;
+END;
+$$;`);
+
+  statements.push(`DROP TRIGGER IF EXISTS trg_reservation_master_lock_off_excl ON public.reservation_master;`);
+  statements.push(`CREATE TRIGGER trg_reservation_master_lock_off_excl
+    BEFORE INSERT OR UPDATE OF assigned_unit_id, arrival_date, departure_date, reservation_status
+    ON public.reservation_master
+    FOR EACH ROW EXECUTE FUNCTION public.enforce_lock_off_unit_exclusivity();`);
 
   statements.push(`ALTER TABLE ts_election_stay_allocation
     DROP CONSTRAINT IF EXISTS ts_election_stay_excl,

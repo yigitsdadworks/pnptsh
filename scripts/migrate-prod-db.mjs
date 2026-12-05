@@ -149,6 +149,33 @@ export function buildForwardOnlyMigrationPlan() {
         ),
       ],
     },
+    {
+      migrationId: '016_sprint01_accounting_and_night_audit_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/013_sprint01_accounting_and_night_audit.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '017_sprint02_cross_app_folio_integrity_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/014_sprint02_cross_app_folio_integrity.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '018_sprint03_sharer_gist_unit_overlap_and_groups_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/015_sprint03_sharer_gist_unit_overlap_and_groups.sql'),
+          'utf8',
+        ),
+      ],
+    },
   ];
 
   return migrations.map((step) => {

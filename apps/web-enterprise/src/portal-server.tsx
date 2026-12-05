@@ -8781,10 +8781,111 @@ export function createPanopteshPortalServer(
               arrivalDate: body['arrivalDate'] ? String(body['arrivalDate']) : undefined,
               departureDate: body['departureDate'] ? String(body['departureDate']) : undefined,
               assignedUnitId: body['assignedUnitId'] ? String(body['assignedUnitId']) : undefined,
+              recalculateRate: body['recalculateRate'] === true || body['recalculateRate'] === 'true',
+              reason: body['reason'] ? String(body['reason']) : undefined,
             });
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, reservation }));
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('reservations/') && subpath.endsWith('/move-room')) {
+            const resId = decodeURIComponent(subpath.slice('reservations/'.length, -'/move-room'.length));
+            const targetUnitId = String(body['targetUnitId'] ?? body['target_unit_id'] ?? '').trim();
+            if (!targetUnitId) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'TARGET_UNIT_ID_REQUIRED' }));
+              return;
+            }
+            const result = await resRepo.moveRoomAtomic(tenantId, resId, targetUnitId, {
+              recalculateRate: body['recalculateRate'] === true || body['recalculateRate'] === 'true',
+              upgradeFeeTry: body['upgradeFeeTry'] !== undefined ? Number(body['upgradeFeeTry']) : undefined,
+              reason: body['reason'] ? String(body['reason']) : undefined,
+              actorUserId: proxyCtx.reqActor.id,
+              overrideDirtyTarget: body['overrideDirtyTarget'] === true || body['overrideDirtyTarget'] === 'true',
+            });
+            await refreshLivePgSnapshot(tenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...result }));
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('reservations/') && subpath.endsWith('/reissue-keycard')) {
+            const resId = decodeURIComponent(subpath.slice('reservations/'.length, -'/reissue-keycard'.length));
+            const keyRes = await resRepo.revokeAndReissueKeycard(tenantId, resId, {
+              mediaType: body['mediaType'] ? String(body['mediaType']) : undefined,
+              mifareUidHex: body['mifareUidHex'] ? String(body['mifareUidHex']) : undefined,
+              actorUserId: proxyCtx.reqActor.id,
+            });
+            await refreshLivePgSnapshot(tenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...keyRes }));
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('reservations/') && subpath.endsWith('/early-late-fee')) {
+            const resId = decodeURIComponent(subpath.slice('reservations/'.length, -'/early-late-fee'.length));
+            const feeType = String(body['feeType'] ?? 'LATE_CHECKOUT_FEE').trim().toUpperCase();
+            const amountTry = Number(body['amountTry'] ?? body['grossAmountTry'] ?? 0);
+            if (!Number.isFinite(amountTry) || amountTry <= 0) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'POSITIVE_FEE_AMOUNT_REQUIRED' }));
+              return;
+            }
+            const trxCode = feeType === 'EARLY_CHECKIN_FEE' ? 'EARLY_CHECKIN_FEE' : 'LATE_CHECKOUT_FEE';
+            const entry = await getCoreFolioNightAuditRepo().postFolioCharge(tenantId, {
+              reservationId: resId,
+              windowNumber: 1,
+              trxCode,
+              grossAmountTry: amountTry,
+              applyAccommodationTax: true,
+              description: body['description']
+                ? String(body['description'])
+                : `${trxCode.replace(/_/g, ' ')} posted by Front Desk`,
+              referenceNo: resId.slice(0, 12),
+            });
+            await refreshLivePgSnapshot(tenantId, true);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, trxCode, entry }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'reservations/no-show-batch') {
+            const batchResult = await resRepo.processNoShowBatch(
+              tenantId,
+              body['businessDate'] ? String(body['businessDate']) : undefined,
+            );
+            await refreshLivePgSnapshot(tenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...batchResult }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'groups') {
+            const groups = await resRepo.listGroupBlocks(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, groups }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'groups') {
+            const group = await resRepo.createGroupBlockWithMasterFolio(tenantId, {
+              groupCode: String(body['groupCode'] ?? body['group_code'] ?? ''),
+              groupName: String(body['groupName'] ?? body['group_name'] ?? ''),
+              organizerCariId: String(body['organizerCariId'] ?? body['organizer_cari_id'] ?? ''),
+              arrivalDate: String(body['arrivalDate'] ?? body['arrival_date'] ?? ''),
+              departureDate: String(body['departureDate'] ?? body['departure_date'] ?? ''),
+              routingTemplateCode: body['routingTemplateCode'] ? String(body['routingTemplateCode']) : undefined,
+            });
+            await refreshLivePgSnapshot(tenantId, true);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, group }));
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('groups/') && subpath.endsWith('/rooming-list')) {
+            const groupId = decodeURIComponent(subpath.slice('groups/'.length, -'/rooming-list'.length));
+            const entries = Array.isArray(body['guests'])
+              ? (body['guests'] as Parameters<typeof resRepo.importGroupRoomingList>[2])
+              : [];
+            const importRes = await resRepo.importGroupRoomingList(tenantId, groupId, entries);
+            await refreshLivePgSnapshot(tenantId, true);
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...importRes }));
             return;
           }
           if (req.method === 'POST' && subpath.startsWith('reservations/') && subpath.endsWith('/status')) {
@@ -8793,7 +8894,8 @@ export function createPanopteshPortalServer(
               | 'CHECKED_IN'
               | 'CHECKED_OUT'
               | 'CANCELLED'
-              | 'NO_SHOW';
+              | 'NO_SHOW'
+              | 'CONFIRMED';
             const waivePenalty =
               body['waivePenalty'] === true ||
               body['waivePenalty'] === 'true' ||
@@ -8821,6 +8923,16 @@ export function createPanopteshPortalServer(
             }
             const reservation = await resRepo.transitionReservationStatus(tenantId, resId, nextStatus, {
               tcknOrPassport: body['tcknOrPassport'] ? String(body['tcknOrPassport']) : undefined,
+              citizenshipCountry: body['citizenshipCountry'] ? String(body['citizenshipCountry']) : undefined,
+              birthDate: body['birthDate'] ? String(body['birthDate']) : undefined,
+              fatherName: body['fatherName'] ? String(body['fatherName']) : undefined,
+              motherName: body['motherName'] ? String(body['motherName']) : undefined,
+              overrideDirtyCheckIn: body['overrideDirtyCheckIn'] === true || body['overrideDirtyCheckIn'] === 'true',
+              actorUserId: proxyCtx.reqActor.id,
+              earlyCheckInFeeTry: body['earlyCheckInFeeTry'] !== undefined ? Number(body['earlyCheckInFeeTry']) : undefined,
+              lateCheckOutFeeTry: body['lateCheckOutFeeTry'] !== undefined ? Number(body['lateCheckOutFeeTry']) : undefined,
+              allowCityLedgerTransfer: body['allowCityLedgerTransfer'] === true || body['allowCityLedgerTransfer'] === 'true',
+              targetCariId: body['targetCariId'] ? String(body['targetCariId']) : undefined,
               cancellationReason: autoCancelReason,
               cancellationPenaltyTry: autoPenaltyTry,
             });

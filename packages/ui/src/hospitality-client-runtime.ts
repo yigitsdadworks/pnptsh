@@ -575,6 +575,14 @@ export function getHospitalityInteractiveClientScript(
       '    <button type="button" class="panoptesh-modal-btn" style="flex:1;" data-modal-action="room-resize-minus" data-action="resize-stay-minus" data-testid="modal-btn-resize-stay-minus">Stay -1d</button>',
       '    <button type="button" class="panoptesh-modal-btn" style="flex:1;" data-modal-action="room-resize-plus" data-action="resize-stay-plus" data-testid="modal-btn-resize-stay-plus">Stay +1d</button>',
       '  </div>',
+      '  <button type="button" class="panoptesh-modal-btn" data-modal-action="room-checkout" data-testid="modal-btn-checkout">Check-Out Stay</button>',
+      '  <button type="button" class="panoptesh-modal-btn" data-modal-action="room-no-show" data-testid="modal-btn-no-show">Mark No-Show</button>',
+      '  <button type="button" class="panoptesh-modal-btn" data-modal-action="room-early-late-fee" data-testid="modal-btn-early-late-fee">Post Early CI / Late CO Fee</button>',
+      '  <button type="button" class="panoptesh-modal-btn" data-modal-action="room-reissue-keycard" data-testid="modal-btn-reissue-keycard">Revoke &amp; Re-Encode Keycard</button>',
+      '</div>',
+      '<div class="panoptesh-modal-field" style="margin-top:8px;display:flex;gap:6px;align-items:flex-end;">',
+      '  <div style="flex:1;"><label for="room-modal-move-target">Room Move Target Unit UUID</label><input id="room-modal-move-target" data-modal-field="moveTargetUnitId" type="text" placeholder="Target inspected unit UUID" /></div>',
+      '  <button type="button" class="panoptesh-modal-btn" data-modal-action="room-move" data-testid="modal-btn-room-move">Room Move</button>',
       '</div>'
     ].join('\\n');
 
@@ -684,6 +692,127 @@ export function getHospitalityInteractiveClientScript(
         if (resizePlusBtn) {
           resizePlusBtn.addEventListener('click', function() {
             resizeTapeChartStay(reservationId, unitCode, 1);
+          });
+        }
+
+        var moveRoomBtn = modalCard.querySelector('[data-modal-action="room-move"]');
+        if (moveRoomBtn) {
+          moveRoomBtn.addEventListener('click', function() {
+            var targetInput = modalCard.querySelector('[data-modal-field="moveTargetUnitId"]');
+            var targetUnitId = targetInput && targetInput.value ? String(targetInput.value).trim() : '';
+            if (!reservationId || !targetUnitId) {
+              toast('Room Move Required', 'Provide both reservationId and target unit UUID.', 'error');
+              return;
+            }
+            postJson('/api/core-pms/reservations/' + encodeURIComponent(reservationId) + '/move-room', {
+              targetUnitId: targetUnitId,
+              recalculateRate: true,
+              reason: 'Front Desk Room Move from ' + unitCode
+            }).then(function(res) {
+              var rData = (res && res.data) || {};
+              if (!res || !res.ok || rData.ok === false) {
+                toast('Room Move Rejected', String(rData.message || rData.error || 'Move failed'), 'error');
+                return;
+              }
+              toast('Room Move Completed', 'Vacated Room ' + unitCode + ' set to VACANT/DIRTY; guest moved to target unit.', 'success');
+              closeModal();
+            });
+          });
+        }
+
+        var checkoutBtn = modalCard.querySelector('[data-modal-action="room-checkout"]');
+        if (checkoutBtn) {
+          checkoutBtn.addEventListener('click', function() {
+            if (!reservationId) {
+              toast('Check-Out Failed', 'No active reservationId on room card.', 'error');
+              return;
+            }
+            postJson('/api/core-pms/reservations/' + encodeURIComponent(reservationId) + '/status', {
+              status: 'CHECKED_OUT'
+            }).then(function(res) {
+              var rData = (res && res.data) || {};
+              if (!res || !res.ok || rData.ok === false) {
+                toast('Check-Out Rejected', String(rData.message || rData.error || 'Open folio balance or guard violation'), 'error');
+                return;
+              }
+              if (sourceEl) {
+                sourceEl.setAttribute('data-fo-status', 'VACANT');
+                sourceEl.setAttribute('data-hk-condition', 'DIRTY');
+              }
+              toast('Check-Out Completed', 'Room ' + unitCode + ' set to VACANT/DIRTY, keys revoked & KBS exit queued.', 'success');
+              closeModal();
+            });
+          });
+        }
+
+        var noShowBtn = modalCard.querySelector('[data-modal-action="room-no-show"]');
+        if (noShowBtn) {
+          noShowBtn.addEventListener('click', function() {
+            if (!reservationId) {
+              toast('No-Show Failed', 'No active reservationId on room card.', 'error');
+              return;
+            }
+            postJson('/api/core-pms/reservations/' + encodeURIComponent(reservationId) + '/status', {
+              status: 'NO_SHOW',
+              cancellationReason: 'Marked No-Show at Front Desk'
+            }).then(function(res) {
+              var rData = (res && res.data) || {};
+              if (!res || !res.ok || rData.ok === false) {
+                toast('No-Show Rejected', String(rData.message || rData.error || 'Failed to mark No-Show'), 'error');
+                return;
+              }
+              if (sourceEl) {
+                sourceEl.setAttribute('data-fo-status', 'VACANT');
+              }
+              toast('Marked No-Show', 'Reservation ' + reservationId + ' marked NO_SHOW and unit released.', 'success');
+              closeModal();
+            });
+          });
+        }
+
+        var earlyLateFeeBtn = modalCard.querySelector('[data-modal-action="room-early-late-fee"]');
+        if (earlyLateFeeBtn) {
+          earlyLateFeeBtn.addEventListener('click', function() {
+            if (!reservationId) {
+              toast('Fee Posting Failed', 'No active reservationId on room card.', 'error');
+              return;
+            }
+            var rawAmt = window.prompt('Enter Early Check-In / Late Check-Out fee amount (TRY):', '1500');
+            var amountTry = Number(rawAmt);
+            if (!rawAmt || !Number.isFinite(amountTry) || amountTry <= 0) return;
+            postJson('/api/core-pms/reservations/' + encodeURIComponent(reservationId) + '/early-late-fee', {
+              feeType: foStatus === 'VACANT' || foStatus === 'RESERVED' ? 'EARLY_CHECKIN_FEE' : 'LATE_CHECKOUT_FEE',
+              amountTry: amountTry
+            }).then(function(res) {
+              var rData = (res && res.data) || {};
+              if (!res || !res.ok || rData.ok === false) {
+                toast('Fee Posting Rejected', String(rData.message || rData.error || 'Failed to post fee'), 'error');
+                return;
+              }
+              toast('Fee Posted to Folio', amountTry.toFixed(2) + ' TRY fee posted to W1 folio.', 'success');
+            });
+          });
+        }
+
+        var reissueKeyBtn = modalCard.querySelector('[data-modal-action="room-reissue-keycard"]');
+        if (reissueKeyBtn) {
+          reissueKeyBtn.addEventListener('click', function() {
+            if (!reservationId) {
+              toast('Keycard Re-Encode Failed', 'No active reservationId on room card.', 'error');
+              return;
+            }
+            postJson('/api/core-pms/reservations/' + encodeURIComponent(reservationId) + '/reissue-keycard', {}).then(function(res) {
+              var rData = (res && res.data) || {};
+              if (!res || !res.ok || rData.ok === false) {
+                toast('Keycard Re-Encode Rejected', String(rData.message || rData.error || 'Failed to re-encode keycard'), 'error');
+                return;
+              }
+              toast(
+                'Lost Key Revoked & Re-Encoded',
+                'Revoked ' + String(rData.revokedCount || 0) + ' prior key(s); new Seq #' + String(rData.kaleKeySeqCounter || 1) + ' (' + String(rData.mifareUidHex || '') + ').',
+                'success'
+              );
+            });
           });
         }
       }
@@ -1523,6 +1652,40 @@ export function getHospitalityInteractiveClientScript(
       deltaDays: delta,
       colSpan: nextSpan
     }).then(function(res) {
+      var serverData = (res && res.data) || {};
+      if (!res || !res.ok || serverData.ok === false) {
+        // Roll back optimistic DOM span & checkout date on server rejection (e.g. 23P01 overlap or CHECKED_OUT)
+        if (parentTd) {
+          parentTd.colSpan = currentSpan;
+          parentTd.setAttribute('colspan', String(currentSpan));
+        }
+        if (barEl) {
+          barEl.colSpan = currentSpan;
+          barEl.setAttribute('colspan', String(currentSpan));
+          barEl.setAttribute('data-span-cols', String(currentSpan));
+          barEl.setAttribute('data-span-days', String(currentSpan));
+          barEl.setAttribute('data-checkout', prevCheckOut);
+        }
+        if (rowForResize) {
+          rebalanceTapeChartRowCells(rowForResize, effectiveUnitId);
+        }
+        var errMsg = String(
+          serverData.reason ||
+          serverData.message ||
+          serverData.error ||
+          ('HTTP ' + (res && res.status ? res.status : 'ERROR'))
+        );
+        toast('Stay Resize Rejected', errMsg, 'error');
+        return {
+          ok: false,
+          reservationId: resId,
+          unitId: effectiveUnitId,
+          colSpan: currentSpan,
+          checkOutDate: prevCheckOut,
+          error: errMsg
+        };
+      }
+
       var signPrefix = delta > 0 ? '+' : '';
       toast(
         'Stay Duration Adjusted',
@@ -1535,7 +1698,7 @@ export function getHospitalityInteractiveClientScript(
         unitId: effectiveUnitId,
         colSpan: nextSpan,
         checkOutDate: nextCheckOut,
-        data: res.data
+        data: serverData
       };
     });
   }

@@ -11449,7 +11449,6 @@ export class EdgeHttpRpcGateway {
         const reservationId = String(body.reservationId ?? '');
         const arrivalDate = String(body.arrivalDate ?? new Date().toISOString().slice(0, 10));
         const departureDate = String(body.departureDate ?? new Date().toISOString().slice(0, 10));
-        const hkConditionStatus = (body.hkConditionStatus as HousekeepingConditionStatus) ?? 'INSPECTED';
         const isQueueRoomHeld = Boolean(body.isQueueRoomHeld ?? false);
         const jurisdiction = (body.jurisdiction as 'EGM_POLIS' | 'JANDARMA') ?? 'EGM_POLIS';
         const facilityCode = (
@@ -11521,9 +11520,129 @@ export class EdgeHttpRpcGateway {
           birthDate: new Date(rawBirthDate),
         };
 
-        // Step 1: Check-in state transition guard
+        // Step 1: Read real physical_unit & reservation_master state from PostgreSQL (never default to VACANT/INSPECTED)
+        const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const pgTenantUuid = uuidRe.test(workflowTenantId)
+          ? workflowTenantId.toLowerCase()
+          : toDeterministicUuid('tenant', workflowTenantId);
+        const cleanUnitNo = unitId.replace(/^ROOM-/i, '').replace(/^UNIT-[A-Z0-9]+-/i, '').trim();
+
+        let pgUnit: {
+          unit_id: string;
+          unit_number: string;
+          fo_occupancy_status: string;
+          hk_condition_status: string;
+        } | null = null;
+        let pgRes: {
+          reservation_id: string;
+          pnr_code: string;
+          reservation_status: string;
+        } | null = null;
+
+        await this.poolDriver.withTenantTransaction(pgTenantUuid, async (client) => {
+          const uRes = uuidRe.test(unitId)
+            ? await client.query<{
+                unit_id: string;
+                unit_number: string;
+                fo_occupancy_status: string;
+                hk_condition_status: string;
+              }>(
+                `SELECT unit_id, unit_number, fo_occupancy_status, hk_condition_status
+                 FROM public.physical_unit
+                 WHERE tenant_id = $1::uuid AND unit_id = $2::uuid
+                 LIMIT 1`,
+                [pgTenantUuid, unitId],
+              )
+            : await client.query<{
+                unit_id: string;
+                unit_number: string;
+                fo_occupancy_status: string;
+                hk_condition_status: string;
+              }>(
+                `SELECT unit_id, unit_number, fo_occupancy_status, hk_condition_status
+                 FROM public.physical_unit
+                 WHERE tenant_id = $1::uuid AND unit_number IN ($2, $3)
+                 LIMIT 1`,
+                [pgTenantUuid, unitId, cleanUnitNo],
+              );
+          pgUnit = uRes.rows[0] ?? null;
+
+          if (reservationId.trim()) {
+            const rRes = uuidRe.test(reservationId.trim())
+              ? await client.query<{
+                  reservation_id: string;
+                  pnr_code: string;
+                  reservation_status: string;
+                }>(
+                  `SELECT reservation_id, pnr_code, reservation_status
+                   FROM public.reservation_master
+                   WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
+                   LIMIT 1`,
+                  [pgTenantUuid, reservationId.trim()],
+                )
+              : await client.query<{
+                  reservation_id: string;
+                  pnr_code: string;
+                  reservation_status: string;
+                }>(
+                  `SELECT reservation_id, pnr_code, reservation_status
+                   FROM public.reservation_master
+                   WHERE tenant_id = $1::uuid AND pnr_code = $2
+                   LIMIT 1`,
+                  [pgTenantUuid, reservationId.trim()],
+                );
+            pgRes = rRes.rows[0] ?? null;
+          }
+        });
+
+        const resolvedPgUnit = pgUnit as {
+          unit_id: string;
+          unit_number: string;
+          fo_occupancy_status: string;
+          hk_condition_status: string;
+        } | null;
+        const resolvedPgRes = pgRes as {
+          reservation_id: string;
+          pnr_code: string;
+          reservation_status: string;
+        } | null;
+
+        let unitFromState: string;
+        let hkConditionStatus: HousekeepingConditionStatus;
+
+        if (resolvedPgUnit) {
+          if (resolvedPgUnit.hk_condition_status === 'OUT_OF_ORDER') {
+            return {
+              status: 422,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                error: 'CHECKIN_GUARD_VIOLATION',
+                message: `UNIT_OUT_OF_ORDER: Unit ${resolvedPgUnit.unit_number} is OUT_OF_ORDER`,
+              },
+            };
+          }
+          unitFromState =
+            resolvedPgUnit.fo_occupancy_status === 'RESERVED'
+              ? 'VACANT'
+              : resolvedPgUnit.fo_occupancy_status;
+          hkConditionStatus = resolvedPgUnit.hk_condition_status as HousekeepingConditionStatus;
+        } else if (typeof body.hkConditionStatus === 'string' && typeof body.unitCurrentStatus === 'string') {
+          unitFromState = body.unitCurrentStatus === 'RESERVED' ? 'VACANT' : body.unitCurrentStatus;
+          hkConditionStatus = body.hkConditionStatus as HousekeepingConditionStatus;
+        } else {
+          return {
+            status: 422,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              error: 'CHECKIN_GUARD_VIOLATION',
+              message: `UNIT_READINESS_UNKNOWN: Physical unit '${unitId}' was not found in PostgreSQL`,
+            },
+          };
+        }
+
+        // Check-in state transition guard
         try {
-          assertValidTransition('physical_unit_occupancy', 'VACANT', 'OCCUPIED', {
+          assertValidTransition('physical_unit_occupancy', unitFromState, 'OCCUPIED', {
             hkConditionStatus,
             isQueueRoomHeld,
           });
@@ -11540,8 +11659,8 @@ export class EdgeHttpRpcGateway {
 
         // Step 2: KBS statutory queue payload generation
         const kbsRes = buildDualJurisdictionKbsPayload({
-          stayId: reservationId,
-          roomNumber: unitId,
+          stayId: resolvedPgRes?.reservation_id ?? reservationId,
+          roomNumber: resolvedPgUnit?.unit_number ?? unitId,
           buildingBlockId: String(body.buildingBlockId ?? 'BLOCK-A1'),
           jurisdiction,
           islemTipi: 'GIRIS_BILDIRIMI',
@@ -11549,6 +11668,63 @@ export class EdgeHttpRpcGateway {
           tesisKodu: facilityCode,
           primaryWanHealthy: !this.wanPartitionActive,
           guests: [guest],
+        });
+
+        // Step 3: Persist CHECKED_IN, OCCUPIED, and KBS outbox durably to PostgreSQL
+        const kbsTargetSystem = jurisdiction === 'EGM_POLIS' ? 'KBS_EGM' : 'KBS_JANDARMA';
+        const kbsIdempotencyKey = `KBS-GIRIS-${resolvedPgRes?.reservation_id ?? reservationId}`;
+        await this.poolDriver.withTenantTransaction(pgTenantUuid, async (client) => {
+          if (resolvedPgUnit) {
+            await client.query(
+              `UPDATE public.physical_unit
+               SET fo_occupancy_status = 'OCCUPIED'
+               WHERE tenant_id = $1::uuid AND unit_id = $2::uuid`,
+              [pgTenantUuid, resolvedPgUnit.unit_id],
+            );
+          }
+          if (resolvedPgRes) {
+            await client.query(
+              `UPDATE public.reservation_master
+               SET reservation_status = 'CHECKED_IN',
+                   assigned_unit_id = COALESCE(assigned_unit_id, $3::uuid)
+               WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid`,
+              [pgTenantUuid, resolvedPgRes.reservation_id, resolvedPgUnit?.unit_id ?? null],
+            );
+          }
+          const vknRes = await client.query<{ vkn_id: string }>(
+            `SELECT vkn_id FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
+            [pgTenantUuid],
+          );
+          await client.query(
+            `INSERT INTO public.integration_transactional_outbox (
+               outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
+               payload_jsonb, delivery_status
+             ) VALUES (
+               gen_random_uuid(), $1::uuid, $2::uuid, $3, $4, $5::jsonb, 'PENDING'
+             )
+             ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+            [
+              pgTenantUuid,
+              vknRes.rows[0]?.vkn_id ?? null,
+              kbsTargetSystem,
+              kbsIdempotencyKey,
+              JSON.stringify({
+                eventType: 'KBS_GIRIS',
+                reservationId: resolvedPgRes?.reservation_id ?? reservationId,
+                unitId: resolvedPgUnit?.unit_id ?? unitId,
+                roomNumber: resolvedPgUnit?.unit_number ?? unitId,
+                facilityCode,
+                jurisdiction,
+                guestFirstName: guest.firstName,
+                guestLastName: guest.lastName,
+                tcknOrPassport: guest.tcknOrPassport,
+                nationalityCode: guest.nationalityCode,
+                birthDateIso: guest.birthDate.toISOString(),
+                businessDate: arrivalDate,
+                xmlPayload: kbsRes.xmlPayload,
+              }),
+            ],
+          );
         });
 
         await this.outboxWorker.enqueueAsync({
@@ -11559,7 +11735,7 @@ export class EdgeHttpRpcGateway {
             reservationId,
             referenceId: reservationId,
             unitId,
-            roomNumber: unitId,
+            roomNumber: resolvedPgUnit?.unit_number ?? unitId,
             facilityCode,
             jurisdiction,
             ...(guest.nationalityCode === 'TUR'

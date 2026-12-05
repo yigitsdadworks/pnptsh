@@ -238,26 +238,32 @@ export async function ensureSisterAppBaselineTx(
   );
   const resolvedRpUuid = rpCheck.rows[0]?.rate_plan_id ?? ratePlanUuid;
 
-  await client.query(
-    `INSERT INTO public.reservation_master (
-       reservation_id, tenant_id, pnr_code, primary_profile_id, booked_category_id, assigned_unit_id,
-       rate_plan_id, package_id, channel_source_code, arrival_date, departure_date, reservation_status
-     ) VALUES (
-       $1::uuid, $2::uuid, 'PNR-DEFAULT-1', $3::uuid, $4::uuid, $5::uuid,
-       $6::uuid, $7::uuid, 'DIRECT', $8::date, ($8::date + INTERVAL '3 days')::date, 'CONFIRMED'
-     )
-     ON CONFLICT (tenant_id, pnr_code) DO NOTHING`,
-    [
-      u.resUuid,
-      u.tenantUuid,
-      u.profileUuid,
-      resolvedCatUuid,
-      resolvedUnitUuid,
-      resolvedRpUuid,
-      resolvedPkgUuid,
-      businessDate,
-    ],
+  const existingResCheck = await client.query<{ reservation_id: string }>(
+    `SELECT reservation_id::text FROM public.reservation_master WHERE tenant_id = $1::uuid LIMIT 1`,
+    [u.tenantUuid],
   );
+  if (!existingResCheck.rows[0]?.reservation_id) {
+    await client.query(
+      `INSERT INTO public.reservation_master (
+         reservation_id, tenant_id, pnr_code, primary_profile_id, booked_category_id, assigned_unit_id,
+         rate_plan_id, package_id, channel_source_code, arrival_date, departure_date, reservation_status
+       ) VALUES (
+         $1::uuid, $2::uuid, 'PNR-DEFAULT-1', $3::uuid, $4::uuid, $5::uuid,
+         $6::uuid, $7::uuid, 'DIRECT', $8::date, ($8::date + INTERVAL '3 days')::date, 'CONFIRMED'
+       )
+       ON CONFLICT (tenant_id, pnr_code) DO NOTHING`,
+      [
+        u.resUuid,
+        u.tenantUuid,
+        u.profileUuid,
+        resolvedCatUuid,
+        resolvedUnitUuid,
+        resolvedRpUuid,
+        resolvedPkgUuid,
+        businessDate,
+      ],
+    );
+  }
   const resCheck = await client.query<{ reservation_id: string }>(
     `SELECT reservation_id::text FROM public.reservation_master WHERE tenant_id = $1::uuid LIMIT 1`,
     [u.tenantUuid],

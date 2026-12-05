@@ -290,34 +290,35 @@ export class ExternalIntegrationHubRepository {
         departure_date: string;
         agreed_total_try: string;
         days_until: number;
+        rate_plan_id: string | null;
+        policy_code: string | null;
+        free_cancel_days_before: number | null;
+        late_cancel_penalty_type: string | null;
+        late_cancel_penalty_val: string | null;
       }>(
         `SELECT r.reservation_id, r.pnr_code,
                 TO_CHAR(r.arrival_date, 'YYYY-MM-DD') AS arrival_date,
                 TO_CHAR(r.departure_date, 'YYYY-MM-DD') AS departure_date,
                 COALESCE(r.agreed_total_try, 0)::numeric(18,2)::text AS agreed_total_try,
-                (r.arrival_date - COALESCE(c.current_business_date, CURRENT_DATE))::int AS days_until
+                (r.arrival_date - COALESCE(c.current_business_date, CURRENT_DATE))::int AS days_until,
+                r.rate_plan_id,
+                pol.policy_code,
+                pol.free_cancel_days_before,
+                pol.late_cancel_penalty_type,
+                pol.late_cancel_penalty_val::text AS late_cancel_penalty_val
          FROM public.reservation_master r
          LEFT JOIN public.resort_tenant_campus c ON c.tenant_id = r.tenant_id
+         LEFT JOIN public.rms_rate_plan rp
+           ON rp.rate_plan_id = r.rate_plan_id AND rp.tenant_id = r.tenant_id
+         LEFT JOIN public.cancellation_deposit_policy pol
+           ON pol.policy_id = rp.cancel_policy_id AND pol.tenant_id = r.tenant_id
          WHERE r.tenant_id = $1::uuid AND r.reservation_id = $2::uuid`,
         [tenantUuid, reservationId],
       );
       const r = rRes.rows[0];
       if (!r) throw new Error(`RESERVATION_NOT_FOUND: ${reservationId}`);
 
-      const polRes = await client.query<{
-        policy_code: string;
-        free_cancel_days_before: number;
-        late_cancel_penalty_type: string;
-        late_cancel_penalty_val: string;
-      }>(
-        `SELECT policy_code, free_cancel_days_before, late_cancel_penalty_type, late_cancel_penalty_val::text
-         FROM public.cancellation_deposit_policy
-         WHERE tenant_id = $1::uuid
-         ORDER BY free_cancel_days_before DESC LIMIT 1`,
-        [tenantUuid],
-      );
-      const pol = polRes.rows[0];
-      if (!pol) {
+      if (!r.policy_code || r.free_cancel_days_before === null || !r.late_cancel_penalty_type) {
         return {
           reservationId: r.reservation_id,
           pnrCode: r.pnr_code,
@@ -325,9 +326,18 @@ export class ExternalIntegrationHubRepository {
           policyCode: null,
           isFreeCancel: true,
           computedPenaltyTry: '0.00',
-          reasonSummary: 'No cancellation policy configured; 0.00 TRY penalty.',
+          reasonSummary: r.rate_plan_id
+            ? 'Bound rate plan has no cancellation policy configured; 0.00 TRY penalty.'
+            : 'No rate plan / cancellation policy bound to reservation; 0.00 TRY penalty.',
         };
       }
+
+      const pol = {
+        policy_code: r.policy_code,
+        free_cancel_days_before: r.free_cancel_days_before,
+        late_cancel_penalty_type: r.late_cancel_penalty_type,
+        late_cancel_penalty_val: r.late_cancel_penalty_val ?? '0',
+      };
 
       if (r.days_until >= pol.free_cancel_days_before) {
         return {
