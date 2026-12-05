@@ -1425,6 +1425,20 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
     };
   }
 
+  const parseVerifyFlag = (flagName: string): boolean => {
+    if (argv.includes(flagName)) return true;
+    const eqVal = extractCliFlagValue(argv, flagName);
+    if (eqVal !== undefined) {
+      return eqVal.toLowerCase() === 'true';
+    }
+    return false;
+  };
+
+  const verifyOtb = parseVerifyFlag('--verify-otb');
+  const verifyKale = parseVerifyFlag('--verify-kale');
+  const verifyGmp3 = parseVerifyFlag('--verify-gmp3');
+  const verifyLogoKbs = parseVerifyFlag('--verify-logo-kbs');
+
   const payload: ElektraCutoverExternalInputFile = {
     crosswalk: {
       rooms:
@@ -1444,6 +1458,10 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
       logoAccounts: legacyRaw.logoAccounts ?? [],
     },
     dailyComparisons,
+    roomCountInHouseAndOtbParity: verifyOtb,
+    physicalKaleJoinCardTestPass: verifyKale,
+    gmp3TestReceiptPass: verifyGmp3,
+    logoKbsHeartbeatPass: verifyLogoKbs,
   };
 
   const baseResult = executeParsedCutoverPayload(payload, 'POSTGRES_LIVE');
@@ -1483,14 +1501,10 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
         elektraWebClosingBalance: openingBalance,
         panopteshOpeningBalance,
       },
-      roomCountInHouseAndOtbParity:
-        payload.roomCountInHouseAndOtbParity ?? argv.includes('--verify-otb'),
-      physicalKaleJoinCardTestPass:
-        payload.physicalKaleJoinCardTestPass ?? argv.includes('--verify-kale'),
-      gmp3TestReceiptPass:
-        payload.gmp3TestReceiptPass ?? argv.includes('--verify-gmp3'),
-      logoKbsHeartbeatPass:
-        payload.logoKbsHeartbeatPass ?? argv.includes('--verify-logo-kbs'),
+      roomCountInHouseAndOtbParity: verifyOtb,
+      physicalKaleJoinCardTestPass: verifyKale,
+      gmp3TestReceiptPass: verifyGmp3,
+      logoKbsHeartbeatPass: verifyLogoKbs,
     },
   );
 

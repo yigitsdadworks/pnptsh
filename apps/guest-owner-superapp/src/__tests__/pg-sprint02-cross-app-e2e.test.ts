@@ -208,7 +208,7 @@ describe('Sprint 02 — Cross-App Live HTTP + PostgreSQL 17.11 Folio Integrity E
             gvk_stopaj_rate_pct, gvk_stopaj_amount_try, net_bank_payout_try)
          VALUES ($1::uuid, $2::uuid, $3::uuid, 2026, TRUE,
                  'KDVK_17_4D_EXEMPT_STOPAJ_ONLY', 10000.00, 0.00, 0.00,
-                 0.00, 8000.00, 0.00, 20.00, 2000.00, 8000.00)`,
+                 0.00, 10000.00, 0.00, 20.00, 2000.00, 8000.00)`,
         [tenantUuid, tsContractId, ownerProfileId],
       );
     });

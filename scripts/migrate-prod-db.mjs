@@ -239,6 +239,24 @@ export function buildForwardOnlyMigrationPlan() {
         ),
       ],
     },
+    {
+      migrationId: '026_wave2_sprint02_batch_invoice_window_tracking_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/023_wave2_sprint02_batch_invoice_window_tracking.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '027_wave2_sprint03_superapp_payments_and_timeshare_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/024_wave2_sprint03_superapp_payments_and_timeshare.sql'),
+          'utf8',
+        ),
+      ],
+    },
   ];
 
   return migrations.map((step) => {

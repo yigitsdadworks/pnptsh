@@ -477,6 +477,23 @@ export async function rebuildTestDatabase(executor) {
 }
 
 /**
+ * Reads all forward-only SQL migration files (`packages/db/sql/002..024+`) in ascending numeric order
+ * so freshly rebuilt test databases are 100% schema-identical to `scripts/migrate-prod-db.mjs`.
+ * @returns {{ filename: string, sql: string }[]}
+ */
+export function buildForwardOnlySqlMigrationFiles() {
+  const sqlDir = path.resolve(__dirname, '../packages/db/sql');
+  const files = fs
+    .readdirSync(sqlDir)
+    .filter((f) => /^\d{3}_.*\.sql$/.test(f))
+    .sort();
+  return files.map((filename) => ({
+    filename,
+    sql: fs.readFileSync(path.join(sqlDir, filename), 'utf8'),
+  }));
+}
+
+/**
  * Physically provisions `panoptesh_test` on live PostgreSQL 17.11 (`127.0.0.1:5432`):
  * 1. Verifies `dbName === 'panoptesh_test'` via `verifyCurrentDatabase`.
  * 2. Ensures database `panoptesh_test` exists in `pg_database`.
@@ -486,6 +503,7 @@ export async function rebuildTestDatabase(executor) {
  * 6. Pass 2: Creates `durable_saga_state`, all `152+` indexes, and all `406+` foreign keys.
  * 7. Post-Pass: Applies all canonical PostgreSQL DDL constraints, roles, GiST exclusions,
  *    FORCE ROW LEVEL SECURITY policies, append-only ledger triggers, and 31 `ai_ro_*` views.
+ * 8. Forward-Only SQL Migrations: Applies `packages/db/sql/002..024+` in strict numeric order.
  *
  * @param {{ dbName?: string, host?: string, port?: number }} [options]
  */
@@ -534,10 +552,12 @@ export async function provisionLivePostgresTestDb(options = {}) {
   verifyCurrentDatabase(liveCurrentDb);
 
   // 3. Build Pre-Pass Enum + Pass 1 Base Tables + Pass 2 Indexes & FKs + Post-Pass Canonical Constraints
+  //    + Forward-Only SQL Migrations (`packages/db/sql/002..024+`)
   const enumsDdl = buildEnumsDdlFromPrismaSchema();
   const baseTableDdls = buildBaseTablesDdlFromPrismaSchema();
   const pass2IndexAndFkDdls = buildIndexesAndForeignKeysDdlFromPrismaSchema();
   const constraintStatements = buildCanonicalConstraintsSql();
+  const sqlMigrationFiles = buildForwardOnlySqlMigrationFiles();
 
   const fullSqlBatch = [
     'SET client_min_messages TO WARNING;',
@@ -550,6 +570,7 @@ export async function provisionLivePostgresTestDb(options = {}) {
     ...baseTableDdls,
     ...pass2IndexAndFkDdls,
     ...constraintStatements,
+    ...sqlMigrationFiles.map((m) => `-- Migration: ${m.filename}\n${m.sql}`),
   ].join('\n\n');
 
   execFileSync(
@@ -599,6 +620,7 @@ export async function provisionLivePostgresTestDb(options = {}) {
     uniqueConstraintsCount: Number(uniquesStr),
     gistExclusionsCount: Number(gistStr),
     statementsCount: constraintStatements.length,
+    sqlMigrationsAppliedCount: sqlMigrationFiles.length,
   };
 }
 

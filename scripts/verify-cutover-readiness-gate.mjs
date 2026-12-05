@@ -108,12 +108,12 @@ recordGate(
 );
 
 // ---------------------------------------------------------------------------
-// Gate 2: All SQL Migrations 002..022 Present & Registered
+// Gate 2: All SQL Migrations 002..024 Present & Registered
 // ---------------------------------------------------------------------------
 const sqlDir = path.join(REPO_ROOT, 'packages/db/sql');
 const sqlFiles = fs.readdirSync(sqlDir).filter((f) => f.endsWith('.sql')).sort();
 const expectedPrefixes = [];
-for (let i = 2; i <= 22; i++) {
+for (let i = 2; i <= 24; i++) {
   expectedPrefixes.push(String(i).padStart(3, '0') + '_');
 }
 const missingPrefixes = expectedPrefixes.filter(
@@ -122,9 +122,9 @@ const missingPrefixes = expectedPrefixes.filter(
 const migrationPlan = buildForwardOnlyMigrationPlan();
 recordGate(
   'CUTOVER-05',
-  missingPrefixes.length === 0 && migrationPlan.length >= 25,
-  missingPrefixes.length === 0 && migrationPlan.length >= 25
-    ? `All SQL migrations 002..022 present (${sqlFiles.length} files) and ${migrationPlan.length} steps registered in migrate-prod-db.mjs.`
+  missingPrefixes.length === 0 && migrationPlan.length >= 27,
+  missingPrefixes.length === 0 && migrationPlan.length >= 27
+    ? `All SQL migrations 002..024 present (${sqlFiles.length} files) and ${migrationPlan.length} steps registered in migrate-prod-db.mjs.`
     : `Missing SQL prefixes: [${missingPrefixes.join(', ')}], plan length: ${migrationPlan.length}`,
 );
 
