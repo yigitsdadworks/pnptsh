@@ -3447,6 +3447,30 @@ export function getHospitalityInteractiveClientScript(
       return;
     }
 
+    // 2b. SuperApp Lost Phone / Revoke Digital Key (:4103)
+    var revokeKeyBtn = target.closest('[data-testid="revoke-digital-key-btn"], [data-action="superapp-revoke-digital-key"]');
+    if (revokeKeyBtn) {
+      ev.preventDefault();
+      var rkds = revokeKeyBtn.dataset || {};
+      postJson('/api/superapp/digital-key/revoke', {
+        reservationId: rkds.reservationId || '',
+        reason: 'LOST_PHONE_GUEST_REPORTED'
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          toast('Key Revocation Failed', (rData && (rData.message || rData.error)) || 'Could not revoke digital key.', 'error');
+          return;
+        }
+        var statusPill = document.querySelector('[data-testid="ble-status-pill"], #ble-key-status-pill');
+        if (statusPill) {
+          statusPill.textContent = 'KEY REVOKED — Front Desk Notified';
+        }
+        revokeKeyBtn.textContent = 'Key Revoked — Front Desk Notified';
+        toast('Digital Key Revoked', 'Revoked ' + (rData.revokedCount || 0) + ' active key(s) and logged a Front Desk reissue ticket.', 'success');
+      });
+      return;
+    }
+
     // 4. SuperApp Express Checkout (:4103)
     var checkoutBtn = target.closest('[data-testid="express-checkout-btn"], [data-action="superapp-express-checkout"], .btn-express-checkout');
     if (checkoutBtn) {
@@ -3454,35 +3478,73 @@ export function getHospitalityInteractiveClientScript(
       var cds = checkoutBtn.dataset || {};
       var tokenEl = document.querySelector('#express-checkout-payment-token');
       var methodEl = document.querySelector('#express-checkout-payment-method');
-      postJson('/api/superapp/express-checkout', {
-        reservationId: cds.reservationId || '',
-        roomNumber: cds.roomNumber || 'Unassigned',
-        guestName: cds.guestName || 'Guest',
-        paymentMethod: (methodEl && methodEl.value) || cds.paymentMethod || 'SAVED_VCC_TOKEN',
-        paymentToken: cds.paymentToken || (tokenEl && tokenEl.value) || '',
-        requestEArsivInvoice: true
-      }).then(function(res) {
-        var rData = (res && res.data) || {};
-        if (!res || !res.ok || rData.ok === false) {
-          toast('Express Checkout Failed', (rData && (rData.message || rData.error)) || 'Valid PCI vault token required.', 'error');
-          return;
-        }
-        var remBal = (rData.data && rData.data.remainingFolioBalanceTry) || rData.remainingFolioBalanceTry || '0.00';
-        var docNo = (rData.data && rData.data.eArchiveDocNo) || rData.eArchiveDocNo || (rData.checkout && rData.checkout.eArchiveDocNo) || 'GIB-EARSHIV';
-        var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');
-        if (balanceBadge) {
-          balanceBadge.textContent = 'Balance: ' + remBal + ' TRY (PAID — e-Arşiv #' + docNo + ')';
-          balanceBadge.style.background = '#EBF5F0';
-          balanceBadge.style.color = '#1E4D45';
-          balanceBadge.style.borderColor = '#1E4D45';
-        }
-        var totalValueEl = document.querySelector('[data-testid="folio-total-value"]');
-        if (totalValueEl) {
-          totalValueEl.textContent = remBal + ' TRY';
-        }
-        checkoutBtn.textContent = 'Express Checkout & e-Arşiv Confirmed (' + remBal + ' TRY)';
-        toast('Express Checkout Completed — e-Arşiv Invoice Ready', 'Folio balance settled (Balance: ' + remBal + ' TRY — e-Arşiv #' + docNo + ').', 'success');
-      });
+      var panEl = document.querySelector('#express-checkout-card-pan');
+      var expEl = document.querySelector('#express-checkout-card-expiry');
+      var cvvEl = document.querySelector('#express-checkout-card-cvv');
+      var ibanEl = document.querySelector('#express-checkout-iban-ref');
+      var selectedMethod = (methodEl && methodEl.value) || cds.paymentMethod || '3DS_CREDIT_CARD';
+      var rawPan = panEl && panEl.value ? String(panEl.value).replace(/[\s-]/g, '') : '';
+      var rawIban = ibanEl && ibanEl.value ? String(ibanEl.value).trim() : '';
+
+      var submitCheckout = function(resolvedToken) {
+        return postJson('/api/superapp/express-checkout', {
+          reservationId: cds.reservationId || '',
+          roomNumber: cds.roomNumber || 'Unassigned',
+          guestName: cds.guestName || 'Guest',
+          paymentMethod: selectedMethod,
+          paymentToken: resolvedToken || cds.paymentToken || (tokenEl && tokenEl.value) || '',
+          ibanReference: rawIban || undefined,
+          requestEArsivInvoice: true
+        }).then(function(res) {
+          var rData = (res && res.data) || {};
+          if (!res || !res.ok || rData.ok === false) {
+            toast('Express Checkout Failed', (rData && (rData.message || rData.error)) || 'Payment settlement failed.', 'error');
+            return;
+          }
+          var remBal = (rData.data && rData.data.remainingFolioBalanceTry) || rData.remainingFolioBalanceTry || '0.00';
+          var docNo = (rData.data && rData.data.eArchiveDocNo) || rData.eArchiveDocNo || (rData.checkout && rData.checkout.eArchiveDocNo) || 'GIB-EARSHIV';
+          var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');
+          if (balanceBadge) {
+            balanceBadge.textContent = 'Balance: ' + remBal + ' TRY (PAID — e-Arşiv #' + docNo + ')';
+            balanceBadge.style.background = '#EBF5F0';
+            balanceBadge.style.color = '#1E4D45';
+            balanceBadge.style.borderColor = '#1E4D45';
+          }
+          var totalValueEl = document.querySelector('[data-testid="folio-total-value"]');
+          if (totalValueEl) {
+            totalValueEl.textContent = remBal + ' TRY';
+          }
+          checkoutBtn.textContent = 'Express Checkout & e-Arşiv Confirmed (' + remBal + ' TRY)';
+          toast('Express Checkout Completed — e-Arşiv Invoice Ready', 'Folio balance settled (Balance: ' + remBal + ' TRY — e-Arşiv #' + docNo + ').', 'success');
+        });
+      };
+
+      if (selectedMethod === 'EFT_IBAN_REF') {
+        submitCheckout(rawIban || (tokenEl && tokenEl.value) || '');
+      } else if (rawPan.length >= 13) {
+        var expParts = (expEl && expEl.value ? String(expEl.value) : '12/28').split('/');
+        var expMonth = parseInt(expParts[0] || '12', 10) || 12;
+        var expYearRaw = parseInt(expParts[1] || '2028', 10) || 2028;
+        var expYear = expYearRaw < 100 ? 2000 + expYearRaw : expYearRaw;
+        postJson('/api/superapp/payments/tokenize', {
+          pan: rawPan,
+          expiryMonth: expMonth,
+          expiryYear: expYear,
+          cvv: (cvvEl && cvvEl.value) ? String(cvvEl.value).trim() : undefined
+        }).then(function(tokRes) {
+          var tData = (tokRes && tokRes.data) || {};
+          if (!tokRes || !tokRes.ok || !tData.token) {
+            toast('Card Tokenization Failed', (tData && (tData.message || tData.error)) || 'Unable to tokenize card in PCI Vault.', 'error');
+            return;
+          }
+          if (tokenEl) tokenEl.value = tData.token;
+          if (panEl) panEl.value = '';
+          if (cvvEl) cvvEl.value = '';
+          return submitCheckout(tData.token);
+        });
+      } else {
+        submitCheckout('');
+      }
       return;
     }
 

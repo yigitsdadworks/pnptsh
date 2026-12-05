@@ -110,8 +110,13 @@ export interface LiveMobileCheckInRecord {
   readonly reservationId: string;
   readonly guestName: string;
   readonly unitNumber: string;
-  readonly bleKeyTokenId: string | null;
-  status: 'PENDING_FRONT_DESK_ENCODER' | 'CHECKED_IN_BLE_ISSUED' | 'CHECKED_OUT_EXPRESS';
+  bleKeyTokenId: string | null;
+  status:
+    | 'PRE_CHECKED_IN_AWAITING_ROOM'
+    | 'PENDING_FRONT_DESK_ENCODER'
+    | 'CHECKED_IN_BLE_ISSUED'
+    | 'KEY_REVOKED'
+    | 'CHECKED_OUT_EXPRESS';
   readonly checkInTimeIso?: string | undefined;
   checkOutTimeIso?: string | undefined;
 }
@@ -694,6 +699,16 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                 >
                   <span>Tap to Unlock {effectiveRoom}</span>
                 </button>
+                <button
+                  type="button"
+                  data-testid="revoke-digital-key-btn"
+                  data-action="superapp-revoke-digital-key"
+                  data-reservation-id={effectiveReservationId}
+                  data-room={effectiveRoom}
+                  style="padding:7px 12px;font-size:12px;font-weight:500;color:#FDE8E8;background:rgba(185,28,28,0.28);border:1px solid rgba(252,165,165,0.4);border-radius:8px;cursor:pointer;"
+                >
+                  Report Lost Phone / Revoke Key
+                </button>
                 <div style="display:flex;flex-wrap:wrap;gap:8px;">
                   <a
                     href="/thermal-spa"
@@ -830,6 +845,16 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                   onClick={onUnlockKaleKilit}
                 >
                   <span>Tap to Unlock {effectiveRoom}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="revoke-digital-key-btn"
+                  data-action="superapp-revoke-digital-key"
+                  data-reservation-id={effectiveReservationId}
+                  data-room={effectiveRoom}
+                  style="padding:7px 12px;font-size:12px;font-weight:500;color:#FDE8E8;background:rgba(185,28,28,0.28);border:1px solid rgba(252,165,165,0.4);border-radius:8px;cursor:pointer;"
+                >
+                  Report Lost Phone / Revoke Key
                 </button>
               </section>
             )}
@@ -1077,18 +1102,58 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     data-testid="express-checkout-payment-method"
                     style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;"
                   >
+                    <option value="3DS_CREDIT_CARD">3D-Secure Credit Card</option>
                     <option value="SAVED_VCC_TOKEN">Saved Card on File</option>
-                    <option value="CARD_3DS_TOKEN">3D-Secure Card</option>
+                    <option value="APPLE_GOOGLE_PAY">Apple Pay / Google Pay</option>
                     <option value="EFT_IBAN_REF">Bank Transfer / IBAN</option>
                   </select>
                   <input
+                    id="express-checkout-card-pan"
+                    name="cardPan"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="cc-number"
+                    data-testid="express-checkout-card-pan"
+                    value=""
+                    placeholder="Card Number (PCI Vault Tokenized)"
+                    style="flex:1.4;min-width:190px;padding:0.45rem 0.65rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
+                  />
+                  <input
+                    id="express-checkout-card-expiry"
+                    name="cardExpiry"
+                    type="text"
+                    autoComplete="cc-exp"
+                    data-testid="express-checkout-card-expiry"
+                    value=""
+                    placeholder="MM/YY"
+                    style="width:76px;padding:0.45rem 0.55rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
+                  />
+                  <input
+                    id="express-checkout-card-cvv"
+                    name="cardCvv"
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="cc-csc"
+                    data-testid="express-checkout-card-cvv"
+                    value=""
+                    placeholder="CVV"
+                    style="width:68px;padding:0.45rem 0.55rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
+                  />
+                  <input
+                    id="express-checkout-iban-ref"
+                    name="ibanReference"
+                    type="text"
+                    data-testid="express-checkout-iban-ref"
+                    value=""
+                    placeholder="IBAN / EFT Reference (for Bank Transfer)"
+                    style="flex:1;min-width:190px;padding:0.45rem 0.65rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
+                  />
+                  <input
                     id="express-checkout-payment-token"
                     name="paymentToken"
-                    type="text"
+                    type="hidden"
                     data-testid="express-checkout-payment-token"
                     value=""
-                    placeholder="Enter PCI Vault Payment Token"
-                    style="flex:1;min-width:220px;padding:0.45rem 0.65rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
                   />
                 </div>
                 <div class="key-badges-row">
