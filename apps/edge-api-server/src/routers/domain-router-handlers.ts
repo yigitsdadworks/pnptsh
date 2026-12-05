@@ -62,6 +62,7 @@ import {
   CoreFolioAndNightAuditRepository,
   RmsRateCalendarRepository,
   OtaChannelManagerRepository,
+  depleteFefoBySkuAtomicTx,
   getSharedPostgresPoolDriver,
   toDeterministicUuid,
   isPgConnectivityError,
@@ -3379,111 +3380,209 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     },
 
     depleteFefoLot: async (input, ctx) => {
-      const requestedSku = (input['skuCode'] as string) ?? '';
-      const requestedLotId = input['lotId'] as string | undefined;
-      const depleteQty = Math.max(1, Number(input['quantityToDeplete'] ?? input['quantity'] ?? 5));
+      const requestedSkuId =
+        typeof input['skuId'] === 'string' && input['skuId'].trim()
+          ? input['skuId'].trim()
+          : undefined;
+      const requestedSkuCode =
+        typeof input['skuCode'] === 'string' && input['skuCode'].trim()
+          ? input['skuCode'].trim()
+          : '';
+      const requestedLotId =
+        typeof input['lotId'] === 'string' && input['lotId'].trim()
+          ? input['lotId'].trim()
+          : undefined;
+      if (!requestedSkuId && !requestedSkuCode) {
+        throw new Error(
+          'MISSING_SKU_IDENTIFIER: depleteFefoLot requires skuId (UUID) or skuCode — refusing to deplete an arbitrary lot.',
+        );
+      }
+      const rawQty = Number(input['quantityToDeplete'] ?? input['quantity'] ?? 0);
+      if (!Number.isFinite(rawQty) || rawQty <= 0) {
+        throw new Error('INVALID_DEPLETION_QUANTITY: quantityToDeplete must be a positive number.');
+      }
+      const depleteQtyStr = rawQty.toFixed(4);
       const tenantId = resolveTenantId(ctx, input);
       const tenantUuid = toDeterministicUuid('tenant', tenantId);
-
-      const db = getStatefulResortDatabase(tenantId);
-      const lots = Array.from(db.wmsStockLots.values());
-      lots.sort((a, b) => String(a.expiryDate).localeCompare(String(b.expiryDate)));
-
-      const targetLot =
-        (requestedLotId ? db.wmsStockLots.get(requestedLotId) : undefined) ??
-        lots.find((l) => l.skuCode === requestedSku && Number(l.remainingQtyString) > 0) ??
-        lots.find((l) => Number(l.remainingQtyString) > 0);
-
-      const lotId = targetLot?.lotId ?? requestedLotId ?? 'LOT-DAIRY-401';
-      const skuCode = targetLot?.skuCode ?? requestedSku;
-      const previousQty = targetLot ? Number(targetLot.remainingQtyString) : 45;
-      const actualDepleted = Math.min(previousQty, depleteQty);
-      const remainingQty = Math.max(0, previousQty - actualDepleted);
-
-      if (targetLot) {
-        targetLot.remainingQtyString = remainingQty.toFixed(2);
-      }
-
       const synchronizer = getTenantRouterState(tenantId);
+      const businessDate = synchronizer.businessDate || new Date().toISOString().slice(0, 10);
+
+      const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const pgResult = await getSharedPostgresPoolDriver().withTenantTransaction(tenantUuid, async (client) => {
+        let resolvedSkuId = requestedSkuId && uuidRe.test(requestedSkuId) ? requestedSkuId : undefined;
+        let resolvedSkuCode = requestedSkuCode;
+        if (!resolvedSkuId && requestedSkuCode) {
+          const skuRes = await client.query<{ sku_id: string; sku_code: string }>(
+            `SELECT sku_id::text, sku_code
+               FROM public.wms_sku_master
+              WHERE tenant_id = $1::uuid AND UPPER(sku_code) = UPPER($2)
+              LIMIT 1`,
+            [tenantUuid, requestedSkuCode],
+          );
+          resolvedSkuId = skuRes.rows[0]?.sku_id;
+          resolvedSkuCode = skuRes.rows[0]?.sku_code ?? requestedSkuCode;
+        } else if (resolvedSkuId && !resolvedSkuCode) {
+          const skuRes = await client.query<{ sku_code: string }>(
+            `SELECT sku_code
+               FROM public.wms_sku_master
+              WHERE tenant_id = $1::uuid AND sku_id = $2::uuid
+              LIMIT 1`,
+            [tenantUuid, resolvedSkuId],
+          );
+          resolvedSkuCode = skuRes.rows[0]?.sku_code ?? resolvedSkuId;
+        }
+
+        if (!resolvedSkuId) {
+          throw new Error(
+            `WMS_SKU_NOT_FOUND: No public.wms_sku_master row found for skuId=${requestedSkuId ?? ''} skuCode=${requestedSkuCode}`,
+          );
+        }
+
+        if (requestedLotId && uuidRe.test(requestedLotId)) {
+          // Strict per-lot + per-SKU depletion with FOR UPDATE lock
+          const lotLock = await client.query<{
+            lot_id: string;
+            seller_vkn_id: string | null;
+            sku_id: string;
+            expiry_date_skt: string;
+            qty_on_hand_stock_uom: string;
+            lot_purchase_unit_cost: string;
+          }>(
+            `SELECT lot_id::text, seller_vkn_id::text, sku_id::text, expiry_date_skt::text,
+                    qty_on_hand_stock_uom::text, lot_purchase_unit_cost::text
+               FROM public.wms_depot_physical_lot
+              WHERE tenant_id = $1::uuid
+                AND sku_id = $2::uuid
+                AND lot_id = $3::uuid
+                AND qty_on_hand_stock_uom > 0
+              FOR UPDATE`,
+            [tenantUuid, resolvedSkuId, requestedLotId],
+          );
+          const row = lotLock.rows[0];
+          if (!row) {
+            throw new Error(
+              `FEFO_LOT_SKU_MISMATCH_OR_EMPTY: Lot ${requestedLotId} does not exist for SKU ${resolvedSkuId} or has 0 stock.`,
+            );
+          }
+          const prevQty = Number(row.qty_on_hand_stock_uom);
+          const actualDepleted = Math.min(prevQty, rawQty);
+          const nextQty = Math.max(0, prevQty - actualDepleted);
+          await client.query(
+            `UPDATE public.wms_depot_physical_lot
+                SET qty_on_hand_stock_uom = $3::numeric(18,4)
+              WHERE tenant_id = $1::uuid
+                AND lot_id = $2::uuid
+                AND sku_id = $4::uuid`,
+            [tenantUuid, row.lot_id, nextQty.toFixed(4), resolvedSkuId],
+          );
+          const movementId = randomUUID();
+          await client.query(
+            `INSERT INTO public.wms_stock_movement_ledger (
+               movement_id, tenant_id, seller_vkn_id, lot_id, sku_id, movement_type,
+               qty_delta_stock_uom, weighted_avg_unit_cost, actual_consumption_qty, theoretical_recipe_qty, business_date
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'RECIPE_ISSUE',
+               $6::numeric(18,4), $7::numeric(18,4), $8::numeric(18,4), $8::numeric(18,4), $9::date
+             )`,
+            [
+              movementId,
+              tenantUuid,
+              row.seller_vkn_id,
+              row.lot_id,
+              resolvedSkuId,
+              (-actualDepleted).toFixed(4),
+              row.lot_purchase_unit_cost,
+              actualDepleted.toFixed(4),
+              businessDate,
+            ],
+          );
+          return {
+            lotId: row.lot_id,
+            skuId: resolvedSkuId,
+            skuCode: resolvedSkuCode,
+            previousQty: prevQty,
+            depletedQty: actualDepleted,
+            remainingQty: nextQty,
+            expiryDate: row.expiry_date_skt,
+            depletedLots: [
+              {
+                lotId: row.lot_id,
+                skuId: resolvedSkuId,
+                expiryDateSkt: row.expiry_date_skt,
+                depletedQty: actualDepleted.toFixed(4),
+                remainingQty: nextQty.toFixed(4),
+                movementId,
+              },
+            ],
+          };
+        } else {
+          // Strict FEFO depletion across lots filtered by WHERE tenant_id = $1::uuid AND sku_id = $2::uuid
+          const fefo = await depleteFefoBySkuAtomicTx(client, tenantUuid, resolvedSkuId, depleteQtyStr, {
+            movementType: 'RECIPE_ISSUE',
+            businessDate,
+          });
+          if (fefo.depletedLots.length === 0) {
+            throw new Error(
+              `INSUFFICIENT_FEFO_LOT_STOCK: No available lots for SKU ${resolvedSkuCode} (${resolvedSkuId})`,
+            );
+          }
+          const primaryLot = fefo.depletedLots[0]!;
+          const totalDepleted = Number(fefo.totalDepletedQty);
+          const totalRemainingPrimary = Number(primaryLot.remainingQty);
+          return {
+            lotId: primaryLot.lotId,
+            skuId: resolvedSkuId,
+            skuCode: resolvedSkuCode,
+            previousQty: Number((totalRemainingPrimary + Number(primaryLot.depletedQty)).toFixed(4)),
+            depletedQty: totalDepleted,
+            remainingQty: totalRemainingPrimary,
+            expiryDate: primaryLot.expiryDateSkt,
+            depletedLots: fefo.depletedLots.map((dl) => ({
+              lotId: dl.lotId,
+              skuId: dl.skuId,
+              expiryDateSkt: dl.expiryDateSkt,
+              depletedQty: dl.depletedQty,
+              remainingQty: dl.remainingQty,
+              movementId: dl.movementId,
+            })),
+          };
+        }
+      });
+
       const syncState = synchronizer as unknown as Record<string, unknown>;
       const liveLots = (syncState['liveWmsStockLots'] as Array<Record<string, unknown>> | undefined) ?? [];
       liveLots.push({
-        lotId,
-        skuCode,
-        previousQuantityOnHand: previousQty,
-        depletedQuantity: actualDepleted,
-        remainingQuantityOnHand: remainingQty,
-        expiryDate: targetLot?.expiryDate ?? new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+        lotId: pgResult.lotId,
+        skuId: pgResult.skuId,
+        skuCode: pgResult.skuCode,
+        previousQuantityOnHand: pgResult.previousQty,
+        depletedQuantity: pgResult.depletedQty,
+        remainingQuantityOnHand: pgResult.remainingQty,
+        expiryDate: pgResult.expiryDate,
         fefoOrderEnforced: true,
         depletedAt: new Date().toISOString(),
       });
       syncState['liveWmsStockLots'] = liveLots;
 
-      try {
-        await getSharedPostgresPoolDriver().withTenantTransaction(tenantUuid, async (client) => {
-          const existingLot = await client.query<{
-            lot_id: string;
-            seller_vkn_id: string;
-            sku_id: string;
-            lot_purchase_unit_cost: string;
-          }>(
-            `SELECT lot_id::text, seller_vkn_id::text, sku_id::text, lot_purchase_unit_cost::text
-             FROM public.wms_depot_physical_lot
-             WHERE tenant_id = $1::uuid
-             ORDER BY expiry_date_skt ASC
-             LIMIT 1`,
-            [tenantUuid],
-          );
-          const row = existingLot.rows[0];
-          if (row) {
-            await client.query(
-              `UPDATE public.wms_depot_physical_lot
-               SET qty_on_hand_stock_uom = $2::numeric(18,4)
-               WHERE lot_id = $1::uuid`,
-              [row.lot_id, remainingQty.toFixed(4)],
-            );
-            const movementUuid = randomUUID();
-            await client.query(
-              `INSERT INTO public.wms_stock_movement_ledger (
-                 movement_id, tenant_id, seller_vkn_id, lot_id, sku_id, movement_type,
-                 qty_delta_stock_uom, weighted_avg_unit_cost, business_date
-               ) VALUES (
-                 $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'RECIPE_ISSUE',
-                 $6::numeric(18,4), $7::numeric(18,4), $8::date
-               ) ON CONFLICT (movement_id) DO NOTHING`,
-              [
-                movementUuid,
-                tenantUuid,
-                row.seller_vkn_id,
-                row.lot_id,
-                row.sku_id,
-                (-actualDepleted).toFixed(4),
-                row.lot_purchase_unit_cost,
-                synchronizer.businessDate || new Date().toISOString().slice(0, 10),
-              ],
-            );
-          }
-        });
-      } catch {
-        // Standalone DB unit tests may run without seeded tenant rows
-      }
-
       const domainResult = {
-        lotId,
-        skuCode,
-        previousQuantityOnHand: previousQty,
-        depletedQuantity: actualDepleted,
-        remainingQuantityOnHand: remainingQty,
-        expiryDate: targetLot?.expiryDate ?? new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+        lotId: pgResult.lotId,
+        skuId: pgResult.skuId,
+        skuCode: pgResult.skuCode,
+        previousQuantityOnHand: pgResult.previousQty,
+        depletedQuantity: pgResult.depletedQty,
+        remainingQuantityOnHand: pgResult.remainingQty,
+        expiryDate: pgResult.expiryDate,
+        depletedLots: pgResult.depletedLots,
         fefoOrderEnforced: true,
-        status: remainingQty === 0 ? 'LOT_EXHAUSTED' : 'ACTIVE_FEFO_LOT',
+        status: pgResult.remainingQty === 0 ? 'LOT_EXHAUSTED' : 'ACTIVE_FEFO_LOT',
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        lotId,
-        skuCode,
-        depletedQuantity: actualDepleted,
-        remainingQuantityOnHand: remainingQty,
+        lotId: pgResult.lotId,
+        skuId: pgResult.skuId,
+        skuCode: pgResult.skuCode,
+        depletedQuantity: pgResult.depletedQty,
+        remainingQuantityOnHand: pgResult.remainingQty,
         fefoOrderEnforced: true,
       });
     },

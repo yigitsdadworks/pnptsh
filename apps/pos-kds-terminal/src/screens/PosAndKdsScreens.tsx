@@ -22,8 +22,31 @@ export type PosScreenNode = VNode;
 // 0. Live In-Memory POS & KDS State Store & Canonical Defaults
 // ============================================================================
 
-export type PosCheckStatus = 'OPEN' | 'FIRED' | 'SETTLED_ROOM_CHARGE' | 'SETTLED_OKC_FISCAL';
-export type KdsTicketStatus = 'HOLD' | 'FIRED' | 'PLATED' | 'BUMPED';
+export type PosCheckStatus =
+  | 'OPEN'
+  | 'FIRED'
+  | 'PARTIALLY_SETTLED'
+  | 'SETTLED_ROOM_CHARGE'
+  | 'SETTLED_OKC_FISCAL'
+  | 'MERGED_CLOSED';
+export type KdsTicketStatus =
+  | 'HELD'
+  | 'HOLD'
+  | 'FIRED'
+  | 'IN_PREP'
+  | 'READY'
+  | 'PLATED'
+  | 'SERVED'
+  | 'BUMPED'
+  | 'VOID_ALERT';
+export type PosLineFireStatus =
+  | 'HELD'
+  | 'FIRED'
+  | 'IN_PREP'
+  | 'READY'
+  | 'SERVED'
+  | 'BUMPED'
+  | 'VOIDED';
 
 export interface LivePosCheckItem {
   readonly lineId: string;
@@ -34,7 +57,14 @@ export interface LivePosCheckItem {
   readonly grossTry: string;
   readonly kdvPercent: number;
   readonly seatNumber?: number;
+  readonly courseNumber?: 1 | 2 | 3;
+  fireStatus?: PosLineFireStatus;
   readonly modifiers?: readonly string[];
+  readonly allergyNotes?: string;
+  readonly requiresModifier?: boolean;
+  voided?: boolean;
+  voidReasonCode?: string;
+  voidWasteTracked?: boolean;
 }
 
 export interface LivePosSubCheck {
@@ -43,10 +73,15 @@ export interface LivePosSubCheck {
   readonly seatLabel?: string;
   readonly amountTry: string;
   readonly amountTryFormatted?: string;
+  status?: 'OPEN' | 'SETTLED';
+  settlementTender?: string;
+  settledAtIso?: string;
+  tipAmountTry?: string;
 }
 
 export interface LivePosVoidCompEntry {
   readonly auditId: string;
+  readonly lineId?: string;
   readonly itemCode?: string;
   readonly itemName: string;
   readonly deductedTry: string;
@@ -54,6 +89,7 @@ export interface LivePosVoidCompEntry {
   readonly reasonCode: string;
   readonly seatNumber?: number;
   readonly modifiers?: readonly string[];
+  readonly wasteTracked?: boolean;
   readonly recordedAtIso: string;
 }
 
@@ -95,6 +131,7 @@ export interface LivePosCheck {
   voidCompEntries?: LivePosVoidCompEntry[];
   lastSettlement?: {
     settlementMode: 'ONLINE_GMP3' | 'OFFLINE_ESCROW_FALLBACK';
+    fiscalSyncStatus?: 'SYNCED' | 'QUEUED_OFFLINE_RETRY' | 'NON_FISCAL_ROOM_TRANSFER';
     totalTaxableGrossTry: string;
     totalKdvTry: string;
     tipLiabilityTry: string;
@@ -102,6 +139,7 @@ export interface LivePosCheck {
     fiscalReceiptNumber?: string;
     settledAtUtc: string;
   };
+  mergedIntoCheckId?: string;
 }
 
 export interface LiveKdsTicketItem {
@@ -109,6 +147,8 @@ export interface LiveKdsTicketItem {
   readonly name: string;
   readonly quantity: number;
   readonly courseIndex?: number;
+  readonly modifiers?: readonly string[];
+  readonly allergyNotes?: string;
 }
 
 export interface LiveKdsTicket {
@@ -118,11 +158,15 @@ export interface LiveKdsTicket {
   courseNumber: number;
   station: string;
   status: KdsTicketStatus;
+  ticketType?: 'ORDER' | 'VOID_ALERT';
+  allergyNotes?: string;
   items: LiveKdsTicketItem[];
   firedAtIso?: string;
   prepStartedAtIso?: string;
   expoReadyAtIso?: string;
   tableDeliveredAtIso?: string;
+  recalledAtIso?: string;
+  recallCount?: number;
 }
 
 export interface LivePosKdsStore {
@@ -139,6 +183,14 @@ export interface LivePosKdsStore {
     subChecks: LivePosSubCheck[];
     zeroResidualVerified: boolean;
   };
+  livePgMenuItems?: ReadonlyArray<{
+    readonly plu_code: string;
+    readonly item_name_tr: string;
+    readonly kds_station_code: string;
+    readonly sale_price_try: string | number;
+    readonly tax_type_code: string;
+  }>;
+  livePgDiningTables?: readonly unknown[];
   revision: number;
 }
 
@@ -582,6 +634,18 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                 </button>
                 <button
                   type="button"
+                  class="btn btn-secondary"
+                  style="min-height:40px;"
+                  data-action="pos-fire-course"
+                  data-check-id={primaryCheckId}
+                  data-table-code={resolvedActiveTable}
+                  data-course="3"
+                  data-course-number="3"
+                >
+                  Fire Course 3
+                </button>
+                <button
+                  type="button"
                   data-testid="pos-send-order-btn"
                   class="btn btn-primary"
                   style="min-height:40px;"
@@ -625,9 +689,20 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   ))}
                 </div>
                 <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-top:8px;border-top:1px solid var(--border-hairline);">
+                  <input
+                    type="hidden"
+                    data-testid="pos-void-target-line-id"
+                    value=""
+                  />
                   <select data-testid="pos-void-operation-select">
                     <option value="MANAGER_VOID" selected>Manager Void</option>
                     <option value="VIP_COMP_TREAT">VIP Complimentary</option>
+                  </select>
+                  <select data-testid="pos-void-reason-input">
+                    <option value="GUEST_CHANGED_MIND" selected>Guest Changed Mind</option>
+                    <option value="KITCHEN_ERROR">Kitchen Error</option>
+                    <option value="WAIT_TIME">Wait Time</option>
+                    <option value="COMP_VIP">VIP Comp</option>
                   </select>
                   <input
                     type="password"
@@ -636,21 +711,12 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     placeholder="Supervisor PIN"
                     style="width:130px;"
                   />
-                  <input
-                    type="text"
-                    data-testid="pos-void-reason-input"
-                    value=""
-                    placeholder="Reason"
-                    style="flex:1;min-width:140px;"
-                  />
                   <button
                     type="button"
                     data-testid="pos-manager-void-btn"
                     data-action="pos-void-or-comp-item"
                     data-check-id={primaryCheckId}
-                    data-item-code={effectiveOrderLines[0]?.plu.code ?? ''}
-                    data-item-name={effectiveOrderLines[0]?.plu.name ?? ''}
-                    data-amount-try={effectiveOrderLines[0]?.lineGross.amount.toFixed(2) ?? '0.00'}
+                    data-line-id=""
                     class="btn btn-secondary"
                   >
                     Apply Void / Comp
@@ -672,7 +738,25 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     {resolvedCoverCount} Covers · {totalItemQty} items
                   </span>
                 </div>
-                <div style="display:flex;gap:6px;flex-shrink:0;">
+                <div style="display:flex;flex-wrap:wrap;gap:6px;flex-shrink:0;">
+                  <button
+                    type="button"
+                    data-testid="pos-transfer-table-btn"
+                    data-action="pos-transfer-table"
+                    data-check-id={primaryCheckId}
+                    class="neon-row-btn"
+                  >
+                    Transfer Table
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="pos-merge-tables-btn"
+                    data-action="pos-merge-tables"
+                    data-check-id={primaryCheckId}
+                    class="neon-row-btn"
+                  >
+                    Merge Table
+                  </button>
                   <button
                     type="button"
                     data-testid="split-by-seat-btn"
@@ -730,8 +814,24 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                             </div>
                           </div>
                         </div>
-                        <div class="neon-pos-line-meta">
-                          {line.totalAmount.toFixed(2)} {line.currency}
+                        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                          <div class="neon-pos-line-meta">
+                            {line.totalAmount.toFixed(2)} {line.currency}
+                          </div>
+                          <button
+                            type="button"
+                            data-testid={`pos-void-line-btn-${line.lineId}`}
+                            data-action="pos-void-or-comp-item"
+                            data-check-id={primaryCheckId}
+                            data-line-id={line.lineId}
+                            data-item-code={line.code}
+                            data-item-name={line.name}
+                            data-amount-try={line.totalAmount.toFixed(2)}
+                            class="neon-row-btn"
+                            style="font-size:11px;padding:2px 7px;color:var(--status-danger);"
+                          >
+                            Void
+                          </button>
                         </div>
                       </div>
                     </div>
@@ -833,13 +933,33 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     <div
                       key={sub.subCheckId}
                       data-testid={`pos-subcheck-${sub.subCheckId}`}
-                      class="flex items-center justify-between text-xs font-mono p-2 rounded border"
+                      class="flex items-center justify-between gap-2 text-xs font-mono p-2 rounded border"
                       style="background: var(--bg-surface); border-color: var(--border-hairline);"
                     >
                       <span style="color:var(--text-secondary);font-weight:600;">
                         {sub.subCheckId} ({sub.seatLabel ?? `Seat ${sub.shareIndex}`})
                       </span>
-                      <span style="color:var(--text-primary);font-weight:700;">{sub.amountTry} TRY</span>
+                      <div class="flex items-center gap-2">
+                        <span style="color:var(--text-primary);font-weight:700;">{sub.amountTry} TRY</span>
+                        {sub.status === 'SETTLED' ? (
+                          <span class="badge badge-green" data-testid={`pos-subcheck-settled-${sub.subCheckId}`}>
+                            SETTLED
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            data-testid={`pos-pay-subcheck-btn-${sub.subCheckId}`}
+                            data-action="pos-settle-subcheck"
+                            data-check-id={primaryCheckId}
+                            data-subcheck-id={sub.subCheckId}
+                            data-amount-try={sub.amountTry}
+                            class="neon-row-btn neon-row-btn--accent"
+                            style="font-size:11px;padding:2px 8px;"
+                          >
+                            Pay Sub-Check
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -968,6 +1088,11 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
   const liveStore = (liveState as LivePosKdsStore | undefined) ?? getLivePosKdsStore(tenantId);
   const liveTickets = liveStore.kdsTickets ?? liveStore.tickets ?? [];
 
+  const liveTicketById = new Map<string, LiveKdsTicket>();
+  for (const lt of liveTickets) {
+    liveTicketById.set(lt.ticketId, lt);
+  }
+
   const mergedLiveTickets: PosKdsTicket[] = liveTickets.map((lt) => ({
     ticketId: lt.ticketId,
     checkId: lt.checkId,
@@ -981,13 +1106,17 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
       courseIndex: it.courseIndex ?? lt.courseNumber ?? 1,
     })),
     state:
-      lt.status === 'HOLD'
+      lt.status === 'HOLD' || lt.status === 'HELD'
         ? 'HOLD_COURSE'
-        : lt.status === 'PLATED'
-          ? 'EXPO_READY'
-          : lt.status === 'BUMPED'
-            ? 'TABLE_DELIVERED'
-            : 'FIRED_TO_STATION',
+        : lt.status === 'IN_PREP'
+          ? 'PREP_IN_PROGRESS'
+          : lt.status === 'PLATED' || lt.status === 'READY'
+            ? 'EXPO_READY'
+            : lt.status === 'BUMPED' || lt.status === 'SERVED'
+              ? 'TABLE_DELIVERED'
+              : lt.status === 'VOID_ALERT'
+                ? 'VOIDED_CANCELLED'
+                : 'FIRED_TO_STATION',
     createdAt: lt.firedAtIso ? new Date(lt.firedAtIso) : new Date(),
     isExperiment: false,
     isReconstructed: false,
@@ -1078,7 +1207,23 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
                   : slaStatus === 'WARNING'
                     ? 'var(--status-warn)'
                     : 'var(--status-danger)';
-              const pacingLabel = ticket.state === 'HOLD_COURSE' ? 'HOLD' : 'FIRED';
+              const rawLiveTicket = liveTicketById.get(ticket.ticketId);
+              const ticketAllergyNotes =
+                rawLiveTicket?.allergyNotes ||
+                rawLiveTicket?.items.map((i) => i.allergyNotes).filter(Boolean).join(' · ') ||
+                '';
+              const isVoidAlert = rawLiveTicket?.ticketType === 'VOID_ALERT' || ticket.state === 'VOIDED_CANCELLED';
+              const pacingLabel = isVoidAlert
+                ? 'VOID ALERT'
+                : ticket.state === 'HOLD_COURSE'
+                  ? 'HELD'
+                  : ticket.state === 'PREP_IN_PROGRESS'
+                    ? 'IN PREP'
+                    : ticket.state === 'EXPO_READY'
+                      ? 'READY'
+                      : ticket.state === 'TABLE_DELIVERED'
+                        ? 'SERVED'
+                        : 'FIRED';
 
               return (
                 <div
@@ -1086,8 +1231,26 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
                   data-testid={`kds-ticket-${ticket.ticketId}`}
                   data-ticket-stations={ticket.items.map((it) => it.stationCode).join(',')}
                   class={`kds-ticket-card state-${ticket.state.toLowerCase()}`}
-                  style={`background: var(--bg-surface); border: 1px solid var(--border-hairline); border-top: 4px solid ${slaBarColor}; border-radius: var(--radius-md); padding: 14px;`}
+                  style={`background: var(--bg-surface); border: 1px solid ${isVoidAlert || ticketAllergyNotes ? 'var(--status-danger)' : 'var(--border-hairline)'}; border-top: 4px solid ${isVoidAlert ? 'var(--status-danger)' : slaBarColor}; border-radius: var(--radius-md); padding: 14px;`}
                 >
+                  {ticketAllergyNotes && (
+                    <div
+                      data-testid={`kds-allergy-alert-${ticket.ticketId}`}
+                      class="mb-2 p-2 rounded text-xs font-bold"
+                      style="background: var(--status-alert-bg); border: 1px solid var(--status-danger); color: var(--status-alert-text);"
+                    >
+                      ALLERGY ALERT: {ticketAllergyNotes}
+                    </div>
+                  )}
+                  {isVoidAlert && (
+                    <div
+                      data-testid={`kds-void-alert-${ticket.ticketId}`}
+                      class="mb-2 p-2 rounded text-xs font-bold"
+                      style="background: var(--status-alert-bg); border: 1px solid var(--status-danger); color: var(--status-alert-text);"
+                    >
+                      VOID / DO NOT PREPARE
+                    </div>
+                  )}
                   <div class="ticket-top flex items-center justify-between gap-2">
                     <span class="ticket-table font-bold" style="color:var(--text-primary);">Table {ticket.tableNumber}</span>
                     <span class="ticket-id font-mono text-xs" style="color:var(--text-muted);">#{ticket.ticketId.slice(-6)}</span>
@@ -1132,18 +1295,30 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
                     })}
                   </div>
 
-                  <div class="ticket-footer pt-2">
-                    {/* Ticket Bump Button */}
-                    <button
-                      type="button"
-                      data-testid={`kds-bump-btn-${ticket.ticketId}`}
-                      data-action="kds-bump-ticket"
-                      data-ticket-id={ticket.ticketId}
-                      class="btn btn-primary btn-kds-bump w-full"
-                      onClick={() => onBumpTicket?.(ticket.ticketId)}
-                    >
-                      BUMP TICKET
-                    </button>
+                  <div class="ticket-footer pt-2 flex gap-2">
+                    {/* Ticket Bump / Recall Controls */}
+                    {ticket.state === 'TABLE_DELIVERED' ? (
+                      <button
+                        type="button"
+                        data-testid={`kds-recall-btn-${ticket.ticketId}`}
+                        data-action="kds-recall-ticket"
+                        data-ticket-id={ticket.ticketId}
+                        class="btn btn-secondary w-full"
+                      >
+                        RECALL TICKET
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid={`kds-bump-btn-${ticket.ticketId}`}
+                        data-action="kds-bump-ticket"
+                        data-ticket-id={ticket.ticketId}
+                        class="btn btn-primary btn-kds-bump w-full"
+                        onClick={() => onBumpTicket?.(ticket.ticketId)}
+                      >
+                        BUMP TICKET
+                      </button>
+                    )}
                   </div>
                 </div>
               );

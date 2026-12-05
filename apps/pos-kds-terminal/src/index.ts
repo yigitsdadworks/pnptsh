@@ -121,6 +121,9 @@ export interface PosCheckSettlementResult {
   readonly fiscalReceipt?: Gmp3ReceiptResponse | undefined;
   readonly roomChargeWaterfall?: HospitalityWaterfallResult | undefined;
   readonly settlementMode: 'ONLINE_GMP3' | 'OFFLINE_ESCROW_FALLBACK';
+  readonly fiscalSyncStatus?: 'SYNCED' | 'QUEUED_OFFLINE_RETRY' | 'NON_FISCAL_ROOM_TRANSFER' | undefined;
+  readonly queuedGmp3Payload?: Gmp3ReceiptRequest | undefined;
+  readonly fiscalOfflineError?: string | undefined;
   readonly settledAtUtc: string;
 }
 
@@ -485,20 +488,44 @@ export class TouchPosTerminalController {
 
     const isPureRoomCharge =
       request.tenders.length > 0 && request.tenders.every((t) => t.tenderType === 'ROOM_CHARGE');
-    let fiscalReceipt: Awaited<ReturnType<Gmp3Dispatcher['dispatchFiscalReceipt']>>;
+    let fiscalReceipt: Awaited<ReturnType<Gmp3FiscalDispatcher['dispatchFiscalReceipt']>>;
+    let fiscalSyncStatus: 'SYNCED' | 'QUEUED_OFFLINE_RETRY' | 'NON_FISCAL_ROOM_TRANSFER' = 'SYNCED';
+    let queuedGmp3Payload: Gmp3ReceiptRequest | undefined;
+    let fiscalOfflineError: string | undefined;
     try {
       fiscalReceipt = await this.gmp3Dispatcher.dispatchFiscalReceipt(gmp3Req);
     } catch (gmpErr: unknown) {
       const msg = gmpErr instanceof Error ? gmpErr.message : String(gmpErr);
-      if (isPureRoomCharge && (msg.includes('GMP3_DEVICE_OFFLINE') || msg.includes('GMP3_NAK_REJECTED'))) {
+      const isGmp3Unreachable =
+        msg.includes('GMP3_DEVICE_OFFLINE') ||
+        msg.includes('GMP3_NAK_REJECTED') ||
+        msg.includes('ECONNREFUSED') ||
+        msg.includes('ETIMEDOUT') ||
+        msg.includes('EHOSTUNREACH') ||
+        msg.includes('socket');
+      if (isPureRoomCharge && isGmp3Unreachable) {
         // S1-01: Room Folio transfer (Odaya At) is non-fiscal at POS; e-Fatura/e-Arşiv is issued at Front Desk checkout.
+        fiscalSyncStatus = 'NON_FISCAL_ROOM_TRANSFER';
         fiscalReceipt = {
           acknowledged: true,
           fiscalZNo: 'NON-FISCAL-ROOM-TRANSFER',
           receiptNumber: gmp3Req.receiptNumber,
           printedAtIso: new Date().toISOString(),
           rawAckHex: '06',
-        } as unknown as Awaited<ReturnType<Gmp3Dispatcher['dispatchFiscalReceipt']>>;
+        } as unknown as Awaited<ReturnType<Gmp3FiscalDispatcher['dispatchFiscalReceipt']>>;
+      } else if (isGmp3Unreachable) {
+        // Sprint 05 Step 5.4: Do NOT block guest settlement with 503 when GMP-3 is unreachable;
+        // complete payment in PG and enqueue a PENDING GMP3_FISCAL_RECEIPT retry row in integration_transactional_outbox.
+        fiscalSyncStatus = 'QUEUED_OFFLINE_RETRY';
+        queuedGmp3Payload = gmp3Req;
+        fiscalOfflineError = msg;
+        fiscalReceipt = {
+          acknowledged: false,
+          fiscalZNo: 'QUEUED_OFFLINE_RETRY',
+          receiptNumber: gmp3Req.receiptNumber,
+          printedAtIso: new Date().toISOString(),
+          rawAckHex: '',
+        } as unknown as Awaited<ReturnType<Gmp3FiscalDispatcher['dispatchFiscalReceipt']>>;
       } else {
         throw gmpErr;
       }
@@ -514,6 +541,9 @@ export class TouchPosTerminalController {
       fiscalReceipt,
       roomChargeWaterfall,
       settlementMode: 'ONLINE_GMP3',
+      fiscalSyncStatus,
+      ...(queuedGmp3Payload ? { queuedGmp3Payload } : {}),
+      ...(fiscalOfflineError ? { fiscalOfflineError } : {}),
       settledAtUtc: nowUtc,
     };
   }
