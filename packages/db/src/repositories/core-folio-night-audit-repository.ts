@@ -930,17 +930,20 @@ export class CoreFolioAndNightAuditRepository {
         agreed_total_try: string;
         agreed_nightly_breakdown_jsonb: unknown;
       }>(
-        `SELECT reservation_id, pnr_code, booked_category_id, rate_plan_id,
-                TO_CHAR(arrival_date, 'YYYY-MM-DD') AS arrival_date,
-                TO_CHAR(departure_date, 'YYYY-MM-DD') AS departure_date,
-                COALESCE(adult_count, 2)::int AS adult_count,
-                COALESCE(child_count, 0)::int AS child_count,
-                child_ages_months,
-                COALESCE(agreed_total_try, 0)::numeric(18,2)::text AS agreed_total_try,
-                agreed_nightly_breakdown_jsonb
-         FROM public.reservation_master
-         WHERE tenant_id = $1::uuid AND reservation_status = 'CHECKED_IN'`,
-        [tenantUuid],
+        `SELECT rm.reservation_id, rm.pnr_code, rm.booked_category_id, rm.rate_plan_id,
+                TO_CHAR(rm.arrival_date, 'YYYY-MM-DD') AS arrival_date,
+                TO_CHAR(rm.departure_date, 'YYYY-MM-DD') AS departure_date,
+                COALESCE(rm.adult_count, 2)::int AS adult_count,
+                COALESCE(rm.child_count, 0)::int AS child_count,
+                rm.child_ages_months,
+                COALESCE(rm.agreed_total_try, 0)::numeric(18,2)::text AS agreed_total_try,
+                rm.agreed_nightly_breakdown_jsonb
+         FROM public.reservation_master rm
+         WHERE rm.tenant_id = $1::uuid
+           AND rm.reservation_status = 'CHECKED_IN'
+           AND rm.arrival_date <= $2::date
+           AND rm.departure_date > $2::date`,
+        [tenantUuid, closedDate],
       );
 
       let postedCount = 0;
@@ -948,7 +951,14 @@ export class CoreFolioAndNightAuditRepository {
       const unpricedStays: { readonly reservationId: string; readonly pnrCode: string }[] = [];
 
       for (const stay of inHouse.rows) {
-        const { folioWindowId, sellerVknId, unitId } = await ensureWindowTx(client, tenantUuid, stay.reservation_id, 1);
+        const resolvedWin = await resolveActiveFolioWindowByRoomOrReservation(client, tenantUuid, {
+          reservationId: stay.reservation_id,
+          departmentCode: 'ROOMS',
+          trxCode: 'ROOM_CHARGE',
+          defaultWindowNumber: 1,
+          allowNoPost: true,
+        });
+        const { folioWindowId, sellerVknId, unitId } = resolvedWin;
 
         // Idempotency guard: skip if ROOM_NIGHT_AUDIT already posted for this window + date
         const dup = await client.query<{ cnt: number }>(
@@ -1417,7 +1427,9 @@ export class CoreFolioAndNightAuditRepository {
                 le.description, le.reference_no
          FROM public.folio_ledger_entry le
          INNER JOIN public.folio_window fw ON fw.folio_window_id = le.folio_window_id
-         WHERE le.tenant_id = $1::uuid AND le.entry_id = $2::uuid AND le.logo_gl_account_code LIKE '120.01.%'`,
+         WHERE le.tenant_id = $1::uuid
+           AND le.entry_id = $2::uuid
+           AND (le.logo_gl_account_code LIKE '120.01.%' OR le.logo_gl_account_code LIKE '120.02.%')`,
         [tenantUuid, entryId],
       );
       const orig = origRes.rows[0];
@@ -1437,10 +1449,11 @@ export class CoreFolioAndNightAuditRepository {
 
       const businessDate = await getTenantBusinessDate(client, tenantUuid);
       const revGlCode = await resolvePairedRevenueGlTx(client, tenantUuid, orig);
+      const origReceivableGlCode = orig.logo_gl_account_code.trim();
       const revTrx = `VOID_${orig.trx_code}`.slice(0, 20);
       const reversalBatchId = crypto.randomUUID();
 
-      // 1. Atomic Reversal on source window (preserving description & reference_no)
+      // 1. Atomic Reversal on source window (preserving original receivable GL sub-account, description & reference_no)
       await client.query(
         `INSERT INTO public.folio_ledger_entry (
            entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
@@ -1451,15 +1464,15 @@ export class CoreFolioAndNightAuditRepository {
            description, reference_no
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-           $6::date, 'C', $7, $8, '120.01.001',
-           $9, $10, $11, $12, $13,
-           $14, 'TRY', $14, 0.00, $14,
-           $9, false, 'REVERSAL', $15::uuid, $16::uuid,
-           $17, $18
+           $6::date, 'C', $7, $8, $9,
+           $10, $11, $12, $13, $14,
+           $15, 'TRY', $15, 0.00, $15,
+           $10, false, 'REVERSAL', $16::uuid, $17::uuid,
+           $18, $19
          )`,
         [
           crypto.randomUUID(), tenantUuid, orig.folio_window_id, orig.seller_vkn_id, orig.unit_id,
-          businessDate, revTrx, orig.usali_schedule_code,
+          businessDate, revTrx, orig.usali_schedule_code, origReceivableGlCode,
           orig.net_amount_try, orig.kdv_rate_pct, orig.kdv_amount_try, orig.konaklama_tax_rate_pct, orig.konaklama_tax_amt_try,
           orig.gross_amount_try, entryId, reversalBatchId,
           orig.description, orig.reference_no,
@@ -1490,7 +1503,7 @@ export class CoreFolioAndNightAuditRepository {
         ],
       );
 
-      // 2. Atomic Re-posting onto target window (preserving description & reference_no)
+      // 2. Atomic Re-posting onto target window (preserving original receivable GL sub-account, description & reference_no)
       const targetWin = await ensureWindowTx(client, tenantUuid, orig.reservation_id, targetWindowNumber);
       const repostBatchId = crypto.randomUUID();
       await client.query(
@@ -1503,15 +1516,15 @@ export class CoreFolioAndNightAuditRepository {
            description, reference_no
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-           $6::date, 'D', $7, $8, '120.01.001',
-           $9, $10, $11, $12, $13,
-           $14, 'TRY', $14, $14, 0.00,
-           $9, true, $8, $15::uuid,
-           $16, $17
+           $6::date, 'D', $7, $8, $9,
+           $10, $11, $12, $13, $14,
+           $15, 'TRY', $15, $15, 0.00,
+           $10, true, $8, $16::uuid,
+           $17, $18
          )`,
         [
           crypto.randomUUID(), tenantUuid, targetWin.folioWindowId, targetWin.sellerVknId, orig.unit_id ?? targetWin.unitId,
-          businessDate, orig.trx_code, orig.usali_schedule_code,
+          businessDate, orig.trx_code, orig.usali_schedule_code, origReceivableGlCode,
           orig.net_amount_try, orig.kdv_rate_pct, orig.kdv_amount_try, orig.konaklama_tax_rate_pct, orig.konaklama_tax_amt_try,
           orig.gross_amount_try, repostBatchId,
           orig.description, orig.reference_no,
@@ -1549,6 +1562,7 @@ export class CoreFolioAndNightAuditRepository {
   public async getPrintableFolioStatementData(
     tenantId: string,
     reservationId: string,
+    windowNumber?: number | null,
   ): Promise<PrintableFolioStatement> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
@@ -1595,9 +1609,12 @@ export class CoreFolioAndNightAuditRepository {
          INNER JOIN public.folio_window fw ON fw.folio_window_id = le.folio_window_id
          LEFT JOIN public.reservation_master r ON r.reservation_id = fw.reservation_id
          LEFT JOIN public.physical_unit u ON u.unit_id = le.unit_id
-         WHERE le.tenant_id = $1::uuid AND fw.reservation_id = $2::uuid AND le.logo_gl_account_code = '120.01.001'
+         WHERE le.tenant_id = $1::uuid
+           AND fw.reservation_id = $2::uuid
+           AND (le.logo_gl_account_code LIKE '120.01.%' OR le.logo_gl_account_code LIKE '120.02.%')
+           AND ($3::int IS NULL OR fw.window_number = $3::int)
          ORDER BY le.occurred_at ASC`,
-        [tenantUuid, reservationId],
+        [tenantUuid, reservationId, windowNumber && Number.isInteger(windowNumber) ? windowNumber : null],
       );
       let netMoney = Money.zero('TRY');
       let konakMoney = Money.zero('TRY');
@@ -1750,35 +1767,39 @@ export class CoreFolioAndNightAuditRepository {
       readonly description?: string | null;
       readonly referenceNo?: string | null;
     },
-  ): Promise<{ readonly reservationId: string; readonly pnrCode: string; readonly entry: FolioLedgerEntryRow }> {
+  ): Promise<{
+    readonly reservationId: string;
+    readonly pnrCode: string;
+    readonly windowNumber: number;
+    readonly folioWindowId: string;
+    readonly entry: FolioLedgerEntryRow;
+  }> {
     const tenantUuid = normalizeTenantUuid(tenantId);
-    const active = await this.driver.withTenantTransaction(tenantUuid, async (client) => {
-      const res = await client.query<{ reservation_id: string; pnr_code: string }>(
-        `SELECT r.reservation_id, r.pnr_code
-         FROM public.reservation_master r
-         INNER JOIN public.physical_unit u ON u.unit_id = r.assigned_unit_id
-         WHERE r.tenant_id = $1::uuid
-           AND UPPER(u.unit_number) = UPPER($2)
-           AND r.reservation_status = 'CHECKED_IN'
-         ORDER BY r.created_at DESC
-         LIMIT 1`,
-        [tenantUuid, input.unitNumber.trim()],
-      );
-      return res.rows[0] ?? null;
-    });
-    if (!active) {
-      throw new Error(`NO_ACTIVE_CHECKED_IN_STAY_FOR_UNIT: ${input.unitNumber}`);
-    }
+    const effectiveTrxCode = (input.trxCode || 'POS_ROOM_CHARGE').trim();
+    const resolved = await this.driver.withTenantTransaction(tenantUuid, async (client) =>
+      resolveActiveFolioWindowByRoomOrReservation(client, tenantUuid, {
+        unitNumber: input.unitNumber.trim(),
+        departmentCode: 'FNB',
+        trxCode: effectiveTrxCode,
+        defaultWindowNumber: 1,
+      }),
+    );
     const entry = await this.postFolioCharge(tenantId, {
-      reservationId: active.reservation_id,
-      windowNumber: 1,
-      trxCode: input.trxCode || 'FNB_POS',
+      reservationId: resolved.reservationId,
+      windowNumber: resolved.windowNumber,
+      trxCode: effectiveTrxCode,
       grossAmountTry: input.grossAmountTry,
       applyAccommodationTax: false,
       description: input.description ?? `POS Room Charge (${input.unitNumber})`,
       referenceNo: input.referenceNo ?? null,
     });
-    return { reservationId: active.reservation_id, pnrCode: active.pnr_code, entry };
+    return {
+      reservationId: resolved.reservationId,
+      pnrCode: resolved.pnrCode,
+      windowNumber: resolved.windowNumber,
+      folioWindowId: resolved.folioWindowId,
+      entry,
+    };
   }
 
   public async getLiveManagementFlash(tenantId: string): Promise<LiveManagementFlashReport> {
@@ -2621,6 +2642,7 @@ export class CoreFolioAndNightAuditRepository {
            AND le.logo_gl_account_code LIKE '120.02.%'
            AND TRIM(le.entry_direction) = 'D'
            AND ($2::uuid IS NULL OR COALESCE(fw.payer_cari_id, r.agency_cari_id) = $2::uuid)
+           AND fw.e_document_invoice_id IS NULL
            AND NOT EXISTS (
              SELECT 1 FROM public.e_document_invoice inv
              WHERE inv.tenant_id = le.tenant_id AND inv.folio_window_id = fw.folio_window_id
@@ -2628,16 +2650,24 @@ export class CoreFolioAndNightAuditRepository {
         [tenantUuid, resolvedCariId],
       );
 
+      if (entriesRes.rows.length === 0) {
+        throw new Error(
+          `NO_UNINVOICED_CITY_LEDGER_ENTRIES: All city-ledger windows for ${resolvedAgencyCode || resolvedCariId || 'agency'} have already been invoiced.`,
+        );
+      }
+
       let totalNet = Money.zero('TRY');
       let totalKdv = Money.zero('TRY');
       let totalKonak = Money.zero('TRY');
       let totalGross = Money.zero('TRY');
       const distinctStays = new Set<string>();
+      const includedWindowIds = new Set<string>();
       let earliestCheckout: string | null = null;
       let primaryWindowId: string | null = null;
 
       for (const row of entriesRes.rows) {
         if (!primaryWindowId) primaryWindowId = row.folio_window_id;
+        includedWindowIds.add(row.folio_window_id);
         if (row.reservation_id) distinctStays.add(row.reservation_id);
         if (row.departure_date && (!earliestCheckout || row.departure_date < earliestCheckout)) {
           earliestCheckout = row.departure_date;
@@ -2665,6 +2695,18 @@ export class CoreFolioAndNightAuditRepository {
          )`,
         [invoiceId, tenantUuid, primaryWindowId, sellerVknId, resolvedCariId, ettnGuid, invoiceNumber, businessDate, earliestCheckout],
       );
+
+      // Stamp ALL included folio windows (1..N) with this batch e_document_invoice_id so windows 2..N cannot be double-billed
+      const allWindowIds = Array.from(includedWindowIds);
+      if (allWindowIds.length > 0) {
+        await client.query(
+          `UPDATE public.folio_window
+              SET e_document_invoice_id = $2::uuid
+            WHERE tenant_id = $1::uuid
+              AND folio_window_id = ANY($3::uuid[])`,
+          [tenantUuid, invoiceId, allWindowIds],
+        );
+      }
 
       if (resolvedCariId) {
         await client.query(
@@ -2937,6 +2979,7 @@ export interface ResolveActiveFolioWindowParams {
   readonly trxCode?: string | undefined;
   readonly defaultWindowNumber?: number | undefined;
   readonly sellerVknId?: string | undefined;
+  readonly allowNoPost?: boolean | undefined;
 }
 
 export interface ResolvedActiveFolioWindow {
@@ -3101,7 +3144,7 @@ export async function resolveActiveFolioWindowByRoomOrReservation(
     );
   }
 
-  if (resRow.no_post_flag) {
+  if (resRow.no_post_flag && !params.allowNoPost) {
     throw new FolioResolutionError(
       422,
       'ROOM_NOT_OCCUPIED_OR_NO_POST',

@@ -1664,7 +1664,7 @@ export class ReservationLifecycleRepository {
 
         const balRes = await client.query<{ balance_try: string }>(
           `SELECT COALESCE(SUM(
-                    CASE WHEN le.logo_gl_account_code = '120.01.001'
+                    CASE WHEN le.logo_gl_account_code LIKE '120.01.%'
                          THEN COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0)
                          ELSE 0 END
                   ), 0)::numeric(18,2)::text AS balance_try

@@ -1553,7 +1553,8 @@ export class TimeshareHoaRepository {
            FROM public.ts_qa_and_commission_ledger
           WHERE tenant_id = $1::uuid
             AND ts_contract_id = $2::uuid
-            AND commission_state <> 'CLAWED_BACK_CAYMA'`,
+            AND commission_state NOT IN ('CLAWED_BACK', 'CLAWED_BACK_CAYMA')
+            AND commission_amount_try > 0`,
         [tenantId, tsContractId],
       );
 
@@ -1586,6 +1587,147 @@ export class TimeshareHoaRepository {
         voidSenetCount: voidRes.rowCount ?? 0,
         clawedBackCommissionCount: clawedBack,
         contractStatus: 'CAYMA_RESCINDED',
+      };
+    });
+  }
+
+  /**
+   * TKHK Art. 50 14-day Cayma rescission + Nama Yazılı Senet voiding +
+   * append-only `ts_qa_and_commission_ledger` CLAWED_BACK reversal in a single PG transaction.
+   */
+  public async exerciseCaymaAndClawback(
+    tenantId: string,
+    input: {
+      readonly tsContractId: string;
+      readonly noticeDate?: string | undefined;
+    },
+  ): Promise<{
+    readonly tsContractId: string;
+    readonly contractNo: string;
+    readonly signedAt: string;
+    readonly noticeDate: string;
+    readonly coolingOffEndsAt: string;
+    readonly withinStatutoryWindow: boolean;
+    readonly contractStatus: string;
+    readonly voidedSenetCount: number;
+    readonly clawedBackCommissionCount: number;
+    readonly commissionClawbackTriggered: boolean;
+  }> {
+    const tsContractId = input.tsContractId.trim();
+    const noticeDate = (input.noticeDate?.trim() || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    return this.driver.withTenantTransaction(tenantId, async (client) => {
+      const cRes = await client.query<{
+        ts_contract_id: string;
+        contract_no: string;
+        signed_at: string;
+        cooling_off_ends_at: string;
+        contract_status: string;
+      }>(
+        `SELECT ts_contract_id::text,
+                contract_no,
+                TO_CHAR(signed_at, 'YYYY-MM-DD') AS signed_at,
+                TO_CHAR(cooling_off_ends_at, 'YYYY-MM-DD') AS cooling_off_ends_at,
+                contract_status
+           FROM public.timeshare_deed_contract
+          WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
+          FOR UPDATE`,
+        [tenantId, tsContractId],
+      );
+      const contract = cRes.rows[0];
+      if (!contract) {
+        throw new TimeshareConflictError(
+          'CONTRACT_NOT_FOUND',
+          `Contract ${tsContractId} not found for Cayma rescission.`,
+          404,
+        );
+      }
+
+      // TKHK Art. 50: 14-day statutory cooling-off window from signed_at / cooling_off_ends_at
+      const signedMs = Date.parse(`${contract.signed_at}T00:00:00Z`);
+      const statutoryDeadline =
+        contract.cooling_off_ends_at ||
+        (Number.isFinite(signedMs)
+          ? new Date(signedMs + 14 * 86_400_000).toISOString().slice(0, 10)
+          : noticeDate);
+      const withinStatutoryWindow = noticeDate <= statutoryDeadline;
+
+      await client.query(
+        `UPDATE public.timeshare_deed_contract
+            SET contract_status = 'CAYMA_RESCINDED'
+          WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid`,
+        [tenantId, tsContractId],
+      );
+
+      const voidedSenets = await client.query<{ senet_id: string }>(
+        `UPDATE public.promissory_senet_note
+            SET custody_status = 'VOIDED_CAYMA'
+          WHERE tenant_id = $1::uuid
+            AND ts_contract_id = $2::uuid
+            AND custody_status NOT IN ('PAID_SETTLED', 'VOIDED_CAYMA')
+          RETURNING senet_id::text`,
+        [tenantId, tsContractId],
+      );
+
+      // Append reversing CLAWED_BACK entries into append-only ts_qa_and_commission_ledger
+      // Skip if already clawed back to keep endpoint idempotent.
+      const alreadyClawedRes = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt
+           FROM public.ts_qa_and_commission_ledger
+          WHERE tenant_id = $1::uuid
+            AND ts_contract_id = $2::uuid
+            AND commission_state IN ('CLAWED_BACK', 'CLAWED_BACK_CAYMA')`,
+        [tenantId, tsContractId],
+      );
+      let clawedBackCount = 0;
+      if ((alreadyClawedRes.rows[0]?.cnt ?? 0) === 0) {
+        const existingComm = await client.query<{
+          recipient_user_id: string;
+          recipient_role: string;
+          commission_amount_try: string;
+          qa_officer_user_id: string | null;
+        }>(
+          `SELECT recipient_user_id::text, recipient_role, commission_amount_try::text, qa_officer_user_id::text
+             FROM public.ts_qa_and_commission_ledger
+            WHERE tenant_id = $1::uuid
+              AND ts_contract_id = $2::uuid
+              AND commission_state NOT IN ('CLAWED_BACK', 'CLAWED_BACK_CAYMA')
+              AND commission_amount_try > 0`,
+          [tenantId, tsContractId],
+        );
+        for (const comm of existingComm.rows) {
+          const negAmt = new Decimal(comm.commission_amount_try).negated().toFixed(2);
+          await client.query(
+            `INSERT INTO public.ts_qa_and_commission_ledger (
+               tenant_id, ts_contract_id, qa_officer_user_id, qa_10pt_script_passed,
+               recipient_user_id, recipient_role, commission_amount_try, commission_state
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, false,
+               $4::uuid, $5, $6::numeric, 'CLAWED_BACK'
+             )`,
+            [
+              tenantId,
+              tsContractId,
+              comm.qa_officer_user_id,
+              comm.recipient_user_id,
+              comm.recipient_role,
+              negAmt,
+            ],
+          );
+          clawedBackCount += 1;
+        }
+      }
+
+      return {
+        tsContractId: contract.ts_contract_id,
+        contractNo: contract.contract_no,
+        signedAt: contract.signed_at,
+        noticeDate,
+        coolingOffEndsAt: statutoryDeadline,
+        withinStatutoryWindow,
+        contractStatus: 'CAYMA_RESCINDED',
+        voidedSenetCount: voidedSenets.rows.length,
+        clawedBackCommissionCount: clawedBackCount,
+        commissionClawbackTriggered: clawedBackCount > 0,
       };
     });
   }

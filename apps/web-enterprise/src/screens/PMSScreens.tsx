@@ -2299,15 +2299,70 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
 
   const activeFolio = liveFoliosList[0];
   const activeFolioId = activeFolio?.id ?? '';
+  const liveReservationsArr = Array.isArray(liveStateObj['reservations'])
+    ? (liveStateObj['reservations'] as Array<Record<string, unknown>>)
+    : Array.isArray(liveRouterDataObj['reservations'])
+      ? (liveRouterDataObj['reservations'] as Array<Record<string, unknown>>)
+      : [];
+  const matchingReservation = liveReservationsArr.find(
+    (r) =>
+      String(r['reservationId'] ?? r['reservation_id'] ?? r['id'] ?? '') === activeFolioId ||
+      String(r['folioId'] ?? '') === activeFolioId,
+  ) ?? liveReservationsArr[0];
+  const activeReservationId = String(
+    matchingReservation?.['reservationId'] ??
+      matchingReservation?.['reservation_id'] ??
+      activeFolioId,
+  );
+  const rawRoutingRules = (
+    liveStateObj['folioRoutingRules'] ??
+    liveRouterDataObj['folioRoutingRules'] ??
+    matchingReservation?.['folio_routing_rules_jsonb'] ??
+    matchingReservation?.['folioRoutingRules'] ??
+    {}
+  ) as Record<string, unknown>;
+  const activeRoutingRules: Record<string, number> = {};
+  if (rawRoutingRules && typeof rawRoutingRules === 'object' && !Array.isArray(rawRoutingRules)) {
+    for (const [k, v] of Object.entries(rawRoutingRules)) {
+      const parsed = typeof v === 'number' ? v : parseInt(String(v).replace(/^W/i, ''), 10);
+      if (k.trim() && Number.isInteger(parsed) && parsed >= 1 && parsed <= 8) {
+        activeRoutingRules[k.trim().toUpperCase()] = parsed;
+      }
+    }
+  }
+
+  const CANONICAL_W1_W8_WINDOWS: ReadonlyArray<{
+    readonly windowId: number;
+    readonly windowLabel: string;
+  }> = [
+    { windowId: 1, windowLabel: 'W1: Room & Tax' },
+    { windowId: 2, windowLabel: 'W2: Guest Extras / F&B' },
+    { windowId: 3, windowLabel: 'W3: Thermal Spa / Medical' },
+    { windowId: 4, windowLabel: 'W4: Minibar / Laundry' },
+    { windowId: 5, windowLabel: 'W5: Agency / B2B Master' },
+    { windowId: 6, windowLabel: 'W6: Corporate / Group Master' },
+    { windowId: 7, windowLabel: 'W7: Devremülk / Owner Mahsup' },
+    { windowId: 8, windowLabel: 'W8: Deposits / Incidental Hold' },
+  ];
+
+  const primarySellerVkn = activeFolio?.windows[0]?.sellerVkn ?? '';
+  const primarySellerTitle = activeFolio?.windows[0]?.sellerTitle || primarySellerVkn;
   const derivedWindows: FolioWindowDefinition[] =
     hasExplicitLiveFoliosProp && liveFoliosList.length === 0
       ? []
-      : (activeFolio?.windows ?? []).map((w) => ({
-          windowId: w.windowNumber,
-          windowLabel: `Window ${w.windowNumber}: ${w.purpose}`,
-          assignedSellerVkn: w.sellerVkn,
-          assignedSellerTitle: w.sellerTitle || w.sellerVkn,
-        }));
+      : CANONICAL_W1_W8_WINDOWS.map((canon) => {
+          const liveWin = (activeFolio?.windows ?? []).find(
+            (w) => w.windowNumber === canon.windowId,
+          );
+          return {
+            windowId: canon.windowId,
+            windowLabel: liveWin?.purpose
+              ? `W${canon.windowId}: ${liveWin.purpose}`
+              : canon.windowLabel,
+            assignedSellerVkn: liveWin?.sellerVkn || primarySellerVkn,
+            assignedSellerTitle: liveWin?.sellerTitle || liveWin?.sellerVkn || primarySellerTitle,
+          };
+        });
   const windows: readonly FolioWindowDefinition[] = props.windows ?? derivedWindows;
 
   return (
@@ -2367,30 +2422,88 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
         </div>
       </header>
 
-      {/* Progressive Disclosure for Multi-VKN Routing Rules (content-first-noise-reduction) */}
-      <details className="v2-disclosure" data-testid="pms-05-payer-vkn-routing-bar">
-        <summary>Same-VKN Multi-Payer Routing &amp; Multi-Entity VKN Routing (4 Legal Entities)</summary>
-        <div className="v2-disclosure-body v2-kpi-grid">
-          <div className="v2-kpi-card">
-            <span className="v2-kpi-label">Same-VKN Multi-Payer</span>
-            <span className="v2-kpi-meta">Win 1: Agency Master [Hotel VKN] · Win 2: Guest Extras [Hotel VKN]</span>
+      {/* Progressive Disclosure for Multi-VKN W1–W8 Routing Rules & Live Editor */}
+      <details className="v2-disclosure" data-testid="pms-05-payer-vkn-routing-bar" open>
+        <summary>W1–W8 Folio Routing Rules &amp; Multi-Entity VKN Isolation (8 Canonical Windows)</summary>
+        <div className="v2-disclosure-body space-y-3">
+          <div className="v2-kpi-grid">
+            <div className="v2-kpi-card">
+              <span className="v2-kpi-label">W1–W4 Guest &amp; Outlet Windows</span>
+              <span className="v2-kpi-meta">W1 Room &amp; Tax · W2 Guest Extras/F&amp;B · W3 Thermal Spa/Medical · W4 Minibar/Laundry</span>
+            </div>
+            <div className="v2-kpi-card">
+              <span className="v2-kpi-label">W5–W8 Master &amp; Deposit Windows</span>
+              <span className="v2-kpi-meta">W5 Agency/B2B Master · W6 Corporate/Group Master · W7 Devremülk/Owner Mahsup · W8 Deposits/Hold</span>
+            </div>
+            <div className="v2-kpi-card">
+              <span className="v2-kpi-label">Active Routing Rules</span>
+              <span className="v2-kpi-meta font-mono" data-testid="pms-05-active-routing-summary">
+                {Object.keys(activeRoutingRules).length > 0
+                  ? Object.entries(activeRoutingRules)
+                      .map(([code, winNo]) => `${code} → W${winNo}`)
+                      .join(' · ')
+                  : 'Default routing active (assign rules below)'}
+              </span>
+            </div>
+            <div className="v2-kpi-card">
+              <span className="v2-kpi-label">Statutory Rule</span>
+              <span className="v2-kpi-meta">1 Window = 1 Seller VKN Strict Isolation</span>
+            </div>
           </div>
-          <div className="v2-kpi-card">
-            <span className="v2-kpi-label">Win 3: FTR Clinic VKN</span>
-            <span className="v2-kpi-meta">Medical Clinic VKN · KDVK 13/l 0% KDV Eligible</span>
-          </div>
-          <div className="v2-kpi-card">
-            <span className="v2-kpi-label">Win 4: Devremülk HOA VKN</span>
-            <span className="v2-kpi-meta">Site Yönetimi VKN · Aidat &amp; Retail Outlets</span>
-          </div>
-          <div className="v2-kpi-card">
-            <span className="v2-kpi-label">Statutory Rule</span>
-            <span className="v2-kpi-meta">1 Window = 1 Seller VKN Strict Isolation</span>
-          </div>
+
+          <form
+            method="post"
+            action={`/api/core-pms/reservations/${encodeURIComponent(activeReservationId || activeFolioId)}/folio-routing`}
+            data-pg-crud-form="true"
+            data-testid="pms-05-folio-routing-editor"
+            className="flex flex-wrap items-end gap-2 rounded-lg border border-slate-700/70 bg-slate-900/60 p-3 text-xs"
+          >
+            <div>
+              <label className="block text-slate-400 mb-1">Charge / Department Code</label>
+              <select
+                name="trxCode"
+                data-testid="folio-routing-trx-select"
+                className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-slate-100"
+              >
+                <option value="ROOM_CHARGE">ROOM_CHARGE (Nightly Room &amp; Tax)</option>
+                <option value="POS_ROOM_CHARGE">POS_ROOM_CHARGE (F&amp;B / Outlet POS)</option>
+                <option value="SPA_TREATMENT">SPA_TREATMENT (Thermal Spa / Medical)</option>
+                <option value="MINIBAR_AR">MINIBAR_AR (Minibar / Laundry)</option>
+                <option value="AGENCY_MASTER">AGENCY_MASTER (Agency / B2B)</option>
+                <option value="GROUP_MASTER">GROUP_MASTER (Corporate / Group)</option>
+                <option value="OWNER_MAHSUP">OWNER_MAHSUP (Devremülk / Owner)</option>
+                <option value="DEPOSIT_HOLD">DEPOSIT_HOLD (Deposits / Incidental)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Target Window (W1–W8)</label>
+              <select
+                name="windowNumber"
+                data-testid="folio-routing-window-select"
+                className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-slate-100"
+              >
+                <option value="1">W1 — Room &amp; Tax</option>
+                <option value="2">W2 — Guest Extras / F&amp;B</option>
+                <option value="3">W3 — Thermal Spa / Medical</option>
+                <option value="4">W4 — Minibar / Laundry</option>
+                <option value="5">W5 — Agency / B2B Master</option>
+                <option value="6">W6 — Corporate / Group Master</option>
+                <option value="7">W7 — Devremülk / Owner Mahsup</option>
+                <option value="8">W8 — Deposits / Incidental Hold</option>
+              </select>
+            </div>
+            <button
+              type="submit"
+              data-testid="folio-routing-save-btn"
+              className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500"
+            >
+              Save W1–W8 Routing Rule
+            </button>
+          </form>
         </div>
       </details>
 
-      {/* 4 Folio Windows with Legal Entity VKN Headers & Itemized Posting Ledger Lines */}
+      {/* 8 Canonical Folio Windows (W1–W8) with Legal Entity VKN Headers & Itemized Posting Ledger Lines */}
       {windows.length === 0 && (
         <div
           data-testid="pms-05-empty-windows"
@@ -2656,10 +2769,10 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                     type="button"
                     data-testid={`folio-win-${win.windowId}-pdf-btn`}
                     data-action="download-pdf-invoice"
-                    data-pdf-url={`/documents/pdf-download?type=FOLIO_INVOICE&window=${win.windowId}&vkn=${win.assignedSellerVkn}`}
+                    data-pdf-url={`/api/core-pms/folio/printable-statement?reservationId=${encodeURIComponent(activeReservationId || activeFolioId)}&windowNumber=${win.windowId}`}
                     className="btn btn-secondary btn-xs font-mono"
                   >
-                    Download PDF Invoice
+                    Printable Folio Statement
                   </button>
                 </div>
               </div>
@@ -2669,7 +2782,12 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                 <span className="text-slate-500">{' · '}</span>
                 <span className="vkn-title">{win.assignedSellerTitle}</span>
               </div>
-              <div className="vkn-rule-pill">Rule: 1 Window = 1 Seller VKN Strict Separation</div>
+              <div className="vkn-rule-pill" data-testid={`folio-win-${win.windowId}-routing-badges`}>
+                {Object.entries(activeRoutingRules)
+                  .filter(([, targetWin]) => targetWin === win.windowId)
+                  .map(([code]) => `ROUTE:${code}`)
+                  .join(' · ') || 'Rule: 1 Window = 1 Seller VKN Strict Separation'}
+              </div>
 
               {/* Itemized Posting Lines Inside Window Card */}
               <div className="window-ledger-lines mt-2 pt-2 border-t border-slate-700 text-[11px]">
@@ -3347,10 +3465,10 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
             type="button"
             data-testid="night-audit-pdf-btn"
             data-action="download-pdf-invoice"
-            data-pdf-url="/documents/pdf-download?type=NIGHT_AUDIT_PACK"
+            data-pdf-url="/api/core-pms/folio/printable-statement?type=NIGHT_AUDIT_PACK"
             className="btn btn-secondary"
           >
-            Download Night Audit Pack (PDF)
+            Print Night Audit Pack (PDF)
           </button>
         </div>
       </header>

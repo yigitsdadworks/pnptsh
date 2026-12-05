@@ -1741,6 +1741,7 @@ model folio_window {
   payer_profile_id  String? @db.Uuid
   payer_cari_id     String? @db.Uuid
   window_status     String  @default("OPEN") @db.VarChar(24)
+  e_document_invoice_id String? @db.Uuid
 
   tenant_campus resort_tenant_campus @relation("FolioWindowToTenant", fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
   legal_entity_vkn_rel legal_entity_vkn @relation("FolioWindowToLegalEntityVkn", fields: [seller_vkn_id], references: [vkn_id], onDelete: Cascade)

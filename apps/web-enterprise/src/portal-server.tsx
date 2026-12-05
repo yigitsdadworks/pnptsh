@@ -68,6 +68,8 @@ import {
   toDeterministicUuid,
   FnbSpaRepository,
   ServiceTicketRepository,
+  TimeshareHoaRepository,
+  setReservationFolioRoutingRules,
   HkAuthorizationError,
   HkInterlockError,
   type TicketActorContext,
@@ -8946,8 +8948,14 @@ export function createPanopteshPortalServer(
           ) {
             return ['FO_FOLIO_POST'];
           }
-          if (subpath.startsWith('folio/') && subpath.endsWith('/statement')) {
+          if (
+            (subpath.startsWith('folio/') && subpath.endsWith('/statement')) ||
+            subpath === 'folio/printable-statement'
+          ) {
             return ['FO_RESERVATION_READ', 'FIN_AUDIT_VERIFY'];
+          }
+          if (subpath.startsWith('reservations/') && subpath.endsWith('/folio-routing')) {
+            return req.method === 'GET' ? ['FO_RESERVATION_READ', 'FIN_AUDIT_VERIFY'] : ['FO_FOLIO_POST', 'FO_CHECKIN_EXECUTE'];
           }
           if (subpath === 'management/flash') return ['FIN_CASHFLOW_READ', 'FIN_AUDIT_VERIFY'];
           if (subpath === 'audit-events') return ['FIN_AUDIT_VERIFY'];
@@ -10100,53 +10108,129 @@ export function createPanopteshPortalServer(
             const tsTenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
               ? tenantId
               : toDeterministicUuid('tenant', tenantId);
-            const caymaResult = await getSharedPostgresPoolDriver().withTenantTransaction(
-              tsTenantUuid,
-              async (client) => {
-                const cRes = await client.query<{
-                  ts_contract_id: string;
-                  contract_date: string;
-                  cooling_off_deadline: string;
-                  contract_status: string;
-                }>(
-                  `SELECT ts_contract_id::text,
-                          TO_CHAR(contract_date, 'YYYY-MM-DD') AS contract_date,
-                          TO_CHAR(cooling_off_deadline, 'YYYY-MM-DD') AS cooling_off_deadline,
-                          contract_status
-                     FROM public.timeshare_deed_contract
-                    WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
-                    FOR UPDATE`,
-                  [tsTenantUuid, tsContractId],
-                );
-                const c = cRes.rows[0];
-                if (!c) throw new Error(`TIMESHARE_CONTRACT_NOT_FOUND: ${tsContractId}`);
-                const withinStatutoryWindow = noticeDate <= c.cooling_off_deadline;
-                await client.query(
-                  `UPDATE public.timeshare_deed_contract
-                      SET contract_status = 'CANCELLED_CAYMA'
-                    WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid`,
-                  [tsTenantUuid, tsContractId],
-                );
-                const voidedSenets = await client.query<{ senet_id: string }>(
-                  `UPDATE public.promissory_senet_note
-                      SET custody_status = 'VOIDED_CAYMA_RETURNED'
-                    WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
-                    RETURNING senet_id::text`,
-                  [tsTenantUuid, tsContractId],
-                );
-                return {
-                  tsContractId,
-                  noticeDate,
-                  coolingOffDeadline: c.cooling_off_deadline,
-                  withinStatutoryWindow,
-                  voidedSenetCount: voidedSenets.rows.length,
-                  commissionClawbackTriggered: true,
-                };
-              },
-            );
+            const tsRepo = new TimeshareHoaRepository(getSharedPostgresPoolDriver());
+            const caymaResult = await tsRepo.exerciseCaymaAndClawback(tsTenantUuid, {
+              tsContractId,
+              noticeDate,
+            });
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...caymaResult }));
+            return;
+          }
+          if (
+            (req.method === 'GET' || req.method === 'POST') &&
+            subpath.startsWith('reservations/') &&
+            subpath.endsWith('/folio-routing')
+          ) {
+            const resId = decodeURIComponent(subpath.slice('reservations/'.length, -'/folio-routing'.length));
+            const rTenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
+              ? tenantId.toLowerCase()
+              : toDeterministicUuid('tenant', tenantId);
+            if (req.method === 'GET') {
+              const rules = await getSharedPostgresPoolDriver().withTenantTransaction(rTenantUuid, async (client) => {
+                const r = await client.query<{ folio_routing_rules_jsonb: Record<string, number> | null }>(
+                  `SELECT COALESCE(folio_routing_rules_jsonb, '{}'::jsonb) AS folio_routing_rules_jsonb
+                     FROM public.reservation_master
+                    WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
+                    LIMIT 1`,
+                  [rTenantUuid, resId],
+                );
+                return r.rows[0]?.folio_routing_rules_jsonb ?? {};
+              });
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: true, reservationId: resId, rules }));
+              return;
+            }
+            let mergedRules: Record<string, number> = {};
+            if (body['rules'] && typeof body['rules'] === 'object' && !Array.isArray(body['rules'])) {
+              for (const [k, v] of Object.entries(body['rules'] as Record<string, unknown>)) {
+                const win = Number(v);
+                if (k.trim() && Number.isInteger(win) && win >= 1 && win <= 8) {
+                  mergedRules[k.trim().toUpperCase()] = win;
+                }
+              }
+            } else {
+              const existing = await getSharedPostgresPoolDriver().withTenantTransaction(rTenantUuid, async (client) => {
+                const r = await client.query<{ folio_routing_rules_jsonb: Record<string, number> | null }>(
+                  `SELECT COALESCE(folio_routing_rules_jsonb, '{}'::jsonb) AS folio_routing_rules_jsonb
+                     FROM public.reservation_master
+                    WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
+                    LIMIT 1`,
+                  [rTenantUuid, resId],
+                );
+                return r.rows[0]?.folio_routing_rules_jsonb ?? {};
+              });
+              mergedRules = { ...existing };
+              const trxCode = String(body['trxCode'] ?? body['trx_code'] ?? body['pattern'] ?? '').trim().toUpperCase();
+              const targetWin = Number(body['windowNumber'] ?? body['targetWindowNumber'] ?? 0);
+              if (trxCode && Number.isInteger(targetWin) && targetWin >= 1 && targetWin <= 8) {
+                mergedRules[trxCode] = targetWin;
+              }
+            }
+            const savedRules = await setReservationFolioRoutingRules(
+              getSharedPostgresPoolDriver(),
+              rTenantUuid,
+              resId,
+              mergedRules,
+            );
+            await refreshLivePgSnapshot(tenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, reservationId: resId, rules: savedRules }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'folio/printable-statement') {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const docType = (searchParams.get('type') ?? '').trim().toUpperCase();
+            if (docType === 'NIGHT_AUDIT_PACK') {
+              const auditData = await folioRepo.listNightAuditRuns(tenantId);
+              const runsHtml = auditData.runs
+                .slice(0, 15)
+                .map(
+                  (run) =>
+                    `<tr><td>${escapePortalHtml(run.business_date)}</td><td>${escapePortalHtml(run.audit_status)}</td><td style="text-align:right">${escapePortalHtml(run.guest_ledger_balance)}</td><td style="text-align:right">${escapePortalHtml(run.city_ledger_balance)}</td><td style="text-align:right">${escapePortalHtml(run.deposit_ledger_balance)}</td><td>${run.logo_mahsup_pushed ? 'SYNCED' : 'PENDING'}</td></tr>`,
+                )
+                .join('');
+              const packHtml = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Night Audit Pack — ${escapePortalHtml(auditData.currentBusinessDate)}</title><style>body{font-family:system-ui,sans-serif;padding:32px;max-width:900px;margin:auto;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{border-bottom:1px solid #cbd5e1;padding:8px;font-size:13px}th{background:#f1f5f9;text-align:left}</style></head><body><h1>Night Audit Statutory Pack</h1><p><strong>Current Business Date:</strong> ${escapePortalHtml(auditData.currentBusinessDate)}</p><table><thead><tr><th>Business Date</th><th>Status</th><th style="text-align:right">Guest Ledger (120.01)</th><th style="text-align:right">City Ledger (120.02)</th><th style="text-align:right">Deposit Ledger (340)</th><th>Logo Mahsup</th></tr></thead><tbody>${runsHtml || '<tr><td colspan="6">No Night Audit runs recorded yet.</td></tr>'}</tbody></table><p style="margin-top:24px"><button onclick="window.print()">Print / Save PDF</button></p></body></html>`;
+              res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+              res.end(packHtml);
+              return;
+            }
+            const rawResId = (searchParams.get('reservationId') ?? searchParams.get('id') ?? '').trim();
+            const rawWin = searchParams.get('windowNumber') ?? searchParams.get('window');
+            const winNum = rawWin ? parseInt(rawWin, 10) : null;
+            const validWinNum = winNum && Number.isInteger(winNum) && winNum >= 1 && winNum <= 8 ? winNum : null;
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            let resolvedResId = rawResId;
+            if (rawResId && uuidRe.test(rawResId)) {
+              const pTenantUuid = uuidRe.test(tenantId) ? tenantId.toLowerCase() : toDeterministicUuid('tenant', tenantId);
+              const fwLookup = await getSharedPostgresPoolDriver().withTenantTransaction(pTenantUuid, async (client) =>
+                client.query<{ reservation_id: string | null }>(
+                  `SELECT reservation_id::text FROM public.folio_window WHERE tenant_id = $1::uuid AND folio_window_id = $2::uuid LIMIT 1`,
+                  [pTenantUuid, rawResId],
+                ),
+              );
+              if (fwLookup.rows[0]?.reservation_id) {
+                resolvedResId = fwLookup.rows[0].reservation_id;
+              }
+            }
+            if (!resolvedResId) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'MISSING_RESERVATION_ID' }));
+              return;
+            }
+            const stmt = await folioRepo.getPrintableFolioStatementData(tenantId, resolvedResId, validWinNum);
+            const rowsHtml = stmt.entries
+              .map(
+                (e) =>
+                  `<tr><td>${escapePortalHtml(e.business_date)}</td><td>${escapePortalHtml(e.trx_code)}${e.description ? `<div style="color:#475569;font-size:11px">${escapePortalHtml(e.description)}</div>` : ''}${e.reference_no ? `<div style="color:#64748b;font-size:10px">Ref: ${escapePortalHtml(e.reference_no)}</div>` : ''}</td><td style="text-align:right">${escapePortalHtml(e.net_amount_try)}</td><td style="text-align:right">${escapePortalHtml(e.konaklama_tax_amt_try)}</td><td style="text-align:right">${escapePortalHtml(e.kdv_amount_try)}</td><td style="text-align:right">${escapePortalHtml(e.debit_amount_try)}</td><td style="text-align:right">${escapePortalHtml(e.credit_amount_try)}</td></tr>`,
+              )
+              .join('');
+            const propLine = [stmt.propertyAddress, stmt.city, stmt.phone, stmt.email].filter(Boolean).join(' · ');
+            const winBadge = validWinNum ? ` — Window W${validWinNum}` : ' — All Windows (W1–W8)';
+            const htmlDoc = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Folio Statement ${escapePortalHtml(stmt.pnrCode)}${escapePortalHtml(winBadge)}</title><style>body{font-family:system-ui,sans-serif;padding:32px;max-width:860px;margin:auto;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{border-bottom:1px solid #cbd5e1;padding:8px;font-size:13px}th{background:#f1f5f9;text-align:left}.tot{font-weight:700;font-size:15px}</style></head><body><h1>${escapePortalHtml(stmt.campusName)} — Folio Statement${escapePortalHtml(winBadge)}</h1>${propLine ? `<p style="margin-top:-8px;color:#475569;font-size:12px">${escapePortalHtml(propLine)}</p>` : ''}<p><strong>PNR:</strong> ${escapePortalHtml(stmt.pnrCode)} &nbsp;|&nbsp; <strong>Guest:</strong> ${escapePortalHtml(stmt.guestName)} (${escapePortalHtml(stmt.guestTcknOrPassport || 'N/A')}) &nbsp;|&nbsp; <strong>Room:</strong> ${stmt.blockName ? `${escapePortalHtml(stmt.blockName)} · ` : ''}${escapePortalHtml(stmt.unitNumber || '—')}<br><strong>Stay:</strong> ${escapePortalHtml(stmt.arrivalDate)} → ${escapePortalHtml(stmt.departureDate)}</p><table><thead><tr><th>Date</th><th>Code / Description</th><th style="text-align:right">Net</th><th style="text-align:right">Konaklama 2%</th><th style="text-align:right">KDV 10%</th><th style="text-align:right">Debit</th><th style="text-align:right">Credit</th></tr></thead><tbody>${rowsHtml || '<tr><td colspan="7">No entries</td></tr>'}</tbody></table><div style="margin-top:20px;text-align:right"><div>Total Net: ${escapePortalHtml(stmt.totalNetTry)} TRY · Konaklama (2%): ${escapePortalHtml(stmt.totalKonaklamaTry)} TRY · KDV (10%): ${escapePortalHtml(stmt.totalKdvTry)} TRY</div><div>Total Debits: ${escapePortalHtml(stmt.totalDebitsTry)} TRY · Total Credits: ${escapePortalHtml(stmt.totalCreditsTry)} TRY</div><div class="tot" style="margin-top:6px">Balance Due: ${escapePortalHtml(stmt.balanceDueTry)} TRY</div></div><p style="margin-top:24px"><button onclick="window.print()">Print / Save PDF</button></p></body></html>`;
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end(htmlDoc);
             return;
           }
           if (req.method === 'GET' && subpath.startsWith('folio/') && subpath.endsWith('/statement')) {

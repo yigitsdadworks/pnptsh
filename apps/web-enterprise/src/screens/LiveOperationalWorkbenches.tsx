@@ -38,7 +38,12 @@ export function LiveFin02EDocumentWorkbench(props: {
           </h3>
         </div>
         <div className="flex flex-wrap gap-2">
-          <form method="post" action="/api/pms/integrations/outbox/dispatch" className="inline-flex gap-2">
+          <form
+            method="post"
+            action="/api/core-pms/integrations/outbox/dispatch"
+            data-pg-crud-form="true"
+            className="inline-flex gap-2"
+          >
             <button
               type="submit"
               data-testid="fin02-dispatch-outbox-btn"
@@ -48,7 +53,7 @@ export function LiveFin02EDocumentWorkbench(props: {
             </button>
           </form>
           <a
-            href="/api/pms/integrations/outbox/status"
+            href="/api/core-pms/integrations/outbox/status"
             target="_blank"
             rel="noreferrer"
             data-testid="fin02-outbox-json-link"
@@ -94,7 +99,7 @@ export function LiveFin02EDocumentWorkbench(props: {
 
       <form
         method="get"
-        action="/api/pms/integrations/gib/xml-preview"
+        action="/api/core-pms/integrations/gib/xml-preview"
         target="_blank"
         className="flex flex-wrap items-end gap-2 rounded-lg border border-slate-800 bg-slate-950/50 p-3 text-xs"
       >
@@ -140,7 +145,8 @@ export function LiveWms02BlindReceivingWorkbench(): VNode {
 
       <form
         method="post"
-        action="/api/pms/wms/blind-receive-and-create-lot"
+        action="/api/core-pms/wms/blind-receive-and-create-lot"
+        data-pg-crud-form="true"
         data-testid="wms02-receive-lot-form"
         className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs"
       >
@@ -248,7 +254,8 @@ export function LiveTs05CaymaSenetWorkbench(): VNode {
 
       <form
         method="post"
-        action="/api/pms/timeshare/trigger-cayma-clawback"
+        action="/api/core-pms/timeshare/trigger-cayma-clawback"
+        data-pg-crud-form="true"
         data-testid="ts05-cayma-clawback-form"
         className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs"
       >
