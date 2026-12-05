@@ -4458,44 +4458,52 @@ export class EdgeHttpRpcGateway {
           };
         }
 
-        const opsRepoForQuote = new CorePmsOperationsRepository(getSharedPostgresPoolDriver());
-        const boardBasisForQuote = typeof body['boardBasisCode'] === 'string' ? body['boardBasisCode'] : 'BB';
-        const boardSupp = await opsRepoForQuote
-          .getBoardBasisSupplement(effectiveTenantId, boardBasisForQuote)
-          .catch(() => ({ adultSupplementTry: 0, childSupplementTry: 0 }));
-        const totalBoardSuppTry =
-          (adults * boardSupp.adultSupplementTry + childAgesMonths.length * boardSupp.childSupplementTry) * nights;
-        const baseRoomPlusBoardTry = (Number(dbPricing.totalBaseRoomTry) + totalBoardSuppTry).toFixed(2);
-        const nightlyBaseRate = Money.from((Number(baseRoomPlusBoardTry) / Math.max(1, nights)).toFixed(2), 'TRY');
-        const baseContractRate = Money.from(baseRoomPlusBoardTry, 'TRY');
+        const rawBoardBasis =
+          typeof body['boardBasisCode'] === 'string' && body['boardBasisCode'].trim().length > 0
+            ? body['boardBasisCode'].trim().toUpperCase()
+            : typeof body['boardBasis'] === 'string' && body['boardBasis'].trim().length > 0
+              ? body['boardBasis'].trim().toUpperCase()
+              : 'BB';
+        const boardBasisForQuote = rawBoardBasis;
 
-        const dbChildBrackets = await opsRepoForQuote
-          .listChildAgeBrackets(effectiveTenantId)
-          .catch(() => []);
-        const firstFreeUsed = new Set<string>();
-        const childSupplements: Money[] = childAgesMonths.map((months) => {
-          if (dbChildBrackets.length > 0) {
-            const matched = dbChildBrackets.find((b) => months >= b.min_months && months <= b.max_months);
-            if (!matched) return baseContractRate;
-            if (matched.first_child_free && !firstFreeUsed.has(matched.bracket_code)) {
-              firstFreeUsed.add(matched.bracket_code);
-              return Money.zero('TRY');
+        let baseContractRate = Money.from(dbPricing.totalBaseRoomTry, 'TRY');
+        let nightlyBaseRate = Money.from(
+          baseContractRate.amount.dividedBy(Math.max(1, nights)),
+          'TRY',
+        );
+        let childSupplements: Money[] = [];
+        let canonicalNightlyBreakdown: readonly { readonly stayDate: string; readonly rateTry: string }[] | undefined =
+          dbPricing.nightlyBreakdown;
+
+        if (dbPricing.categoryId && dbPricing.ratePlanId) {
+          const canonicalQuote = await rateCalendarRepo.quoteStayPricing(effectiveTenantId, {
+            categoryId: dbPricing.categoryId,
+            ratePlanId: dbPricing.ratePlanId,
+            arrivalDate: checkInDate,
+            departureDate: checkOutDate,
+            adultCount: adults,
+            childAgesMonths,
+            boardBasisCode: boardBasisForQuote,
+            allowUnconfiguredDates: false,
+          });
+          if (canonicalQuote.ok && canonicalQuote.agreedNightlyBreakdownJsonb.length > 0) {
+            let adultPlusBoard = Money.zero('TRY');
+            let totalChildSupp = Money.zero('TRY');
+            for (const item of canonicalQuote.agreedNightlyBreakdownJsonb) {
+              adultPlusBoard = adultPlusBoard
+                .add(Money.from(item.adultRoomTry, 'TRY'))
+                .add(Money.from(item.boardSupplementTry, 'TRY'));
+              totalChildSupp = totalChildSupp.add(Money.from(item.childSupplementTry, 'TRY'));
             }
-            const chargePct = Math.max(0, Math.min(100, 100 - matched.discount_percent));
-            return chargePct <= 0 ? Money.zero('TRY') : baseContractRate.multiplyRatio(Math.round(chargePct), 100);
+            baseContractRate = adultPlusBoard;
+            nightlyBaseRate = Money.from(
+              adultPlusBoard.amount.dividedBy(Math.max(1, canonicalQuote.nights)),
+              'TRY',
+            );
+            childSupplements = totalChildSupp.toKurus() > 0n ? [totalChildSupp] : [];
+            canonicalNightlyBreakdown = canonicalQuote.agreedNightlyBreakdownJsonb;
           }
-          // Default fallback only when no tenant brackets are configured in rms_child_age_bracket
-          if (months <= 23) return Money.zero('TRY');
-          if (months <= 71) {
-            if (!firstFreeUsed.has('TODDLER')) {
-              firstFreeUsed.add('TODDLER');
-              return Money.zero('TRY');
-            }
-            return baseContractRate.multiplyRatio(25, 100);
-          }
-          if (months <= 143) return baseContractRate.multiplyRatio(50, 100);
-          return baseContractRate;
-        });
+        }
 
         const kdvRateForQuote =
           body['kdvRate'] !== undefined && body['kdvRate'] !== null && String(body['kdvRate']).trim() !== ''
@@ -4550,9 +4558,9 @@ export class EdgeHttpRpcGateway {
               departureDate: checkOutDate,
               adultCount: adults,
               childAgesMonths,
-              boardBasisCode: typeof body['boardBasisCode'] === 'string' ? body['boardBasisCode'] : 'BB',
+              boardBasisCode: boardBasisForQuote,
               agreedTotalTry: Number(waterfall.step8GrossFolioTotal.amount.toFixed(2)),
-              ...(dbPricing.nightlyBreakdown ? { agreedNightlyBreakdown: dbPricing.nightlyBreakdown } : {}),
+              ...(canonicalNightlyBreakdown ? { agreedNightlyBreakdown: canonicalNightlyBreakdown } : {}),
               paymentGuaranteeMethod:
                 typeof body['paymentMethod'] === 'string'
                   ? body['paymentMethod']

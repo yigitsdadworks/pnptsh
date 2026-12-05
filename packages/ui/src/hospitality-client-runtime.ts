@@ -1472,12 +1472,14 @@ export function getHospitalityInteractiveClientScript(
       checkOutDate = addDaysToIsoDate(targetDropDate, durationNights);
     }
 
-    return postJson('/api/pms/tape-chart-move', {
+    return postJson('/api/core-pms/reservations/' + encodeURIComponent(reservationId) + '/move-room', {
       reservationId: reservationId,
       sourceUnitId: sourceUnitId,
       targetUnitId: targetUnitId,
       checkInDate: checkInDate,
-      checkOutDate: checkOutDate
+      checkOutDate: checkOutDate,
+      recalculateRate: true,
+      reason: 'Tape Chart Drag-Drop Move'
     }).then(function(res) {
       var serverData = (res && res.data) || {};
       if (serverData.ok === false || (!res.ok && (serverData.reason || serverData.error))) {
@@ -1644,13 +1646,12 @@ export function getHospitalityInteractiveClientScript(
       barEl.setAttribute('data-checkout', nextCheckOut);
     }
 
-    return postJson('/api/pms/tape-chart-move', {
+    return postJson('/api/core-pms/reservations/' + encodeURIComponent(resId) + '/modify', {
       reservationId: resId,
-      targetUnitId: effectiveUnitId,
-      checkInDate: checkInDate,
-      checkOutDate: nextCheckOut,
-      deltaDays: delta,
-      colSpan: nextSpan
+      arrivalDate: checkInDate,
+      departureDate: nextCheckOut,
+      recalculateRate: true,
+      reason: 'Tape Chart Stay Resize (' + (delta > 0 ? '+' : '') + delta + 'd)'
     }).then(function(res) {
       var serverData = (res && res.data) || {};
       if (!res || !res.ok || serverData.ok === false) {
@@ -2076,7 +2077,7 @@ export function getHospitalityInteractiveClientScript(
         var effectiveSplitPercent =
           modeVal === 'TRANSFER_WINDOW' ? 100 : pctVal;
 
-        postJson('/api/pms/folio-split-transfer', {
+        postJson('/api/core-pms/folio/entries/' + encodeURIComponent(lineId) + '/transfer', {
           folioId: folioId,
           lineId: lineId,
           entryId: lineId,
@@ -2353,14 +2354,17 @@ export function getHospitalityInteractiveClientScript(
           return;
         }
 
-        postJson('/api/pms/folio-settle-payment', {
+        postJson('/api/core-pms/folio/payments', {
           folioId: folioId,
+          reservationId: data.reservationId || undefined,
           windowNumber: parseInt(winVal, 10) || 1,
+          tenderCode: tenderVal,
           tenderType: tenderVal,
           amountTry: amtVal,
           fxAmount: fxAmtVal,
           fxCurrency: fxCurVal,
           tcmbExchangeRate: tcmbVal,
+          referenceNo: refVal,
           cariAccountCode: refVal,
           cardLast4: refVal.slice(-4)
         }).then(function(res) {
@@ -2490,12 +2494,13 @@ export function getHospitalityInteractiveClientScript(
         var supPinVal = ((modalCard.querySelector('input[name="supervisorPin"]') || {}).value || '').trim();
         var badgeUidVal = ((modalCard.querySelector('input[name="badgeUidHex"]') || {}).value || '').trim();
 
-        postJson('/api/pms/folio-void-rebate', {
+        postJson('/api/core-pms/folio/entries/' + encodeURIComponent(entryVal) + '/reverse', {
           folioId: folioId,
           windowNumber: parseInt(winVal, 10) || 1,
           entryId: entryVal,
           operation: opVal,
           rebateAmountTry: amtVal,
+          allowanceAmountTry: opVal === 'PARTIAL_REBATE' ? amtVal : undefined,
           reasonCode: reasonVal,
           supervisorActorId: supActorVal || undefined,
           supervisorPin: supPinVal || undefined,
@@ -2781,18 +2786,22 @@ export function getHospitalityInteractiveClientScript(
               .filter(function(num) { return !isNaN(num) && num >= 0; })
           : [];
 
-        // STEP 1: Fetch Live Price Quote FIRST (bookNow: false) — NEVER blind-book!
+        // STEP 1: Fetch Live Price Quote FIRST via canonical PG /api/core-pms/rms/quote — NEVER blind-book!
         if (!quoteState.quoted) {
-          postJson('/api/pms/look-to-book-quote', {
+          postJson('/api/core-pms/rms/quote', {
+            arrivalDate: ciVal,
+            departureDate: coVal,
             checkInDate: ciVal,
             checkOutDate: coVal,
+            adultCount: adultsNum,
             adults: adultsNum,
             childAgesMonths: childMonthsList,
             selectedUnitNumber: unitVal || undefined,
+            categoryCode: catVal,
             roomCategory: catVal,
             ratePlanCode: rpVal,
-            boardBasis: boardVal,
-            bookNow: false
+            boardBasisCode: boardVal,
+            boardBasis: boardVal
           }).then(function(res) {
             var rData = (res && res.data) || {};
             if (!res || !res.ok || rData.ok === false) {
@@ -2864,14 +2873,19 @@ export function getHospitalityInteractiveClientScript(
         }
 
         var fullGuestName = firstVal + ' ' + lastVal;
-        postJson('/api/pms/look-to-book-quote', {
+        postJson('/api/core-pms/reservations', {
+          arrivalDate: ciVal,
+          departureDate: coVal,
           checkInDate: ciVal,
           checkOutDate: coVal,
+          adultCount: adultsNum,
           adults: adultsNum,
           childAgesMonths: childMonthsList,
           selectedUnitNumber: unitVal || undefined,
+          categoryCode: catVal,
           roomCategory: catVal,
           ratePlanCode: rpVal,
+          boardBasisCode: boardVal,
           boardBasis: boardVal,
           guestName: fullGuestName,
           guestFirstName: firstVal,
@@ -2882,8 +2896,7 @@ export function getHospitalityInteractiveClientScript(
           guestEmail: emailVal,
           guestBirthDate: dobVal || undefined,
           paymentMethod: payVal,
-          specialRequests: notesVal || undefined,
-          bookNow: true
+          specialRequests: notesVal || undefined
         }).then(function(res) {
           var rData = (res && res.data) || {};
           if (!res || !res.ok || rData.ok === false) {
@@ -3008,9 +3021,10 @@ export function getHospitalityInteractiveClientScript(
 
         var parsedRows = parseRoomingRowsInput(rawRowsStr, defaultRows);
 
-        postJson('/api/pms/group-rooming-import', {
+        postJson('/api/core-pms/groups/' + encodeURIComponent(grpCodeVal) + '/rooming-list', {
           groupCode: grpCodeVal,
           agencyName: agencyVal,
+          guests: parsedRows,
           rows: parsedRows,
           roomingRows: parsedRows,
           csvContent: rawRowsStr
@@ -4239,11 +4253,35 @@ export function getHospitalityInteractiveClientScript(
       }
       var naTargetId = nads.targetId || nightAuditBtn.getAttribute('data-target-id') || '';
       var naChoice = nads.resolutionChoice || nightAuditBtn.getAttribute('data-resolution-choice') || '';
-      postJson('/api/pms/night-audit-action', {
-        actionType: naActionType,
-        targetId: naTargetId,
-        resolutionChoice: naChoice
-      }).then(function(res) {
+      var naRequestPromise;
+      if (naActionType === 'RESOLVE_DISCREPANCY' && naTargetId) {
+        naRequestPromise = postJson('/api/core-pms/hk/discrepancies/' + encodeURIComponent(naTargetId) + '/resolve', {
+          resolutionNotes: naChoice || 'Resolved from PMS-10 Night Audit'
+        });
+      } else if (naActionType === 'PROCESS_NO_SHOW') {
+        naRequestPromise = postJson('/api/core-pms/reservations/no-show-batch', {
+          targetId: naTargetId || undefined,
+          resolutionChoice: naChoice || undefined
+        });
+      } else if (naActionType === 'RESOLVE_DUE_OUT' && naTargetId) {
+        naRequestPromise = postJson('/api/core-pms/reservations/' + encodeURIComponent(naTargetId) + '/status', {
+          status: naChoice === 'EXTEND' ? 'CHECKED_IN' : 'CHECKED_OUT'
+        });
+      } else if (naActionType === 'PRECHECK' || naActionType === 'PRE_CHECK') {
+        naRequestPromise = fetch('/api/core-pms/night-audit/pre-check', {
+          method: 'GET',
+          headers: { 'Accept': 'application/json' }
+        }).then(function(r) {
+          return r.json().catch(function() { return {}; }).then(function(d) {
+            return { ok: r.ok, status: r.status, data: d };
+          });
+        });
+      } else {
+        naRequestPromise = postJson('/api/core-pms/night-audit/rollover', {
+          forceRollover: naChoice === 'FORCE'
+        });
+      }
+      naRequestPromise.then(function(res) {
         if (!res || !res.ok || (res.data && res.data.ok === false)) {
           var errMsg = (res && res.data && (res.data.message || res.data.reason || res.data.error)) || ('HTTP ' + (res && res.status ? res.status : 'ERROR'));
           toast('Night Audit Pre-Flight Gate', String(errMsg), 'warning');

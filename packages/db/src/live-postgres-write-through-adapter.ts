@@ -428,9 +428,7 @@ export class LivePostgresWriteThroughAdapter {
                'SEC-1', $7::uuid, true,
                $8, $9, false, false, 'EDGE_PRIMARY'
              )
-             ON CONFLICT (tenant_id, unit_number) DO UPDATE SET
-               fo_occupancy_status = EXCLUDED.fo_occupancy_status,
-               hk_condition_status = EXCLUDED.hk_condition_status`,
+             ON CONFLICT (tenant_id, unit_number) DO NOTHING`,
             [unitUuid, tenantUuid, vknUuid, safeUnitNumber, blockId, floorNum, categoryId, foStatus.slice(0, 32), hkStatus.slice(0, 32)],
           );
         }
@@ -462,9 +460,7 @@ export class LivePostgresWriteThroughAdapter {
                'DIRECT_WEB', $6::date, $7::date,
                false, false, $8, $9::uuid, NOW()
              )
-             ON CONFLICT (tenant_id, pnr_code) DO UPDATE SET
-               assigned_unit_id = COALESCE(EXCLUDED.assigned_unit_id, public.reservation_master.assigned_unit_id),
-               reservation_status = EXCLUDED.reservation_status`,
+             ON CONFLICT (tenant_id, pnr_code) DO NOTHING`,
             [
               resUuid,
               tenantUuid,

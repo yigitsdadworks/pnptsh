@@ -10,6 +10,7 @@
  */
 
 import crypto from 'node:crypto';
+import { Decimal, Money, toDecimal } from '@panoptesh/kernel';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
@@ -1158,10 +1159,7 @@ export class ReservationLifecycleRepository {
       if (['CHECKED_OUT', 'CANCELLED', 'NO_SHOW'].includes(cur.reservation_status)) {
         throw new Error(`RESERVATION_NOT_MOVABLE: Cannot move room for reservation in status ${cur.reservation_status}`);
       }
-      if (cur.assigned_unit_id === targetUnitId) {
-        throw new Error(`SAME_UNIT_MOVE_NOT_ALLOWED: Reservation is already assigned to unit ${targetUnitId}`);
-      }
-
+      const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       const targetRes = await client.query<{
         unit_id: string;
         unit_number: string;
@@ -1169,14 +1167,23 @@ export class ReservationLifecycleRepository {
         fo_occupancy_status: string;
         hk_condition_status: string;
       }>(
-        `SELECT unit_id, unit_number, category_id, fo_occupancy_status, hk_condition_status
-         FROM public.physical_unit
-         WHERE tenant_id = $1::uuid AND unit_id = $2::uuid
-         FOR UPDATE`,
-        [tenantUuid, targetUnitId],
+        uuidRe.test(targetUnitId)
+          ? `SELECT unit_id, unit_number, category_id, fo_occupancy_status, hk_condition_status
+             FROM public.physical_unit
+             WHERE tenant_id = $1::uuid AND unit_id = $2::uuid
+             FOR UPDATE`
+          : `SELECT unit_id, unit_number, category_id, fo_occupancy_status, hk_condition_status
+             FROM public.physical_unit
+             WHERE tenant_id = $1::uuid AND UPPER(unit_number) = UPPER($2)
+             FOR UPDATE`,
+        [tenantUuid, targetUnitId.trim()],
       );
       const targetUnit = targetRes.rows[0];
       if (!targetUnit) throw new Error(`TARGET_UNIT_NOT_FOUND: ${targetUnitId}`);
+      const resolvedTargetUnitId = targetUnit.unit_id;
+      if (cur.assigned_unit_id === resolvedTargetUnitId) {
+        throw new Error(`SAME_UNIT_MOVE_NOT_ALLOWED: Reservation is already assigned to unit ${resolvedTargetUnitId}`);
+      }
       if (targetUnit.hk_condition_status === 'OUT_OF_ORDER') {
         throw new Error(`UNIT_OUT_OF_ORDER: Target unit ${targetUnit.unit_number} is OUT_OF_ORDER`);
       }
@@ -1230,14 +1237,29 @@ export class ReservationLifecycleRepository {
         `UPDATE public.physical_unit
          SET fo_occupancy_status = $3
          WHERE tenant_id = $1::uuid AND unit_id = $2::uuid`,
-        [tenantUuid, targetUnitId, nextUnitFoStatus],
+        [tenantUuid, resolvedTargetUnitId, nextUnitFoStatus],
       );
 
-      // Compute upgrade / rate recalculation adjustment
-      let adjustmentTry = 0;
-      const explicitUpgradeFee = Number(opts?.upgradeFeeTry ?? 0);
-      if (Number.isFinite(explicitUpgradeFee) && explicitUpgradeFee > 0) {
-        adjustmentTry = Number(explicitUpgradeFee.toFixed(2));
+      // Compute upgrade / rate recalculation adjustment using @panoptesh/kernel Decimal/Money
+      const diffNights = (startIso: string, endIso: string): number => {
+        const ms = Date.parse(`${endIso}T00:00:00Z`) - Date.parse(`${startIso}T00:00:00Z`);
+        return Math.max(1, Math.round(ms / 86_400_000));
+      };
+      const totalStayNights = diffNights(cur.arrival_date, cur.departure_date);
+      const remainingNights = diffNights(splitDate, cur.departure_date);
+      const curAgreedMoney = Money.from(toDecimal(cur.agreed_total_try || '0'), 'TRY');
+      const baseNightlyRateMoney = Money.from(
+        Decimal.max(new Decimal(0), curAgreedMoney.amount.dividedBy(totalStayNights)),
+        'TRY',
+      );
+
+      let adjustmentMoney = Money.zero('TRY');
+      let remainingNewTotalDec: Decimal | null = null;
+      if (opts?.upgradeFeeTry !== undefined && opts.upgradeFeeTry !== null && String(opts.upgradeFeeTry).trim() !== '') {
+        const explicitDec = toDecimal(opts.upgradeFeeTry);
+        if (explicitDec.gt(0)) {
+          adjustmentMoney = Money.from(explicitDec, 'TRY');
+        }
       } else if (opts?.recalculateRate && targetUnit.category_id !== cur.booked_category_id) {
         const remainingNewTotal = await computeGridTotalForRangeTx(
           client,
@@ -1257,12 +1279,27 @@ export class ReservationLifecycleRepository {
           cur.departure_date,
           cur.adult_count || 2,
         );
+        if (remainingNewTotal !== null) {
+          remainingNewTotalDec = toDecimal(remainingNewTotal);
+        }
         if (remainingNewTotal !== null && remainingOldTotal !== null) {
-          adjustmentTry = Number((remainingNewTotal - remainingOldTotal).toFixed(2));
+          adjustmentMoney = Money.from(toDecimal(remainingNewTotal).minus(toDecimal(remainingOldTotal)), 'TRY');
         }
       }
 
-      const nextAgreedTotal = Number(((Number(cur.agreed_total_try) || 0) + adjustmentTry).toFixed(2));
+      const nextAgreedTotalMoney = Money.from(
+        Decimal.max(new Decimal(0), curAgreedMoney.amount.plus(adjustmentMoney.amount)),
+        'TRY',
+      );
+      const newNightlyRateMoney = remainingNewTotalDec !== null
+        ? Money.from(Decimal.max(new Decimal(0), remainingNewTotalDec.dividedBy(remainingNights)), 'TRY')
+        : Money.from(
+            Decimal.max(
+              new Decimal(0),
+              baseNightlyRateMoney.amount.plus(adjustmentMoney.amount.dividedBy(remainingNights)),
+            ),
+            'TRY',
+          );
 
       // Update reservation_master (DB GiST + Lock-Off trigger enforce non-overlap atomically)
       await client.query(
@@ -1271,7 +1308,7 @@ export class ReservationLifecycleRepository {
              booked_category_id = $4::uuid,
              agreed_total_try = $5::numeric(18,2)
          WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid`,
-        [tenantUuid, reservationId, targetUnitId, targetUnit.category_id, nextAgreedTotal.toFixed(2)],
+        [tenantUuid, reservationId, resolvedTargetUnitId, targetUnit.category_id, nextAgreedTotalMoney.amount.toFixed(2)],
       );
 
       // Update active stay occupants to new unit
@@ -1280,18 +1317,19 @@ export class ReservationLifecycleRepository {
          SET unit_id = $3::uuid
          WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
            AND occupant_status NOT IN ('CHECKED_OUT', 'CANCELLED', 'VOIDED', 'NO_SHOW')`,
-        [tenantUuid, reservationId, targetUnitId],
+        [tenantUuid, reservationId, resolvedTargetUnitId],
       );
 
-      // Record split-night stay segments
+      // Record split-night stay segments with actual Decimal nightly_rate_try
       if (cur.assigned_unit_id && splitDate > cur.arrival_date) {
         await client.query(
           `INSERT INTO public.reservation_stay_segment (
-             tenant_id, reservation_id, unit_id, category_id, segment_start, segment_end, move_reason
-           ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date, $6::date, $7)`,
+             tenant_id, reservation_id, unit_id, category_id, segment_start, segment_end, nightly_rate_try, move_reason
+           ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date, $6::date, $7::numeric(18,2), $8)`,
           [
             tenantUuid, reservationId, cur.assigned_unit_id, cur.booked_category_id,
-            cur.arrival_date, splitDate, opts?.reason || 'ROOM_MOVE_PRE_SEGMENT',
+            cur.arrival_date, splitDate, baseNightlyRateMoney.amount.toFixed(2),
+            opts?.reason || 'ROOM_MOVE_PRE_SEGMENT',
           ],
         );
       }
@@ -1300,22 +1338,22 @@ export class ReservationLifecycleRepository {
            tenant_id, reservation_id, unit_id, category_id, segment_start, segment_end, nightly_rate_try, move_reason
          ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date, $6::date, $7::numeric(18,2), $8)`,
         [
-          tenantUuid, reservationId, targetUnitId, targetUnit.category_id,
-          splitDate, cur.departure_date, Math.max(0, adjustmentTry).toFixed(2),
+          tenantUuid, reservationId, resolvedTargetUnitId, targetUnit.category_id,
+          splitDate, cur.departure_date, newNightlyRateMoney.amount.toFixed(2),
           opts?.reason || 'ROOM_MOVE_TARGET_SEGMENT',
         ],
       );
 
       // Post upgrade / rate adjustment to W1 folio if positive
-      if (adjustmentTry > 0) {
+      if (adjustmentMoney.toKurus() > 0n) {
         const w1 = await ensureReservationWindow1Tx(client, tenantUuid, reservationId, cur.primary_profile_id);
         await postBalancedFolioChargeTx(client, tenantUuid, {
           folioWindowId: w1.folioWindowId,
           sellerVknId: w1.sellerVknId,
-          unitId: targetUnitId,
+          unitId: resolvedTargetUnitId,
           businessDate,
           trxCode: 'ROOM_MOVE_UPGRADE',
-          grossAmountTry: adjustmentTry,
+          grossAmountTry: Number(adjustmentMoney.amount.toFixed(2)),
           applyAccommodationTax: true,
           referenceNo: cur.pnr_code,
         });
@@ -1330,10 +1368,11 @@ export class ReservationLifecycleRepository {
         diffPayload: {
           pnrCode: cur.pnr_code,
           previousUnitId: cur.assigned_unit_id,
-          targetUnitId,
+          targetUnitId: resolvedTargetUnitId,
           targetUnitNumber: targetUnit.unit_number,
           hkTaskId,
-          rateAdjustmentTry: adjustmentTry.toFixed(2),
+          rateAdjustmentTry: adjustmentMoney.amount.toFixed(2),
+          newNightlyRateTry: newNightlyRateMoney.amount.toFixed(2),
         },
       });
 
@@ -1372,9 +1411,9 @@ export class ReservationLifecycleRepository {
       return {
         reservation: full.rows[0]!,
         previousUnitId: cur.assigned_unit_id,
-        targetUnitId,
+        targetUnitId: resolvedTargetUnitId,
         hkTaskId,
-        rateAdjustmentTry: adjustmentTry.toFixed(2),
+        rateAdjustmentTry: adjustmentMoney.amount.toFixed(2),
         auditEventId,
       };
     });
