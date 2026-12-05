@@ -136,41 +136,112 @@ async function resolveBusinessDateTx(
   return getCurrentBusinessDate();
 }
 
-function toShortUnitNumberKey(roomLabel: string): string {
-  const trimmed = roomLabel.trim() || '';
-  if (trimmed.length <= 16) return trimmed;
-  return `U-${createHash('sha256').update(trimmed).digest('hex').slice(0, 12).toUpperCase()}`;
+class StaffUnitNotFoundError extends Error {
+  public readonly statusCode = 404;
+  public readonly code = 'UNIT_NOT_FOUND';
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'StaffUnitNotFoundError';
+  }
 }
 
-async function upsertPhysicalUnitTx(
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function extractCanonicalUnitNumberCandidates(rawLabel?: string | null): string[] {
+  const trimmed = String(rawLabel ?? '').trim();
+  if (!trimmed || trimmed.toLowerCase() === 'unassigned') return [];
+  const candidates = new Set<string>();
+  const add = (val: string): void => {
+    const clean = val.trim();
+    if (clean) candidates.add(clean.toUpperCase());
+  };
+  add(trimmed);
+  if (trimmed.includes('·')) {
+    const parts = trimmed.split('·').map((p) => p.trim()).filter(Boolean);
+    if (parts.length > 0) add(parts[parts.length - 1]!);
+  }
+  const strippedRoomPrefix = trimmed.replace(/^(?:RM-|ROOM\s+|ODA\s+)/i, '').trim();
+  if (strippedRoomPrefix && strippedRoomPrefix !== trimmed) {
+    add(strippedRoomPrefix);
+  }
+  return Array.from(candidates);
+}
+
+function normalizeUnitNumberParam(rawLabel?: string | null): string | undefined {
+  const trimmed = String(rawLabel ?? '').trim();
+  if (!trimmed) return undefined;
+  if (trimmed.includes('·')) {
+    const parts = trimmed.split('·').map((p) => p.trim()).filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1]!;
+  }
+  return trimmed;
+}
+
+async function resolveExistingPhysicalUnitTx(
   client: DatabaseQueryClient,
-  baseline: SisterAppBaselineUuids,
-  roomLabel: string,
-  hkCondition?: string,
-): Promise<string> {
-  const unitNo = toShortUnitNumberKey(roomLabel);
-  const unitUuid = toDeterministicUuid(`unit:${baseline.tenantUuid}`, unitNo);
-  const hkStatus = (hkCondition || 'INSPECTED').slice(0, 32);
-  const unitRes = await client.query<{ unit_id: string }>(
-    `INSERT INTO public.physical_unit (
-       unit_id, tenant_id, seller_vkn_id, unit_number, block_id, floor_number,
-       hk_section_code, category_id, fo_occupancy_status, hk_condition_status
-     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid, 3, 'SEC-A', $6::uuid, 'VACANT', $7)
-     ON CONFLICT (tenant_id, unit_number) DO UPDATE SET
-       hk_condition_status = COALESCE($8, public.physical_unit.hk_condition_status)
-     RETURNING unit_id::text`,
-    [
-      unitUuid,
-      baseline.tenantUuid,
-      baseline.vknUuid,
-      unitNo,
-      baseline.blockUuid,
-      baseline.categoryUuid,
-      hkStatus,
-      hkCondition ? hkStatus : null,
-    ],
-  );
-  return unitRes.rows[0]?.unit_id ?? baseline.unitUuid;
+  tenantUuid: string,
+  ref: { readonly unitId?: string | null; readonly roomLabel?: string | null },
+  hkConditionToUpdate?: string | null,
+): Promise<{ unitId: string; unitNumber: string; hkConditionStatus: string }> {
+  const explicitUnitId =
+    ref.unitId && UUID_PATTERN.test(ref.unitId.trim()) ? ref.unitId.trim() : null;
+  const candidates = extractCanonicalUnitNumberCandidates(ref.roomLabel ?? ref.unitId);
+
+  let found: { unit_id: string; unit_number: string; hk_condition_status: string } | undefined;
+  if (explicitUnitId) {
+    const res = await client.query<{
+      unit_id: string;
+      unit_number: string;
+      hk_condition_status: string;
+    }>(
+      `SELECT unit_id::text, unit_number, hk_condition_status
+         FROM public.physical_unit
+        WHERE tenant_id = $1::uuid
+          AND unit_id = $2::uuid
+        LIMIT 1`,
+      [tenantUuid, explicitUnitId],
+    );
+    found = res.rows[0];
+  }
+  if (!found && candidates.length > 0) {
+    const res = await client.query<{
+      unit_id: string;
+      unit_number: string;
+      hk_condition_status: string;
+    }>(
+      `SELECT unit_id::text, unit_number, hk_condition_status
+         FROM public.physical_unit
+        WHERE tenant_id = $1::uuid
+          AND UPPER(TRIM(unit_number)) = ANY($2::text[])
+        LIMIT 1`,
+      [tenantUuid, candidates],
+    );
+    found = res.rows[0];
+  }
+  if (!found) {
+    throw new StaffUnitNotFoundError(
+      `UNIT_NOT_FOUND: Physical unit '${ref.roomLabel || ref.unitId || '(empty)'}' does not exist in tenant inventory.`,
+    );
+  }
+
+  let nextHkStatus = found.hk_condition_status;
+  if (hkConditionToUpdate && hkConditionToUpdate.trim()) {
+    nextHkStatus = hkConditionToUpdate.trim().slice(0, 32);
+    await client.query(
+      `UPDATE public.physical_unit
+          SET hk_condition_status = $3
+        WHERE tenant_id = $1::uuid
+          AND unit_id = $2::uuid`,
+      [tenantUuid, found.unit_id, nextHkStatus],
+    );
+  }
+
+  return {
+    unitId: found.unit_id,
+    unitNumber: found.unit_number,
+    hkConditionStatus: nextHkStatus,
+  };
 }
 
 async function queryLiveEarnedEffortCreditsTx(
@@ -199,7 +270,16 @@ async function persistHkTurnoverTx(
   room: LiveRoomTurnover,
   queueOrder = 1,
 ): Promise<void> {
-  const resolvedUnitId = await upsertPhysicalUnitTx(client, baseline, room.roomNumber, room.hkCondition);
+  const resolvedUnit = await resolveExistingPhysicalUnitTx(
+    client,
+    baseline.tenantUuid,
+    {
+      unitId: (room as LiveRoomTurnover & { unitId?: string }).unitId ?? null,
+      roomLabel: room.roomNumber,
+    },
+    room.hkCondition,
+  );
+  const resolvedUnitId = resolvedUnit.unitId;
   const hkTaskUuid = toDeterministicUuid(`hk:${baseline.tenantUuid}`, room.roomNumber);
   const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
   const isSuite = room.isLockOffVilla === true || /suite|villa|thermal|lock-off|deluxe/i.test(room.roomNumber);
@@ -409,32 +489,75 @@ async function persistCmmsWorkOrderTx(
   client: DatabaseQueryClient,
   baseline: SisterAppBaselineUuids,
   wo: LiveCmmsWorkOrder,
+  options?: { readonly allowNullUnit?: boolean; readonly workOrderType?: string },
 ): Promise<void> {
-  const unitId = await upsertPhysicalUnitTx(client, baseline, wo.roomNumber || wo.unitId);
+  let resolvedUnit: { unitId: string; unitNumber: string; hkConditionStatus: string } | null = null;
+  try {
+    resolvedUnit = await resolveExistingPhysicalUnitTx(client, baseline.tenantUuid, {
+      unitId: wo.unitId,
+      roomLabel: wo.roomNumber || wo.unitId,
+    });
+  } catch (err: unknown) {
+    if (options?.allowNullUnit && err instanceof StaffUnitNotFoundError) {
+      resolvedUnit = null;
+    } else {
+      throw err;
+    }
+  }
+
   const woUuid = toDeterministicUuid(`cmms_wo:${baseline.tenantUuid}`, wo.workOrderId);
-  const priority = wo.severity === 'OOO_BLOCKING' || wo.severity === 'URGENT' ? 'P1' : 'P3';
-  const holdClass = wo.severity === 'OOO_BLOCKING' ? 'OOO_BLOCK' : 'SAFETY_LOCK';
+  const woTypeUpper = String(options?.workOrderType ?? '').trim().toUpperCase();
+  const isOoo = wo.severity === 'OOO_BLOCKING' || woTypeUpper === 'OOO';
+  const isOos = woTypeUpper === 'OOS' || String(wo.severity).toUpperCase() === 'OOS';
+  const priority = isOoo || wo.severity === 'URGENT' ? 'P1' : 'P3';
+  const holdClass = isOoo ? 'OOO' : isOos ? 'OOS' : 'NONE';
+  const statusStr = wo.status.slice(0, 24);
 
   await client.query(
     `INSERT INTO public.cmms_engineering_work_order (
-       wo_id, tenant_id, seller_vkn_id, unit_id, asset_qr_code,
-       wo_priority, hold_classification, assigned_tech_user_id, wo_status
-     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7, $8::uuid, $9)
+       wo_id, order_id, tenant_id, seller_vkn_id, unit_id, asset_qr_code,
+       wo_priority, hold_classification, assigned_tech_user_id, wo_status, order_status,
+       issue_description, previous_hk_condition_status
+     ) VALUES ($1::uuid, $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7, $8::uuid, $9, $9, $10, $11)
      ON CONFLICT (wo_id) DO UPDATE SET
        wo_status = EXCLUDED.wo_status,
-       wo_priority = EXCLUDED.wo_priority`,
+       order_status = EXCLUDED.order_status,
+       wo_priority = EXCLUDED.wo_priority,
+       hold_classification = EXCLUDED.hold_classification`,
     [
       woUuid,
       baseline.tenantUuid,
       baseline.vknUuid,
-      unitId,
+      resolvedUnit?.unitId ?? null,
       wo.workOrderId.slice(0, 32),
       priority,
       holdClass,
       baseline.staffUserUuid,
-      wo.status.slice(0, 24),
+      statusStr,
+      wo.description || null,
+      resolvedUnit?.hkConditionStatus ?? null,
     ],
   );
+
+  // W2-4.3: Atomically mark physical_unit OUT_OF_ORDER (or OUT_OF_SERVICE) on blocking CMMS work orders
+  if (resolvedUnit && isOoo) {
+    await client.query(
+      `UPDATE public.physical_unit
+          SET hk_condition_status = 'OUT_OF_ORDER'
+        WHERE tenant_id = $1::uuid
+          AND unit_id = $2::uuid`,
+      [baseline.tenantUuid, resolvedUnit.unitId],
+    );
+  } else if (resolvedUnit && isOos) {
+    await client.query(
+      `UPDATE public.physical_unit
+          SET hk_condition_status = 'OUT_OF_SERVICE'
+        WHERE tenant_id = $1::uuid
+          AND unit_id = $2::uuid
+          AND hk_condition_status <> 'OUT_OF_ORDER'`,
+      [baseline.tenantUuid, resolvedUnit.unitId],
+    );
+  }
 }
 
 async function persistPoolTelemetryTx(
@@ -471,7 +594,7 @@ async function persistPoolTelemetryTx(
   );
 
   if (legionellaWorkOrder) {
-    await persistCmmsWorkOrderTx(client, baseline, legionellaWorkOrder);
+    await persistCmmsWorkOrderTx(client, baseline, legionellaWorkOrder, { allowNullUnit: true });
   }
 }
 
@@ -1230,7 +1353,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           for (const u of canonical.units) {
             const match = store.roomTurnovers.find(
               (r) =>
-                toShortUnitNumberKey(r.roomNumber) === u.unitNumber ||
+                extractCanonicalUnitNumberCandidates(r.roomNumber).includes(u.unitNumber.toUpperCase()) ||
                 r.roomNumber === u.unitNumber ||
                 r.roomNumber.startsWith(u.unitNumber) ||
                 r.roomNumber.includes(u.unitNumber),
@@ -2339,17 +2462,18 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           }
           if (pgDriver) {
             const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+            const roomCandidates = extractCanonicalUnitNumberCandidates(roomNumber);
             const pgBlockingWo = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
               const resWo = await client.query<{ wo_id: string; hold_classification: string }>(
                 `SELECT w.wo_id::text, w.hold_classification
                    FROM public.cmms_engineering_work_order w
                    INNER JOIN public.physical_unit u ON u.unit_id = w.unit_id
                   WHERE w.tenant_id = $1::uuid
-                    AND (u.unit_id::text = $2 OR UPPER(u.unit_number) = UPPER($3))
+                    AND (u.unit_id::text = $2 OR UPPER(TRIM(u.unit_number)) = ANY($3::text[]))
                     AND w.hold_classification IN ('OOO', 'OOO_BLOCK')
                     AND w.wo_status NOT IN ('COMPLETED', 'RESOLVED', 'VERIFIED', 'VERIFIED_CLOSED', 'CLOSED')
                   LIMIT 1`,
-                [tenantUuid, unitId, toShortUnitNumberKey(roomNumber)],
+                [tenantUuid, unitId, roomCandidates],
               );
               return resWo.rows[0] ?? null;
             });
@@ -2458,17 +2582,32 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
 
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
-          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
-            await persistHkTurnoverTx(client, baseline, room, queueOrder);
-            const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
-            const earnedFromSql = await queryLiveEarnedEffortCreditsTx(
-              client,
-              baseline.tenantUuid,
-              businessDate,
-            );
-            applyHkMemoryState(earnedFromSql);
-          });
+          try {
+            await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+              const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
+              await persistHkTurnoverTx(client, baseline, room, queueOrder);
+              const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
+              const earnedFromSql = await queryLiveEarnedEffortCreditsTx(
+                client,
+                baseline.tenantUuid,
+                businessDate,
+              );
+              applyHkMemoryState(earnedFromSql);
+            });
+          } catch (hkErr: unknown) {
+            if (hkErr instanceof StaffUnitNotFoundError) {
+              res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'UNIT_NOT_FOUND',
+                  message: hkErr.message,
+                }),
+              );
+              return;
+            }
+            throw hkErr;
+          }
         } else {
           const nextRooms =
             existingIdx >= 0
@@ -2551,16 +2690,19 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             {
               hkTaskId: body['hkTaskId'] || body['taskId'] ? String(body['hkTaskId'] || body['taskId']) : undefined,
               unitId: body['unitId'] ? String(body['unitId']) : undefined,
-              unitNumber: body['roomNumber'] || body['unitNumber']
-                ? toShortUnitNumberKey(String(body['roomNumber'] || body['unitNumber']))
-                : undefined,
+              unitNumber:
+                body['roomNumber'] || body['unitNumber']
+                  ? normalizeUnitNumberParam(String(body['roomNumber'] || body['unitNumber']))
+                  : undefined,
             },
             failedReason,
             actorHkCtx,
           );
           const store = getLiveStaffMobileStore(tenantId);
           const idx = store.roomTurnovers.findIndex(
-            (r) => toShortUnitNumberKey(r.roomNumber) === task.unit_number || r.roomNumber === task.unit_number,
+            (r) =>
+              extractCanonicalUnitNumberCandidates(r.roomNumber).includes(task.unit_number.toUpperCase()) ||
+              r.roomNumber === task.unit_number,
           );
           if (idx >= 0) {
             store.roomTurnovers[idx] = {
@@ -2603,9 +2745,10 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             tenantId,
             {
               unitId: body['unitId'] ? String(body['unitId']) : undefined,
-              unitNumber: body['unitNumber'] || body['roomNumber']
-                ? toShortUnitNumberKey(String(body['unitNumber'] || body['roomNumber']))
-                : undefined,
+              unitNumber:
+                body['unitNumber'] || body['roomNumber']
+                  ? normalizeUnitNumberParam(String(body['unitNumber'] || body['roomNumber']))
+                  : undefined,
               hkTaskId: body['hkTaskId'] || body['taskId'] ? String(body['hkTaskId'] || body['taskId']) : undefined,
               discrepancyType: body['discrepancyType']
                 ? (String(body['discrepancyType']).trim().toUpperCase() as 'NONE' | 'DND' | 'SLEEP_OUT' | 'SLEEP' | 'SKIP')
@@ -2620,7 +2763,9 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           );
           const store = getLiveStaffMobileStore(tenantId);
           const idx = store.roomTurnovers.findIndex(
-            (r) => toShortUnitNumberKey(r.roomNumber) === result.unitNumber || r.roomNumber === result.unitNumber,
+            (r) =>
+              extractCanonicalUnitNumberCandidates(r.roomNumber).includes(result.unitNumber.toUpperCase()) ||
+              r.roomNumber === result.unitNumber,
           );
           if (idx >= 0) {
             store.roomTurnovers[idx] = {
@@ -2922,7 +3067,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             store.roomTurnovers[0]?.roomNumber ||
             'Unassigned',
         );
-        const roomNumber = String(body['roomNumber'] || unitId);
+        const roomNumber = String(body['roomNumber'] || body['unitNumber'] || unitId);
         const rawCat = String(body['defectCategory'] || 'HVAC_GEOTHERMAL').toUpperCase();
         const defectCategory: StaffCmmsDefectCategory =
           rawCat === 'PLUMBING_THERMAL' ||
@@ -2930,9 +3075,14 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           rawCat === 'FURNITURE_DEMIRBAS'
             ? rawCat
             : 'HVAC_GEOTHERMAL';
-        const rawSev = String(body['severity'] || 'URGENT').toUpperCase();
+        const rawWorkOrderType = String(body['workOrderType'] || body['holdClassification'] || '').trim().toUpperCase();
+        const rawSev = String(body['severity'] || (rawWorkOrderType === 'OOO' ? 'OOO_BLOCKING' : 'URGENT')).toUpperCase();
         const severity: StaffCmmsSeverity =
-          rawSev === 'ROUTINE' || rawSev === 'OOO_BLOCKING' ? rawSev : 'URGENT';
+          rawSev === 'ROUTINE' || rawSev === 'OOO_BLOCKING'
+            ? rawSev
+            : rawWorkOrderType === 'OOO'
+              ? 'OOO_BLOCKING'
+              : 'URGENT';
         const description = String(body['description'] || '').trim();
         const reportedByStaffId = authenticatedActor?.id ?? 'UNASSIGNED';
 
@@ -2948,18 +3098,72 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           createdAtIso: new Date().toISOString(),
         };
 
+        const isOooBlocking = severity === 'OOO_BLOCKING' || rawWorkOrderType === 'OOO';
+        const isOos = rawWorkOrderType === 'OOS' || rawSev === 'OOS';
         const nextRevision = store.revision + 1;
+        let resolvedPgUnitId: string | null = null;
+        let resolvedPgUnitNumber: string | null = null;
+        let persistedWoId = workOrder.workOrderId;
+
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
-          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
-            await persistCmmsWorkOrderTx(client, baseline, workOrder);
+          try {
+            const resolvedUnit = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+              await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
+              return resolveExistingPhysicalUnitTx(client, tenantUuid, {
+                unitId: body['unitId'] ? String(body['unitId']) : null,
+                roomLabel: roomNumber,
+              });
+            });
+            resolvedPgUnitId = resolvedUnit.unitId;
+            resolvedPgUnitNumber = resolvedUnit.unitNumber;
+
+            // W2-4.3: Delegate to CoreHkAndCmmsRepository.createWorkOrder so OOO/OOS physical_unit updates are 100% unified with :4100
+            const hkRepo = new CoreHkAndCmmsRepository(pgDriver);
+            const createdWo = await hkRepo.createWorkOrder(tenantId, {
+              unitId: resolvedUnit.unitId,
+              assetQrCode: workOrder.workOrderId.slice(0, 32),
+              woPriority: isOooBlocking || severity === 'URGENT' ? 'P1' : 'P3',
+              holdClassification: isOooBlocking ? 'OOO' : isOos ? 'OOS' : 'NONE',
+              issueDescription: description || defectCategory,
+            });
+            persistedWoId = createdWo.wo_id;
+
             if (!Array.isArray(store.cmmsWorkOrders)) {
               store.cmmsWorkOrders = [];
             }
-            store.cmmsWorkOrders.push(workOrder);
+            store.cmmsWorkOrders.push({
+              ...workOrder,
+              unitId: resolvedUnit.unitId,
+              roomNumber: resolvedUnit.unitNumber,
+            });
+            if (isOooBlocking || isOos) {
+              const targetHk: StaffHkCondition = isOooBlocking ? 'OUT_OF_ORDER' : 'OUT_OF_SERVICE';
+              for (const rt of store.roomTurnovers) {
+                const rtUnitId = (rt as LiveRoomTurnover & { unitId?: string }).unitId;
+                if (
+                  rtUnitId === resolvedUnit.unitId ||
+                  extractCanonicalUnitNumberCandidates(rt.roomNumber).includes(resolvedUnit.unitNumber.toUpperCase())
+                ) {
+                  rt.hkCondition = targetHk;
+                }
+              }
+            }
             store.revision = nextRevision;
-          });
+          } catch (cmmsErr: unknown) {
+            if (cmmsErr instanceof StaffUnitNotFoundError) {
+              res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'UNIT_NOT_FOUND',
+                  message: cmmsErr.message,
+                }),
+              );
+              return;
+            }
+            throw cmmsErr;
+          }
         } else {
           if (!Array.isArray(store.cmmsWorkOrders)) {
             store.cmmsWorkOrders = [];
@@ -2968,10 +3172,13 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           store.revision = nextRevision;
         }
 
+        const effectiveUnitId = resolvedPgUnitId ?? workOrder.unitId;
+        const effectiveRoomNumber = resolvedPgUnitNumber ?? workOrder.roomNumber;
+
         await emitCrossAppBridgeEvent('STAFF_CMMS_WORK_ORDER_CREATED', {
-          workOrderId: workOrder.workOrderId,
-          unitId: workOrder.unitId,
-          roomNumber: workOrder.roomNumber,
+          workOrderId: persistedWoId,
+          unitId: effectiveUnitId,
+          roomNumber: effectiveRoomNumber,
           defectCategory: workOrder.defectCategory,
           severity: workOrder.severity,
           description: workOrder.description,
@@ -2983,15 +3190,20 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         res.end(
           JSON.stringify({
             ok: true,
-            workOrderId: workOrder.workOrderId,
-            unitId: workOrder.unitId,
-            roomNumber: workOrder.roomNumber,
+            workOrderId: persistedWoId,
+            unitId: effectiveUnitId,
+            roomNumber: effectiveRoomNumber,
             defectCategory: workOrder.defectCategory,
             severity: workOrder.severity,
             description: workOrder.description,
             reportedByStaffId: workOrder.reportedByStaffId,
             status: 'DISPATCHED_TO_CMMS',
-            workOrder,
+            workOrder: {
+              ...workOrder,
+              workOrderId: persistedWoId,
+              unitId: effectiveUnitId,
+              roomNumber: effectiveRoomNumber,
+            },
             revision: store.revision,
           }),
         );

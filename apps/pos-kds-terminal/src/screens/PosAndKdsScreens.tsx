@@ -308,9 +308,27 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
   const resolvedActiveTable = activeTable ?? primaryCheck?.tableCode ?? 'No Active Table';
   const resolvedCoverCount = coverCount ?? primaryCheck?.covers ?? 0;
 
+  const activeLiveItems =
+    primaryCheck && Array.isArray(primaryCheck.items)
+      ? primaryCheck.items.filter(
+          (it) => !it.voided && it.fireStatus !== 'VOIDED' && Number(it.quantity ?? 1) > 0,
+        )
+      : [];
+  const voidedLiveItems =
+    primaryCheck && Array.isArray(primaryCheck.items)
+      ? primaryCheck.items.filter(
+          (it) => it.voided === true || it.fireStatus === 'VOIDED' || Number(it.quantity ?? 1) <= 0,
+        )
+      : [];
+  const liveItemMetaByLineId = new Map<string, LivePosCheckItem>();
+  for (let idx = 0; idx < activeLiveItems.length; idx++) {
+    const it = activeLiveItems[idx]!;
+    liveItemMetaByLineId.set(it.lineId || `LINE-${idx + 1}`, it);
+  }
+
   const derivedLinesFromLiveCheck: readonly PosOrderLine[] =
-    primaryCheck && Array.isArray(primaryCheck.items) && primaryCheck.items.length > 0
-      ? primaryCheck.items.map((it, idx) => {
+    activeLiveItems.length > 0
+      ? activeLiveItems.map((it, idx) => {
           const cleanUnitPrice = String(it.unitPriceTry || '0.00').replace(/[^0-9.-]/g, '') || '0.00';
           const unitPrice = Money.from(cleanUnitPrice, 'TRY');
           const cleanGross =
@@ -331,7 +349,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
               taxCategory: kdvPercent === 20 ? 'ALCOHOLIC_BEVERAGE_20' : kdvPercent === 1 ? 'STAPLE_RETAIL_1' : 'FOOD_NON_ALCOHOLIC_10',
               kdvPercent,
               isAlcoholic: kdvPercent === 20,
-              sellerVkn: primaryCheck.sellerVkn || 'VKN_HOTEL_OPCO_01',
+              sellerVkn: primaryCheck?.sellerVkn || 'VKN_HOTEL_OPCO_01',
               departmentCode: kdvPercent === 20 ? 3 : 2,
             },
             quantity: it.quantity || 1,
@@ -351,8 +369,10 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
     grossAccumulator = grossAccumulator.add(line.lineGross);
     taxAccumulator = taxAccumulator.add(line.lineKdv);
   }
+  const voidedLineIdSet = new Set(voidedLiveItems.map((it) => it.lineId).filter(Boolean));
   if (!orderLines && primaryCheck && Array.isArray(primaryCheck.voidCompEntries)) {
     for (const v of primaryCheck.voidCompEntries) {
+      if (v.lineId && voidedLineIdSet.has(v.lineId)) continue;
       const cleanDed = String(v.deductedTry || '0').replace(/[^0-9.-]/g, '') || '0';
       const dedMoney = Money.from(cleanDed, 'TRY');
       grossAccumulator =
@@ -380,44 +400,28 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
     liveStore.lastSplitResult?.splitMode ??
     (splitMode === 'SEAT' ? 'BY_SEAT' : splitMode === 'ITEM' ? 'BY_ITEM' : 'EQUAL_N_WAYS');
 
-  // Group identical line items cleanly (eliminates 18 duplicate boxed pills!)
-  const groupedOrderLines = (() => {
-    const map = new Map<
-      string,
-      {
-        key: string;
-        lineId: string;
-        code: string;
-        name: string;
-        kdvPercent: number;
-        quantity: number;
-        totalAmount: number;
-        currency: string;
-      }
-    >();
-    for (const line of effectiveOrderLines) {
-      const k = `${line.plu.code || line.plu.name}::${line.plu.kdvPercent}`;
-      const existing = map.get(k);
-      const lineNum = Number(line.lineGross.amount.toFixed(2));
-      if (existing) {
-        existing.quantity += line.quantity;
-        existing.totalAmount += lineNum;
-      } else {
-        map.set(k, {
-          key: k,
-          lineId: line.lineId,
-          code: line.plu.code,
-          name: line.plu.name,
-          kdvPercent: line.plu.kdvPercent,
-          quantity: line.quantity,
-          totalAmount: lineNum,
-          currency: line.lineGross.currency || 'TRY',
-        });
-      }
-    }
-    return Array.from(map.values());
-  })();
+  // W2-4.2: Preserve each distinct lineId, seatNumber, courseNumber, modifiers, and allergyNotes
+  const groupedOrderLines = effectiveOrderLines.map((line, idx) => {
+    const meta = liveItemMetaByLineId.get(line.lineId);
+    const modifiers = Array.isArray(meta?.modifiers) ? meta.modifiers : [];
+    const allergyNotes = meta?.allergyNotes ?? '';
+    return {
+      key: `${line.lineId || `LINE-${idx + 1}`}::${idx}`,
+      lineId: line.lineId || `LINE-${idx + 1}`,
+      code: line.plu.code,
+      name: line.plu.name,
+      kdvPercent: line.plu.kdvPercent,
+      quantity: line.quantity,
+      totalAmount: Number(line.lineGross.amount.toFixed(2)),
+      currency: line.lineGross.currency || 'TRY',
+      seatNumber: meta?.seatNumber,
+      courseNumber: meta?.courseNumber,
+      modifiers,
+      allergyNotes,
+    };
+  });
 
+  const firstActiveLineId = groupedOrderLines[0]?.lineId ?? '';
   const totalItemQty = groupedOrderLines.reduce((acc, l) => acc + l.quantity, 0);
 
   return (
@@ -692,7 +696,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   <input
                     type="hidden"
                     data-testid="pos-void-target-line-id"
-                    value=""
+                    value={firstActiveLineId}
                   />
                   <select data-testid="pos-void-operation-select">
                     <option value="MANAGER_VOID" selected>Manager Void</option>
@@ -716,7 +720,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     data-testid="pos-manager-void-btn"
                     data-action="pos-void-or-comp-item"
                     data-check-id={primaryCheckId}
-                    data-line-id=""
+                    data-line-id={firstActiveLineId}
                     class="btn btn-secondary"
                   >
                     Apply Void / Comp
@@ -738,21 +742,42 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     {resolvedCoverCount} Covers · {totalItemQty} items
                   </span>
                 </div>
-                <div style="display:flex;flex-wrap:wrap;gap:6px;flex-shrink:0;">
+                <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex-shrink:0;">
+                  <input
+                    type="text"
+                    data-testid="pos-transfer-target-table-input"
+                    placeholder="Target Table (e.g. T-15)"
+                    style="width:120px;font-size:11.5px;padding:3px 6px;"
+                  />
                   <button
                     type="button"
                     data-testid="pos-transfer-table-btn"
                     data-action="pos-transfer-table"
                     data-check-id={primaryCheckId}
+                    data-table-code={activeRoomCode}
                     class="neon-row-btn"
                   >
                     Transfer Table
                   </button>
+                  <select
+                    data-testid="pos-merge-target-check-select"
+                    style="font-size:11.5px;padding:3px 6px;"
+                  >
+                    <option value="">Merge Target...</option>
+                    {activeChecks
+                      .filter((chk) => chk.checkId !== primaryCheckId)
+                      .map((chk) => (
+                        <option key={chk.checkId} value={chk.checkId}>
+                          {chk.tableCode} ({chk.checkId})
+                        </option>
+                      ))}
+                  </select>
                   <button
                     type="button"
                     data-testid="pos-merge-tables-btn"
                     data-action="pos-merge-tables"
                     data-check-id={primaryCheckId}
+                    data-table-code={activeRoomCode}
                     class="neon-row-btn"
                   >
                     Merge Table
@@ -809,8 +834,35 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                           </span>
                           <div style="min-width:0;flex:1;">
                             <div class="neon-pos-line-title">{line.name}</div>
-                            <div style="font-size:11px;color:var(--text-muted);">
-                              VAT {line.kdvPercent}%
+                            <div style="font-size:11px;color:var(--text-muted);display:flex;flex-wrap:wrap;align-items:center;gap:4px;">
+                              <span>VAT {line.kdvPercent}%</span>
+                              {line.seatNumber !== undefined ? (
+                                <span data-testid={`pos-line-seat-${line.lineId}`} class="font-mono">
+                                  · Seat {line.seatNumber}
+                                </span>
+                              ) : null}
+                              {line.courseNumber !== undefined ? (
+                                <span data-testid={`pos-line-course-${line.lineId}`} class="font-mono">
+                                  · C{line.courseNumber}
+                                </span>
+                              ) : null}
+                              {line.modifiers.map((mod) => (
+                                <span
+                                  key={`${line.lineId}-${mod}`}
+                                  data-testid={`pos-line-modifier-${line.lineId}`}
+                                  style="padding:1px 5px;border-radius:4px;background:var(--surface-2);border:1px solid var(--border-hairline);font-size:10.5px;"
+                                >
+                                  {mod}
+                                </span>
+                              ))}
+                              {line.allergyNotes ? (
+                                <span
+                                  data-testid={`pos-line-allergy-${line.lineId}`}
+                                  style="padding:1px 5px;border-radius:4px;background:var(--status-danger-bg, rgba(239,68,68,0.12));color:var(--status-danger);font-size:10.5px;font-weight:600;"
+                                >
+                                  ALLERGY: {line.allergyNotes}
+                                </span>
+                              ) : null}
                             </div>
                           </div>
                         </div>
@@ -837,6 +889,28 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     </div>
                   ))
                 )}
+                {voidedLiveItems.length > 0 ? (
+                  <details
+                    data-testid="pos-voided-lines-audit"
+                    style="padding:8px 14px;border-top:1px dashed var(--border-hairline);font-size:11.5px;color:var(--text-muted);"
+                  >
+                    <summary style="cursor:pointer;">
+                      Voided Audit ({voidedLiveItems.length})
+                    </summary>
+                    <div style="display:flex;flex-direction:column;gap:4px;margin-top:6px;">
+                      {voidedLiveItems.map((vit, vIdx) => (
+                        <div
+                          key={`voided-${vit.lineId || vIdx}`}
+                          data-testid={`pos-voided-line-${vit.lineId || vIdx}`}
+                          style="display:flex;justify-content:space-between;text-decoration:line-through;opacity:0.65;"
+                        >
+                          <span>{vit.quantity || 1}× {vit.name}</span>
+                          <span class="font-mono">{vit.voidReasonCode || 'VOIDED'}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                ) : null}
               </div>
 
               <div class="check-summary-footer" style="padding:14px 16px;background:var(--surface-2);border-top:1px solid var(--border-hairline);display:flex;flex-direction:column;gap:6px;">

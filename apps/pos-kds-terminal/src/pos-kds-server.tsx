@@ -44,7 +44,6 @@ import {
   insertBalancedFolioDoubleEntryTx,
   resolveBusinessDateTx,
   resolveActiveFolioWindowByRoomOrReservation,
-  resolveStatutoryTaxRateTx,
   resolvePosBomRecipeIngredientsTx,
   depleteFefoBySkuAtomicTx,
   FolioResolutionError,
@@ -744,6 +743,10 @@ function renderPosDocumentHtml(
             '[data-action="pos-fire-course"]',
             '[data-action="pos-settle-check"]',
             '[data-action="pos-split-check"]',
+            '[data-testid="pos-transfer-table-btn"]',
+            '[data-action="pos-transfer-table"]',
+            '[data-testid="pos-merge-tables-btn"]',
+            '[data-action="pos-merge-tables"]',
             '[data-testid="pos-manager-void-btn"]',
             '[data-testid="nfc-charge-folio-btn"]',
             '[data-testid="pos-print-fiscal-btn"]',
@@ -764,23 +767,39 @@ function renderPosDocumentHtml(
               var openChecks = (storeData && storeData.openChecks) || [];
               var selectedChk = openChecks.find(function(c) { return c.checkId === checkId; });
               if (selectedChk) {
+                var activeItems = Array.isArray(selectedChk.items)
+                  ? selectedChk.items.filter(function(it) {
+                      return !it.voided && it.fireStatus !== 'VOIDED' && Number(it.quantity == null ? 1 : it.quantity) > 0;
+                    })
+                  : [];
+                var firstLineId = activeItems.length > 0 ? (activeItems[0].lineId || '') : '';
+                var targetLineInputEl = document.querySelector('[data-testid="pos-void-target-line-id"]');
+                if (targetLineInputEl) targetLineInputEl.value = firstLineId;
+                var mgrVoidBtnEl = document.querySelector('[data-testid="pos-manager-void-btn"]');
+                if (mgrVoidBtnEl) mgrVoidBtnEl.setAttribute('data-line-id', firstLineId);
                 var linesListEl = document.querySelector('.check-lines-list');
-                if (linesListEl && Array.isArray(selectedChk.items)) {
-                  linesListEl.innerHTML = selectedChk.items.map(function(it, idx) {
+                if (linesListEl) {
+                  linesListEl.innerHTML = activeItems.map(function(it, idx) {
+                    var lineId = it.lineId || ('L-' + idx);
                     var seatLabel = it.seatNumber ? ('Seat ' + it.seatNumber) : ('Seat ' + ((idx % (selectedChk.covers || 4)) + 1));
+                    var courseLabel = it.courseNumber ? (' · C' + it.courseNumber) : '';
                     var modSuffix = (Array.isArray(it.modifiers) && it.modifiers.length > 0) ? (' · [' + it.modifiers.join(', ') + ']') : '';
+                    var allergySuffix = it.allergyNotes ? (' · ALLERGY: ' + it.allergyNotes) : '';
                     return '<div data-testid="pos-check-line-' + idx + '" class="check-line-item">' +
-                      '<div data-testid="check-line-' + (it.lineId || ('L-' + idx)) + '" class="flex items-center justify-between w-full gap-2">' +
+                      '<div data-testid="check-line-' + lineId + '" class="flex items-center justify-between w-full gap-2">' +
                         '<div class="flex items-center gap-2">' +
                           '<span class="line-qty badge badge-blue font-mono">' + (it.quantity || 1) + 'x</span>' +
                           '<div class="line-details flex flex-col">' +
                             '<span class="line-name font-semibold text-slate-100">' + it.name + '</span>' +
                             '<span class="line-tax-cat text-xs text-slate-400 font-mono">' +
-                              (it.code || ('PLU-10' + (idx + 1))) + ' · KDV %' + (it.kdvPercent || 10) + ' · ' + seatLabel + modSuffix +
+                              (it.code || ('PLU-10' + (idx + 1))) + ' · KDV %' + (it.kdvPercent || 10) + ' · ' + seatLabel + courseLabel + modSuffix + allergySuffix +
                             '</span>' +
                           '</div>' +
                         '</div>' +
-                        '<div class="line-gross font-mono font-bold text-slate-100">' + (it.grossTry || (it.unitPriceTry + ' TRY')) + '</div>' +
+                        '<div class="flex items-center gap-2">' +
+                          '<div class="line-gross font-mono font-bold text-slate-100">' + (it.grossTry || (it.unitPriceTry + ' TRY')) + '</div>' +
+                          '<button type="button" data-testid="pos-void-line-btn-' + lineId + '" data-action="pos-void-or-comp-item" data-check-id="' + checkId + '" data-line-id="' + lineId + '" data-item-code="' + (it.code || '') + '" data-item-name="' + it.name + '" data-amount-try="' + String(it.grossTry || it.unitPriceTry || '0.00').replace(/[^0-9.-]/g, '') + '" class="neon-row-btn">Void</button>' +
+                        '</div>' +
                       '</div>' +
                     '</div>';
                   }).join('');
@@ -964,6 +983,71 @@ function renderPosDocumentHtml(
             }
           })
           .catch(function() {});
+          return;
+        }
+
+        var transferBtn = target.closest('[data-testid="pos-transfer-table-btn"], [data-action="pos-transfer-table"]');
+        if (transferBtn) {
+          ev.preventDefault();
+          if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+          var tChkId = transferBtn.getAttribute('data-check-id') || '';
+          var targetTableInput = document.querySelector('[data-testid="pos-transfer-target-table-input"]');
+          var tTargetTable = (targetTableInput && targetTableInput.value ? String(targetTableInput.value).trim() : '') || transferBtn.getAttribute('data-target-table-id') || '';
+          if (!tTargetTable && typeof window.prompt === 'function') {
+            tTargetTable = String(window.prompt('Enter target table code (e.g. T-15):', '') || '').trim();
+          }
+          if (!tChkId || !tTargetTable) return;
+          fetch('/api/pos/transfer-table', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ checkId: tChkId, targetTableId: tTargetTable })
+          })
+          .then(function(r) { return r.json(); })
+          .then(function(data) {
+            if (data && data.ok) {
+              var badgeEl = document.querySelector('[data-testid="active-table-badge"]');
+              if (badgeEl && data.targetTableCode) {
+                badgeEl.textContent = data.targetTableCode + ' · Active';
+              }
+              if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
+                window.PanopteshUI.toast('Table Transferred', tChkId + ' moved to ' + (data.targetTableCode || tTargetTable), 'success');
+              }
+            } else if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
+              window.PanopteshUI.toast('Transfer Failed', (data && (data.message || data.error)) || 'Could not transfer table', 'error');
+            }
+          })
+          .catch(function() {});
+          return;
+        }
+
+        var mergeBtn = target.closest('[data-testid="pos-merge-tables-btn"], [data-action="pos-merge-tables"]');
+        if (mergeBtn) {
+          ev.preventDefault();
+          if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+          var mSrcChkId = mergeBtn.getAttribute('data-check-id') || '';
+          var mergeTargetSelect = document.querySelector('[data-testid="pos-merge-target-check-select"]');
+          var mTgtChkId = (mergeTargetSelect && mergeTargetSelect.value ? String(mergeTargetSelect.value).trim() : '') || mergeBtn.getAttribute('data-target-check-id') || '';
+          if (!mTgtChkId && typeof window.prompt === 'function') {
+            mTgtChkId = String(window.prompt('Enter target check ID to merge into:', '') || '').trim();
+          }
+          if (!mSrcChkId || !mTgtChkId) return;
+          fetch('/api/pos/merge-tables', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sourceCheckId: mSrcChkId, targetCheckId: mTgtChkId })
+          })
+          .then(function(r) { return r.json(); })
+          .then(function(data) {
+            if (data && data.ok) {
+              if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
+                window.PanopteshUI.toast('Tables Merged', mSrcChkId + ' merged into ' + mTgtChkId + ' (Total: ' + (data.targetTotalTry || '') + ' TRY)', 'success');
+              }
+            } else if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
+              window.PanopteshUI.toast('Merge Failed', (data && (data.message || data.error)) || 'Could not merge tables', 'error');
+            }
+          })
+          .catch(function() {});
+          return;
         }
       }, true);
 
@@ -1781,13 +1865,21 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               const unitPriceDec = parseCleanMoneyAmount(it.unitPriceTry, '250.00').amount.toFixed(2);
               const grossDec = parseCleanMoneyAmount(it.grossTry, unitPriceDec).amount.toFixed(2);
 
+              const pluTaxTypeCode =
+                it.kdvPercent === 1
+                  ? 'KDV_STAPLE_1'
+                  : it.kdvPercent === 20
+                    ? 'KDV_ALCOHOL_GENERAL'
+                    : 'KDV_ROOM_FNB';
               const pluRes = await client.query<{ plu_id: string; requires_modifier: boolean }>(
                 `INSERT INTO public.pos_menu_plu_item (
                    plu_id, tenant_id, profit_center_id, plu_code, item_name_tr, kds_station_code,
-                   sale_price_try, is_alcoholic_beverage, requires_modifier
-                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, 'HOT_LINE', $6::numeric(18,2), $7, $8)
+                   sale_price_try, tax_type_code, is_alcoholic_beverage, requires_modifier
+                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, 'HOT_LINE', $6::numeric(18,2), $7, $8, $9)
                  ON CONFLICT (tenant_id, plu_code) DO UPDATE SET
                    item_name_tr = EXCLUDED.item_name_tr,
+                   tax_type_code = EXCLUDED.tax_type_code,
+                   is_alcoholic_beverage = EXCLUDED.is_alcoholic_beverage,
                    requires_modifier = (public.pos_menu_plu_item.requires_modifier OR EXCLUDED.requires_modifier)
                  RETURNING plu_id::text, requires_modifier`,
                 [
@@ -1797,6 +1889,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   pluCode,
                   it.name,
                   unitPriceDec,
+                  pluTaxTypeCode,
                   it.kdvPercent === 20,
                   it.requiresModifier === true,
                 ],
@@ -2358,34 +2451,172 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           }
         }
 
-        const candidateItems: readonly LivePosCheckItem[] =
+        let candidateItems: readonly LivePosCheckItem[] =
           existingChk && existingChk.items.length > 0
-            ? existingChk.items.filter((it) => !it.voided && it.fireStatus !== 'VOIDED')
+            ? existingChk.items.filter((it) => !it.voided && it.fireStatus !== 'VOIDED' && Number(it.quantity ?? 1) > 0)
             : Array.isArray(body['items'])
-              ? (body['items'] as LivePosCheckItem[]).filter((it) => !it.voided && it.fireStatus !== 'VOIDED')
+              ? (body['items'] as LivePosCheckItem[]).filter((it) => !it.voided && it.fireStatus !== 'VOIDED' && Number(it.quantity ?? 1) > 0)
               : [];
+
+        // W2-4.1: If settling a sub-check (or full check) and in-memory items are empty, load active non-voided lines from PostgreSQL
+        if (candidateItems.length === 0 && pgDriver && checkId) {
+          const tenantUuidLines = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const pgActiveLines = await pgDriver.withTenantTransaction(tenantUuidLines, async (client) => {
+            const posCheckUuidLookup = toDeterministicUuid(`pos_check:${tenantUuidLines}`, checkId);
+            const businessDateLookup = await resolveBusinessDateTx(client, tenantUuidLines);
+            const rowsRes = await client.query<{
+              line_code: string | null;
+              check_line_id: string;
+              plu_code: string;
+              item_name_tr: string;
+              quantity: string;
+              unit_price_try: string;
+              net_payable_try: string;
+              tax_type_code: string | null;
+              is_alcoholic_beverage: boolean;
+              scheduled_rate: string | null;
+            }>(
+              `SELECT l.line_code,
+                      l.check_line_id::text,
+                      p.plu_code,
+                      p.item_name_tr,
+                      l.quantity::numeric(10,3)::text,
+                      l.unit_price_try::numeric(18,2)::text,
+                      l.net_payable_try::numeric(18,2)::text,
+                      p.tax_type_code,
+                      p.is_alcoholic_beverage,
+                      (
+                        SELECT s.rate_percent::numeric(8,4)::text
+                          FROM public.statutory_tax_rate_schedule s
+                         WHERE s.tenant_id = l.tenant_id
+                           AND s.tax_type_code = p.tax_type_code
+                           AND s.effective_from <= $3::date
+                           AND (s.effective_to IS NULL OR s.effective_to >= $3::date)
+                         ORDER BY s.effective_from DESC
+                         LIMIT 1
+                      ) AS scheduled_rate
+                 FROM public.pos_check_line l
+                 JOIN public.pos_menu_plu_item p
+                   ON p.plu_id = l.plu_id AND p.tenant_id = l.tenant_id
+                WHERE l.tenant_id = $1::uuid
+                  AND l.pos_check_id = $2::uuid
+                  AND l.quantity > 0
+                  AND l.reverses_check_line_id IS NULL
+                  AND NOT EXISTS (
+                    SELECT 1 FROM public.pos_check_line rev
+                     WHERE rev.tenant_id = l.tenant_id
+                       AND rev.reverses_check_line_id = l.check_line_id
+                  )`,
+              [tenantUuidLines, posCheckUuidLookup, businessDateLookup],
+            );
+            return rowsRes.rows;
+          });
+          if (pgActiveLines.length > 0) {
+            candidateItems = pgActiveLines.map((row) => {
+              const schedNum = row.scheduled_rate !== null ? Math.round(Number(row.scheduled_rate)) : null;
+              const resolvedKdv: 1 | 10 | 20 =
+                schedNum === 1 || row.tax_type_code === 'KDV_STAPLE_1'
+                  ? 1
+                  : schedNum === 20 || row.is_alcoholic_beverage || row.tax_type_code === 'KDV_ALCOHOL_GENERAL'
+                    ? 20
+                    : 10;
+              return {
+                lineId: row.line_code || row.check_line_id,
+                code: row.plu_code,
+                name: row.item_name_tr,
+                quantity: Number(row.quantity) || 1,
+                unitPriceTry: row.unit_price_try,
+                grossTry: `${row.net_payable_try} TRY`,
+                kdvPercent: resolvedKdv,
+              };
+            });
+          }
+        }
 
         const orderLines: PosOrderLine[] = [];
         if (subCheckId && targetSubCheckAmountTry) {
           const subGross = parseCleanMoneyAmount(targetSubCheckAmountTry, '0.00');
-          const kdvDec = subGross.amount.minus(subGross.amount.dividedBy('1.10'));
-          orderLines.push({
-            lineId: `LINE-SUB-${subCheckId}`,
-            plu: {
-              pluId: `PLU-SUB-${subCheckId}`,
-              code: 'PLU-SUB-01',
-              name: `Split Sub-Check ${subCheckId}`,
-              unitPrice: subGross,
-              taxCategory: 'FOOD_NON_ALCOHOLIC_10',
-              kdvPercent: 10,
-              isAlcoholic: false,
-              sellerVkn,
-              departmentCode: 2,
-            },
-            quantity: 1,
-            lineGross: subGross,
-            lineKdv: Money.from(kdvDec, 'TRY'),
-          });
+          // W2-4.1: Compute exact item-weighted pro-rata statutory VAT breakdown (1% / 10% / 20%) across active check lines
+          const kdvBuckets = new Map<1 | 10 | 20, Decimal>([
+            [1, new Decimal(0)],
+            [10, new Decimal(0)],
+            [20, new Decimal(0)],
+          ]);
+          for (const it of candidateItems) {
+            const qtyDec = Decimal.max(new Decimal(1), new Decimal(String(it.quantity ?? 1)));
+            const itemGross = it.grossTry
+              ? parseCleanMoneyAmount(it.grossTry, '0.00').amount
+              : parseCleanMoneyAmount(it.unitPriceTry, '0.00').amount.times(qtyDec);
+            if (!itemGross.gt(0)) continue;
+            const rate: 1 | 10 | 20 =
+              it.kdvPercent === 1
+                ? 1
+                : it.kdvPercent === 20 || it.name.toLowerCase().includes('rak')
+                  ? 20
+                  : 10;
+            kdvBuckets.set(rate, (kdvBuckets.get(rate) ?? new Decimal(0)).plus(itemGross));
+          }
+          const nonZeroBuckets = ([1, 10, 20] as const)
+            .map((rate) => ({ rate, weight: kdvBuckets.get(rate) ?? new Decimal(0) }))
+            .filter((b) => b.weight.gt(0));
+
+          if (nonZeroBuckets.length > 0) {
+            const allocatedBuckets = allocateKurusWaterfall(
+              subGross,
+              nonZeroBuckets.map((b) => b.weight),
+            );
+            for (let bIdx = 0; bIdx < nonZeroBuckets.length; bIdx++) {
+              const bucket = nonZeroBuckets[bIdx]!;
+              const bucketGross = allocatedBuckets[bIdx]!;
+              if (!bucketGross.amount.gt(0)) continue;
+              const rateDec = new Decimal(bucket.rate).dividedBy(100);
+              const baseDec = bucketGross.amount.dividedBy(new Decimal(1).plus(rateDec));
+              const bucketKdv = Money.from(bucketGross.amount.minus(baseDec), 'TRY');
+              const isAlc = bucket.rate === 20;
+              const taxCat: PosPluItem['taxCategory'] =
+                bucket.rate === 1
+                  ? 'STAPLE_RETAIL_1'
+                  : isAlc
+                    ? 'ALCOHOLIC_BEVERAGE_20'
+                    : 'FOOD_NON_ALCOHOLIC_10';
+              orderLines.push({
+                lineId: `LINE-SUB-${subCheckId}-KDV${bucket.rate}`,
+                plu: {
+                  pluId: `PLU-SUB-${subCheckId}-KDV${bucket.rate}`,
+                  code: `PLU-SUB-${bucket.rate}`,
+                  name: `Split Sub-Check ${subCheckId} (KDV %${bucket.rate})`,
+                  unitPrice: bucketGross,
+                  taxCategory: taxCat,
+                  kdvPercent: bucket.rate,
+                  isAlcoholic: isAlc,
+                  sellerVkn,
+                  departmentCode: isAlc ? 3 : bucket.rate === 1 ? 1 : 2,
+                },
+                quantity: 1,
+                lineGross: bucketGross,
+                lineKdv: bucketKdv,
+              });
+            }
+          } else {
+            const kdvDec = subGross.amount.minus(subGross.amount.dividedBy('1.10'));
+            orderLines.push({
+              lineId: `LINE-SUB-${subCheckId}`,
+              plu: {
+                pluId: `PLU-SUB-${subCheckId}`,
+                code: 'PLU-SUB-01',
+                name: `Split Sub-Check ${subCheckId}`,
+                unitPrice: subGross,
+                taxCategory: 'FOOD_NON_ALCOHOLIC_10',
+                kdvPercent: 10,
+                isAlcoholic: false,
+                sellerVkn,
+                departmentCode: 2,
+              },
+              quantity: 1,
+              lineGross: subGross,
+              lineKdv: Money.from(kdvDec, 'TRY'),
+            });
+          }
         } else if (candidateItems.length > 0) {
           for (let idx = 0; idx < candidateItems.length; idx++) {
             const it = candidateItems[idx]!;
@@ -2600,6 +2831,30 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         // Compute settlement metadata BEFORE applying to RAM so PG failure leaves RAM untouched
         const settledTryFormatted = settlementResult.grandTotalPaid.format();
         const fiscalSyncStatus = settlementResult.fiscalSyncStatus ?? 'SYNCED';
+        const kdvBreakdownMap = new Map<1 | 10 | 20, { gross: Decimal; kdv: Decimal }>();
+        for (const l of orderLines) {
+          const r = l.plu.kdvPercent;
+          const prev = kdvBreakdownMap.get(r) ?? { gross: new Decimal(0), kdv: new Decimal(0) };
+          kdvBreakdownMap.set(r, {
+            gross: prev.gross.plus(l.lineGross.amount),
+            kdv: prev.kdv.plus(l.lineKdv.amount),
+          });
+        }
+        const kdvBreakdown = Array.from(kdvBreakdownMap.entries())
+          .sort((a, b) => a[0] - b[0])
+          .map(([kdvPercent, v]) => {
+            const grossDec = v.gross.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+            const kdvDec = v.kdv.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+            const netDec = Decimal.max(new Decimal(0), grossDec.minus(kdvDec)).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+            return {
+              kdvPercent,
+              grossTry: grossDec.toFixed(2),
+              netTry: netDec.toFixed(2),
+              kdvTry: kdvDec.toFixed(2),
+              vatGlAccountCode:
+                kdvPercent === 1 ? '391.01.001' : kdvPercent === 20 ? '391.01.020' : '391.01.010',
+            };
+          });
         const settlementSummary = {
           settlementMode: settlementResult.settlementMode,
           fiscalSyncStatus,
@@ -2607,6 +2862,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           totalKdvTry: settlementResult.totalKdv.amount.toFixed(2),
           tipLiabilityTry: settlementResult.tipLiability.amount.toFixed(2),
           grandTotalPaidTry: settlementResult.grandTotalPaid.amount.toFixed(2),
+          kdvBreakdown,
           ...(settlementResult.fiscalReceipt?.fiscalSlipUid
             ? { fiscalReceiptNumber: String(settlementResult.fiscalReceipt.fiscalSlipUid).slice(0, 32) }
             : {}),
@@ -2965,50 +3221,95 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             }
 
             if (newStatus === 'SETTLED_ROOM_CHARGE' && resolvedFolio) {
-              const grossDec = Decimal.max(
-                new Decimal(0),
-                new Decimal(settlementSummary.totalTaxableGrossTry || '0'),
-              ).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
-              const hasAlcohol = orderLines.some((l) => l.plu.isAlcoholic || l.plu.kdvPercent >= 20);
-              const statutoryKdvRatePct = await resolveStatutoryTaxRateTx(
-                client,
-                baseline.tenantUuid,
-                hasAlcohol ? 'KDV_ALCOHOL_GENERAL' : 'KDV_ROOM_FNB',
-                businessDate,
-                hasAlcohol ? 20 : 10,
-              );
-              const kdvDivisor = new Decimal(1).plus(new Decimal(statutoryKdvRatePct).div(100));
-              const netDec = grossDec.div(kdvDivisor).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
-              const kdvDec = Decimal.max(new Decimal(0), grossDec.minus(netDec)).toDecimalPlaces(
-                2,
-                Decimal.ROUND_HALF_EVEN,
-              );
-              if (grossDec.gt(0)) {
-                await insertBalancedFolioDoubleEntryTx(client, baseline, {
-                  folioWindowId: resolvedFolio.folioWindowId,
-                  sellerVknId: resolvedFolio.sellerVknId,
-                  stayId: resolvedFolio.stayId,
-                  unitId: resolvedFolio.unitId,
+              // W2-4.1: Post exact per-rate net (600.02.001) + VAT (391.01.001 / 391.01.010 / 391.01.020) legs
+              for (const b of kdvBreakdown) {
+                const bGross = new Decimal(b.grossTry);
+                const bNet = new Decimal(b.netTry);
+                const bKdv = new Decimal(b.kdvTry);
+                if (!bGross.gt(0)) continue;
+                const legInsertSql = `INSERT INTO public.folio_ledger_entry (
+                   entry_id, tenant_id, folio_window_id, seller_vkn_id, stay_id, business_date, entry_direction,
+                   trx_code, usali_schedule_code, logo_gl_account_code, is_non_fiscal_passthrough,
+                   net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+                   gross_amount_try, fx_currency_code, fx_amount, tcmb_fx_rate, prior_okc_receipt_ref, unit_id,
+                   transaction_group, is_revenue, is_operating_expense, debit_amount_try, credit_amount_try, amount_net_try
+                 ) VALUES (
+                   $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, $7::char(1),
+                   $8, $9, $10, false,
+                   $11::numeric(18,2), $12::numeric(5,2), $13::numeric(18,2), 0.00, 0.00,
+                   $14::numeric(18,2), 'TRY', $14::numeric(18,2), 1.000000, NULL, $15::uuid,
+                   $16, $17::boolean, false, $18::numeric(18,2), $19::numeric(18,2), $11::numeric(18,2)
+                 )`;
+                // 1. Debit AR Guest (120.01.001) = Gross
+                await client.query(legInsertSql, [
+                  randomUUID(),
+                  baseline.tenantUuid,
+                  resolvedFolio.folioWindowId,
+                  resolvedFolio.sellerVknId,
+                  resolvedFolio.stayId ?? null,
                   businessDate,
-                  netAmountTry: netDec.toFixed(2),
-                  kdvRatePct: statutoryKdvRatePct,
-                  kdvAmountTry: kdvDec.toFixed(2),
-                  grossAmountTry: grossDec.toFixed(2),
-                  debitLeg: {
-                    trxCode: 'POS_ROOM_CHARGE',
-                    usaliScheduleCode: 'SCH-AR-GUEST',
-                    logoGlAccountCode: '120.01.001',
-                    transactionGroup: 'RECEIVABLE',
-                    isRevenue: false,
-                  },
-                  creditLeg: {
-                    trxCode: 'FNB_POS_REV',
-                    usaliScheduleCode: 'SCH-02-FNB',
-                    logoGlAccountCode: '600.02.001',
-                    transactionGroup: 'FNB_REVENUE',
-                    isRevenue: true,
-                  },
-                });
+                  'D',
+                  'POS_ROOM_CHARGE',
+                  'SCH-AR-GUEST',
+                  '120.01.001',
+                  bNet.toFixed(2),
+                  b.kdvPercent.toFixed(2),
+                  bKdv.toFixed(2),
+                  bGross.toFixed(2),
+                  resolvedFolio.unitId ?? null,
+                  'RECEIVABLE',
+                  false,
+                  bGross.toFixed(2),
+                  '0.00',
+                ]);
+                // 2. Credit F&B Revenue (600.02.001) = Net
+                if (bNet.gt(0)) {
+                  await client.query(legInsertSql, [
+                    randomUUID(),
+                    baseline.tenantUuid,
+                    resolvedFolio.folioWindowId,
+                    resolvedFolio.sellerVknId,
+                    resolvedFolio.stayId ?? null,
+                    businessDate,
+                    'C',
+                    'FNB_POS_REV',
+                    'SCH-02-FNB',
+                    '600.02.001',
+                    bNet.toFixed(2),
+                    b.kdvPercent.toFixed(2),
+                    '0.00',
+                    bNet.toFixed(2),
+                    resolvedFolio.unitId ?? null,
+                    'FNB_REVENUE',
+                    true,
+                    '0.00',
+                    bNet.toFixed(2),
+                  ]);
+                }
+                // 3. Credit Statutory Output VAT (391.01.001 / 391.01.010 / 391.01.020) = KDV
+                if (bKdv.gt(0)) {
+                  await client.query(legInsertSql, [
+                    randomUUID(),
+                    baseline.tenantUuid,
+                    resolvedFolio.folioWindowId,
+                    resolvedFolio.sellerVknId,
+                    resolvedFolio.stayId ?? null,
+                    businessDate,
+                    'C',
+                    `POS_KDV_${b.kdvPercent}`,
+                    'SCH-TAX-KDV',
+                    b.vatGlAccountCode,
+                    '0.00',
+                    b.kdvPercent.toFixed(2),
+                    bKdv.toFixed(2),
+                    bKdv.toFixed(2),
+                    resolvedFolio.unitId ?? null,
+                    'TAX_LIABILITY',
+                    false,
+                    '0.00',
+                    bKdv.toFixed(2),
+                  ]);
+                }
               }
             }
 
@@ -3161,15 +3462,37 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               : 'EQUAL_N_WAYS';
 
         let chk = store.openChecks.find((c) => c.checkId === checkId);
+        const activeCheckItems = chk
+          ? chk.items.filter((it) => !it.voided && it.fireStatus !== 'VOIDED' && Number(it.quantity ?? 1) > 0)
+          : [];
+        const hasExplicitTotal =
+          body['totalTry'] !== undefined ||
+          body['amountTry'] !== undefined ||
+          body['totalTryFormatted'] !== undefined;
         const rawTotalCandidate = String(
-          body['totalTry'] ||
-            body['amountTry'] ||
-            body['totalTryFormatted'] ||
-            chk?.totalTryFormatted ||
-            '0.00 TRY',
+          body['totalTry'] ??
+            body['amountTry'] ??
+            body['totalTryFormatted'] ??
+            chk?.totalTryFormatted ??
+            '0.00',
         );
-        const cleanTotalStr = rawTotalCandidate.replace(/[^0-9.-]/g, '').trim() || '1400.00';
+        const cleanTotalStr = rawTotalCandidate.replace(/[^0-9.-]/g, '').trim() || '0.00';
         const originalMoney = Money.from(cleanTotalStr, 'TRY');
+
+        if (
+          !originalMoney.amount.greaterThan(0) ||
+          (chk && !hasExplicitTotal && activeCheckItems.length === 0)
+        ) {
+          res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'EMPTY_CHECK_CANNOT_SPLIT',
+              message: `Check ${checkId || '(none)'} has 0.00 balance or no active lines and cannot be split.`,
+            }),
+          );
+          return;
+        }
 
         let weights: Decimal[] = [];
         if (Array.isArray(body['weights']) && body['weights'].length > 0) {
@@ -3184,8 +3507,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           } else if (splitMode === 'BY_SEAT') {
             const seatCount = chk?.covers && chk.covers > 1 ? chk.covers : 3;
             weights = Array.from({ length: seatCount }, () => new Decimal(1));
-          } else if (splitMode === 'BY_ITEM' && chk && chk.items.length > 1) {
-            weights = chk.items.map((it) => {
+          } else if (splitMode === 'BY_ITEM' && activeCheckItems.length > 1) {
+            weights = activeCheckItems.map((it) => {
               const cleaned = String(it.grossTry || it.unitPriceTry || '1').replace(/[^0-9.-]/g, '');
               const d = toDecimal(cleaned || '1');
               return d.isPositive() ? d : new Decimal(1);
@@ -4708,10 +5031,17 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           courseNumber: 1 as 1 | 2 | 3,
           station: m.kds_station_code || 'KDS-HOT-LINE',
         }));
+        const requestedCheckId = parsedUrl.searchParams.get('checkId')?.trim() || '';
+        const orderedChecks = requestedCheckId
+          ? [
+              ...store.openChecks.filter((c) => c.checkId === requestedCheckId),
+              ...store.openChecks.filter((c) => c.checkId !== requestedCheckId),
+            ]
+          : store.openChecks;
         const posVNode = h(TouchPosTerminalScreen, {
           terminalId: 'POS-TERM-01',
           tenantId,
-          liveState: store,
+          liveState: { ...store, openChecks: orderedChecks, checks: orderedChecks },
           menuItems: liveMenuTiles,
         });
 
