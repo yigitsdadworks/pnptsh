@@ -13,6 +13,86 @@ export {
 } from '../operations/spa-timeshare-pos-wms-engine.js';
 
 // =============================================================================
+// KMK Law 634 Art. 31 Statutory Proxy Cap Evaluator (Canonical Single Source)
+// =============================================================================
+
+export type KmkArt31StatutoryRule =
+  | 'KMK_634_ART_31_FIVE_PCT'
+  | 'KMK_634_ART_31_MAX_TWO';
+
+export interface KmkArt31ProxyLimitEvaluation {
+  readonly totalIndependentUnits: number;
+  readonly heldProxyCount: number;
+  readonly maxProxiesAllowed: number;
+  readonly allowed: boolean;
+  readonly exceededBy: number;
+  readonly statutoryRule: KmkArt31StatutoryRule;
+  readonly citation: string;
+}
+
+export class KmkArt31ProxyLimitExceededError extends Error {
+  readonly code = 'KMK_ART_31_PROXY_CAP_EXCEEDED';
+  readonly evaluation: KmkArt31ProxyLimitEvaluation;
+  constructor(evaluation: KmkArt31ProxyLimitEvaluation) {
+    super(
+      `[KMK_ART_31_PROXY_CAP_EXCEEDED] Held proxy count (${evaluation.heldProxyCount}) exceeds KMK Art. 31 statutory cap of ${evaluation.maxProxiesAllowed} for ${evaluation.totalIndependentUnits} independent units (${evaluation.statutoryRule}).`,
+    );
+    this.name = 'KmkArt31ProxyLimitExceededError';
+    this.evaluation = evaluation;
+  }
+}
+
+/**
+ * Canonical Turkish Condominium Law 634 (KMK) Art. 31/4 proxy voting limit evaluator.
+ * - For properties with > 40 independent units: max 5% (`Math.floor(totalIndependentUnits * 0.05)`, i.e. 1/20) per proxy holder.
+ * - For properties with <= 40 independent units: max 2 proxies per proxy holder.
+ */
+export function evaluateKmkArt31ProxyLimit(
+  totalIndependentUnits: number,
+  heldProxyCount: number,
+): KmkArt31ProxyLimitEvaluation {
+  const safeUnits = Math.max(1, Math.trunc(totalIndependentUnits));
+  const safeHeld = Math.max(0, Math.trunc(heldProxyCount));
+  const isOverFortyUnits = safeUnits > 40;
+  const maxProxiesAllowed = isOverFortyUnits
+    ? Math.floor(safeUnits * 0.05)
+    : 2;
+  const allowed = safeHeld <= maxProxiesAllowed;
+  const exceededBy = Math.max(0, safeHeld - maxProxiesAllowed);
+
+  return {
+    totalIndependentUnits: safeUnits,
+    heldProxyCount: safeHeld,
+    maxProxiesAllowed,
+    allowed,
+    exceededBy,
+    statutoryRule: isOverFortyUnits
+      ? 'KMK_634_ART_31_FIVE_PCT'
+      : 'KMK_634_ART_31_MAX_TWO',
+    citation:
+      '634 Sayılı Kat Mülkiyeti Kanunu Madde 31/4 (<=40 bağımsız bölümde en fazla 2 vekalet; >40 bağımsız bölümde toplam oy sayısının %5 / 1/20 sınırı)',
+  };
+}
+
+/**
+ * Statutory KMK Art. 20 monthly 5% simple delay compensation (`gecikme tazminatı`),
+ * calculated on a daily simple basis (`principal * 0.05 * overdueDays / 30`) with zero compounding.
+ */
+export function computeKmkArt20DelayInterestKurus(
+  principalRemainingKurus: bigint,
+  overdueDays: number,
+): bigint {
+  if (principalRemainingKurus <= 0n || overdueDays <= 0) {
+    return 0n;
+  }
+  const exactKurus = new Decimal(principalRemainingKurus.toString())
+    .times(new Decimal('0.05'))
+    .times(new Decimal(Math.trunc(overdueDays)))
+    .dividedBy(new Decimal(30));
+  return BigInt(exactKurus.toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toFixed(0));
+}
+
+// =============================================================================
 // EPDK 1:1 Sub-Meter Utility Cost Reflection Engine (TS-09)
 // Under Turkish Energy Market Regulatory Authority (EPDK) secondary sub-metering
 // regulations, timeshare & condominium management CANNOT add any commercial profit

@@ -20,6 +20,7 @@ import {
 } from '@panoptesh/kernel';
 import {
   computeCompletedMonthsAge,
+  evaluateKmkArt31ProxyLimit,
 } from '@panoptesh/domain';
 
 // ============================================================================
@@ -737,7 +738,8 @@ export class DevremulkOwnerPortalController {
         }
       }
 
-      // 3. KMK Art. 31/4: Proxy voting cap (max 2 for <= 40 units; max 5% / 1/20 for > 40 units)
+      // 3. KMK Art. 31/4: Canonical Proxy voting cap via @panoptesh/domain evaluateKmkArt31ProxyLimit
+      //    (<= 40 units: max 2 proxies; > 40 units: max 5% / 1/20 of total independent units)
       const ONE_TWENTIETH = RationalShare.from(1n, 20n);
       const proxyGroups = new Map<string, BallotContext[]>();
       for (const wb of wrappedBallots) {
@@ -750,17 +752,17 @@ export class DevremulkOwnerPortalController {
 
       for (const [, pBallots] of proxyGroups) {
         let wasProxyCapped = false;
+        const proxyEval = evaluateKmkArt31ProxyLimit(totalResortOwners, pBallots.length);
 
-        // KMK Art. 31/4: max 2 persons for <= 40 units
-        if (totalResortOwners <= 40 && pBallots.length > 2) {
+        if (!proxyEval.allowed) {
           wasProxyCapped = true;
-          for (let i = 2; i < pBallots.length; i++) {
+          for (let i = proxyEval.maxProxiesAllowed; i < pBallots.length; i++) {
             pBallots[i]!.effectiveArsaPayi = new RationalShare(0n, 1n);
             pBallots[i]!.excludedByProxyCap = true;
           }
         }
 
-        // KMK Art. 31/4: max 5% (1/20) for > 40 units
+        // KMK Art. 31/4 share weight check: max 5% (1/20) for > 40 units
         let totalProxyArsa = new RationalShare(0n, 1n);
         for (const wb of pBallots) {
           if (!wb.excludedByProxyCap) {

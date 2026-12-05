@@ -5,6 +5,7 @@ export * from './night-audit-repository.js';
 export * from './operations-repository.js';
 export * from './fnb-spa-repository.js';
 export * from './timeshare-repository.js';
+export * from './timeshare-hoa-repository.js';
 export * from './outbox-repository.js';
 export * from './revenue-b2b-banquet-repository.js';
 export * from './guest-experience-hk-repository.js';

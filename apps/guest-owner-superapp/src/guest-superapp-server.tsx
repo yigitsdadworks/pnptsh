@@ -35,7 +35,10 @@ import {
   can,
   type ActorContext,
 } from '@panoptesh/kernel';
-import { compileStructuredPdf14Binary } from '@panoptesh/domain';
+import {
+  compileStructuredPdf14Binary,
+  evaluateKmkArt31ProxyLimit,
+} from '@panoptesh/domain';
 import {
   LivePostgresWriteThroughAdapter,
   getSharedPostgresPoolDriver,
@@ -45,6 +48,9 @@ import {
   CoreFolioAndNightAuditRepository,
   RmsRateCalendarRepository,
   CorePmsOperationsRepository,
+  TimeshareHoaRepository,
+  TimeshareConflictError,
+  type AidatPaymentMethod,
   toDeterministicUuid,
   ensureSisterAppBaselineTx,
   loadSuperAppCanonicalStateAsync,
@@ -2170,6 +2176,7 @@ export function createGuestOwnerSuperAppServer(
                 : pathname === '/api/superapp/book-thermal-bath' || pathname === '/api/superapp/book-bath'
                   ? 'SPA_BOOKING_CREATE'
                   : pathname === '/api/superapp/rci-deposit' ||
+                      pathname === '/api/superapp/pay-aidat' ||
                       pathname === '/api/superapp/aidat-mahsup' ||
                       pathname === '/api/superapp/assembly-vote'
                     ? 'TS_AIDAT_READ'
@@ -3646,10 +3653,24 @@ export function createGuestOwnerSuperAppServer(
           store.revision = nextRevision;
         };
 
+        const usageYear =
+          body.usageYear !== undefined && Number.isFinite(Number(body.usageYear))
+            ? Math.trunc(Number(body.usageYear))
+            : new Date().getUTCFullYear();
+        let lockedElection: {
+          electionId: string;
+          tsContractId: string;
+          usageYear: number;
+          annualPeriodNo: number;
+          electionPath: string;
+          electionStatus: string;
+          rciSpacebankRef: string | null;
+        } | null = null;
+
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           try {
-            await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const targetContract = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
               const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
               const ownerContracts = await resolveAuthenticatedOwnerContractsTx(
                 client,
@@ -3658,35 +3679,37 @@ export function createGuestOwnerSuperAppServer(
                 deed.ownerId || String(body.ownerId || ''),
                 contractId || undefined,
               );
-              const targetContract = ownerContracts[0]!;
-
-              await client.query(
-                `UPDATE public.timeshare_deed_contract
-                    SET contract_status = 'DEPOSITED_RCI'
-                  WHERE tenant_id = $1::uuid
-                    AND ts_contract_id = $2::uuid`,
-                [baseline.tenantUuid, targetContract.tsContractId],
-              );
-
-              await client.query(
-                `INSERT INTO public.ts_annual_usage_election (
-                   election_id, tenant_id, ts_contract_id, usage_year, election_path
-                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, 2026, 'RCI_SPACEBANK_DEPOSIT')
-                 ON CONFLICT (ts_contract_id, usage_year) DO UPDATE SET
-                   election_path = EXCLUDED.election_path`,
-                [
-                  toDeterministicUuid(`ts_elec:${baseline.tenantUuid}`, targetContract.tsContractId),
-                  baseline.tenantUuid,
-                  targetContract.tsContractId,
-                ],
-              );
-
-              applyRciMemory();
+              return { tenantUuid: baseline.tenantUuid, contract: ownerContracts[0]! };
             });
+
+            const tsHoaRepo = new TimeshareHoaRepository(pgDriver);
+            lockedElection = await tsHoaRepo.lockAnnualUsageElection(targetContract.tenantUuid, {
+              tsContractId: targetContract.contract.tsContractId,
+              usageYear,
+              electionPath: 'DEPOSITED_RCI',
+              annualPeriodNo: annualPeriodNumber,
+              periodDurationDays: rawDuration,
+              rciSpacebankRef: rciSpacebankDepositId,
+              rciTradingPowerPoints,
+            });
+
+            applyRciMemory();
           } catch (txErr: unknown) {
             if (txErr instanceof FolioResolutionError) {
               res.writeHead(txErr.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(JSON.stringify({ ok: false, error: txErr.code, message: txErr.message }));
+              return;
+            }
+            if (txErr instanceof TimeshareConflictError) {
+              res.writeHead(txErr.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: txErr.code,
+                  message: txErr.message,
+                  details: txErr.details,
+                }),
+              );
               return;
             }
             throw txErr;
@@ -3708,8 +3731,133 @@ export function createGuestOwnerSuperAppServer(
         );
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: true, deed, revision: store.revision }));
+        res.end(JSON.stringify({ ok: true, deed, election: lockedElection, revision: store.revision }));
         return;
+      }
+
+      // 6b. POST /api/superapp/pay-aidat (Direct Owner Aidat Card 3DS / EFT Payment -> FIFO Interest-First + Balanced GL)
+      if (pathname === '/api/superapp/pay-aidat' && req.method === 'POST') {
+        const body = await parseRequestBody(req);
+        if (!staffAuthValid) {
+          if (!ownerTokenCheck.valid || !ownerTokenCheck.subjectId) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'OWNER_DEED_TOKEN_REQUIRED',
+                message: 'Direct Aidat payment requires a verified x-owner-deed-token or staff session.',
+              }),
+            );
+            return;
+          }
+          if (body.ownerId && String(body.ownerId) !== ownerTokenCheck.subjectId) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'OWNER_IDOR_FORBIDDEN',
+                message: 'Owner deed token subject does not match requested ownerId.',
+              }),
+            );
+            return;
+          }
+        }
+
+        if (!pgDriver) {
+          res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'DATABASE_UNAVAILABLE',
+              message: 'Direct Aidat payment requires live PostgreSQL persistence.',
+            }),
+          );
+          return;
+        }
+
+        const rawAmount = body.paidAmountTry ?? body.amountTry;
+        if (rawAmount === undefined || rawAmount === null || String(rawAmount).trim() === '') {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'INVALID_PAYMENT_AMOUNT',
+              message: 'amountTry (or paidAmountTry) is required.',
+            }),
+          );
+          return;
+        }
+
+        const rawMethod = String(body.paymentMethod || 'CARD_3DS').trim().toUpperCase();
+        const paymentMethod: AidatPaymentMethod =
+          rawMethod === 'EFT_IBAN' || rawMethod === 'EFT' || rawMethod === 'BANK_TRANSFER'
+            ? 'EFT_IBAN'
+            : rawMethod === 'CASH'
+              ? 'CASH'
+              : 'CARD_3DS';
+
+        const ownerId =
+          (!staffAuthValid && ownerTokenCheck.subjectId) ||
+          String(body.ownerId || '');
+        const contractId = body.contractId ? String(body.contractId) : undefined;
+        const paymentRef = body.paymentRef
+          ? String(body.paymentRef)
+          : body.cardTokenRef
+            ? String(body.cardTokenRef)
+            : body.ibanRef
+              ? String(body.ibanRef)
+              : undefined;
+        const paymentDate =
+          typeof body.paymentDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.paymentDate)
+            ? body.paymentDate
+            : undefined;
+
+        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        try {
+          const resolved = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
+            const ownerContracts = await resolveAuthenticatedOwnerContractsTx(
+              client,
+              baseline.tenantUuid,
+              tenantId,
+              ownerId,
+              contractId,
+            );
+            return { tenantUuid: baseline.tenantUuid, contract: ownerContracts[0]! };
+          });
+
+          const tsHoaRepo = new TimeshareHoaRepository(pgDriver);
+          const result = await tsHoaRepo.postAidatPartialPaymentFifo(resolved.tenantUuid, {
+            tsContractId: resolved.contract.tsContractId,
+            paidAmountTry: String(rawAmount),
+            paymentMethod,
+            ...(paymentDate ? { paymentDate } : {}),
+            ...(paymentRef ? { paymentRef } : {}),
+          });
+
+          store.revision += 1;
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: true,
+              ...result,
+              revision: store.revision,
+            }),
+          );
+          return;
+        } catch (txErr: unknown) {
+          if (txErr instanceof FolioResolutionError) {
+            res.writeHead(txErr.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: txErr.code, message: txErr.message }));
+            return;
+          }
+          if (txErr instanceof TimeshareConflictError) {
+            res.writeHead(txErr.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: txErr.code, message: txErr.message }));
+            return;
+          }
+          throw txErr;
+        }
       }
 
       // 7. POST /api/superapp/aidat-mahsup (GVK Art. 70/94 Stopaj 041, VUK Art. 234 Gider Pusulası, KMK Art. 20 5%/mo Overdue Interest)
@@ -4105,6 +4253,32 @@ export function createGuestOwnerSuperAppServer(
               ? Math.max(1, body.totalResortOwners)
               : Math.max(1, parseInt(String(body.totalResortOwners), 10) || 1)
             : Math.max(1, new Set(store.ownerTapuDeeds.map((d) => d.ownerId).filter(Boolean)).size);
+
+        // Canonical KMK Law 634 Art. 31/4 Proxy Limit Check (<=40 units: max 2; >40 units: max 5% / 1/20)
+        if (proxyRepresentativeId && proxyRepresentativeId !== voterOwnerId) {
+          const heldProxyCount =
+            body.heldProxyCount !== undefined && Number.isFinite(Number(body.heldProxyCount))
+              ? Math.max(1, Math.trunc(Number(body.heldProxyCount)))
+              : nextBallots.filter(
+                  (b) =>
+                    b.resolutionId === resolutionId &&
+                    b.proxyRepresentativeId === proxyRepresentativeId &&
+                    b.voterOwnerId !== proxyRepresentativeId,
+                ).length;
+          const proxyEval = evaluateKmkArt31ProxyLimit(totalOwners, heldProxyCount);
+          if (!proxyEval.allowed) {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'KMK_ART_31_PROXY_CAP_EXCEEDED',
+                message: `Proxy holder ${proxyRepresentativeId} exceeds KMK Art. 31 statutory cap (${proxyEval.heldProxyCount} > ${proxyEval.maxProxiesAllowed} for ${proxyEval.totalIndependentUnits} units).`,
+                proxyLimitEvaluation: proxyEval,
+              }),
+            );
+            return;
+          }
+        }
 
         const nextRevision = store.revision + 1;
         let finalBallotRecord: LiveAssemblyBallotRecord = ballotRecord;

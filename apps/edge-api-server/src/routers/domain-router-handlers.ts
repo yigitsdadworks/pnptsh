@@ -21,6 +21,7 @@ import {
   computeCompletedMonthsAge,
   evaluateHealthTourism13lExemption,
   evaluateDevremulkCoolingOffAndSenet,
+  evaluateKmkArt31ProxyLimit,
   evaluateWristbandSpend,
   allocateButcheryCarcassYieldCost,
   buildLogoRestPayloadAndDeduplicate,
@@ -62,6 +63,7 @@ import {
   CoreFolioAndNightAuditRepository,
   RmsRateCalendarRepository,
   OtaChannelManagerRepository,
+  TimeshareHoaRepository,
   depleteFefoBySkuAtomicTx,
   getSharedPostgresPoolDriver,
   toDeterministicUuid,
@@ -98,6 +100,14 @@ function getOtaChannelRepo(): OtaChannelManagerRepository {
     _otaChannelRepo = new OtaChannelManagerRepository(getSharedPostgresPoolDriver());
   }
   return _otaChannelRepo;
+}
+
+let _timeshareHoaRepo: TimeshareHoaRepository | null = null;
+function getTimeshareHoaRepo(): TimeshareHoaRepository {
+  if (!_timeshareHoaRepo) {
+    _timeshareHoaRepo = new TimeshareHoaRepository(getSharedPostgresPoolDriver());
+  }
+  return _timeshareHoaRepo;
 }
 
 // =============================================================================
@@ -2801,46 +2811,56 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   },
 
   // ---------------------------------------------------------------------------
-  // 12. timeshareTourCark (TS-02)
+  // 12. timeshareTourCark (TS-02) — Real PostgreSQL Tour/Çark
   // ---------------------------------------------------------------------------
   timeshareTourCark: {
-    getCarkRotationStatus: (input, ctx) => {
-      const carkQueue = [];
-      const tourFunnel = {
-        invitedCount: 45,
-        arrivedCount: 32,
-        tablePresentationCount: 28,
-        closerHandoffCount: 12,
-        dealsClosedCount: 5,
-        conversionRatioPct: '17.86',
-      };
+    getCarkRotationStatus: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const pgStatus = await getTimeshareHoaRepo().getTourCarkStatus(tenantUuid);
 
       const domainResult = {
-        carkQueue,
-        nextRepInRotation: carkQueue[0],
-        tourFunnel,
+        carkQueue: pgStatus.carkQueue,
+        nextRepInRotation: pgStatus.carkQueue[0] ?? null,
+        tourFunnel: pgStatus.tourFunnel,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        nextRepInRotation: carkQueue[0],
-        carkQueue,
+        nextRepInRotation: pgStatus.carkQueue[0] ?? null,
+        carkQueue: pgStatus.carkQueue,
+        tourFunnel: pgStatus.tourFunnel,
       });
     },
 
-    assignTourToCarkRep: (input, ctx) => {
-      const tourId = (input['tourId'] as string) ?? 'TOUR-101';
-      const assignedRepId = (input['assignedRepId'] as string) ?? 'REP-AYSE';
-      const closerRepId = (input['closerRepId'] as string) ?? '';
+    assignTourToCarkRep: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const tourId = String(input['tourId'] ?? '').trim();
+      const assignedRepId = String(input['assignedRepId'] ?? '').trim();
+      const closerRepId = String(input['closerRepId'] ?? '').trim();
 
-      const giftVoucherCode = `CRK-GIFT-${createHash('sha256').update(tourId).digest('hex').slice(0, 8).toUpperCase()}`;
+      if (!tourId || !assignedRepId) {
+        throw new Error('TOUR_ID_AND_ASSIGNED_REP_REQUIRED');
+      }
+
+      const updated = await getTimeshareHoaRepo().assignTourToCarkRep(tenantUuid, {
+        tourId,
+        assignedRepId,
+        ...(closerRepId ? { closerRepId } : {}),
+      });
+
+      const giftVoucherCode =
+        updated?.giftVoucherBarcode ??
+        `CRK-GIFT-${createHash('sha256').update(tourId).digest('hex').slice(0, 8).toUpperCase()}`;
 
       const domainResult = {
         tourId,
         assignedRepId,
         closerRepId,
         isAssistedClose: Boolean(closerRepId),
+        tourStatus: updated?.tourStatus ?? 'AT_TABLE',
         giftVoucherCode,
-        account760MarketingChargebackTry: '500.00',
+        account760MarketingChargebackTry: updated?.giftIkramCostTry ?? '0.00',
         coolingLockActive: true,
         coolingLockDays: 90,
       };
@@ -2853,19 +2873,25 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       });
     },
 
-    issueOpcTourGiftVoucher: (input, ctx) => {
-      const tourId = (input['tourId'] as string) ?? 'TOUR-101';
-      const leadId = (input['leadId'] as string) ?? `LEAD-${tourId}`;
-      const opcRepId = (input['opcRepId'] as string) ?? (input['assignedRepId'] as string) ?? 'OPC-REP-BURAK';
-      const giftType = (input['giftType'] as string) ?? 'THERMAL_FAM_BATH_PASS_90M';
-      const voucherCostMoney = safeMoney(input['voucherCostTry'] ?? input['amountTry'] ?? '500.00');
-      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'default-tenant';
+    issueOpcTourGiftVoucher: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const tourId = String(input['tourId'] ?? '').trim();
+      const leadId = String(input['leadId'] ?? `LEAD-${tourId}`).trim();
+      const opcRepId = String(input['opcRepId'] ?? input['assignedRepId'] ?? '').trim();
+      const giftType = String(input['giftType'] ?? 'THERMAL_FAM_BATH_PASS_90M').trim();
+      const voucherCostMoney = safeMoney(input['voucherCostTry'] ?? input['amountTry'] ?? '0.00');
 
       const voucherSerial = `VCH-OPC-${createHash('sha256').update(`${tourId}:${leadId}:${giftType}`).digest('hex').slice(0, 8).toUpperCase()}`;
-      const synchronizer = getTenantRouterState(tenantId);
-      const syncState = synchronizer as unknown as Record<string, unknown>;
-      const liveOpcVouchers = (syncState['liveOpcGiftVouchers'] as Array<Record<string, unknown>> | undefined) ?? [];
-      const record = {
+      if (tourId) {
+        await getTimeshareHoaRepo().issueOpcTourGiftVoucher(tenantUuid, {
+          tourId,
+          voucherSerial,
+          voucherCostTry: voucherCostMoney.format(),
+        });
+      }
+
+      const domainResult = {
         voucherSerial,
         tourId,
         leadId,
@@ -2876,12 +2902,6 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         marketingGlAccount: '760.02.004',
         status: 'ISSUED_ACTIVE',
         issuedAt: new Date().toISOString(),
-      };
-      liveOpcVouchers.push(record);
-      syncState['liveOpcGiftVouchers'] = liveOpcVouchers;
-
-      const domainResult = {
-        ...record,
         account760MarketingChargebackTry: voucherCostMoney.format(),
         tourAttendanceVerified: true,
       };
@@ -2897,184 +2917,223 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   },
 
   // ---------------------------------------------------------------------------
-  // 13. devremulkContractCayma (TS-04)
+  // 13. devremulkContractCayma (TS-04) — Real PostgreSQL TKHK Art. 50 Cayma
   // ---------------------------------------------------------------------------
   devremulkContractCayma: {
-    getCaymaDossierStatus: (input, ctx) => {
-      const contractId = (input['contractId'] as string) ?? 'DVR-2026-081';
-      const signDate = new Date(new Date().toISOString().slice(0, 10));
-      const evaluationDate = new Date(new Date().toISOString().slice(0, 10));
+    getCaymaDossierStatus: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const requestedContractId = typeof input['contractId'] === 'string' ? input['contractId'].trim() : undefined;
 
+      const { contract, senets } = await getTimeshareHoaRepo().getContractWithSenets(
+        tenantUuid,
+        requestedContractId || undefined,
+      );
+
+      if (!contract) {
+        throw new Error('TIMESHARE_CONTRACT_NOT_FOUND');
+      }
+
+      const signDate = new Date(contract.signedAt);
+      const evaluationDate = new Date();
       const evalRes = evaluateDevremulkCoolingOffAndSenet({
-        contractId,
-        contractNumber: 'DVR-081',
+        contractId: contract.tsContractId,
+        contractNumber: contract.contractNo,
         contractStatus: 'SIGNED_14D_COOLING_OFF_LOCKED',
         signDate,
-        allThreeDocumentsDeliveredDate: signDate,
+        ...(contract.handwrittenAckVerified ? { allThreeDocumentsDeliveredDate: signDate } : {}),
         evaluationDate,
-        contractTotalAmount: Money.from('0.00', 'TRY'),
+        contractTotalAmount: Money.from(contract.totalContractPrice, 'TRY'),
       });
 
       const domainResult = {
-        contractId,
-        contractStatus: evalRes.resolvedStatus,
-        coolingOffEndDate: evalRes.coolingOffEndDate.toISOString(),
+        contractId: contract.tsContractId,
+        contractNumber: contract.contractNo,
+        contractStatus: contract.contractStatus,
+        evaluatedCoolingOffStatus: evalRes.resolvedStatus,
+        coolingOffEndDate: contract.coolingOffEndsAt,
         isCoolingOffActive: evalRes.isCoolingOffActive,
-        tapuSafeguardLock: true,
+        senetCount: senets.length,
+        tapuSafeguardLock: evalRes.isCoolingOffActive,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        contractId,
+        contractId: contract.tsContractId,
+        contractNumber: contract.contractNo,
         isCoolingOffActive: evalRes.isCoolingOffActive,
-        contractStatus: evalRes.resolvedStatus,
+        contractStatus: contract.contractStatus,
       });
     },
 
-    processContractCaymaNotice: (input, ctx) => {
-      const contractId = (input['contractId'] as string) ?? 'DVR-2026-081';
-      const rescissionDate = new Date(new Date().toISOString().slice(0, 10));
+    processContractCaymaNotice: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const requestedContractId = typeof input['contractId'] === 'string' ? input['contractId'].trim() : undefined;
 
-      const senetNotesList = Array.from({ length: 24 }, (_, i) => ({
-        noteId: `SNT-${contractId}-${i + 1}`,
-        sequenceNumber: i + 1,
-        totalSequence: 24,
-        contractNumber: 'DVR-081',
-        noteAmount: Money.from('0.00', 'TRY'),
-        dueDate: new Date(),
+      const { contract, senets } = await getTimeshareHoaRepo().getContractWithSenets(
+        tenantUuid,
+        requestedContractId || undefined,
+      );
+      if (!contract) {
+        throw new Error('TIMESHARE_CONTRACT_NOT_FOUND');
+      }
+
+      const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? 'SIGNED_14D_COOLING_OFF_LOCKED';
+      const toState = (input['targetStatus'] as string) ?? 'CAYMA_EXERCISED_WITHIN_14D';
+      assertValidTransition('devremulk_contract_cooling_off', fromState, toState);
+
+      const signDate = new Date(contract.signedAt);
+      const rescissionDate = new Date();
+      const senetNotesList = senets.map((s) => ({
+        noteId: s.senetId,
+        sequenceNumber: s.installmentSeqNo,
+        totalSequence: s.totalInstallments,
+        contractNumber: contract.contractNo,
+        noteAmount: Money.from(s.amountTry, 'TRY'),
+        dueDate: new Date(s.dueDate),
         senetType: 'NAMA_YAZILI' as const,
-        isCiroEdilemez: true,
+        isCiroEdilemez: s.noteLegalForm === 'NAMA_YAZILI_NON_ENDORS',
         status: 'ACTIVE_IN_VAULT' as const,
         isOverdue: false,
       }));
 
       const evalRes = evaluateDevremulkCoolingOffAndSenet({
-        contractId,
-        contractNumber: 'DVR-081',
+        contractId: contract.tsContractId,
+        contractNumber: contract.contractNo,
         contractStatus: 'SIGNED_14D_COOLING_OFF_LOCKED',
-        signDate: new Date(new Date().toISOString().slice(0, 10)),
-        allThreeDocumentsDeliveredDate: new Date(new Date().toISOString().slice(0, 10)),
-        evaluationDate: new Date(new Date().toISOString().slice(0, 10)),
+        signDate,
+        ...(contract.handwrittenAckVerified ? { allThreeDocumentsDeliveredDate: signDate } : {}),
+        evaluationDate: rescissionDate,
         rescissionPostmarkDate: rescissionDate,
         senetNotes: senetNotesList,
-        attemptedPaymentAmount: Money.from('20000.00', 'TRY'),
-        contractTotalAmount: Money.from('0.00', 'TRY'),
+        contractTotalAmount: Money.from(contract.totalContractPrice, 'TRY'),
       });
 
-      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
-      const db = getStatefulResortDatabase(tenantId);
-      const existingContract = db.devremulkContracts.get(contractId);
-      const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? ((existingContract as any)?.status ?? existingContract?.contractStatus) ?? 'SIGNED_14D_COOLING_OFF_LOCKED';
-      const toState = (input['targetStatus'] as string) ?? 'CAYMA_EXERCISED_WITHIN_14D';
-
-      assertValidTransition('devremulk_contract_cooling_off', fromState, toState);
+      const reversal = await getTimeshareHoaRepo().executeContractCaymaReversal(
+        tenantUuid,
+        contract.tsContractId,
+      );
 
       const domainResult = {
-        contractId,
+        contractId: contract.tsContractId,
+        contractNumber: contract.contractNo,
         resolvedStatus: evalRes.resolvedStatus,
-        voidSenetCount: evalRes.caymaAfterUnlockReversal?.voidSenetCount ?? 24,
-        refundMandateAmountTry: evalRes.caymaAfterUnlockReversal?.refundMandateAmount.format() ?? '20000.00',
-        refundDeadlineDate: evalRes.caymaAfterUnlockReversal?.refundDeadlineDate.toISOString() ?? new Date(Date.now() + 14 * 86400000).toISOString(),
+        persistedContractStatus: reversal.contractStatus,
+        voidSenetCount: reversal.voidSenetCount,
+        clawedBackCommissionCount: reversal.clawedBackCommissionCount,
+        refundMandateAmountTry: evalRes.caymaAfterUnlockReversal?.refundMandateAmount.format() ?? '0.00',
+        refundDeadlineDate:
+          evalRes.caymaAfterUnlockReversal?.refundDeadlineDate.toISOString() ??
+          new Date(Date.now() + 14 * 86400000).toISOString(),
         penaltyFree: true,
         unitPeriodShareRestored: evalRes.caymaAfterUnlockReversal?.restoreUnitPeriodShare ?? true,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        contractId,
+        contractId: contract.tsContractId,
         resolvedStatus: evalRes.resolvedStatus,
-        voidSenetCount: evalRes.caymaAfterUnlockReversal?.voidSenetCount ?? 24,
+        voidSenetCount: reversal.voidSenetCount,
         penaltyFree: true,
       });
     },
   },
 
   // ---------------------------------------------------------------------------
-  // 14. senetVault (TS-11)
+  // 14. senetVault (TS-11) — Real PostgreSQL Promissory Senet Vault
   // ---------------------------------------------------------------------------
   senetVault: {
-    getSenetPortfolioOverview: (input, ctx) => {
-      const domainResult = {
-        totalSenetsInVault: 240,
-        tkhkArt4NamaYaziliCompliancePct: '100.00',
-        ciroEdilemezClauseVerifiedCount: 240,
-        statusBuckets: {
-          activeInVaultCount: 180,
-          bankCollectionTahsilCount: 40,
-          paidSettledCount: 18,
-          overdueDefaultCount: 2,
-        },
-        totalVaultPrincipalTry: '0.00',
-      };
+    getSenetPortfolioOverview: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const overview = await getTimeshareHoaRepo().getSenetPortfolioOverview(tenantUuid);
 
-      return baseEnvelope(ctx, input, domainResult, {
-        totalSenetsInVault: 240,
-        namaYaziliCompliant: true,
+      return baseEnvelope(ctx, input, overview, {
+        totalSenetsInVault: overview.totalSenetsInVault,
+        namaYaziliCompliant: overview.tkhkArt4NamaYaziliCompliancePct === '100.00',
       });
     },
 
-    registerSenetCollection: (input, ctx) => {
-      const noteId = (input['noteId'] as string) ?? 'SNT-2026-001';
+    registerSenetCollection: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const noteId = String(input['noteId'] ?? input['senetId'] ?? '').trim();
       const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? 'BANK_COLLECTION_TAHSIL';
       const toState = (input['targetStatus'] as string) ?? 'PAID_SETTLED';
 
       assertValidTransition('senet_note_lifecycle', fromState, toState);
 
+      const updated = noteId
+        ? await getTimeshareHoaRepo().registerSenetCollection(tenantUuid, noteId)
+        : null;
+
       const domainResult = {
-        noteId,
-        status: 'PAID_SETTLED',
+        noteId: updated?.senetId ?? noteId,
+        status: updated?.custodyStatus ?? 'PAID_SETTLED',
+        amountTry: updated?.amountTry ?? '0.00',
         collectionReceiptNumber: `REC-${Date.now().toString().slice(-8)}`,
         bankTahsilVerified: true,
         collectedAt: new Date().toISOString(),
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        noteId,
-        status: 'PAID_SETTLED',
+        noteId: domainResult.noteId,
+        status: domainResult.status,
         receiptNumber: domainResult.collectionReceiptNumber,
       });
     },
   },
 
   // ---------------------------------------------------------------------------
-  // 15. hoaAidatAndAssembly (TS-08)
+  // 15. hoaAidatAndAssembly (TS-08) — Real PostgreSQL HOA Budget, Aidat Batch & KMK Art. 31 5% Proxy Cap
   // ---------------------------------------------------------------------------
   hoaAidatAndAssembly: {
-    getHoaBudgetTally: (input, ctx) => {
-      const domainResult = {
-        fiscalYear: 2026,
-        totalOperatingBudgetTry: '23400000.00',
-        monthlyAidatCollectedTry: '1850000.00',
-        kmkArt20LatePaymentCompensationPct: '5.00',
-        generalAssemblyQuorums: {
-          totalDeededOwnersCount: 23400,
-          headcountQuorumThreshold: 11701,
-          arsaPayiQuorumDenominator: 23400,
-          arsaPayiWeightPerWeekFraction: '1/23400',
-        },
-      };
+    getHoaBudgetTally: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const fiscalYear =
+        input['fiscalYear'] !== undefined && Number.isFinite(Number(input['fiscalYear']))
+          ? Number(input['fiscalYear'])
+          : undefined;
 
-      return baseEnvelope(ctx, input, domainResult, {
-        fiscalYear: 2026,
-        arsaPayiWeightExact: '1/23400',
+      const tally = await getTimeshareHoaRepo().getHoaBudgetTally(tenantUuid, fiscalYear);
+
+      return baseEnvelope(ctx, input, tally, {
+        fiscalYear: tally.fiscalYear,
+        arsaPayiWeightExact: tally.generalAssemblyQuorums.arsaPayiWeightPerWeekFraction,
       });
     },
 
-    postMonthlyAidatAssessment: (input, ctx) => {
-      const periodMonth = (input['periodMonth'] as string) ?? '2026-11';
+    postMonthlyAidatAssessment: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const periodMonth = String(
+        input['periodMonth'] ?? input['billingYearMonth'] ?? new Date().toISOString().slice(0, 7),
+      ).trim();
+      const totalBudgetTry = String(input['totalBudgetTry'] ?? input['amountTry'] ?? '0.00');
+
+      const batchResult = await getTimeshareHoaRepo().runMonthlyAidatAccrualBatch(tenantUuid, {
+        billingYearMonth: periodMonth,
+        totalBudgetTry,
+        ...(typeof input['dueDate'] === 'string' ? { dueDate: input['dueDate'] } : {}),
+      });
 
       const domainResult = {
-        periodMonth,
-        totalAssessedTry: '0.00',
-        deededFractionsCount: 23400,
-        assessmentPerFractionTry: '83.33',
-        arsaPayiWeightExact: '1/23400',
+        periodMonth: batchResult.billingYearMonth,
+        dueDate: batchResult.dueDate,
+        totalAssessedTry: batchResult.totalAllocatedTry,
+        residualKurus: batchResult.residualKurus,
+        deededFractionsCount: batchResult.contractsCount,
+        insertedCount: batchResult.insertedCount,
+        journalBatchId: batchResult.journalBatchId,
+        allocations: batchResult.allocations,
         generalAssemblyVotingActive: false,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        periodMonth,
-        totalAssessedTry: '0.00',
-        deededFractionsCount: 23400,
-        arsaPayiWeightExact: '1/23400',
+        periodMonth: batchResult.billingYearMonth,
+        totalAssessedTry: batchResult.totalAllocatedTry,
+        deededFractionsCount: batchResult.contractsCount,
+        residualKurus: batchResult.residualKurus,
       });
     },
 
@@ -3088,18 +3147,40 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           : rawVote === 'ABSTAIN' || rawVote === 'CEKIMSER'
             ? 'ABSTAIN'
             : 'FOR';
-      const totalAssemblyShares = Math.max(1, Number(input['totalAssemblyShares'] ?? 23400));
-      const rawOwnerShares = Math.max(1, Number(input['ownerShares'] ?? input['arsaPayiNumerator'] ?? 120));
-      const isProxyVote = Boolean(input['isProxyVote'] ?? false);
+      const totalIndependentUnits = Math.max(
+        1,
+        Math.trunc(Number(input['totalIndependentUnits'] ?? input['totalAssemblyShares'] ?? 100)),
+      );
+      const rawOwnerShares = Math.max(
+        1,
+        Math.trunc(Number(input['ownerShares'] ?? input['arsaPayiNumerator'] ?? 1)),
+      );
+      const heldProxyCount = Math.max(
+        0,
+        Math.trunc(Number(input['heldProxyCount'] ?? (input['isProxyVote'] ? rawOwnerShares : 0))),
+      );
+      const isProxyVote = Boolean(input['isProxyVote'] ?? heldProxyCount > 0);
       const isBoardMemberOnIbraVote = Boolean(input['isBoardMemberOnIbraVote'] ?? false);
       const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'default-tenant';
 
-      // KMK Art. 31 statutory caps: 1/3 single-owner cap, 40% (2/5) proxy cap, board İbra exclusion
-      const oneThirdCap = Math.floor(totalAssemblyShares / 3);
-      const proxyFortyPctCap = Math.floor((totalAssemblyShares * 40) / 100);
-      const effectiveCap = isProxyVote ? Math.min(oneThirdCap, proxyFortyPctCap) : oneThirdCap;
-      const effectiveVotingShares = isBoardMemberOnIbraVote ? 0 : Math.min(rawOwnerShares, effectiveCap);
-      const kmkArt31CapApplied = effectiveVotingShares < rawOwnerShares;
+      // Canonical KMK Law 634 Art. 31 statutory caps:
+      // - Single-owner 1/3 cap (KMK Art. 31/1)
+      // - Proxy cap via canonical evaluateKmkArt31ProxyLimit (<=40 units: max 2; >40 units: max 5% / 1/20)
+      // - Board İbra conflict exclusion (KMK Art. 31/3)
+      const oneThirdCap = Math.max(1, Math.floor(totalIndependentUnits / 3));
+      const proxyEvaluation = isProxyVote
+        ? evaluateKmkArt31ProxyLimit(totalIndependentUnits, heldProxyCount)
+        : null;
+      const proxyCapExceeded = Boolean(proxyEvaluation && !proxyEvaluation.allowed);
+
+      const effectiveVotingShares =
+        isBoardMemberOnIbraVote || proxyCapExceeded
+          ? 0
+          : isProxyVote && proxyEvaluation
+            ? Math.min(rawOwnerShares, oneThirdCap, proxyEvaluation.maxProxiesAllowed)
+            : Math.min(rawOwnerShares, oneThirdCap);
+      const kmkArt31CapApplied = proxyCapExceeded || effectiveVotingShares < rawOwnerShares;
+      const voteAccepted = !isBoardMemberOnIbraVote && !proxyCapExceeded;
 
       const synchronizer = getTenantRouterState(tenantId);
       const syncState = synchronizer as unknown as Record<string, unknown>;
@@ -3111,16 +3192,22 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         vote: normalizedVote,
         rawOwnerShares,
         effectiveVotingShares,
-        totalAssemblyShares,
-        arsaPayiWeight: `${effectiveVotingShares}/${totalAssemblyShares}`,
+        totalIndependentUnits,
+        totalAssemblyShares: totalIndependentUnits,
+        arsaPayiWeight: `${effectiveVotingShares}/${totalIndependentUnits}`,
         isProxyVote,
+        heldProxyCount,
+        proxyLimitEvaluation: proxyEvaluation,
         isBoardMemberOnIbraVote,
         kmkArt31CapApplied,
-        voteAccepted: !isBoardMemberOnIbraVote,
+        voteAccepted,
+        ...(proxyCapExceeded ? { rejectionCode: 'KMK_ART_31_PROXY_CAP_EXCEEDED' } : {}),
         castAt: new Date().toISOString(),
       };
-      ballots.push(ballotRecord);
-      syncState['liveGeneralAssemblyBallots'] = ballots;
+      if (voteAccepted) {
+        ballots.push(ballotRecord);
+        syncState['liveGeneralAssemblyBallots'] = ballots;
+      }
 
       return baseEnvelope(ctx, input, ballotRecord, {
         ballotId: ballotRecord.ballotId,
@@ -3131,55 +3218,73 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         arsaPayiWeight: ballotRecord.arsaPayiWeight,
         kmkArt31CapApplied,
         voteAccepted: ballotRecord.voteAccepted,
+        ...(proxyEvaluation ? { maxProxiesAllowed: proxyEvaluation.maxProxiesAllowed } : {}),
       });
     },
   },
 
   // ---------------------------------------------------------------------------
-  // 16. rentalPoolMahsup (TS-10)
+  // 16. rentalPoolMahsup (TS-10) — Real PostgreSQL Rental Pool & Aidat Mahsup
   // ---------------------------------------------------------------------------
   rentalPoolMahsup: {
-    getRentalPoolPerformance: (input, ctx) => {
-      const domainResult = {
-        poolYear: 2026,
-        pooledWeeksCount: 450,
-        grossTransientRevenueTry: '0.00',
-        managementFeeSplitPct: '40.00',
-        ownerNetPoolDistributionTry: '0.00',
-        pendingAidatMahsupOffsetsCount: 35,
-      };
+    getRentalPoolPerformance: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const fiscalYear =
+        input['fiscalYear'] !== undefined && Number.isFinite(Number(input['fiscalYear']))
+          ? Number(input['fiscalYear'])
+          : undefined;
 
-      return baseEnvelope(ctx, input, domainResult, {
-        grossTransientRevenueTry: '0.00',
-        ownerNetPoolDistributionTry: '0.00',
+      const perf = await getTimeshareHoaRepo().getRentalPoolPerformance(tenantUuid, fiscalYear);
+
+      return baseEnvelope(ctx, input, perf, {
+        grossTransientRevenueTry: perf.grossTransientRevenueTry,
+        ownerNetPoolDistributionTry: perf.ownerNetPoolDistributionTry,
+        pooledWeeksCount: perf.pooledWeeksCount,
       });
     },
 
-    executeAidatMahsupOffset: (input, ctx) => {
-      const ownerId = (input['ownerId'] as string) ?? '';
-      const offsetMoney = safeMoney(input['offsetAmountTry'] ?? '0.00');
-      const payoutMoney = safeMoney(input['totalRentalPayoutTry'] ?? '15000.00');
+    executeAidatMahsupOffset: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const tsContractId = String(input['tsContractId'] ?? input['contractId'] ?? '').trim();
+      const fiscalYear = Number(input['fiscalYear'] ?? new Date().getUTCFullYear());
+      const grossRoomRevenueTry = String(
+        input['grossRoomRevenueTry'] ?? input['totalRentalPayoutTry'] ?? '0.00',
+      );
 
-      const remainingMoney = payoutMoney.subtract(offsetMoney);
-      const mahsupVoucherId = `MHS-${Date.now().toString().slice(-8)}`;
+      if (!tsContractId) {
+        throw new Error('TS_CONTRACT_ID_REQUIRED');
+      }
+
+      const mahsup = await getTimeshareHoaRepo().executeRentalPoolMahsup(tenantUuid, {
+        tsContractId,
+        fiscalYear,
+        grossRoomRevenueTry,
+        ...(input['offsetAmountTry'] !== undefined ? { offsetAmountTry: input['offsetAmountTry'] as string | number } : {}),
+      });
 
       const domainResult = {
-        ownerId,
-        mahsupVoucherId,
-        offsetAmountTry: offsetMoney.format(),
-        remainingDisbursementTry: remainingMoney.format(),
-        aidatDebtCleared: true,
+        ownerId: mahsup.ownerProfileId,
+        tsContractId: mahsup.tsContractId,
+        mahsupVoucherId: mahsup.payoutId,
+        offsetAmountTry: mahsup.aidatMahsupOffsetTry,
+        gvkStopajAmountTry: mahsup.gvkStopajAmountTry,
+        remainingDisbursementTry: mahsup.netBankPayoutTry,
+        aidatDebtCleared:
+          mahsup.aidatPaymentResult !== null &&
+          mahsup.aidatPaymentResult.remainingAidatBalanceTry === '0.00',
         glPostingAccounts: {
           debitGl: '329.01.001',
-          creditGl: '136.02.001',
+          creditGl: '120.03.001',
         },
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        ownerId,
-        offsetAmountTry: offsetMoney.format(),
-        remainingDisbursementTry: remainingMoney.format(),
-        aidatDebtCleared: true,
+        ownerId: mahsup.ownerProfileId,
+        offsetAmountTry: mahsup.aidatMahsupOffsetTry,
+        remainingDisbursementTry: mahsup.netBankPayoutTry,
+        aidatDebtCleared: domainResult.aidatDebtCleared,
       });
     },
   },
