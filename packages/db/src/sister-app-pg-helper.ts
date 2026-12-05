@@ -711,13 +711,14 @@ export interface BalancedFolioLedgerLegSpec {
 export interface BalancedFolioDoubleEntryParams {
   readonly businessDate: string;
   readonly netAmountTry: string | number;
-  readonly kdvRatePct: 0 | 1 | 10 | 20;
+  readonly kdvRatePct: number;
   readonly kdvAmountTry: string | number;
   readonly konaklamaRatePct?: 0 | 1 | 2;
   readonly konaklamaAmountTry?: string | number;
   readonly grossAmountTry: string | number;
-  readonly unitId?: string;
-  readonly folioWindowId?: string;
+  readonly unitId?: string | null;
+  readonly folioWindowId: string;
+  readonly sellerVknId?: string;
   readonly stayId?: string | null;
   readonly debitLeg: BalancedFolioLedgerLegSpec;
   readonly creditLeg: BalancedFolioLedgerLegSpec;
@@ -726,12 +727,19 @@ export interface BalancedFolioDoubleEntryParams {
 /**
  * Inserts a strictly balanced double-entry ('D' + 'C') pair into public.folio_ledger_entry
  * inside an active tenant RLS transaction so PG Night Audit Trial Balance sums stay balanced.
+ *
+ * Requires an explicit resolved reservation folioWindowId — NEVER falls back to FOL-DEFAULT-W1.
  */
 export async function insertBalancedFolioDoubleEntryTx(
   client: DatabaseQueryClient,
   baseline: SisterAppBaselineUuids,
   params: BalancedFolioDoubleEntryParams,
 ): Promise<void> {
+  if (!params.folioWindowId || params.folioWindowId === baseline.folioWindowUuid) {
+    throw new Error(
+      'FOLIO_WINDOW_ID_REQUIRED: Balanced folio ledger entries must target a resolved guest folio_window_id (FOL-DEFAULT-W1 fallback is forbidden).',
+    );
+  }
   const zero = new Decimal(0);
   const toNonNegDec = (v: string | number | undefined): Decimal => {
     try {
@@ -748,8 +756,9 @@ export async function insertBalancedFolioDoubleEntryTx(
   const kdvDec = toNonNegDec(params.kdvAmountTry);
   const kvRate = params.konaklamaRatePct ?? 0;
   const kvDec = toNonNegDec(params.konaklamaAmountTry);
-  const folioWindowId = params.folioWindowId ?? baseline.folioWindowUuid;
-  const unitId = params.unitId ?? baseline.unitUuid;
+  const folioWindowId = params.folioWindowId;
+  const sellerVknId = params.sellerVknId ?? baseline.vknUuid;
+  const unitId = params.unitId ?? null;
 
   const insertSql = `INSERT INTO public.folio_ledger_entry (
      entry_id, tenant_id, folio_window_id, seller_vkn_id, stay_id, business_date, entry_direction,
@@ -776,7 +785,7 @@ export async function insertBalancedFolioDoubleEntryTx(
       randomUUID(),
       baseline.tenantUuid,
       folioWindowId,
-      baseline.vknUuid,
+      sellerVknId,
       params.stayId ?? null,
       params.businessDate,
       leg.dir,
@@ -798,4 +807,21 @@ export async function insertBalancedFolioDoubleEntryTx(
       leg.cr,
     ]);
   }
+}
+
+export async function resolveBusinessDateTx(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+): Promise<string> {
+  const res = await client.query<{ current_business_date: string | Date }>(
+    `SELECT current_business_date::text AS current_business_date
+       FROM public.resort_tenant_campus
+      WHERE tenant_id = $1::uuid
+      LIMIT 1`,
+    [tenantUuid],
+  );
+  const raw = res.rows[0]?.current_business_date;
+  if (raw instanceof Date) return raw.toISOString().slice(0, 10);
+  if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+  return new Date().toISOString().slice(0, 10);
 }

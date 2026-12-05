@@ -44,6 +44,10 @@ import {
   ensureSisterAppBaselineTx,
   loadPosKdsCanonicalStateAsync,
   insertBalancedFolioDoubleEntryTx,
+  resolveBusinessDateTx,
+  resolveActiveFolioWindowByRoomOrReservation,
+  resolveStatutoryTaxRateTx,
+  FolioResolutionError,
   recordAuditTrailEventTx,
   isPgConnectivityError,
   type PostgresPoolSqlDriver,
@@ -1638,7 +1642,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 baseline.vknUuid,
                 baseline.staffUserUuid,
                 tableUuid,
-                baseline.folioWindowUuid,
+                null,
                 new Date().toISOString().slice(0, 10),
                 Math.max(1, check.covers),
               ],
@@ -2268,28 +2272,58 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         };
 
         const nextRevision = store.revision + 1;
+        let resolvedRoomFolioWindowId: string | null = null;
+        let resolvedRoomReservationId: string | null = null;
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          try {
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const baseline = await ensureSisterAppBaselineTx(client, tenantId, new Date().toISOString().slice(0, 10));
+            const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
             const posCheckUuid = toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, candidateChk.checkId);
             const okcReceiptNo = settlementSummary.fiscalReceiptNumber
               ? settlementSummary.fiscalReceiptNumber.slice(0, 32)
               : null;
 
+            const resolvedFolio =
+              newStatus === 'SETTLED_ROOM_CHARGE'
+                ? await resolveActiveFolioWindowByRoomOrReservation(client, baseline.tenantUuid, {
+                    unitNumber:
+                      roomNumber && roomNumber.trim() && roomNumber.trim().toUpperCase() !== 'UNASSIGNED'
+                        ? roomNumber.trim()
+                        : undefined,
+                    wristbandUid:
+                      wristbandId && wristbandId.trim() ? wristbandId.trim() : undefined,
+                    reservationId:
+                      typeof body['reservationId'] === 'string' && body['reservationId'].trim()
+                        ? body['reservationId'].trim()
+                        : undefined,
+                    departmentCode: 'FNB',
+                    trxCode: 'POS_ROOM_CHARGE',
+                    sellerVknId: baseline.vknUuid,
+                  })
+                : null;
+            if (resolvedFolio) {
+              resolvedRoomFolioWindowId = resolvedFolio.folioWindowId;
+              resolvedRoomReservationId = resolvedFolio.reservationId;
+            }
+
             await client.query(
               `INSERT INTO public.pos_check_header (
-                 pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id, folio_window_id, business_date, guest_cover_count
-               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7::date, $8)
-               ON CONFLICT (pos_check_id) DO NOTHING`,
+                 pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id, stay_id, folio_window_id, business_date, guest_cover_count
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7::uuid, $8::date, $9)
+               ON CONFLICT (pos_check_id) DO UPDATE SET
+                 stay_id = COALESCE(EXCLUDED.stay_id, pos_check_header.stay_id),
+                 folio_window_id = COALESCE(EXCLUDED.folio_window_id, pos_check_header.folio_window_id)`,
               [
                 posCheckUuid,
                 baseline.tenantUuid,
                 baseline.profitCenterUuid,
-                baseline.vknUuid,
+                resolvedFolio?.sellerVknId ?? baseline.vknUuid,
                 baseline.staffUserUuid,
-                baseline.folioWindowUuid,
-                new Date().toISOString().slice(0, 10),
+                resolvedFolio?.stayId ?? null,
+                resolvedFolio?.folioWindowId ?? null,
+                businessDate,
                 Math.max(1, candidateChk.covers),
               ],
             );
@@ -2447,29 +2481,34 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               );
             }
 
-            if (newStatus === 'SETTLED_ROOM_CHARGE') {
+            if (newStatus === 'SETTLED_ROOM_CHARGE' && resolvedFolio) {
               const grossDec = Decimal.max(
                 new Decimal(0),
                 new Decimal(settlementSummary.totalTaxableGrossTry || '0'),
               ).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
-              const kdvDec = Decimal.min(
-                grossDec,
-                Decimal.max(new Decimal(0), new Decimal(settlementSummary.totalKdvTry || '0')),
-              ).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
-              const netDec = Decimal.max(new Decimal(0), grossDec.minus(kdvDec)).toDecimalPlaces(
+              const hasAlcohol = orderLines.some((l) => l.plu.isAlcoholic || l.plu.kdvPercent >= 20);
+              const statutoryKdvRatePct = await resolveStatutoryTaxRateTx(
+                client,
+                baseline.tenantUuid,
+                hasAlcohol ? 'KDV_ALCOHOL_GENERAL' : 'KDV_ROOM_FNB',
+                businessDate,
+                hasAlcohol ? 20 : 10,
+              );
+              const kdvDivisor = new Decimal(1).plus(new Decimal(statutoryKdvRatePct).div(100));
+              const netDec = grossDec.div(kdvDivisor).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+              const kdvDec = Decimal.max(new Decimal(0), grossDec.minus(netDec)).toDecimalPlaces(
                 2,
                 Decimal.ROUND_HALF_EVEN,
               );
-              const rawKdvPct = netDec.gt(0)
-                ? Number(kdvDec.div(netDec).times(100).toFixed(0))
-                : 0;
-              const effectiveKdvRatePct: 0 | 1 | 10 | 20 =
-                rawKdvPct >= 15 ? 20 : rawKdvPct >= 5 ? 10 : rawKdvPct >= 1 ? 1 : 0;
               if (grossDec.gt(0)) {
                 await insertBalancedFolioDoubleEntryTx(client, baseline, {
-                  businessDate: new Date().toISOString().slice(0, 10),
+                  folioWindowId: resolvedFolio.folioWindowId,
+                  sellerVknId: resolvedFolio.sellerVknId,
+                  stayId: resolvedFolio.stayId,
+                  unitId: resolvedFolio.unitId,
+                  businessDate,
                   netAmountTry: netDec.toFixed(2),
-                  kdvRatePct: effectiveKdvRatePct,
+                  kdvRatePct: statutoryKdvRatePct,
                   kdvAmountTry: kdvDec.toFixed(2),
                   grossAmountTry: grossDec.toFixed(2),
                   debitLeg: {
@@ -2494,6 +2533,20 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             store.revision = nextRevision;
 
           });
+          } catch (txErr: unknown) {
+            if (txErr instanceof FolioResolutionError) {
+              res.writeHead(txErr.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: txErr.code,
+                  message: txErr.message,
+                }),
+              );
+              return;
+            }
+            throw txErr;
+          }
         } else {
           applySettleMemoryState();
           store.revision = nextRevision;
@@ -2541,6 +2594,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             check: chk,
             settlement: settlementSummary,
             bomDepleted,
+            ...(resolvedRoomFolioWindowId ? { folioWindowId: resolvedRoomFolioWindowId } : {}),
+            ...(resolvedRoomReservationId ? { reservationId: resolvedRoomReservationId } : {}),
             revision: store.revision,
           }),
         );
@@ -2659,7 +2714,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 baseline.profitCenterUuid,
                 baseline.vknUuid,
                 baseline.staffUserUuid,
-                baseline.folioWindowUuid,
+                null,
                 new Date().toISOString().slice(0, 10),
                 Math.max(1, subChecks.length),
               ],
@@ -2838,7 +2893,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 baseline.profitCenterUuid,
                 baseline.vknUuid,
                 baseline.staffUserUuid,
-                baseline.folioWindowUuid,
+                null,
                 new Date().toISOString().slice(0, 10),
               ],
             );

@@ -38,6 +38,9 @@ import {
   ensureSisterAppBaselineTx,
   loadStaffPwaCanonicalStateAsync,
   insertBalancedFolioDoubleEntryTx,
+  resolveActiveFolioWindowByRoomOrReservation,
+  resolveStatutoryTaxRateTx,
+  FolioResolutionError,
   isPgConnectivityError,
   type DatabaseQueryClient,
   type PostgresPoolSqlDriver,
@@ -236,52 +239,132 @@ async function persistMinibarPostTx(
   baseline: SisterAppBaselineUuids,
   posting: LiveMinibarPosting,
   quantity = 1,
-): Promise<void> {
-  const unitId = await upsertPhysicalUnitTx(client, baseline, posting.roomNumber);
+): Promise<{ readonly folioWindowId: string; readonly reservationId: string; readonly grossAmountTry: string }> {
+  const resolvedFolio = await resolveActiveFolioWindowByRoomOrReservation(client, baseline.tenantUuid, {
+    unitNumber: posting.roomNumber,
+    departmentCode: 'MINIBAR',
+    trxCode: 'MINIBAR_AR',
+    sellerVknId: baseline.vknUuid,
+  });
+
   const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
-  const rawClean = String(posting.amountTryFormatted ?? '').replace(/[^0-9.-]/g, '').trim();
-  const parsedGross = rawClean && /^-?\d+(?:\.\d+)?$/.test(rawClean)
-    ? new Decimal(rawClean)
-    : new Decimal('0.00');
-  const cleanGrossDec = Decimal.max(new Decimal(0), parsedGross).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
-  const kdvRatePct = (/water|su|soda|juice|tea/i.test(posting.itemCode) ? 10 : 20) as 10 | 20;
-  const kdvDivisor = kdvRatePct === 10 ? new Decimal('1.10') : new Decimal('1.20');
+  const safeQty = Math.max(1, Math.abs(quantity));
+  const lookupKey = String(posting.itemCode ?? '').trim();
+  if (!lookupKey) {
+    throw new FolioResolutionError(422, 'MINIBAR_SKU_NOT_FOUND', 'Minibar itemCode / SKU is required.');
+  }
+
+  // Server-side catalog pricing ONLY (never trust client-submitted amountTry)
+  const pluRes = await client.query<{
+    plu_code: string;
+    sale_price_try: string;
+    tax_type_code: string;
+    is_alcoholic_beverage: boolean;
+  }>(
+    `SELECT plu_code, sale_price_try::text, tax_type_code, is_alcoholic_beverage
+       FROM public.pos_menu_plu_item
+      WHERE tenant_id = $1::uuid
+        AND (UPPER(plu_code) = UPPER($2) OR LOWER(item_name_tr) = LOWER($2))
+      ORDER BY is_minibar_sku DESC
+      LIMIT 1`,
+    [baseline.tenantUuid, lookupKey],
+  );
+
+  let unitPriceDec: Decimal | null = null;
+  let taxTypeCode = 'KDV_ROOM_FNB';
+  let fallbackKdvPct = 10;
+  let canonicalSkuCode = lookupKey.slice(0, 32);
+
+  const pluRow = pluRes.rows[0];
+  if (pluRow) {
+    unitPriceDec = new Decimal(pluRow.sale_price_try);
+    taxTypeCode = pluRow.tax_type_code || (pluRow.is_alcoholic_beverage ? 'KDV_ALCOHOL_GENERAL' : 'KDV_ROOM_FNB');
+    fallbackKdvPct = pluRow.is_alcoholic_beverage ? 20 : 10;
+    canonicalSkuCode = pluRow.plu_code.slice(0, 32);
+  } else {
+    const wmsSkuLookup = await client.query<{
+      sku_code: string;
+      moving_weighted_avg_try: string;
+    }>(
+      `SELECT sku_code, moving_weighted_avg_try::text
+         FROM public.wms_sku_master
+        WHERE tenant_id = $1::uuid
+          AND (UPPER(sku_code) = UPPER($2) OR LOWER(sku_name_tr) = LOWER($2))
+        LIMIT 1`,
+      [baseline.tenantUuid, lookupKey],
+    );
+    const wmsRow = wmsSkuLookup.rows[0];
+    if (wmsRow) {
+      unitPriceDec = new Decimal(wmsRow.moving_weighted_avg_try);
+      canonicalSkuCode = wmsRow.sku_code.slice(0, 32);
+      const isNonAlc = /water|su|soda|juice|tea/i.test(canonicalSkuCode);
+      taxTypeCode = isNonAlc ? 'KDV_ROOM_FNB' : 'KDV_ALCOHOL_GENERAL';
+      fallbackKdvPct = isNonAlc ? 10 : 20;
+    }
+  }
+
+  if (!unitPriceDec || unitPriceDec.lte(0)) {
+    throw new FolioResolutionError(
+      422,
+      'MINIBAR_SKU_NOT_FOUND',
+      `Minibar SKU '${lookupKey}' not found with a positive catalog price in pos_menu_plu_item or wms_sku_master.`,
+    );
+  }
+
+  const cleanGrossDec = unitPriceDec.times(safeQty).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+  const kdvRatePct = await resolveStatutoryTaxRateTx(
+    client,
+    baseline.tenantUuid,
+    taxTypeCode,
+    businessDate,
+    fallbackKdvPct,
+  );
+  const kdvDivisor = new Decimal(1).plus(new Decimal(kdvRatePct).div(100));
   const netDec = Decimal.max(new Decimal(0), cleanGrossDec.div(kdvDivisor).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN));
   const kdvDec = Decimal.max(new Decimal(0), cleanGrossDec.minus(netDec).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN));
 
   await insertBalancedFolioDoubleEntryTx(client, baseline, {
+    folioWindowId: resolvedFolio.folioWindowId,
+    sellerVknId: resolvedFolio.sellerVknId,
+    stayId: resolvedFolio.stayId,
+    unitId: resolvedFolio.unitId,
     businessDate,
     netAmountTry: netDec.toFixed(2),
     kdvRatePct,
     kdvAmountTry: kdvDec.toFixed(2),
     grossAmountTry: cleanGrossDec.toFixed(2),
-    unitId,
     debitLeg: {
       trxCode: 'MINIBAR_AR',
       usaliScheduleCode: 'SCH-AR-GUEST',
-      logoGlAccountCode: '120.01.010',
+      logoGlAccountCode: '120.01.001',
       transactionGroup: 'RECEIVABLE',
       isRevenue: false,
     },
     creditLeg: {
       trxCode: 'MINIBAR',
       usaliScheduleCode: 'SCH-02-MINIBAR',
-      logoGlAccountCode: '600.02.010',
+      logoGlAccountCode: '600.02.002',
       transactionGroup: 'FNB_REVENUE',
       isRevenue: true,
     },
   });
 
-  const skuCode = posting.itemCode.slice(0, 32) || 'MB-ITEM';
+  const skuCode = canonicalSkuCode || 'MB-ITEM';
   const skuRes = await client.query<{ sku_id: string }>(
     `INSERT INTO public.wms_sku_master (
        sku_id, tenant_id, sku_code, sku_name_tr, purchasing_uom, stocking_uom, recipe_uom,
        moving_weighted_avg_try, logo_inventory_gl_code, logo_cogs_gl_code
-     ) VALUES ($1::uuid, $2::uuid, $3, $4, 'UNIT', 'UNIT', 'UNIT', 15.0000, '150.02.001', '740.02.001')
+     ) VALUES ($1::uuid, $2::uuid, $3, $4, 'UNIT', 'UNIT', 'UNIT', $5::numeric(18,4), '150.02.001', '740.02.001')
      ON CONFLICT (tenant_id, sku_code) DO UPDATE SET
        sku_name_tr = EXCLUDED.sku_name_tr
      RETURNING sku_id::text`,
-    [toDeterministicUuid(`sku:${baseline.tenantUuid}`, skuCode), baseline.tenantUuid, skuCode, skuCode],
+    [
+      toDeterministicUuid(`sku:${baseline.tenantUuid}`, skuCode),
+      baseline.tenantUuid,
+      skuCode,
+      skuCode,
+      unitPriceDec.toFixed(4),
+    ],
   );
   const resolvedSkuId = skuRes.rows[0]?.sku_id ?? baseline.skuUuid;
   const lotUuid = toDeterministicUuid(`wms_lot:${baseline.tenantUuid}`, `MB-${skuCode}`);
@@ -289,17 +372,16 @@ async function persistMinibarPostTx(
     `INSERT INTO public.wms_depot_physical_lot (
        lot_id, tenant_id, seller_vkn_id, depot_id, sku_id, lot_allergen_mask,
        received_date, expiry_date_skt, qty_on_hand_stock_uom, lot_purchase_unit_cost
-     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '00000000000000', $6::date, (CURRENT_DATE + INTERVAL '180 days')::date, 250.0000, 15.0000)
+     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '00000000000000', $6::date, (CURRENT_DATE + INTERVAL '180 days')::date, 250.0000, $7::numeric(18,4))
      ON CONFLICT (lot_id) DO NOTHING`,
-    [lotUuid, baseline.tenantUuid, baseline.vknUuid, baseline.depotUuid, resolvedSkuId, businessDate],
+    [lotUuid, baseline.tenantUuid, baseline.vknUuid, baseline.depotUuid, resolvedSkuId, businessDate, unitPriceDec.toFixed(4)],
   );
 
-  const safeQty = Math.max(1, Math.abs(quantity));
   await client.query(
     `INSERT INTO public.wms_stock_movement_ledger (
        movement_id, tenant_id, seller_vkn_id, lot_id, sku_id, movement_type,
        qty_delta_stock_uom, weighted_avg_unit_cost, actual_consumption_qty, theoretical_recipe_qty, business_date
-     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'MINIBAR_ISSUE', $6::numeric(18,4), 15.0000, $7::numeric(18,4), $7::numeric(18,4), $8::date)`,
+     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'MINIBAR_ISSUE', $6::numeric(18,4), $7::numeric(18,4), $8::numeric(18,4), $8::numeric(18,4), $9::date)`,
     [
       randomUUID(),
       baseline.tenantUuid,
@@ -307,10 +389,17 @@ async function persistMinibarPostTx(
       lotUuid,
       resolvedSkuId,
       (-safeQty).toFixed(4),
+      unitPriceDec.toFixed(4),
       safeQty.toFixed(4),
       businessDate,
     ],
   );
+
+  return {
+    folioWindowId: resolvedFolio.folioWindowId,
+    reservationId: resolvedFolio.reservationId,
+    grossAmountTry: cleanGrossDec.toFixed(2),
+  };
 }
 
 async function persistCmmsWorkOrderTx(
@@ -1884,7 +1973,9 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             };
             store.minibarPostings.push(posting);
             const mbQty = typeof p['quantity'] === 'number' ? p['quantity'] : 1;
-            queuedPgOps.push((client, baseline) => persistMinibarPostTx(client, baseline, posting, mbQty));
+            queuedPgOps.push(async (client, baseline) => {
+              await persistMinibarPostTx(client, baseline, posting, mbQty);
+            });
             queuedBridgeEvents.push({
               eventType: 'STAFF_MINIBAR_POSTED',
               payload: { ...posting, reconstructed: mutation.isReconstructed },
@@ -2290,7 +2381,6 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const amountTryFormatted = rawAmount.toUpperCase().includes('TRY')
           ? rawAmount
           : `${rawAmount} TRY`;
-        const totalTryFormatted = String(body['totalTryFormatted'] || amountTryFormatted);
         const folioId = String(body['folioId'] || '');
 
         const posting: LiveMinibarPosting = {
@@ -2301,33 +2391,65 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         };
         const nextRevision = store.revision + 1;
 
+        let resolvedMinibarFolioWindowId: string | null = null;
+        let resolvedMinibarReservationId: string | null = null;
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
-          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
-            await persistMinibarPostTx(client, baseline, posting, quantity);
-            store.minibarPostings.push(posting);
-            store.revision = nextRevision;
-          });
+          try {
+            await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+              const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
+              const posted = await persistMinibarPostTx(client, baseline, posting, quantity);
+              resolvedMinibarFolioWindowId = posted.folioWindowId;
+              resolvedMinibarReservationId = posted.reservationId;
+              const authoritativePosting: LiveMinibarPosting = {
+                ...posting,
+                amountTryFormatted: `${posted.grossAmountTry} TRY`,
+              };
+              store.minibarPostings.push(authoritativePosting);
+              store.revision = nextRevision;
+            });
+          } catch (txErr: unknown) {
+            if (txErr instanceof FolioResolutionError) {
+              res.writeHead(txErr.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: txErr.code,
+                  message: txErr.message,
+                }),
+              );
+              return;
+            }
+            throw txErr;
+          }
         } else {
           store.minibarPostings.push(posting);
           store.revision = nextRevision;
         }
 
+        const finalPosting = store.minibarPostings[store.minibarPostings.length - 1] ?? posting;
         await emitCrossAppBridgeEvent('STAFF_MINIBAR_POSTED', {
-          postingId: posting.postingId,
-          roomNumber: posting.roomNumber,
-          itemCode: posting.itemCode,
+          postingId: finalPosting.postingId,
+          roomNumber: finalPosting.roomNumber,
+          itemCode: finalPosting.itemCode,
           itemName,
           quantity,
-          amountTryFormatted: posting.amountTryFormatted,
-          totalTryFormatted,
-          folioId,
-          folioWindowNumber: 2,
+          amountTryFormatted: finalPosting.amountTryFormatted,
+          totalTryFormatted: finalPosting.amountTryFormatted,
+          folioId: resolvedMinibarFolioWindowId ?? folioId,
+          folioWindowNumber: 1,
         });
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: true, posting, revision: store.revision }));
+        res.end(
+          JSON.stringify({
+            ok: true,
+            posting: finalPosting,
+            ...(resolvedMinibarFolioWindowId ? { folioWindowId: resolvedMinibarFolioWindowId } : {}),
+            ...(resolvedMinibarReservationId ? { reservationId: resolvedMinibarReservationId } : {}),
+            revision: store.revision,
+          }),
+        );
         return;
       }
 

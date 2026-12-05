@@ -2909,3 +2909,397 @@ export class CoreFolioAndNightAuditRepository {
     });
   }
 }
+
+// ============================================================================
+// Sprint 02: Canonical Cross-App Folio Window & Tax Resolution Helpers
+// ============================================================================
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export class FolioResolutionError extends Error {
+  readonly statusCode: number;
+  readonly code: string;
+
+  constructor(statusCode: number, code: string, message: string) {
+    super(message);
+    this.name = 'FolioResolutionError';
+    this.statusCode = statusCode;
+    this.code = code;
+  }
+}
+
+export interface ResolveActiveFolioWindowParams {
+  readonly unitNumber?: string | undefined;
+  readonly reservationId?: string | undefined;
+  readonly pnrCode?: string | undefined;
+  readonly wristbandUid?: string | undefined;
+  readonly departmentCode?: string | undefined;
+  readonly trxCode?: string | undefined;
+  readonly defaultWindowNumber?: number | undefined;
+  readonly sellerVknId?: string | undefined;
+}
+
+export interface ResolvedActiveFolioWindow {
+  readonly reservationId: string;
+  readonly pnrCode: string;
+  readonly primaryProfileId: string;
+  readonly stayId: string | null;
+  readonly unitId: string | null;
+  readonly unitNumber: string | null;
+  readonly folioWindowId: string;
+  readonly windowNumber: number;
+  readonly sellerVknId: string;
+  readonly noPostFlag: boolean;
+}
+
+function matchesRoutingPattern(pattern: string, candidate: string | undefined): boolean {
+  if (!candidate) return false;
+  const p = pattern.trim().toUpperCase();
+  const c = candidate.trim().toUpperCase();
+  if (!p || !c) return false;
+  if (p === '*' || p === '%' || p === 'ALL') return true;
+  if (p === c) return true;
+  if (p.endsWith('*') || p.endsWith('%')) {
+    const prefix = p.slice(0, -1);
+    return c.startsWith(prefix);
+  }
+  return false;
+}
+
+/**
+ * Resolves the live CHECKED_IN reservation's canonical folio_window_id (W1–W8)
+ * by room number, wristband UID, reservation UUID, or PNR code.
+ *
+ * Enforces:
+ *   - Must belong to an active `CHECKED_IN` reservation (otherwise 422 ROOM_NOT_OCCUPIED_OR_NO_POST).
+ *   - `no_post_flag = true` rejects with 422 ROOM_NOT_OCCUPIED_OR_NO_POST.
+ *   - `window_status IN ('CLOSED', 'LOCKED')` rejects with 422 FOLIO_WINDOW_CLOSED.
+ *   - Evaluates `public.folio_routing_rule` for department/trxCode routing across W1–W8.
+ *   - NEVER falls back to FOL-DEFAULT-W1 or any global baseline folio window.
+ */
+export async function resolveActiveFolioWindowByRoomOrReservation(
+  tx: DatabaseQueryClient,
+  tenantId: string,
+  params: ResolveActiveFolioWindowParams,
+): Promise<ResolvedActiveFolioWindow> {
+  const tenantUuid = UUID_REGEX.test(tenantId.trim())
+    ? tenantId.trim()
+    : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+
+  interface ResLookupRow {
+    readonly reservation_id: string;
+    readonly pnr_code: string;
+    readonly primary_profile_id: string;
+    readonly group_id: string | null;
+    readonly assigned_unit_id: string | null;
+    readonly unit_number: string | null;
+    readonly reservation_status: string;
+    readonly no_post_flag: boolean;
+  }
+
+  let resRow: ResLookupRow | undefined;
+
+  const cleanReservationId = params.reservationId?.trim() || '';
+  const cleanPnr = params.pnrCode?.trim() || '';
+  const cleanUnitNumber = params.unitNumber?.trim() || '';
+  const cleanWristband = params.wristbandUid?.trim() || '';
+
+  if (cleanReservationId || cleanPnr) {
+    const lookupKey = cleanReservationId || cleanPnr;
+    if (UUID_REGEX.test(lookupKey)) {
+      const r = await tx.query<ResLookupRow>(
+        `SELECT rm.reservation_id::text, rm.pnr_code, rm.primary_profile_id::text,
+                rm.group_id::text, rm.assigned_unit_id::text, pu.unit_number,
+                rm.reservation_status, COALESCE(rm.no_post_flag, FALSE) AS no_post_flag
+           FROM public.reservation_master rm
+           LEFT JOIN public.physical_unit pu ON pu.unit_id = rm.assigned_unit_id
+          WHERE rm.tenant_id = $1::uuid
+            AND rm.reservation_id = $2::uuid
+          LIMIT 1`,
+        [tenantUuid, lookupKey],
+      );
+      resRow = r.rows[0];
+    } else {
+      const r = await tx.query<ResLookupRow>(
+        `SELECT rm.reservation_id::text, rm.pnr_code, rm.primary_profile_id::text,
+                rm.group_id::text, rm.assigned_unit_id::text, pu.unit_number,
+                rm.reservation_status, COALESCE(rm.no_post_flag, FALSE) AS no_post_flag
+           FROM public.reservation_master rm
+           LEFT JOIN public.physical_unit pu ON pu.unit_id = rm.assigned_unit_id
+          WHERE rm.tenant_id = $1::uuid
+            AND UPPER(rm.pnr_code) = UPPER($2)
+          ORDER BY (CASE WHEN rm.reservation_status = 'CHECKED_IN' THEN 0 ELSE 1 END) ASC,
+                   rm.created_at DESC
+          LIMIT 1`,
+        [tenantUuid, lookupKey],
+      );
+      resRow = r.rows[0];
+    }
+  } else if (cleanWristband) {
+    const r = await tx.query<ResLookupRow>(
+      `SELECT rm.reservation_id::text, rm.pnr_code, rm.primary_profile_id::text,
+              rm.group_id::text, rm.assigned_unit_id::text, pu.unit_number,
+              rm.reservation_status, COALESCE(rm.no_post_flag, FALSE) AS no_post_flag
+         FROM public.credential_media_pass cmp
+         JOIN public.reservation_stay_occupant rso
+           ON rso.stay_id = cmp.stay_id AND rso.tenant_id = cmp.tenant_id
+         JOIN public.reservation_master rm
+           ON rm.reservation_id = rso.reservation_id AND rm.tenant_id = cmp.tenant_id
+         LEFT JOIN public.physical_unit pu ON pu.unit_id = rm.assigned_unit_id
+        WHERE cmp.tenant_id = $1::uuid
+          AND LOWER(cmp.mifare_uid_hex) = LOWER($2)
+          AND cmp.scope_1_door_status = 'ACTIVE'
+          AND cmp.revoked_at IS NULL
+        ORDER BY (CASE WHEN rm.reservation_status = 'CHECKED_IN' THEN 0 ELSE 1 END) ASC,
+                 cmp.issued_at DESC
+        LIMIT 1`,
+      [tenantUuid, cleanWristband],
+    );
+    resRow = r.rows[0];
+  } else if (cleanUnitNumber && cleanUnitNumber.toUpperCase() !== 'UNASSIGNED') {
+    const r = await tx.query<ResLookupRow>(
+      `SELECT rm.reservation_id::text, rm.pnr_code, rm.primary_profile_id::text,
+              rm.group_id::text, rm.assigned_unit_id::text, pu.unit_number,
+              rm.reservation_status, COALESCE(rm.no_post_flag, FALSE) AS no_post_flag
+         FROM public.reservation_master rm
+         JOIN public.physical_unit pu
+           ON pu.unit_id = rm.assigned_unit_id AND pu.tenant_id = rm.tenant_id
+        WHERE rm.tenant_id = $1::uuid
+          AND UPPER(pu.unit_number) = UPPER($2)
+          AND rm.reservation_status = 'CHECKED_IN'
+        ORDER BY rm.arrival_date DESC, rm.created_at DESC
+        LIMIT 1`,
+      [tenantUuid, cleanUnitNumber],
+    );
+    resRow = r.rows[0];
+  } else {
+    throw new FolioResolutionError(
+      422,
+      'ROOM_NOT_OCCUPIED_OR_NO_POST',
+      'Room number, wristband UID, or reservation ID is required for folio posting.',
+    );
+  }
+
+  if (!resRow) {
+    throw new FolioResolutionError(
+      422,
+      'ROOM_NOT_OCCUPIED_OR_NO_POST',
+      `No active CHECKED_IN stay found for ${cleanUnitNumber ? `room ${cleanUnitNumber}` : cleanWristband ? `wristband ${cleanWristband}` : `reservation ${cleanReservationId || cleanPnr}`}.`,
+    );
+  }
+
+  if (resRow.reservation_status !== 'CHECKED_IN') {
+    throw new FolioResolutionError(
+      422,
+      'ROOM_NOT_OCCUPIED_OR_NO_POST',
+      `Reservation ${resRow.pnr_code} is in status ${resRow.reservation_status}; only CHECKED_IN stays accept room charges.`,
+    );
+  }
+
+  if (resRow.no_post_flag) {
+    throw new FolioResolutionError(
+      422,
+      'ROOM_NOT_OCCUPIED_OR_NO_POST',
+      `Reservation ${resRow.pnr_code} has No-Post enabled; room charges are blocked.`,
+    );
+  }
+
+  // Resolve active stay_id (optional if stay occupant row exists)
+  const stayRes = await tx.query<{ stay_id: string }>(
+    `SELECT stay_id::text
+       FROM public.reservation_stay_occupant
+      WHERE tenant_id = $1::uuid
+        AND reservation_id = $2::uuid
+      ORDER BY (CASE WHEN occupant_status = 'IN_HOUSE' THEN 0 ELSE 1 END) ASC
+      LIMIT 1`,
+    [tenantUuid, resRow.reservation_id],
+  );
+  const stayId = stayRes.rows[0]?.stay_id ?? null;
+
+  // Check folio_routing_rule for W1–W8 routing
+  const routingRes = await tx.query<{
+    trx_code_pattern: string;
+    target_folio_window_id: string;
+  }>(
+    `SELECT trx_code_pattern, target_folio_window_id::text
+       FROM public.folio_routing_rule
+      WHERE tenant_id = $1::uuid
+        AND (reservation_id = $2::uuid OR ($3::uuid IS NOT NULL AND group_id = $3::uuid))`,
+    [tenantUuid, resRow.reservation_id, resRow.group_id],
+  );
+
+  for (const rule of routingRes.rows) {
+    if (
+      matchesRoutingPattern(rule.trx_code_pattern, params.trxCode) ||
+      matchesRoutingPattern(rule.trx_code_pattern, params.departmentCode)
+    ) {
+      const routedWinRes = await tx.query<{
+        folio_window_id: string;
+        window_number: number;
+        window_status: string;
+        seller_vkn_id: string;
+      }>(
+        `SELECT folio_window_id::text, window_number, window_status, seller_vkn_id::text
+           FROM public.folio_window
+          WHERE tenant_id = $1::uuid
+            AND folio_window_id = $2::uuid
+          LIMIT 1`,
+        [tenantUuid, rule.target_folio_window_id],
+      );
+      const routedWin = routedWinRes.rows[0];
+      if (routedWin) {
+        if (routedWin.window_status === 'CLOSED' || routedWin.window_status === 'LOCKED') {
+          throw new FolioResolutionError(
+            422,
+            'FOLIO_WINDOW_CLOSED',
+            `Routed folio window W${routedWin.window_number} (${routedWin.folio_window_id}) is ${routedWin.window_status}.`,
+          );
+        }
+        return {
+          reservationId: resRow.reservation_id,
+          pnrCode: resRow.pnr_code,
+          primaryProfileId: resRow.primary_profile_id,
+          stayId,
+          unitId: resRow.assigned_unit_id,
+          unitNumber: resRow.unit_number,
+          folioWindowId: routedWin.folio_window_id,
+          windowNumber: routedWin.window_number,
+          sellerVknId: routedWin.seller_vkn_id,
+          noPostFlag: false,
+        };
+      }
+    }
+  }
+
+  // No routing rule matched — use target windowNumber (default W1)
+  const targetWindowNumber = Math.min(8, Math.max(1, params.defaultWindowNumber ?? 1));
+  const existingWinRes = await tx.query<{
+    folio_window_id: string;
+    window_number: number;
+    window_status: string;
+    seller_vkn_id: string;
+  }>(
+    `SELECT folio_window_id::text, window_number, window_status, seller_vkn_id::text
+       FROM public.folio_window
+      WHERE tenant_id = $1::uuid
+        AND reservation_id = $2::uuid
+        AND window_number = $3
+      LIMIT 1`,
+    [tenantUuid, resRow.reservation_id, targetWindowNumber],
+  );
+  const existingWin = existingWinRes.rows[0];
+  if (existingWin) {
+    if (existingWin.window_status === 'CLOSED' || existingWin.window_status === 'LOCKED') {
+      throw new FolioResolutionError(
+        422,
+        'FOLIO_WINDOW_CLOSED',
+        `Folio window W${existingWin.window_number} for reservation ${resRow.pnr_code} is ${existingWin.window_status}.`,
+      );
+    }
+    return {
+      reservationId: resRow.reservation_id,
+      pnrCode: resRow.pnr_code,
+      primaryProfileId: resRow.primary_profile_id,
+      stayId,
+      unitId: resRow.assigned_unit_id,
+      unitNumber: resRow.unit_number,
+      folioWindowId: existingWin.folio_window_id,
+      windowNumber: existingWin.window_number,
+      sellerVknId: existingWin.seller_vkn_id,
+      noPostFlag: false,
+    };
+  }
+
+  // Create the reservation's real folio_window cleanly (never FOL-DEFAULT-W1)
+  let resolvedSellerVknId = params.sellerVknId && UUID_REGEX.test(params.sellerVknId) ? params.sellerVknId : null;
+  if (!resolvedSellerVknId) {
+    const vknRes = await tx.query<{ vkn_id: string }>(
+      `SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid ORDER BY created_at ASC LIMIT 1`,
+      [tenantUuid],
+    );
+    resolvedSellerVknId = vknRes.rows[0]?.vkn_id ?? null;
+  }
+  if (!resolvedSellerVknId) {
+    throw new FolioResolutionError(
+      422,
+      'SELLER_VKN_NOT_CONFIGURED',
+      `No legal_entity_vkn configured for tenant ${tenantUuid}; cannot create folio window.`,
+    );
+  }
+
+  const windowPurpose =
+    targetWindowNumber === 1
+      ? 'GUEST_PRIMARY'
+      : targetWindowNumber === 2
+        ? 'INCIDENTALS'
+        : `GUEST_W${targetWindowNumber}`;
+  const createdWinRes = await tx.query<{
+    folio_window_id: string;
+    window_number: number;
+    seller_vkn_id: string;
+  }>(
+    `INSERT INTO public.folio_window (
+       folio_window_id, tenant_id, reservation_id, window_number, window_purpose,
+       seller_vkn_id, payer_profile_id, window_status
+     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6::uuid, $7::uuid, 'OPEN')
+     ON CONFLICT (reservation_id, window_number) DO UPDATE SET
+       window_status = folio_window.window_status
+     RETURNING folio_window_id::text, window_number, seller_vkn_id::text`,
+    [
+      crypto.randomUUID(),
+      tenantUuid,
+      resRow.reservation_id,
+      targetWindowNumber,
+      windowPurpose,
+      resolvedSellerVknId,
+      resRow.primary_profile_id,
+    ],
+  );
+  const createdWin = createdWinRes.rows[0]!;
+
+  return {
+    reservationId: resRow.reservation_id,
+    pnrCode: resRow.pnr_code,
+    primaryProfileId: resRow.primary_profile_id,
+    stayId,
+    unitId: resRow.assigned_unit_id,
+    unitNumber: resRow.unit_number,
+    folioWindowId: createdWin.folio_window_id,
+    windowNumber: createdWin.window_number,
+    sellerVknId: createdWin.seller_vkn_id,
+    noPostFlag: false,
+  };
+}
+
+/**
+ * Reads live statutory tax rate percentage from public.statutory_tax_rate_schedule
+ * for a given tax_type_code and business_date.
+ */
+export async function resolveStatutoryTaxRateTx(
+  tx: DatabaseQueryClient,
+  tenantId: string,
+  taxTypeCode: string,
+  businessDate: string,
+  fallbackRatePct: number,
+): Promise<number> {
+  const tenantUuid = UUID_REGEX.test(tenantId.trim())
+    ? tenantId.trim()
+    : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+
+  const res = await tx.query<{ rate_percent: string }>(
+    `SELECT rate_percent::text
+       FROM public.statutory_tax_rate_schedule
+      WHERE tenant_id = $1::uuid
+        AND tax_type_code = $2
+        AND effective_from <= $3::date
+        AND (effective_to IS NULL OR effective_to >= $3::date)
+      ORDER BY effective_from DESC
+      LIMIT 1`,
+    [tenantUuid, taxTypeCode, businessDate],
+  );
+  const raw = res.rows[0]?.rate_percent;
+  if (raw !== undefined && Number.isFinite(Number(raw))) {
+    return Number(raw);
+  }
+  return fallbackRatePct;
+}

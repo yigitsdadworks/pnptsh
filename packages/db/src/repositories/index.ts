@@ -17,6 +17,11 @@ export * from './rms-rate-calendar-repository.js';
 export * from './reservation-lifecycle-repository.js';
 export {
   CoreFolioAndNightAuditRepository,
+  FolioResolutionError,
+  resolveActiveFolioWindowByRoomOrReservation,
+  resolveStatutoryTaxRateTx,
+  type ResolveActiveFolioWindowParams,
+  type ResolvedActiveFolioWindow,
   type FolioSummaryRow,
   type FolioLedgerEntryRow as CoreFolioLedgerEntryRow,
   type NightAuditRunRow as CoreNightAuditRunRow,
