@@ -110,6 +110,8 @@ function selectTargetServer(urlPath, servers) {
     pathname.startsWith('/guest/') ||
     pathname === '/owner' ||
     pathname.startsWith('/owner/') ||
+    pathname === '/owner-portal' ||
+    pathname.startsWith('/owner-portal/') ||
     pathname === '/folio-checkout' ||
     pathname.startsWith('/folio-checkout/') ||
     pathname.startsWith('/api/superapp/')

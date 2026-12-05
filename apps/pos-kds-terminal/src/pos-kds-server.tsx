@@ -4965,7 +4965,10 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           const revoked = await pgSessionStore.isSessionRevokedAsync(sessionCandidate);
           if (!revoked) return true;
         }
-        const portalBase = (process.env['PANOPTESH_PORTAL_URL'] ?? 'http://127.0.0.1:4100').replace(/\/$/, '');
+        const portalBase = (
+          process.env['PANOPTESH_PORTAL_URL'] ??
+          (process.env['VERCEL'] ? '' : 'http://127.0.0.1:4100')
+        ).replace(/\/$/, '');
         res.writeHead(302, {
           Location: `${portalBase}/login?returnTo=${encodeURIComponent(req.url ?? '/')}`,
           'Cache-Control': 'no-store',

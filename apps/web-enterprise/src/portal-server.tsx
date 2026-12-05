@@ -276,7 +276,9 @@ export function resolveDedicatedScreenVNode(
   // 1. App Suite overrides (pass liveState + standalone Sister App port banner)
   if (suite === 'pos-kds') {
     const isKds = normId === 'FNB-02' || normId === 'FNB-04';
-    const targetUrl = isKds ? 'http://127.0.0.1:4101/kds' : 'http://127.0.0.1:4101/';
+    const targetUrl = process.env['VERCEL']
+      ? (isKds ? '/kds' : '/pos')
+      : (isKds ? 'http://127.0.0.1:4101/kds' : 'http://127.0.0.1:4101/');
     return (
       <div class="space-y-3">
         <div
@@ -308,7 +310,7 @@ export function resolveDedicatedScreenVNode(
   }
 
   if (suite === 'staff-mobile') {
-    const targetUrl = 'http://127.0.0.1:4102/';
+    const targetUrl = process.env['VERCEL'] ? '/hk' : 'http://127.0.0.1:4102/';
     return (
       <div class="space-y-3">
         <div
@@ -340,7 +342,7 @@ export function resolveDedicatedScreenVNode(
   }
 
   if (suite === 'guest-superapp') {
-    const targetUrl = 'http://127.0.0.1:4103/';
+    const targetUrl = process.env['VERCEL'] ? '/guest' : 'http://127.0.0.1:4103/';
     return (
       <div class="space-y-3">
         <div
