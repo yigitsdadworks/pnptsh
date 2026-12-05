@@ -3257,15 +3257,256 @@ export const Fnb14StewardingOeAndRinseScreen: FC = () => {
 // ============================================================================
 
 // 17. SPA-01: 4D Multi-Venue Spa & Treatment Scheduling Gantt (WORKSPACE — Atelier v2 Showcase)
-export const Spa01ThermalGanttScreen: FC = () => {
-  const liveAppointments = extractDept09To12Collection<Dept09To12LiveSpaAppointmentRecord>(
-    activeDept09To12LiveState?.spaAppointments ?? activeDept09To12LiveState?.liveSpaAppointments,
+const SPA_GANTT_HOURS = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00', '20:00', '21:00'] as const;
+
+function parseSpaTimeMinutes(val: unknown): number | null {
+  if (!val) return null;
+  if (val instanceof Date) {
+    return Number.isNaN(val.getTime()) ? null : val.getHours() * 60 + val.getMinutes();
+  }
+  const s = String(val).trim();
+  const hmMatch = s.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (hmMatch) {
+    return parseInt(hmMatch[1]!, 10) * 60 + parseInt(hmMatch[2]!, 10);
+  }
+  const parsed = new Date(s);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.getHours() * 60 + parsed.getMinutes();
+}
+
+function formatMinutesHm(totalMins: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMins)));
+  const hh = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const mm = String(clamped % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export const Spa01ThermalGanttScreen: FC<{ liveState?: PortalLiveStateViewModel | undefined }> = (props) => {
+  const effectiveState = props.liveState ?? activeDept09To12LiveState;
+  const effectiveStateRec = (effectiveState && typeof effectiveState === 'object'
+    ? (effectiveState as Record<string, unknown>)
+    : {}) as Record<string, unknown>;
+  const pgTables = (effectiveStateRec['pgTables'] && typeof effectiveStateRec['pgTables'] === 'object'
+    ? (effectiveStateRec['pgTables'] as Record<string, readonly Record<string, unknown>[]>)
+    : {}) as Record<string, readonly Record<string, unknown>[]>;
+
+  // Merge live bookings from PostgreSQL `spa_appointment_booking` + any direct liveState collection (deduped)
+  const pgBookingRows = extractDept09To12Collection<Record<string, unknown>>(pgTables['spa_appointment_booking']);
+  const directAppointments = extractDept09To12Collection<Dept09To12LiveSpaAppointmentRecord>(
+    effectiveState?.spaAppointments ?? effectiveState?.liveSpaAppointments,
   );
-  const cleaningCount = liveAppointments.filter((a) =>
-    String(a.turnaroundState ?? a.bathSuiteTransition ?? a.status ?? '').toUpperCase().includes('DRAIN') ||
-    String(a.turnaroundState ?? a.bathSuiteTransition ?? a.status ?? '').toUpperCase().includes('CLEAN') ||
-    String(a.turnaroundState ?? a.bathSuiteTransition ?? a.status ?? '').toUpperCase().includes('SANIT'),
-  ).length;
+  const allRawBookings: Array<Record<string, unknown>> = [];
+  const seenBookingIds = new Set<string>();
+  for (const row of [...pgBookingRows, ...directAppointments]) {
+    const id = String(row['spa_booking_id'] ?? row['bookingId'] ?? row['appointmentId'] ?? row['id'] ?? row['_key'] ?? '');
+    if (id && seenBookingIds.has(id)) continue;
+    if (id) seenBookingIds.add(id);
+    allRawBookings.push(row);
+  }
+  const activeBookings = allRawBookings.filter((b) => {
+    const st = String(b['booking_status'] ?? b['status'] ?? 'BOOKED').toUpperCase();
+    return st !== 'CANCELLED' && st !== 'NO_SHOW';
+  });
+
+  // Lookup maps from live PostgreSQL tables (zero hardcoded names)
+  const pgCabins = extractDept09To12Collection<Record<string, unknown>>(pgTables['spa_cabin_resource']);
+  const pgServices = extractDept09To12Collection<Record<string, unknown>>(pgTables['spa_service_menu_item']);
+  const pgProfiles = extractDept09To12Collection<Record<string, unknown>>(
+    effectiveStateRec['guestProfiles'] ?? pgTables['golden_profile'],
+  );
+  const pgStaff = extractDept09To12Collection<Record<string, unknown>>(
+    effectiveStateRec['staffUsers'] ?? pgTables['iam_staff_user'],
+  );
+  const pgWaterLogs = extractDept09To12Collection<Record<string, unknown>>(pgTables['pool_thermal_water_quality_log']);
+  const pgEngLogs = extractDept09To12Collection<Record<string, unknown>>(pgTables['engineering_legionella_and_energy_log']);
+  const pgProfitCenters = extractDept09To12Collection<Record<string, unknown>>(pgTables['profit_center_facility']);
+  const topologyUnits = (
+    effectiveStateRec['facilityTopology'] &&
+    typeof effectiveStateRec['facilityTopology'] === 'object' &&
+    Array.isArray((effectiveStateRec['facilityTopology'] as Record<string, unknown>)['units'])
+      ? ((effectiveStateRec['facilityTopology'] as Record<string, unknown>)['units'] as readonly Record<string, unknown>[])
+      : []
+  );
+
+  const serviceNameById = new Map<string, { name: string; duration: number }>();
+  for (const svc of pgServices) {
+    const sid = String(svc['service_id'] ?? '');
+    if (sid) {
+      serviceNameById.set(sid, {
+        name: String(svc['service_name_tr'] ?? svc['service_code'] ?? 'Thermal Session'),
+        duration: Number(svc['duration_minutes'] ?? 60) || 60,
+      });
+    }
+  }
+
+  const profileNameById = new Map<string, string>();
+  for (const prof of pgProfiles) {
+    const pid = String(prof['profile_id'] ?? '');
+    const full = `${String(prof['first_name'] ?? '').trim()} ${String(prof['last_name'] ?? '').trim()}`.trim();
+    if (pid && full) profileNameById.set(pid, full);
+  }
+
+  const staffNameById = new Map<string, string>();
+  for (const stf of pgStaff) {
+    const uid = String(stf['user_id'] ?? '');
+    const name = String(stf['full_name'] ?? stf['username'] ?? '').trim();
+    if (uid && name) staffNameById.set(uid, name);
+  }
+
+  interface SpaCabinLane {
+    readonly key: string;
+    readonly cabinCode: string;
+    readonly subtitle: string;
+    readonly stateLabel: string;
+    readonly bookings: Array<{
+      readonly bookingId: string;
+      readonly guestOrRef: string;
+      readonly treatmentLabel: string;
+      readonly therapistLabel: string;
+      readonly durationMin: number;
+      readonly timeRangeLabel: string;
+      readonly status: string;
+      readonly leftPct: number;
+      readonly widthPct: number;
+      readonly bufferLeftPct: number;
+      readonly bufferWidthPct: number;
+    }>;
+  }
+
+  const cabinMap = new Map<string, { cabinCode: string; subtitle: string; stateLabel: string }>();
+  for (const c of pgCabins) {
+    const id = String(c['cabin_id'] ?? c['cabin_code'] ?? '');
+    const code = String(c['cabin_code'] ?? formatDisplayRef(id));
+    if (!id) continue;
+    const isFamily = Boolean(c['is_private_family_bath']);
+    cabinMap.set(id, {
+      cabinCode: code,
+      subtitle: isFamily ? 'Private Family Bath (Aile Banyosu)' : 'Thermal Treatment Cabin',
+      stateLabel: String(c['aile_banyosu_state'] ?? 'READY'),
+    });
+  }
+  for (const u of topologyUnits) {
+    const cat = String(u['category_code'] ?? '');
+    const blk = String(u['block_code'] ?? '');
+    const uNum = String(u['unit_number'] ?? '');
+    if (/SPA|THERM|BATH|BANYO|CABIN|HAMMAM/i.test(`${cat} ${blk} ${uNum}`)) {
+      const id = String(u['unit_id'] ?? uNum);
+      if (id && !cabinMap.has(id)) {
+        cabinMap.set(id, {
+          cabinCode: uNum || formatDisplayRef(id),
+          subtitle: `${blk || 'Thermal Wing'} · ${cat || 'Venue'}`,
+          stateLabel: String(u['hk_condition_status'] ?? 'READY'),
+        });
+      }
+    }
+  }
+  for (const pc of pgProfitCenters) {
+    if (Number(pc['department_no'] ?? 0) === 11) {
+      const id = String(pc['profit_center_id'] ?? pc['facility_code'] ?? '');
+      const code = String(pc['facility_name_tr'] ?? pc['facility_code'] ?? '');
+      if (id && code && !cabinMap.has(id)) {
+        cabinMap.set(id, {
+          cabinCode: String(pc['facility_code'] ?? code),
+          subtitle: code,
+          stateLabel: pc['is_active'] === false ? 'INACTIVE' : 'READY',
+        });
+      }
+    }
+  }
+
+  const WINDOW_START_MIN = 9 * 60;  // 09:00
+  const WINDOW_END_MIN = 22 * 60;   // 22:00
+  const WINDOW_SPAN_MIN = WINDOW_END_MIN - WINDOW_START_MIN; // 780 mins (13 hours)
+  const SANITIZATION_BUFFER_MIN = 25;
+
+  const laneBookingsMap = new Map<string, SpaCabinLane['bookings']>();
+  for (let idx = 0; idx < activeBookings.length; idx += 1) {
+    const b = activeBookings[idx]!;
+    const bookingId = String(b['spa_booking_id'] ?? b['bookingId'] ?? b['appointmentId'] ?? b['id'] ?? `SPA-${idx + 1}`);
+    const rawCabinId = String(b['cabin_id'] ?? b['cabinId'] ?? b['facilityCode'] ?? `CABIN-${idx + 1}`);
+    if (!cabinMap.has(rawCabinId)) {
+      cabinMap.set(rawCabinId, {
+        cabinCode: String(b['cabinCode'] ?? b['cabin_code'] ?? formatDisplayRef(rawCabinId)),
+        subtitle: b['requires_thermal_refill'] ? 'Private Thermal Suite' : 'Treatment Cabin',
+        stateLabel: String(b['turnaroundState'] ?? b['bathSuiteTransition'] ?? 'ACTIVE'),
+      });
+    }
+
+    const svcInfo = b['service_id'] ? serviceNameById.get(String(b['service_id'])) : undefined;
+    const rawStartMin = parseSpaTimeMinutes(b['appointment_start_ts'] ?? b['startAt'] ?? b['startTime']);
+    const rawEndMin = parseSpaTimeMinutes(b['appointment_end_ts'] ?? b['endAt'] ?? b['endTime']);
+    const durationMin =
+      Number(b['service_duration_minutes'] ?? b['durationMinutes'] ?? 0) ||
+      (rawStartMin !== null && rawEndMin !== null && rawEndMin > rawStartMin
+        ? rawEndMin - rawStartMin
+        : svcInfo?.duration ?? 60);
+    const startMin = rawStartMin ?? WINDOW_START_MIN + (idx % 6) * 90;
+    const endMin = startMin + durationMin;
+
+    const clampedStart = Math.max(WINDOW_START_MIN, Math.min(WINDOW_END_MIN - 15, startMin));
+    const clampedEnd = Math.max(clampedStart + 15, Math.min(WINDOW_END_MIN, endMin));
+    const leftPct = ((clampedStart - WINDOW_START_MIN) / WINDOW_SPAN_MIN) * 100;
+    const widthPct = ((clampedEnd - clampedStart) / WINDOW_SPAN_MIN) * 100;
+    const bufEnd = Math.min(WINDOW_END_MIN, clampedEnd + SANITIZATION_BUFFER_MIN);
+    const bufferLeftPct = ((clampedEnd - WINDOW_START_MIN) / WINDOW_SPAN_MIN) * 100;
+    const bufferWidthPct = Math.max(0, ((bufEnd - clampedEnd) / WINDOW_SPAN_MIN) * 100);
+
+    const guestProfileId = String(b['guest_profile_id'] ?? '');
+    const guestOrRef =
+      String(b['guestName'] ?? '').trim() ||
+      (guestProfileId ? profileNameById.get(guestProfileId) : '') ||
+      formatDisplayRef(bookingId);
+    const treatmentLabel =
+      String(b['treatmentName'] ?? b['serviceName'] ?? '').trim() ||
+      svcInfo?.name ||
+      (b['requires_thermal_refill'] ? 'Thermal Bath Suite' : 'Spa Treatment');
+    const therapistId = String(b['therapist_user_id'] ?? b['therapistId'] ?? '');
+    const therapistLabel =
+      String(b['therapistName'] ?? '').trim() ||
+      (therapistId ? staffNameById.get(therapistId) : '') ||
+      'Assigned Therapist';
+    const timeRangeLabel = `${formatMinutesHm(startMin)}–${formatMinutesHm(endMin)}`;
+
+    const list = laneBookingsMap.get(rawCabinId) ?? [];
+    list.push({
+      bookingId,
+      guestOrRef,
+      treatmentLabel,
+      therapistLabel,
+      durationMin,
+      timeRangeLabel,
+      status: String(b['booking_status'] ?? b['status'] ?? 'BOOKED').toUpperCase(),
+      leftPct,
+      widthPct,
+      bufferLeftPct,
+      bufferWidthPct,
+    });
+    laneBookingsMap.set(rawCabinId, list);
+  }
+
+  const cabinLanes: SpaCabinLane[] = Array.from(cabinMap.entries()).map(([key, meta]) => ({
+    key,
+    cabinCode: meta.cabinCode,
+    subtitle: meta.subtitle,
+    stateLabel: meta.stateLabel,
+    bookings: (laneBookingsMap.get(key) ?? []).sort((a, b) => a.leftPct - b.leftPct),
+  }));
+
+  const cleaningCount =
+    activeBookings.filter((a) => {
+      const st = String(a['turnaroundState'] ?? a['bathSuiteTransition'] ?? a['booking_status'] ?? a['status'] ?? '').toUpperCase();
+      return st.includes('DRAIN') || st.includes('CLEAN') || st.includes('SANIT') || Boolean(a['requires_thermal_refill']);
+    }).length ||
+    pgCabins.filter((c) => {
+      const st = String(c['aile_banyosu_state'] ?? '').toUpperCase();
+      return st === 'DRAINING' || st === 'SANITIZING' || st === 'REFILLING';
+    }).length;
+
+  const latestWaterTemp = pgWaterLogs[0]?.['water_temp_celsius'] ?? pgEngLogs[0]?.['return_loop_temp_c'] ?? pgEngLogs[0]?.['boiler_or_source_temp_c'];
+  const springTempDisplay = latestWaterTemp !== undefined && latestWaterTemp !== null && String(latestWaterTemp).trim() !== ''
+    ? `${String(latestWaterTemp)}°C`
+    : '—';
+
   return (
     <div data-testid="screen-SPA-01" className="dept-screen-wrapper v2-canvas v2-theme-thermal">
       {/* Canonical Single-Header Strip */}
@@ -3291,7 +3532,7 @@ export const Spa01ThermalGanttScreen: FC = () => {
             type="button"
             data-action="complete-25m-turnaround"
             data-screen-code="SPA-01"
-            data-cabin-code="CABIN-01"
+            data-cabin-code={cabinLanes[0]?.cabinCode ?? 'CABIN-01'}
             className="v2-btn neon-row-btn"
           >
             Complete 25m Turnaround
@@ -3300,7 +3541,7 @@ export const Spa01ThermalGanttScreen: FC = () => {
             type="button"
             data-action="book-5d-spa-slot"
             data-screen-code="SPA-01"
-            data-cabin-code="CABIN-01"
+            data-cabin-code={cabinLanes[0]?.cabinCode ?? 'CABIN-01'}
             className="v2-btn neon-btn-primary"
           >
             + Book Thermal Slot
@@ -3312,13 +3553,13 @@ export const Spa01ThermalGanttScreen: FC = () => {
       <section className="v2-kpi-grid" aria-label="Thermal Spa Live Metrics">
         <div className="v2-kpi-card">
           <span className="v2-kpi-label">Scheduled Sessions</span>
-          <span className="v2-kpi-value tabular-nums">{liveAppointments.length}</span>
-          <span className="v2-kpi-meta">Today&apos;s active cabin bookings</span>
+          <span className="v2-kpi-value tabular-nums">{activeBookings.length}</span>
+          <span className="v2-kpi-meta">{cabinLanes.length} configured cabins &amp; thermal venues</span>
         </div>
         <div className="v2-kpi-card">
           <span className="v2-kpi-label">Double-Booking Guard</span>
           <span className="v2-kpi-value">Active</span>
-          <span className="v2-kpi-meta">Cabin, therapist &amp; bath verified</span>
+          <span className="v2-kpi-meta">GiST cabin, therapist &amp; bath exclusion</span>
         </div>
         <div className="v2-kpi-card">
           <span className="v2-kpi-label">Sanitization Buffer</span>
@@ -3327,79 +3568,157 @@ export const Spa01ThermalGanttScreen: FC = () => {
         </div>
         <div className="v2-kpi-card">
           <span className="v2-kpi-label">Thermal Spring Loop</span>
-          <span className="v2-kpi-value tabular-nums">—</span>
+          <span className="v2-kpi-value tabular-nums">{springTempDisplay}</span>
           <span className="v2-kpi-meta">Live spring sensor feed</span>
         </div>
       </section>
 
-      {/* Hero Interactive Visual Cabin & Bath Timeline (09:00–22:00) */}
+      {/* Hero Visual Cabin × Hour (09:00–22:00) Thermal Spa Gantt Timeline */}
       <section data-testid="spa-01-interactive-gantt" className="v2-panel">
         <div className="v2-panel-head">
           <div>
-            <h2 className="v2-panel-title">Cabin &amp; Aile Banyosu Timeline</h2>
+            <h2 className="v2-panel-title">Cabin &amp; Aile Banyosu Timeline (09:00–22:00)</h2>
             <p className="v2-panel-desc">
-              Each booking automatically appends a 25-minute sanitization and geothermal refill tail.
+              Positioned treatments from live spa bookings, immediately followed by a hatched 25-minute sanitization &amp; thermal refill buffer.
             </p>
           </div>
           <div className="v2-eyebrow-row">
-            <span className="v2-status-pill v2-status-pill--ok"><span aria-hidden="true">+</span> Available</span>
-            <span className="v2-status-pill v2-status-pill--warn"><span aria-hidden="true">✓</span> 25m Sanitize</span>
-            <span className="v2-status-pill"><span aria-hidden="true">●</span> Booked</span>
+            <span className="v2-status-pill v2-status-pill--ok"><span aria-hidden="true">■</span> Booked Session</span>
+            <span className="v2-status-pill v2-status-pill--warn"><span aria-hidden="true">▒</span> 25m Sanitize &amp; Refill</span>
+            <span className="v2-status-pill"><span aria-hidden="true">+</span> Open 09:00–22:00</span>
           </div>
         </div>
 
         <div
           tabIndex={0}
           role="region"
-          aria-label="5D Thermal Cabin Scheduling Gantt"
-          className="v2-table-region"
+          aria-label="Thermal Spa Cabin Hourly Gantt Timeline 09:00 to 22:00"
+          className="spa-gantt-scroll"
+          data-testid="spa-01-hourly-timeline-grid"
         >
-          <table className="v2-table">
-            <thead>
-              <tr>
-                <th scope="col">Thermal Cabin / Suite</th>
-                <th scope="col">Guest &amp; Room</th>
-                <th scope="col">Therapist</th>
-                <th scope="col">Turnaround State</th>
-                <th scope="col">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {liveAppointments.length === 0 ? (
-                <tr>
-                  <td colSpan={5} style="text-align:center;padding:16px;color:var(--v2-text-muted);">
-                    No live spa bookings in database. Click &ldquo;+ Book 5D Spa Slot&rdquo; to schedule a treatment or family bath.
-                  </td>
-                </tr>
-              ) : (
-                liveAppointments.map((appt, idx) => {
-                  const cabin = String(appt.cabinId ?? appt.facilityCode ?? `CABIN-${idx + 1}`);
-                  const guest = String(appt.guestName ?? 'Guest');
-                  const therapist = String(appt.therapistName ?? appt.therapistId ?? 'Unassigned');
-                  const stateLabel = String(appt.turnaroundState ?? appt.bathSuiteTransition ?? appt.status ?? 'BOOKED');
-                  return (
-                    <tr key={`${cabin}-${idx}`} data-testid={`gantt-row-${cabin}`}>
-                      <th scope="row">{cabin}</th>
-                      <td>{guest}</td>
-                      <td>{therapist}</td>
-                      <td>{stateLabel}</td>
-                      <td>
+          <div className="spa-gantt-grid">
+            <div className="spa-gantt-header">
+              <div className="spa-gantt-cabin-col">Cabin / Thermal Venue</div>
+              <div className="spa-gantt-hours-track">
+                {SPA_GANTT_HOURS.map((hr) => (
+                  <div key={hr} className="spa-gantt-hour-cell">
+                    {hr}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {cabinLanes.length === 0 ? (
+              <div className="spa-gantt-row" data-testid="spa-01-empty-timeline">
+                <div className="spa-gantt-cabin-col">
+                  <strong style="font-size:12px;color:var(--text-primary);">No Cabins Configured</strong>
+                  <span style="font-size:11px;color:var(--text-muted);">09:00–22:00 Grid Ready</span>
+                </div>
+                <div className="spa-gantt-lane">
+                  {SPA_GANTT_HOURS.map((hr) => (
+                    <div key={hr} className="spa-gantt-slot-bg" />
+                  ))}
+                  <div
+                    style="position:absolute;inset:8px 14px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 12px;border:1px dashed var(--border-strong);border-radius:var(--radius-sm);background:var(--bg-subtle);"
+                  >
+                    <span style="font-size:12px;color:var(--text-secondary);">
+                      No thermal spa appointments booked for today across 09:00–22:00.
+                    </span>
+                    <button
+                      type="button"
+                      data-action="book-5d-spa-slot"
+                      data-screen-code="SPA-01"
+                      className="neon-row-btn neon-row-btn--accent"
+                    >
+                      + Book Thermal Slot
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              cabinLanes.map((lane) => (
+                <div key={lane.key} className="spa-gantt-row" data-testid={`gantt-row-${lane.cabinCode}`}>
+                  <div className="spa-gantt-cabin-col">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                      <strong className="ref-code" style="font-size:12.5px;color:var(--text-primary);">
+                        {lane.cabinCode}
+                      </strong>
+                      <span className="atelier-pill atelier-pill--neutral" style="font-size:10.5px;">
+                        {humanizeEnum(lane.stateLabel)}
+                      </span>
+                    </div>
+                    <span style="font-size:11px;color:var(--text-secondary);">{lane.subtitle}</span>
+                  </div>
+
+                  <div className="spa-gantt-lane">
+                    {SPA_GANTT_HOURS.map((hr) => (
+                      <div key={hr} className="spa-gantt-slot-bg" />
+                    ))}
+
+                    {lane.bookings.length === 0 ? (
+                      <div
+                        style="position:absolute;inset:10px 12px;display:flex;align-items:center;justify-content:space-between;padding:0 10px;border:1px dashed var(--border-hairline);border-radius:var(--radius-sm);"
+                      >
+                        <span style="font-size:11px;color:var(--text-muted);">
+                          Open 09:00–22:00
+                        </span>
                         <button
                           type="button"
-                          data-action="complete-25m-turnaround"
+                          data-action="book-5d-spa-slot"
                           data-screen-code="SPA-01"
-                          data-cabin-code={cabin}
-                          className="v2-slot-btn v2-slot-btn--cleaning"
+                          data-cabin-code={lane.cabinCode}
+                          className="neon-row-btn"
+                          style="font-size:11px;padding:2px 8px;"
                         >
-                          ✓ Complete 25m Turnaround
+                          + Book Thermal Slot
                         </button>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                      </div>
+                    ) : (
+                      lane.bookings.flatMap((bk) => {
+                        const isDone = bk.status === 'COMPLETED';
+                        const isInTreatment = bk.status === 'IN_TREATMENT' || bk.status === 'CHECKED_IN';
+                        const blockModifier = isDone
+                          ? 'spa-gantt-appt-block--done'
+                          : isInTreatment
+                            ? 'spa-gantt-appt-block--warm'
+                            : '';
+                        const items: VNode[] = [
+                          <div
+                            key={`${bk.bookingId}-appt`}
+                            className={`spa-gantt-appt-block ${blockModifier}`}
+                            style={`left:${bk.leftPct.toFixed(2)}%;width:${bk.widthPct.toFixed(2)}%;`}
+                            data-testid={`spa-gantt-block-${bk.bookingId}`}
+                            title={`${bk.guestOrRef} · ${bk.treatmentLabel} (${bk.durationMin}m · ${bk.timeRangeLabel}) · ${bk.therapistLabel}`}
+                          >
+                            <span style="overflow:hidden;text-overflow:ellipsis;">
+                              {bk.guestOrRef} · {bk.treatmentLabel}
+                            </span>
+                            <span className="tabular-nums" style="opacity:0.9;font-size:10.5px;flex-shrink:0;">
+                              {bk.durationMin}m
+                            </span>
+                          </div>,
+                        ];
+                        if (bk.bufferWidthPct > 0) {
+                          items.push(
+                            <div
+                              key={`${bk.bookingId}-buf`}
+                              className="spa-gantt-buffer-block atelier-sanitization-hatch"
+                              style={`left:${bk.bufferLeftPct.toFixed(2)}%;width:${bk.bufferWidthPct.toFixed(2)}%;`}
+                              data-testid={`spa-gantt-buffer-${bk.bookingId}`}
+                              title="25-minute Sanitization & Thermal Refill Buffer"
+                            >
+                              25m
+                            </div>,
+                          );
+                        }
+                        return items;
+                      })
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       </section>
 
@@ -4094,7 +4413,7 @@ export function renderDept09To12Screen(
       case 'FNB-14': baseVNode = <Fnb14StewardingOeAndRinseScreen />; break;
 
       // Dept 11: Wellness, Thermal Spa, Hammam & Private Family Bath Suites (Aile Banyoları) (11 screens)
-      case 'SPA-01': baseVNode = <Spa01ThermalGanttScreen />; break;
+      case 'SPA-01': baseVNode = <Spa01ThermalGanttScreen liveState={liveState} />; break;
       case 'SPA-05': baseVNode = <Spa05FamilyBathTurnaroundScreen />; break;
       case 'SPA-06': baseVNode = <Spa06RetailTurnstileControllerScreen />; break;
       case 'SPA-07': baseVNode = <Spa07LockerTowelFatigueRosterScreen />; break;

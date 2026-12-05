@@ -90,20 +90,30 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
     : [];
   const pgFolioEntries = Array.isArray(liveStateObj?.['folioEntries'])
     ? (liveStateObj!['folioEntries'] as readonly Record<string, unknown>[])
-    : [];
+    : Array.isArray(liveStateObj?.['folioLedgerEntries'])
+      ? (liveStateObj!['folioLedgerEntries'] as readonly Record<string, unknown>[])
+      : Array.isArray(pgTables?.['folio_ledger_entry'])
+        ? pgTables!['folio_ledger_entry']!
+        : [];
   const pgNightAuditState = (liveStateObj?.['nightAuditState'] && typeof liveStateObj['nightAuditState'] === 'object'
     ? (liveStateObj['nightAuditState'] as { currentBusinessDate?: string; runs?: readonly Record<string, unknown>[] })
     : null);
   const pgAuditRuns = Array.isArray(pgNightAuditState?.runs) ? pgNightAuditState!.runs! : [];
   const pgHkTasks = Array.isArray(liveStateObj?.['hkTasks'])
     ? (liveStateObj!['hkTasks'] as readonly Record<string, unknown>[])
-    : [];
+    : Array.isArray(pgTables?.['hk_room_cleaning_task'])
+      ? pgTables!['hk_room_cleaning_task']!
+      : [];
   const pgCmmsOrders = Array.isArray(liveStateObj?.['cmmsWorkOrders'])
     ? (liveStateObj!['cmmsWorkOrders'] as readonly Record<string, unknown>[])
-    : [];
+    : Array.isArray(pgTables?.['cmms_engineering_work_order'])
+      ? pgTables!['cmms_engineering_work_order']!
+      : [];
   const pgStaffUsers = Array.isArray(liveStateObj?.['staffUsers'])
     ? (liveStateObj!['staffUsers'] as readonly Record<string, unknown>[])
-    : [];
+    : Array.isArray(pgTables?.['iam_staff_user'])
+      ? pgTables!['iam_staff_user']!
+      : [];
   const pgAuditEvents = Array.isArray(liveStateObj?.['auditEvents'])
     ? (liveStateObj!['auditEvents'] as readonly Record<string, unknown>[])
     : [];
@@ -112,10 +122,14 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
     : [];
   const pgOutboundMessages = Array.isArray(liveStateObj?.['outboundMessages'])
     ? (liveStateObj!['outboundMessages'] as readonly Record<string, unknown>[])
-    : [];
+    : Array.isArray(pgTables?.['integration_transactional_outbox'])
+      ? pgTables!['integration_transactional_outbox']!
+      : [];
   const pgServiceTickets = Array.isArray(pgTables?.['service_ticket'])
     ? pgTables!['service_ticket']!
-    : [];
+    : Array.isArray(liveStateObj?.['serviceTickets'])
+      ? (liveStateObj!['serviceTickets'] as readonly Record<string, unknown>[])
+      : [];
   const openTicketsCount = pgServiceTickets.filter((t) => {
     const st = String(t['ticket_status'] ?? '').toUpperCase();
     return st !== 'RESOLVED' && st !== 'CLOSED' && st !== 'CANCELLED';
@@ -169,33 +183,105 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
   const flashOccupiedUnits = Number(flashData?.['occupiedUnits'] ?? 0);
 
   // Functional KPI computation strictly from live PostgreSQL / synchronizer state
+  const directUnitsArr = Array.isArray(liveStateObj?.['units'])
+    ? (liveStateObj!['units'] as readonly Record<string, unknown>[])
+    : [];
   const liveUnitsArr =
     pgTopologyUnits.length > 0
       ? pgTopologyUnits
-      : synchronizer?.state?.units
-        ? (Array.from(synchronizer.state.units.values()) as Array<Record<string, unknown>>)
-        : [];
+      : directUnitsArr.length > 0
+        ? directUnitsArr
+        : synchronizer?.state?.units
+          ? (Array.from(synchronizer.state.units.values()) as Array<Record<string, unknown>>)
+          : [];
+
+  let unitOooCount = 0;
+  let unitOccupiedCount = 0;
+  let unitDirtyCount = 0;
+  let unitVacantInspectedCount = 0;
+
+  for (const u of liveUnitsArr) {
+    const fo = String(u['foOccupancyStatus'] ?? u['fo_occupancy_status'] ?? u['foStatus'] ?? 'VACANT').toUpperCase();
+    const hk = String(u['hkConditionStatus'] ?? u['hk_condition_status'] ?? u['hkCondition'] ?? 'INSPECTED').toUpperCase();
+    if (hk === 'OUT_OF_ORDER' || hk === 'OUT_OF_SERVICE' || hk === 'OOO' || fo === 'OUT_OF_ORDER') {
+      unitOooCount += 1;
+    } else if (fo === 'OCCUPIED' || fo === 'OCCUPIED_STAYOVER' || fo === 'CHECKED_IN' || fo === 'IN_HOUSE') {
+      unitOccupiedCount += 1;
+    } else if (hk === 'DIRTY' || hk === 'CLEANING_IN_PROGRESS') {
+      unitDirtyCount += 1;
+    } else {
+      unitVacantInspectedCount += 1;
+    }
+  }
+
+  if (liveUnitsArr.length === 0 && flashData) {
+    const fTotal = Math.max(0, Number(flashData['totalUnits'] ?? 0));
+    unitOooCount = Math.max(0, Number(flashData['oooUnits'] ?? 0));
+    unitOccupiedCount = Math.max(0, Number(flashData['occupiedUnits'] ?? 0));
+    unitDirtyCount = Math.max(0, Number(flashData['dirtyUnits'] ?? 0));
+    unitVacantInspectedCount = Math.max(0, fTotal - unitOooCount - unitOccupiedCount - unitDirtyCount);
+  }
+
+  const totalUnitsForRing = unitOccupiedCount + unitVacantInspectedCount + unitDirtyCount + unitOooCount;
   const sellableUnits = flashSellableUnits > 0
     ? flashSellableUnits
-    : Math.max(
-        1,
-        liveUnitsArr.filter((u) => String(u['foOccupancyStatus'] ?? u['fo_occupancy_status'] ?? '') !== 'OUT_OF_ORDER').length,
-      );
+    : Math.max(1, totalUnitsForRing - unitOooCount);
   const occupiedFromRes = pgReservations.filter((r) => {
     const st = String(r['reservation_status'] ?? r['res_status'] ?? r['status'] ?? '').toUpperCase();
     return st === 'CHECKED_IN' || st === 'OCCUPIED_STAYOVER' || st === 'IN_HOUSE';
   }).length;
-  const occupiedFromUnits = liveUnitsArr.filter((u) => {
-    const st = String(u['foOccupancyStatus'] ?? u['fo_occupancy_status'] ?? '').toUpperCase();
-    return st === 'OCCUPIED' || st === 'OCCUPIED_STAYOVER' || st === 'CHECKED_IN' || st === 'IN_HOUSE';
-  }).length;
-  const occupiedUnits = flashData ? flashOccupiedUnits : Math.max(occupiedFromRes, occupiedFromUnits);
-  let liveRoomRevTry = 0;
-  if (pgFolioEntries.length > 0) {
+  const occupiedUnits = flashData ? flashOccupiedUnits : Math.max(occupiedFromRes, unitOccupiedCount);
+  const occPctNum = totalUnitsForRing > 0 ? Math.min(100, Math.round((occupiedUnits / sellableUnits) * 100)) : 0;
+
+  // Departmental Revenue Composition (Rooms vs F&B vs Spa vs Other) strictly from managementFlash / folioLedgerEntries
+  let roomsRevTry = 0;
+  let fnbRevTry = 0;
+  let spaRevTry = 0;
+  let otherRevTry = 0;
+
+  if (flashData && (
+    flashData['roomsRevenueTry'] !== undefined ||
+    flashData['fnbRevenueTry'] !== undefined ||
+    flashData['spaRevenueTry'] !== undefined ||
+    flashData['totalRevenueTry'] !== undefined
+  )) {
+    roomsRevTry = Math.max(0, parseFloat(String(flashData['roomsRevenueTry'] ?? '0')) || 0);
+    fnbRevTry = Math.max(0, parseFloat(String(flashData['fnbRevenueTry'] ?? '0')) || 0);
+    spaRevTry = Math.max(0, parseFloat(String(flashData['spaRevenueTry'] ?? '0')) || 0);
+    otherRevTry = Math.max(0, parseFloat(String(flashData['otherRevenueTry'] ?? '0')) || 0);
+  } else if (pgFolioEntries.length > 0) {
+    for (const entry of pgFolioEntries) {
+      const sched = String(entry['usali_schedule_code'] ?? '').toUpperCase();
+      const grp = String(entry['transaction_group'] ?? '').toUpperCase();
+      const trx = String(entry['trx_code'] ?? '').toUpperCase();
+      if (sched === 'SETTLEMENT' || grp === 'PAYMENT') continue;
+      const debit = parseFloat(String(entry['debit_amount_try'] ?? entry['gross_amount_try'] ?? '0')) || 0;
+      const credit = parseFloat(String(entry['credit_amount_try'] ?? '0')) || 0;
+      const isReversal = Boolean(entry['reverses_entry_id']) || trx.startsWith('VOID_') || grp === 'REVERSAL';
+      const netDelta = isReversal ? -credit : (debit > 0 && !trx.startsWith('VOID_') ? debit : 0);
+      if (sched === 'ROOMS' || sched === 'SCH-01' || grp === 'ROOM_REVENUE') {
+        roomsRevTry += netDelta;
+      } else if (sched === 'FNB' || sched === 'SCH-02' || grp === 'FNB_REVENUE' || grp === 'FNB') {
+        fnbRevTry += netDelta;
+      } else if (sched === 'SPA_WELLNESS' || sched === 'SCH-03' || grp === 'SPA_WELLNESS' || grp === 'SPA_REVENUE') {
+        spaRevTry += netDelta;
+      } else {
+        otherRevTry += netDelta;
+      }
+    }
+    roomsRevTry = Math.max(0, roomsRevTry);
+    fnbRevTry = Math.max(0, fnbRevTry);
+    spaRevTry = Math.max(0, spaRevTry);
+    otherRevTry = Math.max(0, otherRevTry);
+  }
+  const totalDeptRevTry = roomsRevTry + fnbRevTry + spaRevTry + otherRevTry;
+
+  let liveRoomRevTry = roomsRevTry;
+  if (liveRoomRevTry === 0 && pgFolioEntries.length > 0) {
     for (const entry of pgFolioEntries) {
       liveRoomRevTry += parseFloat(String(entry['debit_amount_try'] ?? entry['gross_amount_try'] ?? '0')) || 0;
     }
-  } else if (synchronizer?.state?.liveFolios) {
+  } else if (liveRoomRevTry === 0 && synchronizer?.state?.liveFolios) {
     for (const fol of synchronizer.state.liveFolios.values() as Iterable<Record<string, unknown>>) {
       const wins = Array.isArray(fol['windows']) ? (fol['windows'] as Array<Record<string, unknown>>) : [];
       for (const w of wins) {
@@ -213,7 +299,7 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
     : (occupiedUnits > 0 ? liveRoomRevTry / occupiedUnits : 0);
   const liveRevParTry = flashData && Number(flashData['revparTry'] ?? 0) > 0
     ? Number(flashData['revparTry'])
-    : (liveUnitsArr.length > 0 ? liveRoomRevTry / sellableUnits : 0);
+    : (totalUnitsForRing > 0 ? liveRoomRevTry / sellableUnits : 0);
   const liveOutboxCount =
     pgOutboundMessages.length > 0
       ? pgOutboundMessages.length
@@ -232,6 +318,99 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
         : 0;
   const liveParityPct =
     liveOutboxCount > 0 ? (((liveOutboxCount - failedOutboxCount) / liveOutboxCount) * 100).toFixed(1) : '100.0';
+
+  // Live Operational Pulse metrics
+  const hkCompletedCount = pgHkTasks.filter((t) => {
+    const st = String(t['task_status'] ?? t['status'] ?? '').toUpperCase();
+    return st === 'COMPLETED' || st === 'INSPECTED' || st === 'VERIFIED' || st === 'DONE';
+  }).length;
+  const hkTotalCount = pgHkTasks.length;
+  const hkCompletionPct =
+    hkTotalCount > 0
+      ? Math.round((hkCompletedCount / hkTotalCount) * 100)
+      : (totalUnitsForRing > 0 ? Math.round(((unitVacantInspectedCount + unitOccupiedCount) / totalUnitsForRing) * 100) : 0);
+
+  const flashResByStatus = (flashData?.['reservationsByStatus'] && typeof flashData['reservationsByStatus'] === 'object'
+    ? (flashData['reservationsByStatus'] as Record<string, unknown>)
+    : null);
+  const checkedInResCount =
+    pgReservations.length > 0
+      ? occupiedFromRes
+      : Number(flashResByStatus?.['CHECKED_IN'] ?? 0) || occupiedUnits;
+  const confirmedArrivalsCount =
+    pgReservations.length > 0
+      ? pgReservations.filter((r) => {
+          const st = String(r['reservation_status'] ?? r['res_status'] ?? r['status'] ?? '').toUpperCase();
+          return st === 'CONFIRMED' || st === 'DUE_IN' || st === 'RESERVED';
+        }).length
+      : Number(flashResByStatus?.['CONFIRMED'] ?? 0);
+  const totalCheckInPipeline = Math.max(1, checkedInResCount + confirmedArrivalsCount);
+  const checkInProgressPct =
+    checkedInResCount + confirmedArrivalsCount > 0
+      ? Math.round((checkedInResCount / totalCheckInPipeline) * 100)
+      : 0;
+
+  const totalTicketsCount = pgServiceTickets.length;
+  const resolvedTicketsCount = Math.max(0, totalTicketsCount - openTicketsCount);
+  const ticketHealthyPct =
+    totalTicketsCount > 0 ? Math.round((resolvedTicketsCount / totalTicketsCount) * 100) : 100;
+
+  // SVG Donut Ring geometry (r=50, circumference = 2 * pi * 50)
+  const RING_R = 50;
+  const RING_CIRC = 2 * Math.PI * RING_R;
+  const ringSegmentsRaw = [
+    { key: 'occupied', label: 'Occupied', count: unitOccupiedCount, color: 'var(--accent-cypress)' },
+    { key: 'inspected', label: 'Vacant Inspected', count: unitVacantInspectedCount, color: 'var(--status-ok)' },
+    { key: 'dirty', label: 'Dirty / Turnover', count: unitDirtyCount, color: 'var(--accent-bronze)' },
+    { key: 'ooo', label: 'Out of Order', count: unitOooCount, color: 'var(--status-danger)' },
+  ];
+  let ringOffsetAcc = 0;
+  const ringSegments = ringSegmentsRaw.map((seg) => {
+    const len = totalUnitsForRing > 0 ? (seg.count / totalUnitsForRing) * RING_CIRC : 0;
+    const dashOffset = -ringOffsetAcc;
+    ringOffsetAcc += len;
+    const pct = totalUnitsForRing > 0 ? Math.round((seg.count / totalUnitsForRing) * 100) : 0;
+    return { ...seg, len, dashOffset, pct };
+  });
+
+  // SVG Revenue Stacked Bar geometry (width = 360)
+  const REV_BAR_W = 360;
+  const revSegmentsRaw = [
+    { key: 'rooms', label: 'Rooms', amount: roomsRevTry, color: 'var(--accent-cypress)' },
+    { key: 'fnb', label: 'F&B', amount: fnbRevTry, color: 'var(--accent-bronze)' },
+    { key: 'spa', label: 'Spa', amount: spaRevTry, color: 'var(--status-ok)' },
+    { key: 'other', label: 'Other', amount: otherRevTry, color: 'var(--text-muted)' },
+  ];
+  let revXAcc = 0;
+  const revSegments = revSegmentsRaw.map((seg) => {
+    const w = totalDeptRevTry > 0 ? (seg.amount / totalDeptRevTry) * REV_BAR_W : 0;
+    const x = revXAcc;
+    revXAcc += w;
+    const pct = totalDeptRevTry > 0 ? Math.round((seg.amount / totalDeptRevTry) * 100) : 0;
+    return { ...seg, x, w, pct };
+  });
+
+  const getDeptLiveGaugePct = (deptNo: number): number => {
+    if (!hasLivePgTelemetry) return 0;
+    switch (deptNo) {
+      case 2:
+      case 3:
+      case 4:
+      case 5:
+      case 6:
+        return occPctNum;
+      case 7:
+        return hkCompletionPct;
+      case 16:
+        return totalDeptRevTry > 0 ? 100 : (pgFolioEntries.length > 0 ? 100 : 0);
+      case 19:
+        return ticketHealthyPct;
+      case 20:
+        return Math.min(100, Math.round(Number(liveParityPct) || 0));
+      default:
+        return activeFoliosCount > 0 || activeReservationsCount > 0 ? occPctNum : 0;
+    }
+  };
   void resortDb;
 
   const formatWidgetTelemetry = (deptNo: number): string => {
@@ -286,6 +465,240 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
         </header>
 
         <div className="god-view-header">
+
+          {/* Live SVG Executive Telemetry Strip (100% Real PostgreSQL Data) */}
+          <section className="exec-viz-grid" data-testid="exec-01b-svg-telemetry-strip" aria-label="Executive Live SVG Telemetry">
+            {/* 1. Occupancy & Room Readiness Donut/Ring SVG */}
+            <div className="exec-viz-card" data-testid="exec-01b-occupancy-donut-card">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <div>
+                  <h2 style="margin:0;font-size:14px;font-weight:600;color:var(--text-primary);">Occupancy &amp; Room Readiness</h2>
+                  <span style="font-size:11.5px;color:var(--text-muted);">{totalUnitsForRing} physical units · {sellableUnits} sellable</span>
+                </div>
+                <span className="atelier-pill atelier-pill--ready tabular-nums">{occPctNum}% Occ</span>
+              </div>
+              <div className="exec-donut-wrap">
+                <svg
+                  width="136"
+                  height="136"
+                  viewBox="0 0 140 140"
+                  role="img"
+                  aria-label={`Occupancy and room readiness ring: ${occPctNum}% occupied out of ${totalUnitsForRing} units`}
+                  style="display:block;flex-shrink:0;"
+                >
+                  <circle
+                    cx="70"
+                    cy="70"
+                    r={RING_R}
+                    fill="none"
+                    stroke="var(--bg-subtle)"
+                    stroke-width="14"
+                  />
+                  {ringSegments.map((seg) =>
+                    seg.len > 0 ? (
+                      <circle
+                        key={seg.key}
+                        cx="70"
+                        cy="70"
+                        r={RING_R}
+                        fill="none"
+                        stroke={seg.color}
+                        stroke-width="14"
+                        stroke-dasharray={`${seg.len.toFixed(2)} ${RING_CIRC.toFixed(2)}`}
+                        stroke-dashoffset={seg.dashOffset.toFixed(2)}
+                        transform="rotate(-90 70 70)"
+                      />
+                    ) : null,
+                  )}
+                  <text
+                    x="70"
+                    y="66"
+                    text-anchor="middle"
+                    fill="var(--text-primary)"
+                    style="font-size:21px;font-weight:700;font-family:var(--font-sans);"
+                  >
+                    {occPctNum}%
+                  </text>
+                  <text
+                    x="70"
+                    y="84"
+                    text-anchor="middle"
+                    fill="var(--text-muted)"
+                    style="font-size:9.5px;font-weight:600;letter-spacing:0.06em;"
+                  >
+                    OCCUPIED
+                  </text>
+                </svg>
+                <ul className="exec-legend-list">
+                  {ringSegments.map((seg) => (
+                    <li key={seg.key} className="exec-legend-row">
+                      <span style="display:inline-flex;align-items:center;gap:6px;">
+                        <span className="exec-legend-swatch" style={`background:${seg.color};`} />
+                        <span>{seg.label}</span>
+                      </span>
+                      <strong className="tabular-nums" style="color:var(--text-primary);">
+                        {seg.count} ({seg.pct}%)
+                      </strong>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+
+            {/* 2. Departmental Revenue Composition Horizontal Stacked Bar SVG */}
+            <div className="exec-viz-card" data-testid="exec-01b-revenue-bar-card">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <div>
+                  <h2 style="margin:0;font-size:14px;font-weight:600;color:var(--text-primary);">Departmental Revenue Mix</h2>
+                  <span style="font-size:11.5px;color:var(--text-muted);">
+                    ADR ₺{liveAdrTry.toFixed(2)} · RevPAR ₺{liveRevParTry.toFixed(2)}
+                  </span>
+                </div>
+                <strong className="tabular-nums" style="font-size:15px;font-weight:700;color:var(--accent-bronze);">
+                  ₺{totalDeptRevTry.toFixed(2)}
+                </strong>
+              </div>
+
+              <svg
+                width="100%"
+                height="28"
+                viewBox={`0 0 ${REV_BAR_W} 28`}
+                preserveAspectRatio="none"
+                role="img"
+                aria-label={`Departmental revenue composition: Rooms ₺${roomsRevTry.toFixed(2)}, F&B ₺${fnbRevTry.toFixed(2)}, Spa ₺${spaRevTry.toFixed(2)}, Other ₺${otherRevTry.toFixed(2)}`}
+                style="display:block;border-radius:6px;overflow:hidden;"
+              >
+                <rect x="0" y="3" width={REV_BAR_W} height="22" rx="6" fill="var(--bg-subtle)" />
+                {revSegments.map((seg) =>
+                  seg.w > 0 ? (
+                    <rect
+                      key={seg.key}
+                      x={seg.x.toFixed(2)}
+                      y="3"
+                      width={Math.max(2, seg.w).toFixed(2)}
+                      height="22"
+                      fill={seg.color}
+                    />
+                  ) : null,
+                )}
+              </svg>
+
+              <div className="grid grid-cols-2 gap-2">
+                {revSegments.map((seg) => (
+                  <div key={seg.key} className="exec-pulse-item" style="padding:7px 9px;gap:2px;">
+                    <span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--text-secondary);">
+                      <span className="exec-legend-swatch" style={`background:${seg.color};`} />
+                      <span>{seg.label} ({seg.pct}%)</span>
+                    </span>
+                    <strong className="tabular-nums" style="font-size:12.5px;color:var(--text-primary);">
+                      ₺{seg.amount.toFixed(2)}
+                    </strong>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* 3. Live Operational Pulse Sparkbars / Progress Gauges */}
+            <div className="exec-viz-card" data-testid="exec-01b-operational-pulse-card">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <h2 style="margin:0;font-size:14px;font-weight:600;color:var(--text-primary);">Live Operational Pulse</h2>
+                <span className="atelier-pill atelier-pill--neutral">Real-Time PG</span>
+              </div>
+              <div className="exec-pulse-grid">
+                <div className="exec-pulse-item">
+                  <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-secondary);">
+                    <span>Housekeeping</span>
+                    <strong className="tabular-nums" style="color:var(--text-primary);">{hkCompletionPct}%</strong>
+                  </div>
+                  <svg width="100%" height="10" viewBox="0 0 180 10" preserveAspectRatio="none" role="img" aria-label={`Housekeeping completion ${hkCompletionPct}%`}>
+                    <rect x="0" y="1" width="180" height="8" rx="4" fill="var(--surface-3)" />
+                    <rect x="0" y="1" width={((hkCompletionPct / 100) * 180).toFixed(1)} height="8" rx="4" fill="var(--accent-cypress)" />
+                  </svg>
+                  <span className="tabular-nums" style="font-size:10.5px;color:var(--text-muted);">
+                    {hkTotalCount > 0 ? `${hkCompletedCount}/${hkTotalCount} tasks done` : `${unitVacantInspectedCount}/${totalUnitsForRing} inspected`}
+                  </span>
+                </div>
+
+                <div className="exec-pulse-item">
+                  <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-secondary);">
+                    <span>Service Tickets</span>
+                    <strong className="tabular-nums" style="color:var(--text-primary);">{openTicketsCount} Open</strong>
+                  </div>
+                  <svg width="100%" height="10" viewBox="0 0 180 10" preserveAspectRatio="none" role="img" aria-label={`${openTicketsCount} open tickets, ${escalatedTicketsCount} escalated out of ${totalTicketsCount}`}>
+                    <rect x="0" y="1" width="180" height="8" rx="4" fill="var(--surface-3)" />
+                    {totalTicketsCount > 0 ? (
+                      <g>
+                        <rect
+                          x="0"
+                          y="1"
+                          width={((resolvedTicketsCount / totalTicketsCount) * 180).toFixed(1)}
+                          height="8"
+                          rx="4"
+                          fill="var(--status-ok)"
+                        />
+                        <rect
+                          x={((resolvedTicketsCount / totalTicketsCount) * 180).toFixed(1)}
+                          y="1"
+                          width={(((openTicketsCount - Math.min(openTicketsCount, escalatedTicketsCount)) / totalTicketsCount) * 180).toFixed(1)}
+                          height="8"
+                          fill="var(--accent-bronze)"
+                        />
+                        {escalatedTicketsCount > 0 && (
+                          <rect
+                            x={(((totalTicketsCount - escalatedTicketsCount) / totalTicketsCount) * 180).toFixed(1)}
+                            y="1"
+                            width={((escalatedTicketsCount / totalTicketsCount) * 180).toFixed(1)}
+                            height="8"
+                            fill="var(--status-danger)"
+                          />
+                        )}
+                      </g>
+                    ) : (
+                      <rect x="0" y="1" width="180" height="8" rx="4" fill="var(--status-ok)" />
+                    )}
+                  </svg>
+                  <span className="tabular-nums" style="font-size:10.5px;color:var(--text-muted);">
+                    {escalatedTicketsCount} escalated · {totalTicketsCount} total
+                  </span>
+                </div>
+
+                <div className="exec-pulse-item">
+                  <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-secondary);">
+                    <span>Check-Ins / Arrivals</span>
+                    <strong className="tabular-nums" style="color:var(--text-primary);">{checkedInResCount} / {checkedInResCount + confirmedArrivalsCount}</strong>
+                  </div>
+                  <svg width="100%" height="10" viewBox="0 0 180 10" preserveAspectRatio="none" role="img" aria-label={`${checkedInResCount} checked-in vs ${confirmedArrivalsCount} confirmed arrivals`}>
+                    <rect x="0" y="1" width="180" height="8" rx="4" fill="var(--surface-3)" />
+                    <rect x="0" y="1" width={((checkInProgressPct / 100) * 180).toFixed(1)} height="8" rx="4" fill="var(--accent-bronze)" />
+                  </svg>
+                  <span className="tabular-nums" style="font-size:10.5px;color:var(--text-muted);">
+                    {checkedInResCount} in-house · {confirmedArrivalsCount} due in
+                  </span>
+                </div>
+
+                <div className="exec-pulse-item">
+                  <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-secondary);">
+                    <span>Outbox Sync Health</span>
+                    <strong className="tabular-nums" style="color:var(--text-primary);">{liveParityPct}%</strong>
+                  </div>
+                  <svg width="100%" height="10" viewBox="0 0 180 10" preserveAspectRatio="none" role="img" aria-label={`Integration outbox health ${liveParityPct}%`}>
+                    <rect x="0" y="1" width="180" height="8" rx="4" fill="var(--surface-3)" />
+                    <rect
+                      x="0"
+                      y="1"
+                      width={(((Math.min(100, Number(liveParityPct) || 0)) / 100) * 180).toFixed(1)}
+                      height="8"
+                      rx="4"
+                      fill={failedOutboxCount > 0 ? 'var(--status-danger)' : 'var(--accent-cypress)'}
+                    />
+                  </svg>
+                  <span className="tabular-nums" style="font-size:10.5px;color:var(--text-muted);">
+                    {liveOutboxCount} msgs · {pendingTx} queued · {failedOutboxCount} failed
+                  </span>
+                </div>
+              </div>
+            </div>
+          </section>
 
           {/* 4 Visual Executive Telemetry Tiles — Computed Live from Property State */}
           <div className="exec-kpi-summary-grid grid grid-cols-2 md:grid-cols-4 gap-3 my-3">
@@ -395,11 +808,11 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
           )}
         </div>
 
-        {/* Live Telemetry Widgets Grid (Visual Sparklines + Live Metrics, Zero Stray Dots) */}
+        {/* Live Telemetry Widgets Grid (Real PG Metrics, Zero Fake Percentages) */}
         <section className="widgets-grid-18" style="display:grid;grid-template-columns:repeat(auto-fill, minmax(260px, 1fr));gap:12px;">
-          {widgets.map((w, idx) => {
+          {widgets.map((w) => {
             const telemetryText = formatWidgetTelemetry(w.departmentNo);
-            const barPct = Math.min(100, Math.max(18, ((idx * 17 + 34) % 72) + 22));
+            const barPct = getDeptLiveGaugePct(w.departmentNo);
             return (
               <div
                 key={w.widgetId}

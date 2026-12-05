@@ -3183,89 +3183,282 @@ export const Wms13DailyMarketListDrawer: FC = () => {
 // ============================================================================
 
 // 20. TS-01: Annual Devremülk Dönem Takvimi, Staggered Fri/Sat/Sun Changeover & 53rd Maintenance Week Matrix
-export const Ts01PeriodCalendarMatrixScreen: FC = () => {
+function formatShortPeriodDate(val: unknown): string {
+  if (!val) return '';
+  const iso = val instanceof Date
+    ? (Number.isNaN(val.getTime()) ? '' : val.toISOString().slice(0, 10))
+    : String(val).trim().slice(0, 10);
+  const match = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return '';
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const mIdx = Math.max(0, Math.min(11, parseInt(match[2]!, 10) - 1));
+  return `${months[mIdx]} ${match[3]}`;
+}
+
+export const Ts01PeriodCalendarMatrixScreen: FC<{ liveState?: PortalLiveStateViewModel | undefined }> = (props) => {
+  const effectiveState = props.liveState ?? activeDept13To16LiveState;
+  const effectiveRec = (effectiveState && typeof effectiveState === 'object'
+    ? (effectiveState as Record<string, unknown>)
+    : {}) as Record<string, unknown>;
+  const pgTables = (effectiveRec['pgTables'] && typeof effectiveRec['pgTables'] === 'object'
+    ? (effectiveRec['pgTables'] as Record<string, readonly Record<string, unknown>[]>)
+    : {}) as Record<string, readonly Record<string, unknown>[]>;
+
+  const periodRows = extractDept13To16Collection<Record<string, unknown>>(pgTables['ts_period_calendar_master']);
+  const contractRows = extractDept13To16Collection<Record<string, unknown>>(pgTables['timeshare_deed_contract']);
+  const electionRows = extractDept13To16Collection<Record<string, unknown>>(pgTables['ts_annual_usage_election']);
+  const topologyUnits = (
+    effectiveRec['facilityTopology'] &&
+    typeof effectiveRec['facilityTopology'] === 'object' &&
+    Array.isArray((effectiveRec['facilityTopology'] as Record<string, unknown>)['units'])
+      ? ((effectiveRec['facilityTopology'] as Record<string, unknown>)['units'] as readonly Record<string, unknown>[])
+      : []
+  );
+
+  const rciContractIds = new Set<string>();
+  for (const el of electionRows) {
+    const path = String(el['election_path'] ?? '').toUpperCase();
+    const cid = String(el['ts_contract_id'] ?? '');
+    if (cid && (path === 'RCI_EXCHANGE' || path === 'CLUB_POINTS_DEPOSIT' || path.includes('RCI'))) {
+      rciContractIds.add(cid);
+    }
+  }
+
+  const activeContracts = contractRows.filter((c) => {
+    const st = String(c['contract_status'] ?? '').toUpperCase();
+    return st !== 'RESCINDED_CAYMA' && st !== 'CANCELLED';
+  });
+
+  const periodByNo = new Map<number, Record<string, unknown>>();
+  const extraMaintPeriods: Array<Record<string, unknown>> = [];
+  for (const pRow of periodRows) {
+    const pNo = Number(pRow['annual_period_no'] ?? 0);
+    if (pNo >= 1 && pNo <= 24) {
+      if (!periodByNo.has(pNo)) periodByNo.set(pNo, pRow);
+    } else if (pNo > 24) {
+      extraMaintPeriods.push(pRow);
+    }
+  }
+
+  const contractsByPeriod = new Map<number, { assigned: number; rci: number }>();
+  for (const c of activeContracts) {
+    const pNo = Number(c['annual_period_no'] ?? 0);
+    if (pNo <= 0) continue;
+    const cid = String(c['ts_contract_id'] ?? c['contract_id'] ?? '');
+    const cur = contractsByPeriod.get(pNo) ?? { assigned: 0, rci: 0 };
+    cur.assigned += 1;
+    if (cid && rciContractIds.has(cid)) {
+      cur.rci += 1;
+    }
+    contractsByPeriod.set(pNo, cur);
+  }
+
+  const totalDeedableUnits = topologyUnits.length;
+  const configuredStatutoryCount = Array.from(periodByNo.keys()).length;
+  const maintenanceCount = periodRows.filter(
+    (r) => Boolean(r['is_annual_bakim_period']) || String(r['season_band'] ?? '').toUpperCase() === 'MAINTENANCE_LOCK',
+  ).length;
+  const totalRciCount = Array.from(contractsByPeriod.values()).reduce((sum, v) => sum + v.rci, 0);
+
+  const quarters = [
+    {
+      id: 'Q1',
+      title: 'Q1 · Winter Thermal',
+      seasonClass: 'ts-season--winter',
+      defaultSeasonLabel: 'Winter Thermal',
+      periods: [1, 2, 3, 4, 5, 6],
+    },
+    {
+      id: 'Q2',
+      title: 'Q2 · Spring',
+      seasonClass: 'ts-season--spring',
+      defaultSeasonLabel: 'Spring',
+      periods: [7, 8, 9, 10, 11, 12],
+    },
+    {
+      id: 'Q3',
+      title: 'Q3 · Summer Platinum',
+      seasonClass: 'ts-season--summer',
+      defaultSeasonLabel: 'Summer Platinum',
+      periods: [13, 14, 15, 16, 17, 18],
+    },
+    {
+      id: 'Q4',
+      title: 'Q4 · Autumn',
+      seasonClass: 'ts-season--autumn',
+      defaultSeasonLabel: 'Autumn',
+      periods: [19, 20, 21, 22, 23, 24],
+    },
+  ] as const;
+
   return (
     <div
       data-testid="screen-TS-01"
-      className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6"
+      className="dept-screen-wrapper space-y-5"
     >
       <CanonicalScreenHeader
         screenCode="TS-01"
-        screenTitle="4D Fractional Deed Inventory & Period Calendar (*Dönem Takvimi*) Matrix"
+        screenTitle="4D Fractional Deed Inventory & Period Calendar (Dönem Takvimi) Matrix"
         departmentNumber={15}
-        departmentName="Deeded Timeshare (*Devremülk*), Vacation Club Sales & Condominium / HOA (*Site Yönetimi*)"
-        competitorBenchmark="Riser / SPI *Timeshare Inventory*"
+        departmentName="Deeded Timeshare (Devremülk), Vacation Club Sales & Condominium / HOA (Site Yönetimi)"
+        competitorBenchmark="Riser / SPI Timeshare Inventory"
         formFactor="WORKSPACE"
         targetRoles="Sales Dir, Contract Officer, Owner Services"
-        operationalSummary="Visual Block -> Unit -> Annual Periods matrix, Annual Period Calendar (Dönem Takvimi) with KMK Art. 59 >= 15-day deed validation, Maintenance Weeks (Bakım Haftası), 53rd-week rules & staggered Fri/Sat/Sun changeover days, integer-fraction share validator (sum <= 1.0), and Tapu parcel/permit registry."
+        operationalSummary="Visual 24-period statutory KMK Art. 59 calendar matrix (15-day minimum periods), live deeded ownership allocation, RCI/Club deposits, and maintenance lock periods."
       />
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div className="p-4 bg-slate-800 rounded border border-slate-700">
-          <div className="text-xs text-slate-400 uppercase">KMK Art. 59 Compliance</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">VALIDATED</div>
-          <div className="text-xs text-slate-400 mt-1">&gt;= 15-day deed periods enforced</div>
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <div className="v2-kpi-card" style="background:var(--bg-surface);border:1px solid var(--border-hairline);border-radius:var(--radius-md);padding:14px;">
+          <div style="font-size:11px;font-weight:600;text-transform:uppercase;color:var(--text-muted);">Configured Periods</div>
+          <div className="tabular-nums" style="font-size:22px;font-weight:700;color:var(--text-primary);margin-top:4px;">
+            {configuredStatutoryCount} / 24
+          </div>
+          <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">KMK Art. 59 (&gt;= 15-day statutory)</div>
         </div>
-        <div className="p-4 bg-slate-800 rounded border border-slate-700">
-          <div className="text-xs text-slate-400 uppercase">Staggered Changeover</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">Fri / Sat / Sun</div>
-          <div className="text-xs text-slate-400 mt-1">Block-level turnover balancing</div>
+        <div className="v2-kpi-card" style="background:var(--bg-surface);border:1px solid var(--border-hairline);border-radius:var(--radius-md);padding:14px;">
+          <div style="font-size:11px;font-weight:600;text-transform:uppercase;color:var(--text-muted);">Active Deed Contracts</div>
+          <div className="tabular-nums" style="font-size:22px;font-weight:700;color:var(--accent-cypress);margin-top:4px;">
+            {activeContracts.length}
+          </div>
+          <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">Live deeds across {totalDeedableUnits} property units</div>
         </div>
-        <div className="p-4 bg-slate-800 rounded border border-slate-700">
-          <div className="text-xs text-slate-400 uppercase">53rd Week Maintenance</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">RESERVE WEEK</div>
-          <div className="text-xs text-slate-400 mt-1">Annual campus refurbishment</div>
+        <div className="v2-kpi-card" style="background:var(--bg-surface);border:1px solid var(--border-hairline);border-radius:var(--radius-md);padding:14px;">
+          <div style="font-size:11px;font-weight:600;text-transform:uppercase;color:var(--text-muted);">RCI / Club Deposits</div>
+          <div className="tabular-nums" style="font-size:22px;font-weight:700;color:var(--accent-bronze);margin-top:4px;">
+            {totalRciCount}
+          </div>
+          <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">Elected into exchange / points pool</div>
         </div>
-        <div className="p-4 bg-slate-800 rounded border border-slate-700">
-          <div className="text-xs text-slate-400 uppercase">Exact Arsa Payı</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">Per Deed</div>
-          <div className="text-xs text-emerald-400 mt-1">Integer-fraction sum = 1.00000</div>
+        <div className="v2-kpi-card" style="background:var(--bg-surface);border:1px solid var(--border-hairline);border-radius:var(--radius-md);padding:14px;">
+          <div style="font-size:11px;font-weight:600;text-transform:uppercase;color:var(--text-muted);">Maintenance Lock</div>
+          <div className="tabular-nums" style="font-size:22px;font-weight:700;color:var(--text-primary);margin-top:4px;">
+            {maintenanceCount}
+          </div>
+          <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">Bakım Haftası / HOA reserve periods</div>
         </div>
       </div>
 
-      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
-        <h3 className="text-sm font-semibold text-slate-200 uppercase">
-          Devremülk Period Calendar Matrix (Block A - Units 101 to 108)
-        </h3>
-        <table className="w-full text-xs text-left">
-          <thead className="text-slate-400 border-b border-slate-700">
-            <tr>
-              <th className="py-2">Period Code</th>
-              <th className="py-2">Calendar Dates (Annual)</th>
-              <th className="py-2">Season Tier</th>
-              <th className="py-2">Changeover Day</th>
-              <th className="py-2">Deed Share (Arsa Payı)</th>
-              <th className="py-2 text-right">Ownership Status</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-700/50">
-            <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">PER-A-01</td>
-              <td className="py-2">Jan 02 - Jan 17 (15 Days)</td>
-              <td className="py-2 text-slate-300 font-semibold">Thermal Winter (Gold)</td>
-              <td className="py-2">Friday Changeover</td>
-              <td className="py-2 font-mono">Per Deed</td>
-              <td className="py-2 text-right text-emerald-400 font-bold">DEEDED_REGISTERED</td>
-            </tr>
-            <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">PER-A-14</td>
-              <td className="py-2">Jul 16 - Jul 31 (15 Days)</td>
-              <td className="py-2 text-rose-400 font-semibold">Peak Summer (Red)</td>
-              <td className="py-2">Friday Changeover</td>
-              <td className="py-2 font-mono">Per Deed</td>
-              <td className="py-2 text-right text-emerald-400 font-bold">DEEDED_REGISTERED</td>
-            </tr>
-            <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">PER-A-53</td>
-              <td className="py-2">Dec 24 - Dec 31 (7 Days)</td>
-              <td className="py-2 text-amber-400 font-semibold">53rd Maintenance Week</td>
-              <td className="py-2">Friday Changeover</td>
-              <td className="py-2 font-mono">HOA Reserve</td>
-              <td className="py-2 text-right text-amber-400 font-bold">MAINTENANCE_LOCK</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      {/* Visual Annual 24-Period Devremülk Matrix (100% Live PostgreSQL) */}
+      <section className="ts-matrix-panel" data-testid="ts-01-annual-period-matrix" aria-label="24-Period Annual Devremülk Matrix">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
+          <div>
+            <h2 style="margin:0;font-size:15px;font-weight:600;color:var(--text-primary);">
+              Annual 24-Period Devremülk Matrix (KMK Art. 59 · 15-Day Periods)
+            </h2>
+            <p style="margin:3px 0 0;font-size:12px;color:var(--text-secondary);">
+              Hydrated from live period calendar master, timeshare deed contracts, and annual usage elections.
+            </p>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
+            <span className="atelier-pill atelier-pill--ready">Assigned</span>
+            <span className="atelier-pill atelier-pill--neutral">Available</span>
+            <span className="atelier-pill atelier-pill--bronze">RCI Deposited</span>
+            <span className="atelier-pill atelier-pill--warm">Maintenance Lock</span>
+          </div>
+        </div>
+
+        <div className="ts-quarter-grid">
+          {quarters.map((q) => (
+            <div key={q.id} className="ts-quarter-card" data-testid={`ts-quarter-${q.id}`}>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                <strong style="font-size:12.5px;color:var(--text-primary);">{q.title}</strong>
+                <span style="font-size:11px;color:var(--text-muted);">6 × 15-day periods</span>
+              </div>
+              <div className="ts-period-grid">
+                {q.periods.map((pNo) => {
+                  const cfg = periodByNo.get(pNo);
+                  const counts = contractsByPeriod.get(pNo) ?? { assigned: 0, rci: 0 };
+                  const isMaint = Boolean(
+                    cfg &&
+                      (Boolean(cfg['is_annual_bakim_period']) ||
+                        String(cfg['season_band'] ?? '').toUpperCase() === 'MAINTENANCE_LOCK'),
+                  );
+                  const startLbl = cfg ? formatShortPeriodDate(cfg['period_start_date']) : '';
+                  const endLbl = cfg ? formatShortPeriodDate(cfg['period_end_date']) : '';
+                  const nightsLbl = cfg ? `${Number(cfg['period_nights'] ?? 15)}n` : '15n';
+                  const seasonText = cfg && cfg['season_band']
+                    ? humanizeEnum(String(cfg['season_band']))
+                    : q.defaultSeasonLabel;
+                  const availableCount = totalDeedableUnits > 0
+                    ? Math.max(0, totalDeedableUnits - counts.assigned)
+                    : null;
+
+                  return (
+                    <div
+                      key={pNo}
+                      className={`ts-period-cell ${isMaint ? 'ts-season--maint' : q.seasonClass}`}
+                      data-testid={`ts-period-cell-${pNo}`}
+                    >
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+                        <span className="ref-code" style="font-size:12px;font-weight:700;color:var(--text-primary);">
+                          P{String(pNo).padStart(2, '0')}
+                        </span>
+                        <span style="font-size:10.5px;font-weight:600;color:var(--text-secondary);">
+                          {seasonText}
+                        </span>
+                      </div>
+                      <div style="font-size:11px;color:var(--text-muted);" className="tabular-nums">
+                        {startLbl && endLbl ? `${startLbl} – ${endLbl} · ${nightsLbl}` : 'Not configured in calendar'}
+                      </div>
+                      <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:2px;">
+                        <span
+                          className={`atelier-pill ${counts.assigned > 0 ? 'atelier-pill--ready' : 'atelier-pill--neutral'}`}
+                          style="font-size:10px;padding:1px 6px;"
+                        >
+                          Assigned: {counts.assigned}
+                        </span>
+                        <span
+                          className="atelier-pill atelier-pill--neutral"
+                          style="font-size:10px;padding:1px 6px;"
+                        >
+                          Avail: {availableCount !== null ? availableCount : '—'}
+                        </span>
+                        {counts.rci > 0 && (
+                          <span
+                            className="atelier-pill atelier-pill--bronze"
+                            style="font-size:10px;padding:1px 6px;"
+                          >
+                            RCI: {counts.rci}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {extraMaintPeriods.length > 0 && (
+          <div style="display:flex;flex-wrap:wrap;gap:8px;padding-top:4px;border-top:1px solid var(--border-hairline);">
+            {extraMaintPeriods.map((mp, idx) => {
+              const pNo = Number(mp['annual_period_no'] ?? 53);
+              const sLbl = formatShortPeriodDate(mp['period_start_date']);
+              const eLbl = formatShortPeriodDate(mp['period_end_date']);
+              return (
+                <div
+                  key={`maint-${pNo}-${idx}`}
+                  className="ts-period-cell ts-season--maint"
+                  style="min-width:220px;"
+                  data-testid={`ts-period-cell-${pNo}`}
+                >
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                    <span className="ref-code" style="font-size:12px;font-weight:700;color:var(--text-primary);">
+                      P{String(pNo).padStart(2, '0')} · Maintenance
+                    </span>
+                    <span className="atelier-pill atelier-pill--warm" style="font-size:10px;">Bakım Haftası</span>
+                  </div>
+                  <div style="font-size:11px;color:var(--text-secondary);">
+                    {sLbl && eLbl ? `${sLbl} – ${eLbl}` : 'Maintenance Reserve'}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
       <CanonicalScreenFooter departmentNumber={15} screenCode="TS-01" />
     </div>
   );
@@ -4730,7 +4923,7 @@ export function renderDept13To16Screen(
 
       // Dept 15: Deeded Timeshare (Devremülk), Vacation Club & HOA (Site Yönetimi) (14 screens)
       case 'TS-01':
-        baseVNode = <Ts01PeriodCalendarMatrixScreen />;
+        baseVNode = <Ts01PeriodCalendarMatrixScreen liveState={liveState} />;
         break;
       case 'TS-13':
         baseVNode = <Ts13OpcLeadTourDeskDrawer />;

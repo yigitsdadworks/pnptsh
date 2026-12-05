@@ -1575,6 +1575,87 @@ th {
   color: #ffffff;
 }
 
+.tape-res-bar.status-checked-out {
+  background: #475569;
+  border-color: rgba(28, 26, 23, 0.16);
+  border-left: 3px solid #94A3B8;
+  color: #ffffff;
+}
+
+.tape-bar-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tape-res-bar .res-resize-handle {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 10px;
+  line-height: 1.2;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tape-res-bar .res-resize-handle:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.slot-avail-dot {
+  display: none;
+}
+
+.tape-unassigned-ribbon {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  background: var(--status-warm-bg);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--accent-bronze);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+}
+
+.tape-unassigned-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.tape-unassigned-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.tape-unassigned-chip:hover {
+  border-color: var(--accent-bronze);
+  background: var(--bg-subtle);
+}
+
 /* ElektraWeb Room Rack Grid & Unit Cards — Clean 1px Navy Border (No Neon Top Stripes) */
 .section-toolbar {
   display: flex;
@@ -3764,15 +3845,15 @@ details.inspector-drawer[open] > summary {
 }
 
 .v2-status-pill--ok {
-  background: color-mix(in oklab, var(--v2-success) 14%, var(--v2-surface-1));
-  border-color: color-mix(in oklab, var(--v2-success) 42%, var(--v2-surface-1));
-  color: #a7f3d0;
+  background: var(--status-ready-bg);
+  border-color: var(--border-hairline);
+  color: var(--status-ready-text);
 }
 
 .v2-status-pill--warn {
-  background: color-mix(in oklab, var(--v2-warning) 14%, var(--v2-surface-1));
-  border-color: color-mix(in oklab, var(--v2-warning) 44%, var(--v2-surface-1));
-  color: #fde68a;
+  background: var(--status-warm-bg);
+  border-color: var(--border-hairline);
+  color: var(--status-warm-text);
 }
 
 .v2-hero-title {
@@ -6063,6 +6144,273 @@ main.portal-main-content [data-testid^="screen-"] > div > .bg-slate-900 {
 .tape-chart-container .v2-chip {
   white-space: nowrap !important;
   flex-shrink: 0 !important;
+}
+
+/* ============================================================================
+   SPA-01: THERMAL CABIN × HOUR (09:00–22:00) GANTT TIMELINE
+   ============================================================================ */
+.spa-gantt-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+
+.spa-gantt-grid {
+  min-width: 880px;
+  display: flex;
+  flex-direction: column;
+}
+
+.spa-gantt-header,
+.spa-gantt-row {
+  display: grid;
+  grid-template-columns: 190px minmax(690px, 1fr);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.spa-gantt-row:last-child {
+  border-bottom: none;
+}
+
+.spa-gantt-cabin-col {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border-hairline);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+}
+
+.spa-gantt-header .spa-gantt-cabin-col {
+  background: var(--bg-subtle);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.spa-gantt-hours-track {
+  display: grid;
+  grid-template-columns: repeat(13, minmax(0, 1fr));
+  background: var(--bg-subtle);
+}
+
+.spa-gantt-hour-cell {
+  padding: 8px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  border-right: 1px solid var(--border-hairline);
+  font-variant-numeric: tabular-nums;
+}
+
+.spa-gantt-hour-cell:last-child {
+  border-right: none;
+}
+
+.spa-gantt-lane {
+  position: relative;
+  min-height: 58px;
+  display: grid;
+  grid-template-columns: repeat(13, minmax(0, 1fr));
+  background: var(--bg-surface);
+}
+
+.spa-gantt-slot-bg {
+  border-right: 1px dashed var(--border-hairline);
+  min-height: 58px;
+}
+
+.spa-gantt-slot-bg:last-child {
+  border-right: none;
+}
+
+.spa-gantt-appt-block {
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  border-radius: 6px;
+  padding: 4px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  z-index: 1;
+  background: var(--accent-cypress);
+  color: var(--tx-on-primary);
+  border: 1px solid rgba(28, 26, 23, 0.14);
+}
+
+.spa-gantt-appt-block--warm {
+  background: var(--accent-bronze);
+  color: #ffffff;
+}
+
+.spa-gantt-appt-block--done {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+}
+
+.spa-gantt-buffer-block {
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  border-radius: 0 5px 5px 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  font-size: 10px;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  z-index: 1;
+}
+
+/* ============================================================================
+   TS-01: 24-PERIOD ANNUAL DEVREMÜLK MATRIX
+   ============================================================================ */
+.ts-matrix-panel {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ts-quarter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(265px, 1fr));
+  gap: 12px;
+}
+
+.ts-quarter-card {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ts-period-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ts-period-cell {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ts-season--winter { border-left-color: var(--accent-cypress); }
+.ts-season--spring { border-left-color: var(--status-ok); }
+.ts-season--summer { border-left-color: var(--accent-bronze); }
+.ts-season--autumn { border-left-color: var(--text-secondary); }
+.ts-season--maint  { border-left-color: var(--status-warn); background: var(--status-warm-bg); }
+
+/* ============================================================================
+   EXEC-01B: LIVE SVG EXECUTIVE TELEMETRY VISUALIZATIONS
+   ============================================================================ */
+.exec-viz-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 14px;
+  margin: 12px 0;
+}
+
+.exec-viz-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.exec-donut-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+
+.exec-legend-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex: 1;
+  min-width: 150px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.exec-legend-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.exec-legend-swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.exec-pulse-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 520px) {
+  .exec-pulse-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.exec-pulse-item {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
 }
 `;
 
