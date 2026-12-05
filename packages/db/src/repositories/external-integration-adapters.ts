@@ -727,18 +727,21 @@ export class ExternalIntegrationHubRepository {
     let storageBackend: 'CLOUD_BLOB' | 'LOCAL_FOLDER';
 
     if (blobToken) {
-      const putUrl = `${blobEndpoint}/${encodeURIComponent(objectKey)}`;
+      const accessMode = (process.env['BLOB_ACCESS_MODE'] || 'private').trim().toLowerCase();
+      const putUrl = `${blobEndpoint}/?pathname=${encodeURIComponent(objectKey)}`;
       const putRes = await fetch(putUrl, {
         method: 'PUT',
         headers: {
           authorization: `Bearer ${blobToken}`,
           'content-type': mime,
-          'x-api-version': '7',
+          'x-api-version': '12',
+          'x-vercel-blob-access': accessMode === 'public' ? 'public' : 'private',
         },
         body: new Uint8Array(buf),
       });
       if (!putRes.ok) {
-        throw new Error(`BLOB_UPLOAD_FAILED: HTTP ${putRes.status}`);
+        const errBody = await putRes.text().catch(() => '');
+        throw new Error(`BLOB_UPLOAD_FAILED: HTTP ${putRes.status}${errBody ? ` ${errBody.slice(0, 200)}` : ''}`);
       }
       const putJson = (await putRes.json().catch(() => ({}))) as { url?: string };
       storageUri = putJson.url || putUrl;
