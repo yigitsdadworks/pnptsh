@@ -66,7 +66,7 @@ import {
 import {
   getSharedPostgresPoolDriver,
   toDeterministicUuid,
-  FnbSpaRepository,
+  CanonicalFnbSpaRepository,
   ServiceTicketRepository,
   TimeshareHoaRepository,
   setReservationFolioRoutingRules,
@@ -7930,7 +7930,7 @@ export function createPanopteshPortalServer(
 
         if (pathname === '/api/superapp/book-thermal-bath') {
           try {
-            const spaRepo = new FnbSpaRepository(getSharedPostgresPoolDriver());
+            const spaRepo = new CanonicalFnbSpaRepository(getSharedPostgresPoolDriver());
             const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
             let guestProfileId = String(body['guestProfileId'] ?? '').trim();
             let cabinId = String(body['cabinId'] ?? '').trim();
