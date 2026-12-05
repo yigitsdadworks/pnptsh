@@ -176,6 +176,15 @@ export function buildForwardOnlyMigrationPlan() {
         ),
       ],
     },
+    {
+      migrationId: '019_sprint07_thermal_spa_25m_buffer_and_code325_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/019_sprint07_thermal_spa_25m_buffer_and_code325.sql'),
+          'utf8',
+        ),
+      ],
+    },
   ];
 
   return migrations.map((step) => {

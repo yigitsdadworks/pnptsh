@@ -19,7 +19,6 @@ import {
   PhysicalUnitNode,
   UnitStayDateStatus,
   computeCompletedMonthsAge,
-  validateFiveDimensionalSpaBooking,
   evaluateHealthTourism13lExemption,
   evaluateDevremulkCoolingOffAndSenet,
   evaluateWristbandSpend,
@@ -59,6 +58,7 @@ import {
   getDefaultStatefulResortDb as getStatefulResortDatabase,
 } from '../state/stateful-resort-database.js';
 import {
+  CanonicalFnbSpaRepository,
   CoreFolioAndNightAuditRepository,
   RmsRateCalendarRepository,
   OtaChannelManagerRepository,
@@ -67,6 +67,14 @@ import {
   toDeterministicUuid,
   isPgConnectivityError,
 } from '@panoptesh/db';
+
+let _fnbSpaRepo: CanonicalFnbSpaRepository | null = null;
+function getFnbSpaRepo(): CanonicalFnbSpaRepository {
+  if (!_fnbSpaRepo) {
+    _fnbSpaRepo = new CanonicalFnbSpaRepository(getSharedPostgresPoolDriver());
+  }
+  return _fnbSpaRepo;
+}
 
 let _coreFolioRepo: CoreFolioAndNightAuditRepository | null = null;
 function getCoreFolioRepo(): CoreFolioAndNightAuditRepository {
@@ -3639,192 +3647,203 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   },
 
   // ---------------------------------------------------------------------------
-  // 22. spaFiveDGrid (SPA-01)
+  // 22. spaFiveDGrid (SPA-01) — Real PostgreSQL 5D Scheduling, 25m Buffer & Code 325
   // ---------------------------------------------------------------------------
   spaFiveDGrid: {
-    getSpaAvailableSlots: (input, ctx) => {
-      const availableSlots: Array<Record<string, unknown>> = [];
+    getSpaAvailableSlots: async (input, ctx) => {
+      const rawTenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? '';
+      const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const tenantUuid = UUID_RE.test(rawTenantId)
+        ? rawTenantId
+        : toDeterministicUuid('tenant', rawTenantId || 'DEFAULT');
+
+      const startTs =
+        (input['startTime'] as string) ??
+        (input['startUtc'] as string) ??
+        new Date().toISOString();
+      const durationMinutes = Number(input['durationMinutes'] ?? 60);
+      const requiresThermalRefill = Boolean(input['requiresThermalRefill'] ?? false);
+      const requiredSkill = typeof input['requiredSkill'] === 'string' ? input['requiredSkill'] : null;
+      const genderPreference =
+        input['genderPreference'] === 'M' ||
+        input['genderPreference'] === 'F' ||
+        input['genderPreference'] === 'MALE' ||
+        input['genderPreference'] === 'FEMALE' ||
+        input['genderPreference'] === 'NO_PREFERENCE'
+          ? input['genderPreference']
+          : null;
+
+      const availability = await getFnbSpaRepo().getSpaAvailableSlots(tenantUuid, {
+        startTs,
+        durationMinutes,
+        requiresThermalRefill,
+        requiredSkill,
+        genderPreference,
+      });
 
       const domainResult = {
         facilityId: 'SPA-MAIN',
-        availableSlots,
+        startTs: availability.startTs,
+        endTs: availability.endTs,
+        effectiveBlockEndTs: availability.effectiveBlockEndTs,
+        availableCabins: availability.availableCabins,
+        availableTherapists: availability.availableTherapists,
+        availableSlots: availability.availableCabins.map((c) => ({
+          cabinId: c.cabin_id,
+          cabinCode: c.cabin_code,
+          startTs: availability.startTs,
+          endTs: availability.endTs,
+          effectiveBlockEndTs: availability.effectiveBlockEndTs,
+        })),
         gistNonOverlapGuaranteed: true,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        availableSlots,
+        availableSlots: domainResult.availableSlots,
+        availableCabinsCount: availability.availableCabins.length,
+        availableTherapistsCount: availability.availableTherapists.length,
         gistNonOverlapGuaranteed: true,
       });
     },
 
-    bookSpaTreatment: (input, ctx) => {
-      const bookingId = (input['bookingId'] as string) ?? 'SPA-BKG-001';
-      const roomId = (input['roomId'] as string) ?? (input['treatmentRoomId'] as string) ?? 'CABIN-02';
-      const therapistIds = Array.isArray(input['therapistIds'])
-        ? (input['therapistIds'] as string[])
-        : input['therapistId']
-          ? [String(input['therapistId'])]
-          : ['TH-EMRE'];
-      const rawStartStr = (input['startTime'] as string) ?? (input['startUtc'] as string) ?? `${new Date().toISOString().slice(0, 10)}T15:00:00.000Z`;
-      const startTime = new Date(rawStartStr);
-      const durationMinutes = Number(input['durationMinutes'] ?? 50);
-      const turnaroundMinutes = Number(input['turnaroundMinutes'] ?? 15);
-      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'default-tenant';
+    bookSpaTreatment: async (input, ctx) => {
+      const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const rawTenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? '';
+      const tenantUuid = UUID_RE.test(rawTenantId)
+        ? rawTenantId
+        : toDeterministicUuid('tenant', rawTenantId || 'DEFAULT');
 
-      const db = getStatefulResortDatabase(tenantId);
-      const synchronizer = getTenantRouterState(tenantId);
-      const syncState = synchronizer as unknown as Record<string, unknown>;
+      const cabinId = String(input['cabinId'] ?? input['roomId'] ?? input['treatmentRoomId'] ?? '');
+      const guestProfileId = String(input['guestProfileId'] ?? input['profileId'] ?? '');
+      const therapistUserId =
+        typeof input['therapistUserId'] === 'string'
+          ? input['therapistUserId']
+          : typeof input['therapistId'] === 'string'
+            ? input['therapistId']
+            : Array.isArray(input['therapistIds']) && typeof input['therapistIds'][0] === 'string'
+              ? (input['therapistIds'][0] as string)
+              : null;
 
-      const hasExplicitBookingTimeOrCheck =
-        input['startTime'] !== undefined ||
-        input['startUtc'] !== undefined ||
-        input['enforceConflictCheck'] === true ||
-        Array.isArray(input['existingBookings']) ||
-        (input['bookingId'] !== undefined && input['bookingId'] !== 'SPA-BKG-001');
+      const startTimeStr =
+        (input['appointmentStartTs'] as string) ??
+        (input['startTime'] as string) ??
+        (input['startUtc'] as string);
 
-      const existingBookings: Array<{
-        bookingId: string;
-        roomId: string;
-        therapistIds: readonly string[];
-        equipmentIds?: readonly string[];
-        tubId?: string;
-        sessionInterval: { start: Date; end: Date };
-        turnaroundInterval: { start: Date; end: Date };
-      }> = [];
-
-      if (Array.isArray(input['existingBookings'])) {
-        for (const eb of input['existingBookings'] as Array<Record<string, unknown>>) {
-          const ebStart = new Date(String(eb['startTime'] ?? eb['startUtc'] ?? eb['slotStartIso'] ?? rawStartStr));
-          const ebEnd = eb['endTime'] || eb['endUtc'] || eb['slotEndIso']
-            ? new Date(String(eb['endTime'] ?? eb['endUtc'] ?? eb['slotEndIso']))
-            : new Date(ebStart.getTime() + 50 * 60_000);
-          const ebTurnEnd = new Date(ebEnd.getTime() + 15 * 60_000);
-          existingBookings.push({
-            bookingId: String(eb['bookingId'] ?? eb['appointmentId'] ?? 'SPA-EXIST-01'),
-            roomId: String(eb['roomId'] ?? eb['treatmentRoomId'] ?? roomId),
-            therapistIds: Array.isArray(eb['therapistIds'])
-              ? (eb['therapistIds'] as string[])
-              : [String(eb['therapistId'] ?? therapistIds[0] ?? 'TH-EMRE')],
-            sessionInterval: { start: ebStart, end: ebEnd },
-            turnaroundInterval: { start: ebEnd, end: ebTurnEnd },
-          });
-        }
-      }
-
-      if (hasExplicitBookingTimeOrCheck) {
-        for (const apt of db.spaAppointments.values()) {
-          if (apt.appointmentId === bookingId) continue;
-          const aptRaw = apt as unknown as Record<string, unknown>;
-          if (!aptRaw['explicitlyBooked'] && input['enforceConflictCheck'] !== true) continue;
-          const aptStart = new Date(apt.slotStartIso);
-          const aptEnd = new Date(apt.slotEndIso);
-          const aptTurnEnd = new Date(aptEnd.getTime() + turnaroundMinutes * 60_000);
-          existingBookings.push({
-            bookingId: apt.appointmentId,
-            roomId: apt.roomId,
-            therapistIds: [apt.therapistId],
-            equipmentIds: apt.equipmentId ? [apt.equipmentId] : [],
-            sessionInterval: { start: aptStart, end: aptEnd },
-            turnaroundInterval: { start: aptEnd, end: aptTurnEnd },
-          });
-        }
-      }
-
-      const therapistRosters: Array<Record<string, unknown>> = [];
-
-      for (const tid of therapistIds) {
-        if (!therapistRosters.some((t) => t.therapistId === tid)) {
-          therapistRosters.push({
-            therapistId: tid,
-            gender: ((input['therapistGender'] as 'MALE' | 'FEMALE') ?? 'MALE'),
-            certifiedSkills: Array.isArray(input['therapistSkills'])
-              ? (input['therapistSkills'] as string[])
-              : ['BALI_MASSAGE', 'MEDICAL_THERMAL_MASSAGE'],
-            currentDailyFatigueCredits: Number(input['currentDailyFatigueCredits'] ?? 20),
-            maxDailyFatigueCredits: Number(input['maxDailyFatigueCredits'] ?? 100),
-          });
-        }
-      }
-
-      const validation = validateFiveDimensionalSpaBooking(
-        {
-          bookingId,
-          roomId,
-          therapistIds,
-          startTime,
-          durationMinutes,
-          turnaroundMinutes,
-          ...(Array.isArray(input['equipmentIds']) ? { equipmentIds: input['equipmentIds'] as string[] } : {}),
-          ...(typeof input['tubId'] === 'string' ? { tubId: input['tubId'] } : {}),
-          ...(input['guestGender'] === 'MALE' || input['guestGender'] === 'FEMALE'
-            ? { guestGender: input['guestGender'] }
+      // Optional KDVK Art. 13/l (Code 325) evaluation wired through @panoptesh/domain
+      let healthTourism13lContext: NonNullable<Parameters<CanonicalFnbSpaRepository['bookSpaAppointmentAtomic']>[1]['healthTourism13lContext']> | null = null;
+      const raw13l = (input['healthTourism13l'] as Record<string, unknown> | undefined) ?? null;
+      if (raw13l) {
+        const matrahMoney = safeMoney(raw13l['invoiceGrossMatrah'] ?? input['grossAmountTry'] ?? '0.00');
+        const evalRes = evaluateHealthTourism13lExemption({
+          dossierId: String(raw13l['dossierId'] ?? randomUUID()),
+          guestId: guestProfileId,
+          citizenship: String(raw13l['citizenship'] ?? 'TR'),
+          hasTurkishCitizenshipOrMaviKart: Boolean(raw13l['hasTurkishCitizenshipOrMaviKart'] ?? false),
+          hasYknResidencyPermit: Boolean(raw13l['hasYknResidencyPermit'] ?? false),
+          daysInTurkeyLast12Months: Number(raw13l['daysInTurkeyLast12Months'] ?? 365),
+          ...(typeof raw13l['foreignPassportNumber'] === 'string'
+            ? { foreignPassportNumber: raw13l['foreignPassportNumber'] }
             : {}),
-          ...(input['genderPreference'] === 'MALE' ||
-          input['genderPreference'] === 'FEMALE' ||
-          input['genderPreference'] === 'NO_PREFERENCE'
-            ? { genderPreference: input['genderPreference'] }
+          hasPassportBioScan: Boolean(raw13l['hasPassportBioScan'] ?? false),
+          hasEntryStampOrETicket: Boolean(raw13l['hasEntryStampOrETicket'] ?? false),
+          isMinistryLicensedPremises: Boolean(raw13l['isMinistryLicensedPremises'] ?? false),
+          sellerVknId: String(raw13l['sellerVknId'] ?? ''),
+          clinicVknId: String(raw13l['clinicVknId'] ?? ''),
+          serviceClassification:
+            raw13l['serviceClassification'] === 'MEDICAL_FTR_CURE' ? 'MEDICAL_FTR_CURE' : 'AESTHETIC_WELLNESS',
+          ...(typeof raw13l['ftrDoctorPrescriptionId'] === 'string'
+            ? { ftrDoctorPrescriptionId: raw13l['ftrDoctorPrescriptionId'] }
             : {}),
-          ...(typeof input['requiredSkill'] === 'string' ? { requiredSkill: input['requiredSkill'] } : {}),
-        },
-        existingBookings,
-        therapistRosters,
-      );
+          hasSignedClinicalCureLogs: Boolean(raw13l['hasSignedClinicalCureLogs'] ?? false),
+          hasFxPaymentProof: Boolean(raw13l['hasFxPaymentProof'] ?? false),
+          folioWindowNumber: Number(raw13l['folioWindowNumber'] ?? 3),
+          hasAccommodationOrFnbItemsInWindow: Boolean(raw13l['hasAccommodationOrFnbItemsInWindow'] ?? false),
+          hasMedicalDirectorSignOff: Boolean(raw13l['hasMedicalDirectorSignOff'] ?? false),
+          hasIncomeAuditorSignOff: Boolean(raw13l['hasIncomeAuditorSignOff'] ?? false),
+          invoiceGrossMatrah: matrahMoney,
+        });
 
-      const zoneGenderPolicy = ((input['zoneGenderPolicy'] as string) ?? 'MIXED_FAMILY').toUpperCase();
-      const guestGender = ((input['guestGender'] as string) ?? '').toUpperCase();
-      const zoneGenderConflict =
-        (zoneGenderPolicy === 'LADIES_ONLY_HOURS' && guestGender === 'MALE') ||
-        (zoneGenderPolicy === 'MEN_ONLY_HOURS' && guestGender === 'FEMALE');
-
-      const isValid = validation.valid && !zoneGenderConflict;
-      const errors = zoneGenderConflict
-        ? [...validation.errors, `Gender-Zone Segregation Conflict: ${guestGender} guest cannot book during ${zoneGenderPolicy}`]
-        : [...validation.errors];
-      const conflictDimension = zoneGenderConflict ? 'GENDER_MISMATCH' : validation.conflictDimension;
-
-      if (isValid && hasExplicitBookingTimeOrCheck) {
-        const endIso = new Date(startTime.getTime() + durationMinutes * 60_000).toISOString();
-        const aptRecord = {
-          appointmentId: bookingId,
-          guestName: String(input['guestName'] ?? 'Spa Guest'),
-          treatmentCode: String(input['treatmentCode'] ?? input['requiredSkill'] ?? 'TRT-THERMAL-MUD'),
-          therapistId: therapistIds[0] ?? 'TH-EMRE',
-          roomId,
-          equipmentId: String(
-            (Array.isArray(input['equipmentIds']) && input['equipmentIds'][0]) ??
-              input['equipmentId'] ??
-              'EQ-MUD-01',
-          ),
-          slotStartIso: startTime.toISOString(),
-          slotEndIso: endIso,
-          status: 'BOOKED' as const,
-          explicitlyBooked: true,
+        healthTourism13lContext = {
+          dossierId: typeof raw13l['dossierId'] === 'string' ? raw13l['dossierId'] : null,
+          ...(typeof raw13l['clinicVknId'] === 'string' ? { clinicVknId: raw13l['clinicVknId'] } : {}),
+          folioWindowNumber: Number(raw13l['folioWindowNumber'] ?? 3),
+          preEvaluatedExemption: {
+            isExempt: evalRes.isExempt,
+            status: evalRes.status,
+            effectiveKdvRateDecimal: evalRes.effectiveKdvRateDecimal.toString(),
+            missingRequirements: evalRes.missingRequirements,
+            ...(evalRes.ublTrExemptionReasonCode !== undefined
+              ? { ublTrExemptionReasonCode: evalRes.ublTrExemptionReasonCode }
+              : {}),
+            ...(evalRes.ublTrExemptionReasonText !== undefined
+              ? { ublTrExemptionReasonText: evalRes.ublTrExemptionReasonText }
+              : {}),
+          },
         };
-        db.spaAppointments.set(bookingId, aptRecord as any);
-        const liveSpaApts = (syncState['liveSpaAppointments'] as Array<Record<string, unknown>> | undefined) ?? [];
-        liveSpaApts.push(aptRecord);
-        syncState['liveSpaAppointments'] = liveSpaApts;
       }
+
+      const booked = await getFnbSpaRepo().bookSpaAppointmentAtomic(tenantUuid, {
+        ...(typeof input['bookingId'] === 'string' && UUID_RE.test(input['bookingId'])
+          ? { spaBookingId: input['bookingId'] }
+          : {}),
+        guestProfileId,
+        cabinId,
+        serviceId: typeof input['serviceId'] === 'string' ? input['serviceId'] : null,
+        therapistUserId,
+        appointmentStartTs: startTimeStr,
+        ...(input['durationMinutes'] !== undefined ? { durationMinutes: Number(input['durationMinutes']) } : {}),
+        ...(input['requiresThermalRefill'] !== undefined
+          ? { requiresThermalRefill: Boolean(input['requiresThermalRefill']) }
+          : {}),
+        ...(input['requiresMedicalClearance'] !== undefined
+          ? { requiresMedicalClearance: Boolean(input['requiresMedicalClearance']) }
+          : {}),
+        ...(typeof input['requiredSkill'] === 'string' ? { requiredSkill: input['requiredSkill'] } : {}),
+        ...(input['genderPreference'] === 'M' ||
+        input['genderPreference'] === 'F' ||
+        input['genderPreference'] === 'MALE' ||
+        input['genderPreference'] === 'FEMALE' ||
+        input['genderPreference'] === 'NO_PREFERENCE'
+          ? { genderPreference: input['genderPreference'] }
+          : {}),
+        ...(input['fatiguePointsScore'] !== undefined
+          ? { fatiguePointsScore: Number(input['fatiguePointsScore']) }
+          : {}),
+        ...(typeof input['reservationId'] === 'string' ? { reservationId: input['reservationId'] } : {}),
+        ...(input['folioWindowNumber'] !== undefined
+          ? { folioWindowNumber: Number(input['folioWindowNumber']) }
+          : {}),
+        ...(input['postToFolio'] !== undefined ? { postToFolio: Boolean(input['postToFolio']) } : {}),
+        ...(input['grossAmountTry'] !== undefined ? { grossAmountTry: String(input['grossAmountTry']) } : {}),
+        healthTourism13lContext,
+        ...(typeof input['description'] === 'string' ? { description: input['description'] } : {}),
+        ...(typeof input['referenceNo'] === 'string' ? { referenceNo: input['referenceNo'] } : {}),
+      });
 
       const domainResult = {
-        bookingId,
-        roomId,
-        therapistIds,
-        valid: isValid,
-        conflictDetected: !isValid,
-        conflictDimension,
-        errors,
-        sessionInterval: validation.sessionInterval,
-        turnaroundInterval: validation.turnaroundInterval,
-        fiveDGiSTConfirmed: isValid,
+        bookingId: booked.booking.spa_booking_id,
+        cabinId: booked.booking.cabin_id,
+        therapistUserId: booked.booking.therapist_user_id,
+        appointmentStartTs: booked.booking.appointment_start_ts,
+        appointmentEndTs: booked.booking.appointment_end_ts,
+        effectiveBlockEndTs: booked.booking.effective_block_end_ts,
+        requiresThermalRefill: booked.booking.requires_thermal_refill,
+        bookingStatus: booked.booking.booking_status,
+        isCode325Exempt: booked.booking.is_code_325_exempt,
+        kdvExemptionCode: booked.booking.kdv_exemption_code,
+        therapistValidation: booked.therapistValidation,
+        folioPosting: booked.folioPosting,
+        valid: true,
+        conflictDetected: false,
+        fiveDGiSTConfirmed: true,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        bookingId,
-        valid: isValid,
-        conflictDetected: !isValid,
-        conflictDimension,
-        status: isValid ? 'BOOKED_CONFIRMED' : 'SPA_5D_CONFLICT_REJECTED',
+        bookingId: booked.booking.spa_booking_id,
+        valid: true,
+        conflictDetected: false,
+        status: 'BOOKED_CONFIRMED',
+        isCode325Exempt: booked.booking.is_code_325_exempt,
       });
     },
   },

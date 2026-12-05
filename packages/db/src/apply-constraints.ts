@@ -188,6 +188,41 @@ $$;`);
     FOR EACH ROW EXECUTE FUNCTION enforce_ai_action_proposal_finality();`);
 
   // 7. GiST Non-Overlapping Exclusion Constraints (with Partial Status WHERE Clauses)
+  // Sprint 07: Maintain mandatory 25-minute thermal sanitization & refill buffer on spa_appointment_booking
+  statements.push(`ALTER TABLE spa_appointment_booking
+    ADD COLUMN IF NOT EXISTS effective_block_end_ts timestamp(6) with time zone;`);
+
+  statements.push(`UPDATE spa_appointment_booking
+    SET effective_block_end_ts = appointment_end_ts + CASE WHEN COALESCE(requires_thermal_refill, false) THEN interval '25 minutes' ELSE interval '0 minutes' END
+    WHERE effective_block_end_ts IS NULL;`);
+
+  statements.push(`ALTER TABLE spa_appointment_booking
+    ALTER COLUMN effective_block_end_ts SET NOT NULL;`);
+
+  statements.push(`CREATE OR REPLACE FUNCTION public.sync_spa_booking_effective_block_end_ts()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.appointment_end_ts <= NEW.appointment_start_ts THEN
+        RAISE EXCEPTION 'SPA_INVALID_TIME_RANGE: appointment_end_ts (%) must be strictly after appointment_start_ts (%)',
+            NEW.appointment_end_ts, NEW.appointment_start_ts
+            USING ERRCODE = '22007';
+    END IF;
+    NEW.effective_block_end_ts := NEW.appointment_end_ts + (
+        CASE WHEN COALESCE(NEW.requires_thermal_refill, false) THEN interval '25 minutes' ELSE interval '0 minutes' END
+    );
+    IF NEW.appointment_date IS NULL THEN
+        NEW.appointment_date := (NEW.appointment_start_ts AT TIME ZONE 'UTC')::date;
+    END IF;
+    RETURN NEW;
+END;
+$$;`);
+
+  statements.push(`DROP TRIGGER IF EXISTS trg_spa_booking_effective_block_end_ts ON spa_appointment_booking;`);
+  statements.push(`CREATE TRIGGER trg_spa_booking_effective_block_end_ts
+    BEFORE INSERT OR UPDATE OF appointment_start_ts, appointment_end_ts, requires_thermal_refill
+    ON spa_appointment_booking
+    FOR EACH ROW EXECUTE FUNCTION public.sync_spa_booking_effective_block_end_ts();`);
+
   statements.push(`ALTER TABLE spa_appointment_booking
     DROP CONSTRAINT IF EXISTS spa_appointment_therapist_excl,
     ADD CONSTRAINT spa_appointment_therapist_excl
@@ -195,7 +230,7 @@ $$;`);
         tenant_id WITH =,
         therapist_user_id WITH =,
         tstzrange(appointment_start_ts, appointment_end_ts, '[)') WITH &&
-    ) WHERE (booking_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW'));`);
+    ) WHERE (therapist_user_id IS NOT NULL AND booking_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW'));`);
 
   statements.push(`ALTER TABLE spa_appointment_booking
     DROP CONSTRAINT IF EXISTS spa_appointment_cabin_excl,
@@ -203,7 +238,7 @@ $$;`);
     EXCLUDE USING gist (
         tenant_id WITH =,
         cabin_id WITH =,
-        tstzrange(appointment_start_ts, appointment_end_ts, '[)') WITH &&
+        tstzrange(appointment_start_ts, effective_block_end_ts, '[)') WITH &&
     ) WHERE (booking_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW'));`);
 
   statements.push(`ALTER TABLE spa_booking_therapist_lock

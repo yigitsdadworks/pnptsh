@@ -5,6 +5,7 @@
  */
 
 import crypto from 'node:crypto';
+import { Decimal, Money } from '@panoptesh/kernel';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 
@@ -458,4 +459,1397 @@ export class CanonicalFnbSpaRepository {
       return res.rows;
     });
   }
+
+  // ===========================================================================
+  // Sprint 07: Thermal Spa 5D Scheduling, 25-Min Buffer, Real PG Therapist
+  //            Roster/Fatigue/Commissions, Medical Contraindication Gate &
+  //            KDVK Art. 13/l (Code 325) Stay Folio Posting
+  // ===========================================================================
+
+  public async signSpaHealthIntakeClearance(
+    tenantId: string,
+    input: SignSpaHealthIntakeInput,
+  ): Promise<SpaHealthIntakeRow> {
+    if (!UUID_REGEX.test(input.guestProfileId)) {
+      throw createSpaDomainError('INVALID_GUEST_PROFILE_ID', 'guestProfileId must be a valid UUID', 400);
+    }
+    const intakeId = input.intakeId ?? crypto.randomUUID();
+    return this.driver.withTenantTransaction(tenantId, async (client) => {
+      let guestName = input.guestName?.trim() || '';
+      if (!guestName) {
+        const profRes = await client.query<{ full_name: string }>(
+          `SELECT TRIM(COALESCE(first_name, '') || ' ' || COALESCE(last_name, '')) AS full_name
+             FROM public.golden_profile
+            WHERE tenant_id = $1::uuid AND profile_id = $2::uuid
+            LIMIT 1`,
+          [tenantId, input.guestProfileId],
+        );
+        guestName = profRes.rows[0]?.full_name || 'Guest';
+      }
+
+      const contraindicationFlags = (input.contraindicationFlags ?? 'NONE').trim() || 'NONE';
+      const clearanceStatus = (input.thermalClearanceStatus ?? 'CLEARED').trim().toUpperCase();
+      const kvkkSigned = input.kvkkSigned ?? true;
+      const physicianClearedBy =
+        input.physicianClearedBy && UUID_REGEX.test(input.physicianClearedBy)
+          ? input.physicianClearedBy
+          : null;
+
+      const res = await client.query<SpaHealthIntakeRow>(
+        `INSERT INTO public.spa_health_intake_form (
+           intake_id, tenant_id, guest_profile_id, guest_name, unit_number,
+           contraindication_flags, thermal_clearance_status, kvkk_signed,
+           physician_cleared_by, physician_cleared_at, signed_at
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4, $5,
+           $6, $7, $8,
+           $9::uuid, CASE WHEN $9::uuid IS NOT NULL THEN NOW() ELSE NULL END, NOW()
+         )
+         RETURNING intake_id::text, tenant_id::text, guest_profile_id::text, guest_name,
+                   unit_number, contraindication_flags, thermal_clearance_status,
+                   kvkk_signed, physician_cleared_by::text, physician_cleared_at::text, signed_at::text`,
+        [
+          intakeId,
+          tenantId,
+          input.guestProfileId,
+          guestName,
+          input.unitNumber ?? null,
+          contraindicationFlags,
+          clearanceStatus,
+          kvkkSigned,
+          physicianClearedBy,
+        ],
+      );
+      const row = res.rows[0];
+      if (!row) {
+        throw new Error(`Failed to persist spa_health_intake_form ${intakeId}`);
+      }
+      return row;
+    });
+  }
+
+  public async bookSpaAppointmentAtomic(
+    tenantId: string,
+    input: BookSpaAppointmentInput,
+  ): Promise<BookSpaAppointmentResult> {
+    if (!UUID_REGEX.test(input.guestProfileId)) {
+      throw createSpaDomainError('INVALID_GUEST_PROFILE_ID', 'guestProfileId must be a valid UUID', 400);
+    }
+    if (!UUID_REGEX.test(input.cabinId)) {
+      throw createSpaDomainError('INVALID_CABIN_ID', 'cabinId must be a valid UUID', 400);
+    }
+    if (input.therapistUserId && !UUID_REGEX.test(input.therapistUserId)) {
+      throw createSpaDomainError('INVALID_THERAPIST_ID', 'therapistUserId must be a valid UUID', 400);
+    }
+
+    const startTs = input.appointmentStartTs instanceof Date
+      ? input.appointmentStartTs
+      : new Date(input.appointmentStartTs);
+    if (!Number.isFinite(startTs.getTime())) {
+      throw createSpaDomainError('INVALID_APPOINTMENT_START_TS', 'appointmentStartTs must be a valid timestamp', 400);
+    }
+
+    const spaBookingId = input.spaBookingId && UUID_REGEX.test(input.spaBookingId)
+      ? input.spaBookingId
+      : crypto.randomUUID();
+
+    return this.driver.withTenantTransaction(tenantId, async (client) => {
+      // 1. Verify Cabin exists & is operational
+      const cabinRes = await client.query<{
+        cabin_id: string;
+        cabin_code: string;
+        seller_vkn_id: string | null;
+        is_private_family_bath: boolean;
+        aile_banyosu_state: string;
+      }>(
+        `SELECT cabin_id::text, cabin_code, seller_vkn_id::text, is_private_family_bath, aile_banyosu_state
+           FROM public.spa_cabin_resource
+          WHERE tenant_id = $1::uuid AND cabin_id = $2::uuid
+          LIMIT 1`,
+        [tenantId, input.cabinId],
+      );
+      const cabin = cabinRes.rows[0];
+      if (!cabin) {
+        throw createSpaDomainError('SPA_CABIN_NOT_FOUND', `Spa cabin ${input.cabinId} not found`, 404);
+      }
+      if (cabin.aile_banyosu_state === 'OUT_OF_ORDER' || cabin.aile_banyosu_state === 'MAINTENANCE') {
+        throw createSpaDomainError(
+          'SPA_CABIN_UNAVAILABLE',
+          `Spa cabin ${cabin.cabin_code} is currently ${cabin.aile_banyosu_state}`,
+          422,
+        );
+      }
+
+      // 2. Load Service definition from PG if serviceId provided
+      interface SpaServiceMenuQueryRow {
+        service_id: string;
+        service_code: string;
+        service_name_tr: string;
+        duration_minutes: number;
+        turnaround_buffer_mins: number;
+        required_modality_tag: string | null;
+        requires_thermal_refill: boolean;
+        requires_medical_clearance: boolean;
+        service_classification: string;
+        fatigue_points_score: string;
+        sale_price_try: string;
+      }
+      let serviceRow: SpaServiceMenuQueryRow | null = null;
+
+      if (input.serviceId && UUID_REGEX.test(input.serviceId)) {
+        const svcRes = await client.query<SpaServiceMenuQueryRow>(
+          `SELECT service_id::text, service_code, service_name_tr, duration_minutes,
+                  turnaround_buffer_mins, required_modality_tag, requires_thermal_refill,
+                  requires_medical_clearance, service_classification,
+                  fatigue_points_score::text, sale_price_try::text
+             FROM public.spa_service_menu_item
+            WHERE tenant_id = $1::uuid AND service_id = $2::uuid
+            LIMIT 1`,
+          [tenantId, input.serviceId],
+        );
+        serviceRow = svcRes.rows[0] ?? null;
+      }
+
+      const durationMinutes = Number(input.durationMinutes ?? serviceRow?.duration_minutes ?? 60);
+      if (!Number.isFinite(durationMinutes) || durationMinutes <= 0) {
+        throw createSpaDomainError('INVALID_DURATION_MINUTES', 'durationMinutes must be > 0', 400);
+      }
+
+      const requiresThermalRefill = Boolean(
+        input.requiresThermalRefill ?? serviceRow?.requires_thermal_refill ?? cabin.is_private_family_bath,
+      );
+      const bufferMinutes = requiresThermalRefill ? 25 : 0;
+      const endTs = new Date(startTs.getTime() + durationMinutes * 60_000);
+      const effectiveBlockEndTs = new Date(endTs.getTime() + bufferMinutes * 60_000);
+      const appointmentDate = startTs.toISOString().slice(0, 10);
+
+      const requiresMedicalClearance = Boolean(
+        input.requiresMedicalClearance ??
+          serviceRow?.requires_medical_clearance ??
+          (serviceRow?.service_classification === 'MEDICAL_FTR_CURE'),
+      );
+      const requiredSkill = (input.requiredSkill ?? serviceRow?.required_modality_tag ?? null)?.trim() || null;
+      const sessionFatiguePoints = Number(input.fatiguePointsScore ?? serviceRow?.fatigue_points_score ?? 2);
+
+      // 3. Real PG Therapist Roster, Shift, Skill, Gender Preference & Daily Fatigue Verification
+      let therapistSummary: BookSpaAppointmentResult['therapistValidation'] = null;
+      if (input.therapistUserId) {
+        const thRes = await client.query<{
+          therapist_user_id: string;
+          therapist_gender: string;
+          certified_modalities: string[];
+          daily_fatigue_cap_pts: string;
+          commission_rate_pct: string;
+          shift_start_time: string;
+          shift_end_time: string;
+          is_active: boolean;
+          staff_is_active: boolean | null;
+        }>(
+          `SELECT r.therapist_user_id::text,
+                  TRIM(r.therapist_gender) AS therapist_gender,
+                  r.certified_modalities,
+                  r.daily_fatigue_cap_pts::text,
+                  r.commission_rate_pct::text,
+                  r.shift_start_time::text,
+                  r.shift_end_time::text,
+                  r.is_active,
+                  u.is_active AS staff_is_active
+             FROM public.spa_therapist_roster r
+             LEFT JOIN public.iam_staff_user u
+               ON u.user_id = r.therapist_user_id
+              AND u.tenant_id = r.tenant_id
+            WHERE r.tenant_id = $1::uuid
+              AND r.therapist_user_id = $2::uuid
+            LIMIT 1`,
+          [tenantId, input.therapistUserId],
+        );
+        const roster = thRes.rows[0];
+        if (!roster || !roster.is_active || roster.staff_is_active === false) {
+          throw createSpaDomainError(
+            'THERAPIST_NOT_FOUND',
+            `Active therapist ${input.therapistUserId} not found in spa_therapist_roster`,
+            422,
+          );
+        }
+
+        // Shift window check (compare HH:MM:SS in UTC against shift_start_time..shift_end_time)
+        const startHms = startTs.toISOString().slice(11, 19);
+        const endHms = endTs.toISOString().slice(11, 19);
+        const shiftStart = roster.shift_start_time.slice(0, 8);
+        const shiftEnd = roster.shift_end_time.slice(0, 8);
+        if (startHms < shiftStart || endHms > shiftEnd) {
+          throw createSpaDomainError(
+            'THERAPIST_OFF_SHIFT',
+            `Therapist ${input.therapistUserId} shift is ${shiftStart}-${shiftEnd}; requested ${startHms}-${endHms}`,
+            422,
+          );
+        }
+
+        // Skill / modality certification check
+        if (requiredSkill) {
+          const normalizedSkills = (roster.certified_modalities ?? []).map((s) => s.toUpperCase());
+          if (!normalizedSkills.includes(requiredSkill.toUpperCase())) {
+            throw createSpaDomainError(
+              'THERAPIST_SKILL_MISMATCH',
+              `Therapist ${input.therapistUserId} lacks required certification '${requiredSkill}' (has: ${normalizedSkills.join(', ') || 'NONE'})`,
+              422,
+            );
+          }
+        }
+
+        // Gender preference check
+        if (input.genderPreference && input.genderPreference !== 'NO_PREFERENCE') {
+          const wantGender = normalizeGenderCode(input.genderPreference);
+          const actualGender = normalizeGenderCode(roster.therapist_gender);
+          if (wantGender && actualGender && wantGender !== actualGender) {
+            throw createSpaDomainError(
+              'THERAPIST_GENDER_MISMATCH',
+              `Guest requested ${wantGender} therapist, but therapist ${input.therapistUserId} is ${actualGender}`,
+              422,
+            );
+          }
+        }
+
+        // Real PG daily fatigue credits computation
+        const fatigueRes = await client.query<{ used_pts: string }>(
+          `SELECT COALESCE(SUM(fatigue_points_score), 0)::numeric(8,2)::text AS used_pts
+             FROM public.spa_appointment_booking
+            WHERE tenant_id = $1::uuid
+              AND therapist_user_id = $2::uuid
+              AND appointment_date = $3::date
+              AND booking_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW')`,
+          [tenantId, input.therapistUserId, appointmentDate],
+        );
+        const currentDailyFatigue = Number(fatigueRes.rows[0]?.used_pts ?? '0');
+        const maxDailyFatigue = Number(roster.daily_fatigue_cap_pts);
+        if (currentDailyFatigue + sessionFatiguePoints > maxDailyFatigue) {
+          throw createSpaDomainError(
+            'THERAPIST_FATIGUE_LIMIT_EXCEEDED',
+            `Therapist ${input.therapistUserId} fatigue limit exceeded: ${currentDailyFatigue} + ${sessionFatiguePoints} > ${maxDailyFatigue}`,
+            422,
+          );
+        }
+
+        therapistSummary = {
+          therapistUserId: roster.therapist_user_id,
+          therapistGender: roster.therapist_gender,
+          certifiedModalities: roster.certified_modalities ?? [],
+          currentDailyFatiguePoints: currentDailyFatigue,
+          sessionFatiguePoints,
+          maxDailyFatiguePoints: maxDailyFatigue,
+          commissionRatePct: Number(roster.commission_rate_pct),
+        };
+      }
+
+      // 4. Real PG Medical Contraindication Clearance Gate (SPA-06 / SPA-12)
+      let healthIntakeSigned = false;
+      const intakeRes = await client.query<{
+        intake_id: string;
+        contraindication_flags: string;
+        thermal_clearance_status: string;
+        kvkk_signed: boolean;
+        physician_cleared_by: string | null;
+      }>(
+        `SELECT intake_id::text, contraindication_flags, thermal_clearance_status,
+                kvkk_signed, physician_cleared_by::text
+           FROM public.spa_health_intake_form
+          WHERE tenant_id = $1::uuid
+            AND guest_profile_id = $2::uuid
+          ORDER BY signed_at DESC
+          LIMIT 1`,
+        [tenantId, input.guestProfileId],
+      );
+      const latestIntake = intakeRes.rows[0] ?? null;
+
+      if (latestIntake && latestIntake.kvkk_signed) {
+        const flagsUpper = (latestIntake.contraindication_flags ?? 'NONE').toUpperCase();
+        const hasHighRiskFlag =
+          flagsUpper !== 'NONE' &&
+          /(HYPERTENSION|CARDIAC|HEART|PACEMAKER|UNCONTROLLED_BP|ARRHYTHMIA|STROKE)/i.test(flagsUpper);
+        const isCleared =
+          latestIntake.thermal_clearance_status.toUpperCase() === 'CLEARED' &&
+          (!hasHighRiskFlag || latestIntake.physician_cleared_by !== null);
+        healthIntakeSigned = isCleared;
+      }
+
+      if (requiresMedicalClearance && !healthIntakeSigned) {
+        throw createSpaDomainError(
+          'MEDICAL_CONTRAINDICATION_CLEARANCE_REQUIRED',
+          `Guest ${input.guestProfileId} requires signed medical contraindication clearance (SPA-06/SPA-12) before thermal/medical cure booking`,
+          422,
+        );
+      }
+
+      // 5. Resolve in-house reservation if not explicitly provided
+      let resolvedReservationId: string | null =
+        input.reservationId && UUID_REGEX.test(input.reservationId) ? input.reservationId : null;
+      if (!resolvedReservationId && input.postToFolio !== false) {
+        const resLookup = await client.query<{ reservation_id: string }>(
+          `SELECT reservation_id::text
+             FROM public.reservation_master
+            WHERE tenant_id = $1::uuid
+              AND primary_profile_id = $2::uuid
+              AND reservation_status = 'CHECKED_IN'
+            ORDER BY arrival_date DESC
+            LIMIT 1`,
+          [tenantId, input.guestProfileId],
+        );
+        resolvedReservationId = resLookup.rows[0]?.reservation_id ?? null;
+      }
+
+      // 6. Atomic INSERT into public.spa_appointment_booking
+      //    (PG trigger sets effective_block_end_ts = appointment_end_ts + 25m if requires_thermal_refill;
+      //     PG GiST spa_appointment_cabin_excl & spa_appointment_therapist_excl reject overlaps with 23P01!)
+      const treatmentRangeText = `[${startTs.toISOString()},${endTs.toISOString()})`;
+      const turnaroundRangeText = `[${endTs.toISOString()},${effectiveBlockEndTs.toISOString()})`;
+      const refillRangeText = requiresThermalRefill ? turnaroundRangeText : null;
+      const assignedTherapistIds = input.therapistUserId ? [input.therapistUserId] : [];
+      const mobileEquipmentIds = (input.mobileEquipmentIds ?? []).filter((id) => UUID_REGEX.test(id));
+
+      const insertRes = await client.query<SpaAppointmentBookingRow>(
+        `INSERT INTO public.spa_appointment_booking (
+           spa_booking_id, tenant_id, therapist_user_id, guest_profile_id, service_id, cabin_id,
+           appointment_start_ts, appointment_end_ts, assigned_therapist_ids, mobile_equipment_ids,
+           treatment_range, turnaround_clean_range, requires_thermal_refill, refill_window_range,
+           fatigue_points_score, health_intake_signed, booking_status, service_duration_minutes,
+           appointment_date, reservation_id, requires_medical_clearance
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid,
+           $7::timestamptz, $8::timestamptz, $9::uuid[], $10::uuid[],
+           $11, $12, $13, $14,
+           $15::numeric(4,2), $16, 'BOOKED', $17,
+           $18::date, $19::uuid, $20
+         )
+         RETURNING spa_booking_id::text, tenant_id::text, therapist_user_id::text,
+                   guest_profile_id::text, service_id::text, cabin_id::text,
+                   appointment_start_ts::text, appointment_end_ts::text,
+                   effective_block_end_ts::text, requires_thermal_refill,
+                   requires_medical_clearance, health_intake_signed,
+                   fatigue_points_score::text, booking_status, service_duration_minutes,
+                   appointment_date::text, reservation_id::text, folio_window_id::text,
+                   folio_entry_id::text, health_tourism_dossier_id::text,
+                   is_code_325_exempt, kdv_exemption_code`,
+        [
+          spaBookingId,
+          tenantId,
+          input.therapistUserId ?? null,
+          input.guestProfileId,
+          serviceRow?.service_id ?? null,
+          input.cabinId,
+          startTs.toISOString(),
+          endTs.toISOString(),
+          assignedTherapistIds,
+          mobileEquipmentIds,
+          treatmentRangeText,
+          turnaroundRangeText,
+          requiresThermalRefill,
+          refillRangeText,
+          sessionFatiguePoints.toFixed(2),
+          healthIntakeSigned,
+          durationMinutes,
+          appointmentDate,
+          resolvedReservationId,
+          requiresMedicalClearance,
+        ],
+      );
+      let bookingRow = insertRes.rows[0];
+      if (!bookingRow) {
+        throw new Error(`Failed to persist spa_appointment_booking ${spaBookingId}`);
+      }
+
+      // 7. Real In-House Stay Folio Posting + KDVK Art. 13/l (Code 325) 0% KDV Exemption
+      let folioPosting: BookSpaAppointmentResult['folioPosting'] = null;
+      const rawGross = input.grossAmountTry ?? serviceRow?.sale_price_try ?? null;
+      const chargeGrossMoney = rawGross !== null ? Money.from(rawGross, 'TRY') : Money.zero('TRY');
+
+      if (input.postToFolio !== false && resolvedReservationId && chargeGrossMoney.toKurus() > 0n) {
+        const ctx13l = input.healthTourism13lContext ?? null;
+        const targetWindowNumber =
+          input.folioWindowNumber ??
+          ctx13l?.folioWindowNumber ??
+          (ctx13l ? 3 : 1);
+
+        // Load reservation metadata to open/resolve the real folio_window
+        const resMeta = await client.query<{
+          primary_profile_id: string;
+          assigned_unit_id: string | null;
+        }>(
+          `SELECT primary_profile_id::text, assigned_unit_id::text
+             FROM public.reservation_master
+            WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
+            LIMIT 1`,
+          [tenantId, resolvedReservationId],
+        );
+        const reservation = resMeta.rows[0];
+        if (!reservation) {
+          throw createSpaDomainError(
+            'RESERVATION_NOT_FOUND',
+            `Reservation ${resolvedReservationId} not found for folio posting`,
+            404,
+          );
+        }
+
+        // Resolve seller VKN (prefer clinicVknId if valid, else cabin.seller_vkn_id, else tenant VKN)
+        let sellerVknId: string | null = null;
+        if (ctx13l?.clinicVknId && UUID_REGEX.test(ctx13l.clinicVknId)) {
+          const vknCheck = await client.query<{ vkn_id: string }>(
+            `SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid AND vkn_id = $2::uuid LIMIT 1`,
+            [tenantId, ctx13l.clinicVknId],
+          );
+          sellerVknId = vknCheck.rows[0]?.vkn_id ?? null;
+        }
+        if (!sellerVknId && cabin.seller_vkn_id) {
+          sellerVknId = cabin.seller_vkn_id;
+        }
+        if (!sellerVknId) {
+          const vknRes = await client.query<{ vkn_id: string }>(
+            `SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
+            [tenantId],
+          );
+          sellerVknId = vknRes.rows[0]?.vkn_id ?? null;
+        }
+        if (!sellerVknId) {
+          throw createSpaDomainError(
+            'SELLER_VKN_NOT_CONFIGURED',
+            `No legal_entity_vkn configured for tenant ${tenantId}`,
+            422,
+          );
+        }
+
+        // Ensure real public.folio_window exists for (reservation_id, targetWindowNumber)
+        let folioWindowId: string;
+        const winRes = await client.query<{ folio_window_id: string; seller_vkn_id: string }>(
+          `SELECT folio_window_id::text, seller_vkn_id::text
+             FROM public.folio_window
+            WHERE tenant_id = $1::uuid
+              AND reservation_id = $2::uuid
+              AND window_number = $3
+            LIMIT 1`,
+          [tenantId, resolvedReservationId, targetWindowNumber],
+        );
+        if (winRes.rows[0]) {
+          folioWindowId = winRes.rows[0].folio_window_id;
+          sellerVknId = winRes.rows[0].seller_vkn_id;
+        } else {
+          folioWindowId = crypto.randomUUID();
+          const windowPurpose =
+            targetWindowNumber === 3
+              ? 'MEDICAL_CLINIC_13L'
+              : targetWindowNumber === 2
+                ? 'SPA_AND_EXTRAS'
+                : 'GUEST_MAIN';
+          await client.query(
+            `INSERT INTO public.folio_window (
+               folio_window_id, tenant_id, reservation_id, window_number,
+               window_purpose, seller_vkn_id, payer_profile_id, window_status
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, $4,
+               $5, $6::uuid, $7::uuid, 'OPEN'
+             )`,
+            [
+              folioWindowId,
+              tenantId,
+              resolvedReservationId,
+              targetWindowNumber,
+              windowPurpose,
+              sellerVknId,
+              reservation.primary_profile_id,
+            ],
+          );
+        }
+
+        // Verify live PG Window 3 unbundling (Point 7: zero hotel/F&B items in Window 3)
+        const mixedItemsRes = await client.query<{ has_mixed: boolean }>(
+          `SELECT EXISTS (
+             SELECT 1
+               FROM public.folio_ledger_entry
+              WHERE tenant_id = $1::uuid
+                AND folio_window_id = $2::uuid
+                AND (
+                  usali_schedule_code IN ('ROOMS', 'FNB', 'SCH-01', 'SCH-02')
+                  OR konaklama_tax_rate_pct > 0
+                )
+           ) AS has_mixed`,
+          [tenantId, folioWindowId],
+        );
+        const hasAccommodationOrFnbInPgWindow = Boolean(mixedItemsRes.rows[0]?.has_mixed);
+
+        // Load clinical dossier row from PG if dossierId was provided
+        interface HealthTourismDossierQueryRow {
+          dossier_id: string;
+          citizenship_country: string;
+          holds_tr_ykn_residence: boolean;
+          days_in_tr_last_365d: number;
+          passport_no: string;
+          entry_stamp_scan_uri: string;
+          licensed_clinic_premise: boolean;
+          service_class: string;
+          clinic_vkn_id: string;
+          seller_vkn_id: string | null;
+          physician_approved_by: string;
+          auditor_approved_by: string;
+        }
+        let dossierRow: HealthTourismDossierQueryRow | null = null;
+
+        if (ctx13l?.dossierId && UUID_REGEX.test(ctx13l.dossierId)) {
+          const dRes = await client.query<HealthTourismDossierQueryRow>(
+            `SELECT dossier_id::text, TRIM(citizenship_country) AS citizenship_country,
+                    holds_tr_ykn_residence, days_in_tr_last_365d, passport_no,
+                    entry_stamp_scan_uri, licensed_clinic_premise, service_class,
+                    clinic_vkn_id::text, seller_vkn_id::text,
+                    physician_approved_by::text, auditor_approved_by::text
+               FROM public.health_tourism_exemption_dossier
+              WHERE tenant_id = $1::uuid AND dossier_id = $2::uuid
+              LIMIT 1`,
+            [tenantId, ctx13l.dossierId],
+          );
+          dossierRow = dRes.rows[0] ?? null;
+        }
+
+        // Evaluate KDVK Art. 13/l (Code 325)
+        let isCode325Exempt = false;
+        let kdvRatePct = 20;
+        let kdvExemptionCode: string | null = null;
+        let missing13lRequirements: string[] = [];
+
+        if (ctx13l) {
+          if (ctx13l.preEvaluatedExemption) {
+            // Respect pre-evaluated result from @panoptesh/domain evaluateHealthTourism13lExemption,
+            // while ALSO enforcing live PG Window 3 unbundling (Point 7).
+            const pgUnbundlingFailed =
+              targetWindowNumber !== 3 || hasAccommodationOrFnbInPgWindow;
+            if (ctx13l.preEvaluatedExemption.isExempt && !pgUnbundlingFailed) {
+              isCode325Exempt = true;
+              kdvRatePct = 0;
+              kdvExemptionCode = ctx13l.preEvaluatedExemption.ublTrExemptionReasonCode ?? '325';
+              missing13lRequirements = [];
+            } else {
+              isCode325Exempt = false;
+              kdvRatePct = 20;
+              kdvExemptionCode = null;
+              missing13lRequirements = [
+                ...ctx13l.preEvaluatedExemption.missingRequirements,
+                ...(pgUnbundlingFailed
+                  ? ['Point 7: Must be billed exclusively on Folio Window 3 (Medical Clinic) with zero accommodation or F&B items.']
+                  : []),
+              ];
+            }
+          } else {
+            const evalRes = evaluateKdvk13lFromDossierAndInput({
+              citizenship: ctx13l.citizenship ?? dossierRow?.citizenship_country ?? 'TR',
+              hasTurkishCitizenshipOrMaviKart: ctx13l.hasTurkishCitizenshipOrMaviKart ?? false,
+              hasYknResidencyPermit: ctx13l.hasYknResidencyPermit ?? dossierRow?.holds_tr_ykn_residence ?? false,
+              daysInTurkeyLast12Months: ctx13l.daysInTurkeyLast12Months ?? dossierRow?.days_in_tr_last_365d ?? 365,
+              foreignPassportNumber: ctx13l.foreignPassportNumber ?? dossierRow?.passport_no,
+              hasPassportBioScan: ctx13l.hasPassportBioScan ?? Boolean(dossierRow?.passport_no),
+              hasEntryStampOrETicket: ctx13l.hasEntryStampOrETicket ?? Boolean(dossierRow?.entry_stamp_scan_uri),
+              isMinistryLicensedPremises: ctx13l.isMinistryLicensedPremises ?? dossierRow?.licensed_clinic_premise ?? false,
+              sellerVknId: ctx13l.sellerVknId ?? dossierRow?.seller_vkn_id ?? sellerVknId,
+              clinicVknId: ctx13l.clinicVknId ?? dossierRow?.clinic_vkn_id ?? sellerVknId,
+              serviceClassification:
+                ctx13l.serviceClassification ??
+                (dossierRow?.service_class === 'MEDICAL_FTR_CURE' ? 'MEDICAL_FTR_CURE' : 'AESTHETIC_WELLNESS'),
+              ftrDoctorPrescriptionId: ctx13l.ftrDoctorPrescriptionId ?? (dossierRow?.physician_approved_by ? `RX-${dossierRow.dossier_id.slice(0, 8)}` : undefined),
+              hasSignedClinicalCureLogs: ctx13l.hasSignedClinicalCureLogs ?? Boolean(dossierRow),
+              hasFxPaymentProof: ctx13l.hasFxPaymentProof ?? false,
+              folioWindowNumber: targetWindowNumber,
+              hasAccommodationOrFnbItemsInWindow: hasAccommodationOrFnbInPgWindow,
+              hasMedicalDirectorSignOff: ctx13l.hasMedicalDirectorSignOff ?? Boolean(dossierRow?.physician_approved_by),
+              hasIncomeAuditorSignOff: ctx13l.hasIncomeAuditorSignOff ?? Boolean(dossierRow?.auditor_approved_by),
+            });
+            isCode325Exempt = evalRes.isExempt;
+            kdvRatePct = evalRes.kdvRatePct;
+            kdvExemptionCode = evalRes.kdvExemptionCode;
+            missing13lRequirements = evalRes.missingRequirements;
+          }
+        } else {
+          // Standard non-13/l spa treatment: resolve statutory KDV rate (default 20% or 10% from schedule)
+          const taxRes = await client.query<{ kdv_rate_pct: string }>(
+            `SELECT kdv_rate_pct::text
+               FROM public.statutory_tax_rate_schedule
+              WHERE tenant_id = $1::uuid
+                AND tax_category IN ('SPA_WELLNESS', 'THERMAL_SPA', 'GENERAL_SERVICES')
+                AND effective_from <= CURRENT_DATE
+                AND (effective_to IS NULL OR effective_to >= CURRENT_DATE)
+              ORDER BY effective_from DESC
+              LIMIT 1`,
+            [tenantId],
+          );
+          const schedRate = Number(taxRes.rows[0]?.kdv_rate_pct ?? 20);
+          kdvRatePct = [0, 1, 10, 20].includes(schedRate) ? schedRate : 20;
+        }
+
+        // Exact integer-kurus tax breakdown using @panoptesh/kernel Decimal & Money
+        const divisor = new Decimal(1).plus(new Decimal(kdvRatePct).dividedBy(100));
+        const netMoney = kdvRatePct === 0
+          ? chargeGrossMoney
+          : Money.from(chargeGrossMoney.amount.dividedBy(divisor), 'TRY');
+        const kdvMoney = chargeGrossMoney.subtract(netMoney);
+
+        // Tenant business date
+        const bdRes = await client.query<{ business_date: string }>(
+          `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS business_date
+             FROM public.resort_tenant_campus
+            WHERE tenant_id = $1::uuid
+            LIMIT 1`,
+          [tenantId],
+        );
+        const businessDate = bdRes.rows[0]?.business_date ?? appointmentDate;
+
+        const entryId = crypto.randomUUID();
+        const offsetId = crypto.randomUUID();
+        const batchId = crypto.randomUUID();
+        const trxCode = isCode325Exempt ? 'MED_CURE_325' : 'SPA_TREATMENT';
+        const descText =
+          input.description?.trim() ||
+          `${serviceRow?.service_name_tr ?? 'Thermal Spa Treatment'}${isCode325Exempt ? ' (KDVK 13/l Code 325 Exempt 0% KDV)' : ''}`;
+        const refText = (input.referenceNo?.trim() || `SPA-${spaBookingId.slice(0, 8)}`).slice(0, 64);
+
+        const grossStr = chargeGrossMoney.amount.toFixed(2);
+        const netStr = netMoney.amount.toFixed(2);
+        const kdvStr = kdvMoney.amount.toFixed(2);
+
+        // Balanced Double-Entry Journal Batch on canonical 120.01.001 / 600.03.001:
+        await client.query(
+          `INSERT INTO public.folio_ledger_entry (
+             entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+             business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+             net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+             gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+             amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no,
+             kdv_exemption_code
+           ) VALUES (
+             $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+             $6::date, 'D', $7, 'SPA_WELLNESS', '120.01.001',
+             $8, $9, $10, 0.00, 0.00,
+             $11, 'TRY', $11, $11, 0.00,
+             $8, true, 'SPA_WELLNESS', $12::uuid, $13, $14,
+             $15
+           )`,
+          [
+            entryId, tenantId, folioWindowId, sellerVknId, reservation.assigned_unit_id,
+            businessDate, trxCode,
+            netStr, kdvRatePct, kdvStr,
+            grossStr, batchId, descText, refText,
+            kdvExemptionCode,
+          ],
+        );
+
+        await client.query(
+          `INSERT INTO public.folio_ledger_entry (
+             entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+             business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+             net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+             gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+             amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no,
+             kdv_exemption_code
+           ) VALUES (
+             $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+             $6::date, 'C', $7, 'SPA_WELLNESS', '600.03.001',
+             $8, $9, $10, 0.00, 0.00,
+             $11, 'TRY', $11, 0.00, $11,
+             $8, false, 'SPA_WELLNESS', $12::uuid, $13, $14,
+             $15
+           )`,
+          [
+            offsetId, tenantId, folioWindowId, sellerVknId, reservation.assigned_unit_id,
+            businessDate, `${trxCode}_REV`.slice(0, 24),
+            netStr, kdvRatePct, kdvStr,
+            grossStr, batchId, descText, refText,
+            kdvExemptionCode,
+          ],
+        );
+
+        // Link folio entry & Code 325 metadata back to spa_appointment_booking
+        const linkedRes = await client.query<SpaAppointmentBookingRow>(
+          `UPDATE public.spa_appointment_booking
+              SET folio_window_id = $3::uuid,
+                  folio_entry_id = $4::uuid,
+                  health_tourism_dossier_id = $5::uuid,
+                  is_code_325_exempt = $6,
+                  kdv_exemption_code = $7
+            WHERE tenant_id = $1::uuid AND spa_booking_id = $2::uuid
+            RETURNING spa_booking_id::text, tenant_id::text, therapist_user_id::text,
+                      guest_profile_id::text, service_id::text, cabin_id::text,
+                      appointment_start_ts::text, appointment_end_ts::text,
+                      effective_block_end_ts::text, requires_thermal_refill,
+                      requires_medical_clearance, health_intake_signed,
+                      fatigue_points_score::text, booking_status, service_duration_minutes,
+                      appointment_date::text, reservation_id::text, folio_window_id::text,
+                      folio_entry_id::text, health_tourism_dossier_id::text,
+                      is_code_325_exempt, kdv_exemption_code`,
+          [
+            tenantId,
+            spaBookingId,
+            folioWindowId,
+            entryId,
+            dossierRow?.dossier_id ?? null,
+            isCode325Exempt,
+            kdvExemptionCode,
+          ],
+        );
+        if (linkedRes.rows[0]) {
+          bookingRow = linkedRes.rows[0];
+        }
+
+        folioPosting = {
+          folioWindowId,
+          windowNumber: targetWindowNumber,
+          folioEntryId: entryId,
+          offsetEntryId: offsetId,
+          journalBatchId: batchId,
+          receivableGlAccount: '120.01.001',
+          revenueGlAccount: '600.03.001',
+          trxCode,
+          grossAmountTry: grossStr,
+          netAmountTry: netStr,
+          kdvRatePct,
+          kdvAmountTry: kdvStr,
+          isCode325Exempt,
+          kdvExemptionCode,
+          missing13lRequirements,
+        };
+      }
+
+      return {
+        booking: bookingRow,
+        therapistValidation: therapistSummary,
+        folioPosting,
+      };
+    });
+  }
+
+  public async transitionSpaAppointmentStatus(
+    tenantId: string,
+    bookingId: string,
+    targetStatus: 'CHECKED_IN' | 'IN_SERVICE' | 'COMPLETED' | 'NO_SHOW' | 'CANCELLED',
+  ): Promise<SpaAppointmentBookingRow> {
+    if (!UUID_REGEX.test(bookingId)) {
+      throw createSpaDomainError('INVALID_SPA_BOOKING_ID', 'bookingId must be a valid UUID', 400);
+    }
+
+    const ALLOWED_TRANSITIONS: Record<string, readonly string[]> = {
+      BOOKED: ['CHECKED_IN', 'IN_SERVICE', 'COMPLETED', 'NO_SHOW', 'CANCELLED'],
+      CONFIRMED: ['CHECKED_IN', 'IN_SERVICE', 'COMPLETED', 'NO_SHOW', 'CANCELLED'],
+      CHECKED_IN: ['IN_SERVICE', 'COMPLETED', 'NO_SHOW', 'CANCELLED'],
+      IN_SERVICE: ['COMPLETED'],
+      COMPLETED: [],
+      NO_SHOW: [],
+      CANCELLED: [],
+      VOIDED: [],
+    };
+
+    return this.driver.withTenantTransaction(tenantId, async (client) => {
+      const curRes = await client.query<{ booking_status: string }>(
+        `SELECT booking_status
+           FROM public.spa_appointment_booking
+          WHERE tenant_id = $1::uuid AND spa_booking_id = $2::uuid
+          FOR UPDATE`,
+        [tenantId, bookingId],
+      );
+      const current = curRes.rows[0];
+      if (!current) {
+        throw createSpaDomainError('SPA_BOOKING_NOT_FOUND', `Spa booking ${bookingId} not found`, 404);
+      }
+
+      const allowed = ALLOWED_TRANSITIONS[current.booking_status] ?? [];
+      if (!allowed.includes(targetStatus)) {
+        throw createSpaDomainError(
+          'INVALID_SPA_LIFECYCLE_TRANSITION',
+          `Cannot transition Spa booking ${bookingId} from ${current.booking_status} to ${targetStatus}`,
+          422,
+        );
+      }
+
+      const tsColumnSql =
+        targetStatus === 'CHECKED_IN'
+          ? ', checked_in_at = NOW()'
+          : targetStatus === 'IN_SERVICE'
+            ? ', service_started_at = NOW()'
+            : targetStatus === 'COMPLETED'
+              ? ', session_completed_at = NOW()'
+              : targetStatus === 'CANCELLED'
+                ? ', cancelled_at = NOW()'
+                : ', no_show_at = NOW()';
+
+      const updRes = await client.query<SpaAppointmentBookingRow>(
+        `UPDATE public.spa_appointment_booking
+            SET booking_status = $3${tsColumnSql}
+          WHERE tenant_id = $1::uuid AND spa_booking_id = $2::uuid
+          RETURNING spa_booking_id::text, tenant_id::text, therapist_user_id::text,
+                    guest_profile_id::text, service_id::text, cabin_id::text,
+                    appointment_start_ts::text, appointment_end_ts::text,
+                    effective_block_end_ts::text, requires_thermal_refill,
+                    requires_medical_clearance, health_intake_signed,
+                    fatigue_points_score::text, booking_status, service_duration_minutes,
+                    appointment_date::text, reservation_id::text, folio_window_id::text,
+                    folio_entry_id::text, health_tourism_dossier_id::text,
+                    is_code_325_exempt, kdv_exemption_code`,
+        [tenantId, bookingId, targetStatus],
+      );
+      const row = updRes.rows[0];
+      if (!row) {
+        throw new Error(`Failed to update spa_appointment_booking ${bookingId}`);
+      }
+      return row;
+    });
+  }
+
+  public async completeSpaAppointmentAndAccrueCommission(
+    tenantId: string,
+    bookingId: string,
+  ): Promise<CompleteSpaAppointmentResult> {
+    if (!UUID_REGEX.test(bookingId)) {
+      throw createSpaDomainError('INVALID_SPA_BOOKING_ID', 'bookingId must be a valid UUID', 400);
+    }
+
+    return this.driver.withTenantTransaction(tenantId, async (client) => {
+      const curRes = await client.query<SpaAppointmentBookingRow>(
+        `SELECT spa_booking_id::text, tenant_id::text, therapist_user_id::text,
+                guest_profile_id::text, service_id::text, cabin_id::text,
+                appointment_start_ts::text, appointment_end_ts::text,
+                effective_block_end_ts::text, requires_thermal_refill,
+                requires_medical_clearance, health_intake_signed,
+                fatigue_points_score::text, booking_status, service_duration_minutes,
+                appointment_date::text, reservation_id::text, folio_window_id::text,
+                folio_entry_id::text, health_tourism_dossier_id::text,
+                is_code_325_exempt, kdv_exemption_code
+           FROM public.spa_appointment_booking
+          WHERE tenant_id = $1::uuid AND spa_booking_id = $2::uuid
+          FOR UPDATE`,
+        [tenantId, bookingId],
+      );
+      const cur = curRes.rows[0];
+      if (!cur) {
+        throw createSpaDomainError('SPA_BOOKING_NOT_FOUND', `Spa booking ${bookingId} not found`, 404);
+      }
+      if (['CANCELLED', 'VOIDED', 'NO_SHOW'].includes(cur.booking_status)) {
+        throw createSpaDomainError(
+          'INVALID_SPA_LIFECYCLE_TRANSITION',
+          `Cannot complete Spa booking ${bookingId} in terminal status ${cur.booking_status}`,
+          422,
+        );
+      }
+
+      const updRes = await client.query<SpaAppointmentBookingRow>(
+        `UPDATE public.spa_appointment_booking
+            SET booking_status = 'COMPLETED',
+                session_completed_at = COALESCE(session_completed_at, NOW())
+          WHERE tenant_id = $1::uuid AND spa_booking_id = $2::uuid
+          RETURNING spa_booking_id::text, tenant_id::text, therapist_user_id::text,
+                    guest_profile_id::text, service_id::text, cabin_id::text,
+                    appointment_start_ts::text, appointment_end_ts::text,
+                    effective_block_end_ts::text, requires_thermal_refill,
+                    requires_medical_clearance, health_intake_signed,
+                    fatigue_points_score::text, booking_status, service_duration_minutes,
+                    appointment_date::text, reservation_id::text, folio_window_id::text,
+                    folio_entry_id::text, health_tourism_dossier_id::text,
+                    is_code_325_exempt, kdv_exemption_code`,
+        [tenantId, bookingId],
+      );
+      const completedBooking = updRes.rows[0]!;
+
+      // 1. Accrue Therapist Commission into public.spa_therapist_commission_ledger
+      let commissionLedgerRow: SpaTherapistCommissionRow | null = null;
+      if (completedBooking.therapist_user_id) {
+        const rosterRes = await client.query<{ commission_rate_pct: string }>(
+          `SELECT commission_rate_pct::text
+             FROM public.spa_therapist_roster
+            WHERE tenant_id = $1::uuid AND therapist_user_id = $2::uuid
+            LIMIT 1`,
+          [tenantId, completedBooking.therapist_user_id],
+        );
+        const commissionRatePct = Number(rosterRes.rows[0]?.commission_rate_pct ?? '15.00');
+
+        let grossAmountStr = '0.00';
+        if (completedBooking.folio_entry_id) {
+          const leRes = await client.query<{ gross_amount_try: string }>(
+            `SELECT gross_amount_try::text
+               FROM public.folio_ledger_entry
+              WHERE tenant_id = $1::uuid AND entry_id = $2::uuid
+              LIMIT 1`,
+            [tenantId, completedBooking.folio_entry_id],
+          );
+          if (leRes.rows[0]?.gross_amount_try) {
+            grossAmountStr = leRes.rows[0].gross_amount_try;
+          }
+        }
+        if (grossAmountStr === '0.00' && completedBooking.service_id) {
+          const svcRes = await client.query<{ sale_price_try: string }>(
+            `SELECT sale_price_try::text
+               FROM public.spa_service_menu_item
+              WHERE tenant_id = $1::uuid AND service_id = $2::uuid
+              LIMIT 1`,
+            [tenantId, completedBooking.service_id],
+          );
+          if (svcRes.rows[0]?.sale_price_try) {
+            grossAmountStr = svcRes.rows[0].sale_price_try;
+          }
+        }
+
+        const grossMoney = Money.from(grossAmountStr, 'TRY');
+        const commissionMoney = Money.from(
+          grossMoney.amount.times(commissionRatePct).dividedBy(100),
+          'TRY',
+        );
+        const businessDate =
+          completedBooking.appointment_date ??
+          new Date(completedBooking.appointment_start_ts).toISOString().slice(0, 10);
+
+        const commRes = await client.query<SpaTherapistCommissionRow>(
+          `INSERT INTO public.spa_therapist_commission_ledger (
+             commission_id, tenant_id, spa_booking_id, therapist_user_id, service_id,
+             business_date, gross_service_amount_try, commission_rate_pct,
+             commission_amount_try, ledger_status, accrued_at
+           ) VALUES (
+             gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+             $5::date, $6::numeric(18,2), $7::numeric(5,2),
+             $8::numeric(18,2), 'ACCRUED', NOW()
+           )
+           ON CONFLICT (spa_booking_id) DO UPDATE SET
+             ledger_status = public.spa_therapist_commission_ledger.ledger_status
+           RETURNING commission_id::text, tenant_id::text, spa_booking_id::text,
+                     therapist_user_id::text, service_id::text, business_date::text,
+                     gross_service_amount_try::text, commission_rate_pct::text,
+                     commission_amount_try::text, ledger_status, accrued_at::text`,
+          [
+            tenantId,
+            bookingId,
+            completedBooking.therapist_user_id,
+            completedBooking.service_id,
+            businessDate,
+            grossMoney.amount.toFixed(2),
+            commissionRatePct.toFixed(2),
+            commissionMoney.amount.toFixed(2),
+          ],
+        );
+        commissionLedgerRow = commRes.rows[0] ?? null;
+      }
+
+      // 2. Spawn mandatory 25-minute cabin sanitization turnaround task if thermal_refill_required
+      let sanitizationTaskRow: SpaCabinSanitizationTaskRow | null = null;
+      if (completedBooking.requires_thermal_refill) {
+        const sanRes = await client.query<SpaCabinSanitizationTaskRow>(
+          `INSERT INTO public.spa_cabin_sanitization_task (
+             sanitization_task_id, tenant_id, spa_booking_id, cabin_id,
+             window_start_ts, window_end_ts, buffer_minutes, task_status, created_at
+           ) VALUES (
+             gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid,
+             $4::timestamptz, $5::timestamptz, 25, 'PENDING_SANITIZATION', NOW()
+           )
+           ON CONFLICT (spa_booking_id) DO UPDATE SET
+             task_status = public.spa_cabin_sanitization_task.task_status
+           RETURNING sanitization_task_id::text, tenant_id::text, spa_booking_id::text,
+                     cabin_id::text, window_start_ts::text, window_end_ts::text,
+                     buffer_minutes, task_status, completed_at::text, created_at::text`,
+          [
+            tenantId,
+            bookingId,
+            completedBooking.cabin_id,
+            completedBooking.appointment_end_ts,
+            completedBooking.effective_block_end_ts,
+          ],
+        );
+        sanitizationTaskRow = sanRes.rows[0] ?? null;
+
+        await client.query(
+          `UPDATE public.spa_cabin_resource
+              SET aile_banyosu_state = 'DRAINING_SANITIZING',
+                  drain_started_at = NOW()
+            WHERE tenant_id = $1::uuid AND cabin_id = $2::uuid`,
+          [tenantId, completedBooking.cabin_id],
+        );
+      }
+
+      return {
+        booking: completedBooking,
+        commissionLedgerRow,
+        sanitizationTaskRow,
+      };
+    });
+  }
+
+  public async getSpaAvailableSlots(
+    tenantId: string,
+    input: {
+      readonly startTs: string | Date;
+      readonly durationMinutes: number;
+      readonly requiresThermalRefill?: boolean;
+      readonly requiredSkill?: string | null;
+      readonly genderPreference?: 'M' | 'F' | 'MALE' | 'FEMALE' | 'NO_PREFERENCE' | null;
+    },
+  ): Promise<SpaAvailabilityResult> {
+    const startTs = input.startTs instanceof Date ? input.startTs : new Date(input.startTs);
+    if (!Number.isFinite(startTs.getTime())) {
+      throw createSpaDomainError('INVALID_APPOINTMENT_START_TS', 'startTs must be a valid timestamp', 400);
+    }
+    const endTs = new Date(startTs.getTime() + input.durationMinutes * 60_000);
+    const bufferMins = input.requiresThermalRefill ? 25 : 0;
+    const effectiveEndTs = new Date(endTs.getTime() + bufferMins * 60_000);
+    const appointmentDate = startTs.toISOString().slice(0, 10);
+    const startHms = startTs.toISOString().slice(11, 19);
+    const endHms = endTs.toISOString().slice(11, 19);
+
+    return this.driver.withTenantTransaction(tenantId, async (client) => {
+      const cabinRes = await client.query<{
+        cabin_id: string;
+        cabin_code: string;
+        is_private_family_bath: boolean;
+        aile_banyosu_state: string;
+      }>(
+        `SELECT c.cabin_id::text, c.cabin_code, c.is_private_family_bath, c.aile_banyosu_state
+           FROM public.spa_cabin_resource c
+          WHERE c.tenant_id = $1::uuid
+            AND c.aile_banyosu_state NOT IN ('OUT_OF_ORDER', 'MAINTENANCE')
+            AND NOT EXISTS (
+              SELECT 1
+                FROM public.spa_appointment_booking b
+               WHERE b.tenant_id = c.tenant_id
+                 AND b.cabin_id = c.cabin_id
+                 AND b.booking_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW')
+                 AND tstzrange(b.appointment_start_ts, b.effective_block_end_ts, '[)')
+                     && tstzrange($2::timestamptz, $3::timestamptz, '[)')
+            )
+          ORDER BY c.cabin_code ASC`,
+        [tenantId, startTs.toISOString(), effectiveEndTs.toISOString()],
+      );
+
+      const wantGender =
+        input.genderPreference && input.genderPreference !== 'NO_PREFERENCE'
+          ? normalizeGenderCode(input.genderPreference)
+          : null;
+
+      const therapistRes = await client.query<{
+        therapist_user_id: string;
+        therapist_gender: string;
+        certified_modalities: string[];
+        daily_fatigue_cap_pts: string;
+        used_fatigue_pts: string;
+      }>(
+        `SELECT r.therapist_user_id::text,
+                TRIM(r.therapist_gender) AS therapist_gender,
+                r.certified_modalities,
+                r.daily_fatigue_cap_pts::text,
+                COALESCE((
+                  SELECT SUM(b2.fatigue_points_score)
+                    FROM public.spa_appointment_booking b2
+                   WHERE b2.tenant_id = r.tenant_id
+                     AND b2.therapist_user_id = r.therapist_user_id
+                     AND b2.appointment_date = $4::date
+                     AND b2.booking_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW')
+                ), 0)::numeric(8,2)::text AS used_fatigue_pts
+           FROM public.spa_therapist_roster r
+          WHERE r.tenant_id = $1::uuid
+            AND r.is_active = true
+            AND r.shift_start_time <= $5::time
+            AND r.shift_end_time >= $6::time
+            AND NOT EXISTS (
+              SELECT 1
+                FROM public.spa_appointment_booking b
+               WHERE b.tenant_id = r.tenant_id
+                 AND b.therapist_user_id = r.therapist_user_id
+                 AND b.booking_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW')
+                 AND tstzrange(b.appointment_start_ts, b.appointment_end_ts, '[)')
+                     && tstzrange($2::timestamptz, $3::timestamptz, '[)')
+            )`,
+        [tenantId, startTs.toISOString(), endTs.toISOString(), appointmentDate, startHms, endHms],
+      );
+
+      const availableTherapists = therapistRes.rows.filter((t) => {
+        if (wantGender && normalizeGenderCode(t.therapist_gender) !== wantGender) {
+          return false;
+        }
+        if (input.requiredSkill) {
+          const skills = (t.certified_modalities ?? []).map((s) => s.toUpperCase());
+          if (!skills.includes(input.requiredSkill.toUpperCase())) return false;
+        }
+        return Number(t.used_fatigue_pts) < Number(t.daily_fatigue_cap_pts);
+      });
+
+      return {
+        startTs: startTs.toISOString(),
+        endTs: endTs.toISOString(),
+        effectiveBlockEndTs: effectiveEndTs.toISOString(),
+        availableCabins: cabinRes.rows,
+        availableTherapists,
+      };
+    });
+  }
+}
+
+// =============================================================================
+// Sprint 07 Types & Pure Helpers
+// =============================================================================
+
+export interface SignSpaHealthIntakeInput {
+  readonly intakeId?: string;
+  readonly guestProfileId: string;
+  readonly guestName?: string | null;
+  readonly unitNumber?: string | null;
+  readonly contraindicationFlags?: string;
+  readonly thermalClearanceStatus?: string;
+  readonly kvkkSigned?: boolean;
+  readonly physicianClearedBy?: string | null;
+}
+
+export interface SpaHealthIntakeRow {
+  readonly intake_id: string;
+  readonly tenant_id: string;
+  readonly guest_profile_id: string | null;
+  readonly guest_name: string;
+  readonly unit_number: string | null;
+  readonly contraindication_flags: string;
+  readonly thermal_clearance_status: string;
+  readonly kvkk_signed: boolean;
+  readonly physician_cleared_by: string | null;
+  readonly physician_cleared_at: string | null;
+  readonly signed_at: string;
+}
+
+export interface SpaHealthTourism13lContext {
+  readonly dossierId?: string | null;
+  readonly citizenship?: string;
+  readonly hasTurkishCitizenshipOrMaviKart?: boolean;
+  readonly hasYknResidencyPermit?: boolean;
+  readonly daysInTurkeyLast12Months?: number;
+  readonly foreignPassportNumber?: string;
+  readonly hasPassportBioScan?: boolean;
+  readonly hasEntryStampOrETicket?: boolean;
+  readonly isMinistryLicensedPremises?: boolean;
+  readonly sellerVknId?: string;
+  readonly clinicVknId?: string;
+  readonly serviceClassification?: 'MEDICAL_FTR_CURE' | 'AESTHETIC_WELLNESS';
+  readonly ftrDoctorPrescriptionId?: string;
+  readonly hasSignedClinicalCureLogs?: boolean;
+  readonly hasFxPaymentProof?: boolean;
+  readonly folioWindowNumber?: number;
+  readonly hasMedicalDirectorSignOff?: boolean;
+  readonly hasIncomeAuditorSignOff?: boolean;
+  readonly preEvaluatedExemption?: {
+    readonly isExempt: boolean;
+    readonly status: string;
+    readonly effectiveKdvRateDecimal: string;
+    readonly missingRequirements: readonly string[];
+    readonly ublTrExemptionReasonCode?: string;
+    readonly ublTrExemptionReasonText?: string;
+  } | null;
+}
+
+export interface BookSpaAppointmentInput {
+  readonly spaBookingId?: string;
+  readonly guestProfileId: string;
+  readonly cabinId: string;
+  readonly serviceId?: string | null;
+  readonly therapistUserId?: string | null;
+  readonly appointmentStartTs: string | Date;
+  readonly durationMinutes?: number;
+  readonly requiresThermalRefill?: boolean;
+  readonly requiresMedicalClearance?: boolean;
+  readonly requiredSkill?: string | null;
+  readonly genderPreference?: 'M' | 'F' | 'MALE' | 'FEMALE' | 'NO_PREFERENCE' | null;
+  readonly fatiguePointsScore?: number;
+  readonly mobileEquipmentIds?: readonly string[];
+  readonly reservationId?: string | null;
+  readonly folioWindowNumber?: number;
+  readonly postToFolio?: boolean;
+  readonly grossAmountTry?: string | number;
+  readonly healthTourism13lContext?: SpaHealthTourism13lContext | null;
+  readonly description?: string | null;
+  readonly referenceNo?: string | null;
+}
+
+export interface SpaAppointmentBookingRow {
+  readonly spa_booking_id: string;
+  readonly tenant_id: string;
+  readonly therapist_user_id: string | null;
+  readonly guest_profile_id: string;
+  readonly service_id: string | null;
+  readonly cabin_id: string;
+  readonly appointment_start_ts: string;
+  readonly appointment_end_ts: string;
+  readonly effective_block_end_ts: string;
+  readonly requires_thermal_refill: boolean;
+  readonly requires_medical_clearance: boolean;
+  readonly health_intake_signed: boolean;
+  readonly fatigue_points_score: string;
+  readonly booking_status: string;
+  readonly service_duration_minutes: number | null;
+  readonly appointment_date: string | null;
+  readonly reservation_id: string | null;
+  readonly folio_window_id: string | null;
+  readonly folio_entry_id: string | null;
+  readonly health_tourism_dossier_id: string | null;
+  readonly is_code_325_exempt: boolean;
+  readonly kdv_exemption_code: string | null;
+}
+
+export interface BookSpaAppointmentResult {
+  readonly booking: SpaAppointmentBookingRow;
+  readonly therapistValidation: {
+    readonly therapistUserId: string;
+    readonly therapistGender: string;
+    readonly certifiedModalities: readonly string[];
+    readonly currentDailyFatiguePoints: number;
+    readonly sessionFatiguePoints: number;
+    readonly maxDailyFatiguePoints: number;
+    readonly commissionRatePct: number;
+  } | null;
+  readonly folioPosting: {
+    readonly folioWindowId: string;
+    readonly windowNumber: number;
+    readonly folioEntryId: string;
+    readonly offsetEntryId: string;
+    readonly journalBatchId: string;
+    readonly receivableGlAccount: string;
+    readonly revenueGlAccount: string;
+    readonly trxCode: string;
+    readonly grossAmountTry: string;
+    readonly netAmountTry: string;
+    readonly kdvRatePct: number;
+    readonly kdvAmountTry: string;
+    readonly isCode325Exempt: boolean;
+    readonly kdvExemptionCode: string | null;
+    readonly missing13lRequirements: readonly string[];
+  } | null;
+}
+
+export interface SpaTherapistCommissionRow {
+  readonly commission_id: string;
+  readonly tenant_id: string;
+  readonly spa_booking_id: string;
+  readonly therapist_user_id: string;
+  readonly service_id: string | null;
+  readonly business_date: string;
+  readonly gross_service_amount_try: string;
+  readonly commission_rate_pct: string;
+  readonly commission_amount_try: string;
+  readonly ledger_status: string;
+  readonly accrued_at: string;
+}
+
+export interface SpaCabinSanitizationTaskRow {
+  readonly sanitization_task_id: string;
+  readonly tenant_id: string;
+  readonly spa_booking_id: string;
+  readonly cabin_id: string;
+  readonly window_start_ts: string;
+  readonly window_end_ts: string;
+  readonly buffer_minutes: number;
+  readonly task_status: string;
+  readonly completed_at: string | null;
+  readonly created_at: string;
+}
+
+export interface CompleteSpaAppointmentResult {
+  readonly booking: SpaAppointmentBookingRow;
+  readonly commissionLedgerRow: SpaTherapistCommissionRow | null;
+  readonly sanitizationTaskRow: SpaCabinSanitizationTaskRow | null;
+}
+
+export interface SpaAvailabilityResult {
+  readonly startTs: string;
+  readonly endTs: string;
+  readonly effectiveBlockEndTs: string;
+  readonly availableCabins: ReadonlyArray<{
+    readonly cabin_id: string;
+    readonly cabin_code: string;
+    readonly is_private_family_bath: boolean;
+    readonly aile_banyosu_state: string;
+  }>;
+  readonly availableTherapists: ReadonlyArray<{
+    readonly therapist_user_id: string;
+    readonly therapist_gender: string;
+    readonly certified_modalities: readonly string[];
+    readonly daily_fatigue_cap_pts: string;
+    readonly used_fatigue_pts: string;
+  }>;
+}
+
+function createSpaDomainError(code: string, message: string, httpStatus = 422): Error & { code: string; httpStatus: number } {
+  const err = new Error(`${code}: ${message}`) as Error & { code: string; httpStatus: number };
+  err.code = code;
+  err.httpStatus = httpStatus;
+  return err;
+}
+
+function normalizeGenderCode(raw: string | null | undefined): 'M' | 'F' | null {
+  if (!raw) return null;
+  const u = raw.trim().toUpperCase();
+  if (u === 'M' || u === 'MALE') return 'M';
+  if (u === 'F' || u === 'FEMALE') return 'F';
+  return null;
+}
+
+function evaluateKdvk13lFromDossierAndInput(input: {
+  readonly citizenship: string;
+  readonly hasTurkishCitizenshipOrMaviKart: boolean;
+  readonly hasYknResidencyPermit: boolean;
+  readonly daysInTurkeyLast12Months: number;
+  readonly foreignPassportNumber?: string | undefined;
+  readonly hasPassportBioScan: boolean;
+  readonly hasEntryStampOrETicket: boolean;
+  readonly isMinistryLicensedPremises: boolean;
+  readonly sellerVknId: string;
+  readonly clinicVknId: string;
+  readonly serviceClassification: 'MEDICAL_FTR_CURE' | 'AESTHETIC_WELLNESS';
+  readonly ftrDoctorPrescriptionId?: string | undefined;
+  readonly hasSignedClinicalCureLogs: boolean;
+  readonly hasFxPaymentProof: boolean;
+  readonly folioWindowNumber: number;
+  readonly hasAccommodationOrFnbItemsInWindow: boolean;
+  readonly hasMedicalDirectorSignOff: boolean;
+  readonly hasIncomeAuditorSignOff: boolean;
+}): {
+  readonly isExempt: boolean;
+  readonly kdvRatePct: number;
+  readonly kdvExemptionCode: string | null;
+  readonly missingRequirements: string[];
+} {
+  const missing: string[] = [];
+
+  if (
+    input.citizenship.toUpperCase() === 'TR' ||
+    input.hasTurkishCitizenshipOrMaviKart ||
+    input.hasYknResidencyPermit ||
+    !input.foreignPassportNumber ||
+    !input.hasPassportBioScan
+  ) {
+    missing.push('Point 1: Valid foreign passport bio-scan required (TR/Mavi Kart/YKN excluded).');
+  }
+  if (input.daysInTurkeyLast12Months >= 180 || !input.hasEntryStampOrETicket) {
+    missing.push('Point 2: Non-resident stay duration must be < 180 days with border entry stamp or e-ticket.');
+  }
+  if (!input.isMinistryLicensedPremises || input.sellerVknId !== input.clinicVknId) {
+    missing.push('Point 3: Services must be rendered inside Ministry of Health licensed premises under Clinic VKN.');
+  }
+  if (input.serviceClassification === 'AESTHETIC_WELLNESS' || !input.ftrDoctorPrescriptionId) {
+    missing.push('Point 4: Must be curative/rehabilitative FTR medical service with physician prescription.');
+  }
+  if (!input.hasSignedClinicalCureLogs) {
+    missing.push('Point 5: Signed clinical cure session logs are mandatory.');
+  }
+  if (!input.hasFxPaymentProof) {
+    missing.push('Point 6: Foreign currency bank transfer or foreign card payment proof is required.');
+  }
+  if (input.folioWindowNumber !== 3 || input.hasAccommodationOrFnbItemsInWindow) {
+    missing.push('Point 7: Must be billed exclusively on Folio Window 3 with zero accommodation or F&B items.');
+  }
+  if (!input.hasMedicalDirectorSignOff || !input.hasIncomeAuditorSignOff) {
+    missing.push('Point 8: Dual sign-off by Medical Director and Income Auditor required prior to GİB Code 325.');
+  }
+
+  if (missing.length === 0) {
+    return {
+      isExempt: true,
+      kdvRatePct: 0,
+      kdvExemptionCode: '325',
+      missingRequirements: [],
+    };
+  }
+  return {
+    isExempt: false,
+    kdvRatePct: 20,
+    kdvExemptionCode: null,
+    missingRequirements: missing,
+  };
 }
