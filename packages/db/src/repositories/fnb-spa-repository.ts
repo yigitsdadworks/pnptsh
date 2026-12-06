@@ -1073,18 +1073,18 @@ export class CanonicalFnbSpaRepository {
           }
         } else {
           // Standard non-13/l spa treatment: resolve statutory KDV rate (default 20% or 10% from schedule)
-          const taxRes = await client.query<{ kdv_rate_pct: string }>(
-            `SELECT kdv_rate_pct::text
+          const taxRes = await client.query<{ rate_percent: string }>(
+            `SELECT rate_percent::text
                FROM public.statutory_tax_rate_schedule
               WHERE tenant_id = $1::uuid
-                AND tax_category IN ('SPA_WELLNESS', 'THERMAL_SPA', 'GENERAL_SERVICES')
+                AND tax_type_code IN ('SPA_WELLNESS', 'THERMAL_SPA', 'KDV_GENERAL_20', 'KDV_20', 'GENERAL_SERVICES')
                 AND effective_from <= CURRENT_DATE
                 AND (effective_to IS NULL OR effective_to >= CURRENT_DATE)
               ORDER BY effective_from DESC
               LIMIT 1`,
             [tenantId],
           );
-          const schedRate = Number(taxRes.rows[0]?.kdv_rate_pct ?? 20);
+          const schedRate = Number(taxRes.rows[0]?.rate_percent ?? 20);
           kdvRatePct = [0, 1, 10, 20].includes(schedRate) ? schedRate : 20;
         }
 

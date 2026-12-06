@@ -674,6 +674,7 @@ export class CorePmsOperationsRepository {
       readonly operator_mgmt_share_try: string;
       readonly gvk_stopaj_amount_try: string;
       readonly net_bank_payout_try: string;
+      readonly mahsup_settlement_status: string | null;
     }[];
     readonly agendaItems: readonly {
       readonly agenda_item_id: string;
@@ -683,10 +684,16 @@ export class CorePmsOperationsRepository {
       readonly quorum_requirement: string;
       readonly resolution_status: string;
     }[];
+    readonly savedCardTokens: readonly {
+      readonly payment_token_ref: string;
+      readonly reservation_id: string | null;
+      readonly vpos_gateway_code: string | null;
+      readonly payment_method: string | null;
+    }[];
   }> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
-      const [slotsRes, deedsRes, aidatRes, payoutRes, agendaRes] = await Promise.all([
+      const [slotsRes, deedsRes, aidatRes, payoutRes, agendaRes, savedTokensRes] = await Promise.all([
         client.query<{
           slot_id: string;
           slot_code: string;
@@ -738,8 +745,10 @@ export class CorePmsOperationsRepository {
           operator_mgmt_share_try: string;
           gvk_stopaj_amount_try: string;
           net_bank_payout_try: string;
+          mahsup_settlement_status: string | null;
         }>(
-          `SELECT payout_id, fiscal_year, gross_room_revenue_try::text, operator_mgmt_share_try::text, gvk_stopaj_amount_try::text, net_bank_payout_try::text
+          `SELECT payout_id, fiscal_year, gross_room_revenue_try::text, operator_mgmt_share_try::text,
+                  gvk_stopaj_amount_try::text, net_bank_payout_try::text, mahsup_settlement_status
            FROM public.rental_pool_consignment_payout
            WHERE tenant_id = $1::uuid
            ORDER BY fiscal_year DESC LIMIT 50`,
@@ -759,6 +768,25 @@ export class CorePmsOperationsRepository {
            ORDER BY fiscal_year DESC, agenda_code ASC LIMIT 50`,
           [tenantUuid],
         ),
+        client.query<{
+          payment_token_ref: string;
+          reservation_id: string | null;
+          vpos_gateway_code: string | null;
+          payment_method: string | null;
+        }>(
+          `SELECT DISTINCT ON (payment_token_ref)
+                  payment_token_ref,
+                  reservation_id::text,
+                  vpos_gateway_code,
+                  payment_method
+             FROM public.pay_by_link_intent
+            WHERE tenant_id = $1::uuid
+              AND payment_token_ref IS NOT NULL
+              AND BTRIM(payment_token_ref) <> ''
+            ORDER BY payment_token_ref, created_at DESC
+            LIMIT 20`,
+          [tenantUuid],
+        ),
       ]);
       return {
         spaSlots: slotsRes.rows,
@@ -766,6 +794,7 @@ export class CorePmsOperationsRepository {
         aidatAccruals: aidatRes.rows,
         rentalPayouts: payoutRes.rows,
         agendaItems: agendaRes.rows,
+        savedCardTokens: savedTokensRes.rows,
       };
     });
   }

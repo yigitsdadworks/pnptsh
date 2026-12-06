@@ -48,6 +48,7 @@ import {
   CoreFolioAndNightAuditRepository,
   RmsRateCalendarRepository,
   CorePmsOperationsRepository,
+  CanonicalFnbSpaRepository,
   TimeshareHoaRepository,
   TimeshareConflictError,
   type AidatPaymentMethod,
@@ -1403,18 +1404,26 @@ export function renderGuestSuperAppDocumentHtml(options: {
                 due_date: string;
                 principal_amount_try: string;
                 paid_principal_try: string;
+                simple_delay_comp_try?: string;
               }[];
               rentalPayouts?: readonly {
                 gross_room_revenue_try: string;
                 operator_mgmt_share_try: string;
                 gvk_stopaj_amount_try: string;
                 net_bank_payout_try: string;
+                mahsup_settlement_status?: string | null;
               }[];
               agendaItems?: readonly {
                 agenda_code: string;
                 resolution_title: string;
                 quorum_requirement: string;
                 resolution_status: string;
+              }[];
+              savedCardTokens?: readonly {
+                payment_token_ref: string;
+                reservation_id: string | null;
+                vpos_gateway_code: string | null;
+                payment_method: string | null;
               }[];
             }
           | undefined;
@@ -1425,7 +1434,7 @@ export function renderGuestSuperAppDocumentHtml(options: {
           slotTime: s.time_window_label,
           thermalTempCelsius: s.thermal_temp_c,
           capacityPersons: 4,
-          priceTry: Number(s.price_try || 0).toFixed(2),
+          priceTry: Money.from(s.price_try || '0', 'TRY').amount.toFixed(2),
           isAvailable: true,
           mineralProfile: 'Geothermal Mineral Spring',
           amenities: ['Private Thermal Suite'],
@@ -1446,28 +1455,67 @@ export function renderGuestSuperAppDocumentHtml(options: {
         const liveAidatLedger =
           aidatList.length > 0
             ? (() => {
-                const due = aidatList.reduce((acc, a) => acc + Number(a.principal_amount_try || 0), 0);
-                const paid = aidatList.reduce((acc, a) => acc + Number(a.paid_principal_try || 0), 0);
+                let dueMoney = Money.zero('TRY');
+                let paidMoney = Money.zero('TRY');
+                let delayMoney = Money.zero('TRY');
+                for (const a of aidatList) {
+                  dueMoney = dueMoney.add(Money.from(a.principal_amount_try || '0', 'TRY'));
+                  paidMoney = paidMoney.add(Money.from(a.paid_principal_try || '0', 'TRY'));
+                  delayMoney = delayMoney.add(Money.from(a.simple_delay_comp_try || '0', 'TRY'));
+                }
+                const remainingDec = dueMoney.amount.minus(paidMoney.amount);
+                const remainingMoney = remainingDec.gt(0) ? Money.from(remainingDec, 'TRY') : Money.zero('TRY');
+                const latePenaltyPct = dueMoney.amount.gt(0)
+                  ? `${delayMoney.amount.div(dueMoney.amount).mul(100).toFixed(1)}%`
+                  : '0.0%';
+                const yearParsed = parseInt((aidatList[0]?.due_date ?? '').slice(0, 4), 10);
                 return {
-                  fiscalYear: Number((aidatList[0]?.due_date ?? '').slice(0, 4)) || new Date().getUTCFullYear(),
-                  annualDuesDueTry: due.toFixed(2),
-                  paidDuesTry: paid.toFixed(2),
-                  remainingBalanceTry: Math.max(0, due - paid).toFixed(2),
-                  latePenaltyPercent: due > 0 ? `${((aidatList.reduce((acc, a) => acc + Number((a as Record<string, unknown>)["simple_delay_comp_try"] || 0), 0) / due) * 100).toFixed(1)}%` : '0.0%',
+                  fiscalYear: Number.isFinite(yearParsed) && yearParsed > 2000 ? yearParsed : new Date().getUTCFullYear(),
+                  annualDuesDueTry: dueMoney.amount.toFixed(2),
+                  paidDuesTry: paidMoney.amount.toFixed(2),
+                  remainingBalanceTry: remainingMoney.amount.toFixed(2),
+                  latePenaltyPercent: latePenaltyPct,
                 };
               })()
             : undefined;
 
-        const firstPayout = pgSnap?.rentalPayouts?.[0];
-        const liveRentalPayout = firstPayout
-          ? {
-              grossIncomeTry: Number(firstPayout.gross_room_revenue_try || 0).toFixed(2),
-              operatorFeeTry: Number(firstPayout.operator_mgmt_share_try || 0).toFixed(2),
-              stopajWithholdingTry: Number(firstPayout.gvk_stopaj_amount_try || 0).toFixed(2),
-              netPayoutTry: Number(firstPayout.net_bank_payout_try || 0).toFixed(2),
-              settlementStatus: (Number(firstPayout.net_bank_payout_try || 0) > 0 ? 'SETTLED' : 'PENDING_AUDIT') as 'SETTLED' | 'PENDING_AUDIT',
-            }
-          : undefined;
+        const payoutList = pgSnap?.rentalPayouts ?? [];
+        const liveRentalPayout =
+          payoutList.length > 0
+            ? (() => {
+                let grossMoney = Money.zero('TRY');
+                let opFeeMoney = Money.zero('TRY');
+                let stopajMoney = Money.zero('TRY');
+                let netMoney = Money.zero('TRY');
+                let allSettled = true;
+                for (const p of payoutList) {
+                  grossMoney = grossMoney.add(Money.from(p.gross_room_revenue_try || '0', 'TRY'));
+                  opFeeMoney = opFeeMoney.add(Money.from(p.operator_mgmt_share_try || '0', 'TRY'));
+                  stopajMoney = stopajMoney.add(Money.from(p.gvk_stopaj_amount_try || '0', 'TRY'));
+                  netMoney = netMoney.add(Money.from(p.net_bank_payout_try || '0', 'TRY'));
+                  const statusUpper = String(p.mahsup_settlement_status ?? '').toUpperCase();
+                  if (statusUpper && statusUpper !== 'SETTLED') {
+                    allSettled = false;
+                  }
+                }
+                return {
+                  grossIncomeTry: grossMoney.amount.toFixed(2),
+                  operatorFeeTry: opFeeMoney.amount.toFixed(2),
+                  stopajWithholdingTry: stopajMoney.amount.toFixed(2),
+                  netPayoutTry: netMoney.amount.toFixed(2),
+                  settlementStatus: (allSettled && netMoney.amount.gt(0) ? 'SETTLED' : 'PENDING_AUDIT') as 'SETTLED' | 'PENDING_AUDIT',
+                };
+              })()
+            : undefined;
+
+        const liveSavedCardTokens = (pgSnap?.savedCardTokens ?? []).map((t) => {
+          const tail = t.payment_token_ref.slice(-6);
+          const gw = t.vpos_gateway_code || 'PCI-VAULT';
+          return {
+            tokenRef: t.payment_token_ref,
+            label: `${gw} · Token ****${tail}`,
+          };
+        });
 
         const liveAgendaItems = (pgSnap?.agendaItems ?? []).map((a) => ({
           agendaCode: a.agenda_code,
@@ -1486,6 +1534,8 @@ export function renderGuestSuperAppDocumentHtml(options: {
             authenticatedDisplayName={options.authenticatedDisplayName}
             roomUnitCode={firstCheckIn?.unitNumber ?? 'Unassigned'}
             bathSlots={liveBathSlots}
+            savedCardTokens={liveSavedCardTokens}
+            defaultBookingDate={getCurrentBusinessDate()}
             {...(liveTapuSummary ? { tapuSummary: liveTapuSummary } : {})}
             {...(liveAidatLedger ? { aidatLedger: liveAidatLedger } : {})}
             {...(liveRentalPayout ? { rentalPayout: liveRentalPayout } : {})}
@@ -5828,8 +5878,11 @@ export function createGuestOwnerSuperAppServer(
         return;
       }
 
-      // 8a. POST /api/superapp/book-thermal-bath (Real 5D Thermal Family Bath Turnaround & Geothermal Concurrency Solver)
-      if (pathname === '/api/superapp/book-thermal-bath' && req.method === 'POST') {
+      // 8a. POST /api/superapp/book-thermal-bath & /api/superapp/book-bath (Wave-3 Sprint 05: PG-First Future Dates + GiST 25m Buffer + Medical Contraindication Screening)
+      if (
+        (pathname === '/api/superapp/book-thermal-bath' || pathname === '/api/superapp/book-bath') &&
+        req.method === 'POST'
+      ) {
         const body = await parseRequestBody(req);
         if (!staffAuthValid) {
           if (!guestTokenCheck.valid || !guestTokenCheck.subjectId) {
@@ -5856,192 +5909,415 @@ export function createGuestOwnerSuperAppServer(
             return;
           }
         }
+        if (!pgDriver) {
+          res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'DATABASE_UNAVAILABLE',
+              message: 'Thermal bath booking requires live PostgreSQL persistence.',
+            }),
+          );
+          return;
+        }
+
         const scopedReservationId =
           (!staffAuthValid && guestTokenCheck.subjectId) ||
-          (body.reservationId ? String(body.reservationId) : undefined);
-        const bathSuiteId = String(body.bathSuiteId || body.slotId || body.facilityId || 'SLOT-BATH-10');
-        const suiteName = String(body.suiteName || body.bathName || body.facilityName || '');
-        const slotWindow = String(body.slotWindow || body.slotTime || '10:00 - 11:30');
+          (body.reservationId ? String(body.reservationId).trim() : undefined);
+        const bathSuiteId = String(
+          body.bathSuiteId || body.cabinId || body.slotId || body.facilityId || 'SLOT-BATH-10',
+        ).trim();
+        const suiteName = String(body.suiteName || body.bathName || body.facilityName || '').trim();
+        const slotWindow = String(body.slotWindow || body.slotTime || '').trim();
         const guestName = String(body.guestName || 'Guest');
-        const roomNumber = String(body.roomNumber || body.unitNumber || 'Unassigned');
-        const rawPriceStr = String(body.priceTry || body.price || '0.00');
+        const roomNumber = String(body.roomNumber || body.unitNumber || 'Unassigned').trim();
         const guestsCount =
           typeof body.guestsCount === 'number'
             ? body.guestsCount
             : parseInt(String(body.guestsCount ?? '4'), 10) || 4;
+        const explicitStartTime = typeof body.startTime === 'string' ? body.startTime.trim() : '';
+        const explicitBookingDate = typeof body.bookingDate === 'string' ? body.bookingDate.trim() : '';
+        const explicitStartTs =
+          typeof body.appointmentStartTs === 'string'
+            ? body.appointmentStartTs.trim()
+            : typeof body.slotStartIso === 'string'
+              ? body.slotStartIso.trim()
+              : '';
+        const explicitDuration =
+          body.durationMinutes !== undefined && Number.isFinite(Number(body.durationMinutes))
+            ? Number(body.durationMinutes)
+            : undefined;
+        const therapistUserId =
+          typeof body.therapistUserId === 'string' && body.therapistUserId.trim()
+            ? body.therapistUserId.trim()
+            : undefined;
 
-        // 1. GiST Zero-Overlap & 25m Hydro-Sanitization Turnaround check ([start, end + 25))
-        const existingOverlap = store.bathBookings.find(
-          (b) =>
-            b.bathSuiteId === bathSuiteId &&
-            (b.turnaroundStatus === 'HYDRO_SANITIZATION_25M_TURNAROUND' ||
-              b.turnaroundStatus === 'CONFIRMED') &&
-            doThermalSlotsOverlapWithTurnaround(b.slotWindow, slotWindow, 25),
-        );
-        if (existingOverlap) {
-          res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(
-            JSON.stringify({
-              ok: false,
-              error: 'SLOT_ALREADY_BOOKED_GIST_EXCLUSION',
-              bathSuiteId,
-              slotWindow,
-              conflictingSlotWindow: existingOverlap.slotWindow,
-              turnaroundMinutes: 25,
-            }),
-          );
-          return;
-        }
+        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
 
-        // 2. Concurrent Geothermal Header Refill Capacity check (maxConcurrentHeaderRefills: 4)
-        const maxConcurrentHeaderRefills = store.maxConcurrentHeaderRefills ?? 4;
-        const concurrentHeaderRefillsInSlot = store.bathBookings.filter((b) =>
-          doThermalSlotsOverlapWithTurnaround(b.slotWindow, slotWindow, 25),
-        ).length;
-        if (concurrentHeaderRefillsInSlot >= maxConcurrentHeaderRefills) {
-          res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(
-            JSON.stringify({
-              ok: false,
-              error: 'GEOTHERMAL_HEADER_REFILL_CAPACITY_EXCEEDED',
-              bathSuiteId,
-              slotWindow,
-              maxConcurrentHeaderRefills,
-            }),
-          );
-          return;
-        }
-
-        // 3. Compute 25-minute turnaround window & charge priceTry to Guest Folio Window 2 via @panoptesh/kernel Money
-        const turnaroundWindow = computeTurnaroundWindow25m(slotWindow);
-        const chargeMoney = Money.from(rawPriceStr, 'TRY');
-        const currentFolioBalanceMoney = Money.from(store.folioBalanceTry, 'TRY');
-        const updatedFolioBalanceMoney = currentFolioBalanceMoney.add(chargeMoney);
-        const priceTryFormatted = chargeMoney.amount.toFixed(2);
-        const nextFolioBalanceTry = updatedFolioBalanceMoney.amount.toFixed(2);
-
-        const folioLineItem: GuestFolioChargeItem = {
-          ...(scopedReservationId ? { reservationId: scopedReservationId } : {}),
-          date: new Date().toISOString().slice(0, 10),
-          outlet: `${suiteName} (Folio Window 2)`,
-          description: `5D Thermal Family Bath (${slotWindow}) + 25m Hydro-Sanitization Turnaround`,
-          netAmountTry: priceTryFormatted,
-          category: 'Thermal Spa',
-          taxNote: '20% KDV Verified · Folio Window 2',
-        };
-
-        // 4. Record booking & persist inside PG transaction (enforcing GiST spa_appointment_cabin_excl)
-        const bookingId = String(
-          body.bookingId || `BATH-5D-${Date.now()}-${store.bathBookings.length + 1}`,
-        );
-        const bookingRecord: LiveThermalBathBookingRecord = {
-          bookingId,
-          ...(scopedReservationId ? { reservationId: scopedReservationId } : {}),
-          bathSuiteId,
-          suiteName,
-          slotWindow,
-          guestName,
-          roomNumber,
-          priceTry: priceTryFormatted,
-          guestsCount,
-          turnaroundMinutes: 25,
-          turnaroundWindow,
-          hydroSanitizationRequired: true,
-          turnaroundStatus: 'HYDRO_SANITIZATION_25M_TURNAROUND',
-          geothermalHeaderValidated: true,
-          folioWindow: 2,
-          bookedAtIso: new Date().toISOString(),
-        };
-
-        const nextRevision = store.revision + 1;
-        let finalAliasPriceTry = priceTryFormatted;
-        let finalAliasBookingRecord: LiveThermalBathBookingRecord = bookingRecord;
-        if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
-          try {
-            await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
-              const persisted = await persistThermalBathBookingTx(client, baseline, {
-                bookingId,
-                reservationId: scopedReservationId,
-                roomNumber,
-                bathSuiteId,
-                serviceIdOrCode:
-                  typeof body.serviceId === 'string' && body.serviceId.trim()
-                    ? body.serviceId.trim()
-                    : bathSuiteId,
-                suiteName,
-                slotWindow,
-                concurrentSlotNo: concurrentHeaderRefillsInSlot + 1,
-                therapistUserId:
-                  typeof body.therapistUserId === 'string' && body.therapistUserId.trim()
-                    ? body.therapistUserId.trim()
-                    : undefined,
-              });
-              finalAliasPriceTry = persisted.chargedTry;
-              const authMoney = Money.from(finalAliasPriceTry, 'TRY');
-              store.folioBalanceTry = Money.from(store.folioBalanceTry, 'TRY').add(authMoney).amount.toFixed(2);
-              store.folioItems.push({ ...folioLineItem, netAmountTry: finalAliasPriceTry });
-              finalAliasBookingRecord = { ...bookingRecord, priceTry: finalAliasPriceTry };
-              store.bathBookings.push(finalAliasBookingRecord);
-              store.revision = nextRevision;
+        try {
+          const resolvedContext = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
+            const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
+            const resolvedFolio = await resolveActiveFolioWindowByRoomOrReservation(client, baseline.tenantUuid, {
+              reservationId: scopedReservationId,
+              unitNumber:
+                !scopedReservationId && roomNumber && roomNumber.toUpperCase() !== 'UNASSIGNED'
+                  ? roomNumber
+                  : undefined,
+              departmentCode: 'SPA',
+              trxCode: 'THERMAL_BATH_WINDOW2',
+              defaultWindowNumber: 2,
+              sellerVknId: baseline.vknUuid,
             });
-          } catch (txErr: unknown) {
-            if (txErr instanceof FolioResolutionError) {
-              res.writeHead(txErr.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
-              res.end(JSON.stringify({ ok: false, error: txErr.code, message: txErr.message }));
-              return;
-            }
-            throw txErr;
-          }
-        } else {
-          store.folioBalanceTry = nextFolioBalanceTry;
-          store.folioItems.push(folioLineItem);
-          store.bathBookings.push(bookingRecord);
-          store.revision = nextRevision;
-        }
 
-        await emitCrossAppBridgeEvent(
-          'SUPERAPP_THERMAL_BATH_BOOKED',
-          {
+            const resDates = await client.query<{
+              arrival_date: string;
+              departure_date: string;
+              primary_profile_id: string;
+            }>(
+              `SELECT arrival_date::text, departure_date::text, primary_profile_id::text
+                 FROM public.reservation_master
+                WHERE tenant_id = $1::uuid
+                  AND reservation_id = $2::uuid
+                LIMIT 1`,
+              [baseline.tenantUuid, resolvedFolio.reservationId],
+            );
+            const stayRow = resDates.rows[0];
+            if (!stayRow) {
+              throw new FolioResolutionError(404, 'RESERVATION_NOT_FOUND', 'Active stay reservation not found.');
+            }
+
+            // Determine bookingDate (YYYY-MM-DD in Europe/Istanbul, defaulting to tenant current_business_date)
+            let targetDate = explicitBookingDate || businessDate;
+            if (!explicitBookingDate && explicitStartTs) {
+              const parsedExplicit = new Date(explicitStartTs);
+              if (!Number.isNaN(parsedExplicit.getTime())) {
+                const trtDateParts = new Intl.DateTimeFormat('en-CA', {
+                  timeZone: 'Europe/Istanbul',
+                  year: 'numeric',
+                  month: '2-digit',
+                  day: '2-digit',
+                }).format(parsedExplicit);
+                targetDate = trtDateParts;
+              }
+            }
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+              throw new FolioResolutionError(
+                400,
+                'INVALID_BOOKING_DATE',
+                `bookingDate '${targetDate}' must be formatted as YYYY-MM-DD.`,
+              );
+            }
+            if (targetDate < stayRow.arrival_date || targetDate > stayRow.departure_date) {
+              throw new FolioResolutionError(
+                422,
+                'BOOKING_DATE_OUTSIDE_STAY_WINDOW',
+                `Requested thermal bath date ${targetDate} is outside guest stay window [${stayRow.arrival_date}, ${stayRow.departure_date}].`,
+              );
+            }
+
+            // Resolve start time & duration (constructing exact +03:00 Europe/Istanbul timestamp)
+            const parsedSlot = slotWindow ? parseSlotWindowMinutes(slotWindow, 25) : null;
+            let startHH = '10';
+            let startMM = '00';
+            let durationMinutes = explicitDuration ?? (parsedSlot ? Math.max(15, parsedSlot.endMinutes - parsedSlot.startMinutes) : 90);
+            let appointmentStartIso: string;
+
+            if (explicitStartTime) {
+              const m = explicitStartTime.match(/^(\d{1,2}):(\d{2})$/);
+              if (!m) {
+                throw new FolioResolutionError(
+                  400,
+                  'INVALID_START_TIME',
+                  `startTime '${explicitStartTime}' must be formatted as HH:MM.`,
+                );
+              }
+              const hhNum = parseInt(m[1]!, 10);
+              const mmNum = parseInt(m[2]!, 10);
+              if (hhNum < 0 || hhNum > 23 || mmNum < 0 || mmNum > 59) {
+                throw new FolioResolutionError(
+                  400,
+                  'INVALID_START_TIME',
+                  `startTime '${explicitStartTime}' is out of valid 00:00..23:59 range.`,
+                );
+              }
+              startHH = String(hhNum).padStart(2, '0');
+              startMM = String(mmNum).padStart(2, '0');
+              appointmentStartIso = new Date(`${targetDate}T${startHH}:${startMM}:00+03:00`).toISOString();
+            } else if (explicitStartTs && !Number.isNaN(new Date(explicitStartTs).getTime())) {
+              appointmentStartIso = new Date(explicitStartTs).toISOString();
+              const trtTime = new Intl.DateTimeFormat('en-GB', {
+                timeZone: 'Europe/Istanbul',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false,
+              }).format(new Date(appointmentStartIso));
+              const [hPart, mPart] = trtTime.split(':');
+              startHH = hPart || '10';
+              startMM = mPart || '00';
+            } else if (parsedSlot) {
+              startHH = String(Math.floor(parsedSlot.startMinutes / 60)).padStart(2, '0');
+              startMM = String(parsedSlot.startMinutes % 60).padStart(2, '0');
+              appointmentStartIso = new Date(`${targetDate}T${startHH}:${startMM}:00+03:00`).toISOString();
+            } else {
+              appointmentStartIso = new Date(`${targetDate}T10:00:00+03:00`).toISOString();
+            }
+
+            // Resolve spa_service_menu_item (optional lookup by serviceId UUID, service_code, bathSuiteId, or suiteName)
+            const requestedServiceRef =
+              typeof body.serviceId === 'string' && body.serviceId.trim()
+                ? body.serviceId.trim()
+                : bathSuiteId;
+            const serviceRes = await client.query<{
+              service_id: string;
+              service_name_tr: string;
+              duration_minutes: number;
+              sale_price_try: string;
+              requires_medical_clearance: boolean;
+            }>(
+              SUPERAPP_UUID_RE.test(requestedServiceRef)
+                ? `SELECT service_id::text, service_name_tr, duration_minutes, sale_price_try::text, requires_medical_clearance
+                     FROM public.spa_service_menu_item
+                    WHERE tenant_id = $1::uuid AND service_id = $2::uuid
+                    LIMIT 1`
+                : `SELECT service_id::text, service_name_tr, duration_minutes, sale_price_try::text, requires_medical_clearance
+                     FROM public.spa_service_menu_item
+                    WHERE tenant_id = $1::uuid
+                      AND (UPPER(service_code) = UPPER($2) OR UPPER(service_name_tr) = UPPER($3))
+                    ORDER BY (UPPER(service_code) = UPPER($2)) DESC
+                    LIMIT 1`,
+              SUPERAPP_UUID_RE.test(requestedServiceRef)
+                ? [baseline.tenantUuid, requestedServiceRef]
+                : [baseline.tenantUuid, requestedServiceRef, suiteName || requestedServiceRef],
+            );
+            const serviceRow = serviceRes.rows[0] ?? null;
+            if (!explicitDuration && !parsedSlot && serviceRow?.duration_minutes) {
+              durationMinutes = Number(serviceRow.duration_minutes);
+            }
+
+            // Resolve cabin_id (by UUID or cabin_code in spa_cabin_resource)
+            let resolvedCabinId = '';
+            if (SUPERAPP_UUID_RE.test(bathSuiteId)) {
+              const cabRes = await client.query<{ cabin_id: string }>(
+                `SELECT cabin_id::text FROM public.spa_cabin_resource
+                  WHERE tenant_id = $1::uuid AND cabin_id = $2::uuid LIMIT 1`,
+                [baseline.tenantUuid, bathSuiteId],
+              );
+              resolvedCabinId = cabRes.rows[0]?.cabin_id ?? '';
+            }
+            if (!resolvedCabinId) {
+              const cabinCode = toShortSuperAppKey(bathSuiteId, 24);
+              const existingCab = await client.query<{ cabin_id: string }>(
+                `SELECT cabin_id::text FROM public.spa_cabin_resource
+                  WHERE tenant_id = $1::uuid AND UPPER(cabin_code) = UPPER($2)
+                  LIMIT 1`,
+                [baseline.tenantUuid, cabinCode],
+              );
+              if (existingCab.rows[0]?.cabin_id) {
+                resolvedCabinId = existingCab.rows[0].cabin_id;
+              } else {
+                const detCabinUuid = toDeterministicUuid(`cabin:${baseline.tenantUuid}`, cabinCode);
+                const insCab = await client.query<{ cabin_id: string }>(
+                  `INSERT INTO public.spa_cabin_resource (
+                     cabin_id, tenant_id, seller_vkn_id, cabin_code, is_private_family_bath
+                   ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, true)
+                   ON CONFLICT (tenant_id, cabin_code) DO UPDATE SET
+                     is_private_family_bath = true
+                   RETURNING cabin_id::text`,
+                  [detCabinUuid, baseline.tenantUuid, resolvedFolio.sellerVknId, cabinCode],
+                );
+                resolvedCabinId = insCab.rows[0]?.cabin_id ?? detCabinUuid;
+              }
+            }
+
+            const startTotalMins = parseInt(startHH, 10) * 60 + parseInt(startMM, 10);
+            const endTotalMins = startTotalMins + durationMinutes;
+            const endHH = String(Math.floor(endTotalMins / 60) % 24).padStart(2, '0');
+            const endMM = String(endTotalMins % 60).padStart(2, '0');
+            const normalizedSlotWindow = slotWindow || `${startHH}:${startMM} - ${endHH}:${endMM}`;
+
+            return {
+              tenantUuid: baseline.tenantUuid,
+              bookingDate: targetDate,
+              appointmentStartIso,
+              durationMinutes,
+              normalizedSlotWindow,
+              reservationId: resolvedFolio.reservationId,
+              guestProfileId: stayRow.primary_profile_id,
+              cabinId: resolvedCabinId,
+              serviceId: serviceRow?.service_id,
+              serviceName: serviceRow?.service_name_tr || suiteName || 'Private Thermal Family Bath',
+              servicePriceTry: serviceRow?.sale_price_try,
+              serviceRequiresMedical: serviceRow?.requires_medical_clearance,
+            };
+          });
+
+          // Delegate directly to CanonicalFnbSpaRepository.bookSpaAppointmentAtomic
+          // (enforces 25-min thermal buffer GiST 23P01 + spa_health_intake_form contraindication clearance)
+          const spaRepo = new CanonicalFnbSpaRepository(pgDriver);
+          const requiresMedicalClearance =
+            body.requiresMedicalClearance !== undefined
+              ? Boolean(body.requiresMedicalClearance)
+              : resolvedContext.serviceRequiresMedical !== undefined
+                ? Boolean(resolvedContext.serviceRequiresMedical)
+                : true;
+          const bookingResult = await spaRepo.bookSpaAppointmentAtomic(resolvedContext.tenantUuid, {
+            guestProfileId: resolvedContext.guestProfileId,
+            cabinId: resolvedContext.cabinId,
+            ...(resolvedContext.serviceId ? { serviceId: resolvedContext.serviceId } : {}),
+            reservationId: resolvedContext.reservationId,
+            ...(therapistUserId ? { therapistUserId } : {}),
+            appointmentStartTs: resolvedContext.appointmentStartIso,
+            durationMinutes: resolvedContext.durationMinutes,
+            requiresThermalRefill: body.requiresThermalRefill !== false,
+            requiresMedicalClearance,
+            folioWindowNumber: 2,
+            postToFolio: true,
+            ...(resolvedContext.servicePriceTry
+              ? { grossAmountTry: resolvedContext.servicePriceTry }
+              : body.priceTry !== undefined && new Decimal(String(body.priceTry || '0')).gt(0)
+                ? { grossAmountTry: String(body.priceTry) }
+                : {}),
+          });
+
+          const chargedTry = bookingResult.folioPosting?.grossAmountTry ?? '0.00';
+          const turnaroundWindow = computeTurnaroundWindow25m(resolvedContext.normalizedSlotWindow);
+          const bookingId = bookingResult.booking.spa_booking_id;
+          const nextRevision = store.revision + 1;
+          const chargeMoney = Money.from(chargedTry, 'TRY');
+          const updatedBalanceTry = Money.from(store.folioBalanceTry, 'TRY').add(chargeMoney).amount.toFixed(2);
+          store.folioBalanceTry = updatedBalanceTry;
+          store.folioItems.push({
+            reservationId: resolvedContext.reservationId,
+            date: resolvedContext.bookingDate,
+            outlet: `${resolvedContext.serviceName} (Folio Window 2)`,
+            description: `5D Thermal Family Bath (${resolvedContext.bookingDate} ${resolvedContext.normalizedSlotWindow}) + 25m Hydro-Sanitization Turnaround`,
+            netAmountTry: chargedTry,
+            category: 'Thermal Spa',
+            taxNote: 'Folio Window 2',
+          });
+          const bookingRecord: LiveThermalBathBookingRecord = {
             bookingId,
+            reservationId: resolvedContext.reservationId,
             bathSuiteId,
-            suiteName,
-            slotWindow,
+            suiteName: resolvedContext.serviceName,
+            slotWindow: resolvedContext.normalizedSlotWindow,
             guestName,
             roomNumber,
+            priceTry: chargedTry,
             guestsCount,
             turnaroundMinutes: 25,
             turnaroundWindow,
             hydroSanitizationRequired: true,
+            turnaroundStatus: 'HYDRO_SANITIZATION_25M_TURNAROUND',
             geothermalHeaderValidated: true,
             folioWindow: 2,
-            chargedTry: finalAliasPriceTry,
-            updatedFolioBalanceTry: store.folioBalanceTry,
-          },
-          tenantId,
-        );
+            bookedAtIso: new Date().toISOString(),
+          };
+          store.bathBookings.push(bookingRecord);
+          store.revision = nextRevision;
 
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(
-          JSON.stringify({
-            ok: true,
-            bookingId,
-            bathSuiteId,
-            suiteName,
-            slotWindow,
-            turnaroundMinutes: 25,
-            turnaroundWindow,
-            hydroSanitizationRequired: true,
-            geothermalHeaderValidated: true,
-            folioWindow: 2,
-            chargedTry: finalAliasPriceTry,
-            updatedFolioBalanceTry: store.folioBalanceTry,
-            booking: finalAliasBookingRecord,
-            revision: store.revision,
-          }),
-        );
-        return;
+          await emitCrossAppBridgeEvent(
+            'SUPERAPP_THERMAL_BATH_BOOKED',
+            {
+              bookingId,
+              bathSuiteId,
+              cabinId: resolvedContext.cabinId,
+              suiteName: resolvedContext.serviceName,
+              bookingDate: resolvedContext.bookingDate,
+              slotWindow: resolvedContext.normalizedSlotWindow,
+              guestName,
+              roomNumber,
+              guestsCount,
+              turnaroundMinutes: 25,
+              turnaroundWindow,
+              hydroSanitizationRequired: true,
+              geothermalHeaderValidated: true,
+              folioWindow: 2,
+              chargedTry,
+              updatedFolioBalanceTry: store.folioBalanceTry,
+            },
+            tenantId,
+          );
+
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: true,
+              bookingId,
+              spaBookingId: bookingId,
+              reservationId: resolvedContext.reservationId,
+              cabinId: resolvedContext.cabinId,
+              bathSuiteId,
+              suiteName: resolvedContext.serviceName,
+              bookingDate: resolvedContext.bookingDate,
+              appointmentStartTs: bookingResult.booking.appointment_start_ts,
+              appointmentEndTs: bookingResult.booking.appointment_end_ts,
+              effectiveBlockEndTs: bookingResult.booking.effective_block_end_ts,
+              slotWindow: resolvedContext.normalizedSlotWindow,
+              turnaroundMinutes: 25,
+              turnaroundWindow,
+              hydroSanitizationRequired: true,
+              geothermalHeaderValidated: true,
+              folioWindow: 2,
+              chargedTry,
+              updatedFolioBalanceTry: store.folioBalanceTry,
+              folioPosting: bookingResult.folioPosting,
+              booking: {
+                ...bookingRecord,
+                facilityId: bathSuiteId,
+                facilityName: resolvedContext.serviceName,
+                slotTime: resolvedContext.normalizedSlotWindow,
+                status: 'CONFIRMED_GEOTHERMAL_FILL_SCHEDULED',
+              },
+              revision: store.revision,
+            }),
+          );
+          return;
+        } catch (txErr: unknown) {
+          if (txErr instanceof FolioResolutionError) {
+            res.writeHead(txErr.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: txErr.code, message: txErr.message }));
+            return;
+          }
+          const pgCode =
+            typeof txErr === 'object' && txErr !== null && 'code' in txErr
+              ? String((txErr as { code?: unknown }).code ?? '')
+              : '';
+          if (pgCode === '23P01') {
+            res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'SLOT_ALREADY_BOOKED_GIST_EXCLUSION',
+                message: 'Requested thermal bath cabin or therapist overlaps an existing booking (including 25-minute thermal turnaround buffer).',
+                bathSuiteId,
+                turnaroundMinutes: 25,
+              }),
+            );
+            return;
+          }
+          const errStatusCode =
+            typeof txErr === 'object' && txErr !== null
+              ? 'httpStatus' in txErr && typeof (txErr as { httpStatus?: unknown }).httpStatus === 'number'
+                ? Number((txErr as { httpStatus: number }).httpStatus)
+                : 'statusCode' in txErr && typeof (txErr as { statusCode?: unknown }).statusCode === 'number'
+                  ? Number((txErr as { statusCode: number }).statusCode)
+                  : null
+              : null;
+          if (errStatusCode) {
+            res.writeHead(errStatusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: pgCode || 'SPA_BOOKING_REJECTED',
+                message: txErr instanceof Error ? txErr.message : String(txErr),
+              }),
+            );
+            return;
+          }
+          throw txErr;
+        }
       }
 
       // 8a-pdf. GET /api/superapp/documents/pdf (Official Binary PDF 1.4 Statement Downloads)
@@ -6097,276 +6373,7 @@ export function createGuestOwnerSuperAppServer(
         return;
       }
 
-      // 8b. POST /api/superapp/book-bath (APP-03 5D Thermal Spa & Family Bath Booker — Unified with 5D GiST & 4-Header Geothermal Concurrency Solver)
-      if (pathname === '/api/superapp/book-bath' && req.method === 'POST') {
-        const body = await parseRequestBody(req);
-        if (!staffAuthValid) {
-          if (!guestTokenCheck.valid || !guestTokenCheck.subjectId) {
-            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(
-              JSON.stringify({
-                ok: false,
-                error: 'GUEST_STAY_TOKEN_REQUIRED',
-                message: 'Thermal bath booking requires a valid x-guest-stay-token or staff session.',
-              }),
-            );
-            return;
-          }
-          const reqResId = body.reservationId ?? body.guestId;
-          if (reqResId && String(reqResId) !== guestTokenCheck.subjectId) {
-            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(
-              JSON.stringify({
-                ok: false,
-                error: 'SUBJECT_IDOR_FORBIDDEN',
-                message: 'Guest stay token reservationId does not match requested reservationId.',
-              }),
-            );
-            return;
-          }
-        }
-        const scopedReservationId =
-          (!staffAuthValid && guestTokenCheck.subjectId) ||
-          (body.reservationId ? String(body.reservationId) : undefined);
-        const bathSuiteId = String(
-          body.bathSuiteId || body.slotId || body.facilityId || 'FAM-BATH-01',
-        );
-        const suiteName = String(
-          body.suiteName ||
-            body.bathName ||
-            body.facilityName ||
-            'Private Thermal Bath Suite',
-        );
-        const slotWindow = String(body.slotWindow || body.slotTime || '14:00 – 15:30');
-        const guestName = String(body.guestName || 'Guest');
-        const roomNumber = String(body.roomNumber || body.unitNumber || 'Unassigned');
-        const rawPriceStr = String(body.priceTry || body.price || '0.00');
-        const guestsCount =
-          typeof body.guestsCount === 'number'
-            ? body.guestsCount
-            : parseInt(String(body.guestsCount ?? '4'), 10) || 4;
-
-        // 1. 5D GiST Zero-Overlap & 25m Hydro-Sanitization Turnaround check ([start, end + 25))
-        const existingOverlap = store.bathBookings.find(
-          (b) =>
-            b.bathSuiteId === bathSuiteId &&
-            (b.turnaroundStatus === 'HYDRO_SANITIZATION_25M_TURNAROUND' ||
-              b.turnaroundStatus === 'CONFIRMED') &&
-            doThermalSlotsOverlapWithTurnaround(b.slotWindow, slotWindow, 25),
-        );
-        if (existingOverlap) {
-          res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(
-            JSON.stringify({
-              ok: false,
-              error: 'SLOT_ALREADY_BOOKED_GIST_EXCLUSION',
-              bathSuiteId,
-              slotWindow,
-              conflictingSlotWindow: existingOverlap.slotWindow,
-              turnaroundMinutes: 25,
-            }),
-          );
-          return;
-        }
-
-        // 2. Concurrent Geothermal Header Refill Capacity check (maxConcurrentHeaderRefills: 4)
-        const maxConcurrentHeaderRefills = store.maxConcurrentHeaderRefills ?? 4;
-        const concurrentHeaderRefillsInSlot = store.bathBookings.filter((b) =>
-          doThermalSlotsOverlapWithTurnaround(b.slotWindow, slotWindow, 25),
-        ).length;
-        if (concurrentHeaderRefillsInSlot >= maxConcurrentHeaderRefills) {
-          res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(
-            JSON.stringify({
-              ok: false,
-              error: 'GEOTHERMAL_HEADER_REFILL_CAPACITY_EXCEEDED',
-              bathSuiteId,
-              slotWindow,
-              maxConcurrentHeaderRefills,
-            }),
-          );
-          return;
-        }
-
-        // 3. Compute 25-minute turnaround window & resolve authoritative server-side price from PostgreSQL
-        const turnaroundWindow = computeTurnaroundWindow25m(slotWindow);
-        const bookingId = String(body.bookingId || `BATH-${Date.now()}-${store.bathBookings.length + 1}`);
-        const bookedAtIso = new Date().toISOString();
-        const serviceIdOrCode =
-          typeof body.serviceId === 'string' && body.serviceId.trim()
-            ? body.serviceId.trim()
-            : typeof body.serviceCode === 'string' && body.serviceCode.trim()
-              ? body.serviceCode.trim()
-              : bathSuiteId;
-        const therapistUserId =
-          typeof body.therapistUserId === 'string' && body.therapistUserId.trim()
-            ? body.therapistUserId.trim()
-            : undefined;
-
-        let authoritativePriceTry = Money.from(rawPriceStr, 'TRY').amount.toFixed(2);
-        let resolvedBathFolioWindowId: string | null = null;
-        let resolvedBathReservationId: string | null = scopedReservationId ?? null;
-        let resolvedBathSuiteName = suiteName;
-        let resolvedBathKdvPct = 20;
-
-        const nextRevision = store.revision + 1;
-        if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
-          try {
-            await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
-              const persisted = await persistThermalBathBookingTx(client, baseline, {
-                bookingId,
-                reservationId: scopedReservationId,
-                roomNumber,
-                bathSuiteId,
-                serviceIdOrCode,
-                suiteName,
-                slotWindow,
-                concurrentSlotNo: concurrentHeaderRefillsInSlot + 1,
-                therapistUserId,
-              });
-              authoritativePriceTry = persisted.chargedTry;
-              resolvedBathFolioWindowId = persisted.folioWindowId;
-              resolvedBathReservationId = persisted.reservationId;
-              resolvedBathSuiteName = persisted.serviceName || suiteName;
-              resolvedBathKdvPct = persisted.kdvRatePct;
-
-              const chargeMoney = Money.from(authoritativePriceTry, 'TRY');
-              const updatedFolioBalanceMoney = Money.from(store.folioBalanceTry, 'TRY').add(chargeMoney);
-              const nextFolioBalanceTry = updatedFolioBalanceMoney.amount.toFixed(2);
-
-              const folioLineItem: GuestFolioChargeItem = {
-                ...(resolvedBathReservationId ? { reservationId: resolvedBathReservationId } : {}),
-                date: new Date().toISOString().slice(0, 10),
-                outlet: `${resolvedBathSuiteName} (Folio Window 2)`,
-                description: `5D Thermal Family Bath (${slotWindow}) + 25m Hydro-Sanitization Turnaround`,
-                netAmountTry: authoritativePriceTry,
-                category: 'Thermal Spa',
-                taxNote: `${resolvedBathKdvPct}% KDV Verified · Folio Window 2`,
-              };
-              const bookingRecord: LiveThermalBathBookingRecord = {
-                bookingId,
-                ...(resolvedBathReservationId ? { reservationId: resolvedBathReservationId } : {}),
-                bathSuiteId,
-                suiteName: resolvedBathSuiteName,
-                slotWindow,
-                guestName,
-                roomNumber,
-                priceTry: authoritativePriceTry,
-                guestsCount,
-                turnaroundMinutes: 25,
-                turnaroundWindow,
-                hydroSanitizationRequired: true,
-                turnaroundStatus: 'HYDRO_SANITIZATION_25M_TURNAROUND',
-                geothermalHeaderValidated: true,
-                folioWindow: 2,
-                bookedAtIso,
-              };
-
-              store.folioBalanceTry = nextFolioBalanceTry;
-              store.folioItems.push(folioLineItem);
-              store.bathBookings.push(bookingRecord);
-              store.revision = nextRevision;
-            });
-          } catch (txErr: unknown) {
-            if (txErr instanceof FolioResolutionError) {
-              res.writeHead(txErr.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
-              res.end(JSON.stringify({ ok: false, error: txErr.code, message: txErr.message }));
-              return;
-            }
-            throw txErr;
-          }
-        } else {
-          const chargeMoney = Money.from(authoritativePriceTry, 'TRY');
-          const nextFolioBalanceTry = Money.from(store.folioBalanceTry, 'TRY').add(chargeMoney).amount.toFixed(2);
-          store.folioBalanceTry = nextFolioBalanceTry;
-          store.folioItems.push({
-            ...(scopedReservationId ? { reservationId: scopedReservationId } : {}),
-            date: new Date().toISOString().slice(0, 10),
-            outlet: `${suiteName} (Folio Window 2)`,
-            description: `5D Thermal Family Bath (${slotWindow}) + 25m Hydro-Sanitization Turnaround`,
-            netAmountTry: authoritativePriceTry,
-            category: 'Thermal Spa',
-            taxNote: '20% KDV Verified · Folio Window 2',
-          });
-          store.bathBookings.push({
-            bookingId,
-            ...(scopedReservationId ? { reservationId: scopedReservationId } : {}),
-            bathSuiteId,
-            suiteName,
-            slotWindow,
-            guestName,
-            roomNumber,
-            priceTry: authoritativePriceTry,
-            guestsCount,
-            turnaroundMinutes: 25,
-            turnaroundWindow,
-            hydroSanitizationRequired: true,
-            turnaroundStatus: 'HYDRO_SANITIZATION_25M_TURNAROUND',
-            geothermalHeaderValidated: true,
-            folioWindow: 2,
-            bookedAtIso,
-          });
-          store.revision = nextRevision;
-        }
-
-        const finalBookingRecord = store.bathBookings[store.bathBookings.length - 1]!;
-        await emitCrossAppBridgeEvent(
-          'SUPERAPP_BATH_BOOKED',
-          {
-            bookingId,
-            facilityId: bathSuiteId,
-            bathSuiteId,
-            facilityName: resolvedBathSuiteName,
-            suiteName: resolvedBathSuiteName,
-            slotTime: slotWindow,
-            slotWindow,
-            guestName,
-            roomNumber,
-            guestsCount,
-            turnaroundMinutes: 25,
-            turnaroundWindow,
-            sanitationTurnaroundBufferMin: 25,
-            hydroSanitizationRequired: true,
-            geothermalHeaderValidated: true,
-            folioWindow: 2,
-            ...(resolvedBathFolioWindowId ? { folioWindowId: resolvedBathFolioWindowId } : {}),
-            chargedTry: authoritativePriceTry,
-            updatedFolioBalanceTry: store.folioBalanceTry,
-          },
-          tenantId,
-        );
-
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(
-          JSON.stringify({
-            ok: true,
-            bookingId,
-            bathSuiteId,
-            suiteName: resolvedBathSuiteName,
-            slotWindow,
-            turnaroundMinutes: 25,
-            turnaroundWindow,
-            hydroSanitizationRequired: true,
-            geothermalHeaderValidated: true,
-            folioWindow: 2,
-            ...(resolvedBathFolioWindowId ? { folioWindowId: resolvedBathFolioWindowId } : {}),
-            ...(resolvedBathReservationId ? { reservationId: resolvedBathReservationId } : {}),
-            chargedTry: authoritativePriceTry,
-            updatedFolioBalanceTry: store.folioBalanceTry,
-            booking: {
-              ...finalBookingRecord,
-              facilityId: bathSuiteId,
-              facilityName: resolvedBathSuiteName,
-              slotTime: slotWindow,
-              status: 'CONFIRMED_GEOTHERMAL_FILL_SCHEDULED',
-            },
-            revision: store.revision,
-          }),
-        );
-        return;
-      }
+      // 8b. POST /api/superapp/book-bath is unified with 8a above (PG-first CanonicalFnbSpaRepository.bookSpaAppointmentAtomic).
 
       // 8c. POST /api/superapp/express-checkout (Sprint 09: Full End-to-End Real PG Express Checkout)
       if (pathname === '/api/superapp/express-checkout' && req.method === 'POST') {

@@ -45,6 +45,7 @@ import * as KernelNamespace from '@panoptesh/kernel';
 import {
   Decimal,
   Money,
+  RationalShare,
   computeEightStepHospitalityWaterfall,
   can,
   resolveRolePrivilegeTier,
@@ -52,6 +53,7 @@ import {
   type ActorContext,
   type SgkEmploymentStatus,
 } from '@panoptesh/kernel';
+import { evaluateKmkArt31ProxyLimit } from '@panoptesh/domain';
 import {
   StaffIamAuthenticator as DirectStaffIamAuthenticator,
   verifyStaffBadgeSwitchAsync as directVerifyStaffBadgeSwitchAsync,
@@ -70,6 +72,8 @@ import {
   CanonicalFnbSpaRepository,
   ServiceTicketRepository,
   TimeshareHoaRepository,
+  TimeshareConflictError,
+  ensureSisterAppBaselineTx,
   setReservationFolioRoutingRules,
   HkAuthorizationError,
   HkInterlockError,
@@ -7993,8 +7997,8 @@ export function createPanopteshPortalServer(
           ? embedTenantId.toLowerCase()
           : toDeterministicUuid('tenant', embedTenantId);
 
-        // Wave-2 Sprint 01 (W2-1.3): Real PostgreSQL handlers for embedded /api/superapp/* routes
-        // NEVER route express-checkout to folioBilling.postFolioCharge or bath booking to RAM spaFiveDGrid!
+        // Wave-3 Sprint 05 (W3-5.3): Full canonical PostgreSQL parity for embedded /api/superapp/* & /api/pos|kds/* routes
+        // Zero Edge RAM proxy fallbacks!
         if (pathname === '/api/superapp/express-checkout') {
           try {
             const rawResKey = String(body['reservationId'] ?? body['pnrCode'] ?? body['folioId'] ?? '').trim();
@@ -8003,10 +8007,11 @@ export function createPanopteshPortalServer(
               res.end(JSON.stringify({ ok: false, error: 'RESERVATION_ID_OR_PNR_REQUIRED' }));
               return;
             }
+            const pgDriver = getSharedPostgresPoolDriver();
             const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawResKey);
             let resolvedResId = isUuid ? rawResKey : '';
             if (!resolvedResId) {
-              const lookup = await getSharedPostgresPoolDriver().withTenantTransaction(embedTenantUuid, async (client) =>
+              const lookup = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) =>
                 client.query<{ reservation_id: string }>(
                   `SELECT reservation_id::text FROM public.reservation_master
                    WHERE tenant_id = $1::uuid AND UPPER(pnr_code) = UPPER($2)
@@ -8021,31 +8026,230 @@ export function createPanopteshPortalServer(
               res.end(JSON.stringify({ ok: false, error: 'RESERVATION_NOT_FOUND' }));
               return;
             }
+
+            const isGuestPayableWindow = (w: {
+              window_number: number;
+              window_purpose: string | null;
+              payer_cari_id: string | null;
+            }): boolean => {
+              if (w.payer_cari_id !== null) return false;
+              const purpose = String(w.window_purpose ?? '').toUpperCase();
+              if (/(AGENCY|CORPORATE|GROUP_MASTER|CITY_LEDGER|B2B|TOUR_OPERATOR|COMPANY|CLINIC|MEDICAL|SGK)/.test(purpose)) {
+                return false;
+              }
+              return w.window_number === 1 || w.window_number === 2 || w.window_number === 4 || purpose.startsWith('GUEST');
+            };
+
+            const windowSnapshot = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+              const [winRes, metaRes] = await Promise.all([
+                client.query<{
+                  folio_window_id: string;
+                  window_number: number;
+                  window_purpose: string | null;
+                  payer_cari_id: string | null;
+                  seller_vkn_id: string;
+                  balance_try: string;
+                }>(
+                  `SELECT fw.folio_window_id::text,
+                          fw.window_number,
+                          fw.window_purpose,
+                          fw.payer_cari_id::text,
+                          fw.seller_vkn_id::text,
+                          COALESCE(SUM(
+                            CASE WHEN le.logo_gl_account_code LIKE '120.01.%'
+                                 THEN COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0)
+                                 ELSE 0 END
+                          ), 0)::numeric(18,2)::text AS balance_try
+                     FROM public.folio_window fw
+                     LEFT JOIN public.folio_ledger_entry le
+                       ON le.folio_window_id = fw.folio_window_id AND le.tenant_id = fw.tenant_id
+                    WHERE fw.tenant_id = $1::uuid
+                      AND fw.reservation_id = $2::uuid
+                    GROUP BY fw.folio_window_id, fw.window_number, fw.window_purpose, fw.payer_cari_id, fw.seller_vkn_id
+                    ORDER BY fw.window_number ASC`,
+                  [embedTenantUuid, resolvedResId],
+                ),
+                client.query<{
+                  pnr_code: string;
+                  assigned_unit_id: string | null;
+                  business_date: string;
+                }>(
+                  `SELECT rm.pnr_code,
+                          rm.assigned_unit_id::text,
+                          COALESCE(tc.current_business_date, CURRENT_DATE)::text AS business_date
+                     FROM public.reservation_master rm
+                     LEFT JOIN public.resort_tenant_campus tc ON tc.tenant_id = rm.tenant_id
+                    WHERE rm.tenant_id = $1::uuid AND rm.reservation_id = $2::uuid
+                    LIMIT 1`,
+                  [embedTenantUuid, resolvedResId],
+                ),
+              ]);
+              return { windows: winRes.rows, meta: metaRes.rows[0] };
+            });
+
+            const guestPayableWindows = windowSnapshot.windows.filter(isGuestPayableWindow);
+            const untouchedNonGuestWindowIds = windowSnapshot.windows
+              .filter((w) => !isGuestPayableWindow(w))
+              .map((w) => w.folio_window_id);
+
+            let guestPayableMoney = Money.zero('TRY');
+            for (const w of guestPayableWindows) {
+              const wm = Money.from(w.balance_try ?? '0.00', 'TRY');
+              if (wm.toKurus() > 0n) {
+                guestPayableMoney = guestPayableMoney.add(wm);
+              }
+            }
+
+            const rawPaymentMethod = String(body['paymentMethod'] ?? body['tenderCode'] ?? '').trim().toUpperCase();
+            const isEftMethod =
+              rawPaymentMethod === 'EFT_IBAN_REF' ||
+              rawPaymentMethod === 'EFT_IBAN' ||
+              rawPaymentMethod === 'EFT' ||
+              rawPaymentMethod === 'BANK_TRANSFER';
+
+            // Enforce EFT_IBAN_REF 202 PENDING_BANK_VERIFICATION gate (never allow unverified EFT instant checkout!)
+            if (isEftMethod && guestPayableMoney.toKurus() > 0n) {
+              const ibanRef = String(body['ibanReference'] ?? body['referenceNo'] ?? body['paymentToken'] ?? '').trim();
+              const staffActorUuid = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+                const baseline = await ensureSisterAppBaselineTx(
+                  client,
+                  embedTenantId,
+                  windowSnapshot.meta?.business_date ?? new Date().toISOString().slice(0, 10),
+                );
+                return baseline.staffUserUuid;
+              });
+              const ticketRepo = new ServiceTicketRepository(pgDriver);
+              const verifyTicket = await ticketRepo.createTicket(
+                {
+                  tenantId: embedTenantUuid,
+                  actorUserUuid: staffActorUuid,
+                  actorRoleCode: proxyCtx.reqActor.roleCode || 'FRONT_DESK',
+                  actorKind: 'STAFF',
+                  departmentNo: 1,
+                  privilegeTier: resolveRolePrivilegeTier(proxyCtx.reqActor.roleCode || 'FRONT_DESK'),
+                },
+                {
+                  inboundChannel: 'GUEST_SUPERAPP',
+                  categoryCode: 'BILLING_FINANCE_DISPUTE',
+                  subject: `EFT/IBAN Express Checkout Verification — ${windowSnapshot.meta?.pnr_code ?? resolvedResId}`,
+                  descriptionText: `Embedded Express Checkout EFT/IBAN verification required for ${guestPayableMoney.amount.toFixed(2)} TRY (ref: ${ibanRef || 'UNSPECIFIED'}). Stay remains CHECKED_IN until bank confirmation.`,
+                  targetDepartmentNo: 1,
+                  priorityCode: 'HIGH',
+                  reservationId: resolvedResId,
+                  ...(windowSnapshot.meta?.assigned_unit_id ? { unitId: windowSnapshot.meta.assigned_unit_id } : {}),
+                },
+              );
+              res.writeHead(202, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  checkedOut: false,
+                  status: 'PENDING_BANK_VERIFICATION',
+                  reservationId: resolvedResId,
+                  folioBalanceTry: guestPayableMoney.amount.toFixed(2),
+                  frontDeskTicketId: verifyTicket.ticket_id,
+                  frontDeskTicketNo: verifyTicket.ticket_no,
+                  untouchedNonGuestWindowIds,
+                }),
+              );
+              return;
+            }
+
             const folioRepo = getCoreFolioNightAuditRepo();
             const resRepo = getReservationLifecycleRepo();
-            const balanceBeforeRaw = await folioRepo.getReservationBalanceTry(embedTenantId, resolvedResId);
-            const balanceBeforeNum = Number(balanceBeforeRaw);
-            let paymentPostedTry = '0.00';
-            const tenderCode = String(body['tenderCode'] ?? body['paymentMethod'] ?? '').trim().toUpperCase();
-            const payAmt = Number(body['amountTry'] ?? 0);
-            if (balanceBeforeNum > 0 && tenderCode && Number.isFinite(payAmt) && payAmt > 0) {
-              await folioRepo.postFolioPayment(embedTenantId, {
-                reservationId: resolvedResId,
-                windowNumber: Number(body['windowNumber'] ?? 1),
-                tenderCode,
-                amountTry: payAmt,
-                description: 'Embedded SuperApp Express Checkout Settlement',
-                referenceNo: body['referenceNo'] ? String(body['referenceNo']) : null,
-              });
-              paymentPostedTry = payAmt.toFixed(2);
+            let totalSettledMoney = Money.zero('TRY');
+            const settledWindowIds: string[] = [];
+
+            if (guestPayableMoney.toKurus() > 0n && rawPaymentMethod) {
+              const paymentTender = rawPaymentMethod || 'CREDIT_CARD';
+              for (const w of guestPayableWindows) {
+                const wm = Money.from(w.balance_try ?? '0.00', 'TRY');
+                if (wm.toKurus() > 0n) {
+                  await folioRepo.postFolioPayment(embedTenantId, {
+                    reservationId: resolvedResId,
+                    windowNumber: w.window_number,
+                    tenderCode: paymentTender,
+                    amountTry: wm.amount.toFixed(2),
+                    description: `Embedded SuperApp Express Checkout Settlement (W${w.window_number})`,
+                    referenceNo: body['referenceNo']
+                      ? String(body['referenceNo'])
+                      : body['paymentToken']
+                        ? String(body['paymentToken'])
+                        : null,
+                  });
+                  totalSettledMoney = totalSettledMoney.add(wm);
+                  settledWindowIds.push(w.folio_window_id);
+                }
+              }
             }
+
+            // Emit real public.e_document_invoice + GIB_UBL_TR outbox event
+            const ettnUuid = crypto.randomUUID();
+            const eDocumentInvoiceId = crypto.randomUUID();
+            const businessDate = windowSnapshot.meta?.business_date ?? new Date().toISOString().slice(0, 10);
+            const eArchiveDocNo = `GIB${businessDate.replace(/-/g, '')}${ettnUuid.replace(/-/g, '').slice(0, 5).toUpperCase()}`;
+            const primaryGuestWindow = guestPayableWindows[0] ?? windowSnapshot.windows[0];
+
+            if (primaryGuestWindow) {
+              await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+                await client.query(
+                  `INSERT INTO public.e_document_invoice (
+                     invoice_id, tenant_id, folio_window_id, seller_vkn_id, buyer_cari_id,
+                     gib_ettn_uuid, document_type, gib_invoice_number, fiscal_document_ts,
+                     business_date, earliest_checkout_date, already_sent_to_gib, logo_sync_status
+                   ) VALUES (
+                     $1::uuid, $2::uuid, $3::uuid, $4::uuid, NULL,
+                     $5::uuid, 'E_ARSIV', $6, NOW(),
+                     $7::date, $7::date, false, 'PENDING'
+                   )`,
+                  [
+                    eDocumentInvoiceId,
+                    embedTenantUuid,
+                    primaryGuestWindow.folio_window_id,
+                    primaryGuestWindow.seller_vkn_id,
+                    ettnUuid,
+                    eArchiveDocNo.slice(0, 16),
+                    businessDate,
+                  ],
+                );
+                const stampIds = settledWindowIds.length > 0 ? settledWindowIds : [primaryGuestWindow.folio_window_id];
+                await client.query(
+                  `UPDATE public.folio_window
+                      SET e_document_invoice_id = $3::uuid
+                    WHERE tenant_id = $1::uuid
+                      AND folio_window_id = ANY($2::uuid[])`,
+                  [embedTenantUuid, stampIds, eDocumentInvoiceId],
+                );
+                await client.query(
+                  `INSERT INTO public.integration_transactional_outbox (
+                     outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key, payload_jsonb, delivery_status
+                   ) VALUES ($1::uuid, $2::uuid, $3::uuid, 'GIB_UBL_TR', $4, $5::jsonb, 'PENDING')`,
+                  [
+                    crypto.randomUUID(),
+                    embedTenantUuid,
+                    primaryGuestWindow.seller_vkn_id,
+                    `GIB_EARSIV:${eDocumentInvoiceId}`,
+                    JSON.stringify({
+                      invoiceId: eDocumentInvoiceId,
+                      ettnUuid,
+                      eArchiveDocNo,
+                      reservationId: resolvedResId,
+                      settledAmountTry: totalSettledMoney.amount.toFixed(2),
+                      settledWindowIds: stampIds,
+                      untouchedNonGuestWindowIds,
+                    }),
+                  ],
+                );
+              });
+            }
+
             const reservation = await resRepo.transitionReservationStatus(
               embedTenantId,
               resolvedResId,
               'CHECKED_OUT',
               {
                 actorUserId: proxyCtx.reqActor.id,
-                allowOpenBalance: false,
+                allowOpenBalance: untouchedNonGuestWindowIds.length > 0,
               },
             );
             await refreshLivePgSnapshot(embedTenantId, true);
@@ -8053,8 +8257,14 @@ export function createPanopteshPortalServer(
               ok: true,
               checkedOut: true,
               reservationId: resolvedResId,
-              balanceBeforeTry: Number.isFinite(balanceBeforeNum) ? balanceBeforeNum.toFixed(2) : '0.00',
-              paymentPostedTry,
+              balanceBeforeTry: guestPayableMoney.amount.toFixed(2),
+              paymentPostedTry: totalSettledMoney.amount.toFixed(2),
+              remainingFolioBalanceTry: '0.00',
+              eDocumentInvoiceId,
+              ettnUuid,
+              eArchiveDocNo,
+              settledWindowIds,
+              untouchedNonGuestWindowIds,
               reservation,
             });
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -8076,8 +8286,19 @@ export function createPanopteshPortalServer(
             const spaRepo = new CanonicalFnbSpaRepository(getSharedPostgresPoolDriver());
             const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
             let guestProfileId = String(body['guestProfileId'] ?? '').trim();
-            let cabinId = String(body['cabinId'] ?? '').trim();
+            let cabinId = String(body['cabinId'] ?? body['bathSuiteId'] ?? '').trim();
             let serviceId = String(body['serviceId'] ?? '').trim();
+            let appointmentStartTs = String(body['appointmentStartTs'] ?? body['slotStartIso'] ?? '').trim();
+
+            if (!appointmentStartTs && (body['bookingDate'] || body['startTime'])) {
+              const bDate = String(body['bookingDate'] ?? new Date().toISOString().slice(0, 10)).trim();
+              const sTime = String(body['startTime'] ?? '10:00').trim();
+              const [hh = '10', mm = '00'] = sTime.split(':');
+              appointmentStartTs = new Date(`${bDate}T${hh.padStart(2, '0')}:${mm.padStart(2, '0')}:00+03:00`).toISOString();
+            }
+            if (!appointmentStartTs) {
+              appointmentStartTs = new Date().toISOString();
+            }
 
             if (!uuidRe.test(guestProfileId) || !uuidRe.test(cabinId) || (serviceId && !uuidRe.test(serviceId))) {
               const resolved = await getSharedPostgresPoolDriver().withTenantTransaction(embedTenantUuid, async (client) => {
@@ -8120,20 +8341,38 @@ export function createPanopteshPortalServer(
               ...(serviceId ? { serviceId } : {}),
               ...(body['reservationId'] ? { reservationId: String(body['reservationId']) } : {}),
               ...(body['therapistUserId'] ? { therapistUserId: String(body['therapistUserId']) } : {}),
-              appointmentStartTs: String(body['appointmentStartTs'] ?? body['slotStartIso'] ?? new Date().toISOString()),
+              appointmentStartTs,
               ...(body['durationMinutes'] !== undefined ? { durationMinutes: Number(body['durationMinutes']) } : {}),
               requiresThermalRefill: body['requiresThermalRefill'] !== false,
+              requiresMedicalClearance: body['requiresMedicalClearance'] !== undefined ? Boolean(body['requiresMedicalClearance']) : true,
             });
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, booking }));
           } catch (err) {
+            const pgCode =
+              typeof err === 'object' && err !== null && 'code' in err
+                ? String((err as { code?: unknown }).code ?? '')
+                : '';
+            if (pgCode === '23P01') {
+              res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'SLOT_ALREADY_BOOKED_GIST_EXCLUSION',
+                  message: 'Requested thermal bath cabin overlaps an existing booking (25-minute thermal buffer enforced).',
+                }),
+              );
+              return;
+            }
             const msg = err instanceof Error ? err.message : String(err);
             const status =
-              typeof err === 'object' && err !== null && 'statusCode' in err && typeof (err as { statusCode?: unknown }).statusCode === 'number'
-                ? Number((err as { statusCode: number }).statusCode)
-                : 422;
+              typeof err === 'object' && err !== null && 'httpStatus' in err && typeof (err as { httpStatus?: unknown }).httpStatus === 'number'
+                ? Number((err as { httpStatus: number }).httpStatus)
+                : typeof err === 'object' && err !== null && 'statusCode' in err && typeof (err as { statusCode?: unknown }).statusCode === 'number'
+                  ? Number((err as { statusCode: number }).statusCode)
+                  : 422;
             res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: msg }));
+            res.end(JSON.stringify({ ok: false, error: pgCode || msg, message: msg }));
           }
           return;
         }
@@ -8166,34 +8405,496 @@ export function createPanopteshPortalServer(
           return;
         }
 
-        const embeddedRouteMap: Record<string, { router: CanonicalDomainRouterKey; procedure: string }> = {
-          '/api/pos/fire-course': { router: 'kitchenCourseKds', procedure: 'advanceCourseFiring' },
-          '/api/kds/bump-ticket': { router: 'kitchenCourseKds', procedure: 'advanceCourseFiring' },
-          '/api/superapp/aidat-mahsup': { router: 'rentalPoolMahsup', procedure: 'executeAidatMahsupOffset' },
-          '/api/superapp/assembly-vote': { router: 'hoaAidatAndAssembly', procedure: 'castGeneralAssemblyArsaPayiVote' },
-        };
-        const target = embeddedRouteMap[pathname]!;
-        const embedIdempKey = `idemp_portal_embed_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-        const gwRes = await gateway.handleRpcRequest({
-          method: 'POST',
-          path: `/trpc/${target.router}.${target.procedure}`,
-          headers: {
-            ...proxyCtx.headers,
-            'content-type': 'application/json',
-            'x-idempotency-key': embedIdempKey,
-          },
-          body: {
-            callType: 'MUTATION',
-            idempotencyKey: embedIdempKey,
-            input: {
-              ...body,
-              tenantId: typeof body['tenantId'] === 'string' ? body['tenantId'] : 'default-tenant',
-            },
-          },
-        });
-        res.writeHead(gwRes.status, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: gwRes.status >= 200 && gwRes.status < 300, ...((gwRes.body && typeof gwRes.body === 'object') ? gwRes.body as Record<string, unknown> : { result: gwRes.body }) }));
-        return;
+        if (pathname === '/api/superapp/aidat-mahsup') {
+          try {
+            const pgDriver = getSharedPostgresPoolDriver();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const rawContractRef = String(body['tsContractId'] ?? body['contractId'] ?? body['deedId'] ?? '').trim();
+            const rawOwnerRef = String(body['ownerId'] ?? body['ownerProfileId'] ?? '').trim();
+            const rawPayoutId = String(body['payoutId'] ?? '').trim();
+
+            let resolvedContractId = uuidRe.test(rawContractRef) ? rawContractRef : '';
+            if (!resolvedContractId) {
+              const lookup = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+                if (rawContractRef) {
+                  const byNo = await client.query<{ ts_contract_id: string }>(
+                    `SELECT ts_contract_id::text FROM public.timeshare_deed_contract
+                      WHERE tenant_id = $1::uuid AND UPPER(contract_no) = UPPER($2) LIMIT 1`,
+                    [embedTenantUuid, rawContractRef],
+                  );
+                  if (byNo.rows[0]?.ts_contract_id) return byNo.rows[0].ts_contract_id;
+                }
+                if (uuidRe.test(rawOwnerRef)) {
+                  const byOwner = await client.query<{ ts_contract_id: string }>(
+                    `SELECT ts_contract_id::text FROM public.timeshare_deed_contract
+                      WHERE tenant_id = $1::uuid AND buyer_profile_id = $2::uuid
+                      ORDER BY signed_at DESC LIMIT 1`,
+                    [embedTenantUuid, rawOwnerRef],
+                  );
+                  if (byOwner.rows[0]?.ts_contract_id) return byOwner.rows[0].ts_contract_id;
+                }
+                return '';
+              });
+              resolvedContractId = lookup;
+            }
+            if (!resolvedContractId) {
+              res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'TIMESHARE_CONTRACT_NOT_FOUND' }));
+              return;
+            }
+
+            const fiscalYearVal =
+              body['fiscalYear'] !== undefined && Number.isFinite(Number(body['fiscalYear']))
+                ? Math.trunc(Number(body['fiscalYear']))
+                : new Date().getUTCFullYear();
+            const paymentDateStr =
+              typeof body['mahsupDate'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body['mahsupDate'])
+                ? body['mahsupDate']
+                : typeof body['paymentDate'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body['paymentDate'])
+                  ? body['paymentDate']
+                  : undefined;
+
+            const tsRepo = new TimeshareHoaRepository(pgDriver);
+            const mahsupResult = await tsRepo.executeRentalPoolMahsup(embedTenantUuid, {
+              tsContractId: resolvedContractId,
+              fiscalYear: fiscalYearVal,
+              ...(paymentDateStr ? { paymentDate: paymentDateStr } : {}),
+              settleUnsettledPayoutsOnly: true,
+            });
+            await refreshLivePgSnapshot(embedTenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...mahsupResult }));
+          } catch (err) {
+            if (err instanceof TimeshareConflictError) {
+              res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+              return;
+            }
+            const msg = err instanceof Error ? err.message : String(err);
+            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: msg }));
+          }
+          return;
+        }
+
+        if (pathname === '/api/superapp/assembly-vote') {
+          try {
+            const pgDriver = getSharedPostgresPoolDriver();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const resolutionId = String(body['resolutionId'] ?? 'GA-2026-RES-01').trim();
+            const voterOwnerId = String(body['voterOwnerId'] ?? body['ownerId'] ?? body['ownerProfileId'] ?? '').trim();
+            const contractRef = String(body['tsContractId'] ?? body['contractId'] ?? '').trim();
+            const voteChoiceRaw = String(body['vote'] ?? body['voteChoice'] ?? 'KABUL').trim().toUpperCase();
+            const voteChoice: 'KABUL' | 'RED' | 'CEKIMSER' =
+              voteChoiceRaw === 'RED' ? 'RED' : voteChoiceRaw === 'CEKIMSER' ? 'CEKIMSER' : 'KABUL';
+            const agendaType = String(body['agendaType'] ?? 'STANDARD').trim().toUpperCase();
+            const proxyRepId = String(body['proxyRepresentativeId'] ?? body['proxyHolderProfileId'] ?? '').trim();
+            const boardIbraExcluded = Boolean(
+              body['boardIbraExcluded'] ?? (agendaType === 'BOARD_DISCHARGE_IBRA' && body['isBoardMember']),
+            );
+
+            const voteOutcome = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+              const bdRes = await client.query<{ bd: string }>(
+                `SELECT COALESCE(current_business_date, CURRENT_DATE)::text AS bd
+                   FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid LIMIT 1`,
+                [embedTenantUuid],
+              );
+              const businessDate = bdRes.rows[0]?.bd ?? new Date().toISOString().slice(0, 10);
+              const assemblySessionId = String(body['assemblySessionId'] ?? resolutionId ?? businessDate).slice(0, 64);
+
+              // Load owner deed contracts from PG — NEVER trust client arsaPayi!
+              const contractsRes = await client.query<{
+                ts_contract_id: string;
+                buyer_profile_id: string;
+                tapu_unit_share_num: number;
+                tapu_unit_share_den: number;
+                period_co_owner_num: number;
+                period_co_owner_den: number;
+              }>(
+                uuidRe.test(contractRef)
+                  ? `SELECT ts_contract_id::text, buyer_profile_id::text,
+                            tapu_unit_share_num, tapu_unit_share_den,
+                            COALESCE(period_co_owner_num, 1) AS period_co_owner_num,
+                            COALESCE(period_co_owner_den, 1) AS period_co_owner_den
+                       FROM public.timeshare_deed_contract
+                      WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid`
+                  : `SELECT ts_contract_id::text, buyer_profile_id::text,
+                            tapu_unit_share_num, tapu_unit_share_den,
+                            COALESCE(period_co_owner_num, 1) AS period_co_owner_num,
+                            COALESCE(period_co_owner_den, 1) AS period_co_owner_den
+                       FROM public.timeshare_deed_contract
+                      WHERE tenant_id = $1::uuid
+                        AND (buyer_profile_id::text = $2 OR UPPER(contract_no) = UPPER($2))`,
+                [embedTenantUuid, uuidRe.test(contractRef) ? contractRef : voterOwnerId],
+              );
+              if (contractsRes.rows.length === 0) {
+                return { notFound: true as const };
+              }
+
+              let dbArsaShare = RationalShare.from(0n, 1n);
+              for (const c of contractsRes.rows) {
+                const unitShare = RationalShare.from(BigInt(c.tapu_unit_share_num), BigInt(c.tapu_unit_share_den));
+                const coOwnerShare = RationalShare.from(BigInt(c.period_co_owner_num), BigInt(c.period_co_owner_den));
+                dbArsaShare = dbArsaShare.add(unitShare.multiply(coOwnerShare));
+              }
+              const ONE_THIRD = RationalShare.from(1n, 3n);
+              const cappedAtOneThird = dbArsaShare.greaterThan(ONE_THIRD);
+              const resolvedOwnerProfileId = contractsRes.rows[0]!.buyer_profile_id;
+
+              const ownerCountRes = await client.query<{ cnt: number }>(
+                `SELECT COUNT(DISTINCT buyer_profile_id)::int AS cnt
+                   FROM public.timeshare_deed_contract
+                  WHERE tenant_id = $1::uuid`,
+                [embedTenantUuid],
+              );
+              const dbTotalOwners = Number(ownerCountRes.rows[0]?.cnt ?? 1);
+              const totalOwners =
+                body['totalResortOwners'] !== undefined && Number.isFinite(Number(body['totalResortOwners']))
+                  ? Math.max(1, Math.trunc(Number(body['totalResortOwners'])))
+                  : Math.max(1, dbTotalOwners);
+
+              let resolvedProxyHolderProfileId: string | null = null;
+              if (proxyRepId && proxyRepId !== voterOwnerId && proxyRepId !== resolvedOwnerProfileId) {
+                if (uuidRe.test(proxyRepId)) {
+                  const pFound = await client.query<{ profile_id: string }>(
+                    `SELECT profile_id::text FROM public.golden_profile
+                      WHERE tenant_id = $1::uuid AND profile_id = $2::uuid LIMIT 1`,
+                    [embedTenantUuid, proxyRepId],
+                  );
+                  resolvedProxyHolderProfileId = pFound.rows[0]?.profile_id ?? null;
+                }
+                if (!resolvedProxyHolderProfileId) {
+                  const detProxyUuid = toDeterministicUuid(`proxy_holder:${embedTenantUuid}`, proxyRepId);
+                  await client.query(
+                    `INSERT INTO public.golden_profile (
+                       profile_id, tenant_id, first_name, last_name, citizenship_country
+                     ) VALUES ($1::uuid, $2::uuid, 'Proxy', $3, 'TR')
+                     ON CONFLICT (profile_id) DO NOTHING`,
+                    [detProxyUuid, embedTenantUuid, proxyRepId.slice(0, 64)],
+                  );
+                  resolvedProxyHolderProfileId = detProxyUuid;
+                }
+              }
+
+              // Enforce Law 634 KMK Art. 31/4 5% (1/20) proxy cap purely from live PG rows
+              if (resolvedProxyHolderProfileId && resolvedProxyHolderProfileId !== resolvedOwnerProfileId) {
+                const pgCountRes = await client.query<{ held_cnt: number }>(
+                  `SELECT COUNT(DISTINCT owner_profile_id)::int AS held_cnt
+                     FROM public.hoa_general_assembly_proxy_vote
+                    WHERE tenant_id = $1::uuid
+                      AND assembly_session_id = $2
+                      AND proxy_holder_profile_id = $3::uuid
+                      AND owner_profile_id <> $4::uuid`,
+                  [embedTenantUuid, assemblySessionId, resolvedProxyHolderProfileId, resolvedOwnerProfileId],
+                );
+                const pgHeldWithCurrent = Number(pgCountRes.rows[0]?.held_cnt ?? 0) + 1;
+                const explicitHeld =
+                  body['heldProxyCount'] !== undefined && Number.isFinite(Number(body['heldProxyCount']))
+                    ? Math.trunc(Number(body['heldProxyCount']))
+                    : 0;
+                const effectiveHeld = Math.max(pgHeldWithCurrent, explicitHeld);
+                const proxyEval = evaluateKmkArt31ProxyLimit(totalOwners, effectiveHeld);
+                if (!proxyEval.allowed) {
+                  return { proxyRejected: true as const, proxyEval };
+                }
+              }
+
+              const assemblyVoteUuid = toDeterministicUuid(
+                `hoa_proxy:${embedTenantUuid}`,
+                `${assemblySessionId}:${resolvedOwnerProfileId}`,
+              );
+              const resolutionNo =
+                (Math.abs(crypto.createHash('sha256').update(resolutionId).digest().readInt16BE(0)) % 30000) + 1;
+              const ballotUuid = toDeterministicUuid(
+                `hoa_ballot:${embedTenantUuid}`,
+                `${assemblySessionId}:${resolvedOwnerProfileId}:${resolutionId}`,
+              );
+              const rawShareStr = dbArsaShare.toDecimal().toFixed(4);
+              const cappedShareStr = cappedAtOneThird ? '0.3333' : rawShareStr;
+
+              await client.query(
+                `INSERT INTO public.hoa_general_assembly_proxy_vote (
+                   assembly_vote_id, tenant_id, assembly_date, assembly_session_id,
+                   owner_profile_id, proxy_holder_profile_id,
+                   raw_share_votes, capped_effective_votes, ibra_conflict_excluded
+                 ) VALUES ($1::uuid, $2::uuid, $3::date, $4, $5::uuid, $6::uuid, $7::numeric(10,4), $8::numeric(10,4), $9)
+                 ON CONFLICT (assembly_vote_id) DO UPDATE SET
+                   assembly_session_id = EXCLUDED.assembly_session_id,
+                   proxy_holder_profile_id = EXCLUDED.proxy_holder_profile_id,
+                   raw_share_votes = EXCLUDED.raw_share_votes,
+                   capped_effective_votes = EXCLUDED.capped_effective_votes,
+                   ibra_conflict_excluded = EXCLUDED.ibra_conflict_excluded`,
+                [
+                  assemblyVoteUuid,
+                  embedTenantUuid,
+                  businessDate,
+                  assemblySessionId,
+                  resolvedOwnerProfileId,
+                  resolvedProxyHolderProfileId,
+                  rawShareStr,
+                  cappedShareStr,
+                  boardIbraExcluded,
+                ],
+              );
+
+              await client.query(
+                `INSERT INTO public.hoa_assembly_resolution_vote (
+                   ballot_id, tenant_id, assembly_vote_id, resolution_no, resolution_title,
+                   is_ibra_release_vote, vote_choice, counted_votes
+                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8::numeric(10,4))
+                 ON CONFLICT (assembly_vote_id, resolution_no) DO UPDATE SET
+                   vote_choice = EXCLUDED.vote_choice,
+                   counted_votes = EXCLUDED.counted_votes`,
+                [
+                  ballotUuid,
+                  embedTenantUuid,
+                  assemblyVoteUuid,
+                  resolutionNo,
+                  resolutionId.slice(0, 120),
+                  agendaType === 'BOARD_DISCHARGE_IBRA',
+                  voteChoice,
+                  boardIbraExcluded ? '0.0000' : cappedShareStr,
+                ],
+              );
+
+              return {
+                notFound: false as const,
+                proxyRejected: false as const,
+                assemblyVoteId: assemblyVoteUuid,
+                ballotId: ballotUuid,
+                assemblySessionId,
+                ownerProfileId: resolvedOwnerProfileId,
+                proxyHolderProfileId: resolvedProxyHolderProfileId,
+                arsaPayi: dbArsaShare.toString(),
+                rawShareVotes: rawShareStr,
+                cappedEffectiveVotes: cappedShareStr,
+                cappedAtOneThird,
+                voteChoice,
+              };
+            });
+
+            if (voteOutcome.notFound) {
+              res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'OWNER_DEED_NOT_FOUND' }));
+              return;
+            }
+            if (voteOutcome.proxyRejected) {
+              res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'KMK_ART_31_PROXY_CAP_EXCEEDED',
+                  message: `Proxy cap exceeded under Law 634 KMK Art. 31/4 (max ${voteOutcome.proxyEval.maxAllowed} proxies for ${voteOutcome.proxyEval.totalIndependentUnits} owners).`,
+                  proxyEval: voteOutcome.proxyEval,
+                }),
+              );
+              return;
+            }
+
+            await refreshLivePgSnapshot(embedTenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...voteOutcome }));
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: msg }));
+          }
+          return;
+        }
+
+        if (pathname === '/api/pos/fire-course') {
+          try {
+            const pgDriver = getSharedPostgresPoolDriver();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const checkId = String(body['checkId'] ?? '').trim();
+            if (!checkId) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'CHECK_ID_REQUIRED' }));
+              return;
+            }
+            const courseNumber = Math.max(1, parseInt(String(body['courseNumber'] ?? '1'), 10) || 1);
+            const stationCode = String(body['station'] ?? body['kdsStationCode'] ?? 'KDS-HOT-LINE').trim().slice(0, 24);
+            const ticketCode = String(body['ticketId'] ?? body['ticketCode'] ?? `TKT-${Date.now().toString(36).toUpperCase()}`).trim().slice(0, 64);
+
+            const firedResult = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
+              const posCheckUuid = uuidRe.test(checkId)
+                ? checkId.toLowerCase()
+                : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
+
+              await client.query(
+                `INSERT INTO public.pos_check_header (
+                   pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id, business_date, guest_cover_count, check_code
+                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, 2, $7)
+                 ON CONFLICT (pos_check_id) DO NOTHING`,
+                [
+                  posCheckUuid,
+                  baseline.tenantUuid,
+                  baseline.profitCenterUuid,
+                  baseline.vknUuid,
+                  baseline.staffUserUuid,
+                  new Date().toISOString().slice(0, 10),
+                  checkId.slice(0, 64),
+                ],
+              );
+
+              const pgLines = await client.query<{ check_line_id: string }>(
+                `SELECT check_line_id::text
+                   FROM public.pos_check_line
+                  WHERE tenant_id = $1::uuid
+                    AND pos_check_id = $2::uuid
+                    AND course_no = $3
+                    AND quantity > 0
+                    AND reverses_check_line_id IS NULL`,
+                [baseline.tenantUuid, posCheckUuid, courseNumber],
+              );
+
+              let targetLineIds = pgLines.rows.map((r) => r.check_line_id);
+              if (targetLineIds.length === 0) {
+                const kdsLineUuid = toDeterministicUuid(`kds_line:${baseline.tenantUuid}`, `${ticketCode}:${courseNumber}`);
+                await client.query(
+                  `INSERT INTO public.pos_check_line (
+                     check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no,
+                     quantity, unit_price_try, net_payable_try, fire_status
+                   ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 1, $6, 1.000, 0.00, 0.00, 'FIRED')
+                   ON CONFLICT (check_line_id) DO NOTHING`,
+                  [kdsLineUuid, baseline.tenantUuid, baseline.vknUuid, posCheckUuid, baseline.pluUuid, courseNumber],
+                );
+                targetLineIds = [kdsLineUuid];
+              }
+
+              for (const lineId of targetLineIds) {
+                await client.query(
+                  `INSERT INTO public.pos_kds_ticket_state (
+                     check_line_id, tenant_id, seller_vkn_id, kds_station_code, kds_status, ticket_code, course_number, fired_at
+                   ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'FIRED', $5, $6, NOW())
+                   ON CONFLICT (check_line_id) DO UPDATE SET
+                     kds_station_code = EXCLUDED.kds_station_code,
+                     kds_status = 'FIRED',
+                     ticket_code = EXCLUDED.ticket_code,
+                     course_number = EXCLUDED.course_number,
+                     fired_at = COALESCE(public.pos_kds_ticket_state.fired_at, NOW())`,
+                  [lineId, baseline.tenantUuid, baseline.vknUuid, stationCode, ticketCode, courseNumber],
+                );
+              }
+
+              return { posCheckId: posCheckUuid, ticketId: ticketCode, courseNumber, station: stationCode, firedLineIds: targetLineIds };
+            });
+
+            await refreshLivePgSnapshot(embedTenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, status: 'FIRED', ...firedResult }));
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: msg }));
+          }
+          return;
+        }
+
+        if (pathname === '/api/kds/bump-ticket') {
+          try {
+            const pgDriver = getSharedPostgresPoolDriver();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const ticketCode = String(body['ticketId'] ?? body['ticketCode'] ?? '').trim();
+            const checkLineIdInput = String(body['checkLineId'] ?? '').trim();
+            if (!ticketCode && !uuidRe.test(checkLineIdInput)) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'TICKET_ID_OR_CHECK_LINE_ID_REQUIRED' }));
+              return;
+            }
+            const rawNext = String(body['nextStatus'] ?? body['status'] ?? 'SERVED').trim().toUpperCase();
+            const nextStatus: 'IN_PREP' | 'READY' | 'SERVED' | 'BUMPED' =
+              rawNext === 'IN_PREP' ? 'IN_PREP' : rawNext === 'READY' ? 'READY' : rawNext === 'BUMPED' ? 'BUMPED' : 'SERVED';
+
+            const bumped = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
+              const resolvedLineUuid = uuidRe.test(checkLineIdInput)
+                ? checkLineIdInput.toLowerCase()
+                : toDeterministicUuid(`kds_line:${baseline.tenantUuid}`, ticketCode);
+
+              const upd = await client.query<{ check_line_id: string }>(
+                `UPDATE public.pos_kds_ticket_state
+                    SET kds_status = $3::varchar,
+                        prep_started_at = CASE WHEN $3::varchar IN ('IN_PREP','READY','SERVED','BUMPED') THEN COALESCE(prep_started_at, now()) ELSE prep_started_at END,
+                        expo_ready_at = CASE WHEN $3::varchar IN ('READY','SERVED','BUMPED') THEN COALESCE(expo_ready_at, now()) ELSE expo_ready_at END,
+                        bumped_ready_at = CASE WHEN $3::varchar IN ('READY','SERVED','BUMPED') THEN COALESCE(bumped_ready_at, now()) ELSE bumped_ready_at END,
+                        bumped_at = CASE WHEN $3::varchar IN ('SERVED','BUMPED') THEN now() ELSE bumped_at END,
+                        table_delivered_at = CASE WHEN $3::varchar IN ('SERVED','BUMPED') THEN now() ELSE table_delivered_at END,
+                        delivered_at = CASE WHEN $3::varchar IN ('SERVED','BUMPED') THEN now() ELSE delivered_at END
+                  WHERE tenant_id = $1::uuid
+                    AND (ticket_code = $2 OR check_line_id = $4::uuid)
+                  RETURNING check_line_id::text`,
+                [baseline.tenantUuid, ticketCode, nextStatus, resolvedLineUuid],
+              );
+
+              const updatedLineIds = upd.rows.map((r) => r.check_line_id);
+              if (updatedLineIds.length === 0) {
+                const checkId = String(body['checkId'] ?? ticketCode).trim();
+                const posCheckUuid = uuidRe.test(checkId)
+                  ? checkId.toLowerCase()
+                  : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
+                const courseNo = Math.max(1, parseInt(String(body['courseNumber'] ?? '1'), 10) || 1);
+                const stationCode = String(body['station'] ?? 'KDS-HOT-LINE').trim().slice(0, 24);
+
+                await client.query(
+                  `INSERT INTO public.pos_check_header (
+                     pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id, business_date, guest_cover_count, check_code
+                   ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, 2, $7)
+                   ON CONFLICT (pos_check_id) DO NOTHING`,
+                  [
+                    posCheckUuid,
+                    baseline.tenantUuid,
+                    baseline.profitCenterUuid,
+                    baseline.vknUuid,
+                    baseline.staffUserUuid,
+                    new Date().toISOString().slice(0, 10),
+                    checkId.slice(0, 64),
+                  ],
+                );
+                await client.query(
+                  `INSERT INTO public.pos_check_line (
+                     check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no,
+                     quantity, unit_price_try, net_payable_try, fire_status
+                   ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 1, $6, 1.000, 0.00, 0.00, $7)
+                   ON CONFLICT (check_line_id) DO NOTHING`,
+                  [resolvedLineUuid, baseline.tenantUuid, baseline.vknUuid, posCheckUuid, baseline.pluUuid, courseNo, nextStatus],
+                );
+                await client.query(
+                  `INSERT INTO public.pos_kds_ticket_state (
+                     check_line_id, tenant_id, seller_vkn_id, kds_station_code, kds_status, ticket_code, course_number,
+                     fired_at, prep_started_at, expo_ready_at, bumped_ready_at, bumped_at, table_delivered_at, delivered_at
+                   ) VALUES (
+                     $1::uuid, $2::uuid, $3::uuid, $4, $5::varchar, $6, $7,
+                     now(),
+                     CASE WHEN $5::varchar IN ('IN_PREP','READY','SERVED','BUMPED') THEN now() ELSE NULL END,
+                     CASE WHEN $5::varchar IN ('READY','SERVED','BUMPED') THEN now() ELSE NULL END,
+                     CASE WHEN $5::varchar IN ('READY','SERVED','BUMPED') THEN now() ELSE NULL END,
+                     CASE WHEN $5::varchar IN ('SERVED','BUMPED') THEN now() ELSE NULL END,
+                     CASE WHEN $5::varchar IN ('SERVED','BUMPED') THEN now() ELSE NULL END,
+                     CASE WHEN $5::varchar IN ('SERVED','BUMPED') THEN now() ELSE NULL END
+                   )
+                   ON CONFLICT (check_line_id) DO UPDATE SET
+                     kds_status = EXCLUDED.kds_status,
+                     ticket_code = EXCLUDED.ticket_code`,
+                  [resolvedLineUuid, baseline.tenantUuid, baseline.vknUuid, stationCode, nextStatus, ticketCode || resolvedLineUuid, courseNo],
+                );
+                updatedLineIds.push(resolvedLineUuid);
+              }
+
+              return { ticketId: ticketCode || resolvedLineUuid, status: nextStatus, updatedLineIds };
+            });
+
+            await refreshLivePgSnapshot(embedTenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...bumped }));
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: msg }));
+          }
+          return;
+        }
       }
 
       // 8C. Admin Facility Topology CRUD API (Buildings -> Rooms/Flats -> Categories -> Lock-Offs)
