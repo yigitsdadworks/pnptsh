@@ -4670,7 +4670,8 @@ export class EdgeHttpRpcGateway {
             liveStateRevision: synchronizer.liveStateRevision,
           });
 
-          await opsRepoForQuote
+          const quoteOpsRepo = new CorePmsOperationsRepository(getSharedPostgresPoolDriver());
+          await quoteOpsRepo
             .enqueueTemplateMessage(effectiveTenantId, {
               recipientProfileId: createdPgRes.primary_profile_id,
               templateCode: 'RESERVATION_CONFIRM',
@@ -4687,7 +4688,7 @@ export class EdgeHttpRpcGateway {
               },
             })
             .catch(() => {});
-          await opsRepoForQuote
+          await quoteOpsRepo
             .recordAuditEvent(effectiveTenantId, {
               actorId: actor.id,
               departmentCode: 'FO',

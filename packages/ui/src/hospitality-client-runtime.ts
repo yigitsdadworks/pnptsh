@@ -594,14 +594,21 @@ export function getHospitalityInteractiveClientScript(
       onConfirm: function(modalCard) {
         var tcknInput = modalCard && modalCard.querySelector('[data-modal-field="tcknOrPassport"]');
         var tcknVal = tcknInput && tcknInput.value ? String(tcknInput.value).trim() : '';
+        if (!reservationId) {
+          toast('Reservation Required', 'No reservation ID is bound to Room ' + unitCode + '.', 'error');
+          return;
+        }
         if (!tcknVal) {
           toast('KBS Identity Required', 'TCKN or Passport number is mandatory for front-desk check-in.', 'error');
           return;
         }
-        postJson('/api/screen-action', {
-          screenCode: 'PMS-03',
-          actionType: 'MUTATION',
-          payload: { reservationId: reservationId, roomNumber: unitCode, guestName: guestName, tcknOrPassport: tcknVal }
+        postJson('/api/core-pms/reservations/' + encodeURIComponent(reservationId) + '/status', {
+          status: 'CHECKED_IN',
+          targetStatus: 'CHECKED_IN',
+          reservationId: reservationId,
+          roomNumber: unitCode,
+          guestName: guestName,
+          tcknOrPassport: tcknVal
         }).then(function(res) {
           var rData = (res && res.data) || {};
           if (!res || !res.ok || rData.ok === false) {
@@ -619,11 +626,18 @@ export function getHospitalityInteractiveClientScript(
         var hkInspectedBtn = modalCard.querySelector('[data-modal-action="room-hk-inspected"]');
         if (hkInspectedBtn) {
           hkInspectedBtn.addEventListener('click', function() {
-            postJson('/api/screen-action', {
-              screenCode: 'OPS-01',
-              actionType: 'MUTATION',
-              payload: { roomNumber: unitCode, condition: 'INSPECTED' }
-            }).then(function() {
+            var targetUnitKey = data.unitId || unitCode;
+            postJson('/api/core-pms/units/' + encodeURIComponent(targetUnitKey) + '/hk-status', {
+              unitId: targetUnitKey,
+              roomNumber: unitCode,
+              hkConditionStatus: 'INSPECTED',
+              nextStatus: 'INSPECTED'
+            }).then(function(res) {
+              var rData = (res && res.data) || {};
+              if (!res || !res.ok || rData.ok === false) {
+                toast('HK Update Rejected', String(rData.message || rData.error || ('HTTP ' + (res && res.status ? res.status : 'ERROR'))), 'error');
+                return;
+              }
               if (sourceEl) {
                 sourceEl.setAttribute('data-hk-condition', 'INSPECTED');
               }
@@ -638,11 +652,18 @@ export function getHospitalityInteractiveClientScript(
           hkCleanBtn.addEventListener('click', function() {
             var selectEl = modalCard.querySelector('#panoptesh-room-modal-hk-select');
             var nextCond = selectEl && selectEl.value && selectEl.value !== hkStatus ? selectEl.value : 'CLEAN';
-            postJson('/api/screen-action', {
-              screenCode: 'OPS-01',
-              actionType: 'MUTATION',
-              payload: { roomNumber: unitCode, condition: nextCond }
-            }).then(function() {
+            var targetUnitKey = data.unitId || unitCode;
+            postJson('/api/core-pms/units/' + encodeURIComponent(targetUnitKey) + '/hk-status', {
+              unitId: targetUnitKey,
+              roomNumber: unitCode,
+              hkConditionStatus: nextCond,
+              nextStatus: nextCond
+            }).then(function(res) {
+              var rData = (res && res.data) || {};
+              if (!res || !res.ok || rData.ok === false) {
+                toast('HK Update Rejected', String(rData.message || rData.error || ('HTTP ' + (res && res.status ? res.status : 'ERROR'))), 'error');
+                return;
+              }
               if (sourceEl) {
                 sourceEl.setAttribute('data-hk-condition', nextCond);
               }
@@ -655,7 +676,7 @@ export function getHospitalityInteractiveClientScript(
         var chargeBtn = modalCard.querySelector('[data-modal-action="room-open-folio-charge"]');
         if (chargeBtn) {
           chargeBtn.addEventListener('click', function() {
-            openFolioChargeModal({ roomNumber: unitCode, folioId: data.folioId || (unitCode ? 'FOLIO-' + unitCode : ''), guestName: guestName });
+            openFolioChargeModal({ reservationId: reservationId, roomNumber: unitCode, folioId: data.folioId || (unitCode ? 'FOLIO-' + unitCode : ''), guestName: guestName });
           });
         }
 
@@ -1027,17 +1048,22 @@ export function getHospitalityInteractiveClientScript(
           return;
         }
 
-        postJson('/api/screen-action', {
-          screenCode: 'PMS-05',
-          actionType: 'MUTATION',
-          payload: {
-            folioId: fId,
-            windowNumber: winNo,
-            departmentCode: dept,
-            amountTry: parsedAmt.toFixed(2),
-            description: desc
+        postJson('/api/core-pms/folio/charges', {
+          reservationId: data.reservationId || '',
+          folioId: fId,
+          roomNumber: roomNumber,
+          windowNumber: parseInt(winNo, 10) || 1,
+          trxCode: dept,
+          departmentCode: dept,
+          grossAmountTry: Number(parsedAmt.toFixed(2)),
+          amountTry: parsedAmt.toFixed(2),
+          description: desc
+        }).then(function(res) {
+          var rData = (res && res.data) || {};
+          if (!res || !res.ok || rData.ok === false) {
+            toast('Folio Charge Rejected', String(rData.message || rData.error || ('HTTP ' + (res && res.status ? res.status : 'ERROR'))), 'error');
+            return;
           }
-        }).then(function() {
           toast('Folio Charge Posted', fId + ' (Window #' + winNo + ') recorded ' + amt + ' TRY (' + desc + ').', 'success');
           closeModal();
         });
@@ -1755,7 +1781,7 @@ export function getHospitalityInteractiveClientScript(
     var daysCount = headerCells && headerCells.length > 0 ? headerCells.length : 10;
     var fetchPromise = null;
     if (typeof fetch === 'function') {
-      var gridUrl = '/api/pms/tape-chart-grid?startDate=' + encodeURIComponent(firstIso) + '&days=' + daysCount;
+      var gridUrl = '/api/core-pms/tape-chart-grid?startDate=' + encodeURIComponent(firstIso) + '&days=' + daysCount;
       fetchPromise = fetch(gridUrl, {
         method: 'GET',
         headers: { 'Accept': 'application/json' }
@@ -1888,7 +1914,9 @@ export function getHospitalityInteractiveClientScript(
           ? sharersVal.split(',').map(function(s) { return s.trim(); }).filter(Boolean)
           : [];
 
-        postJson('/api/pms/guest-profile-update', {
+        var profileTargetId = String(data.profileId || data.primaryProfileId || resIdVal || 'upsert');
+        postJson('/api/core-pms/profiles/' + encodeURIComponent(profileTargetId), {
+          profileId: data.profileId || data.primaryProfileId || '',
           reservationId: resIdVal,
           unitId: unitId,
           guestName: guestNameVal,
@@ -1898,7 +1926,12 @@ export function getHospitalityInteractiveClientScript(
           sharersRaw: sharersVal,
           routingRule: routingVal,
           specialTrace: traceVal
-        }).then(function() {
+        }).then(function(res) {
+          var rData = (res && res.data) || {};
+          if (!res || !res.ok || rData.ok === false) {
+            toast('Profile Update Rejected', String(rData.message || rData.error || ('HTTP ' + (res && res.status ? res.status : 'ERROR'))), 'error');
+            return;
+          }
           var guestLabels = document.querySelectorAll(
             '[data-res-guest-label="' + resIdVal + '"], ' +
             '[data-res-guest-label], ' +
@@ -4662,7 +4695,7 @@ export function getHospitalityInteractiveClientScript(
     var screenCode =
       form.getAttribute('data-screen-code') ||
       (fields.screenCode ? String(fields.screenCode) : '') ||
-      getCurrentScreenCode();
+      detectActiveScreenCode();
     var actionUrl = explicitAction && explicitAction.trim() ? explicitAction.trim() : '/api/screen-action';
     var requestBody =
       actionUrl === '/api/screen-action' || actionUrl.indexOf('/api/screen-action') === 0

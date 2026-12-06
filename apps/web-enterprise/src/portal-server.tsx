@@ -7092,6 +7092,22 @@ export function createPanopteshPortalServer(
 
         const body = req.method === 'GET' ? undefined : await parseRequestBody(req);
 
+        const decommissionedLegacyPmsFolioRoutes = new Set([
+          'folio-settle-payment',
+          'folio-void-rebate',
+        ]);
+        if (decommissionedLegacyPmsFolioRoutes.has(pmsSubpath)) {
+          res.writeHead(410, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'GONE_USE_CORE_PMS',
+              message: `Legacy RAM route /api/pms/${pmsSubpath} is decommissioned. Use PostgreSQL-backed /api/core-pms/folio/* endpoints.`,
+            }),
+          );
+          return;
+        }
+
         let gwRes = await gateway.handleRpcRequest({
           method: (req.method as 'GET' | 'POST') ?? 'POST',
           path: `/api/pms/${pmsSubpath}${parsedUrl.search ? parsedUrl.search : ''}`,
@@ -7291,8 +7307,6 @@ export function createPanopteshPortalServer(
           'group-rooming-import': 'PMS_GROUP_ROOMING_IMPORTED',
           'night-audit-action': 'NIGHT_AUDIT_UPDATED',
           'folio-split-transfer': 'PMS_FOLIO_SPLIT_TRANSFERRED',
-          'folio-settle-payment': 'PMS_FOLIO_PAYMENT_SETTLED',
-          'folio-void-rebate': 'PMS_FOLIO_VOID_REBATED',
           'guest-profile-update': 'PMS_GUEST_PROFILE_UPDATED',
         };
         const sseEventName = pmsSseEventBySubpath[pmsSubpath] ?? 'PMS_MUTATION_EXECUTED';
@@ -8864,6 +8878,7 @@ export function createPanopteshPortalServer(
           if (subpath === 'rates/grid' || subpath === 'guest-portal/rates' || subpath === 'rms/quote') return ['FO_RESERVATION_READ'];
           if (
             subpath === 'housekeeping/unit-status' ||
+            (subpath.startsWith('units/') && subpath.endsWith('/hk-status')) ||
             subpath === 'hk/tasks' ||
             subpath.startsWith('hk/tasks/') ||
             subpath === 'hk/discrepancies' ||
@@ -8885,6 +8900,7 @@ export function createPanopteshPortalServer(
           if (subpath.startsWith('folio/entries/') && subpath.endsWith('/reverse')) return ['FIN_REBATE_POST'];
           if (
             subpath === 'folio/charge' ||
+            subpath === 'folio/charges' ||
             subpath === 'folio/payment' ||
             subpath === 'folio/payments' ||
             subpath === 'pos/post-room-charge' ||
@@ -8984,6 +9000,429 @@ export function createPanopteshPortalServer(
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, profile }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'tape-chart-grid') {
+            const startDateParam = (searchParams.get('startDate') || new Date().toISOString().slice(0, 10)).slice(0, 10);
+            const daysCount = Math.min(31, Math.max(1, parseInt(searchParams.get('days') || '10', 10) || 10));
+            const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+            const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+            const nowUtc = new Date();
+            const defaultYear = nowUtc.getUTCFullYear();
+            const defaultMonth = nowUtc.getUTCMonth() + 1;
+            const defaultDay = nowUtc.getUTCDate();
+            const shiftIso = (iso: string, delta: number): string => {
+              const parts = iso.split('-');
+              const y = parseInt(parts[0] || String(defaultYear), 10) || defaultYear;
+              const m = (parseInt(parts[1] || String(defaultMonth), 10) || defaultMonth) - 1;
+              const d = parseInt(parts[2] || String(defaultDay), 10) || defaultDay;
+              const dt = new Date(Date.UTC(y, m, d) + delta * 86400000);
+              return `${String(dt.getUTCFullYear())}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+            };
+            const diffDays = (startIso: string, endIso: string): number => {
+              const sP = startIso.split('-');
+              const eP = endIso.split('-');
+              const sMs = Date.UTC(
+                parseInt(sP[0] || String(defaultYear), 10) || defaultYear,
+                (parseInt(sP[1] || String(defaultMonth), 10) || defaultMonth) - 1,
+                parseInt(sP[2] || String(defaultDay), 10) || defaultDay,
+              );
+              const eMs = Date.UTC(
+                parseInt(eP[0] || String(defaultYear), 10) || defaultYear,
+                (parseInt(eP[1] || String(defaultMonth), 10) || defaultMonth) - 1,
+                parseInt(eP[2] || String(defaultDay), 10) || defaultDay,
+              );
+              return Math.trunc((eMs - sMs) / 86400000);
+            };
+            const endDateExclusive = shiftIso(startDateParam, daysCount);
+            const endDate = shiftIso(startDateParam, daysCount - 1);
+            const dateColumns = Array.from({ length: daysCount }, (_, idx) => {
+              const iso = shiftIso(startDateParam, idx);
+              const p = iso.split('-');
+              const dt = new Date(
+                Date.UTC(
+                  parseInt(p[0] || String(defaultYear), 10) || defaultYear,
+                  (parseInt(p[1] || String(defaultMonth), 10) || defaultMonth) - 1,
+                  parseInt(p[2] || String(defaultDay), 10) || defaultDay,
+                ),
+              );
+              const label = `${months[dt.getUTCMonth()] ?? 'Jan'} ${String(dt.getUTCDate()).padStart(2, '0')} ${weekdays[dt.getUTCDay()] ?? 'Mon'}`;
+              return { date: iso, label, occPct: '0%' };
+            });
+
+            const gridTenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
+              ? tenantId.toLowerCase()
+              : toDeterministicUuid('tenant', tenantId);
+            const pgGridData = await getSharedPostgresPoolDriver().withTenantTransaction(gridTenantUuid, async (client) => {
+              const [unitsRes, bookingsRes] = await Promise.all([
+                client.query<{
+                  unit_id: string;
+                  unit_number: string;
+                  fo_occupancy_status: string;
+                  hk_condition_status: string;
+                }>(
+                  `SELECT unit_id::text, unit_number, fo_occupancy_status, hk_condition_status
+                     FROM public.physical_unit
+                    WHERE tenant_id = $1::uuid
+                    ORDER BY unit_number ASC`,
+                  [gridTenantUuid],
+                ),
+                client.query<{
+                  reservation_id: string;
+                  pnr_code: string;
+                  assigned_unit_id: string;
+                  unit_number: string;
+                  guest_name: string;
+                  arrival_date: string;
+                  departure_date: string;
+                  reservation_status: string;
+                  adult_count: number;
+                  agreed_total_try: string;
+                }>(
+                  `SELECT rm.reservation_id::text,
+                          rm.pnr_code,
+                          rm.assigned_unit_id::text,
+                          pu.unit_number,
+                          TRIM(COALESCE(gp.first_name, '') || ' ' || COALESCE(gp.last_name, '')) AS guest_name,
+                          TO_CHAR(rm.arrival_date, 'YYYY-MM-DD') AS arrival_date,
+                          TO_CHAR(rm.departure_date, 'YYYY-MM-DD') AS departure_date,
+                          rm.reservation_status,
+                          COALESCE(rm.adult_count, 2)::int AS adult_count,
+                          COALESCE(rm.agreed_total_try, 0)::numeric(18,2)::text AS agreed_total_try
+                     FROM public.reservation_master rm
+                     INNER JOIN public.physical_unit pu ON pu.unit_id = rm.assigned_unit_id
+                     LEFT JOIN public.golden_profile gp ON gp.profile_id = rm.primary_profile_id
+                    WHERE rm.tenant_id = $1::uuid
+                      AND rm.assigned_unit_id IS NOT NULL
+                      AND rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
+                      AND rm.departure_date > $2::date
+                      AND rm.arrival_date < $3::date
+                    ORDER BY pu.unit_number ASC, rm.arrival_date ASC`,
+                  [gridTenantUuid, startDateParam, endDateExclusive],
+                ),
+              ]);
+              return { units: unitsRes.rows, bookings: bookingsRes.rows };
+            });
+
+            const sellableUnits = pgGridData.units.filter(
+              (u) => u.fo_occupancy_status !== 'OUT_OF_ORDER' && u.hk_condition_status !== 'OUT_OF_ORDER',
+            );
+            const totalSellable = Math.max(1, sellableUnits.length);
+            for (const col of dateColumns) {
+              const occupiedOnDay = sellableUnits.filter((u) =>
+                pgGridData.bookings.some(
+                  (b) => b.assigned_unit_id === u.unit_id && b.arrival_date <= col.date && b.departure_date > col.date,
+                ),
+              ).length;
+              col.occPct = `${Math.min(100, Math.round((occupiedOnDay / totalSellable) * 100))}%`;
+            }
+
+            const rows = pgGridData.units.map((u) => {
+              const matching = pgGridData.bookings
+                .filter((b) => b.assigned_unit_id === u.unit_id)
+                .map((b) => {
+                  const effStart = b.arrival_date > startDateParam ? b.arrival_date : startDateParam;
+                  const effEnd = b.departure_date < endDateExclusive ? b.departure_date : endDateExclusive;
+                  const startCol = b.arrival_date <= startDateParam ? 0 : diffDays(startDateParam, effStart);
+                  const spanCols = Math.max(1, diffDays(effStart, effEnd));
+                  const st = String(b.reservation_status || 'CONFIRMED').toUpperCase();
+                  const statusClass = st === 'CHECKED_IN' ? 'status-checked-in' : 'status-confirmed';
+                  const guestLabel = b.guest_name || 'Registered Guest';
+                  return {
+                    unitCode: u.unit_number,
+                    resId: b.reservation_id,
+                    pnrCode: b.pnr_code,
+                    guestName: guestLabel,
+                    checkInDate: b.arrival_date,
+                    checkOutDate: b.departure_date,
+                    statusClass,
+                    barLabel: `${guestLabel} · ${b.pnr_code}`,
+                    metaLabel: `${b.adult_count}A · ${st} · ${b.agreed_total_try} TRY`,
+                    startCol,
+                    spanCols,
+                  };
+                });
+              return {
+                unitId: u.unit_id,
+                unitCode: u.unit_number,
+                foOccupancyStatus: u.fo_occupancy_status,
+                hkConditionStatus: u.hk_condition_status,
+                bookings: matching,
+              };
+            });
+
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: true,
+                startDate: startDateParam,
+                endDate,
+                dateColumns,
+                rows,
+              }),
+            );
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('profiles/') && subpath.length > 'profiles/'.length) {
+            const rawTargetId = decodeURIComponent(subpath.slice('profiles/'.length)).trim();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const profTenantUuid = uuidRe.test(tenantId)
+              ? tenantId.toLowerCase()
+              : toDeterministicUuid('tenant', tenantId);
+            const rawGuestName = String(body['guestName'] ?? body['fullName'] ?? '').trim();
+            const nameParts = rawGuestName ? rawGuestName.split(/\s+/) : [];
+            const firstName = String(body['firstName'] ?? body['first_name'] ?? nameParts[0] ?? '').trim();
+            const lastName = String(
+              body['lastName'] ?? body['last_name'] ?? (nameParts.length > 1 ? nameParts.slice(1).join(' ') : ''),
+            ).trim();
+            const tcknOrPassport = body['tcknOrPassport'] !== undefined ? String(body['tcknOrPassport']).trim() || null : undefined;
+            const citizenshipCountry = body['citizenshipCountry'] ? String(body['citizenshipCountry']).trim().toUpperCase().slice(0, 2) : undefined;
+            const mobilePhoneE164 = body['mobilePhoneE164'] !== undefined ? String(body['mobilePhoneE164']).trim() || null : undefined;
+            const emailAddress = body['emailAddress'] !== undefined ? String(body['emailAddress']).trim() || null : undefined;
+            const vipTierRaw = String(body['vipLoyaltyTier'] ?? body['vipTier'] ?? '').trim().toUpperCase();
+            const vipLoyaltyTier = vipTierRaw ? vipTierRaw.slice(0, 24) : undefined;
+            const reservationIdParam = String(body['reservationId'] ?? '').trim();
+            const specialTrace = body['specialTrace'] !== undefined ? String(body['specialTrace']).trim() : undefined;
+            const routingRule = body['routingRule'] !== undefined ? String(body['routingRule']).trim() : undefined;
+
+            const updatedProfile = await getSharedPostgresPoolDriver().withTenantTransaction(profTenantUuid, async (client) => {
+              let resolvedProfileId: string | null = null;
+              let resolvedResId: string | null = null;
+
+              if (uuidRe.test(rawTargetId)) {
+                const directProf = await client.query<{ profile_id: string }>(
+                  `SELECT profile_id::text FROM public.golden_profile WHERE tenant_id = $1::uuid AND profile_id = $2::uuid LIMIT 1`,
+                  [profTenantUuid, rawTargetId],
+                );
+                if (directProf.rows[0]?.profile_id) {
+                  resolvedProfileId = directProf.rows[0].profile_id;
+                } else {
+                  const resByUuid = await client.query<{ reservation_id: string; primary_profile_id: string }>(
+                    `SELECT reservation_id::text, primary_profile_id::text
+                       FROM public.reservation_master
+                      WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
+                      LIMIT 1`,
+                    [profTenantUuid, rawTargetId],
+                  );
+                  if (resByUuid.rows[0]) {
+                    resolvedResId = resByUuid.rows[0].reservation_id;
+                    resolvedProfileId = resByUuid.rows[0].primary_profile_id;
+                  }
+                }
+              }
+
+              const lookupResKey = reservationIdParam || (rawTargetId && rawTargetId !== 'upsert' && rawTargetId !== 'new' ? rawTargetId : '');
+              if ((!resolvedProfileId || !resolvedResId) && lookupResKey) {
+                const resLookup = await client.query<{ reservation_id: string; primary_profile_id: string }>(
+                  uuidRe.test(lookupResKey)
+                    ? `SELECT reservation_id::text, primary_profile_id::text
+                         FROM public.reservation_master
+                        WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
+                        LIMIT 1`
+                    : `SELECT reservation_id::text, primary_profile_id::text
+                         FROM public.reservation_master
+                        WHERE tenant_id = $1::uuid AND UPPER(pnr_code) = UPPER($2)
+                        LIMIT 1`,
+                  [profTenantUuid, lookupResKey],
+                );
+                if (resLookup.rows[0]) {
+                  if (!resolvedResId) resolvedResId = resLookup.rows[0].reservation_id;
+                  if (!resolvedProfileId) resolvedProfileId = resLookup.rows[0].primary_profile_id;
+                }
+              }
+
+              let profileRow: Record<string, unknown> | null = null;
+              if (resolvedProfileId) {
+                const upd = await client.query<Record<string, unknown>>(
+                  `UPDATE public.golden_profile
+                      SET first_name = COALESCE(NULLIF($3, ''), first_name),
+                          last_name = COALESCE(NULLIF($4, ''), last_name),
+                          tckn_or_passport = COALESCE($5, tckn_or_passport),
+                          citizenship_country = COALESCE($6, citizenship_country),
+                          mobile_phone_e164 = COALESCE($7, mobile_phone_e164),
+                          email_address = COALESCE($8, email_address),
+                          vip_loyalty_tier = COALESCE($9, vip_loyalty_tier)
+                    WHERE tenant_id = $1::uuid AND profile_id = $2::uuid
+                    RETURNING profile_id::text, first_name, last_name, tckn_or_passport, citizenship_country, mobile_phone_e164, email_address, vip_loyalty_tier`,
+                  [
+                    profTenantUuid,
+                    resolvedProfileId,
+                    firstName,
+                    lastName,
+                    tcknOrPassport ?? null,
+                    citizenshipCountry ?? null,
+                    mobilePhoneE164 ?? null,
+                    emailAddress ?? null,
+                    vipLoyaltyTier ?? null,
+                  ],
+                );
+                profileRow = upd.rows[0] ?? null;
+              } else {
+                const insertedId = uuidRe.test(rawTargetId) ? rawTargetId : crypto.randomUUID();
+                const ins = await client.query<Record<string, unknown>>(
+                  `INSERT INTO public.golden_profile (
+                     profile_id, tenant_id, first_name, last_name, tckn_or_passport,
+                     citizenship_country, mobile_phone_e164, email_address, vip_loyalty_tier
+                   ) VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9)
+                   RETURNING profile_id::text, first_name, last_name, tckn_or_passport, citizenship_country, mobile_phone_e164, email_address, vip_loyalty_tier`,
+                  [
+                    insertedId,
+                    profTenantUuid,
+                    firstName || 'Guest',
+                    lastName || 'Profile',
+                    tcknOrPassport ?? null,
+                    citizenshipCountry || 'TR',
+                    mobilePhoneE164 ?? null,
+                    emailAddress ?? null,
+                    vipLoyaltyTier || 'CLASSIC',
+                  ],
+                );
+                profileRow = ins.rows[0] ?? null;
+              }
+
+              if (resolvedResId && (specialTrace !== undefined || routingRule !== undefined)) {
+                await client.query(
+                  `UPDATE public.reservation_master
+                      SET special_requests = CASE WHEN $3::text IS NOT NULL THEN $3::text ELSE special_requests END
+                    WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid`,
+                  [profTenantUuid, resolvedResId, specialTrace ?? null],
+                );
+              }
+              return { profile: profileRow, reservationId: resolvedResId };
+            });
+
+            await refreshLivePgSnapshot(tenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...updatedProfile }));
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('units/') && subpath.endsWith('/hk-status')) {
+            const rawUnitKey = decodeURIComponent(subpath.slice('units/'.length, -'/hk-status'.length)).trim();
+            const normalizedUnitKey = rawUnitKey.replace(/^ROOM-/i, '');
+            const requestedStatus = String(
+              body['hkConditionStatus'] ?? body['hk_condition_status'] ?? body['nextStatus'] ?? body['condition'] ?? 'CLEAN',
+            )
+              .trim()
+              .toUpperCase();
+            const hkActor = {
+              userId: proxyCtx.reqActor.id,
+              roleCode: proxyCtx.reqActor.roleCode,
+              privilegeTier: resolveRolePrivilegeTier(proxyCtx.reqActor.roleCode),
+              supervisedDeptNos: proxyCtx.reqActor.supervisedDeptNos,
+            };
+            const hkTenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
+              ? tenantId.toLowerCase()
+              : toDeterministicUuid('tenant', tenantId);
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+            if (requestedStatus === 'INSPECTED' && hkActor.privilegeTier < 30) {
+              throw new HkAuthorizationError(
+                'SUPERVISOR_INSPECTION_REQUIRED',
+                `Role '${hkActor.roleCode}' (tier ${hkActor.privilegeTier}) cannot mark unit INSPECTED; supervisor privilege (tier >= 30) is required.`,
+              );
+            }
+
+            const hkResult = await getSharedPostgresPoolDriver().withTenantTransaction(hkTenantUuid, async (client) => {
+              const unitRes = await client.query<{
+                unit_id: string;
+                unit_number: string;
+                hk_condition_status: string;
+                fo_occupancy_status: string;
+              }>(
+                uuidRe.test(normalizedUnitKey)
+                  ? `SELECT unit_id::text, unit_number, hk_condition_status, fo_occupancy_status
+                       FROM public.physical_unit
+                      WHERE tenant_id = $1::uuid AND unit_id = $2::uuid
+                      FOR UPDATE`
+                  : `SELECT unit_id::text, unit_number, hk_condition_status, fo_occupancy_status
+                       FROM public.physical_unit
+                      WHERE tenant_id = $1::uuid AND UPPER(unit_number) = UPPER($2)
+                      FOR UPDATE`,
+                [hkTenantUuid, normalizedUnitKey],
+              );
+              const unitRow = unitRes.rows[0];
+              if (!unitRow) throw new Error(`UNIT_NOT_FOUND: ${rawUnitKey}`);
+
+              if (requestedStatus === 'INSPECTED') {
+                const blockingWo = await client.query<{ wo_id: string }>(
+                  `SELECT wo_id::text
+                     FROM public.cmms_engineering_work_order
+                    WHERE tenant_id = $1::uuid
+                      AND unit_id = $2::uuid
+                      AND hold_classification IN ('OOO', 'OOO_BLOCK')
+                      AND wo_status NOT IN ('COMPLETED', 'RESOLVED', 'VERIFIED', 'VERIFIED_CLOSED', 'CLOSED')
+                    LIMIT 1`,
+                  [hkTenantUuid, unitRow.unit_id],
+                );
+                if (blockingWo.rows[0]) {
+                  throw new HkInterlockError(
+                    'CMMS_HK_RECLEAN_INTERLOCK_ACTIVE',
+                    `Cannot mark unit ${unitRow.unit_number} INSPECTED while OOO work order ${blockingWo.rows[0].wo_id} is still open.`,
+                    409,
+                    blockingWo.rows[0].wo_id,
+                  );
+                }
+              }
+
+              const openTaskRes = await client.query<{ hk_task_id: string }>(
+                `SELECT hk_task_id::text
+                   FROM public.hk_room_cleaning_task
+                  WHERE tenant_id = $1::uuid
+                    AND unit_id = $2::uuid
+                    AND task_status NOT IN ('INSPECTED', 'CANCELLED')
+                  ORDER BY business_date DESC, queued_at DESC
+                  LIMIT 1`,
+                [hkTenantUuid, unitRow.unit_id],
+              );
+              return { unitRow, openTaskId: openTaskRes.rows[0]?.hk_task_id ?? null };
+            });
+
+            if (
+              hkResult.openTaskId &&
+              ['IN_PROGRESS', 'CLEANING_IN_PROGRESS', 'CLEAN', 'CLEAN_DONE', 'CLEAN_UNINSPECTED', 'INSPECTED', 'FAILED_RECLEAN'].includes(
+                requestedStatus,
+              )
+            ) {
+              const task = await getCoreHkCmmsRepo().advanceHkTaskStatus(
+                tenantId,
+                hkResult.openTaskId,
+                requestedStatus as 'IN_PROGRESS' | 'CLEANING_IN_PROGRESS' | 'CLEAN' | 'CLEAN_DONE' | 'CLEAN_UNINSPECTED' | 'INSPECTED' | 'FAILED_RECLEAN',
+                hkActor,
+              );
+              await refreshLivePgSnapshot(tenantId, true);
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  unit: {
+                    unit_id: hkResult.unitRow.unit_id,
+                    unit_number: hkResult.unitRow.unit_number,
+                    hk_condition_status: requestedStatus === 'CLEAN' ? 'CLEAN_UNINSPECTED' : requestedStatus,
+                    fo_occupancy_status: hkResult.unitRow.fo_occupancy_status,
+                  },
+                  task,
+                }),
+              );
+              return;
+            }
+
+            const mappedUnitStatus = (
+              requestedStatus === 'INSPECTED'
+                ? 'INSPECTED'
+                : requestedStatus === 'DIRTY' || requestedStatus === 'FAILED_RECLEAN'
+                  ? 'DIRTY'
+                  : requestedStatus === 'OUT_OF_ORDER'
+                    ? 'OUT_OF_ORDER'
+                    : 'CLEAN'
+            ) as 'INSPECTED' | 'CLEAN' | 'DIRTY' | 'OUT_OF_ORDER';
+            const updatedUnit = await resRepo.updateUnitHousekeepingStatus(
+              tenantId,
+              hkResult.unitRow.unit_id,
+              mappedUnitStatus,
+            );
+            await refreshLivePgSnapshot(tenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, unit: updatedUnit }));
             return;
           }
           if (req.method === 'POST' && subpath === 'rms/quote') {
@@ -9243,18 +9682,64 @@ export function createPanopteshPortalServer(
           }
           if (req.method === 'POST' && subpath.startsWith('reservations/') && subpath.endsWith('/move-room')) {
             const resId = decodeURIComponent(subpath.slice('reservations/'.length, -'/move-room'.length));
-            const targetUnitId = String(body['targetUnitId'] ?? body['target_unit_id'] ?? '').trim();
-            if (!targetUnitId) {
+            const targetUnitId = String(body['targetUnitId'] ?? body['target_unit_id'] ?? body['assignedUnitId'] ?? '').trim();
+            const nextArrivalDate = String(body['arrivalDate'] ?? body['checkInDate'] ?? '').trim() || undefined;
+            const nextDepartureDate = String(body['departureDate'] ?? body['checkOutDate'] ?? '').trim() || undefined;
+            const recalculateRate = body['recalculateRate'] === true || body['recalculateRate'] === 'true';
+            const reason = body['reason'] ? String(body['reason']) : undefined;
+
+            if (!targetUnitId && !nextArrivalDate && !nextDepartureDate) {
               res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(JSON.stringify({ ok: false, error: 'TARGET_UNIT_ID_REQUIRED' }));
               return;
             }
+
+            // Determine whether targetUnitId differs from current assigned unit (or is empty for pure date shift)
+            let isSameUnit = !targetUnitId;
+            if (targetUnitId) {
+              const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+              const moveTenantUuid = uuidRe.test(tenantId)
+                ? tenantId.toLowerCase()
+                : toDeterministicUuid('tenant', tenantId);
+              isSameUnit = await getSharedPostgresPoolDriver().withTenantTransaction(moveTenantUuid, async (client) => {
+                const cur = await client.query<{ assigned_unit_id: string | null; unit_number: string | null }>(
+                  `SELECT rm.assigned_unit_id::text, pu.unit_number
+                     FROM public.reservation_master rm
+                     LEFT JOIN public.physical_unit pu ON pu.unit_id = rm.assigned_unit_id
+                    WHERE rm.tenant_id = $1::uuid AND rm.reservation_id = $2::uuid
+                    LIMIT 1`,
+                  [moveTenantUuid, resId],
+                );
+                const row = cur.rows[0];
+                if (!row) return false;
+                if (uuidRe.test(targetUnitId)) {
+                  return row.assigned_unit_id?.toLowerCase() === targetUnitId.toLowerCase();
+                }
+                return (row.unit_number ?? '').toUpperCase() === targetUnitId.toUpperCase();
+              });
+            }
+
+            if (isSameUnit && (nextArrivalDate || nextDepartureDate)) {
+              const reservation = await resRepo.modifyReservation(tenantId, resId, {
+                arrivalDate: nextArrivalDate,
+                departureDate: nextDepartureDate,
+                recalculateRate,
+                reason,
+              });
+              await refreshLivePgSnapshot(tenantId, true);
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: true, reservation, dateShiftOnly: true }));
+              return;
+            }
+
             const result = await resRepo.moveRoomAtomic(tenantId, resId, targetUnitId, {
-              recalculateRate: body['recalculateRate'] === true || body['recalculateRate'] === 'true',
+              recalculateRate,
               upgradeFeeTry: body['upgradeFeeTry'] !== undefined ? Number(body['upgradeFeeTry']) : undefined,
-              reason: body['reason'] ? String(body['reason']) : undefined,
+              reason,
               actorUserId: proxyCtx.reqActor.id,
               overrideDirtyTarget: body['overrideDirtyTarget'] === true || body['overrideDirtyTarget'] === 'true',
+              arrivalDate: nextArrivalDate,
+              departureDate: nextDepartureDate,
             });
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -9403,7 +9888,7 @@ export function createPanopteshPortalServer(
           }
           if (req.method === 'POST' && subpath.startsWith('reservations/') && subpath.endsWith('/status')) {
             const resId = decodeURIComponent(subpath.slice('reservations/'.length, -'/status'.length));
-            const nextStatus = String(body['status'] ?? body['nextStatus'] ?? '').trim().toUpperCase() as
+            const nextStatus = String(body['status'] ?? body['targetStatus'] ?? body['nextStatus'] ?? '').trim().toUpperCase() as
               | 'CHECKED_IN'
               | 'CHECKED_OUT'
               | 'CANCELLED'
@@ -9506,17 +9991,50 @@ export function createPanopteshPortalServer(
             res.end(JSON.stringify({ ok: true, unit }));
             return;
           }
-          if (req.method === 'POST' && subpath === 'folio/charge') {
+          if (req.method === 'POST' && (subpath === 'folio/charge' || subpath === 'folio/charges')) {
             const folioRepo = getCoreFolioNightAuditRepo();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            let resolvedResId = String(body['reservationId'] ?? body['reservation_id'] ?? '').trim();
+            const rawFolioId = String(body['folioId'] ?? body['folioWindowId'] ?? '').trim();
+            const rawRoomNo = String(body['roomNumber'] ?? body['unitCode'] ?? '').trim().replace(/^ROOM-/i, '');
+            if (!resolvedResId && (rawFolioId || rawRoomNo)) {
+              const cTenantUuid = uuidRe.test(tenantId) ? tenantId.toLowerCase() : toDeterministicUuid('tenant', tenantId);
+              resolvedResId = await getSharedPostgresPoolDriver().withTenantTransaction(cTenantUuid, async (client) => {
+                if (rawFolioId && uuidRe.test(rawFolioId)) {
+                  const fwRes = await client.query<{ reservation_id: string | null }>(
+                    `SELECT reservation_id::text FROM public.folio_window WHERE tenant_id = $1::uuid AND folio_window_id = $2::uuid LIMIT 1`,
+                    [cTenantUuid, rawFolioId],
+                  );
+                  if (fwRes.rows[0]?.reservation_id) return fwRes.rows[0].reservation_id;
+                }
+                const roomLookupKey = rawRoomNo || rawFolioId.replace(/^FOLIO-/i, '').replace(/^ROOM-/i, '');
+                if (roomLookupKey) {
+                  const rmRes = await client.query<{ reservation_id: string }>(
+                    `SELECT rm.reservation_id::text
+                       FROM public.reservation_master rm
+                       INNER JOIN public.physical_unit pu ON pu.unit_id = rm.assigned_unit_id
+                      WHERE rm.tenant_id = $1::uuid
+                        AND UPPER(pu.unit_number) = UPPER($2)
+                        AND rm.reservation_status IN ('CHECKED_IN', 'CONFIRMED')
+                      ORDER BY CASE WHEN rm.reservation_status = 'CHECKED_IN' THEN 0 ELSE 1 END, rm.arrival_date DESC
+                      LIMIT 1`,
+                    [cTenantUuid, roomLookupKey],
+                  );
+                  if (rmRes.rows[0]?.reservation_id) return rmRes.rows[0].reservation_id;
+                }
+                return rawFolioId;
+              });
+            }
+            const trxCode = String(body['trxCode'] ?? body['trx_code'] ?? body['departmentCode'] ?? 'ROOM_CHARGE');
             const entry = await folioRepo.postFolioCharge(tenantId, {
-              reservationId: String(body['reservationId'] ?? body['reservation_id'] ?? ''),
+              reservationId: resolvedResId,
               windowNumber: Number(body['windowNumber'] ?? 1),
-              trxCode: String(body['trxCode'] ?? body['trx_code'] ?? 'ROOM_CHARGE'),
+              trxCode,
               grossAmountTry: Number(body['grossAmountTry'] ?? body['amountTry'] ?? 0),
               applyAccommodationTax:
                 body['applyAccommodationTax'] === true ||
                 body['applyAccommodationTax'] === 'true' ||
-                /ROOM|ACCOM/i.test(String(body['trxCode'] ?? '')),
+                /ROOM|ACCOM/i.test(trxCode),
               description: body['description'] ? String(body['description']) : null,
               referenceNo: body['referenceNo'] ? String(body['referenceNo']) : null,
             });
@@ -9745,8 +10263,21 @@ export function createPanopteshPortalServer(
           if (req.method === 'POST' && subpath.startsWith('folio/entries/') && subpath.endsWith('/transfer')) {
             const folioRepo = getCoreFolioNightAuditRepo();
             const entryId = decodeURIComponent(subpath.slice('folio/entries/'.length, -'/transfer'.length));
-            const targetWin = Number(body['targetWindowNumber'] ?? 2);
-            const result = await folioRepo.transferFolioEntryToWindow(tenantId, entryId, targetWin);
+            const targetWin = Number(body['targetWindowNumber'] ?? body['targetWindow'] ?? 2);
+            const result = await folioRepo.transferFolioEntryToWindow(tenantId, entryId, targetWin, {
+              operationMode: body['operationMode'] ? String(body['operationMode']) : undefined,
+              splitPercent:
+                body['splitPercent'] !== undefined && body['splitPercent'] !== ''
+                  ? (body['splitPercent'] as number | string)
+                  : undefined,
+              amountTry:
+                body['amountTry'] !== undefined && body['amountTry'] !== ''
+                  ? (body['amountTry'] as number | string)
+                  : body['transferredAmountTry'] !== undefined && body['transferredAmountTry'] !== ''
+                    ? (body['transferredAmountTry'] as number | string)
+                    : undefined,
+              reason: body['reason'] ? String(body['reason']) : undefined,
+            });
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...result }));
@@ -10325,10 +10856,10 @@ export function createPanopteshPortalServer(
               | 'INSPECTED'
               | 'FAILED_RECLEAN';
             const hkActor = {
-              userId: proxyCtx.actor.id,
-              roleCode: proxyCtx.actor.roleCode,
-              privilegeTier: resolveRolePrivilegeTier(proxyCtx.actor.roleCode),
-              supervisedDeptNos: proxyCtx.actor.supervisedDeptNos,
+              userId: proxyCtx.reqActor.id,
+              roleCode: proxyCtx.reqActor.roleCode,
+              privilegeTier: resolveRolePrivilegeTier(proxyCtx.reqActor.roleCode),
+              supervisedDeptNos: proxyCtx.reqActor.supervisedDeptNos,
             };
             const task = await hkRepo.advanceHkTaskStatus(tenantId, taskId, nextStatus, hkActor);
             await refreshLivePgSnapshot(tenantId, true);
@@ -10341,10 +10872,10 @@ export function createPanopteshPortalServer(
             const taskId = decodeURIComponent(subpath.slice('hk/tasks/'.length, -'/fail-inspection'.length));
             const failedReason = String(body['failedReason'] ?? body['reason'] ?? '').trim();
             const hkActor = {
-              userId: proxyCtx.actor.id,
-              roleCode: proxyCtx.actor.roleCode,
-              privilegeTier: resolveRolePrivilegeTier(proxyCtx.actor.roleCode),
-              supervisedDeptNos: proxyCtx.actor.supervisedDeptNos,
+              userId: proxyCtx.reqActor.id,
+              roleCode: proxyCtx.reqActor.roleCode,
+              privilegeTier: resolveRolePrivilegeTier(proxyCtx.reqActor.roleCode),
+              supervisedDeptNos: proxyCtx.reqActor.supervisedDeptNos,
             };
             const task = await hkRepo.failInspection(tenantId, { hkTaskId: taskId }, failedReason, hkActor);
             await refreshLivePgSnapshot(tenantId, true);
@@ -10362,10 +10893,10 @@ export function createPanopteshPortalServer(
           if (req.method === 'POST' && subpath === 'hk/discrepancies') {
             const hkRepo = getCoreHkCmmsRepo();
             const hkActor = {
-              userId: proxyCtx.actor.id,
-              roleCode: proxyCtx.actor.roleCode,
-              privilegeTier: resolveRolePrivilegeTier(proxyCtx.actor.roleCode),
-              supervisedDeptNos: proxyCtx.actor.supervisedDeptNos,
+              userId: proxyCtx.reqActor.id,
+              roleCode: proxyCtx.reqActor.roleCode,
+              privilegeTier: resolveRolePrivilegeTier(proxyCtx.reqActor.roleCode),
+              supervisedDeptNos: proxyCtx.reqActor.supervisedDeptNos,
             };
             const report = await hkRepo.flagRoomDiscrepancy(
               tenantId,

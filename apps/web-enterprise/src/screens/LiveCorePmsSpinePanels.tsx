@@ -324,21 +324,33 @@ export const LiveReservationLifecyclePanel: FC<{ liveState?: LiveScreenStateSnap
                       {(r.reservation_status === 'CONFIRMED' || r.reservation_status === 'CHECKED_IN') ? (
                         <form
                           method="POST"
-                          action={`/api/core-pms/reservations/${encodeURIComponent(r.reservation_id)}/modify`}
+                          action={
+                            r.reservation_status === 'CHECKED_IN'
+                              ? `/api/core-pms/reservations/${encodeURIComponent(r.reservation_id)}/move-room`
+                              : `/api/core-pms/reservations/${encodeURIComponent(r.reservation_id)}/modify`
+                          }
                           data-pg-crud-form="true"
-                          data-pg-endpoint={`/api/core-pms/reservations/${encodeURIComponent(r.reservation_id)}/modify`}
+                          data-pg-endpoint={
+                            r.reservation_status === 'CHECKED_IN'
+                              ? `/api/core-pms/reservations/${encodeURIComponent(r.reservation_id)}/move-room`
+                              : `/api/core-pms/reservations/${encodeURIComponent(r.reservation_id)}/modify`
+                          }
                           className="mt-1.5 flex flex-wrap justify-end gap-1"
                         >
                           <input type="date" name="arrivalDate" defaultValue={r.arrival_date} className="rounded border border-slate-300 px-1 py-0.5 text-[10px]" />
                           <input type="date" name="departureDate" defaultValue={r.departure_date} className="rounded border border-slate-300 px-1 py-0.5 text-[10px]" />
-                          <select name="assignedUnitId" defaultValue={r.assigned_unit_id ?? ''} className="rounded border border-slate-300 px-1 py-0.5 text-[10px]">
+                          <select
+                            name={r.reservation_status === 'CHECKED_IN' ? 'targetUnitId' : 'assignedUnitId'}
+                            defaultValue={r.assigned_unit_id ?? ''}
+                            className="rounded border border-slate-300 px-1 py-0.5 text-[10px]"
+                          >
                             <option value="">Keep Room</option>
                             {units.map((u) => (
                               <option key={u.unit_id} value={u.unit_id}>{u.block_code}·{u.unit_number}</option>
                             ))}
                           </select>
                           <button type="submit" className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-slate-700">
-                            Modify / Move
+                            {r.reservation_status === 'CHECKED_IN' ? 'Move Room / Dates' : 'Modify / Move'}
                           </button>
                         </form>
                       ) : null}
@@ -872,6 +884,20 @@ export const LiveFolioBillingPanel: FC<{ liveState?: LiveScreenStateSnapshot }> 
                 </select>
               </div>
               <div className="neon-field">
+                <label>Folio Window (W1–W8) *</label>
+                <select
+                  name="windowNumber"
+                  defaultValue={String(summaries[0]?.window_number ?? 1)}
+                  data-testid="payment-window-select"
+                >
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((wNo) => (
+                    <option key={wNo} value={String(wNo)}>
+                      Window {wNo} (W{wNo})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="neon-field">
                 <label>Payment Method *</label>
                 <select name="tenderCode" defaultValue="CREDIT_CARD">
                   <option value="CREDIT_CARD">Credit Card</option>
@@ -978,7 +1004,7 @@ export const LiveFolioBillingPanel: FC<{ liveState?: LiveScreenStateSnapshot }> 
             </tr>
           </thead>
           <tbody className="font-mono text-[11px]">
-            {entries.filter((e) => e.logo_gl_account_code === '120.01.001').slice(0, 30).map((e) => (
+            {entries.filter((e) => String(e.logo_gl_account_code || '').startsWith('120.01.')).slice(0, 30).map((e) => (
               <tr key={e.entry_id}>
                 <td style="color:var(--text-muted);">{e.business_date}</td>
                 <td style="color:var(--accent-cypress);font-weight:600;">{e.pnr_code || '—'} · {e.unit_number || '—'}</td>
@@ -992,13 +1018,32 @@ export const LiveFolioBillingPanel: FC<{ liveState?: LiveScreenStateSnapshot }> 
                 <td style="color:var(--status-ok-text);">{e.credit_amount_try}</td>
                 <td style="text-align:right;">
                   {Number(e.debit_amount_try) > 0 && !e.trx_code.startsWith('VOID_') ? (
-                    <div className="inline-flex gap-1">
+                    <div className="inline-flex flex-wrap items-center justify-end gap-1">
                       <form
                         method="POST"
                         action={`/api/core-pms/folio/entries/${encodeURIComponent(e.entry_id)}/reverse`}
                         data-pg-crud-form="true"
                         data-pg-endpoint={`/api/core-pms/folio/entries/${encodeURIComponent(e.entry_id)}/reverse`}
+                        className="inline-flex items-center gap-1"
+                        data-testid={`inline-void-form-${e.entry_id}`}
                       >
+                        <input
+                          type="password"
+                          name="supervisorPin"
+                          required
+                          placeholder="Sup PIN"
+                          aria-label="Supervisor PIN"
+                          className="w-16 rounded px-1.5 py-0.5 text-[10px]"
+                          style="background:var(--surface-1);border:1px solid var(--border-hairline);color:var(--text-primary);"
+                        />
+                        <input
+                          type="text"
+                          name="reasonCode"
+                          placeholder="Reason"
+                          aria-label="Void Reason"
+                          className="w-20 rounded px-1.5 py-0.5 text-[10px]"
+                          style="background:var(--surface-1);border:1px solid var(--border-hairline);color:var(--text-primary);"
+                        />
                         <button type="submit" className="neon-row-btn" style="color:var(--status-alert-text);border-color:var(--status-alert-text);">
                           Void / Reverse
                         </button>

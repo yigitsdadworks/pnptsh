@@ -110,6 +110,8 @@ export interface MoveRoomAtomicOptions {
   readonly reason?: string | undefined;
   readonly actorUserId?: string | undefined;
   readonly overrideDirtyTarget?: boolean | undefined;
+  readonly arrivalDate?: string | undefined;
+  readonly departureDate?: string | undefined;
 }
 
 export interface MoveRoomAtomicResult {
@@ -1198,10 +1200,31 @@ export class ReservationLifecycleRepository {
         );
       }
 
+      const nextArrivalDate = opts?.arrivalDate?.trim() || cur.arrival_date;
+      const nextDepartureDate = opts?.departureDate?.trim() || cur.departure_date;
+      if (nextDepartureDate <= nextArrivalDate) {
+        throw new Error('DEPARTURE_MUST_BE_AFTER_ARRIVAL');
+      }
+
+      const overlapCheck = await client.query<{ pnr_code: string }>(
+        `SELECT pnr_code FROM public.reservation_master
+         WHERE tenant_id = $1::uuid
+           AND assigned_unit_id = $2::uuid
+           AND reservation_id <> $3::uuid
+           AND reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
+           AND departure_date > $4::date
+           AND arrival_date < $5::date
+         LIMIT 1`,
+        [tenantUuid, resolvedTargetUnitId, reservationId, nextArrivalDate, nextDepartureDate],
+      );
+      if (overlapCheck.rows[0]) {
+        throw new Error(`UNIT_OVERLAP_CONFLICT: Overlaps with ${overlapCheck.rows[0].pnr_code}`);
+      }
+
       const businessDate = await getTenantBusinessDateTx(client, tenantUuid);
-      const splitDate = businessDate > cur.arrival_date && businessDate < cur.departure_date
+      const splitDate = businessDate > nextArrivalDate && businessDate < nextDepartureDate
         ? businessDate
-        : cur.arrival_date;
+        : nextArrivalDate;
 
       // Release old unit -> VACANT + DIRTY (if occupied) + spawn ROOM_MOVE_CLEAN HK task
       let hkTaskId: string | null = null;
@@ -1246,12 +1269,14 @@ export class ReservationLifecycleRepository {
         return Math.max(1, Math.round(ms / 86_400_000));
       };
       const totalStayNights = diffNights(cur.arrival_date, cur.departure_date);
-      const remainingNights = diffNights(splitDate, cur.departure_date);
+      const nextTotalNights = diffNights(nextArrivalDate, nextDepartureDate);
+      const remainingNights = diffNights(splitDate, nextDepartureDate);
       const curAgreedMoney = Money.from(toDecimal(cur.agreed_total_try || '0'), 'TRY');
       const baseNightlyRateMoney = Money.from(
         Decimal.max(new Decimal(0), curAgreedMoney.amount.dividedBy(totalStayNights)),
         'TRY',
       );
+      const datesChanged = nextArrivalDate !== cur.arrival_date || nextDepartureDate !== cur.departure_date;
 
       let adjustmentMoney = Money.zero('TRY');
       let remainingNewTotalDec: Decimal | null = null;
@@ -1260,14 +1285,14 @@ export class ReservationLifecycleRepository {
         if (explicitDec.gt(0)) {
           adjustmentMoney = Money.from(explicitDec, 'TRY');
         }
-      } else if (opts?.recalculateRate && targetUnit.category_id !== cur.booked_category_id) {
+      } else if (opts?.recalculateRate && (targetUnit.category_id !== cur.booked_category_id || datesChanged)) {
         const remainingNewTotal = await computeGridTotalForRangeTx(
           client,
           tenantUuid,
           cur.rate_plan_id,
           targetUnit.category_id,
           splitDate,
-          cur.departure_date,
+          nextDepartureDate,
           cur.adult_count || 2,
         );
         const remainingOldTotal = await computeGridTotalForRangeTx(
@@ -1284,6 +1309,9 @@ export class ReservationLifecycleRepository {
         }
         if (remainingNewTotal !== null && remainingOldTotal !== null) {
           adjustmentMoney = Money.from(toDecimal(remainingNewTotal).minus(toDecimal(remainingOldTotal)), 'TRY');
+        } else if (datesChanged && nextTotalNights !== totalStayNights) {
+          const deltaNights = nextTotalNights - totalStayNights;
+          adjustmentMoney = Money.from(baseNightlyRateMoney.amount.mul(deltaNights), 'TRY');
         }
       }
 
@@ -1306,9 +1334,19 @@ export class ReservationLifecycleRepository {
         `UPDATE public.reservation_master
          SET assigned_unit_id = $3::uuid,
              booked_category_id = $4::uuid,
-             agreed_total_try = $5::numeric(18,2)
+             arrival_date = $5::date,
+             departure_date = $6::date,
+             agreed_total_try = $7::numeric(18,2)
          WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid`,
-        [tenantUuid, reservationId, resolvedTargetUnitId, targetUnit.category_id, nextAgreedTotalMoney.amount.toFixed(2)],
+        [
+          tenantUuid,
+          reservationId,
+          resolvedTargetUnitId,
+          targetUnit.category_id,
+          nextArrivalDate,
+          nextDepartureDate,
+          nextAgreedTotalMoney.amount.toFixed(2),
+        ],
       );
 
       // Update active stay occupants to new unit
@@ -1321,14 +1359,14 @@ export class ReservationLifecycleRepository {
       );
 
       // Record split-night stay segments with actual Decimal nightly_rate_try
-      if (cur.assigned_unit_id && splitDate > cur.arrival_date) {
+      if (cur.assigned_unit_id && splitDate > nextArrivalDate) {
         await client.query(
           `INSERT INTO public.reservation_stay_segment (
              tenant_id, reservation_id, unit_id, category_id, segment_start, segment_end, nightly_rate_try, move_reason
            ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date, $6::date, $7::numeric(18,2), $8)`,
           [
             tenantUuid, reservationId, cur.assigned_unit_id, cur.booked_category_id,
-            cur.arrival_date, splitDate, baseNightlyRateMoney.amount.toFixed(2),
+            nextArrivalDate, splitDate, baseNightlyRateMoney.amount.toFixed(2),
             opts?.reason || 'ROOM_MOVE_PRE_SEGMENT',
           ],
         );
@@ -1339,7 +1377,7 @@ export class ReservationLifecycleRepository {
          ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date, $6::date, $7::numeric(18,2), $8)`,
         [
           tenantUuid, reservationId, resolvedTargetUnitId, targetUnit.category_id,
-          splitDate, cur.departure_date, newNightlyRateMoney.amount.toFixed(2),
+          splitDate, nextDepartureDate, newNightlyRateMoney.amount.toFixed(2),
           opts?.reason || 'ROOM_MOVE_TARGET_SEGMENT',
         ],
       );

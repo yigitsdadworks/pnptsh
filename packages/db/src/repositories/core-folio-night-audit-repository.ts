@@ -1394,7 +1394,29 @@ export class CoreFolioAndNightAuditRepository {
     tenantId: string,
     entryId: string,
     targetWindowNumber: number,
-  ): Promise<{ readonly transferredEntryId: string; readonly targetWindowNumber: number }> {
+    options?: {
+      readonly operationMode?:
+        | 'TRANSFER_ALL'
+        | 'TRANSFER_WINDOW'
+        | 'SPLIT_PERCENT'
+        | 'SPLIT_BY_PERCENT'
+        | 'SPLIT_AMOUNT'
+        | 'SPLIT_BY_AMOUNT'
+        | string
+        | undefined;
+      readonly splitPercent?: number | string | undefined;
+      readonly amountTry?: number | string | undefined;
+      readonly reason?: string | undefined;
+    },
+  ): Promise<{
+    readonly transferredEntryId: string;
+    readonly targetWindowNumber: number;
+    readonly operationMode: 'TRANSFER_ALL' | 'SPLIT_PERCENT' | 'SPLIT_AMOUNT';
+    readonly transferredGrossTry: string;
+    readonly remainingGrossTry: string;
+    readonly receivableGlAccountCode: string;
+    readonly revenueGlAccountCode: string;
+  }> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const origRes = await client.query<{
@@ -1435,25 +1457,91 @@ export class CoreFolioAndNightAuditRepository {
       const orig = origRes.rows[0];
       if (!orig) throw new Error(`FOLIO_ENTRY_NOT_FOUND: ${entryId}`);
 
-      const already = await client.query<{ cnt: number }>(
-        `SELECT COUNT(*)::int AS cnt FROM public.folio_ledger_entry
-         WHERE tenant_id = $1::uuid AND reverses_entry_id = $2::uuid`,
-        [tenantUuid, entryId],
+      const origGross = Money.from(orig.gross_amount_try, 'TRY');
+      if (Money.from(orig.debit_amount_try, 'TRY').toKurus() <= 0n || origGross.toKurus() <= 0n) {
+        throw new Error('ONLY_DEBIT_CHARGES_CAN_BE_REVERSED');
+      }
+
+      const origReceivableGlCode = orig.logo_gl_account_code.trim();
+      const alreadyRevRes = await client.query<{ reversed_gross: string }>(
+        `SELECT COALESCE(SUM(credit_amount_try), 0)::numeric(18,2)::text AS reversed_gross
+           FROM public.folio_ledger_entry
+          WHERE tenant_id = $1::uuid
+            AND reverses_entry_id = $2::uuid
+            AND entry_direction = 'C'
+            AND logo_gl_account_code = $3`,
+        [tenantUuid, entryId, origReceivableGlCode],
       );
-      if ((already.rows[0]?.cnt ?? 0) > 0) {
+      const alreadyReversedGross = Money.from(alreadyRevRes.rows[0]?.reversed_gross ?? '0.00', 'TRY');
+      const remainingGross = origGross.subtract(alreadyReversedGross);
+      if (remainingGross.toKurus() <= 0n) {
         throw new Error(`FOLIO_ENTRY_ALREADY_REVERSED: ${entryId}`);
       }
-      if (Money.from(orig.debit_amount_try, 'TRY').toKurus() <= 0n) {
-        throw new Error('ONLY_DEBIT_CHARGES_CAN_BE_REVERSED');
+
+      const rawMode = String(options?.operationMode ?? 'TRANSFER_ALL').trim().toUpperCase();
+      const normalizedMode: 'TRANSFER_ALL' | 'SPLIT_PERCENT' | 'SPLIT_AMOUNT' =
+        rawMode === 'SPLIT_PERCENT' || rawMode === 'SPLIT_BY_PERCENT'
+          ? 'SPLIT_PERCENT'
+          : rawMode === 'SPLIT_AMOUNT' || rawMode === 'SPLIT_BY_AMOUNT'
+            ? 'SPLIT_AMOUNT'
+            : 'TRANSFER_ALL';
+
+      let transferGross = remainingGross;
+      if (normalizedMode === 'SPLIT_PERCENT') {
+        const pctDec = toDecimal(options?.splitPercent ?? 0);
+        if (!pctDec.isFinite() || pctDec.lte(0) || pctDec.gt(100)) {
+          throw new Error(`INVALID_SPLIT_PERCENT: splitPercent must be in (0, 100], got ${String(options?.splitPercent ?? '')}`);
+        }
+        if (pctDec.eq(100)) {
+          transferGross = remainingGross;
+        } else {
+          transferGross = Money.from(origGross.amount.mul(pctDec).div(100), 'TRY');
+        }
+        if (transferGross.toKurus() <= 0n) {
+          throw new Error('SPLIT_AMOUNT_TOO_SMALL: Computed split amount must be at least 0.01 TRY');
+        }
+        if (transferGross.toKurus() > remainingGross.toKurus()) {
+          throw new Error(
+            `SPLIT_EXCEEDS_REMAINING_BALANCE: Requested ${transferGross.amount.toFixed(2)} TRY exceeds remaining ${remainingGross.amount.toFixed(2)} TRY`,
+          );
+        }
+      } else if (normalizedMode === 'SPLIT_AMOUNT') {
+        const amtDec = toDecimal(options?.amountTry ?? 0);
+        if (!amtDec.isFinite() || amtDec.lte(0)) {
+          throw new Error(`INVALID_SPLIT_AMOUNT: amountTry must be > 0, got ${String(options?.amountTry ?? '')}`);
+        }
+        transferGross = Money.from(amtDec, 'TRY');
+        if (transferGross.toKurus() > remainingGross.toKurus()) {
+          throw new Error(
+            `SPLIT_EXCEEDS_REMAINING_BALANCE: Requested ${transferGross.amount.toFixed(2)} TRY exceeds remaining ${remainingGross.amount.toFixed(2)} TRY`,
+          );
+        }
+      }
+
+      const isFullOrigTransfer = transferGross.toKurus() === origGross.toKurus();
+      let transferNetStr = orig.net_amount_try;
+      let transferKdvStr = orig.kdv_amount_try;
+      let transferKonakStr = orig.konaklama_tax_amt_try;
+      const transferGrossStr = transferGross.amount.toFixed(2);
+      if (!isFullOrigTransfer) {
+        const ratio = transferGross.amount.div(origGross.amount);
+        const transferKdv = Money.from(toDecimal(orig.kdv_amount_try).mul(ratio), 'TRY');
+        const transferKonak = Money.from(toDecimal(orig.konaklama_tax_amt_try).mul(ratio), 'TRY');
+        const transferNet = transferGross.subtract(transferKdv).subtract(transferKonak);
+        transferNetStr = transferNet.amount.toFixed(2);
+        transferKdvStr = transferKdv.amount.toFixed(2);
+        transferKonakStr = transferKonak.amount.toFixed(2);
       }
 
       const businessDate = await getTenantBusinessDate(client, tenantUuid);
       const revGlCode = await resolvePairedRevenueGlTx(client, tenantUuid, orig);
-      const origReceivableGlCode = orig.logo_gl_account_code.trim();
-      const revTrx = `VOID_${orig.trx_code}`.slice(0, 20);
+      const revTrx = (isFullOrigTransfer ? `VOID_${orig.trx_code}` : `SPLT_${orig.trx_code}`).slice(0, 20);
       const reversalBatchId = crypto.randomUUID();
+      const splitNote = options?.reason?.trim()
+        ? `${orig.description || orig.trx_code} [${options.reason.trim()}]`
+        : orig.description;
 
-      // 1. Atomic Reversal on source window (preserving original receivable GL sub-account, description & reference_no)
+      // 1. Atomic Reversal (full or partial) on source window (preserving original receivable GL sub-account)
       await client.query(
         `INSERT INTO public.folio_ledger_entry (
            entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
@@ -1473,9 +1561,9 @@ export class CoreFolioAndNightAuditRepository {
         [
           crypto.randomUUID(), tenantUuid, orig.folio_window_id, orig.seller_vkn_id, orig.unit_id,
           businessDate, revTrx, orig.usali_schedule_code, origReceivableGlCode,
-          orig.net_amount_try, orig.kdv_rate_pct, orig.kdv_amount_try, orig.konaklama_tax_rate_pct, orig.konaklama_tax_amt_try,
-          orig.gross_amount_try, entryId, reversalBatchId,
-          orig.description, orig.reference_no,
+          transferNetStr, orig.kdv_rate_pct, transferKdvStr, orig.konaklama_tax_rate_pct, transferKonakStr,
+          transferGrossStr, entryId, reversalBatchId,
+          splitNote, orig.reference_no,
         ],
       );
       await client.query(
@@ -1497,13 +1585,13 @@ export class CoreFolioAndNightAuditRepository {
         [
           crypto.randomUUID(), tenantUuid, orig.folio_window_id, orig.seller_vkn_id, orig.unit_id,
           businessDate, `${revTrx}_DR`.slice(0, 24), orig.usali_schedule_code, revGlCode,
-          orig.net_amount_try, orig.kdv_rate_pct, orig.kdv_amount_try, orig.konaklama_tax_rate_pct, orig.konaklama_tax_amt_try,
-          orig.gross_amount_try, entryId, reversalBatchId,
-          orig.description, orig.reference_no,
+          transferNetStr, orig.kdv_rate_pct, transferKdvStr, orig.konaklama_tax_rate_pct, transferKonakStr,
+          transferGrossStr, entryId, reversalBatchId,
+          splitNote, orig.reference_no,
         ],
       );
 
-      // 2. Atomic Re-posting onto target window (preserving original receivable GL sub-account, description & reference_no)
+      // 2. Atomic Re-posting (full or partial) onto target window (preserving original receivable & revenue GLs)
       const targetWin = await ensureWindowTx(client, tenantUuid, orig.reservation_id, targetWindowNumber);
       const repostBatchId = crypto.randomUUID();
       await client.query(
@@ -1525,9 +1613,9 @@ export class CoreFolioAndNightAuditRepository {
         [
           crypto.randomUUID(), tenantUuid, targetWin.folioWindowId, targetWin.sellerVknId, orig.unit_id ?? targetWin.unitId,
           businessDate, orig.trx_code, orig.usali_schedule_code, origReceivableGlCode,
-          orig.net_amount_try, orig.kdv_rate_pct, orig.kdv_amount_try, orig.konaklama_tax_rate_pct, orig.konaklama_tax_amt_try,
-          orig.gross_amount_try, repostBatchId,
-          orig.description, orig.reference_no,
+          transferNetStr, orig.kdv_rate_pct, transferKdvStr, orig.konaklama_tax_rate_pct, transferKonakStr,
+          transferGrossStr, repostBatchId,
+          splitNote, orig.reference_no,
         ],
       );
       await client.query(
@@ -1549,13 +1637,22 @@ export class CoreFolioAndNightAuditRepository {
         [
           crypto.randomUUID(), tenantUuid, targetWin.folioWindowId, targetWin.sellerVknId, orig.unit_id ?? targetWin.unitId,
           businessDate, `${orig.trx_code}_REV`.slice(0, 24), orig.usali_schedule_code, revGlCode,
-          orig.net_amount_try, orig.kdv_rate_pct, orig.kdv_amount_try, orig.konaklama_tax_rate_pct, orig.konaklama_tax_amt_try,
-          orig.gross_amount_try, repostBatchId,
-          orig.description, orig.reference_no,
+          transferNetStr, orig.kdv_rate_pct, transferKdvStr, orig.konaklama_tax_rate_pct, transferKonakStr,
+          transferGrossStr, repostBatchId,
+          splitNote, orig.reference_no,
         ],
       );
 
-      return { transferredEntryId: entryId, targetWindowNumber };
+      const newRemainingGross = remainingGross.subtract(transferGross);
+      return {
+        transferredEntryId: entryId,
+        targetWindowNumber,
+        operationMode: normalizedMode,
+        transferredGrossTry: transferGrossStr,
+        remainingGrossTry: newRemainingGross.amount.toFixed(2),
+        receivableGlAccountCode: origReceivableGlCode,
+        revenueGlAccountCode: revGlCode,
+      };
     });
   }
 
