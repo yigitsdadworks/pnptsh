@@ -588,6 +588,7 @@ export class CorePmsOperationsRepository {
       readonly kds_station_code: string;
       readonly sale_price_try: string;
       readonly tax_type_code: string;
+      readonly is_alcoholic_beverage: boolean;
     }[];
     readonly diningTables: readonly {
       readonly table_id: string;
@@ -606,8 +607,9 @@ export class CorePmsOperationsRepository {
           kds_station_code: string;
           sale_price_try: string;
           tax_type_code: string;
+          is_alcoholic_beverage: boolean;
         }>(
-          `SELECT plu_id, plu_code, item_name_tr, kds_station_code, sale_price_try::text, tax_type_code
+          `SELECT plu_id, plu_code, item_name_tr, kds_station_code, sale_price_try::text, tax_type_code, is_alcoholic_beverage
            FROM public.pos_menu_plu_item
            WHERE tenant_id = $1::uuid
            ORDER BY plu_code ASC LIMIT 200`,

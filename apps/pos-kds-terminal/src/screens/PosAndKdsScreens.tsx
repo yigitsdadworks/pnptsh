@@ -169,6 +169,20 @@ export interface LiveKdsTicket {
   recallCount?: number;
 }
 
+export interface LivePosDiningTable {
+  readonly tableId: string;
+  readonly tableCode: string;
+  readonly maxSeats: number;
+  readonly tableState: string;
+}
+
+export interface LivePosCheckedInRoom {
+  readonly roomNumber: string;
+  readonly pnrCode?: string;
+  readonly guestName?: string;
+  readonly reservationId?: string;
+}
+
 export interface LivePosKdsStore {
   openChecks: LivePosCheck[];
   checks?: LivePosCheck[];
@@ -176,6 +190,8 @@ export interface LivePosKdsStore {
   tickets?: LiveKdsTicket[];
   fefoLots?: LivePosFefoLot[];
   bomDepletions?: LivePosBomDepletionRecord[];
+  diningTables?: readonly LivePosDiningTable[];
+  checkedInRooms?: readonly LivePosCheckedInRoom[];
   lastSplitResult?: {
     checkId: string;
     splitMode: 'EQUAL_N_WAYS' | 'BY_SEAT' | 'BY_ITEM';
@@ -189,8 +205,14 @@ export interface LivePosKdsStore {
     readonly kds_station_code: string;
     readonly sale_price_try: string | number;
     readonly tax_type_code: string;
+    readonly is_alcoholic_beverage?: boolean;
   }>;
-  livePgDiningTables?: readonly unknown[];
+  livePgDiningTables?: ReadonlyArray<{
+    readonly table_id: string;
+    readonly table_number: string;
+    readonly max_seats: number;
+    readonly table_state: string;
+  }>;
   revision: number;
 }
 
@@ -303,10 +325,74 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
   const liveStore = (liveState as LivePosKdsStore | undefined) ?? getLivePosKdsStore(tenantId);
   const activeChecks = liveStore.openChecks ?? liveStore.checks ?? [];
   const primaryCheck = activeChecks[0];
-  const activeRoomCode = activeTable ?? primaryCheck?.tableCode ?? '';
   const primaryCheckId = primaryCheck?.checkId ?? '';
-  const resolvedActiveTable = activeTable ?? primaryCheck?.tableCode ?? 'No Active Table';
-  const resolvedCoverCount = coverCount ?? primaryCheck?.covers ?? 0;
+
+  // W3-3.1: Hydrate ALL dining tables (VACANT + OCCUPIED) from PostgreSQL and merge active open checks
+  const normalizedDiningTables: LivePosDiningTable[] = (() => {
+    if (Array.isArray(liveStore.diningTables) && liveStore.diningTables.length > 0) {
+      return [...liveStore.diningTables].sort((a, b) => a.tableCode.localeCompare(b.tableCode));
+    }
+    if (Array.isArray(liveStore.livePgDiningTables) && liveStore.livePgDiningTables.length > 0) {
+      return liveStore.livePgDiningTables
+        .map((t) => ({
+          tableId: String(t.table_id ?? t.table_number),
+          tableCode: String(t.table_number ?? ''),
+          maxSeats: Number(t.max_seats ?? 4) || 4,
+          tableState: String(t.table_state ?? 'VACANT'),
+        }))
+        .filter((t) => t.tableCode.length > 0)
+        .sort((a, b) => a.tableCode.localeCompare(b.tableCode));
+    }
+    return [];
+  })();
+
+  const activeCheckByTableCode = new Map<string, LivePosCheck>();
+  for (const chk of activeChecks) {
+    if (chk.tableCode && !activeCheckByTableCode.has(chk.tableCode)) {
+      activeCheckByTableCode.set(chk.tableCode, chk);
+    }
+  }
+
+  const floorTables: Array<{
+    readonly tableId: string;
+    readonly tableCode: string;
+    readonly maxSeats: number;
+    readonly status: 'VACANT' | 'OCCUPIED';
+    readonly check?: LivePosCheck;
+  }> = [];
+  const seenTableCodes = new Set<string>();
+  for (const dt of normalizedDiningTables) {
+    const chk = activeCheckByTableCode.get(dt.tableCode);
+    seenTableCodes.add(dt.tableCode);
+    floorTables.push({
+      tableId: dt.tableId,
+      tableCode: dt.tableCode,
+      maxSeats: dt.maxSeats,
+      status: chk || dt.tableState.toUpperCase() === 'OCCUPIED' ? 'OCCUPIED' : 'VACANT',
+      ...(chk ? { check: chk } : {}),
+    });
+  }
+  for (const chk of activeChecks) {
+    if (chk.tableCode && !seenTableCodes.has(chk.tableCode)) {
+      seenTableCodes.add(chk.tableCode);
+      floorTables.push({
+        tableId: `check-${chk.checkId}`,
+        tableCode: chk.tableCode,
+        maxSeats: chk.covers || 2,
+        status: 'OCCUPIED',
+        check: chk,
+      });
+    }
+  }
+
+  const checkedInRooms: readonly LivePosCheckedInRoom[] = Array.isArray(liveStore.checkedInRooms)
+    ? liveStore.checkedInRooms
+    : [];
+  const defaultCheckedInRoom = checkedInRooms[0]?.roomNumber ?? '';
+
+  const activeTableCode = activeTable ?? primaryCheck?.tableCode ?? '';
+  const resolvedActiveTable = activeTable ?? primaryCheck?.tableCode ?? floorTables[0]?.tableCode ?? 'No Active Table';
+  const resolvedCoverCount = coverCount ?? primaryCheck?.covers ?? floorTables[0]?.maxSeats ?? 0;
 
   const activeLiveItems =
     primaryCheck && Array.isArray(primaryCheck.items)
@@ -491,7 +577,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
         {/* Mobile 3-Tab Switcher (<= 1100px: Tables | Menu | Check) */}
         <div class="atelier-pos-mobile-tabs" role="tablist" aria-label="POS Terminal Views">
           <button type="button" class="atelier-pos-mobile-tab" data-pos-mobile-tab="tables">
-            Tables ({activeChecks.length})
+            Tables ({floorTables.length})
           </button>
           <button type="button" class="atelier-pos-mobile-tab is-active" data-pos-mobile-tab="menu">
             Menu
@@ -509,36 +595,61 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
               <h3 style="font-family:var(--font-sans);font-size:14px;font-weight:600;color:var(--text-primary);margin:0;">
                 Floor &amp; Tables
               </h3>
-              <span class="atelier-pill atelier-pill--ready">{activeChecks.length} Open</span>
+              <span class="atelier-pill atelier-pill--ready">
+                {activeChecks.length} Open / {floorTables.length} Total
+              </span>
             </div>
-            <div class="atelier-pos-floor-grid">
-              {activeChecks.length === 0 ? (
+            <div class="atelier-pos-floor-grid" data-testid="pos-floor-grid">
+              {floorTables.length === 0 ? (
                 <div style="grid-column:1 / -1;padding:14px;border-radius:var(--radius-sm);background:var(--bg-subtle);color:var(--text-muted);font-size:12.5px;text-align:center;">
-                  No active floor tables. Select an item to open a check.
+                  No floor tables configured. Select an item to open a check.
                 </div>
               ) : (
-                activeChecks.map((chk) => {
-                  const isSelected = chk.checkId === primaryCheckId;
+                floorTables.map((ft) => {
+                  const chk = ft.check;
+                  const isSelected = chk
+                    ? chk.checkId === primaryCheckId
+                    : !primaryCheckId && ft.tableCode === resolvedActiveTable;
                   return (
                     <button
-                      key={`floor-${chk.checkId}`}
+                      key={`floor-${ft.tableId}`}
                       type="button"
-                      class={`atelier-pos-table-tile ${isSelected ? 'is-active' : ''}`}
-                      data-table-select={chk.tableCode}
-                      data-table-code={chk.tableCode}
-                      data-check-id={chk.checkId}
-                      data-covers={String(chk.covers)}
+                      data-testid={chk ? `pos-floor-table-${chk.checkId}` : `pos-floor-vacant-table-${ft.tableCode}`}
+                      class={`atelier-pos-table-tile ${isSelected ? 'is-active' : ''} ${ft.status === 'VACANT' ? 'is-vacant' : 'is-occupied'}`}
+                      data-table-select={ft.tableCode}
+                      data-table-code={ft.tableCode}
+                      data-table-status={ft.status}
+                      data-check-id={chk?.checkId ?? ''}
+                      data-covers={String(chk?.covers ?? ft.maxSeats)}
                     >
                       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;">
-                        <strong style="font-size:13.5px;color:var(--text-primary);">{chk.tableCode}</strong>
-                        <span class="neon-sync-dot" />
+                        <strong style="font-size:13.5px;color:var(--text-primary);">{ft.tableCode}</strong>
+                        <span
+                          class={ft.status === 'OCCUPIED' ? 'badge badge-amber' : 'badge badge-green'}
+                          style="font-size:10px;padding:1px 6px;"
+                        >
+                          {ft.status}
+                        </span>
                       </div>
-                      <span style="font-size:11.5px;color:var(--text-secondary);">
-                        {chk.covers} covers · {chk.items.length} lines
-                      </span>
-                      <span class="tabular-nums" style="font-size:12.5px;font-weight:600;color:var(--accent-primary);margin-top:2px;">
-                        {chk.totalTryFormatted || `${chk.totalTry ?? '0.00'} TRY`}
-                      </span>
+                      {chk ? (
+                        <div style="display:flex;flex-direction:column;gap:2px;width:100%;">
+                          <span style="font-size:11.5px;color:var(--text-secondary);">
+                            {chk.covers} covers · {chk.items.length} lines
+                          </span>
+                          <span class="tabular-nums" style="font-size:12.5px;font-weight:600;color:var(--accent-primary);margin-top:2px;">
+                            {chk.totalTryFormatted || `${chk.totalTry ?? '0.00'} TRY`}
+                          </span>
+                        </div>
+                      ) : (
+                        <div style="display:flex;flex-direction:column;gap:2px;width:100%;">
+                          <span style="font-size:11.5px;color:var(--text-muted);">
+                            {ft.maxSeats} seats · Tap to open
+                          </span>
+                          <span style="font-size:11px;color:var(--text-secondary);margin-top:2px;">
+                            VACANT
+                          </span>
+                        </div>
+                      )}
                     </button>
                   );
                 })
@@ -588,6 +699,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   data-price-try={item.priceTry}
                   data-kdv-percent={String(item.kdvPercent)}
                   data-is-alcoholic={item.isAlcoholic ? 'true' : 'false'}
+                  data-station={item.station}
                   data-course={String(item.courseNumber)}
                   onClick={() => onAddMenuItem?.(item.code)}
                 >
@@ -754,7 +866,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     data-testid="pos-transfer-table-btn"
                     data-action="pos-transfer-table"
                     data-check-id={primaryCheckId}
-                    data-table-code={activeRoomCode}
+                    data-table-code={activeTableCode}
                     class="neon-row-btn"
                   >
                     Transfer Table
@@ -777,7 +889,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     data-testid="pos-merge-tables-btn"
                     data-action="pos-merge-tables"
                     data-check-id={primaryCheckId}
-                    data-table-code={activeRoomCode}
+                    data-table-code={activeTableCode}
                     class="neon-row-btn"
                   >
                     Merge Table
@@ -1020,18 +1132,32 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                             SETTLED
                           </span>
                         ) : (
-                          <button
-                            type="button"
-                            data-testid={`pos-pay-subcheck-btn-${sub.subCheckId}`}
-                            data-action="pos-settle-subcheck"
-                            data-check-id={primaryCheckId}
-                            data-subcheck-id={sub.subCheckId}
-                            data-amount-try={sub.amountTry}
-                            class="neon-row-btn neon-row-btn--accent"
-                            style="font-size:11px;padding:2px 8px;"
-                          >
-                            Pay Sub-Check
-                          </button>
+                          <div class="flex items-center gap-1.5">
+                            <select
+                              id={`pos-subcheck-tender-${sub.subCheckId}`}
+                              data-testid={`pos-subcheck-tender-${sub.subCheckId}`}
+                              data-subcheck-id={sub.subCheckId}
+                              aria-label={`Tender method for ${sub.subCheckId}`}
+                              class="px-1.5 py-0.5 rounded border text-xs"
+                              style="background:var(--surface-2);border-color:var(--border-subtle);color:var(--text-primary);font-size:11px;"
+                            >
+                              <option value="CASH">CASH</option>
+                              <option value="CARD">CARD</option>
+                              <option value="ROOM_CHARGE">ROOM_CHARGE</option>
+                            </select>
+                            <button
+                              type="button"
+                              data-testid={`pos-pay-subcheck-btn-${sub.subCheckId}`}
+                              data-action="pos-settle-subcheck"
+                              data-check-id={primaryCheckId}
+                              data-subcheck-id={sub.subCheckId}
+                              data-amount-try={sub.amountTry}
+                              class="neon-row-btn neon-row-btn--accent"
+                              style="font-size:11px;padding:2px 8px;"
+                            >
+                              Pay Sub-Check
+                            </button>
+                          </div>
                         )}
                       </div>
                     </div>
@@ -1068,6 +1194,35 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                 </div>
               </div>
 
+              <div class="mt-2">
+                <label
+                  for="pos-nfc-room-input"
+                  style="display:block;font-size:11.5px;color:var(--text-secondary);margin-bottom:4px;font-weight:500;"
+                >
+                  Guest Room # / PNR / Wristband UID ({checkedInRooms.length} Checked-In)
+                </label>
+                <input
+                  id="pos-nfc-room-input"
+                  name="roomNumber"
+                  type="text"
+                  list="pos-checked-in-rooms-datalist"
+                  data-testid="pos-nfc-room-input"
+                  value={defaultCheckedInRoom}
+                  placeholder="Select checked-in room #, PNR, or tap NFC wristband"
+                  class="w-full px-2.5 py-1.5 rounded border text-xs font-mono"
+                  style="background:var(--surface-2);border-color:var(--border-subtle);color:var(--text-primary);"
+                />
+                <datalist id="pos-checked-in-rooms-datalist">
+                  {checkedInRooms.map((r) => (
+                    <option key={r.roomNumber} value={r.roomNumber}>
+                      {r.roomNumber}
+                      {r.guestName ? ` — ${r.guestName}` : ''}
+                      {r.pnrCode ? ` (${r.pnrCode})` : ''}
+                    </option>
+                  ))}
+                </datalist>
+              </div>
+
               <div class="tap-target-area" onClick={() => onWristbandTap?.(wristbandUid)}>
                 <p class="tap-hint text-xs text-slate-300">
                   Tap guest MIFARE NFC wristband to settle check or route to Multi-VKN Room Folio
@@ -1090,7 +1245,8 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     class="btn btn-sm btn-primary"
                     data-action="pos-settle-check"
                     data-check-id={primaryCheckId}
-                    data-room={activeRoomCode || ""}
+                    data-room-source="pos-nfc-room-input"
+                    data-room-number={defaultCheckedInRoom}
                     data-wristband-id={wristbandUid}
                     data-tender-type="ROOM_CHARGE"
                     onClick={() => {

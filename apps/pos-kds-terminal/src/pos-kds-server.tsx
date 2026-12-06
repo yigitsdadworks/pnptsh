@@ -736,7 +736,11 @@ function renderPosDocumentHtml(
           }
           var metaEl = document.querySelector('[data-testid="pos-active-check-meta"]');
           if (metaEl) {
-            metaEl.textContent = checkId + ' · ' + tableCode + ' · Seller VKN: VKN_HOTEL_OPCO_01';
+            metaEl.textContent = (checkId || 'New Check') + ' · ' + tableCode + ' · Seller VKN: VKN_HOTEL_OPCO_01';
+          }
+          var fallbackTableInput = document.getElementById('tableCode');
+          if (fallbackTableInput && typeof fallbackTableInput.value === 'string') {
+            fallbackTableInput.value = tableCode;
           }
           var targetActionSelectors = [
             '[data-action="pos-add-item"]',
@@ -760,6 +764,16 @@ function renderPosDocumentHtml(
           var pdfBtn = document.querySelector('[data-testid="pos-download-adisyon-pdf-btn"]');
           if (pdfBtn) {
             pdfBtn.setAttribute('href', '/api/pos/adisyon-pdf?checkId=' + encodeURIComponent(checkId));
+          }
+          if (!checkId) {
+            var emptyLinesListEl = document.querySelector('.check-lines-list');
+            if (emptyLinesListEl) emptyLinesListEl.innerHTML = '';
+            var emptyTotalEl = document.querySelector('[data-testid="pos-check-total"]');
+            if (emptyTotalEl) emptyTotalEl.textContent = '0.00 TRY';
+            if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
+              window.PanopteshUI.toast('Vacant Table Selected', tableCode + ' selected — tap any menu item to open a new check.', 'info');
+            }
+            return;
           }
           fetch('/api/pos/live-state')
             .then(function(r) { return r.json(); })
@@ -811,9 +825,15 @@ function renderPosDocumentHtml(
                 var subListEl = document.querySelector('[data-testid="pos-split-subchecks-list"]');
                 if (subListEl && Array.isArray(selectedChk.subChecks) && selectedChk.subChecks.length > 0) {
                   subListEl.innerHTML = selectedChk.subChecks.map(function(sub) {
-                    return '<div data-testid="pos-subcheck-' + sub.subCheckId + '" class="flex items-center justify-between text-xs font-mono p-2 rounded border" style="background: var(--bg-surface); border-color: var(--border-hairline);">' +
+                    return '<div data-testid="pos-subcheck-' + sub.subCheckId + '" class="flex items-center justify-between gap-2 text-xs font-mono p-2 rounded border" style="background: var(--bg-surface); border-color: var(--border-hairline);">' +
                       '<span style="color:var(--text-secondary);font-weight:600;">' + sub.subCheckId + ' (' + (sub.seatLabel || ('Seat ' + sub.shareIndex)) + ')</span>' +
-                      '<span style="color:var(--text-primary);font-weight:700;">' + sub.amountTry + ' TRY</span>' +
+                      '<div class="flex items-center gap-2">' +
+                        '<span style="color:var(--text-primary);font-weight:700;">' + sub.amountTry + ' TRY</span>' +
+                        (sub.status === 'SETTLED'
+                          ? '<span class="badge badge-green" data-testid="pos-subcheck-settled-' + sub.subCheckId + '">SETTLED</span>'
+                          : '<select id="pos-subcheck-tender-' + sub.subCheckId + '" data-testid="pos-subcheck-tender-' + sub.subCheckId + '" data-subcheck-id="' + sub.subCheckId + '" class="px-1.5 py-0.5 rounded border text-xs" style="background:var(--surface-2);border-color:var(--border-subtle);color:var(--text-primary);font-size:11px;"><option value="CASH">CASH</option><option value="CARD">CARD</option><option value="ROOM_CHARGE">ROOM_CHARGE</option></select>' +
+                            '<button type="button" data-testid="pos-pay-subcheck-btn-' + sub.subCheckId + '" data-action="pos-settle-subcheck" data-check-id="' + checkId + '" data-subcheck-id="' + sub.subCheckId + '" data-amount-try="' + sub.amountTry + '" class="neon-row-btn neon-row-btn--accent" style="font-size:11px;padding:2px 8px;">Pay Sub-Check</button>') +
+                      '</div>' +
                     '</div>';
                   }).join('');
                 }
@@ -850,9 +870,13 @@ function renderPosDocumentHtml(
               var listEl = document.querySelector('[data-testid="pos-split-subchecks-list"]');
               if (listEl) {
                 listEl.innerHTML = data.subChecks.map(function(sub) {
-                  return '<div data-testid="pos-subcheck-' + sub.subCheckId + '" class="flex items-center justify-between text-xs font-mono p-2 rounded border" style="background: var(--bg-surface); border-color: var(--border-hairline);">' +
+                  return '<div data-testid="pos-subcheck-' + sub.subCheckId + '" class="flex items-center justify-between gap-2 text-xs font-mono p-2 rounded border" style="background: var(--bg-surface); border-color: var(--border-hairline);">' +
                     '<span style="color:var(--text-secondary);font-weight:600;">' + sub.subCheckId + ' (Seat ' + sub.shareIndex + ')</span>' +
-                    '<span style="color:var(--text-primary);font-weight:700;">' + sub.amountTry + ' TRY</span>' +
+                    '<div class="flex items-center gap-2">' +
+                      '<span style="color:var(--text-primary);font-weight:700;">' + sub.amountTry + ' TRY</span>' +
+                      '<select id="pos-subcheck-tender-' + sub.subCheckId + '" data-testid="pos-subcheck-tender-' + sub.subCheckId + '" data-subcheck-id="' + sub.subCheckId + '" class="px-1.5 py-0.5 rounded border text-xs" style="background:var(--surface-2);border-color:var(--border-subtle);color:var(--text-primary);font-size:11px;"><option value="CASH">CASH</option><option value="CARD">CARD</option><option value="ROOM_CHARGE">ROOM_CHARGE</option></select>' +
+                      '<button type="button" data-testid="pos-pay-subcheck-btn-' + sub.subCheckId + '" data-action="pos-settle-subcheck" data-check-id="' + (data.checkId || chkId) + '" data-subcheck-id="' + sub.subCheckId + '" data-amount-try="' + sub.amountTry + '" class="neon-row-btn neon-row-btn--accent" style="font-size:11px;padding:2px 8px;">Pay Sub-Check</button>' +
+                    '</div>' +
                   '</div>';
                 }).join('');
               }
@@ -875,11 +899,23 @@ function renderPosDocumentHtml(
           if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
           var scCheckId = subPayBtn.getAttribute('data-check-id') || '';
           var scId = subPayBtn.getAttribute('data-subcheck-id') || '';
-          var scTender = subPayBtn.getAttribute('data-tender-type') || 'CASH';
+          var tenderSelectEl = document.querySelector('[data-testid="pos-subcheck-tender-' + scId + '"]');
+          var scTender = (tenderSelectEl && tenderSelectEl.value) ? String(tenderSelectEl.value) : (subPayBtn.getAttribute('data-tender-type') || 'CASH');
+          var nfcRoomEl = document.getElementById('pos-nfc-room-input');
+          var scRoomNumber = (nfcRoomEl && typeof nfcRoomEl.value === 'string') ? nfcRoomEl.value.trim() : '';
+          var settlePayload = {
+            checkId: scCheckId,
+            subCheckId: scId,
+            paymentMethod: scTender,
+            tenderType: scTender
+          };
+          if (scTender === 'ROOM_CHARGE' && scRoomNumber) {
+            settlePayload.roomNumber = scRoomNumber;
+          }
           fetch('/api/pos/settle-check', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ checkId: scCheckId, subCheckId: scId, tenderType: scTender })
+            body: JSON.stringify(settlePayload)
           })
           .then(function(r) { return r.json(); })
           .then(function(data) {
@@ -889,6 +925,8 @@ function renderPosDocumentHtml(
               if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
                 window.PanopteshUI.toast('Sub-Check Settled', scId + ' settled (' + scTender + ').', 'success');
               }
+            } else if (data && data.ok === false && window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
+              window.PanopteshUI.toast('Sub-Check Settlement Failed', data.message || data.error || 'Settlement rejected.', 'error');
             }
           })
           .catch(function() {});
@@ -1141,10 +1179,40 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
     if (!pgHydratePromise) {
       pgHydratePromise = (async () => {
         const store = getLivePosKdsStore(tenantId);
-        const [canonical, topo, posCatalog] = await Promise.all([
+        const tenantUuidHydrate = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const [canonical, topo, posCatalog, checkedInRoomsPg] = await Promise.all([
           loadPosKdsCanonicalStateAsync(pgDriver, tenantId).catch(() => ({ openChecks: [] })),
           new FacilityTopologyRepository(pgDriver).getFullTopologySnapshot(tenantId).catch(() => null),
           new CorePmsOperationsRepository(pgDriver).listPosMenuAndTables(tenantId).catch(() => ({ menuItems: [], diningTables: [] })),
+          pgDriver
+            .withTenantTransaction(tenantUuidHydrate, async (client) => {
+              const res = await client.query<{
+                room_number: string;
+                pnr_code: string | null;
+                guest_name: string | null;
+                reservation_id: string;
+              }>(
+                `SELECT pu.unit_number AS room_number,
+                        rm.pnr_code,
+                        NULLIF(TRIM(COALESCE(gp.first_name, '') || ' ' || COALESCE(gp.last_name, '')), '') AS guest_name,
+                        rm.reservation_id::text
+                   FROM public.reservation_master rm
+                   JOIN public.physical_unit pu ON pu.unit_id = rm.assigned_unit_id AND pu.tenant_id = rm.tenant_id
+                   LEFT JOIN public.golden_profile gp ON gp.profile_id = rm.primary_profile_id AND gp.tenant_id = rm.tenant_id
+                  WHERE rm.tenant_id = $1::uuid
+                    AND rm.reservation_status = 'CHECKED_IN'
+                  ORDER BY pu.unit_number ASC
+                  LIMIT 200`,
+                [tenantUuidHydrate],
+              );
+              return res.rows.map((r) => ({
+                roomNumber: r.room_number,
+                ...(r.pnr_code ? { pnrCode: r.pnr_code } : {}),
+                ...(r.guest_name ? { guestName: r.guest_name } : {}),
+                reservationId: r.reservation_id,
+              }));
+            })
+            .catch(() => []),
         ]);
         if (topo && topo.units.length > 0) {
           (store as unknown as Record<string, unknown>)['livePgUnits'] = topo.units.map((u) => ({
@@ -1156,6 +1224,15 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         }
         (store as unknown as Record<string, unknown>)['livePgMenuItems'] = posCatalog.menuItems;
         (store as unknown as Record<string, unknown>)['livePgDiningTables'] = posCatalog.diningTables;
+        store.diningTables = posCatalog.diningTables
+          .map((t) => ({
+            tableId: t.table_id,
+            tableCode: t.table_number,
+            maxSeats: Number(t.max_seats) || 4,
+            tableState: t.table_state || 'VACANT',
+          }))
+          .sort((a, b) => a.tableCode.localeCompare(b.tableCode));
+        store.checkedInRooms = checkedInRoomsPg;
         if (canonical.openChecks.length > 0) {
           for (const row of canonical.openChecks) {
             const exists = store.openChecks.some((c) => c.checkId === row.checkId);
@@ -1660,6 +1737,12 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   : undefined;
               const rawFire = String(rawIt['fireStatus'] ?? defaultFireStatus).toUpperCase();
               const fireStatus: 'HELD' | 'FIRED' = rawFire === 'FIRED' ? 'FIRED' : 'HELD';
+              const rawStation =
+                typeof rawIt['kdsStationCode'] === 'string' && rawIt['kdsStationCode'].trim()
+                  ? rawIt['kdsStationCode'].trim().slice(0, 24)
+                  : typeof rawIt['station'] === 'string' && rawIt['station'].trim()
+                    ? rawIt['station'].trim().slice(0, 24)
+                    : undefined;
               return {
                 lineId: String(rawIt['lineId'] || `L-${Date.now().toString(36)}-${idx + 1}`),
                 ...(rawIt['code'] ? { code: String(rawIt['code']) } : {}),
@@ -1673,6 +1756,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 fireStatus,
                 ...(rawMods.length > 0 ? { modifiers: rawMods } : {}),
                 ...(rawAllergy ? { allergyNotes: rawAllergy } : {}),
+                ...(rawStation ? { kdsStationCode: rawStation } : {}),
                 ...(rawIt['requiresModifier'] === true || rawIt['requiresModifier'] === 'true'
                   ? { requiresModifier: true }
                   : {}),
@@ -1690,6 +1774,12 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             : isAlcoholic
               ? 20
               : 10;
+          const singleItemStation =
+            typeof body['kdsStationCode'] === 'string' && body['kdsStationCode'].trim()
+              ? body['kdsStationCode'].trim().slice(0, 24)
+              : typeof body['station'] === 'string' && body['station'].trim()
+                ? body['station'].trim().slice(0, 24)
+                : undefined;
           items = [
             {
               lineId: String(
@@ -1706,6 +1796,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               fireStatus: defaultFireStatus,
               ...(modifiers && modifiers.length > 0 ? { modifiers } : {}),
               ...(defaultAllergyNotes ? { allergyNotes: defaultAllergyNotes } : {}),
+              ...(singleItemStation ? { kdsStationCode: singleItemStation } : {}),
               ...(defaultRequiresModifier ? { requiresModifier: true } : {}),
             },
           ];
@@ -1871,17 +1962,26 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   : it.kdvPercent === 20
                     ? 'KDV_ALCOHOL_GENERAL'
                     : 'KDV_ROOM_FNB';
-              const pluRes = await client.query<{ plu_id: string; requires_modifier: boolean }>(
+              const requestedItemStation =
+                typeof (it as { kdsStationCode?: string }).kdsStationCode === 'string' &&
+                (it as { kdsStationCode?: string }).kdsStationCode!.trim()
+                  ? (it as { kdsStationCode?: string }).kdsStationCode!.trim().slice(0, 24)
+                  : 'HOT_LINE';
+              const pluRes = await client.query<{
+                plu_id: string;
+                requires_modifier: boolean;
+                kds_station_code: string;
+              }>(
                 `INSERT INTO public.pos_menu_plu_item (
                    plu_id, tenant_id, profit_center_id, plu_code, item_name_tr, kds_station_code,
                    sale_price_try, tax_type_code, is_alcoholic_beverage, requires_modifier
-                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, 'HOT_LINE', $6::numeric(18,2), $7, $8, $9)
+                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $10, $6::numeric(18,2), $7, $8, $9)
                  ON CONFLICT (tenant_id, plu_code) DO UPDATE SET
                    item_name_tr = EXCLUDED.item_name_tr,
                    tax_type_code = EXCLUDED.tax_type_code,
                    is_alcoholic_beverage = EXCLUDED.is_alcoholic_beverage,
                    requires_modifier = (public.pos_menu_plu_item.requires_modifier OR EXCLUDED.requires_modifier)
-                 RETURNING plu_id::text, requires_modifier`,
+                 RETURNING plu_id::text, requires_modifier, kds_station_code`,
                 [
                   pluUuid,
                   baseline.tenantUuid,
@@ -1892,10 +1992,16 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   pluTaxTypeCode,
                   it.kdvPercent === 20,
                   it.requiresModifier === true,
+                  requestedItemStation,
                 ],
               );
               const resolvedPluId = pluRes.rows[0]?.plu_id ?? baseline.pluUuid;
               const requiresMod = pluRes.rows[0]?.requires_modifier === true || it.requiresModifier === true;
+              const resolvedKdsStation = (
+                pluRes.rows[0]?.kds_station_code ||
+                requestedItemStation ||
+                'HOT_LINE'
+              ).slice(0, 24);
               const itemCourse = it.courseNumber ?? defaultCourseNumber;
               const itemFireStatus = it.fireStatus ?? defaultFireStatus;
               const itemMods = it.modifiers ?? [];
@@ -1956,7 +2062,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                    check_line_id, tenant_id, seller_vkn_id, kds_station_code, kds_status,
                    course_number, ticket_type, allergy_notes, modifiers_jsonb, fired_at
                  ) VALUES (
-                   $1::uuid, $2::uuid, $3::uuid, 'HOT_LINE', $4::varchar,
+                   $1::uuid, $2::uuid, $3::uuid, $8::varchar, $4::varchar,
                    $5, 'ORDER', $6, $7::jsonb, CASE WHEN $4::varchar = 'FIRED' THEN now() ELSE NULL END
                  )
                  ON CONFLICT (check_line_id) DO NOTHING`,
@@ -1968,6 +2074,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   itemCourse,
                   itemAllergy,
                   JSON.stringify(itemMods),
+                  resolvedKdsStation,
                 ],
               );
             }
@@ -2356,9 +2463,13 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             ? body['subCheckId'].trim()
             : undefined;
         const settlementType = String(
-          body['tenderType'] || body['settlementType'] || body['status'] || 'ROOM_CHARGE',
+          body['paymentMethod'] ||
+            body['tenderType'] ||
+            body['settlementType'] ||
+            body['status'] ||
+            'ROOM_CHARGE',
         );
-        const tenderType = String(body['tenderType'] || settlementType);
+        const tenderType = String(body['paymentMethod'] || body['tenderType'] || settlementType);
         const wristbandId = String(body['wristbandId'] || '');
         const roomNumber = String(body['roomNumber'] || '');
         const folioId = String(body['folioId'] || '');
@@ -4990,7 +5101,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const bumpFormsHtml = `
           <div class="rpc-form-card">
             <h4>BUMP KDS TICKET</h4>
-            <form action="/api/kds/bump-ticket" method="POST" data-rpc-form="true">
+            <form action="/api/kds/bump-ticket" method="POST" data-rpc-form="true" data-screen-code="FNB-01">
               <div class="form-group">
                 <label for="ticketId">Ticket ID to Bump</label>
                 <select id="ticketId" name="ticketId">
@@ -5025,15 +5136,32 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
       if ((pathname === '/' || pathname === '/pos') && method === 'GET') {
         if (!(await requirePosSsrAuth())) return;
         const store = getLivePosKdsStore(tenantId);
-        const liveMenuTiles = (store.livePgMenuItems ?? []).map((m) => ({
-          code: m.plu_code,
-          name: m.item_name_tr,
-          category: (m.kds_station_code === 'COLD_BAR' ? 'Thermal Detox & Spa' : m.kds_station_code === 'PASTRY' ? 'Desserts & Tea' : 'Anatolian Grill') as 'Anatolian Grill' | 'Thermal Detox & Spa' | 'Desserts & Tea',
-          priceTry: Number(m.sale_price_try || 0).toFixed(2),
-          kdvPercent: (m.tax_type_code === 'KDV_20' ? 20 : m.tax_type_code === 'KDV_1' ? 1 : 10) as 1 | 10 | 20,
-          courseNumber: 1 as 1 | 2 | 3,
-          station: m.kds_station_code || 'KDS-HOT-LINE',
-        }));
+        const liveMenuTiles = (store.livePgMenuItems ?? []).map((m) => {
+          const taxCode = String(m.tax_type_code || '').toUpperCase();
+          const isAlcoholTile =
+            m.is_alcoholic_beverage === true ||
+            taxCode === 'KDV_ALCOHOL_GENERAL' ||
+            taxCode === 'KDV_20';
+          const resolvedKdvPercent: 1 | 10 | 20 = isAlcoholTile
+            ? 20
+            : taxCode === 'KDV_STAPLE_1' || taxCode === 'KDV_1'
+              ? 1
+              : 10;
+          return {
+            code: m.plu_code,
+            name: m.item_name_tr,
+            category: (m.kds_station_code === 'COLD_BAR' || m.kds_station_code === 'BAR'
+              ? 'Thermal Detox & Spa'
+              : m.kds_station_code === 'PASTRY'
+                ? 'Desserts & Tea'
+                : 'Anatolian Grill') as 'Anatolian Grill' | 'Thermal Detox & Spa' | 'Desserts & Tea',
+            priceTry: Number(m.sale_price_try || 0).toFixed(2),
+            kdvPercent: resolvedKdvPercent,
+            isAlcoholic: isAlcoholTile,
+            courseNumber: 1 as 1 | 2 | 3,
+            station: m.kds_station_code || 'HOT_LINE',
+          };
+        });
         const requestedCheckId = parsedUrl.searchParams.get('checkId')?.trim() || '';
         const orderedChecks = requestedCheckId
           ? [
@@ -5051,7 +5179,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const posFormsHtml = `
           <div class="rpc-form-card">
             <h4>Open / Update Check</h4>
-            <form action="/api/pos/open-check" method="POST" data-rpc-form="true">
+            <form action="/api/pos/open-check" method="POST" data-rpc-form="true" data-screen-code="FNB-01">
               <div class="form-group">
                 <label for="checkId">Check ID</label>
                 <input id="checkId" name="checkId" value="CHK-${Date.now().toString(36).toUpperCase()}" />
@@ -5078,7 +5206,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
           <div class="rpc-form-card">
             <h4>Fire Course to KDS</h4>
-            <form action="/api/pos/fire-course" method="POST" data-rpc-form="true">
+            <form action="/api/pos/fire-course" method="POST" data-rpc-form="true" data-screen-code="FNB-01">
               <div class="form-group">
                 <label for="fireCheckId">Check ID</label>
                 <select id="fireCheckId" name="checkId">
@@ -5110,7 +5238,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
           <div class="rpc-form-card">
             <h4>Settle Check</h4>
-            <form action="/api/pos/settle-check" method="POST" data-rpc-form="true">
+            <form action="/api/pos/settle-check" method="POST" data-rpc-form="true" data-screen-code="FNB-01">
               <div class="form-group">
                 <label for="settleCheckId">Check ID</label>
                 <select id="settleCheckId" name="checkId">

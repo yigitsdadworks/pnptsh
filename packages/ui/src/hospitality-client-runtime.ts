@@ -3850,6 +3850,9 @@ export function getHospitalityInteractiveClientScript(
         itemCode: pds.itemCode || undefined,
         itemName: itemName,
         unitPriceTry: unitPriceTry,
+        kdvPercent: pds.kdvPercent ? (parseInt(String(pds.kdvPercent), 10) || 10) : undefined,
+        isAlcoholic: pds.isAlcoholic === 'true' ? true : undefined,
+        kdsStationCode: pds.station || undefined,
         seatNumber: seatNumberVal,
         modifiers: activeModifiers
       }).then(function(res) {
@@ -3898,11 +3901,25 @@ export function getHospitalityInteractiveClientScript(
     if (posSettleBtn) {
       ev.preventDefault();
       var sds = posSettleBtn.dataset || {};
+      var tenderTypeVal = sds.tenderType || 'ROOM_CHARGE';
+      var roomSourceId = sds.roomSource || 'pos-nfc-room-input';
+      var nfcRoomInputEl = typeof document !== 'undefined' ? document.getElementById(roomSourceId) : null;
+      var inputRoomOrTarget = (nfcRoomInputEl && typeof nfcRoomInputEl.value === 'string') ? nfcRoomInputEl.value.trim() : '';
+      var resolvedRoomNumber = inputRoomOrTarget || sds.roomNumber || '';
+      var resolvedWristbandId = sds.wristbandId || '';
+      if (!resolvedWristbandId && /^(NFC|WB|MF)-/i.test(inputRoomOrTarget)) {
+        resolvedWristbandId = inputRoomOrTarget;
+      }
+      if (tenderTypeVal === 'ROOM_CHARGE' && !resolvedRoomNumber && !resolvedWristbandId) {
+        toast('Room Number or Wristband Required', 'Select a checked-in guest room, PNR, or tap an NFC wristband before charging to Room Folio.', 'error');
+        return;
+      }
       postJson('/api/pos/settle-check', {
-        checkId: sds.checkId || '',
-        tenderType: sds.tenderType || 'ROOM_CHARGE',
-        wristbandId: sds.wristbandId || '',
-        roomNumber: sds.roomNumber || '',
+        checkId: posSettleBtn.getAttribute('data-check-id') || sds.checkId || '',
+        paymentMethod: tenderTypeVal,
+        tenderType: tenderTypeVal,
+        wristbandId: resolvedWristbandId,
+        roomNumber: resolvedRoomNumber,
         folioId: sds.folioId || ''
       }).then(function(res) {
         var rData = (res && res.data) || {};
@@ -3910,7 +3927,7 @@ export function getHospitalityInteractiveClientScript(
           toast('Check Settlement Failed', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
           return;
         }
-        toast('Check Settled & Posted to Folio', (sds.checkId || '') + ' transferred to room folio via MIFARE wristband.', 'success');
+        toast('Check Settled & Posted to Folio', (posSettleBtn.getAttribute('data-check-id') || sds.checkId || '') + ' settled (' + tenderTypeVal + (resolvedRoomNumber ? ' · Room ' + resolvedRoomNumber : '') + ').', 'success');
       });
       return;
     }
