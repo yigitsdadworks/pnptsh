@@ -1295,13 +1295,16 @@ export function renderGuestSuperAppDocumentHtml(options: {
 
   const firstRoomLabel = store.mobileCheckIns[0]?.unitNumber ?? 'Suite 101';
   const guestDisplayName = options.authenticatedDisplayName || 'Valued Guest';
+  const isVercelUnified = process.env['VERCEL'] === '1';
+  const guestHomeHref = isVercelUnified ? '/guest' : '/';
+  const guestLoginHref = isVercelUnified ? '/guest/login' : '/login';
 
   const vnode: VNode = (
     <div class="panoptesh-superapp-viewport" data-testid="panoptesh-superapp-viewport">
       {/* Unified 60px Warm Travertine Hospitality Top Bar */}
       <header class="superapp-top-shell neon-guest-header" data-testid="superapp-top-shell">
         <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-          <a href="/" style="display:inline-flex;align-items:center;gap:8px;text-decoration:none;">
+          <a href={guestHomeHref} style="display:inline-flex;align-items:center;gap:8px;text-decoration:none;">
             <span style="width:9px;height:9px;border-radius:9999px;background:var(--accent-primary);display:inline-block;" />
             <span style="font-family:var(--font-display);font-weight:700;font-size:15px;letter-spacing:-0.01em;color:var(--text-primary);white-space:nowrap;">
               Panoptes Resort
@@ -1316,7 +1319,7 @@ export function renderGuestSuperAppDocumentHtml(options: {
         </div>
 
         <nav class="neon-guest-desktop-nav" data-testid="superapp-nav-bar" style="display:flex;align-items:center;gap:4px;">
-          <a href="/" class={`nav-link ${path === '/' && activeTab === 'ALL' ? 'active' : ''}`} data-testid="nav-link-home">
+          <a href={guestHomeHref} class={`nav-link ${(path === '/' || path === guestHomeHref) && activeTab === 'ALL' ? 'active' : ''}`} data-testid="nav-link-home">
             My Stay
           </a>
           <a href="/guest" class={`nav-link ${path === '/guest' || activeTab === 'DIGITAL_KEY' ? 'active' : ''}`} data-testid="nav-link-guest">
@@ -1367,6 +1370,7 @@ export function renderGuestSuperAppDocumentHtml(options: {
             class="nav-link"
             data-testid="superapp-logout-btn"
             data-action="superapp-logout"
+            data-login-path={guestLoginHref}
             style="background:var(--surface-2);border:1px solid var(--border-subtle);color:var(--text-primary);padding:6px 12px;border-radius:var(--radius-sm);font-size:12.5px;font-weight:500;cursor:pointer;"
           >
             Sign Out
@@ -2585,11 +2589,15 @@ export function createGuestOwnerSuperAppServer(
         const guestToken = mintGuestOrOwnerSubjectToken('guest', matchedReservationId, sessionSecret, {
           expEpochSec,
         });
+        const secureCookieAttr =
+          process.env['NODE_ENV'] === 'production' || process.env['VERCEL'] === '1'
+            ? '; Secure'
+            : '';
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
           'Set-Cookie': [
-            `panoptesh_guest_session=${encodeURIComponent(guestToken)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200`,
-            'panoptesh_owner_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+            `panoptesh_guest_session=${encodeURIComponent(guestToken)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200${secureCookieAttr}`,
+            `panoptesh_owner_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureCookieAttr}`,
           ],
           'Cache-Control': 'no-store',
         });
@@ -2733,11 +2741,15 @@ export function createGuestOwnerSuperAppServer(
           mustChangePassword: mustChange,
           expEpochSec: Math.floor(Date.now() / 1000) + maxAgeSec,
         });
+        const secureCookieAttr =
+          process.env['NODE_ENV'] === 'production' || process.env['VERCEL'] === '1'
+            ? '; Secure'
+            : '';
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
           'Set-Cookie': [
-            `panoptesh_owner_session=${encodeURIComponent(ownerToken)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`,
-            'panoptesh_guest_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+            `panoptesh_owner_session=${encodeURIComponent(ownerToken)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${secureCookieAttr}`,
+            `panoptesh_guest_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureCookieAttr}`,
           ],
           'Cache-Control': 'no-store',
         });
@@ -3079,9 +3091,13 @@ export function createGuestOwnerSuperAppServer(
           mustChangePassword: false,
           expEpochSec: Math.floor(Date.now() / 1000) + 12 * 3600,
         });
+        const secureCookieAttr =
+          process.env['NODE_ENV'] === 'production' || process.env['VERCEL'] === '1'
+            ? '; Secure'
+            : '';
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
-          'Set-Cookie': `panoptesh_owner_session=${encodeURIComponent(fullOwnerToken)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200`,
+          'Set-Cookie': `panoptesh_owner_session=${encodeURIComponent(fullOwnerToken)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200${secureCookieAttr}`,
           'Cache-Control': 'no-store',
         });
         res.end(
@@ -3100,13 +3116,18 @@ export function createGuestOwnerSuperAppServer(
         (pathname === '/api/superapp/auth/logout' && req.method === 'POST') ||
         (pathname === '/logout' && req.method === 'GET')
       ) {
+        const secureCookieAttr =
+          process.env['NODE_ENV'] === 'production' || process.env['VERCEL'] === '1'
+            ? '; Secure'
+            : '';
+        const guestLoginPath = process.env['VERCEL'] === '1' ? '/guest/login' : '/login';
         const clearCookies = [
-          'panoptesh_guest_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
-          'panoptesh_owner_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+          `panoptesh_guest_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureCookieAttr}`,
+          `panoptesh_owner_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureCookieAttr}`,
         ];
         if (pathname === '/logout') {
           res.writeHead(302, {
-            Location: '/login',
+            Location: guestLoginPath,
             'Set-Cookie': clearCookies,
             'Cache-Control': 'no-store',
           });
@@ -3118,7 +3139,7 @@ export function createGuestOwnerSuperAppServer(
           'Set-Cookie': clearCookies,
           'Cache-Control': 'no-store',
         });
-        res.end(JSON.stringify({ ok: true, loggedOut: true }));
+        res.end(JSON.stringify({ ok: true, loggedOut: true, loginPath: guestLoginPath }));
         return;
       }
 
@@ -7552,7 +7573,8 @@ export function createGuestOwnerSuperAppServer(
       // 8e. Server-Rendered SuperApp Authentication & Password Reset Screens (GET /login, GET /change-password)
       if (req.method === 'GET' && (pathname === '/login' || pathname === '/change-password')) {
         if (pathname === '/change-password' && !ownerTokenCheck.valid) {
-          res.writeHead(302, { Location: '/login', 'Cache-Control': 'no-store' });
+          const guestLoginPath = process.env['VERCEL'] === '1' ? '/guest/login' : '/login';
+          res.writeHead(302, { Location: guestLoginPath, 'Cache-Control': 'no-store' });
           res.end();
           return;
         }
@@ -8003,8 +8025,11 @@ export function createGuestOwnerSuperAppServer(
           pathname === '/genel-kurul')
       ) {
         if (!staffAuthValid && !guestTokenCheck.valid && !ownerTokenCheck.valid) {
+          const isVercelUnified = process.env['VERCEL'] === '1';
+          const guestLoginPath = isVercelUnified ? '/guest/login' : '/login';
+          const defaultReturn = isVercelUnified ? '/guest' : '/';
           res.writeHead(302, {
-            Location: `/login?returnTo=${encodeURIComponent(req.url ?? '/')}`,
+            Location: `${guestLoginPath}?returnTo=${encodeURIComponent(req.url ?? defaultReturn)}`,
             'Cache-Control': 'no-store',
           });
           res.end();

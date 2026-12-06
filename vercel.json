@@ -14,5 +14,15 @@
       "source": "/(.*)",
       "destination": "/api/index.mjs"
     }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/sla-escalations",
+      "schedule": "0 2 * * *"
+    },
+    {
+      "path": "/api/cron/outbox-dispatch",
+      "schedule": "0 3 * * *"
+    }
   ]
 }

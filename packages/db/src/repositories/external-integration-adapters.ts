@@ -747,6 +747,11 @@ export class ExternalIntegrationHubRepository {
       storageUri = putJson.url || putUrl;
       storageBackend = 'CLOUD_BLOB';
     } else {
+      if (process.env['VERCEL'] === '1') {
+        throw new Error(
+          'BLOB_STORAGE_NOT_CONFIGURED_ON_SERVERLESS: BLOB_READ_WRITE_TOKEN must be configured when running on Vercel serverless.',
+        );
+      }
       const baseDir = process.env['LOCAL_BLOB_STORAGE_DIR']
         ? path.resolve(process.env['LOCAL_BLOB_STORAGE_DIR'])
         : path.resolve(process.cwd(), 'data', 'uploads');
@@ -991,6 +996,7 @@ export class ExternalIntegrationHubRepository {
       if (sys.startsWith('LOGO')) return process.env['PANOPTES_LOGO_REST_URL']?.trim() || null;
       if (sys.startsWith('KALE')) return process.env['PANOPTES_KALE_BRIDGE_URL']?.trim() || null;
       if (sys.startsWith('GMP3')) return process.env['PANOPTES_GMP3_ENDPOINT_URL']?.trim() || null;
+      if (sys.startsWith('OTA')) return process.env['PANOPTES_OTA_ARI_ENDPOINT_URL']?.trim() || null;
       if (sys.startsWith('SMS') || sys.startsWith('QUEUE')) {
         return process.env['PANOPTES_SMS_GATEWAY_URL']?.trim() || null;
       }

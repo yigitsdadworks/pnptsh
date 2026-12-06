@@ -21,6 +21,7 @@
  *      - POST /api/trpc/* and GET /api/trpc/* (forwards to EdgeHttpRpcGateway)
  */
 
+import crypto from 'node:crypto';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { URL } from 'node:url';
 import { performance } from 'node:perf_hooks';
@@ -3858,9 +3859,9 @@ export function createPanopteshPortalServer(
     return synchronizer;
   }
 
-  function applyCrossAppMutationToPortal(
+  async function applyCrossAppMutationToPortal(
     incoming: CrossAppMutationPayload,
-  ): CrossAppJournalEntry {
+  ): Promise<CrossAppJournalEntry> {
     const eventTenantId =
       incoming.tenantId && incoming.tenantId.trim() !== '' && incoming.tenantId !== 'default'
         ? incoming.tenantId.trim()
@@ -3917,10 +3918,16 @@ export function createPanopteshPortalServer(
             u.unit_number.toUpperCase() === roomDigits.toUpperCase(),
         );
         if (matchedPgUnit) {
-          void getReservationLifecycleRepo()
-            .updateUnitHousekeepingStatus(eventTenantId, matchedPgUnit.unit_id, hkNorm)
-            .then(() => refreshLivePgSnapshot(eventTenantId, true))
-            .catch(() => {});
+          try {
+            await getReservationLifecycleRepo().updateUnitHousekeepingStatus(
+              eventTenantId,
+              matchedPgUnit.unit_id,
+              hkNorm,
+            );
+            await refreshLivePgSnapshot(eventTenantId, true);
+          } catch {
+            // Best-effort bridge write-back
+          }
         }
 
         // Update any matching existing unit in synchronizer.state.units
@@ -4041,16 +4048,18 @@ export function createPanopteshPortalServer(
         const minibarAmtNum = Number(amountFormatted);
         if (minibarAmtNum > 0) {
           const cleanRoom = roomNumber.replace(/^UNIT-[A-Z0-9]+-/i, '').replace(/^ROOM\s*/i, '').split(/\s+/)[0] || roomNumber;
-          void getCoreFolioNightAuditRepo()
-            .postPosRoomChargeByUnit(eventTenantId, {
+          try {
+            await getCoreFolioNightAuditRepo().postPosRoomChargeByUnit(eventTenantId, {
               unitNumber: cleanRoom,
               trxCode: 'MINIBAR',
               grossAmountTry: minibarAmtNum,
               description: itemLabel,
               referenceNo: postingId,
-            })
-            .then(() => refreshLivePgSnapshot(eventTenantId, true))
-            .catch(() => {});
+            });
+            await refreshLivePgSnapshot(eventTenantId, true);
+          } catch {
+            // Best-effort bridge write-back
+          }
         }
         const targetFolioId =
           String(payload['folioId'] ?? '') ||
@@ -4388,23 +4397,25 @@ export function createPanopteshPortalServer(
             }
           }
         }
-        const pgSnapCmms = getCachedLivePgSnapshot(tenantId);
+        const pgSnapCmms = getCachedLivePgSnapshot(eventTenantId);
         const matchedCmmsUnit = pgSnapCmms?.facilityTopology.units.find(
           (u) =>
             u.unit_id === rawUnit ||
             u.unit_number.toUpperCase() === unitShort.toUpperCase() ||
             u.unit_number.toUpperCase() === rawUnit.toUpperCase(),
         );
-        void getCoreHkCmmsRepo()
-          .createWorkOrder(tenantId, {
+        try {
+          await getCoreHkCmmsRepo().createWorkOrder(eventTenantId, {
             unitId: matchedCmmsUnit?.unit_id ?? null,
             assetQrCode: String(payload['defectCategory'] ?? 'MOBILE_CMMS'),
             woPriority: severity === 'OOO_BLOCKING' || severity === 'EMERGENCY' ? 'EMERGENCY' : 'HIGH',
             holdClassification: severity === 'OOO_BLOCKING' ? 'OOO' : 'OOS',
             issueDescription: description,
-          })
-          .then(() => refreshLivePgSnapshot(tenantId, true))
-          .catch(() => {});
+          });
+          await refreshLivePgSnapshot(eventTenantId, true);
+        } catch {
+          // Best-effort bridge write-back
+        }
         break;
       }
 
@@ -4503,16 +4514,18 @@ export function createPanopteshPortalServer(
           const posAmtNum = Number(grossFormatted);
           if (posRoomRaw && posAmtNum > 0) {
             const cleanPosUnit = posRoomRaw.replace(/^UNIT-[A-Z0-9]+-/i, '').replace(/^ROOM\s*/i, '').split(/\s+/)[0] || posRoomRaw;
-            void getCoreFolioNightAuditRepo()
-              .postPosRoomChargeByUnit(tenantId, {
+            try {
+              await getCoreFolioNightAuditRepo().postPosRoomChargeByUnit(eventTenantId, {
                 unitNumber: cleanPosUnit,
                 trxCode: 'FNB_POS',
                 grossAmountTry: posAmtNum,
                 description: `POS Room Charge (${checkId})`,
                 referenceNo: checkId,
-              })
-              .then(() => refreshLivePgSnapshot(tenantId, true))
-              .catch(() => {});
+              });
+              await refreshLivePgSnapshot(eventTenantId, true);
+            } catch {
+              // Best-effort bridge write-back
+            }
           }
           const targetFolioId = String(payload['folioId'] ?? '');
           const targetFolio =
@@ -5265,6 +5278,112 @@ export function createPanopteshPortalServer(
         return;
       }
 
+      // 2A. Authenticated Vercel Cron Endpoints (/api/cron/sla-escalations, /api/cron/outbox-dispatch)
+      if (
+        req.method === 'GET' &&
+        (pathname === '/api/cron/sla-escalations' || pathname === '/api/cron/outbox-dispatch')
+      ) {
+        const cronSecret = (process.env['CRON_SECRET'] || '').trim();
+        const authHeader = String(req.headers['authorization'] ?? '').trim();
+        const expectedHeader = cronSecret ? `Bearer ${cronSecret}` : '';
+        const authBuf = Buffer.from(authHeader, 'utf8');
+        const expectedBuf = Buffer.from(expectedHeader, 'utf8');
+        const authorized =
+          Boolean(cronSecret) &&
+          authBuf.length === expectedBuf.length &&
+          crypto.timingSafeEqual(authBuf, expectedBuf);
+
+        if (!authorized) {
+          res.writeHead(401, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+          });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: cronSecret ? 'UNAUTHORIZED_CRON_REQUEST' : 'CRON_SECRET_NOT_CONFIGURED',
+            }),
+          );
+          return;
+        }
+
+        const pgDriver = getSharedPostgresPoolDriver();
+        const tenantRes = await pgDriver.query<{ tenant_id: string }>(
+          'SELECT tenant_id::text FROM public.resort_tenant_campus ORDER BY tenant_id ASC',
+        );
+        const tenantIds = tenantRes.rows.map((r) => r.tenant_id).filter(Boolean);
+
+        if (pathname === '/api/cron/sla-escalations') {
+          const ticketRepo = new ServiceTicketRepository(pgDriver);
+          const results: Array<{ tenantId: string; evaluated: unknown }> = [];
+          for (const tId of tenantIds) {
+            const evaluated = await ticketRepo.evaluateSlaEscalations(tId);
+            results.push({ tenantId: tId, evaluated });
+          }
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+          });
+          res.end(
+            JSON.stringify({
+              ok: true,
+              job: 'sla-escalations',
+              tenantsProcessed: tenantIds.length,
+              results,
+              executedAtIso: new Date().toISOString(),
+            }),
+          );
+          return;
+        }
+
+        // GET /api/cron/outbox-dispatch
+        const hub = getExternalIntegrationHubRepo();
+        const sandboxMode =
+          process.env['PANOPTES_INTEGRATION_SANDBOX_MODE']?.trim().toLowerCase() === 'true';
+        const results: Array<{ tenantId: string; dispatch: unknown }> = [];
+        let totalProcessed = 0;
+        let totalAckConfirmed = 0;
+        let totalSandboxDispatched = 0;
+        let totalPendingExternalTransport = 0;
+        let totalFailedRetry = 0;
+        let totalDeadLetter = 0;
+        for (const tId of tenantIds) {
+          const dispatch = await hub.dispatchStatutoryOutboxBatch(tId, {
+            sandboxMode,
+            limit: 50,
+          });
+          totalProcessed += dispatch.processed;
+          totalAckConfirmed += dispatch.ackConfirmed;
+          totalSandboxDispatched += dispatch.sandboxDispatched;
+          totalPendingExternalTransport += dispatch.pendingExternalTransport;
+          totalFailedRetry += dispatch.failedRetry;
+          totalDeadLetter += dispatch.deadLetter;
+          results.push({ tenantId: tId, dispatch });
+        }
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            job: 'outbox-dispatch',
+            tenantsProcessed: tenantIds.length,
+            totals: {
+              processed: totalProcessed,
+              ackConfirmed: totalAckConfirmed,
+              sandboxDispatched: totalSandboxDispatched,
+              pendingExternalTransport: totalPendingExternalTransport,
+              failedRetry: totalFailedRetry,
+              deadLetter: totalDeadLetter,
+            },
+            results,
+            executedAtIso: new Date().toISOString(),
+          }),
+        );
+        return;
+      }
+
       // 2B. Interactive Operator Login Screen (/login)
       if (pathname === '/login' && req.method === 'GET') {
         const nextUrl = searchParams.get('next') || '/?screen=PMS-01';
@@ -5479,7 +5598,7 @@ export function createPanopteshPortalServer(
             ? (body['payload'] as Record<string, unknown>)
             : body ?? {};
 
-        const journalEntry = applyCrossAppMutationToPortal({
+        const journalEntry = await applyCrossAppMutationToPortal({
           eventId,
           sourceApp,
           eventType,
@@ -5820,9 +5939,13 @@ export function createPanopteshPortalServer(
           await Promise.all(pgPersistOps);
           sessionActors.set(sessionId, pgActiveActor);
           sessionActors.set(cookieVal, pgActiveActor);
+          const secureCookieAttr =
+            process.env['NODE_ENV'] === 'production' || process.env['VERCEL'] === '1'
+              ? '; Secure'
+              : '';
           res.writeHead(200, {
             'Content-Type': 'application/json; charset=utf-8',
-            'Set-Cookie': `${cookieVal}; Path=/; HttpOnly; SameSite=Lax`,
+            'Set-Cookie': `${cookieVal}; Path=/; HttpOnly; SameSite=Lax${secureCookieAttr}`,
           });
           res.end(
             JSON.stringify({
@@ -5969,9 +6092,13 @@ export function createPanopteshPortalServer(
           timestamp: new Date().toISOString(),
         });
 
+        const secureCookieAttr =
+          process.env['NODE_ENV'] === 'production' || process.env['VERCEL'] === '1'
+            ? '; Secure'
+            : '';
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
-          'Set-Cookie': `panoptesh_session=${sessionId}; HttpOnly; Path=/; SameSite=Lax`,
+          'Set-Cookie': `panoptesh_session=${sessionId}; HttpOnly; Path=/; SameSite=Lax${secureCookieAttr}`,
         });
         res.end(
           JSON.stringify({
@@ -11121,26 +11248,29 @@ export function createPanopteshPortalServer(
   });
 
   // Background ServiceTicketSlaWorker: evaluates active tickets L0->L1->L2->L3 every 30s
-  const slaWorkerInterval = setInterval(() => {
-    void (async () => {
-      try {
-        const pgDriver = getSharedPostgresPoolDriver();
-        const tenantRes = await pgDriver.query<{ tenant_id: string }>(
-          'SELECT tenant_id::text FROM public.resort_tenant_campus',
-        );
-        const ticketRepo = new ServiceTicketRepository(pgDriver);
-        for (const row of tenantRes.rows) {
-          if (row.tenant_id) {
-            await ticketRepo.evaluateSlaEscalations(row.tenant_id).catch(() => undefined);
+  // Disabled on Vercel serverless (VERCEL=1), where /api/cron/sla-escalations runs via Vercel Cron.
+  if (process.env['VERCEL'] !== '1') {
+    const slaWorkerInterval = setInterval(() => {
+      void (async () => {
+        try {
+          const pgDriver = getSharedPostgresPoolDriver();
+          const tenantRes = await pgDriver.query<{ tenant_id: string }>(
+            'SELECT tenant_id::text FROM public.resort_tenant_campus',
+          );
+          const ticketRepo = new ServiceTicketRepository(pgDriver);
+          for (const row of tenantRes.rows) {
+            if (row.tenant_id) {
+              await ticketRepo.evaluateSlaEscalations(row.tenant_id).catch(() => undefined);
+            }
           }
+        } catch {
+          // Ignore if DB pool is closed during shutdown
         }
-      } catch {
-        // Ignore if DB pool is closed during shutdown
-      }
-    })();
-  }, 30_000);
-  slaWorkerInterval.unref?.();
-  server.on('close', () => clearInterval(slaWorkerInterval));
+      })();
+    }, 30_000);
+    slaWorkerInterval.unref?.();
+    server.on('close', () => clearInterval(slaWorkerInterval));
+  }
 
   return server;
 }

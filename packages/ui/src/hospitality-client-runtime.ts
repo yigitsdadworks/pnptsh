@@ -3626,9 +3626,22 @@ export function getHospitalityInteractiveClientScript(
     var superappLogoutBtn = target.closest('[data-testid="superapp-logout-btn"], [data-action="superapp-logout"]');
     if (superappLogoutBtn) {
       ev.preventDefault();
+      var fallbackLoginPath =
+        (superappLogoutBtn.dataset && superappLogoutBtn.dataset.loginPath) ||
+        (/^\/(guest|owner|owner-portal|thermal-spa|folio-checkout|rci-exchange|rci|general-assembly|genel-kurul|change-password)(\/|$)/.test(
+          window.location.pathname || '',
+        ) && window.location.port !== '4103'
+          ? '/guest/login'
+          : '/login');
       fetch('/api/superapp/auth/logout', { method: 'POST', credentials: 'same-origin' })
-        .finally(function() {
-          window.location.href = '/login';
+        .then(function(res) {
+          return res.json().catch(function() { return {}; });
+        })
+        .then(function(data) {
+          window.location.href = (data && typeof data.loginPath === 'string' && data.loginPath) || fallbackLoginPath;
+        })
+        .catch(function() {
+          window.location.href = fallbackLoginPath;
         });
       return;
     }

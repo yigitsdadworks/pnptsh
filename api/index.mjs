@@ -2,10 +2,12 @@
  * Panoptes Resort OS — Unified Vercel Serverless Entrypoint
  *
  * Routes incoming Vercel Node HTTP requests across all 4 compiled Panoptes apps:
- *   - /pos, /kds, /api/pos/*, /api/kds/*                -> Touch POS & KDS Terminal
- *   - /hk, /valet, /maintenance, /api/staff/*           -> Staff Mobile PWA
- *   - /guest, /owner, /folio-checkout, /api/superapp/*  -> Guest & Owner SuperApp
- *   - /, /login, /?screen=*, /api/*, /assets/*          -> Enterprise ERP (192-Screen Wall)
+ *   - /pos, /kds, /api/pos/*, /api/kds/*                                               -> Touch POS & KDS Terminal
+ *   - /hk, /valet, /maintenance, /pool-plant, /api/staff/*                             -> Staff Mobile PWA
+ *   - /guest, /guest/login, /owner, /owner-portal, /folio-checkout, /thermal-spa,
+ *     /rci-exchange, /rci, /general-assembly, /genel-kurul, /change-password,
+ *     /api/superapp/*                                                                  -> Guest & Owner SuperApp
+ *   - /, /login, /?screen=*, /api/cron/*, /api/*, /assets/*                            -> Enterprise ERP (192-Screen Wall)
  *
  * Required Vercel Environment Variables:
  *   - DATABASE_URL                  (Neon PostgreSQL pooled connection string)
@@ -79,8 +81,12 @@ async function getUnifiedServers() {
   return cachedServersPromise;
 }
 
-function selectTargetServer(urlPath, servers) {
+export function selectTargetServer(urlPath, servers) {
   const pathname = urlPath.split('?')[0] || '/';
+
+  if (pathname.startsWith('/api/cron/')) {
+    return servers.portalServer;
+  }
 
   if (
     pathname === '/pos' ||
@@ -100,6 +106,8 @@ function selectTargetServer(urlPath, servers) {
     pathname.startsWith('/valet/') ||
     pathname === '/maintenance' ||
     pathname.startsWith('/maintenance/') ||
+    pathname === '/pool-plant' ||
+    pathname.startsWith('/pool-plant/') ||
     pathname.startsWith('/api/staff/')
   ) {
     return servers.staffPwaServer;
@@ -114,6 +122,18 @@ function selectTargetServer(urlPath, servers) {
     pathname.startsWith('/owner-portal/') ||
     pathname === '/folio-checkout' ||
     pathname.startsWith('/folio-checkout/') ||
+    pathname === '/thermal-spa' ||
+    pathname.startsWith('/thermal-spa/') ||
+    pathname === '/rci-exchange' ||
+    pathname.startsWith('/rci-exchange/') ||
+    pathname === '/rci' ||
+    pathname.startsWith('/rci/') ||
+    pathname === '/general-assembly' ||
+    pathname.startsWith('/general-assembly/') ||
+    pathname === '/genel-kurul' ||
+    pathname.startsWith('/genel-kurul/') ||
+    pathname === '/change-password' ||
+    pathname.startsWith('/change-password/') ||
     pathname.startsWith('/api/superapp/')
   ) {
     return servers.guestSuperAppServer;
