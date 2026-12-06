@@ -839,19 +839,34 @@ export class CoreHkAndCmmsRepository {
       readonly assetQrCode?: string | null;
       readonly woPriority?: string;
       readonly holdClassification?: 'NONE' | 'OOS' | 'OOO';
+      readonly workOrderType?: 'NONE' | 'OOS' | 'OOO' | string;
+      readonly severity?: 'ROUTINE' | 'URGENT' | 'OOO_BLOCKING' | string;
       readonly issueDescription?: string | null;
       readonly assignedTechUserId?: string | null;
+      readonly forceOccupiedOverride?: boolean;
+      readonly overrideReason?: string | null;
+      readonly actorUserId?: string | null;
     },
   ): Promise<CmmsWorkOrderRow> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     const priority = (input.woPriority || 'HIGH').trim().toUpperCase().slice(0, 16);
-    const hold = (input.holdClassification || 'OOO').trim().toUpperCase().slice(0, 16);
+    const rawWorkOrderType = input.workOrderType?.trim().toUpperCase() || '';
+    const rawSeverity = input.severity?.trim().toUpperCase() || '';
+    const isExplicitOoo = rawWorkOrderType === 'OOO' || rawSeverity === 'OOO_BLOCKING';
+    const hold = isExplicitOoo
+      ? 'OOO'
+      : (input.holdClassification || (rawWorkOrderType === 'OOS' ? 'OOS' : 'OOO'))
+          .trim()
+          .toUpperCase()
+          .slice(0, 16);
     const issueDesc = input.issueDescription?.trim() || null;
     const assignedTechUuid = normalizeOptionalUuid(input.assignedTechUserId);
     const woId = crypto.randomUUID();
 
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       let previousHkCondition: string | null = null;
+      let occupiedStay: { reservation_id: string; pnr_code: string; unit_number: string | null } | null = null;
+
       if (input.unitId) {
         const unitRes = await client.query<{ hk_condition_status: string }>(
           `SELECT hk_condition_status FROM public.physical_unit
@@ -859,6 +874,32 @@ export class CoreHkAndCmmsRepository {
           [tenantUuid, input.unitId],
         );
         previousHkCondition = unitRes.rows[0]?.hk_condition_status ?? null;
+
+        // W3-4.2: Guard occupied CHECKED_IN rooms against accidental OUT_OF_ORDER blocking
+        if (hold === 'OOO') {
+          const occRes = await client.query<{
+            reservation_id: string;
+            pnr_code: string;
+            unit_number: string | null;
+          }>(
+            `SELECT r.reservation_id::text, r.pnr_code, u.unit_number
+               FROM public.reservation_master r
+               LEFT JOIN public.physical_unit u ON u.unit_id = r.assigned_unit_id
+              WHERE r.tenant_id = $1::uuid
+                AND r.assigned_unit_id = $2::uuid
+                AND r.reservation_status = 'CHECKED_IN'
+              LIMIT 1`,
+            [tenantUuid, input.unitId],
+          );
+          occupiedStay = occRes.rows[0] ?? null;
+          if (occupiedStay && input.forceOccupiedOverride !== true) {
+            throw new HkInterlockError(
+              'OCCUPIED_ROOM_REQUIRES_RELOCATION_BEFORE_OOO',
+              `OCCUPIED_ROOM_REQUIRES_RELOCATION_BEFORE_OOO: Unit ${occupiedStay.unit_number ?? input.unitId} has active CHECKED_IN stay (${occupiedStay.pnr_code}). Relocate guest before marking OUT_OF_ORDER or supply forceOccupiedOverride=true.`,
+              409,
+            );
+          }
+        }
       }
 
       const initialStatus: CmmsWorkOrderStatus = assignedTechUuid ? 'ASSIGNED' : 'OPEN';
@@ -891,6 +932,75 @@ export class CoreHkAndCmmsRepository {
             WHERE tenant_id = $1::uuid AND unit_id = $2::uuid`,
           [tenantUuid, input.unitId],
         );
+
+        // Log explicit occupied-room OOO override into immutable audit_trail_events
+        if (occupiedStay && input.forceOccupiedOverride === true) {
+          let actorUserId = normalizeOptionalUuid(input.actorUserId);
+          if (!actorUserId) {
+            const staffRes = await client.query<{ user_id: string }>(
+              `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid LIMIT 1`,
+              [tenantUuid],
+            );
+            actorUserId = staffRes.rows[0]?.user_id ?? null;
+          }
+          if (actorUserId) {
+            const bdRes = await client.query<{ bd: string }>(
+              `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
+                 FROM public.resort_tenant_campus
+                WHERE tenant_id = $1::uuid`,
+              [tenantUuid],
+            );
+            const businessDate = bdRes.rows[0]?.bd ?? new Date().toISOString().slice(0, 10);
+            const seqRes = await client.query<{ next_seq: string; prev_hash: string | null }>(
+              `SELECT COALESCE(MAX(shard_seq_no), 0) + 1 AS next_seq,
+                      (SELECT event_sha256 FROM public.audit_trail_events
+                        WHERE tenant_id = $1::uuid AND origin_node = 'CMMS-OOO' AND shard_id = 1
+                        ORDER BY shard_seq_no DESC LIMIT 1) AS prev_hash
+                 FROM public.audit_trail_events
+                WHERE tenant_id = $1::uuid AND origin_node = 'CMMS-OOO' AND shard_id = 1`,
+              [tenantUuid],
+            );
+            const nextSeq = Number(seqRes.rows[0]?.next_seq ?? 1);
+            const prevHash = seqRes.rows[0]?.prev_hash ?? '0'.repeat(64);
+            const diffPayload = {
+              woId,
+              unitId: input.unitId,
+              unitNumber: occupiedStay.unit_number,
+              activeReservationId: occupiedStay.reservation_id,
+              activePnrCode: occupiedStay.pnr_code,
+              holdClassification: hold,
+              overrideReason: input.overrideReason?.trim() || issueDesc || 'EMERGENCY_OCCUPIED_OOO_OVERRIDE',
+            };
+            const eventSha = crypto
+              .createHash('sha256')
+              .update(`${prevHash}:CMMS_OOO_OCCUPIED_OVERRIDE:${JSON.stringify(diffPayload)}`)
+              .digest('hex');
+
+            await client.query(
+              `INSERT INTO public.audit_trail_events (
+                 tenant_id, origin_node, shard_id, shard_seq_no,
+                 business_date, actor_user_id, department_code, screen_code,
+                 action_type, aggregate_type, aggregate_id,
+                 public_diff_jsonb, reason_code, prev_event_sha256, event_sha256
+               ) VALUES (
+                 $1::uuid, 'CMMS-OOO', 1, $2,
+                 $3::date, $4::uuid, 'OPS', 'OPS-05',
+                 'CMMS_OOO_OCCUPIED_OVERRIDE', 'CMMS_WORK_ORDER', $5::uuid,
+                 $6::jsonb, 'FORCE_OCCUPIED_OOO_OVERRIDE', $7, $8
+               )`,
+              [
+                tenantUuid,
+                nextSeq,
+                businessDate,
+                actorUserId,
+                woId,
+                JSON.stringify(diffPayload),
+                prevHash,
+                eventSha,
+              ],
+            );
+          }
+        }
       } else if (input.unitId && hold === 'OOS') {
         await client.query(
           `UPDATE public.physical_unit SET hk_condition_status = 'OUT_OF_SERVICE'

@@ -2156,6 +2156,7 @@ model bank_pos_valor_settlement {
   mdr_commission_pct      Decimal  @db.Decimal(5, 2)
   expected_valor_date     DateTime @db.Date
   chargeback_case_status  String   @default("NONE") @db.VarChar(24)
+  reconciliation_status   String   @default("SETTLED") @db.VarChar(24)
 
   tenant_campus resort_tenant_campus @relation("BankPosValorSettlementToTenant", fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
   legal_entity_vkn_rel legal_entity_vkn? @relation("BankPosValorSettlementToLegalEntityVkn", fields: [seller_vkn_id], references: [vkn_id], onDelete: SetNull)

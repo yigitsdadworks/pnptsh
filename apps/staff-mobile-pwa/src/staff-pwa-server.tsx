@@ -29,13 +29,13 @@ import {
 import {
   LivePostgresWriteThroughAdapter,
   getSharedPostgresPoolDriver,
-  FacilityTopologyRepository,
   CoreHkAndCmmsRepository,
   CorePmsOperationsRepository,
   ServiceTicketRepository,
   depleteFefoBySkuAtomicTx,
   isHkSupervisorActor,
   HkAuthorizationError,
+  HkInterlockError,
   toDeterministicUuid,
   type FefoSkuDepletionResult,
   type HkActorContext,
@@ -264,12 +264,12 @@ async function queryLiveEarnedEffortCreditsTx(
   return Number(creditsRes.rows[0]?.total_credits ?? '0');
 }
 
-async function persistHkTurnoverTx(
+export async function persistHkTurnoverTx(
   client: DatabaseQueryClient,
   baseline: SisterAppBaselineUuids,
   room: LiveRoomTurnover,
   queueOrder = 1,
-): Promise<void> {
+): Promise<string> {
   const resolvedUnit = await resolveExistingPhysicalUnitTx(
     client,
     baseline.tenantUuid,
@@ -280,8 +280,9 @@ async function persistHkTurnoverTx(
     room.hkCondition,
   );
   const resolvedUnitId = resolvedUnit.unitId;
-  const hkTaskUuid = toDeterministicUuid(`hk:${baseline.tenantUuid}`, room.roomNumber);
   const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
+  // W3-4.1: Include businessDate in hkTaskUuid so consecutive days preserve full historical HK audit rows
+  const hkTaskUuid = toDeterministicUuid('hk-task', `${baseline.tenantUuid}:${resolvedUnit.unitNumber}:${businessDate}`);
   const isSuite = room.isLockOffVilla === true || /suite|villa|thermal|lock-off|deluxe/i.test(room.roomNumber);
   const effortCredits = typeof room.effortCredits === 'number' ? room.effortCredits : isSuite ? 2.5 : 1.0;
   const persistedTaskStatus =
@@ -289,6 +290,10 @@ async function persistHkTurnoverTx(
       ? 'CLEAN_DONE'
       : room.hkCondition.slice(0, 24);
   const isCleanDone = persistedTaskStatus === 'CLEAN_DONE';
+  const assignedAttendantUuid =
+    room.assignedMaidId && UUID_PATTERN.test(room.assignedMaidId.trim())
+      ? room.assignedMaidId.trim()
+      : baseline.staffUserUuid;
 
   await client.query(
     `INSERT INTO public.hk_room_cleaning_task (
@@ -302,6 +307,7 @@ async function persistHkTurnoverTx(
      )
      ON CONFLICT (hk_task_id) DO UPDATE SET
        unit_id = EXCLUDED.unit_id,
+       assigned_attendant_id = COALESCE(EXCLUDED.assigned_attendant_id, public.hk_room_cleaning_task.assigned_attendant_id),
        effort_credits = EXCLUDED.effort_credits,
        task_status = EXCLUDED.task_status,
        clean_started_at = COALESCE(EXCLUDED.clean_started_at, public.hk_room_cleaning_task.clean_started_at),
@@ -314,7 +320,7 @@ async function persistHkTurnoverTx(
       baseline.vknUuid,
       resolvedUnitId,
       businessDate,
-      baseline.staffUserUuid,
+      assignedAttendantUuid,
       effortCredits.toFixed(2),
       Math.max(1, queueOrder),
       persistedTaskStatus,
@@ -324,6 +330,126 @@ async function persistHkTurnoverTx(
       room.inspectedAtIso ?? null,
     ],
   );
+  return hkTaskUuid;
+}
+
+export interface HydratedStaffRoomTurnover extends LiveRoomTurnover {
+  readonly unitId: string;
+  readonly foStatus: string;
+  readonly vipArrivalToday: boolean;
+  readonly vipTier?: string | null;
+  readonly assignedMaidName?: string | null;
+  readonly hkTaskId?: string | null;
+}
+
+export async function hydrateStaffRoomTurnoversFromPostgres(
+  pgDriver: PostgresPoolSqlDriver,
+  tenantId: string,
+): Promise<HydratedStaffRoomTurnover[]> {
+  const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+  return pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+    const businessDate = await resolveBusinessDateTx(client, tenantUuid);
+    const res = await client.query<{
+      unit_id: string;
+      unit_number: string;
+      block_name: string;
+      fo_occupancy_status: string | null;
+      hk_condition_status: string | null;
+      is_composite_parent: boolean;
+      category_code: string;
+      category_name_tr: string;
+      category_departure_credits: string;
+      hk_task_id: string | null;
+      assigned_attendant_id: string | null;
+      assigned_attendant_name: string | null;
+      task_effort_credits: string | null;
+      sleep_skip_discrepancy: string | null;
+      vip_arrival_today: boolean;
+      vip_loyalty_tier: string | null;
+    }>(
+      `SELECT
+         u.unit_id::text AS unit_id,
+         u.unit_number,
+         COALESCE(b.block_name, 'Main Wing') AS block_name,
+         u.fo_occupancy_status,
+         u.hk_condition_status,
+         COALESCE(uc.is_composite_parent, false) AS is_composite_parent,
+         COALESCE(uc.category_code, '') AS category_code,
+         COALESCE(uc.category_name_tr, '') AS category_name_tr,
+         COALESCE(uc.hk_departure_credits, 1.00)::numeric(5,2)::text AS category_departure_credits,
+         t.hk_task_id::text AS hk_task_id,
+         t.assigned_attendant_id::text AS assigned_attendant_id,
+         s.full_name AS assigned_attendant_name,
+         t.effort_credits::numeric(5,2)::text AS task_effort_credits,
+         COALESCE(t.sleep_skip_discrepancy, 'NONE') AS sleep_skip_discrepancy,
+         (vip_arr.vip_loyalty_tier IS NOT NULL) AS vip_arrival_today,
+         vip_arr.vip_loyalty_tier AS vip_loyalty_tier
+       FROM public.physical_unit u
+       LEFT JOIN public.campus_building_block b ON b.block_id = u.block_id
+       LEFT JOIN public.unit_category uc ON uc.category_id = u.category_id
+       LEFT JOIN LATERAL (
+         SELECT hk.hk_task_id, hk.assigned_attendant_id, hk.effort_credits, hk.sleep_skip_discrepancy
+         FROM public.hk_room_cleaning_task hk
+         WHERE hk.tenant_id = u.tenant_id
+           AND hk.unit_id = u.unit_id
+           AND hk.business_date = $2::date
+         ORDER BY hk.queued_at DESC NULLS LAST, hk.hk_task_id DESC
+         LIMIT 1
+       ) t ON true
+       LEFT JOIN public.iam_staff_user s ON s.user_id = t.assigned_attendant_id
+       LEFT JOIN LATERAL (
+         SELECT gp.vip_loyalty_tier
+         FROM public.reservation_master rm
+         INNER JOIN public.golden_profile gp ON gp.profile_id = rm.primary_profile_id
+         WHERE rm.tenant_id = u.tenant_id
+           AND rm.assigned_unit_id = u.unit_id
+           AND rm.arrival_date = $2::date
+           AND rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN')
+           AND UPPER(COALESCE(gp.vip_loyalty_tier, 'CLASSIC')) NOT IN ('', 'CLASSIC', 'STANDARD', 'NONE')
+         ORDER BY rm.reservation_id DESC
+         LIMIT 1
+       ) vip_arr ON true
+       WHERE u.tenant_id = $1::uuid
+       ORDER BY COALESCE(b.block_name, ''), u.unit_number ASC`,
+      [tenantUuid, businessDate],
+    );
+
+    return res.rows.map((u) => {
+      const isLockOffVilla =
+        u.is_composite_parent === true ||
+        /lock[-_ ]?off|villa/i.test(`${u.category_code} ${u.category_name_tr}`);
+      const parsedTaskCredits = u.task_effort_credits !== null ? Number(u.task_effort_credits) : NaN;
+      const parsedCategoryCredits = Number(u.category_departure_credits);
+      const effortCredits = Number.isFinite(parsedTaskCredits) && parsedTaskCredits > 0
+        ? parsedTaskCredits
+        : Number.isFinite(parsedCategoryCredits) && parsedCategoryCredits > 0
+          ? parsedCategoryCredits
+          : isLockOffVilla
+            ? 2.5
+            : 1.0;
+      const rawDiscrepancy = (u.sleep_skip_discrepancy || 'NONE').toUpperCase();
+      const sleepSkipDiscrepancy: 'NONE' | 'DND' | 'SLEEP_OUT' | 'SKIP' =
+        rawDiscrepancy === 'DND' || rawDiscrepancy === 'SLEEP_OUT' || rawDiscrepancy === 'SKIP'
+          ? rawDiscrepancy
+          : 'NONE';
+      return {
+        unitId: u.unit_id,
+        roomNumber: `${u.block_name} · ${u.unit_number}`,
+        blockCode: u.block_name || 'Main Wing',
+        foStatus: u.fo_occupancy_status || 'VACANT',
+        hkCondition: (u.hk_condition_status || 'INSPECTED') as StaffHkCondition,
+        assignedMaidId: u.assigned_attendant_id || 'UNASSIGNED',
+        assignedMaidName: u.assigned_attendant_name ?? null,
+        hkTaskId: u.hk_task_id ?? null,
+        linenKitScanned: false,
+        effortCredits,
+        isLockOffVilla,
+        vipArrivalToday: Boolean(u.vip_arrival_today),
+        vipTier: u.vip_loyalty_tier ?? null,
+        sleepSkipDiscrepancy,
+      };
+    });
+  });
 }
 
 async function persistMinibarPostTx(
@@ -1318,9 +1444,9 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
     if (!pgHydratePromise) {
       pgHydratePromise = (async () => {
         const store = getLiveStaffMobileStore(tenantId);
-        const [canonical, topo, workOrders, staffSnap] = await Promise.all([
+        const [canonical, hydratedTurnovers, workOrders, staffSnap] = await Promise.all([
           loadStaffPwaCanonicalStateAsync(pgDriver, tenantId).catch(() => ({ units: [], completedEffortCredits: 0 })),
-          new FacilityTopologyRepository(pgDriver).getFullTopologySnapshot(tenantId).catch(() => null),
+          hydrateStaffRoomTurnoversFromPostgres(pgDriver, tenantId).catch(() => []),
           new CoreHkAndCmmsRepository(pgDriver).listWorkOrders(tenantId, 100).catch(() => []),
           new CorePmsOperationsRepository(pgDriver).getStaffPwaLiveSnapshot(tenantId).catch(() => null),
         ]);
@@ -1337,18 +1463,8 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             }));
           }
         }
-        if (topo && topo.units.length > 0) {
-          store.roomTurnovers = topo.units.map((u) => ({
-            unitId: u.unit_id,
-            roomNumber: `${u.block_name} · ${u.unit_number}`,
-            blockCode: u.block_name || 'Main Wing',
-            foStatus: u.fo_occupancy_status || 'VACANT',
-            hkCondition: (u.hk_condition_status || 'INSPECTED') as StaffHkCondition,
-            assignedMaidId: 'UNASSIGNED',
-            effortCredits: 1.0,
-            isLockOffVilla: false,
-            vipArrivalToday: false,
-          }));
+        if (hydratedTurnovers.length > 0) {
+          store.roomTurnovers = hydratedTurnovers;
         } else {
           for (const u of canonical.units) {
             const match = store.roomTurnovers.find(
@@ -2092,7 +2208,9 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
               store.roomTurnovers.push(updatedRoom);
             }
             const queueOrder = Math.max(1, existingRoomIdx >= 0 ? existingRoomIdx + 1 : store.roomTurnovers.length);
-            queuedPgOps.push((client, baseline) => persistHkTurnoverTx(client, baseline, updatedRoom, queueOrder));
+            queuedPgOps.push(async (client, baseline) => {
+              await persistHkTurnoverTx(client, baseline, updatedRoom, queueOrder);
+            });
             queuedBridgeEvents.push({
               eventType: 'STAFF_HK_ROOM_STATUS_CHANGED',
               payload: {
@@ -3118,14 +3236,20 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             resolvedPgUnitId = resolvedUnit.unitId;
             resolvedPgUnitNumber = resolvedUnit.unitNumber;
 
-            // W2-4.3: Delegate to CoreHkAndCmmsRepository.createWorkOrder so OOO/OOS physical_unit updates are 100% unified with :4100
+            // W2-4.3 & W3-4.2: Delegate to CoreHkAndCmmsRepository.createWorkOrder (with occupied-room OOO guard)
             const hkRepo = new CoreHkAndCmmsRepository(pgDriver);
             const createdWo = await hkRepo.createWorkOrder(tenantId, {
               unitId: resolvedUnit.unitId,
               assetQrCode: workOrder.workOrderId.slice(0, 32),
               woPriority: isOooBlocking || severity === 'URGENT' ? 'P1' : 'P3',
               holdClassification: isOooBlocking ? 'OOO' : isOos ? 'OOS' : 'NONE',
+              ...(rawWorkOrderType ? { workOrderType: rawWorkOrderType } : {}),
+              severity,
               issueDescription: description || defectCategory,
+              forceOccupiedOverride:
+                body['forceOccupiedOverride'] === true || body['forceOccupiedOverride'] === 'true',
+              overrideReason: body['overrideReason'] ? String(body['overrideReason']) : null,
+              actorUserId: authenticatedActor?.id ?? null,
             });
             persistedWoId = createdWo.wo_id;
 
@@ -3157,6 +3281,17 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
                 JSON.stringify({
                   ok: false,
                   error: 'UNIT_NOT_FOUND',
+                  message: cmmsErr.message,
+                }),
+              );
+              return;
+            }
+            if (cmmsErr instanceof HkInterlockError) {
+              res.writeHead(cmmsErr.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: cmmsErr.code,
                   message: cmmsErr.message,
                 }),
               );
@@ -3445,7 +3580,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const valetFormCard = `
           <div class="rpc-form-card" data-testid="staff-valet-dispatch-card">
             <h4>Valet Vehicle Dispatch</h4>
-            <form action="/api/staff/valet-dispatch" method="POST" data-rpc-form="true">
+            <form action="/api/staff/valet-dispatch" method="POST" data-rpc-form="true" data-screen-code="OPS-02">
               <div class="form-group">
                 <label for="valetTicketId">Valet Ticket ID</label>
                 <select id="valetTicketId" name="ticketId">
@@ -3475,7 +3610,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const poolFormCard = `
           <div class="rpc-form-card" data-testid="staff-pool-telemetry-card">
             <h4>Thermal Pool Water Telemetry</h4>
-            <form action="/api/staff/pool-telemetry" method="POST" data-rpc-form="true">
+            <form action="/api/staff/pool-telemetry" method="POST" data-rpc-form="true" data-screen-code="OPS-02">
               <div class="form-group">
                 <label for="poolId">Pool ID</label>
                 <input id="poolId" name="poolId" value="" placeholder="Pool ID" />
@@ -3533,7 +3668,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const maintFormsHtml = `
           <div class="rpc-form-card" data-testid="staff-maintenance-workstation">
             <h4>CMMS Maintenance Work Order</h4>
-            <form action="/api/staff/create-cmms-ticket" method="POST" data-rpc-form="true">
+            <form action="/api/staff/create-cmms-ticket" method="POST" data-rpc-form="true" data-screen-code="OPS-02">
               <div class="form-group">
                 <label for="maintRoom">Room / Asset</label>
                 <input id="maintRoom" name="roomNumber" value="" placeholder="Room / Asset" required />
@@ -3547,7 +3682,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           </div>
           <div class="rpc-form-card">
             <h4>Preventive Maintenance &amp; Spare Part</h4>
-            <form action="/api/staff/log-preventive-maintenance" method="POST" data-rpc-form="true">
+            <form action="/api/staff/log-preventive-maintenance" method="POST" data-rpc-form="true" data-screen-code="OPS-02">
               <div class="form-group">
                 <label for="pmAsset">Asset Code</label>
                 <input id="pmAsset" name="assetId" value="" placeholder="Asset Code" required />
@@ -3639,7 +3774,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const hkFormsHtml = `
           <div class="rpc-form-card">
             <h4>Update Room HK Turnover</h4>
-            <form action="/api/staff/hk/stage" method="POST" data-rpc-form="true">
+            <form action="/api/staff/hk/stage" method="POST" data-rpc-form="true" data-screen-code="OPS-02">
               <div class="form-group">
                 <label for="hkRoomNumber">Room</label>
                 <select id="hkRoomNumber" name="roomNumber">
@@ -3668,7 +3803,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
 
           <div class="rpc-form-card">
             <h4>Post Minibar Consumption</h4>
-            <form action="/api/staff/minibar-post" method="POST" data-rpc-form="true">
+            <form action="/api/staff/minibar-post" method="POST" data-rpc-form="true" data-screen-code="OPS-02">
               <div class="form-group">
                 <label for="mbRoomNumber">Room</label>
                 <input id="mbRoomNumber" name="roomNumber" value="" placeholder="Room Number" />

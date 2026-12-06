@@ -168,11 +168,28 @@ export interface AdvanceDepositResult {
   readonly remainingDepositBalanceTry: string;
 }
 
+export interface NightAuditPreCheckBlocker {
+  readonly code:
+    | 'UNRESOLVED_DUE_INS'
+    | 'UNRESOLVED_DUE_OUTS'
+    | 'IN_HOUSE_MISSING_RATES'
+    | 'OPEN_CASHIER_SHIFTS'
+    | 'UNBATCHED_EFT_POS'
+    | 'UNRESOLVED_HK_DISCREPANCIES';
+  readonly count: number;
+  readonly message: string;
+}
+
 export interface NightAuditPreCheckReport {
   readonly currentBusinessDate: string;
   readonly unresolvedDueIns: readonly { readonly reservation_id: string; readonly pnr_code: string; readonly guest_name: string; readonly unit_number: string | null }[];
   readonly unresolvedDueOuts: readonly { readonly reservation_id: string; readonly pnr_code: string; readonly guest_name: string; readonly unit_number: string | null }[];
   readonly inHouseMissingRates: readonly { readonly reservation_id: string; readonly pnr_code: string; readonly guest_name: string; readonly unit_number: string | null }[];
+  readonly openCashierShiftsCount: number;
+  readonly unbatchedEftPosCount: number;
+  readonly unresolvedHkDiscrepanciesCount: number;
+  readonly blockers: readonly NightAuditPreCheckBlocker[];
+  readonly canRollover: boolean;
   readonly canRolloverCleanly: boolean;
 }
 
@@ -850,7 +867,11 @@ export class CoreFolioAndNightAuditRepository {
 
   public async executeNightAuditRollover(
     tenantId: string,
-    options?: { readonly forceRollover?: boolean },
+    options?: {
+      readonly forceRollover?: boolean;
+      readonly forceOverrideBlockers?: boolean;
+      readonly actorUserId?: string | null;
+    },
   ): Promise<NightAuditRolloverResult> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
@@ -868,8 +889,8 @@ export class CoreFolioAndNightAuditRepository {
       );
       const closedDate = nextOpenDateRes.rows[0]?.bd ?? (await getTenantBusinessDate(client, tenantUuid));
 
-      // Enforce Night Audit Pre-Check gate (unresolved due-ins, due-outs, and unpriced in-house stays)
-      const [dueIns, dueOuts, missingRates] = await Promise.all([
+      // Enforce Night Audit Pre-Check gate (due-ins, due-outs, unpriced stays, open cashier shifts, unbatched EFT-POS, unresolved HK discrepancies)
+      const [dueIns, dueOuts, missingRates, openShiftsRes, unbatchedPosRes, hkDiscrepRes] = await Promise.all([
         client.query<{ reservation_id: string; pnr_code: string }>(
           `SELECT r.reservation_id, r.pnr_code
            FROM public.reservation_master r
@@ -897,22 +918,119 @@ export class CoreFolioAndNightAuditRepository {
              )`,
           [tenantUuid, closedDate],
         ),
+        client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt
+           FROM public.cashier_shift_session
+           WHERE tenant_id = $1::uuid
+             AND shift_status = 'OPEN'`,
+          [tenantUuid],
+        ),
+        client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt
+           FROM public.bank_pos_valor_settlement
+           WHERE tenant_id = $1::uuid
+             AND (
+               UPPER(COALESCE(reconciliation_status, '')) IN ('PENDING', 'UNBATCHED')
+               OR UPPER(COALESCE(chargeback_case_status, '')) = 'UNBATCHED'
+             )`,
+          [tenantUuid],
+        ),
+        client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt
+           FROM public.hk_room_cleaning_task
+           WHERE tenant_id = $1::uuid
+             AND sleep_skip_discrepancy <> 'NONE'
+             AND discrepancy_resolved_at IS NULL`,
+          [tenantUuid],
+        ),
       ]);
 
-      const canRolloverCleanly =
-        dueIns.rows.length === 0 && dueOuts.rows.length === 0 && missingRates.rows.length === 0;
-      if (!canRolloverCleanly && !options?.forceRollover) {
-        const reasons: string[] = [];
-        if (dueIns.rows.length > 0) {
-          reasons.push(`unresolvedDueIns=${dueIns.rows.length} (${dueIns.rows.map((r) => r.pnr_code).join(', ')})`);
-        }
-        if (dueOuts.rows.length > 0) {
-          reasons.push(`unresolvedDueOuts=${dueOuts.rows.length} (${dueOuts.rows.map((r) => r.pnr_code).join(', ')})`);
-        }
-        if (missingRates.rows.length > 0) {
-          reasons.push(`inHouseMissingRates=${missingRates.rows.length} (${missingRates.rows.map((r) => r.pnr_code).join(', ')})`);
-        }
+      const openCashierShiftsCount = openShiftsRes.rows[0]?.cnt ?? 0;
+      const unbatchedEftPosCount = unbatchedPosRes.rows[0]?.cnt ?? 0;
+      const unresolvedHkDiscrepanciesCount = hkDiscrepRes.rows[0]?.cnt ?? 0;
+
+      const reasons: string[] = [];
+      if (dueIns.rows.length > 0) {
+        reasons.push(`unresolvedDueIns=${dueIns.rows.length} (${dueIns.rows.map((r) => r.pnr_code).join(', ')})`);
+      }
+      if (dueOuts.rows.length > 0) {
+        reasons.push(`unresolvedDueOuts=${dueOuts.rows.length} (${dueOuts.rows.map((r) => r.pnr_code).join(', ')})`);
+      }
+      if (missingRates.rows.length > 0) {
+        reasons.push(`inHouseMissingRates=${missingRates.rows.length} (${missingRates.rows.map((r) => r.pnr_code).join(', ')})`);
+      }
+      if (openCashierShiftsCount > 0) {
+        reasons.push(`openCashierShiftsCount=${openCashierShiftsCount}`);
+      }
+      if (unbatchedEftPosCount > 0) {
+        reasons.push(`unbatchedEftPosCount=${unbatchedEftPosCount}`);
+      }
+      if (unresolvedHkDiscrepanciesCount > 0) {
+        reasons.push(`unresolvedHkDiscrepanciesCount=${unresolvedHkDiscrepanciesCount}`);
+      }
+
+      const canRolloverCleanly = reasons.length === 0;
+      const forceOverride = Boolean(options?.forceRollover || options?.forceOverrideBlockers);
+      if (!canRolloverCleanly && !forceOverride) {
         throw new Error(`NIGHT_AUDIT_PRECHECK_FAILED (${closedDate}): ${reasons.join('; ')}`);
+      }
+      if (!canRolloverCleanly && forceOverride) {
+        let actorUserId = options?.actorUserId?.trim() || null;
+        if (!actorUserId) {
+          const staffRes = await client.query<{ user_id: string }>(
+            `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid LIMIT 1`,
+            [tenantUuid],
+          );
+          actorUserId = staffRes.rows[0]?.user_id ?? null;
+        }
+        if (actorUserId) {
+          const seqRes = await client.query<{ next_seq: string; prev_hash: string | null }>(
+            `SELECT COALESCE(MAX(shard_seq_no), 0) + 1 AS next_seq,
+                    (SELECT event_sha256 FROM public.audit_trail_events
+                      WHERE tenant_id = $1::uuid AND origin_node = 'NIGHT-AUDIT' AND shard_id = 1
+                      ORDER BY shard_seq_no DESC LIMIT 1) AS prev_hash
+               FROM public.audit_trail_events
+              WHERE tenant_id = $1::uuid AND origin_node = 'NIGHT-AUDIT' AND shard_id = 1`,
+            [tenantUuid],
+          );
+          const nextSeq = Number(seqRes.rows[0]?.next_seq ?? 1);
+          const prevHash = seqRes.rows[0]?.prev_hash ?? '0'.repeat(64);
+          const diffPayload = {
+            closedDate,
+            overriddenBlockers: reasons,
+            openCashierShiftsCount,
+            unbatchedEftPosCount,
+            unresolvedHkDiscrepanciesCount,
+          };
+          const eventSha = crypto
+            .createHash('sha256')
+            .update(`${prevHash}:NIGHT_AUDIT_FORCE_OVERRIDE:${JSON.stringify(diffPayload)}`)
+            .digest('hex');
+
+          await client.query(
+            `INSERT INTO public.audit_trail_events (
+               tenant_id, origin_node, shard_id, shard_seq_no,
+               business_date, actor_user_id, department_code, screen_code,
+               action_type, aggregate_type, aggregate_id,
+               public_diff_jsonb, reason_code, prev_event_sha256, event_sha256
+             ) VALUES (
+               $1::uuid, 'NIGHT-AUDIT', 1, $2,
+               $3::date, $4::uuid, 'FIN', 'PMS-10',
+               'NIGHT_AUDIT_FORCE_OVERRIDE', 'NIGHT_AUDIT_RUN', $5::uuid,
+               $6::jsonb, 'FORCE_OVERRIDE_BLOCKERS', $7, $8
+             )`,
+            [
+              tenantUuid,
+              nextSeq,
+              closedDate,
+              actorUserId,
+              crypto.randomUUID(),
+              JSON.stringify(diffPayload),
+              prevHash,
+              eventSha,
+            ],
+          );
+        }
       }
 
       const { kdvPct, konaklamaPct } = await resolveStatutoryTaxRatesTx(client, tenantUuid, closedDate, true);
@@ -1789,7 +1907,7 @@ export class CoreFolioAndNightAuditRepository {
     const tenantUuid = normalizeTenantUuid(tenantId);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const currentBusinessDate = await getTenantBusinessDate(client, tenantUuid);
-      const [dueIns, dueOuts, missingRates] = await Promise.all([
+      const [dueIns, dueOuts, missingRates, openShiftsRes, unbatchedPosRes, hkDiscrepRes] = await Promise.all([
         client.query<{ reservation_id: string; pnr_code: string; guest_name: string; unit_number: string | null }>(
           `SELECT r.reservation_id, r.pnr_code, (p.first_name || ' ' || p.last_name) AS guest_name, u.unit_number
            FROM public.reservation_master r
@@ -1826,14 +1944,93 @@ export class CoreFolioAndNightAuditRepository {
            LIMIT 50`,
           [tenantUuid, currentBusinessDate],
         ),
+        client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt
+           FROM public.cashier_shift_session
+           WHERE tenant_id = $1::uuid
+             AND shift_status = 'OPEN'`,
+          [tenantUuid],
+        ),
+        client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt
+           FROM public.bank_pos_valor_settlement
+           WHERE tenant_id = $1::uuid
+             AND (
+               UPPER(COALESCE(reconciliation_status, '')) IN ('PENDING', 'UNBATCHED')
+               OR UPPER(COALESCE(chargeback_case_status, '')) = 'UNBATCHED'
+             )`,
+          [tenantUuid],
+        ),
+        client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt
+           FROM public.hk_room_cleaning_task
+           WHERE tenant_id = $1::uuid
+             AND sleep_skip_discrepancy <> 'NONE'
+             AND discrepancy_resolved_at IS NULL`,
+          [tenantUuid],
+        ),
       ]);
+
+      const openCashierShiftsCount = openShiftsRes.rows[0]?.cnt ?? 0;
+      const unbatchedEftPosCount = unbatchedPosRes.rows[0]?.cnt ?? 0;
+      const unresolvedHkDiscrepanciesCount = hkDiscrepRes.rows[0]?.cnt ?? 0;
+
+      const blockers: NightAuditPreCheckBlocker[] = [];
+      if (dueIns.rows.length > 0) {
+        blockers.push({
+          code: 'UNRESOLVED_DUE_INS',
+          count: dueIns.rows.length,
+          message: `${dueIns.rows.length} unresolved due-in reservation(s) must be checked in or marked No-Show.`,
+        });
+      }
+      if (dueOuts.rows.length > 0) {
+        blockers.push({
+          code: 'UNRESOLVED_DUE_OUTS',
+          count: dueOuts.rows.length,
+          message: `${dueOuts.rows.length} unresolved due-out reservation(s) must be checked out or extended.`,
+        });
+      }
+      if (missingRates.rows.length > 0) {
+        blockers.push({
+          code: 'IN_HOUSE_MISSING_RATES',
+          count: missingRates.rows.length,
+          message: `${missingRates.rows.length} in-house stay(s) have no agreed rate or rate-grid price.`,
+        });
+      }
+      if (openCashierShiftsCount > 0) {
+        blockers.push({
+          code: 'OPEN_CASHIER_SHIFTS',
+          count: openCashierShiftsCount,
+          message: `${openCashierShiftsCount} open cashier shift(s) must perform Z-Report blind close before Night Audit.`,
+        });
+      }
+      if (unbatchedEftPosCount > 0) {
+        blockers.push({
+          code: 'UNBATCHED_EFT_POS',
+          count: unbatchedEftPosCount,
+          message: `${unbatchedEftPosCount} EFT-POS settlement batch(es) remain PENDING/UNBATCHED.`,
+        });
+      }
+      if (unresolvedHkDiscrepanciesCount > 0) {
+        blockers.push({
+          code: 'UNRESOLVED_HK_DISCREPANCIES',
+          count: unresolvedHkDiscrepanciesCount,
+          message: `${unresolvedHkDiscrepanciesCount} unresolved Housekeeping room discrepancy(ies) (SLEEP_OUT/SKIP/DND) must be cleared.`,
+        });
+      }
+
+      const canRollover = blockers.length === 0;
       return {
         currentBusinessDate,
         unresolvedDueIns: dueIns.rows,
         unresolvedDueOuts: dueOuts.rows,
         inHouseMissingRates: missingRates.rows,
-        canRolloverCleanly:
-          dueIns.rows.length === 0 && dueOuts.rows.length === 0 && missingRates.rows.length === 0,
+        openCashierShiftsCount,
+        unbatchedEftPosCount,
+        unresolvedHkDiscrepanciesCount,
+        blockers,
+        canRollover,
+        canRolloverCleanly: canRollover,
       };
     });
   }
