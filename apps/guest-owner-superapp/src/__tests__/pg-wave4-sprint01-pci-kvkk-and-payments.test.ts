@@ -602,6 +602,8 @@ describe('Wave-4 Sprint 01 — SuperApp PCI/KVKK Isolation, Owner Aidat & Embedd
       body: {
         tenantId: tenantSlug,
         reservationId: reservationFutureId,
+        kvkkConsent: true,
+        signatureAccepted: true,
       },
     });
     expect(preCheckInRes.status, `preCheckInRes: ${preCheckInRes.text}`).toBe(200);

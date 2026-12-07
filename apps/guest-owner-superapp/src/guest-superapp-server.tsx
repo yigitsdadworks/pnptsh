@@ -445,15 +445,49 @@ async function resolveAuthenticatedOwnerContractsTx(
 
   let resolvedProfileId: string | null = SUPERAPP_UUID_RE.test(cleanOwner) ? cleanOwner : null;
   if (!resolvedProfileId) {
-    const credRes = await client.query<{ profile_id: string | null }>(
-      `SELECT profile_id::text
+    const credRes = await client.query<{
+      profile_id: string | null;
+      tckn: string | null;
+      email: string | null;
+      phone_e164: string | null;
+    }>(
+      `SELECT profile_id::text, tckn, email, phone_e164
          FROM panoptesh_iam.owner_credential
         WHERE tenant_id = $1
           AND (LOWER(owner_id) = LOWER($2) OR LOWER(COALESCE(email, '')) = LOWER($2) OR COALESCE(tckn, '') = $2)
         LIMIT 1`,
       [tenantIdText, cleanOwner],
     );
-    resolvedProfileId = credRes.rows[0]?.profile_id ?? null;
+    const credRow = credRes.rows[0];
+    resolvedProfileId = credRow?.profile_id ?? null;
+
+    // Wave-5 Sprint 01 (W5-1.2): Fallback when owner_credential.profile_id IS NULL:
+    // resolve golden_profile bound to an active timeshare_deed_contract by TCKN, email, or phone_e164.
+    if (!resolvedProfileId) {
+      const fallbackTckn = (credRow?.tckn ?? '').trim() || (/^\d{11}$/.test(cleanOwner) ? cleanOwner : '');
+      const fallbackEmail = (credRow?.email ?? '').trim() || (cleanOwner.includes('@') ? cleanOwner : '');
+      const fallbackPhone = (credRow?.phone_e164 ?? '').trim();
+      if (fallbackTckn || fallbackEmail || fallbackPhone) {
+        const gpRes = await client.query<{ profile_id: string }>(
+          `SELECT gp.profile_id::text
+             FROM public.golden_profile gp
+             JOIN public.timeshare_deed_contract d
+               ON d.tenant_id = gp.tenant_id
+              AND d.buyer_profile_id = gp.profile_id
+              AND d.contract_status NOT IN ('CANCELLED', 'CAYMA_VOIDED')
+            WHERE gp.tenant_id = $1::uuid
+              AND (
+                ($2 <> '' AND gp.tckn_or_passport = $2)
+                OR ($3 <> '' AND LOWER(COALESCE(gp.email_address, '')) = LOWER($3))
+                OR ($4 <> '' AND gp.mobile_phone_e164 = $4)
+              )
+            ORDER BY d.signed_at DESC
+            LIMIT 1`,
+          [tenantUuid, fallbackTckn, fallbackEmail, fallbackPhone],
+        );
+        resolvedProfileId = gpRes.rows[0]?.profile_id ?? null;
+      }
+    }
   }
 
   if (!resolvedProfileId) {
@@ -777,6 +811,15 @@ export async function ensureOwnerCredentialSchemaAsync(pgDriver: PostgresPoolSql
   await pgDriver.query(
     `CREATE INDEX IF NOT EXISTS idx_owner_credential_tenant_email ON panoptesh_iam.owner_credential (tenant_id, LOWER(email))`,
   );
+  await pgDriver.query(`
+    DO $$
+    BEGIN
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
+        GRANT USAGE ON SCHEMA panoptesh_iam TO app_user;
+        GRANT SELECT ON TABLE panoptesh_iam.owner_credential TO app_user;
+      END IF;
+    END $$
+  `);
   ownerCredentialSchemaReady = true;
 }
 
@@ -1190,12 +1233,15 @@ export function renderGuestSuperAppDocumentHtml(options: {
                 thermal_temp_c: string;
               }[];
               deedContracts?: readonly {
+                ts_contract_id?: string;
                 contract_no: string;
                 annual_period_no: number;
                 period_nights: number;
                 tapu_unit_share_num: number;
                 tapu_unit_share_den: number;
                 contract_status: string;
+                unit_id?: string | null;
+                unit_number?: string | null;
               }[];
               aidatAccruals?: readonly {
                 due_date: string;
@@ -1235,6 +1281,18 @@ export function renderGuestSuperAppDocumentHtml(options: {
           isAvailable: true,
           mineralProfile: 'Geothermal Mineral Spring',
           amenities: ['Private Thermal Suite'],
+        }));
+
+        const liveOwnerDeeds = (pgSnap?.deedContracts ?? []).map((d) => ({
+          contractId: d.ts_contract_id || d.contract_no,
+          contractNo: d.contract_no || d.ts_contract_id || 'DEED',
+          unitNumber: d.unit_number || d.unit_id || 'VILLA',
+          periodCode: `Period ${d.annual_period_no}`,
+          weekNumber: d.annual_period_no,
+          periodNights: d.period_nights,
+          deededShare: `${d.tapu_unit_share_num}/${d.tapu_unit_share_den} Share · ${d.period_nights} Nights`,
+          arsaPayi: `${d.tapu_unit_share_num}/${d.tapu_unit_share_den}`,
+          tapuStatus: d.contract_status as 'VERIFIED_OFFICIAL',
         }));
 
         const firstDeed = pgSnap?.deedContracts?.[0];
@@ -1334,6 +1392,7 @@ export function renderGuestSuperAppDocumentHtml(options: {
             savedCardTokens={liveSavedCardTokens}
             defaultBookingDate={getCurrentBusinessDate()}
             {...(liveTapuSummary ? { tapuSummary: liveTapuSummary } : {})}
+            ownerDeeds={liveOwnerDeeds}
             {...(liveAidatLedger ? { aidatLedger: liveAidatLedger } : {})}
             {...(liveRentalPayout ? { rentalPayout: liveRentalPayout } : {})}
             agendaItems={liveAgendaItems}
@@ -2043,6 +2102,250 @@ export function createGuestOwnerSuperAppServer(
   const ownerResetPhoneCooldown = new Map<string, number>(); // key -> cooldownUntilMs (1 req / 15 min)
   const ownerResetIpWindow = new Map<string, number[]>(); // ip -> timestamps within 15 min
 
+  // Wave-5 Sprint 01 (W5-1.3): PostgreSQL-backed atomic rate-limit helpers (public.superapp_rate_limit_bucket)
+  async function checkGuestLoginLockoutSec(
+    activeTenantId: string,
+    keys: readonly string[],
+    nowMs: number,
+  ): Promise<number | null> {
+    if (pgDriver) {
+      const tenantUuid = toDeterministicUuid('tenant', activeTenantId.trim() || 'default-tenant');
+      const prefixedKeys = keys.map((k) => `GUEST_LOGIN:${k}`);
+      const res = await pgDriver.withTenantTransaction(tenantUuid, async (client) =>
+        client.query<{ locked_until_ms: string }>(
+          `SELECT (EXTRACT(EPOCH FROM locked_until) * 1000)::bigint::text AS locked_until_ms
+             FROM public.superapp_rate_limit_bucket
+            WHERE tenant_id = $1::uuid
+              AND bucket_kind = 'GUEST_LOGIN_ATTEMPT'
+              AND bucket_key = ANY($2::text[])
+              AND locked_until IS NOT NULL
+              AND locked_until > NOW()`,
+          [tenantUuid, prefixedKeys],
+        ),
+      );
+      if (res.rows.length > 0) {
+        const maxLockedMs = Math.max(...res.rows.map((r) => Number(r.locked_until_ms) || 0));
+        if (maxLockedMs > nowMs) {
+          return Math.max(1, Math.ceil((maxLockedMs - nowMs) / 1000));
+        }
+      }
+      return null;
+    }
+    for (const rk of keys) {
+      const rec = guestLoginAttempts.get(rk);
+      if (rec && rec.lockedUntilMs > nowMs) {
+        return Math.max(1, Math.ceil((rec.lockedUntilMs - nowMs) / 1000));
+      }
+    }
+    return null;
+  }
+
+  async function recordGuestLoginFailureAsync(
+    activeTenantId: string,
+    keys: readonly string[],
+    nowMs: number,
+  ): Promise<void> {
+    if (pgDriver) {
+      const tenantUuid = toDeterministicUuid('tenant', activeTenantId.trim() || 'default-tenant');
+      await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+        for (const rk of keys) {
+          const bucketKey = `GUEST_LOGIN:${rk}`;
+          await client.query(
+            `INSERT INTO public.superapp_rate_limit_bucket (
+               bucket_key, tenant_id, bucket_kind, attempt_count, window_started_at, locked_until, updated_at
+             ) VALUES (
+               $1, $2::uuid, 'GUEST_LOGIN_ATTEMPT', 1, NOW(),
+               CASE WHEN 1 >= $3 THEN NOW() + ($4::bigint * INTERVAL '1 millisecond') ELSE NULL END,
+               NOW()
+             )
+             ON CONFLICT (bucket_key) DO UPDATE SET
+               attempt_count = CASE
+                 WHEN superapp_rate_limit_bucket.locked_until IS NOT NULL
+                  AND superapp_rate_limit_bucket.locked_until <= NOW()
+                   THEN 1
+                 ELSE superapp_rate_limit_bucket.attempt_count + 1
+               END,
+               window_started_at = CASE
+                 WHEN superapp_rate_limit_bucket.locked_until IS NOT NULL
+                  AND superapp_rate_limit_bucket.locked_until <= NOW()
+                   THEN NOW()
+                 ELSE superapp_rate_limit_bucket.window_started_at
+               END,
+               locked_until = CASE
+                 WHEN (CASE
+                         WHEN superapp_rate_limit_bucket.locked_until IS NOT NULL
+                          AND superapp_rate_limit_bucket.locked_until <= NOW()
+                           THEN 1
+                         ELSE superapp_rate_limit_bucket.attempt_count + 1
+                       END) >= $3
+                   THEN NOW() + ($4::bigint * INTERVAL '1 millisecond')
+                 ELSE NULL
+               END,
+               updated_at = NOW()`,
+            [bucketKey, tenantUuid, GUEST_LOGIN_MAX_ATTEMPTS, GUEST_LOGIN_LOCKOUT_MS],
+          );
+        }
+      });
+      return;
+    }
+    for (const rk of keys) {
+      const prev = guestLoginAttempts.get(rk);
+      const nextCount = prev && prev.lockedUntilMs <= nowMs ? prev.count + 1 : (prev?.count ?? 0) + 1;
+      guestLoginAttempts.set(rk, {
+        count: nextCount,
+        lockedUntilMs: nextCount >= GUEST_LOGIN_MAX_ATTEMPTS ? nowMs + GUEST_LOGIN_LOCKOUT_MS : 0,
+      });
+    }
+  }
+
+  async function clearGuestLoginAttemptsAsync(
+    activeTenantId: string,
+    keys: readonly string[],
+  ): Promise<void> {
+    for (const rk of keys) {
+      guestLoginAttempts.delete(rk);
+    }
+    if (pgDriver) {
+      const tenantUuid = toDeterministicUuid('tenant', activeTenantId.trim() || 'default-tenant');
+      const prefixedKeys = keys.map((k) => `GUEST_LOGIN:${k}`);
+      await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+        await client.query(
+          `DELETE FROM public.superapp_rate_limit_bucket
+            WHERE tenant_id = $1::uuid
+              AND bucket_kind = 'GUEST_LOGIN_ATTEMPT'
+              AND bucket_key = ANY($2::text[])`,
+          [tenantUuid, prefixedKeys],
+        );
+      });
+    }
+  }
+
+  async function checkAndConsumeOwnerResetRateLimitAsync(
+    activeTenantId: string,
+    phoneCooldownKey: string,
+    resetClientIp: string,
+    nowResetMs: number,
+  ): Promise<{ allowed: true } | { allowed: false; retryAfterSec: number; reason: 'PHONE' | 'IP' }> {
+    if (pgDriver) {
+      const tenantUuid = toDeterministicUuid('tenant', activeTenantId.trim() || 'default-tenant');
+      const phoneBucketKey = `OWNER_RESET_PHONE:${phoneCooldownKey}`;
+      const ipBucketKey = `OWNER_RESET_IP:${activeTenantId}:${resetClientIp}`;
+      return pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+        const phoneCheck = await client.query<{ locked_until_ms: string }>(
+          `SELECT (EXTRACT(EPOCH FROM locked_until) * 1000)::bigint::text AS locked_until_ms
+             FROM public.superapp_rate_limit_bucket
+            WHERE tenant_id = $1::uuid
+              AND bucket_key = $2
+              AND locked_until IS NOT NULL
+              AND locked_until > NOW()`,
+          [tenantUuid, phoneBucketKey],
+        );
+        if (phoneCheck.rows.length > 0) {
+          const lockedMs = Number(phoneCheck.rows[0]!.locked_until_ms) || nowResetMs + OWNER_RESET_COOLDOWN_MS;
+          return {
+            allowed: false as const,
+            retryAfterSec: Math.max(1, Math.ceil((lockedMs - nowResetMs) / 1000)),
+            reason: 'PHONE' as const,
+          };
+        }
+
+        const ipCheck = await client.query<{ attempt_count: number; window_started_ms: string }>(
+          `SELECT attempt_count,
+                  (EXTRACT(EPOCH FROM window_started_at) * 1000)::bigint::text AS window_started_ms
+             FROM public.superapp_rate_limit_bucket
+            WHERE tenant_id = $1::uuid
+              AND bucket_key = $2`,
+          [tenantUuid, ipBucketKey],
+        );
+        const ipRow = ipCheck.rows[0];
+        if (ipRow) {
+          const windowStartedMs = Number(ipRow.window_started_ms) || 0;
+          if (nowResetMs - windowStartedMs < OWNER_RESET_COOLDOWN_MS && ipRow.attempt_count >= 5) {
+            return {
+              allowed: false as const,
+              retryAfterSec: Math.max(1, Math.ceil((windowStartedMs + OWNER_RESET_COOLDOWN_MS - nowResetMs) / 1000)),
+              reason: 'IP' as const,
+            };
+          }
+        }
+
+        await client.query(
+          `INSERT INTO public.superapp_rate_limit_bucket (
+             bucket_key, tenant_id, bucket_kind, attempt_count, window_started_at, locked_until, updated_at
+           ) VALUES (
+             $1, $2::uuid, 'OWNER_RESET_PHONE_COOLDOWN', 1, NOW(),
+             NOW() + ($3::bigint * INTERVAL '1 millisecond'), NOW()
+           )
+           ON CONFLICT (bucket_key) DO UPDATE SET
+             attempt_count = superapp_rate_limit_bucket.attempt_count + 1,
+             window_started_at = NOW(),
+             locked_until = NOW() + ($3::bigint * INTERVAL '1 millisecond'),
+             updated_at = NOW()`,
+          [phoneBucketKey, tenantUuid, OWNER_RESET_COOLDOWN_MS],
+        );
+
+        await client.query(
+          `INSERT INTO public.superapp_rate_limit_bucket (
+             bucket_key, tenant_id, bucket_kind, attempt_count, window_started_at, locked_until, updated_at
+           ) VALUES (
+             $1, $2::uuid, 'OWNER_RESET_IP_WINDOW', 1, NOW(), NULL, NOW()
+           )
+           ON CONFLICT (bucket_key) DO UPDATE SET
+             attempt_count = CASE
+               WHEN (NOW() - superapp_rate_limit_bucket.window_started_at) >= ($3::bigint * INTERVAL '1 millisecond')
+                 THEN 1
+               ELSE superapp_rate_limit_bucket.attempt_count + 1
+             END,
+             window_started_at = CASE
+               WHEN (NOW() - superapp_rate_limit_bucket.window_started_at) >= ($3::bigint * INTERVAL '1 millisecond')
+                 THEN NOW()
+               ELSE superapp_rate_limit_bucket.window_started_at
+             END,
+             locked_until = CASE
+               WHEN (CASE
+                       WHEN (NOW() - superapp_rate_limit_bucket.window_started_at) >= ($3::bigint * INTERVAL '1 millisecond')
+                         THEN 1
+                       ELSE superapp_rate_limit_bucket.attempt_count + 1
+                     END) >= 5
+                 THEN (CASE
+                         WHEN (NOW() - superapp_rate_limit_bucket.window_started_at) >= ($3::bigint * INTERVAL '1 millisecond')
+                           THEN NOW()
+                         ELSE superapp_rate_limit_bucket.window_started_at
+                       END) + ($3::bigint * INTERVAL '1 millisecond')
+               ELSE NULL
+             END,
+             updated_at = NOW()`,
+          [ipBucketKey, tenantUuid, OWNER_RESET_COOLDOWN_MS],
+        );
+
+        return { allowed: true as const };
+      });
+    }
+
+    const phoneLockedUntil = ownerResetPhoneCooldown.get(phoneCooldownKey) ?? 0;
+    if (phoneLockedUntil > nowResetMs) {
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(1, Math.ceil((phoneLockedUntil - nowResetMs) / 1000)),
+        reason: 'PHONE',
+      };
+    }
+    const recentIpHits = (ownerResetIpWindow.get(resetClientIp) ?? []).filter(
+      (ts) => nowResetMs - ts < OWNER_RESET_COOLDOWN_MS,
+    );
+    if (recentIpHits.length >= 5) {
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(1, Math.ceil((recentIpHits[0]! + OWNER_RESET_COOLDOWN_MS - nowResetMs) / 1000)),
+        reason: 'IP',
+      };
+    }
+    ownerResetPhoneCooldown.set(phoneCooldownKey, nowResetMs + OWNER_RESET_COOLDOWN_MS);
+    recentIpHits.push(nowResetMs);
+    ownerResetIpWindow.set(resetClientIp, recentIpHits);
+    return { allowed: true };
+  }
+
   function resolveClientIp(req: IncomingMessage): string {
     const xff = typeof req.headers['x-forwarded-for'] === 'string' ? req.headers['x-forwarded-for'].split(',')[0]?.trim() : '';
     return xff || req.socket.remoteAddress || 'unknown';
@@ -2360,24 +2663,25 @@ export function createGuestOwnerSuperAppServer(
         const guestRateKey = `${tenantId}:${clientIp}:${pnrInput.toUpperCase()}`;
         const guestPnrKey = `${tenantId}:PNR:${pnrInput.toUpperCase()}`;
         const nowMs = Date.now();
-        for (const rk of [guestRateKey, guestPnrKey]) {
-          const rec = guestLoginAttempts.get(rk);
-          if (rec && rec.lockedUntilMs > nowMs) {
-            const retryAfterSec = Math.max(1, Math.ceil((rec.lockedUntilMs - nowMs) / 1000));
-            res.writeHead(429, {
-              'Content-Type': 'application/json; charset=utf-8',
-              'Retry-After': String(retryAfterSec),
-            });
-            res.end(
-              JSON.stringify({
-                ok: false,
-                error: 'GUEST_LOGIN_RATE_LIMITED',
-                retryAfterSeconds: retryAfterSec,
-                message: 'Too many failed reservation sign-in attempts. Please try again in 15 minutes.',
-              }),
-            );
-            return;
-          }
+        const guestLockedRetryAfterSec = await checkGuestLoginLockoutSec(
+          tenantId,
+          [guestRateKey, guestPnrKey],
+          nowMs,
+        );
+        if (guestLockedRetryAfterSec !== null) {
+          res.writeHead(429, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Retry-After': String(guestLockedRetryAfterSec),
+          });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'GUEST_LOGIN_RATE_LIMITED',
+              retryAfterSeconds: guestLockedRetryAfterSec,
+              message: 'Too many failed reservation sign-in attempts. Please try again in 15 minutes.',
+            }),
+          );
+          return;
         }
 
         const normLastName = lastNameInput.toLocaleLowerCase('tr-TR');
@@ -2418,14 +2722,7 @@ export function createGuestOwnerSuperAppServer(
         }
 
         if (!matchedReservationId) {
-          for (const rk of [guestRateKey, guestPnrKey]) {
-            const prev = guestLoginAttempts.get(rk);
-            const nextCount = prev && prev.lockedUntilMs <= nowMs ? prev.count + 1 : (prev?.count ?? 0) + 1;
-            guestLoginAttempts.set(rk, {
-              count: nextCount,
-              lockedUntilMs: nextCount >= GUEST_LOGIN_MAX_ATTEMPTS ? nowMs + GUEST_LOGIN_LOCKOUT_MS : 0,
-            });
-          }
+          await recordGuestLoginFailureAsync(tenantId, [guestRateKey, guestPnrKey], nowMs);
           res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
             JSON.stringify({
@@ -2437,8 +2734,7 @@ export function createGuestOwnerSuperAppServer(
           return;
         }
 
-        guestLoginAttempts.delete(guestRateKey);
-        guestLoginAttempts.delete(guestPnrKey);
+        await clearGuestLoginAttemptsAsync(tenantId, [guestRateKey, guestPnrKey]);
 
         const expEpochSec = Math.floor(Date.now() / 1000) + 12 * 3600;
         const guestToken = mintGuestOrOwnerSubjectToken('guest', matchedReservationId, sessionSecret, {
@@ -2642,54 +2938,35 @@ export function createGuestOwnerSuperAppServer(
         }
 
         // Strict anti-SMS-bombing throttle: max 1 reset request per 15 minutes per phone number
-        // (and max 5 distinct requests per client IP per 15 minutes).
+        // (and max 5 distinct requests per client IP per 15 minutes), persisted in PostgreSQL.
         const nowResetMs = Date.now();
         const phoneCooldownKey = `${tenantId}:${normalizedPhone}`;
-        const phoneLockedUntil = ownerResetPhoneCooldown.get(phoneCooldownKey) ?? 0;
-        if (phoneLockedUntil > nowResetMs) {
-          const retryAfterSec = Math.max(1, Math.ceil((phoneLockedUntil - nowResetMs) / 1000));
-          res.writeHead(429, {
-            'Content-Type': 'application/json; charset=utf-8',
-            'Retry-After': String(retryAfterSec),
-            'Cache-Control': 'no-store',
-          });
-          res.end(
-            JSON.stringify({
-              ok: false,
-              error: 'PASSWORD_RESET_RATE_LIMITED',
-              retryAfterSeconds: retryAfterSec,
-              message: 'Only 1 SMS password reset request is allowed every 15 minutes. Please wait before trying again.',
-            }),
-          );
-          return;
-        }
         const resetClientIp = resolveClientIp(req);
-        const recentIpHits = (ownerResetIpWindow.get(resetClientIp) ?? []).filter(
-          (ts) => nowResetMs - ts < OWNER_RESET_COOLDOWN_MS,
+        const resetThrottle = await checkAndConsumeOwnerResetRateLimitAsync(
+          tenantId,
+          phoneCooldownKey,
+          resetClientIp,
+          nowResetMs,
         );
-        if (recentIpHits.length >= 5) {
-          const retryAfterSec = Math.max(
-            1,
-            Math.ceil((recentIpHits[0]! + OWNER_RESET_COOLDOWN_MS - nowResetMs) / 1000),
-          );
+        if (!resetThrottle.allowed) {
           res.writeHead(429, {
             'Content-Type': 'application/json; charset=utf-8',
-            'Retry-After': String(retryAfterSec),
+            'Retry-After': String(resetThrottle.retryAfterSec),
             'Cache-Control': 'no-store',
           });
           res.end(
             JSON.stringify({
               ok: false,
               error: 'PASSWORD_RESET_RATE_LIMITED',
-              retryAfterSeconds: retryAfterSec,
-              message: 'Too many password reset requests from this network. Please wait 15 minutes.',
+              retryAfterSeconds: resetThrottle.retryAfterSec,
+              message:
+                resetThrottle.reason === 'PHONE'
+                  ? 'Only 1 SMS password reset request is allowed every 15 minutes. Please wait before trying again.'
+                  : 'Too many password reset requests from this network. Please wait 15 minutes.',
             }),
           );
           return;
         }
-        ownerResetPhoneCooldown.set(phoneCooldownKey, nowResetMs + OWNER_RESET_COOLDOWN_MS);
-        recentIpHits.push(nowResetMs);
-        ownerResetIpWindow.set(resetClientIp, recentIpHits);
 
         if (pgDriver) {
           await ensureOwnerCredentialSchemaAsync(pgDriver);
@@ -5003,7 +5280,8 @@ export function createGuestOwnerSuperAppServer(
         const ownerId =
           (!staffAuthValid && ownerTokenCheck.subjectId) ||
           String(body.ownerId || '');
-        const contractId = body.contractId ? String(body.contractId) : undefined;
+        const rawContractId = body.contractId ?? body.tsContractId ?? body.deedId;
+        const contractId = rawContractId ? String(rawContractId).trim() : undefined;
         const paymentIntentIdParam =
           typeof body.paymentIntentId === 'string' && SUPERAPP_UUID_RE.test(body.paymentIntentId.trim())
             ? body.paymentIntentId.trim()
@@ -5521,12 +5799,13 @@ export function createGuestOwnerSuperAppServer(
             const resolvedContract = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
               const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
               const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
+              const requestedMahsupContractId = body.contractId ?? body.tsContractId ?? body.deedId;
               const ownerContracts = await resolveAuthenticatedOwnerContractsTx(
                 client,
                 baseline.tenantUuid,
                 tenantId,
                 ownerId,
-                body.contractId ? String(body.contractId) : undefined,
+                requestedMahsupContractId ? String(requestedMahsupContractId).trim() : undefined,
               );
               return {
                 tenantUuid: baseline.tenantUuid,
@@ -8294,28 +8573,53 @@ export function createGuestOwnerSuperAppServer(
             ? rawTabParam
             : undefined;
 
-        // Strictly subject-scope the SSR store so neither Guests nor Owners can ever see other guests' check-ins or other owners' deeds
+        // Wave-5 Sprint 01 (W5-1.2): Strictly isolate & clone scopedStore per request for ALL roles (staff, guest, owner)
+        // so shared store.folioBalanceTry, store.bathBookings, or livePgSuperAppSnapshot.savedCardTokens are never mutated or leaked.
         const scopedStore: LiveGuestOwnerSuperAppStore =
           sessionRole === 'staff'
-            ? store
+            ? {
+                ...store,
+                mobileCheckIns: store.mobileCheckIns.map((ci) => ({ ...ci })),
+                ownerTapuDeeds: store.ownerTapuDeeds.map((d) => ({ ...d })),
+                aidatMahsupStatements: [...store.aidatMahsupStatements],
+                assemblyBallots: [...store.assemblyBallots],
+                bathBookings: [...store.bathBookings],
+                folioItems: store.folioItems.map((fi) => ({ ...fi })),
+                ...(store.outboxEvents ? { outboxEvents: [...store.outboxEvents] } : {}),
+              }
             : sessionRole === 'guest'
               ? {
                   ...store,
-                  mobileCheckIns: store.mobileCheckIns.filter(
-                    (ci) =>
+                  folioBalanceTry: '0.00',
+                  folioItems: [],
+                  bathBookings: store.bathBookings.filter(
+                    (b) =>
                       Boolean(guestTokenCheck.subjectId) &&
-                      (ci.reservationId === guestTokenCheck.subjectId || ci.guestName === guestTokenCheck.subjectId),
+                      (b.guestName === guestTokenCheck.subjectId ||
+                        store.mobileCheckIns.some(
+                          (ci) => ci.reservationId === guestTokenCheck.subjectId && ci.guestName === b.guestName,
+                        )),
                   ),
+                  mobileCheckIns: store.mobileCheckIns
+                    .filter(
+                      (ci) =>
+                        Boolean(guestTokenCheck.subjectId) &&
+                        (ci.reservationId === guestTokenCheck.subjectId || ci.guestName === guestTokenCheck.subjectId),
+                    )
+                    .map((ci) => ({ ...ci })),
                   ownerTapuDeeds: [],
                   aidatMahsupStatements: [],
                   assemblyBallots: [],
                 }
               : {
                   ...store,
+                  folioBalanceTry: '0.00',
+                  folioItems: [],
+                  bathBookings: [],
                   mobileCheckIns: [],
-                  ownerTapuDeeds: store.ownerTapuDeeds.filter(
-                    (d) => Boolean(ownerTokenCheck.subjectId) && d.ownerId === ownerTokenCheck.subjectId,
-                  ),
+                  ownerTapuDeeds: store.ownerTapuDeeds
+                    .filter((d) => Boolean(ownerTokenCheck.subjectId) && d.ownerId === ownerTokenCheck.subjectId)
+                    .map((d) => ({ ...d })),
                   aidatMahsupStatements: store.aidatMahsupStatements.filter(
                     (s) => Boolean(ownerTokenCheck.subjectId) && s.ownerId === ownerTokenCheck.subjectId,
                   ),
@@ -8406,6 +8710,24 @@ export function createGuestOwnerSuperAppServer(
               );
               if (oRes.rows[0]?.full_name) authenticatedDisplayName = oRes.rows[0].full_name;
               if (oRes.rows[0]?.profile_id) resolvedOwnerProfileId = oRes.rows[0].profile_id;
+
+              // Wave-5 Sprint 01 (W5-1.2): Fallback when owner_credential.profile_id IS NULL
+              if (!resolvedOwnerProfileId) {
+                const ownerTenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+                const fallbackContracts = await pgDriver
+                  .withTenantTransaction(ownerTenantUuid, async (client) =>
+                    resolveAuthenticatedOwnerContractsTx(
+                      client,
+                      ownerTenantUuid,
+                      tenantId,
+                      ownerTokenCheck.subjectId!,
+                    ),
+                  )
+                  .catch(() => []);
+                if (fallbackContracts.length > 0) {
+                  resolvedOwnerProfileId = fallbackContracts[0]!.buyerProfileId;
+                }
+              }
 
               if (resolvedOwnerProfileId) {
                 const ownerPgSnap = await new CorePmsOperationsRepository(pgDriver)

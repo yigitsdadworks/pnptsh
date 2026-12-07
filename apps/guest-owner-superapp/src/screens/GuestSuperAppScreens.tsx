@@ -302,6 +302,17 @@ export interface GuestAndOwnerSuperAppScreenProps {
   readonly folioOutstandingBalanceTry?: string;
   readonly folioBalanceTry?: string;
   readonly tapuSummary?: DevremulkTapuSummary;
+  readonly ownerDeeds?: readonly {
+    readonly contractId: string;
+    readonly contractNo: string;
+    readonly unitNumber: string;
+    readonly periodCode: string;
+    readonly weekNumber: number;
+    readonly periodNights: number;
+    readonly deededShare: string;
+    readonly arsaPayi: string;
+    readonly tapuStatus: string;
+  }[];
   readonly aidatLedger?: DevremulkAidatLedger;
   readonly rciExchangeStatus?: string;
   readonly rentalPayout?: DevremulkRentalPayoutSummary;
@@ -340,6 +351,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
   folioOutstandingBalanceTry,
   folioBalanceTry,
   tapuSummary = DEFAULT_TAPU_SUMMARY,
+  ownerDeeds = [],
   aidatLedger = DEFAULT_AIDAT_LEDGER,
   rciExchangeStatus = 'No Active Exchange',
   rentalPayout = DEFAULT_RENTAL_PAYOUT,
@@ -1343,6 +1355,29 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                   <div class="statutory-footnote">
                     ✓ Verified Deeded Period (&gt;= 15 Days)
                   </div>
+                  {ownerDeeds.length > 0 && (
+                    <div
+                      data-testid="owner-deeds-list"
+                      style="margin-top:0.75rem;display:flex;flex-direction:column;gap:0.45rem;"
+                    >
+                      <div style="font-size:0.75rem;font-weight:600;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.04em;">
+                        Registered Deeds ({ownerDeeds.length})
+                      </div>
+                      {ownerDeeds.map((deed) => (
+                        <div
+                          key={deed.contractId}
+                          data-testid={`owner-deed-item-${deed.contractNo}`}
+                          data-contract-id={deed.contractId}
+                          style="padding:0.5rem 0.65rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);font-size:0.82rem;display:flex;flex-wrap:wrap;justify-content:space-between;gap:0.35rem;"
+                        >
+                          <span class="font-mono font-bold">{deed.contractNo}</span>
+                          <span>{deed.unitNumber} · {deed.periodCode} (Week {deed.weekNumber})</span>
+                          <span class="font-mono">{deed.arsaPayi} · {deed.periodNights}N</span>
+                          <span class="badge badge-verified">{deed.tapuStatus}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <button
                     type="button"
                     data-testid="superapp-download-tapu-pdf"
@@ -1401,6 +1436,20 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     class="owner-inline-form"
                     style="display:flex;flex-wrap:wrap;gap:0.45rem;align-items:center;margin:0.75rem 0 0.5rem;"
                   >
+                    {ownerDeeds.length > 0 && (
+                      <select
+                        id="owner-pay-aidat-contract"
+                        name="contractId"
+                        data-testid="owner-pay-aidat-contract"
+                        style="padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);min-width:190px;"
+                      >
+                        {ownerDeeds.map((deed) => (
+                          <option key={`pay-aidat-${deed.contractId}`} value={deed.contractId}>
+                            {deed.contractNo} · {deed.unitNumber} ({deed.periodCode})
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     <input
                       id="owner-pay-aidat-amount"
                       name="amountTry"
@@ -1483,22 +1532,48 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                       data-testid="owner-pay-aidat-submit"
                       data-action="superapp-pay-aidat"
                       data-owner-id={effectiveOwnerId}
+                      data-contract-id={ownerDeeds[0]?.contractId ?? ''}
                       class="btn btn-owner-action"
                     >
                       Pay Aidat Direct (FIFO)
                     </button>
                   </form>
+                  <div
+                    data-testid="aidat-payment-status"
+                    style="font-size:0.8rem;color:var(--text-secondary);margin-bottom:0.5rem;"
+                  />
 
-                  <button
-                    type="button"
-                    data-action="superapp-aidat-mahsup"
-                    data-owner-id={effectiveOwnerId}
-                    data-gross-try={effectiveOwnerGrossShareTry}
-                    data-aidat-try={aidatLedger.remainingBalanceTry}
-                    class="btn btn-owner-action"
+                  <form
+                    data-testid="owner-mahsup-form"
+                    class="owner-inline-form"
+                    style="display:flex;flex-wrap:wrap;gap:0.45rem;align-items:center;margin:0.35rem 0 0;"
                   >
-                    Offset Aidat via Rental Pool (Mahsup)
-                  </button>
+                    {ownerDeeds.length > 0 && (
+                      <select
+                        id="owner-mahsup-contract"
+                        name="contractId"
+                        data-testid="owner-mahsup-contract"
+                        style="padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);min-width:190px;"
+                      >
+                        {ownerDeeds.map((deed) => (
+                          <option key={`mahsup-${deed.contractId}`} value={deed.contractId}>
+                            {deed.contractNo} · {deed.unitNumber} ({deed.periodCode})
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <button
+                      type="button"
+                      data-action="superapp-aidat-mahsup"
+                      data-owner-id={effectiveOwnerId}
+                      data-contract-id={ownerDeeds[0]?.contractId ?? ''}
+                      data-gross-try={effectiveOwnerGrossShareTry}
+                      data-aidat-try={aidatLedger.remainingBalanceTry}
+                      class="btn btn-owner-action"
+                    >
+                      Offset Aidat via Rental Pool (Mahsup)
+                    </button>
+                  </form>
                 </div>
               </div>
 
@@ -1550,6 +1625,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                       type="button"
                       data-action="superapp-aidat-mahsup"
                       data-owner-id={effectiveOwnerId}
+                      data-contract-id={ownerDeeds[0]?.contractId ?? ''}
                       data-gross-try={effectiveOwnerGrossShareTry}
                       data-aidat-try={aidatLedger.annualDuesDueTry}
                       class="btn btn-owner-action"

@@ -8578,6 +8578,34 @@ export function createPanopteshPortalServer(
               res.end(JSON.stringify({ ok: false, error: 'RESERVATION_ID_REQUIRED' }));
               return;
             }
+            // Wave-5 Sprint 01 (W5-1.4): Enforce explicit KVKK Law 6698 consent & guest signature on :4100 embedded mobile-checkin
+            const kvkkConsentOk = body['kvkkConsent'] === true || body['kvkkConsentAccepted'] === true;
+            if (!kvkkConsentOk) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'KVKK_CONSENT_REQUIRED',
+                  message: 'Explicit KVKK Law 6698 consent (kvkkConsent: true) is required for mobile check-in.',
+                }),
+              );
+              return;
+            }
+            const rawSigData = String(
+              body['signatureData'] ?? body['digitalSignatureData'] ?? body['regCardSignatureUri'] ?? '',
+            ).trim();
+            const signaturePresent = rawSigData.length > 0 || body['signatureAccepted'] === true;
+            if (!signaturePresent) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'SIGNATURE_REQUIRED',
+                  message: 'Guest digital signature (signatureData or signatureAccepted: true) is required for mobile check-in.',
+                }),
+              );
+              return;
+            }
             // Wave-4 Sprint 01 (W4-1.3): Enforce businessDate >= arrivalDate before flipping reservation to CHECKED_IN!
             const pgDriver = getSharedPostgresPoolDriver();
             const resDateCheck = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {

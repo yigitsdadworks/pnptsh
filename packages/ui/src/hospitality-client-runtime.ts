@@ -3740,13 +3740,23 @@ export function getHospitalityInteractiveClientScript(
     if (mahsupBtn) {
       ev.preventDefault();
       var mds = mahsupBtn.dataset || {};
-      postJson('/api/superapp/aidat-mahsup', {
+      var mahsupForm = mahsupBtn.closest('form');
+      var mahsupContractInput = (mahsupForm ? mahsupForm.querySelector('select[name="contractId"], [name="contractId"]') : null)
+        || document.querySelector('#owner-mahsup-contract, #owner-pay-aidat-contract');
+      var resolvedMahsupContractId = (mahsupContractInput && mahsupContractInput.value ? String(mahsupContractInput.value).trim() : '')
+        || mds.contractId
+        || '';
+      var mahsupPayload = {
         statementId: 'MAHSUP-' + Date.now(),
         ownerId: mds.ownerId || '',
         unitCode: mds.unitCode || '',
         grossRentalShareTry: mds.grossTry || '0.00',
         aidatDueTry: mds.aidatTry || '0.00'
-      }).then(function(res) {
+      };
+      if (resolvedMahsupContractId) {
+        mahsupPayload.contractId = resolvedMahsupContractId;
+      }
+      postJson('/api/superapp/aidat-mahsup', mahsupPayload).then(function(res) {
         var rData = (res && res.data) || {};
         if (!res || !res.ok || rData.ok === false) {
           toast('Aidat Mahsup Failed', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
@@ -3764,6 +3774,12 @@ export function getHospitalityInteractiveClientScript(
       ev.preventDefault();
       var pads = payAidatBtn.dataset || {};
       var payAidatForm = payAidatBtn.closest('form');
+      var contractInput = payAidatForm
+        ? payAidatForm.querySelector('select[name="contractId"], [name="contractId"]')
+        : document.querySelector('#owner-pay-aidat-contract');
+      var resolvedAidatContractId = (contractInput && contractInput.value ? String(contractInput.value).trim() : '')
+        || pads.contractId
+        || '';
       var amtInput = payAidatForm ? payAidatForm.querySelector('[name="amountTry"]') : document.querySelector('#owner-pay-aidat-amount');
       var methodInput = payAidatForm ? payAidatForm.querySelector('[name="paymentMethod"]') : document.querySelector('#owner-pay-aidat-method');
       var savedTokInput = payAidatForm ? payAidatForm.querySelector('[name="savedCardToken"]') : document.querySelector('#owner-pay-aidat-saved-token');
@@ -3782,10 +3798,24 @@ export function getHospitalityInteractiveClientScript(
           paymentMethod: effectiveMethod,
           paymentRef: resolvedRef || (refInput && refInput.value ? String(refInput.value).trim() : '') || undefined
         };
+        if (resolvedAidatContractId) {
+          payAidatPayload.contractId = resolvedAidatContractId;
+        }
         return postJson('/api/superapp/pay-aidat', payAidatPayload).then(function(res) {
           var rData = (res && res.data) || {};
           if (!res || !res.ok || rData.ok === false) {
             toast('Direct Aidat Payment Failed', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
+            return;
+          }
+          if (res.status === 202 || rData.settled === false || rData.status === 'PENDING_BANK_VERIFICATION') {
+            var pendingRef = rData.financeTicketNo || rData.financeTicketId || rData.intentId || rData.paymentIntentId || 'EFT';
+            var pendingMsg = 'Pending Bank Verification (Ref: ' + pendingRef + ') — Aidat remains open until Finance reconciles the IBAN transfer.';
+            payAidatBtn.textContent = 'Pending Bank Verification (' + pendingRef + ')';
+            var pendingStatusEl = document.querySelector('[data-testid="aidat-payment-status"]');
+            if (pendingStatusEl) {
+              pendingStatusEl.textContent = pendingMsg;
+            }
+            toast('EFT Aidat Pending Bank Verification', pendingMsg, 'info');
             return;
           }
           var remAidat = rData.remainingAidatBalanceTry || '0.00';
