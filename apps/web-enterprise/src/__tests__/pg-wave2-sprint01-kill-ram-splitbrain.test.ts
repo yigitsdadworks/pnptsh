@@ -460,7 +460,7 @@ describe('Wave-2 Sprint 01 — Kill :4100 RAM Split-Brain, Snapshot Clobber, Loo
     const chargesBefore = await countCharges();
     expect(chargesBefore).toBeGreaterThan(0);
 
-    // 1) Calling express-checkout without settling open balance must reject (409) and NEVER add a charge
+    // 1) Calling express-checkout without settling open balance must reject (402) and NEVER add a charge
     const blockedRes = await fetch(`${baseUrl}/api/superapp/express-checkout`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
@@ -469,10 +469,25 @@ describe('Wave-2 Sprint 01 — Kill :4100 RAM Split-Brain, Snapshot Clobber, Loo
         reservationId: stay.reservation_id,
       }),
     });
-    expect(blockedRes.status).toBe(409);
+    expect(blockedRes.status).toBe(402);
     expect(await countCharges()).toBe(chargesBefore);
 
-    // 2) Calling express-checkout with payment settles via postFolioPayment & transitions to CHECKED_OUT without posting a charge
+    // 2) Calling express-checkout with verified card payment intent settles via postFolioPayment & transitions to CHECKED_OUT without posting a charge
+    const verifiedIntentId = crypto.randomUUID();
+    await driver.withTenantTransaction(tenantId, async (client) => {
+      await client.query(
+        `INSERT INTO public.pay_by_link_intent (
+           payment_intent_id, tenant_id, reservation_id, hold_generation_token,
+           amount_requested, currency_code, installment_count, vpos_gateway_code,
+           webhook_status, bank_rrn_auth_code, expires_at, payment_method, intent_type, payment_token_ref
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+           1000.00, 'TRY', 1, 'GARANTI_VPOS',
+           'VERIFIED', 'VPOS-W2S01-01', NOW() + INTERVAL '24 hours', '3DS_CREDIT_CARD', '3DS_PAYMENT', 'tok_w2s01_verified'
+         )`,
+        [verifiedIntentId, tenantId, stay.reservation_id, crypto.randomUUID()],
+      );
+    });
     const okRes = await fetch(`${baseUrl}/api/superapp/express-checkout`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
@@ -480,6 +495,7 @@ describe('Wave-2 Sprint 01 — Kill :4100 RAM Split-Brain, Snapshot Clobber, Loo
         tenantId,
         reservationId: stay.reservation_id,
         tenderCode: 'CREDIT_CARD',
+        paymentIntentId: verifiedIntentId,
         amountTry: 1000,
         referenceNo: 'VPOS-W2S01-01',
       }),

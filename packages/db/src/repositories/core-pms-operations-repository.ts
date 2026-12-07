@@ -640,7 +640,14 @@ export class CorePmsOperationsRepository {
    * - rental_pool_consignment_payout
    * - hoa_assembly_agenda_item
    */
-  async getGuestSuperAppLiveSnapshot(tenantId: string): Promise<{
+  async getGuestSuperAppLiveSnapshot(
+    tenantId: string,
+    scope?: {
+      readonly reservationId?: string | undefined;
+      readonly guestProfileId?: string | undefined;
+      readonly ownerProfileId?: string | undefined;
+    },
+  ): Promise<{
     readonly spaSlots: readonly {
       readonly slot_id: string;
       readonly slot_code: string;
@@ -659,6 +666,9 @@ export class CorePmsOperationsRepository {
       readonly tapu_unit_share_den: number;
       readonly contract_status: string;
       readonly tapu_tescil_no: string | null;
+      readonly unit_id?: string | null;
+      readonly unit_number?: string | null;
+      readonly signed_at?: string | null;
     }[];
     readonly aidatAccruals: readonly {
       readonly aidat_id: string;
@@ -692,6 +702,14 @@ export class CorePmsOperationsRepository {
     }[];
   }> {
     const tenantUuid = normalizeTenantUuid(tenantId);
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const scopedReservationId =
+      scope?.reservationId && uuidRe.test(scope.reservationId.trim()) ? scope.reservationId.trim() : null;
+    const scopedGuestProfileId =
+      scope?.guestProfileId && uuidRe.test(scope.guestProfileId.trim()) ? scope.guestProfileId.trim() : null;
+    const scopedOwnerProfileId =
+      scope?.ownerProfileId && uuidRe.test(scope.ownerProfileId.trim()) ? scope.ownerProfileId.trim() : null;
+
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const [slotsRes, deedsRes, aidatRes, payoutRes, agendaRes, savedTokensRes] = await Promise.all([
         client.query<{
@@ -709,51 +727,73 @@ export class CorePmsOperationsRepository {
            ORDER BY slot_code ASC LIMIT 100`,
           [tenantUuid],
         ),
-        client.query<{
-          ts_contract_id: string;
-          contract_no: string;
-          annual_period_no: number;
-          period_nights: number;
-          tapu_unit_share_num: number;
-          tapu_unit_share_den: number;
-          contract_status: string;
-          tapu_tescil_no: string | null;
-        }>(
-          `SELECT ts_contract_id, contract_no, annual_period_no, period_nights, tapu_unit_share_num, tapu_unit_share_den, contract_status, tapu_tescil_no
-           FROM public.timeshare_deed_contract
-           WHERE tenant_id = $1::uuid
-           ORDER BY signed_at DESC LIMIT 50`,
-          [tenantUuid],
-        ),
-        client.query<{
-          aidat_id: string;
-          due_date: string;
-          principal_amount_try: string;
-          paid_principal_try: string;
-          simple_delay_comp_try: string;
-        }>(
-          `SELECT aidat_id, due_date::text, principal_amount_try::text, paid_principal_try::text, simple_delay_comp_try::text
-           FROM public.hoa_aidat_installment_accrual
-           WHERE tenant_id = $1::uuid
-           ORDER BY due_date DESC LIMIT 50`,
-          [tenantUuid],
-        ),
-        client.query<{
-          payout_id: string;
-          fiscal_year: number;
-          gross_room_revenue_try: string;
-          operator_mgmt_share_try: string;
-          gvk_stopaj_amount_try: string;
-          net_bank_payout_try: string;
-          mahsup_settlement_status: string | null;
-        }>(
-          `SELECT payout_id, fiscal_year, gross_room_revenue_try::text, operator_mgmt_share_try::text,
-                  gvk_stopaj_amount_try::text, net_bank_payout_try::text, mahsup_settlement_status
-           FROM public.rental_pool_consignment_payout
-           WHERE tenant_id = $1::uuid
-           ORDER BY fiscal_year DESC LIMIT 50`,
-          [tenantUuid],
-        ),
+        scopedOwnerProfileId
+          ? client.query<{
+              ts_contract_id: string;
+              contract_no: string;
+              annual_period_no: number;
+              period_nights: number;
+              tapu_unit_share_num: number;
+              tapu_unit_share_den: number;
+              contract_status: string;
+              tapu_tescil_no: string | null;
+              unit_id: string | null;
+              unit_number: string | null;
+              signed_at: string | null;
+            }>(
+              `SELECT d.ts_contract_id::text, d.contract_no, d.annual_period_no, d.period_nights,
+                      d.tapu_unit_share_num, d.tapu_unit_share_den, d.contract_status, d.tapu_tescil_no,
+                      d.unit_id::text, u.unit_number, d.signed_at::text
+               FROM public.timeshare_deed_contract d
+               LEFT JOIN public.physical_unit u
+                 ON u.unit_id = d.unit_id AND u.tenant_id = d.tenant_id
+               WHERE d.tenant_id = $1::uuid
+                 AND d.buyer_profile_id = $2::uuid
+               ORDER BY d.signed_at DESC LIMIT 50`,
+              [tenantUuid, scopedOwnerProfileId],
+            )
+          : Promise.resolve({ rows: [] }),
+        scopedOwnerProfileId
+          ? client.query<{
+              aidat_id: string;
+              due_date: string;
+              principal_amount_try: string;
+              paid_principal_try: string;
+              simple_delay_comp_try: string;
+            }>(
+              `SELECT a.aidat_id::text, a.due_date::text, a.principal_amount_try::text,
+                      a.paid_principal_try::text, a.simple_delay_comp_try::text
+               FROM public.hoa_aidat_installment_accrual a
+               INNER JOIN public.timeshare_deed_contract d
+                 ON d.ts_contract_id = a.ts_contract_id AND d.tenant_id = a.tenant_id
+               WHERE a.tenant_id = $1::uuid
+                 AND d.buyer_profile_id = $2::uuid
+               ORDER BY a.due_date DESC LIMIT 50`,
+              [tenantUuid, scopedOwnerProfileId],
+            )
+          : Promise.resolve({ rows: [] }),
+        scopedOwnerProfileId
+          ? client.query<{
+              payout_id: string;
+              fiscal_year: number;
+              gross_room_revenue_try: string;
+              operator_mgmt_share_try: string;
+              gvk_stopaj_amount_try: string;
+              net_bank_payout_try: string;
+              mahsup_settlement_status: string | null;
+            }>(
+              `SELECT p.payout_id::text, p.fiscal_year, p.gross_room_revenue_try::text,
+                      p.operator_mgmt_share_try::text, p.gvk_stopaj_amount_try::text,
+                      p.net_bank_payout_try::text, p.mahsup_settlement_status
+               FROM public.rental_pool_consignment_payout p
+               INNER JOIN public.timeshare_deed_contract d
+                 ON d.ts_contract_id = p.ts_contract_id AND d.tenant_id = p.tenant_id
+               WHERE p.tenant_id = $1::uuid
+                 AND d.buyer_profile_id = $2::uuid
+               ORDER BY p.fiscal_year DESC LIMIT 50`,
+              [tenantUuid, scopedOwnerProfileId],
+            )
+          : Promise.resolve({ rows: [] }),
         client.query<{
           agenda_item_id: string;
           agenda_code: string;
@@ -768,25 +808,35 @@ export class CorePmsOperationsRepository {
            ORDER BY fiscal_year DESC, agenda_code ASC LIMIT 50`,
           [tenantUuid],
         ),
-        client.query<{
-          payment_token_ref: string;
-          reservation_id: string | null;
-          vpos_gateway_code: string | null;
-          payment_method: string | null;
-        }>(
-          `SELECT DISTINCT ON (payment_token_ref)
-                  payment_token_ref,
-                  reservation_id::text,
-                  vpos_gateway_code,
-                  payment_method
-             FROM public.pay_by_link_intent
-            WHERE tenant_id = $1::uuid
-              AND payment_token_ref IS NOT NULL
-              AND BTRIM(payment_token_ref) <> ''
-            ORDER BY payment_token_ref, created_at DESC
-            LIMIT 20`,
-          [tenantUuid],
-        ),
+        scopedReservationId || scopedGuestProfileId || scopedOwnerProfileId
+          ? client.query<{
+              payment_token_ref: string;
+              reservation_id: string | null;
+              vpos_gateway_code: string | null;
+              payment_method: string | null;
+            }>(
+              `SELECT DISTINCT ON (p.payment_token_ref)
+                      p.payment_token_ref,
+                      p.reservation_id::text,
+                      p.vpos_gateway_code,
+                      p.payment_method
+                 FROM public.pay_by_link_intent p
+                 LEFT JOIN public.reservation_master rm
+                   ON rm.reservation_id = p.reservation_id AND rm.tenant_id = p.tenant_id
+                WHERE p.tenant_id = $1::uuid
+                  AND p.payment_token_ref IS NOT NULL
+                  AND BTRIM(p.payment_token_ref) <> ''
+                  AND COALESCE(p.payment_method, '') <> 'EFT_IBAN_REF'
+                  AND (
+                    ($2::uuid IS NOT NULL AND p.reservation_id = $2::uuid)
+                    OR ($3::uuid IS NOT NULL AND rm.primary_profile_id = $3::uuid)
+                    OR ($4::uuid IS NOT NULL AND p.owner_profile_id = $4::uuid)
+                  )
+                ORDER BY p.payment_token_ref, p.created_at DESC
+                LIMIT 20`,
+              [tenantUuid, scopedReservationId, scopedGuestProfileId, scopedOwnerProfileId],
+            )
+          : Promise.resolve({ rows: [] }),
       ]);
       return {
         spaSlots: slotsRes.rows,

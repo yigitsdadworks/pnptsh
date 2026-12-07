@@ -416,15 +416,18 @@ describe('Wave-3 Sprint 05: SuperApp Thermal Spa/Owner Parity, :4100 Embedded Un
   });
 
   it('W3-5.2: SuperApp SSR renders SAVED_VCC_TOKEN selector, PCI Vault Aidat card inputs, and exact ALL-row Decimal aggregation for Rental Pool & Aidat', async () => {
+    const guestTok = mintGuestOrOwnerSubjectToken('guest', reservationId, SESSION_SECRET);
+    const ownerTok = mintGuestOrOwnerSubjectToken('owner', ownerProfileId, SESSION_SECRET);
+
     const htmlFolio = await httpRequest(superAppUrl, `/folio-checkout?tenantId=${encodeURIComponent(tenantSlug)}`, {
-      headers: { cookie: staffCookie },
+      headers: { cookie: `panoptesh_guest_session=${guestTok}` },
     });
     expect(htmlFolio.status).toBe(200);
     expect(htmlFolio.text).toContain('id="express-checkout-saved-token"');
     expect(htmlFolio.text).toContain('tok_vcc_saved_9911');
 
     const htmlOwner = await httpRequest(superAppUrl, `/owner-portal?tenantId=${encodeURIComponent(tenantSlug)}`, {
-      headers: { cookie: staffCookie },
+      headers: { cookie: `panoptesh_owner_session=${ownerTok}` },
     });
     expect(htmlOwner.status).toBe(200);
     // PCI Vault card inputs in owner-pay-aidat-form
@@ -459,7 +462,22 @@ describe('Wave-3 Sprint 05: SuperApp Thermal Spa/Owner Parity, :4100 Embedded Un
     expect(eftRes.json?.['checkedOut']).toBe(false);
     expect(eftRes.json?.['frontDeskTicketId']).toBeTruthy();
 
-    // 2. Embedded express-checkout with CARD -> settles guest-payable W1+W2 only, leaves corp W3 untouched, emits e_document_invoice
+    // 2. Embedded express-checkout with verified CARD intent -> settles guest-payable W1+W2 only, leaves corp W3 untouched, emits e_document_invoice
+    const verifiedCheckoutIntentId = crypto.randomUUID();
+    await driver.withTenantTransaction(tenantUuid, async (client) => {
+      await client.query(
+        `INSERT INTO public.pay_by_link_intent (
+           payment_intent_id, tenant_id, reservation_id, hold_generation_token,
+           amount_requested, currency_code, installment_count, vpos_gateway_code,
+           webhook_status, bank_rrn_auth_code, expires_at, payment_method, intent_type, payment_token_ref
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+           2750.00, 'TRY', 1, 'GARANTI_VPOS',
+           'VERIFIED', 'VPOS-CHK-9911', NOW() + INTERVAL '24 hours', '3DS_CREDIT_CARD', '3DS_PAYMENT', 'tok_vcc_saved_9911'
+         )`,
+        [verifiedCheckoutIntentId, tenantUuid, reservationId, crypto.randomUUID()],
+      );
+    });
     const cardCheckoutRes = await httpRequest(portalUrl, '/api/superapp/express-checkout', {
       method: 'POST',
       headers: portalHeaders,
@@ -467,6 +485,7 @@ describe('Wave-3 Sprint 05: SuperApp Thermal Spa/Owner Parity, :4100 Embedded Un
         tenantId: tenantSlug,
         reservationId,
         paymentMethod: 'CREDIT_CARD',
+        paymentIntentId: verifiedCheckoutIntentId,
         paymentToken: 'tok_vcc_saved_9911',
       },
     });

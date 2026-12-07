@@ -265,6 +265,25 @@ describe('Sprint 08 — Live HTTP + PG17.11 KMK Art. 31 5% Proxy Cap Parity, Dir
   });
 
   it('settles direct Owner Aidat payment via HTTP POST /api/superapp/pay-aidat into PG with FIFO interest-first & balanced GL', async () => {
+    // Wave-4 Sprint 01: Card Aidat settlement requires a verified pay_by_link_intent (or live PCI Vault auth)
+    const verifiedIntentId = crypto.randomUUID();
+    await driver.withTenantTransaction(tenantUuid, async (client) => {
+      await client.query(
+        `INSERT INTO public.pay_by_link_intent (
+           payment_intent_id, tenant_id, reservation_id, ts_contract_id, owner_profile_id,
+           hold_generation_token, amount_requested, currency_code, installment_count,
+           vpos_gateway_code, webhook_status, bank_rrn_auth_code, expires_at,
+           payment_method, intent_type, payment_token_ref
+         ) VALUES (
+           $1::uuid, $2::uuid, NULL, $3::uuid, $4::uuid,
+           $5::uuid, 550.00, 'TRY', 1,
+           'GARANTI_VPOS', 'VERIFIED', 'VPOS-AUTH-9988', NOW() + INTERVAL '24 hours',
+           '3DS_CREDIT_CARD', '3DS_PAYMENT', 'tok_aidat_9988'
+         )`,
+        [verifiedIntentId, tenantUuid, tsContractId, ownerProfileId, crypto.randomUUID()],
+      );
+    });
+
     const payRes = await fetch(`${superAppBaseUrl}/api/superapp/pay-aidat`, {
       method: 'POST',
       headers: {
@@ -277,7 +296,8 @@ describe('Sprint 08 — Live HTTP + PG17.11 KMK Art. 31 5% Proxy Cap Parity, Dir
         amountTry: '550.00',
         paymentMethod: 'CARD_3DS',
         paymentDate: '2026-08-14',
-        cardTokenRef: 'PCI-3DS-TOK-9988',
+        paymentIntentId: verifiedIntentId,
+        cardTokenRef: 'tok_aidat_9988',
       }),
     });
     expect(payRes.status).toBe(200);

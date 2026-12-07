@@ -8008,7 +8008,8 @@ export function createPanopteshPortalServer(
               return;
             }
             const pgDriver = getSharedPostgresPoolDriver();
-            const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawResKey);
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const isUuid = uuidRe.test(rawResKey);
             let resolvedResId = isUuid ? rawResKey : '';
             if (!resolvedResId) {
               const lookup = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) =>
@@ -8072,10 +8073,12 @@ export function createPanopteshPortalServer(
                 client.query<{
                   pnr_code: string;
                   assigned_unit_id: string | null;
+                  primary_profile_id: string | null;
                   business_date: string;
                 }>(
                   `SELECT rm.pnr_code,
                           rm.assigned_unit_id::text,
+                          rm.primary_profile_id::text,
                           COALESCE(tc.current_business_date, CURRENT_DATE)::text AS business_date
                      FROM public.reservation_master rm
                      LEFT JOIN public.resort_tenant_campus tc ON tc.tenant_id = rm.tenant_id
@@ -8155,12 +8158,187 @@ export function createPanopteshPortalServer(
               return;
             }
 
+            // Wave-4 Sprint 01 (W4-1.3): NEVER allow unpaid express checkout when guestPayableMoney > 0!
+            if (guestPayableMoney.toKurus() > 0n && !rawPaymentMethod) {
+              res.writeHead(402, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'OUTSTANDING_FOLIO_BALANCE_REQUIRES_PAYMENT',
+                  folioBalanceTry: guestPayableMoney.amount.toFixed(2),
+                  untouchedNonGuestWindowIds,
+                  message:
+                    'Guest folio has an outstanding balance. A valid paymentMethod and verified payment authorization are required before checkout.',
+                }),
+              );
+              return;
+            }
+
             const folioRepo = getCoreFolioNightAuditRepo();
             const resRepo = getReservationLifecycleRepo();
             let totalSettledMoney = Money.zero('TRY');
             const settledWindowIds: string[] = [];
+            let settledAuthRef: string | null = null;
+            let settledIntentId: string | null = null;
 
-            if (guestPayableMoney.toKurus() > 0n && rawPaymentMethod) {
+            if (guestPayableMoney.toKurus() > 0n) {
+              const isCashMethod = rawPaymentMethod === 'CASH';
+              if (!isCashMethod) {
+                // Card-based payment: require verified pay_by_link_intent OR live PCI Vault /api/pci/authorize-and-charge!
+                const rawIntentId =
+                  typeof body['paymentIntentId'] === 'string' && uuidRe.test(body['paymentIntentId'].trim())
+                    ? body['paymentIntentId'].trim()
+                    : null;
+                let verifiedIntent: {
+                  payment_intent_id: string;
+                  amount_requested: string;
+                  bank_rrn_auth_code: string | null;
+                } | null = null;
+                if (rawIntentId) {
+                  verifiedIntent = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+                    const r = await client.query<{
+                      payment_intent_id: string;
+                      amount_requested: string;
+                      bank_rrn_auth_code: string | null;
+                    }>(
+                      `SELECT payment_intent_id::text, amount_requested::text, bank_rrn_auth_code
+                         FROM public.pay_by_link_intent
+                        WHERE tenant_id = $1::uuid
+                          AND payment_intent_id = $2::uuid
+                          AND reservation_id = $3::uuid
+                          AND webhook_status IN ('AUTHORIZED', 'VERIFIED', 'BANK_CONFIRMED', 'CAPTURED', 'PAID')
+                          AND bank_rrn_auth_code IS NOT NULL
+                        LIMIT 1`,
+                      [embedTenantUuid, rawIntentId, resolvedResId],
+                    );
+                    return r.rows[0] ?? null;
+                  });
+                }
+
+                if (
+                  verifiedIntent &&
+                  verifiedIntent.bank_rrn_auth_code &&
+                  Money.from(verifiedIntent.amount_requested, 'TRY').toKurus() >= guestPayableMoney.toKurus()
+                ) {
+                  settledIntentId = verifiedIntent.payment_intent_id;
+                  settledAuthRef = verifiedIntent.bank_rrn_auth_code;
+                } else {
+                  const paymentToken = String(
+                    body['paymentToken'] ?? body['paymentTokenRef'] ?? body['cardTokenRef'] ?? '',
+                  ).trim();
+                  if (
+                    !paymentToken ||
+                    paymentToken.toUpperCase() === 'INVALID' ||
+                    !/^(tok_|3ds_)[A-Za-z0-9_-]{6,}$/i.test(paymentToken)
+                  ) {
+                    res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+                    res.end(
+                      JSON.stringify({
+                        ok: false,
+                        error: 'INVALID_PAYMENT_TOKEN',
+                        message:
+                          'Verified PCI vault token (tok_...) or verified paymentIntentId is required for card express checkout.',
+                      }),
+                    );
+                    return;
+                  }
+
+                  // Verify token ownership in PG (block foreign SAVED_VCC_TOKEN / cross-guest tokens)
+                  const tokenOwnership = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+                    const r = await client.query<{ owned_by_subject: boolean }>(
+                      `SELECT (
+                         p.reservation_id = $3::uuid
+                         OR ($4::uuid IS NOT NULL AND rm.primary_profile_id = $4::uuid)
+                       ) AS owned_by_subject
+                         FROM public.pay_by_link_intent p
+                         LEFT JOIN public.reservation_master rm
+                           ON rm.reservation_id = p.reservation_id AND rm.tenant_id = p.tenant_id
+                        WHERE p.tenant_id = $1::uuid
+                          AND p.payment_token_ref = $2`,
+                      [
+                        embedTenantUuid,
+                        paymentToken,
+                        resolvedResId,
+                        windowSnapshot.meta?.primary_profile_id ?? null,
+                      ],
+                    );
+                    const anyOwned = r.rows.some((row) => row.owned_by_subject === true);
+                    const anyForeign = r.rows.some((row) => row.owned_by_subject !== true);
+                    return { count: r.rows.length, anyOwned, anyForeign };
+                  });
+                  if (
+                    (rawPaymentMethod === 'SAVED_VCC_TOKEN' && !tokenOwnership.anyOwned) ||
+                    (tokenOwnership.count > 0 && !tokenOwnership.anyOwned && tokenOwnership.anyForeign)
+                  ) {
+                    res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+                    res.end(
+                      JSON.stringify({
+                        ok: false,
+                        error: 'PAYMENT_TOKEN_OWNERSHIP_MISMATCH',
+                        message: 'Submitted payment token does not belong to the reservation or guest profile.',
+                      }),
+                    );
+                    return;
+                  }
+
+                  const pciVaultUrl = process.env['PANOPTESH_PCI_VAULT_URL'];
+                  const pciServiceToken = process.env['PANOPTESH_PCI_SERVICE_TOKEN'] ?? '';
+                  let vaultAuthResult: { success: boolean; vposAuthCode?: string; error?: string } | null = null;
+                  if (pciVaultUrl) {
+                    try {
+                      const chargeRes = await fetch(
+                        `${pciVaultUrl.replace(/\/+$/, '')}/api/pci/authorize-and-charge`,
+                        {
+                          method: 'POST',
+                          headers: {
+                            'content-type': 'application/json',
+                            'x-pci-service-token': pciServiceToken,
+                          },
+                          body: JSON.stringify({
+                            token: paymentToken,
+                            amount: guestPayableMoney.amount.toFixed(2),
+                            currency: 'TRY',
+                            merchantTransactionRef: `CHECKOUT-${windowSnapshot.meta?.pnr_code ?? resolvedResId}`,
+                          }),
+                        },
+                      );
+                      const parsedVault = (await chargeRes.json().catch(() => null)) as
+                        | { success?: boolean; vposAuthCode?: string; error?: string }
+                        | null;
+                      if (chargeRes.status === 200 && parsedVault?.success === true && parsedVault.vposAuthCode) {
+                        vaultAuthResult = { success: true, vposAuthCode: parsedVault.vposAuthCode };
+                      } else {
+                        vaultAuthResult = {
+                          success: false,
+                          error: parsedVault?.error ?? `PCI_VAULT_HTTP_${chargeRes.status}`,
+                        };
+                      }
+                    } catch (err: unknown) {
+                      vaultAuthResult = {
+                        success: false,
+                        error: err instanceof Error ? err.message : 'PCI_VAULT_UNREACHABLE',
+                      };
+                    }
+                  }
+
+                  if (!pciVaultUrl || !vaultAuthResult?.success || !vaultAuthResult.vposAuthCode) {
+                    res.writeHead(402, { 'Content-Type': 'application/json; charset=utf-8' });
+                    res.end(
+                      JSON.stringify({
+                        ok: false,
+                        error: 'PAYMENT_DECLINED',
+                        reason: !pciVaultUrl
+                          ? 'PCI_VAULT_NOT_CONFIGURED'
+                          : (vaultAuthResult?.error ?? 'VPOS_AUTHORIZATION_DECLINED'),
+                        folioBalanceTry: guestPayableMoney.amount.toFixed(2),
+                      }),
+                    );
+                    return;
+                  }
+                  settledAuthRef = vaultAuthResult.vposAuthCode;
+                }
+              }
+
               const paymentTender = rawPaymentMethod || 'CREDIT_CARD';
               for (const w of guestPayableWindows) {
                 const wm = Money.from(w.balance_try ?? '0.00', 'TRY');
@@ -8171,15 +8349,28 @@ export function createPanopteshPortalServer(
                     tenderCode: paymentTender,
                     amountTry: wm.amount.toFixed(2),
                     description: `Embedded SuperApp Express Checkout Settlement (W${w.window_number})`,
-                    referenceNo: body['referenceNo']
-                      ? String(body['referenceNo'])
-                      : body['paymentToken']
-                        ? String(body['paymentToken'])
-                        : null,
+                    referenceNo:
+                      settledAuthRef ??
+                      (body['referenceNo']
+                        ? String(body['referenceNo'])
+                        : body['paymentToken']
+                          ? String(body['paymentToken'])
+                          : null),
                   });
                   totalSettledMoney = totalSettledMoney.add(wm);
                   settledWindowIds.push(w.folio_window_id);
                 }
+              }
+
+              if (settledIntentId) {
+                await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+                  await client.query(
+                    `UPDATE public.pay_by_link_intent
+                        SET webhook_status = 'SETTLED', captured_at = COALESCE(captured_at, NOW()), updated_at = NOW()
+                      WHERE tenant_id = $1::uuid AND payment_intent_id = $2::uuid`,
+                    [embedTenantUuid, settledIntentId],
+                  );
+                });
               }
             }
 
@@ -8249,7 +8440,9 @@ export function createPanopteshPortalServer(
               'CHECKED_OUT',
               {
                 actorUserId: proxyCtx.reqActor.id,
-                allowOpenBalance: untouchedNonGuestWindowIds.length > 0,
+                allowOpenBalance:
+                  untouchedNonGuestWindowIds.length > 0 &&
+                  guestPayableMoney.toKurus() === totalSettledMoney.toKurus(),
               },
             );
             await refreshLivePgSnapshot(embedTenantId, true);
@@ -8385,9 +8578,58 @@ export function createPanopteshPortalServer(
               res.end(JSON.stringify({ ok: false, error: 'RESERVATION_ID_REQUIRED' }));
               return;
             }
+            // Wave-4 Sprint 01 (W4-1.3): Enforce businessDate >= arrivalDate before flipping reservation to CHECKED_IN!
+            const pgDriver = getSharedPostgresPoolDriver();
+            const resDateCheck = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+              const r = await client.query<{
+                reservation_id: string;
+                pnr_code: string;
+                reservation_status: string;
+                arrival_date: string;
+                business_date: string;
+              }>(
+                `SELECT rm.reservation_id::text,
+                        rm.pnr_code,
+                        rm.reservation_status,
+                        TO_CHAR(rm.arrival_date, 'YYYY-MM-DD') AS arrival_date,
+                        TO_CHAR(COALESCE(tc.current_business_date, CURRENT_DATE), 'YYYY-MM-DD') AS business_date
+                   FROM public.reservation_master rm
+                   LEFT JOIN public.resort_tenant_campus tc ON tc.tenant_id = rm.tenant_id
+                  WHERE rm.tenant_id = $1::uuid
+                    AND (rm.reservation_id::text = $2 OR UPPER(rm.pnr_code) = UPPER($2))
+                  LIMIT 1`,
+                [embedTenantUuid, rawResId],
+              );
+              return r.rows[0] ?? null;
+            });
+            if (
+              resDateCheck &&
+              resDateCheck.arrival_date &&
+              resDateCheck.business_date &&
+              resDateCheck.business_date < resDateCheck.arrival_date
+            ) {
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  status: 'PRE_CHECKED_IN_AWAITING_ARRIVAL_DATE',
+                  preCheckInStatus: 'PRE_CHECKED_IN_AWAITING_ARRIVAL_DATE',
+                  checkedIn: false,
+                  reservationId: resDateCheck.reservation_id,
+                  pnrCode: resDateCheck.pnr_code,
+                  reservationStatus: resDateCheck.reservation_status,
+                  arrivalDate: resDateCheck.arrival_date,
+                  businessDate: resDateCheck.business_date,
+                  message:
+                    'Pre-check-in recorded. Reservation remains CONFIRMED until property business date reaches arrival date.',
+                }),
+              );
+              return;
+            }
+
             const reservation = await getReservationLifecycleRepo().transitionReservationStatus(
               embedTenantId,
-              rawResId,
+              resDateCheck?.reservation_id ?? rawResId,
               'CHECKED_IN',
               {
                 tcknOrPassport: body['tcknOrPassport'] ? String(body['tcknOrPassport']) : undefined,

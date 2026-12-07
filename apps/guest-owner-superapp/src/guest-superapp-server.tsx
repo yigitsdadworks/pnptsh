@@ -55,14 +55,11 @@ import {
   toDeterministicUuid,
   ensureSisterAppBaselineTx,
   loadSuperAppCanonicalStateAsync,
-  insertBalancedFolioDoubleEntryTx,
   resolveActiveFolioWindowByRoomOrReservation,
-  resolveStatutoryTaxRateTx,
   FolioResolutionError,
   isPgConnectivityError,
   type DatabaseQueryClient,
   type PostgresPoolSqlDriver,
-  type SisterAppBaselineUuids,
 } from '@panoptesh/db';
 import { DevremulkOwnerPortalController } from './index.js';
 import {
@@ -207,7 +204,7 @@ async function resolveReservationForSuperAppTx(
        LEFT JOIN public.physical_unit pu
          ON pu.unit_id = rm.assigned_unit_id AND pu.tenant_id = rm.tenant_id
       WHERE rm.tenant_id = $1::uuid
-        AND (${isUuid ? 'rm.reservation_id = $2::uuid OR ' : ''}UPPER(rm.pnr_code) = UPPER($2))
+        AND (${isUuid ? 'rm.reservation_id = $2::uuid OR ' : ''}UPPER(rm.pnr_code) = UPPER($2::text))
       ORDER BY rm.created_at DESC
       LIMIT 1`,
     [tenantUuid, ref],
@@ -521,206 +518,6 @@ async function resolveAuthenticatedOwnerContractsTx(
     periodCoOwnerNum: r.period_co_owner_num,
     periodCoOwnerDen: r.period_co_owner_den,
   }));
-}
-
-async function persistThermalBathBookingTx(
-  client: DatabaseQueryClient,
-  baseline: SisterAppBaselineUuids,
-  params: {
-    readonly bookingId: string;
-    readonly reservationId?: string | undefined;
-    readonly roomNumber?: string | undefined;
-    readonly bathSuiteId: string;
-    readonly serviceIdOrCode?: string | undefined;
-    readonly suiteName: string;
-    readonly slotWindow: string;
-    readonly concurrentSlotNo: number;
-    readonly therapistUserId?: string | undefined;
-  },
-): Promise<{
-  readonly folioWindowId: string;
-  readonly reservationId: string;
-  readonly guestProfileId: string;
-  readonly serviceId: string;
-  readonly serviceName: string;
-  readonly chargedTry: string;
-  readonly kdvRatePct: number;
-  readonly therapistUserId: string | null;
-}> {
-  const resolvedFolio = await resolveActiveFolioWindowByRoomOrReservation(client, baseline.tenantUuid, {
-    reservationId: params.reservationId,
-    unitNumber:
-      !params.reservationId && params.roomNumber && params.roomNumber.trim().toUpperCase() !== 'UNASSIGNED'
-        ? params.roomNumber.trim()
-        : undefined,
-    departmentCode: 'SPA',
-    trxCode: 'THERMAL_BATH_WINDOW2',
-    defaultWindowNumber: 2,
-    sellerVknId: baseline.vknUuid,
-  });
-
-  // Server-side catalog pricing from public.spa_service_menu_item (NEVER trust client priceTry)
-  const serviceLookupCode = (params.serviceIdOrCode || params.bathSuiteId).trim();
-  const serviceLookupName = params.suiteName.trim();
-  const serviceRes = await client.query<{
-    service_id: string;
-    service_code: string;
-    service_name_tr: string;
-    sale_price_try: string;
-    tax_type_code: string;
-  }>(
-    `SELECT service_id::text, service_code, service_name_tr, sale_price_try::text, tax_type_code
-       FROM public.spa_service_menu_item
-      WHERE tenant_id = $1::uuid
-        AND (
-          service_id::text = $2
-          OR UPPER(service_code) = UPPER($2)
-          OR LOWER(service_name_tr) = LOWER($3)
-        )
-      ORDER BY (CASE WHEN service_id::text = $2 OR UPPER(service_code) = UPPER($2) THEN 0 ELSE 1 END) ASC
-      LIMIT 1`,
-    [baseline.tenantUuid, serviceLookupCode, serviceLookupName],
-  );
-  const serviceRow = serviceRes.rows[0];
-  if (!serviceRow || new Decimal(serviceRow.sale_price_try).lte(0)) {
-    throw new FolioResolutionError(
-      422,
-      'SPA_SERVICE_NOT_FOUND',
-      `Spa service '${serviceLookupCode}' not found with a positive catalog price in spa_service_menu_item.`,
-    );
-  }
-
-  // Resolve real active therapist from iam_staff_user if requested; NULL for self-service private thermal bath
-  let resolvedTherapistId: string | null = null;
-  if (params.therapistUserId && SUPERAPP_UUID_RE.test(params.therapistUserId.trim())) {
-    const thRes = await client.query<{ user_id: string }>(
-      `SELECT user_id::text
-         FROM public.iam_staff_user
-        WHERE tenant_id = $1::uuid
-          AND user_id = $2::uuid
-          AND is_active = TRUE
-        LIMIT 1`,
-      [baseline.tenantUuid, params.therapistUserId.trim()],
-    );
-    resolvedTherapistId = thRes.rows[0]?.user_id ?? null;
-  }
-
-  const cabinCode = toShortSuperAppKey(params.bathSuiteId, 24);
-  const cabinUuid = toDeterministicUuid(`cabin:${baseline.tenantUuid}`, cabinCode);
-  const cabinRes = await client.query<{ cabin_id: string }>(
-    `INSERT INTO public.spa_cabin_resource (
-       cabin_id, tenant_id, seller_vkn_id, cabin_code
-     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4)
-     ON CONFLICT (tenant_id, cabin_code) DO UPDATE SET
-       cabin_code = EXCLUDED.cabin_code
-     RETURNING cabin_id::text`,
-    [cabinUuid, baseline.tenantUuid, resolvedFolio.sellerVknId, cabinCode],
-  );
-  const resolvedCabinUuid = cabinRes.rows[0]?.cabin_id ?? baseline.cabinUuid;
-
-  const parsed = parseSlotWindowMinutes(params.slotWindow, 25);
-  const startMinutes = parsed?.startMinutes ?? 600;
-  const endWithTurnaround = parsed?.endWithTurnaroundMinutes ?? 715;
-  const endTreatment = parsed?.endMinutes ?? 690;
-
-  const nowUtc = new Date();
-  const y = nowUtc.getUTCFullYear();
-  const m = nowUtc.getUTCMonth();
-  const d = nowUtc.getUTCDate();
-  const apptStartIso = new Date(Date.UTC(y, m, d, 0, startMinutes)).toISOString();
-  const treatmentEndIso = new Date(Date.UTC(y, m, d, 0, endTreatment)).toISOString();
-  const apptEndIso = new Date(Date.UTC(y, m, d, 0, endWithTurnaround)).toISOString();
-  const spaBookingUuid = toDeterministicUuid(`spa:${baseline.tenantUuid}`, params.bookingId);
-  const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
-
-  await client.query(
-    `INSERT INTO public.spa_appointment_booking (
-       spa_booking_id, tenant_id, therapist_user_id, guest_profile_id, service_id, cabin_id,
-       appointment_start_ts, appointment_end_ts, treatment_range, turnaround_clean_range,
-       requires_thermal_refill, refill_window_range, appointment_date, booking_status
-     ) VALUES (
-       $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid,
-       $7::timestamptz, $8::timestamptz, $9, $10,
-       true, $11, $12::date, 'BOOKED'
-     )`,
-    [
-      spaBookingUuid,
-      baseline.tenantUuid,
-      resolvedTherapistId,
-      resolvedFolio.primaryProfileId,
-      serviceRow.service_id,
-      resolvedCabinUuid,
-      apptStartIso,
-      apptEndIso,
-      `[${apptStartIso},${treatmentEndIso})`,
-      `[${treatmentEndIso},${apptEndIso})`,
-      `[${apptStartIso},${treatmentEndIso})`,
-      businessDate,
-    ],
-  );
-
-  await client.query(
-    `INSERT INTO public.geothermal_refill_slot_token (
-       spa_booking_id, tenant_id, header_pool_code, concurrent_slot_no, refill_window_range
-     ) VALUES ($1::uuid, $2::uuid, 'MAIN_GEOTHERMAL_HEADER', $3, $4)
-     ON CONFLICT (spa_booking_id) DO UPDATE SET
-       concurrent_slot_no = EXCLUDED.concurrent_slot_no`,
-    [
-      spaBookingUuid,
-      baseline.tenantUuid,
-      Math.max(1, params.concurrentSlotNo),
-      `[${apptStartIso},${treatmentEndIso})`,
-    ],
-  );
-
-  const grossDec = new Decimal(serviceRow.sale_price_try).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
-  const kdvRatePct = await resolveStatutoryTaxRateTx(
-    client,
-    baseline.tenantUuid,
-    serviceRow.tax_type_code || 'KDV_ALCOHOL_GENERAL',
-    businessDate,
-    20,
-  );
-  const kdvDivisor = new Decimal(1).plus(new Decimal(kdvRatePct).div(100));
-  const netDec = grossDec.div(kdvDivisor).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
-  const kdvDec = Decimal.max(new Decimal(0), grossDec.minus(netDec)).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
-
-  await insertBalancedFolioDoubleEntryTx(client, baseline, {
-    folioWindowId: resolvedFolio.folioWindowId,
-    sellerVknId: resolvedFolio.sellerVknId,
-    stayId: resolvedFolio.stayId,
-    unitId: resolvedFolio.unitId,
-    businessDate,
-    netAmountTry: netDec.toFixed(2),
-    kdvRatePct,
-    kdvAmountTry: kdvDec.toFixed(2),
-    grossAmountTry: grossDec.toFixed(2),
-    debitLeg: {
-      trxCode: 'THERMAL_BATH_WINDOW2',
-      usaliScheduleCode: 'SCH-AR-GUEST',
-      logoGlAccountCode: '120.01.001',
-      transactionGroup: 'RECEIVABLE',
-      isRevenue: false,
-    },
-    creditLeg: {
-      trxCode: 'THERMAL_SPA_REV',
-      usaliScheduleCode: 'SCH-03-SPA',
-      logoGlAccountCode: '600.03.001',
-      transactionGroup: 'SPA_REVENUE',
-      isRevenue: true,
-    },
-  });
-
-  return {
-    folioWindowId: resolvedFolio.folioWindowId,
-    reservationId: resolvedFolio.reservationId,
-    guestProfileId: resolvedFolio.primaryProfileId,
-    serviceId: serviceRow.service_id,
-    serviceName: serviceRow.service_name_tr,
-    chargedTry: grossDec.toFixed(2),
-    kdvRatePct,
-    therapistUserId: resolvedTherapistId,
-  };
 }
 
 function scryptAsync(
@@ -1643,7 +1440,7 @@ export function renderGuestSuperAppDocumentHtml(options: {
         aria-label="Guest Navigation"
         style={allowOwnerUi ? 'grid-template-columns:repeat(5, minmax(0, 1fr));' : 'grid-template-columns:repeat(4, minmax(0, 1fr));'}
       >
-        <a href="/" class={path === '/' && activeTab === 'ALL' ? 'active' : ''}>
+        <a href={guestHomeHref} class={(path === '/' || path === '/guest') && activeTab === 'ALL' ? 'active' : ''}>
           <span>Stay</span>
         </a>
         <a href="/guest" class={path === '/guest' || activeTab === 'DIGITAL_KEY' ? 'active' : ''}>
@@ -2263,7 +2060,15 @@ export function createGuestOwnerSuperAppServer(
           new CorePmsOperationsRepository(pgDriver).getGuestSuperAppLiveSnapshot(activeTenantId).catch(() => null),
         ]);
         if (pgSuperAppSnap) {
-          (store as unknown as Record<string, unknown>)['livePgSuperAppSnapshot'] = pgSuperAppSnap;
+          // Wave-4 Sprint 01 (W4-1.1): NEVER cache guest card tokens or owner deeds/Aidat/payouts onto shared store!
+          (store as unknown as Record<string, unknown>)['livePgSuperAppSnapshot'] = {
+            spaSlots: pgSuperAppSnap.spaSlots,
+            agendaItems: pgSuperAppSnap.agendaItems,
+            deedContracts: [],
+            aidatAccruals: [],
+            rentalPayouts: [],
+            savedCardTokens: [],
+          };
         }
         if (pgReservations.length > 0) {
           store.mobileCheckIns = pgReservations
@@ -3760,9 +3565,11 @@ export function createGuestOwnerSuperAppServer(
       // 4d. POST /api/superapp/payments/tokenize — Proxy Card Tokenization to pci-tokenization-vault
       if (pathname === '/api/superapp/payments/tokenize' && req.method === 'POST') {
         const body = await parseRequestBody(req);
-        if (!staffAuthValid && (!guestTokenCheck.valid || !guestTokenCheck.subjectId)) {
+        const hasGuestAuth = guestTokenCheck.valid && Boolean(guestTokenCheck.subjectId);
+        const hasOwnerAuth = ownerTokenCheck.valid && Boolean(ownerTokenCheck.subjectId);
+        if (!staffAuthValid && !hasGuestAuth && !hasOwnerAuth) {
           res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: 'GUEST_STAY_TOKEN_REQUIRED' }));
+          res.end(JSON.stringify({ ok: false, error: 'GUEST_OR_OWNER_TOKEN_REQUIRED' }));
           return;
         }
         const pciVaultUrl =
@@ -5156,24 +4963,57 @@ export function createGuestOwnerSuperAppServer(
         }
 
         const rawMethod = String(body.paymentMethod || 'CARD_3DS').trim().toUpperCase();
-        const paymentMethod: AidatPaymentMethod =
-          rawMethod === 'EFT_IBAN' || rawMethod === 'EFT' || rawMethod === 'BANK_TRANSFER'
-            ? 'EFT_IBAN'
-            : rawMethod === 'CASH'
-              ? 'CASH'
-              : 'CARD_3DS';
+        const isEftMethod =
+          rawMethod === 'EFT_IBAN' ||
+          rawMethod === 'EFT_IBAN_REF' ||
+          rawMethod === 'EFT' ||
+          rawMethod === 'BANK_TRANSFER';
+        const isCashMethod = rawMethod === 'CASH';
+        if (isCashMethod && !staffAuthValid) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'STAFF_AUTH_REQUIRED_FOR_CASH_AIDAT',
+              message: 'Cash Aidat settlement requires authenticated staff session.',
+            }),
+          );
+          return;
+        }
+        const paymentMethod: AidatPaymentMethod = isEftMethod
+          ? 'EFT_IBAN'
+          : isCashMethod
+            ? 'CASH'
+            : 'CARD_3DS';
+
+        let paidMoney: Money;
+        try {
+          paidMoney = Money.from(String(rawAmount).trim(), 'TRY');
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'INVALID_PAYMENT_AMOUNT', message: 'Invalid decimal amountTry.' }));
+          return;
+        }
+        if (paidMoney.toKurus() <= 0n) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'INVALID_PAYMENT_AMOUNT', message: 'amountTry must be positive.' }));
+          return;
+        }
 
         const ownerId =
           (!staffAuthValid && ownerTokenCheck.subjectId) ||
           String(body.ownerId || '');
         const contractId = body.contractId ? String(body.contractId) : undefined;
-        const paymentRef = body.paymentRef
-          ? String(body.paymentRef)
-          : body.cardTokenRef
-            ? String(body.cardTokenRef)
-            : body.ibanRef
-              ? String(body.ibanRef)
-              : undefined;
+        const paymentIntentIdParam =
+          typeof body.paymentIntentId === 'string' && SUPERAPP_UUID_RE.test(body.paymentIntentId.trim())
+            ? body.paymentIntentId.trim()
+            : undefined;
+        const paymentTokenRef = String(
+          body.paymentTokenRef ?? body.paymentToken ?? body.cardTokenRef ?? body.paymentRef ?? '',
+        ).trim();
+        const ibanRef = String(
+          body.ibanRef ?? body.ibanReference ?? body.paymentRef ?? body.paymentToken ?? body.referenceNo ?? '',
+        ).trim();
         const paymentDate =
           typeof body.paymentDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.paymentDate)
             ? body.paymentDate
@@ -5193,14 +5033,352 @@ export function createGuestOwnerSuperAppServer(
             return { tenantUuid: baseline.tenantUuid, contract: ownerContracts[0]! };
           });
 
+          let verifiedPaymentRef: string | undefined = isCashMethod ? (ibanRef || paymentTokenRef || 'CASH_DESK') : undefined;
+          let settledIntentId: string | null = null;
+          let vposAuthCode: string | null = null;
+
+          // Wave-4 Sprint 01 (W4-1.2): Enforce verified payment (PCI Vault or verified pay_by_link_intent) / EFT 202 hold!
+          if (isEftMethod) {
+            const verifiedEftIntent = await pgDriver.withTenantTransaction(resolved.tenantUuid, async (client) => {
+              const r = await client.query<{
+                payment_intent_id: string;
+                amount_requested: string;
+                webhook_status: string;
+                bank_rrn_auth_code: string | null;
+              }>(
+                paymentIntentIdParam
+                  ? `SELECT payment_intent_id::text, amount_requested::text, webhook_status, bank_rrn_auth_code
+                       FROM public.pay_by_link_intent
+                      WHERE tenant_id = $1::uuid
+                        AND payment_intent_id = $2::uuid
+                        AND (ts_contract_id = $3::uuid OR owner_profile_id = $4::uuid)
+                        AND webhook_status IN ('VERIFIED', 'BANK_CONFIRMED', 'AUTHORIZED', 'CAPTURED')
+                        AND bank_rrn_auth_code IS NOT NULL
+                      LIMIT 1`
+                  : `SELECT payment_intent_id::text, amount_requested::text, webhook_status, bank_rrn_auth_code
+                       FROM public.pay_by_link_intent
+                      WHERE tenant_id = $1::uuid
+                        AND (ts_contract_id = $2::uuid OR owner_profile_id = $3::uuid)
+                        AND payment_method = 'EFT_IBAN_REF'
+                        AND payment_token_ref = $4
+                        AND webhook_status IN ('VERIFIED', 'BANK_CONFIRMED', 'AUTHORIZED', 'CAPTURED')
+                        AND bank_rrn_auth_code IS NOT NULL
+                      ORDER BY updated_at DESC
+                      LIMIT 1`,
+                paymentIntentIdParam
+                  ? [
+                      resolved.tenantUuid,
+                      paymentIntentIdParam,
+                      resolved.contract.tsContractId,
+                      resolved.contract.buyerProfileId,
+                    ]
+                  : [
+                      resolved.tenantUuid,
+                      resolved.contract.tsContractId,
+                      resolved.contract.buyerProfileId,
+                      ibanRef.slice(0, 128),
+                    ],
+              );
+              return r.rows[0] ?? null;
+            });
+
+            if (
+              verifiedEftIntent &&
+              verifiedEftIntent.bank_rrn_auth_code &&
+              Money.from(verifiedEftIntent.amount_requested, 'TRY').toKurus() >= paidMoney.toKurus()
+            ) {
+              settledIntentId = verifiedEftIntent.payment_intent_id;
+              verifiedPaymentRef = verifiedEftIntent.bank_rrn_auth_code;
+            } else {
+              const pendingIntentId = await pgDriver.withTenantTransaction(resolved.tenantUuid, async (client) => {
+                const newId = randomUUID();
+                const refKey = (ibanRef || `EFT-${Date.now()}`).slice(0, 48).toUpperCase();
+                const idempKey = `AIDAT_EFT_PENDING:${resolved.contract.tsContractId}:${refKey}:${paidMoney.amount.toFixed(2)}`;
+                const ins = await client.query<{ payment_intent_id: string }>(
+                  `INSERT INTO public.pay_by_link_intent (
+                     payment_intent_id, tenant_id, reservation_id, ts_contract_id, owner_profile_id,
+                     hold_generation_token, amount_requested, currency_code, installment_count,
+                     vpos_gateway_code, webhook_status, expires_at, payment_method, intent_type,
+                     payment_token_ref, idempotency_key
+                   ) VALUES (
+                     $1::uuid, $2::uuid, NULL, $3::uuid, $4::uuid,
+                     $5::uuid, $6::numeric(18,2), 'TRY', 1,
+                     'EFT_FAST_IBAN', 'PENDING_VERIFICATION', NOW() + INTERVAL '72 hours', 'EFT_IBAN_REF', 'EFT_IBAN',
+                     $7, $8
+                   )
+                   ON CONFLICT (tenant_id, idempotency_key) WHERE idempotency_key IS NOT NULL
+                   DO UPDATE SET updated_at = NOW()
+                   RETURNING payment_intent_id::text`,
+                  [
+                    newId,
+                    resolved.tenantUuid,
+                    resolved.contract.tsContractId,
+                    resolved.contract.buyerProfileId,
+                    randomUUID(),
+                    paidMoney.amount.toFixed(2),
+                    (ibanRef || 'EFT-UNSPECIFIED').slice(0, 128),
+                    idempKey,
+                  ],
+                );
+                return ins.rows[0]!.payment_intent_id;
+              });
+
+              const ticketRepo = new ServiceTicketRepository(pgDriver);
+              const financeTicket = await ticketRepo.createTicket(
+                {
+                  tenantId: resolved.tenantUuid,
+                  actorUserUuid: resolved.contract.buyerProfileId,
+                  actorRoleCode: 'OWNER',
+                  actorKind: 'GUEST',
+                  departmentNo: 18,
+                  privilegeTier: 0,
+                },
+                {
+                  inboundChannel: 'GUEST_SUPERAPP',
+                  categoryCode: 'BILLING_FINANCE_DISPUTE',
+                  subcategoryCode: 'EFT_AIDAT_VERIFICATION',
+                  priorityCode: 'HIGH',
+                  subject: `Aidat EFT/IBAN Bank Verification Required — ${resolved.contract.contractNo} (${paidMoney.amount.toFixed(2)} TRY)`,
+                  descriptionText: `Owner submitted unverified EFT/IBAN reference "${ibanRef || 'UNSPECIFIED'}" for Aidat payment (${paidMoney.amount.toFixed(2)} TRY) on contract ${resolved.contract.contractNo}. Payment Intent ${pendingIntentId} is PENDING_VERIFICATION. Aidat debt remains open until Finance verifies bank receipt.`,
+                  targetDepartmentNo: 2,
+                  visibilityScope: 'DEPARTMENT_ALL',
+                  isGuestVisible: true,
+                  unitId: resolved.contract.unitId,
+                  profileId: resolved.contract.buyerProfileId,
+                  clientIdempotencyKey: `AIDAT_EFT_VERIFY_TKT:${pendingIntentId}`,
+                },
+              );
+
+              res.writeHead(202, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  status: 'PENDING_BANK_VERIFICATION',
+                  settled: false,
+                  tsContractId: resolved.contract.tsContractId,
+                  contractNo: resolved.contract.contractNo,
+                  paymentIntentId: pendingIntentId,
+                  webhookStatus: 'PENDING_VERIFICATION',
+                  financeTicketId: financeTicket.ticket_id,
+                  financeTicketNo: financeTicket.ticket_no,
+                  amountTry: paidMoney.amount.toFixed(2),
+                  message:
+                    'EFT/IBAN Aidat reference recorded and queued for Finance bank verification. Aidat balance remains open until verified.',
+                }),
+              );
+              return;
+            }
+          } else if (!isCashMethod) {
+            // Card-based Aidat payment (CARD_3DS | SAVED_VCC_TOKEN | etc.)
+            let verifiedCardIntent: {
+              payment_intent_id: string;
+              amount_requested: string;
+              bank_rrn_auth_code: string | null;
+            } | null = null;
+            if (paymentIntentIdParam) {
+              verifiedCardIntent = await pgDriver.withTenantTransaction(resolved.tenantUuid, async (client) => {
+                const r = await client.query<{
+                  payment_intent_id: string;
+                  amount_requested: string;
+                  bank_rrn_auth_code: string | null;
+                }>(
+                  `SELECT payment_intent_id::text, amount_requested::text, bank_rrn_auth_code
+                     FROM public.pay_by_link_intent
+                    WHERE tenant_id = $1::uuid
+                      AND payment_intent_id = $2::uuid
+                      AND (ts_contract_id = $3::uuid OR owner_profile_id = $4::uuid)
+                      AND webhook_status IN ('AUTHORIZED', 'VERIFIED', 'BANK_CONFIRMED', 'CAPTURED', 'PAID')
+                      AND bank_rrn_auth_code IS NOT NULL
+                    LIMIT 1`,
+                  [
+                    resolved.tenantUuid,
+                    paymentIntentIdParam,
+                    resolved.contract.tsContractId,
+                    resolved.contract.buyerProfileId,
+                  ],
+                );
+                return r.rows[0] ?? null;
+              });
+            }
+
+            if (
+              verifiedCardIntent &&
+              verifiedCardIntent.bank_rrn_auth_code &&
+              Money.from(verifiedCardIntent.amount_requested, 'TRY').toKurus() >= paidMoney.toKurus()
+            ) {
+              settledIntentId = verifiedCardIntent.payment_intent_id;
+              vposAuthCode = verifiedCardIntent.bank_rrn_auth_code;
+              verifiedPaymentRef = verifiedCardIntent.bank_rrn_auth_code;
+            } else {
+              if (
+                !paymentTokenRef ||
+                paymentTokenRef.toUpperCase() === 'INVALID' ||
+                !/^(tok_|3ds_)[A-Za-z0-9_-]{6,}$/i.test(paymentTokenRef)
+              ) {
+                res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: 'INVALID_PAYMENT_TOKEN',
+                    message: 'Verified PCI vault token (tok_...) or 3DS reference is required for card Aidat payment.',
+                  }),
+                );
+                return;
+              }
+
+              // Verify SAVED_VCC_TOKEN ownership (and block foreign tokens owned by another user)
+              const tokenOwnership = await pgDriver.withTenantTransaction(resolved.tenantUuid, async (client) => {
+                const r = await client.query<{ owned_by_subject: boolean }>(
+                  `SELECT (
+                     p.owner_profile_id = $3::uuid
+                     OR p.ts_contract_id = $4::uuid
+                     OR rm.primary_profile_id = $3::uuid
+                   ) AS owned_by_subject
+                     FROM public.pay_by_link_intent p
+                     LEFT JOIN public.reservation_master rm
+                       ON rm.reservation_id = p.reservation_id AND rm.tenant_id = p.tenant_id
+                    WHERE p.tenant_id = $1::uuid
+                      AND p.payment_token_ref = $2`,
+                  [
+                    resolved.tenantUuid,
+                    paymentTokenRef,
+                    resolved.contract.buyerProfileId,
+                    resolved.contract.tsContractId,
+                  ],
+                );
+                const anyOwned = r.rows.some((row) => row.owned_by_subject === true);
+                const anyForeign = r.rows.some((row) => row.owned_by_subject !== true);
+                return { count: r.rows.length, anyOwned, anyForeign };
+              });
+              if (
+                (rawMethod === 'SAVED_VCC_TOKEN' && !tokenOwnership.anyOwned) ||
+                (tokenOwnership.count > 0 && !tokenOwnership.anyOwned && tokenOwnership.anyForeign)
+              ) {
+                res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: 'PAYMENT_TOKEN_OWNERSHIP_MISMATCH',
+                    message: 'Saved payment token does not belong to the authenticated owner.',
+                  }),
+                );
+                return;
+              }
+
+              const pciVaultUrl =
+                options?.hardwareDaemons?.pciVaultUrl ?? process.env['PANOPTESH_PCI_VAULT_URL'];
+              const pciServiceToken =
+                options?.hardwareDaemons?.pciServiceToken ??
+                process.env['PANOPTESH_PCI_SERVICE_TOKEN'] ??
+                '';
+
+              let vaultAuthResult:
+                | { success: boolean; vposAuthCode?: string; error?: string }
+                | null = null;
+              if (pciVaultUrl) {
+                try {
+                  const chargeRes = await fetch(
+                    `${pciVaultUrl.replace(/\/+$/, '')}/api/pci/authorize-and-charge`,
+                    {
+                      method: 'POST',
+                      headers: {
+                        'content-type': 'application/json',
+                        'x-pci-service-token': pciServiceToken,
+                      },
+                      body: JSON.stringify({
+                        token: paymentTokenRef,
+                        amount: paidMoney.amount.toFixed(2),
+                        currency: 'TRY',
+                        merchantTransactionRef: `AIDAT-${resolved.contract.contractNo}`,
+                      }),
+                    },
+                  );
+                  const parsedVault = (await chargeRes.json().catch(() => null)) as
+                    | { success?: boolean; vposAuthCode?: string; error?: string }
+                    | null;
+                  if (chargeRes.status === 200 && parsedVault?.success === true && parsedVault.vposAuthCode) {
+                    vaultAuthResult = { success: true, vposAuthCode: parsedVault.vposAuthCode };
+                  } else {
+                    vaultAuthResult = {
+                      success: false,
+                      error: parsedVault?.error ?? `PCI_VAULT_HTTP_${chargeRes.status}`,
+                    };
+                  }
+                } catch (err: unknown) {
+                  vaultAuthResult = {
+                    success: false,
+                    error: err instanceof Error ? err.message : 'PCI_VAULT_UNREACHABLE',
+                  };
+                }
+              }
+
+              if (!pciVaultUrl || !vaultAuthResult?.success || !vaultAuthResult.vposAuthCode) {
+                res.writeHead(402, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: 'PAYMENT_DECLINED',
+                    reason: !pciVaultUrl
+                      ? 'PCI_VAULT_NOT_CONFIGURED'
+                      : (vaultAuthResult?.error ?? 'VPOS_AUTHORIZATION_DECLINED'),
+                    amountTry: paidMoney.amount.toFixed(2),
+                  }),
+                );
+                return;
+              }
+
+              vposAuthCode = vaultAuthResult.vposAuthCode;
+              verifiedPaymentRef = vaultAuthResult.vposAuthCode;
+
+              // Persist captured owner payment intent so token is bound to this owner in PG
+              await pgDriver.withTenantTransaction(resolved.tenantUuid, async (client) => {
+                await client.query(
+                  `INSERT INTO public.pay_by_link_intent (
+                     payment_intent_id, tenant_id, reservation_id, ts_contract_id, owner_profile_id,
+                     hold_generation_token, amount_requested, currency_code, installment_count,
+                     vpos_gateway_code, webhook_status, bank_rrn_auth_code, expires_at,
+                     payment_method, intent_type, payment_token_ref, captured_at
+                   ) VALUES (
+                     $1::uuid, $2::uuid, NULL, $3::uuid, $4::uuid,
+                     $5::uuid, $6::numeric(18,2), 'TRY', 1,
+                     'PCI_VAULT_VPOS', 'CAPTURED', $7, NOW() + INTERVAL '24 hours',
+                     $8, '3DS_PAYMENT', $9, NOW()
+                   )`,
+                  [
+                    randomUUID(),
+                    resolved.tenantUuid,
+                    resolved.contract.tsContractId,
+                    resolved.contract.buyerProfileId,
+                    randomUUID(),
+                    paidMoney.amount.toFixed(2),
+                    vposAuthCode,
+                    rawMethod === 'SAVED_VCC_TOKEN' ? 'SAVED_VCC_TOKEN' : '3DS_CREDIT_CARD',
+                    paymentTokenRef.slice(0, 128),
+                  ],
+                );
+              });
+            }
+          }
+
           const tsHoaRepo = new TimeshareHoaRepository(pgDriver);
           const result = await tsHoaRepo.postAidatPartialPaymentFifo(resolved.tenantUuid, {
             tsContractId: resolved.contract.tsContractId,
-            paidAmountTry: String(rawAmount),
+            paidAmountTry: paidMoney.amount.toFixed(2),
             paymentMethod,
             ...(paymentDate ? { paymentDate } : {}),
-            ...(paymentRef ? { paymentRef } : {}),
+            ...(verifiedPaymentRef ? { paymentRef: verifiedPaymentRef } : {}),
           });
+
+          if (settledIntentId) {
+            await pgDriver.withTenantTransaction(resolved.tenantUuid, async (client) => {
+              await client.query(
+                `UPDATE public.pay_by_link_intent
+                    SET webhook_status = 'SETTLED', captured_at = COALESCE(captured_at, NOW()), updated_at = NOW()
+                  WHERE tenant_id = $1::uuid AND payment_intent_id = $2::uuid`,
+                [resolved.tenantUuid, settledIntentId],
+              );
+            });
+          }
 
           store.revision += 1;
           res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -5208,6 +5386,7 @@ export function createGuestOwnerSuperAppServer(
             JSON.stringify({
               ok: true,
               ...result,
+              ...(vposAuthCode ? { vposAuthCode } : {}),
               revision: store.revision,
             }),
           );
@@ -6793,6 +6972,39 @@ export function createGuestOwnerSuperAppServer(
               return;
             }
 
+            // Wave-4 Sprint 01 (W4-1.1): Verify SAVED_VCC_TOKEN ownership in PG before charging PCI Vault!
+            const tokenOwnershipCheck = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+              const r = await client.query<{ owned_by_subject: boolean }>(
+                `SELECT (
+                   p.reservation_id = $3::uuid
+                   OR ($4::uuid IS NOT NULL AND rm.primary_profile_id = $4::uuid)
+                 ) AS owned_by_subject
+                   FROM public.pay_by_link_intent p
+                   LEFT JOIN public.reservation_master rm
+                     ON rm.reservation_id = p.reservation_id AND rm.tenant_id = p.tenant_id
+                  WHERE p.tenant_id = $1::uuid
+                    AND p.payment_token_ref = $2`,
+                [tenantUuid, paymentToken, resolvedRes.reservationId, resolvedRes.primaryProfileId],
+              );
+              const anyOwned = r.rows.some((row) => row.owned_by_subject === true);
+              const anyForeign = r.rows.some((row) => row.owned_by_subject !== true);
+              return { count: r.rows.length, anyOwned, anyForeign };
+            });
+            if (
+              (paymentMethod === 'SAVED_VCC_TOKEN' && !tokenOwnershipCheck.anyOwned) ||
+              (tokenOwnershipCheck.count > 0 && !tokenOwnershipCheck.anyOwned && tokenOwnershipCheck.anyForeign)
+            ) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'PAYMENT_TOKEN_OWNERSHIP_MISMATCH',
+                  message: 'Submitted payment token does not belong to the authenticated guest reservation or profile.',
+                }),
+              );
+              return;
+            }
+
             const pciVaultUrl =
               options?.hardwareDaemons?.pciVaultUrl ?? process.env['PANOPTESH_PCI_VAULT_URL'];
             const pciServiceToken =
@@ -8114,6 +8326,23 @@ export function createGuestOwnerSuperAppServer(
 
         let authenticatedSubjectId: string | undefined;
         let authenticatedDisplayName: string | undefined;
+        // Wave-4 Sprint 01 (W4-1.1): Never inherit shared store's livePgSuperAppSnapshot for guest/owner tokens or financials;
+        // load strictly subject-scoped snapshot per authenticated guest or owner onto scopedStore only!
+        const sharedCatalogSnap = (store as unknown as Record<string, unknown>)['livePgSuperAppSnapshot'] as
+          | {
+              spaSlots?: readonly unknown[];
+              agendaItems?: readonly unknown[];
+            }
+          | undefined;
+        (scopedStore as unknown as Record<string, unknown>)['livePgSuperAppSnapshot'] = {
+          spaSlots: sharedCatalogSnap?.spaSlots ?? [],
+          agendaItems: sharedCatalogSnap?.agendaItems ?? [],
+          deedContracts: [],
+          aidatAccruals: [],
+          rentalPayouts: [],
+          savedCardTokens: [],
+        };
+
         if (sessionRole === 'guest' && guestTokenCheck.subjectId) {
           authenticatedSubjectId = guestTokenCheck.subjectId;
           if (pgDriver) {
@@ -8142,6 +8371,15 @@ export function createGuestOwnerSuperAppServer(
                     status: derivedStatus,
                   },
                 ];
+                const guestPgSnap = await new CorePmsOperationsRepository(pgDriver)
+                  .getGuestSuperAppLiveSnapshot(tenantId, {
+                    reservationId: livePg.reservation.reservationId,
+                    guestProfileId: livePg.reservation.primaryProfileId,
+                  })
+                  .catch(() => null);
+                if (guestPgSnap) {
+                  (scopedStore as unknown as Record<string, unknown>)['livePgSuperAppSnapshot'] = guestPgSnap;
+                }
               }
             } catch {
               // Fall back to in-memory store check-in match
@@ -8156,11 +8394,44 @@ export function createGuestOwnerSuperAppServer(
           if (pgDriver) {
             try {
               await ensureOwnerCredentialSchemaAsync(pgDriver);
-              const oRes = await pgDriver.query<{ full_name: string }>(
-                `SELECT full_name FROM panoptesh_iam.owner_credential WHERE owner_id = $1 AND tenant_id = $2 LIMIT 1`,
+              let resolvedOwnerProfileId: string | null = SUPERAPP_UUID_RE.test(ownerTokenCheck.subjectId)
+                ? ownerTokenCheck.subjectId
+                : null;
+              const oRes = await pgDriver.query<{ full_name: string; profile_id: string | null }>(
+                `SELECT full_name, profile_id::text
+                   FROM panoptesh_iam.owner_credential
+                  WHERE owner_id = $1 AND tenant_id = $2
+                  LIMIT 1`,
                 [ownerTokenCheck.subjectId, tenantId],
               );
               if (oRes.rows[0]?.full_name) authenticatedDisplayName = oRes.rows[0].full_name;
+              if (oRes.rows[0]?.profile_id) resolvedOwnerProfileId = oRes.rows[0].profile_id;
+
+              if (resolvedOwnerProfileId) {
+                const ownerPgSnap = await new CorePmsOperationsRepository(pgDriver)
+                  .getGuestSuperAppLiveSnapshot(tenantId, { ownerProfileId: resolvedOwnerProfileId })
+                  .catch(() => null);
+                if (ownerPgSnap) {
+                  (scopedStore as unknown as Record<string, unknown>)['livePgSuperAppSnapshot'] = ownerPgSnap;
+                  // Hydrate scopedStore.ownerTapuDeeds from the owner's real timeshare_deed_contract rows
+                  const hydratedDeeds: LiveOwnerTapuDeedRecord[] = ownerPgSnap.deedContracts.map((d) => ({
+                    deedId: d.contract_no || d.ts_contract_id,
+                    ownerId: ownerTokenCheck.subjectId!,
+                    unitNumber: d.unit_number || d.unit_id || 'VILLA',
+                    annualPeriodNumber: d.annual_period_no,
+                    periodDurationDays: d.period_nights,
+                    unitShare: `${d.tapu_unit_share_num}/${d.tapu_unit_share_den}`,
+                    arsaPayi: `${d.tapu_unit_share_num}/${d.tapu_unit_share_den}`,
+                    rciSpacebankStatus: 'OWNED_ACTIVE',
+                    ...(d.signed_at ? { registeredAtIso: d.signed_at } : {}),
+                  }));
+                  const existingDeedIds = new Set(scopedStore.ownerTapuDeeds.map((d) => d.deedId));
+                  scopedStore.ownerTapuDeeds = [
+                    ...scopedStore.ownerTapuDeeds,
+                    ...hydratedDeeds.filter((d) => !existingDeedIds.has(d.deedId)),
+                  ];
+                }
+              }
             } catch {
               // Ignore lookup error
             }
