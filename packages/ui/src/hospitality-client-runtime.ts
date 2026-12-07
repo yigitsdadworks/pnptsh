@@ -3945,16 +3945,32 @@ export function getHospitalityInteractiveClientScript(
         modifiers: activeModifiers
       }).then(function(res) {
         var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          toast('Add Item Failed', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
+          return;
+        }
         var returnedCheck = rData.check || null;
         if (returnedCheck && returnedCheck.totalTryFormatted) {
           var totalEl = document.querySelector('[data-testid="pos-check-total"]');
           if (totalEl) totalEl.textContent = returnedCheck.totalTryFormatted;
         }
+        if (returnedCheck && returnedCheck.subtotalTryFormatted) {
+          var subEl = document.querySelector('[data-testid="pos-check-subtotal"]');
+          if (subEl) subEl.textContent = returnedCheck.subtotalTryFormatted;
+        }
+        if (returnedCheck && returnedCheck.vatTryFormatted) {
+          var vatEl = document.querySelector('[data-testid="pos-check-vat"]');
+          if (vatEl) vatEl.textContent = returnedCheck.vatTryFormatted;
+        }
         var newCheckId = (returnedCheck && returnedCheck.checkId) ? String(returnedCheck.checkId) : '';
         var activeTableCode = (returnedCheck && returnedCheck.tableCode) || posAddBtn.getAttribute('data-table-code') || pds.tableCode || '';
+        var lastItem = (returnedCheck && Array.isArray(returnedCheck.items) && returnedCheck.items.length > 0)
+          ? returnedCheck.items[returnedCheck.items.length - 1]
+          : null;
         if (newCheckId) {
           var syncSelectors = [
             '[data-action="pos-add-item"]',
+            '[data-action="pos-apply-discount"]',
             '[data-action="pos-fire-course"]',
             '[data-action="pos-settle-check"]',
             '[data-action="pos-split-check"]',
@@ -3965,6 +3981,7 @@ export function getHospitalityInteractiveClientScript(
             '[data-testid="pos-transfer-table-btn"]',
             '[data-testid="pos-merge-tables-btn"]',
             '[data-testid="pos-manager-void-btn"]',
+            '[data-testid="pos-apply-discount-btn"]',
             '[data-testid="nfc-charge-folio-btn"]',
             '[data-testid="pos-print-fiscal-btn"]',
             '[data-testid="simulate-wristband-tap-btn"]',
@@ -3999,9 +4016,67 @@ export function getHospitalityInteractiveClientScript(
             pdfBtn.setAttribute('href', '/api/pos/adisyon-pdf?checkId=' + encodeURIComponent(newCheckId));
           }
         }
-        var lastItem = (returnedCheck && Array.isArray(returnedCheck.items) && returnedCheck.items.length > 0)
-          ? returnedCheck.items[returnedCheck.items.length - 1]
-          : null;
+        if (lastItem && lastItem.lineId) {
+          var returnedLineId = String(lastItem.lineId);
+          var returnedQty = Number(lastItem.quantity || 1);
+          var returnedGross = String(lastItem.grossTry || lastItem.unitPriceTry || unitPriceTry);
+          var returnedKdv = Number(lastItem.kdvPercent || 10);
+          var returnedSeat = Number(lastItem.seatNumber || seatNumberVal || 1);
+          var returnedName = String(lastItem.name || itemName);
+          var returnedCode = String(lastItem.code || pds.itemCode || '');
+          var voidTargetInput = document.querySelector('[data-testid="pos-void-target-line-id"]');
+          if (voidTargetInput) voidTargetInput.value = returnedLineId;
+          var mgrVoidBtn = document.querySelector('[data-testid="pos-manager-void-btn"]');
+          if (mgrVoidBtn) {
+            mgrVoidBtn.setAttribute('data-line-id', returnedLineId);
+            if (newCheckId) mgrVoidBtn.setAttribute('data-check-id', newCheckId);
+          }
+          var linesListEl = document.querySelector('.check-lines-list');
+          if (linesListEl) {
+            var emptyPlaceholder = linesListEl.querySelector('[data-pos-empty-placeholder]');
+            if (emptyPlaceholder && emptyPlaceholder.parentNode) {
+              emptyPlaceholder.parentNode.removeChild(emptyPlaceholder);
+            } else if (linesListEl.children.length === 1 && (linesListEl.textContent || '').indexOf('Check is empty') !== -1) {
+              linesListEl.innerHTML = '';
+            }
+            var existingLineRow = linesListEl.querySelector('[data-testid="check-line-' + returnedLineId + '"]');
+            if (existingLineRow) {
+              var qtyBadge = existingLineRow.querySelector('[data-pos-line-qty]');
+              if (qtyBadge) qtyBadge.textContent = returnedQty + '×';
+              var priceMeta = existingLineRow.querySelector('.neon-pos-line-meta');
+              if (priceMeta) priceMeta.textContent = returnedGross + ' TRY';
+              var lineVoidBtn = existingLineRow.querySelector('[data-action="pos-void-or-comp-item"]');
+              if (lineVoidBtn) {
+                lineVoidBtn.setAttribute('data-line-id', returnedLineId);
+                lineVoidBtn.setAttribute('data-amount-try', returnedGross);
+                if (newCheckId) lineVoidBtn.setAttribute('data-check-id', newCheckId);
+              }
+            } else {
+              var rowWrapper = document.createElement('div');
+              rowWrapper.className = 'neon-pos-line-item';
+              rowWrapper.setAttribute('data-testid', 'pos-check-line-' + linesListEl.querySelectorAll('.neon-pos-line-item').length);
+              rowWrapper.innerHTML =
+                '<div data-testid="check-line-' + returnedLineId + '" style="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-width:0;">' +
+                  '<div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">' +
+                    '<input type="checkbox" data-testid="pos-split-item-checkbox-' + returnedLineId + '" data-split-line-id="' + returnedLineId + '" title="Select line for BY_ITEM split" />' +
+                    '<span data-pos-line-qty class="font-mono" style="flex-shrink:0;font-size:12px;font-weight:600;padding:2px 7px;border-radius:4px;background:var(--accent-primary-bg);color:var(--accent-primary);">' + returnedQty + '×</span>' +
+                    '<div style="min-width:0;flex:1;">' +
+                      '<div class="neon-pos-line-title">' + returnedName.replace(/</g, '&lt;') + '</div>' +
+                      '<div style="font-size:11px;color:var(--text-muted);display:flex;flex-wrap:wrap;align-items:center;gap:4px;">' +
+                        '<span>VAT ' + returnedKdv + '%</span>' +
+                        '<span data-testid="pos-line-seat-' + returnedLineId + '" class="font-mono">· Seat ' + returnedSeat + '</span>' +
+                      '</div>' +
+                    '</div>' +
+                  '</div>' +
+                  '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">' +
+                    '<div class="neon-pos-line-meta">' + returnedGross + ' TRY</div>' +
+                    '<button type="button" data-testid="pos-void-line-btn-' + returnedLineId + '" data-action="pos-void-or-comp-item" data-check-id="' + newCheckId + '" data-line-id="' + returnedLineId + '" data-item-code="' + returnedCode + '" data-item-name="' + returnedName.replace(/"/g, '&quot;') + '" data-amount-try="' + returnedGross + '" class="neon-row-btn" style="font-size:11px;padding:2px 7px;color:var(--status-danger);">Void</button>' +
+                  '</div>' +
+                '</div>';
+              linesListEl.appendChild(rowWrapper);
+            }
+          }
+        }
         var displayPriceTry = (lastItem && lastItem.unitPriceTry) || unitPriceTry;
         toast('Item Added to Check', itemName + ' (' + displayPriceTry + ' TRY · Seat ' + seatNumberVal + ') added to active table check.', 'success');
       });
@@ -4011,10 +4086,88 @@ export function getHospitalityInteractiveClientScript(
     var posWristbandSimBtn = target.closest('[data-action="pos-simulate-wristband-tap"]');
     if (posWristbandSimBtn) {
       ev.preventDefault();
-      var wbId = posWristbandSimBtn.getAttribute('data-wristband-id') || 'NFC-EV3-9981-TEST';
-      var uidBadge = document.querySelector('[data-testid="nfc-wristband-uid"]');
-      if (uidBadge) uidBadge.textContent = wbId;
-      toast('MIFARE DESFire EV3 Wristband Detected', 'NFC UID ' + wbId + ' verified for room folio settlement.', 'info');
+      var wbInputEl = document.getElementById('pos-nfc-room-input');
+      var wbInputVal = (wbInputEl && typeof wbInputEl.value === 'string') ? wbInputEl.value.trim() : '';
+      var wbAttr = posWristbandSimBtn.getAttribute('data-wristband-id') || '';
+      var wbId = /^(NFC|WB|MF|04)/i.test(wbInputVal) ? wbInputVal : (wbAttr || wbInputVal);
+      if (!wbId) {
+        toast('Wristband UID Required', 'Enter or tap a MIFARE NFC wristband UID to resolve the guest room.', 'error');
+        return;
+      }
+      postJson('/api/pos/resolve-wristband', {
+        wristbandUid: wbId
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          toast(
+            'Wristband Lookup Failed',
+            (rData && (rData.message || rData.error)) || ('Wristband ' + wbId + ' is unassigned or checked out (HTTP ' + ((res && res.status) || 404) + ').'),
+            'error'
+          );
+          return;
+        }
+        var resolvedRoom = String(rData.roomNumber || '');
+        var resolvedGuest = String(rData.guestName || 'In-House Guest');
+        var resolvedUid = String(rData.wristbandUid || wbId);
+        var uidBadge = document.querySelector('[data-testid="nfc-wristband-uid"]');
+        if (uidBadge) uidBadge.textContent = resolvedUid;
+        if (wbInputEl && resolvedRoom) {
+          wbInputEl.value = resolvedRoom;
+        }
+        var chargeBtn = document.querySelector('[data-testid="nfc-charge-folio-btn"]');
+        if (chargeBtn) {
+          if (resolvedRoom) chargeBtn.setAttribute('data-room-number', resolvedRoom);
+          chargeBtn.setAttribute('data-wristband-id', resolvedUid);
+        }
+        var guestInfoEl = document.querySelector('[data-testid="nfc-wristband-guest-info"]');
+        if (guestInfoEl) {
+          guestInfoEl.textContent =
+            'Room ' + resolvedRoom + ' · ' + resolvedGuest +
+            (rData.vipTier ? ' (' + rData.vipTier + ')' : '') +
+            (rData.dailySpendCapTry ? ' · Limit ' + rData.dailySpendCapTry + ' TRY' : '');
+        }
+        toast(
+          'MIFARE Wristband Resolved',
+          'Room ' + resolvedRoom + ' (' + resolvedGuest + (rData.pnrCode ? ' · ' + rData.pnrCode : '') + ') bound to Room Folio charge target.',
+          'success'
+        );
+      });
+      return;
+    }
+
+    var posDiscountBtn = target.closest('[data-action="pos-apply-discount"], [data-testid="pos-apply-discount-btn"]');
+    if (posDiscountBtn) {
+      ev.preventDefault();
+      var dds = posDiscountBtn.dataset || {};
+      var discTypeEl = document.querySelector('[data-testid="pos-discount-type-select"]');
+      var discValEl = document.querySelector('[data-testid="pos-discount-value-input"]');
+      var discReasonEl = document.querySelector('[data-testid="pos-discount-reason-input"]');
+      var discPinEl = document.querySelector('[data-testid="pos-manager-pin-input"]');
+      var discTypeVal = (discTypeEl && discTypeEl.value) ? String(discTypeEl.value) : (dds.discountType || 'PERCENT');
+      var discAmountVal = (discValEl && discValEl.value) ? String(discValEl.value).trim() : (dds.discountValue || '');
+      var discReasonVal = (discReasonEl && discReasonEl.value) ? String(discReasonEl.value).trim() : (dds.reason || 'GUEST_RECOVERY');
+      var discPinVal = (discPinEl && discPinEl.value) ? String(discPinEl.value).trim() : '';
+      postJson('/api/pos/apply-discount', {
+        checkId: posDiscountBtn.getAttribute('data-check-id') || dds.checkId || '',
+        lineId: posDiscountBtn.getAttribute('data-line-id') || dds.lineId || undefined,
+        discountType: discTypeVal,
+        discountValue: discAmountVal,
+        reason: discReasonVal,
+        managerPin: discPinVal
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          toast('Discount Rejected', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 422)), 'error');
+          return;
+        }
+        var totalEl = document.querySelector('[data-testid="pos-check-total"]');
+        if (totalEl && rData.newTotalTry) totalEl.textContent = rData.newTotalTry + ' TRY';
+        var subEl = document.querySelector('[data-testid="pos-check-subtotal"]');
+        if (subEl && rData.newNetTry) subEl.textContent = rData.newNetTry + ' TRY';
+        var vatEl = document.querySelector('[data-testid="pos-check-vat"]');
+        if (vatEl && rData.newVatTry) vatEl.textContent = rData.newVatTry + ' TRY';
+        toast('Discount Applied', '-' + rData.discountAmountTry + ' TRY (' + discTypeVal + ') applied. New Total: ' + rData.newTotalTry + ' TRY.', 'success');
+      });
       return;
     }
 
@@ -4078,13 +4231,52 @@ export function getHospitalityInteractiveClientScript(
       return;
     }
 
+    var kdsStageBtn = target.closest('[data-action="kds-stage-ticket"]');
+    if (kdsStageBtn) {
+      ev.preventDefault();
+      var sKds = kdsStageBtn.dataset || {};
+      var nextStageVal = (sKds.nextStatus || sKds.status || 'IN_PREP').toUpperCase();
+      var stageTicketId = sKds.ticketId || '';
+      postJson('/api/kds/bump-ticket', {
+        ticketId: stageTicketId,
+        nextStatus: nextStageVal,
+        station: sKds.station || undefined
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          toast('KDS Stage Update Failed', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
+          return;
+        }
+        var cardEl = document.querySelector('[data-testid="kds-ticket-' + stageTicketId + '"]');
+        if (cardEl) {
+          var statusSpan = cardEl.querySelector('[data-testid="kds-ticket-status-' + stageTicketId + '"]');
+          if (statusSpan) {
+            statusSpan.textContent =
+              nextStageVal === 'IN_PREP' ? 'Status: In Prep' :
+              nextStageVal === 'READY' ? 'Status: Ready' :
+              nextStageVal === 'SERVED' ? 'Status: Delivered' : ('Status: ' + nextStageVal);
+          }
+          var pacingSpan = cardEl.querySelector('[data-testid="kds-ticket-pacing-' + stageTicketId + '"]');
+          if (pacingSpan) {
+            pacingSpan.textContent =
+              nextStageVal === 'IN_PREP' ? 'IN PREP' :
+              nextStageVal === 'READY' ? 'READY' :
+              nextStageVal === 'SERVED' ? 'SERVED' : nextStageVal;
+          }
+        }
+        toast('KDS Stage Updated', stageTicketId + ' transitioned to ' + nextStageVal + '.', 'success');
+      });
+      return;
+    }
+
     var kdsBumpBtn = target.closest('[data-action="kds-bump-ticket"]');
     if (kdsBumpBtn) {
       ev.preventDefault();
       var kds = kdsBumpBtn.dataset || {};
       postJson('/api/kds/bump-ticket', {
         ticketId: kds.ticketId || '',
-        station: kds.station || 'KDS-HOT-LINE'
+        nextStatus: kds.nextStatus || 'SERVED',
+        station: kds.station || undefined
       }).then(function(res) {
         var rData = (res && res.data) || {};
         if (!res || !res.ok || rData.ok === false) {

@@ -45,6 +45,7 @@ import * as KernelNamespace from '@panoptesh/kernel';
 import {
   Decimal,
   Money,
+  allocateKurusWaterfall,
   RationalShare,
   computeEightStepHospitalityWaterfall,
   can,
@@ -8063,14 +8064,20 @@ export function createPanopteshPortalServer(
 
       // 8D. Embedded POS/KDS & SuperApp Action Bridges on :4100 (for FNB-01/02 & APP-01..06 rendered inside Enterprise Portal)
       if (
-        req.method === 'POST' &&
-        (pathname === '/api/pos/fire-course' ||
-          pathname === '/api/kds/bump-ticket' ||
-          pathname === '/api/superapp/mobile-checkin' ||
-          pathname === '/api/superapp/book-thermal-bath' ||
-          pathname === '/api/superapp/aidat-mahsup' ||
-          pathname === '/api/superapp/assembly-vote' ||
-          pathname === '/api/superapp/express-checkout')
+        (req.method === 'GET' && pathname === '/api/pos/wristband-lookup') ||
+        (req.method === 'POST' &&
+          (pathname === '/api/pos/fire-course' ||
+            pathname === '/api/pos/resolve-wristband' ||
+            pathname === '/api/pos/void-or-comp-item' ||
+            pathname === '/api/pos/apply-discount' ||
+            pathname === '/api/pos/split-check' ||
+            pathname === '/api/kds/bump-ticket' ||
+            pathname === '/api/kds/stage-ticket' ||
+            pathname === '/api/superapp/mobile-checkin' ||
+            pathname === '/api/superapp/book-thermal-bath' ||
+            pathname === '/api/superapp/aidat-mahsup' ||
+            pathname === '/api/superapp/assembly-vote' ||
+            pathname === '/api/superapp/express-checkout'))
       ) {
         const proxyCtx = await buildPortalGatewayProxyContextAsync(req);
         if (proxyCtx.errorStatus) {
@@ -8078,7 +8085,7 @@ export function createPanopteshPortalServer(
           res.end(JSON.stringify(proxyCtx.errorBody));
           return;
         }
-        const body = (await parseRequestBody(req)) as Record<string, unknown>;
+        const body = req.method === 'POST' ? ((await parseRequestBody(req)) as Record<string, unknown>) : {};
         const embedTenantId =
           typeof body['tenantId'] === 'string' && body['tenantId'].trim().length > 0
             ? body['tenantId'].trim()
@@ -9212,7 +9219,7 @@ export function createPanopteshPortalServer(
           return;
         }
 
-        if (pathname === '/api/kds/bump-ticket') {
+        if (pathname === '/api/kds/bump-ticket' || pathname === '/api/kds/stage-ticket') {
           try {
             const pgDriver = getSharedPostgresPoolDriver();
             const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -9308,6 +9315,492 @@ export function createPanopteshPortalServer(
             await refreshLivePgSnapshot(embedTenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...bumped }));
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: msg }));
+          }
+          return;
+        }
+
+        if (pathname === '/api/pos/resolve-wristband' || pathname === '/api/pos/wristband-lookup') {
+          try {
+            const wristbandUid = String(
+              body['wristbandUid'] ??
+                body['wristbandId'] ??
+                body['uid'] ??
+                searchParams.get('uid') ??
+                searchParams.get('wristbandUid') ??
+                '',
+            ).trim();
+            if (!wristbandUid) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'WRISTBAND_UID_REQUIRED' }));
+              return;
+            }
+            const pgDriver = getSharedPostgresPoolDriver();
+            const lookupResult = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+              const r = await client.query<{
+                credential_id: string;
+                mifare_uid_hex: string;
+                scope_1_door_status: string;
+                scope_2_wallet_mode: string;
+                scope_4_board_code: string;
+                daily_spend_cap_try: string | null;
+                prepaid_wallet_bal_try: string;
+                revoked_at: Date | string | null;
+                stay_id: string | null;
+                reservation_id: string | null;
+                pnr_code: string | null;
+                reservation_status: string | null;
+                no_post_flag: boolean | null;
+                unit_id: string | null;
+                unit_number: string | null;
+                guest_first_name: string | null;
+                guest_last_name: string | null;
+                vip_loyalty_tier: string | null;
+              }>(
+                `SELECT cmp.credential_id::text, cmp.mifare_uid_hex, cmp.scope_1_door_status,
+                        cmp.scope_2_wallet_mode, cmp.scope_4_board_code,
+                        cmp.daily_spend_cap_try::numeric(18,2)::text AS daily_spend_cap_try,
+                        cmp.prepaid_wallet_bal_try::numeric(18,2)::text AS prepaid_wallet_bal_try,
+                        cmp.revoked_at, cmp.stay_id::text, rm.reservation_id::text, rm.pnr_code,
+                        rm.reservation_status, COALESCE(rm.no_post_flag, FALSE) AS no_post_flag,
+                        rm.assigned_unit_id::text AS unit_id, pu.unit_number,
+                        gp.first_name AS guest_first_name, gp.last_name AS guest_last_name, gp.vip_loyalty_tier
+                   FROM public.credential_media_pass cmp
+                   LEFT JOIN public.reservation_stay_occupant rso ON rso.stay_id = cmp.stay_id AND rso.tenant_id = cmp.tenant_id
+                   LEFT JOIN public.reservation_master rm ON rm.reservation_id = rso.reservation_id AND rm.tenant_id = cmp.tenant_id
+                   LEFT JOIN public.physical_unit pu ON pu.unit_id = COALESCE(rm.assigned_unit_id, rso.unit_id) AND pu.tenant_id = cmp.tenant_id
+                   LEFT JOIN public.golden_profile gp ON gp.profile_id = COALESCE(cmp.holder_profile_id, rm.primary_profile_id) AND gp.tenant_id = cmp.tenant_id
+                  WHERE cmp.tenant_id = $1::uuid AND LOWER(cmp.mifare_uid_hex) = LOWER($2)
+                  ORDER BY (CASE WHEN cmp.revoked_at IS NULL AND cmp.scope_1_door_status = 'ACTIVE' THEN 0 ELSE 1 END) ASC,
+                           (CASE WHEN rm.reservation_status = 'CHECKED_IN' THEN 0 ELSE 1 END) ASC,
+                           cmp.issued_at DESC
+                  LIMIT 1`,
+                [embedTenantUuid, wristbandUid],
+              );
+              return r.rows[0] ?? null;
+            });
+            if (!lookupResult) {
+              res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'WRISTBAND_NOT_FOUND' }));
+              return;
+            }
+            if (lookupResult.revoked_at || lookupResult.scope_1_door_status !== 'ACTIVE') {
+              res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'WRISTBAND_REVOKED_OR_INACTIVE' }));
+              return;
+            }
+            if (!lookupResult.reservation_id || lookupResult.reservation_status !== 'CHECKED_IN' || !lookupResult.unit_number) {
+              res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'GUEST_NOT_CHECKED_IN', reservationStatus: lookupResult.reservation_status ?? 'UNASSIGNED' }));
+              return;
+            }
+            if (lookupResult.no_post_flag) {
+              res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'ROOM_NO_POST_ENABLED' }));
+              return;
+            }
+            const guestName = [lookupResult.guest_first_name, lookupResult.guest_last_name].map((s) => (s ?? '').trim()).filter(Boolean).join(' ');
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: true,
+                credentialId: lookupResult.credential_id,
+                wristbandUid: lookupResult.mifare_uid_hex,
+                roomNumber: lookupResult.unit_number,
+                unitId: lookupResult.unit_id,
+                reservationId: lookupResult.reservation_id,
+                stayId: lookupResult.stay_id,
+                pnrCode: lookupResult.pnr_code,
+                guestName: guestName || 'In-House Guest',
+                vipTier: lookupResult.vip_loyalty_tier ?? 'STANDARD',
+                boardCode: lookupResult.scope_4_board_code,
+                walletMode: lookupResult.scope_2_wallet_mode,
+                dailySpendCapTry: lookupResult.daily_spend_cap_try,
+                prepaidWalletBalTry: lookupResult.prepaid_wallet_bal_try,
+                noPostFlag: false,
+              }),
+            );
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: msg }));
+          }
+          return;
+        }
+
+        if (pathname === '/api/pos/void-or-comp-item') {
+          try {
+            const managerPin = String(body['managerPin'] ?? '').trim();
+            const pinMembers = directListRegisteredStaffDirectoryMembers();
+            let pinVerifiedActor: string | null = null;
+            if (managerPin) {
+              for (const m of pinMembers) {
+                if (m.pinSalt && m.pinHashHex && (await StaffIamAuthenticator.verifyPinHashConstantTimeAsync(managerPin, m.pinSalt, m.pinHashHex))) {
+                  pinVerifiedActor = m.actorId;
+                  break;
+                }
+              }
+            }
+            if (!pinVerifiedActor) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'INVALID_SUPERVISOR_PIN' }));
+              return;
+            }
+            const checkId = String(body['checkId'] ?? '').trim();
+            const lineId = String(body['lineId'] ?? '').trim();
+            const reasonCode = String(body['reasonCode'] ?? 'GUEST_CHANGED_MIND').trim();
+            const operation = String(body['operation'] ?? 'MANAGER_VOID').trim().toUpperCase();
+            if (!checkId || !lineId) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'CHECK_ID_AND_LINE_ID_REQUIRED' }));
+              return;
+            }
+            const rawVoidQty = body['voidQuantity'];
+            const requestedVoidQty =
+              rawVoidQty !== undefined && rawVoidQty !== null && String(rawVoidQty).trim() !== ''
+                ? new Decimal(String(rawVoidQty).trim())
+                : null;
+            if (requestedVoidQty !== null && (!requestedVoidQty.isFinite() || requestedVoidQty.lte(0))) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'INVALID_VOID_QUANTITY' }));
+              return;
+            }
+            const pgDriver = getSharedPostgresPoolDriver();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const voidRes = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
+              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
+              const candidateLineUuid = uuidRe.test(lineId) ? lineId.toLowerCase() : toDeterministicUuid(`pos_line:${baseline.tenantUuid}`, `${checkId}:${lineId}`);
+              const pgLineRes = await client.query<{
+                check_line_id: string;
+                plu_id: string;
+                seat_no: number;
+                course_no: number;
+                quantity: string;
+                unit_price_try: string;
+                net_payable_try: string;
+                fire_status: string;
+                kds_status: string | null;
+                ticket_kds_station_code: string | null;
+                plu_kds_station_code: string | null;
+                item_name_tr: string | null;
+              }>(
+                `SELECT l.check_line_id::text, l.plu_id::text, l.seat_no, l.course_no,
+                        l.quantity::text, l.unit_price_try::numeric(18,2)::text,
+                        l.net_payable_try::numeric(18,2)::text, l.fire_status,
+                        k.kds_status, k.kds_station_code AS ticket_kds_station_code,
+                        p.kds_station_code AS plu_kds_station_code, p.item_name_tr
+                   FROM public.pos_check_line l
+                   LEFT JOIN public.pos_kds_ticket_state k ON k.check_line_id = l.check_line_id AND k.tenant_id = l.tenant_id
+                   LEFT JOIN public.pos_menu_plu_item p ON p.plu_id = l.plu_id AND p.tenant_id = l.tenant_id
+                  WHERE l.tenant_id = $1::uuid AND l.pos_check_id = $2::uuid
+                    AND (l.line_code = $3 OR l.check_line_id = $4::uuid)
+                    AND l.quantity > 0 AND l.reverses_check_line_id IS NULL
+                  LIMIT 1`,
+                [baseline.tenantUuid, posCheckUuid, lineId, candidateLineUuid],
+              );
+              const pgLine = pgLineRes.rows[0];
+              if (!pgLine) {
+                const e = new Error('LINE_NOT_FOUND_ON_CHECK') as Error & { statusCode?: number };
+                e.statusCode = 404;
+                throw e;
+              }
+              const revAgg = await client.query<{ cnt: string; reversed_qty: string; reversed_payable: string }>(
+                `SELECT COUNT(*)::text AS cnt,
+                        COALESCE(SUM(ABS(quantity)), 0)::numeric(10,3)::text AS reversed_qty,
+                        COALESCE(SUM(ABS(net_payable_try)), 0)::numeric(18,2)::text AS reversed_payable
+                   FROM public.pos_check_line
+                  WHERE tenant_id = $1::uuid AND reverses_check_line_id = $2::uuid`,
+                [baseline.tenantUuid, pgLine.check_line_id],
+              );
+              const remQtyBefore = new Decimal(pgLine.quantity).minus(new Decimal(revAgg.rows[0]?.reversed_qty ?? '0'));
+              if (remQtyBefore.lte(0)) {
+                const e = new Error('LINE_ALREADY_VOIDED') as Error & { statusCode?: number };
+                e.statusCode = 409;
+                throw e;
+              }
+              const remPayBefore = Decimal.max(new Decimal(0), new Decimal(pgLine.net_payable_try).minus(new Decimal(revAgg.rows[0]?.reversed_payable ?? '0')));
+              const voidQtyDec = requestedVoidQty ?? remQtyBefore;
+              if (voidQtyDec.gt(remQtyBefore)) {
+                const e = new Error('INVALID_VOID_QUANTITY') as Error & { statusCode?: number };
+                e.statusCode = 422;
+                throw e;
+              }
+              const newRemQty = remQtyBefore.minus(voidQtyDec);
+              const isPartial = newRemQty.gt(0);
+              const deductedDec = isPartial
+                ? Decimal.min(remPayBefore, new Decimal(pgLine.unit_price_try).abs().times(voidQtyDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP))
+                : remPayBefore;
+              const revUuid = crypto.randomUUID();
+              const revSeq = Number(revAgg.rows[0]?.cnt ?? 0);
+              await client.query(
+                `INSERT INTO public.pos_check_line (
+                   check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id,
+                   seat_no, course_no, quantity, unit_price_try, net_payable_try, modifiers_jsonb,
+                   reverses_check_line_id, void_classification, void_reason_code, void_authorizer_id,
+                   fire_status, line_code, void_waste_tracked
+                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::numeric(10,3), $9::numeric(18,2), $10::numeric(18,2), '[]'::jsonb, $11::uuid, $12, $13, $14::uuid, 'VOIDED', $15, false)`,
+                [
+                  revUuid, baseline.tenantUuid, baseline.vknUuid, posCheckUuid, pgLine.plu_id,
+                  pgLine.seat_no, pgLine.course_no, voidQtyDec.negated().toFixed(3), pgLine.unit_price_try,
+                  deductedDec.negated().toFixed(2), pgLine.check_line_id, operation.slice(0, 24),
+                  reasonCode.slice(0, 32), baseline.staffUserUuid,
+                  (revSeq > 0 ? `${lineId}:VOID:${revSeq + 1}` : `${lineId}:VOID`).slice(0, 64),
+                ],
+              );
+              const wasFired = pgLine.fire_status === 'FIRED' || pgLine.kds_status === 'FIRED' || pgLine.kds_status === 'IN_PREP' || pgLine.kds_status === 'READY';
+              let voidTicketId: string | null = null;
+              if (wasFired) {
+                voidTicketId = `VOID-TKT-${Date.now().toString(36).toUpperCase()}`;
+                const st = (pgLine.ticket_kds_station_code?.trim() || pgLine.plu_kds_station_code?.trim() || 'HOT_LINE').slice(0, 24);
+                await client.query(
+                  `INSERT INTO public.pos_kds_ticket_state (check_line_id, tenant_id, seller_vkn_id, kds_station_code, kds_status, ticket_code, course_number, ticket_type, fired_at)
+                   VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'VOID_ALERT', $5, $6, 'VOID_ALERT', now())`,
+                  [revUuid, baseline.tenantUuid, baseline.vknUuid, st, voidTicketId, pgLine.course_no],
+                );
+                if (!isPartial) {
+                  await client.query(
+                    `UPDATE public.pos_kds_ticket_state SET kds_status = 'VOIDED' WHERE tenant_id = $1::uuid AND check_line_id = $2::uuid`,
+                    [baseline.tenantUuid, pgLine.check_line_id],
+                  );
+                }
+              }
+              const totRes = await client.query<{ net_total: string }>(
+                `SELECT (
+                   COALESCE((SELECT SUM(net_payable_try) FROM public.pos_check_line WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid), 0)
+                   - COALESCE((SELECT SUM(discount_amount_try) FROM public.pos_check_discount WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid), 0)
+                 )::numeric(18,2)::text AS net_total`,
+                [baseline.tenantUuid, posCheckUuid],
+              );
+              return {
+                checkId,
+                lineId,
+                deductedTry: deductedDec.toFixed(2),
+                voidQuantity: voidQtyDec.toNumber(),
+                remainingQuantity: newRemQty.toNumber(),
+                isPartialVoid: isPartial,
+                newCheckTotalTry: Decimal.max(new Decimal(0), new Decimal(totRes.rows[0]?.net_total ?? '0.00')).toFixed(2),
+                ...(voidTicketId ? { voidAlertTicketId: voidTicketId } : {}),
+              };
+            });
+            await refreshLivePgSnapshot(embedTenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...voidRes }));
+          } catch (err) {
+            const e = err as Error & { statusCode?: number };
+            res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: e.message }));
+          }
+          return;
+        }
+
+        if (pathname === '/api/pos/apply-discount') {
+          try {
+            const checkId = String(body['checkId'] ?? '').trim();
+            const lineId = body['lineId'] ? String(body['lineId']).trim() : '';
+            const rawType = String(body['discountType'] ?? 'PERCENT').trim().toUpperCase();
+            const discountType: 'PERCENT' | 'FIXED_TRY' = rawType === 'FIXED_TRY' || rawType === 'FIXED' || rawType === 'TRY' ? 'FIXED_TRY' : 'PERCENT';
+            const discountValueDec = new Decimal(String(body['discountValue'] ?? '0').trim());
+            const reason = String(body['reason'] ?? 'GUEST_RECOVERY').trim();
+            const managerPin = String(body['managerPin'] ?? '').trim();
+            if (!checkId || !discountValueDec.isFinite() || discountValueDec.lte(0) || (discountType === 'PERCENT' && discountValueDec.gt(100))) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'INVALID_DISCOUNT_REQUEST' }));
+              return;
+            }
+            const needsPin = (discountType === 'PERCENT' && discountValueDec.gt(10)) || (discountType === 'FIXED_TRY' && discountValueDec.gt(250));
+            let authorizedBy: string | null = null;
+            if (needsPin || managerPin) {
+              const pinMembers = directListRegisteredStaffDirectoryMembers();
+              if (managerPin) {
+                for (const m of pinMembers) {
+                  if (m.pinSalt && m.pinHashHex && (await StaffIamAuthenticator.verifyPinHashConstantTimeAsync(managerPin, m.pinSalt, m.pinHashHex))) {
+                    authorizedBy = m.actorId;
+                    break;
+                  }
+                }
+              }
+              if (!authorizedBy) {
+                res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(JSON.stringify({ ok: false, error: 'SUPERVISOR_PIN_REQUIRED' }));
+                return;
+              }
+            }
+            const pgDriver = getSharedPostgresPoolDriver();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const discountId = crypto.randomUUID();
+            const discOut = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
+              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
+              const linesRes = await client.query<{ check_line_id: string; line_code: string | null; rem_pay: string; tax_type_code: string | null; is_alc: boolean | null }>(
+                `SELECT l.check_line_id::text, l.line_code,
+                        GREATEST(0, l.net_payable_try - COALESCE(rev.rev_pay, 0))::numeric(18,2)::text AS rem_pay,
+                        p.tax_type_code, p.is_alcoholic_beverage AS is_alc
+                   FROM public.pos_check_line l
+                   LEFT JOIN public.pos_menu_plu_item p ON p.plu_id = l.plu_id AND p.tenant_id = l.tenant_id
+                   LEFT JOIN LATERAL (
+                     SELECT COALESCE(SUM(ABS(r.net_payable_try)), 0) AS rev_pay, COALESCE(SUM(ABS(r.quantity)), 0) AS rev_qty
+                       FROM public.pos_check_line r WHERE r.tenant_id = l.tenant_id AND r.reverses_check_line_id = l.check_line_id
+                   ) rev ON TRUE
+                  WHERE l.tenant_id = $1::uuid AND l.pos_check_id = $2::uuid AND l.quantity > 0 AND l.reverses_check_line_id IS NULL
+                    AND (l.quantity - COALESCE(rev.rev_qty, 0)) > 0`,
+                [baseline.tenantUuid, posCheckUuid],
+              );
+              if (linesRes.rows.length === 0) throw new Error('EMPTY_CHECK_NO_ACTIVE_LINES');
+              const lines = linesRes.rows.map((r) => ({
+                id: r.check_line_id,
+                code: r.line_code ?? r.check_line_id,
+                gross: new Decimal(r.rem_pay || '0'),
+                kdv: r.is_alc || String(r.tax_type_code || '').toUpperCase() === 'KDV_ALCOHOL_GENERAL' ? 20 : 10,
+              }));
+              const targetLn = lineId ? lines.find((l) => l.code === lineId || l.id === lineId) : undefined;
+              const baseGross = targetLn ? targetLn.gross : lines.reduce((a, b) => a.plus(b.gross), new Decimal(0));
+              const baseKurus = baseGross.times(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+              const discKurus = discountType === 'PERCENT'
+                ? baseKurus.times(discountValueDec).dividedBy(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
+                : Decimal.min(baseKurus, discountValueDec.times(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP));
+              const discAmt = discKurus.dividedBy(100).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+              const shares = targetLn
+                ? lines.map((l) => (l.id === targetLn.id ? Money.from(discAmt.toFixed(2), 'TRY') : Money.zero('TRY')))
+                : allocateKurusWaterfall(Money.from(discAmt.toFixed(2), 'TRY'), lines.map((l) => (l.gross.gt(0) ? l.gross : new Decimal(1))));
+              let newNet = new Decimal(0);
+              let newVat = new Decimal(0);
+              let prevNet = new Decimal(0);
+              let prevVat = new Decimal(0);
+              let newTotal = new Decimal(0);
+              for (let i = 0; i < lines.length; i++) {
+                const ln = lines[i]!;
+                const div = new Decimal(1).plus(new Decimal(ln.kdv).dividedBy(100));
+                const pNet = ln.gross.dividedBy(div).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+                prevNet = prevNet.plus(pNet);
+                prevVat = prevVat.plus(ln.gross.minus(pNet));
+                const nGross = Decimal.max(new Decimal(0), ln.gross.minus(shares[i]!.amount));
+                const nNet = nGross.dividedBy(div).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+                newNet = newNet.plus(nNet);
+                newVat = newVat.plus(nGross.minus(nNet));
+                newTotal = newTotal.plus(nGross);
+              }
+              const netRed = Decimal.max(new Decimal(0), prevNet.minus(newNet)).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+              const vatRed = Decimal.max(new Decimal(0), prevVat.minus(newVat)).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+              await client.query(
+                `INSERT INTO public.pos_check_discount (discount_id, tenant_id, pos_check_id, check_line_id, scope, discount_type, discount_value, discount_amount_try, net_reduction_try, vat_reduction_try, reason, authorized_by_actor)
+                 VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7::numeric(18,4), $8::numeric(18,2), $9::numeric(18,2), $10::numeric(18,2), $11, $12)`,
+                [discountId, baseline.tenantUuid, posCheckUuid, targetLn ? targetLn.id : null, targetLn ? 'ITEM' : 'CHECK', discountType, discountValueDec.toFixed(4), discAmt.toFixed(2), netRed.toFixed(2), vatRed.toFixed(2), reason, authorizedBy],
+              );
+              return { discountId, checkId, discountType, discountAmountTry: discAmt.toFixed(2), netReductionTry: netRed.toFixed(2), vatReductionTry: vatRed.toFixed(2), newNetTry: newNet.toFixed(2), newVatTry: newVat.toFixed(2), newTotalTry: newTotal.toFixed(2) };
+            });
+            await refreshLivePgSnapshot(embedTenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...discOut }));
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: msg }));
+          }
+          return;
+        }
+
+        if (pathname === '/api/pos/split-check') {
+          try {
+            const checkId = String(body['checkId'] ?? '').trim();
+            if (!checkId) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'CHECK_ID_REQUIRED' }));
+              return;
+            }
+            const rawMode = String(body['splitMode'] ?? 'EQUAL_N_WAYS').trim().toUpperCase();
+            const splitMode = rawMode === 'BY_ITEM' || rawMode === 'ITEM' ? 'BY_ITEM' : rawMode === 'BY_SEAT' || rawMode === 'SEAT' ? 'BY_SEAT' : 'EQUAL_N_WAYS';
+            const itemIds = Array.isArray(body['itemIds']) ? (body['itemIds'] as unknown[]).map((x) => String(x).trim()).filter(Boolean) : [];
+            const pgDriver = getSharedPostgresPoolDriver();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const splitOut = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
+              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
+              const linesRes = await client.query<{ check_line_id: string; line_code: string | null; rem_pay: string; tax_type_code: string | null; is_alc: boolean | null }>(
+                `SELECT l.check_line_id::text, l.line_code,
+                        GREATEST(0, l.net_payable_try - COALESCE(rev.rev_pay, 0))::numeric(18,2)::text AS rem_pay,
+                        p.tax_type_code, p.is_alcoholic_beverage AS is_alc
+                   FROM public.pos_check_line l
+                   LEFT JOIN public.pos_menu_plu_item p ON p.plu_id = l.plu_id AND p.tenant_id = l.tenant_id
+                   LEFT JOIN LATERAL (
+                     SELECT COALESCE(SUM(ABS(r.net_payable_try)), 0) AS rev_pay, COALESCE(SUM(ABS(r.quantity)), 0) AS rev_qty
+                       FROM public.pos_check_line r WHERE r.tenant_id = l.tenant_id AND r.reverses_check_line_id = l.check_line_id
+                   ) rev ON TRUE
+                  WHERE l.tenant_id = $1::uuid AND l.pos_check_id = $2::uuid AND l.quantity > 0 AND l.reverses_check_line_id IS NULL
+                    AND (l.quantity - COALESCE(rev.rev_qty, 0)) > 0`,
+                [baseline.tenantUuid, posCheckUuid],
+              );
+              const lines = linesRes.rows.map((r) => ({
+                id: r.check_line_id,
+                key: r.line_code ?? r.check_line_id,
+                gross: new Decimal(r.rem_pay || '0'),
+                kdv: r.is_alc || String(r.tax_type_code || '').toUpperCase() === 'KDV_ALCOHOL_GENERAL' ? 20 : 10,
+              }));
+              const totalDec = lines.reduce((a, b) => a.plus(b.gross), new Decimal(0));
+              if (totalDec.lte(0)) throw new Error('EMPTY_CHECK_CANNOT_SPLIT');
+              const subChecks: Array<{ subCheckId: string; shareIndex: number; seatLabel: string; amountTry: string; subtotalTry: string; vatTry: string; assignedLineIds: string[] }> = [];
+              if (splitMode === 'BY_ITEM' && itemIds.length > 0) {
+                const selected = lines.filter((l) => itemIds.includes(l.key) || itemIds.includes(l.id));
+                const rest = lines.filter((l) => !selected.includes(l));
+                const buckets = [
+                  ...(selected.length > 0 ? [{ label: 'Seat 1 (Selected Items)', rows: selected }] : []),
+                  ...(rest.length > 0 ? [{ label: 'Seat 2 (Remaining Items)', rows: rest }] : []),
+                ];
+                buckets.forEach((b, idx) => {
+                  let g = new Decimal(0);
+                  let n = new Decimal(0);
+                  let v = new Decimal(0);
+                  for (const ln of b.rows) {
+                    g = g.plus(ln.gross);
+                    const div = new Decimal(1).plus(new Decimal(ln.kdv).dividedBy(100));
+                    const lnNet = ln.gross.dividedBy(div).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+                    n = n.plus(lnNet);
+                    v = v.plus(ln.gross.minus(lnNet));
+                  }
+                  subChecks.push({
+                    subCheckId: `${checkId}-S${idx + 1}`,
+                    shareIndex: idx + 1,
+                    seatLabel: b.label,
+                    amountTry: g.toFixed(2),
+                    subtotalTry: n.toFixed(2),
+                    vatTry: v.toFixed(2),
+                    assignedLineIds: b.rows.map((r) => r.key),
+                  });
+                });
+              } else {
+                const count = Math.max(2, parseInt(String(body['splitCount'] ?? '2'), 10) || 2);
+                const shares = allocateKurusWaterfall(Money.from(totalDec.toFixed(2), 'TRY'), Array.from({ length: count }, () => new Decimal(1)));
+                shares.forEach((sh, idx) => {
+                  subChecks.push({
+                    subCheckId: `${checkId}-S${idx + 1}`,
+                    shareIndex: idx + 1,
+                    seatLabel: `Seat ${idx + 1}`,
+                    amountTry: sh.amount.toFixed(2),
+                    subtotalTry: sh.amount.toFixed(2),
+                    vatTry: '0.00',
+                    assignedLineIds: [],
+                  });
+                });
+              }
+              for (const sub of subChecks) {
+                await client.query(
+                  `INSERT INTO public.pos_check_subcheck (tenant_id, pos_check_id, sub_check_code, share_index, seat_label, split_mode, allocated_amount_try, subtotal_try, vat_try, assigned_line_ids_jsonb, sub_check_status)
+                   VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::numeric(18,2), $8::numeric(18,2), $9::numeric(18,2), $10::jsonb, 'OPEN')
+                   ON CONFLICT (tenant_id, pos_check_id, sub_check_code) DO UPDATE SET
+                     seat_label = EXCLUDED.seat_label, allocated_amount_try = EXCLUDED.allocated_amount_try,
+                     subtotal_try = EXCLUDED.subtotal_try, vat_try = EXCLUDED.vat_try,
+                     assigned_line_ids_jsonb = EXCLUDED.assigned_line_ids_jsonb, split_mode = EXCLUDED.split_mode`,
+                  [baseline.tenantUuid, posCheckUuid, sub.subCheckId, sub.shareIndex, sub.seatLabel, splitMode, sub.amountTry, sub.subtotalTry, sub.vatTry, JSON.stringify(sub.assignedLineIds)],
+                );
+              }
+              return { checkId, splitMode, originalTotalTry: totalDec.toFixed(2), subChecks, zeroResidualVerified: true };
+            });
+            await refreshLivePgSnapshot(embedTenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...splitOut }));
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
             res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });

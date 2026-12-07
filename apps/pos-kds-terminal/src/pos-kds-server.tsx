@@ -856,14 +856,29 @@ function renderPosDocumentHtml(
           var selectEl = document.querySelector('[data-testid="pos-split-count-select"]');
           var countVal = (selectEl && selectEl.value) ? parseInt(String(selectEl.value), 10) : (parseInt(String(splitBtn.getAttribute('data-split-count') || '3'), 10) || 3);
 
+          var splitPayload = {
+            checkId: chkId,
+            splitMode: mode,
+            splitCount: countVal
+          };
+          if (mode === 'BY_ITEM') {
+            var checkedSplitBoxes = document.querySelectorAll('[data-split-line-id]:checked');
+            var selectedItemIds = [];
+            if (checkedSplitBoxes && typeof checkedSplitBoxes.forEach === 'function') {
+              checkedSplitBoxes.forEach(function(cb) {
+                var lid = cb.getAttribute('data-split-line-id');
+                if (lid) selectedItemIds.push(lid);
+              });
+            }
+            if (selectedItemIds.length > 0) {
+              splitPayload.itemIds = selectedItemIds;
+            }
+          }
+
           fetch('/api/pos/split-check', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              checkId: chkId,
-              splitMode: mode,
-              splitCount: countVal
-            })
+            body: JSON.stringify(splitPayload)
           })
           .then(function(r) { return r.json(); })
           .then(function(data) {
@@ -967,11 +982,14 @@ function renderPosDocumentHtml(
           var opSelect = document.querySelector('[data-testid="pos-void-operation-select"]');
           var pinInput = document.querySelector('[data-testid="pos-manager-pin-input"]');
           var reasonInput = document.querySelector('[data-testid="pos-void-reason-input"]');
+          var voidQtyInput = document.querySelector('[data-testid="pos-void-quantity-input"]');
           var seatSelect = document.querySelector('[data-testid="pos-seat-select"]');
 
           var opVal = (opSelect && opSelect.value) || 'MANAGER_VOID';
           var pinVal = pinInput ? pinInput.value : '';
           var reasonVal = (reasonInput && reasonInput.value) || 'GUEST_CHANGED_MIND';
+          var voidQtyRaw = (voidQtyInput && voidQtyInput.value) ? String(voidQtyInput.value).trim() : '';
+          var voidQtyNum = voidQtyRaw ? Number(voidQtyRaw) : undefined;
           var seatVal = (seatSelect && seatSelect.value) ? parseInt(String(seatSelect.value), 10) : 1;
 
           var activeModifierEls = document.querySelectorAll('[data-testid^="pos-modifier-pill-"][data-selected="true"]');
@@ -983,21 +1001,26 @@ function renderPosDocumentHtml(
             });
           }
 
+          var voidPayload = {
+            checkId: vChkId,
+            lineId: vLineId,
+            itemCode: vItemCode,
+            itemName: vItemName,
+            amountTry: vAmountTry,
+            operation: opVal,
+            managerPin: pinVal,
+            reasonCode: reasonVal,
+            seatNumber: seatVal,
+            modifiers: selectedMods
+          };
+          if (voidQtyNum !== undefined && isFinite(voidQtyNum) && voidQtyNum > 0) {
+            voidPayload.voidQuantity = voidQtyNum;
+          }
+
           fetch('/api/pos/void-or-comp-item', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              checkId: vChkId,
-              lineId: vLineId,
-              itemCode: vItemCode,
-              itemName: vItemName,
-              amountTry: vAmountTry,
-              operation: opVal,
-              managerPin: pinVal,
-              reasonCode: reasonVal,
-              seatNumber: seatVal,
-              modifiers: selectedMods
-            })
+            body: JSON.stringify(voidPayload)
           })
           .then(function(r) { return r.json(); })
           .then(function(data) {
@@ -1005,6 +1028,19 @@ function renderPosDocumentHtml(
               var totalEl = document.querySelector('[data-testid="pos-check-total"]');
               if (totalEl && data.newCheckTotalTry) {
                 totalEl.textContent = data.newCheckTotalTry + ' TRY';
+              }
+              var lineEl = document.querySelector('[data-testid="check-line-' + vLineId + '"]');
+              if (lineEl) {
+                if (data.isPartialVoid && typeof data.remainingQuantity === 'number' && data.remainingQuantity > 0) {
+                  var qEl = lineEl.querySelector('[data-pos-line-qty]');
+                  if (qEl) qEl.textContent = data.remainingQuantity + '×';
+                  if (data.remainingLineTotalTry) {
+                    var mEl = lineEl.querySelector('.neon-pos-line-meta');
+                    if (mEl) mEl.textContent = data.remainingLineTotalTry + ' TRY';
+                  }
+                } else if (lineEl.parentNode) {
+                  lineEl.parentNode.remove();
+                }
               }
               if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
                 window.PanopteshUI.toast(
@@ -1296,6 +1332,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                       ticket_kds_station_code: string | null;
                       ticket_kds_status: string | null;
                       is_voided: boolean;
+                      remaining_quantity: string;
+                      remaining_payable_try: string;
                       void_reason_code: string | null;
                       void_waste_tracked: boolean | null;
                     }>(
@@ -1318,7 +1356,9 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                               p.kds_station_code AS plu_kds_station_code,
                               k.kds_station_code AS ticket_kds_station_code,
                               k.kds_status AS ticket_kds_status,
-                              (rev.check_line_id IS NOT NULL) AS is_voided,
+                              ((l.quantity - COALESCE(rev.reversed_qty, 0)) <= 0) AS is_voided,
+                              GREATEST(0, l.quantity - COALESCE(rev.reversed_qty, 0))::numeric(10,3)::text AS remaining_quantity,
+                              GREATEST(0, l.net_payable_try - COALESCE(rev.reversed_payable_try, 0))::numeric(18,2)::text AS remaining_payable_try,
                               rev.void_reason_code,
                               rev.void_waste_tracked
                          FROM public.pos_check_line l
@@ -1327,12 +1367,13 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                          LEFT JOIN public.pos_kds_ticket_state k
                            ON k.check_line_id = l.check_line_id AND k.tenant_id = l.tenant_id
                          LEFT JOIN LATERAL (
-                           SELECT r.check_line_id, r.void_reason_code, r.void_waste_tracked
+                           SELECT COALESCE(SUM(ABS(r.quantity)), 0) AS reversed_qty,
+                                  COALESCE(SUM(ABS(r.net_payable_try)), 0) AS reversed_payable_try,
+                                  MAX(r.void_reason_code) AS void_reason_code,
+                                  BOOL_OR(COALESCE(r.void_waste_tracked, FALSE)) AS void_waste_tracked
                              FROM public.pos_check_line r
                             WHERE r.tenant_id = l.tenant_id
                               AND r.reverses_check_line_id = l.check_line_id
-                            ORDER BY r.created_at DESC
-                            LIMIT 1
                          ) rev ON TRUE
                         WHERE l.tenant_id = $1::uuid
                           AND l.pos_check_id = ANY($2::uuid[])
@@ -1352,6 +1393,9 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                       seat_label: string | null;
                       split_mode: string | null;
                       allocated_amount_try: string;
+                      subtotal_try: string | null;
+                      vat_try: string | null;
+                      assigned_line_ids_jsonb: unknown;
                       tip_amount_try: string | null;
                       sub_check_status: string;
                       settlement_tender: string | null;
@@ -1363,6 +1407,9 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                               seat_label,
                               split_mode,
                               allocated_amount_try::numeric(18,2)::text AS allocated_amount_try,
+                              subtotal_try::numeric(18,2)::text AS subtotal_try,
+                              vat_try::numeric(18,2)::text AS vat_try,
+                              COALESCE(assigned_line_ids_jsonb, '[]'::jsonb) AS assigned_line_ids_jsonb,
                               tip_amount_try::numeric(18,2)::text AS tip_amount_try,
                               sub_check_status,
                               settlement_tender,
@@ -1373,6 +1420,44 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                         ORDER BY share_index ASC, sub_check_code ASC`,
                       [tenantUuidHydrate, openCheckUuids],
                     )
+                  : { rows: [] };
+
+              const discountsRes =
+                openCheckUuids.length > 0
+                  ? await client
+                      .query<{
+                        discount_id: string;
+                        pos_check_id: string;
+                        check_line_id: string | null;
+                        scope: string;
+                        discount_type: string;
+                        discount_value: string;
+                        discount_amount_try: string;
+                        net_reduction_try: string;
+                        vat_reduction_try: string;
+                        reason: string;
+                        authorized_by_actor: string | null;
+                        created_at: Date | string;
+                      }>(
+                        `SELECT discount_id::text,
+                                pos_check_id::text,
+                                check_line_id::text,
+                                scope,
+                                discount_type,
+                                discount_value::text,
+                                discount_amount_try::numeric(18,2)::text AS discount_amount_try,
+                                net_reduction_try::numeric(18,2)::text AS net_reduction_try,
+                                vat_reduction_try::numeric(18,2)::text AS vat_reduction_try,
+                                reason,
+                                authorized_by_actor,
+                                created_at
+                           FROM public.pos_check_discount
+                          WHERE tenant_id = $1::uuid
+                            AND pos_check_id = ANY($2::uuid[])
+                          ORDER BY created_at ASC`,
+                        [tenantUuidHydrate, openCheckUuids],
+                      )
+                      .catch(() => ({ rows: [] }))
                   : { rows: [] };
 
               const kdsRes = await client.query<{
@@ -1439,6 +1524,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 checks: checksRes.rows,
                 lines: linesRes.rows,
                 subChecks: subChecksRes.rows,
+                discounts: discountsRes.rows,
                 kdsRows: kdsRes.rows,
               };
             })
@@ -1510,10 +1596,18 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             subChecksByCheckId.set(sc.pos_check_id, arr);
           }
 
+          const discountsByCheckId = new Map<string, typeof liveHydrated.discounts>();
+          for (const d of liveHydrated.discounts ?? []) {
+            const arr = discountsByCheckId.get(d.pos_check_id) ?? [];
+            arr.push(d);
+            discountsByCheckId.set(d.pos_check_id, arr);
+          }
+
           const hydratedOpenChecks: LivePosCheck[] = [];
           for (const row of liveHydrated.checks) {
             const checkLines = linesByCheckId.get(row.pos_check_id) ?? [];
             const checkSubRows = subChecksByCheckId.get(row.pos_check_id) ?? [];
+            const checkDiscountRows = discountsByCheckId.get(row.pos_check_id) ?? [];
             let fallbackCheckCode: string | null = null;
             let fallbackTableCode: string | null = null;
             let totalMoney = Money.zero('TRY');
@@ -1543,7 +1637,9 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                     : taxCode === 'KDV_0'
                       ? 0
                       : 10;
-              const lineNetMoney = parseCleanMoneyAmount(ln.net_payable_try, '0.00');
+              const effectiveQty = ln.is_voided ? 0 : Math.max(0, Number(ln.remaining_quantity ?? ln.quantity) || 0);
+              const effectivePayableStr = ln.is_voided ? '0.00' : (ln.remaining_payable_try ?? ln.net_payable_try);
+              const lineNetMoney = parseCleanMoneyAmount(effectivePayableStr, '0.00');
               if (!ln.is_voided) {
                 totalMoney = totalMoney.add(lineNetMoney);
               }
@@ -1556,9 +1652,9 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 lineId: ln.line_code || ln.check_line_id,
                 ...(ln.plu_code ? { code: ln.plu_code } : {}),
                 name: ln.item_name_tr || ln.plu_code || 'POS Item',
-                quantity: Math.max(1, Number(ln.quantity) || 1),
+                quantity: ln.is_voided ? Math.max(1, Number(ln.quantity) || 1) : Math.max(1, effectiveQty),
                 unitPriceTry: ln.unit_price_try,
-                grossTry: `${ln.net_payable_try} TRY`,
+                grossTry: `${effectivePayableStr} TRY`,
                 kdvPercent,
                 seatNumber: Math.max(1, Number(ln.seat_no) || 1),
                 courseNumber: normalizeCourse(ln.course_no),
@@ -1573,12 +1669,24 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               };
             });
 
+            let discountTotalDec = new Decimal(0);
+            for (const d of checkDiscountRows) {
+              discountTotalDec = discountTotalDec.plus(new Decimal(d.discount_amount_try || '0'));
+            }
+            const netAfterDiscountDec = Decimal.max(new Decimal(0), totalMoney.amount.minus(discountTotalDec));
+            totalMoney = Money.from(netAfterDiscountDec.toFixed(2), 'TRY');
+
             const mappedSubChecks: LivePosSubCheck[] = checkSubRows.map((sc) => ({
               subCheckId: sc.sub_check_code,
               shareIndex: Number(sc.share_index) || 1,
               ...(sc.seat_label ? { seatLabel: sc.seat_label } : {}),
               amountTry: sc.allocated_amount_try,
               amountTryFormatted: `${sc.allocated_amount_try} TRY`,
+              ...(sc.subtotal_try ? { subtotalTry: sc.subtotal_try } : {}),
+              ...(sc.vat_try ? { vatTry: sc.vat_try } : {}),
+              ...(Array.isArray(sc.assigned_line_ids_jsonb) && sc.assigned_line_ids_jsonb.length > 0
+                ? { assignedLineIds: sc.assigned_line_ids_jsonb.map((x: unknown) => String(x)) }
+                : {}),
               status: sc.sub_check_status === 'SETTLED' ? 'SETTLED' : 'OPEN',
               ...(sc.settlement_tender ? { settlementTender: sc.settlement_tender } : {}),
               ...(sc.settled_at ? { settledAtIso: new Date(sc.settled_at).toISOString() } : {}),
@@ -1705,6 +1813,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
           store.kdsTickets = Array.from(ticketGroups.values());
           store.tickets = store.kdsTickets;
+          store.lastHydratedAtIso = new Date().toISOString();
         }
       })().finally(() => {
         pgHydratePromise = null;
@@ -1870,6 +1979,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             ? 'SERVICE_TICKET_CREATE'
             : pathname === '/api/pos/live-state' ||
                 pathname === '/api/pos/adisyon-pdf' ||
+                pathname === '/api/pos/resolve-wristband' ||
+                pathname === '/api/pos/wristband-lookup' ||
                 pathname === '/api/bridge/events'
               ? 'FB_KDS_READ'
               : 'FNB_ORDER_BILL';
@@ -1938,7 +2049,28 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         return;
       }
 
-      if (pgDriver && pathname !== '/api/bridge/configure' && pathname !== '/api/bridge/events') {
+      const isWriteOnlyPosMutation =
+        method === 'POST' &&
+        (pathname === '/api/pos/open-check' ||
+          pathname === '/api/pos/fire-course' ||
+          pathname === '/api/pos/void-or-comp-item' ||
+          pathname === '/api/pos/apply-discount' ||
+          pathname === '/api/pos/split-check' ||
+          pathname === '/api/pos/resolve-wristband' ||
+          pathname === '/api/pos/transfer-table' ||
+          pathname === '/api/pos/merge-tables' ||
+          pathname === '/api/pos/settle-check' ||
+          pathname === '/api/pos/report-dissatisfaction' ||
+          pathname === '/api/kds/bump-ticket' ||
+          pathname === '/api/kds/stage-ticket' ||
+          pathname === '/api/kds/recall-ticket');
+      const isStoreWarm = Boolean(getLivePosKdsStore(tenantId).lastHydratedAtIso);
+      if (
+        pgDriver &&
+        pathname !== '/api/bridge/configure' &&
+        pathname !== '/api/bridge/events' &&
+        (!isWriteOnlyPosMutation || !isStoreWarm)
+      ) {
         await ensurePosHydratedFromPostgres();
       }
 
@@ -1950,6 +2082,173 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           'Cache-Control': 'no-cache',
         });
         res.end(JSON.stringify(store));
+        return;
+      }
+
+      // 3a. Wave-5 Sprint 04 (W5-4.1): Real PostgreSQL Wristband-to-Room Resolution
+      if (
+        (pathname === '/api/pos/resolve-wristband' && method === 'POST') ||
+        (pathname === '/api/pos/wristband-lookup' && method === 'GET')
+      ) {
+        const body = method === 'POST' ? ((await parseRequestBody(req)) as Record<string, unknown>) : {};
+        const wristbandUid = String(
+          body['wristbandUid'] ??
+            body['wristbandId'] ??
+            body['uid'] ??
+            parsedUrl.searchParams.get('uid') ??
+            parsedUrl.searchParams.get('wristbandUid') ??
+            '',
+        ).trim();
+
+        if (!wristbandUid) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'WRISTBAND_UID_REQUIRED',
+              message: 'A valid MIFARE NFC wristband UID is required.',
+            }),
+          );
+          return;
+        }
+
+        const driver = pgDriver ?? getSharedPostgresPoolDriver();
+        const tenantUuidLookup = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+
+        const lookupResult = await driver.withTenantTransaction(tenantUuidLookup, async (client) => {
+          const r = await client.query<{
+            credential_id: string;
+            mifare_uid_hex: string;
+            scope_1_door_status: string;
+            scope_2_wallet_mode: string;
+            scope_4_board_code: string;
+            daily_spend_cap_try: string | null;
+            prepaid_wallet_bal_try: string;
+            revoked_at: Date | string | null;
+            stay_id: string | null;
+            reservation_id: string | null;
+            pnr_code: string | null;
+            reservation_status: string | null;
+            no_post_flag: boolean | null;
+            unit_id: string | null;
+            unit_number: string | null;
+            guest_first_name: string | null;
+            guest_last_name: string | null;
+            vip_loyalty_tier: string | null;
+          }>(
+            `SELECT cmp.credential_id::text,
+                    cmp.mifare_uid_hex,
+                    cmp.scope_1_door_status,
+                    cmp.scope_2_wallet_mode,
+                    cmp.scope_4_board_code,
+                    cmp.daily_spend_cap_try::numeric(18,2)::text AS daily_spend_cap_try,
+                    cmp.prepaid_wallet_bal_try::numeric(18,2)::text AS prepaid_wallet_bal_try,
+                    cmp.revoked_at,
+                    cmp.stay_id::text,
+                    rm.reservation_id::text,
+                    rm.pnr_code,
+                    rm.reservation_status,
+                    COALESCE(rm.no_post_flag, FALSE) AS no_post_flag,
+                    rm.assigned_unit_id::text AS unit_id,
+                    pu.unit_number,
+                    gp.first_name AS guest_first_name,
+                    gp.last_name AS guest_last_name,
+                    gp.vip_loyalty_tier
+               FROM public.credential_media_pass cmp
+               LEFT JOIN public.reservation_stay_occupant rso
+                 ON rso.stay_id = cmp.stay_id AND rso.tenant_id = cmp.tenant_id
+               LEFT JOIN public.reservation_master rm
+                 ON rm.reservation_id = rso.reservation_id AND rm.tenant_id = cmp.tenant_id
+               LEFT JOIN public.physical_unit pu
+                 ON pu.unit_id = COALESCE(rm.assigned_unit_id, rso.unit_id) AND pu.tenant_id = cmp.tenant_id
+               LEFT JOIN public.golden_profile gp
+                 ON gp.profile_id = COALESCE(cmp.holder_profile_id, rm.primary_profile_id) AND gp.tenant_id = cmp.tenant_id
+              WHERE cmp.tenant_id = $1::uuid
+                AND LOWER(cmp.mifare_uid_hex) = LOWER($2)
+              ORDER BY (CASE WHEN cmp.revoked_at IS NULL AND cmp.scope_1_door_status = 'ACTIVE' THEN 0 ELSE 1 END) ASC,
+                       (CASE WHEN rm.reservation_status = 'CHECKED_IN' THEN 0 ELSE 1 END) ASC,
+                       cmp.issued_at DESC
+              LIMIT 1`,
+            [tenantUuidLookup, wristbandUid],
+          );
+          return r.rows[0] ?? null;
+        });
+
+        if (!lookupResult) {
+          res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'WRISTBAND_NOT_FOUND',
+              message: `Wristband ${wristbandUid} is not registered or assigned to any guest.`,
+            }),
+          );
+          return;
+        }
+
+        if (lookupResult.revoked_at || lookupResult.scope_1_door_status !== 'ACTIVE') {
+          res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'WRISTBAND_REVOKED_OR_INACTIVE',
+              message: `Wristband ${wristbandUid} is revoked or inactive (${lookupResult.scope_1_door_status}).`,
+            }),
+          );
+          return;
+        }
+
+        if (!lookupResult.reservation_id || lookupResult.reservation_status !== 'CHECKED_IN' || !lookupResult.unit_number) {
+          res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'GUEST_NOT_CHECKED_IN',
+              message: `Wristband ${wristbandUid} is linked to a ${lookupResult.reservation_status ?? 'UNASSIGNED'} stay and cannot be charged to a room.`,
+              reservationStatus: lookupResult.reservation_status ?? 'UNASSIGNED',
+            }),
+          );
+          return;
+        }
+
+        if (lookupResult.no_post_flag) {
+          res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'ROOM_NO_POST_ENABLED',
+              message: `Room ${lookupResult.unit_number} has NO-POST enabled; room folio charges are blocked.`,
+              roomNumber: lookupResult.unit_number,
+            }),
+          );
+          return;
+        }
+
+        const guestName = [lookupResult.guest_first_name, lookupResult.guest_last_name]
+          .map((s) => (s ?? '').trim())
+          .filter(Boolean)
+          .join(' ');
+
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            credentialId: lookupResult.credential_id,
+            wristbandUid: lookupResult.mifare_uid_hex,
+            roomNumber: lookupResult.unit_number,
+            unitId: lookupResult.unit_id,
+            reservationId: lookupResult.reservation_id,
+            stayId: lookupResult.stay_id,
+            pnrCode: lookupResult.pnr_code,
+            guestName: guestName || 'In-House Guest',
+            vipTier: lookupResult.vip_loyalty_tier ?? 'STANDARD',
+            boardCode: lookupResult.scope_4_board_code,
+            walletMode: lookupResult.scope_2_wallet_mode,
+            dailySpendCapTry: lookupResult.daily_spend_cap_try,
+            prepaidWalletBalTry: lookupResult.prepaid_wallet_bal_try,
+            noPostFlag: false,
+          }),
+        );
         return;
       }
 
@@ -2202,7 +2501,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               };
             })
           : [];
-        if (items.length === 0 && body['itemName']) {
+        if (items.length === 0 && (body['itemName'] || body['itemCode'])) {
           const cleanUnitPrice =
             String(body['unitPriceTry'] || '0.00')
               .replace(/[^0-9.-]/g, '')
@@ -4129,7 +4428,414 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         return;
       }
 
-      // 6b. POS Zero-Residual Split-Check API (Hamilton-Hare Kuruş Waterfall)
+      // 6a-2. Wave-5 Sprint 04 (W5-4.2): Check & Item Discounts (% or FIXED_TRY) with Integer Kuruş / Decimal VAT Recalculation
+      if (pathname === '/api/pos/apply-discount' && method === 'POST') {
+        const body = await parseRequestBody(req);
+        const store = getLivePosKdsStore(tenantId);
+        const checkId = String(body['checkId'] || store.openChecks[0]?.checkId || '').trim();
+        const lineId = body['lineId'] ? String(body['lineId']).trim() : '';
+        const rawType = String(body['discountType'] || 'PERCENT').trim().toUpperCase();
+        const discountType: 'PERCENT' | 'FIXED_TRY' =
+          rawType === 'FIXED_TRY' || rawType === 'FIXED' || rawType === 'TRY' ? 'FIXED_TRY' : 'PERCENT';
+        const rawValueStr = String(body['discountValue'] ?? '').trim();
+        const reason = String(body['reason'] || 'GUEST_RECOVERY').trim();
+        const managerPin = String(body['managerPin'] ?? '').trim();
+
+        if (!checkId) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'CHECK_ID_REQUIRED', message: 'checkId is required.' }));
+          return;
+        }
+        let discountValueDec: Decimal;
+        try {
+          discountValueDec = new Decimal(rawValueStr);
+        } catch {
+          res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'INVALID_DISCOUNT_VALUE', message: 'discountValue must be a positive decimal.' }));
+          return;
+        }
+        if (!discountValueDec.isFinite() || discountValueDec.lte(0)) {
+          res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'INVALID_DISCOUNT_VALUE', message: 'discountValue must be greater than zero.' }));
+          return;
+        }
+        if (discountType === 'PERCENT' && discountValueDec.gt(100)) {
+          res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'INVALID_DISCOUNT_PERCENT', message: 'Percent discount cannot exceed 100%.' }));
+          return;
+        }
+
+        const managerActorId =
+          typeof body['managerActorId'] === 'string' && body['managerActorId'].trim()
+            ? body['managerActorId'].trim()
+            : undefined;
+        const requiresSupervisorPin =
+          (discountType === 'PERCENT' && discountValueDec.gt(10)) ||
+          (discountType === 'FIXED_TRY' && discountValueDec.gt(250));
+        let authorizedByActor: string | null = null;
+        if (requiresSupervisorPin || managerPin) {
+          const pinCheck = await verifyPosSupervisorPinAsync(managerPin, managerActorId);
+          if (!pinCheck.authorized) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'SUPERVISOR_PIN_REQUIRED',
+                message: 'Discounts above 10% or 250 TRY require a valid supervisor PIN.',
+              }),
+            );
+            return;
+          }
+          authorizedByActor = pinCheck.verifiedActorId ?? 'SUPERVISOR';
+        }
+
+        const scope: 'CHECK' | 'ITEM' = lineId ? 'ITEM' : 'CHECK';
+        const discountId = randomUUID();
+        const nowIso = new Date().toISOString();
+
+        const driver = pgDriver ?? getSharedPostgresPoolDriver();
+        const tenantUuidDisc = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+
+        try {
+          const discResult = await driver.withTenantTransaction(tenantUuidDisc, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, nowIso.slice(0, 10));
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const posCheckUuid = uuidRe.test(checkId)
+              ? checkId.toLowerCase()
+              : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
+
+            const activeLinesRes = await client.query<{
+              check_line_id: string;
+              line_code: string | null;
+              remaining_payable_try: string;
+              tax_type_code: string | null;
+              is_alcoholic_beverage: boolean | null;
+            }>(
+              `SELECT l.check_line_id::text,
+                      l.line_code,
+                      GREATEST(0, l.net_payable_try - COALESCE(rev.reversed_payable_try, 0))::numeric(18,2)::text AS remaining_payable_try,
+                      p.tax_type_code,
+                      p.is_alcoholic_beverage
+                 FROM public.pos_check_line l
+                 LEFT JOIN public.pos_menu_plu_item p
+                   ON p.plu_id = l.plu_id AND p.tenant_id = l.tenant_id
+                 LEFT JOIN LATERAL (
+                   SELECT COALESCE(SUM(ABS(r.net_payable_try)), 0) AS reversed_payable_try
+                     FROM public.pos_check_line r
+                    WHERE r.tenant_id = l.tenant_id
+                      AND r.reverses_check_line_id = l.check_line_id
+                 ) rev ON TRUE
+                WHERE l.tenant_id = $1::uuid
+                  AND l.pos_check_id = $2::uuid
+                  AND l.quantity > 0
+                  AND l.reverses_check_line_id IS NULL
+                  AND (l.quantity - COALESCE((
+                    SELECT SUM(ABS(r2.quantity)) FROM public.pos_check_line r2
+                     WHERE r2.tenant_id = l.tenant_id AND r2.reverses_check_line_id = l.check_line_id
+                  ), 0)) > 0
+                ORDER BY l.created_at ASC`,
+              [baseline.tenantUuid, posCheckUuid],
+            );
+
+            if (activeLinesRes.rows.length === 0) {
+              const err = new Error(`EMPTY_CHECK_NO_ACTIVE_LINES: Check ${checkId} has no active lines to discount.`) as Error & {
+                statusCode?: number;
+                code?: string;
+              };
+              err.statusCode = 422;
+              err.code = 'EMPTY_CHECK_NO_ACTIVE_LINES';
+              throw err;
+            }
+
+            const priorDiscountsRes = await client.query<{
+              check_line_id: string | null;
+              discount_amount_try: string;
+            }>(
+              `SELECT check_line_id::text, discount_amount_try::numeric(18,2)::text AS discount_amount_try
+                 FROM public.pos_check_discount
+                WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`,
+              [baseline.tenantUuid, posCheckUuid],
+            );
+
+            let priorCheckLevelDiscountDec = new Decimal(0);
+            const priorItemDiscountByLine = new Map<string, Decimal>();
+            for (const pd of priorDiscountsRes.rows) {
+              const amt = new Decimal(pd.discount_amount_try || '0');
+              if (pd.check_line_id) {
+                priorItemDiscountByLine.set(
+                  pd.check_line_id,
+                  (priorItemDiscountByLine.get(pd.check_line_id) ?? new Decimal(0)).plus(amt),
+                );
+              } else {
+                priorCheckLevelDiscountDec = priorCheckLevelDiscountDec.plus(amt);
+              }
+            }
+
+            const linesWithKdv = activeLinesRes.rows.map((r) => {
+              const taxCode = String(r.tax_type_code || '').toUpperCase();
+              const kdvPercent =
+                r.is_alcoholic_beverage === true || taxCode === 'KDV_20' || taxCode === 'KDV_ALCOHOL_GENERAL'
+                  ? 20
+                  : taxCode === 'KDV_1' || taxCode === 'KDV_STAPLE_1'
+                    ? 1
+                    : taxCode === 'KDV_0'
+                      ? 0
+                      : 10;
+              const priorLineDisc = priorItemDiscountByLine.get(r.check_line_id) ?? new Decimal(0);
+              const currentGross = Decimal.max(
+                new Decimal(0),
+                new Decimal(r.remaining_payable_try || '0').minus(priorLineDisc),
+              );
+              return {
+                checkLineId: r.check_line_id,
+                lineCode: r.line_code ?? r.check_line_id,
+                currentGross,
+                kdvPercent,
+              };
+            });
+
+            let targetLineRow: (typeof linesWithKdv)[number] | undefined;
+            if (scope === 'ITEM') {
+              const candidateUuid = uuidRe.test(lineId)
+                ? lineId.toLowerCase()
+                : toDeterministicUuid(`pos_line:${baseline.tenantUuid}`, `${checkId}:${lineId}`);
+              targetLineRow = linesWithKdv.find(
+                (l) => l.lineCode === lineId || l.checkLineId === lineId || l.checkLineId === candidateUuid,
+              );
+              if (!targetLineRow) {
+                const err = new Error(`LINE_NOT_FOUND_ON_CHECK: Line ${lineId} not found on check ${checkId}.`) as Error & {
+                  statusCode?: number;
+                  code?: string;
+                };
+                err.statusCode = 404;
+                err.code = 'LINE_NOT_FOUND_ON_CHECK';
+                throw err;
+              }
+            }
+
+            const sumLineGrossBeforeCheckDisc = linesWithKdv.reduce(
+              (acc, l) => acc.plus(l.currentGross),
+              new Decimal(0),
+            );
+            const currentCheckGross = Decimal.max(
+              new Decimal(0),
+              sumLineGrossBeforeCheckDisc.minus(priorCheckLevelDiscountDec),
+            );
+            const targetBaseGross = scope === 'ITEM' && targetLineRow ? targetLineRow.currentGross : currentCheckGross;
+
+            if (targetBaseGross.lte(0)) {
+              const err = new Error(`ZERO_DISCOUNTABLE_BALANCE: Check ${checkId} has 0.00 discountable balance.`) as Error & {
+                statusCode?: number;
+                code?: string;
+              };
+              err.statusCode = 422;
+              err.code = 'ZERO_DISCOUNTABLE_BALANCE';
+              throw err;
+            }
+
+            // Integer kuruş / Decimal exact discount calculation (zero IEEE-754 float math)
+            const targetBaseKurus = targetBaseGross.times(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+            let discountKurus: Decimal;
+            if (discountType === 'PERCENT') {
+              discountKurus = targetBaseKurus
+                .times(discountValueDec)
+                .dividedBy(100)
+                .toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+            } else {
+              const requestedKurus = discountValueDec.times(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+              discountKurus = Decimal.min(targetBaseKurus, requestedKurus);
+            }
+            const discountAmountDec = discountKurus.dividedBy(100).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+            const discountMoney = Money.from(discountAmountDec.toFixed(2), 'TRY');
+
+            // Compute exact net & VAT before and after discount using Decimal math per line KDV rate
+            const computeNetAndVat = (grossDec: Decimal, kdvPct: number): { net: Decimal; vat: Decimal } => {
+              if (grossDec.lte(0) || kdvPct <= 0) {
+                return { net: grossDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP), vat: new Decimal(0) };
+              }
+              const divisor = new Decimal(1).plus(new Decimal(kdvPct).dividedBy(100));
+              const net = grossDec.dividedBy(divisor).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+              const vat = grossDec.minus(net).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+              return { net, vat };
+            };
+
+            const totalCheckDiscBefore = priorCheckLevelDiscountDec;
+            const totalCheckDiscAfter =
+              scope === 'CHECK' ? priorCheckLevelDiscountDec.plus(discountAmountDec) : priorCheckLevelDiscountDec;
+
+            const lineWeights = linesWithKdv.map((l) => (l.currentGross.gt(0) ? l.currentGross : new Decimal(1)));
+            const checkDiscBeforeShares = totalCheckDiscBefore.gt(0)
+              ? allocateKurusWaterfall(Money.from(totalCheckDiscBefore.toFixed(2), 'TRY'), lineWeights)
+              : linesWithKdv.map(() => Money.zero('TRY'));
+            const checkDiscAfterShares = totalCheckDiscAfter.gt(0)
+              ? allocateKurusWaterfall(Money.from(totalCheckDiscAfter.toFixed(2), 'TRY'), lineWeights)
+              : linesWithKdv.map(() => Money.zero('TRY'));
+
+            let prevNetSum = new Decimal(0);
+            let prevVatSum = new Decimal(0);
+            let newNetSum = new Decimal(0);
+            let newVatSum = new Decimal(0);
+            let newTotalSum = new Decimal(0);
+
+            for (let i = 0; i < linesWithKdv.length; i++) {
+              const ln = linesWithKdv[i]!;
+              const prevGross = Decimal.max(new Decimal(0), ln.currentGross.minus(checkDiscBeforeShares[i]!.amount));
+              const afterItemGross =
+                scope === 'ITEM' && targetLineRow && ln.checkLineId === targetLineRow.checkLineId
+                  ? Decimal.max(new Decimal(0), ln.currentGross.minus(discountAmountDec))
+                  : ln.currentGross;
+              const nextGross = Decimal.max(new Decimal(0), afterItemGross.minus(checkDiscAfterShares[i]!.amount));
+              const prevSplit = computeNetAndVat(prevGross, ln.kdvPercent);
+              const nextSplit = computeNetAndVat(nextGross, ln.kdvPercent);
+              prevNetSum = prevNetSum.plus(prevSplit.net);
+              prevVatSum = prevVatSum.plus(prevSplit.vat);
+              newNetSum = newNetSum.plus(nextSplit.net);
+              newVatSum = newVatSum.plus(nextSplit.vat);
+              newTotalSum = newTotalSum.plus(nextGross);
+            }
+
+            const netReductionDec = Decimal.max(new Decimal(0), prevNetSum.minus(newNetSum)).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+            const vatReductionDec = Decimal.max(new Decimal(0), prevVatSum.minus(newVatSum)).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+
+            await client.query(
+              `INSERT INTO public.pos_check_discount (
+                 discount_id, tenant_id, pos_check_id, check_line_id, scope,
+                 discount_type, discount_value, discount_amount_try,
+                 net_reduction_try, vat_reduction_try, reason, authorized_by_actor
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5,
+                 $6, $7::numeric(18,4), $8::numeric(18,2),
+                 $9::numeric(18,2), $10::numeric(18,2), $11, $12
+               )`,
+              [
+                discountId,
+                baseline.tenantUuid,
+                posCheckUuid,
+                targetLineRow ? targetLineRow.checkLineId : null,
+                scope,
+                discountType,
+                discountValueDec.toFixed(4),
+                discountMoney.amount.toFixed(2),
+                netReductionDec.toFixed(2),
+                vatReductionDec.toFixed(2),
+                reason,
+                authorizedByActor,
+              ],
+            );
+
+            await recordAuditTrailEventTx(client, {
+              tenantUuid: baseline.tenantUuid,
+              vknUuid: baseline.vknUuid,
+              actorUserUuid: baseline.staffUserUuid,
+              departmentCode: 'FNB',
+              screenCode: 'FNB-01',
+              actionType: 'POS_DISCOUNT_APPLIED',
+              aggregateType: 'POS_CHECK',
+              aggregateUuid: posCheckUuid,
+              payload: {
+                discountId,
+                checkId,
+                scope,
+                lineId: targetLineRow?.lineCode ?? null,
+                discountType,
+                discountValue: discountValueDec.toFixed(2),
+                discountAmountTry: discountMoney.amount.toFixed(2),
+                netReductionTry: netReductionDec.toFixed(2),
+                vatReductionTry: vatReductionDec.toFixed(2),
+                newNetTry: newNetSum.toFixed(2),
+                newVatTry: newVatSum.toFixed(2),
+                newTotalTry: newTotalSum.toFixed(2),
+                reason,
+                authorizedByActor,
+              },
+              reasonCode: reason.slice(0, 64),
+            });
+
+            return {
+              discountAmountTry: discountMoney.amount.toFixed(2),
+              netReductionTry: netReductionDec.toFixed(2),
+              vatReductionTry: vatReductionDec.toFixed(2),
+              newNetTry: newNetSum.toFixed(2),
+              newVatTry: newVatSum.toFixed(2),
+              newTotalTry: newTotalSum.toFixed(2),
+              resolvedLineCode: targetLineRow?.lineCode ?? null,
+            };
+          });
+
+          const chk = store.openChecks.find((c) => c.checkId === checkId);
+          if (chk) {
+            chk.totalTry = discResult.newTotalTry;
+            chk.totalTryFormatted = `${discResult.newTotalTry} TRY`;
+            chk.subtotalTryFormatted = `${discResult.newNetTry} TRY`;
+            chk.vatTryFormatted = `${discResult.newVatTry} TRY`;
+            const prevDisc = new Decimal(chk.discountTotalTry || '0');
+            chk.discountTotalTry = prevDisc.plus(new Decimal(discResult.discountAmountTry)).toFixed(2);
+            if (!Array.isArray(chk.discounts)) chk.discounts = [];
+            chk.discounts.push({
+              discountId,
+              scope,
+              ...(discResult.resolvedLineCode ? { lineId: discResult.resolvedLineCode } : {}),
+              discountType,
+              discountValue: discountValueDec.toFixed(2),
+              discountAmountTry: discResult.discountAmountTry,
+              netReductionTry: discResult.netReductionTry,
+              vatReductionTry: discResult.vatReductionTry,
+              reason,
+              ...(authorizedByActor ? { authorizedByActor } : {}),
+              recordedAtIso: nowIso,
+            });
+          }
+          store.revision += 1;
+
+          await emitCrossAppBridgeEvent('POS_DISCOUNT_APPLIED', {
+            discountId,
+            checkId,
+            scope,
+            ...(discResult.resolvedLineCode ? { lineId: discResult.resolvedLineCode } : {}),
+            discountType,
+            discountValue: discountValueDec.toFixed(2),
+            discountAmountTry: discResult.discountAmountTry,
+            newTotalTry: discResult.newTotalTry,
+            reason,
+          });
+
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: true,
+              discountId,
+              checkId,
+              scope,
+              ...(discResult.resolvedLineCode ? { lineId: discResult.resolvedLineCode } : {}),
+              discountType,
+              discountValue: discountValueDec.toFixed(2),
+              discountAmountTry: discResult.discountAmountTry,
+              netReductionTry: discResult.netReductionTry,
+              vatReductionTry: discResult.vatReductionTry,
+              newNetTry: discResult.newNetTry,
+              newVatTry: discResult.newVatTry,
+              newTotalTry: discResult.newTotalTry,
+              reason,
+              ...(authorizedByActor ? { authorizedByActor } : {}),
+              revision: store.revision,
+            }),
+          );
+          return;
+        } catch (err) {
+          const e = err as Error & { statusCode?: number; code?: string };
+          res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: e.code ?? 'DISCOUNT_FAILED',
+              message: e.message,
+            }),
+          );
+          return;
+        }
+      }
+
+      // 6b. POS Zero-Residual Split-Check API (Hamilton-Hare Kuruş Waterfall + True Item-to-Seat BY_ITEM Split)
       if (pathname === '/api/pos/split-check' && method === 'POST') {
         const body = await parseRequestBody(req);
         const store = getLivePosKdsStore(tenantId);
@@ -4158,61 +4864,270 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             '0.00',
         );
         const cleanTotalStr = rawTotalCandidate.replace(/[^0-9.-]/g, '').trim() || '0.00';
-        const originalMoney = Money.from(cleanTotalStr, 'TRY');
+        const rawItemIds = Array.isArray(body['itemIds'])
+          ? (body['itemIds'] as unknown[]).map((id) => String(id).trim()).filter(Boolean)
+          : [];
+        const rawSeatAssignments =
+          body['seatAssignments'] && typeof body['seatAssignments'] === 'object' && !Array.isArray(body['seatAssignments'])
+            ? (body['seatAssignments'] as Record<string, unknown>)
+            : null;
+        const hasExplicitItemAssignment =
+          splitMode === 'BY_ITEM' &&
+          (rawItemIds.length > 0 || (rawSeatAssignments !== null && Object.keys(rawSeatAssignments).length > 0));
 
-        if (
-          !originalMoney.amount.greaterThan(0) ||
-          (chk && !hasExplicitTotal && activeCheckItems.length === 0)
-        ) {
-          res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(
-            JSON.stringify({
-              ok: false,
-              error: 'EMPTY_CHECK_CANNOT_SPLIT',
-              message: `Check ${checkId || '(none)'} has 0.00 balance or no active lines and cannot be split.`,
-            }),
-          );
-          return;
-        }
+        let originalMoney = Money.from(cleanTotalStr, 'TRY');
+        let subChecks: LivePosSubCheck[] = [];
+        let zeroResidualVerified = true;
 
-        let weights: Decimal[] = [];
-        if (Array.isArray(body['weights']) && body['weights'].length > 0) {
-          weights = (body['weights'] as unknown[]).map((w) => {
-            const dec = toDecimal(String(w ?? '1'));
-            return dec.isPositive() ? dec : new Decimal(1);
-          });
-        } else {
-          const requestedCount = parseInt(String(body['splitCount'] ?? '0'), 10);
-          if (requestedCount > 0) {
-            weights = Array.from({ length: requestedCount }, () => new Decimal(1));
-          } else if (splitMode === 'BY_SEAT') {
-            const seatCount = chk?.covers && chk.covers > 1 ? chk.covers : 3;
-            weights = Array.from({ length: seatCount }, () => new Decimal(1));
-          } else if (splitMode === 'BY_ITEM' && activeCheckItems.length > 1) {
-            weights = activeCheckItems.map((it) => {
-              const cleaned = String(it.grossTry || it.unitPriceTry || '1').replace(/[^0-9.-]/g, '');
-              const d = toDecimal(cleaned || '1');
-              return d.isPositive() ? d : new Decimal(1);
+        if (hasExplicitItemAssignment) {
+          // Wave-5 Sprint 04 (W5-4.2): True Item-to-Seat BY_ITEM Split (exact item totals, net & VAT — never proportional money weighting)
+          interface SplitLineRow {
+            lineKey: string;
+            checkLineUuid: string;
+            grossDec: Decimal;
+            kdvPercent: number;
+          }
+          let resolvedLines: SplitLineRow[] = [];
+          if (pgDriver) {
+            const tenantUuidSplit = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+            resolvedLines = await pgDriver.withTenantTransaction(tenantUuidSplit, async (client) => {
+              const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+              const posCheckUuid = uuidRe.test(checkId)
+                ? checkId.toLowerCase()
+                : toDeterministicUuid(`pos_check:${tenantUuidSplit}`, checkId);
+              const qRes = await client.query<{
+                check_line_id: string;
+                line_code: string | null;
+                remaining_payable_try: string;
+                tax_type_code: string | null;
+                is_alcoholic_beverage: boolean | null;
+              }>(
+                `SELECT l.check_line_id::text,
+                        l.line_code,
+                        GREATEST(0, l.net_payable_try - COALESCE(rev.reversed_payable_try, 0))::numeric(18,2)::text AS remaining_payable_try,
+                        p.tax_type_code,
+                        p.is_alcoholic_beverage
+                   FROM public.pos_check_line l
+                   LEFT JOIN public.pos_menu_plu_item p
+                     ON p.plu_id = l.plu_id AND p.tenant_id = l.tenant_id
+                   LEFT JOIN LATERAL (
+                     SELECT COALESCE(SUM(ABS(r.net_payable_try)), 0) AS reversed_payable_try,
+                            COALESCE(SUM(ABS(r.quantity)), 0) AS reversed_qty
+                       FROM public.pos_check_line r
+                      WHERE r.tenant_id = l.tenant_id
+                        AND r.reverses_check_line_id = l.check_line_id
+                   ) rev ON TRUE
+                  WHERE l.tenant_id = $1::uuid
+                    AND l.pos_check_id = $2::uuid
+                    AND l.quantity > 0
+                    AND l.reverses_check_line_id IS NULL
+                    AND (l.quantity - COALESCE(rev.reversed_qty, 0)) > 0
+                  ORDER BY l.created_at ASC`,
+                [tenantUuidSplit, posCheckUuid],
+              );
+              return qRes.rows.map((r) => {
+                const taxCode = String(r.tax_type_code || '').toUpperCase();
+                const kdvPercent =
+                  r.is_alcoholic_beverage === true || taxCode === 'KDV_20' || taxCode === 'KDV_ALCOHOL_GENERAL'
+                    ? 20
+                    : taxCode === 'KDV_1' || taxCode === 'KDV_STAPLE_1'
+                      ? 1
+                      : taxCode === 'KDV_0'
+                        ? 0
+                        : 10;
+                return {
+                  lineKey: r.line_code || r.check_line_id,
+                  checkLineUuid: r.check_line_id,
+                  grossDec: new Decimal(r.remaining_payable_try || '0.00'),
+                  kdvPercent,
+                };
+              });
             });
           } else {
-            weights = [new Decimal(1), new Decimal(1), new Decimal(1)];
+            resolvedLines = activeCheckItems.map((it) => ({
+              lineKey: it.lineId,
+              checkLineUuid: it.lineId,
+              grossDec: new Decimal(String(it.grossTry || it.unitPriceTry || '0').replace(/[^0-9.-]/g, '') || '0'),
+              kdvPercent: Number(it.kdvPercent ?? 10),
+            }));
           }
-        }
 
-        const allocatedMoneyShares = allocateKurusWaterfall(originalMoney, weights);
-        let sumAllocated = Money.zero('TRY');
-        for (const share of allocatedMoneyShares) {
-          sumAllocated = sumAllocated.add(share);
-        }
-        const zeroResidualVerified = sumAllocated.equals(originalMoney);
+          if (resolvedLines.length === 0) {
+            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'EMPTY_CHECK_CANNOT_SPLIT',
+                message: `Check ${checkId} has no active lines in PostgreSQL to split.`,
+              }),
+            );
+            return;
+          }
 
-        const subChecks: LivePosSubCheck[] = allocatedMoneyShares.map((share, idx) => ({
-          subCheckId: `${checkId}-S${idx + 1}`,
-          shareIndex: idx + 1,
-          seatLabel: `Seat ${idx + 1}`,
-          amountTry: share.amount.toFixed(2),
-          amountTryFormatted: share.format(),
-        }));
+          const findMatchingLine = (id: string): SplitLineRow | undefined =>
+            resolvedLines.find((l) => l.lineKey === id || l.checkLineUuid === id);
+
+          const computeBucketTotals = (bucketLines: SplitLineRow[]): { gross: Decimal; net: Decimal; vat: Decimal } => {
+            let gross = new Decimal(0);
+            let net = new Decimal(0);
+            let vat = new Decimal(0);
+            for (const ln of bucketLines) {
+              gross = gross.plus(ln.grossDec);
+              const divisor = new Decimal(1).plus(new Decimal(ln.kdvPercent).dividedBy(100));
+              const lnNet =
+                ln.kdvPercent > 0
+                  ? ln.grossDec.dividedBy(divisor).toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+                  : ln.grossDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+              const lnVat = ln.grossDec.minus(lnNet).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+              net = net.plus(lnNet);
+              vat = vat.plus(lnVat);
+            }
+            return {
+              gross: gross.toDecimalPlaces(2, Decimal.ROUND_HALF_UP),
+              net: net.toDecimalPlaces(2, Decimal.ROUND_HALF_UP),
+              vat: vat.toDecimalPlaces(2, Decimal.ROUND_HALF_UP),
+            };
+          };
+
+          const buckets: Array<{ seatLabel: string; lines: SplitLineRow[] }> = [];
+          const assignedSet = new Set<string>();
+
+          if (rawSeatAssignments && Object.keys(rawSeatAssignments).length > 0) {
+            const seatKeys = Object.keys(rawSeatAssignments).sort((a, b) => Number(a) - Number(b));
+            for (const seatKey of seatKeys) {
+              const idsRaw = rawSeatAssignments[seatKey];
+              const ids = Array.isArray(idsRaw) ? idsRaw.map((x) => String(x).trim()).filter(Boolean) : [];
+              const bucketLines: SplitLineRow[] = [];
+              for (const id of ids) {
+                const matched = findMatchingLine(id);
+                if (!matched) {
+                  res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+                  res.end(
+                    JSON.stringify({
+                      ok: false,
+                      error: 'ITEM_NOT_FOUND_ON_CHECK',
+                      message: `Line ${id} was not found on check ${checkId}.`,
+                    }),
+                  );
+                  return;
+                }
+                if (!assignedSet.has(matched.checkLineUuid)) {
+                  assignedSet.add(matched.checkLineUuid);
+                  bucketLines.push(matched);
+                }
+              }
+              if (bucketLines.length > 0) {
+                buckets.push({ seatLabel: `Seat ${seatKey}`, lines: bucketLines });
+              }
+            }
+          } else {
+            const selectedLines: SplitLineRow[] = [];
+            for (const id of rawItemIds) {
+              const matched = findMatchingLine(id);
+              if (!matched) {
+                res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: 'ITEM_NOT_FOUND_ON_CHECK',
+                    message: `Line ${id} was not found on check ${checkId}.`,
+                  }),
+                );
+                return;
+              }
+              if (!assignedSet.has(matched.checkLineUuid)) {
+                assignedSet.add(matched.checkLineUuid);
+                selectedLines.push(matched);
+              }
+            }
+            if (selectedLines.length > 0) {
+              buckets.push({ seatLabel: 'Seat 1 (Selected Items)', lines: selectedLines });
+            }
+          }
+
+          const remainingLines = resolvedLines.filter((l) => !assignedSet.has(l.checkLineUuid));
+          if (remainingLines.length > 0) {
+            buckets.push({
+              seatLabel: `Seat ${buckets.length + 1} (Remaining Items)`,
+              lines: remainingLines,
+            });
+          }
+
+          const totalFromLinesDec = resolvedLines.reduce((acc, l) => acc.plus(l.grossDec), new Decimal(0));
+          originalMoney = Money.from(totalFromLinesDec.toFixed(2), 'TRY');
+
+          let sumBucketsDec = new Decimal(0);
+          subChecks = buckets.map((bucket, idx) => {
+            const totals = computeBucketTotals(bucket.lines);
+            sumBucketsDec = sumBucketsDec.plus(totals.gross);
+            const shareMoney = Money.from(totals.gross.toFixed(2), 'TRY');
+            return {
+              subCheckId: `${checkId}-S${idx + 1}`,
+              shareIndex: idx + 1,
+              seatLabel: bucket.seatLabel,
+              amountTry: totals.gross.toFixed(2),
+              amountTryFormatted: shareMoney.format(),
+              subtotalTry: totals.net.toFixed(2),
+              vatTry: totals.vat.toFixed(2),
+              assignedLineIds: bucket.lines.map((l) => l.lineKey),
+            };
+          });
+          zeroResidualVerified = sumBucketsDec.toFixed(2) === originalMoney.amount.toFixed(2);
+        } else {
+          if (
+            !originalMoney.amount.greaterThan(0) ||
+            (chk && !hasExplicitTotal && activeCheckItems.length === 0)
+          ) {
+            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'EMPTY_CHECK_CANNOT_SPLIT',
+                message: `Check ${checkId || '(none)'} has 0.00 balance or no active lines and cannot be split.`,
+              }),
+            );
+            return;
+          }
+
+          let weights: Decimal[] = [];
+          if (Array.isArray(body['weights']) && body['weights'].length > 0) {
+            weights = (body['weights'] as unknown[]).map((w) => {
+              const dec = toDecimal(String(w ?? '1'));
+              return dec.isPositive() ? dec : new Decimal(1);
+            });
+          } else {
+            const requestedCount = parseInt(String(body['splitCount'] ?? '0'), 10);
+            if (requestedCount > 0) {
+              weights = Array.from({ length: requestedCount }, () => new Decimal(1));
+            } else if (splitMode === 'BY_SEAT') {
+              const seatCount = chk?.covers && chk.covers > 1 ? chk.covers : 3;
+              weights = Array.from({ length: seatCount }, () => new Decimal(1));
+            } else if (splitMode === 'BY_ITEM' && activeCheckItems.length > 1) {
+              weights = activeCheckItems.map((it) => {
+                const cleaned = String(it.grossTry || it.unitPriceTry || '1').replace(/[^0-9.-]/g, '');
+                const d = toDecimal(cleaned || '1');
+                return d.isPositive() ? d : new Decimal(1);
+              });
+            } else {
+              weights = [new Decimal(1), new Decimal(1), new Decimal(1)];
+            }
+          }
+
+          const allocatedMoneyShares = allocateKurusWaterfall(originalMoney, weights);
+          let sumAllocated = Money.zero('TRY');
+          for (const share of allocatedMoneyShares) {
+            sumAllocated = sumAllocated.add(share);
+          }
+          zeroResidualVerified = sumAllocated.equals(originalMoney);
+
+          subChecks = allocatedMoneyShares.map((share, idx) => ({
+            subCheckId: `${checkId}-S${idx + 1}`,
+            shareIndex: idx + 1,
+            seatLabel: `Seat ${idx + 1}`,
+            amountTry: share.amount.toFixed(2),
+            amountTryFormatted: share.format(),
+          }));
+        }
 
         const nextRevision = store.revision + 1;
         const applySplitMemory = (): void => {
@@ -4269,14 +5184,29 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               ],
             );
 
+            const activeSubCodes = subChecks.map((s) => s.subCheckId);
+            await client.query(
+              `DELETE FROM public.pos_check_subcheck
+                WHERE tenant_id = $1::uuid
+                  AND pos_check_id = $2::uuid
+                  AND sub_check_status = 'OPEN'
+                  AND NOT (sub_check_code = ANY($3::varchar[]))`,
+              [baseline.tenantUuid, posCheckUuid, activeSubCodes],
+            );
+
             for (const sub of subChecks) {
               await client.query(
                 `INSERT INTO public.pos_check_subcheck (
                    tenant_id, pos_check_id, sub_check_code, share_index, seat_label,
-                   split_mode, allocated_amount_try, sub_check_status
-                 ) VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::numeric(18,2), 'OPEN')
+                   split_mode, allocated_amount_try, subtotal_try, vat_try,
+                   assigned_line_ids_jsonb, sub_check_status
+                 ) VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::numeric(18,2), $8::numeric(18,2), $9::numeric(18,2), $10::jsonb, 'OPEN')
                  ON CONFLICT (tenant_id, pos_check_id, sub_check_code) DO UPDATE SET
+                   seat_label = EXCLUDED.seat_label,
                    allocated_amount_try = EXCLUDED.allocated_amount_try,
+                   subtotal_try = EXCLUDED.subtotal_try,
+                   vat_try = EXCLUDED.vat_try,
+                   assigned_line_ids_jsonb = EXCLUDED.assigned_line_ids_jsonb,
                    split_mode = EXCLUDED.split_mode`,
                 [
                   baseline.tenantUuid,
@@ -4286,6 +5216,9 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   sub.seatLabel ?? `Seat ${sub.shareIndex}`,
                   splitMode,
                   sub.amountTry,
+                  sub.subtotalTry ?? null,
+                  sub.vatTry ?? null,
+                  JSON.stringify(sub.assignedLineIds ?? []),
                 ],
               );
             }
@@ -4460,6 +5393,42 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           recordedAtIso: new Date().toISOString(),
         };
 
+        const rawVoidQuantity = body['voidQuantity'];
+        let requestedVoidQty: Decimal | null = null;
+        if (rawVoidQuantity !== undefined && rawVoidQuantity !== null && String(rawVoidQuantity).trim() !== '') {
+          try {
+            const parsedVQ = new Decimal(String(rawVoidQuantity).trim());
+            if (!parsedVQ.isFinite() || parsedVQ.lte(0)) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'INVALID_VOID_QUANTITY',
+                  message: 'voidQuantity must be a positive number.',
+                }),
+              );
+              return;
+            }
+            requestedVoidQty = parsedVQ;
+          } catch {
+            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'INVALID_VOID_QUANTITY',
+                message: 'voidQuantity must be a valid number.',
+              }),
+            );
+            return;
+          }
+        }
+
+        let actualDeductedTry = deductedTry;
+        let isPartialVoid = false;
+        let voidedQuantityNum = requestedVoidQty ? requestedVoidQty.toNumber() : (targetMemLine?.quantity ?? 1);
+        let remainingQuantityNum = 0;
+        let remainingLineTotalTry = '0.00';
+
         const voidAlertHolder: { ticket: LiveKdsTicket | null } = { ticket: null };
         const nextRevision = store.revision + 1;
         if (pgDriver) {
@@ -4519,15 +5488,25 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               throw notFoundErr;
             }
 
-            // Ensure not already reversed in PG
-            const revCheck = await client.query<{ cnt: string }>(
-              `SELECT COUNT(*)::text AS cnt
+            // Compute already-reversed qty/payable in PG so partial-quantity voids are supported on append-only ledger
+            const revAggRes = await client.query<{
+              cnt: string;
+              reversed_qty: string;
+              reversed_payable_try: string;
+            }>(
+              `SELECT COUNT(*)::text AS cnt,
+                      COALESCE(SUM(ABS(quantity)), 0)::numeric(10,3)::text AS reversed_qty,
+                      COALESCE(SUM(ABS(net_payable_try)), 0)::numeric(18,2)::text AS reversed_payable_try
                  FROM public.pos_check_line
                 WHERE tenant_id = $1::uuid
                   AND reverses_check_line_id = $2::uuid`,
               [baseline.tenantUuid, pgLine.check_line_id],
             );
-            if (Number(revCheck.rows[0]?.cnt ?? 0) > 0) {
+            const existingRevCount = Number(revAggRes.rows[0]?.cnt ?? 0);
+            const originalQtyDec = new Decimal(pgLine.quantity || '1').abs();
+            const alreadyReversedQtyDec = new Decimal(revAggRes.rows[0]?.reversed_qty ?? '0');
+            const remainingQtyBeforeDec = originalQtyDec.minus(alreadyReversedQtyDec);
+            if (remainingQtyBeforeDec.lte(0)) {
               const dupErr = new Error(
                 `LINE_ALREADY_VOIDED: Line ${lineId} on check ${checkId} is already voided.`,
               ) as Error & { statusCode?: number; code?: string };
@@ -4536,6 +5515,29 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               throw dupErr;
             }
 
+            const originalPayableDec = new Decimal(pgLine.net_payable_try || deductedTry).abs();
+            const alreadyReversedPayableDec = new Decimal(revAggRes.rows[0]?.reversed_payable_try ?? '0');
+            const remainingPayableBeforeDec = Decimal.max(
+              new Decimal(0),
+              originalPayableDec.minus(alreadyReversedPayableDec),
+            );
+
+            let voidQtyDec = remainingQtyBeforeDec;
+            if (requestedVoidQty !== null) {
+              if (requestedVoidQty.gt(remainingQtyBeforeDec)) {
+                const qtyErr = new Error(
+                  `INVALID_VOID_QUANTITY: Requested voidQuantity (${requestedVoidQty.toString()}) exceeds remaining line quantity (${remainingQtyBeforeDec.toString()}).`,
+                ) as Error & { statusCode?: number; code?: string };
+                qtyErr.statusCode = 422;
+                qtyErr.code = 'INVALID_VOID_QUANTITY';
+                throw qtyErr;
+              }
+              voidQtyDec = requestedVoidQty;
+            }
+
+            const newRemainingQtyDec = remainingQtyBeforeDec.minus(voidQtyDec);
+            isPartialVoid = newRemainingQtyDec.gt(0);
+
             const pgLineFired =
               wasAlreadyFired ||
               pgLine.fire_status === 'FIRED' ||
@@ -4543,10 +5545,28 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               pgLine.kds_status === 'IN_PREP' ||
               pgLine.kds_status === 'READY';
 
-            const exactLineDeducted = new Decimal(pgLine.net_payable_try || deductedTry).abs();
+            const exactLineDeducted = isPartialVoid
+              ? Decimal.min(
+                  remainingPayableBeforeDec,
+                  new Decimal(pgLine.unit_price_try || '0').abs().times(voidQtyDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP),
+                )
+              : remainingPayableBeforeDec;
+            const newRemainingPayableDec = Decimal.max(
+              new Decimal(0),
+              remainingPayableBeforeDec.minus(exactLineDeducted),
+            );
+            actualDeductedTry = exactLineDeducted.toFixed(2);
+            voidedQuantityNum = voidQtyDec.toNumber();
+            remainingQuantityNum = newRemainingQtyDec.toNumber();
+            remainingLineTotalTry = newRemainingPayableDec.toFixed(2);
+
             const negPayable = exactLineDeducted.negated().toFixed(2);
-            const negQty = new Decimal(pgLine.quantity || '1').abs().negated().toFixed(3);
+            const negQty = voidQtyDec.negated().toFixed(3);
             const reversalLineUuid = randomUUID();
+            const reversalLineCode =
+              existingRevCount > 0
+                ? `${lineId}:VOID:${existingRevCount + 1}`.slice(0, 64)
+                : `${lineId}:VOID`.slice(0, 64);
 
             // Append-only negative reversal line (NEVER UPDATE/DELETE existing pos_check_line rows)
             await client.query(
@@ -4577,7 +5597,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 operation.slice(0, 24),
                 reasonCode.slice(0, 32),
                 baseline.staffUserUuid,
-                `${lineId}:VOID`.slice(0, 64),
+                reversalLineCode,
                 wasteTracked,
               ],
             );
@@ -4609,12 +5629,14 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   resolvedVoidStation,
                 ],
               );
-              await client.query(
-                `UPDATE public.pos_kds_ticket_state
-                    SET kds_status = 'VOIDED'
-                  WHERE tenant_id = $1::uuid AND check_line_id = $2::uuid`,
-                [baseline.tenantUuid, pgLine.check_line_id],
-              );
+              if (!isPartialVoid) {
+                await client.query(
+                  `UPDATE public.pos_kds_ticket_state
+                      SET kds_status = 'VOIDED'
+                    WHERE tenant_id = $1::uuid AND check_line_id = $2::uuid`,
+                  [baseline.tenantUuid, pgLine.check_line_id],
+                );
+              }
               voidAlertHolder.ticket = {
                 ticketId: voidTicketCode,
                 checkId,
@@ -4627,13 +5649,13 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 items: [
                   {
                     itemId: lineId,
-                    name: `VOID: ${pgLine.item_name_tr ?? itemName} (${reasonCode})`,
-                    quantity: Number(pgLine.quantity) || 1,
+                    name: `${isPartialVoid ? `PARTIAL VOID (${voidQtyDec.toString()}×): ` : 'VOID: '}${pgLine.item_name_tr ?? itemName} (${reasonCode})`,
+                    quantity: voidQtyDec.toNumber(),
                     courseIndex: pgLine.course_no,
                   },
                 ],
               };
-            } else {
+            } else if (!isPartialVoid) {
               await client.query(
                 `UPDATE public.pos_kds_ticket_state
                     SET kds_status = 'VOIDED'
@@ -4649,7 +5671,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 ...(pgLine.plu_code ? { pluCode: pgLine.plu_code } : {}),
               });
               for (const spec of bomSpecs) {
-                const wasteQty = toDecimal(spec.qtyPerPortion).times(Math.abs(Number(pgLine.quantity) || 1));
+                const wasteQty = toDecimal(spec.qtyPerPortion).times(voidQtyDec);
                 await depleteFefoBySkuAtomicTx(
                   client,
                   baseline.tenantUuid,
@@ -4664,11 +5686,12 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               }
             }
 
-            // Recalculate true remaining check total from PostgreSQL append-only lines
+            // Recalculate true remaining check total from PostgreSQL append-only lines minus persisted discounts
             const totalRes = await client.query<{ net_total: string }>(
-              `SELECT COALESCE(SUM(net_payable_try), 0)::numeric(18,2)::text AS net_total
-                 FROM public.pos_check_line
-                WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`,
+              `SELECT (
+                 COALESCE((SELECT SUM(net_payable_try) FROM public.pos_check_line WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid), 0)
+                 - COALESCE((SELECT SUM(discount_amount_try) FROM public.pos_check_discount WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid), 0)
+               )::numeric(18,2)::text AS net_total`,
               [baseline.tenantUuid, posCheckUuid],
             );
             newCheckTotalTry = Decimal.max(
@@ -4693,6 +5716,9 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 reversalLineUuid,
                 itemCode: itemCode ?? pgLine.plu_code ?? null,
                 itemName: pgLine.item_name_tr ?? itemName,
+                voidQuantity: voidQtyDec.toNumber(),
+                remainingQuantity: newRemainingQtyDec.toNumber(),
+                isPartialVoid,
                 deductedTry: exactLineDeducted.toFixed(2),
                 newCheckTotalTry,
                 seatNumber: pgLine.seat_no,
@@ -4706,16 +5732,25 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             });
 
             if (existingChk && targetMemLine) {
-              targetMemLine.voided = true;
-              targetMemLine.fireStatus = 'VOIDED';
-              targetMemLine.voidReasonCode = reasonCode;
-              targetMemLine.voidWasteTracked = wasteTracked;
+              if (isPartialVoid) {
+                targetMemLine.quantity = newRemainingQtyDec.toNumber();
+                targetMemLine.grossTry = `${newRemainingPayableDec.toFixed(2)} TRY`;
+                targetMemLine.voided = false;
+              } else {
+                targetMemLine.voided = true;
+                targetMemLine.fireStatus = 'VOIDED';
+                targetMemLine.voidReasonCode = reasonCode;
+                targetMemLine.voidWasteTracked = wasteTracked;
+              }
               existingChk.totalTry = newCheckTotalTry;
               existingChk.totalTryFormatted = updatedTotalMoney.format();
               if (!Array.isArray(existingChk.voidCompEntries)) {
                 existingChk.voidCompEntries = [];
               }
-              existingChk.voidCompEntries.push(auditEntry);
+              existingChk.voidCompEntries.push({
+                ...auditEntry,
+                deductedTry: actualDeductedTry,
+              });
             }
             if (voidAlertHolder.ticket) {
               store.kdsTickets.push(voidAlertHolder.ticket);
@@ -4766,14 +5801,18 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             ...(itemCode ? { itemCode } : {}),
             itemName,
             operation,
-            deductedTry,
+            deductedTry: actualDeductedTry,
+            voidQuantity: voidedQuantityNum,
+            remainingQuantity: remainingQuantityNum,
+            remainingLineTotalTry,
+            isPartialVoid,
             newCheckTotalTry,
             reasonCode,
             seatNumber,
             modifiers,
             wasteTracked,
             ...(emittedVoidTicket ? { voidAlertTicket: emittedVoidTicket } : {}),
-            auditEntry,
+            auditEntry: { ...auditEntry, deductedTry: actualDeductedTry },
             revision: store.revision,
           }),
         );
@@ -5392,7 +6431,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
       }
 
       // 7. KDS Bump / State Progression Ticket API (Sprint 05 Step 5.5: HELD -> FIRED -> IN_PREP -> READY -> SERVED/BUMPED)
-      if (pathname === '/api/kds/bump-ticket' && method === 'POST') {
+      if ((pathname === '/api/kds/bump-ticket' || pathname === '/api/kds/stage-ticket') && method === 'POST') {
         const body = await parseRequestBody(req);
         const store = getLivePosKdsStore(tenantId);
         const ticketId = String(body['ticketId'] || store.kdsTickets[0]?.ticketId || '');

@@ -52,9 +52,9 @@ export interface LivePosCheckItem {
   readonly lineId: string;
   readonly code?: string;
   readonly name: string;
-  readonly quantity: number;
+  quantity: number;
   readonly unitPriceTry: string;
-  readonly grossTry: string;
+  grossTry: string;
   readonly kdvPercent: number;
   readonly seatNumber?: number;
   readonly courseNumber?: 1 | 2 | 3;
@@ -63,9 +63,24 @@ export interface LivePosCheckItem {
   readonly allergyNotes?: string;
   readonly kdsStationCode?: string;
   readonly requiresModifier?: boolean;
+  discountTry?: string;
   voided?: boolean;
   voidReasonCode?: string;
   voidWasteTracked?: boolean;
+}
+
+export interface LivePosDiscountEntry {
+  readonly discountId: string;
+  readonly scope: 'CHECK' | 'ITEM';
+  readonly lineId?: string;
+  readonly discountType: 'PERCENT' | 'FIXED_TRY';
+  readonly discountValue: string;
+  readonly discountAmountTry: string;
+  readonly netReductionTry: string;
+  readonly vatReductionTry: string;
+  readonly reason: string;
+  readonly authorizedByActor?: string;
+  readonly recordedAtIso: string;
 }
 
 export interface LivePosSubCheck {
@@ -74,6 +89,9 @@ export interface LivePosSubCheck {
   readonly seatLabel?: string;
   readonly amountTry: string;
   readonly amountTryFormatted?: string;
+  readonly subtotalTry?: string;
+  readonly vatTry?: string;
+  readonly assignedLineIds?: readonly string[];
   status?: 'OPEN' | 'SETTLED';
   settlementTender?: string;
   settledAtIso?: string;
@@ -126,6 +144,10 @@ export interface LivePosCheck {
   status: PosCheckStatus;
   totalTry?: string;
   totalTryFormatted: string;
+  subtotalTryFormatted?: string;
+  vatTryFormatted?: string;
+  discountTotalTry?: string;
+  discounts?: LivePosDiscountEntry[];
   items: LivePosCheckItem[];
   splitMode?: 'EQUAL_N_WAYS' | 'BY_SEAT' | 'BY_ITEM' | 'NONE';
   subChecks?: LivePosSubCheck[];
@@ -214,6 +236,7 @@ export interface LivePosKdsStore {
     readonly max_seats: number;
     readonly table_state: string;
   }>;
+  lastHydratedAtIso?: string;
   revision: number;
 }
 
@@ -822,6 +845,15 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     <option value="COMP_VIP">VIP Comp</option>
                   </select>
                   <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    data-testid="pos-void-quantity-input"
+                    value=""
+                    placeholder="Void Qty (All)"
+                    style="width:110px;"
+                  />
+                  <input
                     type="password"
                     data-testid="pos-manager-pin-input"
                     value=""
@@ -837,6 +869,37 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     class="btn btn-secondary"
                   >
                     Apply Void / Comp
+                  </button>
+                </div>
+                <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-top:8px;border-top:1px solid var(--border-hairline);">
+                  <select data-testid="pos-discount-type-select">
+                    <option value="PERCENT" selected>Discount (%)</option>
+                    <option value="FIXED_TRY">Discount (TRY)</option>
+                  </select>
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    data-testid="pos-discount-value-input"
+                    value=""
+                    placeholder="Value (% or TRY)"
+                    style="width:125px;"
+                  />
+                  <input
+                    type="text"
+                    data-testid="pos-discount-reason-input"
+                    value="GUEST_RECOVERY"
+                    placeholder="Discount Reason"
+                    style="width:150px;"
+                  />
+                  <button
+                    type="button"
+                    data-testid="pos-apply-discount-btn"
+                    data-action="pos-apply-discount"
+                    data-check-id={primaryCheckId}
+                    class="btn btn-secondary"
+                  >
+                    Apply Discount
                   </button>
                 </div>
               </div>
@@ -924,7 +987,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
 
               <div class="check-lines-list" style="flex:1;overflow-y:auto;max-height:420px;">
                 {groupedOrderLines.length === 0 ? (
-                  <div style="padding:28px 16px;text-align:center;font-size:13px;color:var(--text-muted);">
+                  <div data-pos-empty-placeholder="true" style="padding:28px 16px;text-align:center;font-size:13px;color:var(--text-muted);">
                     Check is empty. Tap menu items to add.
                   </div>
                 ) : (
@@ -939,7 +1002,14 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                         style="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-width:0;"
                       >
                         <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+                          <input
+                            type="checkbox"
+                            data-testid={`pos-split-item-checkbox-${line.lineId}`}
+                            data-split-line-id={line.lineId}
+                            title="Select item for BY_ITEM split"
+                          />
                           <span
+                            data-pos-line-qty="true"
                             class="font-mono"
                             style="flex-shrink:0;font-size:12px;font-weight:600;padding:2px 7px;border-radius:4px;background:var(--accent-primary-bg);color:var(--accent-primary);"
                           >
@@ -1029,11 +1099,11 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
               <div class="check-summary-footer" style="padding:14px 16px;background:var(--surface-2);border-top:1px solid var(--border-hairline);display:flex;flex-direction:column;gap:6px;">
                 <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--text-secondary);">
                   <span>Subtotal</span>
-                  <span class="font-mono">{subtotalAccumulator.format()}</span>
+                  <span data-testid="pos-check-subtotal" class="font-mono">{subtotalAccumulator.format()}</span>
                 </div>
                 <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--text-secondary);">
                   <span>VAT (KDV)</span>
-                  <span class="font-mono">{taxAccumulator.format()}</span>
+                  <span data-testid="pos-check-vat" class="font-mono">{taxAccumulator.format()}</span>
                 </div>
                 <div class="summary-row total-row">
                   <span>Total Gross:</span>
@@ -1222,6 +1292,12 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     </option>
                   ))}
                 </datalist>
+                <div
+                  data-testid="nfc-wristband-guest-info"
+                  style="font-size:11px;color:var(--text-muted);margin-top:4px;"
+                >
+                  Tap wristband to resolve live room, guest VIP tier, and daily spend cap.
+                </div>
               </div>
 
               <div class="tap-target-area" onClick={() => onWristbandTap?.(wristbandUid)}>
@@ -1502,8 +1578,10 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
                   </div>
 
                   <div class="ticket-state-pill flex items-center justify-between text-xs mt-2">
-                    <span style="color:var(--text-secondary);">Status: {ticket.state === 'HOLD_COURSE' ? 'Held' : ticket.state === 'EXPO_READY' ? 'Plated' : ticket.state === 'TABLE_DELIVERED' ? 'Delivered' : 'Fired'}</span>
-                    <span class="badge font-mono">
+                    <span data-testid={`kds-ticket-status-${ticket.ticketId}`} style="color:var(--text-secondary);">
+                      Status: {ticket.state === 'HOLD_COURSE' ? 'Held' : ticket.state === 'PREP_IN_PROGRESS' ? 'In Prep' : ticket.state === 'EXPO_READY' ? 'Ready' : ticket.state === 'TABLE_DELIVERED' ? 'Delivered' : 'Fired'}
+                    </span>
+                    <span data-testid={`kds-ticket-pacing-${ticket.ticketId}`} class="badge font-mono">
                       {pacingLabel}
                     </span>
                   </div>
@@ -1526,8 +1604,8 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
                     })}
                   </div>
 
-                  <div class="ticket-footer pt-2 flex gap-2">
-                    {/* Ticket Bump / Recall Controls */}
+                  <div class="ticket-footer pt-2 flex flex-wrap gap-2">
+                    {/* Ticket Stage Progression (START PREP -> READY -> BUMP / SERVED) & Recall Controls */}
                     {ticket.state === 'TABLE_DELIVERED' ? (
                       <button
                         type="button"
@@ -1539,16 +1617,45 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
                         RECALL TICKET
                       </button>
                     ) : (
-                      <button
-                        type="button"
-                        data-testid={`kds-bump-btn-${ticket.ticketId}`}
-                        data-action="kds-bump-ticket"
-                        data-ticket-id={ticket.ticketId}
-                        class="btn btn-primary btn-kds-bump w-full"
-                        onClick={() => onBumpTicket?.(ticket.ticketId)}
-                      >
-                        BUMP TICKET
-                      </button>
+                      <div style="display:flex;flex-wrap:wrap;gap:6px;width:100%;">
+                        <button
+                          type="button"
+                          data-testid={`kds-start-prep-btn-${ticket.ticketId}`}
+                          data-action="kds-stage-ticket"
+                          data-next-status="IN_PREP"
+                          data-ticket-id={ticket.ticketId}
+                          data-station={ticket.items[0]?.stationCode || ''}
+                          class={`btn btn-sm ${ticket.state === 'PREP_IN_PROGRESS' ? 'btn-primary' : 'btn-secondary'}`}
+                          style="flex:1;min-width:92px;"
+                        >
+                          START PREP
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`kds-ready-btn-${ticket.ticketId}`}
+                          data-action="kds-stage-ticket"
+                          data-next-status="READY"
+                          data-ticket-id={ticket.ticketId}
+                          data-station={ticket.items[0]?.stationCode || ''}
+                          class={`btn btn-sm ${ticket.state === 'EXPO_READY' ? 'btn-primary' : 'btn-secondary'}`}
+                          style="flex:1;min-width:82px;"
+                        >
+                          READY
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`kds-bump-btn-${ticket.ticketId}`}
+                          data-action="kds-bump-ticket"
+                          data-next-status="SERVED"
+                          data-ticket-id={ticket.ticketId}
+                          data-station={ticket.items[0]?.stationCode || ''}
+                          class="btn btn-sm btn-primary btn-kds-bump"
+                          style="flex:1;min-width:110px;"
+                          onClick={() => onBumpTicket?.(ticket.ticketId)}
+                        >
+                          BUMP / SERVED
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>
