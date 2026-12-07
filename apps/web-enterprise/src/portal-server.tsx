@@ -3928,7 +3928,7 @@ export function createPanopteshPortalServer(
               matchedPgUnit.unit_id,
               hkNorm,
             );
-            await refreshLivePgSnapshot(eventTenantId, true);
+            await refreshLivePgSnapshot(eventTenantId, true, 'hk-cmms');
           } catch {
             // Best-effort bridge write-back
           }
@@ -4060,7 +4060,7 @@ export function createPanopteshPortalServer(
               description: itemLabel,
               referenceNo: postingId,
             });
-            await refreshLivePgSnapshot(eventTenantId, true);
+            await refreshLivePgSnapshot(eventTenantId, true, 'core-pms');
           } catch {
             // Best-effort bridge write-back
           }
@@ -4416,7 +4416,7 @@ export function createPanopteshPortalServer(
             holdClassification: severity === 'OOO_BLOCKING' ? 'OOO' : 'OOS',
             issueDescription: description,
           });
-          await refreshLivePgSnapshot(eventTenantId, true);
+          await refreshLivePgSnapshot(eventTenantId, true, 'hk-cmms');
         } catch {
           // Best-effort bridge write-back
         }
@@ -4526,7 +4526,7 @@ export function createPanopteshPortalServer(
                 description: `POS Room Charge (${checkId})`,
                 referenceNo: checkId,
               });
-              await refreshLivePgSnapshot(eventTenantId, true);
+              await refreshLivePgSnapshot(eventTenantId, true, 'core-pms');
             } catch {
               // Best-effort bridge write-back
             }
@@ -8547,7 +8547,7 @@ export function createPanopteshPortalServer(
                 'KBS_JANDARMA',
               ],
             });
-            await refreshLivePgSnapshot(embedTenantId, true);
+            await refreshLivePgSnapshot(embedTenantId, true, 'core-pms');
             const payloadJson = JSON.stringify({
               ok: true,
               checkedOut: true,
@@ -8766,7 +8766,7 @@ export function createPanopteshPortalServer(
                 actorUserId: proxyCtx.reqActor.id,
               },
             );
-            await refreshLivePgSnapshot(embedTenantId, true);
+            await refreshLivePgSnapshot(embedTenantId, true, 'core-pms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, reservation }));
           } catch (err) {
@@ -9346,7 +9346,7 @@ export function createPanopteshPortalServer(
         try {
           if (req.method === 'GET' && subpath === 'topology') {
             const topology = await repo.getFullTopologySnapshot(tenantId);
-            await refreshLivePgSnapshot(tenantId, false);
+            await refreshLivePgSnapshot(tenantId, false, 'core-pms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, topology }));
             return;
@@ -9369,7 +9369,7 @@ export function createPanopteshPortalServer(
               defaultCheckinTime: body['defaultCheckinTime'] ? String(body['defaultCheckinTime']) : undefined,
               defaultCheckoutTime: body['defaultCheckoutTime'] ? String(body['defaultCheckoutTime']) : undefined,
             });
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, profile }));
             return;
@@ -9382,7 +9382,7 @@ export function createPanopteshPortalServer(
               kbsAuthorityType: String(body['kbsAuthorityType'] ?? body['kbs_authority_type'] ?? 'JANDARMA'),
               kbsTesisKodu: body['kbsTesisKodu'] ? String(body['kbsTesisKodu']) : null,
             });
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, building }));
             return;
@@ -9390,7 +9390,7 @@ export function createPanopteshPortalServer(
           if (req.method === 'DELETE' && subpath.startsWith('buildings/')) {
             const blockId = decodeURIComponent(subpath.slice('buildings/'.length));
             const deleted = await repo.deleteBuilding(tenantId, blockId);
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, deleted }));
             return;
@@ -9405,7 +9405,7 @@ export function createPanopteshPortalServer(
               maxChildren: Number(body['maxChildren'] ?? 2),
               maxInfants: Number(body['maxInfants'] ?? 1),
             });
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, category }));
             return;
@@ -9420,7 +9420,7 @@ export function createPanopteshPortalServer(
               kaleLockDoorAddr: body['kaleLockDoorAddr'] ? String(body['kaleLockDoorAddr']) : null,
               isWheelchairAccessible: Boolean(body['isWheelchairAccessible']),
             });
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, unit }));
             return;
@@ -9428,7 +9428,7 @@ export function createPanopteshPortalServer(
           if (req.method === 'DELETE' && subpath.startsWith('units/')) {
             const unitId = decodeURIComponent(subpath.slice('units/'.length));
             const deleted = await repo.deleteUnit(tenantId, unitId);
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, deleted }));
             return;
@@ -9440,7 +9440,7 @@ export function createPanopteshPortalServer(
               String(body['childUnitId'] ?? body['child_unit_id'] ?? ''),
               body['connectingDoorId'] ? String(body['connectingDoorId']) : undefined,
             );
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, edge }));
             return;
@@ -9853,14 +9853,14 @@ export function createPanopteshPortalServer(
           }
           if (req.method === 'POST' && tableKey) {
             const row = await repo.insertRow(tenantId, tableKey, body);
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, { dynamicTableKeys: [tableKey] });
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, tableKey, row }));
             return;
           }
           if (req.method === 'DELETE' && tableKey && recordId) {
             const deleted = await repo.deleteRow(tenantId, tableKey, recordId);
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, { dynamicTableKeys: [tableKey] });
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, tableKey, deleted }));
             return;
@@ -10023,7 +10023,7 @@ export function createPanopteshPortalServer(
           );
 
           if (ingestResult.ok) {
-            await refreshLivePgSnapshot(tenantId, true).catch(() => {});
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms').catch(() => {});
           }
 
           res.writeHead(ingestResult.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -10081,7 +10081,7 @@ export function createPanopteshPortalServer(
               externalRateCode: String(body['externalRateCode'] ?? body['external_rate_code'] ?? ''),
               rateMultiplierPct: Number(body['rateMultiplierPct'] ?? body['rate_multiplier_pct'] ?? 100),
             });
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'ota-rates');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, mapping }));
             return;
@@ -10089,7 +10089,7 @@ export function createPanopteshPortalServer(
           if (req.method === 'DELETE' && subpath.startsWith('sku-mappings/')) {
             const mappingId = decodeURIComponent(subpath.slice('sku-mappings/'.length));
             const deleted = await otaRepo.deleteSkuMapping(tenantId, mappingId);
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'ota-rates');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, deleted }));
             return;
@@ -10097,7 +10097,7 @@ export function createPanopteshPortalServer(
           if (req.method === 'POST' && subpath === 'push-ari') {
             const channelId = String(body['channelId'] ?? body['channel_id'] ?? '');
             const pushResult = await otaRepo.pushAriInventoryUpdate(tenantId, channelId);
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'ota-rates');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, pushResult }));
             return;
@@ -10253,7 +10253,7 @@ export function createPanopteshPortalServer(
               maxLosNights: Number(body['maxLosNights'] ?? body['max_los_nights'] ?? 30),
             });
             await triggerAutoOtaAriPushSafe(bulkStartDate, bulkEndDate);
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'ota-rates');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...result }));
             return;
@@ -10275,7 +10275,7 @@ export function createPanopteshPortalServer(
               birthDate: body['birthDate'] ? String(body['birthDate']) : null,
               vipLoyaltyTier: String(body['vipLoyaltyTier'] ?? 'CLASSIC'),
             });
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, profile }));
             return;
@@ -10872,7 +10872,7 @@ export function createPanopteshPortalServer(
               );
             }
 
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(
               JSON.stringify({
@@ -10976,7 +10976,7 @@ export function createPanopteshPortalServer(
                 requestedStatus as 'IN_PROGRESS' | 'CLEANING_IN_PROGRESS' | 'CLEAN' | 'CLEAN_DONE' | 'CLEAN_UNINSPECTED' | 'INSPECTED' | 'FAILED_RECLEAN',
                 hkActor,
               );
-              await refreshLivePgSnapshot(tenantId, true);
+              await refreshLivePgSnapshot(tenantId, true, 'hk-cmms');
               res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(
                 JSON.stringify({
@@ -11007,7 +11007,7 @@ export function createPanopteshPortalServer(
               hkResult.unitRow.unit_id,
               mappedUnitStatus,
             );
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'hk-cmms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, unit: updatedUnit }));
             return;
@@ -11240,7 +11240,7 @@ export function createPanopteshPortalServer(
               otaBookingRef: body['otaBookingRef'] ? String(body['otaBookingRef']) : null,
             });
             await triggerAutoOtaAriPushSafe(created.arrival_date, created.departure_date);
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(
               JSON.stringify({
@@ -11264,7 +11264,7 @@ export function createPanopteshPortalServer(
               reason: body['reason'] ? String(body['reason']) : undefined,
             });
             await triggerAutoOtaAriPushSafe(reservation.arrival_date, reservation.departure_date);
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, reservation }));
             return;
@@ -11315,7 +11315,7 @@ export function createPanopteshPortalServer(
                 recalculateRate,
                 reason,
               });
-              await refreshLivePgSnapshot(tenantId, true);
+              await refreshLivePgSnapshot(tenantId, true, 'core-pms');
               res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(JSON.stringify({ ok: true, reservation, dateShiftOnly: true }));
               return;
@@ -11330,7 +11330,7 @@ export function createPanopteshPortalServer(
               arrivalDate: nextArrivalDate,
               departureDate: nextDepartureDate,
             });
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...result }));
             return;
@@ -11342,7 +11342,7 @@ export function createPanopteshPortalServer(
               mifareUidHex: body['mifareUidHex'] ? String(body['mifareUidHex']) : undefined,
               actorUserId: proxyCtx.reqActor.id,
             });
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...keyRes }));
             return;
@@ -11368,7 +11368,7 @@ export function createPanopteshPortalServer(
                 : `${trxCode.replace(/_/g, ' ')} posted by Front Desk`,
               referenceNo: resId.slice(0, 12),
             });
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, trxCode, entry }));
             return;
@@ -11378,7 +11378,7 @@ export function createPanopteshPortalServer(
               tenantId,
               body['businessDate'] ? String(body['businessDate']) : undefined,
             );
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...batchResult }));
             return;
@@ -11398,7 +11398,7 @@ export function createPanopteshPortalServer(
               departureDate: String(body['departureDate'] ?? body['departure_date'] ?? ''),
               routingTemplateCode: body['routingTemplateCode'] ? String(body['routingTemplateCode']) : undefined,
             });
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, group }));
             return;
@@ -11470,7 +11470,7 @@ export function createPanopteshPortalServer(
               };
             });
             const importRes = await resRepo.importGroupRoomingList(tenantId, groupId, entries);
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, importedCount: importRes.reservations.length, ...importRes }));
             return;
@@ -11574,7 +11574,7 @@ export function createPanopteshPortalServer(
               });
             }
             await triggerAutoOtaAriPushSafe(reservation.arrival_date, reservation.departure_date);
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, reservation }));
             return;
@@ -11585,7 +11585,7 @@ export function createPanopteshPortalServer(
               .trim()
               .toUpperCase() as 'INSPECTED' | 'CLEAN' | 'DIRTY' | 'OUT_OF_ORDER';
             const unit = await resRepo.updateUnitHousekeepingStatus(tenantId, unitId, hkStatus);
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'hk-cmms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, unit }));
             return;
@@ -11646,7 +11646,7 @@ export function createPanopteshPortalServer(
               description: body['description'] ? String(body['description']) : null,
               referenceNo: body['referenceNo'] ? String(body['referenceNo']) : null,
             });
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, entry }));
             return;
@@ -11684,7 +11684,7 @@ export function createPanopteshPortalServer(
             });
             const updatedBal = await folioRepo.getReservationBalanceTry(tenantId, resolvedResId).catch(() => null);
             const updatedBalStr = updatedBal !== null && Number.isFinite(Number(updatedBal)) ? Number(updatedBal).toFixed(2) : null;
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             const pmtPayloadJson = JSON.stringify({
               ok: true,
               entry,
@@ -11749,7 +11749,7 @@ export function createPanopteshPortalServer(
                 totalRoomRevenuePostedTry: result.totalRoomRevenuePostedTry,
               },
             }).catch(() => {});
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...result }));
             return;
@@ -11764,7 +11764,7 @@ export function createPanopteshPortalServer(
           if (req.method === 'POST' && subpath === 'night-audit/set-business-date') {
             const folioRepo = getCoreFolioNightAuditRepo();
             const nextDate = await folioRepo.setBusinessDate(tenantId, String(body['businessDate'] ?? ''));
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, businessDate: nextDate }));
             return;
@@ -11962,7 +11962,7 @@ export function createPanopteshPortalServer(
                 authorizedBySupervisorId: verifiedSupervisorId,
               },
             }).catch(() => {});
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...result, authorizedBySupervisorId: verifiedSupervisorId }));
             return;
@@ -11985,7 +11985,7 @@ export function createPanopteshPortalServer(
                     : undefined,
               reason: body['reason'] ? String(body['reason']) : undefined,
             });
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...result }));
             return;
@@ -12013,7 +12013,7 @@ export function createPanopteshPortalServer(
                 targetSystems: ['GIB_EFATURA', 'GIB_EARSIV', 'GIB_UBL_TR', 'GIB_EADISYON'],
               });
             }
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, invoice }));
             return;
@@ -12362,7 +12362,7 @@ export function createPanopteshPortalServer(
               resId,
               mergedRules,
             );
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, reservationId: resId, rules: savedRules }));
             return;
@@ -12446,7 +12446,7 @@ export function createPanopteshPortalServer(
               tcknOrPassport: body['tcknOrPassport'] ? String(body['tcknOrPassport']) : null,
               mobilePhoneE164: body['mobilePhoneE164'] ? String(body['mobilePhoneE164']) : null,
             });
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, occupant: occ }));
             return;
@@ -12513,7 +12513,7 @@ export function createPanopteshPortalServer(
               description: body['description'] ? String(body['description']) : null,
               referenceNo: body['referenceNo'] ? String(body['referenceNo']) : null,
             });
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...posted }));
             return;
@@ -12551,7 +12551,7 @@ export function createPanopteshPortalServer(
               effortCredits: Number(body['effortCredits'] ?? 1.0),
               notes: body['notes'] ? String(body['notes']) : null,
             });
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'hk-cmms');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, task }));
             return;
@@ -12574,7 +12574,7 @@ export function createPanopteshPortalServer(
               supervisedDeptNos: proxyCtx.reqActor.supervisedDeptNos,
             };
             const task = await hkRepo.advanceHkTaskStatus(tenantId, taskId, nextStatus, hkActor);
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'hk-cmms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, task }));
             return;
@@ -12590,7 +12590,7 @@ export function createPanopteshPortalServer(
               supervisedDeptNos: proxyCtx.reqActor.supervisedDeptNos,
             };
             const task = await hkRepo.failInspection(tenantId, { hkTaskId: taskId }, failedReason, hkActor);
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'hk-cmms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, task }));
             return;
@@ -12627,7 +12627,7 @@ export function createPanopteshPortalServer(
               },
               hkActor,
             );
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'hk-cmms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...report }));
             return;
@@ -12640,7 +12640,7 @@ export function createPanopteshPortalServer(
               taskId,
               body['resolutionNotes'] ? String(body['resolutionNotes']) : null,
             );
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'hk-cmms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, task }));
             return;
@@ -12659,7 +12659,7 @@ export function createPanopteshPortalServer(
               overrideReason: body['overrideReason'] ? String(body['overrideReason']) : null,
               actorUserId: proxyCtx.actor.id,
             });
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'hk-cmms');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, workOrder }));
             return;
@@ -12687,7 +12687,7 @@ export function createPanopteshPortalServer(
                 privilegeTier: resolveRolePrivilegeTier(proxyCtx.actor.roleCode),
               },
             );
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'hk-cmms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, workOrder }));
             return;
@@ -12700,7 +12700,7 @@ export function createPanopteshPortalServer(
               woId,
               body['resolutionNotes'] ? String(body['resolutionNotes']) : null,
             );
-            await refreshLivePgSnapshot(tenantId, true);
+            await refreshLivePgSnapshot(tenantId, true, 'hk-cmms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, workOrder }));
             return;

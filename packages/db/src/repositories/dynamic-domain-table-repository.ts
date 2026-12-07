@@ -2504,15 +2504,96 @@ export class DynamicDomainTableRepository {
     });
   }
 
+  private static readonly schemaInvalidTableKeys = new Set<string>();
   private existingPublicTablesCache: Set<string> | null = null;
+  private lastSnapshotMetrics: {
+    readonly requestedKeyCount: number;
+    readonly activeKeyCount: number;
+    readonly skippedInvalidKeyCount: number;
+    readonly chunksExecuted: number;
+    readonly chunksFallbacked: number;
+    readonly perTableQueriesExecuted: number;
+  } | null = null;
+
+  public static getSchemaInvalidTableKeys(): ReadonlySet<string> {
+    return DynamicDomainTableRepository.schemaInvalidTableKeys;
+  }
+
+  public static clearSchemaInvalidTableKeys(): void {
+    DynamicDomainTableRepository.schemaInvalidTableKeys.clear();
+  }
+
+  public getLastSnapshotMetrics(): {
+    readonly requestedKeyCount: number;
+    readonly activeKeyCount: number;
+    readonly skippedInvalidKeyCount: number;
+    readonly chunksExecuted: number;
+    readonly chunksFallbacked: number;
+    readonly perTableQueriesExecuted: number;
+  } | null {
+    return this.lastSnapshotMetrics;
+  }
+
+  /**
+   * Single-round-trip lightweight PostgreSQL revision fingerprint for cross-lambda cache freshness.
+   * Covers core PMS reservations, physical unit occupancy/HK statuses, folio ledger entries,
+   * audit events, HK cleaning tasks, CMMS work orders, RMS daily rates, and night audit runs.
+   */
+  public async queryTenantRevisionToken(tenantId: string): Promise<string> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const res = await client.query<{ revision_token: string }>(
+        `SELECT md5(
+           COALESCE((SELECT MAX(occurred_at)::text FROM public.folio_ledger_entry WHERE tenant_id = $1::uuid), '')
+           || '|' || COALESCE((SELECT COUNT(*)::text FROM public.folio_ledger_entry WHERE tenant_id = $1::uuid), '0')
+           || '|' || COALESCE((SELECT MAX(created_at)::text FROM public.reservation_master WHERE tenant_id = $1::uuid), '')
+           || '|' || COALESCE((SELECT string_agg(reservation_status || ':' || COALESCE(assigned_unit_id::text, ''), ',' ORDER BY reservation_id) FROM (SELECT reservation_id, reservation_status, assigned_unit_id FROM public.reservation_master WHERE tenant_id = $1::uuid ORDER BY created_at DESC LIMIT 50) r), '')
+           || '|' || COALESCE((SELECT string_agg(unit_number || ':' || fo_occupancy_status || ':' || hk_condition_status, ',' ORDER BY unit_id) FROM public.physical_unit WHERE tenant_id = $1::uuid), '')
+           || '|' || COALESCE((SELECT MAX(occurred_at)::text FROM public.audit_trail_events WHERE tenant_id = $1::uuid), '')
+           || '|' || COALESCE((SELECT MAX(GREATEST(queued_at, COALESCE(clean_started_at, queued_at), COALESCE(clean_done_at, queued_at), COALESCE(inspected_at, queued_at), COALESCE(discrepancy_reported_at, queued_at), COALESCE(discrepancy_resolved_at, queued_at)))::text FROM public.hk_room_cleaning_task WHERE tenant_id = $1::uuid), '')
+           || '|' || COALESCE((SELECT COUNT(*)::text || ':' || COALESCE(MAX(COALESCE(verified_at, completed_at, started_at))::text, '') FROM public.cmms_engineering_work_order WHERE tenant_id = $1::uuid), '0:')
+           || '|' || COALESCE((SELECT MAX(updated_at)::text FROM public.rms_daily_rate_restriction_grid WHERE tenant_id = $1::uuid), '')
+           || '|' || COALESCE((SELECT MAX(cutoff_partition_ts)::text FROM public.night_audit_run_log WHERE tenant_id = $1::uuid), '')
+         ) AS revision_token`,
+        [tenantUuid],
+      );
+      return res.rows[0]?.revision_token ?? '';
+    });
+  }
 
   public async queryAllDomainTablesSnapshot(
     tenantId: string,
     limitPerTable = 50,
+    tableKeys?: readonly string[],
   ): Promise<Record<string, Record<string, unknown>[]>> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     const result: Record<string, Record<string, unknown>[]> = {};
-    const entries = Object.entries(DYNAMIC_DOMAIN_TABLE_REGISTRY);
+    const allEntries = Object.entries(DYNAMIC_DOMAIN_TABLE_REGISTRY);
+    const entries =
+      tableKeys !== undefined
+        ? (() => {
+            const requestedSet = new Set(tableKeys);
+            return allEntries.filter(([key]) => requestedSet.has(key));
+          })()
+        : allEntries;
+
+    if (entries.length === 0) {
+      this.lastSnapshotMetrics = {
+        requestedKeyCount: 0,
+        activeKeyCount: 0,
+        skippedInvalidKeyCount: 0,
+        chunksExecuted: 0,
+        chunksFallbacked: 0,
+        perTableQueriesExecuted: 0,
+      };
+      return result;
+    }
+
+    let skippedInvalidKeyCount = 0;
+    let chunksExecuted = 0;
+    let chunksFallbacked = 0;
+    let perTableQueriesExecuted = 0;
+    let activeKeyCount = 0;
 
     await this.driver.withTenantTransaction(tenantUuid, async (client) => {
       if (!this.existingPublicTablesCache) {
@@ -2524,6 +2605,11 @@ export class DynamicDomainTableRepository {
 
       const activeEntries: [string, (typeof entries)[number][1]][] = [];
       for (const [key, def] of entries) {
+        if (DynamicDomainTableRepository.schemaInvalidTableKeys.has(key)) {
+          skippedInvalidKeyCount += 1;
+          result[key] = [];
+          continue;
+        }
         if (this.existingPublicTablesCache.has(def.tableName)) {
           activeEntries.push([key, def]);
         } else {
@@ -2531,14 +2617,15 @@ export class DynamicDomainTableRepository {
         }
       }
 
+      activeKeyCount = activeEntries.length;
       if (activeEntries.length === 0) {
         return;
       }
 
-      // Single-round-trip JSONB aggregation (chunked at 40 pairs per jsonb_build_object to stay under PG's 100-arg limit)
-      const chunkExprs: string[] = [];
+      // Per-chunk JSONB aggregation (40 pairs = 80 args, below PG's 100-arg limit).
+      // Each chunk runs under its own SAVEPOINT so a single broken table only degrades its own chunk.
       const CHUNK_SIZE = 40;
-      for (let i = 0; i < activeEntries.length; i += CHUNK_SIZE) {
+      for (let i = 0, chunkIdx = 0; i < activeEntries.length; i += CHUNK_SIZE, chunkIdx += 1) {
         const chunk = activeEntries.slice(i, i + CHUNK_SIZE);
         const args = chunk
           .map(
@@ -2546,43 +2633,55 @@ export class DynamicDomainTableRepository {
               `'${key.replace(/'/g, "''")}', COALESCE((SELECT jsonb_agg(t) FROM (SELECT * FROM public.${def.tableName} WHERE tenant_id = $1::uuid ORDER BY ${def.orderByColumn} DESC LIMIT $2) t), '[]'::jsonb)`,
           )
           .join(', ');
-        chunkExprs.push(`jsonb_build_object(${args})`);
-      }
+        const savepointName = `dynamic_snapshot_chunk_${chunkIdx}`;
+        chunksExecuted += 1;
 
-      try {
-        await client.query('SAVEPOINT dynamic_snapshot_batch');
-        const batchRes = await client.query<{ snapshot: Record<string, Record<string, unknown>[]> }>(
-          `SELECT (${chunkExprs.join(' || ')}) AS snapshot`,
-          [tenantUuid, limitPerTable],
-        );
-        await client.query('RELEASE SAVEPOINT dynamic_snapshot_batch');
-        const payload = batchRes.rows[0]?.snapshot ?? {};
-        for (const [key] of activeEntries) {
-          result[key] = Array.isArray(payload[key]) ? payload[key] : [];
-        }
-        return;
-      } catch {
-        // Fallback to per-table savepoint queries if any table has a schema/column mismatch
-        await client.query('ROLLBACK TO SAVEPOINT dynamic_snapshot_batch').catch(() => {});
-        for (const [key, def] of activeEntries) {
-          try {
-            await client.query('SAVEPOINT dynamic_snapshot_row');
-            const res = await client.query<Record<string, unknown>>(
-              `SELECT * FROM public.${def.tableName}
-               WHERE tenant_id = $1::uuid
-               ORDER BY ${def.orderByColumn} DESC
-               LIMIT $2`,
-              [tenantUuid, limitPerTable],
-            );
-            await client.query('RELEASE SAVEPOINT dynamic_snapshot_row');
-            result[key] = res.rows;
-          } catch {
-            await client.query('ROLLBACK TO SAVEPOINT dynamic_snapshot_row').catch(() => {});
-            result[key] = [];
+        try {
+          await client.query(`SAVEPOINT ${savepointName}`);
+          const chunkRes = await client.query<{ snapshot: Record<string, Record<string, unknown>[]> }>(
+            `SELECT jsonb_build_object(${args}) AS snapshot`,
+            [tenantUuid, limitPerTable],
+          );
+          await client.query(`RELEASE SAVEPOINT ${savepointName}`);
+          const payload = chunkRes.rows[0]?.snapshot ?? {};
+          for (const [key] of chunk) {
+            result[key] = Array.isArray(payload[key]) ? payload[key] : [];
+          }
+        } catch {
+          // Isolate fallback strictly to this failing chunk and cache schema-invalid keys process-wide.
+          chunksFallbacked += 1;
+          await client.query(`ROLLBACK TO SAVEPOINT ${savepointName}`).catch(() => {});
+          for (const [key, def] of chunk) {
+            perTableQueriesExecuted += 1;
+            try {
+              await client.query('SAVEPOINT dynamic_snapshot_row');
+              const res = await client.query<Record<string, unknown>>(
+                `SELECT * FROM public.${def.tableName}
+                 WHERE tenant_id = $1::uuid
+                 ORDER BY ${def.orderByColumn} DESC
+                 LIMIT $2`,
+                [tenantUuid, limitPerTable],
+              );
+              await client.query('RELEASE SAVEPOINT dynamic_snapshot_row');
+              result[key] = res.rows;
+            } catch {
+              await client.query('ROLLBACK TO SAVEPOINT dynamic_snapshot_row').catch(() => {});
+              DynamicDomainTableRepository.schemaInvalidTableKeys.add(key);
+              result[key] = [];
+            }
           }
         }
       }
     });
+
+    this.lastSnapshotMetrics = {
+      requestedKeyCount: entries.length,
+      activeKeyCount,
+      skippedInvalidKeyCount,
+      chunksExecuted,
+      chunksFallbacked,
+      perTableQueriesExecuted,
+    };
     return result;
   }
 }
