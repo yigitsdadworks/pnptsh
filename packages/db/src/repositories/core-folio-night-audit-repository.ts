@@ -658,27 +658,78 @@ export class CoreFolioAndNightAuditRepository {
         konaklamaPct,
       );
 
-      // Check public.folio_routing_rule if no explicit non-default windowNumber was forced
-      let routedWindowId: string | null = null;
-      if (input.windowNumber === undefined) {
-        const routeRes = await client.query<{ target_folio_window_id: string }>(
-          `SELECT target_folio_window_id FROM public.folio_routing_rule
-           WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
-             AND ($3 ILIKE trx_code_pattern OR trx_code_pattern = '*')
-           LIMIT 1`,
-          [tenantUuid, input.reservationId, trx],
-        );
-        routedWindowId = routeRes.rows[0]?.target_folio_window_id ?? null;
-      }
+      let folioWindowId: string;
+      let sellerVknId: string;
+      let unitId: string | null;
 
-      const winInfo = await ensureWindowTx(
-        client,
-        tenantUuid,
-        input.reservationId,
-        input.windowNumber ?? 1,
-      );
-      const folioWindowId = routedWindowId ?? winInfo.folioWindowId;
-      const { sellerVknId, unitId } = winInfo;
+      // When no explicit windowNumber is forced, auto-route via folio_routing_rule & reservation_master.folio_routing_rules_jsonb
+      if (input.windowNumber === undefined) {
+        try {
+          const resolvedWin = await resolveActiveFolioWindowByRoomOrReservation(client, tenantUuid, {
+            reservationId: input.reservationId,
+            trxCode: trx,
+            departmentCode: usali,
+            defaultWindowNumber: 1,
+            allowNoPost: true,
+          });
+          folioWindowId = resolvedWin.folioWindowId;
+          sellerVknId = resolvedWin.sellerVknId;
+          unitId = resolvedWin.unitId;
+        } catch (err) {
+          if (err instanceof FolioResolutionError && err.code === 'ROOM_NOT_OCCUPIED_OR_NO_POST') {
+            // Non-CHECKED_IN reservation (e.g. CONFIRMED pre-arrival or CANCELLED penalty):
+            // still evaluate folio_routing_rule and reservation_master.folio_routing_rules_jsonb
+            const routeRes = await client.query<{ target_folio_window_id: string }>(
+              `SELECT target_folio_window_id::text FROM public.folio_routing_rule
+               WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
+                 AND ($3 ILIKE trx_code_pattern OR $4 ILIKE trx_code_pattern OR trx_code_pattern = '*')
+               LIMIT 1`,
+              [tenantUuid, input.reservationId, trx, usali],
+            );
+            let targetWinNo = 1;
+            if (!routeRes.rows[0]?.target_folio_window_id) {
+              const jsonbRes = await client.query<{ folio_routing_rules_jsonb: Record<string, unknown> | null }>(
+                `SELECT COALESCE(folio_routing_rules_jsonb, '{}'::jsonb) AS folio_routing_rules_jsonb
+                   FROM public.reservation_master
+                  WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
+                  LIMIT 1`,
+                [tenantUuid, input.reservationId],
+              );
+              const rules = jsonbRes.rows[0]?.folio_routing_rules_jsonb;
+              if (rules && typeof rules === 'object') {
+                for (const [patternKey, rawWin] of Object.entries(rules)) {
+                  if (matchesRoutingPattern(patternKey, trx) || matchesRoutingPattern(patternKey, usali)) {
+                    const parsedWin =
+                      typeof rawWin === 'number'
+                        ? rawWin
+                        : parseInt(String(rawWin).replace(/^W/i, ''), 10);
+                    if (Number.isInteger(parsedWin) && parsedWin >= 1 && parsedWin <= 8) {
+                      targetWinNo = parsedWin;
+                      break;
+                    }
+                  }
+                }
+              }
+            }
+            const winInfo = await ensureWindowTx(client, tenantUuid, input.reservationId, targetWinNo);
+            folioWindowId = routeRes.rows[0]?.target_folio_window_id ?? winInfo.folioWindowId;
+            sellerVknId = winInfo.sellerVknId;
+            unitId = winInfo.unitId;
+          } else {
+            throw err;
+          }
+        }
+      } else {
+        const winInfo = await ensureWindowTx(
+          client,
+          tenantUuid,
+          input.reservationId,
+          input.windowNumber,
+        );
+        folioWindowId = winInfo.folioWindowId;
+        sellerVknId = winInfo.sellerVknId;
+        unitId = winInfo.unitId;
+      }
       const entryId = crypto.randomUUID();
       const offsetId = crypto.randomUUID();
       const batchId = crypto.randomUUID();
@@ -1600,7 +1651,10 @@ export class CoreFolioAndNightAuditRepository {
       const normalizedMode: 'TRANSFER_ALL' | 'SPLIT_PERCENT' | 'SPLIT_AMOUNT' =
         rawMode === 'SPLIT_PERCENT' || rawMode === 'SPLIT_BY_PERCENT'
           ? 'SPLIT_PERCENT'
-          : rawMode === 'SPLIT_AMOUNT' || rawMode === 'SPLIT_BY_AMOUNT'
+          : rawMode === 'SPLIT_AMOUNT' ||
+              rawMode === 'SPLIT_BY_AMOUNT' ||
+              rawMode === 'SPLIT_BY_EXACT_TRY' ||
+              rawMode === 'SPLIT_EXACT_TRY'
             ? 'SPLIT_AMOUNT'
             : 'TRANSFER_ALL';
 
@@ -2033,6 +2087,14 @@ export class CoreFolioAndNightAuditRepository {
         canRolloverCleanly: canRollover,
       };
     });
+  }
+
+  public async setReservationFolioRoutingRules(
+    tenantId: string,
+    reservationId: string,
+    rules: Record<string, number>,
+  ): Promise<Record<string, number>> {
+    return setReservationFolioRoutingRules(this.driver, tenantId, reservationId, rules);
   }
 
   public async setBusinessDate(tenantId: string, businessDate: string): Promise<string> {
@@ -3299,6 +3361,9 @@ function matchesRoutingPattern(pattern: string, candidate: string | undefined): 
   if (p.endsWith('*') || p.endsWith('%')) {
     const prefix = p.slice(0, -1);
     return c.startsWith(prefix);
+  }
+  if (c.startsWith(`${p}_`) || c.endsWith(`_${p}`) || c.includes(`_${p}_`)) {
+    return true;
   }
   return false;
 }

@@ -839,6 +839,20 @@ export const LiveFolioBillingPanel: FC<{ liveState?: LiveScreenStateSnapshot }> 
                 </select>
               </div>
               <div className="neon-field">
+                <label>Folio Window</label>
+                <select name="windowNumber" defaultValue="" aria-label="Target Folio Window" data-testid="post-charge-window-select">
+                  <option value="">Auto-Route (W1-W8 Rules)</option>
+                  <option value="1">W1 — Primary Guest</option>
+                  <option value="2">W2 — Extras / F&amp;B</option>
+                  <option value="3">W3 — Spa / Wellness</option>
+                  <option value="4">W4 — Minibar / Retail</option>
+                  <option value="5">W5 — Deposit / Advance</option>
+                  <option value="6">W6 — Group Master</option>
+                  <option value="7">W7 — Corporate Account</option>
+                  <option value="8">W8 — Agency / City Ledger</option>
+                </select>
+              </div>
+              <div className="neon-field">
                 <label>Amount (TRY) *</label>
                 <input type="number" step="0.01" min="0.01" name="grossAmountTry" required placeholder="0.00" className="font-mono" />
               </div>
@@ -1028,6 +1042,14 @@ export const LiveFolioBillingPanel: FC<{ liveState?: LiveScreenStateSnapshot }> 
                         data-testid={`inline-void-form-${e.entry_id}`}
                       >
                         <input
+                          type="text"
+                          name="supervisorActorId"
+                          placeholder="Sup ID"
+                          aria-label="Supervisor Actor ID"
+                          className="w-20 rounded px-1.5 py-0.5 text-[10px]"
+                          style="background:var(--surface-1);border:1px solid var(--border-hairline);color:var(--text-primary);"
+                        />
+                        <input
                           type="password"
                           name="supervisorPin"
                           required
@@ -1139,30 +1161,73 @@ export const LiveNightAuditPanel: FC<{ liveState?: LiveScreenStateSnapshot }> = 
         </div>
       </div>
 
-      {/* Pre-Audit Blocking Checklist */}
+      {/* Pre-Audit Blocking Checklist (All 6 Operational Night Audit Gates) */}
       {pre ? (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-          <div
-            className="p-3 rounded"
-            style={`background:${pre.unresolvedDueIns.length === 0 ? 'var(--status-ready-bg)' : 'var(--status-alert-bg)'};border:1px solid var(--border-hairline);color:${pre.unresolvedDueIns.length === 0 ? 'var(--status-ready-text)' : 'var(--status-alert-text)'};`}
-          >
-            <div className="font-semibold">1. Unresolved Due-Ins</div>
-            <div className="text-lg font-mono font-bold">{pre.unresolvedDueIns.length}</div>
+        <div className="space-y-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs" data-testid="night-audit-precheck-grid">
+            <div
+              className="p-3 rounded"
+              data-testid="na-precheck-due-ins"
+              style={`background:${pre.unresolvedDueIns.length === 0 ? 'var(--status-ready-bg)' : 'var(--status-alert-bg)'};border:1px solid var(--border-hairline);color:${pre.unresolvedDueIns.length === 0 ? 'var(--status-ready-text)' : 'var(--status-alert-text)'};`}
+            >
+              <div className="font-semibold">1. Unresolved Due-Ins</div>
+              <div className="text-lg font-mono font-bold">{pre.unresolvedDueIns.length}</div>
+            </div>
+            <div
+              className="p-3 rounded"
+              data-testid="na-precheck-due-outs"
+              style={`background:${pre.unresolvedDueOuts.length === 0 ? 'var(--status-ready-bg)' : 'var(--status-alert-bg)'};border:1px solid var(--border-hairline);color:${pre.unresolvedDueOuts.length === 0 ? 'var(--status-ready-text)' : 'var(--status-alert-text)'};`}
+            >
+              <div className="font-semibold">2. Unresolved Due-Outs</div>
+              <div className="text-lg font-mono font-bold">{pre.unresolvedDueOuts.length}</div>
+            </div>
+            <div
+              className="p-3 rounded"
+              data-testid="na-precheck-unposted-room-charges"
+              style={`background:${pre.inHouseMissingRates.length === 0 ? 'var(--status-ready-bg)' : 'var(--status-warm-bg)'};border:1px solid var(--border-hairline);color:${pre.inHouseMissingRates.length === 0 ? 'var(--status-ready-text)' : 'var(--status-warm-text)'};`}
+            >
+              <div className="font-semibold">3. Unposted Room Charges / Missing Rates</div>
+              <div className="text-lg font-mono font-bold">{pre.inHouseMissingRates.length}</div>
+            </div>
+            <div
+              className="p-3 rounded"
+              data-testid="na-precheck-open-cashier-shifts"
+              style={`background:${(pre.openCashierShiftsCount ?? 0) === 0 ? 'var(--status-ready-bg)' : 'var(--status-alert-bg)'};border:1px solid var(--border-hairline);color:${(pre.openCashierShiftsCount ?? 0) === 0 ? 'var(--status-ready-text)' : 'var(--status-alert-text)'};`}
+            >
+              <div className="font-semibold">4. Open Cashier Shifts</div>
+              <div className="text-lg font-mono font-bold">{pre.openCashierShiftsCount ?? 0}</div>
+            </div>
+            <div
+              className="p-3 rounded"
+              data-testid="na-precheck-unbatched-eftpos"
+              style={`background:${(pre.unbatchedEftPosCount ?? 0) === 0 ? 'var(--status-ready-bg)' : 'var(--status-alert-bg)'};border:1px solid var(--border-hairline);color:${(pre.unbatchedEftPosCount ?? 0) === 0 ? 'var(--status-ready-text)' : 'var(--status-alert-text)'};`}
+            >
+              <div className="font-semibold">5. Unbatched EFT-POS Batches</div>
+              <div className="text-lg font-mono font-bold">{pre.unbatchedEftPosCount ?? 0}</div>
+            </div>
+            <div
+              className="p-3 rounded"
+              data-testid="na-precheck-hk-discrepancies"
+              style={`background:${(pre.unresolvedHkDiscrepanciesCount ?? 0) === 0 ? 'var(--status-ready-bg)' : 'var(--status-alert-bg)'};border:1px solid var(--border-hairline);color:${(pre.unresolvedHkDiscrepanciesCount ?? 0) === 0 ? 'var(--status-ready-text)' : 'var(--status-alert-text)'};`}
+            >
+              <div className="font-semibold">6. Unresolved HK Discrepancies</div>
+              <div className="text-lg font-mono font-bold">{pre.unresolvedHkDiscrepanciesCount ?? 0}</div>
+            </div>
           </div>
-          <div
-            className="p-3 rounded"
-            style={`background:${pre.unresolvedDueOuts.length === 0 ? 'var(--status-ready-bg)' : 'var(--status-alert-bg)'};border:1px solid var(--border-hairline);color:${pre.unresolvedDueOuts.length === 0 ? 'var(--status-ready-text)' : 'var(--status-alert-text)'};`}
-          >
-            <div className="font-semibold">2. Unresolved Due-Outs</div>
-            <div className="text-lg font-mono font-bold">{pre.unresolvedDueOuts.length}</div>
-          </div>
-          <div
-            className="p-3 rounded"
-            style={`background:${pre.inHouseMissingRates.length === 0 ? 'var(--status-ready-bg)' : 'var(--status-warm-bg)'};border:1px solid var(--border-hairline);color:${pre.inHouseMissingRates.length === 0 ? 'var(--status-ready-text)' : 'var(--status-warm-text)'};`}
-          >
-            <div className="font-semibold">3. In-House Missing Daily Rate</div>
-            <div className="text-lg font-mono font-bold">{pre.inHouseMissingRates.length}</div>
-          </div>
+          {pre.blockers && pre.blockers.length > 0 ? (
+            <div
+              className="p-2.5 rounded text-[11px] space-y-1"
+              data-testid="night-audit-blockers-summary"
+              style="background:var(--status-alert-bg);border:1px solid var(--border-hairline);color:var(--status-alert-text);"
+            >
+              <div className="font-semibold">Active Rollover Blockers ({pre.blockers.length}):</div>
+              <ul className="list-disc pl-4 space-y-0.5">
+                {pre.blockers.map((b) => (
+                  <li key={b.code}>{b.message}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
