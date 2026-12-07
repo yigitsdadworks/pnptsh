@@ -40,7 +40,6 @@ import {
   type TicketPriorityCode,
   type TicketVisibilityScope,
   ensureSisterAppBaselineTx,
-  loadPosKdsCanonicalStateAsync,
   insertBalancedFolioDoubleEntryTx,
   resolveBusinessDateTx,
   resolveActiveFolioWindowByRoomOrReservation,
@@ -72,6 +71,8 @@ import {
   type LiveKdsTicket,
   type LiveKdsTicketItem,
   type PosCheckStatus,
+  type KdsTicketStatus,
+  type PosLineFireStatus,
 } from './screens/PosAndKdsScreens.js';
 import {
   TouchPosTerminalController,
@@ -1180,8 +1181,268 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
       pgHydratePromise = (async () => {
         const store = getLivePosKdsStore(tenantId);
         const tenantUuidHydrate = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
-        const [canonical, topo, posCatalog, checkedInRoomsPg] = await Promise.all([
-          loadPosKdsCanonicalStateAsync(pgDriver, tenantId).catch(() => ({ openChecks: [] })),
+        const normalizeCourse = (raw: unknown): 1 | 2 | 3 => {
+          const n = Number(raw);
+          return n === 2 ? 2 : n === 3 ? 3 : 1;
+        };
+        const normalizeLineFireStatus = (raw: string | null | undefined): PosLineFireStatus => {
+          const up = String(raw || 'HELD').trim().toUpperCase();
+          if (
+            up === 'HELD' ||
+            up === 'FIRED' ||
+            up === 'IN_PREP' ||
+            up === 'READY' ||
+            up === 'SERVED' ||
+            up === 'BUMPED' ||
+            up === 'VOIDED'
+          ) {
+            return up;
+          }
+          return 'HELD';
+        };
+        const normalizeKdsStatus = (raw: string | null | undefined): KdsTicketStatus => {
+          const up = String(raw || 'FIRED').trim().toUpperCase();
+          if (
+            up === 'HELD' ||
+            up === 'HOLD' ||
+            up === 'FIRED' ||
+            up === 'IN_PREP' ||
+            up === 'READY' ||
+            up === 'PLATED' ||
+            up === 'SERVED' ||
+            up === 'BUMPED' ||
+            up === 'VOID_ALERT'
+          ) {
+            return up;
+          }
+          return 'FIRED';
+        };
+        const extractModifiers = (rawJson: unknown): string[] => {
+          if (Array.isArray(rawJson)) {
+            return rawJson.map((m) => String(m).trim()).filter(Boolean);
+          }
+          if (rawJson && typeof rawJson === 'object') {
+            const obj = rawJson as Record<string, unknown>;
+            if (Array.isArray(obj['modifiers'])) {
+              return (obj['modifiers'] as unknown[]).map((m) => String(m).trim()).filter(Boolean);
+            }
+          }
+          return [];
+        };
+
+        const [liveHydrated, topo, posCatalog, checkedInRoomsPg] = await Promise.all([
+          pgDriver
+            .withTenantTransaction(tenantUuidHydrate, async (client) => {
+              const checksRes = await client.query<{
+                pos_check_id: string;
+                check_code: string | null;
+                check_status: string | null;
+                settlement_tender: string | null;
+                guest_cover_count: number | null;
+                table_number: string | null;
+                outlet_code: string | null;
+                seller_vkn: string | null;
+              }>(
+                `SELECT h.pos_check_id::text,
+                        h.check_code,
+                        h.check_status,
+                        h.settlement_tender,
+                        h.guest_cover_count,
+                        dt.table_number,
+                        COALESCE(pc.facility_code, 'MAIN_RESTAURANT') AS outlet_code,
+                        COALESCE(v.vkn_tax_number, '9990001111') AS seller_vkn
+                   FROM public.pos_check_header h
+                   LEFT JOIN public.pos_dining_table dt
+                     ON dt.table_id = h.table_id AND dt.tenant_id = h.tenant_id
+                   LEFT JOIN public.profit_center_facility pc
+                     ON pc.profit_center_id = h.profit_center_id AND pc.tenant_id = h.tenant_id
+                   LEFT JOIN public.legal_entity_vkn v
+                     ON v.vkn_id = h.seller_vkn_id AND v.tenant_id = h.tenant_id
+                  WHERE h.tenant_id = $1::uuid
+                    AND h.closed_at IS NULL
+                    AND COALESCE(h.check_status, 'OPEN') NOT IN (
+                      'SETTLED_ROOM_CHARGE', 'SETTLED_OKC_FISCAL', 'SETTLED_OKC_CARD', 'CLOSED', 'MERGED_CLOSED', 'VOIDED'
+                    )
+                    AND COALESCE(h.settlement_tender, '') NOT IN (
+                      'SETTLED_ROOM_CHARGE', 'SETTLED_OKC_FISCAL', 'SETTLED_OKC_CARD', 'MERGED_CLOSED'
+                    )
+                  ORDER BY h.opened_at DESC
+                  LIMIT 100`,
+                [tenantUuidHydrate],
+              );
+
+              const openCheckUuids = checksRes.rows.map((r) => r.pos_check_id);
+
+              const linesRes =
+                openCheckUuids.length > 0
+                  ? await client.query<{
+                      pos_check_id: string;
+                      check_line_id: string;
+                      line_code: string | null;
+                      plu_code: string | null;
+                      item_name_tr: string | null;
+                      quantity: string;
+                      unit_price_try: string;
+                      net_payable_try: string;
+                      tax_type_code: string | null;
+                      is_alcoholic_beverage: boolean | null;
+                      seat_no: number | null;
+                      course_no: number | null;
+                      fire_status: string | null;
+                      modifiers_jsonb: unknown;
+                      allergy_notes: string | null;
+                      requires_modifier: boolean | null;
+                      plu_kds_station_code: string | null;
+                      ticket_kds_station_code: string | null;
+                      ticket_kds_status: string | null;
+                      is_voided: boolean;
+                      void_reason_code: string | null;
+                      void_waste_tracked: boolean | null;
+                    }>(
+                      `SELECT l.pos_check_id::text,
+                              l.check_line_id::text,
+                              l.line_code,
+                              p.plu_code,
+                              p.item_name_tr,
+                              l.quantity::text,
+                              l.unit_price_try::numeric(18,2)::text AS unit_price_try,
+                              l.net_payable_try::numeric(18,2)::text AS net_payable_try,
+                              p.tax_type_code,
+                              p.is_alcoholic_beverage,
+                              l.seat_no,
+                              l.course_no,
+                              l.fire_status,
+                              l.modifiers_jsonb,
+                              l.allergy_notes,
+                              p.requires_modifier,
+                              p.kds_station_code AS plu_kds_station_code,
+                              k.kds_station_code AS ticket_kds_station_code,
+                              k.kds_status AS ticket_kds_status,
+                              (rev.check_line_id IS NOT NULL) AS is_voided,
+                              rev.void_reason_code,
+                              rev.void_waste_tracked
+                         FROM public.pos_check_line l
+                         LEFT JOIN public.pos_menu_plu_item p
+                           ON p.plu_id = l.plu_id AND p.tenant_id = l.tenant_id
+                         LEFT JOIN public.pos_kds_ticket_state k
+                           ON k.check_line_id = l.check_line_id AND k.tenant_id = l.tenant_id
+                         LEFT JOIN LATERAL (
+                           SELECT r.check_line_id, r.void_reason_code, r.void_waste_tracked
+                             FROM public.pos_check_line r
+                            WHERE r.tenant_id = l.tenant_id
+                              AND r.reverses_check_line_id = l.check_line_id
+                            ORDER BY r.created_at DESC
+                            LIMIT 1
+                         ) rev ON TRUE
+                        WHERE l.tenant_id = $1::uuid
+                          AND l.pos_check_id = ANY($2::uuid[])
+                          AND l.quantity > 0
+                          AND l.reverses_check_line_id IS NULL
+                        ORDER BY l.created_at ASC, l.line_code ASC NULLS LAST, l.check_line_id ASC`,
+                      [tenantUuidHydrate, openCheckUuids],
+                    )
+                  : { rows: [] };
+
+              const subChecksRes =
+                openCheckUuids.length > 0
+                  ? await client.query<{
+                      pos_check_id: string;
+                      sub_check_code: string;
+                      share_index: number;
+                      seat_label: string | null;
+                      split_mode: string | null;
+                      allocated_amount_try: string;
+                      tip_amount_try: string | null;
+                      sub_check_status: string;
+                      settlement_tender: string | null;
+                      settled_at: Date | string | null;
+                    }>(
+                      `SELECT pos_check_id::text,
+                              sub_check_code,
+                              share_index,
+                              seat_label,
+                              split_mode,
+                              allocated_amount_try::numeric(18,2)::text AS allocated_amount_try,
+                              tip_amount_try::numeric(18,2)::text AS tip_amount_try,
+                              sub_check_status,
+                              settlement_tender,
+                              settled_at
+                         FROM public.pos_check_subcheck
+                        WHERE tenant_id = $1::uuid
+                          AND pos_check_id = ANY($2::uuid[])
+                        ORDER BY share_index ASC, sub_check_code ASC`,
+                      [tenantUuidHydrate, openCheckUuids],
+                    )
+                  : { rows: [] };
+
+              const kdsRes = await client.query<{
+                check_line_id: string;
+                kds_station_code: string;
+                kds_status: string;
+                ticket_code: string | null;
+                course_number: number | null;
+                ticket_type: string | null;
+                allergy_notes: string | null;
+                modifiers_jsonb: unknown;
+                fired_at: Date | string | null;
+                recalled_at: Date | string | null;
+                recall_count: number | null;
+                pos_check_id: string | null;
+                check_code: string | null;
+                table_number: string | null;
+                line_code: string | null;
+                line_modifiers_jsonb: unknown;
+                line_allergy_notes: string | null;
+                line_quantity: string | null;
+                line_course_no: number | null;
+                item_name_tr: string | null;
+                void_reason_code: string | null;
+              }>(
+                `SELECT k.check_line_id::text,
+                        k.kds_station_code,
+                        k.kds_status,
+                        k.ticket_code,
+                        k.course_number,
+                        k.ticket_type,
+                        k.allergy_notes,
+                        k.modifiers_jsonb,
+                        k.fired_at,
+                        k.recalled_at,
+                        k.recall_count,
+                        l.pos_check_id::text,
+                        h.check_code,
+                        dt.table_number,
+                        l.line_code,
+                        l.modifiers_jsonb AS line_modifiers_jsonb,
+                        l.allergy_notes AS line_allergy_notes,
+                        l.quantity::text AS line_quantity,
+                        l.course_no AS line_course_no,
+                        p.item_name_tr,
+                        l.void_reason_code
+                   FROM public.pos_kds_ticket_state k
+                   LEFT JOIN public.pos_check_line l
+                     ON l.check_line_id = k.check_line_id AND l.tenant_id = k.tenant_id
+                   LEFT JOIN public.pos_check_header h
+                     ON h.pos_check_id = l.pos_check_id AND h.tenant_id = k.tenant_id
+                   LEFT JOIN public.pos_dining_table dt
+                     ON dt.table_id = h.table_id AND dt.tenant_id = k.tenant_id
+                   LEFT JOIN public.pos_menu_plu_item p
+                     ON p.plu_id = l.plu_id AND p.tenant_id = k.tenant_id
+                  WHERE k.tenant_id = $1::uuid
+                    AND k.kds_status IN ('FIRED', 'IN_PREP', 'READY', 'PLATED', 'VOID_ALERT', 'HELD', 'HOLD')
+                  ORDER BY COALESCE(k.fired_at, l.created_at) DESC NULLS LAST, k.check_line_id DESC
+                  LIMIT 200`,
+                [tenantUuidHydrate],
+              );
+
+              return {
+                checks: checksRes.rows,
+                lines: linesRes.rows,
+                subChecks: subChecksRes.rows,
+                kdsRows: kdsRes.rows,
+              };
+            })
+            .catch(() => null),
           new FacilityTopologyRepository(pgDriver).getFullTopologySnapshot(tenantId).catch(() => null),
           new CorePmsOperationsRepository(pgDriver).listPosMenuAndTables(tenantId).catch(() => ({ menuItems: [], diningTables: [] })),
           pgDriver
@@ -1233,39 +1494,217 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           }))
           .sort((a, b) => a.tableCode.localeCompare(b.tableCode));
         store.checkedInRooms = checkedInRoomsPg;
-        if (canonical.openChecks.length > 0) {
-          for (const row of canonical.openChecks) {
-            const exists = store.openChecks.some((c) => c.checkId === row.checkId);
-            if (!exists) {
-              const hydratedCheck: LivePosCheck = {
-                checkId: row.checkId,
-                tableCode: row.tableCode,
-                outletCode: row.outletCode,
-                sellerVkn: row.sellerVkn,
-                covers: row.guestCoverCount,
-                status:
-                  row.settlementTender === 'SETTLED_ROOM_CHARGE'
-                    ? 'SETTLED_ROOM_CHARGE'
-                    : row.settlementTender === 'SETTLED_OKC_CARD' ||
-                        row.settlementTender === 'SETTLED_OKC_FISCAL'
-                      ? 'SETTLED_OKC_FISCAL'
-                      : 'OPEN',
-                items: row.items.map((it) => ({
-                  lineId: it.lineId,
-                  code: it.code,
-                  name: it.name,
-                  quantity: it.quantity,
-                  unitPriceTry: it.unitPriceTry,
-                  grossTry: it.grossTry,
-                  kdvPercent: it.kdvPercent,
-                })),
-                totalTry: row.totalTry,
-                totalTryFormatted: `${row.totalTry} TRY`,
+
+        if (liveHydrated) {
+          const linesByCheckId = new Map<string, typeof liveHydrated.lines>();
+          for (const line of liveHydrated.lines) {
+            const arr = linesByCheckId.get(line.pos_check_id) ?? [];
+            arr.push(line);
+            linesByCheckId.set(line.pos_check_id, arr);
+          }
+
+          const subChecksByCheckId = new Map<string, typeof liveHydrated.subChecks>();
+          for (const sc of liveHydrated.subChecks) {
+            const arr = subChecksByCheckId.get(sc.pos_check_id) ?? [];
+            arr.push(sc);
+            subChecksByCheckId.set(sc.pos_check_id, arr);
+          }
+
+          const hydratedOpenChecks: LivePosCheck[] = [];
+          for (const row of liveHydrated.checks) {
+            const checkLines = linesByCheckId.get(row.pos_check_id) ?? [];
+            const checkSubRows = subChecksByCheckId.get(row.pos_check_id) ?? [];
+            let fallbackCheckCode: string | null = null;
+            let fallbackTableCode: string | null = null;
+            let totalMoney = Money.zero('TRY');
+
+            const mappedItems: LivePosCheckItem[] = checkLines.map((ln) => {
+              const modMeta =
+                ln.modifiers_jsonb && typeof ln.modifiers_jsonb === 'object' && !Array.isArray(ln.modifiers_jsonb)
+                  ? (ln.modifiers_jsonb as Record<string, unknown>)
+                  : null;
+              if (!fallbackCheckCode && modMeta && typeof modMeta['checkId'] === 'string' && modMeta['checkId'].trim()) {
+                fallbackCheckCode = modMeta['checkId'].trim();
+              }
+              if (!fallbackTableCode && modMeta && typeof modMeta['tableCode'] === 'string' && modMeta['tableCode'].trim()) {
+                fallbackTableCode = modMeta['tableCode'].trim();
+              }
+              const lineMods = extractModifiers(ln.modifiers_jsonb);
+              const lineAllergy =
+                (ln.allergy_notes && ln.allergy_notes.trim()) ||
+                (modMeta && typeof modMeta['allergyNotes'] === 'string' && modMeta['allergyNotes'].trim()) ||
+                undefined;
+              const taxCode = String(ln.tax_type_code || '').toUpperCase();
+              const kdvPercent =
+                ln.is_alcoholic_beverage === true || taxCode === 'KDV_20' || taxCode === 'KDV_ALCOHOL_GENERAL'
+                  ? 20
+                  : taxCode === 'KDV_1' || taxCode === 'KDV_STAPLE_1'
+                    ? 1
+                    : taxCode === 'KDV_0'
+                      ? 0
+                      : 10;
+              const lineNetMoney = parseCleanMoneyAmount(ln.net_payable_try, '0.00');
+              if (!ln.is_voided) {
+                totalMoney = totalMoney.add(lineNetMoney);
+              }
+              const resolvedLineStation =
+                (ln.ticket_kds_station_code && ln.ticket_kds_station_code.trim()) ||
+                (ln.plu_kds_station_code && ln.plu_kds_station_code.trim()) ||
+                undefined;
+
+              return {
+                lineId: ln.line_code || ln.check_line_id,
+                ...(ln.plu_code ? { code: ln.plu_code } : {}),
+                name: ln.item_name_tr || ln.plu_code || 'POS Item',
+                quantity: Math.max(1, Number(ln.quantity) || 1),
+                unitPriceTry: ln.unit_price_try,
+                grossTry: `${ln.net_payable_try} TRY`,
+                kdvPercent,
+                seatNumber: Math.max(1, Number(ln.seat_no) || 1),
+                courseNumber: normalizeCourse(ln.course_no),
+                fireStatus: ln.is_voided ? 'VOIDED' : normalizeLineFireStatus(ln.ticket_kds_status || ln.fire_status),
+                ...(lineMods.length > 0 ? { modifiers: lineMods } : {}),
+                ...(lineAllergy ? { allergyNotes: lineAllergy } : {}),
+                ...(resolvedLineStation ? { kdsStationCode: resolvedLineStation } : {}),
+                ...(ln.requires_modifier === true ? { requiresModifier: true } : {}),
+                ...(ln.is_voided ? { voided: true } : {}),
+                ...(ln.is_voided && ln.void_reason_code ? { voidReasonCode: ln.void_reason_code } : {}),
+                ...(ln.is_voided && ln.void_waste_tracked ? { voidWasteTracked: true } : {}),
               };
-              store.openChecks.push(hydratedCheck);
+            });
+
+            const mappedSubChecks: LivePosSubCheck[] = checkSubRows.map((sc) => ({
+              subCheckId: sc.sub_check_code,
+              shareIndex: Number(sc.share_index) || 1,
+              ...(sc.seat_label ? { seatLabel: sc.seat_label } : {}),
+              amountTry: sc.allocated_amount_try,
+              amountTryFormatted: `${sc.allocated_amount_try} TRY`,
+              status: sc.sub_check_status === 'SETTLED' ? 'SETTLED' : 'OPEN',
+              ...(sc.settlement_tender ? { settlementTender: sc.settlement_tender } : {}),
+              ...(sc.settled_at ? { settledAtIso: new Date(sc.settled_at).toISOString() } : {}),
+              ...(sc.tip_amount_try && Number(sc.tip_amount_try) > 0 ? { tipAmountTry: sc.tip_amount_try } : {}),
+            }));
+
+            const rawSplitMode = checkSubRows[0]?.split_mode?.toUpperCase();
+            const splitMode: LivePosCheck['splitMode'] =
+              rawSplitMode === 'BY_SEAT' || rawSplitMode === 'BY_ITEM' || rawSplitMode === 'EQUAL_N_WAYS'
+                ? rawSplitMode
+                : mappedSubChecks.length > 0
+                  ? 'EQUAL_N_WAYS'
+                  : undefined;
+
+            const rawCheckStatus = String(row.check_status || 'OPEN').toUpperCase();
+            const checkStatus: PosCheckStatus =
+              rawCheckStatus === 'FIRED'
+                ? 'FIRED'
+                : rawCheckStatus === 'PARTIALLY_SETTLED'
+                  ? 'PARTIALLY_SETTLED'
+                  : 'OPEN';
+
+            const resolvedCheckId = row.check_code || fallbackCheckCode || row.pos_check_id;
+            const resolvedTableCode = row.table_number || fallbackTableCode || 'T-01';
+            const totalTryStr = totalMoney.amount.toFixed(2);
+
+            hydratedOpenChecks.push({
+              checkId: resolvedCheckId,
+              tableCode: resolvedTableCode,
+              outletCode: row.outlet_code || 'MAIN_RESTAURANT',
+              sellerVkn: row.seller_vkn || '9990001111',
+              covers: Math.max(1, Number(row.guest_cover_count) || 1),
+              status: checkStatus,
+              items: mappedItems,
+              totalTry: totalTryStr,
+              totalTryFormatted: `${totalTryStr} TRY`,
+              ...(splitMode ? { splitMode } : {}),
+              ...(mappedSubChecks.length > 0 ? { subChecks: mappedSubChecks } : {}),
+            });
+          }
+
+          store.openChecks = hydratedOpenChecks;
+          store.checks = store.openChecks;
+
+          // Hydrate store.kdsTickets directly from active public.pos_kds_ticket_state rows
+          const ticketGroups = new Map<string, LiveKdsTicket>();
+          for (const kr of liveHydrated.kdsRows) {
+            const stationCode = (kr.kds_station_code || 'HOT_LINE').trim().slice(0, 24);
+            const rawTicketCode = (kr.ticket_code || kr.check_line_id).trim();
+            const ticketType: 'ORDER' | 'VOID_ALERT' =
+              kr.ticket_type === 'VOID_ALERT' || kr.kds_status === 'VOID_ALERT' ? 'VOID_ALERT' : 'ORDER';
+            const courseNum = Math.max(1, Number(kr.course_number ?? kr.line_course_no ?? 1));
+            const groupKey = `${rawTicketCode}::${stationCode}::${courseNum}::${ticketType}`;
+
+            const lineMeta =
+              kr.line_modifiers_jsonb && typeof kr.line_modifiers_jsonb === 'object' && !Array.isArray(kr.line_modifiers_jsonb)
+                ? (kr.line_modifiers_jsonb as Record<string, unknown>)
+                : null;
+            const resolvedCheckId =
+              kr.check_code ||
+              (lineMeta && typeof lineMeta['checkId'] === 'string' ? lineMeta['checkId'] : '') ||
+              kr.pos_check_id ||
+              '';
+            const resolvedTableCode =
+              kr.table_number ||
+              (lineMeta && typeof lineMeta['tableCode'] === 'string' ? lineMeta['tableCode'] : '') ||
+              'T-01';
+            const itemMods =
+              extractModifiers(kr.modifiers_jsonb).length > 0
+                ? extractModifiers(kr.modifiers_jsonb)
+                : extractModifiers(kr.line_modifiers_jsonb);
+            const itemAllergy =
+              (kr.allergy_notes && kr.allergy_notes.trim()) ||
+              (kr.line_allergy_notes && kr.line_allergy_notes.trim()) ||
+              (lineMeta && typeof lineMeta['allergyNotes'] === 'string' && lineMeta['allergyNotes'].trim()) ||
+              undefined;
+            const baseItemName = kr.item_name_tr || kr.line_code || 'Menu Item';
+            const displayItemName =
+              ticketType === 'VOID_ALERT' && !baseItemName.startsWith('VOID:')
+                ? `VOID: ${baseItemName}${kr.void_reason_code ? ` (${kr.void_reason_code})` : ''}`
+                : baseItemName;
+            const itemQty = Math.max(1, Math.abs(Number(kr.line_quantity) || 1));
+
+            const kdsItem: LiveKdsTicketItem = {
+              itemId: kr.line_code || kr.check_line_id,
+              name: displayItemName,
+              quantity: itemQty,
+              courseIndex: courseNum,
+              ...(itemMods.length > 0 ? { modifiers: itemMods } : {}),
+              ...(itemAllergy ? { allergyNotes: itemAllergy } : {}),
+            };
+
+            const existingGroup = ticketGroups.get(groupKey);
+            if (existingGroup) {
+              existingGroup.items.push(kdsItem);
+              if (itemAllergy && (!existingGroup.allergyNotes || !existingGroup.allergyNotes.includes(itemAllergy))) {
+                existingGroup.allergyNotes = existingGroup.allergyNotes
+                  ? `${existingGroup.allergyNotes} | ${itemAllergy}`
+                  : itemAllergy;
+              }
+            } else {
+              const hasSameCodeDifferentStation = Array.from(ticketGroups.values()).some(
+                (t) => t.ticketId === rawTicketCode && t.station !== stationCode,
+              );
+              const resolvedTicketId = hasSameCodeDifferentStation
+                ? `${rawTicketCode}-${stationCode}`
+                : rawTicketCode;
+              ticketGroups.set(groupKey, {
+                ticketId: resolvedTicketId,
+                checkId: resolvedCheckId,
+                tableCode: resolvedTableCode,
+                courseNumber: courseNum,
+                station: stationCode,
+                status: normalizeKdsStatus(kr.kds_status),
+                ticketType,
+                ...(itemAllergy ? { allergyNotes: itemAllergy } : {}),
+                ...(kr.fired_at ? { firedAtIso: new Date(kr.fired_at).toISOString() } : {}),
+                ...(kr.recalled_at ? { recalledAtIso: new Date(kr.recalled_at).toISOString() } : {}),
+                ...(kr.recall_count && kr.recall_count > 0 ? { recallCount: kr.recall_count } : {}),
+                items: [kdsItem],
+              });
             }
           }
-          store.checks = store.openChecks;
+
+          store.kdsTickets = Array.from(ticketGroups.values());
+          store.tickets = store.kdsTickets;
         }
       })().finally(() => {
         pgHydratePromise = null;
@@ -1929,19 +2368,26 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             const itemsToPersist: readonly LivePosCheckItem[] =
               items.length > 0
                 ? items
-                : [
-                    {
-                      lineId: `L-${check.checkId}-BASE`,
-                      code: 'PLU-FNB-001',
-                      name: String(body['itemName'] || `Adisyon ${check.checkId}`),
-                      quantity: 1,
-                      unitPriceTry: check.totalTry ?? '0.00',
-                      grossTry: check.totalTryFormatted,
-                      kdvPercent: 10,
-                      courseNumber: defaultCourseNumber,
-                      fireStatus: defaultFireStatus,
-                    },
-                  ];
+                : parseCleanMoneyAmount(check.totalTry ?? '0.00', '0.00').toKurus() > 0n
+                  ? [
+                      {
+                        lineId: `L-${check.checkId}-BASE`,
+                        code: 'PLU-FNB-001',
+                        name: String(body['itemName'] || `Adisyon ${check.checkId}`),
+                        quantity: 1,
+                        unitPriceTry: check.totalTry ?? '0.00',
+                        grossTry: check.totalTryFormatted,
+                        kdvPercent: 10,
+                        courseNumber: defaultCourseNumber,
+                        fireStatus: defaultFireStatus,
+                      },
+                    ]
+                  : [];
+
+            const resolvedPersistedItems = new Map<
+              string,
+              { unitPriceTry: string; grossTry: string; kdsStationCode: string }
+            >();
 
             for (let idx = 0; idx < itemsToPersist.length; idx++) {
               const it = itemsToPersist[idx]!;
@@ -1953,8 +2399,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                     .toUpperCase() || idx + 1}`,
               ).slice(0, 24);
               const pluUuid = toDeterministicUuid(`plu:${baseline.tenantUuid}`, pluCode);
-              const unitPriceDec = parseCleanMoneyAmount(it.unitPriceTry, '250.00').amount.toFixed(2);
-              const grossDec = parseCleanMoneyAmount(it.grossTry, unitPriceDec).amount.toFixed(2);
+              const clientUnitPriceMoney = parseCleanMoneyAmount(it.unitPriceTry, '0.00');
+              const initialPluPriceDec = clientUnitPriceMoney.amount.toFixed(2);
 
               const pluTaxTypeCode =
                 it.kdvPercent === 1
@@ -1963,14 +2409,14 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                     ? 'KDV_ALCOHOL_GENERAL'
                     : 'KDV_ROOM_FNB';
               const requestedItemStation =
-                typeof (it as { kdsStationCode?: string }).kdsStationCode === 'string' &&
-                (it as { kdsStationCode?: string }).kdsStationCode!.trim()
-                  ? (it as { kdsStationCode?: string }).kdsStationCode!.trim().slice(0, 24)
+                typeof it.kdsStationCode === 'string' && it.kdsStationCode.trim()
+                  ? it.kdsStationCode.trim().slice(0, 24)
                   : 'HOT_LINE';
               const pluRes = await client.query<{
                 plu_id: string;
                 requires_modifier: boolean;
                 kds_station_code: string;
+                sale_price_try: string;
               }>(
                 `INSERT INTO public.pos_menu_plu_item (
                    plu_id, tenant_id, profit_center_id, plu_code, item_name_tr, kds_station_code,
@@ -1981,14 +2427,14 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                    tax_type_code = EXCLUDED.tax_type_code,
                    is_alcoholic_beverage = EXCLUDED.is_alcoholic_beverage,
                    requires_modifier = (public.pos_menu_plu_item.requires_modifier OR EXCLUDED.requires_modifier)
-                 RETURNING plu_id::text, requires_modifier, kds_station_code`,
+                 RETURNING plu_id::text, requires_modifier, kds_station_code, sale_price_try::numeric(18,2)::text AS sale_price_try`,
                 [
                   pluUuid,
                   baseline.tenantUuid,
                   baseline.profitCenterUuid,
                   pluCode,
                   it.name,
-                  unitPriceDec,
+                  initialPluPriceDec,
                   pluTaxTypeCode,
                   it.kdvPercent === 20,
                   it.requiresModifier === true,
@@ -2002,6 +2448,26 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 requestedItemStation ||
                 'HOT_LINE'
               ).slice(0, 24);
+              // W4-3.2: Always resolve authoritative unit price strictly from PG pos_menu_plu_item.sale_price_try when > 0
+              const dbSalePriceMoney = pluRes.rows[0]?.sale_price_try
+                ? parseCleanMoneyAmount(pluRes.rows[0].sale_price_try, '0.00')
+                : Money.zero('TRY');
+              const authoritativeUnitMoney =
+                dbSalePriceMoney.toKurus() > 0n
+                  ? dbSalePriceMoney
+                  : parseCleanMoneyAmount(it.unitPriceTry, '0.00');
+              const lineQtyDec = new Decimal(it.quantity || 1);
+              const authoritativeGrossMoney = Money.from(
+                authoritativeUnitMoney.amount.times(lineQtyDec).toFixed(2),
+                'TRY',
+              );
+              const unitPriceDec = authoritativeUnitMoney.amount.toFixed(2);
+              const grossDec = authoritativeGrossMoney.amount.toFixed(2);
+              resolvedPersistedItems.set(it.lineId, {
+                unitPriceTry: unitPriceDec,
+                grossTry: authoritativeGrossMoney.format(),
+                kdsStationCode: resolvedKdsStation,
+              });
               const itemCourse = it.courseNumber ?? defaultCourseNumber;
               const itemFireStatus = it.fireStatus ?? defaultFireStatus;
               const itemMods = it.modifiers ?? [];
@@ -2079,6 +2545,27 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               );
             }
 
+            if (resolvedPersistedItems.size > 0 && check.items.length > 0) {
+              check.items = check.items.map((ci) => {
+                const resolved = resolvedPersistedItems.get(ci.lineId);
+                return resolved
+                  ? {
+                      ...ci,
+                      unitPriceTry: resolved.unitPriceTry,
+                      grossTry: resolved.grossTry,
+                      kdsStationCode: resolved.kdsStationCode,
+                    }
+                  : ci;
+              });
+              const authoritativeTotalMoney = computeCheckTotalMoney(
+                check.items,
+                check.voidCompEntries,
+                check.totalTryFormatted,
+              );
+              check.totalTry = authoritativeTotalMoney.amount.toFixed(2);
+              check.totalTryFormatted = authoritativeTotalMoney.format();
+            }
+
             if (existingIdx >= 0) {
               store.openChecks[existingIdx] = check;
             } else {
@@ -2123,7 +2610,12 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           typeof body['courseNumber'] === 'number'
             ? body['courseNumber']
             : parseInt(String(body['courseNumber'] ?? '1'), 10) || 1;
-        const station = String(body['station'] || 'KDS-HOT-LINE');
+        const explicitStationRaw =
+          typeof body['station'] === 'string' && body['station'].trim()
+            ? body['station'].trim().slice(0, 24)
+            : typeof body['kdsStationCode'] === 'string' && body['kdsStationCode'].trim()
+              ? body['kdsStationCode'].trim().slice(0, 24)
+              : undefined;
         const ticketId = String(body['ticketId'] || `TKT-${Date.now().toString(36).toUpperCase()}`);
         const itemName = String(body['itemName'] || 'Menu Item');
 
@@ -2136,6 +2628,11 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 (it.courseNumber ?? 1) === courseNumber,
             )
           : [];
+
+        const station =
+          explicitStationRaw ||
+          courseCheckItems.find((ci) => ci.kdsStationCode && ci.kdsStationCode.trim())?.kdsStationCode?.trim() ||
+          'HOT_LINE';
 
         // Enforce forced modifiers in memory before hitting PG (PG check also runs inside tx)
         for (const ci of courseCheckItems) {
@@ -2195,7 +2692,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             (t) =>
               t.checkId === checkId &&
               t.courseNumber === courseNumber &&
-              t.station === station &&
+              (!explicitStationRaw || t.station === explicitStationRaw) &&
               t.status === 'FIRED' &&
               t.ticketType !== 'VOID_ALERT',
           )
@@ -2224,7 +2721,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             : undefined);
 
         const nowIso = new Date().toISOString();
-        const ticket: LiveKdsTicket =
+        let ticket: LiveKdsTicket =
           existingIdx >= 0
             ? {
                 ...store.kdsTickets[existingIdx]!,
@@ -2248,13 +2745,14 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               };
 
         const firedLineIds: string[] = [];
+        const firedStationsSet = new Set<string>();
+        const firedTicketsByStation: LiveKdsTicket[] = [];
         const nextRevision = store.revision + 1;
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const baseline = await ensureSisterAppBaselineTx(client, tenantId, new Date().toISOString().slice(0, 10));
             const posCheckUuid = toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
-            const stationCode = station.slice(0, 24) || 'KDS-HOT-LINE';
 
             await client.query(
               `INSERT INTO public.pos_check_header (
@@ -2272,24 +2770,32 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               ],
             );
 
-            // Query real PG lines for this check & course (excluding reversed/voided lines)
+            // Query real PG lines for this check & course (excluding reversed/voided lines) + real PLU/KDS stations
             const pgCourseLines = await client.query<{
               check_line_id: string;
               line_code: string | null;
               item_name_tr: string;
+              quantity: string;
               requires_modifier: boolean;
               modifiers_jsonb: unknown;
               allergy_notes: string | null;
+              plu_kds_station_code: string | null;
+              existing_kds_station_code: string | null;
             }>(
               `SELECT l.check_line_id::text,
                       l.line_code,
                       p.item_name_tr,
+                      l.quantity::text,
                       p.requires_modifier,
                       l.modifiers_jsonb,
-                      l.allergy_notes
+                      l.allergy_notes,
+                      p.kds_station_code AS plu_kds_station_code,
+                      k.kds_station_code AS existing_kds_station_code
                  FROM public.pos_check_line l
                  JOIN public.pos_menu_plu_item p
                    ON p.plu_id = l.plu_id AND p.tenant_id = l.tenant_id
+                 LEFT JOIN public.pos_kds_ticket_state k
+                   ON k.check_line_id = l.check_line_id AND k.tenant_id = l.tenant_id
                 WHERE l.tenant_id = $1::uuid
                   AND l.pos_check_id = $2::uuid
                   AND l.course_no = $3
@@ -2321,15 +2827,45 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             }
 
             if (pgCourseLines.rows.length > 0) {
+              const stationItemsMap = new Map<string, LiveKdsTicketItem[]>();
               for (const row of pgCourseLines.rows) {
+                const rowStationCode = (
+                  row.existing_kds_station_code?.trim() ||
+                  row.plu_kds_station_code?.trim() ||
+                  explicitStationRaw ||
+                  'HOT_LINE'
+                ).slice(0, 24);
                 firedLineIds.push(row.line_code ?? row.check_line_id);
+                firedStationsSet.add(rowStationCode);
+
+                const modsObj = row.modifiers_jsonb as { modifiers?: unknown[] } | unknown[] | null;
+                const modStrings = (
+                  Array.isArray(modsObj)
+                    ? modsObj
+                    : modsObj && typeof modsObj === 'object' && Array.isArray(modsObj.modifiers)
+                      ? modsObj.modifiers
+                      : []
+                )
+                  .map((m) => String(m).trim())
+                  .filter(Boolean);
+                const listForStation = stationItemsMap.get(rowStationCode) ?? [];
+                listForStation.push({
+                  itemId: row.line_code ?? row.check_line_id,
+                  name: row.item_name_tr,
+                  quantity: Math.max(1, Number(row.quantity) || 1),
+                  courseIndex: courseNumber,
+                  ...(modStrings.length > 0 ? { modifiers: modStrings } : {}),
+                  ...(row.allergy_notes ? { allergyNotes: row.allergy_notes } : {}),
+                });
+                stationItemsMap.set(rowStationCode, listForStation);
+
                 await client.query(
                   `INSERT INTO public.pos_kds_ticket_state (
                      check_line_id, tenant_id, seller_vkn_id, kds_station_code, kds_status,
                      ticket_code, course_number, ticket_type, allergy_notes, modifiers_jsonb, fired_at
                    ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'FIRED', $5, $6, 'ORDER', $7, $8::jsonb, now())
                    ON CONFLICT (check_line_id) DO UPDATE SET
-                     kds_station_code = EXCLUDED.kds_station_code,
+                     kds_station_code = COALESCE(NULLIF(TRIM(public.pos_kds_ticket_state.kds_station_code), ''), EXCLUDED.kds_station_code),
                      kds_status = 'FIRED',
                      ticket_code = EXCLUDED.ticket_code,
                      course_number = EXCLUDED.course_number,
@@ -2339,7 +2875,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                     row.check_line_id,
                     baseline.tenantUuid,
                     baseline.vknUuid,
-                    stationCode,
+                    rowStationCode,
                     ticketId.slice(0, 64),
                     Math.max(1, courseNumber),
                     row.allergy_notes ?? combinedAllergyNotes ?? null,
@@ -2347,7 +2883,35 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   ],
                 );
               }
+
+              let stationIdx = 0;
+              for (const [stCode, stItems] of stationItemsMap.entries()) {
+                const stAllergy =
+                  stItems
+                    .map((i) => i.allergyNotes)
+                    .filter((a): a is string => Boolean(a && a.trim()))
+                    .join(' | ') || combinedAllergyNotes;
+                const stTicketId = stationIdx === 0 ? ticketId : `${ticketId}-${stCode}`;
+                firedTicketsByStation.push({
+                  ticketId: stTicketId,
+                  checkId,
+                  tableCode,
+                  courseNumber,
+                  station: stCode,
+                  status: 'FIRED',
+                  ticketType: 'ORDER',
+                  ...(stAllergy ? { allergyNotes: stAllergy } : {}),
+                  firedAtIso: nowIso,
+                  items: stItems,
+                });
+                stationIdx += 1;
+              }
+              if (firedTicketsByStation.length > 0) {
+                ticket = firedTicketsByStation[0]!;
+              }
             } else {
+              const fallbackStationCode = (explicitStationRaw || station || 'HOT_LINE').slice(0, 24);
+              firedStationsSet.add(fallbackStationCode);
               const kdsLineUuid = toDeterministicUuid(`kds_line:${baseline.tenantUuid}`, ticketId);
               await client.query(
                 `INSERT INTO public.pos_check_line (
@@ -2370,7 +2934,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                    ticket_code, course_number, ticket_type, allergy_notes, fired_at
                  ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'FIRED', $5, $6, 'ORDER', $7, now())
                  ON CONFLICT (check_line_id) DO UPDATE SET
-                   kds_station_code = EXCLUDED.kds_station_code,
+                   kds_station_code = COALESCE(NULLIF(TRIM(public.pos_kds_ticket_state.kds_station_code), ''), EXCLUDED.kds_station_code),
                    kds_status = 'FIRED',
                    ticket_code = EXCLUDED.ticket_code,
                    fired_at = COALESCE(public.pos_kds_ticket_state.fired_at, now())`,
@@ -2378,7 +2942,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   kdsLineUuid,
                   baseline.tenantUuid,
                   baseline.vknUuid,
-                  stationCode,
+                  fallbackStationCode,
                   ticketId.slice(0, 64),
                   Math.max(1, courseNumber),
                   combinedAllergyNotes ?? null,
@@ -2393,10 +2957,14 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               [posCheckUuid, baseline.tenantUuid],
             );
 
-            if (existingIdx >= 0) {
-              store.kdsTickets[existingIdx] = ticket;
-            } else {
-              store.kdsTickets.push(ticket);
+            const ticketsToStore = firedTicketsByStation.length > 0 ? firedTicketsByStation : [ticket];
+            for (const tk of ticketsToStore) {
+              const idxInStore = store.kdsTickets.findIndex((t) => t.ticketId === tk.ticketId);
+              if (idxInStore >= 0) {
+                store.kdsTickets[idxInStore] = tk;
+              } else {
+                store.kdsTickets.push(tk);
+              }
             }
             store.tickets = store.kdsTickets;
             if (existingCheck) {
@@ -2446,6 +3014,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           JSON.stringify({
             ok: true,
             ticket,
+            tickets: firedTicketsByStation.length > 0 ? firedTicketsByStation : [ticket],
+            firedStations: Array.from(firedStationsSet),
             firedLineIds,
             revision: store.revision,
           }),
@@ -3914,13 +4484,18 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               net_payable_try: string;
               fire_status: string;
               kds_status: string | null;
+              ticket_kds_station_code: string | null;
+              plu_kds_station_code: string | null;
               plu_code: string | null;
               item_name_tr: string | null;
             }>(
               `SELECT l.check_line_id::text, l.plu_id::text, l.seat_no, l.course_no,
                       l.quantity::text, l.unit_price_try::numeric(18,2)::text,
                       l.net_payable_try::numeric(18,2)::text, l.fire_status,
-                      k.kds_status, p.plu_code, p.item_name_tr
+                      k.kds_status,
+                      k.kds_station_code AS ticket_kds_station_code,
+                      p.kds_station_code AS plu_kds_station_code,
+                      p.plu_code, p.item_name_tr
                  FROM public.pos_check_line l
                  LEFT JOIN public.pos_kds_ticket_state k
                    ON k.check_line_id = l.check_line_id AND k.tenant_id = l.tenant_id
@@ -4007,15 +4582,21 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               ],
             );
 
-            // Emit VOID_ALERT KDS ticket if the line was already fired to kitchen
+            // Emit VOID_ALERT KDS ticket if the line was already fired to kitchen (preserving real item KDS station)
             if (pgLineFired) {
               const voidTicketCode = `VOID-TKT-${Date.now().toString(36).toUpperCase()}`;
+              const resolvedVoidStation = (
+                pgLine.ticket_kds_station_code?.trim() ||
+                pgLine.plu_kds_station_code?.trim() ||
+                'HOT_LINE'
+              ).slice(0, 24);
               await client.query(
                 `INSERT INTO public.pos_kds_ticket_state (
                    check_line_id, tenant_id, seller_vkn_id, kds_station_code, kds_status,
                    ticket_code, course_number, ticket_type, fired_at
-                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, 'HOT_LINE', 'VOID_ALERT', $4, $5, 'VOID_ALERT', now())
+                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, $6, 'VOID_ALERT', $4, $5, 'VOID_ALERT', now())
                  ON CONFLICT (check_line_id) DO UPDATE SET
+                   kds_station_code = COALESCE(NULLIF(TRIM(public.pos_kds_ticket_state.kds_station_code), ''), EXCLUDED.kds_station_code),
                    kds_status = 'VOID_ALERT',
                    ticket_type = 'VOID_ALERT',
                    ticket_code = EXCLUDED.ticket_code`,
@@ -4025,6 +4606,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   baseline.vknUuid,
                   voidTicketCode,
                   pgLine.course_no,
+                  resolvedVoidStation,
                 ],
               );
               await client.query(
@@ -4038,7 +4620,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 checkId,
                 tableCode: existingChk?.tableCode ?? '',
                 courseNumber: pgLine.course_no,
-                station: 'KDS-HOT-LINE',
+                station: resolvedVoidStation,
                 status: 'VOID_ALERT',
                 ticketType: 'VOID_ALERT',
                 firedAtIso: new Date().toISOString(),

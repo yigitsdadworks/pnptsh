@@ -8955,7 +8955,12 @@ export function createPanopteshPortalServer(
               return;
             }
             const courseNumber = Math.max(1, parseInt(String(body['courseNumber'] ?? '1'), 10) || 1);
-            const stationCode = String(body['station'] ?? body['kdsStationCode'] ?? 'KDS-HOT-LINE').trim().slice(0, 24);
+            const explicitStationCode =
+              typeof body['station'] === 'string' && body['station'].trim()
+                ? body['station'].trim().slice(0, 24)
+                : typeof body['kdsStationCode'] === 'string' && body['kdsStationCode'].trim()
+                  ? body['kdsStationCode'].trim().slice(0, 24)
+                  : undefined;
             const ticketCode = String(body['ticketId'] ?? body['ticketCode'] ?? `TKT-${Date.now().toString(36).toUpperCase()}`).trim().slice(0, 64);
 
             const firedResult = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
@@ -8980,19 +8985,42 @@ export function createPanopteshPortalServer(
                 ],
               );
 
-              const pgLines = await client.query<{ check_line_id: string }>(
-                `SELECT check_line_id::text
-                   FROM public.pos_check_line
-                  WHERE tenant_id = $1::uuid
-                    AND pos_check_id = $2::uuid
-                    AND course_no = $3
-                    AND quantity > 0
-                    AND reverses_check_line_id IS NULL`,
+              const pgLines = await client.query<{
+                check_line_id: string;
+                plu_kds_station_code: string | null;
+                existing_kds_station_code: string | null;
+              }>(
+                `SELECT l.check_line_id::text,
+                        p.kds_station_code AS plu_kds_station_code,
+                        k.kds_station_code AS existing_kds_station_code
+                   FROM public.pos_check_line l
+                   JOIN public.pos_menu_plu_item p
+                     ON p.plu_id = l.plu_id AND p.tenant_id = l.tenant_id
+                   LEFT JOIN public.pos_kds_ticket_state k
+                     ON k.check_line_id = l.check_line_id AND k.tenant_id = l.tenant_id
+                  WHERE l.tenant_id = $1::uuid
+                    AND l.pos_check_id = $2::uuid
+                    AND l.course_no = $3
+                    AND l.quantity > 0
+                    AND l.reverses_check_line_id IS NULL
+                    AND NOT EXISTS (
+                      SELECT 1 FROM public.pos_check_line rev
+                       WHERE rev.tenant_id = l.tenant_id
+                         AND rev.reverses_check_line_id = l.check_line_id
+                    )`,
                 [baseline.tenantUuid, posCheckUuid, courseNumber],
               );
 
-              let targetLineIds = pgLines.rows.map((r) => r.check_line_id);
-              if (targetLineIds.length === 0) {
+              const targetLines: Array<{ checkLineId: string; stationCode: string }> = pgLines.rows.map((r) => ({
+                checkLineId: r.check_line_id,
+                stationCode: (
+                  r.existing_kds_station_code?.trim() ||
+                  r.plu_kds_station_code?.trim() ||
+                  explicitStationCode ||
+                  'HOT_LINE'
+                ).slice(0, 24),
+              }));
+              if (targetLines.length === 0) {
                 const kdsLineUuid = toDeterministicUuid(`kds_line:${baseline.tenantUuid}`, `${ticketCode}:${courseNumber}`);
                 await client.query(
                   `INSERT INTO public.pos_check_line (
@@ -9002,25 +9030,45 @@ export function createPanopteshPortalServer(
                    ON CONFLICT (check_line_id) DO NOTHING`,
                   [kdsLineUuid, baseline.tenantUuid, baseline.vknUuid, posCheckUuid, baseline.pluUuid, courseNumber],
                 );
-                targetLineIds = [kdsLineUuid];
+                const fallbackPluRes = await client.query<{ kds_station_code: string | null }>(
+                  `SELECT kds_station_code FROM public.pos_menu_plu_item
+                    WHERE tenant_id = $1::uuid AND plu_id = $2::uuid LIMIT 1`,
+                  [baseline.tenantUuid, baseline.pluUuid],
+                );
+                targetLines.push({
+                  checkLineId: kdsLineUuid,
+                  stationCode: (
+                    explicitStationCode ||
+                    fallbackPluRes.rows[0]?.kds_station_code?.trim() ||
+                    'HOT_LINE'
+                  ).slice(0, 24),
+                });
               }
 
-              for (const lineId of targetLineIds) {
+              for (const line of targetLines) {
                 await client.query(
                   `INSERT INTO public.pos_kds_ticket_state (
                      check_line_id, tenant_id, seller_vkn_id, kds_station_code, kds_status, ticket_code, course_number, fired_at
                    ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'FIRED', $5, $6, NOW())
                    ON CONFLICT (check_line_id) DO UPDATE SET
-                     kds_station_code = EXCLUDED.kds_station_code,
+                     kds_station_code = COALESCE(NULLIF(TRIM(public.pos_kds_ticket_state.kds_station_code), ''), EXCLUDED.kds_station_code),
                      kds_status = 'FIRED',
                      ticket_code = EXCLUDED.ticket_code,
                      course_number = EXCLUDED.course_number,
                      fired_at = COALESCE(public.pos_kds_ticket_state.fired_at, NOW())`,
-                  [lineId, baseline.tenantUuid, baseline.vknUuid, stationCode, ticketCode, courseNumber],
+                  [line.checkLineId, baseline.tenantUuid, baseline.vknUuid, line.stationCode, ticketCode, courseNumber],
                 );
               }
 
-              return { posCheckId: posCheckUuid, ticketId: ticketCode, courseNumber, station: stationCode, firedLineIds: targetLineIds };
+              const firedStations = Array.from(new Set(targetLines.map((l) => l.stationCode)));
+              return {
+                posCheckId: posCheckUuid,
+                ticketId: ticketCode,
+                courseNumber,
+                station: firedStations[0] ?? explicitStationCode ?? 'HOT_LINE',
+                firedStations,
+                firedLineIds: targetLines.map((l) => l.checkLineId),
+              };
             });
 
             await refreshLivePgSnapshot(embedTenantId, true);

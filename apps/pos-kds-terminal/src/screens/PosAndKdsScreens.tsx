@@ -61,6 +61,7 @@ export interface LivePosCheckItem {
   fireStatus?: PosLineFireStatus;
   readonly modifiers?: readonly string[];
   readonly allergyNotes?: string;
+  readonly kdsStationCode?: string;
   readonly requiresModifier?: boolean;
   voided?: boolean;
   voidReasonCode?: string;

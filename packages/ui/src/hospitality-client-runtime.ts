@@ -3915,11 +3915,65 @@ export function getHospitalityInteractiveClientScript(
         modifiers: activeModifiers
       }).then(function(res) {
         var rData = (res && res.data) || {};
-        if (rData.check && rData.check.totalTryFormatted) {
+        var returnedCheck = rData.check || null;
+        if (returnedCheck && returnedCheck.totalTryFormatted) {
           var totalEl = document.querySelector('[data-testid="pos-check-total"]');
-          if (totalEl) totalEl.textContent = rData.check.totalTryFormatted;
+          if (totalEl) totalEl.textContent = returnedCheck.totalTryFormatted;
         }
-        toast('Item Added to Check', itemName + ' (' + unitPriceTry + ' TRY · Seat ' + seatNumberVal + ') added to active table check.', 'success');
+        var newCheckId = (returnedCheck && returnedCheck.checkId) ? String(returnedCheck.checkId) : '';
+        var activeTableCode = (returnedCheck && returnedCheck.tableCode) || posAddBtn.getAttribute('data-table-code') || pds.tableCode || '';
+        if (newCheckId) {
+          var syncSelectors = [
+            '[data-action="pos-add-item"]',
+            '[data-action="pos-fire-course"]',
+            '[data-action="pos-settle-check"]',
+            '[data-action="pos-split-check"]',
+            '[data-action="pos-transfer-table"]',
+            '[data-action="pos-merge-tables"]',
+            '[data-action="pos-void-or-comp-item"]',
+            '[data-action="pos-simulate-wristband-tap"]',
+            '[data-testid="pos-transfer-table-btn"]',
+            '[data-testid="pos-merge-tables-btn"]',
+            '[data-testid="pos-manager-void-btn"]',
+            '[data-testid="nfc-charge-folio-btn"]',
+            '[data-testid="pos-print-fiscal-btn"]',
+            '[data-testid="simulate-wristband-tap-btn"]',
+            '[data-testid="pos-active-check-container"]',
+            '[data-pos-pane="check"]'
+          ].join(', ');
+          document.querySelectorAll(syncSelectors).forEach(function(el) {
+            el.setAttribute('data-check-id', newCheckId);
+            if (activeTableCode && el.hasAttribute('data-table-code')) {
+              el.setAttribute('data-table-code', activeTableCode);
+            }
+          });
+          if (activeTableCode) {
+            document.querySelectorAll('[data-table-select]').forEach(function(tile) {
+              var tileTbl = tile.getAttribute('data-table-code') || tile.getAttribute('data-table-select') || '';
+              if (tileTbl === activeTableCode) {
+                tile.setAttribute('data-check-id', newCheckId);
+                tile.setAttribute('data-table-status', 'OCCUPIED');
+                if (tile.classList) {
+                  tile.classList.remove('is-vacant');
+                  tile.classList.add('is-occupied', 'is-active');
+                }
+              }
+            });
+          }
+          var metaEl = document.querySelector('[data-testid="pos-active-check-meta"]');
+          if (metaEl && activeTableCode) {
+            metaEl.textContent = newCheckId + ' · ' + activeTableCode + ' · Seller VKN: ' + ((returnedCheck && returnedCheck.sellerVkn) || 'VKN_HOTEL_OPCO_01');
+          }
+          var pdfBtn = document.querySelector('[data-testid="pos-download-adisyon-pdf-btn"]');
+          if (pdfBtn) {
+            pdfBtn.setAttribute('href', '/api/pos/adisyon-pdf?checkId=' + encodeURIComponent(newCheckId));
+          }
+        }
+        var lastItem = (returnedCheck && Array.isArray(returnedCheck.items) && returnedCheck.items.length > 0)
+          ? returnedCheck.items[returnedCheck.items.length - 1]
+          : null;
+        var displayPriceTry = (lastItem && lastItem.unitPriceTry) || unitPriceTry;
+        toast('Item Added to Check', itemName + ' (' + displayPriceTry + ' TRY · Seat ' + seatNumberVal + ') added to active table check.', 'success');
       });
       return;
     }
@@ -3938,13 +3992,17 @@ export function getHospitalityInteractiveClientScript(
     if (posFireBtn) {
       ev.preventDefault();
       var fds = posFireBtn.dataset || {};
-      postJson('/api/pos/fire-course', {
-        checkId: fds.checkId || '',
-        tableCode: fds.tableCode || '',
-        courseNumber: fds.courseNumber || 1,
-        station: fds.station || 'KDS-HOT-LINE',
-        itemName: fds.itemName || ''
-      }).then(function(res) {
+      var explicitStation = posFireBtn.getAttribute('data-station') || fds.station || '';
+      var firePayload = {
+        checkId: posFireBtn.getAttribute('data-check-id') || fds.checkId || '',
+        tableCode: posFireBtn.getAttribute('data-table-code') || fds.tableCode || '',
+        courseNumber: posFireBtn.getAttribute('data-course-number') || fds.courseNumber || 1,
+        itemName: posFireBtn.getAttribute('data-item-name') || fds.itemName || ''
+      };
+      if (explicitStation) {
+        firePayload.station = explicitStation;
+      }
+      postJson('/api/pos/fire-course', firePayload).then(function(res) {
         var rData = (res && res.data) || {};
         if (!res || !res.ok || rData.ok === false) {
           toast('KDS Fire Course Failed', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
