@@ -846,6 +846,8 @@ export class CoreHkAndCmmsRepository {
       readonly forceOccupiedOverride?: boolean;
       readonly overrideReason?: string | null;
       readonly actorUserId?: string | null;
+      readonly oooStartDate?: string | null;
+      readonly oooEndDate?: string | null;
     },
   ): Promise<CmmsWorkOrderRow> {
     const tenantUuid = normalizeTenantUuid(tenantId);
@@ -873,6 +875,16 @@ export class CoreHkAndCmmsRepository {
         arrival_date: string;
       } | null = null;
 
+      const isoDateRe = /^\d{4}-\d{2}-\d{2}$/;
+      const cleanOooStart =
+        input.oooStartDate && isoDateRe.test(input.oooStartDate.trim())
+          ? input.oooStartDate.trim()
+          : null;
+      const cleanOooEnd =
+        input.oooEndDate && isoDateRe.test(input.oooEndDate.trim())
+          ? input.oooEndDate.trim()
+          : null;
+
       if (input.unitId) {
         const unitRes = await client.query<{ hk_condition_status: string }>(
           `SELECT hk_condition_status FROM public.physical_unit
@@ -881,7 +893,7 @@ export class CoreHkAndCmmsRepository {
         );
         previousHkCondition = unitRes.rows[0]?.hk_condition_status ?? null;
 
-        // W3-4.2 & W4-4.1: Guard occupied CHECKED_IN rooms and same-day CONFIRMED arrivals against accidental OUT_OF_ORDER blocking
+        // W3-4.2, W4-4.1 & W5-5.3: Guard occupied CHECKED_IN rooms and overlapping CONFIRMED arrivals (same-day & future within [oooStartDate, oooEndDate]) against accidental OUT_OF_ORDER blocking
         if (hold === 'OOO') {
           const occRes = await client.query<{
             reservation_id: string;
@@ -911,24 +923,34 @@ export class CoreHkAndCmmsRepository {
             pnr_code: string;
             unit_number: string | null;
             arrival_date: string;
+            departure_date: string;
+            eff_start: string;
+            eff_end: string;
           }>(
             `SELECT r.reservation_id::text, r.pnr_code, u.unit_number,
-                    TO_CHAR(r.arrival_date, 'YYYY-MM-DD') AS arrival_date
+                    TO_CHAR(r.arrival_date, 'YYYY-MM-DD') AS arrival_date,
+                    TO_CHAR(r.departure_date, 'YYYY-MM-DD') AS departure_date,
+                    TO_CHAR(COALESCE($3::date, rtc.current_business_date), 'YYYY-MM-DD') AS eff_start,
+                    TO_CHAR(COALESCE($4::date, (COALESCE($3::date, rtc.current_business_date) + INTERVAL '1 day')::date), 'YYYY-MM-DD') AS eff_end
                FROM public.reservation_master r
                JOIN public.resort_tenant_campus rtc ON rtc.tenant_id = r.tenant_id
                LEFT JOIN public.physical_unit u ON u.unit_id = r.assigned_unit_id
               WHERE r.tenant_id = $1::uuid
                 AND r.assigned_unit_id = $2::uuid
                 AND r.reservation_status = 'CONFIRMED'
-                AND r.arrival_date = rtc.current_business_date
+                AND r.arrival_date <= COALESCE($4::date, (COALESCE($3::date, rtc.current_business_date) + INTERVAL '1 day')::date)
+                AND r.departure_date > COALESCE($3::date, rtc.current_business_date)
+              ORDER BY r.arrival_date ASC
               LIMIT 1`,
-            [tenantUuid, input.unitId],
+            [tenantUuid, input.unitId, cleanOooStart, cleanOooEnd],
           );
           sameDayArrival = arrRes.rows[0] ?? null;
           if (sameDayArrival && input.forceOccupiedOverride !== true) {
+            const winStart = arrRes.rows[0]?.eff_start ?? cleanOooStart ?? 'business_date';
+            const winEnd = arrRes.rows[0]?.eff_end ?? cleanOooEnd ?? 'business_date+1d';
             throw new HkInterlockError(
               'ASSIGNED_ARRIVAL_REQUIRES_REASSIGNMENT_BEFORE_OOO',
-              `ASSIGNED_ARRIVAL_REQUIRES_REASSIGNMENT_BEFORE_OOO: Unit ${sameDayArrival.unit_number ?? input.unitId} has a same-day CONFIRMED arrival (${sameDayArrival.pnr_code} on ${sameDayArrival.arrival_date}). Reassign arrival before marking OUT_OF_ORDER or supply forceOccupiedOverride=true.`,
+              `ASSIGNED_ARRIVAL_REQUIRES_REASSIGNMENT_BEFORE_OOO: Unit ${sameDayArrival.unit_number ?? input.unitId} has a CONFIRMED arrival (${sameDayArrival.pnr_code} on ${sameDayArrival.arrival_date}) overlapping OOO window [${winStart}..${winEnd}]. Reassign arrival before marking OUT_OF_ORDER or supply forceOccupiedOverride=true.`,
               409,
             );
           }

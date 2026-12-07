@@ -581,7 +581,7 @@ export function getHospitalityInteractiveClientScript(
       '  <button type="button" class="panoptesh-modal-btn" data-modal-action="room-reissue-keycard" data-testid="modal-btn-reissue-keycard">Revoke &amp; Re-Encode Keycard</button>',
       '</div>',
       '<div class="panoptesh-modal-field" style="margin-top:8px;display:flex;gap:6px;align-items:flex-end;">',
-      '  <div style="flex:1;"><label for="room-modal-move-target">Room Move Target Unit UUID</label><input id="room-modal-move-target" data-modal-field="moveTargetUnitId" type="text" placeholder="Target inspected unit UUID" /></div>',
+      '  <div style="flex:1;"><label for="room-modal-move-target">Room Move Target Unit (Vacant + Inspected)</label><select id="room-modal-move-target" data-modal-field="moveTargetUnitId" data-testid="room-modal-move-target-select"><option value="">Loading available inspected units...</option></select></div>',
       '  <button type="button" class="panoptesh-modal-btn" data-modal-action="room-move" data-testid="modal-btn-room-move">Room Move</button>',
       '</div>'
     ].join('\\n');
@@ -716,13 +716,40 @@ export function getHospitalityInteractiveClientScript(
           });
         }
 
+        var moveTargetSelect = modalCard.querySelector('[data-modal-field="moveTargetUnitId"]');
+        if (moveTargetSelect && typeof fetch === 'function') {
+          var excludeParam = data.unitId ? ('?excludeUnitId=' + encodeURIComponent(String(data.unitId))) : '';
+          fetch('/api/core-pms/units/available' + excludeParam, { credentials: 'same-origin' })
+            .then(function(r) { return r.json(); })
+            .then(function(payload) {
+              var units = (payload && Array.isArray(payload.units)) ? payload.units : [];
+              moveTargetSelect.innerHTML = '';
+              var placeholderOpt = document.createElement('option');
+              placeholderOpt.value = '';
+              placeholderOpt.textContent = units.length > 0
+                ? 'Select Vacant + Inspected unit (' + units.length + ' ready)...'
+                : 'No Vacant + Inspected units available';
+              moveTargetSelect.appendChild(placeholderOpt);
+              for (var ui = 0; ui < units.length; ui++) {
+                var u = units[ui];
+                var opt = document.createElement('option');
+                opt.value = String(u.unitId || u.unit_id || '');
+                opt.textContent = String(u.unitNumber || u.unit_number || '') + ' · ' + String(u.categoryName || u.categoryCode || 'Standard') + ' · ' + String(u.hkConditionStatus || 'INSPECTED');
+                moveTargetSelect.appendChild(opt);
+              }
+            })
+            .catch(function() {
+              moveTargetSelect.innerHTML = '<option value="">Unable to load available units</option>';
+            });
+        }
+
         var moveRoomBtn = modalCard.querySelector('[data-modal-action="room-move"]');
         if (moveRoomBtn) {
           moveRoomBtn.addEventListener('click', function() {
             var targetInput = modalCard.querySelector('[data-modal-field="moveTargetUnitId"]');
             var targetUnitId = targetInput && targetInput.value ? String(targetInput.value).trim() : '';
             if (!reservationId || !targetUnitId) {
-              toast('Room Move Required', 'Provide both reservationId and target unit UUID.', 'error');
+              toast('Room Move Required', 'Select a Vacant + Inspected target unit for Room Move.', 'error');
               return;
             }
             postJson('/api/core-pms/reservations/' + encodeURIComponent(reservationId) + '/move-room', {
@@ -836,6 +863,172 @@ export function getHospitalityInteractiveClientScript(
             });
           });
         }
+      }
+    });
+  }
+
+  function openWalkInModal(contextData) {
+    var data = contextData || {};
+    var defaultDeparture = String(data.departureDate || liveTodayIso(1));
+    var bodyHtml = [
+      '<form id="panoptesh-walk-in-form" data-testid="walk-in-modal-form" onsubmit="return false;">',
+      '  <div class="panoptesh-modal-grid">',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Guest Full Name *</label>',
+      '      <input type="text" name="guestName" id="panoptesh-walkin-name" data-testid="walk-in-guest-name-input" placeholder="e.g. Kerem Demir" required />',
+      '    </div>',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>TCKN / Passport (KBS 1774) *</label>',
+      '      <input type="text" name="tcknOrPassport" id="panoptesh-walkin-tckn" data-testid="walk-in-tckn-input" placeholder="11-digit TCKN or Passport No" required />',
+      '    </div>',
+      '  </div>',
+      '  <div class="panoptesh-modal-grid">',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Date of Birth (KBS 1774) *</label>',
+      '      <input type="date" name="birthDate" id="panoptesh-walkin-dob" data-testid="walk-in-dob-input" required />',
+      '    </div>',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Citizenship</label>',
+      '      <select name="citizenshipCountry" id="panoptesh-walkin-country" data-testid="walk-in-country-select">',
+      '        <option value="TR" selected>TR — Turkey</option>',
+      '        <option value="DE">DE — Germany</option>',
+      '        <option value="GB">GB — United Kingdom</option>',
+      '        <option value="RU">RU — Russia</option>',
+      '        <option value="NL">NL — Netherlands</option>',
+      '        <option value="US">US — United States</option>',
+      '      </select>',
+      '    </div>',
+      '  </div>',
+      '  <div class="panoptesh-modal-grid">',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Room (Vacant + Inspected) *</label>',
+      '      <select name="unitId" id="panoptesh-walkin-unit" data-testid="walk-in-unit-select" required>',
+      '        <option value="">Loading available inspected units...</option>',
+      '      </select>',
+      '    </div>',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Departure Date *</label>',
+      '      <input type="date" name="departureDate" id="panoptesh-walkin-departure" data-testid="walk-in-departure-input" value="' + defaultDeparture + '" required />',
+      '    </div>',
+      '  </div>',
+      '  <div class="panoptesh-modal-grid">',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Rate Plan</label>',
+      '      <select name="ratePlanId" id="panoptesh-walkin-rateplan" data-testid="walk-in-rateplan-select">',
+      '        <option value="">Default Rate Plan</option>',
+      '      </select>',
+      '    </div>',
+      '    <div class="panoptesh-modal-field" style="display:flex;gap:8px;">',
+      '      <div style="flex:1;"><label>Adults *</label><input type="number" min="1" max="8" name="adultCount" id="panoptesh-walkin-adults" data-testid="walk-in-adults-input" value="2" /></div>',
+      '      <div style="flex:1;"><label>Children</label><input type="number" min="0" max="6" name="childCount" id="panoptesh-walkin-children" data-testid="walk-in-children-input" value="0" /></div>',
+      '    </div>',
+      '  </div>',
+      '</form>'
+    ].join('\\n');
+
+    return openModal({
+      title: 'Walk-In Express Check-In (PMS-01)',
+      subtitle: 'Single-step atomic Guest Profile + Reservation + Immediate IN_HOUSE Check-In & KBS Queue',
+      bodyHtml: bodyHtml,
+      primaryLabel: 'Check-In Walk-In Guest',
+      onMount: function(modalCard) {
+        var unitSel = modalCard.querySelector('#panoptesh-walkin-unit');
+        var rpSel = modalCard.querySelector('#panoptesh-walkin-rateplan');
+        var depInput = modalCard.querySelector('#panoptesh-walkin-departure');
+        if (typeof fetch === 'function') {
+          fetch('/api/core-pms/units/available', { credentials: 'same-origin' })
+            .then(function(r) { return r.json(); })
+            .then(function(payload) {
+              var units = (payload && Array.isArray(payload.units)) ? payload.units : [];
+              if (unitSel) {
+                unitSel.innerHTML = '';
+                var firstOpt = document.createElement('option');
+                firstOpt.value = '';
+                firstOpt.textContent = units.length > 0
+                  ? 'Select Vacant + Inspected unit (' + units.length + ' ready)...'
+                  : 'No Vacant + Inspected units available';
+                unitSel.appendChild(firstOpt);
+                for (var ui = 0; ui < units.length; ui++) {
+                  var u = units[ui];
+                  var opt = document.createElement('option');
+                  opt.value = String(u.unitId || u.unit_id || '');
+                  opt.textContent = String(u.unitNumber || u.unit_number || '') + ' · ' + String(u.categoryName || u.categoryCode || 'Standard') + ' · ' + String(u.hkConditionStatus || 'INSPECTED');
+                  unitSel.appendChild(opt);
+                }
+              }
+              var ratePlans = (payload && Array.isArray(payload.ratePlans)) ? payload.ratePlans : [];
+              if (rpSel && ratePlans.length > 0) {
+                rpSel.innerHTML = '';
+                for (var ri = 0; ri < ratePlans.length; ri++) {
+                  var rp = ratePlans[ri];
+                  var rpOpt = document.createElement('option');
+                  rpOpt.value = String(rp.ratePlanId || '');
+                  rpOpt.textContent = String(rp.ratePlanCode || '') + ' — ' + String(rp.ratePlanName || '');
+                  rpSel.appendChild(rpOpt);
+                }
+              }
+              if (depInput && payload && typeof payload.businessDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(payload.businessDate)) {
+                var nextMs = Date.parse(payload.businessDate + 'T00:00:00Z') + 86400000;
+                if (Number.isFinite(nextMs)) {
+                  depInput.value = new Date(nextMs).toISOString().slice(0, 10);
+                }
+              }
+            })
+            .catch(function() {
+              if (unitSel) unitSel.innerHTML = '<option value="">Unable to load available units</option>';
+            });
+        }
+      },
+      onConfirm: function(modalCard) {
+        var guestName = String(((modalCard.querySelector('#panoptesh-walkin-name') || {}).value || '')).trim();
+        var tcknOrPassport = String(((modalCard.querySelector('#panoptesh-walkin-tckn') || {}).value || '')).trim();
+        var birthDate = String(((modalCard.querySelector('#panoptesh-walkin-dob') || {}).value || '')).trim();
+        var citizenshipCountry = String(((modalCard.querySelector('#panoptesh-walkin-country') || {}).value || 'TR')).trim();
+        var unitId = String(((modalCard.querySelector('#panoptesh-walkin-unit') || {}).value || '')).trim();
+        var departureDate = String(((modalCard.querySelector('#panoptesh-walkin-departure') || {}).value || '')).trim();
+        var ratePlanId = String(((modalCard.querySelector('#panoptesh-walkin-rateplan') || {}).value || '')).trim();
+        var adultCount = parseInt(String(((modalCard.querySelector('#panoptesh-walkin-adults') || {}).value || '2')), 10) || 2;
+        var childCount = parseInt(String(((modalCard.querySelector('#panoptesh-walkin-children') || {}).value || '0')), 10) || 0;
+
+        if (!guestName) {
+          toast('Guest Name Required', 'Enter the Walk-In guest full name.', 'error');
+          return;
+        }
+        if (!tcknOrPassport || !birthDate) {
+          toast('KBS 1774 Identity Required', 'Both TCKN/Passport and Date of Birth are mandatory for Walk-In check-in.', 'error');
+          return;
+        }
+        if (!unitId) {
+          toast('Room Selection Required', 'Select an available Vacant + Inspected unit.', 'error');
+          return;
+        }
+
+        postJson('/api/core-pms/walk-in', {
+          guestName: guestName,
+          tcknOrPassport: tcknOrPassport,
+          birthDate: birthDate,
+          citizenshipCountry: citizenshipCountry,
+          unitId: unitId,
+          departureDate: departureDate,
+          ratePlanId: ratePlanId || undefined,
+          adultCount: adultCount,
+          childCount: childCount
+        }).then(function(res) {
+          var rData = (res && res.data) || {};
+          if (!res || !res.ok || rData.ok === false) {
+            toast('Walk-In Check-In Rejected', String(rData.message || rData.error || 'Walk-In failed'), 'error');
+            return;
+          }
+          toast(
+            'Walk-In Check-In Completed',
+            'PNR ' + String(rData.pnrCode || '') + ' checked IN_HOUSE to Room ' + String(rData.assignedUnitNumber || '') + ' (KBS queued).',
+            'success'
+          );
+          closeModal();
+          if (typeof window !== 'undefined' && window.location && typeof window.location.reload === 'function') {
+            window.location.reload();
+          }
+        });
       }
     });
   }
@@ -4665,6 +4858,17 @@ export function getHospitalityInteractiveClientScript(
       return;
     }
 
+    // 10D-1B. Walk-In Express Check-In Modal Trigger
+    var walkInTrigger = target.closest(
+      '[data-action="open-walk-in-modal"], [data-testid="pms-walk-in-checkin-btn"]'
+    );
+    if (walkInTrigger) {
+      ev.preventDefault();
+      if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      openWalkInModal({});
+      return;
+    }
+
     // 10D-2. Look-to-Book Availability Search & Rate Quote Modal Trigger
     var lookToBookTrigger = target.closest(
       '[data-action="open-look-to-book-modal"], [data-action="look-to-book-quote"], [data-testid="pms-look-to-book-btn"]'
@@ -5144,6 +5348,7 @@ export function getHospitalityInteractiveClientScript(
     openFolioPaymentModal: openFolioPaymentModal,
     openFolioVoidRebateModal: openFolioVoidRebateModal,
     openLookToBookModal: openLookToBookModal,
+    openWalkInModal: openWalkInModal,
     openGroupRoomingImportModal: openGroupRoomingImportModal,
     applyClientFilterPill: applyClientFilterPill,
     refreshLiveStateInDom: refreshLiveStateInDom,

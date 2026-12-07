@@ -906,6 +906,14 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
           </button>
           <button
             type="button"
+            className="v2-btn v2-btn--emerald"
+            data-action="open-walk-in-modal"
+            data-testid="pms-walk-in-checkin-btn"
+          >
+            + Walk-In Check-In
+          </button>
+          <button
+            type="button"
             className="v2-btn v2-btn--primary"
             data-action="open-look-to-book-modal"
             data-testid="pms-look-to-book-btn"

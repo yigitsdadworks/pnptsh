@@ -10962,22 +10962,55 @@ export function createPanopteshPortalServer(
               readonly lastName: string;
               readonly tcknOrPassport: string | null;
               readonly citizenshipCountry: string;
+              readonly birthDate: string | null;
             }
+            const isoDateRe = /^\d{4}-\d{2}-\d{2}$/;
+            const computeCompletedMonthsAtRef = (
+              birthDateIso: string | null | undefined,
+              refDateIso: string | null | undefined,
+            ): number => {
+              if (!birthDateIso || !isoDateRe.test(birthDateIso.trim())) return 0;
+              if (!refDateIso || !isoDateRe.test(refDateIso.trim())) return 0;
+              const [by, bm, bd] = birthDateIso.trim().split('-').map(Number);
+              const [ry, rm, rd] = refDateIso.trim().split('-').map(Number);
+              if (!by || !bm || !bd || !ry || !rm || !rd) return 0;
+              let months = (ry - by) * 12 + (rm - bm);
+              if (rd < bd) months -= 1;
+              return Math.max(0, months);
+            };
+            const hasExplicitSharersField =
+              (Object.prototype.hasOwnProperty.call(body, 'sharers') && body['sharers'] !== undefined) ||
+              (Object.prototype.hasOwnProperty.call(body, 'sharersRaw') && body['sharersRaw'] !== undefined);
             const parsedSharers: ParsedSharerInput[] = [];
             const pushSharerString = (rawEntry: string): void => {
               const cleaned = rawEntry.trim();
               if (!cleaned) return;
-              // Support formats like "Ayse Yilmaz", "Ayse Yilmaz (12345678901)", "Ayse Yilmaz | 12345678901"
+              // Support formats like "Ayse Yilmaz", "Ayse Yilmaz (12345678901)", "Ayse Yilmaz | 12345678901", "Ayse Yilmaz | 12345678901 | 2019-05-10", "Ayse Yilmaz | 2019-05-10"
               let namePart = cleaned;
               let tcknPart: string | null = null;
+              let birthDatePart: string | null = null;
               const parenMatch = cleaned.match(/^(.+?)\s*\(([A-Za-z0-9-]+)\)\s*$/);
               if (parenMatch) {
                 namePart = parenMatch[1]!.trim();
-                tcknPart = parenMatch[2]!.trim();
+                const inside = parenMatch[2]!.trim();
+                if (isoDateRe.test(inside)) {
+                  birthDatePart = inside;
+                } else {
+                  tcknPart = inside;
+                }
               } else if (cleaned.includes('|')) {
                 const segs = cleaned.split('|').map((s) => s.trim());
                 namePart = segs[0] || '';
-                tcknPart = segs[1] || null;
+                if (segs[1]) {
+                  if (isoDateRe.test(segs[1])) {
+                    birthDatePart = segs[1];
+                  } else {
+                    tcknPart = segs[1];
+                  }
+                }
+                if (segs[2] && isoDateRe.test(segs[2])) {
+                  birthDatePart = segs[2];
+                }
               }
               const parts = namePart.split(/\s+/).filter(Boolean);
               if (parts.length === 0) return;
@@ -10988,6 +11021,7 @@ export function createPanopteshPortalServer(
                 lastName: shLast,
                 tcknOrPassport: tcknPart ? tcknPart.slice(0, 32) : null,
                 citizenshipCountry: 'TR',
+                birthDate: birthDatePart,
               });
             };
             if (Array.isArray(body['sharers'])) {
@@ -10999,6 +11033,8 @@ export function createPanopteshPortalServer(
                   const full = String(rec['fullName'] ?? rec['guestName'] ?? rec['name'] ?? '').trim();
                   const fName = String(rec['firstName'] ?? rec['first_name'] ?? '').trim();
                   const lName = String(rec['lastName'] ?? rec['last_name'] ?? '').trim();
+                  const rawDob = String(rec['birthDate'] ?? rec['dob'] ?? rec['birth_date'] ?? '').trim();
+                  const cleanDob = isoDateRe.test(rawDob) ? rawDob : null;
                   if (fName) {
                     parsedSharers.push({
                       firstName: fName.slice(0, 80),
@@ -11007,9 +11043,10 @@ export function createPanopteshPortalServer(
                       citizenshipCountry: rec['citizenshipCountry']
                         ? String(rec['citizenshipCountry']).trim().toUpperCase().slice(0, 2)
                         : 'TR',
+                      birthDate: cleanDob,
                     });
                   } else if (full) {
-                    pushSharerString(full);
+                    pushSharerString(cleanDob ? `${full} | ${cleanDob}` : full);
                   }
                 }
               }
@@ -11179,22 +11216,26 @@ export function createPanopteshPortalServer(
                 );
               }
 
-              // Persist accompanying sharers into public.golden_profile + public.reservation_stay_occupant
+              // Persist or clear accompanying sharers in public.golden_profile + public.reservation_stay_occupant
               const persistedSharers: Array<{
                 stayId: string;
                 profileId: string;
                 firstName: string;
                 lastName: string;
+                completedMonthsAtRef: number;
               }> = [];
-              if (resolvedResId && parsedSharers.length > 0) {
+              let removedSharerCount = 0;
+              if (resolvedResId && (parsedSharers.length > 0 || hasExplicitSharersField)) {
                 const resMetaQ = await client.query<{
+                  primary_profile_id: string;
                   assigned_unit_id: string | null;
                   arrival_date: string;
                   departure_date: string;
                   reservation_status: string;
                   booked_category_id: string | null;
                 }>(
-                  `SELECT assigned_unit_id::text,
+                  `SELECT primary_profile_id::text,
+                          assigned_unit_id::text,
                           TO_CHAR(arrival_date, 'YYYY-MM-DD') AS arrival_date,
                           TO_CHAR(departure_date, 'YYYY-MM-DD') AS departure_date,
                           reservation_status,
@@ -11206,154 +11247,192 @@ export function createPanopteshPortalServer(
                 );
                 const resMeta = resMetaQ.rows[0];
                 if (resMeta) {
-                  let sharerUnitId = resMeta.assigned_unit_id;
-                  let sellerVknId: string | null = null;
-                  if (sharerUnitId) {
-                    const uQ = await client.query<{ seller_vkn_id: string | null }>(
-                      `SELECT seller_vkn_id::text FROM public.physical_unit WHERE tenant_id = $1::uuid AND unit_id = $2::uuid LIMIT 1`,
-                      [profTenantUuid, sharerUnitId],
-                    );
-                    sellerVknId = uQ.rows[0]?.seller_vkn_id ?? null;
-                  } else {
-                    const fallbackUnitQ = await client.query<{ unit_id: string; seller_vkn_id: string | null }>(
-                      `SELECT unit_id::text, seller_vkn_id::text
-                         FROM public.physical_unit
+                  if (parsedSharers.length === 0 && hasExplicitSharersField) {
+                    const delRes = await client.query(
+                      `DELETE FROM public.reservation_stay_occupant
                         WHERE tenant_id = $1::uuid
-                        ORDER BY CASE WHEN category_id = $2::uuid THEN 0 ELSE 1 END, unit_number ASC
-                        LIMIT 1`,
-                      [profTenantUuid, resMeta.booked_category_id],
+                          AND reservation_id = $2::uuid
+                          AND profile_id <> $3::uuid`,
+                      [profTenantUuid, resolvedResId, resMeta.primary_profile_id],
                     );
-                    sharerUnitId = fallbackUnitQ.rows[0]?.unit_id ?? null;
-                    sellerVknId = fallbackUnitQ.rows[0]?.seller_vkn_id ?? null;
-                  }
-                  if (!sellerVknId) {
-                    const vknQ = await client.query<{ vkn_id: string }>(
-                      `SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
-                      [profTenantUuid],
-                    );
-                    sellerVknId = vknQ.rows[0]?.vkn_id ?? null;
-                  }
-
-                  if (sharerUnitId && sellerVknId) {
-                    // Ensure Window 1 exists for target_folio_window_id FK
-                    let targetWinId: string | null = null;
-                    const winQ = await client.query<{ folio_window_id: string }>(
-                      `SELECT folio_window_id::text
-                         FROM public.folio_window
-                        WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
-                        ORDER BY window_number ASC
-                        LIMIT 1`,
-                      [profTenantUuid, resolvedResId],
-                    );
-                    if (winQ.rows[0]?.folio_window_id) {
-                      targetWinId = winQ.rows[0].folio_window_id;
-                    } else {
-                      const newWinId = crypto.randomUUID();
-                      await client.query(
-                        `INSERT INTO public.folio_window
-                           (folio_window_id, tenant_id, seller_vkn_id, reservation_id, window_number, window_purpose, window_status)
-                         VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 1, 'GUEST_PRIMARY', 'OPEN')`,
-                        [newWinId, profTenantUuid, sellerVknId, resolvedResId],
+                    removedSharerCount = delRes.rowCount ?? 0;
+                  } else if (parsedSharers.length > 0) {
+                    let sharerUnitId = resMeta.assigned_unit_id;
+                    let sellerVknId: string | null = null;
+                    if (sharerUnitId) {
+                      const uQ = await client.query<{ seller_vkn_id: string | null }>(
+                        `SELECT seller_vkn_id::text FROM public.physical_unit WHERE tenant_id = $1::uuid AND unit_id = $2::uuid LIMIT 1`,
+                        [profTenantUuid, sharerUnitId],
                       );
-                      targetWinId = newWinId;
+                      sellerVknId = uQ.rows[0]?.seller_vkn_id ?? null;
+                    } else {
+                      const fallbackUnitQ = await client.query<{ unit_id: string; seller_vkn_id: string | null }>(
+                        `SELECT unit_id::text, seller_vkn_id::text
+                           FROM public.physical_unit
+                          WHERE tenant_id = $1::uuid
+                          ORDER BY CASE WHEN category_id = $2::uuid THEN 0 ELSE 1 END, unit_number ASC
+                          LIMIT 1`,
+                        [profTenantUuid, resMeta.booked_category_id],
+                      );
+                      sharerUnitId = fallbackUnitQ.rows[0]?.unit_id ?? null;
+                      sellerVknId = fallbackUnitQ.rows[0]?.seller_vkn_id ?? null;
+                    }
+                    if (!sellerVknId) {
+                      const vknQ = await client.query<{ vkn_id: string }>(
+                        `SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
+                        [profTenantUuid],
+                      );
+                      sellerVknId = vknQ.rows[0]?.vkn_id ?? null;
                     }
 
-                    const occStatus = resMeta.reservation_status === 'CHECKED_IN' ? 'IN_HOUSE' : 'RESERVED';
-                    for (const sh of parsedSharers) {
-                      let shProfileId: string | null = null;
-                      if (sh.tcknOrPassport) {
-                        const byTckn = await client.query<{ profile_id: string }>(
-                          `SELECT profile_id::text FROM public.golden_profile
-                            WHERE tenant_id = $1::uuid AND tckn_or_passport = $2
-                            LIMIT 1`,
-                          [profTenantUuid, sh.tcknOrPassport],
-                        );
-                        shProfileId = byTckn.rows[0]?.profile_id ?? null;
-                      }
-                      if (!shProfileId) {
-                        const byName = await client.query<{ profile_id: string }>(
-                          `SELECT profile_id::text FROM public.golden_profile
-                            WHERE tenant_id = $1::uuid
-                              AND LOWER(first_name) = LOWER($2)
-                              AND LOWER(last_name) = LOWER($3)
-                            LIMIT 1`,
-                          [profTenantUuid, sh.firstName, sh.lastName],
-                        );
-                        shProfileId = byName.rows[0]?.profile_id ?? null;
-                      }
-                      if (!shProfileId) {
-                        shProfileId = crypto.randomUUID();
+                    if (sharerUnitId && sellerVknId) {
+                      // Ensure Window 1 exists for target_folio_window_id FK
+                      let targetWinId: string | null = null;
+                      const winQ = await client.query<{ folio_window_id: string }>(
+                        `SELECT folio_window_id::text
+                           FROM public.folio_window
+                          WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
+                          ORDER BY window_number ASC
+                          LIMIT 1`,
+                        [profTenantUuid, resolvedResId],
+                      );
+                      if (winQ.rows[0]?.folio_window_id) {
+                        targetWinId = winQ.rows[0].folio_window_id;
+                      } else {
+                        const newWinId = crypto.randomUUID();
                         await client.query(
-                          `INSERT INTO public.golden_profile (
-                             profile_id, tenant_id, first_name, last_name, tckn_or_passport,
-                             citizenship_country, vip_loyalty_tier
-                           ) VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, 'CLASSIC')`,
-                          [
-                            shProfileId,
-                            profTenantUuid,
-                            sh.firstName,
-                            sh.lastName,
-                            sh.tcknOrPassport,
-                            sh.citizenshipCountry,
-                          ],
+                          `INSERT INTO public.folio_window
+                             (folio_window_id, tenant_id, seller_vkn_id, reservation_id, window_number, window_purpose, window_status)
+                           VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 1, 'GUEST_PRIMARY', 'OPEN')`,
+                          [newWinId, profTenantUuid, sellerVknId, resolvedResId],
                         );
-                      } else if (sh.tcknOrPassport) {
-                        await client.query(
-                          `UPDATE public.golden_profile
-                              SET tckn_or_passport = COALESCE($3, tckn_or_passport)
-                            WHERE tenant_id = $1::uuid AND profile_id = $2::uuid`,
-                          [profTenantUuid, shProfileId, sh.tcknOrPassport],
-                        );
+                        targetWinId = newWinId;
                       }
 
-                      const occRes = await client.query<{ stay_id: string; profile_id: string }>(
-                        `INSERT INTO public.reservation_stay_occupant (
-                           stay_id, tenant_id, seller_vkn_id, unit_id,
-                           arrival_date, departure_date, reservation_id, profile_id,
-                           sharer_arrival_date, sharer_departure_date,
-                           completed_months_at_ref, target_folio_window_id,
-                           occupant_status
-                         ) VALUES (
-                           $1::uuid, $2::uuid, $3::uuid, $4::uuid,
-                           $5::date, $6::date, $7::uuid, $8::uuid,
-                           $5::date, $6::date,
-                           360, $9::uuid,
-                           $10
-                         )
-                         ON CONFLICT (tenant_id, reservation_id, profile_id)
-                         DO UPDATE SET
-                           unit_id = EXCLUDED.unit_id,
-                           sharer_arrival_date = EXCLUDED.sharer_arrival_date,
-                           sharer_departure_date = EXCLUDED.sharer_departure_date,
-                           target_folio_window_id = EXCLUDED.target_folio_window_id
-                         RETURNING stay_id::text, profile_id::text`,
-                        [
-                          crypto.randomUUID(),
-                          profTenantUuid,
-                          sellerVknId,
-                          sharerUnitId,
-                          resMeta.arrival_date,
-                          resMeta.departure_date,
-                          resolvedResId,
-                          shProfileId,
-                          targetWinId,
-                          occStatus,
-                        ],
-                      );
-                      if (occRes.rows[0]) {
-                        persistedSharers.push({
-                          stayId: occRes.rows[0].stay_id,
-                          profileId: occRes.rows[0].profile_id,
-                          firstName: sh.firstName,
-                          lastName: sh.lastName,
-                        });
+                      const occStatus = resMeta.reservation_status === 'CHECKED_IN' ? 'IN_HOUSE' : 'RESERVED';
+                      const keptSharerProfileIds: string[] = [];
+                      for (const sh of parsedSharers) {
+                        let shProfileId: string | null = null;
+                        let existingBirthDate: string | null = null;
+                        if (sh.tcknOrPassport) {
+                          const byTckn = await client.query<{ profile_id: string; birth_date: string | null }>(
+                            `SELECT profile_id::text, TO_CHAR(birth_date, 'YYYY-MM-DD') AS birth_date
+                               FROM public.golden_profile
+                              WHERE tenant_id = $1::uuid AND tckn_or_passport = $2
+                              LIMIT 1`,
+                            [profTenantUuid, sh.tcknOrPassport],
+                          );
+                          shProfileId = byTckn.rows[0]?.profile_id ?? null;
+                          existingBirthDate = byTckn.rows[0]?.birth_date ?? null;
+                        }
+                        if (!shProfileId) {
+                          const byName = await client.query<{ profile_id: string; birth_date: string | null }>(
+                            `SELECT profile_id::text, TO_CHAR(birth_date, 'YYYY-MM-DD') AS birth_date
+                               FROM public.golden_profile
+                              WHERE tenant_id = $1::uuid
+                                AND LOWER(first_name) = LOWER($2)
+                                AND LOWER(last_name) = LOWER($3)
+                              LIMIT 1`,
+                            [profTenantUuid, sh.firstName, sh.lastName],
+                          );
+                          shProfileId = byName.rows[0]?.profile_id ?? null;
+                          existingBirthDate = byName.rows[0]?.birth_date ?? null;
+                        }
+                        const effectiveBirthDate = sh.birthDate ?? existingBirthDate;
+                        if (!shProfileId) {
+                          shProfileId = crypto.randomUUID();
+                          await client.query(
+                            `INSERT INTO public.golden_profile (
+                               profile_id, tenant_id, first_name, last_name, tckn_or_passport,
+                               citizenship_country, birth_date, vip_loyalty_tier
+                             ) VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::date, 'CLASSIC')`,
+                            [
+                              shProfileId,
+                              profTenantUuid,
+                              sh.firstName,
+                              sh.lastName,
+                              sh.tcknOrPassport,
+                              sh.citizenshipCountry,
+                              effectiveBirthDate,
+                            ],
+                          );
+                        } else if (sh.tcknOrPassport || sh.birthDate) {
+                          await client.query(
+                            `UPDATE public.golden_profile
+                                SET tckn_or_passport = COALESCE($3, tckn_or_passport),
+                                    birth_date = COALESCE($4::date, birth_date)
+                              WHERE tenant_id = $1::uuid AND profile_id = $2::uuid`,
+                            [profTenantUuid, shProfileId, sh.tcknOrPassport, sh.birthDate],
+                          );
+                        }
+
+                        const completedMonths = computeCompletedMonthsAtRef(effectiveBirthDate, resMeta.arrival_date);
+                        keptSharerProfileIds.push(shProfileId);
+
+                        const occRes = await client.query<{ stay_id: string; profile_id: string }>(
+                          `INSERT INTO public.reservation_stay_occupant (
+                             stay_id, tenant_id, seller_vkn_id, unit_id,
+                             arrival_date, departure_date, reservation_id, profile_id,
+                             sharer_arrival_date, sharer_departure_date,
+                             completed_months_at_ref, target_folio_window_id,
+                             occupant_status
+                           ) VALUES (
+                             $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+                             $5::date, $6::date, $7::uuid, $8::uuid,
+                             $5::date, $6::date,
+                             $9::smallint, $10::uuid,
+                             $11
+                           )
+                           ON CONFLICT (tenant_id, reservation_id, profile_id)
+                           DO UPDATE SET
+                             unit_id = EXCLUDED.unit_id,
+                             sharer_arrival_date = EXCLUDED.sharer_arrival_date,
+                             sharer_departure_date = EXCLUDED.sharer_departure_date,
+                             completed_months_at_ref = EXCLUDED.completed_months_at_ref,
+                             target_folio_window_id = EXCLUDED.target_folio_window_id
+                           RETURNING stay_id::text, profile_id::text`,
+                          [
+                            crypto.randomUUID(),
+                            profTenantUuid,
+                            sellerVknId,
+                            sharerUnitId,
+                            resMeta.arrival_date,
+                            resMeta.departure_date,
+                            resolvedResId,
+                            shProfileId,
+                            completedMonths,
+                            targetWinId,
+                            occStatus,
+                          ],
+                        );
+                        if (occRes.rows[0]) {
+                          persistedSharers.push({
+                            stayId: occRes.rows[0].stay_id,
+                            profileId: occRes.rows[0].profile_id,
+                            firstName: sh.firstName,
+                            lastName: sh.lastName,
+                            completedMonthsAtRef: completedMonths,
+                          });
+                        }
+                      }
+
+                      if (hasExplicitSharersField && keptSharerProfileIds.length > 0) {
+                        const pruneRes = await client.query(
+                          `DELETE FROM public.reservation_stay_occupant
+                            WHERE tenant_id = $1::uuid
+                              AND reservation_id = $2::uuid
+                              AND profile_id <> $3::uuid
+                              AND NOT (profile_id = ANY($4::uuid[]))`,
+                          [profTenantUuid, resolvedResId, resMeta.primary_profile_id, keptSharerProfileIds],
+                        );
+                        removedSharerCount = pruneRes.rowCount ?? 0;
                       }
                     }
                   }
                 }
               }
 
-              return { profile: profileRow, reservationId: resolvedResId, sharers: persistedSharers };
+              return { profile: profileRow, reservationId: resolvedResId, sharers: persistedSharers, removedSharerCount };
             });
 
             let savedRoutingRules: Record<string, number> | null = null;
@@ -11372,6 +11451,282 @@ export function createPanopteshPortalServer(
                 ok: true,
                 ...updatedProfile,
                 ...(savedRoutingRules ? { routingRules: savedRoutingRules } : {}),
+              }),
+            );
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'units/available') {
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const availTenantUuid = uuidRe.test(tenantId)
+              ? tenantId.toLowerCase()
+              : toDeterministicUuid('tenant', tenantId);
+            const excludeUnitId = searchParams.get('excludeUnitId')?.trim() || '';
+            const payload = await getSharedPostgresPoolDriver().withTenantTransaction(availTenantUuid, async (client) => {
+              const [unitsQ, ratePlansQ, bdQ] = await Promise.all([
+                client.query<{
+                  unit_id: string;
+                  unit_number: string;
+                  fo_occupancy_status: string;
+                  hk_condition_status: string;
+                  floor_number: number | null;
+                  category_id: string | null;
+                  category_code: string | null;
+                  category_name_tr: string | null;
+                }>(
+                  `SELECT u.unit_id::text,
+                          u.unit_number,
+                          u.fo_occupancy_status,
+                          u.hk_condition_status,
+                          u.floor_number,
+                          u.category_id::text,
+                          c.category_code,
+                          c.category_name_tr
+                     FROM public.physical_unit u
+                     LEFT JOIN public.unit_category c
+                       ON c.tenant_id = u.tenant_id AND c.category_id = u.category_id
+                    WHERE u.tenant_id = $1::uuid
+                      AND u.fo_occupancy_status = 'VACANT'
+                      AND u.hk_condition_status = 'INSPECTED'
+                      AND ($2::text = '' OR u.unit_id::text <> $2::text)
+                    ORDER BY u.unit_number ASC`,
+                  [availTenantUuid, excludeUnitId],
+                ),
+                client.query<{
+                  rate_plan_id: string;
+                  rate_plan_code: string;
+                  rate_plan_name_tr: string;
+                }>(
+                  `SELECT rate_plan_id::text, rate_plan_code, rate_plan_name_tr
+                     FROM public.rms_rate_plan
+                    WHERE tenant_id = $1::uuid
+                    ORDER BY rate_plan_code ASC`,
+                  [availTenantUuid],
+                ),
+                client.query<{ current_business_date: string }>(
+                  `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS current_business_date
+                     FROM public.resort_tenant_campus
+                    WHERE tenant_id = $1::uuid
+                    LIMIT 1`,
+                  [availTenantUuid],
+                ),
+              ]);
+              return {
+                units: unitsQ.rows.map((u) => ({
+                  unitId: u.unit_id,
+                  unit_id: u.unit_id,
+                  unitNumber: u.unit_number,
+                  unit_number: u.unit_number,
+                  foOccupancyStatus: u.fo_occupancy_status,
+                  hkConditionStatus: u.hk_condition_status,
+                  floorNumber: u.floor_number,
+                  categoryId: u.category_id,
+                  categoryCode: u.category_code || 'STD',
+                  categoryName: u.category_name_tr || u.category_code || 'Standard',
+                })),
+                ratePlans: ratePlansQ.rows.map((rp) => ({
+                  ratePlanId: rp.rate_plan_id,
+                  ratePlanCode: rp.rate_plan_code,
+                  ratePlanName: rp.rate_plan_name_tr,
+                })),
+                businessDate: bdQ.rows[0]?.current_business_date ?? null,
+              };
+            });
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...payload }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'walk-in') {
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const isoDateRe = /^\d{4}-\d{2}-\d{2}$/;
+            const walkInTenantUuid = uuidRe.test(tenantId)
+              ? tenantId.toLowerCase()
+              : toDeterministicUuid('tenant', tenantId);
+            const fullName = String(body['guestName'] ?? body['fullName'] ?? '').trim();
+            const nameParts = fullName ? fullName.split(/\s+/).filter(Boolean) : [];
+            const guestFirstName = String(body['guestFirstName'] ?? body['firstName'] ?? nameParts[0] ?? '').trim();
+            const guestLastName = String(
+              body['guestLastName'] ?? body['lastName'] ?? (nameParts.length > 1 ? nameParts.slice(1).join(' ') : ''),
+            ).trim();
+            const tcknOrPassport = String(body['tcknOrPassport'] ?? body['idNumber'] ?? '').trim();
+            const citizenshipCountry = String(body['citizenshipCountry'] ?? 'TR').trim().toUpperCase().slice(0, 2) || 'TR';
+            const birthDate = String(body['birthDate'] ?? body['guestBirthDate'] ?? body['dob'] ?? '').trim();
+            const rawUnitId = String(body['unitId'] ?? body['assignedUnitId'] ?? '').trim();
+            const rawUnitNumber = String(body['unitNumber'] ?? body['selectedUnitNumber'] ?? '').trim();
+            const rawRatePlan = String(body['ratePlanId'] ?? body['ratePlanCode'] ?? '').trim();
+            const overrideDirtyCheckIn =
+              body['overrideDirtyCheckIn'] === true || body['overrideDirtyCheckIn'] === 'true';
+
+            if (!guestFirstName || !guestLastName) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'GUEST_FULL_NAME_REQUIRED', message: 'Guest first and last name are required for Walk-In check-in.' }));
+              return;
+            }
+            if (!tcknOrPassport) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'KBS_IDENTITY_REQUIRED', message: 'TCKN or Passport number is mandatory for Walk-In check-in.' }));
+              return;
+            }
+            if (!isoDateRe.test(birthDate)) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'KBS_BIRTH_DATE_REQUIRED', message: 'Valid guest birthDate (YYYY-MM-DD) is mandatory for KBS 1774 Walk-In check-in.' }));
+              return;
+            }
+            if (!rawUnitId && !rawUnitNumber) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'UNIT_SELECTION_REQUIRED', message: 'Select an available Vacant + Inspected unit for Walk-In check-in.' }));
+              return;
+            }
+
+            // Pre-validate unit readiness & resolve tenant business date, categoryId, and ratePlanId in PG
+            const preCheck = await getSharedPostgresPoolDriver().withTenantTransaction(walkInTenantUuid, async (client) => {
+              const bdQ = await client.query<{ bd: string }>(
+                `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
+                   FROM public.resort_tenant_campus
+                  WHERE tenant_id = $1::uuid
+                  LIMIT 1`,
+                [walkInTenantUuid],
+              );
+              const businessDate = bdQ.rows[0]?.bd ?? new Date().toISOString().slice(0, 10);
+
+              const unitQ = await client.query<{
+                unit_id: string;
+                unit_number: string;
+                category_id: string;
+                fo_occupancy_status: string;
+                hk_condition_status: string;
+              }>(
+                uuidRe.test(rawUnitId)
+                  ? `SELECT unit_id::text, unit_number, category_id::text, fo_occupancy_status, hk_condition_status
+                       FROM public.physical_unit
+                      WHERE tenant_id = $1::uuid AND unit_id = $2::uuid
+                      LIMIT 1`
+                  : `SELECT unit_id::text, unit_number, category_id::text, fo_occupancy_status, hk_condition_status
+                       FROM public.physical_unit
+                      WHERE tenant_id = $1::uuid AND UPPER(unit_number) = UPPER($2)
+                      LIMIT 1`,
+                [walkInTenantUuid, uuidRe.test(rawUnitId) ? rawUnitId : rawUnitNumber || rawUnitId],
+              );
+              const unit = unitQ.rows[0] ?? null;
+
+              let ratePlanId: string | null = uuidRe.test(rawRatePlan) ? rawRatePlan : null;
+              if (!ratePlanId && rawRatePlan) {
+                const rpQ = await client.query<{ rate_plan_id: string }>(
+                  `SELECT rate_plan_id::text FROM public.rms_rate_plan
+                    WHERE tenant_id = $1::uuid AND UPPER(rate_plan_code) = UPPER($2)
+                    LIMIT 1`,
+                  [walkInTenantUuid, rawRatePlan],
+                );
+                ratePlanId = rpQ.rows[0]?.rate_plan_id ?? null;
+              }
+              return { businessDate, unit, ratePlanId };
+            });
+
+            if (!preCheck.unit) {
+              res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'UNIT_NOT_FOUND', message: 'Selected walk-in unit does not exist.' }));
+              return;
+            }
+            if (preCheck.unit.fo_occupancy_status !== 'VACANT') {
+              res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'UNIT_NOT_VACANT', message: `Unit ${preCheck.unit.unit_number} is currently ${preCheck.unit.fo_occupancy_status}.` }));
+              return;
+            }
+            if (preCheck.unit.hk_condition_status === 'OUT_OF_ORDER') {
+              res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'UNIT_OUT_OF_ORDER', message: `Unit ${preCheck.unit.unit_number} is OUT_OF_ORDER.` }));
+              return;
+            }
+            if (preCheck.unit.hk_condition_status !== 'INSPECTED' && !overrideDirtyCheckIn) {
+              res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'ROOM_NOT_INSPECTED_FOR_CHECKIN', message: `Unit ${preCheck.unit.unit_number} is ${preCheck.unit.hk_condition_status} (must be INSPECTED).` }));
+              return;
+            }
+
+            const rawArrival = String(body['arrivalDate'] ?? body['checkInDate'] ?? '').trim();
+            const arrivalDate = isoDateRe.test(rawArrival) ? rawArrival : preCheck.businessDate;
+            const rawDeparture = String(body['departureDate'] ?? body['checkOutDate'] ?? '').trim();
+            let departureDate = isoDateRe.test(rawDeparture) ? rawDeparture : '';
+            if (!departureDate) {
+              const nights = Math.max(1, Math.min(30, Math.trunc(Number(body['nights'] ?? 1) || 1)));
+              const depMs = Date.parse(`${arrivalDate}T00:00:00Z`) + nights * 86_400_000;
+              departureDate = new Date(depMs).toISOString().slice(0, 10);
+            }
+            if (departureDate <= arrivalDate) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'INVALID_STAY_DATES', message: 'Departure date must be after arrival date.' }));
+              return;
+            }
+
+            const adultCount = Math.max(1, Math.trunc(Number(body['adultCount'] ?? body['adults'] ?? 2) || 2));
+            const childCount = Math.max(0, Math.trunc(Number(body['childCount'] ?? body['children'] ?? 0) || 0));
+            const childAgesMonths = Array.isArray(body['childAgesMonths'])
+              ? (body['childAgesMonths'] as unknown[]).map((n) => Math.max(0, Math.trunc(Number(n)))).filter(Number.isFinite)
+              : Array.from({ length: childCount }, () => 72);
+
+            const createdRes = await resRepo.createReservation(tenantId, {
+              guest: {
+                firstName: guestFirstName,
+                lastName: guestLastName,
+                citizenshipCountry,
+                tcknOrPassport,
+                mobilePhoneE164: body['guestPhone'] ? String(body['guestPhone']) : null,
+                emailAddress: body['guestEmail'] ? String(body['guestEmail']) : null,
+                birthDate,
+              },
+              unitId: preCheck.unit.unit_id,
+              categoryId: preCheck.unit.category_id,
+              ratePlanId: preCheck.ratePlanId,
+              channelSourceCode: 'WALK_IN',
+              arrivalDate,
+              departureDate,
+              adultCount,
+              childAgesMonths,
+              boardBasisCode: String(body['boardBasisCode'] ?? body['boardBasis'] ?? 'BB').trim().toUpperCase() || 'BB',
+              agreedTotalTry: body['agreedTotalTry'] !== undefined && body['agreedTotalTry'] !== '' ? Number(body['agreedTotalTry']) : undefined,
+              paymentGuaranteeMethod: String(body['paymentGuaranteeMethod'] ?? body['paymentMethod'] ?? 'PAY_AT_HOTEL'),
+              specialRequests: body['specialRequests'] ? String(body['specialRequests']) : 'Walk-In Express Check-In',
+            });
+
+            const checkedInRes = await resRepo.transitionReservationStatus(tenantId, createdRes.reservation_id, 'CHECKED_IN', {
+              tcknOrPassport,
+              citizenshipCountry,
+              birthDate,
+              overrideDirtyCheckIn,
+              actorUserId: proxyCtx.reqActor.id,
+            });
+
+            await getCorePmsOpsRepo()
+              .recordAuditEvent(tenantId, {
+                actorId: proxyCtx.reqActor.id,
+                departmentCode: 'FO',
+                screenCode: 'PMS-01',
+                actionType: 'WALK_IN_CHECKIN_COMPLETED',
+                aggregateType: 'RESERVATION',
+                aggregateId: checkedInRes.reservation_id,
+                diffPayload: {
+                  pnrCode: checkedInRes.pnr_code,
+                  unitId: checkedInRes.assigned_unit_id,
+                  unitNumber: checkedInRes.unit_number,
+                  arrivalDate: checkedInRes.arrival_date,
+                  departureDate: checkedInRes.departure_date,
+                },
+              })
+              .catch(() => {});
+
+            await triggerAutoOtaAriPushSafe(checkedInRes.arrival_date, checkedInRes.departure_date);
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: true,
+                reservation: checkedInRes,
+                reservationId: checkedInRes.reservation_id,
+                pnrCode: checkedInRes.pnr_code,
+                profileId: checkedInRes.primary_profile_id,
+                assignedUnitId: checkedInRes.assigned_unit_id,
+                assignedUnitNumber: checkedInRes.unit_number,
+                status: checkedInRes.reservation_status,
+                totalGrossTry: `${checkedInRes.agreed_total_try} TRY`,
               }),
             );
             return;
@@ -12464,18 +12819,27 @@ export function createPanopteshPortalServer(
             const folioRepo = getCoreFolioNightAuditRepo();
             const entryId = decodeURIComponent(subpath.slice('folio/entries/'.length, -'/transfer'.length));
             const targetWin = Number(body['targetWindowNumber'] ?? body['targetWindow'] ?? 2);
+            const rawSplitAmount =
+              body['splitAmountTry'] !== undefined && String(body['splitAmountTry']).trim() !== ''
+                ? String(body['splitAmountTry']).trim()
+                : undefined;
+            const rawAmountTry =
+              rawSplitAmount !== undefined
+                ? rawSplitAmount
+                : body['amountTry'] !== undefined && body['amountTry'] !== ''
+                  ? (body['amountTry'] as number | string)
+                  : body['transferredAmountTry'] !== undefined && body['transferredAmountTry'] !== ''
+                    ? (body['transferredAmountTry'] as number | string)
+                    : undefined;
+            const explicitMode = body['operationMode'] ? String(body['operationMode']).trim() : '';
+            const resolvedOpMode = explicitMode || (rawSplitAmount !== undefined ? 'SPLIT_AMOUNT' : undefined);
             const result = await folioRepo.transferFolioEntryToWindow(tenantId, entryId, targetWin, {
-              operationMode: body['operationMode'] ? String(body['operationMode']) : undefined,
+              operationMode: resolvedOpMode,
               splitPercent:
                 body['splitPercent'] !== undefined && body['splitPercent'] !== ''
                   ? (body['splitPercent'] as number | string)
                   : undefined,
-              amountTry:
-                body['amountTry'] !== undefined && body['amountTry'] !== ''
-                  ? (body['amountTry'] as number | string)
-                  : body['transferredAmountTry'] !== undefined && body['transferredAmountTry'] !== ''
-                    ? (body['transferredAmountTry'] as number | string)
-                    : undefined,
+              amountTry: rawAmountTry,
               reason: body['reason'] ? String(body['reason']) : undefined,
             });
             await refreshLivePgSnapshot(tenantId, true, 'core-pms');
@@ -13150,7 +13514,9 @@ export function createPanopteshPortalServer(
               forceOccupiedOverride:
                 body['forceOccupiedOverride'] === true || body['forceOccupiedOverride'] === 'true',
               overrideReason: body['overrideReason'] ? String(body['overrideReason']) : null,
-              actorUserId: proxyCtx.actor.id,
+              actorUserId: proxyCtx.reqActor.id,
+              oooStartDate: body['oooStartDate'] ? String(body['oooStartDate']) : body['ooo_start_date'] ? String(body['ooo_start_date']) : null,
+              oooEndDate: body['oooEndDate'] ? String(body['oooEndDate']) : body['ooo_end_date'] ? String(body['ooo_end_date']) : null,
             });
             await refreshLivePgSnapshot(tenantId, true, 'hk-cmms');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });

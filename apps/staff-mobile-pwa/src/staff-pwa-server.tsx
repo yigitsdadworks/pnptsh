@@ -3261,6 +3261,8 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
                 body['forceOccupiedOverride'] === true || body['forceOccupiedOverride'] === 'true',
               overrideReason: body['overrideReason'] ? String(body['overrideReason']) : null,
               actorUserId: authenticatedActor?.id ?? null,
+              oooStartDate: body['oooStartDate'] ? String(body['oooStartDate']) : body['ooo_start_date'] ? String(body['ooo_start_date']) : null,
+              oooEndDate: body['oooEndDate'] ? String(body['oooEndDate']) : body['ooo_end_date'] ? String(body['ooo_end_date']) : null,
             });
             persistedWoId = createdWo.wo_id;
 

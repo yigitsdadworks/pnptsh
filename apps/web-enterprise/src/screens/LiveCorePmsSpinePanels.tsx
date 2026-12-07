@@ -1090,6 +1090,17 @@ export const LiveFolioBillingPanel: FC<{ liveState?: LiveScreenStateSnapshot }> 
                             </option>
                           ))}
                         </select>
+                        <input
+                          type="number"
+                          name="splitAmountTry"
+                          step="0.01"
+                          min="0.01"
+                          placeholder="Partial TRY"
+                          aria-label="Partial Split Amount (TRY)"
+                          data-testid="inline-folio-split-amount-input"
+                          className="w-20 rounded px-1.5 py-0.5 text-[10px]"
+                          style="background:var(--surface-1);border:1px solid var(--border-hairline);color:var(--text-primary);"
+                        />
                         <button type="submit" className="neon-row-btn">
                           Move
                         </button>
