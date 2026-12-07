@@ -2635,7 +2635,17 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
               : defaultCreditWeight;
 
         const nowIso = new Date().toISOString();
-        const existingIdx = store.roomTurnovers.findIndex((r) => r.roomNumber === roomNumber);
+        // W4-4.1: Normalize room lookup by canonical unit number so bare room calls (e.g. '101')
+        // update existing 'Block · 101' cards in-place instead of spawning duplicate RAM rows.
+        const roomLookupCandidates = new Set(extractCanonicalUnitNumberCandidates(roomNumber));
+        const requestedUnitId = body['unitId'] ? String(body['unitId']).trim() : '';
+        const existingIdx = store.roomTurnovers.findIndex((r) => {
+          const rUnitId = (r as LiveRoomTurnover & { unitId?: string }).unitId;
+          if (requestedUnitId && rUnitId && rUnitId === requestedUnitId) return true;
+          if (r.roomNumber === roomNumber) return true;
+          const existingCandidates = extractCanonicalUnitNumberCandidates(r.roomNumber);
+          return existingCandidates.some((c) => roomLookupCandidates.has(c));
+        });
         let room: LiveRoomTurnover;
         if (existingIdx >= 0) {
           const prev = store.roomTurnovers[existingIdx]!;
@@ -2644,8 +2654,9 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             hkCondition,
             assignedMaidId: assignedMaidId ?? prev.assignedMaidId,
             linenKitScanned: linenKitScanned ?? prev.linenKitScanned,
-            effortCredits,
-            isLockOffVilla: isLockOffOrSuite,
+            effortCredits: body['effortCredits'] !== undefined ? effortCredits : (prev.effortCredits ?? effortCredits),
+            isLockOffVilla:
+              body['isLockOffVilla'] !== undefined ? isLockOffOrSuite : (prev.isLockOffVilla ?? isLockOffOrSuite),
             ...(rawCondition === 'STRIP_DONE' || hkCondition === 'CLEANING_IN_PROGRESS'
               ? {
                   stripDoneAtIso: prev.stripDoneAtIso ?? nowIso,
@@ -3731,13 +3742,23 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
                   ? 'INSPECTED'
                   : 'CLEAN_UNINSPECTED';
           const parts = r.roomNumber.split('·').map((s) => s.trim());
+          // W4-4.1: Map PG fo_occupancy_status === 'OCCUPIED' (and 'OCCUPIED_STAYOVER') to 'OCCUPIED_STAYOVER' (NEVER 'VACANT')
+          const rawFoStatus = String(r.foStatus || 'VACANT').trim().toUpperCase();
+          const mappedFoStatus: 'DUE_IN' | 'VACANT' | 'CHECKED_OUT' | 'OCCUPIED_STAYOVER' =
+            rawFoStatus === 'OCCUPIED' || rawFoStatus === 'OCCUPIED_STAYOVER'
+              ? 'OCCUPIED_STAYOVER'
+              : rawFoStatus === 'DUE_IN'
+                ? 'DUE_IN'
+                : rawFoStatus === 'CHECKED_OUT' || rawFoStatus === 'DUE_OUT'
+                  ? 'CHECKED_OUT'
+                  : 'VACANT';
           return {
             unitCode: parts[parts.length - 1] || r.roomNumber,
             roomNumber: r.roomNumber,
             unitType: 'Suite',
             blockCode: r.blockCode || (parts.length > 1 ? parts[0]! : 'Main Wing'),
             hkCondition: hkCond,
-            foStatus: (r.foStatus === 'DUE_IN' || r.foStatus === 'CHECKED_OUT' || r.foStatus === 'OCCUPIED_STAYOVER' ? r.foStatus : 'VACANT') as 'DUE_IN' | 'VACANT' | 'CHECKED_OUT' | 'OCCUPIED_STAYOVER',
+            foStatus: mappedFoStatus,
             guestEta: '—',
             effortCredits: String(r.effortCredits ?? 1.0),
             isLockOffVilla: Boolean(r.isLockOffVilla),

@@ -12479,6 +12479,10 @@ export function createPanopteshPortalServer(
               holdClassification: String(body['holdClassification'] ?? 'OOO').toUpperCase() as 'NONE' | 'OOS' | 'OOO',
               issueDescription: body['issueDescription'] ? String(body['issueDescription']) : null,
               assignedTechUserId: body['assignedTechUserId'] ? String(body['assignedTechUserId']) : null,
+              forceOccupiedOverride:
+                body['forceOccupiedOverride'] === true || body['forceOccupiedOverride'] === 'true',
+              overrideReason: body['overrideReason'] ? String(body['overrideReason']) : null,
+              actorUserId: proxyCtx.actor.id,
             });
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });

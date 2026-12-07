@@ -14,6 +14,11 @@ import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
 import { ReservationLifecycleRepository, type ReservationLifecycleRow } from './reservation-lifecycle-repository.js';
 import { quoteAndValidateStayPricing } from './rms-rate-calendar-repository.js';
+import {
+  ExternalIntegrationHubRepository,
+  type StatutoryOutboxDispatchBatchResult,
+  type StatutoryOutboxTransport,
+} from './external-integration-adapters.js';
 
 export interface OtaConnectionRow {
   readonly channel_id: string;
@@ -76,6 +81,7 @@ export interface OtaAriPushResult {
     readonly rateMultiplierPct: string;
     readonly dailyAvailability: readonly OtaAriDailyEntry[];
   }[];
+  readonly immediateDispatch?: StatutoryOutboxDispatchBatchResult | null;
 }
 
 export interface OtaWebhookAuthResult {
@@ -286,12 +292,13 @@ export class OtaChannelManagerRepository {
     horizon?: {
       readonly startDate?: string;
       readonly days?: number;
+      readonly autoDispatchTransport?: StatutoryOutboxTransport;
     },
   ): Promise<OtaAriPushResult> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     const horizonDays = Math.min(Math.max(1, Math.trunc(horizon?.days ?? 14)), 365);
 
-    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+    const stagedPush = await this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const connRes = await client.query<OtaConnectionRow>(
         `UPDATE public.channel_manager_connection
          SET last_pushed_seq_no = last_pushed_seq_no + 1,
@@ -533,11 +540,37 @@ export class OtaChannelManagerRepository {
         ariItems,
       };
     });
+
+    // W4-4.2: Immediately trigger outbound OTA_ARI dispatch when PANOPTES_OTA_ARI_ENDPOINT_URL
+    // is configured or an explicit autoDispatchTransport is injected. Outbox row is already
+    // durably committed in PostgreSQL so transport failures transition cleanly to FAILED_RETRY.
+    const configuredAriEndpoint = process.env['PANOPTES_OTA_ARI_ENDPOINT_URL']?.trim() || null;
+    if (horizon?.autoDispatchTransport || configuredAriEndpoint) {
+      const hub = new ExternalIntegrationHubRepository(this.driver);
+      const dispatchOutcome = await hub.dispatchStatutoryOutboxBatch(tenantId, {
+        targetSystems: ['OTA_ARI'],
+        ...(horizon?.autoDispatchTransport ? { transport: horizon.autoDispatchTransport } : {}),
+        limit: 25,
+      });
+      return {
+        ...stagedPush,
+        immediateDispatch: dispatchOutcome,
+      };
+    }
+
+    return {
+      ...stagedPush,
+      immediateDispatch: null,
+    };
   }
 
   public async pushAriToAllActiveChannels(
     tenantId: string,
-    horizon?: { readonly startDate?: string; readonly days?: number },
+    horizon?: {
+      readonly startDate?: string;
+      readonly days?: number;
+      readonly autoDispatchTransport?: StatutoryOutboxTransport;
+    },
   ): Promise<readonly OtaAriPushResult[]> {
     const connections = await this.listConnections(tenantId);
     const active = connections.filter((c) => c.is_active);

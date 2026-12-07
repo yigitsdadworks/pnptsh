@@ -866,6 +866,12 @@ export class CoreHkAndCmmsRepository {
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       let previousHkCondition: string | null = null;
       let occupiedStay: { reservation_id: string; pnr_code: string; unit_number: string | null } | null = null;
+      let sameDayArrival: {
+        reservation_id: string;
+        pnr_code: string;
+        unit_number: string | null;
+        arrival_date: string;
+      } | null = null;
 
       if (input.unitId) {
         const unitRes = await client.query<{ hk_condition_status: string }>(
@@ -875,7 +881,7 @@ export class CoreHkAndCmmsRepository {
         );
         previousHkCondition = unitRes.rows[0]?.hk_condition_status ?? null;
 
-        // W3-4.2: Guard occupied CHECKED_IN rooms against accidental OUT_OF_ORDER blocking
+        // W3-4.2 & W4-4.1: Guard occupied CHECKED_IN rooms and same-day CONFIRMED arrivals against accidental OUT_OF_ORDER blocking
         if (hold === 'OOO') {
           const occRes = await client.query<{
             reservation_id: string;
@@ -896,6 +902,33 @@ export class CoreHkAndCmmsRepository {
             throw new HkInterlockError(
               'OCCUPIED_ROOM_REQUIRES_RELOCATION_BEFORE_OOO',
               `OCCUPIED_ROOM_REQUIRES_RELOCATION_BEFORE_OOO: Unit ${occupiedStay.unit_number ?? input.unitId} has active CHECKED_IN stay (${occupiedStay.pnr_code}). Relocate guest before marking OUT_OF_ORDER or supply forceOccupiedOverride=true.`,
+              409,
+            );
+          }
+
+          const arrRes = await client.query<{
+            reservation_id: string;
+            pnr_code: string;
+            unit_number: string | null;
+            arrival_date: string;
+          }>(
+            `SELECT r.reservation_id::text, r.pnr_code, u.unit_number,
+                    TO_CHAR(r.arrival_date, 'YYYY-MM-DD') AS arrival_date
+               FROM public.reservation_master r
+               JOIN public.resort_tenant_campus rtc ON rtc.tenant_id = r.tenant_id
+               LEFT JOIN public.physical_unit u ON u.unit_id = r.assigned_unit_id
+              WHERE r.tenant_id = $1::uuid
+                AND r.assigned_unit_id = $2::uuid
+                AND r.reservation_status = 'CONFIRMED'
+                AND r.arrival_date = rtc.current_business_date
+              LIMIT 1`,
+            [tenantUuid, input.unitId],
+          );
+          sameDayArrival = arrRes.rows[0] ?? null;
+          if (sameDayArrival && input.forceOccupiedOverride !== true) {
+            throw new HkInterlockError(
+              'ASSIGNED_ARRIVAL_REQUIRES_REASSIGNMENT_BEFORE_OOO',
+              `ASSIGNED_ARRIVAL_REQUIRES_REASSIGNMENT_BEFORE_OOO: Unit ${sameDayArrival.unit_number ?? input.unitId} has a same-day CONFIRMED arrival (${sameDayArrival.pnr_code} on ${sameDayArrival.arrival_date}). Reassign arrival before marking OUT_OF_ORDER or supply forceOccupiedOverride=true.`,
               409,
             );
           }
@@ -933,8 +966,9 @@ export class CoreHkAndCmmsRepository {
           [tenantUuid, input.unitId],
         );
 
-        // Log explicit occupied-room OOO override into immutable audit_trail_events
-        if (occupiedStay && input.forceOccupiedOverride === true) {
+        // Log explicit occupied-room or same-day-arrival OOO override into immutable audit_trail_events
+        const overriddenStay = occupiedStay ?? sameDayArrival;
+        if (overriddenStay && input.forceOccupiedOverride === true) {
           let actorUserId = normalizeOptionalUuid(input.actorUserId);
           if (!actorUserId) {
             const staffRes = await client.query<{ user_id: string }>(
@@ -965,9 +999,10 @@ export class CoreHkAndCmmsRepository {
             const diffPayload = {
               woId,
               unitId: input.unitId,
-              unitNumber: occupiedStay.unit_number,
-              activeReservationId: occupiedStay.reservation_id,
-              activePnrCode: occupiedStay.pnr_code,
+              unitNumber: overriddenStay.unit_number,
+              activeReservationId: overriddenStay.reservation_id,
+              activePnrCode: overriddenStay.pnr_code,
+              guardType: occupiedStay ? 'CHECKED_IN_OCCUPIED' : 'SAME_DAY_CONFIRMED_ARRIVAL',
               holdClassification: hold,
               overrideReason: input.overrideReason?.trim() || issueDesc || 'EMERGENCY_OCCUPIED_OOO_OVERRIDE',
             };
