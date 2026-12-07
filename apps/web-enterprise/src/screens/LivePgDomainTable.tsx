@@ -2,8 +2,9 @@
  * @panoptesh/web-enterprise — Live PostgreSQL Domain Table & CRUD Panel
  *
  * Replaces static mock tables and static empty-state HTML with 100% live
- * PostgreSQL-backed tables + inline Create/Delete forms wired to:
+ * PostgreSQL-backed tables + inline Create/Edit/Workflow/Delete forms wired to:
  *   GET/POST   /api/domain/records/:tableKey
+ *   PATCH      /api/dynamic-domain/:tableKey/:rowId
  *   DELETE     /api/domain/records/:tableKey/:id
  */
 
@@ -16,8 +17,128 @@ import {
   sanitizeOperationalText,
   type FC,
 } from '@panoptesh/ui';
-import { DYNAMIC_DOMAIN_TABLE_REGISTRY } from '@panoptesh/db';
+import { DYNAMIC_DOMAIN_TABLE_REGISTRY, type DomainTableFieldSpec } from '@panoptesh/db';
 import type { LiveScreenStateSnapshot } from '../live-workbench-hydrator.js';
+
+interface WorkflowTransitionButton {
+  readonly verb: 'APPROVE' | 'COMPLETE' | 'CANCEL' | 'CLOSE';
+  readonly label: string;
+  readonly targetValue: string;
+  readonly toneStyle: string;
+}
+
+const WORKFLOW_VERB_PATTERNS: ReadonlyArray<{
+  readonly verb: 'APPROVE' | 'COMPLETE' | 'CANCEL' | 'CLOSE';
+  readonly label: string;
+  readonly candidates: ReadonlySet<string>;
+  readonly toneStyle: string;
+}> = [
+  {
+    verb: 'APPROVE',
+    label: 'Approve',
+    candidates: new Set([
+      'APPROVED',
+      'RATIFIED',
+      'VERIFIED',
+      'VERIFIED_MATCH',
+      'CLEARED',
+      'PUBLISHED',
+      'ACTIVE',
+      'CONFIRMED',
+      'AUTHORIZED',
+      'DEFINITE',
+    ]),
+    toneStyle: 'color:var(--status-ok-text,#22c55e);',
+  },
+  {
+    verb: 'COMPLETE',
+    label: 'Complete',
+    candidates: new Set([
+      'COMPLETED',
+      'SETTLED',
+      'PAID',
+      'DELIVERED',
+      'HIRED',
+      'DEAL_SIGNED',
+      'EXECUTING',
+      'CAPTURED',
+      'OPERATIONAL',
+      'READY',
+      'ONLINE',
+    ]),
+    toneStyle: 'color:var(--accent-primary,#2dd4bf);',
+  },
+  {
+    verb: 'CANCEL',
+    label: 'Cancel',
+    candidates: new Set([
+      'CANCELLED',
+      'CANCELED',
+      'REJECTED',
+      'RECALLED',
+      'RELEASED',
+      'NO_SALE',
+      'BLOCKED',
+      'SUSPENDED',
+      'REVOKED',
+    ]),
+    toneStyle: 'color:var(--status-warn-text,#f59e0b);',
+  },
+  {
+    verb: 'CLOSE',
+    label: 'Close',
+    candidates: new Set([
+      'CLOSED',
+      'ARCHIVED',
+      'TERMINATED',
+      'OFFLINE',
+      'OUT_OF_SERVICE',
+      'PAUSED',
+      'DEFERRED',
+      'EXPIRED',
+      'BLIND_DROPPED',
+    ]),
+    toneStyle: 'color:var(--text-secondary);',
+  },
+];
+
+function detectStatusField(fields: readonly DomainTableFieldSpec[]): DomainTableFieldSpec | undefined {
+  return fields.find(
+    (f) =>
+      f.type === 'select' &&
+      Array.isArray(f.options) &&
+      f.options.length > 0 &&
+      /(?:status|_state$|pipeline_stage$|settlement_source$)/i.test(f.column),
+  );
+}
+
+function buildWorkflowTransitions(
+  statusField: DomainTableFieldSpec | undefined,
+  currentValueRaw: unknown,
+): WorkflowTransitionButton[] {
+  if (!statusField?.options) return [];
+  const currentVal = String(currentValueRaw ?? '').trim().toUpperCase();
+  const optionsUpper = new Map<string, string>();
+  for (const opt of statusField.options) {
+    optionsUpper.set(opt.toUpperCase(), opt);
+  }
+  const transitions: WorkflowTransitionButton[] = [];
+  for (const spec of WORKFLOW_VERB_PATTERNS) {
+    for (const candidate of spec.candidates) {
+      const matchedOpt = optionsUpper.get(candidate);
+      if (matchedOpt && matchedOpt.toUpperCase() !== currentVal) {
+        transitions.push({
+          verb: spec.verb,
+          label: spec.label,
+          targetValue: matchedOpt,
+          toneStyle: spec.toneStyle,
+        });
+        break;
+      }
+    }
+  }
+  return transitions;
+}
 
 export interface ExternalAppLauncher {
   readonly label: string;
@@ -118,10 +239,27 @@ export const LivePgDomainTable: FC<LivePgDomainTableProps> = ({
       ? extraColumns
       : def.fields.map((f) => ({ key: f.column, label: stripMarkdownSyntax(f.label) }));
 
+  const pkCols = new Set<string>([
+    def.pkColumn,
+    ...(def.compositePk?.map((p) => p.column) ?? []),
+  ]);
+  const editableFields = def.fields.filter((f) => !pkCols.has(f.column));
+  const editableFieldsSchemaJson = JSON.stringify(
+    editableFields.map((f) => ({
+      column: f.column,
+      label: stripMarkdownSyntax(f.label),
+      type: f.type,
+      required: Boolean(f.required),
+      options: f.options ?? undefined,
+    })),
+  );
+  const statusField = detectStatusField(editableFields);
+
   return (
     <div
       style="background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);overflow:hidden;box-shadow:var(--shadow-card);"
       data-pg-domain-panel={tableKey}
+      data-pg-fields-schema={!def.readOnly && !def.appendOnly ? editableFieldsSchemaJson : undefined}
     >
       {externalLauncher ? (
         <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;background:var(--surface-2);border-bottom:1px solid var(--border-hairline);font-size:12.5px;">
@@ -310,6 +448,23 @@ export const LivePgDomainTable: FC<LivePgDomainTableProps> = ({
                   def.compositePk && def.compositePk.length > 0
                     ? def.compositePk.map((p) => formatPkPart(row[p.column], p.type)).join('::')
                     : formatPkPart(row[def.pkColumn] ?? idx, def.pkType ?? 'uuid');
+                const encodedTableKey = encodeURIComponent(tableKey);
+                const encodedPkVal = encodeURIComponent(pkVal);
+                const dynamicUpdateUrl = `/api/dynamic-domain/${encodedTableKey}/${encodedPkVal}`;
+                const rowEditPayload: Record<string, unknown> = {};
+                for (const ef of editableFields) {
+                  const v = row[ef.column];
+                  rowEditPayload[ef.column] =
+                    v instanceof Date
+                      ? formatLocalDateYmd(v)
+                      : ef.type === 'date' && typeof v === 'string' && v.length >= 10
+                        ? v.slice(0, 10)
+                        : v ?? '';
+                }
+                const workflowButtons =
+                  !def.readOnly && !def.appendOnly && statusField
+                    ? buildWorkflowTransitions(statusField, row[statusField.column])
+                    : [];
                 return (
                   <tr key={`${pkVal}-${idx}`} data-record-id={pkVal}>
                     {displayCols.map((col) => {
@@ -324,20 +479,50 @@ export const LivePgDomainTable: FC<LivePgDomainTableProps> = ({
                         </td>
                       );
                     })}
-                    <td style="text-align:right;">
+                    <td style="text-align:right;white-space:nowrap;">
                       {def.readOnly ? (
                         <span style="font-size:11.5px;color:var(--text-muted);">Read-Only</span>
                       ) : def.appendOnly ? (
                         <span style="font-size:11.5px;color:var(--text-muted);">Locked</span>
                       ) : (
-                        <button
-                          type="button"
-                          data-pg-delete-url={`/api/domain/records/${tableKey}/${encodeURIComponent(pkVal)}`}
-                          class="neon-row-btn"
-                          style="color:var(--status-crit-text);"
-                        >
-                          Delete
-                        </button>
+                        <div style="display:inline-flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px;">
+                          {workflowButtons.map((wb) => (
+                            <button
+                              key={wb.verb}
+                              type="button"
+                              data-pg-workflow-url={dynamicUpdateUrl}
+                              data-pg-workflow-column={statusField!.column}
+                              data-pg-workflow-value={wb.targetValue}
+                              data-pg-workflow-action={wb.verb}
+                              class="neon-row-btn"
+                              style={wb.toneStyle}
+                              title={`Transition ${statusField!.label} → ${humanizeEnum(wb.targetValue)}`}
+                            >
+                              {wb.label}
+                            </button>
+                          ))}
+                          {editableFields.length > 0 ? (
+                            <button
+                              type="button"
+                              data-pg-edit-url={dynamicUpdateUrl}
+                              data-pg-edit-table={tableKey}
+                              data-pg-edit-id={pkVal}
+                              data-pg-edit-title={cleanTitle || tableKey}
+                              data-pg-edit-row={JSON.stringify(rowEditPayload)}
+                              class="neon-row-btn neon-row-btn--accent"
+                            >
+                              Edit
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            data-pg-delete-url={`/api/domain/records/${encodedTableKey}/${encodedPkVal}`}
+                            class="neon-row-btn"
+                            style="color:var(--status-crit-text);"
+                          >
+                            Delete
+                          </button>
+                        </div>
                       )}
                     </td>
                   </tr>

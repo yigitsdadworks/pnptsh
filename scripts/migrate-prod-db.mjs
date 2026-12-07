@@ -275,6 +275,24 @@ export function buildForwardOnlyMigrationPlan() {
         ),
       ],
     },
+    {
+      migrationId: '030_wave5_sprint01_superapp_rate_limits_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/027_wave5_sprint01_superapp_rate_limits.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '031_wave5_sprint04_pos_discounts_and_item_split_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/028_wave5_sprint04_pos_discounts_and_item_split.sql'),
+          'utf8',
+        ),
+      ],
+    },
   ];
 
   return migrations.map((step) => {

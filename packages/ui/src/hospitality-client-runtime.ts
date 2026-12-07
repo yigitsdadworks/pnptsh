@@ -3603,6 +3603,141 @@ export function getHospitalityInteractiveClientScript(
     return next;
   }
 
+  function escapeHtml(val) {
+    return String(val === null || val === undefined ? '' : val)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function executeDynamicDomainWorkflow(wfBtn) {
+    if (!wfBtn) return;
+    var url = wfBtn.getAttribute('data-pg-workflow-url');
+    var col = wfBtn.getAttribute('data-pg-workflow-column');
+    var val = wfBtn.getAttribute('data-pg-workflow-value');
+    var verb = wfBtn.getAttribute('data-pg-workflow-action') || 'UPDATE';
+    if (!url || !col) return;
+    wfBtn.disabled = true;
+    var patchBody = {};
+    patchBody[col] = val;
+    fetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify(patchBody)
+    })
+      .then(function(resp) {
+        return resp.json().catch(function() { return {}; }).then(function(data) {
+          return { ok: resp.ok, status: resp.status, data: data };
+        });
+      })
+      .then(function(res) {
+        if (!res.ok || (res.data && res.data.ok === false)) {
+          var errMsg = (res.data && (res.data.message || res.data.error)) || ('HTTP ' + res.status);
+          toast('Workflow Transition Failed', String(errMsg), 'error');
+          wfBtn.disabled = false;
+          return;
+        }
+        toast('Workflow Updated (' + verb + ')', col + ' → ' + val, 'success');
+        window.setTimeout(function() { window.location.reload(); }, 250);
+      })
+      .catch(function(err) {
+        toast('Workflow Transition Error', String(err), 'error');
+        wfBtn.disabled = false;
+      });
+  }
+
+  function openDynamicDomainEditModal(editBtn) {
+    if (!editBtn) return;
+    var url = editBtn.getAttribute('data-pg-edit-url');
+    var tableKey = editBtn.getAttribute('data-pg-edit-table') || '';
+    var rowId = editBtn.getAttribute('data-pg-edit-id') || '';
+    var titleText = editBtn.getAttribute('data-pg-edit-title') || tableKey;
+    var panel = editBtn.closest('[data-pg-domain-panel]');
+    var schemaRaw = panel ? panel.getAttribute('data-pg-fields-schema') : '[]';
+    var rowRaw = editBtn.getAttribute('data-pg-edit-row') || '{}';
+    var fields = [];
+    var rowValues = {};
+    try { fields = JSON.parse(schemaRaw || '[]'); } catch (_e) { fields = []; }
+    try { rowValues = JSON.parse(rowRaw || '{}'); } catch (_e) { rowValues = {}; }
+    if (!url || !Array.isArray(fields) || fields.length === 0) {
+      toast('Inline Edit Unavailable', 'No editable columns found for ' + tableKey, 'warning');
+      return;
+    }
+
+    var formHtml = '<form id="panoptesh-pg-inline-edit-form" data-pg-edit-endpoint="' + escapeHtml(url) + '">';
+    for (var i = 0; i < fields.length; i++) {
+      var f = fields[i];
+      if (!f || !f.column) continue;
+      var curVal = rowValues[f.column];
+      var curStr = curVal === null || curVal === undefined ? '' : String(curVal);
+      formHtml += '<div class="panoptesh-modal-field">';
+      formHtml += '<label>' + escapeHtml(f.label || f.column) + (f.required ? ' *' : '') + '</label>';
+      if (f.type === 'boolean') {
+        var boolVal = (curVal === true || curStr === 'true' || curStr === '1') ? 'true' : 'false';
+        formHtml += '<select name="' + escapeHtml(f.column) + '">';
+        formHtml += '<option value="false"' + (boolVal === 'false' ? ' selected' : '') + '>No</option>';
+        formHtml += '<option value="true"' + (boolVal === 'true' ? ' selected' : '') + '>Yes</option>';
+        formHtml += '</select>';
+      } else if (f.type === 'select' && Array.isArray(f.options) && f.options.length > 0) {
+        formHtml += '<select name="' + escapeHtml(f.column) + '">';
+        for (var j = 0; j < f.options.length; j++) {
+          var opt = String(f.options[j]);
+          formHtml += '<option value="' + escapeHtml(opt) + '"' + (opt === curStr ? ' selected' : '') + '>' + escapeHtml(opt) + '</option>';
+        }
+        formHtml += '</select>';
+      } else {
+        var inputType = f.type === 'number' ? 'number' : (f.type === 'date' ? 'date' : 'text');
+        var stepAttr = f.type === 'number' ? ' step="any"' : '';
+        var reqAttr = f.required ? ' required' : '';
+        formHtml += '<input type="' + inputType + '" name="' + escapeHtml(f.column) + '"' + stepAttr + reqAttr + ' value="' + escapeHtml(curStr) + '" />';
+      }
+      formHtml += '</div>';
+    }
+    formHtml += '</form>';
+
+    openModal({
+      title: 'Edit Record — ' + titleText,
+      subtitle: 'Table: ' + tableKey + ' · ID: ' + rowId,
+      bodyHtml: formHtml,
+      confirmText: 'Save Changes',
+      cancelText: 'Cancel',
+      onConfirm: function() {
+        var formEl = document.getElementById('panoptesh-pg-inline-edit-form');
+        if (!formEl) return;
+        var patchPayload = {};
+        var fd = new FormData(formEl);
+        fd.forEach(function(v, k) {
+          patchPayload[k] = v;
+        });
+        fetch(url, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify(patchPayload)
+        })
+          .then(function(resp) {
+            return resp.json().catch(function() { return {}; }).then(function(data) {
+              return { ok: resp.ok, status: resp.status, data: data };
+            });
+          })
+          .then(function(res) {
+            if (!res.ok || (res.data && res.data.ok === false)) {
+              var errMsg = (res.data && (res.data.message || res.data.error)) || ('HTTP ' + res.status);
+              toast('Update Failed', String(errMsg), 'error');
+              return;
+            }
+            closeModal();
+            toast('Record Updated', titleText + ' saved to PostgreSQL.', 'success');
+            window.setTimeout(function() { window.location.reload(); }, 250);
+          })
+          .catch(function(err) {
+            toast('Update Error', String(err), 'error');
+          });
+      }
+    });
+  }
+
   function handleInteractiveClick(ev) {
     var target = ev.target;
     if (!target || typeof target.closest !== 'function') return;
@@ -3612,6 +3747,20 @@ export function getHospitalityInteractiveClientScript(
     if (themeToggleBtn) {
       ev.preventDefault();
       toggleTheme();
+      return;
+    }
+
+    // 0B. LivePgDomainTable Inline Edit & Workflow Transition Actions (Wave-5 Sprint 06)
+    var pgWorkflowBtn = target.closest('button[data-pg-workflow-url]');
+    if (pgWorkflowBtn) {
+      ev.preventDefault();
+      executeDynamicDomainWorkflow(pgWorkflowBtn);
+      return;
+    }
+    var pgEditBtn = target.closest('button[data-pg-edit-url]');
+    if (pgEditBtn) {
+      ev.preventDefault();
+      openDynamicDomainEditModal(pgEditBtn);
       return;
     }
 
@@ -3838,7 +3987,7 @@ export function getHospitalityInteractiveClientScript(
       ev.preventDefault();
       var fallbackLoginPath =
         (superappLogoutBtn.dataset && superappLogoutBtn.dataset.loginPath) ||
-        (/^\/(guest|owner|owner-portal|thermal-spa|folio-checkout|rci-exchange|rci|general-assembly|genel-kurul|change-password)(\/|$)/.test(
+        (/^\\/(guest|owner|owner-portal|thermal-spa|folio-checkout|rci-exchange|rci|general-assembly|genel-kurul|change-password)(\\/|$)/.test(
           window.location.pathname || '',
         ) && window.location.port !== '4103'
           ? '/guest/login'
@@ -5352,7 +5501,9 @@ export function getHospitalityInteractiveClientScript(
     openGroupRoomingImportModal: openGroupRoomingImportModal,
     applyClientFilterPill: applyClientFilterPill,
     refreshLiveStateInDom: refreshLiveStateInDom,
-    toggleTheme: toggleTheme
+    toggleTheme: toggleTheme,
+    openDynamicDomainEditModal: openDynamicDomainEditModal,
+    executeDynamicDomainWorkflow: executeDynamicDomainWorkflow
   };
 
   window.PanopteshUI = PanopteshUI;

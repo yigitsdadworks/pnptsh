@@ -11,10 +11,6 @@ import {
   CmmsAndUtilityPlantScreen,
   IndustrialLaundryAndDemirbasScreen,
 } from './EngineeringSecurityAndGovernanceScreens.js';
-import {
-  getRouterStateSynchronizer,
-  getDefaultStatefulResortDb,
-} from '@panoptesh/edge-api-server';
 
 export { Fragment, type VNode };
 void Fragment;
@@ -26,12 +22,18 @@ void Fragment;
 export interface Dept05To08InteractiveWorkbenchProps {
   departmentNumber: number;
   screenCode: string;
+  liveState?: PortalLiveStateViewModel;
 }
 
 export const Dept05To08InteractiveWorkbench: FC<Dept05To08InteractiveWorkbenchProps> = ({
   departmentNumber,
   screenCode,
+  liveState,
 }) => {
+  const effectiveLiveState = liveState ?? activeDept05To08LiveState;
+  const liveUnits = extractLiveCollection<Dept05To08LiveRoomRecord>(
+    effectiveLiveState?.rooms ?? effectiveLiveState?.units,
+  );
   return (
     <div
       data-testid={`interactive-workbench-${screenCode}`}
@@ -77,14 +79,18 @@ export const Dept05To08InteractiveWorkbench: FC<Dept05To08InteractiveWorkbenchPr
                 name="targetUnitId"
                 className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-slate-700"
               >
-                {Array.from(getRouterStateSynchronizer('default-tenant').state.units.values()).length === 0 ? (
+                {liveUnits.length === 0 ? (
                   <option value="">No rooms configured (add in PMS-01-CFG)</option>
                 ) : (
-                  Array.from(getRouterStateSynchronizer('default-tenant').state.units.values()).map((u) => (
-                    <option key={u.unitId} value={u.unitNumber}>
-                      {u.unitNumber} ({u.categoryCode})
-                    </option>
-                  ))
+                  liveUnits.map((u, idx) => {
+                    const uNo = String(u.unitNumber ?? u.roomNumber ?? u.unitCode ?? u.unitId ?? idx);
+                    const cat = String(u.categoryCode ?? u.roomType ?? 'UNIT');
+                    return (
+                      <option key={String(u.unitId ?? uNo)} value={uNo}>
+                        {uNo} ({cat})
+                      </option>
+                    );
+                  })
                 )}
               </select>
             </div>
@@ -617,93 +623,87 @@ interface CanonicalHeaderProps {
 export interface PrimaryLiveDomainGridDept05To08Props {
   screenCode: string;
   tenantId?: string;
+  liveState?: PortalLiveStateViewModel;
 }
 
-export const PrimaryLiveDomainGridDept05To08: FC<PrimaryLiveDomainGridDept05To08Props> = ({ screenCode, tenantId = 'default-tenant' }) => {
-  let synchronizer: any = null;
-  let resortDb: any = null;
-  try {
-    synchronizer = getRouterStateSynchronizer(tenantId);
-    resortDb = getDefaultStatefulResortDb(tenantId);
-  } catch {
-    // fallback
-  }
+export const PrimaryLiveDomainGridDept05To08: FC<PrimaryLiveDomainGridDept05To08Props> = ({
+  screenCode,
+  liveState,
+}) => {
+  const effectiveState = liveState ?? activeDept05To08LiveState;
+  const revision = Number(effectiveState?.liveStateRevision ?? effectiveState?.revision ?? 1);
+  const businessDate = String(effectiveState?.businessDate ?? new Date().toISOString().slice(0, 10));
 
-  const state = synchronizer?.state;
-  const revision = synchronizer?.liveStateRevision ?? 1;
-  const businessDate = state?.businessDate ?? new Date().toISOString().slice(0, 10);
+  const liveUnits = extractLiveCollection<Dept05To08LiveRoomRecord>(
+    effectiveState?.rooms ?? effectiveState?.units,
+  );
+  const liveReservations = extractLiveCollection<Dept05To08LiveReservationRecord>(
+    effectiveState?.reservations ?? effectiveState?.liveReservations,
+  );
+  const liveFolios = extractLiveCollection<Record<string, unknown>>(
+    effectiveState?.folios ?? effectiveState?.liveFolios,
+  );
+  const liveHkTasks = extractLiveCollection<Record<string, unknown>>(
+    effectiveState?.hkTasks ?? effectiveState?.liveHkTasks,
+  );
+  const liveOutbox = extractLiveCollection<Record<string, unknown>>(
+    effectiveState?.outboxItems ?? effectiveState?.liveOutboxItems,
+  );
 
-  // Live counts
-  const unitsCount = state?.units?.size ?? resortDb?.units?.size ?? 0;
-  const reservationsCount = state?.liveReservations?.size ?? resortDb?.reservations?.size ?? 0;
-  const staysCount = state?.checkedInStays?.length ?? resortDb?.stays?.size ?? 0;
-  const foliosCount = state?.liveFolios?.size ?? resortDb?.folioWindows?.size ?? 0;
-  const hkTasksCount = resortDb?.hkTasks?.size ?? 0;
-  const outboxCount = state?.liveOutboxItems?.length ?? resortDb?.outboxEvents?.length ?? 0;
+  // Live counts strictly from PostgreSQL snapshot
+  const unitsCount = liveUnits.length;
+  const reservationsCount = liveReservations.length;
+  const staysCount = liveReservations.filter(
+    (r) => String(r.status ?? r.reservationStatus ?? '').toUpperCase() === 'CHECKED_IN',
+  ).length;
+  const foliosCount = liveFolios.length;
+  const hkTasksCount = liveHkTasks.length;
+  const outboxCount = liveOutbox.length;
 
   // Extract recent live mutated records
-  const recentReservations: Array<{ id: string; desc: string }> = [];
-  if (state?.liveReservations) {
-    for (const [id, r] of state.liveReservations.entries()) {
-      recentReservations.push({
+  const recentReservations: Array<{ id: string; desc: string }> = liveReservations.slice(0, 8).map((r, idx) => {
+    const id = String(r.reservationId ?? r.id ?? r['_key'] ?? `RES-${idx + 1}`);
+    return {
+      id,
+      desc: `${String(r.guestName ?? r.guestFullName ?? 'Guest')} | ${String(r.roomNumber ?? r.assignedUnitId ?? r.categoryCode ?? 'Unit')}`,
+    };
+  });
+
+  const recentUnits: Array<{ id: string; desc: string }> = liveUnits
+    .filter((u) => Boolean(u.assignedReservationId) || String(u.foOccupancyStatus ?? 'VACANT').toUpperCase() !== 'VACANT')
+    .slice(0, 8)
+    .map((u, idx) => {
+      const id = String(u.unitId ?? u.unitNumber ?? `U-${idx + 1}`);
+      return {
         id,
-        desc: `${r['guestName'] ?? r['guestFullName'] ?? 'Guest'} | ${r['assignedUnitId'] ?? r['roomCategory'] ?? 'Unit'}`,
-      });
-    }
-  }
+        desc: `Unit ${String(u.unitNumber ?? u.roomNumber ?? id)}: ${String(u.foOccupancyStatus ?? 'VACANT')} × ${String(u.hkConditionStatus ?? 'CLEAN')} ${u.assignedReservationId ? `(Res: ${String(u.assignedReservationId)})` : ''}`,
+      };
+    });
 
-  const recentUnits: Array<{ id: string; desc: string }> = [];
-  if (state?.units) {
-    for (const [key, u] of state.units.entries()) {
-      if (u.assignedReservationId || u.foOccupancyStatus !== 'VACANT') {
-        recentUnits.push({
-          id: u.unitId ?? key,
-          desc: `Unit ${u.unitNumber ?? key}: ${u.foOccupancyStatus} × ${u.hkConditionStatus} ${u.assignedReservationId ? `(Res: ${u.assignedReservationId})` : ''}`,
-        });
-      }
-    }
-  }
+  const recentFolios: Array<{ id: string; desc: string }> = liveFolios.slice(0, 8).map((f, idx) => {
+    const id = String(f['folioId'] ?? f['folio_id'] ?? f['id'] ?? `FOL-${idx + 1}`);
+    const bal = String(f['totalBalanceTry'] ?? f['balance_try'] ?? f['balance'] ?? '0.00 TRY');
+    return {
+      id,
+      desc: `Folio ${id} | ${Array.isArray(f['windows']) ? f['windows'].length : 1} windows | ${bal}`,
+    };
+  });
 
-  const recentFolios: Array<{ id: string; desc: string }> = [];
-  if (state?.liveFolios) {
-    for (const [id, f] of state.liveFolios.entries()) {
-      const bal = typeof f.totalBalanceMoney?.format === 'function' ? f.totalBalanceMoney.format() : String(f.totalBalanceMoney ?? '0.00 TRY');
-      recentFolios.push({
-        id,
-        desc: `Folio ${id} | ${f.windows?.length ?? 0} windows | ${bal}`,
-      });
-    }
-  }
+  const recentHkTasks: Array<{ id: string; desc: string }> = liveHkTasks.slice(0, 8).map((t, idx) => {
+    const id = String(t['hkTaskId'] ?? t['hk_task_id'] ?? t['id'] ?? `HK-${idx + 1}`);
+    return {
+      id,
+      desc: `HK Task ${id} | Unit: ${String(t['unitNumber'] ?? t['unit_number'] ?? t['unitId'] ?? id)} | Stage: ${String(t['taskStatus'] ?? t['task_status'] ?? t['status'] ?? 'ACTIVE')}`,
+    };
+  });
 
-  const recentHkTasks: Array<{ id: string; desc: string }> = [];
-  if (resortDb?.hkTasks) {
-    for (const [id, t] of resortDb.hkTasks.entries()) {
-      recentHkTasks.push({
-        id,
-        desc: `HK Task ${id} | Unit: ${t.unitNumber ?? t.unitId ?? id} | Stage: ${t.stage ?? t.status ?? 'ACTIVE'}`,
-      });
-    }
-  }
-
-  const recentOutbox: Array<{ id: string; desc: string }> = [];
-  if (state?.liveOutboxItems) {
-    for (const item of state.liveOutboxItems) {
-      recentOutbox.push({
-        id: (item['id'] as string) ?? 'OUTBOX-ITEM',
-        desc: `${item['voucherType'] ?? item['eventType'] ?? item['type'] ?? item['event'] ?? 'SYNC_EVENT'} | Status: ${item['status'] ?? 'STAGED'} | Doc: ${item['docNumber'] ?? item['id'] ?? 'N/A'}`,
-      });
-    }
-  }
-  if (resortDb?.outboxEvents) {
-    for (const item of resortDb.outboxEvents) {
-      if (!recentOutbox.some((o) => o.id === item.eventId)) {
-        recentOutbox.push({
-          id: item.eventId,
-          desc: `${item.eventType ?? item['type'] ?? item['event'] ?? 'SYNC_EVENT'} | Channel: ${item.channel ?? 'INTERNAL'} | Status: ${item.status ?? 'STAGED'}`,
-        });
-      }
-    }
-  }
+  const recentOutbox: Array<{ id: string; desc: string }> = liveOutbox.slice(0, 8).map((item, idx) => {
+    const id = String(item['outboxId'] ?? item['eventId'] ?? item['id'] ?? `OUTBOX-${idx + 1}`);
+    return {
+      id,
+      desc: `${String(item['eventType'] ?? item['voucherType'] ?? item['type'] ?? 'SYNC_EVENT')} | Status: ${String(item['status'] ?? item['outbox_status'] ?? 'STAGED')} | Doc: ${String(item['docNumber'] ?? id)}`,
+    };
+  });
 
   return (
     <div
@@ -1086,34 +1086,18 @@ export function renderLiveDept05To08OperationalSection(
   explicitDepartmentNumber?: number,
 ): VNode | null {
   const effectiveState = liveState ?? activeDept05To08LiveState;
-  const tenantId = typeof effectiveState?.tenantId === 'string' ? effectiveState.tenantId : 'default-tenant';
   const deptNo = inferDepartmentNumberFromCode(screenCode, explicitDepartmentNumber);
   const normScreen = (screenCode ?? '').trim().toUpperCase();
   void formatTryCurrencyLabel;
 
-  let synchronizer: any = null;
-  let resortDb: any = null;
-  try {
-    synchronizer = getRouterStateSynchronizer(tenantId);
-    resortDb = getDefaultStatefulResortDb(tenantId);
-  } catch {
-    // fallback when edge synchronizer is unavailable
-  }
-
   // DEPT 06: Live VIP Guest Relations — strictly on PMS-09 in Light Warm Travertine
   if (deptNo === 6 && normScreen === 'PMS-09') {
     const rawRooms = extractLiveCollection<Dept05To08LiveRoomRecord>(
-      effectiveState?.rooms ??
-        effectiveState?.units ??
-        synchronizer?.state?.units ??
-        resortDb?.units,
+      effectiveState?.rooms ?? effectiveState?.units,
     );
 
     const rawReservations = extractLiveCollection<Dept05To08LiveReservationRecord>(
-      effectiveState?.reservations ??
-        effectiveState?.liveReservations ??
-        synchronizer?.state?.liveReservations ??
-        resortDb?.reservations,
+      effectiveState?.reservations ?? effectiveState?.liveReservations,
     );
 
     interface ConciergeTraceRow {

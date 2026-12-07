@@ -2462,6 +2462,104 @@ export class DynamicDomainTableRepository {
     });
   }
 
+  public async updateRow(
+    tenantId: string,
+    tableKey: string,
+    id: string,
+    patch: Record<string, unknown>,
+  ): Promise<Record<string, unknown> | null> {
+    const def = DYNAMIC_DOMAIN_TABLE_REGISTRY[tableKey];
+    if (!def) {
+      throw new Error(`UNKNOWN_DOMAIN_TABLE_KEY: ${tableKey}`);
+    }
+    if (def.readOnly || def.appendOnly) {
+      throw new Error(`READ_ONLY_OR_APPEND_ONLY_TABLE_UPDATE_FORBIDDEN: ${def.tableName}`);
+    }
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const pkCols = new Set<string>([
+      'tenant_id',
+      def.pkColumn,
+      ...(def.compositePk?.map((p) => p.column) ?? []),
+    ]);
+
+    const setClauses: string[] = [];
+    const params: unknown[] = [];
+
+    for (const field of def.fields) {
+      if (pkCols.has(field.column)) continue;
+      if (!Object.prototype.hasOwnProperty.call(patch, field.column)) continue;
+      const raw = patch[field.column];
+      if (raw === undefined) continue;
+
+      let coerced: unknown;
+      if (raw === null || raw === '') {
+        if (field.required) {
+          throw new Error(`MISSING_REQUIRED_FIELD: ${field.column}`);
+        }
+        coerced = null;
+      } else if (field.type === 'number') {
+        const num = Number(raw);
+        if (!Number.isFinite(num)) {
+          throw new Error(`INVALID_NUMERIC_FIELD: ${field.column}`);
+        }
+        coerced = num;
+      } else if (field.type === 'boolean') {
+        coerced = raw === true || raw === 'true' || raw === '1';
+      } else if (field.type === 'date') {
+        coerced = String(raw).trim().slice(0, 10);
+      } else {
+        coerced = String(raw).trim();
+      }
+
+      params.push(coerced);
+      const cast = field.type === 'date' ? '::date' : '';
+      setClauses.push(`${field.column} = $${params.length}${cast}`);
+    }
+
+    if (setClauses.length === 0) {
+      throw new Error(`NO_UPDATABLE_FIELDS_PROVIDED: ${tableKey}`);
+    }
+
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const tenantParamIdx = params.length + 1;
+      params.push(tenantUuid);
+
+      if (def.compositePk && def.compositePk.length > 0) {
+        const parts = id.split('::');
+        if (parts.length !== def.compositePk.length) {
+          throw new Error(
+            `INVALID_COMPOSITE_PK_FORMAT: expected ${def.compositePk.map((c) => c.column).join('::')}`,
+          );
+        }
+        const whereClauses = [`tenant_id = $${tenantParamIdx}::uuid`];
+        def.compositePk.forEach((pkPart, idx) => {
+          params.push(parts[idx]);
+          const cast = pkPart.type === 'uuid' ? '::uuid' : pkPart.type === 'date' ? '::date' : '::text';
+          whereClauses.push(`${pkPart.column} = $${params.length}${cast}`);
+        });
+        const res = await client.query<Record<string, unknown>>(
+          `UPDATE public.${def.tableName}
+              SET ${setClauses.join(', ')}
+            WHERE ${whereClauses.join(' AND ')}
+            RETURNING *`,
+          params,
+        );
+        return res.rows[0] ?? null;
+      }
+
+      params.push(id);
+      const pkCast = def.pkType === 'text' ? '::text' : def.pkType === 'date' ? '::date' : '::uuid';
+      const res = await client.query<Record<string, unknown>>(
+        `UPDATE public.${def.tableName}
+            SET ${setClauses.join(', ')}
+          WHERE tenant_id = $${tenantParamIdx}::uuid AND ${def.pkColumn} = $${params.length}${pkCast}
+          RETURNING *`,
+        params,
+      );
+      return res.rows[0] ?? null;
+    });
+  }
+
   public async deleteRow(
     tenantId: string,
     tableKey: string,
