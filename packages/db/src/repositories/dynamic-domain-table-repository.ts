@@ -2504,25 +2504,82 @@ export class DynamicDomainTableRepository {
     });
   }
 
+  private existingPublicTablesCache: Set<string> | null = null;
+
   public async queryAllDomainTablesSnapshot(
     tenantId: string,
     limitPerTable = 50,
   ): Promise<Record<string, Record<string, unknown>[]>> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     const result: Record<string, Record<string, unknown>[]> = {};
+    const entries = Object.entries(DYNAMIC_DOMAIN_TABLE_REGISTRY);
+
     await this.driver.withTenantTransaction(tenantUuid, async (client) => {
-      for (const [key, def] of Object.entries(DYNAMIC_DOMAIN_TABLE_REGISTRY)) {
-        try {
-          const res = await client.query<Record<string, unknown>>(
-            `SELECT * FROM public.${def.tableName}
-             WHERE tenant_id = $1::uuid
-             ORDER BY ${def.orderByColumn} DESC
-             LIMIT $2`,
-            [tenantUuid, limitPerTable],
-          );
-          result[key] = res.rows;
-        } catch {
+      if (!this.existingPublicTablesCache) {
+        const tblRes = await client.query<{ table_name: string }>(
+          `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`,
+        );
+        this.existingPublicTablesCache = new Set(tblRes.rows.map((r) => r.table_name));
+      }
+
+      const activeEntries: [string, (typeof entries)[number][1]][] = [];
+      for (const [key, def] of entries) {
+        if (this.existingPublicTablesCache.has(def.tableName)) {
+          activeEntries.push([key, def]);
+        } else {
           result[key] = [];
+        }
+      }
+
+      if (activeEntries.length === 0) {
+        return;
+      }
+
+      // Single-round-trip JSONB aggregation (chunked at 40 pairs per jsonb_build_object to stay under PG's 100-arg limit)
+      const chunkExprs: string[] = [];
+      const CHUNK_SIZE = 40;
+      for (let i = 0; i < activeEntries.length; i += CHUNK_SIZE) {
+        const chunk = activeEntries.slice(i, i + CHUNK_SIZE);
+        const args = chunk
+          .map(
+            ([key, def]) =>
+              `'${key.replace(/'/g, "''")}', COALESCE((SELECT jsonb_agg(t) FROM (SELECT * FROM public.${def.tableName} WHERE tenant_id = $1::uuid ORDER BY ${def.orderByColumn} DESC LIMIT $2) t), '[]'::jsonb)`,
+          )
+          .join(', ');
+        chunkExprs.push(`jsonb_build_object(${args})`);
+      }
+
+      try {
+        await client.query('SAVEPOINT dynamic_snapshot_batch');
+        const batchRes = await client.query<{ snapshot: Record<string, Record<string, unknown>[]> }>(
+          `SELECT (${chunkExprs.join(' || ')}) AS snapshot`,
+          [tenantUuid, limitPerTable],
+        );
+        await client.query('RELEASE SAVEPOINT dynamic_snapshot_batch');
+        const payload = batchRes.rows[0]?.snapshot ?? {};
+        for (const [key] of activeEntries) {
+          result[key] = Array.isArray(payload[key]) ? payload[key] : [];
+        }
+        return;
+      } catch {
+        // Fallback to per-table savepoint queries if any table has a schema/column mismatch
+        await client.query('ROLLBACK TO SAVEPOINT dynamic_snapshot_batch').catch(() => {});
+        for (const [key, def] of activeEntries) {
+          try {
+            await client.query('SAVEPOINT dynamic_snapshot_row');
+            const res = await client.query<Record<string, unknown>>(
+              `SELECT * FROM public.${def.tableName}
+               WHERE tenant_id = $1::uuid
+               ORDER BY ${def.orderByColumn} DESC
+               LIMIT $2`,
+              [tenantUuid, limitPerTable],
+            );
+            await client.query('RELEASE SAVEPOINT dynamic_snapshot_row');
+            result[key] = res.rows;
+          } catch {
+            await client.query('ROLLBACK TO SAVEPOINT dynamic_snapshot_row').catch(() => {});
+            result[key] = [];
+          }
         }
       }
     });

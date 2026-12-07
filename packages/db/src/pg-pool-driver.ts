@@ -121,7 +121,7 @@ export class PostgresPoolSqlDriver implements SqlQueryDriver, DatabaseQueryClien
     const defaultPoolMax = Number(
       process.env['PG_POOL_MAX'] ||
         process.env['PANOPTESH_PG_POOL_MAX'] ||
-        (process.env['VERCEL'] === '1' ? 3 : 6),
+        (process.env['VERCEL'] === '1' ? 6 : 6),
     );
     const poolConfig: pg.PoolConfig = connectionString
       ? {

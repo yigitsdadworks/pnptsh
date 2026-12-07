@@ -157,7 +157,7 @@ export function getExternalIntegrationHubRepo(): ExternalIntegrationHubRepositor
   return cachedExtHubRepo;
 }
 
-const LIVE_PG_SNAPSHOT_TTL_MS = 3000;
+const LIVE_PG_SNAPSHOT_TTL_MS = 15000;
 const tenantPgCacheFetchedAtMs = new Map<string, number>();
 const tenantPgInFlight = new Map<string, Promise<LivePgTenantSnapshot | null>>();
 
