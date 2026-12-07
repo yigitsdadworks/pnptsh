@@ -193,6 +193,22 @@ export function decryptIntegrationSecret(encoded: string, kekOverride?: string):
   return Buffer.concat([decipher.update(cipherText), decipher.final()]).toString('utf8');
 }
 
+export function isLiveHttpEndpointUrl(raw: string | null | undefined): boolean {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!host) return false;
+    // RFC 2606 reserved unroutable placeholder domains (e.g. *.invalid)
+    if (host.endsWith('.invalid') || host === 'invalid') return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function maskIntegrationSecret(encoded: string | null | undefined): string {
   if (!encoded) return 'UNSET';
   if (encoded.startsWith('enc:v1:')) return 'AES-256-GCM (ENCRYPTED)';
@@ -981,26 +997,29 @@ export class ExternalIntegrationHubRepository {
       readonly targetSystems?: readonly string[];
       readonly limit?: number;
       readonly ignoreNextRetryAt?: boolean;
+      readonly requestTimeoutMs?: number;
     },
   ): Promise<StatutoryOutboxDispatchBatchResult> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     const limit = Math.min(Math.max(1, options?.limit ?? 25), 100);
+    const requestTimeoutMs = Math.min(Math.max(500, options?.requestTimeoutMs ?? 8000), 30000);
     const sandboxFlag =
       options?.sandboxMode ??
       (process.env['PANOPTES_INTEGRATION_SANDBOX_MODE']?.trim().toLowerCase() === 'true');
 
     const envEndpointForTarget = (targetSys: string): string | null => {
       const sys = targetSys.trim().toUpperCase();
-      if (sys.startsWith('GIB')) return process.env['PANOPTES_GIB_ENDPOINT_URL']?.trim() || null;
-      if (sys.startsWith('KBS')) return process.env['PANOPTES_KBS_ENDPOINT_URL']?.trim() || null;
-      if (sys.startsWith('LOGO')) return process.env['PANOPTES_LOGO_REST_URL']?.trim() || null;
-      if (sys.startsWith('KALE')) return process.env['PANOPTES_KALE_BRIDGE_URL']?.trim() || null;
-      if (sys.startsWith('GMP3')) return process.env['PANOPTES_GMP3_ENDPOINT_URL']?.trim() || null;
-      if (sys.startsWith('OTA')) return process.env['PANOPTES_OTA_ARI_ENDPOINT_URL']?.trim() || null;
-      if (sys.startsWith('SMS') || sys.startsWith('QUEUE')) {
-        return process.env['PANOPTES_SMS_GATEWAY_URL']?.trim() || null;
+      let candidate: string | null = null;
+      if (sys.startsWith('GIB')) candidate = process.env['PANOPTES_GIB_ENDPOINT_URL']?.trim() || null;
+      else if (sys.startsWith('KBS')) candidate = process.env['PANOPTES_KBS_ENDPOINT_URL']?.trim() || null;
+      else if (sys.startsWith('LOGO')) candidate = process.env['PANOPTES_LOGO_REST_URL']?.trim() || null;
+      else if (sys.startsWith('KALE')) candidate = process.env['PANOPTES_KALE_BRIDGE_URL']?.trim() || null;
+      else if (sys.startsWith('GMP3')) candidate = process.env['PANOPTES_GMP3_ENDPOINT_URL']?.trim() || null;
+      else if (sys.startsWith('OTA')) candidate = process.env['PANOPTES_OTA_ARI_ENDPOINT_URL']?.trim() || null;
+      else if (sys.startsWith('SMS') || sys.startsWith('QUEUE')) {
+        candidate = process.env['PANOPTES_SMS_GATEWAY_URL']?.trim() || null;
       }
-      return null;
+      return isLiveHttpEndpointUrl(candidate) ? candidate : null;
     };
 
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
@@ -1016,11 +1035,54 @@ export class ExternalIntegrationHubRepository {
       );
       const credMap = new Map<string, { endpointUrl: string | null; envMode: 'SANDBOX' | 'PRODUCTION' }>();
       for (const c of credRes.rows) {
+        const trimmedUrl = c.endpoint_url?.trim() || null;
         credMap.set(c.integration_code.trim().toUpperCase(), {
-          endpointUrl: c.endpoint_url?.trim() || null,
+          endpointUrl: isLiveHttpEndpointUrl(trimmedUrl) ? trimmedUrl : null,
           envMode: c.environment_mode.toUpperCase() === 'PRODUCTION' ? 'PRODUCTION' : 'SANDBOX',
         });
       }
+
+      // Pre-load active OTA channel endpoints so OTA_ARI rows can resolve DB-stored channel endpoints
+      // even when PANOPTES_OTA_ARI_ENDPOINT_URL env is unset.
+      const otaChannelEndpointMap = new Map<string, string>();
+      const otaChanRes = await client.query<{
+        channel_id: string;
+        channel_code: string;
+        endpoint_url: string | null;
+      }>(
+        `SELECT channel_id::text, channel_code, endpoint_url
+         FROM public.channel_manager_connection
+         WHERE tenant_id = $1::uuid AND is_active = true`,
+        [tenantUuid],
+      );
+      for (const ch of otaChanRes.rows) {
+        if (isLiveHttpEndpointUrl(ch.endpoint_url)) {
+          otaChannelEndpointMap.set(ch.channel_id.toLowerCase(), ch.endpoint_url!.trim());
+          otaChannelEndpointMap.set(`code:${ch.channel_code.trim().toUpperCase()}`, ch.endpoint_url!.trim());
+        }
+      }
+
+      const resolveCredForTarget = (
+        sysKey: string,
+      ): { endpointUrl: string | null; envMode: 'SANDBOX' | 'PRODUCTION' } | null => {
+        const exact = credMap.get(sysKey);
+        if (exact?.endpointUrl) return exact;
+        const prefix = sysKey.split('_')[0] ?? sysKey;
+        const byPrefix = credMap.get(prefix);
+        if (byPrefix?.endpointUrl) return byPrefix;
+        if (sysKey.startsWith('OTA')) {
+          const otaAri = credMap.get('OTA_ARI');
+          if (otaAri?.endpointUrl) return otaAri;
+          const otaChan = credMap.get('OTA_CHANNEL');
+          if (otaChan?.endpointUrl) return otaChan;
+        }
+        for (const [code, val] of credMap.entries()) {
+          if (code.startsWith(`${prefix}_`) && val.endpointUrl) {
+            return val;
+          }
+        }
+        return exact ?? byPrefix ?? null;
+      };
 
       const targetFilter = options?.targetSystems?.map((s) => s.trim().toUpperCase()).filter(Boolean) ?? [];
       const pollParams: unknown[] = [tenantUuid, limit];
@@ -1067,11 +1129,31 @@ export class ExternalIntegrationHubRepository {
           row.payload_jsonb ?? {},
         );
         const sysKey = row.target_system.trim().toUpperCase();
-        const cred =
-          credMap.get(sysKey) ??
-          credMap.get(sysKey.split('_')[0] ?? sysKey) ??
-          null;
-        const endpointUrl = cred?.endpointUrl || envEndpointForTarget(sysKey);
+        const cred = resolveCredForTarget(sysKey);
+        let endpointUrl = cred?.endpointUrl || envEndpointForTarget(sysKey);
+        if (!endpointUrl && sysKey.startsWith('OTA')) {
+          const payloadObj = row.payload_jsonb ?? {};
+          const payloadEndpoint =
+            typeof payloadObj['endpointUrl'] === 'string'
+              ? payloadObj['endpointUrl']
+              : typeof payloadObj['webhookEndpoint'] === 'string'
+                ? payloadObj['webhookEndpoint']
+                : null;
+          if (isLiveHttpEndpointUrl(payloadEndpoint)) {
+            endpointUrl = payloadEndpoint!.trim();
+          } else {
+            const payloadChanId =
+              typeof payloadObj['channelId'] === 'string' ? payloadObj['channelId'].toLowerCase() : '';
+            const payloadChanCode =
+              typeof payloadObj['channelCode'] === 'string'
+                ? `code:${payloadObj['channelCode'].trim().toUpperCase()}`
+                : '';
+            endpointUrl =
+              (payloadChanId ? otaChannelEndpointMap.get(payloadChanId) : undefined) ??
+              (payloadChanCode ? otaChannelEndpointMap.get(payloadChanCode) : undefined) ??
+              null;
+          }
+        }
         const envMode = cred?.envMode ?? (sandboxFlag ? 'SANDBOX' : 'PRODUCTION');
 
         // Case 1: Injected transport or live configured HTTP endpoint
@@ -1097,7 +1179,7 @@ export class ExternalIntegrationHubRepository {
                   'x-panoptes-target-system': row.target_system,
                 },
                 body: wire.payloadText,
-                signal: AbortSignal.timeout(8000),
+                signal: AbortSignal.timeout(requestTimeoutMs),
               });
               if (httpRes.ok) {
                 const bodyText = await httpRes.text().catch(() => '');
@@ -1236,6 +1318,103 @@ export class ExternalIntegrationHubRepository {
         items,
       };
     });
+  }
+
+  /**
+   * Checks whether at least one live HTTP endpoint is configured (either via environment variable
+   * or via PostgreSQL `public.system_integration_credential` / `public.channel_manager_connection`)
+   * for any of the specified statutory/OTA target systems.
+   */
+  public async hasConfiguredEndpointForTargets(
+    tenantId: string,
+    targetSystems: readonly string[],
+  ): Promise<boolean> {
+    const normalizedTargets = targetSystems.map((s) => s.trim().toUpperCase()).filter(Boolean);
+    if (normalizedTargets.length === 0) return false;
+
+    for (const sys of normalizedTargets) {
+      if (sys.startsWith('GIB') && isLiveHttpEndpointUrl(process.env['PANOPTES_GIB_ENDPOINT_URL'])) return true;
+      if (sys.startsWith('KBS') && isLiveHttpEndpointUrl(process.env['PANOPTES_KBS_ENDPOINT_URL'])) return true;
+      if (sys.startsWith('LOGO') && isLiveHttpEndpointUrl(process.env['PANOPTES_LOGO_REST_URL'])) return true;
+      if (sys.startsWith('KALE') && isLiveHttpEndpointUrl(process.env['PANOPTES_KALE_BRIDGE_URL'])) return true;
+      if (sys.startsWith('GMP3') && isLiveHttpEndpointUrl(process.env['PANOPTES_GMP3_ENDPOINT_URL'])) return true;
+      if (sys.startsWith('OTA') && isLiveHttpEndpointUrl(process.env['PANOPTES_OTA_ARI_ENDPOINT_URL'])) return true;
+    }
+
+    const prefixes = Array.from(new Set(normalizedTargets.map((s) => s.split('_')[0] ?? s)));
+    const tenantUuid = normalizeTenantUuid(tenantId);
+
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const credRes = await client.query<{ integration_code: string; endpoint_url: string | null }>(
+        `SELECT integration_code, endpoint_url
+         FROM public.system_integration_credential
+         WHERE tenant_id = $1::uuid
+           AND NULLIF(TRIM(endpoint_url), '') IS NOT NULL`,
+        [tenantUuid],
+      );
+      for (const row of credRes.rows) {
+        if (!isLiveHttpEndpointUrl(row.endpoint_url)) continue;
+        const code = row.integration_code.trim().toUpperCase();
+        if (
+          normalizedTargets.includes(code) ||
+          prefixes.some((p) => code === p || code.startsWith(`${p}_`))
+        ) {
+          return true;
+        }
+      }
+
+      if (prefixes.includes('OTA')) {
+        const chanRes = await client.query<{ endpoint_url: string | null }>(
+          `SELECT endpoint_url
+           FROM public.channel_manager_connection
+           WHERE tenant_id = $1::uuid AND is_active = true`,
+          [tenantUuid],
+        );
+        for (const ch of chanRes.rows) {
+          if (isLiveHttpEndpointUrl(ch.endpoint_url)) return true;
+        }
+      }
+
+      return false;
+    });
+  }
+
+  /**
+   * Wave-5 Sprint 02 (W5-2.1): Bounded, error-safe inline statutory outbox dispatch for critical
+   * KBS 1774 (police/gendarmerie) and GİB (e-Arşiv/e-Fatura) notifications.
+   *
+   * - If no live endpoint is configured (env or DB `system_integration_credential`) and no explicit
+   *   `transport` is supplied, returns `null` immediately without altering `PENDING` outbox rows.
+   * - If a live endpoint IS configured, dispatches immediately with a bounded timeout so critical
+   *   statutory rows do not wait 24 hours for a daily cron, while preserving PG `PENDING`/`FAILED_RETRY`
+   *   durability and never throwing back into the already-committed caller handler.
+   */
+  public async dispatchCriticalStatutoryOutboxIfConfigured(
+    tenantId: string,
+    options: {
+      readonly targetSystems: readonly string[];
+      readonly transport?: StatutoryOutboxTransport;
+      readonly limit?: number;
+      readonly timeoutMs?: number;
+    },
+  ): Promise<StatutoryOutboxDispatchBatchResult | null> {
+    try {
+      const configured =
+        Boolean(options.transport) ||
+        (await this.hasConfiguredEndpointForTargets(tenantId, options.targetSystems));
+      if (!configured) return null;
+
+      return await this.dispatchStatutoryOutboxBatch(tenantId, {
+        targetSystems: options.targetSystems,
+        ...(options.transport ? { transport: options.transport } : {}),
+        limit: options.limit ?? 10,
+        requestTimeoutMs: options.timeoutMs ?? 4500,
+      });
+    } catch {
+      // Never roll back or fail an already-committed PMS/SuperApp mutation;
+      // the durable PG outbox row remains in PENDING/FAILED_RETRY for cron retry.
+      return null;
+    }
   }
 
   /**

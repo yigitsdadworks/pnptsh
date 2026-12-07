@@ -5282,20 +5282,28 @@ export function createPanopteshPortalServer(
         return;
       }
 
-      // 2A. Authenticated Vercel Cron Endpoints (/api/cron/sla-escalations, /api/cron/outbox-dispatch)
+      // 2A. Authenticated High-Frequency & Vercel Cron Endpoints
+      //     (/api/cron/sla-escalations, /api/cron/outbox-dispatch, /api/cron/tick)
       if (
-        req.method === 'GET' &&
-        (pathname === '/api/cron/sla-escalations' || pathname === '/api/cron/outbox-dispatch')
+        (req.method === 'GET' || req.method === 'POST') &&
+        (pathname === '/api/cron/sla-escalations' ||
+          pathname === '/api/cron/outbox-dispatch' ||
+          pathname === '/api/cron/tick')
       ) {
+        const cronStartedAtMs = Date.now();
         const cronSecret = (process.env['CRON_SECRET'] || '').trim();
+        const timingSafeMatch = (provided: string, expected: string): boolean => {
+          if (!provided || !expected) return false;
+          const a = Buffer.from(provided, 'utf8');
+          const b = Buffer.from(expected, 'utf8');
+          return a.length === b.length && crypto.timingSafeEqual(a, b);
+        };
         const authHeader = String(req.headers['authorization'] ?? '').trim();
-        const expectedHeader = cronSecret ? `Bearer ${cronSecret}` : '';
-        const authBuf = Buffer.from(authHeader, 'utf8');
-        const expectedBuf = Buffer.from(expectedHeader, 'utf8');
+        const xCronSecretHeader = String(req.headers['x-cron-secret'] ?? '').trim();
         const authorized =
           Boolean(cronSecret) &&
-          authBuf.length === expectedBuf.length &&
-          crypto.timingSafeEqual(authBuf, expectedBuf);
+          (timingSafeMatch(authHeader, `Bearer ${cronSecret}`) ||
+            timingSafeMatch(xCronSecretHeader, cronSecret));
 
         if (!authorized) {
           res.writeHead(401, {
@@ -5312,18 +5320,72 @@ export function createPanopteshPortalServer(
         }
 
         const pgDriver = getSharedPostgresPoolDriver();
-        const tenantRes = await pgDriver.query<{ tenant_id: string }>(
-          'SELECT tenant_id::text FROM public.resort_tenant_campus ORDER BY tenant_id ASC',
-        );
-        const tenantIds = tenantRes.rows.map((r) => r.tenant_id).filter(Boolean);
+        const requestedTenant = (searchParams.get('tenantId') || '').trim();
+        let tenantIds: string[];
+        if (requestedTenant) {
+          const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+          tenantIds = [
+            uuidRe.test(requestedTenant)
+              ? requestedTenant.toLowerCase()
+              : toDeterministicUuid('tenant', requestedTenant),
+          ];
+        } else {
+          const tenantRes = await pgDriver.query<{ tenant_id: string }>(
+            'SELECT tenant_id::text FROM public.resort_tenant_campus ORDER BY tenant_id ASC',
+          );
+          tenantIds = tenantRes.rows.map((r) => r.tenant_id).filter(Boolean);
+        }
 
-        if (pathname === '/api/cron/sla-escalations') {
+        const runSlaSweep = async () => {
           const ticketRepo = new ServiceTicketRepository(pgDriver);
-          const results: Array<{ tenantId: string; evaluated: unknown }> = [];
+          const slaResults: Array<{ tenantId: string; evaluated: { escalatedCount: number } }> = [];
+          let totalEscalated = 0;
           for (const tId of tenantIds) {
             const evaluated = await ticketRepo.evaluateSlaEscalations(tId);
-            results.push({ tenantId: tId, evaluated });
+            totalEscalated += Number(evaluated.escalatedCount || 0);
+            slaResults.push({ tenantId: tId, evaluated });
           }
+          return { totalEscalated, slaResults };
+        };
+
+        const runOutboxSweep = async () => {
+          const hub = getExternalIntegrationHubRepo();
+          const sandboxMode =
+            process.env['PANOPTES_INTEGRATION_SANDBOX_MODE']?.trim().toLowerCase() === 'true';
+          const outboxResults: Array<{ tenantId: string; dispatch: unknown }> = [];
+          let totalProcessed = 0;
+          let totalAckConfirmed = 0;
+          let totalSandboxDispatched = 0;
+          let totalPendingExternalTransport = 0;
+          let totalFailedRetry = 0;
+          let totalDeadLetter = 0;
+          for (const tId of tenantIds) {
+            const dispatch = await hub.dispatchStatutoryOutboxBatch(tId, {
+              sandboxMode,
+              limit: 50,
+            });
+            totalProcessed += dispatch.processed;
+            totalAckConfirmed += dispatch.ackConfirmed;
+            totalSandboxDispatched += dispatch.sandboxDispatched;
+            totalPendingExternalTransport += dispatch.pendingExternalTransport;
+            totalFailedRetry += dispatch.failedRetry;
+            totalDeadLetter += dispatch.deadLetter;
+            outboxResults.push({ tenantId: tId, dispatch });
+          }
+          return {
+            totalProcessed,
+            totalAckConfirmed,
+            totalSandboxDispatched,
+            totalPendingExternalTransport,
+            totalFailedRetry,
+            totalDeadLetter,
+            outboxResults,
+          };
+        };
+
+        if (pathname === '/api/cron/sla-escalations') {
+          const { totalEscalated, slaResults } = await runSlaSweep();
+          const durationMs = Date.now() - cronStartedAtMs;
           res.writeHead(200, {
             'Content-Type': 'application/json; charset=utf-8',
             'Cache-Control': 'no-store',
@@ -5333,37 +5395,54 @@ export function createPanopteshPortalServer(
               ok: true,
               job: 'sla-escalations',
               tenantsProcessed: tenantIds.length,
-              results,
+              processed: 0,
+              acked: 0,
+              failedRetry: 0,
+              escalated: totalEscalated,
+              durationMs,
+              results: slaResults,
               executedAtIso: new Date().toISOString(),
             }),
           );
           return;
         }
 
-        // GET /api/cron/outbox-dispatch
-        const hub = getExternalIntegrationHubRepo();
-        const sandboxMode =
-          process.env['PANOPTES_INTEGRATION_SANDBOX_MODE']?.trim().toLowerCase() === 'true';
-        const results: Array<{ tenantId: string; dispatch: unknown }> = [];
-        let totalProcessed = 0;
-        let totalAckConfirmed = 0;
-        let totalSandboxDispatched = 0;
-        let totalPendingExternalTransport = 0;
-        let totalFailedRetry = 0;
-        let totalDeadLetter = 0;
-        for (const tId of tenantIds) {
-          const dispatch = await hub.dispatchStatutoryOutboxBatch(tId, {
-            sandboxMode,
-            limit: 50,
+        if (pathname === '/api/cron/outbox-dispatch') {
+          const ob = await runOutboxSweep();
+          const durationMs = Date.now() - cronStartedAtMs;
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
           });
-          totalProcessed += dispatch.processed;
-          totalAckConfirmed += dispatch.ackConfirmed;
-          totalSandboxDispatched += dispatch.sandboxDispatched;
-          totalPendingExternalTransport += dispatch.pendingExternalTransport;
-          totalFailedRetry += dispatch.failedRetry;
-          totalDeadLetter += dispatch.deadLetter;
-          results.push({ tenantId: tId, dispatch });
+          res.end(
+            JSON.stringify({
+              ok: true,
+              job: 'outbox-dispatch',
+              tenantsProcessed: tenantIds.length,
+              processed: ob.totalProcessed,
+              acked: ob.totalAckConfirmed,
+              failedRetry: ob.totalFailedRetry,
+              escalated: 0,
+              durationMs,
+              totals: {
+                processed: ob.totalProcessed,
+                ackConfirmed: ob.totalAckConfirmed,
+                sandboxDispatched: ob.totalSandboxDispatched,
+                pendingExternalTransport: ob.totalPendingExternalTransport,
+                failedRetry: ob.totalFailedRetry,
+                deadLetter: ob.totalDeadLetter,
+              },
+              results: ob.outboxResults,
+              executedAtIso: new Date().toISOString(),
+            }),
+          );
+          return;
         }
+
+        // GET/POST /api/cron/tick — Combined high-frequency sweep (SLA escalations + Statutory Outbox)
+        const sla = await runSlaSweep();
+        const ob = await runOutboxSweep();
+        const durationMs = Date.now() - cronStartedAtMs;
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'no-store',
@@ -5371,17 +5450,28 @@ export function createPanopteshPortalServer(
         res.end(
           JSON.stringify({
             ok: true,
-            job: 'outbox-dispatch',
+            job: 'tick',
             tenantsProcessed: tenantIds.length,
-            totals: {
-              processed: totalProcessed,
-              ackConfirmed: totalAckConfirmed,
-              sandboxDispatched: totalSandboxDispatched,
-              pendingExternalTransport: totalPendingExternalTransport,
-              failedRetry: totalFailedRetry,
-              deadLetter: totalDeadLetter,
+            processed: ob.totalProcessed,
+            acked: ob.totalAckConfirmed,
+            failedRetry: ob.totalFailedRetry,
+            escalated: sla.totalEscalated,
+            durationMs,
+            sla: {
+              escalated: sla.totalEscalated,
+              results: sla.slaResults,
             },
-            results,
+            outbox: {
+              totals: {
+                processed: ob.totalProcessed,
+                ackConfirmed: ob.totalAckConfirmed,
+                sandboxDispatched: ob.totalSandboxDispatched,
+                pendingExternalTransport: ob.totalPendingExternalTransport,
+                failedRetry: ob.totalFailedRetry,
+                deadLetter: ob.totalDeadLetter,
+              },
+              results: ob.outboxResults,
+            },
             executedAtIso: new Date().toISOString(),
           }),
         );
@@ -8445,6 +8535,18 @@ export function createPanopteshPortalServer(
                   guestPayableMoney.toKurus() === totalSettledMoney.toKurus(),
               },
             );
+            // W5-2.1: Inline critical statutory dispatch for GİB e-Arşiv & KBS 1774 departure
+            await getExternalIntegrationHubRepo().dispatchCriticalStatutoryOutboxIfConfigured(embedTenantId, {
+              targetSystems: [
+                'GIB_UBL_TR',
+                'GIB_EARSIV',
+                'GIB_EFATURA',
+                'GIB_EADISYON',
+                'KBS_CIKIS',
+                'KBS_EGM',
+                'KBS_JANDARMA',
+              ],
+            });
             await refreshLivePgSnapshot(embedTenantId, true);
             const payloadJson = JSON.stringify({
               ok: true,
@@ -10107,12 +10209,39 @@ export function createPanopteshPortalServer(
             res.end(JSON.stringify({ ok: true, rows }));
             return;
           }
+          const triggerAutoOtaAriPushSafe = async (
+            startDate?: string | null,
+            endDate?: string | null,
+          ): Promise<void> => {
+            try {
+              const start =
+                startDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate.trim()) ? startDate.trim() : undefined;
+              let days = 14;
+              if (start && endDate && /^\d{4}-\d{2}-\d{2}$/.test(endDate.trim())) {
+                const diffMs =
+                  Date.parse(`${endDate.trim()}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`);
+                if (Number.isFinite(diffMs)) {
+                  days = Math.min(Math.max(1, Math.round(diffMs / 86_400_000) + 1), 60);
+                }
+              }
+              await getOtaChannelManagerRepo().pushAriToAllActiveChannels(tenantId, {
+                ...(start ? { startDate: start } : {}),
+                days,
+              });
+            } catch {
+              // Bounded & error-safe: OTA HTTP outages never roll back committed PMS mutations;
+              // durable PENDING/FAILED_RETRY rows remain in integration_transactional_outbox.
+            }
+          };
+
           if (req.method === 'POST' && subpath === 'rates/bulk-upsert') {
+            const bulkStartDate = String(body['startDate'] ?? body['start_date'] ?? '');
+            const bulkEndDate = String(body['endDate'] ?? body['end_date'] ?? '');
             const result = await rateRepo.bulkUpsertDailyRates(tenantId, {
               ratePlanId: String(body['ratePlanId'] ?? body['rate_plan_id'] ?? ''),
               categoryId: String(body['categoryId'] ?? body['category_id'] ?? ''),
-              startDate: String(body['startDate'] ?? body['start_date'] ?? ''),
-              endDate: String(body['endDate'] ?? body['end_date'] ?? ''),
+              startDate: bulkStartDate,
+              endDate: bulkEndDate,
               singleRate: Number(body['singleRate'] ?? body['single_rate'] ?? 0),
               doubleRate: Number(body['doubleRate'] ?? body['double_rate'] ?? 0),
               extraAdultRate: Number(body['extraAdultRate'] ?? body['extra_adult_rate'] ?? 0),
@@ -10123,6 +10252,7 @@ export function createPanopteshPortalServer(
               minLosNights: Number(body['minLosNights'] ?? body['min_los_nights'] ?? 1),
               maxLosNights: Number(body['maxLosNights'] ?? body['max_los_nights'] ?? 30),
             });
+            await triggerAutoOtaAriPushSafe(bulkStartDate, bulkEndDate);
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...result }));
@@ -11109,6 +11239,7 @@ export function createPanopteshPortalServer(
               specialRequests: body['specialRequests'] ? String(body['specialRequests']) : null,
               otaBookingRef: body['otaBookingRef'] ? String(body['otaBookingRef']) : null,
             });
+            await triggerAutoOtaAriPushSafe(created.arrival_date, created.departure_date);
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(
@@ -11132,6 +11263,7 @@ export function createPanopteshPortalServer(
               recalculateRate: body['recalculateRate'] === true || body['recalculateRate'] === 'true',
               reason: body['reason'] ? String(body['reason']) : undefined,
             });
+            await triggerAutoOtaAriPushSafe(reservation.arrival_date, reservation.departure_date);
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, reservation }));
@@ -11432,6 +11564,16 @@ export function createPanopteshPortalServer(
                 },
               }).catch(() => {});
             }
+            if (nextStatus === 'CHECKED_IN') {
+              await getExternalIntegrationHubRepo().dispatchCriticalStatutoryOutboxIfConfigured(tenantId, {
+                targetSystems: ['KBS_EGM', 'KBS_JANDARMA'],
+              });
+            } else if (nextStatus === 'CHECKED_OUT') {
+              await getExternalIntegrationHubRepo().dispatchCriticalStatutoryOutboxIfConfigured(tenantId, {
+                targetSystems: ['KBS_CIKIS', 'KBS_EGM', 'KBS_JANDARMA'],
+              });
+            }
+            await triggerAutoOtaAriPushSafe(reservation.arrival_date, reservation.departure_date);
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, reservation }));
@@ -11866,6 +12008,11 @@ export function createPanopteshPortalServer(
               aggregateId: invoice.invoice_id,
               diffPayload: { reservationId: resId, invoiceNo: invoice.gib_invoice_number, docType },
             }).catch(() => {});
+            if (docType !== 'PROFORMA') {
+              await getExternalIntegrationHubRepo().dispatchCriticalStatutoryOutboxIfConfigured(tenantId, {
+                targetSystems: ['GIB_EFATURA', 'GIB_EARSIV', 'GIB_UBL_TR', 'GIB_EADISYON'],
+              });
+            }
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, invoice }));

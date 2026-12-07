@@ -48,6 +48,7 @@ import {
   CoreFolioAndNightAuditRepository,
   RmsRateCalendarRepository,
   CorePmsOperationsRepository,
+  ExternalIntegrationHubRepository,
   CanonicalFnbSpaRepository,
   TimeshareHoaRepository,
   TimeshareConflictError,
@@ -4956,6 +4957,14 @@ export function createGuestOwnerSuperAppServer(
           };
         });
 
+        // W5-2.1: Inline critical KBS 1774 dispatch when a live endpoint is configured (env or DB credential)
+        if (txOutcome.kbsOutboxQueued) {
+          await new ExternalIntegrationHubRepository(pgDriver).dispatchCriticalStatutoryOutboxIfConfigured(
+            tenantId,
+            { targetSystems: ['KBS_EGM', 'KBS_JANDARMA'] },
+          );
+        }
+
         await emitCrossAppBridgeEvent(
           'SUPERAPP_MOBILE_CHECKIN',
           {
@@ -7936,6 +7945,22 @@ export function createGuestOwnerSuperAppServer(
           }
           throw txErr;
         }
+
+        // W5-2.1: Inline critical GİB e-Arşiv & KBS 1774 departure dispatch when a live endpoint is configured
+        await new ExternalIntegrationHubRepository(pgDriver).dispatchCriticalStatutoryOutboxIfConfigured(
+          tenantId,
+          {
+            targetSystems: [
+              'GIB_UBL_TR',
+              'GIB_EARSIV',
+              'GIB_EFATURA',
+              'GIB_EADISYON',
+              'KBS_CIKIS',
+              'KBS_EGM',
+              'KBS_JANDARMA',
+            ],
+          },
+        );
 
         await emitCrossAppBridgeEvent(
           'SUPERAPP_EXPRESS_CHECKOUT_COMPLETED',

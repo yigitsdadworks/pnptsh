@@ -16,6 +16,7 @@ import { ReservationLifecycleRepository, type ReservationLifecycleRow } from './
 import { quoteAndValidateStayPricing } from './rms-rate-calendar-repository.js';
 import {
   ExternalIntegrationHubRepository,
+  isLiveHttpEndpointUrl,
   type StatutoryOutboxDispatchBatchResult,
   type StatutoryOutboxTransport,
 } from './external-integration-adapters.js';
@@ -527,6 +528,29 @@ export class OtaChannelManagerRepository {
         ],
       );
 
+      const credRes = await client.query<{ endpoint_url: string | null }>(
+        `SELECT endpoint_url
+         FROM public.system_integration_credential
+         WHERE tenant_id = $1::uuid
+           AND (
+             UPPER(integration_code) IN ('OTA_ARI', 'OTA_CHANNEL', 'OTA')
+             OR UPPER(integration_code) LIKE 'OTA%'
+           )
+           AND NULLIF(TRIM(endpoint_url), '') IS NOT NULL
+         ORDER BY
+           CASE UPPER(integration_code)
+             WHEN 'OTA_ARI' THEN 1
+             WHEN 'OTA_CHANNEL' THEN 2
+             WHEN 'OTA' THEN 3
+             ELSE 4
+           END,
+           updated_at DESC
+         LIMIT 5`,
+        [tenantUuid],
+      );
+      const dbCredentialEndpointUrl =
+        credRes.rows.find((r) => isLiveHttpEndpointUrl(r.endpoint_url))?.endpoint_url?.trim() ?? null;
+
       return {
         channelId: conn.channel_id,
         channelCode: conn.channel_code,
@@ -538,28 +562,41 @@ export class OtaChannelManagerRepository {
         horizonDays,
         mappedCategoryCount: ariItems.length,
         ariItems,
+        dbCredentialEndpointUrl,
       };
     });
 
-    // W4-4.2: Immediately trigger outbound OTA_ARI dispatch when PANOPTES_OTA_ARI_ENDPOINT_URL
-    // is configured or an explicit autoDispatchTransport is injected. Outbox row is already
-    // durably committed in PostgreSQL so transport failures transition cleanly to FAILED_RETRY.
-    const configuredAriEndpoint = process.env['PANOPTES_OTA_ARI_ENDPOINT_URL']?.trim() || null;
-    if (horizon?.autoDispatchTransport || configuredAriEndpoint) {
+    const { dbCredentialEndpointUrl, ...publicStagedPush } = stagedPush;
+
+    // W5-2.2: Immediately trigger outbound OTA_ARI dispatch when ANY live endpoint is configured:
+    //   1. explicit `autoDispatchTransport` injected, OR
+    //   2. `PANOPTES_OTA_ARI_ENDPOINT_URL` env var is a live HTTP(S) URL, OR
+    //   3. active `channel_manager_connection.endpoint_url` is a live HTTP(S) URL, OR
+    //   4. active `public.system_integration_credential` (`OTA_ARI` / `OTA_CHANNEL` / `OTA*`) has a live `endpoint_url`.
+    // The outbox row is already durably committed in PostgreSQL so transport failures transition cleanly to FAILED_RETRY.
+    const envAriEndpoint = isLiveHttpEndpointUrl(process.env['PANOPTES_OTA_ARI_ENDPOINT_URL'])
+      ? process.env['PANOPTES_OTA_ARI_ENDPOINT_URL']!.trim()
+      : null;
+    const dbChannelEndpoint = isLiveHttpEndpointUrl(publicStagedPush.endpointUrl)
+      ? publicStagedPush.endpointUrl.trim()
+      : null;
+
+    if (horizon?.autoDispatchTransport || envAriEndpoint || dbChannelEndpoint || dbCredentialEndpointUrl) {
       const hub = new ExternalIntegrationHubRepository(this.driver);
       const dispatchOutcome = await hub.dispatchStatutoryOutboxBatch(tenantId, {
         targetSystems: ['OTA_ARI'],
         ...(horizon?.autoDispatchTransport ? { transport: horizon.autoDispatchTransport } : {}),
         limit: 25,
+        requestTimeoutMs: 4500,
       });
       return {
-        ...stagedPush,
+        ...publicStagedPush,
         immediateDispatch: dispatchOutcome,
       };
     }
 
     return {
-      ...stagedPush,
+      ...publicStagedPush,
       immediateDispatch: null,
     };
   }

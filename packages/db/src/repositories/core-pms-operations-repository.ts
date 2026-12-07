@@ -317,6 +317,36 @@ export class CorePmsOperationsRepository {
                    already_sent_to_gib, logo_sync_status`,
         [invId, tenantUuid, folioWindowId, sellerVknId, ettn, docType, invNo, businessDate, crypto.randomUUID()],
       );
+
+      if (docType !== 'PROFORMA') {
+        const gibTarget = docType === 'E_FATURA' ? 'GIB_EFATURA' : 'GIB_EARSIV';
+        await client.query(
+          `INSERT INTO public.integration_transactional_outbox (
+             outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
+             payload_jsonb, delivery_status
+           ) VALUES (
+             $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb, 'PENDING'
+           )
+           ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+          [
+            crypto.randomUUID(),
+            tenantUuid,
+            sellerVknId,
+            gibTarget,
+            `GIB_INV:${invId}`,
+            JSON.stringify({
+              invoiceId: invId,
+              reservationId: input.reservationId,
+              folioWindowId,
+              gibEttnUuid: ettn,
+              gibInvoiceNumber: invNo,
+              documentType: docType,
+              businessDate,
+            }),
+          ],
+        );
+      }
+
       return ins.rows[0]!;
     });
   }
