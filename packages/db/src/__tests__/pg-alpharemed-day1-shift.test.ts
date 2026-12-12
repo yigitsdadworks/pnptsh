@@ -198,6 +198,7 @@ describe('Sprint 10 — Full Zero-Mock PostgreSQL 17.11 Day-1 Shift E2E Certific
         lastName: 'Yilmaz',
         fatherName: 'Mehmet',
         birthDate: '1988-05-15',
+        gender: 'M',
         citizenshipCountry: 'TR',
         tcknOrPassport: '10000000146',
         mobilePhone: '+905321112233',
@@ -260,14 +261,19 @@ describe('Sprint 10 — Full Zero-Mock PostgreSQL 17.11 Day-1 Shift E2E Certific
           vknId,
           `KBS_IN_${reservationId}`,
           JSON.stringify({
+            eventType: 'GIRIS',
             pnrCode: created.pnr_code,
             roomNumber: unit101No,
             arrivalDate: businessDate,
             departureDate,
             firstName: 'Ahmet',
             lastName: 'Yilmaz',
+            birthDate: '1988-05-15',
+            gender: 'M',
             citizenshipCountry: 'TUR',
             tcknOrPassport: '10000000146',
+            facilityCode: 'ALPHAREMED_FAC',
+            eventTimestampIso: new Date().toISOString(),
           }),
         ],
       );
@@ -548,7 +554,8 @@ describe('Sprint 10 — Full Zero-Mock PostgreSQL 17.11 Day-1 Shift E2E Certific
     const gibRow = stagedItems.find((r) => r.outbox_id === gibOutboxId);
     const kbsRow = stagedItems.find((r) => r.outbox_id === kbsOutboxId);
     expect(gibRow?.generated_payload_text).toContain('<cbc:CustomizationID>TR1.2</cbc:CustomizationID>');
-    expect(kbsRow?.generated_payload_text).toContain('<KbsKonaklamaBildirim kanun="1774">');
+    expect(kbsRow?.generated_payload_text).toContain('<soap12:Envelope');
+    expect(kbsRow?.generated_payload_text).toContain('<KbsKonaklamaBildirim kanun="1774"');
 
     // 4b. Explicit Sandbox Gate: Requeue GIB row & run with sandboxMode=true -> SANDBOX_DISPATCHED
     await hubRepo.requeueOutboxItem(tenantId, gibOutboxId);

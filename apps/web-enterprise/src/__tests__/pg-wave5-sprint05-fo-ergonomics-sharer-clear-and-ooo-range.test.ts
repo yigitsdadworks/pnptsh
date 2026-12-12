@@ -236,6 +236,7 @@ describe('Wave-5 Sprint 05 — FO Tape Chart Ergonomics, Walk-In Check-In, Profi
         tcknOrPassport: '23456789012',
         birthDate: '1988-06-20',
         citizenshipCountry: 'TR',
+        gender: 'M',
         unitId: unitWalkInId,
         departureDate: '2026-11-12',
         ratePlanId: rpId,

@@ -152,8 +152,8 @@ describe('Sprint 09 — Guest SuperApp Express Checkout, Payment Intents, Mobile
         [tenantUuid],
       );
       await client.query(
-        `INSERT INTO public.campus_building_block (block_id, tenant_id, block_code, block_name, block_type)
-         VALUES ($1::uuid, $2::uuid, $3, 'Thermal Wing S09', 'HOTEL_WING')`,
+        `INSERT INTO public.campus_building_block (block_id, tenant_id, block_code, block_name, block_type, kbs_authority_type)
+         VALUES ($1::uuid, $2::uuid, $3, 'Thermal Wing S09', 'HOTEL_WING', 'EGM')`,
         [blockId, tenantUuid, `B09_${suf}`],
       );
       await client.query(
@@ -186,8 +186,8 @@ describe('Sprint 09 — Guest SuperApp Express Checkout, Payment Intents, Mobile
       ] as const) {
         await client.query(
           `INSERT INTO public.golden_profile
-             (profile_id, tenant_id, identity_doc_type, tckn_or_passport, citizenship_country, first_name, last_name, birth_date)
-           VALUES ($1::uuid, $2::uuid, 'TCKK', $3, 'TR', $4, $5, '1990-06-15'::date)`,
+             (profile_id, tenant_id, identity_doc_type, tckn_or_passport, citizenship_country, first_name, last_name, birth_date, gender)
+           VALUES ($1::uuid, $2::uuid, 'TCKK', $3, 'TR', $4, $5, '1990-06-15'::date, 'F')`,
           [pId, tenantUuid, doc, fName, lName],
         );
       }
@@ -602,6 +602,7 @@ describe('Sprint 09 — Guest SuperApp Express Checkout, Payment Intents, Mobile
         tcknOrPassport: '10000000146',
         citizenshipCountry: 'TR',
         birthDate: '1988-05-14',
+        gender: 'M',
         idDocumentRef: 's3://kbs-docs/mert-kaya-id.jpg',
         kvkkConsentAccepted: true,
         digitalSignatureData: 'sig:mert-kaya-2026-12-05',
@@ -645,6 +646,7 @@ describe('Sprint 09 — Guest SuperApp Express Checkout, Payment Intents, Mobile
         tcknOrPassport: '10000000146',
         citizenshipCountry: 'TR',
         birthDate: '1992-09-21',
+        gender: 'F',
         idDocumentRef: 's3://kbs-docs/ece-demir-id.jpg',
         kvkkConsentAccepted: true,
         digitalSignatureData: 'sig:ece-demir-2026-12-05',

@@ -61,6 +61,9 @@ describe('Wave-5 Sprint 02 — Live PG 17.11 High-Frequency Crons, Inline Statut
   const prevOtaEnv = process.env['PANOPTES_OTA_ARI_ENDPOINT_URL'];
   const prevKbsEnv = process.env['PANOPTES_KBS_ENDPOINT_URL'];
   const prevGibEnv = process.env['PANOPTES_GIB_ENDPOINT_URL'];
+  const prevMaliPrivEnv = process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM'];
+  const prevMaliPubEnv = process.env['PANOPTESH_MALI_MUHUR_PUBLIC_KEY_PEM'];
+  const prevMaliCertEnv = process.env['PANOPTESH_MALI_MUHUR_CERT_BASE64'];
 
   beforeAll(async () => {
     process.env['CRON_SECRET'] = TEST_CRON_SECRET;
@@ -68,7 +71,50 @@ describe('Wave-5 Sprint 02 — Live PG 17.11 High-Frequency Crons, Inline Statut
     delete process.env['PANOPTES_KBS_ENDPOINT_URL'];
     delete process.env['PANOPTES_GIB_ENDPOINT_URL'];
 
-    // 1. Start a real local HTTP receiver for OTA_ARI, KBS, and GİB webhooks
+    // Generate ephemeral test RSA-2048 keypair + X.509 v3 DER cert for Mali Mühür XMLDSig tests
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+    const derTag = (tag: number, content: Buffer): Buffer => {
+      const len = content.length;
+      const lenBuf =
+        len < 0x80
+          ? Buffer.from([len])
+          : len < 0x100
+            ? Buffer.from([0x81, len])
+            : Buffer.from([0x82, (len >> 8) & 0xff, len & 0xff]);
+      return Buffer.concat([Buffer.from([tag]), lenBuf, content]);
+    };
+    const spkiDer = crypto.createPublicKey(publicKey).export({ type: 'spki', format: 'der' });
+    const oidSha256Rsa = Buffer.from('06092a864886f70d01010b0500', 'hex');
+    const algId = derTag(0x30, oidSha256Rsa);
+    const cnOid = Buffer.from('0603550403', 'hex');
+    const rdn = derTag(0x31, derTag(0x30, Buffer.concat([cnOid, derTag(0x0c, Buffer.from('PanopteshTest', 'utf8'))])));
+    const dn = derTag(0x30, rdn);
+    const utcNow = Buffer.from('260101000000Z', 'ascii');
+    const utcExp = Buffer.from('351231235959Z', 'ascii');
+    const validity = derTag(0x30, Buffer.concat([derTag(0x17, utcNow), derTag(0x17, utcExp)]));
+    const tbsCert = derTag(
+      0x30,
+      Buffer.concat([
+        derTag(0xa0, derTag(0x02, Buffer.from([0x02]))),
+        derTag(0x02, Buffer.from([0x01])),
+        algId,
+        dn,
+        validity,
+        dn,
+        spkiDer,
+      ]),
+    );
+    const tbsSig = crypto.sign('sha256', tbsCert, privateKey);
+    const x509Der = derTag(0x30, Buffer.concat([tbsCert, algId, derTag(0x03, Buffer.concat([Buffer.from([0x00]), tbsSig]))]));
+    process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM'] = privateKey;
+    process.env['PANOPTESH_MALI_MUHUR_PUBLIC_KEY_PEM'] = publicKey;
+    process.env['PANOPTESH_MALI_MUHUR_CERT_BASE64'] = x509Der.toString('base64');
+
+    // 1. Start a real local HTTP receiver for OTA_ARI, KBS, GİB, and Logo webhooks
     receiverServer = http.createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on('data', (c: Buffer) => chunks.push(c));
@@ -88,6 +134,30 @@ describe('Wave-5 Sprint 02 — Live PG 17.11 High-Frequency Crons, Inline Statut
           return;
         }
         const ackRef = `LIVE-ACK-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+        if (path.includes('/kbs')) {
+          res.writeHead(200, {
+            'Content-Type': 'application/soap+xml; charset=utf-8',
+            'x-provider-ack-ref': ackRef,
+          });
+          res.end(`<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Body><BildirimResponse><ResultCode>0</ResultCode><AckRef>${ackRef}</AckRef></BildirimResponse></soap:Body></soap:Envelope>`);
+          return;
+        }
+        if (path.includes('/gib')) {
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'x-provider-ack-ref': ackRef,
+          });
+          res.end(JSON.stringify({ ok: true, envelopeCode: '1200', statusCode: '1200', integratorAckId: ackRef }));
+          return;
+        }
+        if (path.includes('/logo')) {
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'x-provider-ack-ref': ackRef,
+          });
+          res.end(JSON.stringify({ ok: true, LOGICALREF: 981001, ackRef }));
+          return;
+        }
         res.writeHead(200, {
           'Content-Type': 'application/json',
           'x-provider-ack-ref': ackRef,
@@ -238,6 +308,12 @@ describe('Wave-5 Sprint 02 — Live PG 17.11 High-Frequency Crons, Inline Statut
     else delete process.env['CRON_SECRET'];
     if (prevOtaEnv !== undefined) process.env['PANOPTES_OTA_ARI_ENDPOINT_URL'] = prevOtaEnv;
     else delete process.env['PANOPTES_OTA_ARI_ENDPOINT_URL'];
+    if (prevMaliPrivEnv !== undefined) process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM'] = prevMaliPrivEnv;
+    else delete process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM'];
+    if (prevMaliPubEnv !== undefined) process.env['PANOPTESH_MALI_MUHUR_PUBLIC_KEY_PEM'] = prevMaliPubEnv;
+    else delete process.env['PANOPTESH_MALI_MUHUR_PUBLIC_KEY_PEM'];
+    if (prevMaliCertEnv !== undefined) process.env['PANOPTESH_MALI_MUHUR_CERT_BASE64'] = prevMaliCertEnv;
+    else delete process.env['PANOPTESH_MALI_MUHUR_CERT_BASE64'];
     if (prevKbsEnv !== undefined) process.env['PANOPTES_KBS_ENDPOINT_URL'] = prevKbsEnv;
     else delete process.env['PANOPTES_KBS_ENDPOINT_URL'];
     if (prevGibEnv !== undefined) process.env['PANOPTES_GIB_ENDPOINT_URL'] = prevGibEnv;
@@ -461,7 +537,15 @@ describe('Wave-5 Sprint 02 — Live PG 17.11 High-Frequency Crons, Inline Statut
           tenantId,
           vknId,
           `LOGO_CRON_TICK_${suf}`,
-          JSON.stringify({ voucherType: 'GL_VOUCHER', totalDebitTry: '1500.00', totalCreditTry: '1500.00' }),
+          JSON.stringify({
+            voucherType: 'GL_VOUCHER',
+            totalDebitTry: '1500.00',
+            totalCreditTry: '1500.00',
+            lines: [
+              { GL_ACCOUNT: '100.01.001', ENTRY_DIRECTION: 'D', DEBIT: '1500.00', CREDIT: '0.00', DESCRIPTION: 'Cash clearing' },
+              { GL_ACCOUNT: '600.01.001', ENTRY_DIRECTION: 'C', DEBIT: '0.00', CREDIT: '1500.00', DESCRIPTION: 'Room revenue' },
+            ],
+          }),
         ],
       );
     });
@@ -513,6 +597,8 @@ describe('Wave-5 Sprint 02 — Live PG 17.11 High-Frequency Crons, Inline Statut
       providerName: 'EGM KBS 1774 Gateway',
       environmentMode: 'PRODUCTION',
       endpointUrl: `${receiverBaseUrl}/kbs-live`,
+      accountOrMerchantId: '10000000146',
+      secretPlaintext: 'kbs-operator-secret',
       connectionStatus: 'VERIFIED',
     });
     await hubRepo.upsertEncryptedCredential(tenantKey, {
@@ -566,6 +652,7 @@ describe('Wave-5 Sprint 02 — Live PG 17.11 High-Frequency Crons, Inline Statut
           tcknOrPassport: '10000000146',
           citizenshipCountry: 'TR',
           birthDate: '1985-03-20',
+          gender: 'M',
           fatherName: 'Hasan',
         }),
       },

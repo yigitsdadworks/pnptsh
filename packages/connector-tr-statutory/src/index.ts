@@ -1,14 +1,65 @@
 import { Decimal, Money } from '@panoptesh/kernel';
 import crypto from 'node:crypto';
-import { createRequire } from 'node:module';
 import {
+  buildKbsSoap12EnvelopeXml,
+  buildMaliMuhurRsa2048AndX509Material,
+  buildSignedGibInvoiceXml,
   canonicalizeXmlC14n,
-  findElementsByTag,
-  findFirstElementByTag,
-  getElementAttr,
-  getElementTextContent,
+  canonicalizeXmlExcC14n,
+  extractPublicKeyFromX509CertBase64,
+  KbsIncompleteIdentityError,
+  KbsNotificationPayloadSchema,
+  type KbsNotificationPayload,
+  type MaliMuhurSigner,
+  MaliMuhurSignerError,
+  normalizeIsoCountryToIso3,
+  normalizeKbsGender,
+  parseAndValidateKbsOutboxPayload,
   parseXmlDocument,
-} from './xml-c14n.js';
+  PemMaliMuhurSigner,
+  Pkcs11MaliMuhurSigner,
+  type Pkcs11BindingLike,
+  type Pkcs11MaliMuhurSignerConfig,
+  resolveMaliMuhurSigner,
+  signGibEAdisyonTicketXml,
+  signUblDocumentWithXadesBes,
+  type UblTrXadesVerificationResult,
+  validateGibEnvelopeAckResponse,
+  validateKbsSoapAckResponse,
+  validateLogoLogicalRefAckResponse,
+  verifyUblTrXadesBesSignature,
+  verifyUblTrXadesSignature,
+} from '@panoptesh/contracts';
+
+export {
+  buildKbsSoap12EnvelopeXml,
+  buildMaliMuhurRsa2048AndX509Material,
+  canonicalizeXmlC14n,
+  canonicalizeXmlExcC14n,
+  extractPublicKeyFromX509CertBase64,
+  KbsIncompleteIdentityError,
+  KbsNotificationPayloadSchema,
+  type KbsNotificationPayload,
+  type MaliMuhurSigner,
+  MaliMuhurSignerError,
+  normalizeIsoCountryToIso3,
+  normalizeKbsGender,
+  parseAndValidateKbsOutboxPayload,
+  parseXmlDocument,
+  PemMaliMuhurSigner,
+  type Pkcs11BindingLike,
+  Pkcs11MaliMuhurSigner,
+  type Pkcs11MaliMuhurSignerConfig,
+  resolveMaliMuhurSigner,
+  signGibEAdisyonTicketXml,
+  signUblDocumentWithXadesBes,
+  type UblTrXadesVerificationResult,
+  validateGibEnvelopeAckResponse,
+  validateKbsSoapAckResponse,
+  validateLogoLogicalRefAckResponse,
+  verifyUblTrXadesBesSignature,
+  verifyUblTrXadesSignature,
+};
 
 // =============================================================================
 // 1. DUAL KBS (Kimlik Bildirim Sistemi - EGM Polis & Jandarma)
@@ -225,30 +276,14 @@ export class HttpKbsSoapTransmitter implements KbsWanTransmitter {
   }
 
   public buildSoap12Envelope(xmlPayload: string, jurisdictionOverride?: KbsJurisdiction): string {
-    const strippedXml = xmlPayload.replace(/<\?xml[^?]*\?>\s*/i, '');
     const spec = this.resolveAuthoritySpec(xmlPayload, jurisdictionOverride);
-    const esc = (s: string): string =>
-      s
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
-
-    return `<?xml version="1.0" encoding="UTF-8"?>
-<soap12:Envelope xmlns:soap12="http://www.w3.org/2003/05/soap-envelope" xmlns:kbs="${spec.xmlNamespace}">
-  <soap12:Header>
-    <kbs:FacilityAuthHeader>
-      <kbs:KullaniciTCKN>${esc(this.operatorTckn)}</kbs:KullaniciTCKN>
-      <kbs:TesisKodu>${esc(this.facilityCode)}</kbs:TesisKodu>
-      <kbs:Sifre>${esc(this.operatorPassword)}</kbs:Sifre>
-    </kbs:FacilityAuthHeader>
-  </soap12:Header>
-  <soap12:Body>
-    <kbs:${spec.operationName}>
-${strippedXml}
-    </kbs:${spec.operationName}>
-  </soap12:Body>
-</soap12:Envelope>`;
+    return buildKbsSoap12EnvelopeXml({
+      innerXmlPayload: xmlPayload,
+      jurisdiction: spec.jurisdiction,
+      facilityCode: this.facilityCode,
+      operatorTckn: this.operatorTckn,
+      operatorPassword: this.operatorPassword,
+    });
   }
 
   private async dispatchSoap(
@@ -274,14 +309,17 @@ ${strippedXml}
     }
 
     const responseText = await response.text();
-    const hasFault = responseText.includes('Fault') || responseText.includes('HATA');
+    const ackValidation = validateKbsSoapAckResponse(
+      responseText,
+      response.headers.get('x-provider-ack-ref'),
+    );
     return {
-      acknowledged: !hasFault,
-      statusCode: !hasFault
+      acknowledged: ackValidation.ok,
+      statusCode: ackValidation.ok
         ? routeTag === '4G'
           ? 'KBS_4G_ACK_200'
           : 'KBS_ACK_200'
-        : `KBS_${routeTag}_SOAP_FAULT`,
+        : `KBS_${routeTag}_${ackValidation.error}`,
     };
   }
 
@@ -477,9 +515,12 @@ export interface FinalCheckoutInvoiceLineItemInput {
 export interface FinalCheckoutInvoiceInput {
   readonly invoiceRef: string;
   readonly guestVknOrTckn: string;
-  readonly sellerVkn?: string | undefined;
+  readonly sellerVkn: string;
   readonly sellerPartyName?: string | undefined;
+  readonly sellerTaxOffice?: string | undefined;
   readonly customerPartyName?: string | undefined;
+  readonly gibMukellefInfo?: GibMukellefInfo | undefined;
+  readonly documentProfile?: 'TEMELFATURA' | 'TICARIFATURA' | 'EARSIVFATURA' | undefined;
   readonly invoiceLines?: ReadonlyArray<FinalCheckoutInvoiceLineItemInput> | undefined;
   readonly existingEttnUuid?: string | undefined;
   readonly invoiceDate: Date;
@@ -526,559 +567,171 @@ export interface GiderPusulasiResult {
   readonly xmlDocument: string;
 }
 
-/**
- * Canonical registry of known e-Fatura taxpayers in GİB, including Narven's 4 operating legal entities
- * and verified corporate counterparties.
- */
-export const CANONICAL_EFATURA_MUKELLEF_REGISTRY = new Set<string>([
-  '9990001111',
-  '9990002222',
-  '9990003333',
-  '9990004444',
-  '3810012345',
-  '1234567890',
-  '6290541234',
-  '6290545678',
-  '6290549012',
-  '5410982341',
-]);
+export class GibTaxpayerLookupError extends Error {
+  readonly code = 'GIB_TAXPAYER_LOOKUP_UNAVAILABLE';
+  readonly statusCode = 503;
 
-/**
- * Explicit set of unregistered corporate VKNs routed directly to e-Arşiv Fatura.
- */
-export const UNREGISTERED_EARSIV_CORPORATE_VKNS = new Set<string>([
-  '9999999999',
-  '9990009999',
-]);
+  constructor(message: string) {
+    super(`[GIB_TAXPAYER_LOOKUP_UNAVAILABLE] ${message}`);
+    this.name = 'GibTaxpayerLookupError';
+  }
+}
 
-const gibMukellefCustomAliases = new Map<string, string>();
+export class GibIntegratorClientError extends Error {
+  readonly code: string;
+  readonly statusCode: number;
+  readonly retryable: boolean;
 
-/**
- * Dynamically registers a corporate VKN into the GİB e-Fatura taxpayer registry.
- */
-export function registerGibEfaturaMukellef(vkn: string, alias?: string): void {
-  CANONICAL_EFATURA_MUKELLEF_REGISTRY.add(vkn);
-  UNREGISTERED_EARSIV_CORPORATE_VKNS.delete(vkn);
-  if (alias) {
-    gibMukellefCustomAliases.set(vkn, alias);
+  constructor(
+    code: string,
+    message: string,
+    opts?: { readonly statusCode?: number; readonly retryable?: boolean },
+  ) {
+    super(`[${code}] ${message}`);
+    this.name = 'GibIntegratorClientError';
+    this.code = code;
+    this.statusCode = opts?.statusCode ?? 502;
+    this.retryable = opts?.retryable ?? true;
   }
 }
 
 /**
- * Alias for registering a synced GİB Mükellef VKN in the canonical e-Fatura registry.
+ * Dynamic runtime taxpayer cache populated exclusively from PostgreSQL `public.gib_taxpayer_registry`
+ * or verified live GİB integrator queries (zero hardcoded VKN lists).
  */
+const syncedGibTaxpayerCache = new Map<string, GibMukellefInfo>();
+
+export function registerGibEfaturaMukellef(vkn: string, alias?: string): void {
+  const clean = vkn.trim();
+  if (!/^[0-9]{10,11}$/.test(clean)) return;
+  syncedGibTaxpayerCache.set(clean, {
+    taxIdentifier: clean,
+    isEFaturaRegistered: true,
+    documentProfile: 'TICARIFATURA',
+    defaultMailboxAlias: alias ?? `urn:mail:defaultpk@${clean}.gib.gov.tr`,
+  });
+}
+
 export function registerGibMukellefVkn(vkn: string, alias?: string): void {
   registerGibEfaturaMukellef(vkn, alias);
 }
 
-/**
- * Unregisters a corporate VKN from the GİB e-Fatura taxpayer registry, reverting to e-Arşiv.
- */
 export function unregisterGibEfaturaMukellef(vkn: string): void {
-  CANONICAL_EFATURA_MUKELLEF_REGISTRY.delete(vkn);
-  gibMukellefCustomAliases.delete(vkn);
-  UNREGISTERED_EARSIV_CORPORATE_VKNS.add(vkn);
+  const clean = vkn.trim();
+  syncedGibTaxpayerCache.set(clean, {
+    taxIdentifier: clean,
+    isEFaturaRegistered: false,
+    documentProfile: 'EARSIVFATURA',
+  });
 }
 
 /**
- * Resolves GİB registered taxpayer alias for e-Fatura vs e-Arşiv routing.
- * Strict GİB Mükellef Listesi enforcement: only 10-digit corporate VKNs explicitly present in
- * CANONICAL_EFATURA_MUKELLEF_REGISTRY (and not in UNREGISTERED_EARSIV_CORPORATE_VKNS) route to e-Fatura.
+ * Resolves taxpayer routing from the PG-synced runtime cache (or natural person TCKN rule).
+ * Never falls back to a hardcoded 10-VKN corporate allowlist.
  */
 export function lookupGibMukellefAlias(taxIdentifier: string): GibMukellefInfo {
-  const isCorporateVkn = /^[0-9]{10}$/.test(taxIdentifier);
-
-  const isKnownEFaturaUser =
-    isCorporateVkn &&
-    CANONICAL_EFATURA_MUKELLEF_REGISTRY.has(taxIdentifier) &&
-    !UNREGISTERED_EARSIV_CORPORATE_VKNS.has(taxIdentifier);
-
-  if (isKnownEFaturaUser) {
-    const customAlias = gibMukellefCustomAliases.get(taxIdentifier);
-    return {
-      taxIdentifier,
-      isEFaturaRegistered: true,
-      documentProfile: 'TICARIFATURA',
-      defaultMailboxAlias: customAlias ?? `urn:mail:defaultpk@${taxIdentifier}.gib.gov.tr`,
-    };
-  }
+  const clean = taxIdentifier.trim();
+  const cached = syncedGibTaxpayerCache.get(clean);
+  if (cached) return cached;
 
   return {
-    taxIdentifier,
+    taxIdentifier: clean,
     isEFaturaRegistered: false,
     documentProfile: 'EARSIVFATURA',
   };
 }
 
-// =============================================================================
-// 2B. ASYMMETRIC RSA-2048 MALİ MÜHÜR KEYPAIR & X.509 DER CERTIFICATE BUILDER
-// =============================================================================
-
-function readAsn1DerElement(
-  buf: Buffer,
-  offset: number,
-): { readonly tag: number; readonly headerLen: number; readonly contentLen: number; readonly totalLen: number } | null {
-  if (offset >= buf.length) return null;
-  const tag = buf[offset]!;
-  if (offset + 1 >= buf.length) return null;
-  const firstLenByte = buf[offset + 1]!;
-  if ((firstLenByte & 0x80) === 0) {
-    const contentLen = firstLenByte;
-    const headerLen = 2;
-    const totalLen = headerLen + contentLen;
-    return offset + totalLen <= buf.length ? { tag, headerLen, contentLen, totalLen } : null;
-  }
-  const numLenBytes = firstLenByte & 0x7f;
-  if (numLenBytes === 0 || numLenBytes > 4 || offset + 2 + numLenBytes > buf.length) {
-    return null;
-  }
-  let contentLen = 0;
-  for (let i = 0; i < numLenBytes; i += 1) {
-    contentLen = (contentLen << 8) | buf[offset + 2 + i]!;
-  }
-  const headerLen = 2 + numLenBytes;
-  const totalLen = headerLen + contentLen;
-  return offset + totalLen <= buf.length ? { tag, headerLen, contentLen, totalLen } : null;
+export interface GibTaxpayerPgDriverLike {
+  withTenantTransaction<R>(
+    tenantUuid: string,
+    fn: (client: {
+      query<T extends Record<string, unknown>>(
+        sql: string,
+        params?: readonly unknown[],
+      ): Promise<{ rows: T[] }>;
+    }) => Promise<R>,
+  ): Promise<R>;
 }
 
 /**
- * Extracts SubjectPublicKeyInfo (spki) DER from an ASN.1 DER-encoded X.509 Certificate
- * and returns a Node `crypto.KeyObject`, or `null` if malformed.
+ * Queries tenant-cached `public.gib_taxpayer_registry` in PostgreSQL first, falling back
+ * to the live GİB/integrator HTTP endpoint and caching the live result back into PG.
+ * Fails closed (`503 GIB_TAXPAYER_LOOKUP_UNAVAILABLE`) when unavailable.
  */
-export function extractPublicKeyFromX509CertBase64(certBase64: string): crypto.KeyObject | null {
-  try {
-    const certDer = Buffer.from(certBase64.trim(), 'base64');
-    // Try native X509Certificate first if valid X.509 DER
-    try {
-      const x509 = new crypto.X509Certificate(certDer);
-      if (x509.publicKey) {
-        return x509.publicKey;
-      }
-    } catch {
-      // Fall back to direct ASN.1 DER walk of Certificate -> TBSCertificate -> SubjectPublicKeyInfo
-    }
-
-    const outerSeq = readAsn1DerElement(certDer, 0);
-    if (!outerSeq || outerSeq.tag !== 0x30) return null;
-    const tbsOffset = outerSeq.headerLen;
-    const tbsSeq = readAsn1DerElement(certDer, tbsOffset);
-    if (!tbsSeq || tbsSeq.tag !== 0x30) return null;
-
-    let cursor = tbsOffset + tbsSeq.headerLen;
-    const tbsEnd = tbsOffset + tbsSeq.totalLen;
-
-    // 1. Optional explicit version [0] (tag 0xa0)
-    const firstField = readAsn1DerElement(certDer, cursor);
-    if (!firstField) return null;
-    if (firstField.tag === 0xa0) {
-      cursor += firstField.totalLen;
-    }
-
-    // Skip: serialNumber, signature (AlgorithmIdentifier), issuer, validity, subject (5 elements)
-    for (let i = 0; i < 5; i += 1) {
-      const el = readAsn1DerElement(certDer, cursor);
-      if (!el || cursor + el.totalLen > tbsEnd) return null;
-      cursor += el.totalLen;
-    }
-
-    // Next element is SubjectPublicKeyInfo (SEQUENCE 0x30)
-    const spkiEl = readAsn1DerElement(certDer, cursor);
-    if (!spkiEl || spkiEl.tag !== 0x30 || cursor + spkiEl.totalLen > tbsEnd) return null;
-    const spkiDer = certDer.subarray(cursor, cursor + spkiEl.totalLen);
-    return crypto.createPublicKey({ key: spkiDer, format: 'der', type: 'spki' });
-  } catch {
-    return null;
-  }
-}
-
-export class MaliMuhurSignerError extends Error {
-  readonly code: string;
-  constructor(code: string, message: string) {
-    super(`[${code}] ${message}`);
-    this.code = code;
-    this.name = 'MaliMuhurSignerError';
-  }
-}
-
-export interface MaliMuhurSigner {
-  readonly signerKind: 'PKCS11_HSM' | 'PEM_KEY';
-  readonly publicKeyPem: string;
-  readonly x509CertBase64: string;
-  signSha256(payload: Buffer): Buffer;
-}
-
-export interface Pkcs11BindingLike {
-  load(modulePath: string): void;
-  C_Initialize(): void;
-  C_Finalize(): void;
-  C_GetSlotList(tokenPresent: boolean): unknown[];
-  C_OpenSession(slot: unknown, flags: number): unknown;
-  C_Login(session: unknown, userType: number, pin: string): void;
-  C_FindObjectsInit(session: unknown, template: Array<{ type: number; value: unknown }>): void;
-  C_FindObjects(session: unknown, maxObjectCount: number): unknown[];
-  C_FindObjectsFinal(session: unknown): void;
-  C_SignInit(session: unknown, mechanism: { mechanism: number }, key: unknown): void;
-  C_Sign(session: unknown, input: Buffer, output: Buffer): Buffer;
-  C_Logout(session: unknown): void;
-  C_CloseSession(session: unknown): void;
-}
-
-export interface Pkcs11MaliMuhurSignerConfig {
-  readonly modulePath: string;
-  readonly slotIndex?: number | undefined;
-  readonly pin: string;
-  readonly keyLabel?: string | undefined;
-  readonly publicKeyPem?: string | undefined;
-  readonly x509CertBase64: string;
-  readonly pkcs11ModuleFactory?: (() => Pkcs11BindingLike) | undefined;
-}
-
-/**
- * Hardware PKCS#11 Mali Mühür signer binding TÜBİTAK KamuSM Akis Smartcard / SoftHSMv2
- * without exporting the private key out of the HSM token.
- */
-export class Pkcs11MaliMuhurSigner implements MaliMuhurSigner {
-  readonly signerKind = 'PKCS11_HSM' as const;
-  readonly publicKeyPem: string;
-  readonly x509CertBase64: string;
-  private readonly modulePath: string;
-  private readonly slotIndex: number;
-  private readonly pin: string;
-  private readonly keyLabel: string | undefined;
-  private readonly pkcs11ModuleFactory: (() => Pkcs11BindingLike) | undefined;
-
-  constructor(config: Pkcs11MaliMuhurSignerConfig) {
-    if (!config.modulePath.trim() || !config.pin.trim() || !config.x509CertBase64.trim()) {
-      throw new MaliMuhurSignerError(
-        'MALI_MUHUR_PKCS11_CONFIG_INVALID',
-        'Pkcs11MaliMuhurSigner requires modulePath, pin, and x509CertBase64.',
-      );
-    }
-    this.modulePath = config.modulePath.trim();
-    this.slotIndex = config.slotIndex ?? 0;
-    this.pin = config.pin;
-    this.keyLabel = config.keyLabel?.trim();
-    this.x509CertBase64 = config.x509CertBase64.trim();
-    const extracted = extractPublicKeyFromX509CertBase64(this.x509CertBase64);
-    this.publicKeyPem =
-      config.publicKeyPem?.trim() ||
-      (extracted ? extracted.export({ type: 'spki', format: 'pem' }).toString() : '');
-    if (!this.publicKeyPem) {
-      throw new MaliMuhurSignerError(
-        'MALI_MUHUR_CERT_INVALID',
-        'Unable to extract SPKI public key from x509CertBase64.',
-      );
-    }
-    this.pkcs11ModuleFactory = config.pkcs11ModuleFactory;
+export async function lookupGibTaxpayerInPostgresOrLive(params: {
+  readonly driver: GibTaxpayerPgDriverLike;
+  readonly tenantUuid: string;
+  readonly taxIdentifier: string;
+  readonly integratorClient?: HttpGibSpecialIntegratorClient | undefined;
+}): Promise<GibMukellefInfo> {
+  const cleanId = params.taxIdentifier.trim();
+  if (!/^[0-9]{10,11}$/.test(cleanId)) {
+    throw new GibTaxpayerLookupError(`Invalid VKN/TCKN tax identifier '${cleanId}'.`);
   }
 
-  private loadPkcs11(): Pkcs11BindingLike {
-    if (this.pkcs11ModuleFactory) {
-      return this.pkcs11ModuleFactory();
-    }
-    const req = createRequire(import.meta.url);
-    const mod = req('pkcs11js') as { PKCS11: new () => Pkcs11BindingLike };
-    return new mod.PKCS11();
+  const cachedRow = await params.driver.withTenantTransaction(params.tenantUuid, async (client) => {
+    const res = await client.query<{
+      vkn_or_tckn: string;
+      is_efatura_registered: boolean;
+      document_profile: string;
+      mailbox_alias: string | null;
+    }>(
+      `SELECT vkn_or_tckn, is_efatura_registered, document_profile, mailbox_alias
+       FROM public.gib_taxpayer_registry
+       WHERE tenant_id = $1::uuid AND vkn_or_tckn = $2
+       LIMIT 1`,
+      [params.tenantUuid, cleanId],
+    );
+    return res.rows[0] ?? null;
+  });
+
+  if (cachedRow) {
+    const profile: GibMukellefInfo['documentProfile'] =
+      cachedRow.document_profile === 'TICARIFATURA' || cachedRow.document_profile === 'TEMELFATURA'
+        ? cachedRow.document_profile
+        : 'EARSIVFATURA';
+    const info: GibMukellefInfo = {
+      taxIdentifier: cachedRow.vkn_or_tckn,
+      isEFaturaRegistered: Boolean(cachedRow.is_efatura_registered),
+      documentProfile: profile,
+      ...(cachedRow.mailbox_alias ? { defaultMailboxAlias: cachedRow.mailbox_alias } : {}),
+    };
+    syncedGibTaxpayerCache.set(cleanId, info);
+    return info;
   }
 
-  signSha256(payload: Buffer): Buffer {
-    const pkcs11 = this.loadPkcs11();
-    pkcs11.load(this.modulePath);
-    pkcs11.C_Initialize();
-    let session: unknown;
-    try {
-      const slots = pkcs11.C_GetSlotList(true);
-      const slot = slots[this.slotIndex];
-      if (!slot) {
-        throw new MaliMuhurSignerError(
-          'MALI_MUHUR_PKCS11_SLOT_MISSING',
-          `PKCS#11 slot index ${this.slotIndex} not available.`,
-        );
-      }
-      // CKF_SERIAL_SESSION (0x04) | CKU_USER (1)
-      session = pkcs11.C_OpenSession(slot, 0x00000004);
-      pkcs11.C_Login(session, 1, this.pin);
-
-      // CKA_CLASS (0x00) = CKO_PRIVATE_KEY (3), CKA_SIGN (0x108) = true
-      const template: Array<{ type: number; value: unknown }> = [
-        { type: 0x00000000, value: 3 },
-        { type: 0x00000108, value: true },
-      ];
-      if (this.keyLabel) {
-        template.push({ type: 0x00000003, value: this.keyLabel });
-      }
-      pkcs11.C_FindObjectsInit(session, template);
-      const objs = pkcs11.C_FindObjects(session, 1);
-      pkcs11.C_FindObjectsFinal(session);
-      const privKey = objs[0];
-      if (!privKey) {
-        throw new MaliMuhurSignerError(
-          'MALI_MUHUR_PKCS11_KEY_NOT_FOUND',
-          'No Mali Muhur signing private key found in PKCS#11 HSM slot.',
-        );
-      }
-
-      // CKM_SHA256_RSA_PKCS = 0x00000040
-      pkcs11.C_SignInit(session, { mechanism: 0x00000040 }, privKey);
-      return pkcs11.C_Sign(session, payload, Buffer.alloc(512));
-    } finally {
-      if (session !== undefined) {
-        try {
-          pkcs11.C_Logout(session);
-        } catch {
-          // ignore logout errors during teardown
-        }
-        try {
-          pkcs11.C_CloseSession(session);
-        } catch {
-          // ignore close errors during teardown
-        }
-      }
-      try {
-        pkcs11.C_Finalize();
-      } catch {
-        // ignore finalize errors during teardown
-      }
-    }
-  }
-}
-
-export class PemMaliMuhurSigner implements MaliMuhurSigner {
-  readonly signerKind = 'PEM_KEY' as const;
-  readonly privateKeyPem: string;
-  readonly publicKeyPem: string;
-  readonly x509CertBase64: string;
-
-  constructor(material: {
-    readonly privateKeyPem: string;
-    readonly publicKeyPem: string;
-    readonly x509CertBase64: string;
-  }) {
-    this.privateKeyPem = material.privateKeyPem;
-    this.publicKeyPem = material.publicKeyPem;
-    this.x509CertBase64 = material.x509CertBase64;
-  }
-
-  signSha256(payload: Buffer): Buffer {
-    return crypto.sign('sha256', payload, this.privateKeyPem);
-  }
-}
-
-export function buildMaliMuhurRsa2048AndX509Material(config?: {
-  readonly privateKeyPem?: string | undefined;
-  readonly publicKeyPem?: string | undefined;
-  readonly x509CertBase64?: string | undefined;
-  readonly x509CertPem?: string | undefined;
-}): {
-  readonly privateKeyPem: string;
-  readonly publicKeyPem: string;
-  readonly x509CertBase64: string;
-} {
-  const envPrivPem = (
-    config?.privateKeyPem ?? process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM']
-  )?.trim();
-  const envPubPem = (
-    config?.publicKeyPem ?? process.env['PANOPTESH_MALI_MUHUR_PUBLIC_KEY_PEM']
-  )?.trim();
-
-  if (!envPrivPem || !envPrivPem.includes('PRIVATE KEY')) {
-    throw new MaliMuhurSignerError(
-      'MALI_MUHUR_SIGNER_NOT_CONFIGURED',
-      'PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM (or PKCS#11 HSM signer) must be configured.',
+  if (!params.integratorClient) {
+    throw new GibTaxpayerLookupError(
+      `Taxpayer '${cleanId}' is not cached in public.gib_taxpayer_registry and no live GİB integrator client is configured.`,
     );
   }
 
-  const privateKey = envPrivPem;
-  const publicKey =
-    envPubPem && envPubPem.includes('PUBLIC KEY')
-      ? envPubPem
-      : crypto.createPublicKey(envPrivPem).export({ type: 'spki', format: 'pem' }).toString();
-
-  const spkiDer = crypto.createPublicKey(publicKey).export({ type: 'spki', format: 'der' });
-
-  const rawCertPem = (
-    config?.x509CertPem ?? process.env['PANOPTESH_MALI_MUHUR_CERT_PEM']
-  )?.trim();
-  const rawCertB64 = (
-    config?.x509CertBase64 ?? process.env['PANOPTESH_MALI_MUHUR_CERT_BASE64']
-  )?.trim();
-
-  let x509CertDer: Buffer | null = null;
-  if (rawCertPem && rawCertPem.includes('BEGIN CERTIFICATE')) {
-    const parsedCert = new crypto.X509Certificate(rawCertPem);
-    x509CertDer = parsedCert.raw;
-  } else if (rawCertB64 && rawCertB64.length > 0) {
-    const cleanB64 = rawCertB64
-      .replace(/-----BEGIN CERTIFICATE-----/g, '')
-      .replace(/-----END CERTIFICATE-----/g, '')
-      .replace(/\s+/g, '');
-    const parsedCert = new crypto.X509Certificate(Buffer.from(cleanB64, 'base64'));
-    x509CertDer = parsedCert.raw;
-  }
-
-  if (!x509CertDer) {
-    throw new MaliMuhurSignerError(
-      'MALI_MUHUR_CERT_NOT_CONFIGURED',
-      'CA-issued Mali Mühür X.509 certificate (PANOPTESH_MALI_MUHUR_CERT_BASE64 or PANOPTESH_MALI_MUHUR_CERT_PEM) is required; self-signed KamuSM cert fabrication is prohibited.',
+  const liveInfo = await params.integratorClient.queryMukellefListesi(cleanId);
+  await params.driver.withTenantTransaction(params.tenantUuid, async (client) => {
+    await client.query(
+      `INSERT INTO public.gib_taxpayer_registry (
+         tenant_id, vkn_or_tckn, is_efatura_registered, document_profile, mailbox_alias, source_integrator, synced_at
+       ) VALUES (
+         $1::uuid, $2, $3, $4, $5, $6, NOW()
+       )
+       ON CONFLICT (tenant_id, vkn_or_tckn) DO UPDATE SET
+         is_efatura_registered = EXCLUDED.is_efatura_registered,
+         document_profile = EXCLUDED.document_profile,
+         mailbox_alias = EXCLUDED.mailbox_alias,
+         source_integrator = EXCLUDED.source_integrator,
+         synced_at = NOW()`,
+      [
+        params.tenantUuid,
+        cleanId,
+        liveInfo.isEFaturaRegistered,
+        liveInfo.documentProfile,
+        liveInfo.defaultMailboxAlias ?? null,
+        params.integratorClient?.integratorProfile ?? 'GENERIC_SOAP',
+      ],
     );
-  }
-
-  const verifiedCert = new crypto.X509Certificate(x509CertDer);
-  const certSpkiDer = verifiedCert.publicKey.export({ type: 'spki', format: 'der' });
-  if (!certSpkiDer.equals(spkiDer)) {
-    throw new MaliMuhurSignerError(
-      'MALI_MUHUR_CERT_SPKI_MISMATCH',
-      'Configured Mali Mühür X.509 certificate public key does not match the configured private key.',
-    );
-  }
-
-  return {
-    privateKeyPem: privateKey,
-    publicKeyPem: publicKey,
-    x509CertBase64: x509CertDer.toString('base64'),
-  };
-}
-
-/**
- * Resolves the active Mali Mühür signer (PKCS#11 hardware HSM/smartcard first, then env PEM key).
- * Fails closed with MALI_MUHUR_SIGNER_NOT_CONFIGURED when neither credential source is provided.
- */
-export function resolveMaliMuhurSigner(): MaliMuhurSigner {
-  const pkcs11Lib = process.env['PANOPTESH_MALI_MUHUR_PKCS11_LIB']?.trim();
-  const pkcs11Pin = process.env['PANOPTESH_MALI_MUHUR_PKCS11_PIN']?.trim();
-  const pkcs11Cert = process.env['PANOPTESH_MALI_MUHUR_CERT_BASE64']?.trim();
-  if (pkcs11Lib && pkcs11Pin && pkcs11Cert) {
-    return new Pkcs11MaliMuhurSigner({
-      modulePath: pkcs11Lib,
-      slotIndex: Number(process.env['PANOPTESH_MALI_MUHUR_PKCS11_SLOT'] ?? 0),
-      pin: pkcs11Pin,
-      keyLabel: process.env['PANOPTESH_MALI_MUHUR_PKCS11_LABEL'],
-      x509CertBase64: pkcs11Cert,
-    });
-  }
-
-  return new PemMaliMuhurSigner(buildMaliMuhurRsa2048AndX509Material());
-}
-
-export interface UblTrXadesVerificationResult {
-  readonly valid: boolean;
-  readonly algorithm: 'RSA-SHA256';
-  readonly x509CertPresent: boolean;
-  readonly digestVerified: boolean;
-}
-
-/**
- * Verifies the UBL-TR 1.2.1 XAdES-BES asymmetric RSA-2048 digital signature and SHA-256 reference digests
- * using structural XML DOM parsing + W3C Canonical XML (C14N) normalization (zero regex XML stripping).
- */
-export function verifyUblTrXadesBesSignature(
-  ublXml: string,
-  publicKeyPem?: string,
-): UblTrXadesVerificationResult {
-  const parsedRoot = parseXmlDocument(ublXml);
-  if (!parsedRoot) {
-    return {
-      valid: false,
-      algorithm: 'RSA-SHA256',
-      x509CertPresent: false,
-      digestVerified: false,
-    };
-  }
-
-  const signedInfoNode = findFirstElementByTag(parsedRoot, 'ds:SignedInfo');
-  const sigValNode = findFirstElementByTag(parsedRoot, 'ds:SignatureValue');
-  const x509Node = findFirstElementByTag(parsedRoot, 'ds:X509Certificate');
-  const signedPropsNode = findFirstElementByTag(parsedRoot, 'xades:SignedProperties');
-
-  const x509B64 = getElementTextContent(x509Node).trim();
-  const x509CertPresent = x509B64.length > 64;
-
-  if (!signedInfoNode || !sigValNode || !signedPropsNode) {
-    return {
-      valid: false,
-      algorithm: 'RSA-SHA256',
-      x509CertPresent,
-      digestVerified: false,
-    };
-  }
-
-  const refs = findElementsByTag(signedInfoNode, 'ds:Reference');
-  const invoiceRefNode = refs.find((r) => getElementAttr(r, 'URI') === '');
-  const signedPropsRefNode = refs.find(
-    (r) => getElementAttr(r, 'Type') === 'http://uri.etsi.org/01903#SignedProperties',
-  );
-
-  const claimedInvoiceDigest = getElementTextContent(
-    invoiceRefNode ? findFirstElementByTag(invoiceRefNode, 'ds:DigestValue') : null,
-  ).trim();
-  const claimedSignedPropsDigest = getElementTextContent(
-    signedPropsRefNode ? findFirstElementByTag(signedPropsRefNode, 'ds:DigestValue') : null,
-  ).trim();
-
-  if (!claimedInvoiceDigest || !claimedSignedPropsDigest) {
-    return {
-      valid: false,
-      algorithm: 'RSA-SHA256',
-      x509CertPresent,
-      digestVerified: false,
-    };
-  }
-
-  const envelopedInvoiceC14n = canonicalizeXmlC14n(
-    parsedRoot,
-    new Set(['ext:UBLExtensions']),
-  );
-  const recomputedInvoiceDigest = crypto
-    .createHash('sha256')
-    .update(envelopedInvoiceC14n, 'utf8')
-    .digest('base64');
-
-  const signedPropsC14n = canonicalizeXmlC14n(signedPropsNode);
-  const recomputedSignedPropsDigest = crypto
-    .createHash('sha256')
-    .update(signedPropsC14n, 'utf8')
-    .digest('base64');
-
-  const digestVerified =
-    recomputedInvoiceDigest === claimedInvoiceDigest &&
-    recomputedSignedPropsDigest === claimedSignedPropsDigest;
-
-  const sigValBase64 = getElementTextContent(sigValNode).trim();
-  const signedInfoC14n = canonicalizeXmlC14n(signedInfoNode);
-
-  let rsaSignatureVerified = false;
-  try {
-    const envFallbackPubKey = process.env['PANOPTESH_MALI_MUHUR_PUBLIC_KEY_PEM']?.trim() || null;
-    const resolvedPublicKey =
-      publicKeyPem ??
-      (x509B64 ? extractPublicKeyFromX509CertBase64(x509B64) : null) ??
-      envFallbackPubKey;
-
-    if (resolvedPublicKey) {
-      rsaSignatureVerified = crypto.verify(
-        'sha256',
-        Buffer.from(signedInfoC14n, 'utf8'),
-        resolvedPublicKey,
-        Buffer.from(sigValBase64, 'base64'),
-      );
-    }
-  } catch {
-    rsaSignatureVerified = false;
-  }
-
-  return {
-    valid: Boolean(rsaSignatureVerified && digestVerified && x509CertPresent),
-    algorithm: 'RSA-SHA256',
-    x509CertPresent,
-    digestVerified,
-  };
-}
-
-/**
- * Boolean helper wrapper for verifying UBL-TR XAdES-BES signature validity.
- */
-export function verifyUblTrXadesSignature(ublXml: string, publicKeyPem?: string): boolean {
-  return verifyUblTrXadesBesSignature(ublXml, publicKeyPem).valid;
+  });
+  syncedGibTaxpayerCache.set(cleanId, liveInfo);
+  return liveInfo;
 }
 
 /**
@@ -1158,7 +811,15 @@ export function buildFinalCheckoutInvoice(
   input: FinalCheckoutInvoiceInput,
 ): FinalCheckoutInvoiceResult {
   const lockedEttnUuid = lockImmutableEttn(input.invoiceRef, input.existingEttnUuid);
-  const gibInfo = lookupGibMukellefAlias(input.guestVknOrTckn);
+  const gibInfo =
+    input.gibMukellefInfo ??
+    (input.documentProfile
+      ? {
+          taxIdentifier: input.guestVknOrTckn,
+          isEFaturaRegistered: input.documentProfile !== 'EARSIVFATURA',
+          documentProfile: input.documentProfile,
+        }
+      : lookupGibMukellefAlias(input.guestVknOrTckn));
   const currency = input.grossAccommodationBaseMoney.currency;
 
   // 1. Health Tourism Gate evaluation
@@ -1200,230 +861,62 @@ export function buildFinalCheckoutInvoice(
     : Money.zero(currency);
 
   const netKvPayableMoney = kvMoney;
-  const totalTaxMoney = unadjustedKdvMoney.add(kvMoney);
   const kdvPercentStr = effectiveKdvRate.times(100).toFixed(0);
   const kvPercentStr = input.statutoryKvRateDecimal.times(100).toFixed(0);
 
-  const resolvedSellerVkn = input.sellerVkn ?? '9990001111';
-  const resolvedSellerPartyName = input.sellerPartyName ?? 'NARVEN TERMAL KASABA TURIZM A.S.';
-  const resolvedCustomerSchemeId = input.guestVknOrTckn.length === 11 ? 'TCKN' : 'VKN';
-  const resolvedCustomerPartyName = input.customerPartyName ?? 'KONAKLAMA MISAFIR / CARI';
+  if (!input.sellerVkn || !input.sellerVkn.trim()) {
+    throw new Error('GIB_SELLER_VKN_REQUIRED: sellerVkn is required for UBL-TR invoice generation.');
+  }
+  const resolvedSellerVkn = input.sellerVkn.trim();
+  const resolvedSellerPartyName = input.sellerPartyName?.trim() || 'Hotel Operator Entity';
+  const resolvedCustomerPartyName = input.customerPartyName?.trim() || 'KONAKLAMA MISAFIR / CARI';
 
-  const resolvedInvoiceLines: ReadonlyArray<FinalCheckoutInvoiceLineItemInput> =
+  const resolvedInvoiceLines =
     input.invoiceLines && input.invoiceLines.length > 0
-      ? input.invoiceLines
+      ? input.invoiceLines.map((line, idx) => ({
+          id: line.id || String(idx + 1),
+          name: line.name,
+          qty: line.quantity > 0 ? line.quantity : 1,
+          unitCode: line.unitCode ?? 'DAY',
+          netMoney: line.netAmountMoney,
+        }))
       : [
           {
             id: '1',
             name: 'Otel Konaklama Hizmeti',
-            quantity: 1,
+            qty: 1,
             unitCode: 'DAY',
-            netAmountMoney: baseMoney,
+            netMoney: baseMoney,
           },
         ];
 
-  const invoiceLinesXml = resolvedInvoiceLines
-    .map((line, idx) => {
-      const lineId = line.id || String(idx + 1);
-      const qty = line.quantity > 0 ? line.quantity : 1;
-      const unitCode = line.unitCode ?? 'DAY';
-      const unitPrice = line.netAmountMoney.amount.dividedBy(qty).toFixed(2);
-      return `  <cac:InvoiceLine>
-    <cbc:ID>${lineId}</cbc:ID>
-    <cbc:InvoicedQuantity unitCode="${unitCode}">${qty}</cbc:InvoicedQuantity>
-    <cbc:LineExtensionAmount currencyID="${currency}">${line.netAmountMoney.amount.toFixed(2)}</cbc:LineExtensionAmount>
-    <cac:Item>
-      <cbc:Name>${line.name}</cbc:Name>
-    </cac:Item>
-    <cac:Price>
-      <cbc:PriceAmount currencyID="${currency}">${unitPrice}</cbc:PriceAmount>
-    </cac:Price>
-  </cac:InvoiceLine>`;
-    })
-    .join('\n');
-
-  const omitKonaklamaTaxSubtotal = kvMoney.isZero() && isCode325Exempt === true;
-  const konaklamaTaxSubtotalXml = omitKonaklamaTaxSubtotal
-    ? ''
-    : `
-    <cac:TaxSubtotal>
-      <cbc:TaxableAmount currencyID="${currency}">${baseMoney.amount.toFixed(2)}</cbc:TaxableAmount>
-      <cbc:TaxAmount currencyID="${currency}">${kvMoney.amount.toFixed(2)}</cbc:TaxAmount>
-      <cbc:Percent>${kvPercentStr}</cbc:Percent>
-      <cac:TaxCategory>
-        <cac:TaxScheme>
-          <cbc:Name>Konaklama Vergisi</cbc:Name>
-          <cbc:TaxTypeCode>0059</cbc:TaxTypeCode>
-        </cac:TaxScheme>
-      </cac:TaxCategory>
-    </cac:TaxSubtotal>`;
-
-  const invoiceCoreFieldsXml = `  <cbc:UBLVersionID>2.1</cbc:UBLVersionID>
-  <cbc:CustomizationID>TR1.2</cbc:CustomizationID>
-  <cbc:ProfileID>${gibInfo.documentProfile}</cbc:ProfileID>
-  <cbc:ID>${input.invoiceRef}</cbc:ID>
-  <cbc:UUID>${lockedEttnUuid}</cbc:UUID>
-  <cbc:IssueDate>${input.invoiceDate.toISOString().slice(0, 10)}</cbc:IssueDate>
-  <cbc:InvoiceTypeCode>${isCode325Exempt ? 'ISTISNA' : 'SATIS'}</cbc:InvoiceTypeCode>
-  <cbc:DocumentCurrencyCode>${currency}</cbc:DocumentCurrencyCode>
-  <cac:Signature>
-    <cbc:ID schemeID="VKN_TCKN">${resolvedSellerVkn}</cbc:ID>
-    <cac:SignatoryParty>
-      <cac:PartyIdentification>
-        <cbc:ID schemeID="VKN">${resolvedSellerVkn}</cbc:ID>
-      </cac:PartyIdentification>
-    </cac:SignatoryParty>
-    <cac:DigitalSignatureAttachment>
-      <cac:ExternalReference>
-        <cbc:URI>#Signature_${input.invoiceRef}</cbc:URI>
-      </cac:ExternalReference>
-    </cac:DigitalSignatureAttachment>
-  </cac:Signature>
-  <cac:AccountingSupplierParty>
-    <cac:Party>
-      <cac:PartyIdentification>
-        <cbc:ID schemeID="VKN">${resolvedSellerVkn}</cbc:ID>
-      </cac:PartyIdentification>
-      <cac:PartyName>
-        <cbc:Name>${resolvedSellerPartyName}</cbc:Name>
-      </cac:PartyName>
-      <cac:PostalAddress>
-        <cbc:CitySubdivisionName>Merkez</cbc:CitySubdivisionName>
-        <cbc:CityName>Bolu</cbc:CityName>
-        <cac:Country>
-          <cbc:Name>Türkiye</cbc:Name>
-        </cac:Country>
-      </cac:PostalAddress>
-      <cac:PartyTaxScheme>
-        <cac:TaxScheme>
-          <cbc:Name>Bolu Vergi Dairesi</cbc:Name>
-        </cac:TaxScheme>
-      </cac:PartyTaxScheme>
-    </cac:Party>
-  </cac:AccountingSupplierParty>
-  <cac:AccountingCustomerParty>
-    <cac:Party>
-      <cac:PartyIdentification>
-        <cbc:ID schemeID="${resolvedCustomerSchemeId}">${input.guestVknOrTckn}</cbc:ID>
-        <cbc:ID schemeID="VKN_OR_TCKN">${input.guestVknOrTckn}</cbc:ID>
-      </cac:PartyIdentification>
-      <cac:PartyName>
-        <cbc:Name>${resolvedCustomerPartyName}</cbc:Name>
-      </cac:PartyName>
-    </cac:Party>
-  </cac:AccountingCustomerParty>
-${prepaymentFragments.join('\n')}
-  <cac:TaxTotal>
-    <cbc:TaxAmount currencyID="${currency}">${totalTaxMoney.amount.toFixed(2)}</cbc:TaxAmount>
-    <cac:TaxSubtotal>
-      <cbc:TaxableAmount currencyID="${currency}">${baseMoney.amount.toFixed(2)}</cbc:TaxableAmount>
-      <cbc:TaxAmount currencyID="${currency}">${unadjustedKdvMoney.amount.toFixed(2)}</cbc:TaxAmount>
-      <cbc:Percent>${kdvPercentStr}</cbc:Percent>
-      <cac:TaxCategory>
-        ${isCode325Exempt ? '<cbc:TaxExemptionReasonCode>325</cbc:TaxExemptionReasonCode>' : ''}
-        <cac:TaxScheme>
-          <cbc:Name>KDV</cbc:Name>
-          <cbc:TaxTypeCode>0015</cbc:TaxTypeCode>
-        </cac:TaxScheme>
-      </cac:TaxCategory>
-    </cac:TaxSubtotal>${konaklamaTaxSubtotalXml}
-  </cac:TaxTotal>
-  <cac:LegalMonetaryTotal>
-    <cbc:LineExtensionAmount currencyID="${currency}">${baseMoney.amount.toFixed(2)}</cbc:LineExtensionAmount>
-    <cbc:TaxExclusiveAmount currencyID="${currency}">${baseMoney.amount.toFixed(2)}</cbc:TaxExclusiveAmount>
-    <cbc:TaxInclusiveAmount currencyID="${currency}">${unadjustedGrossMoney.amount.toFixed(2)}</cbc:TaxInclusiveAmount>
-    <cbc:PrepaidAmount currencyID="${currency}">${totalPriorOkcMoney.amount.toFixed(2)}</cbc:PrepaidAmount>
-    <cbc:PayableAmount currencyID="${currency}">${netInvoicePayableMoney.amount.toFixed(2)}</cbc:PayableAmount>
-  </cac:LegalMonetaryTotal>
-${invoiceLinesXml}
-</Invoice>`;
-
-  const invoiceOpenHeader = `<?xml version="1.0" encoding="UTF-8"?>
-<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2" xmlns:ext="urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:xades="http://uri.etsi.org/01903/v1.3.2#">`;
-
-  const signer = input.signer ?? resolveMaliMuhurSigner();
-
-  const rawEnvelopedInvoiceBodyXml = `${invoiceOpenHeader}\n${invoiceCoreFieldsXml}`;
-  const parsedBodyRoot = parseXmlDocument(rawEnvelopedInvoiceBodyXml);
-  const envelopedInvoiceBodyC14n = parsedBodyRoot
-    ? canonicalizeXmlC14n(parsedBodyRoot)
-    : rawEnvelopedInvoiceBodyXml;
-  const invoiceDigestBase64 = crypto
-    .createHash('sha256')
-    .update(envelopedInvoiceBodyC14n, 'utf8')
-    .digest('base64');
-
-  const signedPropsId = `XAdES-SignedProps-${input.invoiceRef}`;
-  const certDigestBase64 = crypto
-    .createHash('sha256')
-    .update(Buffer.from(signer.x509CertBase64, 'base64'))
-    .digest('base64');
-
-  const rawSignedPropsXml = `<xades:SignedProperties Id="${signedPropsId}">
-                <xades:SignedSignatureProperties>
-                  <xades:SigningTime>${input.invoiceDate.toISOString()}</xades:SigningTime>
-                  <xades:SigningCertificate>
-                    <xades:Cert>
-                      <xades:CertDigest>
-                        <ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>
-                        <ds:DigestValue>${certDigestBase64}</ds:DigestValue>
-                      </xades:CertDigest>
-                    </xades:Cert>
-                  </xades:SigningCertificate>
-                </xades:SignedSignatureProperties>
-              </xades:SignedProperties>`;
-
-  const parsedSignedProps = parseXmlDocument(rawSignedPropsXml);
-  const canonicalSignedPropsXml = parsedSignedProps
-    ? canonicalizeXmlC14n(parsedSignedProps)
-    : rawSignedPropsXml;
-
-  const signedPropsDigestBase64 = crypto
-    .createHash('sha256')
-    .update(canonicalSignedPropsXml, 'utf8')
-    .digest('base64');
-
-  const rawSignedInfoXml = `<ds:SignedInfo>
-            <ds:CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/>
-            <ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/>
-            <ds:Reference URI="">
-              <ds:Transforms>
-                <ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/>
-              </ds:Transforms>
-              <ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>
-              <ds:DigestValue>${invoiceDigestBase64}</ds:DigestValue>
-            </ds:Reference>
-            <ds:Reference Type="http://uri.etsi.org/01903#SignedProperties" URI="#${signedPropsId}">
-              <ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>
-              <ds:DigestValue>${signedPropsDigestBase64}</ds:DigestValue>
-            </ds:Reference>
-          </ds:SignedInfo>`;
-
-  const parsedSignedInfo = parseXmlDocument(rawSignedInfoXml);
-  const canonicalSignedInfoXml = parsedSignedInfo
-    ? canonicalizeXmlC14n(parsedSignedInfo)
-    : rawSignedInfoXml;
-
-  const signatureValueBase64 = signer
-    .signSha256(Buffer.from(canonicalSignedInfoXml, 'utf8'))
-    .toString('base64');
-
-  const ublTrXmlSummary = `${invoiceOpenHeader}<ext:UBLExtensions>
-    <ext:UBLExtension>
-      <ext:ExtensionContent>
-        <ds:Signature Id="Signature_${input.invoiceRef}">
-          ${canonicalSignedInfoXml}
-          <ds:SignatureValue>${signatureValueBase64}</ds:SignatureValue>
-          <ds:KeyInfo><ds:X509Data><ds:X509Certificate>${signer.x509CertBase64}</ds:X509Certificate></ds:X509Data></ds:KeyInfo>
-          <ds:Object>
-            <xades:QualifyingProperties Target="#Signature_${input.invoiceRef}">
-              ${canonicalSignedPropsXml}
-            </xades:QualifyingProperties>
-          </ds:Object>
-        </ds:Signature>
-      </ext:ExtensionContent>
-    </ext:UBLExtension>
-  </ext:UBLExtensions>\n${invoiceCoreFieldsXml}`;
+  const ublTrXmlSummary = buildSignedGibInvoiceXml({
+    invoiceRef: input.invoiceRef,
+    ettnUuid: lockedEttnUuid,
+    documentProfile: gibInfo.documentProfile,
+    issueDateIso: input.invoiceDate.toISOString().slice(0, 10),
+    signingTimeIso: input.invoiceDate.toISOString(),
+    invoiceTypeCode: isCode325Exempt ? 'ISTISNA' : 'SATIS',
+    currencyCode: currency,
+    sellerVkn: resolvedSellerVkn,
+    sellerPartyName: resolvedSellerPartyName,
+    sellerTaxOffice: input.sellerTaxOffice,
+    buyerIdentifier: input.guestVknOrTckn,
+    buyerPartyName: resolvedCustomerPartyName,
+    baseMoney,
+    kdvMoney: unadjustedKdvMoney,
+    kvMoney,
+    kdvPercentStr,
+    kvPercentStr,
+    priorOkcPrepaidMoney: totalPriorOkcMoney,
+    netPayableMoney: netInvoicePayableMoney,
+    unadjustedGrossMoney,
+    isCode325Exempt,
+    prepaymentFragmentsXml: prepaymentFragments,
+    lines: resolvedInvoiceLines,
+    signer: input.signer ?? resolveMaliMuhurSigner(),
+    requireSignature: true,
+  });
 
   return {
     lockedEttnUuid,
@@ -1489,8 +982,35 @@ export function generateDevremulkCoolingOffGiderPusulasi(
   };
 }
 
+export type GibIntegratorProfile = 'UYUMSOFT' | 'LOGO_ELOGO' | 'IZIBIZ' | 'GENERIC_SOAP';
+
+export function resolveGibIntegratorProfileFromCredential(
+  providerName?: string | null,
+  metadata?: Record<string, unknown> | null,
+): GibIntegratorProfile {
+  const raw = String(
+    metadata?.['integratorProfile'] ??
+      metadata?.['profile'] ??
+      metadata?.['gibIntegrator'] ??
+      providerName ??
+      '',
+  )
+    .toUpperCase()
+    .trim();
+  if (raw.includes('UYUMSOFT')) return 'UYUMSOFT';
+  if (raw.includes('ELOGO') || raw.includes('LOGO_ELOGO') || raw.includes('LOGO-ELOGO')) {
+    return 'LOGO_ELOGO';
+  }
+  if (raw.includes('IZIBIZ') || raw.includes('İZİBİZ')) return 'IZIBIZ';
+  return 'GENERIC_SOAP';
+}
+
 export interface HttpGibSpecialIntegratorClientConfig {
   readonly integratorBaseUrl: string;
+  readonly integratorProfile?: GibIntegratorProfile | undefined;
+  readonly sendPath?: string | undefined;
+  readonly taxpayerPath?: string | undefined;
+  readonly timeoutMs?: number | undefined;
   readonly bearerToken?: string | undefined;
   readonly basicCredentials?: { readonly username: string; readonly password: string } | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
@@ -1509,19 +1029,108 @@ export interface GibIntegratorSendInvoiceResult {
   readonly statusCode: string;
   readonly integratorAckId: string;
   readonly wireDispatched: true;
+  readonly integratorProfile: GibIntegratorProfile;
 }
+
+interface GibProfileDescriptor {
+  readonly defaultSendPath: string;
+  readonly defaultTaxpayerPath: string;
+  readonly wireFormat: 'SOAP_XML' | 'REST_JSON';
+  readonly soapAction?: string;
+  buildSoapBody(input: GibIntegratorSendInvoiceInput, base64Xml: string): string;
+}
+
+const GIB_INTEGRATOR_PROFILE_DESCRIPTORS: Record<GibIntegratorProfile, GibProfileDescriptor> = {
+  UYUMSOFT: {
+    defaultSendPath: '/Integration/SendInvoice',
+    defaultTaxpayerPath: '/Integration/IsEInvoiceUser',
+    wireFormat: 'SOAP_XML',
+    soapAction: '"http://tempuri.org/IIntegration/SendInvoice"',
+    buildSoapBody: (input, base64Xml) =>
+      `<?xml version="1.0" encoding="utf-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:tem="http://tempuri.org/">
+  <soapenv:Header/>
+  <soapenv:Body>
+    <tem:SendInvoice>
+      <tem:invoices>
+        <tem:InvoiceInfo>
+          <tem:LocalDocumentId>${escapeXmlChars(input.ettn)}</tem:LocalDocumentId>
+          <tem:TargetCustomerVknTckn>${escapeXmlChars(input.receiverVknOrTckn)}</tem:TargetCustomerVknTckn>
+          <tem:TargetAlias>${escapeXmlChars(input.receiverAlias ?? '')}</tem:TargetAlias>
+          <tem:Scenario>${input.documentProfile}</tem:Scenario>
+          <tem:BinaryData>${base64Xml}</tem:BinaryData>
+        </tem:InvoiceInfo>
+      </tem:invoices>
+    </tem:SendInvoice>
+  </soapenv:Body>
+</soapenv:Envelope>`,
+  },
+  LOGO_ELOGO: {
+    defaultSendPath: '/PostboxService.svc',
+    defaultTaxpayerPath: '/PostboxService.svc/ValidateGIBUser',
+    wireFormat: 'SOAP_XML',
+    soapAction: '"http://schemas.logo.com.tr/elogo/IPostBoxService/SendDocument"',
+    buildSoapBody: (input, base64Xml) =>
+      `<?xml version="1.0" encoding="utf-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:elog="http://schemas.logo.com.tr/elogo">
+  <soapenv:Header/>
+  <soapenv:Body>
+    <elog:SendDocument>
+      <elog:documentType>${input.documentProfile === 'EARSIVFATURA' ? 'EARCHIVE' : 'EINVOICE'}</elog:documentType>
+      <elog:uuid>${escapeXmlChars(input.ettn)}</elog:uuid>
+      <elog:alias>${escapeXmlChars(input.receiverAlias ?? '')}</elog:alias>
+      <elog:binaryData>${base64Xml}</elog:binaryData>
+    </elog:SendDocument>
+  </soapenv:Body>
+</soapenv:Envelope>`,
+  },
+  IZIBIZ: {
+    defaultSendPath: '/EFaturaOIB',
+    defaultTaxpayerPath: '/EFaturaOIB/CheckUser',
+    wireFormat: 'SOAP_XML',
+    soapAction: '"http://schemas.izibiz.com.tr/ei/SendInvoice"',
+    buildSoapBody: (input, base64Xml) =>
+      `<?xml version="1.0" encoding="utf-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:ei="http://schemas.izibiz.com.tr/ei">
+  <soapenv:Header/>
+  <soapenv:Body>
+    <ei:SendInvoiceRequest>
+      <ei:RECEIVER vkn="${escapeXmlChars(input.receiverVknOrTckn)}" alias="${escapeXmlChars(input.receiverAlias ?? '')}"/>
+      <ei:INVOICE UUID="${escapeXmlChars(input.ettn)}" PROFILE="${input.documentProfile}">
+        <ei:CONTENT>${base64Xml}</ei:CONTENT>
+      </ei:INVOICE>
+    </ei:SendInvoiceRequest>
+  </soapenv:Body>
+</soapenv:Envelope>`,
+  },
+  GENERIC_SOAP: {
+    defaultSendPath: '/ubl/send',
+    defaultTaxpayerPath: '/MukellefListesi',
+    wireFormat: 'REST_JSON',
+    buildSoapBody: (_input, _base64Xml) => '',
+  },
+};
 
 /**
  * Real HTTP Special Integrator (Özel Entegratör) client for GİB UBL-TR 1.2.1 e-Fatura / e-Arşiv
- * dispatch and live Mükellef Listesi queries.
+ * supporting Uyumsoft, Logo e-Logo, İzibiz, and generic JSON/SOAP endpoints with strict protocol ACK validation.
  */
 export class HttpGibSpecialIntegratorClient {
   private readonly baseUrl: string;
+  readonly integratorProfile: GibIntegratorProfile;
+  private readonly sendPath: string;
+  private readonly taxpayerPath: string;
+  private readonly timeoutMs: number;
   private readonly authHeader: string;
   private readonly fetchFn: typeof fetch;
 
   constructor(config: HttpGibSpecialIntegratorClientConfig) {
     this.baseUrl = config.integratorBaseUrl.replace(/\/+$/, '');
+    this.integratorProfile = config.integratorProfile ?? 'GENERIC_SOAP';
+    const descriptor = GIB_INTEGRATOR_PROFILE_DESCRIPTORS[this.integratorProfile];
+    this.sendPath = config.sendPath ?? descriptor.defaultSendPath;
+    this.taxpayerPath = config.taxpayerPath ?? descriptor.defaultTaxpayerPath;
+    this.timeoutMs = config.timeoutMs ?? 20_000;
     const bearer = config.bearerToken ?? process.env['PANOPTESH_GIB_BEARER_TOKEN']?.trim();
     if (bearer) {
       this.authHeader = `Bearer ${bearer}`;
@@ -1540,37 +1149,73 @@ export class HttpGibSpecialIntegratorClient {
   }
 
   async sendUblInvoice(input: GibIntegratorSendInvoiceInput): Promise<GibIntegratorSendInvoiceResult> {
-    const response = await this.fetchFn(`${this.baseUrl}/ubl/send`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: this.authHeader,
-        'X-GIB-ETTN': input.ettn,
-      },
-      body: JSON.stringify({
+    const descriptor = GIB_INTEGRATOR_PROFILE_DESCRIPTORS[this.integratorProfile];
+    const ublXmlBase64 = Buffer.from(input.ublXml, 'utf8').toString('base64');
+    const headers: Record<string, string> = {
+      Authorization: this.authHeader,
+      'X-GIB-ETTN': input.ettn,
+      'X-GIB-INTEGRATOR-PROFILE': this.integratorProfile,
+    };
+
+    let bodyStr: string;
+    if (descriptor.wireFormat === 'SOAP_XML') {
+      headers['Content-Type'] = 'text/xml; charset=utf-8';
+      if (descriptor.soapAction) {
+        headers['SOAPAction'] = descriptor.soapAction;
+      }
+      bodyStr = descriptor.buildSoapBody(input, ublXmlBase64);
+    } else {
+      headers['Content-Type'] = 'application/json';
+      bodyStr = JSON.stringify({
+        integratorProfile: this.integratorProfile,
         ettn: input.ettn,
         documentProfile: input.documentProfile,
         receiverVknOrTckn: input.receiverVknOrTckn,
         receiverAlias: input.receiverAlias,
-        ublXmlBase64: Buffer.from(input.ublXml, 'utf8').toString('base64'),
+        ublXmlBase64,
         ublXml: input.ublXml,
-      }),
-    });
-
-    if (!response.ok) {
-      throw new Error(`GİB Special Integrator HTTP ${response.status} on /ubl/send for ETTN ${input.ettn}`);
+      });
     }
 
-    const body = (await response.json()) as {
-      statusCode?: string;
-      integratorAckId?: string;
-    };
+    const response = await this.fetchFn(`${this.baseUrl}${this.sendPath}`, {
+      method: 'POST',
+      headers,
+      body: bodyStr,
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+
+    const rawText = await response.text();
+    if (!response.ok) {
+      throw new GibIntegratorClientError(
+        'GIB_INTEGRATOR_HTTP_ERROR',
+        `GİB Special Integrator (${this.integratorProfile}) HTTP ${response.status} on ${this.sendPath} for ETTN ${input.ettn}: ${rawText.slice(0, 200)}`,
+        {
+          statusCode: response.status,
+          retryable: response.status >= 500 || response.status === 429 || response.status === 408,
+        },
+      );
+    }
+
+    const ackCheck = validateGibEnvelopeAckResponse(
+      rawText,
+      response.headers.get('x-provider-ack-ref'),
+    );
+    if (!ackCheck.ok) {
+      const code = ackCheck.error.startsWith('GIB_EMPTY_INTEGRATOR_RESPONSE')
+        ? 'GIB_EMPTY_INTEGRATOR_RESPONSE'
+        : 'GIB_PROTOCOL_ACK_REJECTED';
+      throw new GibIntegratorClientError(code, ackCheck.error, {
+        statusCode: 502,
+        retryable: ackCheck.retryable,
+      });
+    }
 
     return {
       ettn: input.ettn,
-      statusCode: body.statusCode ?? 'GIB_1200_ZARF_ISLENDI',
-      integratorAckId: body.integratorAckId ?? `ACK-GIB-${input.ettn.slice(0, 8)}`,
+      statusCode: ackCheck.statusCode,
+      integratorAckId: ackCheck.ackRef,
       wireDispatched: true,
+      integratorProfile: this.integratorProfile,
     };
   }
 
@@ -1581,30 +1226,77 @@ export class HttpGibSpecialIntegratorClient {
   }
 
   async queryMukellefListesi(taxIdentifier: string): Promise<GibMukellefInfo> {
-    const response = await this.fetchFn(
-      `${this.baseUrl}/MukellefListesi?taxIdentifier=${encodeURIComponent(taxIdentifier)}`,
-      {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          Authorization: this.authHeader,
+    const cleanId = taxIdentifier.trim();
+    const sep = this.taxpayerPath.includes('?') ? '&' : '?';
+    let response: Response;
+    try {
+      response = await this.fetchFn(
+        `${this.baseUrl}${this.taxpayerPath}${sep}taxIdentifier=${encodeURIComponent(cleanId)}`,
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json, text/xml',
+            Authorization: this.authHeader,
+            'X-GIB-INTEGRATOR-PROFILE': this.integratorProfile,
+          },
+          signal: AbortSignal.timeout(this.timeoutMs),
         },
-      },
-    );
-
-    if (!response.ok) {
-      return lookupGibMukellefAlias(taxIdentifier);
+      );
+    } catch (err) {
+      throw new GibTaxpayerLookupError(
+        `GİB taxpayer lookup network error (${this.integratorProfile}): ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
 
-    const data = (await response.json()) as Partial<GibMukellefInfo>;
-    const isEFatura = Boolean(data.isEFaturaRegistered);
+    if (!response.ok) {
+      throw new GibTaxpayerLookupError(
+        `GİB taxpayer lookup HTTP ${response.status} from ${this.integratorProfile} for taxIdentifier '${cleanId}'.`,
+      );
+    }
+
+    const rawText = await response.text();
+    const trimmed = rawText.trim();
+    if (!trimmed) {
+      throw new GibTaxpayerLookupError(
+        `Empty taxpayer lookup response from ${this.integratorProfile} for '${cleanId}'.`,
+      );
+    }
+
+    if (trimmed.startsWith('{')) {
+      let data: Partial<GibMukellefInfo>;
+      try {
+        data = JSON.parse(trimmed) as Partial<GibMukellefInfo>;
+      } catch {
+        throw new GibTaxpayerLookupError(
+          `Malformed JSON taxpayer lookup response from ${this.integratorProfile}.`,
+        );
+      }
+      const isEFatura = Boolean(data.isEFaturaRegistered);
+      return {
+        taxIdentifier: cleanId,
+        isEFaturaRegistered: isEFatura,
+        documentProfile: data.documentProfile ?? (isEFatura ? 'TICARIFATURA' : 'EARSIVFATURA'),
+        defaultMailboxAlias:
+          data.defaultMailboxAlias ??
+          (isEFatura ? `urn:mail:defaultpk@${cleanId}.gib.gov.tr` : undefined),
+      };
+    }
+
+    const regMatch = trimmed.match(/<(?:\w+:)?IsEFaturaRegistered[^>]*>\s*(true|false|1|0)\s*<\/(?:\w+:)?IsEFaturaRegistered>/i);
+    if (!regMatch) {
+      throw new GibTaxpayerLookupError(
+        `Malformed XML taxpayer lookup response from ${this.integratorProfile}.`,
+      );
+    }
+    const isEFatura = regMatch[1]!.toLowerCase() === 'true' || regMatch[1] === '1';
+    const aliasMatch = trimmed.match(/<(?:\w+:)?(?:Alias|DefaultMailboxAlias)[^>]*>\s*([^<\s]+)\s*<\/(?:\w+:)?(?:Alias|DefaultMailboxAlias)>/i);
     return {
-      taxIdentifier,
+      taxIdentifier: cleanId,
       isEFaturaRegistered: isEFatura,
-      documentProfile: data.documentProfile ?? (isEFatura ? 'TICARIFATURA' : 'EARSIVFATURA'),
+      documentProfile: isEFatura ? 'TICARIFATURA' : 'EARSIVFATURA',
       defaultMailboxAlias:
-        data.defaultMailboxAlias ??
-        (isEFatura ? `urn:mail:defaultpk@${taxIdentifier}.gib.gov.tr` : undefined),
+        aliasMatch?.[1]?.trim() ??
+        (isEFatura ? `urn:mail:defaultpk@${cleanId}.gib.gov.tr` : undefined),
     };
   }
 }
@@ -1714,6 +1406,9 @@ export interface GibEAdisyonInput {
   readonly tableCode: string;
   readonly checkId: string;
   readonly lines: readonly GibEAdisyonLineItem[];
+  readonly signer?: MaliMuhurSigner | undefined;
+  readonly signingTimeIso?: string | undefined;
+  readonly requireSignature?: boolean | undefined;
 }
 
 export interface GibEAdisyonXmlResult {
@@ -1767,7 +1462,7 @@ export function buildGibEAdisyonUblXml(input: GibEAdisyonInput): GibEAdisyonXmlR
   });
 
   const totalGross = totalNet.plus(totalKdv);
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+  const rawTicketXml = `<?xml version="1.0" encoding="UTF-8"?>
 <Ticket xmlns="urn:oasis:names:specification:ubl:schema:xsd:Ticket-2"
         xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
         xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
@@ -1798,6 +1493,16 @@ export function buildGibEAdisyonUblXml(input: GibEAdisyonInput): GibEAdisyonXmlR
   </cac:LegalMonetaryTotal>
 ${lineXmlBlocks.join('\n')}
 </Ticket>`;
+
+  const xml =
+    input.signer || input.requireSignature
+      ? signGibEAdisyonTicketXml({
+          rawTicketXml,
+          adisyonNumber: input.adisyonNumber,
+          signingTimeIso: input.signingTimeIso ?? `${input.issueDateIso}T${input.issueTimeIso}Z`,
+          signer: input.signer,
+        })
+      : rawTicketXml;
 
   const sha256Digest = crypto.createHash('sha256').update(xml, 'utf8').digest('hex');
   return {

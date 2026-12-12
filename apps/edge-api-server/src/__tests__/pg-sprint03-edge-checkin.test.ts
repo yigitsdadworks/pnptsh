@@ -71,8 +71,8 @@ describe('Sprint 03 — Edge executeFrontDeskCheckIn Live PostgreSQL Readiness &
       }
       await client.query(
         `INSERT INTO public.golden_profile
-           (profile_id, tenant_id, identity_doc_type, tckn_or_passport, citizenship_country, first_name, last_name, birth_date)
-         VALUES ($1::uuid, $2::uuid, 'TCKK', '10000000146', 'TR', 'Selin', 'Acar', '1990-06-15'::date)`,
+           (profile_id, tenant_id, identity_doc_type, tckn_or_passport, citizenship_country, first_name, last_name, birth_date, gender)
+         VALUES ($1::uuid, $2::uuid, 'TCKK', '10000000146', 'TR', 'Selin', 'Acar', '1990-06-15'::date, 'F')`,
         [profileId, tenantId],
       );
       for (const [rId, pnr, uId] of [

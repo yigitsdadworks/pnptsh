@@ -601,6 +601,45 @@ WITH DATA;`);
 
   statements.push(`REVOKE ALL ON SCHEMA panoptesh_runtime FROM PUBLIC, ai_copilot_ro, ai_stage_writer, metric_eval_ro;`);
 
+  // 12. Wave-6 Sprint 02: GİB Taxpayer Registry, Credential Metadata & Two-Phase Outbox Locking
+  statements.push(`CREATE TABLE IF NOT EXISTS public.gib_taxpayer_registry (
+  registry_id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id             UUID NOT NULL,
+  vkn_or_tckn           VARCHAR(11) NOT NULL,
+  is_efatura_registered BOOLEAN NOT NULL DEFAULT FALSE,
+  document_profile      VARCHAR(24) NOT NULL DEFAULT 'EARSIVFATURA',
+  mailbox_alias         TEXT,
+  source_integrator     VARCHAR(32) NOT NULL DEFAULT 'GENERIC_SOAP',
+  synced_at             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_gib_taxpayer_registry_tenant_vkn UNIQUE (tenant_id, vkn_or_tckn)
+);`);
+
+  statements.push(`CREATE INDEX IF NOT EXISTS idx_gib_taxpayer_registry_lookup
+  ON public.gib_taxpayer_registry (tenant_id, vkn_or_tckn);`);
+
+  statements.push(`ALTER TABLE public.gib_taxpayer_registry ENABLE ROW LEVEL SECURITY;`);
+  statements.push(`ALTER TABLE public.gib_taxpayer_registry FORCE ROW LEVEL SECURITY;`);
+  statements.push(`DROP POLICY IF EXISTS rls_gib_taxpayer_registry_tenant ON public.gib_taxpayer_registry;`);
+  statements.push(`CREATE POLICY rls_gib_taxpayer_registry_tenant ON public.gib_taxpayer_registry
+  USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);`);
+
+  statements.push(`DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.gib_taxpayer_registry TO app_user;
+  END IF;
+END $$;`);
+
+  statements.push(`ALTER TABLE public.system_integration_credential
+  ADD COLUMN IF NOT EXISTS metadata_jsonb JSONB NOT NULL DEFAULT '{}'::jsonb;`);
+
+  statements.push(`ALTER TABLE public.integration_transactional_outbox
+  ADD COLUMN IF NOT EXISTS locked_at TIMESTAMPTZ;`);
+
+  statements.push(`CREATE INDEX IF NOT EXISTS idx_integration_outbox_inflight_locked
+  ON public.integration_transactional_outbox (tenant_id, delivery_status, locked_at);`);
+
   return statements;
 }
 

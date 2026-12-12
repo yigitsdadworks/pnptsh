@@ -10,6 +10,12 @@
  */
 
 import crypto from 'node:crypto';
+import {
+  KbsIncompleteIdentityError,
+  KbsNotificationPayloadSchema,
+  normalizeIsoCountryToIso3,
+  normalizeKbsGender,
+} from '@panoptesh/contracts';
 import { Decimal, Money, toDecimal } from '@panoptesh/kernel';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
@@ -25,6 +31,7 @@ export interface GuestProfile360Row {
   readonly first_name: string;
   readonly last_name: string;
   readonly birth_date: string | null;
+  readonly gender?: string | null;
   readonly mobile_phone_e164: string | null;
   readonly email_address: string | null;
   readonly vip_loyalty_tier: string;
@@ -76,6 +83,7 @@ export interface UpsertGuestProfileInput {
   readonly mobilePhoneE164?: string | null;
   readonly emailAddress?: string | null;
   readonly birthDate?: string | null;
+  readonly gender?: string | null;
   readonly vipLoyaltyTier?: string;
 }
 
@@ -528,6 +536,7 @@ export class ReservationLifecycleRepository {
                 p.first_name,
                 p.last_name,
                 TO_CHAR(p.birth_date, 'YYYY-MM-DD') AS birth_date,
+                p.gender,
                 p.mobile_phone_e164,
                 p.email_address,
                 p.vip_loyalty_tier,
@@ -564,6 +573,7 @@ export class ReservationLifecycleRepository {
     const phone = input.mobilePhoneE164?.trim().slice(0, 20) || null;
     const email = input.emailAddress?.trim() || null;
     const dob = input.birthDate && /^\d{4}-\d{2}-\d{2}$/.test(input.birthDate.trim()) ? input.birthDate.trim() : null;
+    const gender = normalizeKbsGender(input.gender) ?? null;
     const vip = (input.vipLoyaltyTier || 'CLASSIC').trim().toUpperCase().slice(0, 24);
 
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
@@ -592,14 +602,15 @@ export class ReservationLifecycleRepository {
                birth_date = COALESCE($9::date, birth_date),
                vip_loyalty_tier = $10,
                father_name = COALESCE($11, father_name),
-               mother_name = COALESCE($12, mother_name)
+               mother_name = COALESCE($12, mother_name),
+               gender = COALESCE($13, gender)
            WHERE tenant_id = $1::uuid AND profile_id = $2::uuid
            RETURNING profile_id, tenant_id, identity_doc_type, tckn_or_passport,
                      TRIM(citizenship_country) AS citizenship_country,
                      first_name, last_name, TO_CHAR(birth_date, 'YYYY-MM-DD') AS birth_date,
-                     mobile_phone_e164, email_address, vip_loyalty_tier, blacklist_status,
+                     gender, mobile_phone_e164, email_address, vip_loyalty_tier, blacklist_status,
                      0::int AS stay_count`,
-          [tenantUuid, existingId, firstName, lastName, country, docType, phone, email, dob, vip, fatherName, motherName],
+          [tenantUuid, existingId, firstName, lastName, country, docType, phone, email, dob, vip, fatherName, motherName, gender],
         );
         return upd.rows[0]!;
       }
@@ -608,16 +619,16 @@ export class ReservationLifecycleRepository {
         `INSERT INTO public.golden_profile (
            profile_id, tenant_id, identity_doc_type, tckn_or_passport,
            citizenship_country, first_name, last_name, father_name, mother_name, birth_date,
-           mobile_phone_e164, email_address, vip_loyalty_tier
+           gender, mobile_phone_e164, email_address, vip_loyalty_tier
          ) VALUES (
-           $1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10::date, $11, $12, $13
+           $1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10::date, $11, $12, $13, $14
          )
          RETURNING profile_id, tenant_id, identity_doc_type, tckn_or_passport,
                    TRIM(citizenship_country) AS citizenship_country,
                    first_name, last_name, TO_CHAR(birth_date, 'YYYY-MM-DD') AS birth_date,
-                   mobile_phone_e164, email_address, vip_loyalty_tier, blacklist_status,
+                   gender, mobile_phone_e164, email_address, vip_loyalty_tier, blacklist_status,
                    0::int AS stay_count`,
-        [crypto.randomUUID(), tenantUuid, docType, tckn, country, firstName, lastName, fatherName, motherName, dob, phone, email, vip],
+        [crypto.randomUUID(), tenantUuid, docType, tckn, country, firstName, lastName, fatherName, motherName, dob, gender, phone, email, vip],
       );
       return ins.rows[0]!;
     });
@@ -1465,6 +1476,7 @@ export class ReservationLifecycleRepository {
       readonly tcknOrPassport?: string | undefined;
       readonly citizenshipCountry?: string | undefined;
       readonly birthDate?: string | undefined;
+      readonly gender?: string | undefined;
       readonly fatherName?: string | undefined;
       readonly motherName?: string | undefined;
       readonly overrideDirtyCheckIn?: boolean | undefined;
@@ -1493,6 +1505,8 @@ export class ReservationLifecycleRepository {
         citizenship_country: string;
         tckn_or_passport: string | null;
         birth_date: string | null;
+        gender: string | null;
+        identity_doc_type: string;
         father_name: string | null;
         mother_name: string | null;
       }>(
@@ -1507,6 +1521,8 @@ export class ReservationLifecycleRepository {
                 TRIM(p.citizenship_country) AS citizenship_country,
                 p.tckn_or_passport,
                 TO_CHAR(p.birth_date, 'YYYY-MM-DD') AS birth_date,
+                p.gender,
+                p.identity_doc_type,
                 p.father_name,
                 p.mother_name
          FROM public.reservation_master r
@@ -1521,6 +1537,12 @@ export class ReservationLifecycleRepository {
       const businessDate = await getTenantBusinessDateTx(client, tenantUuid);
       const sellerVknId = await ensureDefaultVknIdTx(client, tenantUuid);
 
+      const campusRes = await client.query<{ campus_code: string }>(
+        `SELECT campus_code FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid LIMIT 1`,
+        [tenantUuid],
+      );
+      const campusFacilityFallback = campusRes.rows[0]?.campus_code?.trim() || '';
+
       if (nextStatus === 'CHECKED_IN') {
         if (!cur.assigned_unit_id) {
           throw new Error('UNIT_ASSIGNMENT_REQUIRED_FOR_CHECKIN: Reservation must have an assigned physical unit.');
@@ -1531,11 +1553,15 @@ export class ReservationLifecycleRepository {
           unit_number: string;
           fo_occupancy_status: string;
           hk_condition_status: string;
+          kbs_tesis_kodu: string | null;
+          kbs_authority_type: string | null;
         }>(
-          `SELECT unit_number, fo_occupancy_status, hk_condition_status
-           FROM public.physical_unit
-           WHERE tenant_id = $1::uuid AND unit_id = $2::uuid
-           FOR UPDATE`,
+          `SELECT u.unit_number, u.fo_occupancy_status, u.hk_condition_status,
+                  b.kbs_tesis_kodu, b.kbs_authority_type
+           FROM public.physical_unit u
+           LEFT JOIN public.campus_building_block b ON b.block_id = u.block_id
+           WHERE u.tenant_id = $1::uuid AND u.unit_id = $2::uuid
+           FOR UPDATE OF u`,
           [tenantUuid, cur.assigned_unit_id],
         );
         const unit = unitRes.rows[0];
@@ -1549,23 +1575,25 @@ export class ReservationLifecycleRepository {
           );
         }
 
-        // 2. Update profile with any supplied KBS 1774 fields & validate completeness
+        // 2. Update profile with any supplied KBS 1774 fields & validate completeness via KbsNotificationPayloadSchema
         const effectiveId = opts?.tcknOrPassport?.trim() || cur.tckn_or_passport?.trim() || '';
         const effectiveCountry = (opts?.citizenshipCountry?.trim().toUpperCase().slice(0, 2) || cur.citizenship_country || '').trim();
         const effectiveBirthDate =
           (opts?.birthDate && /^\d{4}-\d{2}-\d{2}$/.test(opts.birthDate.trim()) ? opts.birthDate.trim() : null) ||
           cur.birth_date;
+        const effectiveGender = normalizeKbsGender(opts?.gender) ?? normalizeKbsGender(cur.gender);
         const effectiveFather = opts?.fatherName?.trim() || cur.father_name || null;
         const effectiveMother = opts?.motherName?.trim() || cur.mother_name || null;
 
-        if (opts?.tcknOrPassport || opts?.citizenshipCountry || opts?.birthDate || opts?.fatherName || opts?.motherName) {
+        if (opts?.tcknOrPassport || opts?.citizenshipCountry || opts?.birthDate || opts?.fatherName || opts?.motherName || opts?.gender) {
           await client.query(
             `UPDATE public.golden_profile
              SET tckn_or_passport = COALESCE($3, tckn_or_passport),
                  citizenship_country = COALESCE($4, citizenship_country),
                  birth_date = COALESCE($5::date, birth_date),
                  father_name = COALESCE($6, father_name),
-                 mother_name = COALESCE($7, mother_name)
+                 mother_name = COALESCE($7, mother_name),
+                 gender = COALESCE($8, gender)
              WHERE tenant_id = $1::uuid AND profile_id = $2::uuid`,
             [
               tenantUuid,
@@ -1575,20 +1603,61 @@ export class ReservationLifecycleRepository {
               effectiveBirthDate,
               effectiveFather,
               effectiveMother,
+              effectiveGender,
             ],
           );
         }
 
+        const effectiveNationalityIso3 = normalizeIsoCountryToIso3(effectiveCountry);
+        const effectiveFacilityCode = unit.kbs_tesis_kodu?.trim() || campusFacilityFallback;
+        const effectiveDocType =
+          effectiveNationalityIso3 === 'TUR' && /^[1-9]\d{10}$/.test(effectiveId)
+            ? 'TC_KIMLIK_KARTI'
+            : 'YABANCI_PASAPORT';
+        const inferredJurisdiction =
+          opts?.kbsJurisdiction ??
+          (String(unit.kbs_authority_type ?? '').toUpperCase().includes('JANDARMA') ? 'JANDARMA' : 'EGM_POLIS');
+
         const missingKbsFields: string[] = [];
         if (!cur.first_name?.trim()) missingKbsFields.push('first_name');
         if (!cur.last_name?.trim()) missingKbsFields.push('last_name');
-        if (!effectiveCountry) missingKbsFields.push('citizenship_country');
+        if (!effectiveNationalityIso3) missingKbsFields.push('citizenship_country');
         if (!effectiveId) missingKbsFields.push('tckn_or_passport');
         if (!effectiveBirthDate) missingKbsFields.push('birth_date');
+        if (!effectiveGender) missingKbsFields.push('gender');
+        if (!effectiveFacilityCode) missingKbsFields.push('facility_code');
         if (missingKbsFields.length > 0) {
-          throw new Error(
+          throw new KbsIncompleteIdentityError([
             `KBS_1774_REQUIRED_FIELDS_MISSING: Missing mandatory KBS 1774 fields: ${missingKbsFields.join(', ')}`,
-          );
+          ]);
+        }
+
+        const kbsGirisCheck = KbsNotificationPayloadSchema.safeParse({
+          eventType: 'GIRIS',
+          identityNumber: effectiveId,
+          documentType: effectiveDocType,
+          firstName: cur.first_name.trim(),
+          lastName: cur.last_name.trim(),
+          birthDate: effectiveBirthDate,
+          nationalityIso3: effectiveNationalityIso3,
+          gender: effectiveGender,
+          roomNumber: unit.unit_number,
+          eventTimestampIso: new Date().toISOString(),
+          facilityCode: effectiveFacilityCode,
+          jurisdiction: inferredJurisdiction,
+          reservationId,
+          pnrCode: cur.pnr_code,
+          ...(effectiveFather ? { fatherName: effectiveFather } : {}),
+          ...(effectiveMother ? { motherName: effectiveMother } : {}),
+          arrivalDate: cur.arrival_date,
+          departureDate: cur.departure_date,
+          businessDate,
+        });
+        if (!kbsGirisCheck.success) {
+          throw new KbsIncompleteIdentityError([
+            'KBS_1774_REQUIRED_FIELDS_MISSING',
+            ...kbsGirisCheck.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
+          ]);
         }
 
         // 3. Ensure W1 folio & primary occupant row exist
@@ -1614,8 +1683,8 @@ export class ReservationLifecycleRepository {
           ],
         );
 
-        // 4. Enqueue real PENDING KBS_EGM / KBS_JANDARMA row in public.integration_transactional_outbox
-        const kbsTarget = opts?.kbsJurisdiction === 'JANDARMA' ? 'KBS_JANDARMA' : 'KBS_EGM';
+        // 4. Enqueue canonical KbsNotificationPayloadSchema row in public.integration_transactional_outbox
+        const kbsTarget = inferredJurisdiction === 'JANDARMA' ? 'KBS_JANDARMA' : 'KBS_EGM';
         await client.query(
           `INSERT INTO public.integration_transactional_outbox (
              outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
@@ -1631,14 +1700,9 @@ export class ReservationLifecycleRepository {
             kbsTarget,
             `KBS-GIRIS-${reservationId}`,
             JSON.stringify({
-              eventType: 'KBS_GIRIS',
-              reservationId,
-              pnrCode: cur.pnr_code,
+              ...kbsGirisCheck.data,
               unitId: cur.assigned_unit_id,
               unitNumber: unit.unit_number,
-              businessDate,
-              arrivalDate: cur.arrival_date,
-              departureDate: cur.departure_date,
               occupant: {
                 profileId: cur.primary_profile_id,
                 firstName: cur.first_name,
@@ -1646,6 +1710,7 @@ export class ReservationLifecycleRepository {
                 citizenshipCountry: effectiveCountry,
                 tcknOrPassport: effectiveId,
                 birthDate: effectiveBirthDate,
+                gender: effectiveGender,
                 fatherName: effectiveFather,
                 motherName: effectiveMother,
               },
@@ -1822,6 +1887,65 @@ export class ReservationLifecycleRepository {
           [tenantUuid, reservationId],
         );
 
+        const coUnitRes = cur.assigned_unit_id
+          ? await client.query<{
+              unit_number: string;
+              kbs_tesis_kodu: string | null;
+              kbs_authority_type: string | null;
+            }>(
+              `SELECT u.unit_number, b.kbs_tesis_kodu, b.kbs_authority_type
+               FROM public.physical_unit u
+               LEFT JOIN public.campus_building_block b ON b.block_id = u.block_id
+               WHERE u.tenant_id = $1::uuid AND u.unit_id = $2::uuid
+               LIMIT 1`,
+              [tenantUuid, cur.assigned_unit_id],
+            )
+          : { rows: [] };
+        const coUnit = coUnitRes.rows[0];
+        const coFacilityCode = coUnit?.kbs_tesis_kodu?.trim() || campusFacilityFallback;
+        const coIdentity = (opts?.tcknOrPassport?.trim() || cur.tckn_or_passport?.trim() || '').trim();
+        const coCountry = (opts?.citizenshipCountry?.trim() || cur.citizenship_country || '').trim();
+        const coNatIso3 = normalizeIsoCountryToIso3(coCountry);
+        const coGender = normalizeKbsGender(opts?.gender) ?? normalizeKbsGender(cur.gender);
+        const coBirthDate =
+          (opts?.birthDate && /^\d{4}-\d{2}-\d{2}$/.test(opts.birthDate.trim()) ? opts.birthDate.trim() : null) ||
+          cur.birth_date;
+        const coDocType =
+          coNatIso3 === 'TUR' && /^[1-9]\d{10}$/.test(coIdentity)
+            ? 'TC_KIMLIK_KARTI'
+            : 'YABANCI_PASAPORT';
+        const coJurisdiction =
+          opts?.kbsJurisdiction ??
+          (String(coUnit?.kbs_authority_type ?? '').toUpperCase().includes('JANDARMA')
+            ? 'JANDARMA'
+            : 'EGM_POLIS');
+
+        const kbsCikisCheck = KbsNotificationPayloadSchema.safeParse({
+          eventType: 'CIKIS',
+          identityNumber: coIdentity,
+          documentType: coDocType,
+          firstName: cur.first_name.trim(),
+          lastName: cur.last_name.trim(),
+          birthDate: coBirthDate ?? '',
+          nationalityIso3: coNatIso3 ?? '',
+          gender: coGender ?? '',
+          roomNumber: coUnit?.unit_number?.trim() || '',
+          eventTimestampIso: new Date().toISOString(),
+          facilityCode: coFacilityCode,
+          jurisdiction: coJurisdiction,
+          reservationId,
+          pnrCode: cur.pnr_code,
+          arrivalDate: cur.arrival_date,
+          departureDate: cur.departure_date,
+          businessDate,
+        });
+        if (!kbsCikisCheck.success) {
+          throw new KbsIncompleteIdentityError([
+            'KBS_1774_REQUIRED_FIELDS_MISSING',
+            ...kbsCikisCheck.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
+          ]);
+        }
+
         await client.query(
           `INSERT INTO public.integration_transactional_outbox (
              outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
@@ -1836,12 +1960,10 @@ export class ReservationLifecycleRepository {
             sellerVknId,
             `KBS-CIKIS-${reservationId}`,
             JSON.stringify({
-              eventType: 'KBS_CIKIS',
-              reservationId,
-              pnrCode: cur.pnr_code,
+              ...kbsCikisCheck.data,
               unitId: cur.assigned_unit_id,
-              businessDate,
-              checkedOutAt: new Date().toISOString(),
+              unitNumber: kbsCikisCheck.data.roomNumber,
+              checkedOutAt: kbsCikisCheck.data.eventTimestampIso,
             }),
           ],
         );

@@ -679,7 +679,10 @@ export interface TransactionalOutboxWorkerOptions {
   readonly defaultMaxAttempts?: number | undefined;
 }
 
+const UUID_V_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function toOutboxUuid(namespace: string, rawId: string): string {
+  if (UUID_V_REGEX.test(rawId)) return rawId.toLowerCase();
   return toDeterministicUuid(namespace, rawId);
 }
 
@@ -827,8 +830,10 @@ export class TransactionalOutboxWorker {
   }
 
   /**
-   * Processes pending or retry-scheduled envelopes from PostgreSQL (`FOR UPDATE SKIP LOCKED`)
-   * when a `SqlQueryDriver` is attached, falling back to in-memory processing otherwise.
+   * Processes pending or retry-scheduled envelopes from PostgreSQL using **Two-Phase Outbox Locking**
+   * (`FOR UPDATE SKIP LOCKED` -> mark `IN_FLIGHT` + `locked_at = NOW()` -> commit -> execute handler
+   * outside any DB lock -> short update TX setting final status & `locked_at = NULL`).
+   * Falls back to in-memory processing when no `SqlQueryDriver` is attached.
    */
   public async processBatchAsync(
     handler: (env: OutboxEnvelope) => Promise<{ ok: boolean; error?: string }>,
@@ -851,91 +856,161 @@ export class TransactionalOutboxWorker {
     const dlqIds: string[] = [];
     let processedCount = 0;
 
-    const tenantFilter = options.tenantId
-      ? toOutboxUuid('tenant', options.tenantId)
-      : '00000000-0000-0000-0000-000000000000';
-    const hasTenantFilter = Boolean(options.tenantId);
+    let tenantUuids: string[];
+    if (options.tenantId) {
+      tenantUuids = [toOutboxUuid('tenant', options.tenantId)];
+    } else {
+      const tenantRes = await this.driver.query<{ tenant_id: string }>(
+        `SELECT tenant_id::text FROM public.resort_tenant_campus ORDER BY created_at ASC`,
+      );
+      tenantUuids = tenantRes.rows.map((r) => r.tenant_id).filter(Boolean);
+    }
+
+    if (tenantUuids.length === 0) {
+      return { processedCount, publishedIds, retriedIds, dlqIds };
+    }
+
     const dueIso = new Date(currentMs).toISOString();
     const limit = Math.max(1, Math.trunc(options.limit ?? 100));
 
-    await this.driver.withTenantTransaction(tenantFilter, async (client) => {
-      const selected = await client.query<OutboxDbRow>(
-        `SELECT outbox_id::text, tenant_id::text, target_system, idempotency_key,
-                payload_jsonb, delivery_status, retry_count, next_retry_at, last_error_detail
-         FROM public.integration_transactional_outbox
-         WHERE ($1::boolean = FALSE OR tenant_id = $2::uuid)
-           AND delivery_status IN ('PENDING', 'RETRY_SCHEDULED')
-           AND next_retry_at <= $3::timestamptz
-         ORDER BY created_at ASC, outbox_id ASC
-         LIMIT $4
-         FOR UPDATE SKIP LOCKED`,
-        [hasTenantFilter, tenantFilter, dueIso, limit],
-      );
+    interface ClaimedWorkerRow {
+      readonly dbOutboxId: string;
+      readonly tenantUuid: string;
+      readonly env: OutboxEnvelope;
+    }
+    const claimed: ClaimedWorkerRow[] = [];
+    let remainingBudget = limit;
 
-      for (const row of selected.rows) {
-        processedCount += 1;
-        const memoryMatch = this.envelopes.get(row.idempotency_key);
-        const maxAttempts =
-          memoryMatch?.maxAttempts ?? options.maxAttempts ?? this.defaultMaxAttempts;
-        const env: OutboxEnvelope = memoryMatch ?? {
-          outboxId: row.idempotency_key,
-          tenantId: options.tenantId ?? row.tenant_id,
-          topic: row.target_system as OutboxTopic,
-          payload: (row.payload_jsonb ?? {}) as Record<string, unknown>,
-          status: row.delivery_status as TransactionalOutboxStatus,
-          attemptCount: Number(row.retry_count ?? 0),
-          maxAttempts,
-          nextAttemptAtMs: new Date(row.next_retry_at).getTime(),
-          lastError: row.last_error_detail ?? undefined,
-        };
+    // Phase 1: Short TX per tenant — claim via SKIP LOCKED and transition to IN_FLIGHT + locked_at
+    for (const tenantUuid of tenantUuids) {
+      if (remainingBudget <= 0) break;
+      const tenantClaimed = await this.driver.withTenantTransaction(tenantUuid, async (client) => {
+        const selected = await client.query<OutboxDbRow>(
+          `SELECT outbox_id::text, tenant_id::text, target_system, idempotency_key,
+                  payload_jsonb, delivery_status, retry_count, next_retry_at, last_error_detail
+           FROM public.integration_transactional_outbox
+           WHERE tenant_id = $1::uuid
+             AND (
+               (delivery_status IN ('PENDING', 'RETRY_SCHEDULED') AND next_retry_at <= $2::timestamptz)
+               OR (delivery_status = 'IN_FLIGHT' AND locked_at IS NOT NULL AND locked_at < NOW() - INTERVAL '5 minutes')
+             )
+           ORDER BY created_at ASC, outbox_id ASC
+           LIMIT $3
+           FOR UPDATE SKIP LOCKED`,
+          [tenantUuid, dueIso, remainingBudget],
+        );
 
-        let result: { ok: boolean; error?: string };
-        try {
-          result = await handler(env);
-        } catch (err) {
-          result = {
-            ok: false,
-            error: err instanceof Error ? err.message : String(err),
-          };
-        }
+        if (selected.rows.length === 0) return [] as ClaimedWorkerRow[];
 
-        if (result.ok) {
-          env.status = 'PUBLISHED';
-          env.publishedAtIso = new Date(currentMs).toISOString();
-          env.lastError = undefined;
-          publishedIds.push(env.outboxId);
-        } else {
-          env.attemptCount += 1;
-          env.lastError = result.error ?? 'Unknown failure';
-          if (env.attemptCount >= maxAttempts) {
-            env.status = 'DEAD_LETTER_QUEUE';
-            dlqIds.push(env.outboxId);
-          } else {
-            env.status = 'RETRY_SCHEDULED';
-            env.nextAttemptAtMs = currentMs + this.computeBackoffDelayMs(env.attemptCount);
-            retriedIds.push(env.outboxId);
-          }
-        }
-
-        this.envelopes.set(env.outboxId, env);
-
+        const outboxIds = selected.rows.map((r) => r.outbox_id);
         await client.query(
           `UPDATE public.integration_transactional_outbox
-           SET delivery_status = $2,
-               retry_count = $3,
-               next_retry_at = $4::timestamptz,
-               last_error_detail = $5
-           WHERE outbox_id = $1::uuid`,
-          [
-            row.outbox_id,
-            env.status.slice(0, 24),
-            env.attemptCount,
-            new Date(env.nextAttemptAtMs).toISOString(),
-            env.lastError ?? null,
-          ],
+           SET delivery_status = 'IN_FLIGHT',
+               locked_at = NOW()
+           WHERE tenant_id = $1::uuid
+             AND outbox_id = ANY($2::uuid[])`,
+          [tenantUuid, outboxIds],
         );
+
+        return selected.rows.map((row) => {
+          const memoryMatch = this.envelopes.get(row.idempotency_key);
+          const maxAttempts =
+            memoryMatch?.maxAttempts ?? options.maxAttempts ?? this.defaultMaxAttempts;
+          const env: OutboxEnvelope = memoryMatch ?? {
+            outboxId: row.idempotency_key,
+            tenantId: options.tenantId ?? row.tenant_id,
+            topic: row.target_system as OutboxTopic,
+            payload: (row.payload_jsonb ?? {}) as Record<string, unknown>,
+            status: row.delivery_status as TransactionalOutboxStatus,
+            attemptCount: Number(row.retry_count ?? 0),
+            maxAttempts,
+            nextAttemptAtMs: new Date(row.next_retry_at).getTime(),
+            lastError: row.last_error_detail ?? undefined,
+          };
+          return { dbOutboxId: row.outbox_id, tenantUuid, env };
+        });
+      });
+
+      remainingBudget -= tenantClaimed.length;
+      claimed.push(...tenantClaimed);
+    }
+
+    if (claimed.length === 0) {
+      return { processedCount: 0, publishedIds, retriedIds, dlqIds };
+    }
+
+    // Phase 2: ZERO DB connections / row locks held while invoking external handler
+    interface FinalizedWorkerRow {
+      readonly dbOutboxId: string;
+      readonly tenantUuid: string;
+      readonly env: OutboxEnvelope;
+    }
+    const finalized: FinalizedWorkerRow[] = [];
+    for (const entry of claimed) {
+      processedCount += 1;
+      const env = entry.env;
+      let result: { ok: boolean; error?: string };
+      try {
+        result = await handler(env);
+      } catch (err) {
+        result = {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
       }
-    });
+
+      if (result.ok) {
+        env.status = 'PUBLISHED';
+        env.publishedAtIso = new Date(currentMs).toISOString();
+        env.lastError = undefined;
+        publishedIds.push(env.outboxId);
+      } else {
+        env.attemptCount += 1;
+        env.lastError = result.error ?? 'Unknown failure';
+        if (env.attemptCount >= env.maxAttempts) {
+          env.status = 'DEAD_LETTER_QUEUE';
+          dlqIds.push(env.outboxId);
+        } else {
+          env.status = 'RETRY_SCHEDULED';
+          env.nextAttemptAtMs = currentMs + this.computeBackoffDelayMs(env.attemptCount);
+          retriedIds.push(env.outboxId);
+        }
+      }
+      this.envelopes.set(env.outboxId, env);
+      finalized.push({ dbOutboxId: entry.dbOutboxId, tenantUuid: entry.tenantUuid, env });
+    }
+
+    // Phase 3: Short TX per tenant — persist final status & clear locked_at = NULL
+    const byTenant = new Map<string, FinalizedWorkerRow[]>();
+    for (const fin of finalized) {
+      const list = byTenant.get(fin.tenantUuid) ?? [];
+      list.push(fin);
+      byTenant.set(fin.tenantUuid, list);
+    }
+
+    for (const [tUuid, rows] of byTenant.entries()) {
+      await this.driver.withTenantTransaction(tUuid, async (client) => {
+        for (const r of rows) {
+          await client.query(
+            `UPDATE public.integration_transactional_outbox
+             SET delivery_status = $2,
+                 retry_count = $3,
+                 next_retry_at = $4::timestamptz,
+                 last_error_detail = $5,
+                 locked_at = NULL
+             WHERE tenant_id = $6::uuid AND outbox_id = $1::uuid`,
+            [
+              r.dbOutboxId,
+              r.env.status.slice(0, 24),
+              r.env.attemptCount,
+              new Date(r.env.nextAttemptAtMs).toISOString(),
+              r.env.lastError ?? null,
+              tUuid,
+            ],
+          );
+        }
+      });
+    }
 
     return { processedCount, publishedIds, retriedIds, dlqIds };
   }
@@ -1023,33 +1098,46 @@ export class TransactionalOutboxWorker {
       return this.getDeadLetterQueue();
     }
     await this.flushPendingDbWrites();
-    const tenantFilter = tenantId
-      ? toOutboxUuid('tenant', tenantId)
-      : '00000000-0000-0000-0000-000000000000';
-    const hasTenant = Boolean(tenantId);
 
-    return this.driver.withTenantTransaction(tenantFilter, async (client) => {
-      const res = await client.query<OutboxDbRow>(
-        `SELECT outbox_id::text, tenant_id::text, target_system, idempotency_key,
-                payload_jsonb, delivery_status, retry_count, next_retry_at, last_error_detail
-         FROM public.integration_transactional_outbox
-         WHERE ($1::boolean = FALSE OR tenant_id = $2::uuid)
-           AND delivery_status = 'DEAD_LETTER_QUEUE'
-         ORDER BY created_at ASC`,
-        [hasTenant, tenantFilter],
+    let tenantUuids: string[];
+    if (tenantId) {
+      tenantUuids = [toOutboxUuid('tenant', tenantId)];
+    } else {
+      const tenantRes = await this.driver.query<{ tenant_id: string }>(
+        `SELECT tenant_id::text FROM public.resort_tenant_campus ORDER BY created_at ASC`,
       );
-      return res.rows.map((r) => ({
-        outboxId: r.idempotency_key,
-        tenantId: tenantId ?? r.tenant_id,
-        topic: r.target_system as OutboxTopic,
-        payload: (r.payload_jsonb ?? {}) as Record<string, unknown>,
-        status: r.delivery_status as TransactionalOutboxStatus,
-        attemptCount: Number(r.retry_count ?? 0),
-        maxAttempts: this.envelopes.get(r.idempotency_key)?.maxAttempts ?? this.defaultMaxAttempts,
-        nextAttemptAtMs: new Date(r.next_retry_at).getTime(),
-        lastError: r.last_error_detail ?? undefined,
-      }));
-    });
+      tenantUuids = tenantRes.rows.map((r) => r.tenant_id).filter(Boolean);
+    }
+
+    const collected: OutboxEnvelope[] = [];
+    for (const tUuid of tenantUuids) {
+      const rows = await this.driver.withTenantTransaction(tUuid, async (client) => {
+        const res = await client.query<OutboxDbRow>(
+          `SELECT outbox_id::text, tenant_id::text, target_system, idempotency_key,
+                  payload_jsonb, delivery_status, retry_count, next_retry_at, last_error_detail
+           FROM public.integration_transactional_outbox
+           WHERE tenant_id = $1::uuid
+             AND delivery_status IN ('DEAD_LETTER_QUEUE', 'DEAD_LETTER')
+           ORDER BY created_at ASC`,
+          [tUuid],
+        );
+        return res.rows;
+      });
+      for (const r of rows) {
+        collected.push({
+          outboxId: r.idempotency_key,
+          tenantId: tenantId ?? r.tenant_id,
+          topic: r.target_system as OutboxTopic,
+          payload: (r.payload_jsonb ?? {}) as Record<string, unknown>,
+          status: r.delivery_status as TransactionalOutboxStatus,
+          attemptCount: Number(r.retry_count ?? 0),
+          maxAttempts: this.envelopes.get(r.idempotency_key)?.maxAttempts ?? this.defaultMaxAttempts,
+          nextAttemptAtMs: new Date(r.next_retry_at).getTime(),
+          lastError: r.last_error_detail ?? undefined,
+        });
+      }
+    }
+    return collected;
   }
 
   /**

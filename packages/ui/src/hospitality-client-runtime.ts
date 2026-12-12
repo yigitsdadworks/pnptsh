@@ -589,11 +589,13 @@ export function getHospitalityInteractiveClientScript(
     openModal({
       title: 'Room ' + roomNumber + ' — Reservation & Front Desk Actions',
       subtitle: 'Stay Status: ' + foStatus + ' · Housekeeping: ' + hkStatus,
-      bodyHtml: bodyHtml + '<div class="field-row" style="margin-top:8px"><label for="room-modal-tckn">TCKN / Passport (KBS Required)</label><input id="room-modal-tckn" data-modal-field="tcknOrPassport" type="text" placeholder="11-digit TCKN or Passport No" required /></div>',
+      bodyHtml: bodyHtml + '<div class="field-row" style="margin-top:8px"><label for="room-modal-tckn">TCKN / Passport (KBS Required)</label><input id="room-modal-tckn" data-modal-field="tcknOrPassport" type="text" placeholder="11-digit TCKN or Passport No" required /></div><div class="field-row" style="margin-top:8px"><label for="room-modal-gender">Gender (KBS Law 1774) *</label><select id="room-modal-gender" data-modal-field="gender" required><option value="">Select gender...</option><option value="M">M — Male</option><option value="F">F — Female</option></select></div>',
       primaryLabel: 'Complete Check-In & Issue Key',
       onConfirm: function(modalCard) {
         var tcknInput = modalCard && modalCard.querySelector('[data-modal-field="tcknOrPassport"]');
         var tcknVal = tcknInput && tcknInput.value ? String(tcknInput.value).trim() : '';
+        var genderInput = modalCard && modalCard.querySelector('[data-modal-field="gender"]');
+        var genderVal = genderInput && genderInput.value ? String(genderInput.value).trim() : '';
         if (!reservationId) {
           toast('Reservation Required', 'No reservation ID is bound to Room ' + unitCode + '.', 'error');
           return;
@@ -602,13 +604,18 @@ export function getHospitalityInteractiveClientScript(
           toast('KBS Identity Required', 'TCKN or Passport number is mandatory for front-desk check-in.', 'error');
           return;
         }
+        if (!genderVal) {
+          toast('KBS Identity Required', 'Guest gender (M/F) is mandatory for KBS Law 1774 check-in.', 'error');
+          return;
+        }
         postJson('/api/core-pms/reservations/' + encodeURIComponent(reservationId) + '/status', {
           status: 'CHECKED_IN',
           targetStatus: 'CHECKED_IN',
           reservationId: reservationId,
           roomNumber: unitCode,
           guestName: guestName,
-          tcknOrPassport: tcknVal
+          tcknOrPassport: tcknVal,
+          gender: genderVal
         }).then(function(res) {
           var rData = (res && res.data) || {};
           if (!res || !res.ok || rData.ok === false) {
@@ -888,6 +895,14 @@ export function getHospitalityInteractiveClientScript(
       '      <input type="date" name="birthDate" id="panoptesh-walkin-dob" data-testid="walk-in-dob-input" required />',
       '    </div>',
       '    <div class="panoptesh-modal-field">',
+      '      <label>Gender (KBS 1774) *</label>',
+      '      <select name="gender" id="panoptesh-walkin-gender" data-testid="walk-in-gender-select" required>',
+      '        <option value="">Select gender...</option>',
+      '        <option value="M">M — Male</option>',
+      '        <option value="F">F — Female</option>',
+      '      </select>',
+      '    </div>',
+      '    <div class="panoptesh-modal-field">',
       '      <label>Citizenship</label>',
       '      <select name="citizenshipCountry" id="panoptesh-walkin-country" data-testid="walk-in-country-select">',
       '        <option value="TR" selected>TR — Turkey</option>',
@@ -983,6 +998,7 @@ export function getHospitalityInteractiveClientScript(
         var guestName = String(((modalCard.querySelector('#panoptesh-walkin-name') || {}).value || '')).trim();
         var tcknOrPassport = String(((modalCard.querySelector('#panoptesh-walkin-tckn') || {}).value || '')).trim();
         var birthDate = String(((modalCard.querySelector('#panoptesh-walkin-dob') || {}).value || '')).trim();
+        var gender = String(((modalCard.querySelector('#panoptesh-walkin-gender') || {}).value || '')).trim();
         var citizenshipCountry = String(((modalCard.querySelector('#panoptesh-walkin-country') || {}).value || 'TR')).trim();
         var unitId = String(((modalCard.querySelector('#panoptesh-walkin-unit') || {}).value || '')).trim();
         var departureDate = String(((modalCard.querySelector('#panoptesh-walkin-departure') || {}).value || '')).trim();
@@ -994,8 +1010,8 @@ export function getHospitalityInteractiveClientScript(
           toast('Guest Name Required', 'Enter the Walk-In guest full name.', 'error');
           return;
         }
-        if (!tcknOrPassport || !birthDate) {
-          toast('KBS 1774 Identity Required', 'Both TCKN/Passport and Date of Birth are mandatory for Walk-In check-in.', 'error');
+        if (!tcknOrPassport || !birthDate || !gender) {
+          toast('KBS 1774 Identity Required', 'TCKN/Passport, Date of Birth, and Gender are mandatory for Walk-In check-in.', 'error');
           return;
         }
         if (!unitId) {
@@ -1007,6 +1023,7 @@ export function getHospitalityInteractiveClientScript(
           guestName: guestName,
           tcknOrPassport: tcknOrPassport,
           birthDate: birthDate,
+          gender: gender,
           citizenshipCountry: citizenshipCountry,
           unitId: unitId,
           departureDate: departureDate,

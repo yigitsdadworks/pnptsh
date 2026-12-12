@@ -13,6 +13,10 @@ import {
   validateStructuralExportPayload,
   HousekeepingConditionStatus,
   CANONICAL_DEPARTMENT_DIRECTORY,
+  KbsIncompleteIdentityError,
+  KbsNotificationPayloadSchema,
+  normalizeIsoCountryToIso3,
+  normalizeKbsGender,
 } from '@panoptesh/contracts';
 import {
   LockOffDagSolver,
@@ -857,7 +861,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const reservationId = (input['reservationId'] as string) ?? '';
       const roomNumber = (input['roomNumber'] as string) ?? (input['unitId'] as string) ?? '';
       const jurisdiction = (input['jurisdiction'] as 'JANDARMA' | 'EGM_POLIS') ?? 'JANDARMA';
-      const facilityCode = (input['facilityCode'] as string) ?? '14008921';
+      let facilityCode = typeof input['facilityCode'] === 'string' ? input['facilityCode'].trim() : '';
       const tenantId = resolveTenantId(ctx, input);
       const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       const pgTenantUuid = uuidRe.test(tenantId) ? tenantId.toLowerCase() : toDeterministicUuid('tenant', tenantId);
@@ -871,21 +875,38 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         db.physicalUnits.get(cleanRoom) ??
         Array.from(db.physicalUnits.values()).find((u) => u.unitNumber === roomNumber || u.unitNumber === cleanRoom);
 
-      // Read real PostgreSQL physical_unit & reservation_master state (never default to VACANT/INSPECTED)
+      // Read real PostgreSQL physical_unit & reservation_master + golden_profile state
       let pgUnit: {
         unit_id: string;
         unit_number: string;
         fo_occupancy_status: string;
         hk_condition_status: string;
+        kbs_tesis_kodu: string | null;
       } | null = null;
       let pgRes: {
         reservation_id: string;
         pnr_code: string;
         reservation_status: string;
         assigned_unit_id: string | null;
+        primary_profile_id: string;
+        arrival_date: string;
+        departure_date: string;
+        profile_first_name: string | null;
+        profile_last_name: string | null;
+        profile_citizenship: string | null;
+        profile_tckn_or_passport: string | null;
+        profile_birth_date: string | null;
+        profile_gender: string | null;
       } | null = null;
+      let pgCampusCode = '';
 
       await getSharedPostgresPoolDriver().withTenantTransaction(pgTenantUuid, async (client) => {
+        const campusQ = await client.query<{ campus_code: string }>(
+          `SELECT campus_code FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid LIMIT 1`,
+          [pgTenantUuid],
+        );
+        pgCampusCode = campusQ.rows[0]?.campus_code?.trim() ?? '';
+
         if (roomNumber.trim()) {
           const uRes = uuidRe.test(roomNumber.trim())
             ? await client.query<{
@@ -893,10 +914,12 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
                 unit_number: string;
                 fo_occupancy_status: string;
                 hk_condition_status: string;
+                kbs_tesis_kodu: string | null;
               }>(
-                `SELECT unit_id, unit_number, fo_occupancy_status, hk_condition_status
-                 FROM public.physical_unit
-                 WHERE tenant_id = $1::uuid AND unit_id = $2::uuid
+                `SELECT u.unit_id, u.unit_number, u.fo_occupancy_status, u.hk_condition_status, b.kbs_tesis_kodu
+                 FROM public.physical_unit u
+                 LEFT JOIN public.campus_building_block b ON b.block_id = u.block_id
+                 WHERE u.tenant_id = $1::uuid AND u.unit_id = $2::uuid
                  LIMIT 1`,
                 [pgTenantUuid, roomNumber.trim()],
               )
@@ -905,10 +928,12 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
                 unit_number: string;
                 fo_occupancy_status: string;
                 hk_condition_status: string;
+                kbs_tesis_kodu: string | null;
               }>(
-                `SELECT unit_id, unit_number, fo_occupancy_status, hk_condition_status
-                 FROM public.physical_unit
-                 WHERE tenant_id = $1::uuid AND unit_number IN ($2, $3)
+                `SELECT u.unit_id, u.unit_number, u.fo_occupancy_status, u.hk_condition_status, b.kbs_tesis_kodu
+                 FROM public.physical_unit u
+                 LEFT JOIN public.campus_building_block b ON b.block_id = u.block_id
+                 WHERE u.tenant_id = $1::uuid AND u.unit_number IN ($2, $3)
                  LIMIT 1`,
                 [pgTenantUuid, roomNumber.trim(), cleanRoom],
               );
@@ -916,27 +941,37 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         }
         if (reservationId.trim()) {
           const rRes = uuidRe.test(reservationId.trim())
-            ? await client.query<{
-                reservation_id: string;
-                pnr_code: string;
-                reservation_status: string;
-                assigned_unit_id: string | null;
-              }>(
-                `SELECT reservation_id, pnr_code, reservation_status, assigned_unit_id
-                 FROM public.reservation_master
-                 WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
+            ? await client.query<NonNullable<typeof pgRes>>(
+                `SELECT r.reservation_id, r.pnr_code, r.reservation_status, r.assigned_unit_id,
+                        r.primary_profile_id,
+                        TO_CHAR(r.arrival_date, 'YYYY-MM-DD') AS arrival_date,
+                        TO_CHAR(r.departure_date, 'YYYY-MM-DD') AS departure_date,
+                        p.first_name AS profile_first_name,
+                        p.last_name AS profile_last_name,
+                        TRIM(p.citizenship_country) AS profile_citizenship,
+                        p.tckn_or_passport AS profile_tckn_or_passport,
+                        TO_CHAR(p.birth_date, 'YYYY-MM-DD') AS profile_birth_date,
+                        p.gender AS profile_gender
+                 FROM public.reservation_master r
+                 INNER JOIN public.golden_profile p ON p.profile_id = r.primary_profile_id
+                 WHERE r.tenant_id = $1::uuid AND r.reservation_id = $2::uuid
                  LIMIT 1`,
                 [pgTenantUuid, reservationId.trim()],
               )
-            : await client.query<{
-                reservation_id: string;
-                pnr_code: string;
-                reservation_status: string;
-                assigned_unit_id: string | null;
-              }>(
-                `SELECT reservation_id, pnr_code, reservation_status, assigned_unit_id
-                 FROM public.reservation_master
-                 WHERE tenant_id = $1::uuid AND pnr_code = $2
+            : await client.query<NonNullable<typeof pgRes>>(
+                `SELECT r.reservation_id, r.pnr_code, r.reservation_status, r.assigned_unit_id,
+                        r.primary_profile_id,
+                        TO_CHAR(r.arrival_date, 'YYYY-MM-DD') AS arrival_date,
+                        TO_CHAR(r.departure_date, 'YYYY-MM-DD') AS departure_date,
+                        p.first_name AS profile_first_name,
+                        p.last_name AS profile_last_name,
+                        TRIM(p.citizenship_country) AS profile_citizenship,
+                        p.tckn_or_passport AS profile_tckn_or_passport,
+                        TO_CHAR(p.birth_date, 'YYYY-MM-DD') AS profile_birth_date,
+                        p.gender AS profile_gender
+                 FROM public.reservation_master r
+                 INNER JOIN public.golden_profile p ON p.profile_id = r.primary_profile_id
+                 WHERE r.tenant_id = $1::uuid AND r.pnr_code = $2
                  LIMIT 1`,
                 [pgTenantUuid, reservationId.trim()],
               );
@@ -949,13 +984,31 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         unit_number: string;
         fo_occupancy_status: string;
         hk_condition_status: string;
+        kbs_tesis_kodu: string | null;
       } | null;
       const resolvedPgRes = pgRes as {
         reservation_id: string;
         pnr_code: string;
         reservation_status: string;
         assigned_unit_id: string | null;
+        primary_profile_id: string;
+        arrival_date: string;
+        departure_date: string;
+        profile_first_name: string | null;
+        profile_last_name: string | null;
+        profile_citizenship: string | null;
+        profile_tckn_or_passport: string | null;
+        profile_birth_date: string | null;
+        profile_gender: string | null;
       } | null;
+
+      if (!facilityCode) {
+        facilityCode =
+          resolvedPgUnit?.kbs_tesis_kodu?.trim() ||
+          pgCampusCode ||
+          process.env['PANOPTESH_KBS_FACILITY_CODE']?.trim() ||
+          '';
+      }
 
       const resFromState =
         resolvedPgRes?.reservation_status ??
@@ -1049,12 +1102,77 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         throw new Error('VALIDATION_ERROR: tcknOrPassport guest identity document is strictly required for KBS check-in');
       }
 
-      const nationalityCode = String(
-        explicitGuestEntry?.['nationalityCode'] ?? input['nationalityCode'] ?? 'TUR',
-      ).trim().toUpperCase();
+      const rawNat = String(
+        explicitGuestEntry?.['nationalityCode'] ??
+          input['nationalityCode'] ??
+          resolvedPgRes?.profile_citizenship ??
+          '',
+      ).trim();
+      const nationalityCode = normalizeIsoCountryToIso3(rawNat);
+      if (!nationalityCode) {
+        throw new KbsIncompleteIdentityError([
+          'nationalityIso3: Guest nationality ISO code is strictly required for KBS 1774 check-in',
+        ]);
+      }
       if (nationalityCode === 'TUR' && /^\d{11}$/.test(resolvedDocNumber) && !isValidTckn(resolvedDocNumber)) {
         throw new Error(`VALIDATION_ERROR: Invalid Turkish TCKN checksum '${resolvedDocNumber}'`);
       }
+
+      const rawBirthInput = String(
+        explicitGuestEntry?.['birthDate'] ??
+          input['birthDate'] ??
+          resolvedPgRes?.profile_birth_date ??
+          '',
+      ).trim();
+      const normalizedBirthDateStr = /^\d{4}-\d{2}-\d{2}/.test(rawBirthInput)
+        ? rawBirthInput.slice(0, 10)
+        : '';
+      if (!normalizedBirthDateStr || Number.isNaN(Date.parse(normalizedBirthDateStr))) {
+        throw new KbsIncompleteIdentityError([
+          'birthDate: Guest birthDate (YYYY-MM-DD) is strictly required for KBS 1774 check-in',
+        ]);
+      }
+
+      const rawGender = String(
+        explicitGuestEntry?.['gender'] ??
+          input['gender'] ??
+          resolvedPgRes?.profile_gender ??
+          '',
+      ).trim();
+      const normalizedGender = normalizeKbsGender(rawGender);
+      if (!normalizedGender) {
+        throw new KbsIncompleteIdentityError([
+          'gender: Guest gender (M/F) is strictly required for KBS 1774 check-in',
+        ]);
+      }
+
+      const canonicalKbsGiris = KbsNotificationPayloadSchema.parse({
+        eventType: 'GIRIS',
+        identityNumber: resolvedDocNumber,
+        documentType:
+          nationalityCode === 'TUR' && /^[1-9]\d{10}$/.test(resolvedDocNumber)
+            ? 'TC_KIMLIK_KARTI'
+            : 'YABANCI_PASAPORT',
+        firstName,
+        lastName,
+        birthDate: normalizedBirthDateStr,
+        nationalityIso3: nationalityCode,
+        gender: normalizedGender,
+        roomNumber: resolvedPgUnit?.unit_number ?? roomNumber,
+        eventTimestampIso: new Date().toISOString(),
+        facilityCode,
+        jurisdiction,
+        reservationId: resolvedPgRes?.reservation_id ?? reservationId,
+        ...(resolvedPgRes?.pnr_code ? { pnrCode: resolvedPgRes.pnr_code } : {}),
+        ...(typeof input['fatherName'] === 'string' && input['fatherName'].trim()
+          ? { fatherName: input['fatherName'].trim() }
+          : {}),
+        ...(typeof input['motherName'] === 'string' && input['motherName'].trim()
+          ? { motherName: input['motherName'].trim() }
+          : {}),
+        ...(resolvedPgRes?.arrival_date ? { arrivalDate: resolvedPgRes.arrival_date } : {}),
+        ...(resolvedPgRes?.departure_date ? { departureDate: resolvedPgRes.departure_date } : {}),
+      });
 
       const guestList = (Array.isArray(input['guests']) && input['guests'].length > 0)
         ? (input['guests'] as any[])
@@ -1065,8 +1183,9 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
               lastName,
               fatherName: typeof input['fatherName'] === 'string' ? input['fatherName'].trim() : '',
               motherName: typeof input['motherName'] === 'string' ? input['motherName'].trim() : '',
-              birthDate: input['birthDate'] ? new Date(input['birthDate'] as string) : new Date('1988-04-20'),
+              birthDate: new Date(normalizedBirthDateStr),
               nationalityCode,
+              gender: normalizedGender,
             },
           ];
 
@@ -1194,11 +1313,8 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
             kbsTargetSystem,
             kbsIdempotencyKey,
             JSON.stringify({
-              eventType: 'KBS_GIRIS',
-              reservationId: resolvedPgRes?.reservation_id ?? reservationId,
-              roomNumber: resolvedPgUnit?.unit_number ?? roomNumber,
-              jurisdiction,
-              facilityCode,
+              ...canonicalKbsGiris,
+              unitNumber: resolvedPgUnit?.unit_number ?? roomNumber,
               guestFirstName: firstName,
               guestLastName: lastName,
               tcknOrPassport: resolvedDocNumber,

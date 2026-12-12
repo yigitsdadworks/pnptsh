@@ -35,6 +35,7 @@ import {
   FacilityTopologyRepository,
   CorePmsOperationsRepository,
   ServiceTicketRepository,
+  ExternalIntegrationHubRepository,
   toDeterministicUuid,
   type TicketCategoryCode,
   type TicketPriorityCode,
@@ -4114,6 +4115,10 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 supplierTitle,
                 tableCode: candidateChk.tableCode,
                 checkId: candidateChk.checkId,
+                requireSignature: Boolean(
+                  process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM']?.trim() ||
+                    process.env['PANOPTESH_MALI_MUHUR_PKCS11_LIB']?.trim(),
+                ),
                 lines: (candidateItems ?? []).length > 0
                   ? (candidateItems ?? []).map((it, idx) => ({
                       lineId: String(idx + 1),
@@ -4375,6 +4380,12 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         }
 
         const chk = candidateChk;
+        if (parentCheckClosed && pgDriver) {
+          await new ExternalIntegrationHubRepository(pgDriver).dispatchCriticalStatutoryOutboxIfConfigured(
+            tenantId,
+            { targetSystems: ['GIB_EADISYON', 'GIB_EARSIV', 'GIB_EFATURA'] },
+          );
+        }
         if (options?.pgAdapter && pgWriteThrough) {
           await pgWriteThrough.persistTenantSnapshotToPostgresAsync({
             tenantId,

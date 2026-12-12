@@ -166,8 +166,12 @@ import {
   HttpGibSpecialIntegratorClient,
   HttpUetdsAndIysClient,
   KamuSmTsaClient,
+  KbsIncompleteIdentityError,
   submitDualKbsNotification,
   buildFinalCheckoutInvoice,
+  lookupGibTaxpayerInPostgresOrLive,
+  parseAndValidateKbsOutboxPayload,
+  resolveGibIntegratorProfileFromCredential,
   verifyUblTrXadesBesSignature,
   buildUetdsShuttleManifest,
   buildAndSignLaw5651HotspotLog,
@@ -7313,8 +7317,26 @@ export class EdgeHttpRpcGateway {
           operatorPassword: process.env['PANOPTESH_KBS_OPERATOR_PASSWORD']!.trim(),
           fetchImpl: globalThis.fetch,
         });
+        const gibCredMeta = await this.poolDriver.withTenantTransaction(tenantUuid, async (pgClient) => {
+          const credQ = await pgClient.query<{
+            provider_name: string;
+            metadata_jsonb: Record<string, unknown> | null;
+          }>(
+            `SELECT provider_name, COALESCE(metadata_jsonb, '{}'::jsonb) AS metadata_jsonb
+             FROM public.system_integration_credential
+             WHERE tenant_id = $1::uuid AND integration_code IN ('GIB', 'GIB_EFATURA', 'GIB_EARSIV')
+             ORDER BY updated_at DESC LIMIT 1`,
+            [tenantUuid],
+          );
+          return credQ.rows[0] ?? null;
+        });
+        const gibProfile = resolveGibIntegratorProfileFromCredential(
+          process.env['PANOPTESH_GIB_INTEGRATOR_PROFILE']?.trim() || gibCredMeta?.provider_name,
+          gibCredMeta?.metadata_jsonb,
+        );
         const gibClient = new HttpGibSpecialIntegratorClient({
           integratorBaseUrl: process.env['PANOPTESH_GIB_INTEGRATOR_URL']!.trim(),
+          integratorProfile: gibProfile,
           bearerToken: process.env['PANOPTESH_GIB_BEARER_TOKEN']!.trim(),
           fetchImpl: globalThis.fetch,
         });
@@ -7343,6 +7365,8 @@ export class EdgeHttpRpcGateway {
         const results: Array<Record<string, unknown>> = [];
         let overallXadesValid = true;
         let hasKdvk13lIncomplete = false;
+        let hasKbsIncompleteIdentity = false;
+        let hasGibSignatureFailure = false;
 
         const verifyKdvk13lFromPostgres = async (
           item: Record<string, unknown>,
@@ -7471,87 +7495,37 @@ export class EdgeHttpRpcGateway {
                 rawChannel.includes('KBS') ||
                 rawType.includes('KBS')
               ) {
-                const rawJurisdiction = String(
-                  item['jurisdiction'] ?? (env.topic === 'EGM_KBS' ? 'EGM_POLIS' : 'JANDARMA_KBS'),
-                ).toUpperCase();
-                const kbsJurisdiction =
-                  rawJurisdiction.includes('EGM') || rawJurisdiction.includes('POLIS')
-                    ? 'EGM_POLIS'
-                    : 'JANDARMA';
-                const roomNumber =
-                  typeof item['roomNumber'] === 'string' && item['roomNumber'].trim().length > 0
-                    ? item['roomNumber'].trim()
-                    : typeof item['unitId'] === 'string' && item['unitId'].trim().length > 0
-                      ? item['unitId'].trim()
-                      : '';
-                const rawTckn =
-                  typeof item['tckn'] === 'string' && item['tckn'].trim().length === 11
-                    ? item['tckn'].trim()
-                    : undefined;
-                const rawPassport =
-                  typeof item['passportNumber'] === 'string' &&
-                  item['passportNumber'].trim().length >= 6
-                    ? item['passportNumber'].trim()
-                    : undefined;
-                const isForeigner = Boolean(rawPassport && !rawTckn);
-                const tcknOrPassport = isForeigner ? rawPassport : rawTckn;
-                const guestFirstName =
-                  typeof item['guestFirstName'] === 'string' ? item['guestFirstName'].trim() : '';
-                const guestLastName =
-                  typeof item['guestLastName'] === 'string' ? item['guestLastName'].trim() : '';
-                const facilityCode =
-                  (typeof item['facilityCode'] === 'string' ? item['facilityCode'].trim() : '') ||
-                  process.env['PANOPTESH_KBS_FACILITY_CODE']?.trim() ||
-                  '';
-                const stayId = String(item['referenceId'] ?? item['stayId'] ?? '').trim();
-
-                if (
-                  !roomNumber ||
-                  !tcknOrPassport ||
-                  !guestFirstName ||
-                  !guestLastName ||
-                  !facilityCode ||
-                  !stayId
-                ) {
-                  throw new Error(
-                    'OUTBOX_KBS_PAYLOAD_INCOMPLETE: KBS outbox payload requires stayId, roomNumber, facilityCode, tckn/passportNumber, guestFirstName, and guestLastName.',
-                  );
-                }
-
-                const checkInUtc =
-                  typeof item['checkInUtc'] === 'string' && item['checkInUtc'].trim().length > 0
-                    ? new Date(item['checkInUtc'])
-                    : itemDateObj;
-                const rawBirthDateIso =
-                  typeof item['birthDateIso'] === 'string' ? item['birthDateIso'].trim() : '';
-                if (!rawBirthDateIso || Number.isNaN(Date.parse(rawBirthDateIso))) {
-                  throw new Error(
-                    'OUTBOX_KBS_PAYLOAD_INCOMPLETE: KBS outbox payload requires a valid birthDateIso.',
-                  );
-                }
-                const birthDate = new Date(rawBirthDateIso);
+                const validatedKbs = parseAndValidateKbsOutboxPayload(
+                  item,
+                  rawChannel || env.topic,
+                  process.env['PANOPTESH_KBS_FACILITY_CODE']?.trim() || undefined,
+                );
+                const kbsJurisdiction = validatedKbs.jurisdiction ?? (env.topic === 'EGM_KBS' || rawChannel.includes('EGM') ? 'EGM_POLIS' : 'JANDARMA');
+                const kbsEventTs = new Date(validatedKbs.eventTimestampIso);
+                const birthDate = new Date(validatedKbs.birthDate);
+                const stayId = validatedKbs.stayId ?? String(item['referenceId'] ?? item['reservationId'] ?? itemId);
+                const isTurkishCitizen =
+                  validatedKbs.nationalityIso3 === 'TUR' && validatedKbs.documentType === 'TC_KIMLIK_KARTI';
 
                 const kbsRes = await submitDualKbsNotification(
                   {
                     jurisdiction: kbsJurisdiction,
-                    facilityCode,
+                    facilityCode: validatedKbs.facilityCode,
                     stayId,
-                    roomNumber,
-                    operationType: 'GIRIS',
+                    roomNumber: validatedKbs.roomNumber,
+                    operationType: validatedKbs.eventType,
                     guests: [
                       {
-                        tcknOrPassport,
-                        isTurkishCitizen: !isForeigner,
-                        firstName: guestFirstName,
-                        lastName: guestLastName,
+                        tcknOrPassport: validatedKbs.identityNumber,
+                        isTurkishCitizen,
+                        firstName: validatedKbs.firstName,
+                        lastName: validatedKbs.lastName,
                         birthDate,
-                        nationalityCode: isForeigner
-                          ? String(item['nationalityCode'] ?? 'DEU')
-                          : 'TUR',
-                        gender: item['gender'] === 'F' ? 'F' : 'M',
+                        nationalityCode: validatedKbs.nationalityIso3,
+                        gender: validatedKbs.gender,
                       },
                     ],
-                    notificationTimestamp: checkInUtc,
+                    notificationTimestamp: Number.isNaN(kbsEventTs.getTime()) ? itemDateObj : kbsEventTs,
                   },
                   kbsTransmitter,
                 );
@@ -7921,98 +7895,160 @@ export class EdgeHttpRpcGateway {
                 });
                 return { ok: true };
               } else {
-                const sellerVkn =
+                const prebuiltXml =
+                  typeof item['ublTrXml'] === 'string' && item['ublTrXml'].trim().length > 0
+                    ? item['ublTrXml']
+                    : typeof item['xmlPayload'] === 'string' && item['xmlPayload'].trim().length > 0
+                      ? item['xmlPayload']
+                      : '';
+
+                let ublXmlToDispatch: string;
+                let ettnToDispatch: string;
+                let docProfileToDispatch: 'TEMELFATURA' | 'TICARIFATURA' | 'EARSIVFATURA';
+                let sellerVkn =
                   typeof item['sellerVkn'] === 'string' ? item['sellerVkn'].trim() : '';
                 const guestVkn =
                   typeof item['guestVknOrTckn'] === 'string' && item['guestVknOrTckn'].trim()
                     ? item['guestVknOrTckn'].trim()
                     : sellerVkn;
-                const dynamicAmountStr =
-                  typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
-                    ? item['amountTry'].trim()
-                    : typeof item['amountTry'] === 'number'
-                      ? item['amountTry'].toFixed(2)
-                      : '';
-                if (!sellerVkn || !guestVkn || !dynamicAmountStr) {
+
+                if (prebuiltXml) {
+                  ublXmlToDispatch = prebuiltXml;
+                  ettnToDispatch = String(item['ettn'] ?? item['gibEttnUuid'] ?? itemId);
+                  docProfileToDispatch =
+                    item['documentProfile'] === 'TICARIFATURA'
+                      ? 'TICARIFATURA'
+                      : item['documentProfile'] === 'TEMELFATURA'
+                        ? 'TEMELFATURA'
+                        : 'EARSIVFATURA';
+                } else {
+                  const dynamicAmountStr =
+                    typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
+                      ? item['amountTry'].trim()
+                      : typeof item['amountTry'] === 'number'
+                        ? item['amountTry'].toFixed(2)
+                        : '';
+                  if (!sellerVkn || !guestVkn || !dynamicAmountStr) {
+                    throw new Error(
+                      'OUTBOX_GIB_INVOICE_INCOMPLETE: GIB_EFATURA payload requires sellerVkn, guestVknOrTckn, and amountTry.',
+                    );
+                  }
+
+                  const legalEntityMeta = await this.poolDriver.withTenantTransaction(tenantUuid, async (pgClient) => {
+                    const q = await pgClient.query<{ legal_title: string; tax_office_name: string | null }>(
+                      `SELECT legal_title, tax_office_name FROM public.legal_entity_vkn
+                       WHERE tenant_id = $1::uuid AND vkn_tax_number = $2 LIMIT 1`,
+                      [tenantUuid, sellerVkn],
+                    );
+                    return q.rows[0] ?? null;
+                  });
+
+                  const resolvedMukellef =
+                    typeof item['documentProfile'] === 'string'
+                      ? {
+                          taxIdentifier: guestVkn,
+                          isEFaturaRegistered: item['documentProfile'] !== 'EARSIVFATURA',
+                          documentProfile:
+                            item['documentProfile'] === 'TICARIFATURA'
+                              ? ('TICARIFATURA' as const)
+                              : item['documentProfile'] === 'TEMELFATURA'
+                                ? ('TEMELFATURA' as const)
+                                : ('EARSIVFATURA' as const),
+                        }
+                      : await lookupGibTaxpayerInPostgresOrLive({
+                          driver: this.poolDriver,
+                          tenantUuid,
+                          taxIdentifier: guestVkn,
+                          integratorClient: gibClient,
+                        });
+
+                  const isCode325Requested = item['isCode325Exempt'] === true;
+                  const healthTourismDocs: HealthTourismDocuments | undefined = isCode325Requested
+                    ? await verifyKdvk13lFromPostgres(item)
+                    : undefined;
+
+                  const rawPriorReceipts = Array.isArray(item['priorOkcReceipts'])
+                    ? (item['priorOkcReceipts'] as Array<Record<string, unknown>>)
+                    : [];
+                  const priorOkcReceipts: PriorOkcReceiptReference[] = rawPriorReceipts.map((r, idx) => ({
+                    receiptNumber: String(r['receiptNumber'] ?? `OKC-${idx + 1}`),
+                    zNumber: String(r['zNumber'] ?? 'Z-001'),
+                    fiscalDate: new Date(String(r['fiscalDate'] ?? itemDateObj.toISOString())),
+                    receiptMoney: Money.from(
+                      String(r['amountTry'] ?? r['receiptMoney'] ?? '0.00'),
+                      'TRY',
+                    ),
+                    kdvMoney: Money.from(String(r['kdvTry'] ?? r['kdvMoney'] ?? '0.00'), 'TRY'),
+                    deviceSerial: String(r['deviceSerial'] ?? 'GMP3-NRV-01'),
+                  }));
+
+                  const rawInvoiceLines = Array.isArray(item['invoiceLines'])
+                    ? (item['invoiceLines'] as Array<Record<string, unknown>>)
+                    : undefined;
+                  const invoiceLines: FinalCheckoutInvoiceLineItemInput[] | undefined =
+                    rawInvoiceLines && rawInvoiceLines.length > 0
+                      ? rawInvoiceLines.map((l, idx) => ({
+                          id: String(l['id'] ?? idx + 1),
+                          name: String(l['name'] ?? 'Otel Konaklama Hizmeti'),
+                          quantity: typeof l['quantity'] === 'number' ? l['quantity'] : 1,
+                          unitCode: typeof l['unitCode'] === 'string' ? l['unitCode'] : 'DAY',
+                          netAmountMoney:
+                            l['netAmountMoney'] instanceof Money
+                              ? l['netAmountMoney']
+                              : Money.from(String(l['amountTry'] ?? dynamicAmountStr), 'TRY'),
+                        }))
+                      : undefined;
+
+                  const invoiceBuilt = buildFinalCheckoutInvoice({
+                    invoiceRef: itemId.replace(/[^A-Za-z0-9_-]/g, ''),
+                    sellerVkn,
+                    sellerPartyName: legalEntityMeta?.legal_title,
+                    sellerTaxOffice: legalEntityMeta?.tax_office_name ?? undefined,
+                    gibMukellefInfo: resolvedMukellef,
+                    guestVknOrTckn: guestVkn,
+                    invoiceDate: itemDateObj,
+                    grossAccommodationBaseMoney: Money.from(dynamicAmountStr, 'TRY'),
+                    statutoryKvRateDecimal: isCode325Requested
+                      ? new Decimal('0')
+                      : resolveStatutoryKonaklamaTaxRate(itemDateObj),
+                    statutoryKdvRateDecimal: new Decimal('0.10'),
+                    priorOkcReceipts,
+                    ...(healthTourismDocs ? { healthTourismDocs } : {}),
+                    ...(invoiceLines ? { invoiceLines } : {}),
+                  });
+                  ublXmlToDispatch = invoiceBuilt.xmlPayload;
+                  ettnToDispatch = invoiceBuilt.lockedEttnUuid;
+                  docProfileToDispatch = invoiceBuilt.documentProfile;
+                }
+
+                const xadesVerification = verifyUblTrXadesBesSignature(ublXmlToDispatch);
+                if (!xadesVerification.valid) {
+                  overallXadesValid = false;
+                  hasGibSignatureFailure = true;
                   throw new Error(
-                    'OUTBOX_GIB_INVOICE_INCOMPLETE: GIB_EFATURA payload requires sellerVkn, guestVknOrTckn, and amountTry.',
+                    'GIB_SIGNATURE_VERIFICATION_FAILED: XMLDSig/XAdES-BES digest or RSA signature verification failed; dispatch aborted.',
                   );
                 }
 
-                const isCode325Requested = item['isCode325Exempt'] === true;
-                const healthTourismDocs: HealthTourismDocuments | undefined = isCode325Requested
-                  ? await verifyKdvk13lFromPostgres(item)
-                  : undefined;
-
-                const rawPriorReceipts = Array.isArray(item['priorOkcReceipts'])
-                  ? (item['priorOkcReceipts'] as Array<Record<string, unknown>>)
-                  : [];
-                const priorOkcReceipts: PriorOkcReceiptReference[] = rawPriorReceipts.map((r, idx) => ({
-                  receiptNumber: String(r['receiptNumber'] ?? `OKC-${idx + 1}`),
-                  zNumber: String(r['zNumber'] ?? 'Z-001'),
-                  fiscalDate: new Date(String(r['fiscalDate'] ?? itemDateObj.toISOString())),
-                  receiptMoney: Money.from(
-                    String(r['amountTry'] ?? r['receiptMoney'] ?? '0.00'),
-                    'TRY',
-                  ),
-                  kdvMoney: Money.from(String(r['kdvTry'] ?? r['kdvMoney'] ?? '0.00'), 'TRY'),
-                  deviceSerial: String(r['deviceSerial'] ?? 'GMP3-NRV-01'),
-                }));
-
-                const rawInvoiceLines = Array.isArray(item['invoiceLines'])
-                  ? (item['invoiceLines'] as Array<Record<string, unknown>>)
-                  : undefined;
-                const invoiceLines: FinalCheckoutInvoiceLineItemInput[] | undefined =
-                  rawInvoiceLines && rawInvoiceLines.length > 0
-                    ? rawInvoiceLines.map((l, idx) => ({
-                        id: String(l['id'] ?? idx + 1),
-                        name: String(l['name'] ?? 'Otel Konaklama Hizmeti'),
-                        quantity: typeof l['quantity'] === 'number' ? l['quantity'] : 1,
-                        unitCode: typeof l['unitCode'] === 'string' ? l['unitCode'] : 'DAY',
-                        netAmountMoney:
-                          l['netAmountMoney'] instanceof Money
-                            ? l['netAmountMoney']
-                            : Money.from(String(l['amountTry'] ?? dynamicAmountStr), 'TRY'),
-                      }))
-                    : undefined;
-
-                const invoiceBuilt = buildFinalCheckoutInvoice({
-                  invoiceRef: itemId.replace(/[^A-Za-z0-9_-]/g, ''),
-                  sellerVkn,
-                  guestVknOrTckn: guestVkn,
-                  invoiceDate: itemDateObj,
-                  grossAccommodationBaseMoney: Money.from(dynamicAmountStr, 'TRY'),
-                  statutoryKvRateDecimal: isCode325Requested
-                    ? new Decimal('0')
-                    : resolveStatutoryKonaklamaTaxRate(itemDateObj),
-                  statutoryKdvRateDecimal: new Decimal('0.10'),
-                  priorOkcReceipts,
-                  ...(healthTourismDocs ? { healthTourismDocs } : {}),
-                  ...(invoiceLines ? { invoiceLines } : {}),
-                });
-                const xadesVerification = verifyUblTrXadesBesSignature(invoiceBuilt.xmlPayload);
-                if (!xadesVerification.valid) {
-                  overallXadesValid = false;
-                }
-
                 const gibRes = await gibClient.submitSignedUblDocument({
-                  ettn: invoiceBuilt.lockedEttnUuid,
-                  documentProfile: invoiceBuilt.documentProfile,
+                  ettn: ettnToDispatch,
+                  documentProfile: docProfileToDispatch,
                   receiverVknOrTckn: guestVkn,
-                  ublXml: invoiceBuilt.xmlPayload,
+                  ublXml: ublXmlToDispatch,
                 });
 
                 results.push({
                   id: itemId,
                   channel: 'GIB_UBL_TR',
                   connector: 'HttpGibSpecialIntegratorClient',
+                  integratorProfile: gibRes.integratorProfile,
                   status: 'PUBLISHED',
                   deliveryStatus: 'PUBLISHED',
                   invoiceDateIso: itemDateObj.toISOString(),
                   ettn: gibRes.ettn,
                   sellerVkn,
                   guestVknOrTckn: guestVkn,
-                  documentProfile: invoiceBuilt.documentProfile,
+                  documentProfile: docProfileToDispatch,
                   integratorAckId: gibRes.integratorAckId,
                   statusCode: gibRes.statusCode,
                   wireTransmittedAtIso: nowIso,
@@ -8027,6 +8063,16 @@ export class EdgeHttpRpcGateway {
               const errMsg = itemErr instanceof Error ? itemErr.message : String(itemErr);
               if (errMsg.includes('KDVK_13L_INCOMPLETE_8_DOCS')) {
                 hasKdvk13lIncomplete = true;
+              }
+              if (
+                itemErr instanceof KbsIncompleteIdentityError ||
+                errMsg.includes('KBS_INCOMPLETE_IDENTITY_DATA') ||
+                errMsg.includes('KBS_1774_REQUIRED_FIELDS_MISSING')
+              ) {
+                hasKbsIncompleteIdentity = true;
+              }
+              if (errMsg.includes('GIB_SIGNATURE_VERIFICATION_FAILED')) {
+                hasGibSignatureFailure = true;
               }
               results.push({
                 id: itemId,
@@ -8044,6 +8090,37 @@ export class EdgeHttpRpcGateway {
             ...(typeof body['maxAttempts'] === 'number' ? { maxAttempts: body['maxAttempts'] } : {}),
           },
         );
+
+        if (hasGibSignatureFailure && batchResult.publishedIds.length === 0) {
+          return {
+            status: 422,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'GIB_SIGNATURE_VERIFICATION_FAILED',
+              tenantId: effectiveTenantId,
+              dispatchedCount: 0,
+              processedCount: batchResult.processedCount,
+              xadesSignatureValid: false,
+              results,
+            },
+          };
+        }
+
+        if (hasKbsIncompleteIdentity && batchResult.publishedIds.length === 0) {
+          return {
+            status: 422,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'KBS_INCOMPLETE_IDENTITY_DATA',
+              tenantId: effectiveTenantId,
+              dispatchedCount: 0,
+              processedCount: batchResult.processedCount,
+              results,
+            },
+          };
+        }
 
         if (hasKdvk13lIncomplete && batchResult.publishedIds.length === 0) {
           return {

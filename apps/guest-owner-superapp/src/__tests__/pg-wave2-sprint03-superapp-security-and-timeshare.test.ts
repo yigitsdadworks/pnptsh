@@ -135,8 +135,8 @@ describe('Wave-2 Sprint 03 — SuperApp EFT Fraud Closure, Multi-Window Checkout
         [tenantUuid],
       );
       await client.query(
-        `INSERT INTO public.campus_building_block (block_id, tenant_id, block_code, block_name, block_type)
-         VALUES ($1::uuid, $2::uuid, $3, 'Thermal Wing W23', 'HOTEL_WING')`,
+        `INSERT INTO public.campus_building_block (block_id, tenant_id, block_code, block_name, block_type, kbs_authority_type)
+         VALUES ($1::uuid, $2::uuid, $3, 'Thermal Wing W23', 'HOTEL_WING', 'EGM')`,
         [blockId, tenantUuid, `BW23_${suf.slice(0, 4)}`],
       );
       await client.query(
@@ -166,18 +166,18 @@ describe('Wave-2 Sprint 03 — SuperApp EFT Fraud Closure, Multi-Window Checkout
         );
       }
 
-      for (const [pId, fName, lName, doc] of [
-        [profile301Id, 'Selin', 'Kaya', '10000000146'],
-        [profile302Id, 'Emre', 'Demir', '10000000146'],
-        [profile303Id, 'Deniz', 'Yilmaz', '10000000146'],
-        [profile304Id, 'Caner', 'Arslan', '10000000146'],
-        [proxyHolderProfileId, 'Avukat', 'Vekil', '10000000146'],
+      for (const [pId, fName, lName, doc, gender] of [
+        [profile301Id, 'Selin', 'Kaya', '10000000146', 'F'],
+        [profile302Id, 'Emre', 'Demir', '10000000146', 'M'],
+        [profile303Id, 'Deniz', 'Yilmaz', '10000000146', 'F'],
+        [profile304Id, 'Caner', 'Arslan', '10000000146', 'M'],
+        [proxyHolderProfileId, 'Avukat', 'Vekil', '10000000146', 'M'],
       ] as const) {
         await client.query(
           `INSERT INTO public.golden_profile
-             (profile_id, tenant_id, identity_doc_type, tckn_or_passport, citizenship_country, first_name, last_name, birth_date)
-           VALUES ($1::uuid, $2::uuid, 'TCKK', $3, 'TR', $4, $5, '1990-05-10'::date)`,
-          [pId, tenantUuid, doc, fName, lName],
+             (profile_id, tenant_id, identity_doc_type, tckn_or_passport, citizenship_country, first_name, last_name, birth_date, gender)
+           VALUES ($1::uuid, $2::uuid, 'TCKK', $3, 'TR', $4, $5, '1990-05-10'::date, $6)`,
+          [pId, tenantUuid, doc, fName, lName, gender],
         );
       }
 
@@ -567,6 +567,7 @@ describe('Wave-2 Sprint 03 — SuperApp EFT Fraud Closure, Multi-Window Checkout
         tcknOrPassport: '10000000146',
         citizenshipCountry: 'TR',
         birthDate: '1991-04-12',
+        gender: 'F',
         kvkkConsentAccepted: true,
         companions: [
           {
@@ -575,6 +576,7 @@ describe('Wave-2 Sprint 03 — SuperApp EFT Fraud Closure, Multi-Window Checkout
             tcknOrPassport: 'P98765432',
             citizenshipCountry: 'DE',
             birthDate: '1993-08-22',
+            gender: 'F',
           },
         ],
       }),
@@ -632,6 +634,7 @@ describe('Wave-2 Sprint 03 — SuperApp EFT Fraud Closure, Multi-Window Checkout
         tcknOrPassport: '10000000146',
         citizenshipCountry: 'TR',
         birthDate: '1989-02-18',
+        gender: 'M',
         kvkkConsentAccepted: true,
         companions: [
           {
@@ -640,6 +643,7 @@ describe('Wave-2 Sprint 03 — SuperApp EFT Fraud Closure, Multi-Window Checkout
             tcknOrPassport: 'U12345678',
             citizenshipCountry: 'TR',
             birthDate: '1992-11-03',
+            gender: 'M',
           },
         ],
       }),

@@ -36,6 +36,12 @@ import {
   type ActorContext,
 } from '@panoptesh/kernel';
 import {
+  KbsIncompleteIdentityError,
+  KbsNotificationPayloadSchema,
+  normalizeIsoCountryToIso3,
+  normalizeKbsGender,
+} from '@panoptesh/contracts';
+import {
   compileStructuredPdf14Binary,
   evaluateKmkArt31ProxyLimit,
 } from '@panoptesh/domain';
@@ -147,10 +153,14 @@ interface SuperAppResolvedReservation {
   readonly tcknOrPassport: string | null;
   readonly citizenshipCountry: string | null;
   readonly birthDate: string | null;
+  readonly gender: string | null;
+  readonly identityDocType: string | null;
   readonly assignedUnitId: string | null;
   readonly unitNumber: string | null;
   readonly foOccupancyStatus: string | null;
   readonly hkConditionStatus: string | null;
+  readonly facilityCode: string | null;
+  readonly kbsAuthorityType: string | null;
   readonly arrivalDate: string;
   readonly departureDate: string;
   readonly reservationStatus: string;
@@ -174,10 +184,14 @@ async function resolveReservationForSuperAppTx(
     tckn_or_passport: string | null;
     citizenship_country: string | null;
     birth_date: string | null;
+    gender: string | null;
+    identity_doc_type: string | null;
     assigned_unit_id: string | null;
     unit_number: string | null;
     fo_occupancy_status: string | null;
     hk_condition_status: string | null;
+    facility_code: string | null;
+    kbs_authority_type: string | null;
     arrival_date: string;
     departure_date: string;
     reservation_status: string;
@@ -191,10 +205,14 @@ async function resolveReservationForSuperAppTx(
             gp.tckn_or_passport,
             TRIM(gp.citizenship_country) AS citizenship_country,
             TO_CHAR(gp.birth_date, 'YYYY-MM-DD') AS birth_date,
+            gp.gender,
+            gp.identity_doc_type,
             rm.assigned_unit_id::text,
             pu.unit_number,
             pu.fo_occupancy_status,
             pu.hk_condition_status,
+            COALESCE(NULLIF(TRIM(cbb.kbs_tesis_kodu), ''), rtc.campus_code) AS facility_code,
+            cbb.kbs_authority_type,
             TO_CHAR(rm.arrival_date, 'YYYY-MM-DD') AS arrival_date,
             TO_CHAR(rm.departure_date, 'YYYY-MM-DD') AS departure_date,
             rm.reservation_status,
@@ -204,6 +222,10 @@ async function resolveReservationForSuperAppTx(
          ON gp.profile_id = rm.primary_profile_id AND gp.tenant_id = rm.tenant_id
        LEFT JOIN public.physical_unit pu
          ON pu.unit_id = rm.assigned_unit_id AND pu.tenant_id = rm.tenant_id
+       LEFT JOIN public.campus_building_block cbb
+         ON cbb.block_id = pu.block_id AND cbb.tenant_id = pu.tenant_id
+       LEFT JOIN public.resort_tenant_campus rtc
+         ON rtc.tenant_id = rm.tenant_id
       WHERE rm.tenant_id = $1::uuid
         AND (${isUuid ? 'rm.reservation_id = $2::uuid OR ' : ''}UPPER(rm.pnr_code) = UPPER($2::text))
       ORDER BY rm.created_at DESC
@@ -221,10 +243,14 @@ async function resolveReservationForSuperAppTx(
     tcknOrPassport: row.tckn_or_passport ?? null,
     citizenshipCountry: row.citizenship_country ?? null,
     birthDate: row.birth_date ?? null,
+    gender: row.gender ?? null,
+    identityDocType: row.identity_doc_type ?? null,
     assignedUnitId: row.assigned_unit_id ?? null,
     unitNumber: row.unit_number ?? null,
     foOccupancyStatus: row.fo_occupancy_status ?? null,
     hkConditionStatus: row.hk_condition_status ?? null,
+    facilityCode: row.facility_code?.trim() ?? null,
+    kbsAuthorityType: row.kbs_authority_type ?? null,
     arrivalDate: row.arrival_date,
     departureDate: row.departure_date,
     reservationStatus: row.reservation_status,
@@ -4269,17 +4295,22 @@ export function createGuestOwnerSuperAppServer(
         ).trim();
         const tcknVerified = rawTckn.length > 0 && isValidTckn(rawTckn);
         const passportVerified = rawPassport.length >= 5 && /^[A-Z0-9-]{5,24}$/i.test(rawPassport);
-        const rawCitizenship = String(body.citizenshipCountry ?? '').trim().toUpperCase();
+        const rawCitizenship = String(body.citizenshipCountry ?? body.nationalityIso3 ?? '').trim().toUpperCase();
         const citizenshipCountry =
-          /^[A-Z]{2}$/.test(rawCitizenship)
+          /^[A-Z]{2,3}$/.test(rawCitizenship)
             ? rawCitizenship
             : tcknVerified
               ? 'TR'
-              : passportVerified
-                ? 'DE'
-                : '';
+              : '';
         const rawBirthDate = String(body.birthDate ?? '').trim();
         const birthDateValid = /^\d{4}-\d{2}-\d{2}$/.test(rawBirthDate);
+        const requestedGender = normalizeKbsGender(
+          typeof body.gender === 'string'
+            ? body.gender
+            : typeof body.guestGender === 'string'
+              ? body.guestGender
+              : null,
+        );
         const idDocumentRef =
           typeof body.idDocumentRef === 'string' && body.idDocumentRef.trim()
             ? body.idDocumentRef.trim().slice(0, 512)
@@ -4336,6 +4367,8 @@ export function createGuestOwnerSuperAppServer(
           readonly identityDocType: 'TCKK' | 'PASSPORT';
           readonly tcknOrPassport: string;
           readonly citizenshipCountry: string;
+          readonly nationalityIso3: string;
+          readonly gender: 'M' | 'F';
           readonly birthDate: string;
         }
         const normalizedCompanions: NormalizedCompanion[] = [];
@@ -4348,18 +4381,19 @@ export function createGuestOwnerSuperAppServer(
             const cDoc = String(rawComp.tcknOrPassport ?? rawComp.tckn ?? rawComp.passportNo ?? '').trim();
             const cIsTckn = /^\d{11}$/.test(cDoc) && isValidTckn(cDoc);
             const cIsPassport = !cIsTckn && cDoc.length >= 5 && /^[A-Z0-9-]{5,24}$/i.test(cDoc);
-            const cCitRaw = String(rawComp.citizenshipCountry ?? '').trim().toUpperCase();
-            const cCit = /^[A-Z]{2}$/.test(cCitRaw) ? cCitRaw : cIsTckn ? 'TR' : 'DE';
+            const cCitRaw = String(rawComp.citizenshipCountry ?? rawComp.nationalityIso3 ?? (cIsTckn ? 'TR' : '')).trim();
+            const cIso3 = normalizeIsoCountryToIso3(cCitRaw);
+            const cGender = normalizeKbsGender(String(rawComp.gender ?? rawComp.guestGender ?? ''));
             const cBirth = String(rawComp.birthDate ?? '').trim();
-            if (!cFirst || !cLast || (!cIsTckn && !cIsPassport) || !/^\d{4}-\d{2}-\d{2}$/.test(cBirth)) {
-              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            if (!cFirst || !cLast || (!cIsTckn && !cIsPassport) || !/^\d{4}-\d{2}-\d{2}$/.test(cBirth) || !cIso3 || !cGender) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(
                 JSON.stringify({
                   ok: false,
-                  error: 'COMPANION_KBS_IDENTITY_INVALID',
+                  error: 'KBS_INCOMPLETE_IDENTITY_DATA',
                   companionIndex: idx,
                   message:
-                    'Each companion requires firstName, lastName, valid TCKN or passportNo, and birthDate (YYYY-MM-DD).',
+                    'Each companion requires firstName, lastName, valid TCKN or passportNo, citizenshipCountry, gender (M/F), and birthDate (YYYY-MM-DD).',
                 }),
               );
               return;
@@ -4369,7 +4403,9 @@ export function createGuestOwnerSuperAppServer(
               lastName: cLast,
               identityDocType: cIsTckn ? 'TCKK' : 'PASSPORT',
               tcknOrPassport: cDoc,
-              citizenshipCountry: cCit,
+              citizenshipCountry: cIso3 === 'TUR' ? 'TR' : cCitRaw.slice(0, 2).toUpperCase(),
+              nationalityIso3: cIso3,
+              gender: cGender,
               birthDate: cBirth,
             });
           }
@@ -4384,9 +4420,16 @@ export function createGuestOwnerSuperAppServer(
           tcknVerified ||
           passportVerified ||
           (effectiveIdentityDoc.length >= 5 && (isValidTckn(effectiveIdentityDoc) || /^[A-Z0-9-]{5,24}$/i.test(effectiveIdentityDoc)));
-        const effectiveCitizenship =
-          citizenshipCountry || (preLookup.citizenshipCountry && preLookup.citizenshipCountry.length === 2 ? preLookup.citizenshipCountry : 'TR');
+        const rawEffectiveNat =
+          citizenshipCountry ||
+          preLookup.citizenshipCountry ||
+          (tcknVerified || isValidTckn(effectiveIdentityDoc) ? 'TR' : '');
+        const effectiveNationalityIso3 = normalizeIsoCountryToIso3(rawEffectiveNat);
+        const effectiveCitizenship = effectiveNationalityIso3 === 'TUR'
+          ? 'TR'
+          : (rawEffectiveNat.trim().toUpperCase().slice(0, 2) || '');
         const effectiveBirthDate = birthDateValid ? rawBirthDate : preLookup.birthDate;
+        const effectiveGender = requestedGender ?? normalizeKbsGender(preLookup.gender);
 
         if (!resolvedGuestName || !effectiveIdentityVerified) {
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -4407,6 +4450,17 @@ export function createGuestOwnerSuperAppServer(
               ok: false,
               error: 'KBS_BIRTH_DATE_REQUIRED',
               message: 'KBS Law 1774 verification requires birthDate (YYYY-MM-DD).',
+            }),
+          );
+          return;
+        }
+        if (!effectiveGender || !effectiveNationalityIso3) {
+          res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'KBS_INCOMPLETE_IDENTITY_DATA',
+              message: 'KBS Law 1774 verification requires gender (M/F) and citizenship/nationality ISO code.',
             }),
           );
           return;
@@ -4557,7 +4611,8 @@ export function createGuestOwnerSuperAppServer(
                     last_name = $8,
                     id_document_ref = COALESCE($9, id_document_ref),
                     kvkk_consent_accepted = $10::boolean,
-                    kvkk_consent_at = CASE WHEN $10::boolean THEN COALESCE(kvkk_consent_at, NOW()) ELSE kvkk_consent_at END
+                    kvkk_consent_at = CASE WHEN $10::boolean THEN COALESCE(kvkk_consent_at, NOW()) ELSE kvkk_consent_at END,
+                    gender = $11
               WHERE tenant_id = $1::uuid AND profile_id = $2::uuid`,
             [
               tenantUuid,
@@ -4570,6 +4625,7 @@ export function createGuestOwnerSuperAppServer(
               lastName,
               idDocumentRef,
               kvkkConsentAccepted,
+              effectiveGender,
             ],
           );
 
@@ -4623,7 +4679,8 @@ export function createGuestOwnerSuperAppServer(
                           first_name = $6,
                           last_name = $7,
                           kvkk_consent_accepted = $8::boolean,
-                          kvkk_consent_at = CASE WHEN $8::boolean THEN COALESCE(kvkk_consent_at, NOW()) ELSE kvkk_consent_at END
+                          kvkk_consent_at = CASE WHEN $8::boolean THEN COALESCE(kvkk_consent_at, NOW()) ELSE kvkk_consent_at END,
+                          gender = $9
                     WHERE tenant_id = $1::uuid AND profile_id = $2::uuid`,
                   [
                     tenantUuid,
@@ -4634,6 +4691,7 @@ export function createGuestOwnerSuperAppServer(
                     comp.firstName,
                     comp.lastName,
                     kvkkConsentAccepted,
+                    comp.gender,
                   ],
                 );
               } else {
@@ -4641,16 +4699,17 @@ export function createGuestOwnerSuperAppServer(
                   `INSERT INTO public.golden_profile (
                      profile_id, tenant_id, identity_doc_type, tckn_or_passport,
                      citizenship_country, first_name, last_name, birth_date,
-                     kvkk_consent_accepted, kvkk_consent_at
+                     gender, kvkk_consent_accepted, kvkk_consent_at
                    ) VALUES (
                      $1::uuid, $2::uuid, $3, $4,
                      $5, $6, $7, $8::date,
-                     $9::boolean, NOW()
+                     $9, $10::boolean, NOW()
                    )
                    ON CONFLICT (profile_id) DO UPDATE SET
                      first_name = EXCLUDED.first_name,
                      last_name = EXCLUDED.last_name,
                      birth_date = EXCLUDED.birth_date,
+                     gender = EXCLUDED.gender,
                      kvkk_consent_accepted = EXCLUDED.kvkk_consent_accepted`,
                   [
                     compProfileId,
@@ -4661,6 +4720,7 @@ export function createGuestOwnerSuperAppServer(
                     comp.firstName,
                     comp.lastName,
                     comp.birthDate,
+                    comp.gender,
                     kvkkConsentAccepted,
                   ],
                 );
@@ -4720,35 +4780,51 @@ export function createGuestOwnerSuperAppServer(
               }
 
               if (checkedInNow) {
+                const kbsCompTarget = String(preLookup.kbsAuthorityType ?? '').toUpperCase().includes('JANDARMA')
+                  ? 'KBS_JANDARMA'
+                  : 'KBS_EGM';
+                const compKbsPayload = KbsNotificationPayloadSchema.parse({
+                  eventType: 'GIRIS',
+                  identityNumber: comp.tcknOrPassport,
+                  documentType: comp.identityDocType === 'TCKK' ? 'TC_KIMLIK_KARTI' : 'YABANCI_PASAPORT',
+                  firstName: comp.firstName,
+                  lastName: comp.lastName,
+                  birthDate: comp.birthDate,
+                  nationalityIso3: comp.nationalityIso3,
+                  gender: comp.gender,
+                  roomNumber: unitNumber,
+                  eventTimestampIso: nowIso,
+                  facilityCode: preLookup.facilityCode || '',
+                  jurisdiction: kbsCompTarget === 'KBS_JANDARMA' ? 'JANDARMA' : 'EGM_POLIS',
+                  reservationId: preLookup.reservationId,
+                  pnrCode: preLookup.pnrCode,
+                  stayId: compStayId,
+                  arrivalDate: preLookup.arrivalDate,
+                  departureDate: preLookup.departureDate,
+                  businessDate,
+                });
                 await client.query(
                   `INSERT INTO public.integration_transactional_outbox (
                      outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
                      payload_jsonb, delivery_status
                    ) VALUES (
-                     $1::uuid, $2::uuid, $3::uuid, 'KBS_EGM', $4, $5::jsonb, 'PENDING'
+                     $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb, 'PENDING'
                    )
                    ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
                   [
                     randomUUID(),
                     tenantUuid,
                     sellerVknId,
+                    kbsCompTarget,
                     `KBS_GIRIS:${preLookup.reservationId}:${compStayId}`,
                     JSON.stringify({
-                      eventType: 'KBS_1774_ARRIVAL',
+                      ...compKbsPayload,
                       occupantRole: 'COMPANION_SHARER',
-                      reservationId: preLookup.reservationId,
-                      pnrCode: preLookup.pnrCode,
-                      stayId: compStayId,
                       profileId: compProfileId,
                       unitNumber,
                       identityDocType: comp.identityDocType,
                       tcknOrPassport: comp.tcknOrPassport,
                       citizenshipCountry: comp.citizenshipCountry,
-                      birthDate: comp.birthDate,
-                      firstName: comp.firstName,
-                      lastName: comp.lastName,
-                      arrivalDate: preLookup.arrivalDate,
-                      departureDate: preLookup.departureDate,
                       kvkkConsentAccepted,
                     }),
                   ],
@@ -4909,35 +4985,51 @@ export function createGuestOwnerSuperAppServer(
             ],
           );
 
-          // Enqueue real PENDING KBS_EGM outbox row for Law 1774 police/gendarmerie dispatch
+          // Enqueue canonical KbsNotificationPayloadSchema row for Law 1774 police/gendarmerie dispatch
+          const kbsTargetPrimary = String(preLookup.kbsAuthorityType ?? '').toUpperCase().includes('JANDARMA')
+            ? 'KBS_JANDARMA'
+            : 'KBS_EGM';
+          const primaryKbsPayload = KbsNotificationPayloadSchema.parse({
+            eventType: 'GIRIS',
+            identityNumber: effectiveIdentityDoc,
+            documentType: identityDocType === 'TCKK' ? 'TC_KIMLIK_KARTI' : 'YABANCI_PASAPORT',
+            firstName,
+            lastName,
+            birthDate: effectiveBirthDate,
+            nationalityIso3: effectiveNationalityIso3,
+            gender: effectiveGender,
+            roomNumber: unitNumber,
+            eventTimestampIso: nowIso,
+            facilityCode: preLookup.facilityCode || '',
+            jurisdiction: kbsTargetPrimary === 'KBS_JANDARMA' ? 'JANDARMA' : 'EGM_POLIS',
+            reservationId: preLookup.reservationId,
+            pnrCode: preLookup.pnrCode,
+            stayId: stayUuid,
+            arrivalDate: preLookup.arrivalDate,
+            departureDate: preLookup.departureDate,
+            businessDate,
+          });
           await client.query(
             `INSERT INTO public.integration_transactional_outbox (
                outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
                payload_jsonb, delivery_status
              ) VALUES (
-               $1::uuid, $2::uuid, $3::uuid, 'KBS_EGM', $4, $5::jsonb, 'PENDING'
+               $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb, 'PENDING'
              )
              ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
             [
               randomUUID(),
               tenantUuid,
               sellerVknId,
+              kbsTargetPrimary,
               `KBS_GIRIS:${preLookup.reservationId}:${stayUuid}`,
               JSON.stringify({
-                eventType: 'KBS_1774_ARRIVAL',
-                reservationId: preLookup.reservationId,
-                pnrCode: preLookup.pnrCode,
-                stayId: stayUuid,
+                ...primaryKbsPayload,
                 profileId: preLookup.primaryProfileId,
                 unitNumber,
                 identityDocType,
                 tcknOrPassport: effectiveIdentityDoc,
                 citizenshipCountry: effectiveCitizenship,
-                birthDate: effectiveBirthDate,
-                firstName,
-                lastName,
-                arrivalDate: preLookup.arrivalDate,
-                departureDate: preLookup.departureDate,
                 kvkkConsentAccepted,
                 idDocumentRef,
               }),
@@ -7894,7 +7986,39 @@ export function createGuestOwnerSuperAppServer(
               ],
             );
 
-            // 3g. Enqueue KBS_CIKIS departure notification in integration_transactional_outbox
+            // 3g. Validate & enqueue canonical KbsNotificationPayloadSchema (CIKIS) into integration_transactional_outbox
+            const kbsCoNatIso3 = normalizeIsoCountryToIso3(resolvedRes.citizenshipCountry);
+            const kbsCoGender = normalizeKbsGender(resolvedRes.gender);
+            const kbsCoParsed = KbsNotificationPayloadSchema.safeParse({
+              eventType: 'CIKIS',
+              identityNumber: resolvedRes.tcknOrPassport ?? '',
+              documentType:
+                kbsCoNatIso3 === 'TUR' && /^[1-9]\d{10}$/.test(resolvedRes.tcknOrPassport ?? '')
+                  ? 'TC_KIMLIK_KARTI'
+                  : 'YABANCI_PASAPORT',
+              firstName: resolvedRes.firstName,
+              lastName: resolvedRes.lastName,
+              birthDate: resolvedRes.birthDate ?? '',
+              nationalityIso3: kbsCoNatIso3 ?? '',
+              gender: kbsCoGender ?? '',
+              roomNumber,
+              eventTimestampIso: nowIso,
+              facilityCode: resolvedRes.facilityCode ?? '',
+              jurisdiction: String(resolvedRes.kbsAuthorityType ?? '').toUpperCase().includes('JANDARMA')
+                ? 'JANDARMA'
+                : 'EGM_POLIS',
+              reservationId: resolvedRes.reservationId,
+              pnrCode: resolvedRes.pnrCode,
+              arrivalDate: resolvedRes.arrivalDate,
+              departureDate: businessDate,
+              businessDate,
+            });
+            if (!kbsCoParsed.success) {
+              throw new KbsIncompleteIdentityError(
+                kbsCoParsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
+              );
+            }
+
             const kbsOutboxId = randomUUID();
             await client.query(
               `INSERT INTO public.integration_transactional_outbox (
@@ -7910,13 +8034,10 @@ export function createGuestOwnerSuperAppServer(
                 sellerVknId,
                 `KBS_CIKIS:${resolvedRes.reservationId}:${businessDate}`,
                 JSON.stringify({
-                  eventType: 'KBS_1774_DEPARTURE',
-                  reservationId: resolvedRes.reservationId,
-                  pnrCode: resolvedRes.pnrCode,
+                  ...kbsCoParsed.data,
                   unitNumber: roomNumber,
                   guestName,
                   tcknOrPassport: resolvedRes.tcknOrPassport,
-                  departureDate: businessDate,
                   checkedOutAtIso: nowIso,
                 }),
               ],
@@ -7938,6 +8059,18 @@ export function createGuestOwnerSuperAppServer(
             };
           });
         } catch (txErr: unknown) {
+          if (txErr instanceof KbsIncompleteIdentityError) {
+            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'KBS_INCOMPLETE_IDENTITY_DATA',
+                message: txErr.message,
+                issues: txErr.issues,
+              }),
+            );
+            return;
+          }
           if (txErr instanceof FolioResolutionError) {
             res.writeHead(txErr.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: txErr.code, message: txErr.message }));
@@ -8830,6 +8963,20 @@ export function createGuestOwnerSuperAppServer(
             ok: false,
             error: 'SLOT_ALREADY_BOOKED_GIST_EXCLUSION',
             message,
+          }),
+        );
+        return;
+      }
+      if (err instanceof KbsIncompleteIdentityError) {
+        if (!res.headersSent) {
+          res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+        }
+        res.end(
+          safeJsonStringify({
+            ok: false,
+            error: err.code,
+            message: err.message,
+            issues: err.issues,
           }),
         );
         return;

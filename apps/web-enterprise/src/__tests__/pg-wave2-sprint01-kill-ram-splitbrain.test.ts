@@ -209,6 +209,7 @@ describe('Wave-2 Sprint 01 — Kill :4100 RAM Split-Brain, Snapshot Clobber, Loo
         tcknOrPassport: '12345678902',
         citizenshipCountry: 'TR',
         birthDate: '1988-05-15',
+        gender: 'F',
       },
       unitId: unit703Id,
       categoryId: stdCatId,
@@ -219,6 +220,7 @@ describe('Wave-2 Sprint 01 — Kill :4100 RAM Split-Brain, Snapshot Clobber, Loo
     });
     await resRepo.transitionReservationStatus(tenantId, created.reservation_id, 'CHECKED_IN', {
       tcknOrPassport: '12345678902',
+      gender: 'F',
     });
     await resRepo.transitionReservationStatus(tenantId, created.reservation_id, 'CHECKED_OUT', {
       allowOpenBalance: true,
@@ -345,6 +347,7 @@ describe('Wave-2 Sprint 01 — Kill :4100 RAM Split-Brain, Snapshot Clobber, Loo
         tcknOrPassport: '22345678904',
         citizenshipCountry: 'TR',
         birthDate: '1985-03-20',
+        gender: 'M',
       },
       unitId: unit701Id,
       categoryId: stdCatId,
@@ -355,6 +358,7 @@ describe('Wave-2 Sprint 01 — Kill :4100 RAM Split-Brain, Snapshot Clobber, Loo
     });
     await resRepo.transitionReservationStatus(tenantId, stay.reservation_id, 'CHECKED_IN', {
       tcknOrPassport: '22345678904',
+      gender: 'M',
     });
 
     // Move from 701 (STD 4000/night) to 702 (SUITE 6000/night) via HTTP /api/core-pms/reservations/:id/move-room
@@ -419,6 +423,7 @@ describe('Wave-2 Sprint 01 — Kill :4100 RAM Split-Brain, Snapshot Clobber, Loo
         tcknOrPassport: '32345678906',
         citizenshipCountry: 'TR',
         birthDate: '1991-11-08',
+        gender: 'F',
       },
       unitId: unit703Id,
       categoryId: stdCatId,
@@ -429,6 +434,7 @@ describe('Wave-2 Sprint 01 — Kill :4100 RAM Split-Brain, Snapshot Clobber, Loo
     });
     await resRepo.transitionReservationStatus(tenantId, stay.reservation_id, 'CHECKED_IN', {
       tcknOrPassport: '32345678906',
+      gender: 'F',
     });
 
     // Post a 1000.00 TRY charge onto W1

@@ -159,6 +159,7 @@ describe('Wave-4 Sprint 02 — Exact-TRY Split, Profile Sharers/Routing, Charge 
         mobilePhoneE164: '+905321112233',
         emailAddress: 'mehmet.kaya@example.com',
         birthDate: '1986-04-12',
+        gender: 'M',
       },
       bookedCategoryId: catId,
       unitId: unit901Id,
@@ -176,6 +177,7 @@ describe('Wave-4 Sprint 02 — Exact-TRY Split, Profile Sharers/Routing, Charge 
       tcknOrPassport: '12345678902',
       citizenshipCountry: 'TR',
       birthDate: '1986-04-12',
+      gender: 'M',
       fatherName: 'Ali',
       motherName: 'Fatma',
     });

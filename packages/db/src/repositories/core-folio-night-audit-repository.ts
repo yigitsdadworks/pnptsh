@@ -1352,11 +1352,48 @@ export class CoreFolioAndNightAuditRepository {
         if (insTask.rows.length > 0) stayoverTasksCreatedCount += 1;
       }
 
+      // Aggregate real balanced GL voucher lines from folio_ledger_entry for the closed business date
+      const glLinesRes = await client.query<{
+        logo_gl_account_code: string;
+        entry_direction: string;
+        usali_schedule_code: string;
+        sum_try: string;
+      }>(
+        `SELECT COALESCE(NULLIF(TRIM(logo_gl_account_code), ''), '399.99.999') AS logo_gl_account_code,
+                TRIM(entry_direction) AS entry_direction,
+                COALESCE(NULLIF(TRIM(usali_schedule_code), ''), 'SCH-GENERAL') AS usali_schedule_code,
+                SUM(gross_amount_try)::text AS sum_try
+         FROM public.folio_ledger_entry
+         WHERE tenant_id = $1::uuid AND business_date = $2::date
+         GROUP BY 1, 2, 3
+         ORDER BY 1 ASC, 2 ASC`,
+        [tenantUuid, closedDate],
+      );
+      let mahsupDebitDec = new Decimal('0');
+      let mahsupCreditDec = new Decimal('0');
+      const mahsupLines = glLinesRes.rows.map((r) => {
+        const amtDec = new Decimal(r.sum_try || '0').toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+        if (r.entry_direction === 'D') {
+          mahsupDebitDec = mahsupDebitDec.plus(amtDec);
+        } else {
+          mahsupCreditDec = mahsupCreditDec.plus(amtDec);
+        }
+        return {
+          GL_ACCOUNT: r.logo_gl_account_code,
+          ENTRY_DIRECTION: r.entry_direction,
+          DEBIT: r.entry_direction === 'D' ? amtDec.toFixed(2) : '0.00',
+          CREDIT: r.entry_direction === 'C' ? amtDec.toFixed(2) : '0.00',
+          USALI_SCHEDULE: r.usali_schedule_code,
+          DESCRIPTION: `Night Audit ${closedDate} ${r.logo_gl_account_code}`,
+        };
+      });
+
       // Enqueue real PENDING LOGO_REST daily mahsup outbox row & derive logo_mahsup_pushed from real outbox ACK state
       const mahsupIdempotencyKey = `logo_mahsup:${tenantUuid}:${closedDate}`;
       const mahsupPayload = {
         voucherType: 'DAILY_MAHSUP',
         tenantId: tenantUuid,
+        businessDate: closedDate,
         businessDateClosed: closedDate,
         nextBusinessDate,
         guestLedgerBalanceTry: guestLedgerBal,
@@ -1364,6 +1401,9 @@ export class CoreFolioAndNightAuditRepository {
         depositLedgerBalanceTry: depositLedgerBal,
         roomChargesPostedCount: postedCount,
         totalRoomRevenuePostedTry: totalPostedMoney.amount.toFixed(2),
+        totalDebitTry: mahsupDebitDec.toFixed(2),
+        totalCreditTry: mahsupCreditDec.toFixed(2),
+        lines: mahsupLines,
       };
       const outboxIns = await client.query<{ outbox_id: string; delivery_status: string }>(
         `INSERT INTO public.integration_transactional_outbox (
@@ -1378,7 +1418,7 @@ export class CoreFolioAndNightAuditRepository {
         [crypto.randomUUID(), tenantUuid, defaultVknId, mahsupIdempotencyKey, JSON.stringify(mahsupPayload)],
       );
       const outboxRow = outboxIns.rows[0]!;
-      const logoMahsupPushed = ['ACKED', 'ACK_LINKED', 'DISPATCHED_ACK', 'DELIVERED'].includes(
+      const logoMahsupPushed = ['ACK_CONFIRMED', 'ACKED', 'ACK_LINKED', 'DISPATCHED_ACK', 'DELIVERED'].includes(
         String(outboxRow.delivery_status).toUpperCase(),
       );
 
@@ -3269,6 +3309,28 @@ export class CoreFolioAndNightAuditRepository {
         [invoiceId, tenantUuid, folioWindowId, sellerVknId, input.cariId ?? null, ettnGuid, invoiceNumber, businessDate],
       );
 
+      const kfLedgerRows = await client.query<{
+        logo_gl_account_code: string;
+        entry_direction: string;
+        gross_amount_try: string;
+      }>(
+        `SELECT logo_gl_account_code, TRIM(entry_direction) AS entry_direction, gross_amount_try::text
+         FROM public.folio_ledger_entry
+         WHERE tenant_id = $1::uuid AND journal_batch_id = $2::uuid`,
+        [tenantUuid, journalBatchId],
+      );
+      const kfLines = kfLedgerRows.rows.map((r) => {
+        const amtDec = new Decimal(r.gross_amount_try || '0').toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+        return {
+          GL_ACCOUNT: r.logo_gl_account_code,
+          ENTRY_DIRECTION: r.entry_direction,
+          DEBIT: r.entry_direction === 'D' ? amtDec.toFixed(2) : '0.00',
+          CREDIT: r.entry_direction === 'C' ? amtDec.toFixed(2) : '0.00',
+          USALI_SCHEDULE: 'SCH-KUR-FARKI',
+          DESCRIPTION: `Kur Farki ${invoiceNumber}`,
+        };
+      });
+
       await client.query(
         `INSERT INTO public.integration_transactional_outbox (
            outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
@@ -3285,10 +3347,12 @@ export class CoreFolioAndNightAuditRepository {
             voucherId,
             invoiceId,
             journalBatchId,
+            businessDate,
             routedGlAccount: glCode,
             grossKurFarkiTry: grossSigned.amount.toFixed(2),
             kdvInternalTry: kdvSigned.amount.toFixed(2),
             netKurFarkiTry: netSigned.amount.toFixed(2),
+            lines: kfLines,
           }),
         ],
       );
@@ -3578,20 +3642,37 @@ export async function resolveActiveFolioWindowByRoomOrReservation(
     }
   }
 
-  // Check per-reservation JSONB charge-code routing rules (e.g. {"ROOM":1,"FNB":2,"SPA":3,"MINIBAR":4,"AGENCY":8})
+  // Check per-reservation JSONB charge-code routing rules (exact match wins over wildcard/suffix match)
   let jsonbRoutedWindow: number | null = null;
   if (resRow.folio_routing_rules_jsonb && typeof resRow.folio_routing_rules_jsonb === 'object') {
-    for (const [patternKey, rawWin] of Object.entries(resRow.folio_routing_rules_jsonb)) {
-      if (
-        matchesRoutingPattern(patternKey, params.trxCode) ||
-        matchesRoutingPattern(patternKey, params.departmentCode)
-      ) {
-        const parsedWin = typeof rawWin === 'number'
-          ? rawWin
-          : parseInt(String(rawWin).replace(/^W/i, ''), 10);
-        if (Number.isInteger(parsedWin) && parsedWin >= 1 && parsedWin <= 8) {
+    const entries = Object.entries(resRow.folio_routing_rules_jsonb);
+    const parseWin = (rawWin: unknown): number | null => {
+      const n = typeof rawWin === 'number' ? rawWin : parseInt(String(rawWin).replace(/^W/i, ''), 10);
+      return Number.isInteger(n) && n >= 1 && n <= 8 ? n : null;
+    };
+    const trxUpper = params.trxCode?.trim().toUpperCase() || '';
+    const deptUpper = params.departmentCode?.trim().toUpperCase() || '';
+    for (const [patternKey, rawWin] of entries) {
+      const k = patternKey.trim().toUpperCase();
+      if ((trxUpper && k === trxUpper) || (deptUpper && k === deptUpper)) {
+        const parsedWin = parseWin(rawWin);
+        if (parsedWin !== null) {
           jsonbRoutedWindow = parsedWin;
           break;
+        }
+      }
+    }
+    if (jsonbRoutedWindow === null) {
+      for (const [patternKey, rawWin] of entries) {
+        if (
+          matchesRoutingPattern(patternKey, params.trxCode) ||
+          matchesRoutingPattern(patternKey, params.departmentCode)
+        ) {
+          const parsedWin = parseWin(rawWin);
+          if (parsedWin !== null) {
+            jsonbRoutedWindow = parsedWin;
+            break;
+          }
         }
       }
     }

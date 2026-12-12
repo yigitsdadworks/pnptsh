@@ -40,6 +40,8 @@ import {
   SCREEN_CATALOGUE,
   REPORT_CATALOGUE,
   type ScreenDefinition,
+  KbsIncompleteIdentityError,
+  normalizeKbsGender,
 } from '@panoptesh/contracts';
 import * as KernelNamespace from '@panoptesh/kernel';
 import {
@@ -12483,6 +12485,8 @@ export function createPanopteshPortalServer(
             const tcknOrPassport = String(body['tcknOrPassport'] ?? body['idNumber'] ?? '').trim();
             const citizenshipCountry = String(body['citizenshipCountry'] ?? 'TR').trim().toUpperCase().slice(0, 2) || 'TR';
             const birthDate = String(body['birthDate'] ?? body['guestBirthDate'] ?? body['dob'] ?? '').trim();
+            const rawGender = String(body['gender'] ?? body['guestGender'] ?? '').trim();
+            const gender = normalizeKbsGender(rawGender);
             const rawUnitId = String(body['unitId'] ?? body['assignedUnitId'] ?? '').trim();
             const rawUnitNumber = String(body['unitNumber'] ?? body['selectedUnitNumber'] ?? '').trim();
             const rawRatePlan = String(body['ratePlanId'] ?? body['ratePlanCode'] ?? '').trim();
@@ -12502,6 +12506,11 @@ export function createPanopteshPortalServer(
             if (!isoDateRe.test(birthDate)) {
               res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(JSON.stringify({ ok: false, error: 'KBS_BIRTH_DATE_REQUIRED', message: 'Valid guest birthDate (YYYY-MM-DD) is mandatory for KBS 1774 Walk-In check-in.' }));
+              return;
+            }
+            if (!gender) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'KBS_INCOMPLETE_IDENTITY_DATA', message: 'Valid guest gender (M/F) is mandatory for KBS 1774 Walk-In check-in.' }));
               return;
             }
             if (!rawUnitId && !rawUnitNumber) {
@@ -12605,6 +12614,7 @@ export function createPanopteshPortalServer(
                 mobilePhoneE164: body['guestPhone'] ? String(body['guestPhone']) : null,
                 emailAddress: body['guestEmail'] ? String(body['guestEmail']) : null,
                 birthDate,
+                gender,
               },
               unitId: preCheck.unit.unit_id,
               categoryId: preCheck.unit.category_id,
@@ -12624,8 +12634,14 @@ export function createPanopteshPortalServer(
               tcknOrPassport,
               citizenshipCountry,
               birthDate,
+              gender,
               overrideDirtyCheckIn,
               actorUserId: proxyCtx.reqActor.id,
+            });
+
+            // W6-2.3: Bounded inline KBS 1774 dispatch on Walk-In check-in
+            await getExternalIntegrationHubRepo().dispatchCriticalStatutoryOutboxIfConfigured(tenantId, {
+              targetSystems: ['KBS_EGM', 'KBS_JANDARMA'],
             });
 
             await getCorePmsOpsRepo()
@@ -13293,6 +13309,7 @@ export function createPanopteshPortalServer(
               tcknOrPassport: body['tcknOrPassport'] ? String(body['tcknOrPassport']) : undefined,
               citizenshipCountry: body['citizenshipCountry'] ? String(body['citizenshipCountry']) : undefined,
               birthDate: body['birthDate'] ? String(body['birthDate']) : undefined,
+              gender: body['gender'] ? String(body['gender']) : body['guestGender'] ? String(body['guestGender']) : undefined,
               fatherName: body['fatherName'] ? String(body['fatherName']) : undefined,
               motherName: body['motherName'] ? String(body['motherName']) : undefined,
               overrideDirtyCheckIn: body['overrideDirtyCheckIn'] === true || body['overrideDirtyCheckIn'] === 'true',
@@ -13515,7 +13532,19 @@ export function createPanopteshPortalServer(
               );
               return;
             }
-            const result = await folioRepo.executeNightAuditRollover(tenantId);
+            const result = await folioRepo.executeNightAuditRollover(tenantId, {
+              forceRollover,
+              actorUserId: proxyCtx.reqActor.id,
+            });
+            // W6-2.3: Inline Logo REST Mahsup GL push after Night Audit Rollover commits
+            const logoInlineDispatch = await getExternalIntegrationHubRepo().dispatchCriticalStatutoryOutboxIfConfigured(
+              tenantId,
+              { targetSystems: ['LOGO_REST'] },
+            );
+            const updatedAuditRun =
+              logoInlineDispatch && logoInlineDispatch.ackConfirmed > 0
+                ? { ...result.auditRun, logo_mahsup_pushed: true }
+                : result.auditRun;
             await getCorePmsOpsRepo().recordAuditEvent(tenantId, {
               actorId: proxyCtx.reqActor.id,
               departmentCode: 'FIN',
@@ -13532,7 +13561,7 @@ export function createPanopteshPortalServer(
             }).catch(() => {});
             await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: true, ...result }));
+            res.end(JSON.stringify({ ok: true, ...result, auditRun: updatedAuditRun }));
             return;
           }
           if (req.method === 'GET' && subpath === 'night-audit/pre-check') {
@@ -13886,6 +13915,9 @@ export function createPanopteshPortalServer(
             return;
           }
           if (req.method === 'POST' && subpath === 'integrations/credentials') {
+            const rawMeta =
+              (body['metadata'] && typeof body['metadata'] === 'object' ? (body['metadata'] as Record<string, unknown>) : undefined) ??
+              (body['metadataJsonb'] && typeof body['metadataJsonb'] === 'object' ? (body['metadataJsonb'] as Record<string, unknown>) : undefined);
             const cred = await getExternalIntegrationHubRepo().upsertEncryptedCredential(tenantId, {
               integrationCode: String(body['integrationCode'] ?? body['integration_code'] ?? ''),
               providerName: String(body['providerName'] ?? body['provider_name'] ?? ''),
@@ -13893,6 +13925,7 @@ export function createPanopteshPortalServer(
               endpointUrl: body['endpointUrl'] ? String(body['endpointUrl']) : null,
               accountOrMerchantId: body['accountOrMerchantId'] ? String(body['accountOrMerchantId']) : null,
               secretPlaintext: body['secretPlaintext'] ? String(body['secretPlaintext']) : null,
+              ...(rawMeta !== undefined ? { metadata: rawMeta } : {}),
               connectionStatus: body['connectionStatus']
                 ? (String(body['connectionStatus']).toUpperCase() as 'UNCONFIGURED' | 'CONFIGURED' | 'VERIFIED' | 'ERROR')
                 : undefined,
@@ -13961,13 +13994,11 @@ export function createPanopteshPortalServer(
             return;
           }
           if (req.method === 'POST' && subpath === 'integrations/outbox/dispatch') {
-            const sandboxMode =
-              body['sandboxMode'] === true ||
-              body['sandboxMode'] === 'true' ||
+            const serverSandboxMode =
               process.env['PANOPTES_INTEGRATION_SANDBOX_MODE']?.trim().toLowerCase() === 'true';
             const result = await getExternalIntegrationHubRepo().dispatchStatutoryOutboxBatch(
               tenantId,
-              { sandboxMode },
+              { sandboxMode: serverSandboxMode },
             );
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -14507,6 +14538,11 @@ export function createPanopteshPortalServer(
                 blockingWorkOrderId: err.blockingWorkOrderId,
               }),
             );
+            return;
+          }
+          if (err instanceof KbsIncompleteIdentityError) {
+            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'KBS_INCOMPLETE_IDENTITY_DATA', message: err.message, issues: err.issues }));
             return;
           }
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
