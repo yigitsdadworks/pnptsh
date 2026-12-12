@@ -15,6 +15,7 @@
  *   - PANOPTES_PCI_VAULT_KEK        (32-byte key encryption key)
  */
 
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -160,14 +161,25 @@ export default async function handler(req, res) {
       target.emit('request', req, res);
     });
   } catch (err) {
+    const requestId =
+      typeof req?.headers?.['x-request-id'] === 'string' && req.headers['x-request-id'].trim()
+        ? req.headers['x-request-id'].trim()
+        : randomUUID();
+    console.error('[vercel-entrypoint] Unhandled request error', {
+      requestId,
+      method: req?.method,
+      url: req?.url,
+      error: err instanceof Error ? err.stack ?? err.message : String(err),
+    });
     if (!res.headersSent) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(
         JSON.stringify({
           ok: false,
-          error: 'VERCEL_HANDLER_ERROR',
-          message: err instanceof Error ? err.message : String(err),
+          error: 'INTERNAL_SERVER_ERROR',
+          message: 'Internal server error',
+          requestId,
         }),
       );
     }

@@ -129,22 +129,14 @@ describe('Wave-4 Sprint 02 — Exact-TRY Split, Profile Sharers/Routing, Charge 
       }
     });
 
-    // Seed supervisor & non-supervisor front-desk clerk in default-tenant (for portal login) + test tenant
-    await iamRepo.upsertStaffUser('default-tenant', {
+    // Seed supervisor & non-supervisor front-desk clerk in test tenant
+    await iamRepo.upsertStaffUser(tenantId, {
       username: adminUsername,
       fullName: 'Wave4 Duty Manager',
       roleCode: 'D05_FRONT_OFFICE_MANAGER',
       departmentCode: 'FO',
       pinCode: adminPin,
       supervisorOverrideCap: 50000,
-    });
-    const clerkInDefault = await iamRepo.upsertStaffUser('default-tenant', {
-      username: clerkUsername,
-      fullName: 'Wave4 Front Desk Clerk',
-      roleCode: 'D05_RECEPTIONIST_FRONT_DESK_AGENT',
-      departmentCode: 'FO',
-      pinCode: clerkPin,
-      supervisorOverrideCap: 0,
     });
     const clerkInTenant = await iamRepo.upsertStaffUser(tenantId, {
       username: clerkUsername,
@@ -154,7 +146,7 @@ describe('Wave-4 Sprint 02 — Exact-TRY Split, Profile Sharers/Routing, Charge 
       pinCode: clerkPin,
       supervisorOverrideCap: 0,
     });
-    clerkUserId = clerkInTenant.user_id || clerkInDefault.user_id;
+    clerkUserId = clerkInTenant.user_id;
 
     // Create & Check-In a reservation in test tenant
     const created = await resRepo.createReservation(tenantId, {
@@ -222,7 +214,7 @@ describe('Wave-4 Sprint 02 — Exact-TRY Split, Profile Sharers/Routing, Charge 
     const supLogin = await fetch(`${baseUrl}/api/session/switch-badge`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ actorId: adminUsername, pinCode: adminPin }),
+      body: JSON.stringify({ tenantId, actorId: adminUsername, pinCode: adminPin }),
     });
     expect(supLogin.status).toBe(200);
     adminCookie = extractSessionCookie(supLogin.headers.get('set-cookie'));
@@ -232,7 +224,7 @@ describe('Wave-4 Sprint 02 — Exact-TRY Split, Profile Sharers/Routing, Charge 
     const clerkLogin = await fetch(`${baseUrl}/api/session/switch-badge`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ actorId: clerkUsername, pinCode: clerkPin }),
+      body: JSON.stringify({ tenantId, actorId: clerkUsername, pinCode: clerkPin }),
     });
     expect(clerkLogin.status).toBe(200);
     clerkCookie = extractSessionCookie(clerkLogin.headers.get('set-cookie'));

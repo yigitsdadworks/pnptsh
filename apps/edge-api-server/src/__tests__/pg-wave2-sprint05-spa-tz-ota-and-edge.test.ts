@@ -53,6 +53,8 @@ describe('Wave-2 Sprint 05 — Spa Europe/Istanbul Timezone Parity, Single OTA W
     actor: {
       id: physicianId,
       staffUserUuid: physicianId,
+      tenantUuid: tenantId,
+      tenantId,
       roleCode: 'GM_ADMIN',
       departmentNo: 5,
       privilegeTier: 50,

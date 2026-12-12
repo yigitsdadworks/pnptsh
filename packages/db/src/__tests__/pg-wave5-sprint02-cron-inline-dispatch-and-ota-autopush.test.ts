@@ -203,6 +203,7 @@ describe('Wave-5 Sprint 02 — Live PG 17.11 High-Frequency Crons, Inline Statut
         actorId: gmUserId,
         displayName: 'Kemal GM',
         roleCode: 'GENERAL_MANAGER',
+        tenantUuid: toDeterministicUuid('tenant', tenantKey),
         tenantId: tenantKey,
         stationId: 'PMS-W5S02',
         allowedVknIds: [vknId],

@@ -138,15 +138,6 @@ describe('Wave-2 Sprint 02 — Operational Workbenches, Accounting Edge Cases & 
       );
     });
 
-    await iamRepo.upsertStaffUser('default-tenant', {
-      username: adminUsername,
-      fullName: 'Wave2 Sprint02 Admin',
-      roleCode: 'SUPER_ADMIN',
-      departmentNo: 1,
-      pinCode: adminPin,
-      supervisorOverrideCap: 50000,
-      isActive: true,
-    });
     const staff = await iamRepo.upsertStaffUser(tenantId, {
       username: adminUsername,
       fullName: 'Wave2 Sprint02 Admin',

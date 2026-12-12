@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   Decimal,
   Money,
@@ -18,6 +18,10 @@ import {
   PostgresStaffSessionStore,
   signActorSessionContext,
   verifyActorSessionSignature,
+  verifyActorSessionHeader,
+  resolveTenantUuidFromIdentifier,
+  grantServerVerifiedCheckerApproval,
+  UNAUTHENTICATED_TENANT_UUID,
   isValidTckn,
 } from '@panoptesh/kernel';
 import {
@@ -1108,6 +1112,7 @@ export interface HttpRpcGatewayResponse<T = unknown> {
 
 export const UNKNOWN_UNPRIVILEGED_ACTOR: ActorContext = {
   id: 'guest-unauthenticated',
+  tenantUuid: UNAUTHENTICATED_TENANT_UUID,
   roleCode: 'GUEST_READ_ONLY',
   roleIndex: 0,
   isActive: false,
@@ -1452,34 +1457,47 @@ export class EdgeHttpRpcGateway {
           },
         };
       }
-      if (!verifyActorSessionSignature(actorHeader, signature, hmacSecret)) {
+      const hdrVerify = verifyActorSessionHeader(actorHeader, signature, hmacSecret);
+      if (!hdrVerify.valid) {
         return {
           errorResponse: {
             status: 401,
             headers: { 'content-type': 'application/json' },
             body: {
-              error: 'INVALID_ACTOR_SIGNATURE',
+              error: hdrVerify.reason ?? 'INVALID_ACTOR_SIGNATURE',
               status: 401,
-              message: 'Actor session signature verification failed: tampered header or invalid HMAC',
+              message: `Actor session header rejected (${hdrVerify.reason ?? 'INVALID_ACTOR_SIGNATURE'})`,
             },
           },
         };
       }
       try {
         const parsedActor = JSON.parse(actorHeader) as ActorContext;
-        if (!parsedActor || typeof parsedActor !== 'object' || typeof parsedActor.id !== 'string') {
+        if (
+          !parsedActor ||
+          typeof parsedActor !== 'object' ||
+          typeof parsedActor.id !== 'string' ||
+          typeof parsedActor.tenantUuid !== 'string' ||
+          !parsedActor.tenantUuid.trim()
+        ) {
           return {
             errorResponse: {
-              status: 400,
+              status: 401,
               headers: { 'content-type': 'application/json' },
               body: {
-                error: 'INVALID_ACTOR_HEADER',
-                message: 'x-actor-context header must contain valid ActorContext object',
+                error: 'ACTOR_HEADER_MISSING_TENANT',
+                status: 401,
+                message: 'x-actor-context header must include valid actor id and tenantUuid',
               },
             },
           };
         }
-        return { actor: parsedActor };
+        return {
+          actor: {
+            ...parsedActor,
+            tenantUuid: resolveTenantUuidFromIdentifier(parsedActor.tenantUuid),
+          },
+        };
       } catch {
         return {
           errorResponse: {
@@ -1590,6 +1608,68 @@ export class EdgeHttpRpcGateway {
       }
     }
     return { actor: syncRes.actor };
+  }
+
+  private resolveSessionTenant(
+    actor: ActorContext,
+    ...explicitCandidates: ReadonlyArray<unknown>
+  ):
+    | { tenantUuid: string; tenantId: string; errorResponse?: never }
+    | { tenantUuid?: never; tenantId?: never; errorResponse: HttpRpcGatewayResponse } {
+    const rawSessionTenant = typeof actor.tenantUuid === 'string' ? actor.tenantUuid.trim() : '';
+    if (!rawSessionTenant || rawSessionTenant === UNAUTHENTICATED_TENANT_UUID) {
+      return {
+        errorResponse: {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: false,
+            error: 'SESSION_TENANT_UNBOUND',
+            status: 401,
+            message: 'Authenticated session is not bound to a verified tenant UUID.',
+          },
+        },
+      };
+    }
+    const sessionTenantUuid = resolveTenantUuidFromIdentifier(rawSessionTenant);
+    for (const candidate of explicitCandidates) {
+      if (typeof candidate !== 'string') continue;
+      const trimmed = candidate.trim();
+      if (!trimmed) continue;
+      const candidateUuid = resolveTenantUuidFromIdentifier(trimmed);
+      if (candidateUuid !== sessionTenantUuid) {
+        return {
+          errorResponse: {
+            status: 403,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'TENANT_CONTEXT_MISMATCH',
+              status: 403,
+              message: `Requested tenant context '${trimmed}' does not match session tenant.`,
+            },
+          },
+        };
+      }
+    }
+    return {
+      tenantUuid: sessionTenantUuid,
+      tenantId: sessionTenantUuid,
+    };
+  }
+
+  private isAuthorizedCronRequest(req: HttpRpcGatewayRequest): boolean {
+    const cronSecret = (process.env['CRON_SECRET'] || '').trim();
+    if (!cronSecret) return false;
+    const timingMatch = (provided: string, expected: string): boolean => {
+      if (!provided || !expected) return false;
+      const a = Buffer.from(provided, 'utf8');
+      const b = Buffer.from(expected, 'utf8');
+      return a.length === b.length && timingSafeEqual(a, b);
+    };
+    const authHeader = String(req.headers['authorization'] ?? req.headers['Authorization'] ?? '').trim();
+    const xCron = String(req.headers['x-cron-secret'] ?? req.headers['X-Cron-Secret'] ?? '').trim();
+    return timingMatch(authHeader, `Bearer ${cronSecret}`) || timingMatch(xCron, cronSecret);
   }
 
   requireAuthenticatedGatewayActor(
@@ -3508,7 +3588,7 @@ export class EdgeHttpRpcGateway {
       : rawPathname;
 
     // -------------------------------------------------------------------------
-    // 1. /healthz Endpoint
+    // 1. /healthz Endpoint (minimal liveness public; telemetry restricted to admin/cron)
     // -------------------------------------------------------------------------
     if (path === '/healthz' || path === '/api/healthz') {
       let latency = this.wanHeartbeatLatencyMs;
@@ -3522,6 +3602,25 @@ export class EdgeHttpRpcGateway {
       const amberBadge = latency > 6000 || this.wanPartitionActive;
       const overallStatus = amberBadge ? 'DEGRADED' : 'HEALTHY';
 
+      let includeDetailedTelemetry = this.isAuthorizedCronRequest(req);
+      if (!includeDetailedTelemetry) {
+        const headers = req.headers ?? {};
+        const hasCred = Boolean(
+          headers['x-actor-context'] ??
+            headers['X-Actor-Context'] ??
+            this.extractSessionTokenFromHeaders(headers),
+        );
+        if (hasCred) {
+          const authCheck = await this.resolveActorWithPgAsync(req);
+          if (!authCheck.errorResponse) {
+            const adminPerm = can(authCheck.actor, 'FIN_AUDIT_VERIFY');
+            if (adminPerm.allowed) {
+              includeDetailedTelemetry = true;
+            }
+          }
+        }
+      }
+
       let pgReady = false;
       let pgDbName = 'unknown';
       const outboxCounts = { logoRest: 0, gibEFatura: 0, kbs: 0, total: 0 };
@@ -3531,25 +3630,38 @@ export class EdgeHttpRpcGateway {
         );
         pgReady = Boolean(probeRes.rows[0]?.db_name);
         pgDbName = probeRes.rows[0]?.db_name ?? 'unknown';
-        const obRes = await this.poolDriver.query<{ target_system: string; cnt: number }>(
-          `SELECT COALESCE(target_system, 'OTHER') AS target_system, COUNT(*)::int AS cnt
-             FROM public.integration_transactional_outbox
-            WHERE delivery_status IN ('PENDING', 'RETRY_SCHEDULED')
-            GROUP BY target_system`,
-        );
-        for (const r of obRes.rows) {
-          const sys = String(r.target_system).toUpperCase();
-          const c = Number(r.cnt) || 0;
-          outboxCounts.total += c;
-          if (sys.includes('LOGO')) outboxCounts.logoRest += c;
-          else if (sys.includes('GIB') || sys.includes('EFATURA') || sys.includes('ADISYON')) outboxCounts.gibEFatura += c;
-          else if (sys.includes('KBS')) outboxCounts.kbs += c;
+        if (includeDetailedTelemetry) {
+          const obRes = await this.poolDriver.query<{ target_system: string; cnt: number }>(
+            `SELECT COALESCE(target_system, 'OTHER') AS target_system, COUNT(*)::int AS cnt
+               FROM public.integration_transactional_outbox
+              WHERE delivery_status IN ('PENDING', 'RETRY_SCHEDULED')
+              GROUP BY target_system`,
+          );
+          for (const r of obRes.rows) {
+            const sys = String(r.target_system).toUpperCase();
+            const c = Number(r.cnt) || 0;
+            outboxCounts.total += c;
+            if (sys.includes('LOGO')) outboxCounts.logoRest += c;
+            else if (sys.includes('GIB') || sys.includes('EFATURA') || sys.includes('ADISYON')) outboxCounts.gibEFatura += c;
+            else if (sys.includes('KBS')) outboxCounts.kbs += c;
+          }
         }
       } catch {
         pgReady = false;
       }
 
       const healthStatusCode = pgReady ? 200 : 503;
+      if (!includeDetailedTelemetry) {
+        return {
+          status: healthStatusCode,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: pgReady && !amberBadge,
+            status: !pgReady ? 'DB_UNAVAILABLE' : overallStatus,
+            timestamp: new Date().toISOString(),
+          },
+        };
+      }
       return {
         status: healthStatusCode,
         headers: { 'content-type': 'application/json' },
@@ -3765,21 +3877,16 @@ export class EdgeHttpRpcGateway {
     const persistencePermErr = this.checkActorPermissions(actor, targetVkn, persistencePermKey);
     if (persistencePermErr) return persistencePermErr;
 
-    let tenantId =
-      req.headers['x-tenant-id'] ??
-      req.headers['X-Tenant-Id'] ??
-      (typeof body['tenantId'] === 'string' && body['tenantId'].trim().length > 0
-        ? body['tenantId'].trim()
-        : undefined);
-
-    if (!tenantId && queryString) {
-      const params = new URLSearchParams(queryString);
-      if (params.has('tenantId')) {
-        tenantId = params.get('tenantId') ?? undefined;
-      }
-    }
-
-    const effectiveTenantId = tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
+    const queryTenant = queryString ? new URLSearchParams(queryString).get('tenantId') : undefined;
+    const tenantRes = this.resolveSessionTenant(
+      actor,
+      req.headers['x-tenant-id'],
+      req.headers['X-Tenant-Id'],
+      body['tenantId'],
+      queryTenant,
+    );
+    if (tenantRes.errorResponse) return tenantRes.errorResponse;
+    const effectiveTenantId = tenantRes.tenantUuid;
 
     switch (persistenceRoute) {
       case 'status': {
@@ -3990,20 +4097,15 @@ export class EdgeHttpRpcGateway {
     const pmsPermErr = this.checkActorPermissions(actor, targetVkn, pmsPermKey);
     if (pmsPermErr) return pmsPermErr;
     const queryParams = new URLSearchParams(queryString ?? '');
-
-    let tenantId =
-      req.headers['x-tenant-id'] ??
-      req.headers['X-Tenant-Id'] ??
-      (typeof body['tenantId'] === 'string' && body['tenantId'].trim().length > 0
-        ? body['tenantId'].trim()
-        : undefined);
-
-    if (!tenantId && queryParams.has('tenantId')) {
-      tenantId = queryParams.get('tenantId') ?? undefined;
-    }
-
-    const effectiveTenantId =
-      tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
+    const pmsTenantRes = this.resolveSessionTenant(
+      actor,
+      req.headers['x-tenant-id'],
+      req.headers['X-Tenant-Id'],
+      body['tenantId'],
+      queryParams.get('tenantId'),
+    );
+    if (pmsTenantRes.errorResponse) return pmsTenantRes.errorResponse;
+    const effectiveTenantId = pmsTenantRes.tenantUuid;
     const synchronizer = getRouterStateSynchronizer(effectiveTenantId);
 
     const addDaysIsoHelper = (isoDate: string, offsetDays: number): string => {
@@ -6290,15 +6392,15 @@ export class EdgeHttpRpcGateway {
   ): Promise<HttpRpcGatewayResponse> {
     const actorRes = await this.resolveActorWithPgAsync(req);
     if (actorRes.errorResponse) return actorRes.errorResponse;
-    let tenantId = req.headers['x-tenant-id'] ?? req.headers['X-Tenant-Id'];
-    if (!tenantId && queryString) {
-      const params = new URLSearchParams(queryString);
-      if (params.has('tenantId')) {
-        tenantId = params.get('tenantId') ?? undefined;
-      }
-    }
-    const effectiveTenantId =
-      tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
+    const queryTenant = queryString ? new URLSearchParams(queryString).get('tenantId') : undefined;
+    const liveTenantRes = this.resolveSessionTenant(
+      actorRes.actor,
+      req.headers['x-tenant-id'],
+      req.headers['X-Tenant-Id'],
+      queryTenant,
+    );
+    if (liveTenantRes.errorResponse) return liveTenantRes.errorResponse;
+    const effectiveTenantId = liveTenantRes.tenantUuid;
 
     const resortDb = ensureHydratedResortDbView(effectiveTenantId);
     const synchronizer = getRouterStateSynchronizer(effectiveTenantId);
@@ -6357,22 +6459,16 @@ export class EdgeHttpRpcGateway {
     const hwPermErr = this.checkActorPermissions(actor, hwTargetVkn, hwPermKey);
     if (hwPermErr) return hwPermErr;
 
-    let tenantId =
-      req.headers['x-tenant-id'] ??
-      req.headers['X-Tenant-Id'] ??
-      (typeof body['tenantId'] === 'string' && body['tenantId'].trim().length > 0
-        ? body['tenantId'].trim()
-        : undefined);
-
-    if (!tenantId && queryString) {
-      const params = new URLSearchParams(queryString);
-      if (params.has('tenantId')) {
-        tenantId = params.get('tenantId') ?? undefined;
-      }
-    }
-
-    const effectiveTenantId =
-      tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
+    const queryTenant = queryString ? new URLSearchParams(queryString).get('tenantId') : undefined;
+    const hwTenantRes = this.resolveSessionTenant(
+      actor,
+      req.headers['x-tenant-id'],
+      req.headers['X-Tenant-Id'],
+      body['tenantId'],
+      queryTenant,
+    );
+    if (hwTenantRes.errorResponse) return hwTenantRes.errorResponse;
+    const effectiveTenantId = hwTenantRes.tenantUuid;
 
     const daemonsCfg = this.hardwareDaemonsConfig ?? {};
 
@@ -7010,23 +7106,17 @@ export class EdgeHttpRpcGateway {
     const outboxPermErr = this.checkActorPermissions(actor, outboxTargetVkn, outboxPermKey);
     if (outboxPermErr) return outboxPermErr;
 
-    let tenantId =
-      req.headers['x-tenant-id'] ??
-      req.headers['X-Tenant-Id'] ??
-      (typeof body['tenantId'] === 'string' && body['tenantId'].trim().length > 0
-        ? body['tenantId'].trim()
-        : undefined);
-
-    if (!tenantId && queryString) {
-      const params = new URLSearchParams(queryString);
-      if (params.has('tenantId')) {
-        tenantId = params.get('tenantId') ?? undefined;
-      }
-    }
-
-    const effectiveTenantId =
-      tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
-    const tenantUuid = toDeterministicUuid('tenant', effectiveTenantId);
+    const queryTenant = queryString ? new URLSearchParams(queryString).get('tenantId') : undefined;
+    const outboxTenantRes = this.resolveSessionTenant(
+      actor,
+      req.headers['x-tenant-id'],
+      req.headers['X-Tenant-Id'],
+      body['tenantId'],
+      queryTenant,
+    );
+    if (outboxTenantRes.errorResponse) return outboxTenantRes.errorResponse;
+    const effectiveTenantId = outboxTenantRes.tenantUuid;
+    const tenantUuid = outboxTenantRes.tenantUuid;
     const synchronizer = getRouterStateSynchronizer(effectiveTenantId);
     const resortDb = ensureHydratedResortDbView(effectiveTenantId);
 
@@ -8052,20 +8142,15 @@ export class EdgeHttpRpcGateway {
     const gvPermErr = this.checkActorPermissions(actor, undefined, gvPermKey);
     if (gvPermErr) return gvPermErr;
 
-    let tenantId =
-      req.headers['x-tenant-id'] ??
-      req.headers['X-Tenant-Id'] ??
-      (typeof body['tenantId'] === 'string' && body['tenantId'].trim().length > 0
-        ? body['tenantId'].trim()
-        : undefined);
+    let queryTenant: string | undefined;
     let targetMinute =
       typeof body['targetMinute'] === 'string' ? body['targetMinute'].trim() : undefined;
     let includeReconstructed = body['includeReconstructed'] === true;
 
     if (queryString) {
       const params = new URLSearchParams(queryString);
-      if (!tenantId && params.has('tenantId')) {
-        tenantId = params.get('tenantId') ?? undefined;
+      if (params.has('tenantId')) {
+        queryTenant = params.get('tenantId') ?? undefined;
       }
       if (!targetMinute && params.has('targetMinute')) {
         targetMinute = params.get('targetMinute') ?? undefined;
@@ -8075,9 +8160,16 @@ export class EdgeHttpRpcGateway {
       }
     }
 
-    const effectiveTenantId =
-      tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
-    const tenantUuid = toDeterministicUuid('tenant', effectiveTenantId);
+    const gvTenantRes = this.resolveSessionTenant(
+      actor,
+      req.headers['x-tenant-id'],
+      req.headers['X-Tenant-Id'],
+      body['tenantId'],
+      queryTenant,
+    );
+    if (gvTenantRes.errorResponse) return gvTenantRes.errorResponse;
+    const effectiveTenantId = gvTenantRes.tenantUuid;
+    const tenantUuid = gvTenantRes.tenantUuid;
 
     switch (godviewRoute) {
       case 'snapshot': {
@@ -8196,21 +8288,18 @@ export class EdgeHttpRpcGateway {
     const offlinePermErr = this.checkActorPermissions(actor, undefined, offlinePermKey);
     if (offlinePermErr) return offlinePermErr;
 
-    let tenantId =
-      req.headers['x-tenant-id'] ??
-      req.headers['X-Tenant-Id'] ??
-      (typeof body['tenantId'] === 'string' && body['tenantId'].trim().length > 0
-        ? body['tenantId'].trim()
-        : undefined);
+    const queryTenant = queryString ? new URLSearchParams(queryString).get('tenantId') : undefined;
+    const offTenantRes = this.resolveSessionTenant(
+      actor,
+      req.headers['x-tenant-id'],
+      req.headers['X-Tenant-Id'],
+      body['tenantId'],
+      queryTenant,
+    );
+    if (offTenantRes.errorResponse) return offTenantRes.errorResponse;
+    const tenantId = offTenantRes.tenantUuid;
 
-    if (!tenantId && queryString) {
-      const params = new URLSearchParams(queryString);
-      if (params.has('tenantId')) {
-        tenantId = params.get('tenantId') ?? undefined;
-      }
-    }
-
-    const controller = getWanPartitionSyncController(tenantId ?? 'default-tenant');
+    const controller = getWanPartitionSyncController(tenantId);
 
     switch (offlineRoute) {
       case 'status': {
@@ -8246,9 +8335,22 @@ export class EdgeHttpRpcGateway {
       }
 
       case 'downtime-pack': {
-        const passphraseKeyHex =
-          typeof body['passphraseKeyHex'] === 'string' ? body['passphraseKeyHex'] : undefined;
-        const pack = controller.generateLiveDowntimePack(passphraseKeyHex);
+        if (typeof body['passphraseKeyHex'] === 'string' && body['passphraseKeyHex'].trim().length > 0) {
+          return {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'CLIENT_PASSPHRASE_KEY_FORBIDDEN',
+              message: 'Client-supplied downtime pack encryption keys are rejected; server HKDF device key derivation is mandatory.',
+            },
+          };
+        }
+        const deviceId =
+          (typeof body['deviceId'] === 'string' && body['deviceId'].trim()) ||
+          (typeof body['stationId'] === 'string' && body['stationId'].trim()) ||
+          'EDGE-PRIMARY';
+        const pack = controller.generateLiveDowntimePack(deviceId);
         return {
           status: 200,
           headers: { 'content-type': 'application/json' },
@@ -8279,7 +8381,7 @@ export class EdgeHttpRpcGateway {
 
         if (this.autoWriteThroughPostgres) {
           await this.flushTenantWriteThroughSafelyAsync(
-            tenantId ?? 'default-tenant',
+            tenantId,
             'TENANT_DEFAULT_VKN',
             'offline.enqueue',
           );
@@ -8301,7 +8403,7 @@ export class EdgeHttpRpcGateway {
 
         if (this.autoWriteThroughPostgres) {
           await this.flushTenantWriteThroughSafelyAsync(
-            tenantId ?? 'default-tenant',
+            tenantId,
             'TENANT_DEFAULT_VKN',
             'offline.syncQueue',
           );
@@ -8323,7 +8425,7 @@ export class EdgeHttpRpcGateway {
 
         if (this.autoWriteThroughPostgres) {
           await this.flushTenantWriteThroughSafelyAsync(
-            tenantId ?? 'default-tenant',
+            tenantId,
             'TENANT_DEFAULT_VKN',
             'offline.resolveConflict',
           );
@@ -9271,24 +9373,17 @@ export class EdgeHttpRpcGateway {
     const simPermErr = this.checkActorPermissions(authRes.actor, undefined, simPermKey);
     if (simPermErr) return simPermErr;
 
-    let tenantId =
-      req.headers['x-tenant-id'] ??
-      req.headers['X-Tenant-Id'] ??
-      (typeof body['tenantId'] === 'string' && body['tenantId'].trim().length > 0
-        ? body['tenantId'].trim()
-        : undefined);
-
-    if (!tenantId && queryString) {
-      const params = new URLSearchParams(queryString);
-      if (params.has('tenantId')) {
-        tenantId = params.get('tenantId') ?? undefined;
-      }
-    }
-
-    const effectiveTenantId = tenantId ?? 'default-tenant';
-    const targetTenants = Array.from(
-      new Set([effectiveTenantId, 'default-tenant', 'default-tenant']),
+    const queryTenant = queryString ? new URLSearchParams(queryString).get('tenantId') : undefined;
+    const simTenantRes = this.resolveSessionTenant(
+      authRes.actor,
+      req.headers['x-tenant-id'],
+      req.headers['X-Tenant-Id'],
+      body['tenantId'],
+      queryTenant,
     );
+    if (simTenantRes.errorResponse) return simTenantRes.errorResponse;
+    const effectiveTenantId = simTenantRes.tenantUuid;
+    const targetTenants = [effectiveTenantId];
 
     switch (simulationRoute) {
       case 'seed-narven-resort': {
@@ -9447,17 +9542,26 @@ export class EdgeHttpRpcGateway {
     if (actorRes.errorResponse) return actorRes.errorResponse;
     const actor = actorRes.actor;
 
-    // Extract PolicyEvaluationContext
+    // Extract PolicyEvaluationContext (strip any caller-supplied checkerApprovedByActorId)
     let scopeContext: PolicyEvaluationContext | undefined;
     const scopeHeader = req.headers['x-scope-context'] ?? req.headers['X-Scope-Context'];
     if (scopeHeader) {
       try {
-        scopeContext = JSON.parse(scopeHeader);
+        const parsedScope = JSON.parse(scopeHeader) as Record<string, unknown>;
+        if (parsedScope && typeof parsedScope === 'object') {
+          const { checkerApprovedByActorId: _ignoredChecker, ...cleanScope } = parsedScope;
+          scopeContext = cleanScope as PolicyEvaluationContext;
+        }
       } catch {
         // ignore
       }
     } else if (req.body && typeof req.body === 'object' && 'scopeContext' in req.body) {
-      scopeContext = (req.body as Record<string, unknown>).scopeContext as PolicyEvaluationContext;
+      const rawScope = (req.body as Record<string, unknown>).scopeContext;
+      if (rawScope && typeof rawScope === 'object') {
+        const { checkerApprovedByActorId: _ignoredChecker, ...cleanScope } =
+          rawScope as Record<string, unknown>;
+        scopeContext = cleanScope as PolicyEvaluationContext;
+      }
     }
 
     const procDef = resolveRegisteredProcedureDef(router, procedure);
@@ -9483,14 +9587,15 @@ export class EdgeHttpRpcGateway {
 
     const permissionKey = procDef.permissionKey ?? procDef.defaultPermissionKey;
 
-    const tenantId =
-      req.headers['x-tenant-id'] ??
-      req.headers['X-Tenant-Id'] ??
-      (req.body && typeof req.body === 'object' && 'tenantId' in req.body
-        ? String((req.body as Record<string, unknown>).tenantId)
-        : (inputData && typeof inputData === 'object' && 'tenantId' in inputData
-            ? String((inputData as Record<string, unknown>).tenantId)
-            : 'default-tenant'));
+    const trpcTenantRes = this.resolveSessionTenant(
+      actor,
+      req.headers['x-tenant-id'],
+      req.headers['X-Tenant-Id'],
+      req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>)['tenantId'] : undefined,
+      inputData && typeof inputData === 'object' ? inputData['tenantId'] : undefined,
+    );
+    if (trpcTenantRes.errorResponse) return trpcTenantRes.errorResponse;
+    const tenantId = trpcTenantRes.tenantUuid;
 
     // S0-07: Fail-closed KDVK Art. 13/l documentary & citizenship gate BEFORE Maker-Checker staging
     if (router === 'ftrClinic13l' && procedure === 'approveKdvk13lExemption') {
@@ -9573,7 +9678,7 @@ export class EdgeHttpRpcGateway {
       const reqSlot = String(
         inputData['slotTime'] ?? inputData['startTime'] ?? inputData['timeSlot'] ?? inputData['slotWindow'] ?? '13:00',
       ).trim();
-      const spaSync = getRouterStateSynchronizer(tenantId || 'default-tenant');
+      const spaSync = getRouterStateSynchronizer(tenantId);
       const existingConflict = spaSync.state.liveBookedAppointments.find((b) => {
         const bCabin = String(b['cabinId'] ?? b['roomId'] ?? b['resourceId'] ?? b['suiteId'] ?? 'CABIN-02').trim();
         const bSlot = String(b['slotTime'] ?? b['startTime'] ?? b['timeSlot'] ?? b['slotWindow'] ?? '13:00').trim();
@@ -9623,7 +9728,7 @@ export class EdgeHttpRpcGateway {
         this.stagedMakerCheckerProposals.set(proposalId, stagedProposal);
         globalStagedMakerCheckerProposals.set(proposalId, stagedProposal);
         // Mirror immediately into liveMakerCheckerProposals so EXEC-03 displays newly staged proposals!
-        getRouterStateSynchronizer(tenantId || 'default-tenant').state.liveMakerCheckerProposals.set(
+        getRouterStateSynchronizer(tenantId).state.liveMakerCheckerProposals.set(
           proposalId,
           {
             proposalId,
@@ -9668,7 +9773,7 @@ export class EdgeHttpRpcGateway {
       };
     }
 
-    const effectiveRpcTenant = tenantId || 'default-tenant';
+    const effectiveRpcTenant = tenantId;
     const preOutboxIds = new Set(
       getRouterStateSynchronizer(effectiveRpcTenant).state.liveOutboxItems.map((it) =>
         String(it['eventId'] ?? it['id'] ?? ''),
@@ -9931,13 +10036,9 @@ export class EdgeHttpRpcGateway {
     let viewIndex: number | undefined;
     let viewName: string | undefined;
     let businessDate: string | undefined;
-    let tenantId =
-      req.headers['x-tenant-id'] ??
-      req.headers['X-Tenant-Id'] ??
-      'default-tenant';
+    let queryTenant: string | undefined;
     let sellerVknId: string | undefined;
 
-    if (typeof bodyFilter.tenantId === 'string') tenantId = bodyFilter.tenantId;
     if (typeof bodyFilter.businessDate === 'string') businessDate = bodyFilter.businessDate;
     if (typeof bodyFilter.sellerVknId === 'string') sellerVknId = bodyFilter.sellerVknId;
     if (typeof bodyFilter.viewIndex === 'number') viewIndex = bodyFilter.viewIndex;
@@ -9948,9 +10049,19 @@ export class EdgeHttpRpcGateway {
       if (params.has('viewIndex')) viewIndex = parseInt(params.get('viewIndex')!, 10);
       if (params.has('viewName')) viewName = params.get('viewName')!;
       if (params.has('businessDate')) businessDate = params.get('businessDate')!;
-      if (params.has('tenantId')) tenantId = params.get('tenantId')!;
+      if (params.has('tenantId')) queryTenant = params.get('tenantId')!;
       if (params.has('sellerVknId')) sellerVknId = params.get('sellerVknId')!;
     }
+
+    const rptTenantRes = this.resolveSessionTenant(
+      actor,
+      req.headers['x-tenant-id'],
+      req.headers['X-Tenant-Id'],
+      typeof bodyFilter.tenantId === 'string' ? bodyFilter.tenantId : undefined,
+      queryTenant,
+    );
+    if (rptTenantRes.errorResponse) return rptTenantRes.errorResponse;
+    const tenantId = rptTenantRes.tenantUuid;
 
     const checkErr = this.checkActorPermissions(
       actor,
@@ -9964,22 +10075,15 @@ export class EdgeHttpRpcGateway {
       businessDate ??
       getRouterStateSynchronizer(effectiveTenantId).state.businessDate ??
       new Date().toISOString().slice(0, 10);
-    const tenantUuid = toDeterministicUuid('tenant', effectiveTenantId);
+    const tenantUuid = rptTenantRes.tenantUuid;
     const sqlSnapshot = await hydrateLiveReportDataSource(
       getSharedPostgresPoolDriver(),
       tenantUuid,
       targetBizDate,
     );
 
-    const callerLiveState =
-      bodyFilter.liveState && typeof bodyFilter.liveState === 'object'
-        ? (bodyFilter.liveState as Partial<LiveResortReportDataSource>)
-        : undefined;
-
-    const liveState: LiveResortReportDataSource = {
-      ...sqlSnapshot,
-      ...(callerLiveState ?? {}),
-    };
+    // Strictly hydrate reports from canonical PostgreSQL snapshot; ignore any caller liveState override
+    const liveState: LiveResortReportDataSource = sqlSnapshot;
 
     const filter: ReportExecutionFilterInput = {
       tenantId,
@@ -10273,15 +10377,15 @@ export class EdgeHttpRpcGateway {
       .trim()
       .toLowerCase();
 
-    const tenantIdHeader =
-      req.headers['x-tenant-id'] ??
-      req.headers['X-Tenant-Id'] ??
-      queryParams.get('tenantId') ??
-      (typeof rawInput.tenantId === 'string' ? rawInput.tenantId : undefined);
-    const effectiveTenantId =
-      tenantIdHeader && tenantIdHeader.trim().length > 0
-        ? tenantIdHeader.trim()
-        : 'default-tenant';
+    const docTenantRes = this.resolveSessionTenant(
+      actor,
+      req.headers['x-tenant-id'],
+      req.headers['X-Tenant-Id'],
+      queryParams.get('tenantId'),
+      typeof rawInput.tenantId === 'string' ? rawInput.tenantId : undefined,
+    );
+    if (docTenantRes.errorResponse) return docTenantRes.errorResponse;
+    const effectiveTenantId = docTenantRes.tenantUuid;
 
     const targetVkn =
       queryParams.get('vkn') ??
@@ -11009,6 +11113,16 @@ export class EdgeHttpRpcGateway {
     );
     if (checkErr) return checkErr;
 
+    const sagaTenantRes = this.resolveSessionTenant(
+      actor,
+      req.headers['x-tenant-id'],
+      req.headers['X-Tenant-Id'],
+      typeof rawInput.tenantId === 'string' ? rawInput.tenantId : undefined,
+      req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>)['tenantId'] : undefined,
+    );
+    if (sagaTenantRes.errorResponse) return sagaTenantRes.errorResponse;
+    const sagaSessionTenantId = sagaTenantRes.tenantUuid;
+
     const normalizedName = sagaName.toLowerCase().replace(/_/g, '-');
 
     try {
@@ -11036,7 +11150,7 @@ export class EdgeHttpRpcGateway {
             : [];
 
           sagaResult = await this.sagaOrchestrator.executeGmp3FiscalSplitTenderSaga({
-            tenantId: String(rawInput.tenantId ?? 'tenant-resort-01'),
+            tenantId: sagaSessionTenantId,
             actor,
             folioId: String(rawInput.folioId ?? `FOLIO-${Date.now()}`),
             guestId: String(rawInput.guestId ?? 'GUEST-01'),
@@ -11076,7 +11190,7 @@ export class EdgeHttpRpcGateway {
             : [];
 
           sagaResult = await this.sagaOrchestrator.executeGibAndLogoEttnDualCommitSaga({
-            tenantId: String(rawInput.tenantId ?? 'tenant-resort-01'),
+            tenantId: sagaSessionTenantId,
             actor,
             voucherId: String(rawInput.voucherId ?? `VOUCH-${Date.now()}`),
             voucherType: (rawInput.voucherType as any) ?? 'SALES_INVOICE',
@@ -11107,7 +11221,7 @@ export class EdgeHttpRpcGateway {
 
           sagaResult = await this.sagaOrchestrator.executeKaleKilitEarlyArrivalQueueRoomSaga(
             {
-              tenantId: String(rawInput.tenantId ?? 'tenant-resort-01'),
+              tenantId: sagaSessionTenantId,
               actor,
               stayId: String(rawInput.stayId ?? `STAY-${Date.now()}`),
               guestName: String(rawInput.guestName ?? 'Guest'),
@@ -11142,7 +11256,7 @@ export class EdgeHttpRpcGateway {
             : [];
 
           sagaResult = await this.sagaOrchestrator.executeDevremulkCaymaAfterUnlockSaga({
-            tenantId: String(rawInput.tenantId ?? 'tenant-resort-01'),
+            tenantId: sagaSessionTenantId,
             actor,
             contractId: String(rawInput.contractId ?? `CT-${Date.now()}`),
             contractNumber: String(rawInput.contractNumber ?? 'DV-2026-001'),
@@ -11185,12 +11299,7 @@ export class EdgeHttpRpcGateway {
         sagaResult,
       });
 
-      const sagaTenantId =
-        req.headers['x-tenant-id'] ??
-        req.headers['X-Tenant-Id'] ??
-        (typeof rawInput.tenantId === 'string' && rawInput.tenantId.trim().length > 0
-          ? rawInput.tenantId.trim()
-          : 'default-tenant');
+      const sagaTenantId = sagaSessionTenantId;
       if (this.autoWriteThroughPostgres) {
         await this.flushTenantWriteThroughSafelyAsync(
           sagaTenantId,
@@ -11232,13 +11341,18 @@ export class EdgeHttpRpcGateway {
 
     const body = (req.body as Record<string, unknown>) ?? {};
     const targetVkn = (body.sellerVknId as string) ?? (body.vknId as string);
-    const workflowTenantId =
-      req.headers['x-tenant-id'] ??
-      req.headers['X-Tenant-Id'] ??
-      (typeof body.tenantId === 'string' && body.tenantId.trim().length > 0
-        ? body.tenantId.trim()
-        : 'default-tenant');
-    const workflowPermKey = req.method === 'GET' ? 'FIN_AUDIT_VERIFY' : 'FO_FOLIO_POST';
+    const wfTenantRes = this.resolveSessionTenant(
+      actor,
+      req.headers['x-tenant-id'],
+      req.headers['X-Tenant-Id'],
+      body.tenantId,
+    );
+    if (wfTenantRes.errorResponse) return wfTenantRes.errorResponse;
+    const workflowTenantId = wfTenantRes.tenantUuid;
+    const workflowPermKey =
+      req.method === 'GET' || workflowName === 'maker-checker/approve'
+        ? 'FIN_AUDIT_VERIFY'
+        : 'FO_FOLIO_POST';
     const checkErr = this.checkActorPermissions(
       actor,
       targetVkn,
@@ -11271,26 +11385,16 @@ export class EdgeHttpRpcGateway {
       }
 
       case 'maker-checker/approve': {
-        const proposalId = String(body.proposalId ?? '');
+        const proposalId = String(body.proposalId ?? body.approvalId ?? '').trim();
         const proposal = this.stagedMakerCheckerProposals.get(proposalId);
-        if (!proposal) {
+        const isPgUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(proposalId);
+        if (!proposal && !isPgUuid) {
           return {
             status: 404,
             headers: { 'content-type': 'application/json' },
             body: {
               error: 'PROPOSAL_NOT_FOUND',
               message: `Staged proposal '${proposalId}' not found`,
-            },
-          };
-        }
-
-        if (proposal.status !== 'STAGED') {
-          return {
-            status: 400,
-            headers: { 'content-type': 'application/json' },
-            body: {
-              error: 'PROPOSAL_ALREADY_PROCESSED',
-              message: `Proposal '${proposalId}' is already ${proposal.status}`,
             },
           };
         }
@@ -11303,6 +11407,7 @@ export class EdgeHttpRpcGateway {
           typeof body.approverActorId === 'string' ? body.approverActorId.trim() : undefined;
         const requestedApproverId = rawBodyApprover?.id ?? explicitApproverIdField;
 
+        // Ignore any client-supplied checkerApprovedByActorId; derive approver strictly from authenticated session / step-up auth
         let approverActor: ActorContext = actor;
         if (requestedApproverId && requestedApproverId !== actor.id) {
           const approverPinCode =
@@ -11327,6 +11432,7 @@ export class EdgeHttpRpcGateway {
             const authResult = await verifyStaffBadgeSwitchAsync(
               {
                 actorId: requestedApproverId,
+                tenantUuid: workflowTenantId,
                 roleCode: String(rawBodyApprover?.roleCode ?? body.approverRoleCode ?? ''),
                 pinCode: approverPinCode,
                 stationId: String(body.stationId ?? 'STATION-CHECKER-01'),
@@ -11348,6 +11454,7 @@ export class EdgeHttpRpcGateway {
             approverActor = buildActorContextFromSessionPayload(
               {
                 actorId: verifiedMember.actorId,
+                tenantUuid: verifiedMember.tenantUuid ?? workflowTenantId,
                 roleCode: verifiedMember.roleCode,
                 allowedVknIds: verifiedMember.allowedVknIds,
                 allowedOutletIds: verifiedMember.allowedOutletIds,
@@ -11361,12 +11468,13 @@ export class EdgeHttpRpcGateway {
               typeof body.approverActorRaw === 'string'
                 ? body.approverActorRaw
                 : JSON.stringify(rawBodyApprover);
-            if (!secret || !verifyActorSessionSignature(rawApproverPayload, approverSignature, secret)) {
+            const sigVerify = secret ? verifyActorSessionHeader(rawApproverPayload, approverSignature, secret) : { valid: false };
+            if (!sigVerify.valid) {
               return {
                 status: 401,
                 headers: { 'content-type': 'application/json' },
                 body: {
-                  error: 'INVALID_APPROVER_SIGNATURE',
+                  error: sigVerify.reason ?? 'INVALID_APPROVER_SIGNATURE',
                   status: 401,
                   message: 'Approver HMAC signature verification failed.',
                 },
@@ -11381,10 +11489,157 @@ export class EdgeHttpRpcGateway {
                 error: 'CLIENT_APPROVER_OVERRIDE_FORBIDDEN',
                 status: 403,
                 message:
-                  'Unverified body.approverActor override cannot bypass authenticated request actor without valid approverPinCode or approverSignature.',
+                  'Unverified body.approverActor or checkerApprovedByActorId cannot override authenticated checker session.',
               },
             };
           }
+        }
+
+        if (!proposal && isPgUuid) {
+          const pgApproveRes = await this.poolDriver.withTenantTransaction(workflowTenantId, async (client) => {
+            const rowRes = await client.query<{
+              approval_id: string;
+              tenant_id: string;
+              screen_code: string;
+              action_code: string;
+              target_aggregate_type: string;
+              target_aggregate_id: string;
+              maker_user_id: string;
+              maker_username: string | null;
+              financial_impact_try: string;
+              approval_status: string;
+            }>(
+              `SELECT m.approval_id::text, m.tenant_id::text, m.screen_code, m.action_code,
+                      m.target_aggregate_type, m.target_aggregate_id::text, m.maker_user_id::text,
+                      u.username AS maker_username, m.financial_impact_try::text, m.approval_status
+                 FROM public.maker_checker_approval_request m
+                 LEFT JOIN public.iam_staff_user u ON u.user_id = m.maker_user_id AND u.tenant_id = m.tenant_id
+                WHERE m.tenant_id = $1::uuid AND m.approval_id = $2::uuid
+                FOR UPDATE OF m`,
+              [workflowTenantId, proposalId],
+            );
+            const reqRow = rowRes.rows[0];
+            if (!reqRow) {
+              return { kind: 'NOT_FOUND' as const };
+            }
+            if (reqRow.approval_status !== 'PENDING') {
+              return { kind: 'ALREADY_PROCESSED' as const, status: reqRow.approval_status };
+            }
+            let checkerUserId = approverActor.staffUserUuid ?? null;
+            if (!checkerUserId) {
+              const cuRes = await client.query<{ user_id: string }>(
+                `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid AND LOWER(username) = LOWER($2) LIMIT 1`,
+                [workflowTenantId, approverActor.id],
+              );
+              checkerUserId = cuRes.rows[0]?.user_id ?? null;
+            }
+            const makerActorKey = reqRow.maker_username ?? reqRow.maker_user_id;
+            if (
+              (checkerUserId && checkerUserId === reqRow.maker_user_id) ||
+              (reqRow.maker_username && reqRow.maker_username.toLowerCase() === approverActor.id.toLowerCase()) ||
+              reqRow.maker_user_id === approverActor.id
+            ) {
+              return { kind: 'SELF_APPROVAL' as const };
+            }
+            const verifiedScope = grantServerVerifiedCheckerApproval(approverActor, makerActorKey, {
+              financialImpactTry: Number(reqRow.financial_impact_try || 0),
+            });
+            const permKeyToCheck = reqRow.action_code || 'EXEC_TOGGLE_MUTATE';
+            const canApprovePg = can(approverActor, permKeyToCheck, verifiedScope);
+            if (!canApprovePg.allowed) {
+              return { kind: 'DENIED' as const, reason: canApprovePg.reason };
+            }
+            await client.query(
+              `UPDATE public.maker_checker_approval_request
+                  SET approval_status = 'APPROVED',
+                      decided_at = NOW()
+                WHERE tenant_id = $1::uuid AND approval_id = $2::uuid`,
+              [workflowTenantId, proposalId],
+            );
+            return {
+              kind: 'APPROVED' as const,
+              checkerApprovedByActorId: approverActor.id,
+              screenCode: reqRow.screen_code,
+              actionCode: reqRow.action_code,
+            };
+          });
+          if (pgApproveRes.kind === 'NOT_FOUND') {
+            return {
+              status: 404,
+              headers: { 'content-type': 'application/json' },
+              body: { error: 'PROPOSAL_NOT_FOUND', message: `Approval request '${proposalId}' not found` },
+            };
+          }
+          if (pgApproveRes.kind === 'ALREADY_PROCESSED') {
+            return {
+              status: 400,
+              headers: { 'content-type': 'application/json' },
+              body: { error: 'PROPOSAL_ALREADY_PROCESSED', message: `Approval request '${proposalId}' is already ${pgApproveRes.status}` },
+            };
+          }
+          if (pgApproveRes.kind === 'SELF_APPROVAL') {
+            return {
+              status: 403,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                ok: false,
+                error: 'SELF_APPROVAL_FORBIDDEN',
+                status: 403,
+                message: 'Self-approval forbidden: requested_by_user_id cannot equal checker_user_id.',
+              },
+            };
+          }
+          if (pgApproveRes.kind === 'DENIED') {
+            return {
+              status: 403,
+              headers: { 'content-type': 'application/json' },
+              body: { error: pgApproveRes.reason, status: 403, message: `Denied by policy: ${pgApproveRes.reason}` },
+            };
+          }
+          return {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: true,
+              status: 'APPROVED',
+              approvalId: proposalId,
+              proposalId,
+              checkerApprovedByActorId: pgApproveRes.checkerApprovedByActorId,
+              approvedBy: pgApproveRes.checkerApprovedByActorId,
+            },
+          };
+        }
+
+        if (!proposal) {
+          return {
+            status: 404,
+            headers: { 'content-type': 'application/json' },
+            body: { error: 'PROPOSAL_NOT_FOUND', message: `Staged proposal '${proposalId}' not found` },
+          };
+        }
+
+        if (proposal.status !== 'STAGED') {
+          return {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              error: 'PROPOSAL_ALREADY_PROCESSED',
+              message: `Proposal '${proposalId}' is already ${proposal.status}`,
+            },
+          };
+        }
+
+        if (proposal.tenantId && resolveTenantUuidFromIdentifier(proposal.tenantId) !== approverActor.tenantUuid) {
+          return {
+            status: 403,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'TENANT_CONTEXT_MISMATCH',
+              status: 403,
+              message: 'Staged proposal belongs to a different tenant.',
+            },
+          };
         }
 
         if (approverActor.id === proposal.proposerActorId) {
@@ -11392,14 +11647,20 @@ export class EdgeHttpRpcGateway {
             status: 403,
             headers: { 'content-type': 'application/json' },
             body: {
-              error: 'DENIED_MAKER_CHECKER_SELF_APPROVAL',
+              ok: false,
+              error: 'SELF_APPROVAL_FORBIDDEN',
               status: 403,
               message: 'Self-approval violation: Proposer and Approver cannot be the same actor.',
             },
           };
         }
 
-        const canApprove = can(approverActor, proposal.permissionKey ?? 'EXEC_TOGGLE_MUTATE', proposal.scopeContext);
+        const verifiedCheckerScope = grantServerVerifiedCheckerApproval(
+          approverActor,
+          proposal.proposerActorId,
+          proposal.scopeContext,
+        );
+        const canApprove = can(approverActor, proposal.permissionKey ?? 'EXEC_TOGGLE_MUTATE', verifiedCheckerScope);
         if (!canApprove.allowed) {
           return {
             status: 403,
@@ -11412,7 +11673,7 @@ export class EdgeHttpRpcGateway {
           };
         }
 
-        const tenantId = proposal.tenantId ?? 'default-tenant';
+        const tenantId = workflowTenantId;
         const execResult = await executePersistentRouterRpc(
           {
             router: proposal.router,
@@ -11423,7 +11684,7 @@ export class EdgeHttpRpcGateway {
             input: proposal.inputData,
             idempotencyKey: proposal.idempotencyKey ? `${proposal.idempotencyKey}_approved` : `approved_${proposal.proposalId}`,
             ...(proposal.permissionKey ? { permissionKey: proposal.permissionKey } : {}),
-            ...(proposal.scopeContext ? { scopeContext: proposal.scopeContext } : {}),
+            scopeContext: verifiedCheckerScope,
           },
           {
             persistentStore: this.persistentStore,
@@ -11443,6 +11704,7 @@ export class EdgeHttpRpcGateway {
           body: {
             status: 'APPROVED_AND_EXECUTED',
             proposalId,
+            checkerApprovedByActorId: approverActor.id,
             proposal,
             executionResult: execResult.data,
             message: 'Maker-Checker dual authorization verified and mutation executed successfully.',

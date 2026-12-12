@@ -1,4 +1,4 @@
-import { Money, toDecimal, allocateKurusWaterfall } from '@panoptesh/kernel';
+import { Money, toDecimal, allocateKurusWaterfall, resolveTenantUuidFromIdentifier } from '@panoptesh/kernel';
 import type { CanonicalDomainRouterKey, RpcExecutionContext } from '../routers/domain-routers.js';
 import { PROCEDURE_CANONICAL_MAP } from '../routers/canonical-procedure-map.js';
 export { PROCEDURE_CANONICAL_MAP };
@@ -4012,6 +4012,8 @@ export function synchronizeStatefulRouterProcedure(
     callType: isMutation ? 'MUTATION' : 'QUERY',
     actor: {
       id: 'system_sync',
+      tenantUuid: resolveTenantUuidFromIdentifier(tenantId),
+      tenantId,
       roleCode: 'SUPER_ADMIN',
       isActive: true,
       sgkVerified: true,

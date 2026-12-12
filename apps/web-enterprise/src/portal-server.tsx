@@ -51,6 +51,9 @@ import {
   can,
   resolveRolePrivilegeTier,
   getRoleByCode,
+  UNAUTHENTICATED_TENANT_UUID,
+  resolveTenantUuidFromIdentifier,
+  isInsecureDevBypassAllowed,
   type ActorContext,
   type SgkEmploymentStatus,
 } from '@panoptesh/kernel';
@@ -65,6 +68,8 @@ import {
   loadStaffDirectoryFromPostgres as directLoadStaffDirectoryFromPostgres,
   signActorSessionContext as directSignActorSessionContext,
   verifyActorSessionSignature as directVerifyActorSessionSignature,
+  verifyActorSessionHeader as directVerifyActorSessionHeader,
+  mintSignedActorContextHeaders as directMintSignedActorContextHeaders,
   verifyBridgeEventSignature as directVerifyBridgeEventSignature,
 } from '../../../packages/kernel/src/policy/staff-auth-verifier.js';
 import {
@@ -74,6 +79,8 @@ import {
   ServiceTicketRepository,
   TimeshareHoaRepository,
   TimeshareConflictError,
+  DYNAMIC_DOMAIN_TABLE_REGISTRY,
+  DomainCrudError,
   ensureSisterAppBaselineTx,
   setReservationFolioRoutingRules,
   HkAuthorizationError,
@@ -107,8 +114,14 @@ const signActorSessionContext =
   KernelNamespace.signActorSessionContext ?? directSignActorSessionContext;
 const verifyActorSessionSignature =
   KernelNamespace.verifyActorSessionSignature ?? directVerifyActorSessionSignature;
+const verifyActorSessionHeader =
+  KernelNamespace.verifyActorSessionHeader ?? directVerifyActorSessionHeader;
+const mintSignedActorContextHeaders =
+  KernelNamespace.mintSignedActorContextHeaders ?? directMintSignedActorContextHeaders;
 const verifyBridgeEventSignature =
   KernelNamespace.verifyBridgeEventSignature ?? directVerifyBridgeEventSignature;
+void signActorSessionContext;
+void verifyActorSessionSignature;
 const canEvaluateAbac = KernelNamespace.can;
 const mintSignedSessionToken = KernelNamespace.mintSignedSessionToken;
 import {
@@ -243,6 +256,7 @@ void Fragment;
 
 export const PORTAL_GUEST_READ_ONLY_ACTOR: ActorContext = {
   id: 'GUEST-UNAUTHENTICATED',
+  tenantUuid: UNAUTHENTICATED_TENANT_UUID,
   roleCode: 'GUEST_READ_ONLY',
   roleIndex: 0,
   isActive: false,
@@ -3545,6 +3559,7 @@ export function parseActiveSessionFromCookie(
     return {
       actor: {
         ...builtActor,
+        ...(cachedActor?.staffUserUuid ? { staffUserUuid: cachedActor.staffUserUuid } : {}),
         allowedVknIds:
           builtActor.allowedVknIds.length > 0
             ? builtActor.allowedVknIds
@@ -3588,8 +3603,45 @@ export interface ScreenActionResponse {
   readonly sseEventId: string;
 }
 
-export const DEFAULT_DOWNTIME_PACK_KEY_HEX =
-  'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
+let ephemeralPortalDowntimeKek: Buffer | null = null;
+
+/**
+ * Derives a per-tenant / per-device 256-bit AES-GCM downtime pack key via HKDF-SHA256
+ * from server env secret `PANOPTES_DOWNTIME_KEK`. Never falls back to a static key literal
+ * and fails closed outside dev/test if unset.
+ */
+export function deriveDeviceDowntimePackKeyHex(
+  tenantUuid: string,
+  deviceId: string = 'PORTAL-EDGE-01',
+): string {
+  const configuredKek =
+    process.env['PANOPTES_DOWNTIME_KEK']?.trim() ||
+    process.env['PANOPTESH_DOWNTIME_KEY_HEX']?.trim() ||
+    '';
+
+  let ikm: Buffer;
+  if (configuredKek.length >= 16) {
+    ikm = Buffer.from(configuredKek, 'utf8');
+  } else if (isInsecureDevBypassAllowed()) {
+    if (!ephemeralPortalDowntimeKek) {
+      ephemeralPortalDowntimeKek = crypto.randomBytes(32);
+    }
+    ikm = ephemeralPortalDowntimeKek;
+  } else {
+    throw new Error(
+      'DOWNTIME_KEK_NOT_CONFIGURED: PANOPTES_DOWNTIME_KEK env secret (>= 16 chars) is strictly required for AES-256-GCM downtime packs.',
+    );
+  }
+
+  const derived = crypto.hkdfSync(
+    'sha256',
+    ikm,
+    Buffer.from(tenantUuid.trim() || UNAUTHENTICATED_TENANT_UUID, 'utf8'),
+    Buffer.from(`panoptes-downtime-pack-v1:${deviceId.trim() || 'PORTAL-EDGE-01'}`, 'utf8'),
+    32,
+  );
+  return Buffer.from(derived).toString('hex');
+}
 
 export interface QueuedOfflineHlcMutation extends OfflineMutationContract {
   readonly mutationId: string;
@@ -4884,10 +4936,11 @@ export function createPanopteshPortalServer(
   }
 
   function buildDowntimePackForTenant(
-    tenantId = 'default-tenant',
-    passphraseKeyHex = DEFAULT_DOWNTIME_PACK_KEY_HEX,
+    tenantUuid: string,
+    deviceId: string = 'PORTAL-EDGE-01',
   ): EncryptedDowntimePack {
-    const synchronizer = getRouterStateSynchronizer(tenantId);
+    const derivedKeyHex = deriveDeviceDowntimePackKeyHex(tenantUuid, deviceId);
+    const synchronizer = getRouterStateSynchronizer(tenantUuid);
     const arrivals = synchronizer.state.arrivals.map((a) => ({ ...a }));
     const inHouseRooms = Array.from(synchronizer.state.units.values()).map((u) => ({
       unitId: u.unitId,
@@ -4909,9 +4962,9 @@ export function createPanopteshPortalServer(
     ];
 
     const pack = OfflineDowntimePackEngine.generateEncryptedDowntimePack({
-      tenantId,
+      tenantId: tenantUuid,
       businessDate: synchronizer.state.businessDate,
-      passphraseKeyHex,
+      passphraseKeyHex: derivedKeyHex,
       arrivals,
       inHouseRooms,
       openFolios,
@@ -5043,20 +5096,38 @@ export function createPanopteshPortalServer(
     const rawActorCtx = req.headers['x-actor-context'] as string | undefined;
     const rawActorSig = req.headers['x-actor-signature'] as string | undefined;
     if (rawActorCtx) {
-      if (!rawActorSig || !hmacSecret || !verifyActorSessionSignature(rawActorCtx, rawActorSig, hmacSecret)) {
+      if (!rawActorSig || !hmacSecret) {
         return {
           actor: PORTAL_GUEST_READ_ONLY_ACTOR,
           sessionSignatureVerified: false,
           isAuthenticatedSession: false,
           invalidOrRevokedSession: true,
-          authErrorCode: !rawActorSig ? 'MISSING_ACTOR_SIGNATURE' : 'INVALID_ACTOR_SIGNATURE',
+          authErrorCode: !rawActorSig ? 'MISSING_ACTOR_SIGNATURE' : 'SESSION_HMAC_SECRET_NOT_CONFIGURED',
+        };
+      }
+      const hdrVerify = verifyActorSessionHeader(rawActorCtx, rawActorSig, hmacSecret);
+      if (!hdrVerify.valid) {
+        return {
+          actor: PORTAL_GUEST_READ_ONLY_ACTOR,
+          sessionSignatureVerified: false,
+          isAuthenticatedSession: false,
+          invalidOrRevokedSession: true,
+          authErrorCode: hdrVerify.reason ?? 'INVALID_ACTOR_SIGNATURE',
         };
       }
       try {
         const parsedActor = JSON.parse(rawActorCtx) as ActorContext;
-        if (parsedActor && typeof parsedActor.id === 'string') {
+        if (
+          parsedActor &&
+          typeof parsedActor.id === 'string' &&
+          typeof parsedActor.tenantUuid === 'string' &&
+          parsedActor.tenantUuid.trim().length > 0
+        ) {
           return {
-            actor: parsedActor,
+            actor: {
+              ...parsedActor,
+              tenantUuid: resolveTenantUuidFromIdentifier(parsedActor.tenantUuid),
+            },
             sessionSignatureVerified: true,
             isAuthenticatedSession: true,
           };
@@ -5147,8 +5218,6 @@ export function createPanopteshPortalServer(
       'origin',
       'referer',
       'user-agent',
-      'x-actor-context',
-      'x-actor-signature',
       'x-idempotency-key',
       'x-request-id',
       'x-session-token',
@@ -5163,30 +5232,68 @@ export function createPanopteshPortalServer(
     }
 
     const hmacSecret = resolvePortalHmacSecret();
-    if (!incomingHeaders['x-actor-context']) {
-      if (!hmacSecret) {
-        return {
-          reqActor,
-          headers: {},
-          errorStatus: 401,
-          errorBody: {
-            error: 'SESSION_HMAC_SECRET_NOT_CONFIGURED',
-            status: 401,
-            message: 'Portal authentication secret PANOPTESH_SESSION_HMAC_SECRET is required.',
-          },
-        };
-      }
-      const serialized = JSON.stringify(reqActor, (_k, v) =>
-        typeof v === 'bigint' ? v.toString() : v,
-      );
-      incomingHeaders['x-actor-context'] = serialized;
-      incomingHeaders['x-actor-signature'] = signActorSessionContext(serialized, hmacSecret);
+    if (!hmacSecret) {
+      return {
+        reqActor,
+        headers: {},
+        errorStatus: 401,
+        errorBody: {
+          error: 'SESSION_HMAC_SECRET_NOT_CONFIGURED',
+          status: 401,
+          message: 'Portal authentication secret PANOPTESH_SESSION_HMAC_SECRET is required.',
+        },
+      };
     }
+    // Always mint a fresh single-use (exp, jti) actor header for internal gateway dispatch
+    // so caller x-actor-context replay tokens cannot trigger double-verification or smuggling.
+    const freshActorHeaders = mintSignedActorContextHeaders(reqActor, hmacSecret);
+    incomingHeaders['x-actor-context'] = freshActorHeaders['x-actor-context'];
+    incomingHeaders['x-actor-signature'] = freshActorHeaders['x-actor-signature'];
 
     return {
       reqActor,
       headers: incomingHeaders,
     };
+  }
+
+  function resolvePortalSessionTenant(
+    res: ServerResponse,
+    actor: ActorContext,
+    ...explicitCandidates: ReadonlyArray<unknown>
+  ): string | null {
+    const rawSessionTenant = typeof actor.tenantUuid === 'string' ? actor.tenantUuid.trim() : '';
+    if (!rawSessionTenant || rawSessionTenant === UNAUTHENTICATED_TENANT_UUID) {
+      res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(
+        JSON.stringify({
+          ok: false,
+          error: 'SESSION_TENANT_UNBOUND',
+          status: 401,
+          message: 'Authenticated session is not bound to a valid tenant UUID.',
+        }),
+      );
+      return null;
+    }
+    const sessionTenantUuid = resolveTenantUuidFromIdentifier(rawSessionTenant);
+    for (const candidate of explicitCandidates) {
+      if (typeof candidate !== 'string') continue;
+      const trimmed = candidate.trim();
+      if (!trimmed) continue;
+      const candidateUuid = resolveTenantUuidFromIdentifier(trimmed);
+      if (candidateUuid !== sessionTenantUuid) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ok: false,
+            error: 'TENANT_CONTEXT_MISMATCH',
+            status: 403,
+            message: `Requested tenant context '${trimmed}' does not match authenticated session tenant.`,
+          }),
+        );
+        return null;
+      }
+    }
+    return sessionTenantUuid;
   }
 
   const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {
@@ -5598,17 +5705,16 @@ export function createPanopteshPortalServer(
           res.end(JSON.stringify(proxyCtx.errorBody));
           return;
         }
-        if (canEvaluateAbac) {
-          const readDecision = canEvaluateAbac(proxyCtx.reqActor, 'FO_RESERVATION_READ');
-          if (!readDecision.allowed && proxyCtx.reqActor.roleCode !== 'GENERAL_MANAGER') {
-            if (!proxyCtx.reqActor.isActive || !proxyCtx.reqActor.sgkVerified) {
-              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-              res.end(JSON.stringify({ ok: false, error: readDecision.reason, status: 403 }));
-              return;
-            }
-          }
+        if (!enforcePortalAbacAny(res, proxyCtx.reqActor, ['FO_RESERVATION_READ', 'FIN_AUDIT_VERIFY'])) {
+          return;
         }
-        const tenantId = searchParams.get('tenantId') || 'default-tenant';
+        const tenantId = resolvePortalSessionTenant(
+          res,
+          proxyCtx.reqActor,
+          req.headers['x-tenant-id'],
+          searchParams.get('tenantId'),
+        );
+        if (!tenantId) return;
         const synchronizer = ensureSynchronizerPropertyAliases(tenantId);
         const resortDb = gateway.stateSync.getResortDb(tenantId);
         const routerState =
@@ -5728,16 +5834,18 @@ export function createPanopteshPortalServer(
           res.end(JSON.stringify(proxyCtx.errorBody));
           return;
         }
-        const tenantFilter = searchParams.get('tenantId');
+        const tenantFilter = resolvePortalSessionTenant(
+          res,
+          proxyCtx.reqActor,
+          req.headers['x-tenant-id'],
+          searchParams.get('tenantId'),
+        );
+        if (!tenantFilter) return;
         const sourceAppFilter = searchParams.get('sourceApp');
         const eventTypeFilter = searchParams.get('eventType');
 
         const filteredEvents = crossAppEventJournal.filter((entry) => {
-          if (
-            tenantFilter &&
-            tenantFilter !== 'default' &&
-            entry.tenantId !== tenantFilter
-          ) {
+          if (resolveTenantUuidFromIdentifier(entry.tenantId) !== tenantFilter) {
             return false;
           }
           if (sourceAppFilter && entry.sourceApp !== sourceAppFilter) {
@@ -5749,9 +5857,7 @@ export function createPanopteshPortalServer(
           return true;
         });
 
-        const activeSynchronizer = getRouterStateSynchronizer(
-          tenantFilter && tenantFilter !== 'default' ? tenantFilter : 'default-tenant',
-        );
+        const activeSynchronizer = getRouterStateSynchronizer(tenantFilter);
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(
@@ -5861,6 +5967,8 @@ export function createPanopteshPortalServer(
           pinCode,
           roleCode,
           actorId,
+          username,
+          tenantId: bodyTenantId,
           stationId,
           sgkVerified,
           sgkEmploymentStatus,
@@ -5889,6 +5997,14 @@ export function createPanopteshPortalServer(
             : typeof badgeUid === 'string' && badgeUid.trim()
               ? badgeUid.trim()
               : undefined;
+        const explicitTenantRaw =
+          (typeof bodyTenantId === 'string' && bodyTenantId.trim()) ||
+          (typeof req.headers['x-tenant-id'] === 'string' && req.headers['x-tenant-id'].trim()) ||
+          searchParams.get('tenantId') ||
+          '';
+        const explicitTenantUuid = explicitTenantRaw
+          ? resolveTenantUuidFromIdentifier(explicitTenantRaw)
+          : undefined;
         const badgeMatchedMember = requestedBadge
           ? listRegisteredStaffDirectoryMembers().find(
               (m) => m.mifareBadgeUidHex.trim().toUpperCase() === requestedBadge.toUpperCase(),
@@ -5896,6 +6012,7 @@ export function createPanopteshPortalServer(
           : undefined;
         const resolvedActorId =
           (typeof actorId === 'string' && actorId.trim()) ||
+          (typeof username === 'string' && username.trim()) ||
           badgeMatchedMember?.actorId ||
           '';
         const resolvedRoleCode =
@@ -5919,11 +6036,60 @@ export function createPanopteshPortalServer(
           return;
         }
 
+        const staffRepo = getCoreStaffIamRepo();
+        let rateLimitTenantUuid = explicitTenantUuid;
+        if (!rateLimitTenantUuid) {
+          try {
+            rateLimitTenantUuid =
+              (await staffRepo.lookupStaffCandidateTenant({
+                username: resolvedActorId || undefined,
+                badgeUidHex: requestedBadge,
+              })) ?? undefined;
+          } catch {
+            rateLimitTenantUuid = undefined;
+          }
+        }
+        const effectiveRateLimitTenantUuid = rateLimitTenantUuid ?? UNAUTHENTICATED_TENANT_UUID;
+        const clientIp =
+          (typeof req.headers['x-forwarded-for'] === 'string'
+            ? req.headers['x-forwarded-for'].split(',')[0]?.trim()
+            : '') ||
+          req.socket?.remoteAddress ||
+          'unknown';
+        const pinActorKey = (requestedBadge || resolvedActorId || 'ANON').trim().toUpperCase();
+        const pinRateKeys = [
+          `STAFF_PIN:${effectiveRateLimitTenantUuid}:${pinActorKey}`,
+          `STAFF_PIN_IP:${effectiveRateLimitTenantUuid}:${clientIp}`,
+        ];
+        try {
+          const preRl = await staffRepo.checkStaffPinRateLimit(effectiveRateLimitTenantUuid, pinRateKeys);
+          if (!preRl.allowed) {
+            res.writeHead(429, {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Retry-After': String(preRl.retryAfterSec),
+            });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                authenticated: false,
+                switched: false,
+                error: 'TOO_MANY_ATTEMPTS',
+                retryAfterSec: preRl.retryAfterSec,
+                message: `Too many failed PIN attempts. Retry after ${preRl.retryAfterSec} seconds.`,
+              }),
+            );
+            return;
+          }
+        } catch {
+          // Proceed if rate-limit probe temporarily unavailable; DB auth still fail-closed
+        }
+
         // 1. SGK Pre-Shift Employment Gate
         if (sgkVerified === false) {
           await verifyStaffBadgeSwitchAsync(
             {
               actorId: resolvedActorId,
+              tenantUuid: effectiveRateLimitTenantUuid,
               roleCode: resolvedRoleCode,
               pinCode: resolvedPinCode,
               stationId: resolvedStationId,
@@ -5943,18 +6109,47 @@ export function createPanopteshPortalServer(
           return;
         }
 
-        // 1b. Authenticate directly against PostgreSQL public.iam_staff_user (scrypt PIN)
-        let pgStaffUser: Awaited<ReturnType<ReturnType<typeof getCoreStaffIamRepo>['authenticateStaff']>> = null;
+        // 1b. Authenticate directly against PostgreSQL public.iam_staff_user (scrypt PIN + DB tenant resolution)
+        let pgAuthResult: Awaited<ReturnType<typeof staffRepo.authenticateStaffAndResolveTenant>> = {
+          status: 'INVALID_CREDENTIALS',
+        };
         try {
-          pgStaffUser = await getCoreStaffIamRepo().authenticateStaff('default-tenant', {
+          pgAuthResult = await staffRepo.authenticateStaffAndResolveTenant({
+            explicitTenantId: explicitTenantRaw || undefined,
             username: resolvedActorId || undefined,
             badgeUidHex: requestedBadge,
             pinCode: resolvedPinCode,
           });
         } catch {
-          pgStaffUser = null;
+          pgAuthResult = { status: 'INVALID_CREDENTIALS' };
         }
+        if (pgAuthResult.status === 'AMBIGUOUS_STAFF_TENANT') {
+          res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              authenticated: false,
+              switched: false,
+              error: 'AMBIGUOUS_STAFF_TENANT',
+              message: 'Multiple tenant memberships matched credentials; explicit tenantId is required.',
+            }),
+          );
+          return;
+        }
+        const pgStaffUser = pgAuthResult.status === 'OK' ? pgAuthResult.user : null;
         if (pgStaffUser) {
+          const verifiedTenantUuid = pgStaffUser.tenant_id.toLowerCase();
+          await staffRepo
+            .clearStaffPinFailures(effectiveRateLimitTenantUuid, pinRateKeys)
+            .catch(() => {});
+          if (verifiedTenantUuid !== effectiveRateLimitTenantUuid) {
+            await staffRepo
+              .clearStaffPinFailures(verifiedTenantUuid, [
+                `STAFF_PIN:${verifiedTenantUuid}:${pinActorKey}`,
+                `STAFF_PIN_IP:${verifiedTenantUuid}:${clientIp}`,
+              ])
+              .catch(() => {});
+          }
           const roleMeta = getRoleByCode(pgStaffUser.role_code);
           if (!roleMeta) {
             res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -5970,7 +6165,7 @@ export function createPanopteshPortalServer(
             return;
           }
           const tenantVkns = await getFacilityTopologyRepo()
-            .listTenantVknNumbers('default-tenant')
+            .listTenantVknNumbers(verifiedTenantUuid)
             .catch(() => [] as string[]);
           const privilegeTier = resolveRolePrivilegeTier(roleMeta.roleCode);
           const nowMs = Date.now();
@@ -5979,6 +6174,8 @@ export function createPanopteshPortalServer(
           const pgToken = mintSignedSessionToken(
             {
               actorId: pgStaffUser.username,
+              tenantUuid: verifiedTenantUuid,
+              tenantId: explicitTenantRaw || verifiedTenantUuid,
               roleCode: roleMeta.roleCode,
               roleIndex: roleMeta.roleIndex,
               departmentNo: pgStaffUser.department_no,
@@ -6001,6 +6198,8 @@ export function createPanopteshPortalServer(
           const existingSessionId = callerCookies['panoptesh_session'];
           const pgActiveActor: ActorContext = {
             id: pgStaffUser.username,
+            tenantUuid: verifiedTenantUuid,
+            tenantId: explicitTenantRaw || verifiedTenantUuid,
             staffUserUuid: pgStaffUser.user_id,
             departmentNo: pgStaffUser.department_no,
             privilegeTier,
@@ -6048,6 +6247,7 @@ export function createPanopteshPortalServer(
               authenticated: true,
               switched: true,
               authSource: 'POSTGRESQL_IAM_STAFF_USER',
+              tenantUuid: verifiedTenantUuid,
               actorId: pgStaffUser.username,
               fullName: pgStaffUser.full_name,
               roleCode: roleMeta.roleCode,
@@ -6061,6 +6261,25 @@ export function createPanopteshPortalServer(
           process.env['PANOPTESH_DISABLE_LEGACY_STAFF_FALLBACK'] === 'true' ||
           process.env['NODE_ENV'] === 'production'
         ) {
+          const failRl = await staffRepo
+            .recordStaffPinFailure(effectiveRateLimitTenantUuid, pinRateKeys)
+            .catch(() => ({ locked: false, attemptCount: 1 as number, retryAfterSec: undefined as number | undefined }));
+          if (failRl.locked && failRl.retryAfterSec) {
+            res.writeHead(429, {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Retry-After': String(failRl.retryAfterSec),
+            });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                authenticated: false,
+                switched: false,
+                error: 'TOO_MANY_ATTEMPTS',
+                retryAfterSec: failRl.retryAfterSec,
+              }),
+            );
+            return;
+          }
           res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
             JSON.stringify({
@@ -6073,13 +6292,12 @@ export function createPanopteshPortalServer(
           return;
         }
 
-        // 1c. Hydrate staff directory dynamically from PostgreSQL public.iam_staff_user when actor not yet cached
-        if (!getStaffDirectoryMember(resolvedActorId)) {
+        // 1c. Hydrate staff directory dynamically from PostgreSQL public.iam_staff_user only when tenant explicitly provided
+        if (!getStaffDirectoryMember(resolvedActorId) && explicitTenantUuid) {
           try {
             const pgDriver = getSharedPostgresPoolDriver();
-            const tenantUuid = toDeterministicUuid('tenant', 'default-tenant');
-            await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-              await loadStaffDirectoryFromPostgres(client, tenantUuid);
+            await pgDriver.withTenantTransaction(explicitTenantUuid, async (client) => {
+              await loadStaffDirectoryFromPostgres(client, explicitTenantUuid);
             });
           } catch {
             // Non-fatal: verifyStaffBadgeSwitchAsync will fail closed with UNKNOWN_STAFF_ACTOR_ID
@@ -6090,6 +6308,8 @@ export function createPanopteshPortalServer(
         const authResult = await verifyStaffBadgeSwitchAsync(
           {
             actorId: resolvedActorId,
+            ...(explicitTenantUuid ? { tenantUuid: explicitTenantUuid } : {}),
+            ...(explicitTenantRaw ? { tenantId: explicitTenantRaw } : {}),
             roleCode: resolvedRoleCode,
             pinCode: resolvedPinCode,
             badgeUidHex: requestedBadge,
@@ -6107,13 +6327,34 @@ export function createPanopteshPortalServer(
         );
 
         if (!authResult.authenticated || !authResult.staffMember || !authResult.sessionToken) {
-          const statusCode =
+          const isPolicyGate =
             authResult.reason === 'SGK_STAFF_TERMINATED' ||
             authResult.reason === 'SGK_PRE_SHIFT_GATE_BLOCKED' ||
             authResult.reason === 'ROLE_ESCALATION_FORBIDDEN' ||
-            authResult.reason === 'VKN_SCOPE_ESCALATION_FORBIDDEN'
-              ? 403
-              : 401;
+            authResult.reason === 'VKN_SCOPE_ESCALATION_FORBIDDEN' ||
+            authResult.reason === 'TENANT_CONTEXT_MISMATCH';
+          if (!isPolicyGate) {
+            const failRl = await staffRepo
+              .recordStaffPinFailure(effectiveRateLimitTenantUuid, pinRateKeys)
+              .catch(() => ({ locked: false, attemptCount: 1 as number, retryAfterSec: undefined as number | undefined }));
+            if (failRl.locked && failRl.retryAfterSec) {
+              res.writeHead(429, {
+                'Content-Type': 'application/json; charset=utf-8',
+                'Retry-After': String(failRl.retryAfterSec),
+              });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  authenticated: false,
+                  switched: false,
+                  error: 'TOO_MANY_ATTEMPTS',
+                  retryAfterSec: failRl.retryAfterSec,
+                }),
+              );
+              return;
+            }
+          }
+          const statusCode = isPolicyGate ? 403 : 401;
           res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
             JSON.stringify({
@@ -6126,10 +6367,17 @@ export function createPanopteshPortalServer(
           return;
         }
 
+        await staffRepo
+          .clearStaffPinFailures(effectiveRateLimitTenantUuid, pinRateKeys)
+          .catch(() => {});
         const verifiedMember = authResult.staffMember;
+        const memberTenantUuid =
+          verifiedMember.tenantUuid ?? explicitTenantUuid ?? effectiveRateLimitTenantUuid;
         const activeActor = buildActorContextFromSessionPayload(
           {
             actorId: verifiedMember.actorId,
+            tenantUuid: memberTenantUuid,
+            tenantId: verifiedMember.tenantId ?? explicitTenantRaw ?? memberTenantUuid,
             roleCode: verifiedMember.roleCode,
             allowedVknIds: verifiedMember.allowedVknIds,
             allowedOutletIds: verifiedMember.allowedOutletIds,
@@ -6200,6 +6448,7 @@ export function createPanopteshPortalServer(
             ok: true,
             authenticated: true,
             switched: true,
+            tenantUuid: activeActor.tenantUuid,
             actorId: activeActor.id,
             roleCode: activeActor.roleCode,
             stationId: resolvedStationId,
@@ -6213,6 +6462,61 @@ export function createPanopteshPortalServer(
             preservedDraftState: draftState ?? null,
           }),
         );
+        return;
+      }
+
+      // 5B. Dedicated Server-Side Maker-Checker Approval Endpoint (/api/maker-checker/:id/approve)
+      if (
+        (pathname === '/api/maker-checker/approve' ||
+          (pathname.startsWith('/api/maker-checker/') && pathname.endsWith('/approve'))) &&
+        req.method === 'POST'
+      ) {
+        const proxyCtx = await buildPortalGatewayProxyContextAsync(req);
+        if (proxyCtx.errorStatus) {
+          res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(proxyCtx.errorBody));
+          return;
+        }
+        const sessionTenantId = resolvePortalSessionTenant(
+          res,
+          proxyCtx.reqActor,
+          req.headers['x-tenant-id'],
+          searchParams.get('tenantId'),
+        );
+        if (!sessionTenantId) return;
+        const body = (await parseRequestBody(req)) as Record<string, unknown>;
+        const {
+          checkerApprovedByActorId: _ignoredChecker,
+          scopeContext: _ignoredScope,
+          ...cleanBody
+        } = body ?? {};
+        const pathParts = pathname.slice('/api/maker-checker/'.length).split('/').filter(Boolean);
+        const pathApprovalId =
+          pathParts.length >= 2 && pathParts[1] === 'approve'
+            ? decodeURIComponent(pathParts[0]!)
+            : undefined;
+        const approvalId = String(
+          pathApprovalId ?? cleanBody['proposalId'] ?? cleanBody['approvalId'] ?? '',
+        ).trim();
+        const gwRes = await gateway.handleRpcRequest({
+          method: 'POST',
+          path: '/workflows/maker-checker/approve',
+          headers: {
+            ...proxyCtx.headers,
+            'content-type': 'application/json',
+          },
+          body: {
+            ...cleanBody,
+            tenantId: sessionTenantId,
+            proposalId: approvalId,
+            approvalId,
+          },
+        });
+        res.writeHead(gwRes.status, {
+          'Content-Type': 'application/json; charset=utf-8',
+          ...gwRes.headers,
+        });
+        res.end(JSON.stringify(gwRes.body));
         return;
       }
 
@@ -6334,13 +6638,16 @@ export function createPanopteshPortalServer(
               );
               return;
             }
-            const rciTenantId =
-              typeof payload['tenantId'] === 'string' && payload['tenantId'].trim()
-                ? payload['tenantId'].trim()
-                : 'default-tenant';
-            const rciTenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rciTenantId)
-              ? rciTenantId.toLowerCase()
-              : toDeterministicUuid('tenant', rciTenantId);
+            const rciTenantId = resolvePortalSessionTenant(
+              res,
+              proxyCtx.reqActor,
+              req.headers['x-tenant-id'],
+              body?.['tenantId'],
+              payload['tenantId'],
+              searchParams.get('tenantId'),
+            );
+            if (!rciTenantId) return;
+            const rciTenantUuid = rciTenantId;
             const deedId = String(
               payload['deedId'] ?? payload['contractId'] ?? `DEED-RCI-${Date.now()}`,
             ).trim();
@@ -6454,10 +6761,15 @@ export function createPanopteshPortalServer(
               );
               return;
             }
-            const rejTenantId =
-              typeof payload['tenantId'] === 'string' && payload['tenantId'].trim()
-                ? payload['tenantId'].trim()
-                : 'default-tenant';
+            const rejTenantId = resolvePortalSessionTenant(
+              res,
+              proxyCtx.reqActor,
+              req.headers['x-tenant-id'],
+              body?.['tenantId'],
+              payload['tenantId'],
+              searchParams.get('tenantId'),
+            );
+            if (!rejTenantId) return;
             const rejSync = getRouterStateSynchronizer(rejTenantId);
             if (proposalId && rejSync.state.liveMakerCheckerProposals.has(proposalId)) {
               const existing = rejSync.state.liveMakerCheckerProposals.get(proposalId)!;
@@ -6587,10 +6899,15 @@ export function createPanopteshPortalServer(
               targetTableKey = 'hoa_assembly_agenda_item';
             }
 
-            const erpTenantId =
-              (typeof payload['tenantId'] === 'string' && payload['tenantId'].trim()) ||
-              (typeof body?.['tenantId'] === 'string' && String(body['tenantId']).trim()) ||
-              'default-tenant';
+            const erpTenantId = resolvePortalSessionTenant(
+              res,
+              proxyCtx.reqActor,
+              req.headers['x-tenant-id'],
+              payload['tenantId'],
+              body?.['tenantId'],
+              searchParams.get('tenantId'),
+            );
+            if (!erpTenantId) return;
             const erpRepo = getDynamicDomainTableRepo();
             const camelToSnake = (k: string): string =>
               k.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
@@ -6669,9 +6986,53 @@ export function createPanopteshPortalServer(
               const existingRowId = String(
                 normalizedErpPayload['row_id'] ?? normalizedErpPayload['record_id'] ?? '',
               ).trim();
-              const persistedRow = existingRowId
-                ? await erpRepo.updateRow(erpTenantId, targetTableKey, existingRowId, normalizedErpPayload)
-                : await erpRepo.insertRow(erpTenantId, targetTableKey, normalizedErpPayload);
+              const auditCtx = {
+                actorId: proxyCtx.reqActor.id,
+                actorUserUuid: proxyCtx.reqActor.staffUserUuid,
+                screenCode,
+              };
+              let persistedRow: Record<string, unknown> | null;
+              if (targetTableKey === 'spa_health_intake_form') {
+                if (!enforcePortalAbacAny(res, proxyCtx.reqActor, ['CLINIC_DOMAIN_READ', 'SPA_BOOKING_CREATE'])) {
+                  return;
+                }
+                const pgDriver = getSharedPostgresPoolDriver();
+                const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+                const rawProf = String(
+                  normalizedErpPayload['guest_profile_id'] ?? normalizedErpPayload['guestProfileId'] ?? '',
+                ).trim();
+                const guestProfileId = uuidRe.test(rawProf)
+                  ? rawProf.toLowerCase()
+                  : await pgDriver.withTenantTransaction(erpTenantId, async (client) => {
+                      const existingProf = await client.query<{ profile_id: string }>(
+                        `SELECT profile_id::text FROM public.golden_profile WHERE tenant_id = $1::uuid LIMIT 1`,
+                        [erpTenantId],
+                      );
+                      if (existingProf.rows[0]?.profile_id) return existingProf.rows[0].profile_id;
+                      const createdProfId = toDeterministicUuid('profile', `${erpTenantId}:DEFAULT_GUEST`);
+                      await client.query(
+                        `INSERT INTO public.golden_profile (profile_id, tenant_id, citizenship_country, first_name, last_name)
+                         VALUES ($1::uuid, $2::uuid, 'TR', 'Spa', 'Guest')
+                         ON CONFLICT (profile_id) DO NOTHING`,
+                        [createdProfId, erpTenantId],
+                      );
+                      return createdProfId;
+                    });
+                const spaRepo = new CanonicalFnbSpaRepository(pgDriver);
+                const intake = await spaRepo.signSpaHealthIntakeClearance(erpTenantId, {
+                  guestProfileId,
+                  guestName: String(normalizedErpPayload['guest_name'] ?? 'Guest'),
+                  unitNumber: normalizedErpPayload['unit_number'] ? String(normalizedErpPayload['unit_number']) : null,
+                  contraindicationFlags: String(normalizedErpPayload['contraindication_flags'] ?? 'NONE'),
+                  thermalClearanceStatus: String(normalizedErpPayload['thermal_clearance_status'] ?? 'CLEARED'),
+                  kvkkSigned: normalizedErpPayload['kvkk_signed'] !== false && normalizedErpPayload['kvkk_signed'] !== 'false',
+                });
+                persistedRow = intake as unknown as Record<string, unknown>;
+              } else {
+                persistedRow = existingRowId
+                  ? await erpRepo.updateRow(erpTenantId, targetTableKey, existingRowId, normalizedErpPayload, auditCtx)
+                  : await erpRepo.insertRow(erpTenantId, targetTableKey, normalizedErpPayload, auditCtx);
+              }
               await refreshLivePgSnapshot(erpTenantId, true, { dynamicTableKeys: [targetTableKey] });
               const seqId = wsSeqCounter++;
               const sseEventId = gateway.sseHub.publish('god-view-telemetry', 'SCREEN_ACTION_EXECUTED', {
@@ -6970,15 +7331,31 @@ export function createPanopteshPortalServer(
         wanPartitionStartedAtMs = isWanPartitioned ? (wanPartitionStartedAtMs ?? Date.now()) : null;
         syncRevision += 1;
 
-        const tenantId =
-          (typeof body?.['tenantId'] === 'string' && body['tenantId']) ||
-          searchParams.get('tenantId') ||
-          'default-tenant';
-        const passphraseKeyHex =
-          (typeof body?.['passphraseKeyHex'] === 'string' && body['passphraseKeyHex']) ||
-          DEFAULT_DOWNTIME_PACK_KEY_HEX;
+        const tenantId = resolvePortalSessionTenant(
+          res,
+          proxyCtx.reqActor,
+          req.headers['x-tenant-id'],
+          body?.['tenantId'],
+          searchParams.get('tenantId'),
+        );
+        if (!tenantId) return;
+        if (typeof body?.['passphraseKeyHex'] === 'string' && body['passphraseKeyHex'].trim().length > 0) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'CLIENT_PASSPHRASE_KEY_FORBIDDEN',
+              message: 'Client-supplied downtime pack keys are prohibited; server HKDF device key derivation is mandatory.',
+            }),
+          );
+          return;
+        }
+        const deviceId =
+          (typeof body?.['deviceId'] === 'string' && body['deviceId'].trim()) ||
+          (typeof body?.['stationId'] === 'string' && body['stationId'].trim()) ||
+          'PORTAL-EDGE-01';
 
-        const pack = buildDowntimePackForTenant(tenantId, passphraseKeyHex);
+        const pack = buildDowntimePackForTenant(tenantId, deviceId);
 
         // Forward to gateway if it handles /offline/toggle-partition
         try {
@@ -7034,16 +7411,35 @@ export function createPanopteshPortalServer(
           req.method === 'POST'
             ? ((await parseRequestBody(req)) as Record<string, unknown>)
             : {};
-        const tenantId =
-          (typeof body?.['tenantId'] === 'string' && body['tenantId']) ||
-          searchParams.get('tenantId') ||
-          'default-tenant';
-        const passphraseKeyHex =
-          (typeof body?.['passphraseKeyHex'] === 'string' && body['passphraseKeyHex']) ||
-          searchParams.get('passphraseKeyHex') ||
-          DEFAULT_DOWNTIME_PACK_KEY_HEX;
+        const tenantId = resolvePortalSessionTenant(
+          res,
+          proxyCtx.reqActor,
+          req.headers['x-tenant-id'],
+          body?.['tenantId'],
+          searchParams.get('tenantId'),
+        );
+        if (!tenantId) return;
+        const suppliedClientKey =
+          (typeof body?.['passphraseKeyHex'] === 'string' && body['passphraseKeyHex'].trim()) ||
+          searchParams.get('passphraseKeyHex')?.trim() ||
+          '';
+        if (suppliedClientKey) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'CLIENT_PASSPHRASE_KEY_FORBIDDEN',
+              message: 'Client-supplied downtime pack keys are prohibited; server HKDF device key derivation is mandatory.',
+            }),
+          );
+          return;
+        }
+        const deviceId =
+          (typeof body?.['deviceId'] === 'string' && body['deviceId'].trim()) ||
+          searchParams.get('deviceId')?.trim() ||
+          'PORTAL-EDGE-01';
 
-        const pack = buildDowntimePackForTenant(tenantId, passphraseKeyHex);
+        const pack = buildDowntimePackForTenant(tenantId, deviceId);
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(
@@ -7051,7 +7447,8 @@ export function createPanopteshPortalServer(
             ...pack,
             downtimePack: pack,
             tenantId,
-            passphraseKeyHex,
+            deviceId,
+            keyDerivationMethod: 'HKDF_SHA256_DEVICE_KEY',
           }),
         );
         return;
@@ -7124,10 +7521,14 @@ export function createPanopteshPortalServer(
           return;
         }
         const body = (await parseRequestBody(req)) as Record<string, unknown>;
-        const tenantId =
-          (typeof body?.['tenantId'] === 'string' && body['tenantId']) ||
-          searchParams.get('tenantId') ||
-          'default-tenant';
+        const tenantId = resolvePortalSessionTenant(
+          res,
+          proxyCtx.reqActor,
+          req.headers['x-tenant-id'],
+          body?.['tenantId'],
+          searchParams.get('tenantId'),
+        );
+        if (!tenantId) return;
         const rawCloudMutations = Array.isArray(body?.['cloudConcurrentMutations'])
           ? (body['cloudConcurrentMutations'] as Array<Record<string, unknown>>)
           : [];
@@ -7564,14 +7965,16 @@ export function createPanopteshPortalServer(
           return;
         }
 
-        const tenantId =
-          (typeof body['tenantId'] === 'string' && body['tenantId']) ||
-          searchParams.get('tenantId') ||
-          'default-tenant';
+        const tenantId = resolvePortalSessionTenant(
+          res,
+          proxyCtx.reqActor,
+          req.headers['x-tenant-id'],
+          body['tenantId'],
+          searchParams.get('tenantId'),
+        );
+        if (!tenantId) return;
         const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-        const pmsTenantUuid = uuidRe.test(tenantId)
-          ? tenantId.toLowerCase()
-          : toDeterministicUuid('tenant', tenantId);
+        const pmsTenantUuid = tenantId;
         const resRepo = getReservationLifecycleRepo();
 
         const resolveReservationUuid = async (rawIdOrPnr: string): Promise<string> => {
@@ -7950,7 +8353,13 @@ export function createPanopteshPortalServer(
         )
           .toUpperCase()
           .replace(/[^A-Z0-9-_]/g, '');
-        const reportTenantId = parsedUrl.searchParams.get('tenantId') || 'default-tenant';
+        const reportTenantId = resolvePortalSessionTenant(
+          res,
+          proxyCtx.reqActor,
+          req.headers['x-tenant-id'],
+          parsedUrl.searchParams.get('tenantId'),
+        );
+        if (!reportTenantId) return;
 
         // If PDF format requested, delegate to statutory binary PDF generator
         if (format === 'PDF') {
@@ -8250,7 +8659,13 @@ export function createPanopteshPortalServer(
             const docType = searchParams.get('type') || 'FOLIO_INVOICE';
             const windowNo = searchParams.get('window') || '1';
             const sellerVkn = searchParams.get('vkn') || 'VKN_HOTEL_OPCO_01';
-            const tenantId = searchParams.get('tenantId') || 'default-tenant';
+            const tenantId = resolvePortalSessionTenant(
+              res,
+              proxyCtx.reqActor,
+              req.headers['x-tenant-id'],
+              searchParams.get('tenantId'),
+            );
+            if (!tenantId) return;
             const synchronizer = getRouterStateSynchronizer(tenantId);
             const bizDate = synchronizer.state.businessDate || new Date().toISOString().slice(0, 10);
             const filename =
@@ -8320,13 +8735,15 @@ export function createPanopteshPortalServer(
           );
           return;
         }
-        const tenantId =
-          typeof body['tenantId'] === 'string' && body['tenantId'].trim()
-            ? body['tenantId'].trim()
-            : 'default-tenant';
-        const tenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
-          ? tenantId.toLowerCase()
-          : toDeterministicUuid('tenant', tenantId);
+        const tenantId = resolvePortalSessionTenant(
+          res,
+          proxyCtx.reqActor,
+          req.headers['x-tenant-id'],
+          body['tenantId'],
+          searchParams.get('tenantId'),
+        );
+        if (!tenantId) return;
+        const tenantUuid = tenantId;
         const deedId = String(body['deedId'] ?? body['contractId'] ?? `DEED-RCI-${Date.now()}`).trim();
         const ownerId = String(body['ownerId'] ?? body['ownerName'] ?? proxyCtx.reqActor.id).trim();
         const unitNumber = String(body['unitNumber'] ?? body['unit'] ?? '').trim();
@@ -8463,13 +8880,15 @@ export function createPanopteshPortalServer(
           return;
         }
         const body = req.method === 'POST' ? ((await parseRequestBody(req)) as Record<string, unknown>) : {};
-        const embedTenantId =
-          typeof body['tenantId'] === 'string' && body['tenantId'].trim().length > 0
-            ? body['tenantId'].trim()
-            : searchParams.get('tenantId') || 'default-tenant';
-        const embedTenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(embedTenantId)
-          ? embedTenantId.toLowerCase()
-          : toDeterministicUuid('tenant', embedTenantId);
+        const embedTenantId = resolvePortalSessionTenant(
+          res,
+          proxyCtx.reqActor,
+          req.headers['x-tenant-id'],
+          body['tenantId'],
+          searchParams.get('tenantId'),
+        );
+        if (!embedTenantId) return;
+        const embedTenantUuid = embedTenantId;
 
         // Wave-3 Sprint 05 (W3-5.3): Full canonical PostgreSQL parity for embedded /api/superapp/* & /api/pos|kds/* routes
         // Zero Edge RAM proxy fallbacks!
@@ -10207,10 +10626,14 @@ export function createPanopteshPortalServer(
           req.method === 'GET' || req.method === 'DELETE'
             ? {}
             : ((await parseRequestBody(req)) as Record<string, unknown>);
-        const tenantId =
-          (typeof body['tenantId'] === 'string' && body['tenantId']) ||
-          searchParams.get('tenantId') ||
-          'default-tenant';
+        const tenantId = resolvePortalSessionTenant(
+          res,
+          proxyCtx.reqActor,
+          req.headers['x-tenant-id'],
+          body['tenantId'],
+          searchParams.get('tenantId'),
+        );
+        if (!tenantId) return;
         const repo = getFacilityTopologyRepo();
 
         try {
@@ -10339,10 +10762,14 @@ export function createPanopteshPortalServer(
           req.method === 'GET'
             ? {}
             : ((await parseRequestBody(req)) as Record<string, unknown>);
-        const tenantId =
-          (typeof body['tenantId'] === 'string' && body['tenantId']) ||
-          searchParams.get('tenantId') ||
-          'default-tenant';
+        const tenantId = resolvePortalSessionTenant(
+          res,
+          proxyCtx.reqActor,
+          req.headers['x-tenant-id'],
+          body['tenantId'],
+          searchParams.get('tenantId'),
+        );
+        if (!tenantId) return;
 
         const driver = getSharedPostgresPoolDriver();
         const ticketRepo = new ServiceTicketRepository(driver);
@@ -10703,42 +11130,79 @@ export function createPanopteshPortalServer(
             Boolean(recordId) &&
             actionSuffix === 'update');
 
-        if (
-          (req.method === 'POST' || req.method === 'PATCH' || req.method === 'DELETE') &&
-          tableKey.toLowerCase() === 'audit_trail_events'
-        ) {
-          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        const tableDef = DYNAMIC_DOMAIN_TABLE_REGISTRY[tableKey];
+        if (!tableDef) {
+          res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
             JSON.stringify({
               ok: false,
-              error: 'AUDIT_TRAIL_APPEND_ONLY_FORBIDDEN',
-              message: 'Direct POST/PATCH/DELETE mutations on audit_trail_events are forbidden.',
+              error: 'UNKNOWN_DOMAIN_TABLE_KEY',
+              tableKey,
             }),
           );
           return;
         }
-        const domainActions =
-          req.method === 'GET'
-            ? tableKey.toLowerCase() === 'audit_trail_events'
-              ? ['FIN_AUDIT_VERIFY']
-              : ['FO_RESERVATION_READ', 'FIN_AUDIT_VERIFY']
-            : ['RMS_CANCELLATION_POLICY_UPSERT', 'FIN_REBATE_POST'];
-        if (!enforcePortalAbacAny(res, proxyCtx.reqActor, domainActions)) {
+        const isGenericWrite =
+          req.method === 'POST' ||
+          req.method === 'PATCH' ||
+          req.method === 'DELETE' ||
+          isUpdateMutation;
+        if (!enforcePortalAbacAny(res, proxyCtx.reqActor, [tableDef.readPermission])) {
+          return;
+        }
+        if (isGenericWrite && tableDef.readOnly) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error:
+                tableDef.tableName === 'audit_trail_events'
+                  ? 'AUDIT_TRAIL_APPEND_ONLY_FORBIDDEN'
+                  : 'USE_DOMAIN_WORKFLOW_ENDPOINT',
+              tableKey,
+              message:
+                tableDef.tableName === 'audit_trail_events'
+                  ? 'Direct POST/PATCH/DELETE mutations on audit_trail_events are forbidden.'
+                  : `Table '${tableDef.tableName}' is read-only through generic CRUD; use its dedicated domain workflow endpoint.`,
+            }),
+          );
+          return;
+        }
+        if (isGenericWrite && !enforcePortalAbacAny(res, proxyCtx.reqActor, [tableDef.writePermission])) {
           return;
         }
         const body =
           req.method === 'GET' || req.method === 'DELETE'
             ? {}
             : ((await parseRequestBody(req)) as Record<string, unknown>);
-        const tenantId =
-          (typeof body['tenantId'] === 'string' && body['tenantId']) ||
-          searchParams.get('tenantId') ||
-          'default-tenant';
+        const tenantId = resolvePortalSessionTenant(
+          res,
+          proxyCtx.reqActor,
+          req.headers['x-tenant-id'],
+          body['tenantId'],
+          searchParams.get('tenantId'),
+        );
+        if (!tenantId) return;
         const repo = getDynamicDomainTableRepo();
+        const auditCtx = {
+          actorId: proxyCtx.reqActor.id,
+          actorUserUuid: proxyCtx.reqActor.staffUserUuid,
+          screenCode: 'DOMAIN_CRUD',
+          ...(typeof body['expectedUpdatedAt'] === 'string'
+            ? { expectedUpdatedAt: body['expectedUpdatedAt'] }
+            : typeof body['expected_updated_at'] === 'string'
+              ? { expectedUpdatedAt: body['expected_updated_at'] }
+              : {}),
+          ...(body['expectedVersion'] !== undefined
+            ? { expectedVersion: Number(body['expectedVersion']) }
+            : body['expected_version'] !== undefined
+              ? { expectedVersion: Number(body['expected_version']) }
+              : {}),
+        };
 
         try {
           if (isUpdateMutation && tableKey && recordId) {
-            const updated = await repo.updateRow(tenantId, tableKey, recordId, body);
+            const updated = await repo.updateRow(tenantId, tableKey, recordId, body, auditCtx);
             if (!updated) {
               res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(
@@ -10772,23 +11236,43 @@ export function createPanopteshPortalServer(
             return;
           }
           if (req.method === 'POST' && tableKey && !isDynamicAlias) {
-            const row = await repo.insertRow(tenantId, tableKey, body);
+            const row = await repo.insertRow(tenantId, tableKey, body, auditCtx);
             await refreshLivePgSnapshot(tenantId, true, { dynamicTableKeys: [tableKey] });
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, tableKey, row }));
             return;
           }
           if (req.method === 'DELETE' && tableKey && recordId) {
-            const deleted = await repo.deleteRow(tenantId, tableKey, recordId);
+            const cancelResult = await repo.softCancelRow(tenantId, tableKey, recordId, auditCtx);
             await refreshLivePgSnapshot(tenantId, true, { dynamicTableKeys: [tableKey] });
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: true, tableKey, deleted }));
+            res.end(
+              JSON.stringify({
+                ok: true,
+                tableKey,
+                deleted: cancelResult.cancelled,
+                softCancelled: cancelResult.cancelled,
+                row: cancelResult.row,
+              }),
+            );
             return;
           }
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ ok: false, error: 'INVALID_DOMAIN_CRUD_REQUEST' }));
           return;
         } catch (err) {
+          if (err instanceof DomainCrudError) {
+            res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: err.code,
+                message: err.message,
+                ...(err.details ?? {}),
+              }),
+            );
+            return;
+          }
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ ok: false, error: 'DOMAIN_CRUD_ERROR', message: (err as Error).message }));
           return;
@@ -10815,11 +11299,11 @@ export function createPanopteshPortalServer(
             }
           }
 
-          const tenantId =
+          let tenantId =
             (typeof body['tenantId'] === 'string' && body['tenantId'].trim()) ||
             (typeof req.headers['x-tenant-id'] === 'string' && req.headers['x-tenant-id'].trim()) ||
             searchParams.get('tenantId') ||
-            'default-tenant';
+            '';
           const channelCode = String(
             body['channelCode'] ??
               body['channel_code'] ??
@@ -10840,6 +11324,11 @@ export function createPanopteshPortalServer(
           let authMeta: { readonly signatureSha256?: string | undefined; readonly authMethod?: string | undefined } | null = null;
 
           if (signatureHeader || (authorizationHeader && authorizationHeader.toLowerCase().startsWith('basic '))) {
+            if (!tenantId) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'OTA_WEBHOOK_TENANT_REQUIRED' }));
+              return;
+            }
             const verify = await otaRepo.verifyWebhookCredentials(tenantId, {
               channelCode,
               rawBody,
@@ -10878,6 +11367,15 @@ export function createPanopteshPortalServer(
             if (!enforcePortalAbacAny(res, proxyCtx.reqActor, ['FO_CHECKIN_EXECUTE', 'RMS_CANCELLATION_POLICY_UPSERT'])) {
               return;
             }
+            const resolvedOtaTenant = resolvePortalSessionTenant(
+              res,
+              proxyCtx.reqActor,
+              req.headers['x-tenant-id'],
+              body['tenantId'],
+              searchParams.get('tenantId'),
+            );
+            if (!resolvedOtaTenant) return;
+            tenantId = resolvedOtaTenant;
             authMeta = { authMethod: 'STAFF_SESSION_RBAC' };
           }
 
@@ -10976,10 +11474,14 @@ export function createPanopteshPortalServer(
           req.method === 'GET' || req.method === 'DELETE'
             ? {}
             : ((await parseRequestBody(req)) as Record<string, unknown>);
-        const tenantId =
-          (typeof body['tenantId'] === 'string' && body['tenantId']) ||
-          searchParams.get('tenantId') ||
-          'default-tenant';
+        const tenantId = resolvePortalSessionTenant(
+          res,
+          proxyCtx.reqActor,
+          req.headers['x-tenant-id'],
+          body['tenantId'],
+          searchParams.get('tenantId'),
+        );
+        if (!tenantId) return;
         const otaRepo = getOtaChannelManagerRepo();
 
         try {
@@ -11110,10 +11612,14 @@ export function createPanopteshPortalServer(
           req.method === 'GET' || req.method === 'DELETE'
             ? {}
             : ((await parseRequestBody(req)) as Record<string, unknown>);
-        const tenantId =
-          (typeof body['tenantId'] === 'string' && body['tenantId']) ||
-          searchParams.get('tenantId') ||
-          'default-tenant';
+        const tenantId = resolvePortalSessionTenant(
+          res,
+          proxyCtx.reqActor,
+          req.headers['x-tenant-id'],
+          body['tenantId'],
+          searchParams.get('tenantId'),
+        );
+        if (!tenantId) return;
         const rateRepo = getRmsRateCalendarRepo();
         const resRepo = getReservationLifecycleRepo();
 
@@ -13056,7 +13562,6 @@ export function createPanopteshPortalServer(
             const badgeUidHex = String(body['badgeUidHex'] ?? '').trim();
             const rawSupActorInput = String(body['supervisorActorId'] ?? '').trim();
             let supervisorActorId = rawSupActorInput || proxyCtx.reqActor.id;
-            const defaultTenantUuid = toDeterministicUuid('tenant', 'default-tenant');
 
             let actorOverrideCap = 0;
             let entryGrossTry = 0;
@@ -13106,37 +13611,31 @@ export function createPanopteshPortalServer(
                 );
                 return;
               }
-              // Resolve badgeUidHex to username when supervisorActorId was omitted
+              // Resolve badgeUidHex to username when supervisorActorId was omitted (strictly within session tenant)
               if (!rawSupActorInput && badgeUidHex) {
-                for (const lookupTenantUuid of Array.from(new Set([revTenantUuid, defaultTenantUuid]))) {
-                  try {
-                    const badgeRes = await getSharedPostgresPoolDriver().withTenantTransaction(lookupTenantUuid, async (client) =>
-                      client.query<{ username: string }>(
-                        `SELECT username FROM public.iam_staff_user
-                          WHERE tenant_id = $1::uuid AND LOWER(rfid_badge_uid_hex) = LOWER($2)
-                          LIMIT 1`,
-                        [lookupTenantUuid, badgeUidHex],
-                      ),
-                    );
-                    if (badgeRes.rows[0]?.username) {
-                      supervisorActorId = badgeRes.rows[0].username;
-                      break;
-                    }
-                  } catch {
-                    // continue
+                try {
+                  const badgeRes = await getSharedPostgresPoolDriver().withTenantTransaction(revTenantUuid, async (client) =>
+                    client.query<{ username: string }>(
+                      `SELECT username FROM public.iam_staff_user
+                        WHERE tenant_id = $1::uuid AND LOWER(rfid_badge_uid_hex) = LOWER($2)
+                        LIMIT 1`,
+                      [revTenantUuid, badgeUidHex],
+                    ),
+                  );
+                  if (badgeRes.rows[0]?.username) {
+                    supervisorActorId = badgeRes.rows[0].username;
                   }
+                } catch {
+                  // fail closed in verifyStaffBadgeSwitchAsync
                 }
               }
               if (!getStaffDirectoryMember(supervisorActorId)) {
-                for (const lookupTenantUuid of Array.from(new Set([revTenantUuid, defaultTenantUuid]))) {
-                  try {
-                    await getSharedPostgresPoolDriver().withTenantTransaction(lookupTenantUuid, async (client) => {
-                      await loadStaffDirectoryFromPostgres(client, lookupTenantUuid);
-                    });
-                    if (getStaffDirectoryMember(supervisorActorId)) break;
-                  } catch {
-                    // fail closed in verifyStaffBadgeSwitchAsync
-                  }
+                try {
+                  await getSharedPostgresPoolDriver().withTenantTransaction(revTenantUuid, async (client) => {
+                    await loadStaffDirectoryFromPostgres(client, revTenantUuid);
+                  });
+                } catch {
+                  // fail closed in verifyStaffBadgeSwitchAsync
                 }
               }
               const revHmacSecret = resolvePortalHmacSecret();
@@ -13148,6 +13647,7 @@ export function createPanopteshPortalServer(
               const supAuth = await verifyStaffBadgeSwitchAsync(
                 {
                   actorId: supervisorActorId,
+                  tenantUuid: revTenantUuid,
                   pinCode: supervisorPin,
                   ...(badgeUidHex ? { badgeUidHex } : {}),
                   stationId: 'PMS-05-FOLIO-REVERSE',
@@ -13167,25 +13667,22 @@ export function createPanopteshPortalServer(
               }
               // Verify the authenticated supervisor actually holds supervisor override authority
               let supCap = 0;
-              for (const lookupTenantUuid of Array.from(new Set([revTenantUuid, defaultTenantUuid]))) {
-                try {
-                  const sCapRes = await getSharedPostgresPoolDriver().withTenantTransaction(lookupTenantUuid, async (client) =>
-                    client.query<{ supervisor_override_cap: string }>(
-                      `SELECT COALESCE(supervisor_override_cap, 0)::numeric(18,2)::text AS supervisor_override_cap
-                         FROM public.iam_staff_user
-                        WHERE tenant_id = $1::uuid
-                          AND (LOWER(username) = LOWER($2) OR user_id::text = $2)
-                        LIMIT 1`,
-                      [lookupTenantUuid, supAuth.staffMember!.actorId],
-                    ),
-                  );
-                  if (sCapRes.rows[0]) {
-                    supCap = Number(sCapRes.rows[0].supervisor_override_cap ?? '0');
-                    break;
-                  }
-                } catch {
-                  // continue
+              try {
+                const sCapRes = await getSharedPostgresPoolDriver().withTenantTransaction(revTenantUuid, async (client) =>
+                  client.query<{ supervisor_override_cap: string }>(
+                    `SELECT COALESCE(supervisor_override_cap, 0)::numeric(18,2)::text AS supervisor_override_cap
+                       FROM public.iam_staff_user
+                      WHERE tenant_id = $1::uuid
+                        AND (LOWER(username) = LOWER($2) OR user_id::text = $2)
+                      LIMIT 1`,
+                    [revTenantUuid, supAuth.staffMember!.actorId],
+                  ),
+                );
+                if (sCapRes.rows[0]) {
+                  supCap = Number(sCapRes.rows[0].supervisor_override_cap ?? '0');
                 }
+              } catch {
+                supCap = Number(supAuth.staffMember.maxApprovalLimitTry ?? '0');
               }
               const supTier = resolveRolePrivilegeTier(supAuth.staffMember.roleCode);
               const isSupervisorRole = supTier >= 20;
@@ -13968,9 +14465,9 @@ export function createPanopteshPortalServer(
                 resolutionNotes: body['resolutionNotes'] ? String(body['resolutionNotes']) : null,
               },
               {
-                userId: proxyCtx.actor.id,
-                roleCode: proxyCtx.actor.roleCode,
-                privilegeTier: resolveRolePrivilegeTier(proxyCtx.actor.roleCode),
+                userId: proxyCtx.reqActor.id,
+                roleCode: proxyCtx.reqActor.roleCode,
+                privilegeTier: resolveRolePrivilegeTier(proxyCtx.reqActor.roleCode),
               },
             );
             await refreshLivePgSnapshot(tenantId, true, 'hk-cmms');
@@ -14046,7 +14543,13 @@ export function createPanopteshPortalServer(
         const queryParam = searchParams.get('q') ?? undefined;
         const drawerParam = searchParams.get('drawer') ?? searchParams.get('drawerId') ?? undefined;
         const entityIdParam = searchParams.get('entityId') ?? searchParams.get('entity') ?? undefined;
-        const tenantParam = searchParams.get('tenantId') ?? 'default-tenant';
+        const tenantParam = resolvePortalSessionTenant(
+          res,
+          reqActor,
+          req.headers['x-tenant-id'],
+          searchParams.get('tenantId'),
+        );
+        if (!tenantParam) return;
         await refreshLivePgSnapshot(tenantParam);
         const effectiveWanPartition =
           isWanPartitioned ||

@@ -75,6 +75,8 @@ describe('Wave-2 Sprint 03 — SuperApp EFT Fraud Closure, Multi-Window Checkout
   const staffCookie = mintSignedSessionToken(
     {
       actorId: crypto.randomUUID(),
+      tenantUuid,
+      tenantId: tenantKey,
       roleCode: 'D01_GENERAL_MANAGER',
       allowedVknIds: [vknId],
       sgkVerified: true,

@@ -94,6 +94,7 @@ describe('Sprint 05 — F&B Touch POS, KDS & WMS BOM/FEFO Live PostgreSQL 17.11 
         actorId: supervisorActorId,
         displayName: 'Sprint 05 F&B Captain',
         roleCode: 'GENERAL_MANAGER',
+        tenantUuid,
         tenantId,
         stationId: 'POS-TERM-01',
         allowedVknIds: ['VKN_HOTEL_OPCO_01'],

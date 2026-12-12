@@ -144,7 +144,7 @@ describe('Wave-2 Sprint 01 — Kill :4100 RAM Split-Brain, Snapshot Clobber, Loo
       );
     });
 
-    await iamRepo.upsertStaffUser('default-tenant', {
+    await iamRepo.upsertStaffUser(tenantKey, {
       username: adminUsername,
       fullName: 'Wave2 Sprint01 Admin',
       roleCode: 'SUPER_ADMIN',
@@ -163,7 +163,7 @@ describe('Wave-2 Sprint 01 — Kill :4100 RAM Split-Brain, Snapshot Clobber, Loo
     const loginRes = await fetch(`${baseUrl}/api/session/switch-badge`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ actorId: adminUsername, pinCode: adminPin }),
+      body: JSON.stringify({ tenantId: tenantKey, actorId: adminUsername, pinCode: adminPin }),
     });
     expect(loginRes.status).toBe(200);
     adminCookie = extractSessionCookie(loginRes.headers.get('set-cookie'));

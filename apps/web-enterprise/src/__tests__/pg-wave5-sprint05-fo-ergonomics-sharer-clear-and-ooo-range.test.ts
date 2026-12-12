@@ -131,14 +131,6 @@ describe('Wave-5 Sprint 05 — FO Tape Chart Ergonomics, Walk-In Check-In, Profi
       );
     });
 
-    await iamRepo.upsertStaffUser('default-tenant', {
-      username: adminUsername,
-      fullName: 'Wave5 GM Operator',
-      roleCode: 'GENERAL_MANAGER',
-      departmentCode: 'EXEC',
-      pinCode: adminPin,
-      supervisorOverrideCap: 50000,
-    });
     await iamRepo.upsertStaffUser(tenantId, {
       username: adminUsername,
       fullName: 'Wave5 GM Operator',
@@ -180,6 +172,7 @@ describe('Wave-5 Sprint 05 — FO Tape Chart Ergonomics, Walk-In Check-In, Profi
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        tenantId,
         actorId: adminUsername,
         pinCode: adminPin,
       }),

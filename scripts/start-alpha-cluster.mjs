@@ -44,6 +44,7 @@ async function loadClusterServerFactories() {
       ]);
     return {
       mintSignedSessionToken: kernelMod.mintSignedSessionToken,
+      resolveTenantUuidFromIdentifier: kernelMod.resolveTenantUuidFromIdentifier,
       getRoleByCode: kernelMod.getRoleByCode,
       createPanopteshPortalServer: portalMod.createPanopteshPortalServer,
       createPosKdsTerminalServer: posMod.createPosKdsTerminalServer,
@@ -87,6 +88,7 @@ async function loadClusterServerFactories() {
 
     return {
       mintSignedSessionToken: kernelMod.mintSignedSessionToken,
+      resolveTenantUuidFromIdentifier: kernelMod.resolveTenantUuidFromIdentifier,
       getRoleByCode: kernelMod.getRoleByCode,
       getSharedPostgresPoolDriver: dbMod.getSharedPostgresPoolDriver,
       toDeterministicUuid: dbMod.toDeterministicUuid,
@@ -134,6 +136,7 @@ async function loadClusterServerFactories() {
 
   return {
     mintSignedSessionToken: kernelMod.mintSignedSessionToken,
+    resolveTenantUuidFromIdentifier: kernelMod.resolveTenantUuidFromIdentifier,
     getRoleByCode: kernelMod.getRoleByCode,
     getSharedPostgresPoolDriver: dbMod.getSharedPostgresPoolDriver,
     toDeterministicUuid: dbMod.toDeterministicUuid,
@@ -231,6 +234,7 @@ export async function startPanopteshAlphaCluster(options = {}) {
 
   const {
     mintSignedSessionToken,
+    resolveTenantUuidFromIdentifier,
     getRoleByCode,
     getSharedPostgresPoolDriver,
     toDeterministicUuid,
@@ -380,6 +384,8 @@ export async function startPanopteshAlphaCluster(options = {}) {
     const rawSeedToken = mintSignedSessionToken(
       {
         actorId: seedActorId,
+        tenantUuid: resolveTenantUuidFromIdentifier(tenantId),
+        tenantId,
         roleCode: 'GENERAL_MANAGER',
         roleIndex: gmRole?.roleIndex ?? 2,
         allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'],

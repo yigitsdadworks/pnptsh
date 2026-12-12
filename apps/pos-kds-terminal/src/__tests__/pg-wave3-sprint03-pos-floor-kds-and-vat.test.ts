@@ -207,6 +207,7 @@ describe('Wave-3 Sprint 03 — :4101 POS Floor Plan, NFC Room Charge, Sub-Check 
         actorId,
         displayName: 'Wave3 Sprint 03 Captain',
         roleCode: 'GENERAL_MANAGER',
+        tenantUuid: toDeterministicUuid('tenant', tenantId),
         tenantId,
         stationId: 'POS-W3S03',
         allowedVknIds: ['VKN_HOTEL_OPCO_01'],

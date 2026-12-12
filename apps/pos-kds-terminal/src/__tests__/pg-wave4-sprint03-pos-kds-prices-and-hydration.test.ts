@@ -165,6 +165,7 @@ describe('Wave-4 Sprint 03 — POS KDS Station Preservation, Vacant Table Multi-
         actorId,
         displayName: 'Wave4 Sprint03 Captain',
         roleCode: 'GENERAL_MANAGER',
+        tenantUuid,
         tenantId,
         stationId: 'POS-TERM-W4S03',
         allowedVknIds: ['VKN_HOTEL_OPCO_01'],

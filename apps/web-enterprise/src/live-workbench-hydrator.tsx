@@ -22,7 +22,7 @@ import {
   type RpcExecutionContext,
 } from '@panoptesh/edge-api-server';
 import { executeCanonicalReportView } from '@panoptesh/domain';
-import { type ActorContext, Money } from '@panoptesh/kernel';
+import { type ActorContext, Money, UNAUTHENTICATED_TENANT_UUID } from '@panoptesh/kernel';
 import type {
   FacilityTopologySnapshot,
   PropertyProfileRow,
@@ -610,6 +610,7 @@ export function getInteractiveFieldsForRouter(
 
 export const UNPRIVILEGED_VIEWER_ACTOR: ActorContext = {
   id: 'UNAUTHENTICATED-VIEWER',
+  tenantUuid: UNAUTHENTICATED_TENANT_UUID,
   roleCode: 'GUEST_READONLY_VIEWER',
   roleIndex: -1,
   roleBitmask: [0n, 0n, 0n],

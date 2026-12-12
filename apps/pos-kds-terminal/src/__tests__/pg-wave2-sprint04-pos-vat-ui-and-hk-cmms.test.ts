@@ -96,6 +96,7 @@ describe('Wave-2 Sprint 04 — :4101 POS Sub-Check VAT & UI + :4102 Phantom Unit
         actorId: supervisorActorId,
         displayName: 'Wave2 Sprint 04 Captain',
         roleCode: 'GENERAL_MANAGER',
+        tenantUuid,
         tenantId,
         stationId: 'POS-W2S04',
         allowedVknIds: ['VKN_HOTEL_OPCO_01'],

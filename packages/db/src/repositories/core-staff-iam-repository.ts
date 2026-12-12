@@ -32,9 +32,12 @@ export interface UpsertStaffUserInput {
   readonly isActive?: boolean;
 }
 
+const STAFF_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DEFAULT_STAFF_PIN_MAX_ATTEMPTS = 5;
+const DEFAULT_STAFF_PIN_LOCKOUT_MS = 15 * 60 * 1000;
+
 function normalizeTenantUuid(tenantId: string): string {
-  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if (uuidRe.test(tenantId)) return tenantId.toLowerCase();
+  if (STAFF_UUID_RE.test(tenantId)) return tenantId.toLowerCase();
   return toDeterministicUuid('tenant', tenantId);
 }
 
@@ -44,17 +47,29 @@ function hashPinScrypt(pinCode: string): string {
   return `scrypt:${salt}:${derived}`;
 }
 
+const CONSTANT_TIME_DUMMY_STAFF_SCRYPT_HASH = hashPinScrypt(
+  '__PANOPTESH_STAFF_CONSTANT_TIME_DUMMY_PIN__',
+);
+
 function verifyPinScrypt(pinCode: string, storedHash: string | null): boolean {
-  if (!storedHash || !storedHash.startsWith('scrypt:')) return false;
-  const parts = storedHash.split(':');
+  const target = storedHash && storedHash.startsWith('scrypt:') ? storedHash : CONSTANT_TIME_DUMMY_STAFF_SCRYPT_HASH;
+  const parts = target.split(':');
   if (parts.length !== 3) return false;
   const salt = parts[1]!;
   const expectedHex = parts[2]!;
   const actualBuf = crypto.scryptSync(pinCode, salt, 32);
   const expectedBuf = Buffer.from(expectedHex, 'hex');
-  if (actualBuf.length !== expectedBuf.length) return false;
-  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+  if (actualBuf.length !== expectedBuf.length) {
+    return false;
+  }
+  const matched = crypto.timingSafeEqual(actualBuf, expectedBuf);
+  return Boolean(storedHash && storedHash.startsWith('scrypt:') && matched);
 }
+
+export type StaffTenantAuthResult =
+  | { readonly status: 'OK'; readonly user: StaffIamUserRow }
+  | { readonly status: 'AMBIGUOUS_STAFF_TENANT'; readonly matchedCount: number }
+  | { readonly status: 'INVALID_CREDENTIALS'; readonly hintTenantUuid?: string };
 
 export class CoreStaffIamRepository {
   constructor(private readonly driver: SqlQueryDriver) {}
@@ -171,6 +186,240 @@ export class CoreStaffIamRepository {
         supervisor_override_cap: row.supervisor_override_cap,
         is_active: row.is_active,
       };
+    });
+  }
+
+  /**
+   * Resolves and authenticates a staff account directly against PostgreSQL `public.iam_staff_user`.
+   * - When `explicitTenantId` is supplied, queries inside that exact tenant scope via RLS.
+   * - When `explicitTenantId` is omitted (e.g. badge tap without tenant slug), looks up matching
+   *   active rows by username/badge UID and authenticates only if a unique tenant matches.
+   */
+  public async authenticateStaffAndResolveTenant(input: {
+    readonly explicitTenantId?: string | undefined;
+    readonly username?: string | undefined;
+    readonly badgeUidHex?: string | undefined;
+    readonly pinCode: string;
+  }): Promise<StaffTenantAuthResult> {
+    const pin = input.pinCode.trim();
+    const cleanUsername = input.username?.trim() || null;
+    const cleanBadge = input.badgeUidHex?.trim() || null;
+    if (!pin || (!cleanUsername && !cleanBadge)) {
+      return { status: 'INVALID_CREDENTIALS' };
+    }
+
+    if (input.explicitTenantId && input.explicitTenantId.trim().length > 0) {
+      const explicitTenantUuid = normalizeTenantUuid(input.explicitTenantId.trim());
+      const user = await this.authenticateStaff(explicitTenantUuid, {
+        ...(cleanUsername ? { username: cleanUsername } : {}),
+        ...(cleanBadge ? { badgeUidHex: cleanBadge } : {}),
+        pinCode: pin,
+      });
+      if (!user) {
+        return { status: 'INVALID_CREDENTIALS', hintTenantUuid: explicitTenantUuid };
+      }
+      return { status: 'OK', user };
+    }
+
+    const res = await this.driver.query<
+      StaffIamUserRow & { readonly terminal_quick_pin_hash: string | null }
+    >(
+      `SELECT user_id, tenant_id, username, full_name, role_code, department_no,
+              mifare_badge_uid_hex, supervisor_override_cap::text, is_active,
+              terminal_quick_pin_hash
+       FROM public.iam_staff_user
+       WHERE is_active = true
+         AND ($1::text IS NOT NULL OR $2::text IS NOT NULL)
+         AND ($1::text IS NULL OR LOWER(username) = LOWER($1::text))
+         AND ($2::text IS NULL OR UPPER(mifare_badge_uid_hex) = UPPER($2::text))
+       LIMIT 10`,
+      [cleanUsername, cleanBadge],
+    );
+    if (res.rows.length === 0) {
+      verifyPinScrypt(pin, null);
+      return { status: 'INVALID_CREDENTIALS' };
+    }
+    const verifiedMatches: Array<StaffIamUserRow> = [];
+    for (const row of res.rows) {
+      if (verifyPinScrypt(pin, row.terminal_quick_pin_hash)) {
+        verifiedMatches.push({
+          user_id: row.user_id,
+          tenant_id: row.tenant_id,
+          username: row.username,
+          full_name: row.full_name,
+          role_code: row.role_code,
+          department_no: row.department_no,
+          mifare_badge_uid_hex: row.mifare_badge_uid_hex,
+          supervisor_override_cap: row.supervisor_override_cap,
+          is_active: row.is_active,
+        });
+      }
+    }
+    if (verifiedMatches.length > 1) {
+      return { status: 'AMBIGUOUS_STAFF_TENANT', matchedCount: verifiedMatches.length };
+    }
+    if (verifiedMatches.length === 1) {
+      return { status: 'OK', user: verifiedMatches[0]! };
+    }
+    const singleTenantHint =
+      res.rows.length === 1 && res.rows[0]?.tenant_id ? res.rows[0].tenant_id : undefined;
+    return {
+      status: 'INVALID_CREDENTIALS',
+      ...(singleTenantHint ? { hintTenantUuid: singleTenantHint } : {}),
+    };
+  }
+
+  /**
+   * Resolves a unique tenant UUID for an active staff username/badge when pre-hydrating directory
+   * state or evaluating login rate-limit buckets without falling back to a default tenant.
+   */
+  public async lookupStaffCandidateTenant(input: {
+    readonly username?: string | undefined;
+    readonly badgeUidHex?: string | undefined;
+  }): Promise<string | null> {
+    const cleanUsername = input.username?.trim() || null;
+    const cleanBadge = input.badgeUidHex?.trim() || null;
+    if (!cleanUsername && !cleanBadge) return null;
+    const res = await this.driver.query<{ tenant_id: string }>(
+      `SELECT DISTINCT tenant_id::text
+         FROM public.iam_staff_user
+        WHERE ($1::text IS NULL OR LOWER(username) = LOWER($1::text))
+          AND ($2::text IS NULL OR UPPER(mifare_badge_uid_hex) = UPPER($2::text))
+        LIMIT 2`,
+      [cleanUsername, cleanBadge],
+    );
+    if (res.rows.length === 1 && res.rows[0]?.tenant_id) {
+      return res.rows[0].tenant_id.toLowerCase();
+    }
+    return null;
+  }
+
+  /**
+   * Checks PostgreSQL `public.superapp_rate_limit_bucket` for active PIN brute-force lockouts
+   * on the given `(tenant_id, bucket_key)` keys.
+   */
+  public async checkStaffPinRateLimit(
+    tenantUuidOrSlug: string,
+    bucketKeys: readonly string[],
+  ): Promise<{ allowed: true } | { allowed: false; retryAfterSec: number }> {
+    const cleanKeys = bucketKeys.filter((k) => Boolean(k && k.trim()));
+    if (cleanKeys.length === 0) return { allowed: true };
+    const tenantUuid = normalizeTenantUuid(tenantUuidOrSlug);
+    const nowMs = Date.now();
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const res = await client.query<{ locked_until_ms: string }>(
+        `SELECT MAX((EXTRACT(EPOCH FROM locked_until) * 1000))::bigint::text AS locked_until_ms
+           FROM public.superapp_rate_limit_bucket
+          WHERE tenant_id = $1::uuid
+            AND bucket_kind = 'STAFF_PIN_ATTEMPT'
+            AND bucket_key = ANY($2::text[])
+            AND locked_until IS NOT NULL
+            AND locked_until > NOW()`,
+        [tenantUuid, cleanKeys],
+      );
+      const lockedMs = Number(res.rows[0]?.locked_until_ms ?? 0);
+      if (Number.isFinite(lockedMs) && lockedMs > nowMs) {
+        return {
+          allowed: false as const,
+          retryAfterSec: Math.max(1, Math.ceil((lockedMs - nowMs) / 1000)),
+        };
+      }
+      return { allowed: true as const };
+    });
+  }
+
+  /**
+   * Atomically increments failed PIN attempt counters in `public.superapp_rate_limit_bucket`
+   * and triggers time-bounded lockout on reaching `maxAttempts`.
+   */
+  public async recordStaffPinFailure(
+    tenantUuidOrSlug: string,
+    bucketKeys: readonly string[],
+    maxAttempts: number = DEFAULT_STAFF_PIN_MAX_ATTEMPTS,
+    lockoutMs: number = DEFAULT_STAFF_PIN_LOCKOUT_MS,
+  ): Promise<{ locked: boolean; retryAfterSec?: number; attemptCount: number }> {
+    const cleanKeys = bucketKeys.filter((k) => Boolean(k && k.trim()));
+    if (cleanKeys.length === 0) return { locked: false, attemptCount: 0 };
+    const tenantUuid = normalizeTenantUuid(tenantUuidOrSlug);
+    let maxObservedCount = 0;
+    let maxLockedMs = 0;
+    await this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      for (const bucketKey of cleanKeys) {
+        const res = await client.query<{ attempt_count: number; locked_until_ms: string | null }>(
+          `INSERT INTO public.superapp_rate_limit_bucket (
+             bucket_key, tenant_id, bucket_kind, attempt_count, window_started_at, locked_until, updated_at
+           ) VALUES (
+             $1, $2::uuid, 'STAFF_PIN_ATTEMPT', 1, NOW(),
+             CASE WHEN 1 >= $3 THEN NOW() + ($4::bigint * INTERVAL '1 millisecond') ELSE NULL END,
+             NOW()
+           )
+           ON CONFLICT (bucket_key) DO UPDATE SET
+             attempt_count = CASE
+               WHEN superapp_rate_limit_bucket.locked_until IS NOT NULL
+                AND superapp_rate_limit_bucket.locked_until <= NOW()
+                 THEN 1
+               ELSE superapp_rate_limit_bucket.attempt_count + 1
+             END,
+             window_started_at = CASE
+               WHEN superapp_rate_limit_bucket.locked_until IS NOT NULL
+                AND superapp_rate_limit_bucket.locked_until <= NOW()
+                 THEN NOW()
+               ELSE superapp_rate_limit_bucket.window_started_at
+             END,
+             locked_until = CASE
+               WHEN (CASE
+                       WHEN superapp_rate_limit_bucket.locked_until IS NOT NULL
+                        AND superapp_rate_limit_bucket.locked_until <= NOW()
+                         THEN 1
+                       ELSE superapp_rate_limit_bucket.attempt_count + 1
+                     END) >= $3
+                 THEN NOW() + ($4::bigint * INTERVAL '1 millisecond')
+               ELSE NULL
+             END,
+             updated_at = NOW()
+           RETURNING attempt_count,
+                     (CASE WHEN locked_until IS NOT NULL THEN (EXTRACT(EPOCH FROM locked_until) * 1000)::bigint::text ELSE NULL END) AS locked_until_ms`,
+          [bucketKey, tenantUuid, maxAttempts, lockoutMs],
+        );
+        const row = res.rows[0];
+        if (row) {
+          maxObservedCount = Math.max(maxObservedCount, Number(row.attempt_count) || 0);
+          const lMs = Number(row.locked_until_ms ?? 0);
+          if (Number.isFinite(lMs) && lMs > maxLockedMs) {
+            maxLockedMs = lMs;
+          }
+        }
+      }
+    });
+    const nowMs = Date.now();
+    if (maxLockedMs > nowMs) {
+      return {
+        locked: true,
+        retryAfterSec: Math.max(1, Math.ceil((maxLockedMs - nowMs) / 1000)),
+        attemptCount: maxObservedCount,
+      };
+    }
+    return { locked: false, attemptCount: maxObservedCount };
+  }
+
+  /**
+   * Clears staff PIN failure buckets after successful authentication.
+   */
+  public async clearStaffPinFailures(
+    tenantUuidOrSlug: string,
+    bucketKeys: readonly string[],
+  ): Promise<void> {
+    const cleanKeys = bucketKeys.filter((k) => Boolean(k && k.trim()));
+    if (cleanKeys.length === 0) return;
+    const tenantUuid = normalizeTenantUuid(tenantUuidOrSlug);
+    await this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      await client.query(
+        `DELETE FROM public.superapp_rate_limit_bucket
+          WHERE tenant_id = $1::uuid
+            AND bucket_kind = 'STAFF_PIN_ATTEMPT'
+            AND bucket_key = ANY($2::text[])`,
+        [tenantUuid, cleanKeys],
+      );
     });
   }
 }

@@ -11,6 +11,7 @@ import {
   canonicalizeJson,
   computeThreeDateFxSplit,
   ThreeDateFxSplitResult,
+  resolveTenantUuidFromIdentifier,
 } from '@panoptesh/kernel';
 import {
   validateStructuralExportPayload,
@@ -283,6 +284,8 @@ export async function executeScopedCopilotTool<TArgs, TOut>(
   // Gate A: Actor Role, Active Session, SGK Verification & Sworn Auditor (YMM) Expiry Check
   const actorCtx: ActorContext = {
     id: ctx.id,
+    tenantUuid: resolveTenantUuidFromIdentifier(ctx.tenantId),
+    tenantId: ctx.tenantId,
     roleCode: ctx.roleCode,
     roleIndex: ctx.roleIndex,
     ...(ctx.roleBitmask !== undefined && { roleBitmask: ctx.roleBitmask }),

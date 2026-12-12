@@ -12,11 +12,15 @@ import {
   type StaffDirectoryMember,
   type SignedSessionTokenPayload,
   clearRegisteredStaffDirectory,
+  mintSignedActorContextHeaders,
   mintSignedSessionToken,
   registerStaffDirectoryMember,
-  signActorSessionContext,
+  resolveTenantUuidFromIdentifier,
   signBridgeEventPayload,
 } from '../policy/staff-auth-verifier.js';
+
+export const TEST_DEFAULT_TENANT_ID = 'panoptes-vitest-tenant-01';
+export const TEST_DEFAULT_TENANT_UUID = resolveTenantUuidFromIdentifier(TEST_DEFAULT_TENANT_ID);
 
 export const TEST_SESSION_HMAC_SECRET =
   'panoptesh-vitest-session-hmac-secret-2026-high-entropy-9f4a';
@@ -399,8 +403,13 @@ export function ensureTestAuthEnvironment(): {
  */
 export function getTestGmActor(overrides: Partial<ActorContext> = {}): ActorContext {
   const roleDef = getRoleByCode(overrides.roleCode ?? 'GENERAL_MANAGER');
+  const resolvedTenantUuid =
+    overrides.tenantUuid ??
+    (overrides.tenantId ? resolveTenantUuidFromIdentifier(overrides.tenantId) : TEST_DEFAULT_TENANT_UUID);
   return {
     id: 'ACTOR-GM-PORTAL-01',
+    tenantUuid: resolvedTenantUuid,
+    ...(overrides.tenantId ? { tenantId: overrides.tenantId } : {}),
     roleCode: 'GENERAL_MANAGER',
     roleIndex: roleDef?.roleIndex ?? 2,
     roleBitmask: [0xffffffffffffffffn, 0xffffffffffffffffn, 0xffffffffffffffffn],
@@ -424,8 +433,13 @@ export function mintSignedTestStaffSession(
   const { sessionHmacSecret } = ensureTestAuthEnvironment();
   const effectiveSecret = secret ?? sessionHmacSecret;
   const now = Date.now();
+  const resolvedTenantUuid =
+    overrides.tenantUuid ??
+    (overrides.tenantId ? resolveTenantUuidFromIdentifier(overrides.tenantId) : TEST_DEFAULT_TENANT_UUID);
   const payload: SignedSessionTokenPayload = {
     actorId: 'ACTOR-GM-PORTAL-01',
+    tenantUuid: resolvedTenantUuid,
+    ...(overrides.tenantId ? { tenantId: overrides.tenantId } : {}),
     roleCode: 'GENERAL_MANAGER',
     allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'],
     allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-SPA-01', 'OUTLET-BAR-01'],
@@ -442,7 +456,7 @@ export function mintSignedTestStaffSession(
 }
 
 /**
- * Produces signed gateway `x-actor-context` + `x-actor-signature` headers for test requests.
+ * Produces signed gateway `x-actor-context` + `x-actor-signature` headers (with `exp`, `jti`, `tenantUuid`) for test requests.
  */
 export function mintSignedTestGatewayHeaders(
   actor: ActorContext = getTestGmActor(),
@@ -450,13 +464,7 @@ export function mintSignedTestGatewayHeaders(
 ): Record<string, string> {
   const { sessionHmacSecret } = ensureTestAuthEnvironment();
   const effectiveSecret = secret ?? sessionHmacSecret;
-  const serialized = JSON.stringify(actor, (_k, v) =>
-    typeof v === 'bigint' ? v.toString() : v,
-  );
-  return {
-    'x-actor-context': serialized,
-    'x-actor-signature': signActorSessionContext(serialized, effectiveSecret),
-  };
+  return mintSignedActorContextHeaders(actor, effectiveSecret);
 }
 
 function buildTestSubjectToken(

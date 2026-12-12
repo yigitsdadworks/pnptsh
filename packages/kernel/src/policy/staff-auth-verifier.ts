@@ -25,6 +25,8 @@ export type SgkEmploymentStatus = 'ACTIVE_SGK_VERIFIED' | 'SUSPENDED' | 'TERMINA
 
 export interface StaffDirectoryMember {
   readonly actorId: string;
+  readonly tenantUuid?: string | undefined;
+  readonly tenantId?: string | undefined;
   readonly displayName: string;
   readonly roleCode: string;
   readonly allowedVknIds: readonly string[];
@@ -38,7 +40,9 @@ export interface StaffDirectoryMember {
 
 export interface VerifyStaffBadgeSwitchInput {
   readonly actorId: string;
-  readonly roleCode: string;
+  readonly tenantUuid?: string | undefined;
+  readonly tenantId?: string | undefined;
+  readonly roleCode?: string | undefined;
   readonly pinCode: string;
   readonly badgeUidHex?: string | undefined;
   readonly stationId?: string | undefined;
@@ -56,6 +60,8 @@ export interface VerifyStaffBadgeSwitchResult {
 
 export interface SignedSessionTokenPayload {
   readonly actorId: string;
+  readonly tenantUuid: string;
+  readonly tenantId?: string | undefined;
   readonly roleCode: string;
   readonly allowedVknIds: readonly string[];
   readonly allowedOutletIds?: readonly string[] | undefined;
@@ -84,6 +90,7 @@ export interface SqlQueryExecutor {
 
 export interface PostgresStaffDirectoryRow {
   readonly user_id: string;
+  readonly tenant_id?: string | null;
   readonly username: string;
   readonly full_name: string;
   readonly role_code: string;
@@ -92,6 +99,34 @@ export interface PostgresStaffDirectoryRow {
   readonly supervisor_override_cap: string | null;
   readonly allowed_vkn_ids: readonly string[] | null;
   readonly is_active: boolean;
+}
+
+export const UNAUTHENTICATED_TENANT_UUID = '00000000-0000-0000-0000-000000000000';
+const STAFF_AUTH_UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Deterministically maps a non-UUID tenant slug/identifier to the same UUID format used
+ * by PostgreSQL multi-tenant RLS (`toDeterministicUuid('tenant', id)`). Passes UUIDs through lowercased.
+ */
+export function resolveTenantUuidFromIdentifier(rawTenantId: string): string {
+  const trimmed = (rawTenantId ?? '').trim();
+  if (!trimmed) {
+    throw new Error('TENANT_IDENTIFIER_REQUIRED: tenant identifier cannot be empty');
+  }
+  if (STAFF_AUTH_UUID_REGEX.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  const hash = createHash('sha256')
+    .update(`panoptesh:tenant:${trimmed}`)
+    .digest('hex');
+  const p1 = hash.slice(0, 8);
+  const p2 = hash.slice(8, 12);
+  const p3 = '5' + hash.slice(13, 16);
+  const variantNibble = ((parseInt(hash.slice(16, 17), 16) & 0x3) | 0x8).toString(16);
+  const p4 = variantNibble + hash.slice(17, 20);
+  const p5 = hash.slice(20, 32);
+  return `${p1}-${p2}-${p3}-${p4}-${p5}`;
 }
 
 const PBKDF2_ITERATIONS = 100_000;
@@ -145,28 +180,122 @@ export function signActorSessionContext(rawPayload: string, secret: string): str
   return createHmac('sha256', secret.trim()).update(rawPayload, 'utf8').digest('hex');
 }
 
+const ACTOR_HEADER_REPLAY_JTI_CACHE = new Map<string, number>();
+
+function pruneExpiredActorHeaderJtis(nowMs: number): void {
+  for (const [jti, expMs] of ACTOR_HEADER_REPLAY_JTI_CACHE.entries()) {
+    if (expMs < nowMs) {
+      ACTOR_HEADER_REPLAY_JTI_CACHE.delete(jti);
+    }
+  }
+}
+
 /**
- * Verifies HMAC-SHA256 `x-actor-signature` header against raw `x-actor-context` payload
- * using constant-time `timingSafeEqual`.
+ * Serializes `ActorContext` with single-use `jti` (UUID) and `exp` (epoch ms) and computes
+ * HMAC-SHA256 signature headers (`x-actor-context`, `x-actor-signature`).
+ */
+export function mintSignedActorContextHeaders(
+  actor: ActorContext,
+  secret: string,
+  ttlMs: number = 300_000,
+): { readonly 'x-actor-context': string; readonly 'x-actor-signature': string } {
+  if (!actor || typeof actor.tenantUuid !== 'string' || !STAFF_AUTH_UUID_REGEX.test(actor.tenantUuid)) {
+    throw new Error('ACTOR_HEADER_TENANT_REQUIRED: valid actor.tenantUuid UUID is required');
+  }
+  const nowMs = Date.now();
+  const payload = {
+    ...actor,
+    tenantUuid: actor.tenantUuid.toLowerCase(),
+    exp: nowMs + Math.max(1_000, ttlMs),
+    jti: randomUUID(),
+  };
+  const serialized = JSON.stringify(payload, (_k, v) =>
+    typeof v === 'bigint' ? v.toString() : v,
+  );
+  return {
+    'x-actor-context': serialized,
+    'x-actor-signature': signActorSessionContext(serialized, secret),
+  };
+}
+
+/**
+ * Verifies HMAC-SHA256 signature, `exp` epoch timestamp, single-use `jti` anti-replay token,
+ * and `tenantUuid` binding on `x-actor-context` headers. Rejects expired or replayed headers.
+ */
+export function verifyActorSessionHeader(
+  rawHeader: string,
+  signature: string,
+  secret: string,
+): VerifySignedSessionTokenResult {
+  if (!rawHeader || !signature || !secret || secret.trim().length === 0) {
+    return { valid: false, reason: 'MISSING_ACTOR_HEADER_OR_SECRET' };
+  }
+  const normalizedSig = signature.trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(normalizedSig)) {
+    return { valid: false, reason: 'INVALID_ACTOR_SIGNATURE_FORMAT' };
+  }
+  const expected = createHmac('sha256', secret.trim()).update(rawHeader, 'utf8').digest('hex');
+  try {
+    if (!timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(normalizedSig, 'hex'))) {
+      return { valid: false, reason: 'INVALID_ACTOR_SIGNATURE' };
+    }
+  } catch {
+    return { valid: false, reason: 'INVALID_ACTOR_SIGNATURE' };
+  }
+
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(rawHeader) as Record<string, unknown>;
+  } catch {
+    return { valid: false, reason: 'INVALID_ACTOR_CONTEXT_JSON' };
+  }
+  if (!parsed || typeof parsed !== 'object' || typeof parsed['id'] !== 'string') {
+    return { valid: false, reason: 'INVALID_ACTOR_CONTEXT_SCHEMA' };
+  }
+
+  const exp = parsed['exp'];
+  if (typeof exp !== 'number' || !Number.isFinite(exp)) {
+    return { valid: false, reason: 'ACTOR_HEADER_MISSING_EXP' };
+  }
+  const nowMs = Date.now();
+  if (exp < nowMs) {
+    return { valid: false, reason: 'ACTOR_HEADER_EXPIRED' };
+  }
+
+  const jtiRaw = parsed['jti'];
+  if (typeof jtiRaw !== 'string' || !STAFF_AUTH_UUID_REGEX.test(jtiRaw.trim())) {
+    return { valid: false, reason: 'ACTOR_HEADER_MISSING_JTI' };
+  }
+  const normalizedJti = jtiRaw.trim().toLowerCase();
+
+  const tenantUuidRaw = parsed['tenantUuid'];
+  if (typeof tenantUuidRaw !== 'string' || !STAFF_AUTH_UUID_REGEX.test(tenantUuidRaw.trim())) {
+    return { valid: false, reason: 'ACTOR_HEADER_MISSING_TENANT' };
+  }
+
+  pruneExpiredActorHeaderJtis(nowMs);
+  if (ACTOR_HEADER_REPLAY_JTI_CACHE.has(normalizedJti)) {
+    return { valid: false, reason: 'ACTOR_HEADER_REPLAYED' };
+  }
+  ACTOR_HEADER_REPLAY_JTI_CACHE.set(normalizedJti, exp);
+  if (ACTOR_HEADER_REPLAY_JTI_CACHE.size > 50_000) {
+    const oldest = ACTOR_HEADER_REPLAY_JTI_CACHE.keys().next().value;
+    if (oldest) ACTOR_HEADER_REPLAY_JTI_CACHE.delete(oldest);
+  }
+
+  return { valid: true, payload: parsed };
+}
+
+/**
+ * Verifies HMAC-SHA256 `x-actor-signature` header against raw `x-actor-context` payload,
+ * including mandatory `exp`, non-replayed `jti`, and `tenantUuid`.
  */
 export function verifyActorSessionSignature(
   rawHeader: string,
   signature: string,
   secret: string,
 ): boolean {
-  if (!rawHeader || !signature || !secret || secret.trim().length === 0) {
-    return false;
-  }
-  const normalizedSig = signature.trim().toLowerCase();
-  if (!/^[0-9a-f]{64}$/.test(normalizedSig)) {
-    return false;
-  }
-  const expected = createHmac('sha256', secret.trim()).update(rawHeader, 'utf8').digest('hex');
-  try {
-    return timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(normalizedSig, 'hex'));
-  } catch {
-    return false;
-  }
+  return verifyActorSessionHeader(rawHeader, signature, secret).valid;
 }
 
 /**
@@ -380,6 +509,12 @@ export function registerStaffDirectoryMember(
 
   const normalized: StaffDirectoryMember = {
     actorId: resolvedActorId,
+    ...(typeof member.tenantUuid === 'string' && STAFF_AUTH_UUID_REGEX.test(member.tenantUuid.trim())
+      ? { tenantUuid: member.tenantUuid.trim().toLowerCase() }
+      : {}),
+    ...(typeof member.tenantId === 'string' && member.tenantId.trim()
+      ? { tenantId: member.tenantId.trim() }
+      : {}),
     displayName: member.displayName,
     roleCode: member.roleCode,
     allowedVknIds: [...member.allowedVknIds],
@@ -479,6 +614,7 @@ export async function loadStaffDirectoryFromPostgres(
   const res = await queryClient.query<PostgresStaffDirectoryRow>(
     `SELECT
        user_id::text,
+       tenant_id::text,
        username,
        full_name,
        role_code,
@@ -497,6 +633,7 @@ export async function loadStaffDirectoryFromPostgres(
     if (!parsedPin) continue;
     const member = registerStaffDirectoryMember({
       actorId: row.username,
+      tenantUuid: (row.tenant_id ?? tenantUuid).toLowerCase(),
       displayName: row.full_name,
       roleCode: row.role_code,
       allowedVknIds: Array.isArray(row.allowed_vkn_ids) ? row.allowed_vkn_ids : [],
@@ -618,7 +755,24 @@ export function mintSignedSessionToken(
   payload: SignedSessionTokenPayload,
   overrideSecret?: string,
 ): string {
-  const jsonStr = JSON.stringify(payload);
+  if (
+    !payload ||
+    typeof payload.tenantUuid !== 'string' ||
+    !STAFF_AUTH_UUID_REGEX.test(payload.tenantUuid.trim())
+  ) {
+    throw new Error('SESSION_TENANT_UUID_REQUIRED: mintSignedSessionToken requires valid tenantUuid UUID');
+  }
+  if (
+    typeof payload.expiresAtIso !== 'string' ||
+    Number.isNaN(Date.parse(payload.expiresAtIso))
+  ) {
+    throw new Error('SESSION_EXPIRY_REQUIRED: mintSignedSessionToken requires valid expiresAtIso');
+  }
+  const normalizedPayload: SignedSessionTokenPayload = {
+    ...payload,
+    tenantUuid: payload.tenantUuid.trim().toLowerCase(),
+  };
+  const jsonStr = JSON.stringify(normalizedPayload);
   const payloadBase64Url = Buffer.from(jsonStr, 'utf8').toString('base64url');
   const hmacHex = signSessionPayloadHmacHex(payloadBase64Url, overrideSecret);
   return `panoptesh_session=${payloadBase64Url}.${hmacHex}`;
@@ -626,7 +780,8 @@ export function mintSignedSessionToken(
 
 /**
  * Verifies an HMAC-SHA256 signed session token (`panoptesh_session=<base64url>.<hmacHex>` or `<base64url>.<hmacHex>`)
- * using constant-time `timingSafeEqual`. Fails closed when `PANOPTESH_SESSION_HMAC_SECRET` is missing.
+ * using constant-time `timingSafeEqual`. Fails closed when `PANOPTESH_SESSION_HMAC_SECRET`,
+ * `expiresAtIso`, or `tenantUuid` is missing, malformed, or expired.
  */
 export function verifySignedSessionToken(
   token: string,
@@ -677,12 +832,21 @@ export function verifySignedSessionToken(
     if (!parsed || typeof parsed !== 'object' || typeof parsed['actorId'] !== 'string') {
       return { valid: false, reason: 'INVALID_SESSION_PAYLOAD_SCHEMA' };
     }
-    if (typeof parsed['expiresAtIso'] === 'string') {
-      const expiresMs = Date.parse(parsed['expiresAtIso']);
-      if (!Number.isNaN(expiresMs) && expiresMs < Date.now()) {
-        return { valid: false, reason: 'SESSION_TOKEN_EXPIRED' };
-      }
+    if (typeof parsed['expiresAtIso'] !== 'string' || parsed['expiresAtIso'].trim().length === 0) {
+      return { valid: false, reason: 'SESSION_TOKEN_MISSING_EXPIRY' };
     }
+    const expiresMs = Date.parse(parsed['expiresAtIso']);
+    if (Number.isNaN(expiresMs)) {
+      return { valid: false, reason: 'SESSION_TOKEN_INVALID_EXPIRY' };
+    }
+    if (expiresMs < Date.now()) {
+      return { valid: false, reason: 'SESSION_TOKEN_EXPIRED' };
+    }
+    const rawTenantUuid = parsed['tenantUuid'];
+    if (typeof rawTenantUuid !== 'string' || !STAFF_AUTH_UUID_REGEX.test(rawTenantUuid.trim())) {
+      return { valid: false, reason: 'SESSION_TOKEN_MISSING_TENANT' };
+    }
+    parsed['tenantUuid'] = rawTenantUuid.trim().toLowerCase();
     return { valid: true, payload: parsed };
   } catch {
     return { valid: false, reason: 'CORRUPTED_SESSION_PAYLOAD_JSON' };
@@ -732,8 +896,27 @@ export function buildActorContextFromSessionPayload(
       ? parseFloat(payload['maxApprovalLimitTry'])
       : 0;
 
+  const rawPayloadTenantUuid =
+    typeof payload['tenantUuid'] === 'string' && STAFF_AUTH_UUID_REGEX.test(payload['tenantUuid'].trim())
+      ? payload['tenantUuid'].trim().toLowerCase()
+      : '';
+  const memberTenantUuid =
+    directoryMember?.tenantUuid && STAFF_AUTH_UUID_REGEX.test(directoryMember.tenantUuid.trim())
+      ? directoryMember.tenantUuid.trim().toLowerCase()
+      : '';
+  const tenantUuid = rawPayloadTenantUuid || memberTenantUuid;
+  if (!tenantUuid) {
+    throw new Error('SESSION_TENANT_UUID_REQUIRED: Valid tenantUuid required in session payload.');
+  }
+  const tenantId =
+    typeof payload['tenantId'] === 'string' && payload['tenantId'].trim()
+      ? payload['tenantId'].trim()
+      : directoryMember?.tenantId;
+
   return {
     id: actorId,
+    tenantUuid,
+    ...(tenantId ? { tenantId } : {}),
     roleCode,
     ...(resolvedRole ? { roleIndex: resolvedRole.roleIndex } : {}),
     isActive: sgkVerified,
@@ -992,8 +1175,40 @@ export function verifyStaffBadgeSwitch(
     resolvedAllowedVkns = [...input.allowedVknIds];
   }
 
+  const requestedTenantUuid =
+    input.tenantUuid && STAFF_AUTH_UUID_REGEX.test(input.tenantUuid.trim())
+      ? input.tenantUuid.trim().toLowerCase()
+      : input.tenantId && input.tenantId.trim()
+        ? resolveTenantUuidFromIdentifier(input.tenantId.trim())
+        : undefined;
+  const memberTenantUuid =
+    knownMember.tenantUuid && STAFF_AUTH_UUID_REGEX.test(knownMember.tenantUuid.trim())
+      ? knownMember.tenantUuid.trim().toLowerCase()
+      : knownMember.tenantId && knownMember.tenantId.trim()
+        ? resolveTenantUuidFromIdentifier(knownMember.tenantId.trim())
+        : undefined;
+  if (memberTenantUuid && requestedTenantUuid && memberTenantUuid !== requestedTenantUuid) {
+    return {
+      authenticated: false,
+      reason: 'TENANT_CONTEXT_MISMATCH',
+    };
+  }
+  const resolvedTenantUuid = memberTenantUuid ?? requestedTenantUuid;
+  if (!resolvedTenantUuid) {
+    return {
+      authenticated: false,
+      reason: 'STAFF_TENANT_UNBOUND',
+    };
+  }
+  const resolvedTenantId =
+    (typeof input.tenantId === 'string' && input.tenantId.trim()) ||
+    knownMember.tenantId ||
+    resolvedTenantUuid;
+
   const resolvedStaffMember: StaffDirectoryMember = {
     ...knownMember,
+    tenantUuid: resolvedTenantUuid,
+    tenantId: resolvedTenantId,
     roleCode: rawRoleCode || knownMember.roleCode,
     allowedVknIds: resolvedAllowedVkns,
   };
@@ -1005,6 +1220,8 @@ export function verifyStaffBadgeSwitch(
   const sessionToken = mintSignedSessionToken(
     {
       actorId: resolvedStaffMember.actorId,
+      tenantUuid: resolvedTenantUuid,
+      tenantId: resolvedTenantId,
       roleCode: resolvedStaffMember.roleCode,
       allowedVknIds: resolvedStaffMember.allowedVknIds,
       allowedOutletIds: [...resolvedStaffMember.allowedOutletIds],
@@ -1145,8 +1362,40 @@ export async function verifyStaffBadgeSwitchAsync(
     resolvedAllowedVkns = [...input.allowedVknIds];
   }
 
+  const requestedTenantUuid =
+    input.tenantUuid && STAFF_AUTH_UUID_REGEX.test(input.tenantUuid.trim())
+      ? input.tenantUuid.trim().toLowerCase()
+      : input.tenantId && input.tenantId.trim()
+        ? resolveTenantUuidFromIdentifier(input.tenantId.trim())
+        : undefined;
+  const memberTenantUuid =
+    knownMember.tenantUuid && STAFF_AUTH_UUID_REGEX.test(knownMember.tenantUuid.trim())
+      ? knownMember.tenantUuid.trim().toLowerCase()
+      : knownMember.tenantId && knownMember.tenantId.trim()
+        ? resolveTenantUuidFromIdentifier(knownMember.tenantId.trim())
+        : undefined;
+  if (memberTenantUuid && requestedTenantUuid && memberTenantUuid !== requestedTenantUuid) {
+    return {
+      authenticated: false,
+      reason: 'TENANT_CONTEXT_MISMATCH',
+    };
+  }
+  const resolvedTenantUuid = memberTenantUuid ?? requestedTenantUuid;
+  if (!resolvedTenantUuid) {
+    return {
+      authenticated: false,
+      reason: 'STAFF_TENANT_UNBOUND',
+    };
+  }
+  const resolvedTenantId =
+    (typeof input.tenantId === 'string' && input.tenantId.trim()) ||
+    knownMember.tenantId ||
+    resolvedTenantUuid;
+
   const resolvedStaffMember: StaffDirectoryMember = {
     ...knownMember,
+    tenantUuid: resolvedTenantUuid,
+    tenantId: resolvedTenantId,
     roleCode: rawRoleCode || knownMember.roleCode,
     allowedVknIds: resolvedAllowedVkns,
   };
@@ -1158,6 +1407,8 @@ export async function verifyStaffBadgeSwitchAsync(
   const sessionToken = mintSignedSessionToken(
     {
       actorId: resolvedStaffMember.actorId,
+      tenantUuid: resolvedTenantUuid,
+      tenantId: resolvedTenantId,
       roleCode: resolvedStaffMember.roleCode,
       allowedVknIds: resolvedStaffMember.allowedVknIds,
       allowedOutletIds: [...resolvedStaffMember.allowedOutletIds],
@@ -1189,6 +1440,9 @@ export async function verifyStaffBadgeSwitchAsync(
  * for cryptographic staff PIN/badge verification and HMAC-SHA256 session tokens.
  */
 export class StaffIamAuthenticator {
+  static readonly resolveTenantUuidFromIdentifier = resolveTenantUuidFromIdentifier;
+  static readonly mintSignedActorContextHeaders = mintSignedActorContextHeaders;
+  static readonly verifyActorSessionHeader = verifyActorSessionHeader;
   static readonly hashStaffPinPbkdf2 = hashStaffPinPbkdf2;
   static readonly hashStaffPinScrypt = hashStaffPinScrypt;
   static readonly verifyPinHashConstantTime = verifyPinHashConstantTime;

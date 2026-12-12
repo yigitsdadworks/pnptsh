@@ -3,7 +3,7 @@
  * 15-Min Encrypted Downtime Pack Service & HLC Offline Queue Reconciler)
  */
 
-import { randomBytes } from 'node:crypto';
+import { hkdfSync, randomBytes } from 'node:crypto';
 import { Money, toDecimal, isInsecureDevBypassAllowed } from '@panoptesh/kernel';
 import {
   OfflineDowntimePackEngine,
@@ -74,22 +74,44 @@ export interface CloudConcurrentMutationInput {
   payload: Record<string, unknown>;
 }
 
-let ephemeralTestDowntimeKeyHex: string | null = null;
+let ephemeralTestDowntimeKek: Buffer | null = null;
 
-export function resolveDowntimePackKeyHex(explicitKeyHex?: string): string {
-  const candidate = (explicitKeyHex?.trim() || process.env['PANOPTESH_DOWNTIME_KEY_HEX']?.trim() || '');
-  if (candidate.length >= 64) {
-    return candidate;
-  }
-  if (isInsecureDevBypassAllowed()) {
-    if (!ephemeralTestDowntimeKeyHex) {
-      ephemeralTestDowntimeKeyHex = randomBytes(32).toString('hex');
+/**
+ * Derives a per-tenant / per-device 256-bit AES-GCM downtime pack key via HKDF-SHA256
+ * from server env secret `PANOPTES_DOWNTIME_KEK` (or legacy `PANOPTESH_DOWNTIME_KEY_HEX`).
+ * Never accepts client-supplied keys and fails closed in production if unset.
+ */
+export function resolveDowntimePackKeyHex(
+  tenantId: string = 'default',
+  deviceId: string = 'EDGE-PRIMARY',
+): string {
+  const configuredKek =
+    process.env['PANOPTES_DOWNTIME_KEK']?.trim() ||
+    process.env['PANOPTESH_DOWNTIME_KEY_HEX']?.trim() ||
+    '';
+
+  let ikm: Buffer;
+  if (configuredKek.length >= 16) {
+    ikm = Buffer.from(configuredKek, 'utf8');
+  } else if (isInsecureDevBypassAllowed()) {
+    if (!ephemeralTestDowntimeKek) {
+      ephemeralTestDowntimeKek = randomBytes(32);
     }
-    return ephemeralTestDowntimeKeyHex;
+    ikm = ephemeralTestDowntimeKek;
+  } else {
+    throw new Error(
+      'DOWNTIME_KEK_NOT_CONFIGURED: PANOPTES_DOWNTIME_KEK env secret (>= 16 chars) is strictly required for AES-256-GCM downtime packs.',
+    );
   }
-  throw new Error(
-    'DOWNTIME_KEY_NOT_CONFIGURED: PANOPTESH_DOWNTIME_KEY_HEX (>= 64 hex chars) is strictly required for AES-256-GCM downtime packs.',
+
+  const derived = hkdfSync(
+    'sha256',
+    ikm,
+    Buffer.from(tenantId.trim() || 'default', 'utf8'),
+    Buffer.from(`panoptes-downtime-pack-v1:${deviceId.trim() || 'EDGE-PRIMARY'}`, 'utf8'),
+    32,
   );
+  return Buffer.from(derived).toString('hex');
 }
 
 export class WanPartitionSyncController {
@@ -101,7 +123,7 @@ export class WanPartitionSyncController {
   constructor(tenantId = 'default-tenant') {
     this.tenantId = tenantId;
     const initialLeaseExpires = new Date(Date.now() + 60 * 60 * 1000).toISOString();
-    const initialPack = this.buildEncryptedPack(resolveDowntimePackKeyHex());
+    const initialPack = this.buildEncryptedPack(resolveDowntimePackKeyHex(this.tenantId, 'EDGE-PRIMARY'));
 
     this.state = {
       mode: 'ONLINE_CLOUD_CONNECTED',
@@ -115,7 +137,9 @@ export class WanPartitionSyncController {
     };
   }
 
-  private buildEncryptedPack(passphraseKeyHex = resolveDowntimePackKeyHex()): EncryptedDowntimePack {
+  private buildEncryptedPack(
+    passphraseKeyHex = resolveDowntimePackKeyHex(this.tenantId, 'EDGE-PRIMARY'),
+  ): EncryptedDowntimePack {
     const synchronizer = getRouterStateSynchronizer(this.tenantId);
     const resortDb = getDefaultStatefulResortDb(this.tenantId);
 
@@ -227,7 +251,7 @@ export class WanPartitionSyncController {
       this.state.leaseExpiresUtc = new Date(
         Date.now() + leaseMinutes * 60 * 1000,
       ).toISOString();
-      this.state.latestDowntimePack = this.buildEncryptedPack(resolveDowntimePackKeyHex());
+      this.state.latestDowntimePack = this.buildEncryptedPack(resolveDowntimePackKeyHex(this.tenantId, 'EDGE-PRIMARY'));
     } else {
       this.state.mode = 'ONLINE_CLOUD_CONNECTED';
       this.state.edgeLeaseStatus = 'CLOUD_PRIMARY';
@@ -238,8 +262,8 @@ export class WanPartitionSyncController {
     return this.getStatus();
   }
 
-  public generateLiveDowntimePack(passphraseKeyHex?: string): EncryptedDowntimePack {
-    const pack = this.buildEncryptedPack(resolveDowntimePackKeyHex(passphraseKeyHex));
+  public generateLiveDowntimePack(deviceId: string = 'EDGE-PRIMARY'): EncryptedDowntimePack {
+    const pack = this.buildEncryptedPack(resolveDowntimePackKeyHex(this.tenantId, deviceId));
     this.state.latestDowntimePack = pack;
     this.state.syncRevision += 1;
     return pack;

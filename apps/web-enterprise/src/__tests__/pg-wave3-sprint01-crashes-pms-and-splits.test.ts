@@ -124,7 +124,7 @@ describe('Wave-3 Sprint 01 — Fix JS/Server Crashes, Core PMS Rewire, Atomic Da
       }
     });
 
-    await iamRepo.upsertStaffUser('default-tenant', {
+    await iamRepo.upsertStaffUser(tenantKey, {
       username: adminUsername,
       fullName: 'Wave3 Sprint01 Admin',
       roleCode: 'SUPER_ADMIN',
@@ -143,7 +143,7 @@ describe('Wave-3 Sprint 01 — Fix JS/Server Crashes, Core PMS Rewire, Atomic Da
     const loginRes = await fetch(`${baseUrl}/api/session/switch-badge`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ actorId: adminUsername, pinCode: adminPin }),
+      body: JSON.stringify({ tenantId: tenantKey, actorId: adminUsername, pinCode: adminPin }),
     });
     expect(loginRes.status).toBe(200);
     adminCookie = extractSessionCookie(loginRes.headers.get('set-cookie'));

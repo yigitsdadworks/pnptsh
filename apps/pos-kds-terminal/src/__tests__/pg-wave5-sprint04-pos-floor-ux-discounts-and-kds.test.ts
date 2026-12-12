@@ -272,6 +272,7 @@ describe('Wave-5 Sprint 04 — POS Floor UX, Partial Void, Discounts, True BY_IT
         actorId,
         displayName: 'Wave5 Sprint04 Captain',
         roleCode: 'GENERAL_MANAGER',
+        tenantUuid,
         tenantId,
         stationId: 'POS-TERM-W5S04',
         allowedVknIds: ['VKN_HOTEL_OPCO_01'],

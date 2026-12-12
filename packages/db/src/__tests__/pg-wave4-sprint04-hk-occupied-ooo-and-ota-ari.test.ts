@@ -162,6 +162,7 @@ describe('Wave-4 Sprint 04 — Live PG 17.11 HK OCCUPIED->OCCUPIED_STAYOVER, Bar
         actorId: supervisorUserId,
         displayName: 'Derya Supervisor',
         roleCode: 'GENERAL_MANAGER',
+        tenantUuid: toDeterministicUuid('tenant', tenantKey),
         tenantId: tenantKey,
         stationId: 'HK-W4S04',
         allowedVknIds: [vknId],

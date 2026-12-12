@@ -34,9 +34,33 @@ export interface DomainTableDefinition {
   readonly compositePk?: readonly { readonly column: string; readonly type: 'uuid' | 'text' | 'date' }[];
   readonly appendOnly?: boolean;
   readonly readOnly?: boolean;
+  readonly hardDeleteForbidden?: boolean;
+  readonly readPermission: string;
+  readonly writePermission: string;
   readonly orderByColumn: string;
   readonly fields: readonly DomainTableFieldSpec[];
   readonly fkPreset?: 'NONE' | 'EMPLOYEE' | 'GOP' | 'SECURITY' | 'GATE' | 'INFIRMARY' | 'VOUCHER' | 'RECIPE' | 'CHANNEL' | 'CABIN' | 'WATER' | 'QUALITY' | 'TRANSPORT' | 'RATE_PLAN' | 'UTILITY' | 'POS_PROFIT_CENTER' | 'CASHIER_SHIFT' | 'TS_PERIOD' | 'OPC_TOUR' | 'TS_CONTRACT' | 'HOA_BUDGET' | 'HOA_AIDAT' | 'RETAIL_LEASE' | 'CREDENTIAL_PASS' | 'MAKER_CHECKER' | 'SHIFT_TERMINAL' | 'ADMIN_POLICY' | 'AUDIT_LOG' | 'SHIFT_HANDOVER' | 'GROUP_BLOCK' | 'PAY_BY_LINK' | 'B2B_CONTRACT' | 'B2B_CONTRACT_CHILD' | 'B2B_ALLOTMENT' | 'CORP_RATE' | 'BEO_EVENT' | 'E_DOC_INVOICE' | 'AR_SETTLEMENT' | 'WMS_REQUISITION' | 'WMS_RFQ' | 'WMS_RECEIVING' | 'WMS_THREE_WAY' | 'WMS_LOT' | 'WMS_MOVEMENT' | 'REST_RESERVATION' | 'BUFFET_PAN' | 'STEWARDING_OE' | 'HK_DEMIRBAS' | 'TS_DEED_CONTRACT' | 'OWNER_PROFILE' | 'TS_CONTRACT_OWNER' | 'TS_TAPU_TRANSFER' | 'TS_CONTRACT_STAFF' | 'CONCIERGE_SLA' | 'LOST_FOUND_STAFF' | 'BELL_RESERVATION' | 'KIDS_CUSTODY' | 'PARTICIPANT_PROFILE' | 'SPA_BOOKING' | 'FTR_CLINICAL' | 'SELLER_VKN' | 'FOLIO_LEDGER';
+}
+
+export class DomainCrudError extends Error {
+  constructor(
+    public readonly code: string,
+    public readonly statusCode: number,
+    message: string,
+    public readonly details?: Record<string, unknown>,
+  ) {
+    super(`${code}: ${message}`);
+    this.name = 'DomainCrudError';
+  }
+}
+
+export interface DomainCrudMutationContext {
+  readonly actorId?: string | undefined;
+  readonly actorUserUuid?: string | undefined;
+  readonly screenCode?: string | undefined;
+  readonly reasonCode?: string | undefined;
+  readonly expectedUpdatedAt?: string | undefined;
+  readonly expectedVersion?: number | undefined;
 }
 
 export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableDefinition>> = {
@@ -46,6 +70,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'cms_iptv_content_item',
     pkColumn: 'content_id',
     orderByColumn: 'updated_at',
+    readPermission: 'IT_CONFIG_READ',
+    writePermission: 'IT_CONFIG_WRITE',
     fields: [
       { column: 'channel_code', label: 'Channel', type: 'select', required: true, defaultValue: 'IPTV', options: ['IPTV', 'WEB_PORTAL', 'SUPERAPP', 'KIOSK'] },
       { column: 'title', label: 'Title', type: 'text', required: true },
@@ -60,6 +86,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'kiosk_terminal_fleet',
     pkColumn: 'kiosk_id',
     orderByColumn: 'terminal_code',
+    readPermission: 'IT_CONFIG_READ',
+    writePermission: 'IT_CONFIG_WRITE',
     fields: [
       { column: 'terminal_code', label: 'Terminal Code', type: 'text', required: true },
       { column: 'location_label', label: 'Location', type: 'text', required: true },
@@ -74,6 +102,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'hr_recruitment_candidate',
     pkColumn: 'candidate_id',
     orderByColumn: 'created_at',
+    readPermission: 'HR_DOMAIN_READ',
+    writePermission: 'HR_DOMAIN_WRITE',
     fields: [
       { column: 'full_name', label: 'Candidate Name', type: 'text', required: true },
       { column: 'position_title', label: 'Position', type: 'text', required: true },
@@ -88,6 +118,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'hr_payroll_advance_garnishment',
     pkColumn: 'record_id',
     orderByColumn: 'created_at',
+    hardDeleteForbidden: true,
+    readPermission: 'HR_DOMAIN_READ',
+    writePermission: 'HR_DOMAIN_WRITE',
     fields: [
       { column: 'employee_name', label: 'Employee', type: 'text', required: true },
       { column: 'record_type', label: 'Type', type: 'select', defaultValue: 'SALARY_ADVANCE', options: ['SALARY_ADVANCE', 'COURT_GARNISHMENT', 'BES_DEDUCTION'] },
@@ -102,6 +135,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'hr_exit_clearance_record',
     pkColumn: 'clearance_id',
     orderByColumn: 'created_at',
+    readPermission: 'HR_DOMAIN_READ',
+    writePermission: 'HR_DOMAIN_WRITE',
     fields: [
       { column: 'employee_name', label: 'Employee', type: 'text', required: true },
       { column: 'department_code', label: 'Department', type: 'select', defaultValue: 'FO', options: ['FO', 'HK', 'FNB', 'SPA', 'TECH', 'SEC', 'HR', 'FIN'] },
@@ -115,6 +150,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'crm_loyalty_member_tier',
     pkColumn: 'member_id',
     orderByColumn: 'enrolled_at',
+    readPermission: 'CRM_DOMAIN_READ',
+    writePermission: 'CRM_DOMAIN_WRITE',
     fields: [
       { column: 'member_code', label: 'Member Code', type: 'text', required: true },
       { column: 'guest_name', label: 'Guest Name', type: 'text', required: true },
@@ -129,6 +166,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'crm_cdp_rfm_segment',
     pkColumn: 'segment_id',
     orderByColumn: 'updated_at',
+    readPermission: 'CRM_DOMAIN_READ',
+    writePermission: 'CRM_DOMAIN_WRITE',
     fields: [
       { column: 'segment_code', label: 'Segment Code', type: 'text', required: true },
       { column: 'segment_name', label: 'Segment Name', type: 'text', required: true },
@@ -143,6 +182,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'mkt_promo_code_campaign',
     pkColumn: 'promo_id',
     orderByColumn: 'valid_from',
+    readPermission: 'CRM_DOMAIN_READ',
+    writePermission: 'CRM_DOMAIN_WRITE',
     fields: [
       { column: 'promo_code', label: 'Promo Code', type: 'text', required: true },
       { column: 'campaign_name', label: 'Campaign Name', type: 'text', required: true },
@@ -156,6 +197,10 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'spa_health_intake_form',
     pkColumn: 'intake_id',
     orderByColumn: 'signed_at',
+    readOnly: true,
+    hardDeleteForbidden: true,
+    readPermission: 'CLINIC_DOMAIN_READ',
+    writePermission: 'SPA_DOMAIN_WRITE',
     fields: [
       { column: 'guest_name', label: 'Guest Name', type: 'text', required: true },
       { column: 'unit_number', label: 'Unit No', type: 'text' },
@@ -168,6 +213,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'spa_equipment_maintenance_log',
     pkColumn: 'equipment_log_id',
     orderByColumn: 'updated_at',
+    readPermission: 'ENG_DOMAIN_READ',
+    writePermission: 'ENG_DOMAIN_WRITE',
     fields: [
       { column: 'equipment_code', label: 'Equipment Code', type: 'text', required: true },
       { column: 'equipment_name', label: 'Equipment Name', type: 'text', required: true },
@@ -181,6 +228,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'web_booking_engine_config',
     pkColumn: 'config_id',
     orderByColumn: 'updated_at',
+    readPermission: 'IT_CONFIG_READ',
+    writePermission: 'IT_CONFIG_WRITE',
     fields: [
       { column: 'channel_name', label: 'Channel Name', type: 'text', required: true },
       { column: 'currency_code', label: 'Currency', type: 'select', defaultValue: 'TRY', options: ['TRY', 'EUR', 'USD', 'GBP'] },
@@ -196,6 +245,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'employee_id',
     orderByColumn: 'full_name',
     fkPreset: 'EMPLOYEE',
+    readPermission: 'HR_DOMAIN_READ',
+    writePermission: 'HR_DOMAIN_WRITE',
     fields: [
       { column: 'full_name', label: 'Full Name', type: 'text', required: true },
       { column: 'tckn_no', label: 'TCKN (11 digits)', type: 'text', required: true },
@@ -210,6 +261,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'hr_lojman_bed_assignment',
     pkColumn: 'lojman_bed_id',
     orderByColumn: 'building_room_code',
+    readPermission: 'HR_DOMAIN_READ',
+    writePermission: 'HR_DOMAIN_WRITE',
     fields: [
       { column: 'building_room_code', label: 'Dorm Room', type: 'text', required: true },
       { column: 'bed_no', label: 'Bed No', type: 'number', required: true, defaultValue: '1' },
@@ -222,6 +275,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'cert_id',
     orderByColumn: 'expires_on_date',
     fkPreset: 'EMPLOYEE',
+    hardDeleteForbidden: true,
+    readPermission: 'HR_DOMAIN_READ',
+    writePermission: 'HR_DOMAIN_WRITE',
     fields: [
       { column: 'cert_type', label: 'Certificate Type', type: 'select', required: true, defaultValue: 'ISG_BASIC', options: ['ISG_BASIC', 'HYGIENE_PORTOR', 'FIRST_AID', 'FIRE_SAFETY', 'LIFEGUARD'] },
       { column: 'expires_on_date', label: 'Expires On', type: 'date', required: true },
@@ -233,6 +289,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'leave_request_id',
     orderByColumn: 'leave_start_date',
     fkPreset: 'EMPLOYEE',
+    readPermission: 'HR_DOMAIN_READ',
+    writePermission: 'HR_DOMAIN_WRITE',
     fields: [
       { column: 'leave_type', label: 'Leave Type', type: 'select', required: true, defaultValue: 'ANNUAL', options: ['ANNUAL', 'SICK_RAPOR', 'UNPAID', 'MATERNITY'] },
       { column: 'leave_start_date', label: 'Start Date', type: 'date', required: true },
@@ -247,6 +305,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'shift_id',
     orderByColumn: 'shift_date',
     fkPreset: 'EMPLOYEE',
+    readPermission: 'HR_DOMAIN_READ',
+    writePermission: 'HR_DOMAIN_WRITE',
     fields: [
       { column: 'shift_date', label: 'Shift Date', type: 'date', required: true },
       { column: 'net_working_hours', label: 'Net Hours', type: 'number', defaultValue: '8' },
@@ -259,6 +319,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'earning_line_id',
     orderByColumn: 'payroll_month',
     fkPreset: 'EMPLOYEE',
+    hardDeleteForbidden: true,
+    readPermission: 'HR_DOMAIN_READ',
+    writePermission: 'HR_DOMAIN_WRITE',
     fields: [
       { column: 'payroll_month', label: 'Month (YYYY-MM)', type: 'text', required: true },
       { column: 'earning_source', label: 'Source', type: 'select', defaultValue: 'TRONC_POOL', options: ['TRONC_POOL', 'SPA_COMMISSION', 'TIMESHARE_BONUS', 'OVERTIME'] },
@@ -273,6 +336,10 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'gop_id',
     orderByColumn: 'gop_reference_no',
     fkPreset: 'GOP',
+    readOnly: true,
+    hardDeleteForbidden: true,
+    readPermission: 'CLINIC_DOMAIN_READ',
+    writePermission: 'SPA_DOMAIN_WRITE',
     fields: [
       { column: 'gop_reference_no', label: 'GOP Ref No', type: 'text', required: true },
       { column: 'approved_limit_eur', label: 'Approved Limit (EUR)', type: 'number', required: true, defaultValue: '5000' },
@@ -285,6 +352,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'sec_record_id',
     orderByColumn: 'occurred_at',
     fkPreset: 'SECURITY',
+    readPermission: 'SEC_DOMAIN_READ',
+    writePermission: 'SEC_DOMAIN_WRITE',
     fields: [
       { column: 'record_type', label: 'Record Type', type: 'select', required: true, defaultValue: 'PATROL_CHECK', options: ['PATROL_CHECK', 'INCIDENT_TUTANAK', 'LOCK_AUDIT', 'ALARM_RESPONSE'] },
       { column: 'campus_zone_code', label: 'Campus Zone', type: 'text', required: true, defaultValue: 'MAIN_GATE' },
@@ -297,6 +366,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'gate_entry_id',
     orderByColumn: 'entered_at',
     fkPreset: 'GATE',
+    hardDeleteForbidden: true,
+    readPermission: 'SEC_DOMAIN_READ',
+    writePermission: 'SEC_DOMAIN_WRITE',
     fields: [
       { column: 'lane_category', label: 'Lane', type: 'select', required: true, defaultValue: 'GUEST_VEHICLE', options: ['GUEST_VEHICLE', 'CONTRACTOR', 'SUPPLIER_DELIVERY', 'VIP_SHUTTLE'] },
       { column: 'vehicle_plate', label: 'Vehicle Plate', type: 'text', required: true },
@@ -308,6 +380,10 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'med_muster_id',
     orderByColumn: 'recorded_at',
     fkPreset: 'INFIRMARY',
+    readOnly: true,
+    hardDeleteForbidden: true,
+    readPermission: 'CLINIC_DOMAIN_READ',
+    writePermission: 'SPA_DOMAIN_WRITE',
     fields: [
       { column: 'record_category', label: 'Category', type: 'select', required: true, defaultValue: 'GUEST_FIRST_AID', options: ['GUEST_FIRST_AID', 'STAFF_INJURY', 'NARCOTICS_AUDIT', 'EMERGENCY_MUSTER'] },
     ],
@@ -318,6 +394,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'cabin_id',
     orderByColumn: 'cabin_code',
     fkPreset: 'CABIN',
+    readPermission: 'SPA_SLOT_READ',
+    writePermission: 'SPA_DOMAIN_WRITE',
     fields: [
       { column: 'cabin_code', label: 'Cabin Code', type: 'text', required: true },
       { column: 'aile_banyosu_state', label: 'State', type: 'select', defaultValue: 'READY', options: ['READY', 'OCCUPIED', 'DRAINING', 'SANITIZING', 'REFILLING', 'OOO'] },
@@ -329,6 +407,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'water_log_id',
     orderByColumn: 'tested_at',
     fkPreset: 'WATER',
+    hardDeleteForbidden: true,
+    readPermission: 'SPA_SLOT_READ',
+    writePermission: 'SPA_DOMAIN_WRITE',
     fields: [
       { column: 'basin_code', label: 'Basin Code', type: 'text', required: true },
       { column: 'basin_regime_type', label: 'Regime', type: 'select', defaultValue: 'THERMAL_NATURAL', options: ['THERMAL_NATURAL', 'CHLORINATED_POOL', 'KIDS_SPLASH'] },
@@ -343,6 +424,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'recipe_id',
     orderByColumn: 'recipe_code',
     fkPreset: 'RECIPE',
+    readPermission: 'FNB_DOMAIN_READ',
+    writePermission: 'FNB_DOMAIN_WRITE',
     fields: [
       { column: 'recipe_code', label: 'Recipe Code', type: 'text', required: true },
       { column: 'recipe_name_tr', label: 'Recipe Name', type: 'text', required: true },
@@ -356,6 +439,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'channel_id',
     orderByColumn: 'channel_code',
     fkPreset: 'CHANNEL',
+    readPermission: 'IT_CONFIG_READ',
+    writePermission: 'IT_CONFIG_WRITE',
     fields: [
       { column: 'channel_code', label: 'Channel Code', type: 'text', required: true },
       { column: 'channel_name', label: 'Channel Name', type: 'text', required: true },
@@ -370,6 +455,10 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'system_integration_credential',
     pkColumn: 'credential_id',
     orderByColumn: 'integration_code',
+    readOnly: true,
+    hardDeleteForbidden: true,
+    readPermission: 'IT_CONFIG_READ',
+    writePermission: 'IT_CONFIG_WRITE',
     fields: [
       { column: 'integration_code', label: 'Integration', type: 'select', required: true, defaultValue: 'KBS_JANDARMA', options: ['KBS_JANDARMA', 'GIB_EFATURA', 'VPOS_GARANTI', 'VPOS_IYZICO', 'OTA_BOOKING', 'OTA_EXPEDIA', 'SMS_NETGSM', 'SMTP_MAIL'] },
       { column: 'provider_name', label: 'Provider Name', type: 'text', required: true },
@@ -384,6 +473,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'guest_message_template',
     pkColumn: 'template_id',
     orderByColumn: 'template_code',
+    readPermission: 'CRM_DOMAIN_READ',
+    writePermission: 'CRM_DOMAIN_WRITE',
     fields: [
       { column: 'template_code', label: 'Template Code', type: 'select', required: true, defaultValue: 'RESERVATION_CONFIRM', options: ['RESERVATION_CONFIRM', 'PRE_ARRIVAL', 'CHECKIN_WELCOME', 'CANCELLATION_NOTICE', 'FOLIO_RECEIPT', 'POST_STAY_SURVEY'] },
       { column: 'locale_code', label: 'Locale', type: 'select', defaultValue: 'tr', options: ['tr', 'en', 'de', 'ru', 'ar'] },
@@ -397,6 +488,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'fx_daily_exchange_rate',
     pkColumn: 'fx_rate_id',
     orderByColumn: 'rate_date',
+    hardDeleteForbidden: true,
+    readPermission: 'FIN_AUDIT_VERIFY',
+    writePermission: 'FIN_DOMAIN_WRITE',
     fields: [
       { column: 'rate_date', label: 'Date', type: 'date', required: true },
       { column: 'currency_code', label: 'Currency', type: 'select', required: true, defaultValue: 'EUR', options: ['EUR', 'USD', 'GBP', 'CHF', 'SAR'] },
@@ -410,6 +504,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'rms_board_basis_supplement',
     pkColumn: 'supplement_id',
     orderByColumn: 'board_basis_code',
+    readPermission: 'RMS_DOMAIN_READ',
+    writePermission: 'RMS_DOMAIN_WRITE',
     fields: [
       { column: 'board_basis_code', label: 'Board Code', type: 'select', required: true, defaultValue: 'HB', options: ['RO', 'BB', 'HB', 'FB', 'AI', 'UAI'] },
       { column: 'board_basis_name', label: 'Board Name', type: 'text', required: true },
@@ -422,6 +518,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'statutory_tax_rate_schedule',
     pkColumn: 'tax_schedule_id',
     orderByColumn: 'effective_from',
+    hardDeleteForbidden: true,
+    readPermission: 'FIN_AUDIT_VERIFY',
+    writePermission: 'FIN_DOMAIN_WRITE',
     fields: [
       { column: 'tax_type_code', label: 'Tax Type', type: 'select', required: true, defaultValue: 'KDV_ACCOM', options: ['KDV_ACCOM', 'KONAKLAMA_VERGISI', 'KDV_FNB', 'KDV_SPA'] },
       { column: 'rate_percent', label: 'Rate (%)', type: 'number', required: true, defaultValue: '10' },
@@ -434,6 +533,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'ota_sync_audit_log',
     pkColumn: 'sync_log_id',
     orderByColumn: 'occurred_at',
+    hardDeleteForbidden: true,
+    readPermission: 'RMS_DOMAIN_READ',
+    writePermission: 'RMS_DOMAIN_WRITE',
     fields: [
       { column: 'channel_code', label: 'Channel', type: 'text', required: true },
       { column: 'sync_direction', label: 'Direction', type: 'select', defaultValue: 'OUTBOUND', options: ['OUTBOUND', 'INBOUND'] },
@@ -447,6 +549,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'payment_card_preauth',
     pkColumn: 'preauth_id',
     orderByColumn: 'created_at',
+    hardDeleteForbidden: true,
+    readPermission: 'FIN_AUDIT_VERIFY',
+    writePermission: 'FIN_DOMAIN_WRITE',
     fields: [
       { column: 'masked_pan', label: 'Masked Card', type: 'text', required: true, defaultValue: '4543-****-****-1234' },
       { column: 'card_brand', label: 'Brand', type: 'select', defaultValue: 'VISA', options: ['VISA', 'MASTERCARD', 'TROY', 'AMEX'] },
@@ -460,6 +565,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'cancellation_deposit_policy',
     pkColumn: 'policy_id',
     orderByColumn: 'policy_code',
+    readPermission: 'RMS_DOMAIN_READ',
+    writePermission: 'RMS_CANCELLATION_POLICY_UPSERT',
     fields: [
       { column: 'policy_code', label: 'Policy Code', type: 'text', required: true, defaultValue: 'FLEX_72H' },
       { column: 'deposit_pct_at_booking', label: 'Deposit %', type: 'number', required: true, defaultValue: '30' },
@@ -474,6 +581,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'guest_document_attachment',
     pkColumn: 'attachment_id',
     orderByColumn: 'uploaded_at',
+    hardDeleteForbidden: true,
+    readPermission: 'FO_RESERVATION_READ',
+    writePermission: 'CRM_DOMAIN_WRITE',
     fields: [
       { column: 'document_type', label: 'Doc Type', type: 'select', required: true, defaultValue: 'PASSPORT_SCAN', options: ['PASSPORT_SCAN', 'TCKN_ID_SCAN', 'SIGNED_REG_CARD', 'VISA_COPY', 'MEDICAL_CLEARANCE'] },
       { column: 'file_name', label: 'File Name', type: 'text', required: true },
@@ -486,6 +596,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'rms_child_age_bracket',
     pkColumn: 'bracket_id',
     orderByColumn: 'min_months',
+    readPermission: 'RMS_DOMAIN_READ',
+    writePermission: 'RMS_DOMAIN_WRITE',
     fields: [
       { column: 'bracket_code', label: 'Bracket Code', type: 'select', required: true, defaultValue: 'INFANT', options: ['INFANT', 'TODDLER', 'JUNIOR', 'TEEN_ADULT'] },
       { column: 'min_months', label: 'Min Months', type: 'number', required: true, defaultValue: '0' },
@@ -499,6 +611,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'spa_bath_slot_schedule',
     pkColumn: 'slot_id',
     orderByColumn: 'slot_code',
+    readPermission: 'SPA_SLOT_READ',
+    writePermission: 'SPA_DOMAIN_WRITE',
     fields: [
       { column: 'slot_code', label: 'Slot Code', type: 'text', required: true },
       { column: 'bath_name', label: 'Bath / Suite Name', type: 'text', required: true },
@@ -514,6 +628,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'table_id',
     orderByColumn: 'table_number',
     fkPreset: 'POS_PROFIT_CENTER',
+    readPermission: 'FNB_DOMAIN_READ',
+    writePermission: 'FNB_DOMAIN_WRITE',
     fields: [
       { column: 'table_number', label: 'Table No', type: 'text', required: true },
       { column: 'max_seats', label: 'Seats', type: 'number', required: true, defaultValue: '4' },
@@ -526,6 +642,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'plu_id',
     orderByColumn: 'plu_code',
     fkPreset: 'POS_PROFIT_CENTER',
+    readPermission: 'FNB_DOMAIN_READ',
+    writePermission: 'FNB_DOMAIN_WRITE',
     fields: [
       { column: 'plu_code', label: 'PLU Code', type: 'text', required: true },
       { column: 'item_name_tr', label: 'Menu Item Name', type: 'text', required: true },
@@ -541,6 +659,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'hoa_assembly_agenda_item',
     pkColumn: 'agenda_item_id',
     orderByColumn: 'agenda_code',
+    readPermission: 'TS_INVENTORY_READ',
+    writePermission: 'TS_DOMAIN_WRITE',
     fields: [
       { column: 'agenda_code', label: 'Agenda Code', type: 'text', required: true },
       { column: 'fiscal_year', label: 'Fiscal Year', type: 'number', required: true, defaultValue: '2026' },
@@ -554,6 +674,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'finance_department_budget_target',
     pkColumn: 'budget_target_id',
     orderByColumn: 'department_code',
+    hardDeleteForbidden: true,
+    readPermission: 'FIN_AUDIT_VERIFY',
+    writePermission: 'FIN_DOMAIN_WRITE',
     fields: [
       { column: 'department_code', label: 'Dept Code', type: 'text', required: true },
       { column: 'department_name', label: 'Department Name', type: 'text', required: true },
@@ -566,6 +689,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'cmms_statutory_inspection_certificate',
     pkColumn: 'certificate_id',
     orderByColumn: 'valid_until_date',
+    hardDeleteForbidden: true,
+    readPermission: 'ENG_DOMAIN_READ',
+    writePermission: 'ENG_DOMAIN_WRITE',
     fields: [
       { column: 'asset_code', label: 'Asset Code', type: 'text', required: true },
       { column: 'asset_name', label: 'Equipment / Asset', type: 'text', required: true },
@@ -580,6 +706,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'cmms_contractor_hakedis_claim',
     pkColumn: 'hakedis_id',
     orderByColumn: 'submitted_date',
+    readPermission: 'ENG_DOMAIN_READ',
+    writePermission: 'ENG_DOMAIN_WRITE',
     fields: [
       { column: 'claim_code', label: 'Claim Code', type: 'text', required: true },
       { column: 'contractor_name', label: 'Contractor', type: 'text', required: true },
@@ -594,6 +722,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'reason_code',
     pkType: 'text',
     orderByColumn: 'reason_code',
+    readPermission: 'IT_CONFIG_READ',
+    writePermission: 'IT_CONFIG_WRITE',
     fields: [
       { column: 'reason_code', label: 'Reason Code', type: 'text', required: true },
       { column: 'reason_category', label: 'Category', type: 'select', required: true, defaultValue: 'VOID_REBATE', options: ['VOID_REBATE', 'OOO_HOLD', 'RATE_OVERRIDE', 'COMPLIMENTARY', 'CANCEL_WAIVER'] },
@@ -607,6 +737,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'service_id',
     orderByColumn: 'service_code',
     fkPreset: 'POS_PROFIT_CENTER',
+    readPermission: 'SPA_SLOT_READ',
+    writePermission: 'SPA_DOMAIN_WRITE',
     fields: [
       { column: 'service_code', label: 'Service Code', type: 'text', required: true },
       { column: 'service_name_tr', label: 'Treatment Name', type: 'text', required: true },
@@ -621,6 +753,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'shift_session_id',
     orderByColumn: 'business_date',
     fkPreset: 'CASHIER_SHIFT',
+    hardDeleteForbidden: true,
+    readPermission: 'FIN_AUDIT_VERIFY',
+    writePermission: 'FIN_DOMAIN_WRITE',
     fields: [
       { column: 'business_date', label: 'Business Date', type: 'date', required: true },
       { column: 'opening_float_try', label: 'Opening Float (TRY)', type: 'number', defaultValue: '0' },
@@ -635,6 +770,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'calendar_period_id',
     orderByColumn: 'annual_period_no',
     fkPreset: 'TS_PERIOD',
+    readPermission: 'TS_INVENTORY_READ',
+    writePermission: 'TS_DOMAIN_WRITE',
     fields: [
       { column: 'calendar_year', label: 'Year', type: 'number', required: true, defaultValue: '2026' },
       { column: 'annual_period_no', label: 'Period No', type: 'number', required: true, defaultValue: '1' },
@@ -650,6 +787,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'tour_id',
     orderByColumn: 'created_at',
     fkPreset: 'OPC_TOUR',
+    readPermission: 'TS_INVENTORY_READ',
+    writePermission: 'TS_DOMAIN_WRITE',
     fields: [
       { column: 'tour_table_no', label: 'Table No', type: 'number', required: true, defaultValue: '1' },
       { column: 'tour_status', label: 'Status', type: 'select', defaultValue: 'BOOKED', options: ['BOOKED', 'IN_PRESENTATION', 'CLOSING', 'DEAL_SIGNED', 'NO_SALE'] },
@@ -663,6 +802,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'senet_id',
     orderByColumn: 'due_date',
     fkPreset: 'TS_CONTRACT',
+    hardDeleteForbidden: true,
+    readPermission: 'TS_INVENTORY_READ',
+    writePermission: 'TS_DOMAIN_WRITE',
     fields: [
       { column: 'installment_seq_no', label: 'Installment #', type: 'number', required: true, defaultValue: '1' },
       { column: 'total_installments', label: 'Total #', type: 'number', required: true, defaultValue: '12' },
@@ -678,6 +820,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'budget_project_id',
     orderByColumn: 'fiscal_year',
     fkPreset: 'HOA_BUDGET',
+    readPermission: 'TS_INVENTORY_READ',
+    writePermission: 'TS_DOMAIN_WRITE',
     fields: [
       { column: 'fiscal_year', label: 'Fiscal Year', type: 'number', required: true, defaultValue: '2026' },
       { column: 'equal_share_pool_try', label: 'Equal Share Pool (TRY)', type: 'number', required: true, defaultValue: '0' },
@@ -693,6 +837,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'aidat_id',
     orderByColumn: 'due_date',
     fkPreset: 'HOA_AIDAT',
+    hardDeleteForbidden: true,
+    readPermission: 'TS_INVENTORY_READ',
+    writePermission: 'TS_DOMAIN_WRITE',
     fields: [
       { column: 'due_date', label: 'Due Date', type: 'date', required: true },
       { column: 'principal_amount_try', label: 'Principal Due (TRY)', type: 'number', required: true, defaultValue: '0' },
@@ -707,6 +854,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'lease_id',
     orderByColumn: 'monthly_base_rent_try',
     fkPreset: 'RETAIL_LEASE',
+    readPermission: 'RMS_DOMAIN_READ',
+    writePermission: 'RMS_DOMAIN_WRITE',
     fields: [
       { column: 'commercial_model', label: 'Lease Model', type: 'select', required: true, defaultValue: 'BASE_PLUS_CIRO', options: ['FIXED_RENT', 'TURNOVER_ONLY', 'BASE_PLUS_CIRO'] },
       { column: 'monthly_base_rent_try', label: 'Base Rent (TRY)', type: 'number', required: true, defaultValue: '0' },
@@ -720,6 +869,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'valet_vehicle_custody',
     pkColumn: 'valet_ticket_id',
     orderByColumn: 'valet_ticket_id',
+    readPermission: 'SEC_DOMAIN_READ',
+    writePermission: 'SEC_DOMAIN_WRITE',
     fields: [
       { column: 'license_plate', label: 'License Plate', type: 'text', required: true },
       { column: 'parking_bay_code', label: 'Parking Bay', type: 'text', required: true },
@@ -734,6 +885,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'credential_id',
     orderByColumn: 'issued_at',
     fkPreset: 'CREDENTIAL_PASS',
+    readPermission: 'SEC_DOMAIN_READ',
+    writePermission: 'SEC_DOMAIN_WRITE',
     fields: [
       { column: 'media_type', label: 'Media Type', type: 'select', required: true, defaultValue: 'MIFARE_WRISTBAND', options: ['MIFARE_WRISTBAND', 'RFID_KEYCARD', 'BLE_MOBILE_KEY'] },
       { column: 'mifare_uid_hex', label: 'UID Hex', type: 'text', required: true },
@@ -748,6 +901,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'golden_profile',
     pkColumn: 'profile_id',
     orderByColumn: 'created_at',
+    hardDeleteForbidden: true,
+    readPermission: 'FO_RESERVATION_READ',
+    writePermission: 'CRM_DOMAIN_WRITE',
     fields: [
       { column: 'first_name', label: 'First Name', type: 'text', required: true },
       { column: 'last_name', label: 'Last Name', type: 'text', required: true },
@@ -764,6 +920,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'income_audit_exception_task',
     pkColumn: 'exception_id',
     orderByColumn: 'business_date',
+    hardDeleteForbidden: true,
+    readPermission: 'FIN_AUDIT_VERIFY',
+    writePermission: 'FIN_DOMAIN_WRITE',
     fields: [
       { column: 'business_date', label: 'Business Date', type: 'date', required: true },
       { column: 'exception_type', label: 'Exception Type', type: 'select', required: true, defaultValue: 'RATE_DISCREPANCY', options: ['RATE_DISCREPANCY', 'VOID_WITHOUT_REASON', 'TAX_MISMATCH', 'FOLIO_VARIANCE'] },
@@ -776,6 +935,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'fo_wakeup_call_and_trace',
     pkColumn: 'trace_id',
     orderByColumn: 'scheduled_for_ts',
+    readPermission: 'FO_RESERVATION_READ',
+    writePermission: 'CRM_DOMAIN_WRITE',
     fields: [
       { column: 'room_number', label: 'Room No', type: 'text', required: true },
       { column: 'record_type', label: 'Type', type: 'select', required: true, defaultValue: 'WAKEUP_CALL', options: ['WAKEUP_CALL', 'GUEST_MESSAGE', 'DEPT_TRACE', 'LOCATOR'] },
@@ -789,6 +950,10 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'approval_id',
     orderByColumn: 'created_at',
     fkPreset: 'MAKER_CHECKER',
+    readOnly: true,
+    hardDeleteForbidden: true,
+    readPermission: 'FIN_AUDIT_VERIFY',
+    writePermission: 'EXEC_TOGGLE_MUTATE',
     fields: [
       { column: 'screen_code', label: 'Screen Code', type: 'text', required: true },
       { column: 'action_code', label: 'Action Code', type: 'text', required: true },
@@ -806,6 +971,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'terminal_id',
     orderByColumn: 'terminal_code',
     fkPreset: 'SHIFT_TERMINAL',
+    readPermission: 'FIN_AUDIT_VERIFY',
+    writePermission: 'FIN_DOMAIN_WRITE',
     fields: [
       { column: 'terminal_code', label: 'Terminal Code', type: 'text', required: true },
       { column: 'paired_gmp3_okc_ip', label: 'ÖKC IP', type: 'text' },
@@ -820,6 +987,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'profit_center_id',
     orderByColumn: 'facility_code',
     fkPreset: 'VOUCHER',
+    readPermission: 'FNB_DOMAIN_READ',
+    writePermission: 'FNB_DOMAIN_WRITE',
     fields: [
       { column: 'facility_code', label: 'Facility Code', type: 'text', required: true },
       { column: 'facility_name_tr', label: 'Facility Name', type: 'text', required: true },
@@ -836,6 +1005,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkType: 'text',
     orderByColumn: 'policy_code',
     fkPreset: 'ADMIN_POLICY',
+    hardDeleteForbidden: true,
+    readPermission: 'IT_CONFIG_READ',
+    writePermission: 'IT_CONFIG_WRITE',
     fields: [
       { column: 'policy_code', label: 'Policy Code', type: 'text', required: true },
       { column: 'policy_tier', label: 'Tier', type: 'select', required: true, defaultValue: 'OPERATIONAL', options: ['STATUTORY_LOCKED', 'CORPORATE', 'OPERATIONAL'] },
@@ -850,6 +1022,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     readOnly: true,
     appendOnly: true,
     orderByColumn: 'occurred_at',
+    hardDeleteForbidden: true,
+    readPermission: 'FIN_AUDIT_VERIFY',
+    writePermission: 'FIN_AUDIT_VERIFY',
     fields: [
       { column: 'department_code', label: 'Dept Code', type: 'text', required: true, defaultValue: 'EXEC' },
       { column: 'screen_code', label: 'Screen Code', type: 'text', required: true },
@@ -863,6 +1038,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'exec_sla_escalation_and_report_schedule',
     pkColumn: 'rule_id',
     orderByColumn: 'rule_code',
+    readPermission: 'IT_CONFIG_READ',
+    writePermission: 'IT_CONFIG_WRITE',
     fields: [
       { column: 'rule_category', label: 'Category', type: 'select', required: true, defaultValue: 'SLA_ESCALATION', options: ['SLA_ESCALATION', 'REPORT_SCHEDULE', 'RBAC_MASKING'] },
       { column: 'rule_code', label: 'Rule Code', type: 'text', required: true },
@@ -877,6 +1054,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'handover_id',
     orderByColumn: 'created_at',
     fkPreset: 'SHIFT_HANDOVER',
+    readPermission: 'FO_RESERVATION_READ',
+    writePermission: 'CRM_DOMAIN_WRITE',
     fields: [
       { column: 'department_no', label: 'Dept No', type: 'number', required: true, defaultValue: '5' },
       { column: 'business_date', label: 'Business Date', type: 'date', required: true },
@@ -891,6 +1070,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'calendar_date',
     pkType: 'date',
     orderByColumn: 'calendar_date',
+    readPermission: 'RMS_DOMAIN_READ',
+    writePermission: 'RMS_DOMAIN_WRITE',
     fields: [
       { column: 'calendar_date', label: 'Date', type: 'date', required: true },
       { column: 'season_band', label: 'Season Band', type: 'select', required: true, defaultValue: 'MID', options: ['LOW', 'MID', 'HIGH', 'PEAK'] },
@@ -910,6 +1091,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
       { column: 'segment_code', type: 'text' },
     ],
     orderByColumn: 'target_stay_date',
+    readPermission: 'RMS_DOMAIN_READ',
+    writePermission: 'RMS_DOMAIN_WRITE',
     fields: [
       { column: 'snapshot_date', label: 'Snapshot Date', type: 'date', required: true },
       { column: 'target_stay_date', label: 'Stay Date', type: 'date', required: true },
@@ -925,6 +1108,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'group_id',
     orderByColumn: 'arrival_date',
     fkPreset: 'GROUP_BLOCK',
+    readPermission: 'RMS_DOMAIN_READ',
+    writePermission: 'RMS_DOMAIN_WRITE',
     fields: [
       { column: 'group_code', label: 'Group Code', type: 'text', required: true },
       { column: 'group_name', label: 'Group Name', type: 'text', required: true },
@@ -939,6 +1124,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'package_wrapper',
     pkColumn: 'package_id',
     orderByColumn: 'package_code',
+    readPermission: 'RMS_DOMAIN_READ',
+    writePermission: 'RMS_DOMAIN_WRITE',
     fields: [
       { column: 'package_code', label: 'Package Code', type: 'text', required: true },
       { column: 'package_name_tr', label: 'Package Name', type: 'text', required: true },
@@ -952,6 +1139,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'payment_intent_id',
     orderByColumn: 'expires_at',
     fkPreset: 'PAY_BY_LINK',
+    hardDeleteForbidden: true,
+    readPermission: 'FIN_AUDIT_VERIFY',
+    writePermission: 'FIN_DOMAIN_WRITE',
     fields: [
       { column: 'amount_requested', label: 'Amount', type: 'number', required: true, defaultValue: '0' },
       { column: 'currency_code', label: 'Currency', type: 'select', required: true, defaultValue: 'TRY', options: ['TRY', 'EUR', 'USD', 'GBP'] },
@@ -966,6 +1156,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'voucher_check_id',
     orderByColumn: 'agency_voucher_no',
     fkPreset: 'B2B_CONTRACT_CHILD',
+    readPermission: 'RMS_DOMAIN_READ',
+    writePermission: 'RMS_DOMAIN_WRITE',
     fields: [
       { column: 'agency_voucher_no', label: 'Voucher No', type: 'text', required: true },
       { column: 'voucher_claimed_net', label: 'Claimed Net', type: 'number', required: true, defaultValue: '0' },
@@ -979,6 +1171,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'sales_b2b_crm_opportunity',
     pkColumn: 'opportunity_id',
     orderByColumn: 'expected_close_date',
+    readPermission: 'RMS_DOMAIN_READ',
+    writePermission: 'RMS_DOMAIN_WRITE',
     fields: [
       { column: 'account_name', label: 'Account Name', type: 'text', required: true },
       { column: 'segment_code', label: 'Segment', type: 'select', required: true, defaultValue: 'MICE_CORP', options: ['MICE_CORP', 'TOUR_OPERATOR', 'HEALTH_TOURISM', 'SPORTS_GROUP'] },
@@ -994,6 +1188,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'to_contract_id',
     orderByColumn: 'season_year',
     fkPreset: 'B2B_CONTRACT',
+    readPermission: 'RMS_DOMAIN_READ',
+    writePermission: 'RMS_DOMAIN_WRITE',
     fields: [
       { column: 'contract_code', label: 'Contract Code', type: 'text', required: true },
       { column: 'season_year', label: 'Season Year', type: 'number', required: true, defaultValue: '2026' },
@@ -1015,6 +1211,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     ],
     orderByColumn: 'stay_date',
     fkPreset: 'B2B_ALLOTMENT',
+    readPermission: 'RMS_DOMAIN_READ',
+    writePermission: 'RMS_DOMAIN_WRITE',
     fields: [
       { column: 'stay_date', label: 'Stay Date', type: 'date', required: true },
       { column: 'allotment_type', label: 'Allotment Type', type: 'select', required: true, defaultValue: 'SOFT_ALLOTMENT', options: ['GUARANTEED', 'SOFT_ALLOTMENT', 'FREE_SALE'] },
@@ -1029,6 +1227,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'eb_pool_id',
     orderByColumn: 'remaining_pool_amt',
     fkPreset: 'B2B_CONTRACT_CHILD',
+    hardDeleteForbidden: true,
+    readPermission: 'RMS_DOMAIN_READ',
+    writePermission: 'RMS_DOMAIN_WRITE',
     fields: [
       { column: 'advance_received_amt', label: 'Advance Received', type: 'number', required: true, defaultValue: '0' },
       { column: 'currency_code', label: 'Currency', type: 'select', required: true, defaultValue: 'EUR', options: ['EUR', 'USD', 'TRY'] },
@@ -1043,6 +1244,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'spo_id',
     orderByColumn: 'spo_code',
     fkPreset: 'B2B_CONTRACT_CHILD',
+    readPermission: 'RMS_DOMAIN_READ',
+    writePermission: 'RMS_DOMAIN_WRITE',
     fields: [
       { column: 'spo_code', label: 'SPO Code', type: 'text', required: true },
       { column: 'sale_date_from', label: 'Sale From', type: 'date', required: true },
@@ -1059,6 +1262,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'corp_agreement_id',
     orderByColumn: 'annual_rn_target',
     fkPreset: 'CORP_RATE',
+    readPermission: 'RMS_DOMAIN_READ',
+    writePermission: 'RMS_DOMAIN_WRITE',
     fields: [
       { column: 'availability_type', label: 'Type', type: 'select', required: true, defaultValue: 'LRA', options: ['LRA', 'NLRA'] },
       { column: 'discount_off_bar_pct', label: 'BAR Discount %', type: 'number', required: true, defaultValue: '10' },
@@ -1070,6 +1275,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'mice_function_space',
     pkColumn: 'space_id',
     orderByColumn: 'space_code',
+    readPermission: 'RMS_DOMAIN_READ',
+    writePermission: 'RMS_DOMAIN_WRITE',
     fields: [
       { column: 'space_code', label: 'Space Code', type: 'text', required: true },
       { column: 'space_name_tr', label: 'Hall / Space Name', type: 'text', required: true },
@@ -1085,6 +1292,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'beo_id',
     orderByColumn: 'beo_number',
     fkPreset: 'BEO_EVENT',
+    readPermission: 'RMS_DOMAIN_READ',
+    writePermission: 'RMS_DOMAIN_WRITE',
     fields: [
       { column: 'beo_number', label: 'BEO Number', type: 'text', required: true },
       { column: 'expected_pax', label: 'Expected Pax', type: 'number', required: true, defaultValue: '50' },
@@ -1099,6 +1308,10 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'invoice_id',
     orderByColumn: 'business_date',
     fkPreset: 'E_DOC_INVOICE',
+    readOnly: true,
+    hardDeleteForbidden: true,
+    readPermission: 'FIN_AUDIT_VERIFY',
+    writePermission: 'FIN_DOMAIN_WRITE',
     fields: [
       { column: 'document_type', label: 'Doc Type', type: 'select', required: true, defaultValue: 'E_ARSIV', options: ['E_FATURA', 'E_ARSIV', 'E_IRSALIYE', 'E_ADISYON'] },
       { column: 'gib_invoice_number', label: 'GİB Invoice No', type: 'text', required: true },
@@ -1111,6 +1324,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'bank_pos_valor_settlement',
     pkColumn: 'pos_trx_id',
     orderByColumn: 'expected_valor_date',
+    hardDeleteForbidden: true,
+    readPermission: 'FIN_AUDIT_VERIFY',
+    writePermission: 'FIN_DOMAIN_WRITE',
     fields: [
       { column: 'bank_terminal_id', label: 'Bank Terminal', type: 'text', required: true },
       { column: 'gross_swipe_amt_try', label: 'Gross Swipe (TRY)', type: 'number', required: true, defaultValue: '0' },
@@ -1125,6 +1341,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'settlement_id',
     orderByColumn: 'invoice_date',
     fkPreset: 'AR_SETTLEMENT',
+    hardDeleteForbidden: true,
+    readPermission: 'FIN_AUDIT_VERIFY',
+    writePermission: 'FIN_DOMAIN_WRITE',
     fields: [
       { column: 'invoice_date', label: 'Invoice Date', type: 'date', required: true },
       { column: 'invoice_fx_rate', label: 'Inv FX Rate', type: 'number', required: true, defaultValue: '1' },
@@ -1139,6 +1358,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'finance_petty_cash_voucher',
     pkColumn: 'voucher_id',
     orderByColumn: 'voucher_date',
+    hardDeleteForbidden: true,
+    readPermission: 'FIN_AUDIT_VERIFY',
+    writePermission: 'FIN_DOMAIN_WRITE',
     fields: [
       { column: 'voucher_no', label: 'Voucher No', type: 'text', required: true },
       { column: 'custodian_name', label: 'Custodian', type: 'text', required: true },
@@ -1153,6 +1375,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'finance_management_fee_accrual',
     pkColumn: 'accrual_id',
     orderByColumn: 'period_yyyymm',
+    hardDeleteForbidden: true,
+    readPermission: 'FIN_AUDIT_VERIFY',
+    writePermission: 'FIN_DOMAIN_WRITE',
     fields: [
       { column: 'period_yyyymm', label: 'Period (YYYY-MM)', type: 'text', required: true },
       { column: 'gross_revenue_try', label: 'Gross Rev (TRY)', type: 'number', required: true, defaultValue: '0' },
@@ -1168,6 +1393,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'wms_sku_master',
     pkColumn: 'sku_id',
     orderByColumn: 'sku_code',
+    readPermission: 'WMS_FEFO_READ',
+    writePermission: 'WMS_PO_RECEIVE',
     fields: [
       { column: 'sku_code', label: 'SKU Code', type: 'text', required: true },
       { column: 'sku_name_tr', label: 'SKU Name', type: 'text', required: true },
@@ -1187,6 +1414,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'requisition_id',
     orderByColumn: 'requisition_id',
     fkPreset: 'WMS_REQUISITION',
+    readPermission: 'WMS_FEFO_READ',
+    writePermission: 'WMS_PO_RECEIVE',
     fields: [
       { column: 'requesting_dept_no', label: 'Dept No', type: 'number', required: true, defaultValue: '11' },
       { column: 'request_type', label: 'Request Type', type: 'select', required: true, defaultValue: 'STORE_PULL', options: ['STORE_PULL', 'PURCHASE_REQ', 'DIRECT_MARKET'] },
@@ -1199,6 +1428,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'rfq_id',
     orderByColumn: 'rfq_id',
     fkPreset: 'WMS_RFQ',
+    readPermission: 'WMS_FEFO_READ',
+    writePermission: 'WMS_PO_RECEIVE',
     fields: [
       { column: 'vendor_1_npv_unit_cost', label: 'Vendor 1 Cost (TRY)', type: 'number', required: true, defaultValue: '0' },
       { column: 'vendor_2_npv_unit_cost', label: 'Vendor 2 Cost (TRY)', type: 'number', defaultValue: '0' },
@@ -1212,6 +1443,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'receiving_id',
     orderByColumn: 'received_at',
     fkPreset: 'WMS_RECEIVING',
+    hardDeleteForbidden: true,
+    readPermission: 'WMS_FEFO_READ',
+    writePermission: 'WMS_PO_RECEIVE',
     fields: [
       { column: 'truck_temp_celsius', label: 'Truck Temp (°C)', type: 'number', defaultValue: '4.0' },
     ],
@@ -1222,6 +1456,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'match_id',
     orderByColumn: 'match_id',
     fkPreset: 'WMS_THREE_WAY',
+    hardDeleteForbidden: true,
+    readPermission: 'WMS_FEFO_READ',
+    writePermission: 'WMS_PO_RECEIVE',
     fields: [
       { column: 'qty_variance_pct', label: 'Qty Var %', type: 'number', defaultValue: '0' },
       { column: 'price_variance_try', label: 'Price Var (TRY)', type: 'number', defaultValue: '0' },
@@ -1234,6 +1471,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'lot_id',
     orderByColumn: 'expiry_date_skt',
     fkPreset: 'WMS_LOT',
+    readPermission: 'WMS_FEFO_READ',
+    writePermission: 'WMS_PO_RECEIVE',
     fields: [
       { column: 'vendor_brand_name', label: 'Vendor / Brand', type: 'text', required: true },
       { column: 'received_date', label: 'Received Date', type: 'date', required: true },
@@ -1248,6 +1487,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'movement_id',
     orderByColumn: 'occurred_at',
     fkPreset: 'WMS_MOVEMENT',
+    hardDeleteForbidden: true,
+    readPermission: 'WMS_FEFO_READ',
+    writePermission: 'WMS_PO_RECEIVE',
     fields: [
       { column: 'movement_type', label: 'Movement Type', type: 'select', required: true, defaultValue: 'SPOILAGE_WRITEOFF', options: ['SPOILAGE_WRITEOFF', 'RTV_VENDOR_RETURN', 'INTER_DEPOT_TRANSFER', 'KITCHEN_ISSUE'] },
       { column: 'qty_delta_stock_uom', label: 'Qty Delta', type: 'number', required: true, defaultValue: '0' },
@@ -1260,6 +1502,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'wms_cycle_count_and_market_list',
     pkColumn: 'entry_id',
     orderByColumn: 'entry_date',
+    readPermission: 'WMS_FEFO_READ',
+    writePermission: 'WMS_PO_RECEIVE',
     fields: [
       { column: 'entry_type', label: 'Type', type: 'select', required: true, defaultValue: 'MARKET_LIST', options: ['MARKET_LIST', 'CYCLE_COUNT'] },
       { column: 'item_or_sku_name', label: 'Item / SKU', type: 'text', required: true },
@@ -1277,6 +1521,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'table_res_id',
     orderByColumn: 'seating_start_ts',
     fkPreset: 'REST_RESERVATION',
+    readPermission: 'FNB_DOMAIN_READ',
+    writePermission: 'FNB_DOMAIN_WRITE',
     fields: [
       { column: 'party_size_pax', label: 'Party Pax', type: 'number', required: true, defaultValue: '2' },
       { column: 'consumes_ai_free_quota', label: 'AI Free Quota', type: 'boolean', defaultValue: 'false' },
@@ -1290,6 +1536,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'pan_log_id',
     orderByColumn: 'business_date',
     fkPreset: 'BUFFET_PAN',
+    readPermission: 'FNB_DOMAIN_READ',
+    writePermission: 'FNB_DOMAIN_WRITE',
     fields: [
       { column: 'business_date', label: 'Business Date', type: 'date', required: true },
       { column: 'meal_period', label: 'Meal Period', type: 'select', required: true, defaultValue: 'DINNER', options: ['BREAKFAST', 'LUNCH', 'DINNER', 'NIGHT_BUFFET'] },
@@ -1305,6 +1553,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'oe_log_id',
     orderByColumn: 'recorded_at',
     fkPreset: 'STEWARDING_OE',
+    readPermission: 'FNB_DOMAIN_READ',
+    writePermission: 'FNB_DOMAIN_WRITE',
     fields: [
       { column: 'issued_count', label: 'Issued Qty', type: 'number', required: true, defaultValue: '0' },
       { column: 'returned_count', label: 'Returned Qty', type: 'number', required: true, defaultValue: '0' },
@@ -1316,6 +1566,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'laundry_batch_and_valet_order',
     pkColumn: 'laundry_id',
     orderByColumn: 'laundry_id',
+    readPermission: 'HK_TURNOVER_READ',
+    writePermission: 'HK_DOMAIN_WRITE',
     fields: [
       { column: 'batch_type', label: 'Batch Type', type: 'select', required: true, defaultValue: 'HOUSE_LINEN', options: ['HOUSE_LINEN', 'GUEST_VALET', 'SPA_TOWEL', 'STAFF_UNIFORM'] },
       { column: 'soiled_weight_kg', label: 'Soiled (kg)', type: 'number', defaultValue: '0' },
@@ -1329,6 +1581,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'audit_custody_id',
     orderByColumn: 'audit_custody_id',
     fkPreset: 'HK_DEMIRBAS',
+    readPermission: 'HK_TURNOVER_READ',
+    writePermission: 'HK_DOMAIN_WRITE',
     fields: [
       { column: 'record_type', label: 'Record Type', type: 'select', required: true, defaultValue: 'GUEST_LOAN_ITEM', options: ['GUEST_LOAN_ITEM', 'BABY_CRIB', 'DEMIRBAS_AUDIT', 'DAMAGE_CLAIM'] },
       { column: 'loan_item_barcode', label: 'Item Barcode', type: 'text', required: true },
@@ -1340,6 +1594,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'hk_task_id',
     orderByColumn: 'queued_at',
     fkPreset: 'HK_DEMIRBAS',
+    readOnly: true,
+    readPermission: 'HK_TURNOVER_READ',
+    writePermission: 'HK_STATUS_SET',
     fields: [
       { column: 'business_date', label: 'Business Date', type: 'date', required: true },
       { column: 'task_type', label: 'Task Type', type: 'select', required: true, defaultValue: 'DEPARTURE_CLEAN', options: ['DEPARTURE_CLEAN', 'STAYOVER_REFRESH', 'DEEP_CLEAN', 'TURNDOWN', 'VIP_PREP'] },
@@ -1354,6 +1611,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'cmms_ptw_fleet_and_grounds_log',
     pkColumn: 'log_id',
     orderByColumn: 'scheduled_date',
+    readPermission: 'ENG_DOMAIN_READ',
+    writePermission: 'ENG_DOMAIN_WRITE',
     fields: [
       { column: 'log_category', label: 'Category', type: 'select', required: true, defaultValue: 'PTW_PERMIT', options: ['PTW_PERMIT', 'FLEET_MAINT', 'GROUNDS_PEST'] },
       { column: 'subject_code', label: 'Asset / Zone Code', type: 'text', required: true },
@@ -1369,6 +1628,10 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'ts_contract_id',
     orderByColumn: 'signed_at',
     fkPreset: 'TS_DEED_CONTRACT',
+    readOnly: true,
+    hardDeleteForbidden: true,
+    readPermission: 'TS_INVENTORY_READ',
+    writePermission: 'TS_CONTRACT_EXECUTE',
     fields: [
       { column: 'contract_no', label: 'Contract No', type: 'text', required: true },
       { column: 'legal_regime', label: 'Legal Regime', type: 'select', required: true, defaultValue: 'KMK_634_DEED_MIN_15D', options: ['KMK_634_DEED_MIN_15D', 'TKHK_6502_RIGHT_TO_USE', 'DEVREMULK_DEEDED_KMK', 'DEVRE_TATIL_CONTRACTUAL_TKHK'] },
@@ -1388,6 +1651,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'election_id',
     orderByColumn: 'usage_year',
     fkPreset: 'TS_CONTRACT',
+    readPermission: 'TS_INVENTORY_READ',
+    writePermission: 'TS_DOMAIN_WRITE',
     fields: [
       { column: 'usage_year', label: 'Usage Year', type: 'number', required: true, defaultValue: '2026' },
       { column: 'election_path', label: 'Election Path', type: 'select', required: true, defaultValue: 'SELF_STAY', options: ['SELF_STAY', 'GUEST_CERTIFICATE', 'RENTAL_POOL', 'CLUB_POINTS_DEPOSIT', 'RCI_EXCHANGE'] },
@@ -1402,6 +1667,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'points_entry_id',
     orderByColumn: 'expires_on_date',
     fkPreset: 'OWNER_PROFILE',
+    hardDeleteForbidden: true,
+    readPermission: 'TS_INVENTORY_READ',
+    writePermission: 'TS_DOMAIN_WRITE',
     fields: [
       { column: 'points_delta', label: 'Points Delta (+/-)', type: 'number', required: true, defaultValue: '1500' },
       { column: 'transaction_type', label: 'Transaction Type', type: 'select', required: true, defaultValue: 'DEPOSIT_EARN', options: ['DEPOSIT_EARN', 'STAY_REDEEM', 'EXPIRY_FORFEIT', 'TRANSFER_IN', 'BONUS_GRANT'] },
@@ -1414,6 +1682,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'payout_id',
     orderByColumn: 'fiscal_year',
     fkPreset: 'TS_CONTRACT_OWNER',
+    hardDeleteForbidden: true,
+    readPermission: 'TS_INVENTORY_READ',
+    writePermission: 'TS_DOMAIN_WRITE',
     fields: [
       { column: 'fiscal_year', label: 'Fiscal Year', type: 'number', required: true, defaultValue: '2026' },
       { column: 'payout_tax_regime', label: 'Tax Regime', type: 'select', defaultValue: 'KDVK_17_4D_EXEMPT_STOPAJ_ONLY', options: ['KDVK_17_4D_EXEMPT_STOPAJ_ONLY', 'COMMERCIAL_VAT_INVOICED'] },
@@ -1433,6 +1704,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'transfer_id',
     orderByColumn: 'transfer_id',
     fkPreset: 'TS_TAPU_TRANSFER',
+    hardDeleteForbidden: true,
+    readPermission: 'TS_INVENTORY_READ',
+    writePermission: 'TS_DOMAIN_WRITE',
     fields: [
       { column: 'ts_contract_id', label: 'Timeshare Contract', type: 'select', fkLookup: { tableKey: 'timeshare_deed_contract', valueColumn: 'ts_contract_id', labelColumn: 'contract_no' } },
       { column: 'seller_profile_id', label: 'Seller Profile', type: 'select', fkLookup: { tableKey: 'golden_profile', valueColumn: 'profile_id', labelColumn: 'last_name' } },
@@ -1450,6 +1724,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'assembly_vote_id',
     orderByColumn: 'assembly_date',
     fkPreset: 'OWNER_PROFILE',
+    readPermission: 'TS_INVENTORY_READ',
+    writePermission: 'TS_DOMAIN_WRITE',
     fields: [
       { column: 'assembly_date', label: 'Assembly Date', type: 'date', required: true },
       { column: 'raw_share_votes', label: 'Raw Share Votes', type: 'number', required: true, defaultValue: '1' },
@@ -1463,6 +1739,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'comm_ledger_id',
     orderByColumn: 'comm_ledger_id',
     fkPreset: 'TS_CONTRACT_STAFF',
+    hardDeleteForbidden: true,
+    readPermission: 'TS_INVENTORY_READ',
+    writePermission: 'TS_DOMAIN_WRITE',
     fields: [
       { column: 'recipient_role', label: 'Recipient Role', type: 'select', required: true, defaultValue: 'CLOSER', options: ['OPC_AGENT', 'LINER', 'CLOSER', 'SALES_MANAGER', 'QA_OFFICER'] },
       { column: 'commission_amount_try', label: 'Commission (TRY)', type: 'number', required: true, defaultValue: '12500' },
@@ -1477,6 +1756,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'request_id',
     orderByColumn: 'sla_due_at',
     fkPreset: 'CONCIERGE_SLA',
+    readPermission: 'FO_RESERVATION_READ',
+    writePermission: 'CRM_DOMAIN_WRITE',
     fields: [
       { column: 'source_channel', label: 'Source Channel', type: 'select', required: true, defaultValue: 'SUPERAPP', options: ['SUPERAPP', 'WHATSAPP', 'FRONT_DESK', 'VIP_PRE_ARRIVAL', 'COMFORT_PULSE'] },
       { column: 'request_category', label: 'Category', type: 'select', required: true, defaultValue: 'CONCIERGE', options: ['CONCIERGE', 'VIP_AMENITY', 'SERVICE_RECOVERY', 'HOUSEKEEPING', 'ENGINEERING'] },
@@ -1492,6 +1773,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'found_item_id',
     orderByColumn: 'found_item_id',
     fkPreset: 'LOST_FOUND_STAFF',
+    readPermission: 'CRM_DOMAIN_READ',
+    writePermission: 'CRM_DOMAIN_WRITE',
     fields: [
       { column: 'found_zone_description', label: 'Found Zone / Item Description', type: 'text', required: true },
       { column: 'storage_bin_barcode', label: 'Storage Bin Barcode', type: 'text', required: true },
@@ -1505,6 +1788,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'luggage_tag_id',
     orderByColumn: 'tagged_at',
     fkPreset: 'BELL_RESERVATION',
+    readPermission: 'FO_RESERVATION_READ',
+    writePermission: 'CRM_DOMAIN_WRITE',
     fields: [
       { column: 'bag_count', label: 'Bag Count', type: 'number', required: true, defaultValue: '2' },
       { column: 'holding_rack_slot', label: 'Holding Rack Slot', type: 'text', defaultValue: 'RACK-A01' },
@@ -1518,6 +1803,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'custody_session_id',
     orderByColumn: 'checked_in_at',
     fkPreset: 'KIDS_CUSTODY',
+    readPermission: 'CRM_DOMAIN_READ',
+    writePermission: 'CRM_DOMAIN_WRITE',
     fields: [
       { column: 'child_profile_id', label: 'Child Profile', type: 'select', fkLookup: { tableKey: 'golden_profile', valueColumn: 'profile_id', labelColumn: 'last_name' } },
       { column: 'drop_off_guardian_id', label: 'Guardian Profile', type: 'select', fkLookup: { tableKey: 'golden_profile', valueColumn: 'profile_id', labelColumn: 'last_name' } },
@@ -1531,6 +1818,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'waiver_id',
     orderByColumn: 'signed_at',
     fkPreset: 'PARTICIPANT_PROFILE',
+    hardDeleteForbidden: true,
+    readPermission: 'CRM_DOMAIN_READ',
+    writePermission: 'CRM_DOMAIN_WRITE',
     fields: [
       { column: 'participant_profile_id', label: 'Participant Profile', type: 'select', fkLookup: { tableKey: 'golden_profile', valueColumn: 'profile_id', labelColumn: 'last_name' } },
       { column: 'activity_code', label: 'Activity Code', type: 'select', required: true, defaultValue: 'ZIPLINE', options: ['ZIPLINE', 'ATV_SAFARI', 'HORSE_RIDING', 'CLIMBING_WALL', 'ARCHERY', 'FOREST_TREK'] },
@@ -1544,6 +1834,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'recreation_activity_and_babysitting_schedule',
     pkColumn: 'schedule_id',
     orderByColumn: 'event_date',
+    readPermission: 'SPA_SLOT_READ',
+    writePermission: 'SPA_DOMAIN_WRITE',
     fields: [
       { column: 'schedule_type', label: 'Schedule Type', type: 'select', required: true, defaultValue: 'ENTERTAINMENT', options: ['ENTERTAINMENT', 'BABYSITTING', 'FITNESS_CLASS', 'KIDS_WORKSHOP'] },
       { column: 'activity_title', label: 'Activity / Session Title', type: 'text', required: true },
@@ -1561,6 +1853,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'rental_booking_id',
     orderByColumn: 'rented_at',
     fkPreset: 'CREDENTIAL_PASS',
+    readPermission: 'SPA_SLOT_READ',
+    writePermission: 'SPA_DOMAIN_WRITE',
     fields: [
       { column: 'resource_type', label: 'Resource Type', type: 'select', required: true, defaultValue: 'CABANA_THERMAL', options: ['CABANA_THERMAL', 'E_BIKE_RENTAL', 'TENNIS_COURT', 'PADEL_COURT', 'BOWLING_LANE'] },
       { column: 'serialized_asset_barcode', label: 'Asset / Cabana Code', type: 'text' },
@@ -1573,6 +1867,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'spa_booking_id',
     orderByColumn: 'appointment_start_ts',
     fkPreset: 'SPA_BOOKING',
+    readPermission: 'SPA_SLOT_READ',
+    writePermission: 'SPA_DOMAIN_WRITE',
     fields: [
       { column: 'cabin_id', label: 'Spa Cabin', type: 'select', fkLookup: { tableKey: 'spa_cabin_resource', valueColumn: 'cabin_id', labelColumn: 'cabin_code' } },
       { column: 'guest_profile_id', label: 'Guest Profile', type: 'select', fkLookup: { tableKey: 'golden_profile', valueColumn: 'profile_id', labelColumn: 'last_name' } },
@@ -1590,6 +1886,10 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'ftr_session_id',
     orderByColumn: 'ftr_session_id',
     fkPreset: 'FTR_CLINICAL',
+    readOnly: true,
+    hardDeleteForbidden: true,
+    readPermission: 'CLINIC_DOMAIN_READ',
+    writePermission: 'SPA_DOMAIN_WRITE',
     fields: [
       { column: 'patient_profile_id', label: 'Patient Profile', type: 'select', fkLookup: { tableKey: 'golden_profile', valueColumn: 'profile_id', labelColumn: 'last_name' } },
       { column: 'routed_folio_window_id', label: 'Folio Window', type: 'select', fkLookup: { tableKey: 'folio_window', valueColumn: 'folio_window_id', labelColumn: 'window_purpose' } },
@@ -1606,6 +1906,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'folio_window_id',
     orderByColumn: 'window_number',
     fkPreset: 'SELLER_VKN',
+    hardDeleteForbidden: true,
+    readPermission: 'FIN_AUDIT_VERIFY',
+    writePermission: 'FIN_DOMAIN_WRITE',
     fields: [
       { column: 'window_number', label: 'Window # (1-8)', type: 'number', required: true, defaultValue: '2' },
       { column: 'window_purpose', label: 'Window Purpose', type: 'select', required: true, defaultValue: 'GUEST_INCIDENTALS', options: ['GUEST_INCIDENTALS', 'AGENCY_ROOM_TAX', 'CORPORATE_MASTER', 'MEDICAL_FTR', 'TIMESHARE_AIDAT', 'PM_EVENT_MASTER'] },
@@ -1619,6 +1922,10 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     appendOnly: true,
     orderByColumn: 'occurred_at',
     fkPreset: 'FOLIO_LEDGER',
+    readOnly: true,
+    hardDeleteForbidden: true,
+    readPermission: 'FIN_AUDIT_VERIFY',
+    writePermission: 'FIN_REBATE_POST',
     fields: [
       { column: 'folio_window_id', label: 'Folio Window', type: 'select', fkLookup: { tableKey: 'folio_window', valueColumn: 'folio_window_id', labelColumn: 'window_purpose' } },
       { column: 'business_date', label: 'Business Date', type: 'date', required: true },
@@ -1644,6 +1951,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'reading_id',
     orderByColumn: 'business_date',
     fkPreset: 'HK_DEMIRBAS',
+    hardDeleteForbidden: true,
+    readPermission: 'ENG_DOMAIN_READ',
+    writePermission: 'ENG_DOMAIN_WRITE',
     fields: [
       { column: 'meter_type', label: 'Meter Type', type: 'select', required: true, defaultValue: 'ELECTRICITY_KWH', options: ['ELECTRICITY_KWH', 'THERMAL_WATER_M3', 'DOMESTIC_WATER_M3', 'NATURAL_GAS_M3'] },
       { column: 'index_check_in', label: 'Index Start', type: 'number', required: true, defaultValue: '0' },
@@ -1659,6 +1969,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'voucher_id',
     orderByColumn: 'expires_on_date',
     fkPreset: 'VOUCHER',
+    hardDeleteForbidden: true,
+    readPermission: 'FIN_AUDIT_VERIFY',
+    writePermission: 'FIN_DOMAIN_WRITE',
     fields: [
       { column: 'voucher_code_qr', label: 'Voucher Code', type: 'text', required: true },
       { column: 'initial_amount_try', label: 'Initial Amount (TRY)', type: 'number', required: true, defaultValue: '5000' },
@@ -1672,6 +1985,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'dof_id',
     orderByColumn: 'created_at',
     fkPreset: 'QUALITY',
+    readPermission: 'ENG_DOMAIN_READ',
+    writePermission: 'ENG_DOMAIN_WRITE',
     fields: [
       { column: 'dof_code', label: 'DOF Code', type: 'text', required: true },
       { column: 'department_no', label: 'Dept No', type: 'number', defaultValue: '1' },
@@ -1687,6 +2002,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'manifest_id',
     orderByColumn: 'scheduled_departure_ts',
     fkPreset: 'TRANSPORT',
+    readPermission: 'CRM_DOMAIN_READ',
+    writePermission: 'CRM_DOMAIN_WRITE',
     fields: [
       { column: 'transport_type', label: 'Type', type: 'select', required: true, defaultValue: 'AIRPORT_TRANSFER', options: ['AIRPORT_TRANSFER', 'STAFF_SHUTTLE', 'VIP_EXCURSION'] },
       { column: 'vehicle_plate', label: 'Vehicle Plate', type: 'text', required: true },
@@ -1700,6 +2017,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'rate_plan_id',
     orderByColumn: 'rate_plan_code',
     fkPreset: 'RATE_PLAN',
+    readPermission: 'RMS_DOMAIN_READ',
+    writePermission: 'RMS_DOMAIN_WRITE',
     fields: [
       { column: 'rate_plan_code', label: 'Rate Plan Code', type: 'text', required: true },
       { column: 'rate_plan_name_tr', label: 'Rate Plan Name', type: 'text', required: true },
@@ -1712,6 +2031,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'engineering_legionella_and_energy_log',
     pkColumn: 'eng_log_id',
     orderByColumn: 'recorded_at',
+    hardDeleteForbidden: true,
+    readPermission: 'ENG_DOMAIN_READ',
+    writePermission: 'ENG_DOMAIN_WRITE',
     fields: [
       { column: 'business_date', label: 'Date', type: 'date', required: true },
       { column: 'loop_type', label: 'Loop Type', type: 'select', required: true, defaultValue: 'THERMAL_HOT', options: ['THERMAL_HOT', 'DOMESTIC_HOT', 'COLD_POTABLE'] },
@@ -1864,6 +2186,134 @@ async function ensureDefaultPackageAndPolicy(
   return { packageId, cancelPolicyId };
 }
 
+const DOMAIN_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function resolveRowPkString(def: DomainTableDefinition, row: Record<string, unknown>, fallbackId?: string): string {
+  if (def.compositePk && def.compositePk.length > 0) {
+    return def.compositePk.map((p) => String(row[p.column] ?? '')).join('::');
+  }
+  const v = row[def.pkColumn];
+  if (v !== undefined && v !== null) return String(v);
+  return fallbackId ?? 'UNKNOWN';
+}
+
+async function resolveAuditActorUuidTx(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+  auditCtx?: DomainCrudMutationContext,
+): Promise<string> {
+  if (auditCtx?.actorUserUuid && DOMAIN_UUID_REGEX.test(auditCtx.actorUserUuid)) {
+    const uRes = await client.query<{ user_id: string }>(
+      `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid AND user_id = $2::uuid LIMIT 1`,
+      [tenantUuid, auditCtx.actorUserUuid],
+    );
+    if (uRes.rows[0]?.user_id) return uRes.rows[0].user_id;
+  }
+  if (auditCtx?.actorId && auditCtx.actorId.trim()) {
+    const uRes = await client.query<{ user_id: string }>(
+      `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid AND LOWER(username) = LOWER($2) LIMIT 1`,
+      [tenantUuid, auditCtx.actorId.trim()],
+    );
+    if (uRes.rows[0]?.user_id) return uRes.rows[0].user_id;
+  }
+  return ensureDefaultStaffUser(client, tenantUuid);
+}
+
+async function appendDomainCrudAuditEventTx(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+  input: {
+    readonly actionType: 'DOMAIN_CRUD_INSERT' | 'DOMAIN_CRUD_UPDATE' | 'DOMAIN_CRUD_SOFT_CANCEL';
+    readonly def: DomainTableDefinition;
+    readonly recordPk: string;
+    readonly diffPayload: Record<string, unknown>;
+    readonly auditCtx?: DomainCrudMutationContext | undefined;
+  },
+): Promise<void> {
+  await ensureTenantCampus(client, tenantUuid, tenantUuid);
+  const [vknId, actorUserId] = await Promise.all([
+    ensureDefaultVkn(client, tenantUuid),
+    resolveAuditActorUuidTx(client, tenantUuid, input.auditCtx),
+  ]);
+  const campusRes = await client.query<{ current_business_date: string }>(
+    `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS current_business_date
+       FROM public.resort_tenant_campus
+      WHERE tenant_id = $1::uuid
+      LIMIT 1`,
+    [tenantUuid],
+  );
+  const businessDate = campusRes.rows[0]?.current_business_date ?? new Date().toISOString().slice(0, 10);
+
+  await client.query(
+    `SELECT pg_advisory_xact_lock(hashtext('audit:' || $1::text || ':DOMAIN_CRUD:3'))`,
+    [tenantUuid],
+  );
+  const prevRes = await client.query<{ event_sha256: string; max_seq: string }>(
+    `SELECT event_sha256, COALESCE(shard_seq_no, 0)::text AS max_seq
+       FROM public.audit_trail_events
+      WHERE tenant_id = $1::uuid
+        AND origin_node = 'DOMAIN_CRUD'
+        AND shard_id = 3
+      ORDER BY shard_seq_no DESC
+      LIMIT 1`,
+    [tenantUuid],
+  );
+  const prevHash = (prevRes.rows[0]?.event_sha256 ?? '0'.repeat(64)).trim().padEnd(64, '0').slice(0, 64);
+  const nextSeq = Number(prevRes.rows[0]?.max_seq ?? '0') + 1;
+  const eventUuid = crypto.randomUUID();
+  const aggregateUuid = DOMAIN_UUID_REGEX.test(input.recordPk)
+    ? input.recordPk.toLowerCase()
+    : toDeterministicUuid(`domain_row:${input.def.tableName}`, input.recordPk);
+  const fullDiffPayload = {
+    tableKey: input.def.key,
+    tableName: input.def.tableName,
+    recordPk: input.recordPk,
+    actorId: input.auditCtx?.actorId ?? null,
+    ...input.diffPayload,
+  };
+  const diffJson = JSON.stringify(fullDiffPayload);
+  const eventSha256 = crypto
+    .createHash('sha256')
+    .update(`${prevHash}|${eventUuid}|${input.actionType}|${aggregateUuid}|${diffJson}`)
+    .digest('hex');
+
+  const deptCode = input.def.readPermission.split('_')[0]?.slice(0, 8) || 'DOM';
+  const screenCode = (input.auditCtx?.screenCode ?? 'DOMAIN_CRUD').slice(0, 16);
+  const aggregateType = input.def.tableName.slice(0, 32);
+  const reasonCode = (input.auditCtx?.reasonCode ?? input.actionType).slice(0, 32);
+
+  await client.query(
+    `INSERT INTO public.audit_trail_events (
+       event_uuid, tenant_id, seller_vkn_id, origin_node, shard_id, shard_seq_no,
+       occurred_at, business_date, actor_user_id, department_code, screen_code,
+       action_type, aggregate_type, aggregate_id, public_diff_jsonb, reason_code,
+       prev_event_sha256, event_sha256
+     ) VALUES (
+       $1::uuid, $2::uuid, $3::uuid, 'DOMAIN_CRUD', 3, $4,
+       NOW(), $5::date, $6::uuid, $7, $8,
+       $9, $10, $11::uuid, $12::jsonb, $13,
+       $14, $15
+     )`,
+    [
+      eventUuid,
+      tenantUuid,
+      vknId,
+      nextSeq,
+      businessDate,
+      actorUserId,
+      deptCode,
+      screenCode,
+      input.actionType,
+      aggregateType,
+      aggregateUuid,
+      diffJson,
+      reasonCode,
+      prevHash,
+      eventSha256,
+    ],
+  );
+}
+
 export class DynamicDomainTableRepository {
   constructor(private readonly driver: SqlQueryDriver) {}
 
@@ -1874,10 +2324,7 @@ export class DynamicDomainTableRepository {
   ): Promise<Record<string, unknown>[]> {
     const def = DYNAMIC_DOMAIN_TABLE_REGISTRY[tableKey];
     if (!def) {
-      throw new Error(`UNKNOWN_DOMAIN_TABLE_KEY: ${tableKey}`);
-    }
-    if (def.readOnly) {
-      throw new Error(`READ_ONLY_TABLE_INSERT_FORBIDDEN: ${def.tableName}`);
+      throw new DomainCrudError('UNKNOWN_DOMAIN_TABLE_KEY', 404, `Unknown domain table key: ${tableKey}`);
     }
     const tenantUuid = normalizeTenantUuid(tenantId);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
@@ -1896,13 +2343,18 @@ export class DynamicDomainTableRepository {
     tenantId: string,
     tableKey: string,
     payload: Record<string, unknown>,
+    auditCtx?: DomainCrudMutationContext,
   ): Promise<Record<string, unknown>> {
     const def = DYNAMIC_DOMAIN_TABLE_REGISTRY[tableKey];
     if (!def) {
-      throw new Error(`UNKNOWN_DOMAIN_TABLE_KEY: ${tableKey}`);
+      throw new DomainCrudError('UNKNOWN_DOMAIN_TABLE_KEY', 404, `Unknown domain table key: ${tableKey}`);
     }
     if (def.readOnly) {
-      throw new Error(`READ_ONLY_TABLE_INSERT_FORBIDDEN: ${def.tableName}`);
+      throw new DomainCrudError(
+        'USE_DOMAIN_WORKFLOW_ENDPOINT',
+        403,
+        `Table '${def.tableName}' is read-only through generic CRUD; use its dedicated domain workflow endpoint.`,
+      );
     }
     const tenantUuid = normalizeTenantUuid(tenantId);
     const todayIso = new Date().toISOString().slice(0, 10);
@@ -2458,6 +2910,14 @@ export class DynamicDomainTableRepository {
         );
       }
 
+      await appendDomainCrudAuditEventTx(client, tenantUuid, {
+        actionType: 'DOMAIN_CRUD_INSERT',
+        def,
+        recordPk: resolveRowPkString(def, inserted),
+        diffPayload: { after: inserted },
+        auditCtx,
+      });
+
       return inserted;
     });
   }
@@ -2467,13 +2927,25 @@ export class DynamicDomainTableRepository {
     tableKey: string,
     id: string,
     patch: Record<string, unknown>,
+    auditCtx?: DomainCrudMutationContext,
   ): Promise<Record<string, unknown> | null> {
     const def = DYNAMIC_DOMAIN_TABLE_REGISTRY[tableKey];
     if (!def) {
-      throw new Error(`UNKNOWN_DOMAIN_TABLE_KEY: ${tableKey}`);
+      throw new DomainCrudError('UNKNOWN_DOMAIN_TABLE_KEY', 404, `Unknown domain table key: ${tableKey}`);
     }
-    if (def.readOnly || def.appendOnly) {
-      throw new Error(`READ_ONLY_OR_APPEND_ONLY_TABLE_UPDATE_FORBIDDEN: ${def.tableName}`);
+    if (def.readOnly) {
+      throw new DomainCrudError(
+        'USE_DOMAIN_WORKFLOW_ENDPOINT',
+        403,
+        `Table '${def.tableName}' is read-only through generic CRUD; use its dedicated domain workflow endpoint.`,
+      );
+    }
+    if (def.appendOnly) {
+      throw new DomainCrudError(
+        'APPEND_ONLY_TABLE_UPDATE_FORBIDDEN',
+        403,
+        `Table '${def.tableName}' is append-only.`,
+      );
     }
     const tenantUuid = normalizeTenantUuid(tenantId);
     const pkCols = new Set<string>([
@@ -2481,6 +2953,17 @@ export class DynamicDomainTableRepository {
       def.pkColumn,
       ...(def.compositePk?.map((p) => p.column) ?? []),
     ]);
+
+    const rawExpectedUpdatedAt =
+      auditCtx?.expectedUpdatedAt ??
+      patch['expectedUpdatedAt'] ??
+      patch['expected_updated_at'];
+    const hasVersionFieldInDef = def.fields.some((f) => f.column === 'version');
+    const rawExpectedVersion =
+      auditCtx?.expectedVersion ??
+      patch['expectedVersion'] ??
+      patch['expected_version'] ??
+      (!pkCols.has('version') && !hasVersionFieldInDef ? patch['version'] : undefined);
 
     const setClauses: string[] = [];
     const params: unknown[] = [];
@@ -2494,13 +2977,13 @@ export class DynamicDomainTableRepository {
       let coerced: unknown;
       if (raw === null || raw === '') {
         if (field.required) {
-          throw new Error(`MISSING_REQUIRED_FIELD: ${field.column}`);
+          throw new DomainCrudError('MISSING_REQUIRED_FIELD', 400, `Missing required field: ${field.column}`);
         }
         coerced = null;
       } else if (field.type === 'number') {
         const num = Number(raw);
         if (!Number.isFinite(num)) {
-          throw new Error(`INVALID_NUMERIC_FIELD: ${field.column}`);
+          throw new DomainCrudError('INVALID_NUMERIC_FIELD', 400, `Invalid numeric field: ${field.column}`);
         }
         coerced = num;
       } else if (field.type === 'boolean') {
@@ -2517,46 +3000,278 @@ export class DynamicDomainTableRepository {
     }
 
     if (setClauses.length === 0) {
-      throw new Error(`NO_UPDATABLE_FIELDS_PROVIDED: ${tableKey}`);
+      throw new DomainCrudError('NO_UPDATABLE_FIELDS_PROVIDED', 400, `No updatable fields provided for ${tableKey}`);
     }
 
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
-      const tenantParamIdx = params.length + 1;
-      params.push(tenantUuid);
-
+      const lookupParams: unknown[] = [tenantUuid];
+      let whereSql: string;
       if (def.compositePk && def.compositePk.length > 0) {
         const parts = id.split('::');
         if (parts.length !== def.compositePk.length) {
-          throw new Error(
-            `INVALID_COMPOSITE_PK_FORMAT: expected ${def.compositePk.map((c) => c.column).join('::')}`,
+          throw new DomainCrudError(
+            'INVALID_COMPOSITE_PK_FORMAT',
+            400,
+            `Expected ${def.compositePk.map((c) => c.column).join('::')}`,
           );
         }
-        const whereClauses = [`tenant_id = $${tenantParamIdx}::uuid`];
+        const whereClauses = ['tenant_id = $1::uuid'];
         def.compositePk.forEach((pkPart, idx) => {
-          params.push(parts[idx]);
+          lookupParams.push(parts[idx]);
           const cast = pkPart.type === 'uuid' ? '::uuid' : pkPart.type === 'date' ? '::date' : '::text';
-          whereClauses.push(`${pkPart.column} = $${params.length}${cast}`);
+          whereClauses.push(`${pkPart.column} = $${lookupParams.length}${cast}`);
         });
-        const res = await client.query<Record<string, unknown>>(
-          `UPDATE public.${def.tableName}
-              SET ${setClauses.join(', ')}
-            WHERE ${whereClauses.join(' AND ')}
-            RETURNING *`,
-          params,
-        );
-        return res.rows[0] ?? null;
+        whereSql = whereClauses.join(' AND ');
+      } else {
+        lookupParams.push(id);
+        const pkCast = def.pkType === 'text' ? '::text' : def.pkType === 'date' ? '::date' : '::uuid';
+        whereSql = `tenant_id = $1::uuid AND ${def.pkColumn} = $2${pkCast}`;
       }
 
-      params.push(id);
-      const pkCast = def.pkType === 'text' ? '::text' : def.pkType === 'date' ? '::date' : '::uuid';
+      const existingRes = await client.query<Record<string, unknown>>(
+        `SELECT * FROM public.${def.tableName} WHERE ${whereSql} FOR UPDATE`,
+        lookupParams,
+      );
+      const existingRow = existingRes.rows[0];
+      if (!existingRow) {
+        return null;
+      }
+
+      // Optimistic concurrency checks (expectedUpdatedAt / expectedVersion)
+      const versionCol = Object.prototype.hasOwnProperty.call(existingRow, 'version_no')
+        ? 'version_no'
+        : Object.prototype.hasOwnProperty.call(existingRow, 'version')
+          ? 'version'
+          : null;
+      if (rawExpectedVersion !== undefined && rawExpectedVersion !== null && String(rawExpectedVersion).trim() !== '') {
+        const expectedVerNum = Number(rawExpectedVersion);
+        if (!Number.isFinite(expectedVerNum)) {
+          throw new DomainCrudError('INVALID_EXPECTED_VERSION', 400, 'expectedVersion must be a finite number.');
+        }
+        const currentVerNum = versionCol ? Number(existingRow[versionCol] ?? 1) : 1;
+        if (currentVerNum !== expectedVerNum) {
+          throw new DomainCrudError(
+            'CONCURRENT_MODIFICATION_CONFLICT',
+            409,
+            `Optimistic version mismatch on '${def.tableName}': expected ${expectedVerNum}, found ${currentVerNum}.`,
+            { expectedVersion: expectedVerNum, actualVersion: currentVerNum },
+          );
+        }
+      }
+
+      const tsCol = Object.prototype.hasOwnProperty.call(existingRow, 'updated_at')
+        ? 'updated_at'
+        : Object.prototype.hasOwnProperty.call(existingRow, 'created_at')
+          ? 'created_at'
+          : null;
+      if (rawExpectedUpdatedAt !== undefined && rawExpectedUpdatedAt !== null && String(rawExpectedUpdatedAt).trim() !== '') {
+        const expectedMs =
+          rawExpectedUpdatedAt instanceof Date
+            ? rawExpectedUpdatedAt.getTime()
+            : Date.parse(String(rawExpectedUpdatedAt));
+        if (Number.isNaN(expectedMs)) {
+          throw new DomainCrudError('INVALID_EXPECTED_UPDATED_AT', 400, 'expectedUpdatedAt must be a valid ISO timestamp.');
+        }
+        if (tsCol && existingRow[tsCol] != null) {
+          const actualVal = existingRow[tsCol];
+          const actualMs =
+            actualVal instanceof Date
+              ? actualVal.getTime()
+              : Date.parse(String(actualVal));
+          if (actualMs !== expectedMs) {
+            throw new DomainCrudError(
+              'CONCURRENT_MODIFICATION_CONFLICT',
+              409,
+              `Optimistic timestamp mismatch on '${def.tableName}': expected ${String(rawExpectedUpdatedAt)}, found ${new Date(actualMs).toISOString()}.`,
+              { expectedUpdatedAt: String(rawExpectedUpdatedAt), actualUpdatedAt: new Date(actualMs).toISOString() },
+            );
+          }
+        }
+      }
+
+      if (
+        Object.prototype.hasOwnProperty.call(existingRow, 'updated_at') &&
+        !setClauses.some((c) => c.startsWith('updated_at ='))
+      ) {
+        setClauses.push('updated_at = NOW()');
+      }
+      if (
+        versionCol === 'version_no' &&
+        !setClauses.some((c) => c.startsWith('version_no ='))
+      ) {
+        setClauses.push('version_no = COALESCE(version_no, 0) + 1');
+      }
+
+      const updateParams = [...params];
+      const updateWhereParts: string[] = [];
+      const tenantParamIdx = updateParams.length + 1;
+      updateParams.push(tenantUuid);
+      updateWhereParts.push(`tenant_id = $${tenantParamIdx}::uuid`);
+
+      if (def.compositePk && def.compositePk.length > 0) {
+        const parts = id.split('::');
+        def.compositePk.forEach((pkPart, idx) => {
+          updateParams.push(parts[idx]);
+          const cast = pkPart.type === 'uuid' ? '::uuid' : pkPart.type === 'date' ? '::date' : '::text';
+          updateWhereParts.push(`${pkPart.column} = $${updateParams.length}${cast}`);
+        });
+      } else {
+        updateParams.push(id);
+        const pkCast = def.pkType === 'text' ? '::text' : def.pkType === 'date' ? '::date' : '::uuid';
+        updateWhereParts.push(`${def.pkColumn} = $${updateParams.length}${pkCast}`);
+      }
+
       const res = await client.query<Record<string, unknown>>(
         `UPDATE public.${def.tableName}
             SET ${setClauses.join(', ')}
-          WHERE tenant_id = $${tenantParamIdx}::uuid AND ${def.pkColumn} = $${params.length}${pkCast}
+          WHERE ${updateWhereParts.join(' AND ')}
           RETURNING *`,
-        params,
+        updateParams,
       );
-      return res.rows[0] ?? null;
+      const updatedRow = res.rows[0] ?? null;
+      if (!updatedRow) {
+        return null;
+      }
+
+      await appendDomainCrudAuditEventTx(client, tenantUuid, {
+        actionType: 'DOMAIN_CRUD_UPDATE',
+        def,
+        recordPk: resolveRowPkString(def, updatedRow, id),
+        diffPayload: { before: existingRow, after: updatedRow },
+        auditCtx,
+      });
+
+      return updatedRow;
+    });
+  }
+
+  public async softCancelRow(
+    tenantId: string,
+    tableKey: string,
+    id: string,
+    auditCtx?: DomainCrudMutationContext,
+  ): Promise<{ readonly cancelled: boolean; readonly row: Record<string, unknown> | null }> {
+    const def = DYNAMIC_DOMAIN_TABLE_REGISTRY[tableKey];
+    if (!def) {
+      throw new DomainCrudError('UNKNOWN_DOMAIN_TABLE_KEY', 404, `Unknown domain table key: ${tableKey}`);
+    }
+    if (def.readOnly) {
+      throw new DomainCrudError(
+        'USE_DOMAIN_WORKFLOW_ENDPOINT',
+        403,
+        `Table '${def.tableName}' is read-only through generic CRUD; use its dedicated domain workflow endpoint.`,
+      );
+    }
+    if (def.appendOnly || def.hardDeleteForbidden) {
+      throw new DomainCrudError(
+        'HARD_DELETE_FORBIDDEN',
+        403,
+        `Financial/statutory table '${def.tableName}' cannot be deleted via generic CRUD.`,
+      );
+    }
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const lookupParams: unknown[] = [tenantUuid];
+      let whereSql: string;
+      if (def.compositePk && def.compositePk.length > 0) {
+        const parts = id.split('::');
+        if (parts.length !== def.compositePk.length) {
+          throw new DomainCrudError(
+            'INVALID_COMPOSITE_PK_FORMAT',
+            400,
+            `Expected ${def.compositePk.map((c) => c.column).join('::')}`,
+          );
+        }
+        const whereClauses = ['tenant_id = $1::uuid'];
+        def.compositePk.forEach((pkPart, idx) => {
+          lookupParams.push(parts[idx]);
+          const cast = pkPart.type === 'uuid' ? '::uuid' : pkPart.type === 'date' ? '::date' : '::text';
+          whereClauses.push(`${pkPart.column} = $${lookupParams.length}${cast}`);
+        });
+        whereSql = whereClauses.join(' AND ');
+      } else {
+        lookupParams.push(id);
+        const pkCast = def.pkType === 'text' ? '::text' : def.pkType === 'date' ? '::date' : '::uuid';
+        whereSql = `tenant_id = $1::uuid AND ${def.pkColumn} = $2${pkCast}`;
+      }
+
+      const existingRes = await client.query<Record<string, unknown>>(
+        `SELECT * FROM public.${def.tableName} WHERE ${whereSql} FOR UPDATE`,
+        lookupParams,
+      );
+      const existingRow = existingRes.rows[0];
+      if (!existingRow) {
+        return { cancelled: false, row: null };
+      }
+
+      const setClauses: string[] = [];
+      if (Object.prototype.hasOwnProperty.call(existingRow, 'is_cancelled')) {
+        setClauses.push('is_cancelled = TRUE');
+      }
+      if (Object.prototype.hasOwnProperty.call(existingRow, 'deleted_at')) {
+        setClauses.push('deleted_at = NOW()');
+      }
+      if (Object.prototype.hasOwnProperty.call(existingRow, 'is_active')) {
+        setClauses.push('is_active = FALSE');
+      }
+      const statusCol = [
+        'claim_status',
+        'block_status',
+        'tour_status',
+        'booking_status',
+        'req_status',
+        'project_status',
+        'resolution_status',
+        'approval_status',
+        'request_status',
+        'label_status',
+        'safety_status',
+        'publish_status',
+        'online_status',
+        'webhook_status',
+        'delivery_status',
+        'custody_status',
+        'dof_status',
+        'status',
+      ].find((col) => Object.prototype.hasOwnProperty.call(existingRow, col));
+      if (statusCol) {
+        setClauses.push(`${statusCol} = 'CANCELLED'`);
+      }
+      if (setClauses.length === 0) {
+        throw new DomainCrudError(
+          'HARD_DELETE_FORBIDDEN',
+          403,
+          `Table '${def.tableName}' has no soft-cancel lifecycle column; generic DELETE is forbidden.`,
+        );
+      }
+      if (Object.prototype.hasOwnProperty.call(existingRow, 'cancelled_at')) {
+        setClauses.push('cancelled_at = NOW()');
+      }
+      if (Object.prototype.hasOwnProperty.call(existingRow, 'updated_at')) {
+        setClauses.push('updated_at = NOW()');
+      }
+
+      const updRes = await client.query<Record<string, unknown>>(
+        `UPDATE public.${def.tableName}
+            SET ${setClauses.join(', ')}
+          WHERE ${whereSql}
+          RETURNING *`,
+        lookupParams,
+      );
+      const cancelledRow = updRes.rows[0] ?? null;
+      if (!cancelledRow) {
+        return { cancelled: false, row: null };
+      }
+
+      await appendDomainCrudAuditEventTx(client, tenantUuid, {
+        actionType: 'DOMAIN_CRUD_SOFT_CANCEL',
+        def,
+        recordPk: resolveRowPkString(def, cancelledRow, id),
+        diffPayload: { before: existingRow, after: cancelledRow },
+        auditCtx,
+      });
+
+      return { cancelled: true, row: cancelledRow };
     });
   }
 
@@ -2564,42 +3279,10 @@ export class DynamicDomainTableRepository {
     tenantId: string,
     tableKey: string,
     id: string,
+    auditCtx?: DomainCrudMutationContext,
   ): Promise<boolean> {
-    const def = DYNAMIC_DOMAIN_TABLE_REGISTRY[tableKey];
-    if (!def) {
-      throw new Error(`UNKNOWN_DOMAIN_TABLE_KEY: ${tableKey}`);
-    }
-    if (def.readOnly || def.appendOnly) {
-      throw new Error(`APPEND_ONLY_TABLE_DELETE_FORBIDDEN: ${def.tableName}`);
-    }
-    const tenantUuid = normalizeTenantUuid(tenantId);
-    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
-      if (def.compositePk && def.compositePk.length > 0) {
-        const parts = id.split('::');
-        if (parts.length !== def.compositePk.length) {
-          throw new Error(`INVALID_COMPOSITE_PK_FORMAT: expected ${def.compositePk.map((c) => c.column).join('::')}`);
-        }
-        const whereClauses = ['tenant_id = $1::uuid'];
-        const params: unknown[] = [tenantUuid];
-        def.compositePk.forEach((pkPart, idx) => {
-          const cast = pkPart.type === 'uuid' ? '::uuid' : pkPart.type === 'date' ? '::date' : '::text';
-          whereClauses.push(`${pkPart.column} = $${idx + 2}${cast}`);
-          params.push(parts[idx]);
-        });
-        const res = await client.query(
-          `DELETE FROM public.${def.tableName} WHERE ${whereClauses.join(' AND ')}`,
-          params,
-        );
-        return (res.rowCount ?? 0) > 0;
-      }
-      const pkCast = def.pkType === 'text' ? '::text' : def.pkType === 'date' ? '::date' : '::uuid';
-      const res = await client.query(
-        `DELETE FROM public.${def.tableName}
-         WHERE tenant_id = $1::uuid AND ${def.pkColumn} = $2${pkCast}`,
-        [tenantUuid, id],
-      );
-      return (res.rowCount ?? 0) > 0;
-    });
+    const res = await this.softCancelRow(tenantId, tableKey, id, auditCtx);
+    return res.cancelled;
   }
 
   private static readonly schemaInvalidTableKeys = new Set<string>();

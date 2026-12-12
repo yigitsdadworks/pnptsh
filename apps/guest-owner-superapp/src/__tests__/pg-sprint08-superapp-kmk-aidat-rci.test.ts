@@ -37,6 +37,8 @@ describe('Sprint 08 — Live HTTP + PG17.11 KMK Art. 31 5% Proxy Cap Parity, Dir
   const staffCookie = mintSignedSessionToken(
     {
       actorId: crypto.randomUUID(),
+      tenantUuid,
+      tenantId: tenantKey,
       roleCode: 'D01_GENERAL_MANAGER',
       allowedVknIds: [vknId],
       sgkVerified: true,

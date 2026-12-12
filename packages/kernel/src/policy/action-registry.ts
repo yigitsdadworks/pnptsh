@@ -32,8 +32,14 @@ export interface ActionDefinition {
 
 export type TicketPrivilegeTier = 10 | 20 | 30 | 40;
 
+export const SERVER_VERIFIED_CHECKER_SYMBOL: unique symbol = Symbol(
+  'panoptesh.serverVerifiedCheckerApproval',
+);
+
 export interface ActorContext {
   id: string;
+  tenantUuid: string;
+  tenantId?: string;
   staffUserUuid?: string;
   departmentNo?: number;
   privilegeTier?: TicketPrivilegeTier;
@@ -53,15 +59,50 @@ export interface ActorContext {
   singleActorLimitTry?: number; // Maker-Checker single-actor threshold in TRY
 }
 
+export interface ServerVerifiedCheckerGrant {
+  readonly checkerActorId: string;
+  readonly makerActorId: string;
+}
+
 export interface PolicyEvaluationContext {
   vknId?: string;
   blockId?: string;
   outletId?: string;
   financialImpactTry?: number;
+  /** Ignored unless stamped server-side via `grantServerVerifiedCheckerApproval`. */
   checkerApprovedByActorId?: string;
+  readonly [SERVER_VERIFIED_CHECKER_SYMBOL]?: ServerVerifiedCheckerGrant;
   policyToggles?: Record<string, 'ENABLED' | 'DISABLED' | boolean>;
   isTaintedByUntrustedFreeText?: boolean;
   taintedByUntrustedFreeText?: boolean;
+}
+
+/**
+ * Stamps a server-verified checker approval onto `PolicyEvaluationContext` using a non-JSON-serializable
+ * module symbol so HTTP callers cannot bypass Maker-Checker dual control via body/header spoofing.
+ */
+export function grantServerVerifiedCheckerApproval(
+  checkerActor: Pick<ActorContext, 'id' | 'isActive' | 'sgkVerified'>,
+  requesterActorId: string,
+  baseContext?: PolicyEvaluationContext,
+): PolicyEvaluationContext {
+  const checkerId = (checkerActor.id ?? '').trim();
+  const makerId = (requesterActorId ?? '').trim();
+  if (!checkerId || !checkerActor.isActive || !checkerActor.sgkVerified) {
+    throw new Error('CHECKER_ACTOR_NOT_ELIGIBLE: Active SGK-verified checker session required.');
+  }
+  if (!makerId || checkerId === makerId) {
+    throw new Error('SELF_APPROVAL_FORBIDDEN: Checker and maker must be distinct actors.');
+  }
+  const { checkerApprovedByActorId: _ignored, ...rest } = baseContext ?? {};
+  return {
+    ...rest,
+    checkerApprovedByActorId: checkerId,
+    [SERVER_VERIFIED_CHECKER_SYMBOL]: {
+      checkerActorId: checkerId,
+      makerActorId: makerId,
+    },
+  };
 }
 
 export type CanDenyReason =
@@ -77,6 +118,7 @@ export type CanDenyReason =
   | 'DENIED_OUTLET_SCOPE_MISMATCH'
   | 'DENIED_POLICY_TOGGLE_DISABLED'
   | 'DENIED_PROMPT_INJECTION_TAINT'
+  | 'SELF_APPROVAL_FORBIDDEN'
   | 'REQUIRES_MAKER_CHECKER';
 
 export interface CanResult {
@@ -2223,6 +2265,158 @@ export const ACTION_REGISTRY = new Map<string, ActionDefinition>([
     departmentNo: 19,
     allowedRoleBitmask: createRoleBitmask(rolesForDepts([1, 4, 19])),
   }],
+  ['CLINIC_DOMAIN_READ', {
+    actionKey: 'CLINIC_DOMAIN_READ',
+    name: 'clinic_domain_read',
+    description: 'Read clinical medical spa, infirmary, and FTR health intake tables',
+    mode: 'READ_ONLY',
+    departmentNo: 12,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([11, 12])),
+  }],
+  ['RMS_DOMAIN_READ', {
+    actionKey: 'RMS_DOMAIN_READ',
+    name: 'rms_domain_read',
+    description: 'Read revenue, rate plan, allotment, and commercial policy tables',
+    mode: 'READ_ONLY',
+    departmentNo: 2,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([2, 3, 4, 5, 16])),
+  }],
+  ['RMS_DOMAIN_WRITE', {
+    actionKey: 'RMS_DOMAIN_WRITE',
+    name: 'rms_domain_write',
+    description: 'Mutate commercial allotments, B2B packages, groups, and BEO configs',
+    mode: 'EXECUTE',
+    departmentNo: 2,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([2, 3, 4])),
+  }],
+  ['CRM_DOMAIN_READ', {
+    actionKey: 'CRM_DOMAIN_READ',
+    name: 'crm_domain_read',
+    description: 'Read guest CRM, CDP segments, loyalty tiers, concierge, and message templates',
+    mode: 'READ_ONLY',
+    departmentNo: 6,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([3, 4, 5, 6])),
+  }],
+  ['CRM_DOMAIN_WRITE', {
+    actionKey: 'CRM_DOMAIN_WRITE',
+    name: 'crm_domain_write',
+    description: 'Mutate CRM segments, loyalty tiers, promos, and guest concierge requests',
+    mode: 'EXECUTE',
+    departmentNo: 6,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([3, 4, 5, 6])),
+  }],
+  ['HK_DOMAIN_WRITE', {
+    actionKey: 'HK_DOMAIN_WRITE',
+    name: 'hk_domain_write',
+    description: 'Mutate housekeeping custody, laundry batches, and pool water quality logs',
+    mode: 'EXECUTE',
+    departmentNo: 7,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([6, 7])),
+  }],
+  ['ENG_DOMAIN_READ', {
+    actionKey: 'ENG_DOMAIN_READ',
+    name: 'eng_domain_read',
+    description: 'Read engineering, CMMS, equipment maintenance, and statutory inspection tables',
+    mode: 'READ_ONLY',
+    departmentNo: 8,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([7, 8, 11])),
+  }],
+  ['ENG_DOMAIN_WRITE', {
+    actionKey: 'ENG_DOMAIN_WRITE',
+    name: 'eng_domain_write',
+    description: 'Mutate engineering, CMMS certificates, and equipment maintenance tables',
+    mode: 'EXECUTE',
+    departmentNo: 8,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([8, 11])),
+  }],
+  ['FNB_DOMAIN_READ', {
+    actionKey: 'FNB_DOMAIN_READ',
+    name: 'fnb_domain_read',
+    description: 'Read F&B dining tables, PLU items, recipes, buffet, and POS configs',
+    mode: 'READ_ONLY',
+    departmentNo: 9,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([9, 10, 14, 16])),
+  }],
+  ['FNB_DOMAIN_WRITE', {
+    actionKey: 'FNB_DOMAIN_WRITE',
+    name: 'fnb_domain_write',
+    description: 'Mutate F&B tables, menu items, recipes, and restaurant table bookings',
+    mode: 'EXECUTE',
+    departmentNo: 9,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([9, 10])),
+  }],
+  ['SPA_DOMAIN_WRITE', {
+    actionKey: 'SPA_DOMAIN_WRITE',
+    name: 'spa_domain_write',
+    description: 'Mutate non-clinical spa resources, menus, schedules, and recreation bookings',
+    mode: 'EXECUTE',
+    departmentNo: 11,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([11, 13])),
+  }],
+  ['HR_DOMAIN_READ', {
+    actionKey: 'HR_DOMAIN_READ',
+    name: 'hr_domain_read',
+    description: 'Read HR employee operational cards, leave, shifts, payroll, and Lojman records',
+    mode: 'READ_ONLY',
+    departmentNo: 17,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([16, 17])),
+  }],
+  ['HR_DOMAIN_WRITE', {
+    actionKey: 'HR_DOMAIN_WRITE',
+    name: 'hr_domain_write',
+    description: 'Mutate HR operational tables via domain console',
+    mode: 'EXECUTE',
+    departmentNo: 17,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([17])),
+  }],
+  ['SEC_DOMAIN_READ', {
+    actionKey: 'SEC_DOMAIN_READ',
+    name: 'sec_domain_read',
+    description: 'Read security patrol logs, main gate access logs, valet custody, and credentials',
+    mode: 'READ_ONLY',
+    departmentNo: 19,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([5, 19])),
+  }],
+  ['SEC_DOMAIN_WRITE', {
+    actionKey: 'SEC_DOMAIN_WRITE',
+    name: 'sec_domain_write',
+    description: 'Mutate security patrol logs, valet custody, and credential media passes',
+    mode: 'EXECUTE',
+    departmentNo: 19,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([5, 19])),
+  }],
+  ['TS_DOMAIN_WRITE', {
+    actionKey: 'TS_DOMAIN_WRITE',
+    name: 'ts_domain_write',
+    description: 'Mutate timeshare calendar, OPC lead tours, HOA budgets, and proxy votes',
+    mode: 'EXECUTE',
+    departmentNo: 15,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([15, 16])),
+  }],
+  ['FIN_DOMAIN_WRITE', {
+    actionKey: 'FIN_DOMAIN_WRITE',
+    name: 'fin_domain_write',
+    description: 'Mutate finance master data, budgets, FX rates, settlements, and terminals',
+    mode: 'EXECUTE',
+    departmentNo: 16,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([16])),
+  }],
+  ['IT_CONFIG_READ', {
+    actionKey: 'IT_CONFIG_READ',
+    name: 'it_config_read',
+    description: 'Read integration configs, IPTV, kiosks, WBE, and admin policy toggles',
+    mode: 'READ_ONLY',
+    departmentNo: 20,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([1, 20])),
+  }],
+  ['IT_CONFIG_WRITE', {
+    actionKey: 'IT_CONFIG_WRITE',
+    name: 'it_config_write',
+    description: 'Mutate integration channels, IPTV content, kiosks, WBE, and reason codes',
+    mode: 'EXECUTE',
+    departmentNo: 20,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([1, 20])),
+  }],
 
   // === Unified Inter-Departmental Service Ticket & Communications Actions ===
   ['SERVICE_TICKET_READ', {
@@ -2522,10 +2716,26 @@ export function can(
   }
 
   // Gate 10: Maker-Checker (EXEC-03) Threshold Evaluation
+  // Only honor non-serializable SERVER_VERIFIED_CHECKER_SYMBOL set server-side after checker authentication.
+  const verifiedGrant = context?.[SERVER_VERIFIED_CHECKER_SYMBOL];
+  const checkerIdFromGrant =
+    typeof verifiedGrant === 'object' && verifiedGrant !== null
+      ? verifiedGrant.checkerActorId.trim()
+      : '';
+  const makerIdFromGrant =
+    typeof verifiedGrant === 'object' && verifiedGrant !== null
+      ? verifiedGrant.makerActorId.trim()
+      : '';
+  if (checkerIdFromGrant && (!makerIdFromGrant || checkerIdFromGrant === makerIdFromGrant)) {
+    return {
+      allowed: false,
+      reason: 'SELF_APPROVAL_FORBIDDEN',
+    };
+  }
   const hasDistinctCheckerApproval =
-    typeof context?.checkerApprovedByActorId === 'string' &&
-    context.checkerApprovedByActorId.trim().length > 0 &&
-    context.checkerApprovedByActorId.trim() !== actor.id;
+    Boolean(checkerIdFromGrant && makerIdFromGrant) &&
+    checkerIdFromGrant !== makerIdFromGrant &&
+    (actor.id === makerIdFromGrant || actor.id === checkerIdFromGrant);
   if (!hasDistinctCheckerApproval) {
     if (context?.financialImpactTry != null) {
       const actorLimit = actor.singleActorLimitTry ?? action.maxSingleActorImpactTry ?? 50000;

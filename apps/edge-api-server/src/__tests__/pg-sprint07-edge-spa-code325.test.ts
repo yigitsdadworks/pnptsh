@@ -40,6 +40,8 @@ describe('Sprint 07 — Edge RPC spaFiveDGrid Live PostgreSQL 17.11 & evaluateHe
     actor: {
       id: doctorId,
       staffUserUuid: doctorId,
+      tenantUuid: tenantId,
+      tenantId,
       roleCode: 'SPA_MANAGER',
       departmentNo: 5,
       privilegeTier: 40,

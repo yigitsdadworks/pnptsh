@@ -169,6 +169,7 @@ describe('Wave-3 Sprint 04 — Live PostgreSQL 17.11 HK Hydration/History, Occup
         actorId: supervisorUserId,
         displayName: 'Kemal Supervisor',
         roleCode: 'GENERAL_MANAGER',
+        tenantUuid: toDeterministicUuid('tenant', tenantKey),
         tenantId: tenantKey,
         stationId: 'HK-W3S04',
         allowedVknIds: [vknId],

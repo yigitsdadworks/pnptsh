@@ -21,11 +21,17 @@ import { Money, Decimal, isInsecureDevBypassAllowed } from '@panoptesh/kernel';
 // ============================================================================
 
 export class CardReaderNotPresentError extends Error {
-  readonly code = 'CARD_READER_NOT_PRESENT';
-  readonly statusCode = 503;
+  readonly code: string;
+  readonly statusCode: number;
 
-  constructor(message = 'CARD_READER_NOT_PRESENT: No physical PC/SC smartcard reader attached') {
-    super(message.startsWith('CARD_READER_NOT_PRESENT') ? message : `CARD_READER_NOT_PRESENT: ${message}`);
+  constructor(
+    message = 'CARD_READER_NOT_PRESENT: No physical PC/SC smartcard reader attached',
+    code = 'CARD_READER_NOT_PRESENT',
+    statusCode = 503,
+  ) {
+    super(message.startsWith(code) ? message : `${code}: ${message}`);
+    this.code = code;
+    this.statusCode = statusCode;
     this.name = 'CardReaderNotPresentError';
   }
 }
@@ -347,8 +353,6 @@ export interface DesfireEv3ApduSequence {
   writeSector1ApduHex: string;
   writeSector2ApduHex: string;
   crc32Hex: string;
-  diversifiedKeySector1Hex: string;
-  diversifiedKeySector2Hex: string;
 }
 
 export interface PcscSmartCardTransport {
@@ -746,9 +750,16 @@ export function buildDesfireEv3ApduSequence(
   const selectAppApdu = Buffer.from([0x90, 0x5a, 0x00, 0x00, 0x03, 0x50, 0x4e, 0x50, 0x00]);
   const authAesApdu = Buffer.from([0x90, 0xaa, 0x00, 0x00, 0x01, 0x01, 0x00]);
 
-  const cardUidHex = payload.cardUidHex ?? '04A1B2C3D4E5F6';
-  const keySector1 = deriveDiversifiedDesfireSectorKey(masterKey, cardUidHex, 1);
-  const keySector2 = deriveDiversifiedDesfireSectorKey(masterKey, cardUidHex, 2);
+  const rawUid = typeof payload.cardUidHex === 'string' ? payload.cardUidHex.replace(/[^0-9a-fA-F]/g, '') : '';
+  if (rawUid.length < 8) {
+    throw new CardReaderNotPresentError(
+      'No physical DESFire EV3 contactless card UID detected on PC/SC reader.',
+      'READER_CARD_NOT_DETECTED',
+      503,
+    );
+  }
+  const keySector1 = deriveDiversifiedDesfireSectorKey(masterKey, rawUid, 1);
+  const keySector2 = deriveDiversifiedDesfireSectorKey(masterKey, rawUid, 2);
 
   const sec1Text = `BLK:${payload.buildingBlock ?? 'MAIN'}|DOOR:${payload.primaryDoorAddr}|ACT:${payload.doorActivationState ?? 'ACTIVE'}|SEQ:${payload.keySequenceCounter}`;
   const sec2Text = `LOCKOFF:${(payload.lockOffConnectingDoors ?? []).join(',') || 'NONE'}|UNTIL:${payload.validUntilIso ?? ''}`;
@@ -774,8 +785,6 @@ export function buildDesfireEv3ApduSequence(
     writeSector1ApduHex: writeSector1Apdu.toString('hex'),
     writeSector2ApduHex: writeSector2Apdu.toString('hex'),
     crc32Hex,
-    diversifiedKeySector1Hex: keySector1.toString('hex'),
-    diversifiedKeySector2Hex: keySector2.toString('hex'),
   };
 }
 
@@ -785,6 +794,7 @@ export interface KaleCardEncodeRequest {
   folioWindowId: string;
   buildingBlock: string;
   primaryDoorAddr: string;
+  cardUidHex?: string | undefined;
   lockOffConnectingDoors?: string[];
   validFromIso: string;
   validUntilIso: string;
@@ -806,7 +816,6 @@ export interface KaleEncodedSectorData {
   readerName: string;
   atrHex: string;
   swStatus: string;
-  apduFrames: DesfireEv3ApduSequence;
 }
 
 export interface KaleCardEncoderOptions {
@@ -895,7 +904,6 @@ export class KaleCardEncoder {
       readerName: pcscAck.readerName,
       atrHex: pcscAck.atrHex,
       swStatus: `${pcscAck.sw1.toString(16).padStart(2, '0')}${pcscAck.sw2.toString(16).padStart(2, '0')}`,
-      apduFrames,
     };
   }
 }
@@ -1467,6 +1475,9 @@ export async function startStationUsbBridgeDaemon(
           folioWindowId: typeof body.folioWindowId === 'string' ? body.folioWindowId : 'FOLIO_W1',
           buildingBlock: typeof body.buildingBlock === 'string' ? body.buildingBlock : 'RES_BLOCK_A',
           primaryDoorAddr: typeof body.primaryDoorAddr === 'string' ? body.primaryDoorAddr : 'A-101',
+          ...(typeof body.cardUidHex === 'string' && body.cardUidHex.trim()
+            ? { cardUidHex: body.cardUidHex.trim() }
+            : {}),
           lockOffConnectingDoors: Array.isArray(body.lockOffConnectingDoors)
             ? body.lockOffConnectingDoors.map((d) => String(d))
             : [],
@@ -1609,6 +1620,9 @@ export async function startStationUsbBridgeDaemon(
                 typeof parsedCmd?.buildingBlock === 'string' ? parsedCmd.buildingBlock : 'RES_BLOCK_A',
               primaryDoorAddr:
                 typeof parsedCmd?.primaryDoorAddr === 'string' ? parsedCmd.primaryDoorAddr : 'A-101',
+              ...(typeof parsedCmd?.cardUidHex === 'string' && parsedCmd.cardUidHex.trim()
+                ? { cardUidHex: parsedCmd.cardUidHex.trim() }
+                : {}),
               lockOffConnectingDoors: Array.isArray(parsedCmd?.lockOffConnectingDoors)
                 ? parsedCmd.lockOffConnectingDoors.map((d) => String(d))
                 : [],

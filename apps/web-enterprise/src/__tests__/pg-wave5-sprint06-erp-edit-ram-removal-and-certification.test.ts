@@ -146,14 +146,6 @@ describe('Wave-5 Sprint 06 — LivePgDomainTable Inline Edit/Workflow, Non-Folio
       );
     });
 
-    await iamRepo.upsertStaffUser('default-tenant', {
-      username: adminUsername,
-      fullName: 'Wave5 Sprint06 GM',
-      roleCode: 'GENERAL_MANAGER',
-      departmentCode: 'EXEC',
-      pinCode: adminPin,
-      supervisorOverrideCap: 50000,
-    });
     await iamRepo.upsertStaffUser(tenantId, {
       username: adminUsername,
       fullName: 'Wave5 Sprint06 GM',
@@ -173,7 +165,7 @@ describe('Wave-5 Sprint 06 — LivePgDomainTable Inline Edit/Workflow, Non-Folio
     const loginRes = await fetch(`${baseUrl}/api/session/switch-badge`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ actorId: adminUsername, pinCode: adminPin }),
+      body: JSON.stringify({ tenantId, actorId: adminUsername, pinCode: adminPin }),
     });
     expect(loginRes.status).toBe(200);
     adminCookie = extractSessionCookie(loginRes.headers.get('set-cookie'));

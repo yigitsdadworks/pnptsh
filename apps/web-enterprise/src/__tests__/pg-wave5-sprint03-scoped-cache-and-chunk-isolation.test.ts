@@ -172,6 +172,8 @@ describe('Wave-5 Sprint 03 — Scoped Live PG Cache, Cross-Lambda Revision Check
       tableName: probeKey,
       pkColumn: 'probe_id',
       orderByColumn: 'nonexistent_order_col',
+      readPermission: 'IT_CONFIG_READ',
+      writePermission: 'IT_CONFIG_WRITE',
       fields: [],
     };
 

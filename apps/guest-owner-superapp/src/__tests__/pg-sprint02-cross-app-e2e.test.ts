@@ -47,6 +47,8 @@ describe('Sprint 02 — Cross-App Live HTTP + PostgreSQL 17.11 Folio Integrity E
   const staffCookie = mintSignedSessionToken(
     {
       actorId: crypto.randomUUID(),
+      tenantUuid,
+      tenantId: tenantKey,
       roleCode: 'D01_GENERAL_MANAGER',
       allowedVknIds: [vknId],
       sgkVerified: true,
