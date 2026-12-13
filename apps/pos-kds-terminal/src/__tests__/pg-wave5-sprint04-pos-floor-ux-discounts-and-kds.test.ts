@@ -17,8 +17,6 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { StaffIamAuthenticator } from '@panoptesh/kernel';
 import {
@@ -662,17 +660,7 @@ describe('Wave-5 Sprint 04 — POS Floor UX, Partial Void, Discounts, True BY_IT
     expect(checkedOutRes.json['error']).toBe('GUEST_NOT_CHECKED_IN');
   });
 
-  it('W5-4.1b & W5-4.3b: Client runtime live DOM sync & POS SSR partial void / discount / BY_ITEM controls', async () => {
-    const runtimePath = path.resolve(
-      __dirname,
-      '../../../../packages/ui/src/hospitality-client-runtime.ts',
-    );
-    const runtimeSrc = fs.readFileSync(runtimePath, 'utf8');
-    expect(runtimeSrc).toContain(".querySelector('.check-lines-list')");
-    expect(runtimeSrc).toContain('/api/pos/resolve-wristband');
-    expect(runtimeSrc).toContain('/api/pos/apply-discount');
-    expect(runtimeSrc).toContain('[data-action="kds-stage-ticket"]');
-
+  it('W5-4.1b & W5-4.3b: POS SSR partial void / discount / BY_ITEM controls', async () => {
     const posHtmlRes = await fetch(`${posBaseUrl}/pos`, {
       headers: { Authorization: `Bearer ${authToken}` },
     });

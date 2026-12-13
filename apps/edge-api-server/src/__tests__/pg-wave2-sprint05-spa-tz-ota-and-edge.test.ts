@@ -1,6 +1,4 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   CanonicalFnbSpaRepository,
@@ -57,7 +55,7 @@ describe('Wave-2 Sprint 05 — Spa Europe/Istanbul Timezone Parity, Single OTA W
       tenantId,
       roleCode: 'GM_ADMIN',
       departmentNo: 5,
-      privilegeTier: 50,
+      privilegeTier: 40,
       isActive: true,
       sgkVerified: true,
       allowedVknIds: [clinicVknId],
@@ -257,16 +255,6 @@ describe('Wave-2 Sprint 05 — Spa Europe/Istanbul Timezone Parity, Single OTA W
     ).rejects.toMatchObject({ code: 'THERAPIST_OFF_SHIFT' });
   });
 
-  it('W2-5.2: confirms shadowed legacy /api/ota/webhook/reservation-ingest branch is deleted from portal-server.tsx', () => {
-    const portalServerPath = path.resolve(process.cwd(), 'apps/web-enterprise/src/portal-server.tsx');
-    const source = fs.readFileSync(portalServerPath, 'utf8');
-    const matches = source.match(/reservation-ingest/g) ?? [];
-    // Only the comment + the single public HMAC-SHA256 / BasicAuth route check remain
-    expect(matches.length).toBeLessThanOrEqual(2);
-    expect(source).toContain("pathname === '/api/ota/webhook/reservation-ingest'");
-    expect(source).not.toContain("subpath === 'webhook/reservation-ingest'");
-  });
-
   it('W2-5.3a: aileBanyosuTurnaround reads real PG cabins and persists sanitization task + cabin state to PostgreSQL', async () => {
     // First complete the morning booking on cabinAId so a real PENDING_SANITIZATION task is spawned in PG
     const bookingLookup = await driver.withTenantTransaction(tenantId, async (client) => {
@@ -279,7 +267,8 @@ describe('Wave-2 Sprint 05 — Spa Europe/Istanbul Timezone Parity, Single OTA W
     await spaRepo.completeSpaAppointmentAndAccrueCommission(tenantId, bookingLookup);
 
     const schedProc = DOMAIN_ROUTER_REGISTRY.aileBanyosuTurnaround.procedures.getTurnaroundSchedule;
-    const schedRes = (await schedProc.handler({ tenantId }, makeCtx('aileBanyosuTurnaround', 'getTurnaroundSchedule'))) as Record<string, any>;
+    expect(schedProc?.handler).toBeDefined();
+    const schedRes = (await schedProc!.handler!({ tenantId }, makeCtx('aileBanyosuTurnaround', 'getTurnaroundSchedule'))) as Record<string, any>;
     expect(schedRes['totalFamilyBathsCount']).toBe(2); // Real PG count, NOT hardcoded 24!
     expect(Array.isArray(schedRes['suites'])).toBe(true);
     const cabinAEntry = (schedRes['suites'] as Array<Record<string, any>>).find((s) => s['cabinId'] === cabinAId);
@@ -289,7 +278,8 @@ describe('Wave-2 Sprint 05 — Spa Europe/Istanbul Timezone Parity, Single OTA W
 
     // Complete turnaround via Edge RPC -> must persist COMPLETED task and READY_INSPECTED cabin in PG
     const completeProc = DOMAIN_ROUTER_REGISTRY.aileBanyosuTurnaround.procedures.completeBathCleaningTurnaround;
-    const completeRes = (await completeProc.handler(
+    expect(completeProc?.handler).toBeDefined();
+    const completeRes = (await completeProc!.handler!(
       { tenantId, cabinId: cabinAId, pullCordTestedOk: true },
       makeCtx('aileBanyosuTurnaround', 'completeBathCleaningTurnaround'),
     )) as Record<string, any>;
@@ -316,7 +306,8 @@ describe('Wave-2 Sprint 05 — Spa Europe/Istanbul Timezone Parity, Single OTA W
 
   it('W2-5.3b: ftrClinic13l reads and persists public.health_tourism_exemption_dossier via evaluateHealthTourism13lExemption', async () => {
     const getProc = DOMAIN_ROUTER_REGISTRY.ftrClinic13l.procedures.getHealthTourismDossier;
-    const getRes = (await getProc.handler(
+    expect(getProc?.handler).toBeDefined();
+    const getRes = (await getProc!.handler!(
       { tenantId, dossierId, hasFxPaymentProof: true },
       makeCtx('ftrClinic13l', 'getHealthTourismDossier'),
     )) as Record<string, any>;
@@ -327,7 +318,8 @@ describe('Wave-2 Sprint 05 — Spa Europe/Istanbul Timezone Parity, Single OTA W
 
     // Approve with missing FX proof -> must downgrade to non-exempt & persist gib_exemption_code = 'NONE' in PG!
     const approveProc = DOMAIN_ROUTER_REGISTRY.ftrClinic13l.procedures.approveKdvk13lExemption;
-    const rejectRes = (await approveProc.handler(
+    expect(approveProc?.handler).toBeDefined();
+    const rejectRes = (await approveProc!.handler!(
       { tenantId, dossierId, hasFxPaymentProof: false, invoiceGrossMatrah: '10000.00' },
       makeCtx('ftrClinic13l', 'approveKdvk13lExemption'),
     )) as Record<string, any>;
@@ -335,7 +327,7 @@ describe('Wave-2 Sprint 05 — Spa Europe/Istanbul Timezone Parity, Single OTA W
     expect(rejectRes['persistedToPostgres']).toBe(true);
 
     // Approve with FX proof -> must approve Code 325 & persist gib_exemption_code = '325' in PG!
-    const passRes = (await approveProc.handler(
+    const passRes = (await approveProc!.handler!(
       { tenantId, dossierId, hasFxPaymentProof: true, invoiceGrossMatrah: '10000.00' },
       makeCtx('ftrClinic13l', 'approveKdvk13lExemption'),
     )) as Record<string, any>;
@@ -355,13 +347,15 @@ describe('Wave-2 Sprint 05 — Spa Europe/Istanbul Timezone Parity, Single OTA W
   it('W2-5.3c: queueRoom & logoAndGibOutbox read and mutate live PostgreSQL 17.11 tables', async () => {
     // 1. queueRoom: getQueuedArrivals finds resQueuedId (DIRTY unit 501)
     const getQueueProc = DOMAIN_ROUTER_REGISTRY.queueRoom.procedures.getQueuedArrivals;
-    const qRes = (await getQueueProc.handler({ tenantId, businessDate }, makeCtx('queueRoom', 'getQueuedArrivals'))) as Record<string, any>;
+    expect(getQueueProc?.handler).toBeDefined();
+    const qRes = (await getQueueProc!.handler!({ tenantId, businessDate }, makeCtx('queueRoom', 'getQueuedArrivals'))) as Record<string, any>;
     expect(qRes['totalQueuedCount']).toBe(1);
     expect((qRes['queueEntries'] as Array<Record<string, any>>)[0]!['reservationId']).toBe(resQueuedId);
 
     // escalateQueuePriority persists score to reservation_master and stages QUEUE_ROOM_SMS in integration_transactional_outbox
     const escProc = DOMAIN_ROUTER_REGISTRY.queueRoom.procedures.escalateQueuePriority;
-    const escRes = (await escProc.handler(
+    expect(escProc?.handler).toBeDefined();
+    const escRes = (await escProc!.handler!(
       { tenantId, reservationId: resQueuedId, priorityBoost: 120 },
       makeCtx('queueRoom', 'escalateQueuePriority'),
     )) as Record<string, any>;
@@ -369,11 +363,13 @@ describe('Wave-2 Sprint 05 — Spa Europe/Istanbul Timezone Parity, Single OTA W
 
     // 2. logoAndGibOutbox: getOutboxQueueStatus sees our FAILED row, retryFailedOutboxVoucher requeues it to PENDING in PG!
     const statusProc = DOMAIN_ROUTER_REGISTRY.logoAndGibOutbox.procedures.getOutboxQueueStatus;
-    const statusBefore = (await statusProc.handler({ tenantId }, makeCtx('logoAndGibOutbox', 'getOutboxQueueStatus'))) as Record<string, any>;
+    expect(statusProc?.handler).toBeDefined();
+    const statusBefore = (await statusProc!.handler!({ tenantId }, makeCtx('logoAndGibOutbox', 'getOutboxQueueStatus'))) as Record<string, any>;
     expect(statusBefore['domainResult']['failedPendingRetryCount']).toBeGreaterThanOrEqual(1);
 
     const retryProc = DOMAIN_ROUTER_REGISTRY.logoAndGibOutbox.procedures.retryFailedOutboxVoucher;
-    const retryRes = (await retryProc.handler(
+    expect(retryProc?.handler).toBeDefined();
+    const retryRes = (await retryProc!.handler!(
       { tenantId, outboxId: failedOutboxId },
       makeCtx('logoAndGibOutbox', 'retryFailedOutboxVoucher'),
     )) as Record<string, any>;

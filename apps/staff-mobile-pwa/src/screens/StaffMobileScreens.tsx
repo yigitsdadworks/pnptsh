@@ -38,6 +38,7 @@ export type StaffCmmsSeverity = 'ROUTINE' | 'URGENT' | 'OOO_BLOCKING';
 export interface LiveRoomTurnover {
   roomNumber: string;
   blockCode: string;
+  foStatus?: string;
   hkCondition: StaffHkCondition;
   assignedMaidId: string;
   linenKitScanned: boolean;
@@ -71,6 +72,9 @@ export interface LiveValetTicket {
   ticketId: string;
   plateNumber: string;
   status: StaffValetStatus;
+  guestName?: string;
+  parkingZone?: string;
+  evChargingKwh?: string;
 }
 
 export interface LiveCmmsWorkOrder {

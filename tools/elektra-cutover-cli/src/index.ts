@@ -951,116 +951,6 @@ export interface ElektraCutoverExternalInputFile {
   readonly logoKbsHeartbeatPass?: boolean | undefined;
 }
 
-function buildDemoCutoverFixture(simulateVariance: boolean): ElektraCutoverExternalInputFile & {
-  readonly crosswalk: {
-    readonly rooms: readonly LegacyElektraRoom[];
-    readonly contracts: readonly Record<string, unknown>[];
-    readonly timeshares: readonly Record<string, unknown>[];
-    readonly logoAccounts: readonly LegacyElektraLogoCrosswalk[];
-  };
-  readonly dailyComparisons: readonly Record<string, unknown>[];
-  readonly openingBalanceTry: string;
-} {
-  const replayDates = [
-    '2026-11-01',
-    '2026-11-02',
-    '2026-11-03',
-    '2026-11-04',
-    '2026-11-05',
-    '2026-11-06',
-    '2026-11-07',
-  ];
-  return {
-    crosswalk: {
-      rooms: [
-        {
-          roomId: 'room-parent-204',
-          roomNumber: 'RES-B-204-P',
-          categoryCode: 'RES_2PLUS1_PARENT',
-          buildingBlock: 'BLOCK_B',
-          isLockOffChild: false,
-          doorLockHardwareAddr: 'B-204',
-          currentKeySeqCounter: 3,
-        },
-        {
-          roomId: 'room-child-205',
-          roomNumber: 'RES-B-205-C',
-          categoryCode: 'RES_1PLUS1_CHILD',
-          buildingBlock: 'BLOCK_B',
-          isLockOffChild: true,
-          parentRoomId: 'room-parent-204',
-          connectingDoorAddr: 'B-204-CONN-205',
-          doorLockHardwareAddr: 'B-205',
-          currentKeySeqCounter: 1,
-        },
-      ],
-      contracts: [
-        {
-          contractId: 'contract-ets-001',
-          agencyCode: 'ETS_TUR',
-          agencyName: 'Etur Turizm A.S.',
-          currency: 'TRY',
-          marketSegment: 'DOMESTIC_B2B_FIT',
-          contractedDailyRate: '4500.00',
-          earlyBirdDiscountPct: 0.15,
-          paymentTermsDays: 14,
-          validFrom: '2026-01-01',
-          validUntil: '2026-12-31',
-        },
-      ],
-      timeshares: [
-        {
-          deedContractId: 'ts-deed-0842',
-          ownerFullName: 'Ahmet Yilmaz',
-          ownerTcknOrVkn: '12345678902',
-          unitNumber: 'RES-B-402',
-          annualPeriodNo: 14,
-          contractDate: '2026-11-05',
-          coolingOffLockedUntil: '2026-11-19T23:59:59Z',
-          coolingOffStatus: 'LOCKED',
-          senetNotes: [
-            {
-              senetNumber: 'SNT-2026-0842-01',
-              installmentNo: 1,
-              dueDate: '2026-12-05',
-              nominalAmount: '18500.00',
-              protestStatus: 'CLEAN',
-            },
-          ],
-        },
-      ],
-      logoAccounts: [
-        {
-          elektraAccountCode: '120.ETS',
-          logoGlCode: '120.02.001',
-          logoCariArpCode: '120.02.ETS001',
-          accountDescription: 'ETS Tur Cari Hesabi',
-        },
-      ],
-    },
-    dailyComparisons: replayDates.map((businessDate, idx) => {
-      const legacyRoomRev = '180000.00';
-      const panopteshRoomRev = simulateVariance && idx === 6 ? '180015.00' : '180000.00';
-      return {
-        businessDate,
-        legacyRoomRevenue: legacyRoomRev,
-        panopteshRoomRevenue: panopteshRoomRev,
-        legacyChildPricing: '12000.00',
-        panopteshChildPricing: '12000.00',
-        legacyKdv: '19200.00',
-        panopteshKdv: '19200.00',
-        legacyKv: '3840.00',
-        panopteshKv: '3840.00',
-        legacyLogoGlDebit: '215040.00',
-        panopteshLogoGlDebit: '215040.00',
-        legacyLogoGlCredit: '215040.00',
-        panopteshLogoGlCredit: '215040.00',
-      };
-    }),
-    openingBalanceTry: '1505280.00',
-  };
-}
-
 function executeParsedCutoverPayload(
   parsedExternal: ElektraCutoverExternalInputFile,
   inputSource: string,
@@ -1206,17 +1096,15 @@ export function runElektraCutoverCli(argv: readonly string[] = []): {
   exitCode: number;
   summary: Record<string, unknown>;
 } {
-  const simulateVariance = argv.includes('--simulate-variance');
   const inputPath = extractCliFlagValue(argv, '--input');
   const usePgSource = argv.includes('--pg-source');
-  const useDemoFixtures = argv.includes('--demo-fixtures');
 
-  if (!inputPath && !usePgSource && !useDemoFixtures) {
+  if (!inputPath && !usePgSource) {
     return {
       exitCode: 2,
       summary: {
         error: 'MISSING_CUTOVER_INPUT_FILE',
-        message: 'Require --input <json-path>, --pg-source, or explicit --demo-fixtures.',
+        message: 'Require --input <json-path> or --pg-source.',
       },
     };
   }
@@ -1231,14 +1119,9 @@ export function runElektraCutoverCli(argv: readonly string[] = []): {
     };
   }
 
-  if (inputPath) {
-    const rawContent = fs.readFileSync(inputPath, 'utf8');
-    const parsedExternal = JSON.parse(rawContent) as ElektraCutoverExternalInputFile;
-    return executeParsedCutoverPayload(parsedExternal, inputPath);
-  }
-
-  const demoPayload = buildDemoCutoverFixture(simulateVariance);
-  return executeParsedCutoverPayload(demoPayload, 'DEMO_FIXTURES');
+  const rawContent = fs.readFileSync(inputPath!, 'utf8');
+  const parsedExternal = JSON.parse(rawContent) as ElektraCutoverExternalInputFile;
+  return executeParsedCutoverPayload(parsedExternal, inputPath!);
 }
 
 export async function runElektraCutoverCliAsync(argv: readonly string[] = []): Promise<{
@@ -1247,7 +1130,6 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
 }> {
   const inputPath = extractCliFlagValue(argv, '--input');
   const usePgSource = argv.includes('--pg-source');
-  const useDemoFixtures = argv.includes('--demo-fixtures');
   const guestsFile = extractCliFlagValue(argv, '--guests-file');
   const reservationsFile = extractCliFlagValue(argv, '--reservations-file');
   const folioBalancesFile = extractCliFlagValue(argv, '--folio-balances-file');
@@ -1370,7 +1252,7 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
     }
   }
 
-  if (!usePgSource || inputPath || useDemoFixtures) {
+  if (!usePgSource || inputPath) {
     return runElektraCutoverCli(argv);
   }
 

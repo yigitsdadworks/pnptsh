@@ -201,7 +201,7 @@ describe('Sprint 04 — Live PostgreSQL 17.11 Edge RMS Rate Grid, B2B Allotments
     const coordinator = new OtaChannelPollingCoordinator(driver, tenantId);
     const res = await coordinator.persistPolledRatesAndAllotments([
       {
-        channelCode: 'SANTSG',
+        channelCode: 'SAN_TSG',
         stayDate: '2026-07-25',
         categoryId: catId,
         ratePlanId: rpBarId,
@@ -209,7 +209,7 @@ describe('Sprint 04 — Live PostgreSQL 17.11 Edge RMS Rate Grid, B2B Allotments
         singleRateTry: '3500.00', // explicit! MUST NOT be multiplied by 0.85 (would be 2975.00)
       },
       {
-        channelCode: 'SANTSG',
+        channelCode: 'SAN_TSG',
         stayDate: '2026-07-26',
         categoryId: catId,
         ratePlanId: rpBarId,

@@ -3201,10 +3201,11 @@ export class StatefulRouterSynchronizer {
               if (!Array.isArray(win3.lineItems)) win3.lineItems = [];
               win3.lineItems.push({
                 entryId: ftrLineId,
+                date: new Date().toISOString().slice(0, 10),
                 code: 'FTR-325',
                 description: 'FTR Medical Cure Package (0% KDV Code 325)',
                 amountTry: matrahMoney.amount.toFixed(2),
-                taxRate: '0% KDV (Code 325)',
+                lineType: 'CHARGE',
               });
             }
           }

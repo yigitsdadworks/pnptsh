@@ -131,8 +131,8 @@ describe('Wave-3 Sprint 05: SuperApp Thermal Spa/Owner Parity, :4100 Embedded Un
       guestProfileId = crypto.randomUUID();
       await client.query(
         `INSERT INTO public.golden_profile (
-           profile_id, tenant_id, first_name, last_name, citizenship_country, tckn_or_passport, kvkk_consent_accepted
-         ) VALUES ($1::uuid, $2::uuid, 'Defne', 'Yilmaz', 'TR', '11111111110', true)`,
+           profile_id, tenant_id, first_name, last_name, citizenship_country, tckn_or_passport, birth_date, gender, kvkk_consent_accepted
+         ) VALUES ($1::uuid, $2::uuid, 'Defne', 'Yilmaz', 'TR', '11111111110', '1990-05-15'::date, 'F', true)`,
         [guestProfileId, tenantUuid],
       );
 
@@ -298,7 +298,11 @@ describe('Wave-3 Sprint 05: SuperApp Thermal Spa/Owner Parity, :4100 Embedded Un
     portalUrl = `http://127.0.0.1:${pAddr.port}`;
 
     const signedStaffTok = mintSignedTestStaffSession(
-      { roleCode: 'GENERAL_MANAGER' },
+      {
+        roleCode: 'GENERAL_MANAGER',
+        tenantId: tenantSlug,
+        tenantUuid: toDeterministicUuid('tenant', tenantSlug),
+      },
       SESSION_SECRET,
     ).replace(/^panoptesh_session=/, '');
     staffCookie = `panoptesh_session=${signedStaffTok}; panoptesh_staff_session=${signedStaffTok}`;

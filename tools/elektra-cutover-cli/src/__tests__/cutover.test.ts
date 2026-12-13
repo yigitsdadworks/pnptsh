@@ -381,6 +381,10 @@ describe('Tools: ElektraWeb Cutover & Alpha Shadow-Replay CLI (EXEC-10)', () => 
             makeDay('2026-11-16'),
           ],
           openingBalanceTry: '2038400.00',
+          roomCountInHouseAndOtbParity: true,
+          physicalKaleJoinCardTestPass: true,
+          gmp3TestReceiptPass: true,
+          logoKbsHeartbeatPass: true,
         };
         fs.writeFileSync(jsonPath, JSON.stringify(payload), 'utf8');
 
@@ -388,9 +392,13 @@ describe('Tools: ElektraWeb Cutover & Alpha Shadow-Replay CLI (EXEC-10)', () => 
         expect(missingRun.exitCode).toBe(2);
         expect(missingRun.summary['error']).toBe('MISSING_CUTOVER_INPUT_FILE');
 
-        const demoRun = runElektraCutoverCli(['--demo-fixtures']);
-        expect(demoRun.exitCode).toBe(0);
-        expect(demoRun.summary['inputSource']).toBe('DEMO_FIXTURES');
+        const fixturePath = path.resolve(
+          path.dirname(new URL(import.meta.url).pathname),
+          'fixtures/cutover-payload.json',
+        );
+        const fixtureRun = runElektraCutoverCli(['--input', fixturePath]);
+        expect(fixtureRun.exitCode).toBe(0);
+        expect(fixtureRun.summary['inputSource']).toBe(fixturePath);
 
         const okRun = runElektraCutoverCli([`--input=${jsonPath}`]);
         expect(okRun.exitCode).toBe(0);

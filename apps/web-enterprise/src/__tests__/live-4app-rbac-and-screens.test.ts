@@ -77,15 +77,21 @@ describe('Live 4-App Cluster: 192/192 ERP Screens, RBAC & Cross-App Ticket APIs'
     if (!(await allFourAppsUp())) {
       const __filename = fileURLToPath(import.meta.url);
       const repoRoot = path.resolve(path.dirname(__filename), '../../../..');
+      const childEnv: NodeJS.ProcessEnv = {
+        ...process.env,
+        DATABASE_URL: DB_URL,
+        PANOPTESH_ALLOW_INSECURE_DEV_TRANSPORT: 'true',
+        PANOPTES_PCI_VAULT_KEK:
+          process.env['PANOPTES_PCI_VAULT_KEK'] ||
+          crypto.randomBytes(32).toString('hex'),
+        PANOPTESH_SESSION_HMAC_SECRET:
+          process.env['PANOPTESH_SESSION_HMAC_SECRET'] ||
+          crypto.randomBytes(32).toString('hex'),
+      };
+      delete childEnv['VITEST'];
       spawnedCluster = spawn(process.execPath, [path.join(repoRoot, 'scripts/start-alpha-cluster.mjs')], {
         cwd: repoRoot,
-        env: {
-          ...process.env,
-          DATABASE_URL: DB_URL,
-          PANOPTESH_SESSION_HMAC_SECRET:
-            process.env['PANOPTESH_SESSION_HMAC_SECRET'] ||
-            crypto.randomBytes(32).toString('hex'),
-        },
+        env: childEnv,
         stdio: 'ignore',
       });
 

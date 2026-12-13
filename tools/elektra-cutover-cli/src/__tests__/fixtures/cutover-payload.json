@@ -1,0 +1,181 @@
+{
+  "crosswalk": {
+    "rooms": [
+      {
+        "roomId": "room-parent-204",
+        "roomNumber": "RES-B-204-P",
+        "categoryCode": "RES_2PLUS1_PARENT",
+        "buildingBlock": "BLOCK_B",
+        "isLockOffChild": false,
+        "doorLockHardwareAddr": "B-204",
+        "currentKeySeqCounter": 3
+      },
+      {
+        "roomId": "room-child-205",
+        "roomNumber": "RES-B-205-C",
+        "categoryCode": "RES_1PLUS1_CHILD",
+        "buildingBlock": "BLOCK_B",
+        "isLockOffChild": true,
+        "parentRoomId": "room-parent-204",
+        "connectingDoorAddr": "B-204-CONN-205",
+        "doorLockHardwareAddr": "B-205",
+        "currentKeySeqCounter": 1
+      }
+    ],
+    "contracts": [
+      {
+        "contractId": "contract-ets-001",
+        "agencyCode": "ETS_TUR",
+        "agencyName": "Etur Turizm A.S.",
+        "currency": "TRY",
+        "marketSegment": "DOMESTIC_B2B_FIT",
+        "contractedDailyRate": "4500.00",
+        "earlyBirdDiscountPct": 0.15,
+        "paymentTermsDays": 14,
+        "validFrom": "2026-01-01",
+        "validUntil": "2026-12-31"
+      }
+    ],
+    "timeshares": [
+      {
+        "deedContractId": "ts-deed-0842",
+        "ownerFullName": "Ahmet Yilmaz",
+        "ownerTcknOrVkn": "12345678902",
+        "unitNumber": "RES-B-402",
+        "annualPeriodNo": 14,
+        "contractDate": "2026-11-05",
+        "coolingOffLockedUntil": "2026-11-19T23:59:59Z",
+        "coolingOffStatus": "LOCKED",
+        "senetNotes": [
+          {
+            "senetNumber": "SNT-2026-0842-01",
+            "installmentNo": 1,
+            "dueDate": "2026-12-05",
+            "nominalAmount": "18500.00",
+            "protestStatus": "CLEAN"
+          }
+        ]
+      }
+    ],
+    "logoAccounts": [
+      {
+        "elektraAccountCode": "120.ETS",
+        "logoGlCode": "120.02.001",
+        "logoCariArpCode": "120.02.ETS001",
+        "accountDescription": "ETS Tur Cari Hesabi"
+      }
+    ]
+  },
+  "dailyComparisons": [
+    {
+      "businessDate": "2026-11-01",
+      "legacyRoomRevenue": "180000.00",
+      "panopteshRoomRevenue": "180000.00",
+      "legacyChildPricing": "12000.00",
+      "panopteshChildPricing": "12000.00",
+      "legacyKdv": "19200.00",
+      "panopteshKdv": "19200.00",
+      "legacyKv": "3840.00",
+      "panopteshKv": "3840.00",
+      "legacyLogoGlDebit": "215040.00",
+      "panopteshLogoGlDebit": "215040.00",
+      "legacyLogoGlCredit": "215040.00",
+      "panopteshLogoGlCredit": "215040.00"
+    },
+    {
+      "businessDate": "2026-11-02",
+      "legacyRoomRevenue": "180000.00",
+      "panopteshRoomRevenue": "180000.00",
+      "legacyChildPricing": "12000.00",
+      "panopteshChildPricing": "12000.00",
+      "legacyKdv": "19200.00",
+      "panopteshKdv": "19200.00",
+      "legacyKv": "3840.00",
+      "panopteshKv": "3840.00",
+      "legacyLogoGlDebit": "215040.00",
+      "panopteshLogoGlDebit": "215040.00",
+      "legacyLogoGlCredit": "215040.00",
+      "panopteshLogoGlCredit": "215040.00"
+    },
+    {
+      "businessDate": "2026-11-03",
+      "legacyRoomRevenue": "180000.00",
+      "panopteshRoomRevenue": "180000.00",
+      "legacyChildPricing": "12000.00",
+      "panopteshChildPricing": "12000.00",
+      "legacyKdv": "19200.00",
+      "panopteshKdv": "19200.00",
+      "legacyKv": "3840.00",
+      "panopteshKv": "3840.00",
+      "legacyLogoGlDebit": "215040.00",
+      "panopteshLogoGlDebit": "215040.00",
+      "legacyLogoGlCredit": "215040.00",
+      "panopteshLogoGlCredit": "215040.00"
+    },
+    {
+      "businessDate": "2026-11-04",
+      "legacyRoomRevenue": "180000.00",
+      "panopteshRoomRevenue": "180000.00",
+      "legacyChildPricing": "12000.00",
+      "panopteshChildPricing": "12000.00",
+      "legacyKdv": "19200.00",
+      "panopteshKdv": "19200.00",
+      "legacyKv": "3840.00",
+      "panopteshKv": "3840.00",
+      "legacyLogoGlDebit": "215040.00",
+      "panopteshLogoGlDebit": "215040.00",
+      "legacyLogoGlCredit": "215040.00",
+      "panopteshLogoGlCredit": "215040.00"
+    },
+    {
+      "businessDate": "2026-11-05",
+      "legacyRoomRevenue": "180000.00",
+      "panopteshRoomRevenue": "180000.00",
+      "legacyChildPricing": "12000.00",
+      "panopteshChildPricing": "12000.00",
+      "legacyKdv": "19200.00",
+      "panopteshKdv": "19200.00",
+      "legacyKv": "3840.00",
+      "panopteshKv": "3840.00",
+      "legacyLogoGlDebit": "215040.00",
+      "panopteshLogoGlDebit": "215040.00",
+      "legacyLogoGlCredit": "215040.00",
+      "panopteshLogoGlCredit": "215040.00"
+    },
+    {
+      "businessDate": "2026-11-06",
+      "legacyRoomRevenue": "180000.00",
+      "panopteshRoomRevenue": "180000.00",
+      "legacyChildPricing": "12000.00",
+      "panopteshChildPricing": "12000.00",
+      "legacyKdv": "19200.00",
+      "panopteshKdv": "19200.00",
+      "legacyKv": "3840.00",
+      "panopteshKv": "3840.00",
+      "legacyLogoGlDebit": "215040.00",
+      "panopteshLogoGlDebit": "215040.00",
+      "legacyLogoGlCredit": "215040.00",
+      "panopteshLogoGlCredit": "215040.00"
+    },
+    {
+      "businessDate": "2026-11-07",
+      "legacyRoomRevenue": "180000.00",
+      "panopteshRoomRevenue": "180000.00",
+      "legacyChildPricing": "12000.00",
+      "panopteshChildPricing": "12000.00",
+      "legacyKdv": "19200.00",
+      "panopteshKdv": "19200.00",
+      "legacyKv": "3840.00",
+      "panopteshKv": "3840.00",
+      "legacyLogoGlDebit": "215040.00",
+      "panopteshLogoGlDebit": "215040.00",
+      "legacyLogoGlCredit": "215040.00",
+      "panopteshLogoGlCredit": "215040.00"
+    }
+  ],
+  "openingBalanceTry": "1505280.00",
+  "roomCountInHouseAndOtbParity": true,
+  "physicalKaleJoinCardTestPass": true,
+  "gmp3TestReceiptPass": true,
+  "logoKbsHeartbeatPass": true
+}

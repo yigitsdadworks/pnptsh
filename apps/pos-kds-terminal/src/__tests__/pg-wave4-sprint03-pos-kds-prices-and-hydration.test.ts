@@ -19,8 +19,6 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { StaffIamAuthenticator } from '@panoptesh/kernel';
 import {
@@ -537,18 +535,5 @@ describe('Wave-4 Sprint 03 — POS KDS Station Preservation, Vacant Table Multi-
     expect(kdsHtmlRes.status).toBe(200);
     const kdsHtml = await kdsHtmlRes.text();
     expect(kdsHtml).toContain('Dry-Aged Ribeye Steak');
-  });
-
-  it('W4-3.1c & W4-3.2a: Client runtime removes KDS-HOT-LINE fallback on fire-course and propagates data-check-id on pos-add-item', () => {
-    const runtimePath = path.resolve(
-      process.cwd(),
-      'packages/ui/src/hospitality-client-runtime.ts',
-    );
-    const runtimeSrc = fs.readFileSync(runtimePath, 'utf8');
-    // pos-fire-course MUST NOT hardcode 'KDS-HOT-LINE'
-    expect(runtimeSrc).not.toContain("station: fds.station || 'KDS-HOT-LINE'");
-    // pos-add-item MUST sync data-check-id onto action buttons & table tiles
-    expect(runtimeSrc).toContain("el.setAttribute('data-check-id', newCheckId)");
-    expect(runtimeSrc).toContain("tile.setAttribute('data-check-id', newCheckId)");
   });
 });

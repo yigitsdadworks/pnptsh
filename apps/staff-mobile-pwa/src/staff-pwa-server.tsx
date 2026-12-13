@@ -1516,8 +1516,39 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
     (pgPersistenceEnabled && !options?.pgDriver ? new LivePostgresWriteThroughAdapter() : undefined);
   void _pgWriteThrough;
 
-  let pgHydratedOnce = false;
   let pgHydratePromise: Promise<void> | null = null;
+
+  function mapPgValetStatus(raw: string | null | undefined): StaffValetStatus | null {
+    switch (raw) {
+      case 'PARKED':
+        return 'PARKED';
+      case 'RETRIEVAL_REQUESTED':
+        return 'REQUESTED';
+      case 'RETRIEVING':
+        return 'RETRIEVING';
+      case 'DELIVERED':
+        return 'DELIVERED';
+      default:
+        return null;
+    }
+  }
+
+  function isStaffCmmsDefectCategory(v: unknown): v is StaffCmmsDefectCategory {
+    return (
+      v === 'HVAC_GEOTHERMAL' ||
+      v === 'PLUMBING_THERMAL' ||
+      v === 'KALE_LOCK_BATTERY' ||
+      v === 'FURNITURE_DEMIRBAS'
+    );
+  }
+
+  function isStaffCmmsSeverity(v: unknown): v is StaffCmmsSeverity {
+    return v === 'ROUTINE' || v === 'URGENT' || v === 'OOO_BLOCKING';
+  }
+
+  function isLiveCmmsWorkOrderStatus(v: unknown): v is LiveCmmsWorkOrder['status'] {
+    return v === 'DISPATCHED_TO_CMMS' || v === 'IN_PROGRESS' || v === 'VERIFIED_CLOSED';
+  }
 
   async function ensureStaffHydratedFromPostgres(): Promise<void> {
     if (!pgDriver) return;
@@ -1533,14 +1564,30 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         if (staffSnap) {
           (store as unknown as Record<string, unknown>)['livePgStaffSnapshot'] = staffSnap;
           if (staffSnap.valetVehicles.length > 0) {
-            store.valetTickets = staffSnap.valetVehicles.map((v) => ({
-              ticketId: v.valet_ticket_id,
-              plateNumber: v.license_plate,
-              guestName: `Bay ${v.parking_bay_code} · Hook #${v.key_safe_hook_no}`,
-              parkingZone: v.parking_bay_code,
-              status: (v.valet_status || 'PARKED') as 'PARKED' | 'RETRIEVAL_REQUESTED' | 'DELIVERED',
-              evChargingKwh: v.ev_kwh_delivered,
-            }));
+            const mappedValetTickets: LiveValetTicket[] = [];
+            let unmappedValetCount = 0;
+            for (const v of staffSnap.valetVehicles) {
+              const mappedStatus = mapPgValetStatus(v.valet_status);
+              if (!mappedStatus) {
+                unmappedValetCount += 1;
+                continue;
+              }
+              mappedValetTickets.push({
+                ticketId: v.valet_ticket_id,
+                plateNumber: v.license_plate,
+                guestName: `Bay ${v.parking_bay_code} · Hook #${v.key_safe_hook_no}`,
+                parkingZone: v.parking_bay_code,
+                status: mappedStatus,
+                evChargingKwh: v.ev_kwh_delivered,
+              });
+            }
+            if (unmappedValetCount > 0) {
+              console.warn('STAFF_VALET_STATUS_UNMAPPED', {
+                tenantId,
+                skippedCount: unmappedValetCount,
+              });
+            }
+            store.valetTickets = mappedValetTickets;
           }
         }
         if (hydratedTurnovers.length > 0) {
@@ -1560,20 +1607,41 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           }
         }
         if (workOrders.length > 0) {
-          store.cmmsWorkOrders = workOrders.map((w) => ({
-            workOrderId: w.wo_id,
-            unitId: w.unit_id || '',
-            roomNumber: w.unit_number ? `${w.block_name || ''} · ${w.unit_number}`.trim() : 'CAMPUS',
-            defectCategory: w.asset_qr_code || 'MAINTENANCE',
-            severity: w.hold_classification === 'OOO' ? 'OOO_BLOCKING' : w.wo_priority,
-            description: w.issue_description || w.asset_qr_code || 'Work order',
-            reportedByStaffId: 'POSTGRES_CMMS',
-            status: w.wo_status,
-            createdAtIso: w.completed_at || new Date().toISOString(),
-          }));
+          const mappedWorkOrders: LiveCmmsWorkOrder[] = [];
+          let unmappedCmmsCount = 0;
+          for (const w of workOrders) {
+            const candidateCategory = w.asset_qr_code;
+            const candidateSeverity = w.hold_classification === 'OOO' ? 'OOO_BLOCKING' : w.wo_priority;
+            const candidateStatus = w.wo_status;
+            if (
+              !isStaffCmmsDefectCategory(candidateCategory) ||
+              !isStaffCmmsSeverity(candidateSeverity) ||
+              !isLiveCmmsWorkOrderStatus(candidateStatus)
+            ) {
+              unmappedCmmsCount += 1;
+              continue;
+            }
+            mappedWorkOrders.push({
+              workOrderId: w.wo_id,
+              unitId: w.unit_id || '',
+              roomNumber: w.unit_number ? `${w.block_name || ''} · ${w.unit_number}`.trim() : 'CAMPUS',
+              defectCategory: candidateCategory,
+              severity: candidateSeverity,
+              description: w.issue_description || w.asset_qr_code || 'Work order',
+              reportedByStaffId: 'POSTGRES_CMMS',
+              status: candidateStatus,
+              createdAtIso: w.completed_at || new Date().toISOString(),
+            });
+          }
+          if (unmappedCmmsCount > 0) {
+            console.warn('STAFF_CMMS_CATEGORY_UNMAPPED', {
+              tenantId,
+              skippedCount: unmappedCmmsCount,
+            });
+          }
+          store.cmmsWorkOrders = mappedWorkOrders;
         }
         store.completedEffortCredits = canonical.completedEffortCredits;
-        pgHydratedOnce = true;
       })().finally(() => {
         pgHydratePromise = null;
       });
@@ -3609,7 +3677,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             const actorId = String(authRes.payload['actorId'] ?? '');
             const member = actorId ? getStaffDirectoryMember(actorId) : undefined;
             ssrActorDisplayName =
-              member?.fullName ||
+              member?.displayName ||
               (typeof authRes.payload['fullName'] === 'string' ? authRes.payload['fullName'] : '') ||
               actorId ||
               ssrActorDisplayName;

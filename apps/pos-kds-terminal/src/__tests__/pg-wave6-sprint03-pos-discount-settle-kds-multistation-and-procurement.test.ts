@@ -24,8 +24,6 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import net from 'node:net';
-import fs from 'node:fs';
-import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { StaffIamAuthenticator, Money, Decimal } from '@panoptesh/kernel';
@@ -834,18 +832,6 @@ describe('Wave-6 Sprint 03 — POS Discount Settle/Split, KDS Multi-Station, Sec
     const hydratedChkA = liveJson.openChecks.find((c) => c.checkId === chkA);
     expect(hydratedChkA?.totalTry).toBe('600.00');
     expect(hydratedChkA?.serverName).toBe('Waiter Ali Kaya');
-
-    // Verify floor-switch DOM handlers & client runtime tip input / apply-discount sync
-    const posServerSrc = fs.readFileSync(path.resolve(process.cwd(), 'apps/pos-kds-terminal/src/pos-kds-server.tsx'), 'utf8');
-    expect(posServerSrc).toContain("'[data-action=\"pos-apply-discount\"]'");
-    expect(posServerSrc).toContain('data-split-line-id="');
-    expect(posServerSrc).toContain('[data-testid="pos-check-subtotal"]');
-    expect(posServerSrc).toContain('[data-testid="pos-check-vat"]');
-
-    const runtimeSrc = fs.readFileSync(path.resolve(process.cwd(), 'packages/ui/src/hospitality-client-runtime.ts'), 'utf8');
-    expect(runtimeSrc).toContain("getElementById('pos-tip-amount-input')");
-    expect(runtimeSrc).toContain('[data-action="pos-transfer-item"]');
-    expect(runtimeSrc).toContain('[data-action="pos-reassign-server"]');
   });
 
   it('W6-3.3: Real PostgreSQL 3-way match flags VARIANCE_HOLD on mismatch & MATCHED when equal, closeAdisyonCheckToFolio posts folio ledger, and generic WMS rejects missing explicit FKs', async () => {

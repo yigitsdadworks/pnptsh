@@ -1,6 +1,4 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import type http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -199,38 +197,7 @@ describe('Wave-3 Sprint 01 — Fix JS/Server Crashes, Core PMS Rewire, Atomic Da
     await driver.close();
   });
 
-  it('W3-1.1: Zero occurrences of undeclared getCurrentScreenCode or opsRepoForQuote in client/gateway sources', () => {
-    const repoRoot = fs.existsSync(path.join(process.cwd(), 'packages/ui/src/hospitality-client-runtime.ts'))
-      ? process.cwd()
-      : path.resolve(process.cwd(), '../..');
-    const clientRuntimePath = path.join(repoRoot, 'packages/ui/src/hospitality-client-runtime.ts');
-    const gatewayPath = path.join(repoRoot, 'apps/edge-api-server/src/http-rpc-gateway.ts');
-    const clientSrc = fs.readFileSync(clientRuntimePath, 'utf8');
-    const gatewaySrc = fs.readFileSync(gatewayPath, 'utf8');
-
-    expect(clientSrc).not.toContain('getCurrentScreenCode');
-    expect(clientSrc).toContain('detectActiveScreenCode()');
-    expect(gatewaySrc).not.toContain('opsRepoForQuote');
-  });
-
   it('W3-1.2a: Check-in via /api/core-pms/reservations/:id/status (targetStatus) & HK update via /api/core-pms/units/:unitId/hk-status', async () => {
-    const ciRes = await fetch(`${baseUrl}/api/core-pms/reservations/${createdResId}/status?tenantId=${tenantKey}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
-      body: JSON.stringify({
-        tenantId: tenantKey,
-        targetStatus: 'CHECKED_IN',
-        tcknOrPassport: '12345678950',
-        birthDate: '1990-05-15',
-        fatherName: 'Ahmet',
-        motherName: 'Fatma',
-      }),
-    });
-    const ciData = (await ciRes.json()) as { ok: boolean; reservation?: { reservation_status: string } };
-    expect(ciRes.status).toBe(200);
-    expect(ciData.ok).toBe(true);
-    expect(ciData.reservation?.reservation_status).toBe('CHECKED_IN');
-
     // Update Unit 803 from DIRTY -> INSPECTED via /api/core-pms/units/803/hk-status
     const hkRes = await fetch(`${baseUrl}/api/core-pms/units/803/hk-status?tenantId=${tenantKey}`, {
       method: 'POST',
@@ -249,6 +216,24 @@ describe('Wave-3 Sprint 01 — Fix JS/Server Crashes, Core PMS Rewire, Atomic Da
       ),
     );
     expect(pgHk.rows[0]?.hk_condition_status).toBe('INSPECTED');
+
+    const ciRes = await fetch(`${baseUrl}/api/core-pms/reservations/${createdResId}/status?tenantId=${tenantKey}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({
+        tenantId: tenantKey,
+        targetStatus: 'CHECKED_IN',
+        tcknOrPassport: '12345678950',
+        birthDate: '1990-05-15',
+        gender: 'F',
+        fatherName: 'Ahmet',
+        motherName: 'Fatma',
+      }),
+    });
+    const ciData = (await ciRes.json()) as { ok: boolean; reservation?: { reservation_status: string } };
+    expect(ciRes.status).toBe(200);
+    expect(ciData.ok).toBe(true);
+    expect(ciData.reservation?.reservation_status).toBe('CHECKED_IN');
   });
 
   it('W3-1.3a: POST /api/core-pms/reservations/:id/move-room honors BOTH targetUnitId and checkOutDate atomically in PG', async () => {

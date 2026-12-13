@@ -4822,7 +4822,7 @@ export class EdgeHttpRpcGateway {
         const rateCalendarRepo = new RmsRateCalendarRepository(getSharedPostgresPoolDriver());
         const dbPricing = await rateCalendarRepo.resolveStayPricingFromDb(effectiveTenantId, {
           ratePlanCode,
-          categoryCode: roomCategory,
+          ...(roomCategory !== undefined ? { categoryCode: roomCategory } : {}),
           unitNumber: selectedUnitParam ?? recommendedUnitId,
           checkInDate,
           checkOutDate,
@@ -5606,7 +5606,7 @@ export class EdgeHttpRpcGateway {
             }).catch(() => {});
           }
           await opsRepoGrp.recordAuditEvent(effectiveTenantId, {
-            actorId: actor.actorId,
+            actorId: actor.id,
             departmentCode: 'SALES',
             screenCode: 'PMS-02',
             actionType: 'GROUP_ROOMING_IMPORTED',
@@ -5793,7 +5793,7 @@ export class EdgeHttpRpcGateway {
                 : {}),
             });
             await opsRepoMove.recordAuditEvent(effectiveTenantId, {
-              actorId: actor.actorId,
+              actorId: actor.id,
               departmentCode: 'FO',
               screenCode: 'PMS-01',
               actionType: 'TAPE_CHART_MOVE',
