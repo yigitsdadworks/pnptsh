@@ -227,6 +227,85 @@ const DEFAULT_SLA_BY_PRIORITY: Record<
   LOW: { frtMin: 120, l1Min: 480, l2Min: 960, l3Min: 1440, resolveMin: 1440 },
 };
 
+function resolveTenantLocalHour(nowMs: number, timeZone?: string | null): number {
+  const safeTz = (timeZone || 'Europe/Istanbul').trim() || 'Europe/Istanbul';
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: safeTz,
+      hour: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date(nowMs));
+    const parsed = Number.parseInt(parts.find((p) => p.type === 'hour')?.value ?? '', 10);
+    if (Number.isFinite(parsed)) {
+      return parsed === 24 ? 0 : parsed % 24;
+    }
+  } catch {
+    // Fall back to Europe/Istanbul when an unrecognized timezone string is stored
+  }
+  const istParts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Europe/Istanbul',
+    hour: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date(nowMs));
+  const istParsed = Number.parseInt(istParts.find((p) => p.type === 'hour')?.value ?? '0', 10);
+  return Number.isFinite(istParsed) ? (istParsed === 24 ? 0 : istParsed % 24) : new Date(nowMs).getUTCHours();
+}
+
+function isHourWithinWindow(hour: number, startHour: number, endHour: number): boolean {
+  if (startHour === endHour) return false;
+  if (startHour > endHour) {
+    return hour >= startHour || hour < endHour;
+  }
+  return hour >= startHour && hour < endHour;
+}
+
+interface AdminSlaToggleOverride {
+  frtMin?: number | undefined;
+  l1Min?: number | undefined;
+  l2Min?: number | undefined;
+  l3Min?: number | undefined;
+  resolveMin?: number | undefined;
+  nightStartHour?: number | undefined;
+  nightEndHour?: number | undefined;
+  nightDelegationEnabled?: boolean | undefined;
+}
+
+function parseAdminSlaPayload(
+  payload: Record<string, unknown> | null | undefined,
+  priorityCode: TicketPriorityCode,
+  categoryCode: string,
+  thresholdNumeric?: string | null,
+): AdminSlaToggleOverride {
+  const out: AdminSlaToggleOverride = {};
+  if (payload && typeof payload === 'object') {
+    const nested =
+      (payload[`${categoryCode}:${priorityCode}`] as Record<string, unknown> | undefined) ??
+      (payload[priorityCode] as Record<string, unknown> | undefined) ??
+      payload;
+    const numOrUndef = (v: unknown): number | undefined => {
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? n : undefined;
+    };
+    out.frtMin = numOrUndef(nested['frtMin'] ?? nested['frtTargetMinutes'] ?? nested['frt_target_minutes']);
+    out.l1Min = numOrUndef(nested['l1Min'] ?? nested['l1EscalateAfterMinutes'] ?? nested['l1_escalate_after_minutes']);
+    out.l2Min = numOrUndef(nested['l2Min'] ?? nested['l2EscalateAfterMinutes'] ?? nested['l2_escalate_after_minutes']);
+    out.l3Min = numOrUndef(nested['l3Min'] ?? nested['l3EscalateAfterMinutes'] ?? nested['l3_escalate_after_minutes']);
+    out.resolveMin = numOrUndef(nested['resolveMin'] ?? nested['resolutionTargetMinutes'] ?? nested['resolution_target_minutes']);
+    const ns = Number(nested['nightStartHour'] ?? nested['night_start_trt_hour']);
+    const ne = Number(nested['nightEndHour'] ?? nested['night_end_trt_hour']);
+    if (Number.isInteger(ns) && ns >= 0 && ns <= 23) out.nightStartHour = ns;
+    if (Number.isInteger(ne) && ne >= 0 && ne <= 23) out.nightEndHour = ne;
+    if (typeof nested['nightDelegationEnabled'] === 'boolean') {
+      out.nightDelegationEnabled = nested['nightDelegationEnabled'];
+    }
+  }
+  const thresh = Number(thresholdNumeric);
+  if (!out.resolveMin && Number.isFinite(thresh) && thresh > 0) {
+    out.resolveMin = thresh;
+  }
+  return out;
+}
+
 export const DEPARTMENT_DIRECTORY: Readonly<Record<number, string>> =
   OPERATIONAL_TICKET_DEPARTMENTS;
 
@@ -327,7 +406,7 @@ export class ServiceTicketRepository {
         }
       }
 
-      // Resolve tenant-configured SLA policy (or priority fallback)
+      // Resolve tenant-configured SLA policy (service_ticket_sla_policy + admin_policy_toggles)
       const polRes = await client.query<{
         sla_policy_id: string;
         frt_target_minutes: number;
@@ -343,10 +422,30 @@ export class ServiceTicketRepository {
           LIMIT 1`,
         [tenantUuid, input.categoryCode, priority],
       );
+      const toggleRes = await client.query<{
+        policy_code: string;
+        threshold_numeric: string | null;
+        action_payload_jsonb: Record<string, unknown>;
+      }>(
+        `SELECT policy_code, threshold_numeric::text, action_payload_jsonb
+           FROM public.admin_policy_toggles
+          WHERE tenant_id = $1::uuid
+            AND policy_code IN ('SERVICE_TICKET_SLA', $2)
+            AND enforcement_mode <> 'DISABLED'`,
+        [tenantUuid, `SLA_POLICY_${priority}`],
+      );
       const pol = polRes.rows[0];
+      const baseToggle = toggleRes.rows.find((r) => r.policy_code === 'SERVICE_TICKET_SLA');
+      const prioToggle = toggleRes.rows.find((r) => r.policy_code === `SLA_POLICY_${priority}`);
+      const toggleOverride = parseAdminSlaPayload(
+        prioToggle?.action_payload_jsonb ?? baseToggle?.action_payload_jsonb,
+        priority,
+        input.categoryCode,
+        prioToggle?.threshold_numeric ?? baseToggle?.threshold_numeric,
+      );
       const defaults = DEFAULT_SLA_BY_PRIORITY[priority];
-      const frtMinutes = pol?.frt_target_minutes ?? defaults.frtMin;
-      const resolveMinutes = pol?.resolution_target_minutes ?? defaults.resolveMin;
+      const frtMinutes = toggleOverride.frtMin ?? pol?.frt_target_minutes ?? defaults.frtMin;
+      const resolveMinutes = toggleOverride.resolveMin ?? pol?.resolution_target_minutes ?? defaults.resolveMin;
 
       const visibilityScope: TicketVisibilityScope =
         input.visibilityScope ??
@@ -984,49 +1083,123 @@ export class ServiceTicketRepository {
     };
 
     return this.runAsActor(sysActor, async (client) => {
-      const active = await client.query<ServiceTicketRow>(
-        `SELECT * FROM public.service_ticket
-          WHERE tenant_id = $1::uuid
-            AND ticket_status IN ('OPEN', 'ACKNOWLEDGED', 'IN_PROGRESS', 'TRANSFERRED', 'REOPENED')
-            AND sla_paused_at IS NULL
-          ORDER BY sla_due_at ASC
-          LIMIT 200`,
-        [tenantUuid],
-      );
+      const [active, campusRes, slaPolicyRes, slaToggleRes] = await Promise.all([
+        client.query<ServiceTicketRow>(
+          `SELECT * FROM public.service_ticket
+            WHERE tenant_id = $1::uuid
+              AND ticket_status IN ('OPEN', 'ACKNOWLEDGED', 'IN_PROGRESS', 'TRANSFERRED', 'REOPENED')
+              AND sla_paused_at IS NULL
+            ORDER BY sla_due_at ASC
+            LIMIT 200`,
+          [tenantUuid],
+        ),
+        client.query<{ timezone: string | null }>(
+          `SELECT timezone FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid LIMIT 1`,
+          [tenantUuid],
+        ),
+        client.query<{
+          category_code: string;
+          priority_code: TicketPriorityCode;
+          frt_target_minutes: number;
+          resolution_target_minutes: number;
+          l1_escalate_after_minutes: number;
+          l1_target_role_code: string;
+          l2_escalate_after_minutes: number;
+          l2_target_role_code: string;
+          l3_escalate_after_minutes: number;
+          l3_target_role_code: string;
+          night_delegation_enabled: boolean;
+          night_start_trt_hour: number;
+          night_end_trt_hour: number;
+        }>(
+          `SELECT category_code, priority_code, frt_target_minutes, resolution_target_minutes,
+                  l1_escalate_after_minutes, l1_target_role_code,
+                  l2_escalate_after_minutes, l2_target_role_code,
+                  l3_escalate_after_minutes, l3_target_role_code,
+                  night_delegation_enabled, night_start_trt_hour, night_end_trt_hour
+             FROM public.service_ticket_sla_policy
+            WHERE tenant_id = $1::uuid AND is_active = true`,
+          [tenantUuid],
+        ),
+        client.query<{
+          policy_code: string;
+          threshold_numeric: string | null;
+          action_payload_jsonb: Record<string, unknown>;
+        }>(
+          `SELECT policy_code, threshold_numeric::text, action_payload_jsonb
+             FROM public.admin_policy_toggles
+            WHERE tenant_id = $1::uuid
+              AND (policy_code = 'SERVICE_TICKET_SLA' OR policy_code LIKE 'SLA_POLICY_%')
+              AND enforcement_mode <> 'DISABLED'`,
+          [tenantUuid],
+        ),
+      ]);
+
+      const slaPolicyByKey = new Map<string, (typeof slaPolicyRes.rows)[number]>();
+      for (const row of slaPolicyRes.rows) {
+        slaPolicyByKey.set(`${row.category_code}:${row.priority_code}`, row);
+      }
+      const slaToggleByCode = new Map<string, (typeof slaToggleRes.rows)[number]>();
+      for (const row of slaToggleRes.rows) {
+        slaToggleByCode.set(row.policy_code, row);
+      }
+      const globalSlaToggle = slaToggleByCode.get('SERVICE_TICKET_SLA');
 
       let escalatedCount = 0;
       const nowMs = Date.now();
-      // TRT = UTC+3 for night delegation (23:00 - 07:00)
-      const trtHour = (new Date(nowMs).getUTCHours() + 3) % 24;
-      const isNightDelegation = trtHour >= 23 || trtHour < 7;
+      const tenantLocalHour = resolveTenantLocalHour(nowMs, campusRes.rows[0]?.timezone);
 
       for (const t of active.rows) {
         const elapsedMin = (nowMs - Date.parse(t.created_at)) / 60_000 - t.sla_paused_seconds / 60;
-        const ladder = DEFAULT_SLA_BY_PRIORITY[t.priority_code];
+        const defaultLadder = DEFAULT_SLA_BY_PRIORITY[t.priority_code];
+        const dbPolicy = slaPolicyByKey.get(`${t.category_code}:${t.priority_code}`);
+        const prioToggle = slaToggleByCode.get(`SLA_POLICY_${t.priority_code}`);
+        const override = parseAdminSlaPayload(
+          prioToggle?.action_payload_jsonb ?? globalSlaToggle?.action_payload_jsonb,
+          t.priority_code,
+          t.category_code,
+          prioToggle?.threshold_numeric ?? globalSlaToggle?.threshold_numeric,
+        );
+        const ladder = {
+          l1Min: override.l1Min ?? dbPolicy?.l1_escalate_after_minutes ?? defaultLadder.l1Min,
+          l2Min: override.l2Min ?? dbPolicy?.l2_escalate_after_minutes ?? defaultLadder.l2Min,
+          l3Min: override.l3Min ?? dbPolicy?.l3_escalate_after_minutes ?? defaultLadder.l3Min,
+        };
+        const nightEnabled = override.nightDelegationEnabled ?? dbPolicy?.night_delegation_enabled ?? true;
+        const nightStart = override.nightStartHour ?? dbPolicy?.night_start_trt_hour ?? 23;
+        const nightEnd = override.nightEndHour ?? dbPolicy?.night_end_trt_hour ?? 7;
+        const isNightDelegation = nightEnabled && isHourWithinWindow(tenantLocalHour, nightStart, nightEnd);
+
         const frtMissed = !t.first_responded_at && nowMs > Date.parse(t.frt_due_at);
         const slaMissed = nowMs > Date.parse(t.sla_due_at);
 
         let targetLevel = t.escalation_level;
         let breachKind: 'FRT_BREACH' | 'SLA_L1_WARNING' | 'SLA_L2_BREACH' | 'SLA_L3_CRITICAL' | null = null;
-        let notifyRole = 'DEPT_LEAD';
+        let notifyRole = dbPolicy?.l1_target_role_code ?? 'DEPT_LEAD';
 
         if (elapsedMin >= ladder.l3Min || (slaMissed && t.priority_code === 'CRITICAL_VIP')) {
           if (t.escalation_level < 3) {
             targetLevel = 3;
             breachKind = 'SLA_L3_CRITICAL';
-            notifyRole = isNightDelegation ? 'D05_NIGHT_MANAGER' : 'D01_GENERAL_MANAGER';
+            notifyRole = isNightDelegation
+              ? 'D05_NIGHT_MANAGER'
+              : (dbPolicy?.l3_target_role_code ?? 'D01_GENERAL_MANAGER');
           }
         } else if (elapsedMin >= ladder.l2Min) {
           if (t.escalation_level < 2) {
             targetLevel = 2;
             breachKind = 'SLA_L2_BREACH';
-            notifyRole = isNightDelegation ? 'D05_NIGHT_MANAGER' : 'D05_ASSISTANT_FOM_DUTY_MANAGER';
+            notifyRole = isNightDelegation
+              ? 'D05_NIGHT_MANAGER'
+              : (dbPolicy?.l2_target_role_code ?? 'D05_ASSISTANT_FOM_DUTY_MANAGER');
           }
         } else if (frtMissed || elapsedMin >= ladder.l1Min) {
           if (t.escalation_level < 1) {
             targetLevel = 1;
             breachKind = frtMissed ? 'FRT_BREACH' : 'SLA_L1_WARNING';
-            notifyRole = isNightDelegation ? 'D05_NIGHT_MANAGER' : 'DEPT_LEAD';
+            notifyRole = isNightDelegation
+              ? 'D05_NIGHT_MANAGER'
+              : (dbPolicy?.l1_target_role_code ?? 'DEPT_LEAD');
           }
         }
 

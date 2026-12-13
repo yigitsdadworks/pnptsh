@@ -28,6 +28,7 @@ import {
   globalAuditTrailLedger,
 } from '../routers/domain-routers.js';
 import { attachDomainRouterHandlers } from '../routers/domain-router-handlers.js';
+import { queryLiveLegionellaTelemetry } from './legionella-telemetry-query.js';
 import { getStatefulResortDatabase } from '../state/stateful-resort-database.js';
 import {
   getTenantLiveRouterState,
@@ -3215,22 +3216,23 @@ async function hydrateLivePostgresQueryResponseAsync(
 
   // 27. cmmsAndLegionella.getLegionellaTelemetry
   if (procedure === 'getLegionellaTelemetry') {
-    const data = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
-      const [water, wos] = await Promise.all([
-        c.query<{ basin_code: string; water_temp_celsius: string; ph_value: string; free_chlorine_ppm: string | null; tested_at: string }>(
-          `SELECT basin_code, water_temp_celsius::text, ph_value::text, free_chlorine_ppm::text, tested_at::text
-           FROM public.pool_thermal_water_quality_log WHERE tenant_id = $1::uuid ORDER BY tested_at DESC LIMIT 50`,
-          [tenantUuid],
-        ),
-        c.query<{ wo_id: string; wo_priority: string; wo_status: string; issue_description: string | null }>(
-          `SELECT wo_id::text, wo_priority, wo_status, issue_description
-           FROM public.cmms_engineering_work_order WHERE tenant_id = $1::uuid ORDER BY wo_id DESC LIMIT 50`,
-          [tenantUuid],
-        ),
-      ]);
-      return { waterQualityLogs: water.rows, openWorkOrders: wos.rows };
+    const data = await queryLiveLegionellaTelemetry(pgDriver, tenantUuid);
+    return wrap(data as unknown as Record<string, unknown>, {
+      telemetryStatus: data.status,
+      statutoryFiftyDegreeCompliance: data.statutoryFiftyDegreeCompliance,
+      legionellaRiskLevel: data.legionellaRiskLevel,
+      autoThermalFlushRequired: data.autoThermalFlushRequired,
+      alerts: data.alerts,
+      secondaryGeothermalSupplyTempC: data.secondaryGeothermalSupplyTempC,
+      secondaryGeothermalReturnTempC: data.secondaryGeothermalReturnTempC,
+      latestBasinCode: data.latestBasinCode,
+      latestBasinTempC: data.latestBasinTempC,
+      latestPhValue: data.latestPhValue,
+      latestFreeChlorinePpm: data.latestFreeChlorinePpm,
+      waterQualityLogs: data.waterQualityLogs,
+      legionellaLoopLogs: data.legionellaLoopLogs,
+      openWorkOrders: data.openWorkOrders,
     });
-    return wrap(data, data);
   }
 
   // 28. securityGateAnprMuster.getEmergencyMusterRoll

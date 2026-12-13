@@ -443,6 +443,7 @@ describe('Sprint 10 — Full Zero-Mock PostgreSQL 17.11 Day-1 Shift E2E Certific
     });
     const maidActor = { userId: maidUserId, roleCode: 'HK_ATTENDANT', privilegeTier: 10 };
     const supActor = { userId: supervisorUserId, roleCode: 'HK_SUPERVISOR', privilegeTier: 50 };
+    await hkRepo.advanceHkTaskStatus(tenantId, hkTask.hk_task_id, 'IN_PROGRESS', maidActor);
     await hkRepo.advanceHkTaskStatus(tenantId, hkTask.hk_task_id, 'CLEAN', maidActor);
     // Maid cannot self-promote to INSPECTED
     await expect(
@@ -454,6 +455,7 @@ describe('Sprint 10 — Full Zero-Mock PostgreSQL 17.11 Day-1 Shift E2E Certific
       'Bathroom mirror streak — re-clean required',
       supActor,
     );
+    await hkRepo.advanceHkTaskStatus(tenantId, hkTask.hk_task_id, 'IN_PROGRESS', maidActor);
     await hkRepo.advanceHkTaskStatus(tenantId, hkTask.hk_task_id, 'CLEAN', maidActor);
     await hkRepo.advanceHkTaskStatus(tenantId, hkTask.hk_task_id, 'INSPECTED', supActor);
 

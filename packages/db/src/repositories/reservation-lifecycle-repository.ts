@@ -727,9 +727,81 @@ export class ReservationLifecycleRepository {
     return ins.rows[0]!;
   }
 
-  public async listReservations(tenantId: string, limit = 150): Promise<ReservationLifecycleRow[]> {
+  public async listReservations(
+    tenantId: string,
+    limitOrOptions: number | {
+      readonly startDate?: string | undefined;
+      readonly endDate?: string | undefined;
+      readonly page?: number | undefined;
+      readonly pageSize?: number | undefined;
+      readonly limit?: number | undefined;
+    } = 150,
+  ): Promise<ReservationLifecycleRow[]> {
+    const opts = typeof limitOrOptions === 'number' ? { limit: limitOrOptions } : limitOrOptions;
+    const paged = await this.listReservationsPaginated(tenantId, opts);
+    return paged.rows;
+  }
+
+  public async listReservationsPaginated(
+    tenantId: string,
+    options?: {
+      readonly startDate?: string | undefined;
+      readonly endDate?: string | undefined;
+      readonly page?: number | undefined;
+      readonly pageSize?: number | undefined;
+      readonly limit?: number | undefined;
+    },
+  ): Promise<{
+    readonly rows: ReservationLifecycleRow[];
+    readonly totalCount: number;
+    readonly page: number;
+    readonly pageSize: number;
+    readonly totalPages: number;
+    readonly hasMore: boolean;
+    readonly startDate: string | null;
+    readonly endDate: string | null;
+  }> {
     const tenantUuid = normalizeTenantUuid(tenantId);
+    const isoRe = /^\d{4}-\d{2}-\d{2}$/;
+    const startDate =
+      options?.startDate && isoRe.test(options.startDate.trim()) ? options.startDate.trim() : null;
+    const endDate =
+      options?.endDate && isoRe.test(options.endDate.trim()) ? options.endDate.trim() : null;
+    const page = Math.max(1, Math.trunc(options?.page ?? 1));
+    const pageSize = Math.min(
+      Math.max(1, Math.trunc(options?.pageSize ?? options?.limit ?? 150)),
+      1000,
+    );
+    const offset = (page - 1) * pageSize;
+
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const params: unknown[] = [tenantUuid];
+      const whereParts: string[] = ['r.tenant_id = $1::uuid'];
+      if (startDate) {
+        params.push(startDate);
+        whereParts.push(`r.departure_date > $${params.length}::date`);
+      }
+      if (endDate) {
+        params.push(endDate);
+        whereParts.push(`r.arrival_date <= $${params.length}::date`);
+      }
+      const whereSql = whereParts.join(' AND ');
+      const countRes = await client.query<{ total_count: number }>(
+        `SELECT COUNT(*)::int AS total_count
+           FROM public.reservation_master r
+          WHERE ${whereSql}`,
+        params,
+      );
+      const totalCount = Number(countRes.rows[0]?.total_count ?? 0);
+
+      const queryParams = [...params, pageSize, offset];
+      const limitParam = `$${params.length + 1}`;
+      const offsetParam = `$${params.length + 2}`;
+      const orderSql =
+        startDate || endDate
+          ? 'r.arrival_date ASC, r.created_at DESC, r.reservation_id ASC'
+          : 'r.created_at DESC, r.reservation_id ASC';
+
       const res = await client.query<ReservationLifecycleRow>(
         `SELECT r.reservation_id,
                 r.tenant_id,
@@ -767,12 +839,23 @@ export class ReservationLifecycleRepository {
          LEFT JOIN public.campus_building_block b ON b.block_id = u.block_id
          LEFT JOIN public.unit_category c ON c.category_id = r.booked_category_id
          LEFT JOIN public.rms_rate_plan rp ON rp.rate_plan_id = r.rate_plan_id
-         WHERE r.tenant_id = $1::uuid
-         ORDER BY r.created_at DESC
-         LIMIT $2`,
-        [tenantUuid, Math.min(Math.max(1, limit), 300)],
+         WHERE ${whereSql}
+         ORDER BY ${orderSql}
+         LIMIT ${limitParam} OFFSET ${offsetParam}`,
+        queryParams,
       );
-      return res.rows;
+
+      const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+      return {
+        rows: res.rows,
+        totalCount,
+        page,
+        pageSize,
+        totalPages,
+        hasMore: page * pageSize < totalCount,
+        startDate,
+        endDate,
+      };
     });
   }
 

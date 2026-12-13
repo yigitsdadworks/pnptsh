@@ -913,10 +913,32 @@ export function buildActorContextFromSessionPayload(
       ? payload['tenantId'].trim()
       : directoryMember?.tenantId;
 
+  const staffUserUuid =
+    typeof payload['staffUserUuid'] === 'string' && STAFF_AUTH_UUID_REGEX.test(payload['staffUserUuid'].trim())
+      ? payload['staffUserUuid'].trim().toLowerCase()
+      : undefined;
+  const departmentNo =
+    typeof payload['departmentNo'] === 'number' && Number.isFinite(payload['departmentNo'])
+      ? Math.trunc(payload['departmentNo'])
+      : undefined;
+  const rawPriv = payload['privilegeTier'];
+  const privilegeTier =
+    rawPriv === 10 || rawPriv === 20 || rawPriv === 30 || rawPriv === 40 ? rawPriv : undefined;
+  const isDepartmentLead =
+    typeof payload['isDepartmentLead'] === 'boolean'
+      ? payload['isDepartmentLead']
+      : privilegeTier !== undefined
+        ? privilegeTier >= 20
+        : undefined;
+
   return {
     id: actorId,
     tenantUuid,
     ...(tenantId ? { tenantId } : {}),
+    ...(staffUserUuid ? { staffUserUuid } : {}),
+    ...(departmentNo !== undefined ? { departmentNo } : {}),
+    ...(privilegeTier !== undefined ? { privilegeTier } : {}),
+    ...(isDepartmentLead !== undefined ? { isDepartmentLead } : {}),
     roleCode,
     ...(resolvedRole ? { roleIndex: resolvedRole.roleIndex } : {}),
     isActive: sgkVerified,

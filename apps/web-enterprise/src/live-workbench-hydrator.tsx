@@ -43,7 +43,7 @@ import type {
   FolioInvoiceRow,
   OutboundMessageRow,
 } from '@panoptesh/db';
-import { getCachedLivePgSnapshot } from './live-pg-cache.js';
+import { getCachedLivePgSnapshot, type LivePgPaginationMeta } from './live-pg-cache.js';
 
 // Ensure JSX Fragment is utilized
 void Fragment;
@@ -113,8 +113,10 @@ export interface LiveScreenStateSnapshot {
   readonly dailyRates?: readonly DailyRateGridRow[];
   readonly guestProfiles?: readonly GuestProfile360Row[];
   readonly pgReservations?: readonly ReservationLifecycleRow[];
+  readonly reservationPagination?: LivePgPaginationMeta;
   readonly folioSummaries?: readonly FolioSummaryRow[];
   readonly folioEntries?: readonly CoreFolioLedgerEntryRow[];
+  readonly folioEntryPagination?: LivePgPaginationMeta;
   readonly nightAuditState?: { readonly currentBusinessDate: string; readonly runs: readonly CoreNightAuditRunRow[] };
   readonly nightAuditPreCheck?: NightAuditPreCheckReport | null;
   readonly managementFlash?: LiveManagementFlashReport | null;
@@ -124,6 +126,10 @@ export interface LiveScreenStateSnapshot {
   readonly auditEvents?: readonly AuditEventRow[];
   readonly folioInvoices?: readonly FolioInvoiceRow[];
   readonly outboundMessages?: readonly OutboundMessageRow[];
+  readonly tenantId?: string;
+  readonly viewUnits?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  readonly viewReservations?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  readonly snapshotError?: string | null;
   readonly stayOccupants?: readonly {
     readonly stay_id: string;
     readonly reservation_id: string;
@@ -1047,18 +1053,27 @@ export function queryLiveScreenStateSnapshot(
     actualMutationProc = defaultRpc.mutationProc;
   }
 
+  const pgSnapshot = getCachedLivePgSnapshot(actualTenantId);
   const synchronizer = getRouterStateSynchronizer(actualTenantId);
   const resortDb = getDefaultStatefulResortDb(actualTenantId);
 
-  // Compute live department summary
+  const immutableUnits = pgSnapshot?.viewUnits
+    ? Object.values(pgSnapshot.viewUnits)
+    : Array.from(synchronizer.state.units.values());
+  const immutableReservations = pgSnapshot?.viewReservations
+    ? Object.values(pgSnapshot.viewReservations)
+    : Array.from(synchronizer.state.liveReservations.values());
+
+  // Compute live department summary strictly from immutable PG snapshot views when present
   let vacantUnitsCount = 0;
   let occupiedUnitsCount = 0;
   let reservedUnitsCount = 0;
 
-  for (const unit of synchronizer.state.units.values()) {
-    if (unit.foOccupancyStatus === 'OCCUPIED') {
+  for (const unit of immutableUnits) {
+    const occ = String(unit['foOccupancyStatus'] ?? 'VACANT');
+    if (occ === 'OCCUPIED') {
       occupiedUnitsCount += 1;
-    } else if (unit.foOccupancyStatus === 'RESERVED') {
+    } else if (occ === 'RESERVED') {
       reservedUnitsCount += 1;
     } else {
       vacantUnitsCount += 1;
@@ -1069,15 +1084,17 @@ export function queryLiveScreenStateSnapshot(
     vacantUnitsCount,
     occupiedUnitsCount,
     reservedUnitsCount,
-    openReservationsCount: synchronizer.state.liveReservations.size,
-    activeStaysCount: synchronizer.state.checkedInStays.length,
-    openFoliosCount: synchronizer.state.liveFolios.size,
+    openReservationsCount: pgSnapshot
+      ? (pgSnapshot.reservationPagination?.totalCount ?? immutableReservations.length)
+      : synchronizer.state.liveReservations.size,
+    activeStaysCount: pgSnapshot ? pgSnapshot.stayOccupants.length : synchronizer.state.checkedInStays.length,
+    openFoliosCount: pgSnapshot ? pgSnapshot.folioSummaries.length : synchronizer.state.liveFolios.size,
     posChecksCount: synchronizer.state.livePosChecks.size,
     kdsTicketsCount: synchronizer.state.liveKdsTickets.size,
-    hkTasksCount: synchronizer.state.liveWorkBoard.length,
+    hkTasksCount: pgSnapshot ? pgSnapshot.hkTasks.length : synchronizer.state.liveWorkBoard.length,
     spaAppointmentsCount: synchronizer.state.liveBookedAppointments.length,
     senetNotesCount: synchronizer.state.liveSenetNotes.size,
-    outboxEventsCount: synchronizer.state.liveOutboxItems.length,
+    outboxEventsCount: pgSnapshot ? pgSnapshot.outboundMessages.length : synchronizer.state.liveOutboxItems.length,
   };
 
   // Synchronously execute query handler (or canonical report engine for RPT-01..RPT-32)
@@ -1085,18 +1102,30 @@ export function queryLiveScreenStateSnapshot(
   if (actualQueryProc === 'executeCanonicalReportView' && /^RPT-(0[1-9]|[12]\d|3[0-2])$/.test(resolvedScreenCode)) {
     try {
       let folioDebit = Money.zero('TRY');
-      for (const f of synchronizer.state.liveFolios.values()) {
-        for (const w of f.windows ?? []) {
-          const parsed = Number(String(w.balanceTry ?? '0').replace(/,/g, ''));
+      if (pgSnapshot) {
+        for (const f of pgSnapshot.folioSummaries) {
+          const parsed = Number(String(f.balance_try ?? '0').replace(/,/g, ''));
           if (Number.isFinite(parsed) && parsed > 0) {
             folioDebit = folioDebit.add(Money.from(parsed.toFixed(2), 'TRY'));
           }
         }
+      } else {
+        for (const f of synchronizer.state.liveFolios.values()) {
+          for (const w of f.windows ?? []) {
+            const parsed = Number(String(w.balanceTry ?? '0').replace(/,/g, ''));
+            if (Number.isFinite(parsed) && parsed > 0) {
+              folioDebit = folioDebit.add(Money.from(parsed.toFixed(2), 'TRY'));
+            }
+          }
+        }
       }
-      const totalRooms = Math.max(synchronizer.state.units.size, 1);
+      const totalRooms = Math.max(immutableUnits.length, 1);
       const reportExec = executeCanonicalReportView(resolvedScreenCode, {
         tenantId: actualTenantId,
-        businessDate: synchronizer.state.businessDate ?? new Date().toISOString().slice(0, 10),
+        businessDate:
+          pgSnapshot?.nightAuditState?.currentBusinessDate ??
+          synchronizer.state.businessDate ??
+          new Date().toISOString().slice(0, 10),
         liveState: {
           physicalRoomsCount: totalRooms,
           oooRoomsCount: 0,
@@ -1150,24 +1179,24 @@ export function queryLiveScreenStateSnapshot(
     }
   }
 
-  // Ensure key collections are present in liveRouterData for rich UI inspector rendering
+  // Ensure key collections are present in liveRouterData from immutable snapshot views
   if (!liveRouterData['units']) {
-    liveRouterData['units'] = Array.from(synchronizer.state.units.values());
+    liveRouterData['units'] = immutableUnits;
   }
   if (!liveRouterData['liveAllocations']) {
-    liveRouterData['liveAllocations'] = synchronizer.state.liveAllocations;
+    liveRouterData['liveAllocations'] = pgSnapshot ? [] : synchronizer.state.liveAllocations;
   }
   if (!liveRouterData['liveReservations']) {
-    liveRouterData['liveReservations'] = Array.from(synchronizer.state.liveReservations.values());
+    liveRouterData['liveReservations'] = immutableReservations;
   }
   if (!liveRouterData['checkedInStays']) {
-    liveRouterData['checkedInStays'] = synchronizer.state.checkedInStays;
+    liveRouterData['checkedInStays'] = pgSnapshot ? pgSnapshot.stayOccupants : synchronizer.state.checkedInStays;
   }
   if (!liveRouterData['liveFolios']) {
-    liveRouterData['liveFolios'] = Array.from(synchronizer.state.liveFolios.values());
+    liveRouterData['liveFolios'] = pgSnapshot ? pgSnapshot.folioSummaries : Array.from(synchronizer.state.liveFolios.values());
   }
   if (!liveRouterData['livePostedLineItems']) {
-    liveRouterData['livePostedLineItems'] = synchronizer.state.livePostedLineItems;
+    liveRouterData['livePostedLineItems'] = pgSnapshot ? pgSnapshot.folioEntries : synchronizer.state.livePostedLineItems;
   }
   if (!liveRouterData['livePosChecks']) {
     liveRouterData['livePosChecks'] = Array.from(synchronizer.state.livePosChecks.values());
@@ -1176,17 +1205,20 @@ export function queryLiveScreenStateSnapshot(
     liveRouterData['liveKdsTickets'] = Array.from(synchronizer.state.liveKdsTickets.values());
   }
   if (!liveRouterData['liveOutboxItems']) {
-    liveRouterData['liveOutboxItems'] = synchronizer.state.liveOutboxItems;
+    liveRouterData['liveOutboxItems'] = pgSnapshot ? pgSnapshot.outboundMessages : synchronizer.state.liveOutboxItems;
   }
   if (!liveRouterData['liveWorkBoard']) {
-    liveRouterData['liveWorkBoard'] = synchronizer.state.liveWorkBoard;
+    liveRouterData['liveWorkBoard'] = pgSnapshot ? pgSnapshot.hkTasks : synchronizer.state.liveWorkBoard;
   }
   if (!liveRouterData['liveQueueCards']) {
     liveRouterData['liveQueueCards'] = Array.from(synchronizer.state.liveQueueCards.values());
   }
 
-  const businessDate = synchronizer.state.businessDate ?? resortDb?.businessDate ?? new Date().toISOString().slice(0, 10);
-  const pgSnapshot = getCachedLivePgSnapshot(tenantId);
+  const businessDate =
+    pgSnapshot?.nightAuditState?.currentBusinessDate ??
+    synchronizer.state.businessDate ??
+    resortDb?.businessDate ??
+    new Date().toISOString().slice(0, 10);
   const liveUnitCodes = pgSnapshot?.facilityTopology?.units?.map((u) => u.unit_number) ?? [];
   const interactiveFormFields = getInteractiveFormFieldsForRouter(actualRouter, actualMutationProc, liveUnitCodes);
 
@@ -1200,6 +1232,7 @@ export function queryLiveScreenStateSnapshot(
     departmentSummary,
     liveRouterData,
     interactiveFormFields,
+    tenantId: actualTenantId,
     facilityTopology: pgSnapshot?.facilityTopology ?? null,
     propertyProfile: pgSnapshot?.propertyProfile ?? null,
     pgTables: pgSnapshot?.pgTables ?? {},
@@ -1208,8 +1241,10 @@ export function queryLiveScreenStateSnapshot(
     dailyRates: pgSnapshot?.dailyRates ?? [],
     guestProfiles: pgSnapshot?.guestProfiles ?? [],
     pgReservations: pgSnapshot?.pgReservations ?? [],
+    ...(pgSnapshot?.reservationPagination ? { reservationPagination: pgSnapshot.reservationPagination } : {}),
     folioSummaries: pgSnapshot?.folioSummaries ?? [],
     folioEntries: pgSnapshot?.folioEntries ?? [],
+    ...(pgSnapshot?.folioEntryPagination ? { folioEntryPagination: pgSnapshot.folioEntryPagination } : {}),
     nightAuditState: pgSnapshot?.nightAuditState ?? { currentBusinessDate: businessDate, runs: [] },
     nightAuditPreCheck: pgSnapshot?.nightAuditPreCheck ?? null,
     managementFlash: pgSnapshot?.managementFlash ?? null,
@@ -1219,6 +1254,9 @@ export function queryLiveScreenStateSnapshot(
     auditEvents: pgSnapshot?.auditEvents ?? [],
     folioInvoices: pgSnapshot?.folioInvoices ?? [],
     outboundMessages: pgSnapshot?.outboundMessages ?? [],
+    ...(pgSnapshot?.viewUnits ? { viewUnits: pgSnapshot.viewUnits } : {}),
+    ...(pgSnapshot?.viewReservations ? { viewReservations: pgSnapshot.viewReservations } : {}),
+    ...(pgSnapshot?.snapshotError !== undefined ? { snapshotError: pgSnapshot.snapshotError } : {}),
     stayOccupants: pgSnapshot?.stayOccupants ?? [],
   };
 }
@@ -1811,11 +1849,23 @@ export function renderLiveDomainRecordsTable(
     typeof screenCodeOrLiveState === 'string'
       ? (maybeSnapshot ?? queryLiveScreenStateSnapshot(screenCodeOrLiveState))
       : (screenCodeOrLiveState ?? maybeSnapshot ?? queryLiveScreenStateSnapshot('PMS-01'));
-  const synchronizer = getRouterStateSynchronizer('default-tenant');
+  const resolvedTenant = snapshot.tenantId ?? 'default-tenant';
+  const synchronizer = getRouterStateSynchronizer(resolvedTenant);
   const state = synchronizer.state;
 
-  const units = Array.from(state.units.values());
-  const reservations = Array.from(state.liveReservations.values());
+  const units = snapshot.viewUnits
+    ? Object.values(snapshot.viewUnits).map((u) => ({
+        unitId: String(u['unitId'] ?? ''),
+        unitNumber: String(u['unitNumber'] ?? ''),
+        foOccupancyStatus: String(u['foOccupancyStatus'] ?? 'VACANT'),
+        hkConditionStatus: String(u['hkConditionStatus'] ?? 'INSPECTED'),
+        role: String(u['role'] ?? 'STANDALONE_UNIT'),
+        categoryCode: String(u['categoryCode'] ?? ''),
+      }))
+    : Array.from(state.units.values());
+  const reservations = snapshot.viewReservations
+    ? Object.values(snapshot.viewReservations)
+    : Array.from(state.liveReservations.values());
   const folios = Array.from(state.liveFolios.values());
   const posChecks = Array.from(state.livePosChecks.values());
   const hkTasks = state.liveWorkBoard;

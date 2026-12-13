@@ -318,7 +318,7 @@ export async function ensureSisterAppBaselineTx(
     [u.skuUuid, u.tenantUuid],
   );
   const skuCheck = await client.query<{ sku_id: string }>(
-    `SELECT sku_id::text FROM public.wms_sku_master WHERE tenant_id = $1::uuid LIMIT 1`,
+    `SELECT sku_id::text FROM public.wms_sku_master WHERE tenant_id = $1::uuid AND sku_code = 'SKU-BEEF-01' LIMIT 1`,
     [u.tenantUuid],
   );
   const resolvedSkuUuid = skuCheck.rows[0]?.sku_id ?? u.skuUuid;

@@ -81,6 +81,8 @@ import {
   ServiceTicketRepository,
   TimeshareHoaRepository,
   TimeshareConflictError,
+  RealtimeOutboxRepository,
+  buildTenantScopedSseTopic,
   DYNAMIC_DOMAIN_TABLE_REGISTRY,
   DomainCrudError,
   ensureSisterAppBaselineTx,
@@ -236,6 +238,7 @@ import {
   getCorePmsOpsRepo,
   getExternalIntegrationHubRepo,
   getCachedLivePgSnapshot,
+  getLivePgCacheTelemetry,
 } from './live-pg-cache.js';
 import {
   LiveFolioBillingPanel,
@@ -778,6 +781,9 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
   });
 
   const activeVNode = resolveDedicatedScreenVNode(activeScreenId, activeSuite, actor, tenantId);
+  const snapshotTelemetry = getLivePgCacheTelemetry(tenantId);
+  const cachedPgSnap = getCachedLivePgSnapshot(tenantId);
+  const snapshotError = snapshotTelemetry.lastRefreshError ?? cachedPgSnap?.snapshotError ?? null;
   const screenRpc = resolveScreenToRpc(activeScreenId || 'PMS-01', 'MUTATION');
   let drawerRpc = screenRpc;
   if (isDrawerScreen && effectiveDrawerCode) {
@@ -936,6 +942,25 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
           </button>
         </div>
       </header>
+
+      {/* Snapshot Degradation Error Banner (surfaces PostgreSQL refresh failures instead of silent stale state) */}
+      {snapshotError && (
+        <div
+          id="snapshot-error-banner"
+          data-testid="snapshot-error-banner"
+          role="alert"
+          style="padding:8px 16px;background:#7f1d1d;color:#fee2e2;border-bottom:1px solid #ef4444;font-size:12.5px;display:flex;align-items:center;justify-content:space-between;gap:12px;"
+        >
+          <span>
+            <strong>Live PostgreSQL Snapshot Refresh Error:</strong> displaying last cached view — {snapshotError}
+          </span>
+          {snapshotTelemetry.lastRefreshErrorAtIso ? (
+            <span className="font-mono" style="font-size:11px;opacity:0.9;">
+              {snapshotTelemetry.lastRefreshErrorAtIso}
+            </span>
+          ) : null}
+        </div>
+      )}
 
       {/* Degraded WAN Banner ONLY when actually partitioned */}
       {isWanPartitioned && (
@@ -3587,9 +3612,9 @@ export function encodeTurkishWinAnsiPdfText(text: string): string {
 
 export function parseActiveSessionFromCookie(
   cookieHeader?: string,
-  sessionActors?: ReadonlyMap<string, ActorContext>,
+  _legacySessionActors?: ReadonlyMap<string, ActorContext>,
   fallbackActor: ActorContext = PORTAL_GUEST_READ_ONLY_ACTOR,
-  revokedSessionIds?: ReadonlySet<string>,
+  _legacyRevokedSessionIds?: ReadonlySet<string>,
   overrideHmacSecret?: string,
 ): {
   actor: ActorContext;
@@ -3598,6 +3623,8 @@ export function parseActiveSessionFromCookie(
   invalidOrRevokedSession?: boolean | undefined;
 } {
   void StaffIamAuthenticator;
+  void _legacySessionActors;
+  void _legacyRevokedSessionIds;
   const cookies: Record<string, string> = {};
   if (cookieHeader) {
     const parts = cookieHeader.split(';');
@@ -3619,41 +3646,25 @@ export function parseActiveSessionFromCookie(
   }
 
   const normalizedId = rawSessionToken.replace(/^panoptesh_session=/, '').trim();
-  if (revokedSessionIds?.has(normalizedId) || revokedSessionIds?.has(rawSessionToken)) {
-    return {
-      actor: PORTAL_GUEST_READ_ONLY_ACTOR,
-      sessionId: normalizedId,
-      sessionSignatureVerified: false,
-      invalidOrRevokedSession: true,
-    };
-  }
   const sigVerification = verifySignedSessionToken(normalizedId, overrideHmacSecret);
 
   if (sigVerification.valid && sigVerification.payload) {
     const payload = sigVerification.payload;
-    const cachedActor =
-      sessionActors?.get(normalizedId) ?? sessionActors?.get(rawSessionToken);
     const resolvedActorId = String(
-      payload['actorId'] ?? cachedActor?.id ?? PORTAL_GUEST_READ_ONLY_ACTOR.id,
+      payload['actorId'] ?? PORTAL_GUEST_READ_ONLY_ACTOR.id,
     );
     const dirMember = StaffIamAuthenticator.getStaffDirectoryMember(resolvedActorId);
     const builtActor = buildActorContextFromSessionPayload(payload, dirMember);
+    const payloadStaffUuid =
+      typeof payload['staffUserUuid'] === 'string' && payload['staffUserUuid'].trim()
+        ? payload['staffUserUuid'].trim().toLowerCase()
+        : builtActor.staffUserUuid;
     return {
       actor: {
         ...builtActor,
-        ...(cachedActor?.staffUserUuid ? { staffUserUuid: cachedActor.staffUserUuid } : {}),
-        allowedVknIds:
-          builtActor.allowedVknIds.length > 0
-            ? builtActor.allowedVknIds
-            : cachedActor?.allowedVknIds
-              ? [...cachedActor.allowedVknIds]
-              : [],
-        allowedOutletIds:
-          builtActor.allowedOutletIds && builtActor.allowedOutletIds.length > 0
-            ? builtActor.allowedOutletIds
-            : cachedActor?.allowedOutletIds
-              ? [...cachedActor.allowedOutletIds]
-              : [],
+        ...(payloadStaffUuid ? { staffUserUuid: payloadStaffUuid } : {}),
+        allowedVknIds: builtActor.allowedVknIds,
+        allowedOutletIds: builtActor.allowedOutletIds ?? [],
       },
       sessionId: normalizedId,
       sessionSignatureVerified: true,
@@ -3932,9 +3943,8 @@ export function createPanopteshPortalServer(
           }
         : undefined,
     );
-  const sessionActors = new Map<string, ActorContext>();
-  const revokedSessionIds = new Set<string>();
   const defaultActor = options.defaultActor ?? PORTAL_GUEST_READ_ONLY_ACTOR;
+  const realtimeOutboxRepo = new RealtimeOutboxRepository(getSharedPostgresPoolDriver());
   const resolvePortalHmacSecret = (): string | null => {
     const raw = gateway.sessionHmacSecret ?? process.env['PANOPTESH_SESSION_HMAC_SECRET'];
     return raw && raw.trim().length > 0 ? raw.trim() : null;
@@ -3953,9 +3963,51 @@ export function createPanopteshPortalServer(
   let unresolvedConflicts: ConflictRecord[] = [];
   let lastDowntimePack: EncryptedDowntimePack | null = null;
 
-  // Cross-App Real-Time Bridge Journal & Direct SSE Client Registry
+  // Cross-App Real-Time Bridge Journal & Direct Tenant-Scoped SSE Client Registry
   const crossAppEventJournal: CrossAppJournalEntry[] = [];
-  const sseClients = new Set<{ res: ServerResponse; topic: string }>();
+  const sseClients = new Set<{
+    res: ServerResponse;
+    topic: string;
+    rawTopic: string;
+    tenantUuid: string;
+  }>();
+  const activeStreamTimers = new Set<ReturnType<typeof setInterval>>();
+
+  function resolveSseTenantUuid(
+    explicitTenant?: string | null,
+    reqActor?: ActorContext | null,
+    headerVal?: unknown,
+    paramVal?: unknown,
+  ): string | null {
+    const candidates = [explicitTenant, paramVal, headerVal, reqActor?.tenantUuid, reqActor?.tenantId];
+    for (const c of candidates) {
+      if (typeof c === 'string' && c.trim() && c.trim() !== UNAUTHENTICATED_TENANT_UUID) {
+        return resolveTenantUuidFromIdentifier(c.trim());
+      }
+    }
+    return null;
+  }
+
+  function publishPortalTenantSse(
+    tenantIdOrUuid: string | null | undefined,
+    topic: string,
+    eventName: string,
+    payload: unknown,
+    customId?: string,
+    alsoAllTopic = true,
+  ): string {
+    if (!tenantIdOrUuid || tenantIdOrUuid === UNAUTHENTICATED_TENANT_UUID) {
+      throw new Error(`SSE_TENANT_REQUIRED: cannot publish '${eventName}' on '${topic}' without tenantUuid.`);
+    }
+    const tenantUuid = resolveTenantUuidFromIdentifier(tenantIdOrUuid);
+    const stableId =
+      customId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(customId.trim())
+        ? customId.trim().toLowerCase()
+        : crypto.randomUUID();
+    return gateway.publishTenantSseEvent(tenantUuid, topic, eventName, payload, stableId, {
+      alsoAllTopic,
+    });
+  }
 
   function ensureSynchronizerPropertyAliases(tenantId: string) {
     const synchronizer = getRouterStateSynchronizer(tenantId);
@@ -4986,13 +5038,21 @@ export function createPanopteshPortalServer(
       'folio-ledger',
     ];
     for (const t of standardTopics) {
-      gateway.sseHub.publish(t, 'CROSS_APP_MUTATION', crossAppSsePayload, incoming.eventId);
-      gateway.sseHub.publish(t, 'STATE_MUTATED', stateMutatedSsePayload);
+      publishPortalTenantSse(
+        eventTenantId,
+        t,
+        'CROSS_APP_MUTATION',
+        crossAppSsePayload,
+        t === 'god-view-telemetry' ? incoming.eventId : undefined,
+        false,
+      );
+      publishPortalTenantSse(eventTenantId, t, 'STATE_MUTATED', stateMutatedSsePayload, undefined, false);
     }
 
-    // Also deliver directly to any custom-topic SSE clients tracked in sseClients
+    // Deliver directly ONLY to custom-topic SSE clients matching BOTH eventTenantId and topic
+    const eventTenantUuid = resolveTenantUuidFromIdentifier(eventTenantId);
     for (const client of sseClients) {
-      if (!standardTopics.includes(client.topic)) {
+      if (client.tenantUuid === eventTenantUuid && !standardTopics.includes(client.rawTopic)) {
         try {
           client.res.write(
             gateway.sseHub.formatSseFrame({
@@ -5108,9 +5168,9 @@ export function createPanopteshPortalServer(
     const hmacSecret = resolvePortalHmacSecret();
     const cookieResult = parseActiveSessionFromCookie(
       req.headers.cookie,
-      sessionActors,
+      undefined,
       PORTAL_GUEST_READ_ONLY_ACTOR,
-      revokedSessionIds,
+      undefined,
       hmacSecret ?? undefined,
     );
     if (cookieResult.invalidOrRevokedSession) {
@@ -5143,9 +5203,9 @@ export function createPanopteshPortalServer(
       const bearerToken = authHeader.slice('Bearer '.length).trim();
       const bearerResult = parseActiveSessionFromCookie(
         `panoptesh_session=${bearerToken}`,
-        sessionActors,
+        undefined,
         PORTAL_GUEST_READ_ONLY_ACTOR,
-        revokedSessionIds,
+        undefined,
         hmacSecret ?? undefined,
       );
       if (bearerResult.invalidOrRevokedSession) {
@@ -5966,7 +6026,16 @@ export function createPanopteshPortalServer(
           res.end(JSON.stringify(proxyCtx.errorBody));
           return;
         }
+        const tenantUuid = resolvePortalSessionTenant(
+          res,
+          proxyCtx.reqActor,
+          req.headers['x-tenant-id'],
+          searchParams.get('tenantId'),
+        );
+        if (!tenantUuid) return;
+
         const topic = searchParams.get('topic') || 'god-view-telemetry';
+        const scopedTopic = buildTenantScopedSseTopic(tenantUuid, topic);
         const lastEventId =
           (req.headers['last-event-id'] as string | undefined) ??
           searchParams.get('lastEventId') ??
@@ -5976,19 +6045,41 @@ export function createPanopteshPortalServer(
           Boolean(req.headers.accept?.includes('application/json'));
 
         if (isSnapshot) {
-          let bufferedEvents = gateway.sseHub.getReplayBuffer(topic);
+          let bufferedEvents = [...gateway.sseHub.getReplayBufferForTenant(tenantUuid, topic)];
           if (lastEventId) {
             const foundIndex = bufferedEvents.findIndex((ev) => ev.id === lastEventId);
             if (foundIndex >= 0) {
               bufferedEvents = bufferedEvents.slice(foundIndex + 1);
             }
           }
+          if (process.env['DATABASE_URL']) {
+            const pgOutbox = await realtimeOutboxRepo
+              .pollEventsSince(tenantUuid, {
+                topic,
+                ...(lastEventId ? { lastEventId } : {}),
+                limit: 100,
+              })
+              .catch(() => ({ rows: [], latestSeqId: 0 }));
+            const seenIds = new Set(bufferedEvents.map((ev) => ev.id));
+            for (const row of pgOutbox.rows) {
+              if (!seenIds.has(row.event_id)) {
+                seenIds.add(row.event_id);
+                bufferedEvents.push({
+                  id: row.event_id,
+                  topic: row.topic,
+                  event: row.event_name,
+                  data: row.payload_jsonb,
+                  timestamp: row.created_at,
+                });
+              }
+            }
+          }
           res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ topic, bufferedEvents }));
+          res.end(JSON.stringify({ topic, scopedTopic, tenantUuid, bufferedEvents }));
           return;
         }
 
-        // Live SSE Streaming (Accept: text/event-stream)
+        // Live Tenant-Scoped SSE Streaming (Accept: text/event-stream)
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-cache, no-transform',
@@ -6000,26 +6091,44 @@ export function createPanopteshPortalServer(
         res.write(
           `event: welcome\ndata: ${JSON.stringify({
             topic,
+            scopedTopic,
+            tenantUuid,
             status: 'CONNECTED',
             timestamp: new Date().toISOString(),
           })}\n\n`,
         );
 
-        // If streaming and no lastEventId, replay buffered frames if stream or replay requested
+        const deliveredEventIds = new Set<string>();
+        const writeUniqueFrame = (id: string, event: string, data: unknown) => {
+          if (deliveredEventIds.has(id)) return;
+          deliveredEventIds.add(id);
+          if (deliveredEventIds.size > 1000) {
+            const oldest = deliveredEventIds.values().next().value;
+            if (oldest !== undefined) deliveredEventIds.delete(oldest);
+          }
+          res.write(gateway.sseHub.formatSseFrame({ id, event, data }));
+        };
+
         if (!lastEventId && (pathname.endsWith('/stream') || searchParams.get('replay') === 'true')) {
-          const buffered = gateway.sseHub.getReplayBuffer(topic);
+          const buffered = gateway.sseHub.getReplayBufferForTenant(tenantUuid, topic);
           for (const ev of buffered) {
-            res.write(gateway.sseHub.formatSseFrame({ id: ev.id, event: ev.event, data: ev.data }));
+            writeUniqueFrame(ev.id, ev.event, ev.data);
           }
         }
 
-        const clientEntry = { res, topic };
+        const clientEntry = { res, topic: scopedTopic, rawTopic: topic, tenantUuid };
         sseClients.add(clientEntry);
 
-        const unsubscribe = gateway.sseHub.subscribe(
+        const unsubscribe = gateway.sseHub.subscribeForTenant(
+          tenantUuid,
           topic,
           (frame: string) => {
             try {
+              const idMatch = /^id:\s*([^\r\n]+)/m.exec(frame);
+              if (idMatch?.[1]) {
+                if (deliveredEventIds.has(idMatch[1])) return;
+                deliveredEventIds.add(idMatch[1]);
+              }
               res.write(frame);
             } catch {
               sseClients.delete(clientEntry);
@@ -6029,9 +6138,63 @@ export function createPanopteshPortalServer(
           lastEventId,
         );
 
+        let outboxSeqWatermark = 0;
+        let outboxPollInFlight = false;
+        let streamClosed = false;
+        if (process.env['DATABASE_URL']) {
+          const initOutbox = await realtimeOutboxRepo
+            .pollEventsSince(tenantUuid, {
+              topic,
+              ...(lastEventId ? { lastEventId } : {}),
+              limit: 100,
+            })
+            .catch(() => ({ rows: [], latestSeqId: 0 }));
+          outboxSeqWatermark = initOutbox.latestSeqId;
+          if (lastEventId || pathname.endsWith('/stream') || searchParams.get('replay') === 'true') {
+            for (const row of initOutbox.rows) {
+              writeUniqueFrame(row.event_id, row.event_name, row.payload_jsonb);
+            }
+          }
+        }
+
+        const outboxPoller = process.env['DATABASE_URL']
+          ? setInterval(() => {
+              if (streamClosed || outboxPollInFlight) return;
+              outboxPollInFlight = true;
+              void realtimeOutboxRepo
+                .pollEventsSince(tenantUuid, {
+                  topic,
+                  afterSeqId: outboxSeqWatermark,
+                  limit: 50,
+                })
+                .then(({ rows, latestSeqId }) => {
+                  if (streamClosed) return;
+                  if (latestSeqId > outboxSeqWatermark) {
+                    outboxSeqWatermark = latestSeqId;
+                  }
+                  for (const row of rows) {
+                    writeUniqueFrame(row.event_id, row.event_name, row.payload_jsonb);
+                  }
+                })
+                .catch(() => {})
+                .finally(() => {
+                  outboxPollInFlight = false;
+                });
+            }, 200)
+          : null;
+        if (outboxPoller) {
+          outboxPoller.unref?.();
+          activeStreamTimers.add(outboxPoller);
+        }
+
         req.on('close', () => {
+          streamClosed = true;
           sseClients.delete(clientEntry);
           unsubscribe();
+          if (outboxPoller) {
+            clearInterval(outboxPoller);
+            activeStreamTimers.delete(outboxPoller);
+          }
         });
         return;
       }
@@ -6258,6 +6421,7 @@ export function createPanopteshPortalServer(
               actorId: pgStaffUser.username,
               tenantUuid: verifiedTenantUuid,
               tenantId: explicitTenantRaw || verifiedTenantUuid,
+              staffUserUuid: pgStaffUser.user_id,
               roleCode: roleMeta.roleCode,
               roleIndex: roleMeta.roleIndex,
               departmentNo: pgStaffUser.department_no,
@@ -6302,19 +6466,11 @@ export function createPanopteshPortalServer(
             }),
           ];
           if (existingSessionId && existingSessionId !== sessionId) {
-            const oldNormalized = existingSessionId.replace(/^panoptesh_session=/, '');
-            sessionActors.delete(existingSessionId);
-            sessionActors.delete(oldNormalized);
-            sessionActors.delete(`panoptesh_session=${oldNormalized}`);
-            revokedSessionIds.add(oldNormalized);
-            revokedSessionIds.add(existingSessionId);
             pgPersistOps.push(
               gateway.revokeSessionTokenAsync(existingSessionId, pgActiveActor.id, pgActiveActor.roleCode),
             );
           }
           await Promise.all(pgPersistOps);
-          sessionActors.set(sessionId, pgActiveActor);
-          sessionActors.set(cookieVal, pgActiveActor);
           const secureCookieAttr =
             process.env['NODE_ENV'] === 'production' || process.env['VERCEL'] === '1'
               ? '; Secure'
@@ -6489,22 +6645,14 @@ export function createPanopteshPortalServer(
           }),
         ];
         if (existingSessionId && existingSessionId !== sessionId) {
-          const oldNormalized = existingSessionId.replace(/^panoptesh_session=/, '');
-          sessionActors.delete(existingSessionId);
-          sessionActors.delete(oldNormalized);
-          sessionActors.delete(`panoptesh_session=${oldNormalized}`);
-          revokedSessionIds.add(oldNormalized);
-          revokedSessionIds.add(existingSessionId);
           sessionPersistOps.push(
             gateway.revokeSessionTokenAsync(existingSessionId, activeActor.id, activeActor.roleCode),
           );
         }
         await Promise.all(sessionPersistOps);
-        sessionActors.set(sessionId, activeActor);
-        sessionActors.set(signedTokenFull, activeActor);
         const elapsedMs = parseInt((performance.now() - startMs).toFixed(0), 10);
 
-        gateway.sseHub.publish('terminal-session-events', 'TERMINAL_BADGE_SWITCHED', {
+        publishPortalTenantSse(memberTenantUuid, 'terminal-session-events', 'TERMINAL_BADGE_SWITCHED', {
           actorId: activeActor.id,
           roleCode: activeActor.roleCode,
           badgeUid: badgeUid ?? verifiedMember.mifareBadgeUidHex ?? null,
@@ -6803,7 +6951,7 @@ export function createPanopteshPortalServer(
               rciSpacebankStatus: 'DEPOSITED_RCI',
               contractStatus: 'DEPOSITED_RCI',
             });
-            gateway.sseHub.publish('all', 'SUPERAPP_RCI_DEPOSIT', {
+            publishPortalTenantSse(rciTenantId, 'all', 'SUPERAPP_RCI_DEPOSIT', {
               deedId,
               ownerId,
               unitNumber,
@@ -6811,7 +6959,7 @@ export function createPanopteshPortalServer(
               periodDurationDays: rawDuration,
               rciSpacebankStatus: 'DEPOSITED_RCI',
               timestamp: new Date().toISOString(),
-            });
+            }, undefined, false);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(
               JSON.stringify({
@@ -6946,14 +7094,14 @@ export function createPanopteshPortalServer(
                 reviewedAtIso: rejResult.row.decided_at,
               });
             }
-            gateway.sseHub.publish('all', 'MAKER_CHECKER_REJECTED', {
+            publishPortalTenantSse(rejTenantId, 'all', 'MAKER_CHECKER_REJECTED', {
               proposalId,
               decision: 'REJECTED',
               status: 'REJECTED',
               reviewedBy: reviewerId,
               persistedToPostgres: true,
               timestamp: rejResult.row.decided_at,
-            });
+            }, undefined, false);
             await refreshLivePgSnapshot(rejTenantId, true, {
               dynamicTableKeys: ['maker_checker_approval_request'],
             });
@@ -7335,21 +7483,19 @@ export function createPanopteshPortalServer(
               }
               await refreshLivePgSnapshot(erpTenantId, true, { dynamicTableKeys: [targetTableKey] });
               const seqId = wsSeqCounter++;
-              const sseEventId = gateway.sseHub.publish('god-view-telemetry', 'SCREEN_ACTION_EXECUTED', {
-                ws_seq_id: seqId,
-                screenCode,
-                actionType,
-                tableKey: targetTableKey,
-                persistedToPostgres: true,
-                timestamp: new Date().toISOString(),
-              });
-              gateway.sseHub.publish('all', 'SCREEN_ACTION_EXECUTED', {
-                ws_seq_id: seqId,
-                screenCode,
-                tableKey: targetTableKey,
-                persistedToPostgres: true,
-                timestamp: new Date().toISOString(),
-              });
+              const sseEventId = publishPortalTenantSse(
+                erpTenantId,
+                'god-view-telemetry',
+                'SCREEN_ACTION_EXECUTED',
+                {
+                  ws_seq_id: seqId,
+                  screenCode,
+                  actionType,
+                  tableKey: targetTableKey,
+                  persistedToPostgres: true,
+                  timestamp: new Date().toISOString(),
+                },
+              );
               res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(
                 JSON.stringify({
@@ -7445,12 +7591,16 @@ export function createPanopteshPortalServer(
         });
 
         const seqId = wsSeqCounter++;
+        const actionTenantUuid = resolveSseTenantUuid(
+          null,
+          proxyCtx.reqActor,
+          req.headers['x-tenant-id'],
+          body?.['tenantId'] ?? searchParams.get('tenantId'),
+        );
 
-        // Cross-Screen SSE Workflow Bus Dispatcher
-        let sseEventId: string;
+        // Cross-Screen SSE Workflow Bus Dispatcher (strictly tenant-scoped)
+        let sseEventId = '';
         if (screenCode === 'FNB-01' || screenCode.startsWith('FNB-POS')) {
-          // When FNB-01 (or POS screen) settles a check -> publishes POS_CHECK_TO_KDS_AND_FOLIO
-          // on kds-station-events (for FNB-02) and folio-ledger (for PMS-05)
           const eventData = {
             ws_seq_id: seqId,
             screenCode,
@@ -7464,17 +7614,17 @@ export function createPanopteshPortalServer(
             timestamp: new Date().toISOString(),
             rpcResult: gwRes.body,
           };
-          sseEventId = gateway.sseHub.publish(
-            'kds-station-events',
-            'POS_CHECK_TO_KDS_AND_FOLIO',
-            eventData,
-          );
-          gateway.sseHub.publish('folio-ledger', 'POS_CHECK_TO_KDS_AND_FOLIO', eventData);
-          gateway.sseHub.publish('god-view-telemetry', 'POS_CHECK_TO_KDS_AND_FOLIO', eventData);
-          gateway.sseHub.publish('all', 'POS_CHECK_TO_KDS_AND_FOLIO', eventData);
+          if (actionTenantUuid) {
+            sseEventId = publishPortalTenantSse(
+              actionTenantUuid,
+              'kds-station-events',
+              'POS_CHECK_TO_KDS_AND_FOLIO',
+              eventData,
+            );
+            publishPortalTenantSse(actionTenantUuid, 'folio-ledger', 'POS_CHECK_TO_KDS_AND_FOLIO', eventData, undefined, false);
+            publishPortalTenantSse(actionTenantUuid, 'god-view-telemetry', 'POS_CHECK_TO_KDS_AND_FOLIO', eventData, undefined, false);
+          }
         } else if (screenCode === 'OPS-02' || screenCode === 'OPS-01' || screenCode.startsWith('OPS-HK') || screenCode.startsWith('OPS-')) {
-          // When OPS-02 (or HK screen) marks a room INSPECTED -> publishes HK_ROOM_INSPECTED_QUEUE_READY
-          // on pms-tape-chart (for PMS-01) and queue-room-kale-kilit (for PMS-07 early-arrival key activation)
           const eventData = {
             ws_seq_id: seqId,
             screenCode,
@@ -7487,16 +7637,17 @@ export function createPanopteshPortalServer(
             timestamp: new Date().toISOString(),
             rpcResult: gwRes.body,
           };
-          sseEventId = gateway.sseHub.publish(
-            'pms-tape-chart',
-            'HK_ROOM_INSPECTED_QUEUE_READY',
-            eventData,
-          );
-          gateway.sseHub.publish('queue-room-kale-kilit', 'HK_ROOM_INSPECTED_QUEUE_READY', eventData);
-          gateway.sseHub.publish('god-view-telemetry', 'HK_ROOM_INSPECTED_QUEUE_READY', eventData);
-          gateway.sseHub.publish('all', 'HK_ROOM_INSPECTED_QUEUE_READY', eventData);
+          if (actionTenantUuid) {
+            sseEventId = publishPortalTenantSse(
+              actionTenantUuid,
+              'pms-tape-chart',
+              'HK_ROOM_INSPECTED_QUEUE_READY',
+              eventData,
+            );
+            publishPortalTenantSse(actionTenantUuid, 'queue-room-kale-kilit', 'HK_ROOM_INSPECTED_QUEUE_READY', eventData, undefined, false);
+            publishPortalTenantSse(actionTenantUuid, 'god-view-telemetry', 'HK_ROOM_INSPECTED_QUEUE_READY', eventData, undefined, false);
+          }
         } else {
-          // For all other screens -> publishes SCREEN_ACTION_EXECUTED on god-view-telemetry and screen-${screenCode.toLowerCase()}
           const eventData = {
             ws_seq_id: seqId,
             screenCode,
@@ -7506,17 +7657,22 @@ export function createPanopteshPortalServer(
             timestamp: new Date().toISOString(),
             rpcResult: gwRes.body,
           };
-          sseEventId = gateway.sseHub.publish(
-            'god-view-telemetry',
-            'SCREEN_ACTION_EXECUTED',
-            eventData,
-          );
-          gateway.sseHub.publish(
-            `screen-${screenCode.toLowerCase()}`,
-            'SCREEN_ACTION_EXECUTED',
-            eventData,
-          );
-          gateway.sseHub.publish('all', 'SCREEN_ACTION_EXECUTED', eventData);
+          if (actionTenantUuid) {
+            sseEventId = publishPortalTenantSse(
+              actionTenantUuid,
+              'god-view-telemetry',
+              'SCREEN_ACTION_EXECUTED',
+              eventData,
+            );
+            publishPortalTenantSse(
+              actionTenantUuid,
+              `screen-${screenCode.toLowerCase()}`,
+              'SCREEN_ACTION_EXECUTED',
+              eventData,
+              undefined,
+              false,
+            );
+          }
         }
 
         const httpStatus = gwRes.status >= 400 ? gwRes.status : 200;
@@ -7586,15 +7742,22 @@ export function createPanopteshPortalServer(
 
         // Publish SSE mutation event if mutation (POST)
         if (req.method === 'POST') {
-          const seqId = wsSeqCounter++;
-          const trpcEventPayload = {
-            ws_seq_id: seqId,
-            path: trpcSubpath,
-            status: gwRes.status,
-            timestamp: new Date().toISOString(),
-          };
-          gateway.sseHub.publish('god-view-telemetry', 'TRPC_MUTATION_EXECUTED', trpcEventPayload);
-          gateway.sseHub.publish('all', 'TRPC_MUTATION_EXECUTED', trpcEventPayload);
+          const trpcTenantUuid = resolveSseTenantUuid(
+            null,
+            proxyCtx.reqActor,
+            req.headers['x-tenant-id'],
+            (body as Record<string, unknown> | undefined)?.['tenantId'] ?? searchParams.get('tenantId'),
+          );
+          if (trpcTenantUuid) {
+            const seqId = wsSeqCounter++;
+            const trpcEventPayload = {
+              ws_seq_id: seqId,
+              path: trpcSubpath,
+              status: gwRes.status,
+              timestamp: new Date().toISOString(),
+            };
+            publishPortalTenantSse(trpcTenantUuid, 'god-view-telemetry', 'TRPC_MUTATION_EXECUTED', trpcEventPayload);
+          }
         }
 
         res.writeHead(gwRes.status, {
@@ -7697,8 +7860,7 @@ export function createPanopteshPortalServer(
           syncRevision,
           timestamp: new Date().toISOString(),
         };
-        gateway.sseHub.publish('god-view-telemetry', 'WAN_PARTITION_STATE_CHANGED', ssePayload);
-        gateway.sseHub.publish('all', 'WAN_PARTITION_STATE_CHANGED', ssePayload);
+        publishPortalTenantSse(tenantId, 'god-view-telemetry', 'WAN_PARTITION_STATE_CHANGED', ssePayload);
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(
@@ -7957,8 +8119,7 @@ export function createPanopteshPortalServer(
           liveStateRevision: synchronizer.liveStateRevision,
           timestamp: new Date().toISOString(),
         };
-        gateway.sseHub.publish('god-view-telemetry', 'OFFLINE_QUEUE_SYNCHRONIZED', syncEventPayload);
-        gateway.sseHub.publish('all', 'OFFLINE_QUEUE_SYNCHRONIZED', syncEventPayload);
+        publishPortalTenantSse(tenantId, 'god-view-telemetry', 'OFFLINE_QUEUE_SYNCHRONIZED', syncEventPayload);
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(
@@ -8002,13 +8163,21 @@ export function createPanopteshPortalServer(
           simSubpath === 'run-24h-operational-day'
             ? 'SIMULATION_24H_CYCLE_COMPLETED'
             : 'DEMO_RESORT_SEEDED';
-        gateway.sseHub.publish('god-view-telemetry', eventType, {
-          ws_seq_id: seqId,
-          simulationRoute: simSubpath,
-          actorId: reqActor.id,
-          result: gwRes.body,
-          timestamp: new Date().toISOString(),
-        });
+        const simTenantUuid = resolveSseTenantUuid(
+          null,
+          reqActor,
+          req.headers['x-tenant-id'],
+          (body as Record<string, unknown> | undefined)?.['tenantId'] ?? searchParams.get('tenantId'),
+        );
+        if (simTenantUuid) {
+          publishPortalTenantSse(simTenantUuid, 'god-view-telemetry', eventType, {
+            ws_seq_id: seqId,
+            simulationRoute: simSubpath,
+            actorId: reqActor.id,
+            result: gwRes.body,
+            timestamp: new Date().toISOString(),
+          }, undefined, false);
+        }
 
         res.writeHead(gwRes.status, {
           'Content-Type': 'application/json; charset=utf-8',
@@ -8052,13 +8221,21 @@ export function createPanopteshPortalServer(
             : persistSubpath === 'restore-from-postgres'
               ? 'POSTGRES_STATE_RESTORED'
               : 'POSTGRES_PERSISTENCE_STATUS_CHECKED';
-        gateway.sseHub.publish('god-view-telemetry', eventType, {
-          ws_seq_id: seqId,
-          persistenceRoute: persistSubpath,
-          actorId: reqActor.id,
-          result: gwRes.body,
-          timestamp: new Date().toISOString(),
-        });
+        const persistTenantUuid = resolveSseTenantUuid(
+          null,
+          reqActor,
+          req.headers['x-tenant-id'],
+          (body as Record<string, unknown> | undefined)?.['tenantId'] ?? searchParams.get('tenantId'),
+        );
+        if (persistTenantUuid) {
+          publishPortalTenantSse(persistTenantUuid, 'god-view-telemetry', eventType, {
+            ws_seq_id: seqId,
+            persistenceRoute: persistSubpath,
+            actorId: reqActor.id,
+            result: gwRes.body,
+            timestamp: new Date().toISOString(),
+          }, undefined, false);
+        }
 
         res.writeHead(gwRes.status, {
           'Content-Type': 'application/json; charset=utf-8',
@@ -8134,36 +8311,58 @@ export function createPanopteshPortalServer(
           timestamp: new Date().toISOString(),
         };
 
+        const hwTenantUuid = resolveSseTenantUuid(
+          null,
+          reqActor,
+          req.headers['x-tenant-id'],
+          (body as Record<string, unknown> | undefined)?.['tenantId'] ?? searchParams.get('tenantId'),
+        );
         const targetTopics = [
           'god-view-telemetry',
           'all',
           'queue-room-kale-kilit',
           'folio-ledger',
         ];
-        for (const t of targetTopics) {
-          gateway.sseHub.publish(t, 'HARDWARE_OR_CUTOVER_EVENT', ssePayload, eventId);
-          gateway.sseHub.publish(t, 'STATE_MUTATED', stateMutatedPayload, `${eventId}_state`);
-        }
+        if (hwTenantUuid) {
+          for (const t of targetTopics) {
+            publishPortalTenantSse(
+              hwTenantUuid,
+              t,
+              'HARDWARE_OR_CUTOVER_EVENT',
+              ssePayload,
+              t === 'god-view-telemetry' ? eventId : undefined,
+              false,
+            );
+            publishPortalTenantSse(
+              hwTenantUuid,
+              t,
+              'STATE_MUTATED',
+              stateMutatedPayload,
+              t === 'god-view-telemetry' ? `${eventId}_state` : undefined,
+              false,
+            );
+          }
 
-        for (const client of sseClients) {
-          if (!targetTopics.includes(client.topic)) {
-            try {
-              client.res.write(
-                gateway.sseHub.formatSseFrame({
-                  id: eventId,
-                  event: 'HARDWARE_OR_CUTOVER_EVENT',
-                  data: ssePayload,
-                }),
-              );
-              client.res.write(
-                gateway.sseHub.formatSseFrame({
-                  id: `${eventId}_state`,
-                  event: 'STATE_MUTATED',
-                  data: stateMutatedPayload,
-                }),
-              );
-            } catch {
-              sseClients.delete(client);
+          for (const client of sseClients) {
+            if (client.tenantUuid === hwTenantUuid && !targetTopics.includes(client.rawTopic)) {
+              try {
+                client.res.write(
+                  gateway.sseHub.formatSseFrame({
+                    id: eventId,
+                    event: 'HARDWARE_OR_CUTOVER_EVENT',
+                    data: ssePayload,
+                  }),
+                );
+                client.res.write(
+                  gateway.sseHub.formatSseFrame({
+                    id: `${eventId}_state`,
+                    event: 'STATE_MUTATED',
+                    data: stateMutatedPayload,
+                  }),
+                );
+              } catch {
+                sseClients.delete(client);
+              }
             }
           }
         }
@@ -8233,8 +8432,15 @@ export function createPanopteshPortalServer(
           result: gwRes.body,
           timestamp: new Date().toISOString(),
         };
-        gateway.sseHub.publish('god-view-telemetry', 'OUTBOX_PENDING_DISPATCHED', ssePayload);
-        gateway.sseHub.publish('all', 'OUTBOX_PENDING_DISPATCHED', ssePayload);
+        const outboxTenantUuid = resolveSseTenantUuid(
+          null,
+          reqActor,
+          req.headers['x-tenant-id'],
+          (body as Record<string, unknown> | undefined)?.['tenantId'] ?? searchParams.get('tenantId'),
+        );
+        if (outboxTenantUuid) {
+          publishPortalTenantSse(outboxTenantUuid, 'god-view-telemetry', 'OUTBOX_PENDING_DISPATCHED', ssePayload);
+        }
 
         res.writeHead(gwRes.status, {
           'Content-Type': 'application/json; charset=utf-8',
@@ -9031,10 +9237,9 @@ export function createPanopteshPortalServer(
           result: gwRes.body,
           timestamp: new Date().toISOString(),
         };
-        gateway.sseHub.publish('god-view-telemetry', sseEventName, ssePayload);
-        gateway.sseHub.publish('pms-tape-chart', sseEventName, ssePayload);
-        gateway.sseHub.publish('folio-ledger', sseEventName, ssePayload);
-        gateway.sseHub.publish('all', sseEventName, ssePayload);
+        publishPortalTenantSse(tenantId, 'god-view-telemetry', sseEventName, ssePayload);
+        publishPortalTenantSse(tenantId, 'pms-tape-chart', sseEventName, ssePayload, undefined, false);
+        publishPortalTenantSse(tenantId, 'folio-ledger', sseEventName, ssePayload, undefined, false);
 
         res.writeHead(gwRes.status, {
           'Content-Type': 'application/json; charset=utf-8',
@@ -9539,7 +9744,7 @@ export function createPanopteshPortalServer(
           rciSpacebankStatus: 'DEPOSITED_RCI',
           contractStatus: 'DEPOSITED_RCI',
         });
-        gateway.sseHub.publish('all', 'SUPERAPP_RCI_DEPOSIT', {
+        publishPortalTenantSse(tenantId, 'all', 'SUPERAPP_RCI_DEPOSIT', {
           deedId,
           ownerId,
           unitNumber,
@@ -9547,7 +9752,7 @@ export function createPanopteshPortalServer(
           periodDurationDays: rawDuration,
           rciSpacebankStatus: 'DEPOSITED_RCI',
           timestamp: new Date().toISOString(),
-        });
+        }, undefined, false);
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(
           JSON.stringify({
@@ -12863,14 +13068,14 @@ export function createPanopteshPortalServer(
             }
             await refreshLivePgSnapshot(tenantId, true, { dynamicTableKeys: [tableKey] });
             const seqId = wsSeqCounter++;
-            gateway.sseHub.publish('all', 'STATE_MUTATED', {
+            publishPortalTenantSse(tenantId, 'all', 'STATE_MUTATED', {
               ws_seq_id: seqId,
               route: `/api/dynamic-domain/${tableKey}/${recordId}`,
               tableKey,
               rowId: recordId,
               actorId: proxyCtx.reqActor.id,
               timestamp: new Date().toISOString(),
-            });
+            }, undefined, false);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, tableKey, rowId: recordId, row: updated }));
             return;
@@ -13229,7 +13434,8 @@ export function createPanopteshPortalServer(
           }
           if (
             (subpath.startsWith('folio/') && subpath.endsWith('/statement')) ||
-            subpath === 'folio/printable-statement'
+            subpath === 'folio/printable-statement' ||
+            subpath === 'folio/entries'
           ) {
             return ['FO_RESERVATION_READ', 'FIN_AUDIT_VERIFY'];
           }
@@ -14427,15 +14633,46 @@ export function createPanopteshPortalServer(
               return;
             }
 
+            if (requestedStatus === 'OUT_OF_ORDER') {
+              const workOrder = await getCoreHkCmmsRepo().createWorkOrder(tenantId, {
+                unitId: hkResult.unitRow.unit_id,
+                woPriority: String(body['woPriority'] ?? 'HIGH'),
+                holdClassification: 'OOO',
+                issueDescription:
+                  body['reason']
+                    ? String(body['reason'])
+                    : body['issueDescription']
+                      ? String(body['issueDescription'])
+                      : 'Placed Out of Order via HK status endpoint',
+                oooStartDate: body['oooStartDate'] ? String(body['oooStartDate']) : body['ooo_start_date'] ? String(body['ooo_start_date']) : null,
+                oooEndDate: body['oooEndDate'] ? String(body['oooEndDate']) : body['ooo_end_date'] ? String(body['ooo_end_date']) : null,
+                forceOccupiedOverride:
+                  body['forceOccupiedOverride'] === true || body['forceOccupiedOverride'] === 'true',
+                overrideReason: body['overrideReason'] ? String(body['overrideReason']) : null,
+                actorUserId: proxyCtx.reqActor.id,
+              });
+              await refreshLivePgSnapshot(tenantId, true, 'hk-cmms');
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  unit: {
+                    ...hkResult.unitRow,
+                    hk_condition_status: 'OUT_OF_ORDER',
+                  },
+                  workOrder,
+                }),
+              );
+              return;
+            }
+
             const mappedUnitStatus = (
               requestedStatus === 'INSPECTED'
                 ? 'INSPECTED'
                 : requestedStatus === 'DIRTY' || requestedStatus === 'FAILED_RECLEAN'
                   ? 'DIRTY'
-                  : requestedStatus === 'OUT_OF_ORDER'
-                    ? 'OUT_OF_ORDER'
-                    : 'CLEAN'
-            ) as 'INSPECTED' | 'CLEAN' | 'DIRTY' | 'OUT_OF_ORDER';
+                  : 'CLEAN'
+            ) as 'INSPECTED' | 'CLEAN' | 'DIRTY';
             const updatedUnit = await resRepo.updateUnitHousekeepingStatus(
               tenantId,
               hkResult.unitRow.unit_id,
@@ -14599,9 +14836,30 @@ export function createPanopteshPortalServer(
             return;
           }
           if (req.method === 'GET' && subpath === 'reservations') {
-            const rows = await resRepo.listReservations(tenantId);
+            const startDate = searchParams.get('startDate')?.trim() || undefined;
+            const endDate = searchParams.get('endDate')?.trim() || undefined;
+            const rawPage = searchParams.get('page');
+            const rawPageSize = searchParams.get('pageSize') ?? searchParams.get('limit');
+            const page = rawPage ? Math.max(1, Number(rawPage) || 1) : 1;
+            const pageSize = rawPageSize ? Math.min(1000, Math.max(1, Number(rawPageSize) || 100)) : 200;
+            const paged = await resRepo.listReservationsPaginated(tenantId, {
+              ...(startDate ? { startDate } : {}),
+              ...(endDate ? { endDate } : {}),
+              page,
+              pageSize,
+            });
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: true, rows }));
+            res.end(
+              JSON.stringify({
+                ok: true,
+                rows: paged.rows,
+                totalCount: paged.totalCount,
+                page: paged.page,
+                pageSize: paged.pageSize,
+                totalPages: paged.totalPages,
+                hasMore: paged.hasMore,
+              }),
+            );
             return;
           }
           if (req.method === 'POST' && subpath === 'reservations') {
@@ -15029,8 +15287,35 @@ export function createPanopteshPortalServer(
             const unitId = String(body['unitId'] ?? body['unit_id'] ?? '');
             const hkStatus = String(body['hkConditionStatus'] ?? body['hk_condition_status'] ?? 'INSPECTED')
               .trim()
-              .toUpperCase() as 'INSPECTED' | 'CLEAN' | 'DIRTY' | 'OUT_OF_ORDER';
-            const unit = await resRepo.updateUnitHousekeepingStatus(tenantId, unitId, hkStatus);
+              .toUpperCase() as 'INSPECTED' | 'CLEAN' | 'DIRTY' | 'OUT_OF_ORDER' | 'OOO';
+            if (hkStatus === 'OUT_OF_ORDER' || hkStatus === 'OOO') {
+              const workOrder = await getCoreHkCmmsRepo().createWorkOrder(tenantId, {
+                unitId,
+                woPriority: String(body['woPriority'] ?? 'HIGH'),
+                holdClassification: 'OOO',
+                issueDescription:
+                  body['reason']
+                    ? String(body['reason'])
+                    : body['issueDescription']
+                      ? String(body['issueDescription'])
+                      : 'Placed Out of Order via HK unit-status endpoint',
+                oooStartDate: body['oooStartDate'] ? String(body['oooStartDate']) : body['ooo_start_date'] ? String(body['ooo_start_date']) : null,
+                oooEndDate: body['oooEndDate'] ? String(body['oooEndDate']) : body['ooo_end_date'] ? String(body['ooo_end_date']) : null,
+                forceOccupiedOverride:
+                  body['forceOccupiedOverride'] === true || body['forceOccupiedOverride'] === 'true',
+                overrideReason: body['overrideReason'] ? String(body['overrideReason']) : null,
+                actorUserId: proxyCtx.reqActor.id,
+              });
+              await refreshLivePgSnapshot(tenantId, true, 'hk-cmms');
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: true, workOrder, unit: { unit_id: unitId, hk_condition_status: 'OUT_OF_ORDER' } }));
+              return;
+            }
+            const unit = await resRepo.updateUnitHousekeepingStatus(
+              tenantId,
+              unitId,
+              hkStatus as 'INSPECTED' | 'CLEAN' | 'DIRTY',
+            );
             await refreshLivePgSnapshot(tenantId, true, 'hk-cmms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, unit }));
@@ -15848,6 +16133,38 @@ export function createPanopteshPortalServer(
             res.end(JSON.stringify({ ok: true, reservationId: resId, rules: savedRules }));
             return;
           }
+          if (req.method === 'GET' && subpath === 'folio/entries') {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const reservationId = searchParams.get('reservationId')?.trim() || undefined;
+            const folioWindowId = searchParams.get('folioWindowId')?.trim() || undefined;
+            const startDate = searchParams.get('startDate')?.trim() || undefined;
+            const endDate = searchParams.get('endDate')?.trim() || undefined;
+            const rawPage = searchParams.get('page');
+            const rawPageSize = searchParams.get('pageSize') ?? searchParams.get('limit');
+            const page = rawPage ? Math.max(1, Number(rawPage) || 1) : 1;
+            const pageSize = rawPageSize ? Math.min(1000, Math.max(1, Number(rawPageSize) || 120)) : 200;
+            const paged = await folioRepo.listFolioEntriesPaginated(tenantId, {
+              ...(reservationId ? { reservationId } : {}),
+              ...(folioWindowId ? { folioWindowId } : {}),
+              ...(startDate ? { startDate } : {}),
+              ...(endDate ? { endDate } : {}),
+              page,
+              pageSize,
+            });
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: true,
+                rows: paged.rows,
+                totalCount: paged.totalCount,
+                page: paged.page,
+                pageSize: paged.pageSize,
+                totalPages: paged.totalPages,
+                hasMore: paged.hasMore,
+              }),
+            );
+            return;
+          }
           if (req.method === 'GET' && subpath === 'folio/printable-statement') {
             const folioRepo = getCoreFolioNightAuditRepo();
             const docType = (searchParams.get('type') ?? '').trim().toUpperCase();
@@ -16133,7 +16450,12 @@ export function createPanopteshPortalServer(
               unitId: body['unitId'] ? String(body['unitId']) : null,
               assetQrCode: body['assetQrCode'] ? String(body['assetQrCode']) : null,
               woPriority: String(body['woPriority'] ?? 'HIGH'),
-              holdClassification: String(body['holdClassification'] ?? 'OOO').toUpperCase() as 'NONE' | 'OOS' | 'OOO',
+              holdClassification: String(body['holdClassification'] ?? 'OOO').toUpperCase() as
+                | 'NONE'
+                | 'OOS'
+                | 'OOO'
+                | 'OUT_OF_SERVICE'
+                | 'OUT_OF_ORDER',
               issueDescription: body['issueDescription'] ? String(body['issueDescription']) : null,
               assignedTechUserId: body['assignedTechUserId'] ? String(body['assignedTechUserId']) : null,
               forceOccupiedOverride:
@@ -16286,7 +16608,26 @@ export function createPanopteshPortalServer(
           searchParams.get('tenantId'),
         );
         if (!tenantParam) return;
-        await refreshLivePgSnapshot(tenantParam);
+        const ssrStartDate = searchParams.get('startDate')?.trim() || undefined;
+        const ssrEndDate = searchParams.get('endDate')?.trim() || undefined;
+        const ssrPage = searchParams.get('page') ? Math.max(1, Number(searchParams.get('page')) || 1) : undefined;
+        const ssrPageSize = searchParams.get('pageSize')
+          ? Math.min(1000, Math.max(1, Number(searchParams.get('pageSize')) || 500))
+          : undefined;
+        const hasWindowParams = Boolean(ssrStartDate || ssrEndDate || ssrPage || ssrPageSize);
+        await refreshLivePgSnapshot(
+          tenantParam,
+          false,
+          'full',
+          hasWindowParams
+            ? {
+                ...(ssrStartDate ? { startDate: ssrStartDate } : {}),
+                ...(ssrEndDate ? { endDate: ssrEndDate } : {}),
+                ...(ssrPage ? { page: ssrPage } : {}),
+                ...(ssrPageSize ? { pageSize: ssrPageSize } : {}),
+              }
+            : undefined,
+        );
         const effectiveWanPartition =
           isWanPartitioned ||
           searchParams.get('wanPartition') === 'true' ||
@@ -16344,13 +16685,7 @@ export function createPanopteshPortalServer(
   });
 
   Object.defineProperty(server, 'getActiveActor', {
-    value: () => {
-      let latest = defaultActor;
-      for (const actor of sessionActors.values()) {
-        latest = actor;
-      }
-      return latest;
-    },
+    value: () => defaultActor,
     writable: false,
     enumerable: true,
   });
@@ -16385,6 +16720,14 @@ export function createPanopteshPortalServer(
     slaWorkerInterval.unref?.();
     server.on('close', () => clearInterval(slaWorkerInterval));
   }
+
+  server.on('close', () => {
+    for (const t of activeStreamTimers) {
+      clearInterval(t);
+    }
+    activeStreamTimers.clear();
+    sseClients.clear();
+  });
 
   return server;
 }

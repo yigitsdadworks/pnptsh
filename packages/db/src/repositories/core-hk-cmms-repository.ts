@@ -95,12 +95,27 @@ export function isHkSupervisorActor(actor?: HkActorContext | null): boolean {
   return false;
 }
 
+export const VALID_HK_TASK_TRANSITIONS: Readonly<Record<string, ReadonlySet<string>>> = {
+  QUEUED: new Set(['IN_PROGRESS']),
+  DIRTY: new Set(['IN_PROGRESS']),
+  FAILED_RECLEAN: new Set(['IN_PROGRESS']),
+  IN_PROGRESS: new Set(['CLEAN_DONE']),
+  CLEANING_IN_PROGRESS: new Set(['CLEAN_DONE']),
+  CLEAN_STARTED: new Set(['CLEAN_DONE']),
+  CLEAN_DONE: new Set(['INSPECTED', 'FAILED_RECLEAN']),
+  CLEAN: new Set(['INSPECTED', 'FAILED_RECLEAN']),
+  CLEAN_UNINSPECTED: new Set(['INSPECTED', 'FAILED_RECLEAN']),
+  INSPECTED: new Set([]),
+};
+
 export interface HkCleaningTaskRow {
   readonly hk_task_id: string;
   readonly unit_id: string;
   readonly unit_number: string;
   readonly block_name: string;
   readonly business_date: string;
+  readonly assigned_attendant_id: string | null;
+  readonly queue_position_order: number;
   readonly task_type: string;
   readonly effort_credits: string;
   readonly task_status: string;
@@ -191,6 +206,8 @@ const HK_TASK_SELECT_SQL = `
          u.unit_number,
          b.block_name,
          TO_CHAR(t.business_date, 'YYYY-MM-DD') AS business_date,
+         t.assigned_attendant_id::text,
+         t.queue_position_order::int,
          t.task_type,
          t.effort_credits::text,
          t.task_status,
@@ -258,7 +275,7 @@ export class CoreHkAndCmmsRepository {
       const res = await client.query<HkCleaningTaskRow>(
         `${HK_TASK_SELECT_SQL}
          WHERE t.tenant_id = $1::uuid
-         ORDER BY t.queued_at DESC
+         ORDER BY t.business_date DESC, t.queue_position_order ASC, t.queued_at DESC
          LIMIT $2`,
         [tenantUuid, Math.min(Math.max(1, limit), 200)],
       );
@@ -282,7 +299,7 @@ export class CoreHkAndCmmsRepository {
     const credits = Math.max(0.25, Number(input.effortCredits ?? 1.0));
     const notesText = input.notes?.trim() || null;
     const discrepancy: HkDiscrepancyType = input.sleepSkipDiscrepancy ?? 'NONE';
-    const attendantUuid = normalizeOptionalUuid(input.assignedAttendantId);
+    let attendantUuid = normalizeOptionalUuid(input.assignedAttendantId);
 
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const bdRes = await client.query<{ bd: string }>(
@@ -290,6 +307,84 @@ export class CoreHkAndCmmsRepository {
         [tenantUuid],
       );
       const businessDate = bdRes.rows[0]?.bd ?? new Date().toISOString().slice(0, 10);
+
+      // Credit-based load balancing across active HK attendants when attendant is not explicitly specified
+      if (!attendantUuid) {
+        const balancedMaidRes = await client.query<{ user_id: string }>(
+          `SELECT u.user_id::text
+             FROM public.iam_staff_user u
+             LEFT JOIN public.hk_room_cleaning_task t
+               ON t.tenant_id = u.tenant_id
+              AND t.assigned_attendant_id = u.user_id
+              AND t.business_date = $2::date
+              AND t.task_status <> 'CANCELLED'
+            WHERE u.tenant_id = $1::uuid
+              AND u.is_active = true
+              AND u.department_no = 7
+              AND u.privilege_tier <= 20
+            GROUP BY u.user_id
+            ORDER BY COALESCE(SUM(t.effort_credits), 0) ASC, COUNT(t.hk_task_id) ASC, u.user_id ASC
+            LIMIT 1`,
+          [tenantUuid, businessDate],
+        );
+        attendantUuid = balancedMaidRes.rows[0]?.user_id ?? null;
+        if (!attendantUuid) {
+          const fallbackDeptMaid = await client.query<{ user_id: string }>(
+            `SELECT u.user_id::text
+               FROM public.iam_staff_user u
+               LEFT JOIN public.hk_room_cleaning_task t
+                 ON t.tenant_id = u.tenant_id
+                AND t.assigned_attendant_id = u.user_id
+                AND t.business_date = $2::date
+                AND t.task_status <> 'CANCELLED'
+              WHERE u.tenant_id = $1::uuid
+                AND u.is_active = true
+                AND u.department_no = 7
+              GROUP BY u.user_id
+              ORDER BY COALESCE(SUM(t.effort_credits), 0) ASC, COUNT(t.hk_task_id) ASC, u.user_id ASC
+              LIMIT 1`,
+            [tenantUuid, businessDate],
+          );
+          attendantUuid = fallbackDeptMaid.rows[0]?.user_id ?? null;
+        }
+      }
+
+      // Compute priority tier: 1=VIP arrival, 2=Due-In, 3=Stayover, 4=Vacant
+      const prioRes = await client.query<{ priority_tier: number }>(
+        `SELECT CASE
+                  WHEN EXISTS (
+                    SELECT 1
+                      FROM public.reservation_master rm
+                      JOIN public.golden_profile gp ON gp.profile_id = rm.primary_profile_id
+                     WHERE rm.tenant_id = u.tenant_id
+                       AND rm.assigned_unit_id = u.unit_id
+                       AND rm.reservation_status = 'CONFIRMED'
+                       AND rm.arrival_date <= $3::date
+                       AND UPPER(COALESCE(gp.vip_loyalty_tier, 'CLASSIC')) NOT IN ('', 'CLASSIC', 'STANDARD', 'NONE')
+                  ) THEN 1
+                  WHEN EXISTS (
+                    SELECT 1
+                      FROM public.reservation_master rm
+                     WHERE rm.tenant_id = u.tenant_id
+                       AND rm.assigned_unit_id = u.unit_id
+                       AND rm.reservation_status = 'CONFIRMED'
+                       AND (rm.arrival_date <= $3::date OR rm.is_queue_room_waiting = true)
+                  ) THEN 2
+                  WHEN u.fo_occupancy_status IN ('OCCUPIED', 'OCCUPIED_STAYOVER')
+                    OR EXISTS (
+                      SELECT 1
+                        FROM public.reservation_master rm
+                       WHERE rm.tenant_id = u.tenant_id
+                         AND rm.assigned_unit_id = u.unit_id
+                         AND rm.reservation_status = 'CHECKED_IN'
+                    ) THEN 3
+                  ELSE 4
+                END::int AS priority_tier
+           FROM public.physical_unit u
+          WHERE u.tenant_id = $1::uuid AND u.unit_id = $2::uuid`,
+        [tenantUuid, input.unitId, businessDate],
+      );
+      const initialTier = prioRes.rows[0]?.priority_tier ?? 4;
       const taskId = crypto.randomUUID();
 
       await client.query(
@@ -297,9 +392,74 @@ export class CoreHkAndCmmsRepository {
            hk_task_id, tenant_id, unit_id, business_date, assigned_attendant_id, task_type,
            effort_credits, queue_position_order, sleep_skip_discrepancy, task_status, notes
          ) VALUES (
-           $1::uuid, $2::uuid, $3::uuid, $4::date, $5::uuid, $6, $7, 1, $8, 'QUEUED', $9
+           $1::uuid, $2::uuid, $3::uuid, $4::date, $5::uuid, $6, $7, $8, $9, 'QUEUED', $10
          )`,
-        [taskId, tenantUuid, input.unitId, businessDate, attendantUuid, taskType, credits.toFixed(2), discrepancy, notesText],
+        [
+          taskId,
+          tenantUuid,
+          input.unitId,
+          businessDate,
+          attendantUuid,
+          taskType,
+          credits.toFixed(2),
+          initialTier,
+          discrepancy,
+          notesText,
+        ],
+      );
+
+      // Re-rank queue_position_order across open tasks on businessDate: VIP arrivals -> Due-In -> Stayover -> Vacant
+      await client.query(
+        `WITH ranked AS (
+           SELECT t.hk_task_id,
+                  LEAST(
+                    ROW_NUMBER() OVER (
+                      ORDER BY
+                        CASE
+                          WHEN EXISTS (
+                            SELECT 1
+                              FROM public.reservation_master rm
+                              JOIN public.golden_profile gp ON gp.profile_id = rm.primary_profile_id
+                             WHERE rm.tenant_id = t.tenant_id
+                               AND rm.assigned_unit_id = t.unit_id
+                               AND rm.reservation_status = 'CONFIRMED'
+                               AND rm.arrival_date <= $2::date
+                               AND UPPER(COALESCE(gp.vip_loyalty_tier, 'CLASSIC')) NOT IN ('', 'CLASSIC', 'STANDARD', 'NONE')
+                          ) THEN 1
+                          WHEN EXISTS (
+                            SELECT 1
+                              FROM public.reservation_master rm
+                             WHERE rm.tenant_id = t.tenant_id
+                               AND rm.assigned_unit_id = t.unit_id
+                               AND rm.reservation_status = 'CONFIRMED'
+                               AND (rm.arrival_date <= $2::date OR rm.is_queue_room_waiting = true)
+                          ) THEN 2
+                          WHEN u.fo_occupancy_status IN ('OCCUPIED', 'OCCUPIED_STAYOVER')
+                            OR EXISTS (
+                              SELECT 1
+                                FROM public.reservation_master rm
+                               WHERE rm.tenant_id = t.tenant_id
+                                 AND rm.assigned_unit_id = t.unit_id
+                                 AND rm.reservation_status = 'CHECKED_IN'
+                            ) THEN 3
+                          ELSE 4
+                        END ASC,
+                        t.queued_at ASC,
+                        t.hk_task_id ASC
+                    ),
+                    32767
+                  )::smallint AS computed_pos
+             FROM public.hk_room_cleaning_task t
+             INNER JOIN public.physical_unit u ON u.unit_id = t.unit_id AND u.tenant_id = t.tenant_id
+            WHERE t.tenant_id = $1::uuid
+              AND t.business_date = $2::date
+              AND t.task_status NOT IN ('INSPECTED', 'CANCELLED')
+         )
+         UPDATE public.hk_room_cleaning_task tgt
+            SET queue_position_order = ranked.computed_pos
+           FROM ranked
+          WHERE tgt.hk_task_id = ranked.hk_task_id`,
+        [tenantUuid, businessDate],
       );
 
       const res = await client.query<HkCleaningTaskRow>(
@@ -354,13 +514,21 @@ export class CoreHkAndCmmsRepository {
     const actorUserUuid = normalizeOptionalUuid(actor?.userId);
 
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
-      const existingRes = await client.query<{ unit_id: string }>(
-        `SELECT unit_id::text FROM public.hk_room_cleaning_task
-          WHERE tenant_id = $1::uuid AND hk_task_id = $2::uuid`,
+      const existingRes = await client.query<{
+        unit_id: string;
+        task_status: string;
+        hk_condition_status: string;
+      }>(
+        `SELECT t.unit_id::text, t.task_status, u.hk_condition_status
+           FROM public.hk_room_cleaning_task t
+           INNER JOIN public.physical_unit u ON u.unit_id = t.unit_id AND u.tenant_id = t.tenant_id
+          WHERE t.tenant_id = $1::uuid AND t.hk_task_id = $2::uuid
+          FOR UPDATE OF t, u`,
         [tenantUuid, hkTaskId],
       );
-      const unitId = existingRes.rows[0]?.unit_id;
-      if (!unitId) throw new Error(`HK_TASK_NOT_FOUND: ${hkTaskId}`);
+      const existingRow = existingRes.rows[0];
+      if (!existingRow) throw new Error(`HK_TASK_NOT_FOUND: ${hkTaskId}`);
+      const unitId = existingRow.unit_id;
 
       // CMMS <-> HK OOO Interlock when promoting to INSPECTED
       if (mappedTaskStatus === 'INSPECTED') {
@@ -383,6 +551,24 @@ export class CoreHkAndCmmsRepository {
             blockingWo.wo_id,
           );
         }
+      }
+
+      // Explicit HK State Machine check under FOR UPDATE lock
+      const currentTaskStatus = existingRow.task_status.trim().toUpperCase();
+      const allowedNext = VALID_HK_TASK_TRANSITIONS[currentTaskStatus] ?? new Set<string>();
+      if (!allowedNext.has(mappedTaskStatus)) {
+        throw new HkInterlockError(
+          'INVALID_HK_STATE_TRANSITION',
+          `INVALID_HK_STATE_TRANSITION: Cannot transition HK task ${hkTaskId} from ${currentTaskStatus} (unit: ${existingRow.hk_condition_status}) directly to ${mappedTaskStatus}. Allowed flow: DIRTY/QUEUED -> IN_PROGRESS -> CLEAN -> INSPECTED.`,
+          409,
+        );
+      }
+      if (existingRow.hk_condition_status === 'OUT_OF_ORDER' && mappedTaskStatus === 'INSPECTED') {
+        throw new HkInterlockError(
+          'INVALID_HK_STATE_TRANSITION',
+          `INVALID_HK_STATE_TRANSITION: Cannot mark OUT_OF_ORDER unit INSPECTED directly; release via CMMS first.`,
+          409,
+        );
       }
 
       await client.query(
@@ -465,6 +651,24 @@ export class CoreHkAndCmmsRepository {
 
       if (!resolvedTaskId) {
         throw new Error('HK_TASK_NOT_FOUND');
+      }
+
+      const curTaskRes = await client.query<{ unit_id: string; task_status: string }>(
+        `SELECT unit_id::text, task_status
+           FROM public.hk_room_cleaning_task
+          WHERE tenant_id = $1::uuid AND hk_task_id = $2::uuid
+          FOR UPDATE`,
+        [tenantUuid, resolvedTaskId],
+      );
+      const curTask = curTaskRes.rows[0];
+      if (!curTask) throw new Error(`HK_TASK_NOT_FOUND: ${resolvedTaskId}`);
+      const curUpper = curTask.task_status.trim().toUpperCase();
+      if (!(VALID_HK_TASK_TRANSITIONS[curUpper]?.has('FAILED_RECLEAN'))) {
+        throw new HkInterlockError(
+          'INVALID_HK_STATE_TRANSITION',
+          `INVALID_HK_STATE_TRANSITION: Cannot fail inspection from ${curUpper}; room must be CLEAN_DONE / CLEAN_UNINSPECTED first.`,
+          409,
+        );
       }
 
       const upd = await client.query<{ unit_id: string }>(
@@ -842,8 +1046,8 @@ export class CoreHkAndCmmsRepository {
       readonly unitId?: string | null;
       readonly assetQrCode?: string | null;
       readonly woPriority?: string;
-      readonly holdClassification?: 'NONE' | 'OOS' | 'OOO';
-      readonly workOrderType?: 'NONE' | 'OOS' | 'OOO' | string;
+      readonly holdClassification?: 'NONE' | 'OOS' | 'OOO' | 'OUT_OF_SERVICE' | 'OUT_OF_ORDER';
+      readonly workOrderType?: 'NONE' | 'OOS' | 'OOO' | 'OUT_OF_SERVICE' | 'OUT_OF_ORDER' | string;
       readonly severity?: 'ROUTINE' | 'URGENT' | 'OOO_BLOCKING' | string;
       readonly issueDescription?: string | null;
       readonly assignedTechUserId?: string | null;
@@ -857,14 +1061,28 @@ export class CoreHkAndCmmsRepository {
     const tenantUuid = normalizeTenantUuid(tenantId);
     const priority = (input.woPriority || 'HIGH').trim().toUpperCase().slice(0, 16);
     const rawWorkOrderType = input.workOrderType?.trim().toUpperCase() || '';
+    const rawHoldInput = input.holdClassification?.trim().toUpperCase() || '';
     const rawSeverity = input.severity?.trim().toUpperCase() || '';
-    const isExplicitOoo = rawWorkOrderType === 'OOO' || rawSeverity === 'OOO_BLOCKING';
+    const isExplicitOoo =
+      rawWorkOrderType === 'OOO' ||
+      rawWorkOrderType === 'OUT_OF_ORDER' ||
+      rawHoldInput === 'OOO' ||
+      rawHoldInput === 'OUT_OF_ORDER' ||
+      rawSeverity === 'OOO_BLOCKING';
+    const isExplicitOos =
+      !isExplicitOoo &&
+      (rawWorkOrderType === 'OOS' ||
+        rawWorkOrderType === 'OUT_OF_SERVICE' ||
+        rawHoldInput === 'OOS' ||
+        rawHoldInput === 'OUT_OF_SERVICE' ||
+        rawSeverity === 'OOS');
     const hold = isExplicitOoo
       ? 'OOO'
-      : (input.holdClassification || (rawWorkOrderType === 'OOS' ? 'OOS' : 'OOO'))
-          .trim()
-          .toUpperCase()
-          .slice(0, 16);
+      : isExplicitOos
+        ? 'OOS'
+        : rawHoldInput === 'NONE' || rawWorkOrderType === 'NONE'
+          ? 'NONE'
+          : 'OOO';
     const issueDesc = input.issueDescription?.trim() || null;
     const assignedTechUuid = normalizeOptionalUuid(input.assignedTechUserId);
     const woId = crypto.randomUUID();

@@ -3325,7 +3325,8 @@ export class DynamicDomainTableRepository {
     return res.cancelled;
   }
 
-  private static readonly schemaInvalidTableKeys = new Set<string>();
+  public static readonly SCHEMA_INVALID_TABLE_TTL_MS = 60_000;
+  private static readonly schemaInvalidTableKeys = new Map<string, number>();
   private existingPublicTablesCache: Set<string> | null = null;
   private lastSnapshotMetrics: {
     readonly requestedKeyCount: number;
@@ -3336,8 +3337,22 @@ export class DynamicDomainTableRepository {
     readonly perTableQueriesExecuted: number;
   } | null = null;
 
-  public static getSchemaInvalidTableKeys(): ReadonlySet<string> {
-    return DynamicDomainTableRepository.schemaInvalidTableKeys;
+  private static pruneExpiredSchemaInvalidTableKeys(nowMs = Date.now()): void {
+    for (const [key, markedAtMs] of DynamicDomainTableRepository.schemaInvalidTableKeys.entries()) {
+      if (nowMs - markedAtMs >= DynamicDomainTableRepository.SCHEMA_INVALID_TABLE_TTL_MS) {
+        DynamicDomainTableRepository.schemaInvalidTableKeys.delete(key);
+      }
+    }
+  }
+
+  public static getSchemaInvalidTableKeys(nowMs = Date.now()): ReadonlySet<string> {
+    DynamicDomainTableRepository.pruneExpiredSchemaInvalidTableKeys(nowMs);
+    return new Set(DynamicDomainTableRepository.schemaInvalidTableKeys.keys());
+  }
+
+  public static getSchemaInvalidTableEntries(nowMs = Date.now()): ReadonlyMap<string, number> {
+    DynamicDomainTableRepository.pruneExpiredSchemaInvalidTableKeys(nowMs);
+    return new Map(DynamicDomainTableRepository.schemaInvalidTableKeys);
   }
 
   public static clearSchemaInvalidTableKeys(): void {
@@ -3356,29 +3371,20 @@ export class DynamicDomainTableRepository {
   }
 
   /**
-   * Single-round-trip lightweight PostgreSQL revision fingerprint for cross-lambda cache freshness.
-   * Covers core PMS reservations, physical unit occupancy/HK statuses, folio ledger entries,
-   * audit events, HK cleaning tasks, CMMS work orders, RMS daily rates, and night audit runs.
+   * O(1) trigger-bumped tenant revision token from `public.resort_tenant_campus.tenant_revision`.
+   * Covers all core AND secondary mutable tables via `trg_bump_tenant_revision` without
+   * performing any O(rows) `COUNT(*)` or `string_agg` scans.
    */
   public async queryTenantRevisionToken(tenantId: string): Promise<string> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
-      const res = await client.query<{ revision_token: string }>(
-        `SELECT md5(
-           COALESCE((SELECT MAX(occurred_at)::text FROM public.folio_ledger_entry WHERE tenant_id = $1::uuid), '')
-           || '|' || COALESCE((SELECT COUNT(*)::text FROM public.folio_ledger_entry WHERE tenant_id = $1::uuid), '0')
-           || '|' || COALESCE((SELECT MAX(created_at)::text FROM public.reservation_master WHERE tenant_id = $1::uuid), '')
-           || '|' || COALESCE((SELECT string_agg(reservation_status || ':' || COALESCE(assigned_unit_id::text, ''), ',' ORDER BY reservation_id) FROM (SELECT reservation_id, reservation_status, assigned_unit_id FROM public.reservation_master WHERE tenant_id = $1::uuid ORDER BY created_at DESC LIMIT 50) r), '')
-           || '|' || COALESCE((SELECT string_agg(unit_number || ':' || fo_occupancy_status || ':' || hk_condition_status, ',' ORDER BY unit_id) FROM public.physical_unit WHERE tenant_id = $1::uuid), '')
-           || '|' || COALESCE((SELECT MAX(occurred_at)::text FROM public.audit_trail_events WHERE tenant_id = $1::uuid), '')
-           || '|' || COALESCE((SELECT MAX(GREATEST(queued_at, COALESCE(clean_started_at, queued_at), COALESCE(clean_done_at, queued_at), COALESCE(inspected_at, queued_at), COALESCE(discrepancy_reported_at, queued_at), COALESCE(discrepancy_resolved_at, queued_at)))::text FROM public.hk_room_cleaning_task WHERE tenant_id = $1::uuid), '')
-           || '|' || COALESCE((SELECT COUNT(*)::text || ':' || COALESCE(MAX(COALESCE(verified_at, completed_at, started_at))::text, '') FROM public.cmms_engineering_work_order WHERE tenant_id = $1::uuid), '0:')
-           || '|' || COALESCE((SELECT MAX(updated_at)::text FROM public.rms_daily_rate_restriction_grid WHERE tenant_id = $1::uuid), '')
-           || '|' || COALESCE((SELECT MAX(cutoff_partition_ts)::text FROM public.night_audit_run_log WHERE tenant_id = $1::uuid), '')
-         ) AS revision_token`,
+      const res = await client.query<{ tenant_revision: string }>(
+        `SELECT tenant_revision::text AS tenant_revision
+           FROM public.resort_tenant_campus
+          WHERE tenant_id = $1::uuid`,
         [tenantUuid],
       );
-      return res.rows[0]?.revision_token ?? '';
+      return res.rows[0]?.tenant_revision ?? '';
     });
   }
 
@@ -3424,6 +3430,7 @@ export class DynamicDomainTableRepository {
         this.existingPublicTablesCache = new Set(tblRes.rows.map((r) => r.table_name));
       }
 
+      DynamicDomainTableRepository.pruneExpiredSchemaInvalidTableKeys();
       const activeEntries: [string, (typeof entries)[number][1]][] = [];
       for (const [key, def] of entries) {
         if (DynamicDomainTableRepository.schemaInvalidTableKeys.has(key)) {
@@ -3487,7 +3494,7 @@ export class DynamicDomainTableRepository {
               result[key] = res.rows;
             } catch {
               await client.query('ROLLBACK TO SAVEPOINT dynamic_snapshot_row').catch(() => {});
-              DynamicDomainTableRepository.schemaInvalidTableKeys.add(key);
+              DynamicDomainTableRepository.schemaInvalidTableKeys.set(key, Date.now());
               result[key] = [];
             }
           }

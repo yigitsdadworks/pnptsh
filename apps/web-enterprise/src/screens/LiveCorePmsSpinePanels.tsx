@@ -661,7 +661,7 @@ export const LiveCmmsWorkOrderPanel: FC<{ liveState?: LiveScreenStateSnapshot }>
         action="/api/core-pms/cmms/work-orders"
         data-pg-crud-form="true"
         data-pg-endpoint="/api/core-pms/cmms/work-orders"
-        className="grid grid-cols-1 gap-2 border-b border-slate-200 bg-slate-50/50 p-3 sm:grid-cols-5 text-xs"
+        className="grid grid-cols-1 gap-2 border-b border-slate-200 bg-slate-50/50 p-3 sm:grid-cols-4 text-xs"
       >
         <select name="unitId" required className="rounded border border-slate-300 bg-white px-2 py-1">
           <option value="">Select Room / Flat...</option>
@@ -676,11 +676,27 @@ export const LiveCmmsWorkOrderPanel: FC<{ liveState?: LiveScreenStateSnapshot }>
           <option value="HIGH">HIGH</option>
           <option value="NORMAL">NORMAL</option>
         </select>
-        <select name="holdClassification" defaultValue="OOO" className="rounded border border-slate-300 bg-white px-2 py-1">
+        <select name="holdClassification" defaultValue="OOO" aria-label="Hold Classification" className="rounded border border-slate-300 bg-white px-2 py-1">
           <option value="OOO">OOO (Block Inventory)</option>
           <option value="OOS">OOS (Minor Hold)</option>
           <option value="NONE">NONE</option>
         </select>
+        <input
+          type="date"
+          name="oooStartDate"
+          aria-label="OOO Start Date"
+          title="OOO Start Date"
+          data-testid="cmms-ooo-start-date"
+          className="rounded border border-slate-300 bg-white px-2 py-1 font-mono"
+        />
+        <input
+          type="date"
+          name="oooEndDate"
+          aria-label="OOO End Date"
+          title="OOO End Date"
+          data-testid="cmms-ooo-end-date"
+          className="rounded border border-slate-300 bg-white px-2 py-1 font-mono"
+        />
         <button type="submit" className="rounded bg-rose-700 px-3 py-1.5 font-semibold text-white hover:bg-rose-600">+ Open Work Order</button>
       </form>
       <div className="overflow-x-auto">
@@ -708,7 +724,14 @@ export const LiveCmmsWorkOrderPanel: FC<{ liveState?: LiveScreenStateSnapshot }>
                     {w.resolution_notes ? <div className="text-[10px] text-emerald-700">Resolved: {w.resolution_notes}</div> : null}
                   </td>
                   <td className="px-3 py-2 font-mono text-amber-700">{w.wo_priority}</td>
-                  <td className="px-3 py-2 font-mono font-bold text-rose-700">{w.hold_classification}</td>
+                  <td className="px-3 py-2 font-mono font-bold text-rose-700">
+                    <div>{w.hold_classification}</div>
+                    {(w.ooo_start_date || w.ooo_end_date) ? (
+                      <div className="text-[10px] font-normal text-slate-600">
+                        {w.ooo_start_date ?? '—'} → {w.ooo_end_date ?? '—'}
+                      </div>
+                    ) : null}
+                  </td>
                   <td className="px-3 py-2 font-mono text-sky-700">{w.wo_status}</td>
                   <td className="px-3 py-2 text-right">
                     {w.wo_status !== 'VERIFIED' ? (
@@ -784,6 +807,7 @@ export const LiveFolioBillingPanel: FC<{ liveState?: LiveScreenStateSnapshot }> 
   const reservations = liveState?.pgReservations ?? [];
   const summaries = liveState?.folioSummaries ?? [];
   const entries = liveState?.folioEntries ?? [];
+  const folioPage = liveState?.folioEntryPagination;
 
   return (
     <div
@@ -798,8 +822,9 @@ export const LiveFolioBillingPanel: FC<{ liveState?: LiveScreenStateSnapshot }> 
             Append-only guest ledger with automated 10% VAT + 2% Accommodation Tax split and Zero-Balance Checkout verification.
           </p>
         </div>
-        <span className="neon-badge neon-badge--ok font-mono">
-          {summaries.length} Windows · {entries.length} Ledger Lines
+        <span className="neon-badge neon-badge--ok font-mono" data-testid="folio-pagination-badge">
+          {summaries.length} Windows · {entries.length}
+          {folioPage ? ` / ${folioPage.totalCount} Lines (p.${folioPage.page}/${folioPage.totalPages})` : ' Ledger Lines'}
         </span>
       </div>
 

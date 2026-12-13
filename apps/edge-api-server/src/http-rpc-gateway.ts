@@ -157,12 +157,15 @@ import {
   TimeshareConflictError,
   WebTapuGateError,
   DomainCrudError,
+  RealtimeOutboxRepository,
+  buildTenantScopedSseTopic,
   type PostgresPoolSqlDriver,
   type PostgresErrorHttpMapping,
   type RuntimeTenantSnapshotEnvelope,
   type OutboxEnvelope,
   type OutboxTopic,
 } from '@panoptesh/db';
+export { buildTenantScopedSseTopic };
 import {
   createCanonicalRepositoryBundle,
   type CanonicalRepositoryBundle,
@@ -1043,6 +1046,17 @@ export class EdgeSseEventStreamHub {
     return eventId;
   }
 
+  publishForTenant(
+    tenantIdOrUuid: string,
+    topic: string,
+    eventName: string,
+    data: unknown,
+    customId?: string,
+  ): string {
+    const scopedTopic = buildTenantScopedSseTopic(tenantIdOrUuid, topic);
+    return this.publish(scopedTopic, eventName, data, customId);
+  }
+
   subscribe(topic: string, listener: (frame: string) => void, lastEventId?: string): () => void {
     let subs = this.subscribers.get(topic);
     if (!subs) {
@@ -1076,12 +1090,27 @@ export class EdgeSseEventStreamHub {
     };
   }
 
+  subscribeForTenant(
+    tenantIdOrUuid: string,
+    topic: string,
+    listener: (frame: string) => void,
+    lastEventId?: string,
+  ): () => void {
+    const scopedTopic = buildTenantScopedSseTopic(tenantIdOrUuid, topic);
+    return this.subscribe(scopedTopic, listener, lastEventId);
+  }
+
   getSubscriberCount(topic: string): number {
     return this.subscribers.get(topic)?.size ?? 0;
   }
 
   getReplayBuffer(topic: string): readonly SseBufferedEvent[] {
     return this.replayBuffers.get(topic) ?? [];
+  }
+
+  getReplayBufferForTenant(tenantIdOrUuid: string, topic: string): readonly SseBufferedEvent[] {
+    const scopedTopic = buildTenantScopedSseTopic(tenantIdOrUuid, topic);
+    return this.getReplayBuffer(scopedTopic);
   }
 
   clear(): void {
@@ -1294,6 +1323,7 @@ export class EdgeHttpRpcGateway {
     return this.canonicalRepos;
   }
   private readonly poolDriver: PostgresPoolSqlDriver = getSharedPostgresPoolDriver();
+  private readonly realtimeOutboxRepo = new RealtimeOutboxRepository(this.poolDriver);
   private readonly outboxWorker = new TransactionalOutboxWorker({
     driver: this.poolDriver,
     sellerVknId: 'TENANT_DEFAULT_VKN',
@@ -1800,16 +1830,78 @@ export class EdgeHttpRpcGateway {
     this.wanPartitionActive = active;
   }
 
+  /**
+   * Publishes an SSE event strictly scoped to `${tenantUuid}:${topic}` (and `${tenantUuid}:all`),
+   * and persists it into `public.realtime_event_outbox` for cross-lambda LISTEN/NOTIFY fan-out.
+   */
+  public publishTenantSseEvent(
+    tenantIdOrUuid: string,
+    topic: string,
+    eventName: string,
+    payload: unknown,
+    customId?: string,
+    options?: { readonly alsoAllTopic?: boolean | undefined; readonly persistOutbox?: boolean | undefined },
+  ): string {
+    const cleanTenant = tenantIdOrUuid && tenantIdOrUuid.trim().length > 0 ? tenantIdOrUuid.trim() : '';
+    if (!cleanTenant) {
+      throw new Error('publishTenantSseEvent requires an explicit tenantId or tenantUuid.');
+    }
+    const stableEventId =
+      customId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(customId.trim())
+        ? customId.trim().toLowerCase()
+        : randomUUID();
+    const eventId = this.sseHub.publishForTenant(cleanTenant, topic, eventName, payload, customId ?? stableEventId);
+    const alsoAllTopic = options?.alsoAllTopic ?? true;
+    if (alsoAllTopic && topic !== 'all') {
+      this.sseHub.publishForTenant(
+        cleanTenant,
+        'all',
+        eventName,
+        payload,
+        customId ? `${customId}:all` : stableEventId,
+      );
+    }
+
+    const shouldPersist =
+      options?.persistOutbox ??
+      (Boolean(process.env['DATABASE_URL']) && this.autoWriteThroughPostgres);
+    if (shouldPersist) {
+      const normalizedPayload: Record<string, unknown> =
+        payload && typeof payload === 'object' && !Array.isArray(payload)
+          ? (payload as Record<string, unknown>)
+          : { value: payload };
+      void this.realtimeOutboxRepo
+        .publishEvent(cleanTenant, {
+          topic,
+          eventName,
+          payload: normalizedPayload,
+          eventId: stableEventId,
+        })
+        .catch(() => {
+          // Best-effort non-blocking persistence when tenant/pool is not initialized in unit tests
+        });
+    }
+
+    return eventId;
+  }
+
   public broadcastSseEvent(
     eventName: string,
     payload: unknown,
     topic = 'god-view-telemetry',
+    tenantId?: string,
   ): string {
-    const eventId = this.sseHub.publish(topic, eventName, payload);
-    if (topic !== 'all') {
-      this.sseHub.publish('all', eventName, payload);
+    const inferredTenant =
+      tenantId ??
+      (payload && typeof payload === 'object' && typeof (payload as Record<string, unknown>)['tenantId'] === 'string'
+        ? String((payload as Record<string, unknown>)['tenantId'])
+        : undefined);
+    if (!inferredTenant || !inferredTenant.trim()) {
+      throw new Error(
+        `broadcastSseEvent('${eventName}', '${topic}') refused unscoped broadcast without tenantId.`,
+      );
     }
-    return eventId;
+    return this.publishTenantSseEvent(inferredTenant, topic, eventName, payload);
   }
 
   async handleRequest(
@@ -2336,13 +2428,13 @@ export class EdgeHttpRpcGateway {
     } catch (err: unknown) {
       const mapped = mapPostgresErrorToHttpStatus(err);
       this.lastWriteThroughErrors.set(safeTenantId, mapped);
-      this.sseHub.publish('god-view-telemetry', 'POSTGRES_WRITE_THROUGH_ERROR', {
+      this.publishTenantSseEvent(safeTenantId, 'god-view-telemetry', 'POSTGRES_WRITE_THROUGH_ERROR', {
         tenantId: safeTenantId,
         procedureName,
         status: mapped.status,
         code: mapped.code,
         message: mapped.message,
-      });
+      }, undefined, { alsoAllTopic: false, persistOutbox: false });
       if (process.env['NODE_ENV'] === 'production') {
         throw err;
       }
@@ -2382,24 +2474,24 @@ export class EdgeHttpRpcGateway {
           .catch((err: unknown) => {
             const mapped = mapPostgresErrorToHttpStatus(err);
             this.lastWriteThroughErrors.set(safeTenantId, mapped);
-            this.sseHub.publish('god-view-telemetry', 'POSTGRES_WRITE_THROUGH_ERROR', {
+            this.publishTenantSseEvent(safeTenantId, 'god-view-telemetry', 'POSTGRES_WRITE_THROUGH_ERROR', {
               tenantId: safeTenantId,
               procedureName: safeProc,
               status: mapped.status,
               code: mapped.code,
               message: mapped.message,
-            });
+            }, undefined, { alsoAllTopic: false, persistOutbox: false });
           });
       } catch (buildErr: unknown) {
         const mapped = mapPostgresErrorToHttpStatus(buildErr);
         this.lastWriteThroughErrors.set(safeTenantId, mapped);
-        this.sseHub.publish('god-view-telemetry', 'POSTGRES_WRITE_THROUGH_ERROR', {
+        this.publishTenantSseEvent(safeTenantId, 'god-view-telemetry', 'POSTGRES_WRITE_THROUGH_ERROR', {
           tenantId: safeTenantId,
           procedureName: safeProc,
           status: mapped.status,
           code: mapped.code,
           message: mapped.message,
-        });
+        }, undefined, { alsoAllTopic: false, persistOutbox: false });
       }
     }, 25);
 
@@ -3975,8 +4067,7 @@ export class EdgeHttpRpcGateway {
             ...flushResult,
             journalCount: journal.length,
           };
-          this.sseHub.publish('god-view-telemetry', 'POSTGRES_STATE_FLUSHED', ssePayload);
-          this.sseHub.publish('all', 'POSTGRES_STATE_FLUSHED', ssePayload);
+          this.publishTenantSseEvent(effectiveTenantId, 'god-view-telemetry', 'POSTGRES_STATE_FLUSHED', ssePayload);
 
           return {
             status: 200,
@@ -4027,8 +4118,7 @@ export class EdgeHttpRpcGateway {
           revision: restoreResult.revision,
           counts: restoreResult.counts,
         };
-        this.sseHub.publish('god-view-telemetry', 'POSTGRES_STATE_RESTORED', ssePayload);
-        this.sseHub.publish('all', 'POSTGRES_STATE_RESTORED', ssePayload);
+        this.publishTenantSseEvent(effectiveTenantId, 'god-view-telemetry', 'POSTGRES_STATE_RESTORED', ssePayload);
 
         return {
           status: 200,
@@ -5318,7 +5408,7 @@ export class EdgeHttpRpcGateway {
           liveStateRevision: synchronizer.liveStateRevision,
         };
 
-        this.broadcastSseEvent('GROUP_ROOMING_IMPORTED', ssePayload);
+        this.broadcastSseEvent('GROUP_ROOMING_IMPORTED', ssePayload, 'god-view-telemetry', effectiveTenantId);
         try {
           const opsRepoGrp = new CorePmsOperationsRepository(getSharedPostgresPoolDriver());
           const lifecycleRepoGrp = new ReservationLifecycleRepository(getSharedPostgresPoolDriver());
@@ -5578,7 +5668,7 @@ export class EdgeHttpRpcGateway {
           liveStateRevision: synchronizer.liveStateRevision,
         };
 
-        this.broadcastSseEvent('PMS_TAPE_CHART_MOVED', ssePayload);
+        this.broadcastSseEvent('PMS_TAPE_CHART_MOVED', ssePayload, 'god-view-telemetry', effectiveTenantId);
         if (this.autoWriteThroughPostgres) {
           if (body && Object.keys(body).length > 0) {
             try {
@@ -5750,7 +5840,7 @@ export class EdgeHttpRpcGateway {
           liveStateRevision: synchronizer.liveStateRevision,
         };
 
-        this.broadcastSseEvent('PMS_FOLIO_SPLIT_TRANSFERRED', ssePayload);
+        this.broadcastSseEvent('PMS_FOLIO_SPLIT_TRANSFERRED', ssePayload, 'god-view-telemetry', effectiveTenantId);
         if (this.autoWriteThroughPostgres) {
           if (body && Object.keys(body).length > 0) {
             try {
@@ -5873,7 +5963,7 @@ export class EdgeHttpRpcGateway {
           liveStateRevision: synchronizer.liveStateRevision,
         };
 
-        this.broadcastSseEvent('PMS_FOLIO_PAYMENT_SETTLED', ssePayload);
+        this.broadcastSseEvent('PMS_FOLIO_PAYMENT_SETTLED', ssePayload, 'god-view-telemetry', effectiveTenantId);
         if (this.autoWriteThroughPostgres) {
           await this.flushTenantStateToPostgresAsync(
             effectiveTenantId,
@@ -5978,7 +6068,7 @@ export class EdgeHttpRpcGateway {
           liveStateRevision: synchronizer.liveStateRevision,
         };
 
-        this.broadcastSseEvent('PMS_FOLIO_VOID_REBATE_POSTED', ssePayload);
+        this.broadcastSseEvent('PMS_FOLIO_VOID_REBATE_POSTED', ssePayload, 'god-view-telemetry', effectiveTenantId);
         if (this.autoWriteThroughPostgres) {
           await this.flushTenantStateToPostgresAsync(
             effectiveTenantId,
@@ -6025,7 +6115,7 @@ export class EdgeHttpRpcGateway {
           liveStateRevision: synchronizer.liveStateRevision,
         };
 
-        this.broadcastSseEvent('PMS_GUEST_PROFILE_UPDATED', ssePayload);
+        this.broadcastSseEvent('PMS_GUEST_PROFILE_UPDATED', ssePayload, 'god-view-telemetry', effectiveTenantId);
         if (this.autoWriteThroughPostgres) {
           await this.flushTenantStateToPostgresAsync(
             effectiveTenantId,
@@ -6219,7 +6309,7 @@ export class EdgeHttpRpcGateway {
           };
 
           ensureHydratedResortDbView(effectiveTenantId);
-          this.broadcastSseEvent('NIGHT_AUDIT_UPDATED', ssePayload);
+          this.broadcastSseEvent('NIGHT_AUDIT_UPDATED', ssePayload, 'god-view-telemetry', effectiveTenantId);
           return {
             status: 200,
             headers: { 'content-type': 'application/json' },
@@ -6272,7 +6362,7 @@ export class EdgeHttpRpcGateway {
           liveStateRevision: synchronizer.liveStateRevision,
         };
 
-        this.broadcastSseEvent('NIGHT_AUDIT_UPDATED', ssePayload);
+        this.broadcastSseEvent('NIGHT_AUDIT_UPDATED', ssePayload, 'god-view-telemetry', effectiveTenantId);
         if (this.autoWriteThroughPostgres) {
           await this.flushTenantStateToPostgresAsync(
             effectiveTenantId,
@@ -6857,8 +6947,7 @@ export class EdgeHttpRpcGateway {
           encodeResult,
           tapResult,
         };
-        this.sseHub.publish('god-view-telemetry', 'HIL_KALE_ENCODE_AND_TAP', ssePayload);
-        this.sseHub.publish('all', 'HIL_KALE_ENCODE_AND_TAP', ssePayload);
+        this.publishTenantSseEvent(effectiveTenantId, 'god-view-telemetry', 'HIL_KALE_ENCODE_AND_TAP', ssePayload);
         if (this.autoWriteThroughPostgres) {
           await this.flushTenantWriteThroughSafelyAsync(
             effectiveTenantId,
@@ -6923,8 +7012,7 @@ export class EdgeHttpRpcGateway {
           daemonsCfg,
         );
 
-        this.sseHub.publish('god-view-telemetry', 'HIL_GMP3_CHECK_SETTLED', settlement);
-        this.sseHub.publish('all', 'HIL_GMP3_CHECK_SETTLED', settlement);
+        this.publishTenantSseEvent(effectiveTenantId, 'god-view-telemetry', 'HIL_GMP3_CHECK_SETTLED', settlement);
         if (this.autoWriteThroughPostgres) {
           await this.flushTenantWriteThroughSafelyAsync(
             effectiveTenantId,
@@ -7068,13 +7156,7 @@ export class EdgeHttpRpcGateway {
             : {}),
         });
 
-        this.sseHub.publish('god-view-telemetry', 'ELEKTRA_CUTOVER_PIPELINE_COMPLETED', {
-          runId: pipelineResult.runId,
-          tenantId: pipelineResult.tenantId,
-          decision: pipelineResult.runbookResult.decision,
-          overallStatus: pipelineResult.runbookResult.overallStatus,
-        });
-        this.sseHub.publish('all', 'ELEKTRA_CUTOVER_PIPELINE_COMPLETED', {
+        this.publishTenantSseEvent(effectiveTenantId, 'god-view-telemetry', 'ELEKTRA_CUTOVER_PIPELINE_COMPLETED', {
           runId: pipelineResult.runId,
           tenantId: pipelineResult.tenantId,
           decision: pipelineResult.runbookResult.decision,
@@ -8232,8 +8314,7 @@ export class EdgeHttpRpcGateway {
           results,
         };
 
-        this.sseHub.publish('god-view-telemetry', 'OUTBOX_PENDING_DISPATCHED', responsePayload);
-        this.sseHub.publish('all', 'OUTBOX_PENDING_DISPATCHED', responsePayload);
+        this.publishTenantSseEvent(effectiveTenantId, 'god-view-telemetry', 'OUTBOX_PENDING_DISPATCHED', responsePayload);
 
         return {
           status: 200,
@@ -9521,14 +9602,14 @@ export class EdgeHttpRpcGateway {
         const synchronizer = getRouterStateSynchronizer(effectiveTenantId);
         const vknsSeeded = ['TENANT_DEFAULT_VKN', 'TENANT_VKN_02', 'TENANT_VKN_03', 'TENANT_VKN_04'];
 
-        this.sseHub.publish('god-view-telemetry', 'NARVEN_RESORT_SEEDED', {
+        this.publishTenantSseEvent(effectiveTenantId, 'god-view-telemetry', 'NARVEN_RESORT_SEEDED', {
           tenantId: effectiveTenantId,
           vknsSeeded,
           unitsCount: synchronizer.state.units.size,
           reservationsCount: synchronizer.state.liveReservations.size,
           foliosCount: synchronizer.state.liveFolios.size,
           liveStateRevision: synchronizer.liveStateRevision,
-        });
+        }, undefined, { alsoAllTopic: false });
         if (this.autoWriteThroughPostgres) {
           this.scheduleAsyncTenantWriteThrough(
             effectiveTenantId,
@@ -9606,8 +9687,7 @@ export class EdgeHttpRpcGateway {
           liveStateRevision: synchronizer.liveStateRevision,
         };
 
-        this.sseHub.publish('god-view-telemetry', 'SIMULATION_24H_CYCLE_COMPLETED', ssePayload);
-        this.sseHub.publish('all', 'SIMULATION_24H_CYCLE_COMPLETED', ssePayload);
+        this.publishTenantSseEvent(effectiveTenantId, 'god-view-telemetry', 'SIMULATION_24H_CYCLE_COMPLETED', ssePayload);
         if (this.autoWriteThroughPostgres) {
           this.scheduleAsyncTenantWriteThrough(
             effectiveTenantId,
@@ -10098,13 +10178,13 @@ export class EdgeHttpRpcGateway {
         this.enqueueOutboxFromItems(effectiveRpcTenant, postOutboxItems);
         await this.outboxWorker.flushPendingDbWrites();
       }
-      this.sseHub.publish('god-view-telemetry', 'ROUTER_MUTATION_EXECUTED', {
+      this.publishTenantSseEvent(effectiveRpcTenant, 'god-view-telemetry', 'ROUTER_MUTATION_EXECUTED', {
         router,
         procedure,
         actorId: actor.id,
         idempotencyKey,
         data: rpcRes.data,
-      });
+      }, undefined, { alsoAllTopic: false });
       if (this.autoWriteThroughPostgres) {
         const effectiveVkn = scopeContext?.vknId ?? 'TENANT_DEFAULT_VKN';
         const fullProcPath = `${router}.${procedure}`;
@@ -11438,10 +11518,10 @@ export class EdgeHttpRpcGateway {
           };
       }
 
-      this.sseHub.publish('god-view-telemetry', 'SAGA_EXECUTION_UPDATED', {
+      this.publishTenantSseEvent(sagaSessionTenantId, 'god-view-telemetry', 'SAGA_EXECUTION_UPDATED', {
         sagaName,
         sagaResult,
-      });
+      }, undefined, { alsoAllTopic: false });
 
       const sagaTenantId = sagaSessionTenantId;
       if (this.autoWriteThroughPostgres) {
@@ -12164,11 +12244,11 @@ export class EdgeHttpRpcGateway {
           },
         });
 
-        this.sseHub.publish('god-view-telemetry', 'EXPRESS_CHECKIN_COMPLETED', {
+        this.publishTenantSseEvent(workflowTenantId, 'god-view-telemetry', 'EXPRESS_CHECKIN_COMPLETED', {
           reservationId,
           unitId,
           status: 'OCCUPIED',
-        });
+        }, undefined, { alsoAllTopic: false });
 
         return {
           status: 200,
@@ -12271,11 +12351,11 @@ export class EdgeHttpRpcGateway {
           throw err;
         }
 
-        this.sseHub.publish('god-view-telemetry', 'FOLIO_POSTING_COMPLETED', {
+        this.publishTenantSseEvent(workflowTenantId, 'god-view-telemetry', 'FOLIO_POSTING_COMPLETED', {
           folioId,
           windowId: postingResult.routedWindowId,
           grossFolioTotal: waterfall.step8GrossFolioTotal.amount.toString(),
-        });
+        }, undefined, { alsoAllTopic: false });
 
         return {
           status: 200,
@@ -12411,11 +12491,11 @@ export class EdgeHttpRpcGateway {
           };
         }
 
-        this.sseHub.publish('kds-station-events', 'KDS_TICKET_FIRED', {
+        this.publishTenantSseEvent(workflowTenantId, 'kds-station-events', 'KDS_TICKET_FIRED', {
           ticketId: res.kdsTicket.ticketId,
           checkId,
           station: 'HOT_LINE',
-        });
+        }, undefined, { alsoAllTopic: false });
 
         return {
           status: 200,
@@ -12477,10 +12557,10 @@ export class EdgeHttpRpcGateway {
           );
         }
 
-        this.sseHub.publish('god-view-telemetry', 'STRUCTURAL_EXPORT_PROCESSED', {
+        this.publishTenantSseEvent(workflowTenantId, 'god-view-telemetry', 'STRUCTURAL_EXPORT_PROCESSED', {
           envelopeId,
           status: transmissionResult?.status ?? stagingResult.status,
-        });
+        }, undefined, { alsoAllTopic: false });
 
         return {
           status: 200,

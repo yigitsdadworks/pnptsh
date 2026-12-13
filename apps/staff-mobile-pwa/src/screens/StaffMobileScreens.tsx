@@ -869,6 +869,41 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                   </div>
                 </div>
 
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div class="neon-field">
+                    <label for="cmms-defect-hold">Hold Classification</label>
+                    <select
+                      id="cmms-defect-hold"
+                      name="holdClassification"
+                      data-testid="cmms-defect-hold-select"
+                    >
+                      <option value="NONE">NONE (Operational)</option>
+                      <option value="OUT_OF_SERVICE">OUT_OF_SERVICE</option>
+                      <option value="OUT_OF_ORDER">OUT_OF_ORDER (OOO Block)</option>
+                    </select>
+                  </div>
+                  <div class="neon-field">
+                    <label for="cmms-defect-ooo-start">OOO Start Date</label>
+                    <input
+                      id="cmms-defect-ooo-start"
+                      type="date"
+                      name="oooStartDate"
+                      data-testid="cmms-defect-ooo-start-input"
+                      value=""
+                    />
+                  </div>
+                  <div class="neon-field">
+                    <label for="cmms-defect-ooo-end">OOO End Date</label>
+                    <input
+                      id="cmms-defect-ooo-end"
+                      type="date"
+                      name="oooEndDate"
+                      data-testid="cmms-defect-ooo-end-input"
+                      value=""
+                    />
+                  </div>
+                </div>
+
                 <div class="neon-field">
                   <label for="cmms-defect-desc">Issue Description</label>
                   <input

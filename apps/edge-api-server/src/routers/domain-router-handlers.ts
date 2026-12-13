@@ -75,6 +75,7 @@ import {
   toDeterministicUuid,
   isPgConnectivityError,
 } from '@panoptesh/db';
+import { queryLiveLegionellaTelemetry } from '../persistence/legionella-telemetry-query.js';
 
 let _fnbSpaRepo: CanonicalFnbSpaRepository | null = null;
 function getFnbSpaRepo(): CanonicalFnbSpaRepository {
@@ -5637,18 +5638,28 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // 27. cmmsAndLegionella (OPS-05)
   // ---------------------------------------------------------------------------
   cmmsAndLegionella: {
-    getLegionellaTelemetry: (input, ctx) => {
-      const domainResult = {
-        secondaryGeothermalSupplyTempC: '62.4',
-        secondaryGeothermalReturnTempC: '53.8', // Continuous >= 50.0°C compliant
-        statutoryFiftyDegreeCompliance: true,
-        legionellaRiskLevel: 'SAFE_COMPLIANT',
-        autoThermalFlushRequired: false,
-      };
+    getLegionellaTelemetry: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const pgTenantUuid = resolvePgTenantUuid(tenantId);
+      const telemetry = await queryLiveLegionellaTelemetry(
+        getSharedPostgresPoolDriver(),
+        pgTenantUuid,
+      );
 
-      return baseEnvelope(ctx, input, domainResult, {
-        statutoryFiftyDegreeCompliance: true,
-        legionellaRiskLevel: 'SAFE_COMPLIANT',
+      return baseEnvelope(ctx, input, telemetry as unknown as Record<string, unknown>, {
+        telemetryStatus: telemetry.status,
+        statutoryFiftyDegreeCompliance: telemetry.statutoryFiftyDegreeCompliance,
+        legionellaRiskLevel: telemetry.legionellaRiskLevel,
+        autoThermalFlushRequired: telemetry.autoThermalFlushRequired,
+        alerts: telemetry.alerts,
+        secondaryGeothermalSupplyTempC: telemetry.secondaryGeothermalSupplyTempC,
+        secondaryGeothermalReturnTempC: telemetry.secondaryGeothermalReturnTempC,
+        latestBasinCode: telemetry.latestBasinCode,
+        latestBasinTempC: telemetry.latestBasinTempC,
+        latestPhValue: telemetry.latestPhValue,
+        latestFreeChlorinePpm: telemetry.latestFreeChlorinePpm,
+        waterQualityLogs: telemetry.waterQualityLogs,
+        legionellaLoopLogs: telemetry.legionellaLoopLogs,
       });
     },
 

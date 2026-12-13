@@ -237,7 +237,8 @@ describe('Sprint 06 — Live PostgreSQL 17.11 HK Supervisor Gate, Minibar FEFO, 
     expect(failed.hk_condition_status).toBe('DIRTY');
     expect(failed.inspection_failed_reason).toBe('Bathroom mirror streaks');
 
-    // Maid re-cleans -> CLEAN_UNINSPECTED
+    // Maid re-cleans -> IN_PROGRESS -> CLEAN_UNINSPECTED
+    await hkRepo.advanceHkTaskStatus(tenantId, task.hk_task_id, 'IN_PROGRESS', maidActor);
     const recleaned = await hkRepo.advanceHkTaskStatus(tenantId, task.hk_task_id, 'CLEAN_UNINSPECTED', maidActor);
     expect(recleaned.hk_condition_status).toBe('CLEAN_UNINSPECTED');
 

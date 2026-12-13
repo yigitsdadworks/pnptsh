@@ -748,12 +748,63 @@ async function persistValetDispatchTx(
   );
 }
 
+class CmmsAssetNotFoundError extends Error {
+  public readonly statusCode = 404;
+  public readonly code = 'CMMS_ASSET_NOT_FOUND';
+  constructor(assetCode: string) {
+    super(`CMMS_ASSET_NOT_FOUND: Equipment asset '${assetCode}' was not found for this tenant.`);
+    this.name = 'CmmsAssetNotFoundError';
+  }
+}
+
+class InsufficientSparePartStockError extends Error {
+  public readonly statusCode = 409;
+  public readonly code = 'INSUFFICIENT_SPARE_PART_STOCK';
+  constructor(message: string) {
+    super(message);
+    this.name = 'InsufficientSparePartStockError';
+  }
+}
+
 async function persistPreventiveMaintenanceTx(
   client: DatabaseQueryClient,
-  baseline: SisterAppBaselineUuids,
+  tenantUuid: string,
   pmLog: LivePreventiveMaintenanceLog,
-): Promise<void> {
-  const engUuid = toDeterministicUuid(`eng_log:${baseline.tenantUuid}`, pmLog.logId);
+): Promise<{
+  readonly verifiedAssetId: string;
+  readonly verifiedAssetCode: string;
+  readonly depletedCostTry: string;
+}> {
+  const cleanAssetCode = pmLog.assetId.trim();
+  if (!cleanAssetCode) {
+    throw new CmmsAssetNotFoundError('');
+  }
+  const assetRes = await client.query<{ asset_id: string; asset_code: string }>(
+    `SELECT asset_id::text, asset_code
+       FROM public.cmms_equipment_asset
+      WHERE tenant_id = $1::uuid
+        AND is_active = true
+        AND (
+          UPPER(asset_code) = UPPER($2)
+          OR UPPER(COALESCE(asset_qr_code, '')) = UPPER($2)
+          OR asset_id::text = $2
+        )
+      LIMIT 1`,
+    [tenantUuid, cleanAssetCode],
+  );
+  const verifiedAsset = assetRes.rows[0];
+  if (!verifiedAsset) {
+    throw new CmmsAssetNotFoundError(cleanAssetCode);
+  }
+
+  const vknRes = await client.query<{ vkn_id: string }>(
+    `SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
+    [tenantUuid],
+  );
+  const vknUuid = vknRes.rows[0]?.vkn_id ?? null;
+
+  const businessDate = await resolveBusinessDateTx(client, tenantUuid);
+  const engUuid = toDeterministicUuid(`eng_log:${tenantUuid}`, pmLog.logId);
   await client.query(
     `INSERT INTO public.engineering_legionella_and_energy_log (
        eng_log_id, tenant_id, seller_vkn_id, business_date, loop_type, loop_code, recorded_at
@@ -763,57 +814,77 @@ async function persistPreventiveMaintenanceTx(
        loop_code = EXCLUDED.loop_code`,
     [
       engUuid,
-      baseline.tenantUuid,
-      baseline.vknUuid,
-      await resolveBusinessDateTx(client, baseline.tenantUuid),
+      tenantUuid,
+      vknUuid,
+      businessDate,
       pmLog.taskType.slice(0, 32),
-      pmLog.assetId.slice(0, 32),
+      verifiedAsset.asset_code.slice(0, 32),
     ],
+  );
+
+  await client.query(
+    `UPDATE public.cmms_equipment_asset
+        SET last_pm_at = NOW(),
+            updated_at = NOW()
+      WHERE tenant_id = $1::uuid AND asset_id = $2::uuid`,
+    [tenantUuid, verifiedAsset.asset_id],
   );
 
   const skuCode = pmLog.sparePartSku.trim().slice(0, 32);
-  if (!skuCode) {
-    return;
+  let depletedCostDec = new Decimal('0');
+  if (skuCode) {
+    const skuRes = await client.query<{ sku_id: string }>(
+      `SELECT sku_id::text
+         FROM public.wms_sku_master
+        WHERE tenant_id = $1::uuid
+          AND (UPPER(sku_code) = UPPER($2) OR sku_id::text = $2)
+        LIMIT 1`,
+      [tenantUuid, skuCode],
+    );
+    const matchedSkuId = skuRes.rows[0]?.sku_id;
+    if (!matchedSkuId) {
+      throw new InsufficientSparePartStockError(
+        `INSUFFICIENT_SPARE_PART_STOCK: Spare part SKU '${skuCode}' is not configured in wms_sku_master or has zero physical lots.`,
+      );
+    }
+    const qtyUsed = Math.max(1, Math.abs(pmLog.sparePartQtyUsed || 1));
+    try {
+      const depletion = await depleteFefoBySkuAtomicTx(
+        client,
+        tenantUuid,
+        matchedSkuId,
+        qtyUsed.toFixed(4),
+        {
+          movementType: 'PM_SPARE_PART_ISSUE',
+          businessDate,
+          sellerVknId: vknUuid,
+          requireFullStock: true,
+        },
+      );
+      for (const lot of depletion.depletedLots) {
+        depletedCostDec = depletedCostDec.plus(
+          new Decimal(lot.unitCostTry).times(new Decimal(lot.depletedQty)),
+        );
+      }
+    } catch (depErr: unknown) {
+      const errCode = (depErr as { code?: string })?.code;
+      if (
+        errCode === 'INSUFFICIENT_FEFO_LOT_STOCK' ||
+        (depErr instanceof Error && depErr.message.includes('INSUFFICIENT_FEFO_LOT_STOCK'))
+      ) {
+        throw new InsufficientSparePartStockError(
+          `INSUFFICIENT_SPARE_PART_STOCK: Insufficient on-hand wms_depot_physical_lot stock for spare part SKU '${skuCode}' (requested ${qtyUsed}).`,
+        );
+      }
+      throw depErr;
+    }
   }
-  const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
-  const skuRes = await client.query<{ sku_id: string }>(
-    `INSERT INTO public.wms_sku_master (
-       sku_id, tenant_id, sku_code, sku_name_tr, purchasing_uom, stocking_uom, recipe_uom,
-       moving_weighted_avg_try, logo_inventory_gl_code, logo_cogs_gl_code
-     ) VALUES ($1::uuid, $2::uuid, $3, $4, 'UNIT', 'UNIT', 'UNIT', 120.0000, '150.03.001', '740.03.001')
-     ON CONFLICT (tenant_id, sku_code) DO UPDATE SET
-       sku_name_tr = EXCLUDED.sku_name_tr
-     RETURNING sku_id::text`,
-    [toDeterministicUuid(`sku:${baseline.tenantUuid}`, skuCode), baseline.tenantUuid, skuCode, skuCode],
-  );
-  const resolvedSkuId = skuRes.rows[0]?.sku_id ?? baseline.skuUuid;
-  const lotUuid = toDeterministicUuid(`wms_lot:${baseline.tenantUuid}`, `SPARE-${skuCode}`);
-  await client.query(
-    `INSERT INTO public.wms_depot_physical_lot (
-       lot_id, tenant_id, seller_vkn_id, depot_id, sku_id, lot_allergen_mask,
-       received_date, expiry_date_skt, qty_on_hand_stock_uom, lot_purchase_unit_cost
-     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '00000000000000', $6::date, (CURRENT_DATE + INTERVAL '365 days')::date, 100.0000, 120.0000)
-     ON CONFLICT (lot_id) DO NOTHING`,
-    [lotUuid, baseline.tenantUuid, baseline.vknUuid, baseline.depotUuid, resolvedSkuId, businessDate],
-  );
 
-  const qtyUsed = Math.max(1, Math.abs(pmLog.sparePartQtyUsed || 1));
-  await client.query(
-    `INSERT INTO public.wms_stock_movement_ledger (
-       movement_id, tenant_id, seller_vkn_id, lot_id, sku_id, movement_type,
-       qty_delta_stock_uom, weighted_avg_unit_cost, actual_consumption_qty, theoretical_recipe_qty, business_date
-     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'PM_SPARE_PART_ISSUE', $6::numeric(18,4), 120.0000, $7::numeric(18,4), $7::numeric(18,4), $8::date)`,
-    [
-      randomUUID(),
-      baseline.tenantUuid,
-      baseline.vknUuid,
-      lotUuid,
-      resolvedSkuId,
-      (-qtyUsed).toFixed(4),
-      qtyUsed.toFixed(4),
-      businessDate,
-    ],
-  );
+  return {
+    verifiedAssetId: verifiedAsset.asset_id,
+    verifiedAssetCode: verifiedAsset.asset_code,
+    depletedCostTry: depletedCostDec.toFixed(2),
+  };
 }
 
 const SW_SCRIPT = `
@@ -1178,12 +1249,18 @@ function renderStaffDocumentHtml(
           var unitInput = form && form.querySelector('input[name="unitId"]');
           var catSelect = form && form.querySelector('select[name="defectCategory"]');
           var sevSelect = form && form.querySelector('select[name="severity"]');
+          var holdSelect = form && form.querySelector('select[name="holdClassification"]');
+          var oooStartInput = form && form.querySelector('input[name="oooStartDate"]');
+          var oooEndInput = form && form.querySelector('input[name="oooEndDate"]');
           var descInput = form && form.querySelector('input[name="description"]');
           var staffInput = form && form.querySelector('input[name="reportedByStaffId"]');
 
           var unitIdVal = (unitInput && unitInput.value) || cmmsBtn.getAttribute('data-unit-id') || 'Unassigned';
           var catVal = (catSelect && catSelect.value) || cmmsBtn.getAttribute('data-defect-category') || 'HVAC_GEOTHERMAL';
           var sevVal = (sevSelect && sevSelect.value) || cmmsBtn.getAttribute('data-severity') || 'URGENT';
+          var holdVal = (holdSelect && holdSelect.value) || '';
+          var oooStartVal = (oooStartInput && oooStartInput.value) || '';
+          var oooEndVal = (oooEndInput && oooEndInput.value) || '';
           var descVal = (descInput && descInput.value) || '';
           var staffVal = (staffInput && staffInput.value) || '';
 
@@ -1195,6 +1272,9 @@ function renderStaffDocumentHtml(
               roomNumber: unitIdVal,
               defectCategory: catVal,
               severity: sevVal,
+              holdClassification: holdVal || undefined,
+              oooStartDate: oooStartVal || undefined,
+              oooEndDate: oooEndVal || undefined,
               description: descVal,
               reportedByStaffId: staffVal
             })
@@ -2852,7 +2932,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           res.end(JSON.stringify({ ok: true, task, revision: store.revision }));
           return;
         } catch (err: unknown) {
-          if (err instanceof HkAuthorizationError) {
+          if (err instanceof HkAuthorizationError || err instanceof HkInterlockError) {
             res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
             return;
@@ -3204,12 +3284,19 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           rawCat === 'FURNITURE_DEMIRBAS'
             ? rawCat
             : 'HVAC_GEOTHERMAL';
-        const rawWorkOrderType = String(body['workOrderType'] || body['holdClassification'] || '').trim().toUpperCase();
-        const rawSev = String(body['severity'] || (rawWorkOrderType === 'OOO' ? 'OOO_BLOCKING' : 'URGENT')).toUpperCase();
+        const rawHoldClass = String(body['holdClassification'] || '').trim().toUpperCase();
+        const rawWorkOrderType = String(body['workOrderType'] || rawHoldClass || '').trim().toUpperCase();
+        const normalizedHold: 'NONE' | 'OOS' | 'OOO' =
+          rawWorkOrderType === 'OOO' || rawWorkOrderType === 'OUT_OF_ORDER' || rawWorkOrderType === 'OOO_BLOCKING'
+            ? 'OOO'
+            : rawWorkOrderType === 'OOS' || rawWorkOrderType === 'OUT_OF_SERVICE'
+              ? 'OOS'
+              : 'NONE';
+        const rawSev = String(body['severity'] || (normalizedHold === 'OOO' ? 'OOO_BLOCKING' : 'URGENT')).toUpperCase();
         const severity: StaffCmmsSeverity =
           rawSev === 'ROUTINE' || rawSev === 'OOO_BLOCKING'
             ? rawSev
-            : rawWorkOrderType === 'OOO'
+            : normalizedHold === 'OOO'
               ? 'OOO_BLOCKING'
               : 'URGENT';
         const description = String(body['description'] || '').trim();
@@ -3227,8 +3314,9 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           createdAtIso: new Date().toISOString(),
         };
 
-        const isOooBlocking = severity === 'OOO_BLOCKING' || rawWorkOrderType === 'OOO';
-        const isOos = rawWorkOrderType === 'OOS' || rawSev === 'OOS';
+        const isOooBlocking =
+          normalizedHold === 'OOO' || (rawHoldClass !== 'NONE' && severity === 'OOO_BLOCKING');
+        const isOos = !isOooBlocking && (normalizedHold === 'OOS' || rawSev === 'OOS');
         const nextRevision = store.revision + 1;
         let resolvedPgUnitId: string | null = null;
         let resolvedPgUnitNumber: string | null = null;
@@ -3398,38 +3486,66 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           sparePartSku,
           sparePartQtyUsed,
           technicianId,
-          demirbasVerified: true,
+          demirbasVerified: false,
           loggedAtIso: new Date().toISOString(),
         };
 
-        const nextRevision = store.revision + 1;
-        if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
-          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
-            await persistPreventiveMaintenanceTx(client, baseline, pmLog);
+        const activePgDriver = pgDriver ?? getSharedPostgresPoolDriver();
+        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        let pmPersistenceResult: {
+          readonly verifiedAssetId: string;
+          readonly verifiedAssetCode: string;
+          readonly depletedCostTry: string;
+        };
+        try {
+          pmPersistenceResult = await activePgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const persisted = await persistPreventiveMaintenanceTx(client, tenantUuid, pmLog);
+            const verifiedLog: LivePreventiveMaintenanceLog = {
+              ...pmLog,
+              assetId: persisted.verifiedAssetCode,
+              demirbasVerified: true,
+            };
             if (!Array.isArray(store.preventiveMaintenanceLogs)) {
               store.preventiveMaintenanceLogs = [];
             }
-            store.preventiveMaintenanceLogs.push(pmLog);
-            store.revision = nextRevision;
+            store.preventiveMaintenanceLogs.push(verifiedLog);
+            store.revision += 1;
+            return persisted;
           });
-        } else {
-          if (!Array.isArray(store.preventiveMaintenanceLogs)) {
-            store.preventiveMaintenanceLogs = [];
+        } catch (pmErr: unknown) {
+          if (pmErr instanceof CmmsAssetNotFoundError || pmErr instanceof InsufficientSparePartStockError) {
+            res.writeHead(pmErr.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: pmErr.code,
+                assetVerified: false,
+                demirbasVerified: false,
+                message: pmErr.message,
+              }),
+            );
+            return;
           }
-          store.preventiveMaintenanceLogs.push(pmLog);
-          store.revision = nextRevision;
+          throw pmErr;
         }
 
+        const finalizedPmLog: LivePreventiveMaintenanceLog = {
+          ...pmLog,
+          assetId: pmPersistenceResult.verifiedAssetCode,
+          demirbasVerified: true,
+        };
+
         await emitCrossAppBridgeEvent('STAFF_PREVENTIVE_MAINTENANCE_LOGGED', {
-          logId: pmLog.logId,
-          assetId: pmLog.assetId,
-          unitOrZoneId: pmLog.unitOrZoneId,
-          taskType: pmLog.taskType,
-          sparePartSku: pmLog.sparePartSku,
-          sparePartQtyUsed: pmLog.sparePartQtyUsed,
-          technicianId: pmLog.technicianId,
+          logId: finalizedPmLog.logId,
+          assetId: finalizedPmLog.assetId,
+          verifiedAssetId: pmPersistenceResult.verifiedAssetId,
+          unitOrZoneId: finalizedPmLog.unitOrZoneId,
+          taskType: finalizedPmLog.taskType,
+          sparePartSku: finalizedPmLog.sparePartSku,
+          sparePartQtyUsed: finalizedPmLog.sparePartQtyUsed,
+          depletedCostTry: pmPersistenceResult.depletedCostTry,
+          technicianId: finalizedPmLog.technicianId,
+          assetVerified: true,
           demirbasVerified: true,
         });
 
@@ -3437,15 +3553,18 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         res.end(
           JSON.stringify({
             ok: true,
-            logId: pmLog.logId,
-            assetId: pmLog.assetId,
-            unitOrZoneId: pmLog.unitOrZoneId,
-            taskType: pmLog.taskType,
-            sparePartSku: pmLog.sparePartSku,
-            sparePartQtyUsed: pmLog.sparePartQtyUsed,
-            technicianId: pmLog.technicianId,
+            logId: finalizedPmLog.logId,
+            assetId: finalizedPmLog.assetId,
+            verifiedAssetId: pmPersistenceResult.verifiedAssetId,
+            unitOrZoneId: finalizedPmLog.unitOrZoneId,
+            taskType: finalizedPmLog.taskType,
+            sparePartSku: finalizedPmLog.sparePartSku,
+            sparePartQtyUsed: finalizedPmLog.sparePartQtyUsed,
+            depletedCostTry: pmPersistenceResult.depletedCostTry,
+            technicianId: finalizedPmLog.technicianId,
+            assetVerified: true,
             demirbasVerified: true,
-            log: pmLog,
+            log: finalizedPmLog,
             revision: store.revision,
           }),
         );
@@ -3685,6 +3804,22 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
               <div class="form-group">
                 <label for="maintRoom">Room / Asset</label>
                 <input id="maintRoom" name="roomNumber" value="" placeholder="Room / Asset" required />
+              </div>
+              <div class="form-group">
+                <label for="maintHold">Hold Classification</label>
+                <select id="maintHold" name="holdClassification">
+                  <option value="NONE">NONE (No Inventory Hold)</option>
+                  <option value="OUT_OF_SERVICE">OUT_OF_SERVICE (Minor Hold)</option>
+                  <option value="OUT_OF_ORDER">OUT_OF_ORDER (Block Inventory)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="maintOooStart">OOO Start Date</label>
+                <input id="maintOooStart" type="date" name="oooStartDate" value="" />
+              </div>
+              <div class="form-group">
+                <label for="maintOooEnd">OOO End Date</label>
+                <input id="maintOooEnd" type="date" name="oooEndDate" value="" />
               </div>
               <div class="form-group">
                 <label for="maintIssue">Issue Description</label>

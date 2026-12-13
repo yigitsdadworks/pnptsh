@@ -37,7 +37,23 @@ import {
   type CoreCmmsWorkOrderRow,
   type StaffIamUserRow,
 } from '@panoptesh/db';
-import { getRouterStateSynchronizer } from '@panoptesh/edge-api-server';
+
+export interface LivePgPaginationMeta {
+  readonly totalCount: number;
+  readonly page: number;
+  readonly pageSize: number;
+  readonly totalPages: number;
+  readonly hasMore: boolean;
+  readonly startDate?: string | null;
+  readonly endDate?: string | null;
+}
+
+export interface LivePgRefreshWindowOptions {
+  readonly startDate?: string | undefined;
+  readonly endDate?: string | undefined;
+  readonly page?: number | undefined;
+  readonly pageSize?: number | undefined;
+}
 
 export interface LivePgTenantSnapshot {
   readonly tenantId: string;
@@ -50,8 +66,10 @@ export interface LivePgTenantSnapshot {
   readonly dailyRates: readonly DailyRateGridRow[];
   readonly guestProfiles: readonly GuestProfile360Row[];
   readonly pgReservations: readonly ReservationLifecycleRow[];
+  readonly reservationPagination?: LivePgPaginationMeta;
   readonly folioSummaries: readonly FolioSummaryRow[];
   readonly folioEntries: readonly CoreFolioLedgerEntryRow[];
+  readonly folioEntryPagination?: LivePgPaginationMeta;
   readonly nightAuditState: { readonly currentBusinessDate: string; readonly runs: readonly CoreNightAuditRunRow[] };
   readonly nightAuditPreCheck: NightAuditPreCheckReport | null;
   readonly managementFlash: LiveManagementFlashReport | null;
@@ -61,6 +79,9 @@ export interface LivePgTenantSnapshot {
   readonly auditEvents: readonly AuditEventRow[];
   readonly folioInvoices: readonly FolioInvoiceRow[];
   readonly outboundMessages: readonly OutboundMessageRow[];
+  readonly viewUnits?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  readonly viewReservations?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  readonly snapshotError?: string | null;
   readonly stayOccupants: readonly {
     readonly stay_id: string;
     readonly reservation_id: string;
@@ -195,11 +216,10 @@ interface MutableLivePgCacheTelemetry {
 }
 
 export const LIVE_PG_SNAPSHOT_TTL_MS = 2000;
-const PG_TABLES_FRESHNESS_TTL_MS = 15000;
+const DEFAULT_PAGINATED_WINDOW_SIZE = 500;
 const MAX_CONCURRENT_PG_QUERIES = 4;
 
 const tenantPgCacheFetchedAtMs = new Map<string, number>();
-const tenantPgTablesFetchedAtMs = new Map<string, number>();
 const tenantPgRevisionTokens = new Map<string, string>();
 const tenantPgInFlight = new Map<string, Promise<LivePgTenantSnapshot | null>>();
 const tenantPgTelemetry = new Map<string, MutableLivePgCacheTelemetry>();
@@ -275,16 +295,10 @@ function formatScopeLabel(scope: LivePgRefreshScope): string {
   return `dynamicTableKeys(${scope.dynamicTableKeys.length})`;
 }
 
-function syncRouterStateFromSnapshot(tenantId: string, snapshot: LivePgTenantSnapshot): void {
-  const synchronizer = getRouterStateSynchronizer(tenantId);
-  if (snapshot.nightAuditState?.currentBusinessDate) {
-    synchronizer.state.businessDate = snapshot.nightAuditState.currentBusinessDate;
-  }
-
-  // Sync real PostgreSQL physical units EXCLUSIVELY into StatefulRouterSynchronizer.
-  // Always clear in-memory units so an empty PostgreSQL tenant renders empty (never stale demo rooms).
-  const unitsMap = synchronizer.state.units;
-  unitsMap.clear();
+function buildImmutableRouterViewSnapshot(
+  snapshot: Omit<LivePgTenantSnapshot, 'viewUnits' | 'viewReservations'>,
+): Pick<LivePgTenantSnapshot, 'viewUnits' | 'viewReservations'> {
+  const viewUnits: Record<string, Record<string, unknown>> = {};
   const parentEdgeMap = new Map<string, string[]>();
   const childParentMap = new Map<string, string>();
   for (const edge of snapshot.facilityTopology.lockOffEdges) {
@@ -303,28 +317,26 @@ function syncRouterStateFromSnapshot(tenantId: string, snapshot: LivePgTenantSna
         ? 'CHILD_LEAF'
         : 'STANDALONE_UNIT';
 
-    const liveRec = {
+    viewUnits[u.unit_number] = {
       unitId: u.unit_id,
       unitNumber: u.unit_number,
       categoryCode: `${u.block_code} · ${u.category_code}`,
       role,
-      ...(children && children.length > 0 ? { childUnitIds: children } : {}),
+      ...(children && children.length > 0 ? { childUnitIds: [...children] } : {}),
       ...(parentId ? { parentUnitId: parentId } : {}),
       foOccupancyStatus: (u.fo_occupancy_status || 'VACANT') as 'VACANT' | 'OCCUPIED' | 'RESERVED',
       hkConditionStatus: (u.hk_condition_status || 'INSPECTED') as 'INSPECTED' | 'CLEAN' | 'DIRTY' | 'OOO',
       lockOffCoupled: Boolean(children?.length || parentId),
       isOutOfOrder: u.hk_condition_status === 'OUT_OF_ORDER' || u.hk_condition_status === 'OOO',
     };
-    unitsMap.set(u.unit_number, liveRec as never);
   }
 
-  // Sync real PostgreSQL reservations directly into Tape Chart liveReservations (always clear first)
-  synchronizer.state.liveReservations.clear();
+  const viewReservations: Record<string, Record<string, unknown>> = {};
   for (const r of snapshot.pgReservations) {
     if (r.reservation_status === 'CANCELLED' || r.reservation_status === 'NO_SHOW' || r.reservation_status === 'CHECKED_OUT') {
       continue;
     }
-    synchronizer.state.liveReservations.set(r.pnr_code, {
+    viewReservations[r.pnr_code] = {
       reservationId: r.pnr_code,
       pgReservationUuid: r.reservation_id,
       pnr: r.pnr_code,
@@ -341,38 +353,67 @@ function syncRouterStateFromSnapshot(tenantId: string, snapshot: LivePgTenantSna
       departureDate: r.departure_date,
       status: r.reservation_status,
       reservationStatus: r.reservation_status,
-    });
+    };
   }
 
-  // Never leave stale demo folios, outbox items, or WMS lots in synchronizer memory
-  synchronizer.state.liveFolios.clear();
-  synchronizer.state.liveOutboxItems.length = 0;
-  synchronizer.state.liveLots.length = 0;
+  return { viewUnits, viewReservations };
+}
+
+function windowMatchesCachedPagination(
+  cached: LivePgTenantSnapshot,
+  windowOptions?: LivePgRefreshWindowOptions,
+): boolean {
+  const reqPage = windowOptions?.page ?? 1;
+  const reqPageSize = windowOptions?.pageSize ?? DEFAULT_PAGINATED_WINDOW_SIZE;
+  const reqStart = windowOptions?.startDate ?? null;
+  const reqEnd = windowOptions?.endDate ?? null;
+  const cur = cached.reservationPagination;
+  if (!cur) {
+    return reqPage === 1 && reqPageSize === DEFAULT_PAGINATED_WINDOW_SIZE && !reqStart && !reqEnd;
+  }
+  return (
+    cur.page === reqPage &&
+    cur.pageSize === reqPageSize &&
+    (cur.startDate ?? null) === reqStart &&
+    (cur.endDate ?? null) === reqEnd
+  );
 }
 
 /**
  * Refreshes the live PostgreSQL snapshot for `tenantId` using a bounded `2000ms` TTL
- * paired with a 1-query cross-lambda PostgreSQL revision check (unless `force = true`),
+ * paired with an O(1) cross-lambda PostgreSQL `tenant_revision` check (unless `force = true`),
  * supports narrow domain scopes (`'core-pms' | 'hk-cmms' | 'ota-rates' | 'full' | { dynamicTableKeys }`),
- * caps concurrent pool queries at `<= 4`, and synchronizes `public.physical_unit` rows
- * into `StatefulRouterSynchronizer.state.units`.
+ * supports date-window & page-number pagination for Tape Chart & Folio ledger slices,
+ * caps concurrent pool queries at `<= 4`, and builds immutable snapshot views without mutating
+ * shared `StatefulRouterSynchronizer` state across concurrent requests.
  */
 export async function refreshLivePgSnapshot(
   tenantId = 'default-tenant',
   force = false,
   scope: LivePgRefreshScope = 'full',
+  windowOptions?: LivePgRefreshWindowOptions,
 ): Promise<LivePgTenantSnapshot | null> {
   const telemetry = getOrInitTelemetry(tenantId);
   let observedRevisionToken: string | null = null;
+  const requestedWindow = {
+    page: Math.max(1, Math.trunc(windowOptions?.page ?? 1)),
+    pageSize: Math.min(1000, Math.max(1, Math.trunc(windowOptions?.pageSize ?? DEFAULT_PAGINATED_WINDOW_SIZE))),
+    ...(windowOptions?.startDate ? { startDate: windowOptions.startDate } : {}),
+    ...(windowOptions?.endDate ? { endDate: windowOptions.endDate } : {}),
+  };
 
   if (!force) {
     const existingInFlight = tenantPgInFlight.get(tenantId);
-    if (existingInFlight) {
+    if (existingInFlight && !windowOptions) {
       return existingInFlight;
     }
     const cached = tenantPgCache.get(tenantId);
     const fetchedAtMs = tenantPgCacheFetchedAtMs.get(tenantId) ?? 0;
-    if (cached && Date.now() - fetchedAtMs < LIVE_PG_SNAPSHOT_TTL_MS) {
+    if (
+      cached &&
+      windowMatchesCachedPagination(cached, requestedWindow) &&
+      Date.now() - fetchedAtMs < LIVE_PG_SNAPSHOT_TTL_MS
+    ) {
       const cachedRevision = tenantPgRevisionTokens.get(tenantId);
       if (cachedRevision) {
         try {
@@ -387,7 +428,9 @@ export async function refreshLivePgSnapshot(
           const revMsg = revErr instanceof Error ? revErr.message : String(revErr);
           telemetry.lastRefreshError = `revision-check: ${revMsg}`;
           telemetry.lastRefreshErrorAtIso = new Date().toISOString();
-          return cached;
+          const degraded = { ...cached, snapshotError: telemetry.lastRefreshError };
+          tenantPgCache.set(tenantId, degraded);
+          return degraded;
         }
       } else {
         return cached;
@@ -424,9 +467,9 @@ export async function refreshLivePgSnapshot(
           facilityTopology,
           propertyProfile,
           guestProfiles,
-          pgReservations,
+          pgReservationPage,
           folioSummaries,
-          folioEntries,
+          folioEntryPage,
           nightAuditState,
           nightAuditPreCheck,
           managementFlash,
@@ -438,9 +481,9 @@ export async function refreshLivePgSnapshot(
           () => facilityRepo.getFullTopologySnapshot(tenantId),
           () => facilityRepo.getPropertyProfile(tenantId),
           () => resRepo.listProfiles(tenantId, undefined, 100),
-          () => resRepo.listReservations(tenantId, 100),
+          () => resRepo.listReservationsPaginated(tenantId, requestedWindow),
           () => folioRepo.listFolioSummaries(tenantId, 100),
-          () => folioRepo.listFolioEntries(tenantId, undefined, 120),
+          () => folioRepo.listFolioEntriesPaginated(tenantId, requestedWindow),
           () => folioRepo.listNightAuditRuns(tenantId),
           () => folioRepo.getNightAuditPreCheck(tenantId),
           () => folioRepo.getLiveManagementFlash(tenantId),
@@ -452,9 +495,9 @@ export async function refreshLivePgSnapshot(
           FacilityTopologySnapshot,
           PropertyProfileRow | null,
           GuestProfile360Row[],
-          ReservationLifecycleRow[],
+          Awaited<ReturnType<ReservationLifecycleRepository['listReservationsPaginated']>>,
           FolioSummaryRow[],
-          CoreFolioLedgerEntryRow[],
+          Awaited<ReturnType<CoreFolioAndNightAuditRepository['listFolioEntriesPaginated']>>,
           { currentBusinessDate: string; runs: CoreNightAuditRunRow[] },
           NightAuditPreCheckReport | null,
           LiveManagementFlashReport | null,
@@ -465,21 +508,44 @@ export async function refreshLivePgSnapshot(
         ];
 
         nextRevisionToken = revToken;
-        snapshot = {
+        const baseSnap: LivePgTenantSnapshot = {
           ...existingCached,
           refreshedAtIso: nowIso,
           facilityTopology,
           propertyProfile,
           guestProfiles,
-          pgReservations,
+          pgReservations: pgReservationPage.rows,
+          reservationPagination: {
+            totalCount: pgReservationPage.totalCount,
+            page: pgReservationPage.page,
+            pageSize: pgReservationPage.pageSize,
+            totalPages: pgReservationPage.totalPages,
+            hasMore: pgReservationPage.hasMore,
+            startDate: windowOptions?.startDate ?? null,
+            endDate: windowOptions?.endDate ?? null,
+          },
           folioSummaries,
-          folioEntries,
+          folioEntries: folioEntryPage.rows,
+          folioEntryPagination: {
+            totalCount: folioEntryPage.totalCount,
+            page: folioEntryPage.page,
+            pageSize: folioEntryPage.pageSize,
+            totalPages: folioEntryPage.totalPages,
+            hasMore: folioEntryPage.hasMore,
+            startDate: windowOptions?.startDate ?? null,
+            endDate: windowOptions?.endDate ?? null,
+          },
           nightAuditState,
           nightAuditPreCheck,
           managementFlash,
           stayOccupants,
           auditEvents,
           folioInvoices,
+          snapshotError: null,
+        };
+        snapshot = {
+          ...baseSnap,
+          ...buildImmutableRouterViewSnapshot(baseSnap),
         };
         telemetry.scopedRefreshCount += 1;
       } else if (existingCached && effectiveScope === 'hk-cmms') {
@@ -499,13 +565,18 @@ export async function refreshLivePgSnapshot(
           ];
 
         nextRevisionToken = revToken;
-        snapshot = {
+        const baseHkSnap: LivePgTenantSnapshot = {
           ...existingCached,
           refreshedAtIso: nowIso,
           facilityTopology,
           hkTasks,
           cmmsWorkOrders,
           auditEvents,
+          snapshotError: null,
+        };
+        snapshot = {
+          ...baseHkSnap,
+          ...buildImmutableRouterViewSnapshot(baseHkSnap),
         };
         telemetry.scopedRefreshCount += 1;
       } else if (existingCached && effectiveScope === 'ota-rates') {
@@ -544,15 +615,10 @@ export async function refreshLivePgSnapshot(
             ...existingCached.pgTables,
             ...partialPgTables,
           },
+          snapshotError: null,
         };
         telemetry.scopedRefreshCount += 1;
       } else {
-        const pgTablesFetchedAtMs = tenantPgTablesFetchedAtMs.get(tenantId) ?? 0;
-        const shouldRefreshDynamicTables =
-          !existingCached ||
-          force ||
-          Date.now() - pgTablesFetchedAtMs >= PG_TABLES_FRESHNESS_TTL_MS;
-
         const [
           facilityTopology,
           propertyProfile,
@@ -561,9 +627,9 @@ export async function refreshLivePgSnapshot(
           otaSkuMappings,
           dailyRates,
           guestProfiles,
-          pgReservations,
+          pgReservationPage,
           folioSummaries,
-          folioEntries,
+          folioEntryPage,
           nightAuditState,
           nightAuditPreCheck,
           managementFlash,
@@ -579,19 +645,16 @@ export async function refreshLivePgSnapshot(
           () => facilityRepo.getFullTopologySnapshot(tenantId),
           () => facilityRepo.getPropertyProfile(tenantId),
           () => {
-            if (shouldRefreshDynamicTables) {
-              telemetry.dynamicSnapshotCallCount += 1;
-              return dynamicRepo.queryAllDomainTablesSnapshot(tenantId, 100);
-            }
-            return Promise.resolve(existingCached!.pgTables);
+            telemetry.dynamicSnapshotCallCount += 1;
+            return dynamicRepo.queryAllDomainTablesSnapshot(tenantId, 100);
           },
           () => otaRepo.listConnections(tenantId),
           () => otaRepo.listSkuMappings(tenantId),
           () => rateRepo.listDailyRates(tenantId, { limit: 120 }),
           () => resRepo.listProfiles(tenantId, undefined, 100),
-          () => resRepo.listReservations(tenantId, 100),
+          () => resRepo.listReservationsPaginated(tenantId, requestedWindow),
           () => folioRepo.listFolioSummaries(tenantId, 100),
-          () => folioRepo.listFolioEntries(tenantId, undefined, 120),
+          () => folioRepo.listFolioEntriesPaginated(tenantId, requestedWindow),
           () => folioRepo.listNightAuditRuns(tenantId),
           () => folioRepo.getNightAuditPreCheck(tenantId),
           () => folioRepo.getLiveManagementFlash(tenantId),
@@ -611,9 +674,9 @@ export async function refreshLivePgSnapshot(
           OtaSkuMappingRow[],
           DailyRateGridRow[],
           GuestProfile360Row[],
-          ReservationLifecycleRow[],
+          Awaited<ReturnType<ReservationLifecycleRepository['listReservationsPaginated']>>,
           FolioSummaryRow[],
-          CoreFolioLedgerEntryRow[],
+          Awaited<ReturnType<CoreFolioAndNightAuditRepository['listFolioEntriesPaginated']>>,
           { currentBusinessDate: string; runs: CoreNightAuditRunRow[] },
           NightAuditPreCheckReport | null,
           LiveManagementFlashReport | null,
@@ -627,11 +690,8 @@ export async function refreshLivePgSnapshot(
           string,
         ];
 
-        if (shouldRefreshDynamicTables) {
-          tenantPgTablesFetchedAtMs.set(tenantId, Date.now());
-        }
         nextRevisionToken = revToken;
-        snapshot = {
+        const baseFullSnap: LivePgTenantSnapshot = {
           tenantId,
           refreshedAtIso: nowIso,
           facilityTopology,
@@ -641,9 +701,27 @@ export async function refreshLivePgSnapshot(
           otaSkuMappings,
           dailyRates,
           guestProfiles,
-          pgReservations,
+          pgReservations: pgReservationPage.rows,
+          reservationPagination: {
+            totalCount: pgReservationPage.totalCount,
+            page: pgReservationPage.page,
+            pageSize: pgReservationPage.pageSize,
+            totalPages: pgReservationPage.totalPages,
+            hasMore: pgReservationPage.hasMore,
+            startDate: windowOptions?.startDate ?? null,
+            endDate: windowOptions?.endDate ?? null,
+          },
           folioSummaries,
-          folioEntries,
+          folioEntries: folioEntryPage.rows,
+          folioEntryPagination: {
+            totalCount: folioEntryPage.totalCount,
+            page: folioEntryPage.page,
+            pageSize: folioEntryPage.pageSize,
+            totalPages: folioEntryPage.totalPages,
+            hasMore: folioEntryPage.hasMore,
+            startDate: windowOptions?.startDate ?? null,
+            endDate: windowOptions?.endDate ?? null,
+          },
           nightAuditState,
           nightAuditPreCheck,
           managementFlash,
@@ -654,6 +732,11 @@ export async function refreshLivePgSnapshot(
           auditEvents,
           folioInvoices,
           outboundMessages,
+          snapshotError: null,
+        };
+        snapshot = {
+          ...baseFullSnap,
+          ...buildImmutableRouterViewSnapshot(baseFullSnap),
         };
         telemetry.fullRefreshCount += 1;
       }
@@ -662,14 +745,6 @@ export async function refreshLivePgSnapshot(
       tenantPgCacheFetchedAtMs.set(tenantId, Date.now());
       if (nextRevisionToken) {
         tenantPgRevisionTokens.set(tenantId, nextRevisionToken);
-      }
-
-      if (
-        effectiveScope === 'full' ||
-        effectiveScope === 'core-pms' ||
-        effectiveScope === 'hk-cmms'
-      ) {
-        syncRouterStateFromSnapshot(tenantId, snapshot);
       }
 
       telemetry.lastRefreshedAtIso = snapshot.refreshedAtIso;
@@ -684,8 +759,14 @@ export async function refreshLivePgSnapshot(
       telemetry.lastRefreshError = errMsg;
       telemetry.lastRefreshErrorAtIso = new Date().toISOString();
       telemetry.lastRefreshDurationMs = Date.now() - startedAtMs;
-      console.warn(`[live-pg-cache] refreshLivePgSnapshot(${tenantId}) skipped:`, errMsg);
-      return tenantPgCache.get(tenantId) ?? null;
+      console.warn(`[live-pg-cache] refreshLivePgSnapshot(${tenantId}) failed:`, errMsg);
+      const existingCached = tenantPgCache.get(tenantId);
+      if (existingCached) {
+        const degraded = { ...existingCached, snapshotError: errMsg };
+        tenantPgCache.set(tenantId, degraded);
+        return degraded;
+      }
+      return null;
     } finally {
       if (activePromise && tenantPgInFlight.get(tenantId) === activePromise) {
         tenantPgInFlight.delete(tenantId);
@@ -694,7 +775,7 @@ export async function refreshLivePgSnapshot(
   })();
   activePromise = createdPromise;
 
-  if (!force) {
+  if (!force && !windowOptions) {
     tenantPgInFlight.set(tenantId, createdPromise);
   }
   return createdPromise;

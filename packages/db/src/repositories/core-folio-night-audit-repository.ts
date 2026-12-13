@@ -528,16 +528,91 @@ export class CoreFolioAndNightAuditRepository {
     });
   }
 
-  public async listFolioEntries(tenantId: string, reservationId?: string, limit = 120): Promise<FolioLedgerEntryRow[]> {
+  public async listFolioEntries(
+    tenantId: string,
+    reservationIdOrOptions?: string | {
+      readonly reservationId?: string | undefined;
+      readonly startDate?: string | undefined;
+      readonly endDate?: string | undefined;
+      readonly page?: number | undefined;
+      readonly pageSize?: number | undefined;
+      readonly limit?: number | undefined;
+    },
+    limit = 120,
+  ): Promise<FolioLedgerEntryRow[]> {
+    const opts =
+      typeof reservationIdOrOptions === 'string'
+        ? { reservationId: reservationIdOrOptions, limit }
+        : reservationIdOrOptions
+          ? { limit, ...reservationIdOrOptions }
+          : { limit };
+    const paged = await this.listFolioEntriesPaginated(tenantId, opts);
+    return paged.rows;
+  }
+
+  public async listFolioEntriesPaginated(
+    tenantId: string,
+    options?: {
+      readonly reservationId?: string | undefined;
+      readonly startDate?: string | undefined;
+      readonly endDate?: string | undefined;
+      readonly page?: number | undefined;
+      readonly pageSize?: number | undefined;
+      readonly limit?: number | undefined;
+    },
+  ): Promise<{
+    readonly rows: FolioLedgerEntryRow[];
+    readonly totalCount: number;
+    readonly page: number;
+    readonly pageSize: number;
+    readonly totalPages: number;
+    readonly hasMore: boolean;
+    readonly startDate: string | null;
+    readonly endDate: string | null;
+  }> {
     const tenantUuid = normalizeTenantUuid(tenantId);
+    const isoRe = /^\d{4}-\d{2}-\d{2}$/;
+    const startDate =
+      options?.startDate && isoRe.test(options.startDate.trim()) ? options.startDate.trim() : null;
+    const endDate =
+      options?.endDate && isoRe.test(options.endDate.trim()) ? options.endDate.trim() : null;
+    const page = Math.max(1, Math.trunc(options?.page ?? 1));
+    const pageSize = Math.min(
+      Math.max(1, Math.trunc(options?.pageSize ?? options?.limit ?? 120)),
+      1000,
+    );
+    const offset = (page - 1) * pageSize;
+
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const params: unknown[] = [tenantUuid];
-      let whereRes = '';
-      if (reservationId) {
-        params.push(reservationId);
-        whereRes = `AND fw.reservation_id = $2::uuid`;
+      const whereParts: string[] = ['le.tenant_id = $1::uuid'];
+      if (options?.reservationId) {
+        params.push(options.reservationId);
+        whereParts.push(`fw.reservation_id = $${params.length}::uuid`);
       }
-      params.push(Math.min(Math.max(1, limit), 300));
+      if (startDate) {
+        params.push(startDate);
+        whereParts.push(`le.business_date >= $${params.length}::date`);
+      }
+      if (endDate) {
+        params.push(endDate);
+        whereParts.push(`le.business_date <= $${params.length}::date`);
+      }
+      const whereSql = whereParts.join(' AND ');
+
+      const countRes = await client.query<{ total_count: number }>(
+        `SELECT COUNT(*)::int AS total_count
+           FROM public.folio_ledger_entry le
+           INNER JOIN public.folio_window fw ON fw.folio_window_id = le.folio_window_id
+          WHERE ${whereSql}`,
+        params,
+      );
+      const totalCount = Number(countRes.rows[0]?.total_count ?? 0);
+
+      const queryParams = [...params, pageSize, offset];
+      const limitParam = `$${params.length + 1}`;
+      const offsetParam = `$${params.length + 2}`;
+
       const res = await client.query<FolioLedgerEntryRow>(
         `SELECT le.entry_id,
                 le.folio_window_id,
@@ -563,12 +638,23 @@ export class CoreFolioAndNightAuditRepository {
          INNER JOIN public.folio_window fw ON fw.folio_window_id = le.folio_window_id
          LEFT JOIN public.reservation_master r ON r.reservation_id = fw.reservation_id
          LEFT JOIN public.physical_unit u ON u.unit_id = le.unit_id
-         WHERE le.tenant_id = $1::uuid ${whereRes}
-         ORDER BY le.occurred_at DESC
-         LIMIT $${params.length}`,
-        params,
+         WHERE ${whereSql}
+         ORDER BY le.occurred_at DESC, le.entry_id ASC
+         LIMIT ${limitParam} OFFSET ${offsetParam}`,
+        queryParams,
       );
-      return res.rows;
+
+      const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+      return {
+        rows: res.rows,
+        totalCount,
+        page,
+        pageSize,
+        totalPages,
+        hasMore: page * pageSize < totalCount,
+        startDate,
+        endDate,
+      };
     });
   }
 

@@ -38,6 +38,7 @@ export {
 export {
   CoreHkAndCmmsRepository,
   HK_SUPERVISOR_ROLE_CODES,
+  VALID_HK_TASK_TRANSITIONS,
   isHkSupervisorActor,
   HkAuthorizationError,
   HkInterlockError,
@@ -54,3 +55,4 @@ export * from './core-staff-iam-repository.js';
 export * from './core-pms-operations-repository.js';
 export * from './external-integration-adapters.js';
 export * from './service-ticket-repository.js';
+export * from './realtime-outbox-repository.js';
