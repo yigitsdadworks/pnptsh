@@ -237,6 +237,7 @@ import {
   getCoreStaffIamRepo,
   getCorePmsOpsRepo,
   getExternalIntegrationHubRepo,
+  getCanonicalFnbSpaRepo,
   getCachedLivePgSnapshot,
   getLivePgCacheTelemetry,
 } from './live-pg-cache.js';
@@ -8555,6 +8556,9 @@ export function createPanopteshPortalServer(
                 lastName: guestLastName,
                 citizenshipCountry: body['citizenshipCountry'] ? String(body['citizenshipCountry']) : 'TR',
                 tcknOrPassport: body['tcknOrPassport'] ? String(body['tcknOrPassport']) : null,
+                gender: body['gender'] ? normalizeKbsGender(String(body['gender'])) : null,
+                fatherName: body['fatherName'] ? String(body['fatherName']) : null,
+                motherName: body['motherName'] ? String(body['motherName']) : null,
                 mobilePhoneE164: body['guestPhone'] ? String(body['guestPhone']) : null,
                 emailAddress: body['guestEmail'] ? String(body['guestEmail']) : null,
                 birthDate: body['guestBirthDate'] ? String(body['guestBirthDate']) : null,
@@ -8604,6 +8608,9 @@ export function createPanopteshPortalServer(
               tcknOrPassport: body['tcknOrPassport'] ? String(body['tcknOrPassport']) : undefined,
               citizenshipCountry: body['citizenshipCountry'] ? String(body['citizenshipCountry']) : undefined,
               birthDate: body['birthDate'] ? String(body['birthDate']) : undefined,
+              gender: body['gender'] ? normalizeKbsGender(String(body['gender'])) ?? undefined : undefined,
+              fatherName: body['fatherName'] ? String(body['fatherName']) : undefined,
+              motherName: body['motherName'] ? String(body['motherName']) : undefined,
               overrideDirtyCheckIn: body['overrideDirtyCheckIn'] === true || body['overrideDirtyCheckIn'] === 'true',
               allowOpenBalance: body['allowOpenBalance'] === true || body['allowOpenBalance'] === 'true',
               cancellationReason: body['reason'] ? String(body['reason']) : body['cancellationReason'] ? String(body['cancellationReason']) : undefined,
@@ -13442,6 +13449,35 @@ export function createPanopteshPortalServer(
           if (subpath.startsWith('reservations/') && subpath.endsWith('/folio-routing')) {
             return req.method === 'GET' ? ['FO_RESERVATION_READ', 'FIN_AUDIT_VERIFY'] : ['FO_FOLIO_POST', 'FO_CHECKIN_EXECUTE'];
           }
+          if (subpath.startsWith('groups/') && (subpath.endsWith('/routing') || subpath.endsWith('/rooming-import'))) {
+            return ['FO_CHECKIN_EXECUTE', 'FO_FOLIO_POST', 'FO_RESERVATION_CREATE'];
+          }
+          if (subpath === 'allotments' || subpath === 'allotments/release-expired') {
+            return req.method === 'GET'
+              ? ['FO_RESERVATION_READ', 'RMS_RATE_PUBLISH']
+              : ['RMS_RATE_PUBLISH', 'FO_CHECKIN_EXECUTE'];
+          }
+          if (
+            subpath === 'spa/bookings' ||
+            subpath === 'spa/book' ||
+            (subpath.startsWith('spa/bookings/') && subpath.endsWith('/complete'))
+          ) {
+            return req.method === 'GET'
+              ? ['FO_RESERVATION_READ', 'SPA_SLOT_READ']
+              : ['SPA_BOOKING_CREATE', 'SPA_DOMAIN_WRITE', 'FO_FOLIO_POST', 'FO_CHECKIN_EXECUTE'];
+          }
+          if (
+            subpath === 'finance/bank-pos/close-batch' ||
+            subpath === 'finance/vuk231-batch-invoice' ||
+            subpath === 'finance/city-ledger-aging'
+          ) {
+            return req.method === 'GET'
+              ? ['FIN_AUDIT_VERIFY', 'FO_FOLIO_POST']
+              : ['FIN_AUDIT_VERIFY', 'FIN_REBATE_POST', 'FO_FOLIO_POST'];
+          }
+          if (subpath === 'timeshare/aidat-accrual-batch') {
+            return ['FIN_AUDIT_VERIFY', 'TS_CONTRACT_EXECUTE', 'TS_DOMAIN_WRITE', 'FO_CHECKIN_EXECUTE'];
+          }
           if (subpath === 'management/flash') return ['FIN_CASHFLOW_READ', 'FIN_AUDIT_VERIFY'];
           if (subpath === 'audit-events') return ['FIN_AUDIT_VERIFY'];
           if (subpath === 'messages/outbox') return ['FIN_OUTBOX_READ', 'FO_RESERVATION_READ'];
@@ -14904,6 +14940,9 @@ export function createPanopteshPortalServer(
                 lastName: guestLastName,
                 citizenshipCountry: body['citizenshipCountry'] ? String(body['citizenshipCountry']) : 'TR',
                 tcknOrPassport: body['tcknOrPassport'] ? String(body['tcknOrPassport']) : null,
+                gender: body['gender'] ? normalizeKbsGender(String(body['gender'])) : null,
+                fatherName: body['fatherName'] ? String(body['fatherName']) : null,
+                motherName: body['motherName'] ? String(body['motherName']) : null,
                 mobilePhoneE164: body['guestPhone'] ? String(body['guestPhone']) : null,
                 emailAddress: body['guestEmail'] ? String(body['guestEmail']) : null,
                 birthDate: body['guestBirthDate'] ? String(body['guestBirthDate']) : null,
@@ -15092,14 +15131,90 @@ export function createPanopteshPortalServer(
               arrivalDate: String(body['arrivalDate'] ?? body['arrival_date'] ?? ''),
               departureDate: String(body['departureDate'] ?? body['departure_date'] ?? ''),
               routingTemplateCode: body['routingTemplateCode'] ? String(body['routingTemplateCode']) : undefined,
+              categoryId: body['categoryId'] ? String(body['categoryId']) : body['category_id'] ? String(body['category_id']) : null,
+              allocatedRooms:
+                body['allocatedRooms'] !== undefined
+                  ? Number(body['allocatedRooms'])
+                  : body['allocated_rooms'] !== undefined
+                    ? Number(body['allocated_rooms'])
+                    : undefined,
             });
             await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, group }));
             return;
           }
-          if (req.method === 'POST' && subpath.startsWith('groups/') && subpath.endsWith('/rooming-list')) {
-            const rawGroupKey = decodeURIComponent(subpath.slice('groups/'.length, -'/rooming-list'.length));
+          if (
+            req.method === 'POST' &&
+            subpath.startsWith('groups/') &&
+            subpath.endsWith('/routing')
+          ) {
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            let rawGroupKey = decodeURIComponent(
+              subpath.slice('groups/'.length, -'/routing'.length),
+            ).trim();
+            if (rawGroupKey === 'selected' && typeof body['groupId'] === 'string') {
+              rawGroupKey = body['groupId'].trim();
+            }
+            let groupId = rawGroupKey;
+            if (!uuidRe.test(groupId)) {
+              const gTenantUuid = uuidRe.test(tenantId)
+                ? tenantId.toLowerCase()
+                : toDeterministicUuid('tenant', tenantId);
+              const gRes = await getSharedPostgresPoolDriver().withTenantTransaction(
+                gTenantUuid,
+                async (client) =>
+                  client.query<{ group_id: string }>(
+                    `SELECT group_id::text FROM public.group_block_master
+                      WHERE tenant_id = $1::uuid AND UPPER(group_code) = UPPER($2) LIMIT 1`,
+                    [gTenantUuid, rawGroupKey],
+                  ),
+              );
+              if (gRes.rows[0]?.group_id) {
+                groupId = gRes.rows[0].group_id;
+              }
+            }
+            const explicitRouting =
+              body['windowRouting'] && typeof body['windowRouting'] === 'object'
+                ? (body['windowRouting'] as Record<string, unknown>)
+                : {};
+            const windowRouting: Record<string, number> = {};
+            for (const [k, v] of Object.entries(explicitRouting)) {
+              const num = Number(v);
+              if (Number.isInteger(num) && num >= 1 && num <= 8) {
+                windowRouting[k] = num;
+              }
+            }
+            for (let w = 1; w <= 8; w += 1) {
+              const formVal = body[`w${w}Target`];
+              if (formVal !== undefined && String(formVal).trim() !== '') {
+                const parsed = Number(formVal);
+                if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 8) {
+                  windowRouting[`W${w}`] = parsed;
+                }
+              }
+            }
+            const routingRes = await resRepo.updateGroupMasterRoutingRules(tenantId, groupId, {
+              routingTemplateCode: body['routingTemplateCode']
+                ? String(body['routingTemplateCode'])
+                : undefined,
+              windowRouting,
+            });
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...routingRes }));
+            return;
+          }
+          if (
+            req.method === 'POST' &&
+            subpath.startsWith('groups/') &&
+            (subpath.endsWith('/rooming-list') || subpath.endsWith('/rooming-import'))
+          ) {
+            const suffix = subpath.endsWith('/rooming-import') ? '/rooming-import' : '/rooming-list';
+            let rawGroupKey = decodeURIComponent(subpath.slice('groups/'.length, -suffix.length)).trim();
+            if (rawGroupKey === 'selected' && typeof body['groupId'] === 'string') {
+              rawGroupKey = body['groupId'].trim();
+            }
             const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
             let groupId = rawGroupKey;
             if (!uuidRe.test(groupId)) {
@@ -15116,19 +15231,68 @@ export function createPanopteshPortalServer(
                 groupId = gRes.rows[0].group_id;
               }
             }
-            const rawList = Array.isArray(body['guests'])
-              ? (body['guests'] as Array<Record<string, unknown>>)
-              : Array.isArray(body['rows'])
-                ? (body['rows'] as Array<Record<string, unknown>>)
-                : Array.isArray(body['roomingRows'])
-                  ? (body['roomingRows'] as Array<Record<string, unknown>>)
-                  : [];
+            let rawList: Array<Record<string, unknown>> = [];
+            if (Array.isArray(body['guests'])) {
+              rawList = body['guests'] as Array<Record<string, unknown>>;
+            } else if (Array.isArray(body['rows'])) {
+              rawList = body['rows'] as Array<Record<string, unknown>>;
+            } else if (Array.isArray(body['roomingRows'])) {
+              rawList = body['roomingRows'] as Array<Record<string, unknown>>;
+            } else {
+              const rawText = String(body['roomingListText'] ?? body['csv'] ?? body['payload'] ?? '').trim();
+              const fmt = String(body['format'] ?? (rawText.startsWith('[') || rawText.startsWith('{') ? 'json' : 'csv')).trim().toLowerCase();
+              if (rawText.length > 0) {
+                if (fmt === 'json') {
+                  const parsedJson = JSON.parse(rawText) as unknown;
+                  rawList = Array.isArray(parsedJson)
+                    ? (parsedJson as Array<Record<string, unknown>>)
+                    : Array.isArray((parsedJson as Record<string, unknown>)['rows'])
+                      ? ((parsedJson as Record<string, unknown>)['rows'] as Array<Record<string, unknown>>)
+                      : [];
+                } else {
+                  const lines = rawText
+                    .replace(/^\uFEFF/, '')
+                    .split(/\r?\n/)
+                    .map((l) => l.trim())
+                    .filter((l) => l.length > 0);
+                  if (lines.length >= 2) {
+                    const delim = lines[0]!.includes(';') && !lines[0]!.includes(',') ? ';' : ',';
+                    const hdrs = lines[0]!.split(delim).map((h) => h.trim());
+                    for (let idx = 1; idx < lines.length; idx += 1) {
+                      const cols = lines[idx]!.split(delim).map((c) => c.trim());
+                      const rec: Record<string, unknown> = {};
+                      hdrs.forEach((hName, colIdx) => {
+                        if (cols[colIdx] !== undefined && cols[colIdx] !== '') {
+                          rec[hName] = cols[colIdx];
+                        }
+                      });
+                      rawList.push(rec);
+                    }
+                  }
+                }
+              }
+            }
             const entries = rawList.map((row) => {
               if (row['guest'] && typeof row['guest'] === 'object') {
                 return row as unknown as Parameters<typeof resRepo.importGroupRoomingList>[2][number];
               }
               const fullName = String(row['guestName'] ?? 'Group Guest').trim();
               const parts = fullName.split(/\s+/);
+              const categoryCodeVal = row['categoryCode']
+                ? String(row['categoryCode'])
+                : row['roomType']
+                  ? String(row['roomType'])
+                  : null;
+              const arrivalDateVal = row['arrivalDate']
+                ? String(row['arrivalDate'])
+                : row['checkInDate']
+                  ? String(row['checkInDate'])
+                  : undefined;
+              const departureDateVal = row['departureDate']
+                ? String(row['departureDate'])
+                : row['checkOutDate']
+                  ? String(row['checkOutDate'])
+                  : undefined;
               return {
                 guest: {
                   firstName: String(row['firstName'] ?? parts[0] ?? 'Group'),
@@ -15142,16 +15306,9 @@ export function createPanopteshPortalServer(
                   : row['unitId'] && !uuidRe.test(String(row['unitId']))
                     ? String(row['unitId'])
                     : null,
-                arrivalDate: row['arrivalDate']
-                  ? String(row['arrivalDate'])
-                  : row['checkInDate']
-                    ? String(row['checkInDate'])
-                    : undefined,
-                departureDate: row['departureDate']
-                  ? String(row['departureDate'])
-                  : row['checkOutDate']
-                    ? String(row['checkOutDate'])
-                    : undefined,
+                categoryCode: categoryCodeVal,
+                ...(arrivalDateVal ? { arrivalDate: arrivalDateVal } : {}),
+                ...(departureDateVal ? { departureDate: departureDateVal } : {}),
                 boardBasisCode: row['boardBasisCode']
                   ? String(row['boardBasisCode'])
                   : row['boardCode']
@@ -15167,7 +15324,148 @@ export function createPanopteshPortalServer(
             const importRes = await resRepo.importGroupRoomingList(tenantId, groupId, entries);
             await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: true, importedCount: importRes.reservations.length, ...importRes }));
+            res.end(JSON.stringify({ ok: true, ...importRes }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'allotments') {
+            const allotments = await resRepo.listB2bAllotments(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, allotments }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'allotments/release-expired') {
+            const releaseRes = await resRepo.releaseExpiredB2bAllotments(tenantId, {
+              contractId: body['contractId'] ? String(body['contractId']) : undefined,
+              asOfDate: body['asOfDate'] ? String(body['asOfDate']) : undefined,
+              actorUserId: proxyCtx.reqActor.id,
+            });
+            let otaAriPushed = false;
+            try {
+              const firstDate = releaseRes.releasedBlocks[0]?.stayDate ?? undefined;
+              await triggerAutoOtaAriPushSafe(firstDate, firstDate);
+              otaAriPushed = true;
+            } catch {
+              otaAriPushed = false;
+            }
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, otaAriPushed, ...releaseRes }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'spa/bookings') {
+            const spaRepo = getCanonicalFnbSpaRepo();
+            const spaSnapshot = await spaRepo.listSpaWorkbenchSnapshot(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...spaSnapshot }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'spa/book') {
+            const spaRepo = getCanonicalFnbSpaRepo();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            let resolvedGuestId = body['guestProfileId'] ? String(body['guestProfileId']).trim() : '';
+            const reservationId = body['reservationId'] ? String(body['reservationId']).trim() : null;
+            if (!resolvedGuestId && reservationId && uuidRe.test(reservationId)) {
+              const rTenantUuid = uuidRe.test(tenantId)
+                ? tenantId.toLowerCase()
+                : toDeterministicUuid('tenant', tenantId);
+              const resLookup = await getSharedPostgresPoolDriver().withTenantTransaction(
+                rTenantUuid,
+                async (client) =>
+                  client.query<{ primary_profile_id: string }>(
+                    `SELECT primary_profile_id::text FROM public.reservation_master
+                      WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid LIMIT 1`,
+                    [rTenantUuid, reservationId],
+                  ),
+              );
+              resolvedGuestId = resLookup.rows[0]?.primary_profile_id ?? '';
+            }
+            if (!resolvedGuestId) {
+              const rawFull = String(body['guestFullName'] ?? 'Spa Guest').trim();
+              const parts = rawFull.split(/\s+/);
+              const prof = await resRepo.upsertProfile(tenantId, {
+                firstName: String(body['firstName'] ?? parts[0] ?? 'Spa'),
+                lastName: String(body['lastName'] ?? (parts.slice(1).join(' ') || 'Guest')),
+                citizenshipCountry: 'TR',
+              });
+              resolvedGuestId = prof.profile_id;
+            }
+            const booked = await spaRepo.bookSpaAppointmentAtomic(tenantId, {
+              guestProfileId: resolvedGuestId,
+              cabinId: String(body['cabinId'] ?? ''),
+              serviceId: body['serviceId'] ? String(body['serviceId']) : null,
+              therapistUserId: body['therapistUserId'] ? String(body['therapistUserId']) : null,
+              appointmentStartTs: String(body['appointmentStartTs'] ?? body['slotStartIso'] ?? ''),
+              ...(body['durationMinutes'] !== undefined && String(body['durationMinutes']).trim() !== ''
+                ? { durationMinutes: Number(body['durationMinutes']) }
+                : {}),
+              reservationId,
+              postToFolio: body['postToFolio'] === true || body['postToFolio'] === 'true',
+              ...(body['grossAmountTry'] !== undefined && String(body['grossAmountTry']).trim() !== ''
+                ? { grossAmountTry: Number(body['grossAmountTry']) }
+                : {}),
+              description: body['description'] ? String(body['description']) : null,
+            });
+            await refreshLivePgSnapshot(tenantId, true, 'full');
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...booked }));
+            return;
+          }
+          if (
+            req.method === 'POST' &&
+            subpath.startsWith('spa/bookings/') &&
+            subpath.endsWith('/complete')
+          ) {
+            const bookingId = decodeURIComponent(
+              subpath.slice('spa/bookings/'.length, -'/complete'.length),
+            );
+            const spaRepo = getCanonicalFnbSpaRepo();
+            const completed = await spaRepo.completeSpaAppointmentAndAccrueCommission(
+              tenantId,
+              bookingId,
+            );
+            await refreshLivePgSnapshot(tenantId, true, 'full');
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...completed }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'finance/bank-pos/close-batch') {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const batchRes = await folioRepo.closeBankPosValorBatch(tenantId, {
+              bankTerminalId:
+                typeof body['bankTerminalId'] === 'string' && body['bankTerminalId'].trim()
+                  ? body['bankTerminalId'].trim()
+                  : undefined,
+              posTrxIds: Array.isArray(body['posTrxIds'])
+                ? (body['posTrxIds'] as string[])
+                : undefined,
+              targetStatus: body['targetStatus'] === 'SETTLED' ? 'SETTLED' : 'BATCHED',
+              defaultMdrPct:
+                body['defaultMdrPct'] !== undefined && String(body['defaultMdrPct']).trim() !== ''
+                  ? Number(body['defaultMdrPct'])
+                  : undefined,
+            });
+            await refreshLivePgSnapshot(tenantId, true, 'full');
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...batchRes }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'finance/city-ledger-aging') {
+            const aging = await getCoreFolioNightAuditRepo().getCityLedgerAging(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...aging }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'finance/vuk231-batch-invoice') {
+            const batchInv = await getCoreFolioNightAuditRepo().generateBatchAgencyInvoice(
+              tenantId,
+              {
+                ...(body['agencyCode'] ? { agencyCode: String(body['agencyCode']) } : {}),
+                cariId: body['cariId'] ? String(body['cariId']) : null,
+              },
+            );
+            await refreshLivePgSnapshot(tenantId, true, 'full');
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...batchInv }));
             return;
           }
           if (req.method === 'POST' && subpath.startsWith('reservations/') && subpath.endsWith('/status')) {
@@ -16070,6 +16368,50 @@ export function createPanopteshPortalServer(
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...caymaResult }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'timeshare/aidat-accrual-batch') {
+            const billingYearMonth = String(
+              body['fiscalPeriodCode'] ?? body['billingYearMonth'] ?? '',
+            ).trim();
+            const rawBudget = body['totalMonthlyBudgetTry'] ?? body['totalBudgetTry'];
+            if (!/^\d{4}-\d{2}$/.test(billingYearMonth)) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'INVALID_BILLING_YEAR_MONTH',
+                  message: 'fiscalPeriodCode / billingYearMonth must be YYYY-MM.',
+                }),
+              );
+              return;
+            }
+            if (rawBudget === undefined || rawBudget === null || String(rawBudget).trim() === '') {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'MISSING_MONTHLY_BUDGET',
+                  message: 'totalMonthlyBudgetTry / totalBudgetTry is required.',
+                }),
+              );
+              return;
+            }
+            const tsTenantUuid =
+              /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
+                ? tenantId
+                : toDeterministicUuid('tenant', tenantId);
+            const tsRepo = new TimeshareHoaRepository(getSharedPostgresPoolDriver());
+            const batchRes = await tsRepo.runMonthlyAidatAccrualBatch(tsTenantUuid, {
+              billingYearMonth,
+              totalBudgetTry: rawBudget as string | number,
+              ...(body['dueDate'] ? { dueDate: String(body['dueDate']) } : {}),
+              ...(body['budgetProjectId'] ? { budgetProjectId: String(body['budgetProjectId']) } : {}),
+              ...(body['hoaVknId'] ? { hoaVknId: String(body['hoaVknId']) } : {}),
+            });
+            await refreshLivePgSnapshot(tenantId, true, 'full');
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...batchRes }));
             return;
           }
           if (

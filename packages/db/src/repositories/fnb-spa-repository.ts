@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import { Decimal, Money } from '@panoptesh/kernel';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
+import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
 import {
   PostgresSubjectEncryptionKeyRepository,
   encryptSubjectPiiFieldWithDek,
@@ -1483,6 +1484,51 @@ export class CanonicalFnbSpaRepository {
         commissionLedgerRow = commRes.rows[0] ?? null;
       }
 
+      // 1b. Push accrued Spa Therapist Commission to HR/Payroll (public.hr_variable_earning_export_line)
+      let hrVariableEarningLine: HrVariableEarningLineRow | null = null;
+      if (commissionLedgerRow && completedBooking.therapist_user_id) {
+        const empLookup = await client.query<{ employee_id: string }>(
+          `SELECT employee_id::text AS employee_id
+             FROM public.iam_staff_user
+            WHERE tenant_id = $1::uuid AND user_id = $2::uuid AND employee_id IS NOT NULL
+           UNION ALL
+           SELECT employee_id::text AS employee_id
+             FROM public.hr_employee_operational_card
+            WHERE tenant_id = $1::uuid AND employee_id = $2::uuid
+           LIMIT 1`,
+          [tenantId, completedBooking.therapist_user_id],
+        );
+        const employeeId = empLookup.rows[0]?.employee_id ?? null;
+        if (employeeId) {
+          const payrollMonth = commissionLedgerRow.business_date.slice(0, 7);
+          const extRefUid = toDeterministicUuid('spa-hr-comm', bookingId);
+          const hrRes = await client.query<HrVariableEarningLineRow>(
+            `INSERT INTO public.hr_variable_earning_export_line (
+               earning_line_id, tenant_id, employee_id, payroll_month,
+               earning_source, logo_bordro_earning_code, amount_try,
+               tax_calculation_basis, logo_ext_ref_uid
+             ) VALUES (
+               gen_random_uuid(), $1::uuid, $2::uuid, $3,
+               'SPA_COMMISSION', 'SPA_COMM', $4::numeric(18,2),
+               'GROSS', $5::uuid
+             )
+             ON CONFLICT (logo_ext_ref_uid) DO UPDATE SET
+               amount_try = EXCLUDED.amount_try
+             RETURNING earning_line_id::text, tenant_id::text, employee_id::text,
+                       payroll_month, earning_source, logo_bordro_earning_code,
+                       amount_try::text, tax_calculation_basis, logo_ext_ref_uid::text`,
+            [
+              tenantId,
+              employeeId,
+              payrollMonth,
+              commissionLedgerRow.commission_amount_try,
+              extRefUid,
+            ],
+          );
+          hrVariableEarningLine = hrRes.rows[0] ?? null;
+        }
+      }
+
       // 2. Spawn mandatory 25-minute cabin sanitization turnaround task if thermal_refill_required
       let sanitizationTaskRow: SpaCabinSanitizationTaskRow | null = null;
       if (completedBooking.requires_thermal_refill) {
@@ -1521,7 +1567,64 @@ export class CanonicalFnbSpaRepository {
       return {
         booking: completedBooking,
         commissionLedgerRow,
+        hrVariableEarningLine,
         sanitizationTaskRow,
+      };
+    });
+  }
+
+  public async listSpaWorkbenchSnapshot(tenantId: string): Promise<SpaWorkbenchSnapshot> {
+    const tenantUuid = UUID_REGEX.test(tenantId)
+      ? tenantId.toLowerCase()
+      : toDeterministicUuid('tenant', tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const [therapistsRes, commissionsRes, hrRes] = await Promise.all([
+        client.query<SpaTherapistSummaryRow>(
+          `SELECT r.therapist_user_id::text,
+                  COALESCE(u.full_name, e.full_name, r.therapist_user_id::text) AS therapist_name,
+                  TRIM(r.therapist_gender) AS therapist_gender,
+                  r.certified_modalities,
+                  r.daily_fatigue_cap_pts::text,
+                  r.commission_rate_pct::text,
+                  r.shift_start_time::text,
+                  r.shift_end_time::text,
+                  r.is_active,
+                  COALESCE(u.employee_id, e.employee_id)::text AS employee_id
+             FROM public.spa_therapist_roster r
+             LEFT JOIN public.iam_staff_user u
+               ON u.tenant_id = r.tenant_id AND u.user_id = r.therapist_user_id
+             LEFT JOIN public.hr_employee_operational_card e
+               ON e.tenant_id = r.tenant_id AND e.employee_id = COALESCE(u.employee_id, r.therapist_user_id)
+            WHERE r.tenant_id = $1::uuid
+            ORDER BY therapist_name ASC`,
+          [tenantUuid],
+        ),
+        client.query<SpaTherapistCommissionRow>(
+          `SELECT commission_id::text, tenant_id::text, spa_booking_id::text,
+                  therapist_user_id::text, service_id::text, business_date::text,
+                  gross_service_amount_try::text, commission_rate_pct::text,
+                  commission_amount_try::text, ledger_status, accrued_at::text
+             FROM public.spa_therapist_commission_ledger
+            WHERE tenant_id = $1::uuid
+            ORDER BY accrued_at DESC
+            LIMIT 100`,
+          [tenantUuid],
+        ),
+        client.query<HrVariableEarningLineRow>(
+          `SELECT earning_line_id::text, tenant_id::text, employee_id::text,
+                  payroll_month, earning_source, logo_bordro_earning_code,
+                  amount_try::text, tax_calculation_basis, logo_ext_ref_uid::text
+             FROM public.hr_variable_earning_export_line
+            WHERE tenant_id = $1::uuid AND earning_source = 'SPA_COMMISSION'
+            ORDER BY payroll_month DESC, earning_line_id DESC
+            LIMIT 100`,
+          [tenantUuid],
+        ),
+      ]);
+      return {
+        therapists: therapistsRes.rows,
+        commissions: commissionsRes.rows,
+        hrCommissionLines: hrRes.rows,
       };
     });
   }
@@ -1809,9 +1912,41 @@ export interface SpaCabinSanitizationTaskRow {
   readonly created_at: string;
 }
 
+export interface HrVariableEarningLineRow {
+  readonly earning_line_id: string;
+  readonly tenant_id: string;
+  readonly employee_id: string;
+  readonly payroll_month: string;
+  readonly earning_source: string;
+  readonly logo_bordro_earning_code: string;
+  readonly amount_try: string;
+  readonly tax_calculation_basis: string;
+  readonly logo_ext_ref_uid: string;
+}
+
+export interface SpaTherapistSummaryRow {
+  readonly therapist_user_id: string;
+  readonly therapist_name: string;
+  readonly therapist_gender: string;
+  readonly certified_modalities: readonly string[];
+  readonly daily_fatigue_cap_pts: string;
+  readonly commission_rate_pct: string;
+  readonly shift_start_time: string;
+  readonly shift_end_time: string;
+  readonly is_active: boolean;
+  readonly employee_id: string | null;
+}
+
+export interface SpaWorkbenchSnapshot {
+  readonly therapists: readonly SpaTherapistSummaryRow[];
+  readonly commissions: readonly SpaTherapistCommissionRow[];
+  readonly hrCommissionLines: readonly HrVariableEarningLineRow[];
+}
+
 export interface CompleteSpaAppointmentResult {
   readonly booking: SpaAppointmentBookingRow;
   readonly commissionLedgerRow: SpaTherapistCommissionRow | null;
+  readonly hrVariableEarningLine: HrVariableEarningLineRow | null;
   readonly sanitizationTaskRow: SpaCabinSanitizationTaskRow | null;
 }
 

@@ -73,8 +73,8 @@ describe('Wave-5 Sprint 06 — LivePgDomainTable Inline Edit/Workflow, Non-Folio
         [vknId, tenantId, `86${String(Date.now()).slice(-8)}`],
       );
       await client.query(
-        `INSERT INTO public.campus_building_block (block_id, tenant_id, block_code, block_name, block_type)
-         VALUES ($1::uuid, $2::uuid, $3, 'Wave5 S06 Wing', 'HOTEL_WING')`,
+        `INSERT INTO public.campus_building_block (block_id, tenant_id, block_code, block_name, block_type, kbs_tesis_kodu)
+         VALUES ($1::uuid, $2::uuid, $3, 'Wave5 S06 Wing', 'HOTEL_WING', '1140010011')`,
         [blockId, tenantId, `W6B_${suf}`],
       );
       await client.query(
@@ -279,6 +279,7 @@ describe('Wave-5 Sprint 06 — LivePgDomainTable Inline Edit/Workflow, Non-Folio
         guestFirstName: 'Deniz',
         guestLastName: 'Kaya',
         tcknOrPassport: '12345678901',
+        gender: 'M',
         guestBirthDate: '1988-04-12',
         unitNumber: '601',
         arrivalDate: businessDate,
@@ -322,6 +323,7 @@ describe('Wave-5 Sprint 06 — LivePgDomainTable Inline Edit/Workflow, Non-Folio
         tenantId,
         reservationId: resId,
         tcknOrPassport: '12345678901',
+        gender: 'M',
         birthDate: '1988-04-12',
       }),
     });

@@ -15,6 +15,12 @@ import {
   LiveFin02EDocumentWorkbench,
   LiveWms02BlindReceivingWorkbench,
   LiveTs05CaymaSenetWorkbench,
+  LiveSpaOperationalWorkbench,
+  LiveFin04BankPosValorWorkbench,
+  LiveFin13CityLedgerWorkbench,
+  LivePms08GroupMasterWorkbench,
+  LivePms14BAllotmentWorkbench,
+  LiveTsAidatBatchWorkbench,
 } from './LiveOperationalWorkbenches.js';
 import {
   LiveRmsRateCalendarPanel,
@@ -280,10 +286,31 @@ export function renderLivePgPanelForScreen(
     <div className="my-4 space-y-4">
       {norm === 'FIN-02' ? (
         <LiveFin02EDocumentWorkbench liveState={resolvedLiveState} />
+      ) : norm === 'FIN-04' ? (
+        <LiveFin04BankPosValorWorkbench liveState={resolvedLiveState} />
+      ) : norm === 'FIN-13' ? (
+        <LiveFin13CityLedgerWorkbench liveState={resolvedLiveState} />
+      ) : norm === 'PMS-08' ? (
+        <LivePms08GroupMasterWorkbench liveState={resolvedLiveState} />
+      ) : norm === 'PMS-14B' ? (
+        <LivePms14BAllotmentWorkbench liveState={resolvedLiveState} />
+      ) : norm === 'SPA-01' ||
+        norm === 'SPA-02' ||
+        norm === 'SPA-03' ||
+        norm === 'SPA-04' ||
+        norm === 'SPA-04B' ||
+        norm === 'SPA-05' ||
+        norm === 'SPA-06' ? (
+        <LiveSpaOperationalWorkbench liveState={resolvedLiveState} />
       ) : norm === 'WMS-02' ? (
         <LiveWms02BlindReceivingWorkbench />
       ) : norm === 'TS-05' ? (
-        <LiveTs05CaymaSenetWorkbench />
+        <div className="space-y-4">
+          <LiveTs05CaymaSenetWorkbench />
+          <LiveTsAidatBatchWorkbench liveState={resolvedLiveState} />
+        </div>
+      ) : /^TS-(0[1-9]|1[0-4])$/.test(norm) ? (
+        <LiveTsAidatBatchWorkbench liveState={resolvedLiveState} />
       ) : norm === 'PMS-15' ? (
         <LiveServiceTicketWorkbench
           defaultInboundChannel="CALL_CENTER"

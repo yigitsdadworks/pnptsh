@@ -148,6 +148,19 @@ export interface BatchAgencyInvoiceResult {
   readonly eFaturaOutboxStaged: boolean;
 }
 
+export interface CloseBankPosBatchResult {
+  readonly batchId: string;
+  readonly outboxId: string;
+  readonly bankTerminalId: string | null;
+  readonly closedCount: number;
+  readonly status: 'BATCHED' | 'SETTLED';
+  readonly businessDate: string;
+  readonly grossTotalTry: string;
+  readonly mdrCommissionTry: string;
+  readonly netSettlementTry: string;
+  readonly posTrxIds: readonly string[];
+}
+
 export interface KurFarkiPostingResult {
   readonly voucherId: string;
   readonly invoiceId: string;
@@ -3680,6 +3693,180 @@ export class CoreFolioAndNightAuditRepository {
         grossKurFarkiTry: grossSigned.amount.toFixed(2),
         kdvInternalTry: kdvSigned.amount.toFixed(2),
         netKurFarkiTry: netSigned.amount.toFixed(2),
+      };
+    });
+  }
+
+  public async closeBankPosValorBatch(
+    tenantId: string,
+    input?: {
+      readonly bankTerminalId?: string | undefined;
+      readonly posTrxIds?: readonly string[] | undefined;
+      readonly targetStatus?: 'BATCHED' | 'SETTLED' | undefined;
+      readonly defaultMdrPct?: number | undefined;
+    },
+  ): Promise<CloseBankPosBatchResult> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const terminalFilter = input?.bankTerminalId?.trim() || null;
+    const trxIdsFilter =
+      Array.isArray(input?.posTrxIds) && input.posTrxIds.length > 0
+        ? input.posTrxIds.filter((id) => UUID_REGEX.test(id))
+        : null;
+    const targetStatus: 'BATCHED' | 'SETTLED' =
+      input?.targetStatus === 'SETTLED' ? 'SETTLED' : 'BATCHED';
+    const defaultMdrPct =
+      input?.defaultMdrPct !== undefined && Number.isFinite(input.defaultMdrPct) && input.defaultMdrPct >= 0
+        ? Math.min(25, input.defaultMdrPct)
+        : 1.8;
+
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const businessDate = await getTenantBusinessDate(client, tenantUuid);
+      const sellerVknId = await ensureDefaultVknId(client, tenantUuid);
+
+      // Materialize any unbatched POS/card folio receipts into bank_pos_valor_settlement before closing batch
+      const unlinkedRes = await client.query<{
+        entry_id: string;
+        seller_vkn_id: string | null;
+        gross_amount_try: string;
+        business_date: string;
+      }>(
+        `SELECT le.entry_id::text, le.seller_vkn_id::text, le.gross_amount_try::text,
+                TO_CHAR(le.business_date, 'YYYY-MM-DD') AS business_date
+           FROM public.folio_ledger_entry le
+          WHERE le.tenant_id = $1::uuid
+            AND le.logo_gl_account_code = '102.01.001'
+            AND (le.trx_code LIKE 'PAY_CARD%' OR le.trx_code LIKE 'PAY_POS%' OR le.trx_code LIKE 'PAY_CC%')
+            AND NOT EXISTS (
+              SELECT 1 FROM public.bank_pos_valor_settlement bp
+               WHERE bp.tenant_id = le.tenant_id AND bp.folio_entry_id = le.entry_id
+            )`,
+        [tenantUuid],
+      );
+
+      for (const unlinked of unlinkedRes.rows) {
+        await client.query(
+          `INSERT INTO public.bank_pos_valor_settlement (
+             pos_trx_id, tenant_id, seller_vkn_id, folio_entry_id,
+             bank_terminal_id, gross_swipe_amt_try, mdr_commission_pct,
+             expected_valor_date, chargeback_case_status, reconciliation_status
+           ) VALUES (
+             gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid,
+             $4, $5::numeric(18,2), $6::numeric(5,2),
+             ($7::date + INTERVAL '1 day')::date, 'NONE', 'PENDING'
+           )`,
+          [
+            tenantUuid,
+            unlinked.seller_vkn_id ?? sellerVknId,
+            unlinked.entry_id,
+            terminalFilter ?? 'POS-TERM-01',
+            Money.from(unlinked.gross_amount_try, 'TRY').amount.toFixed(2),
+            defaultMdrPct.toFixed(2),
+            unlinked.business_date || businessDate,
+          ],
+        );
+      }
+
+      const conds: string[] = [
+        'tenant_id = $1::uuid',
+        "UPPER(COALESCE(reconciliation_status, '')) IN ('PENDING', 'UNBATCHED')",
+      ];
+      const params: unknown[] = [tenantUuid];
+      if (terminalFilter) {
+        params.push(terminalFilter);
+        conds.push(`UPPER(bank_terminal_id) = UPPER($${params.length})`);
+      }
+      if (trxIdsFilter && trxIdsFilter.length > 0) {
+        params.push(trxIdsFilter);
+        conds.push(`pos_trx_id = ANY($${params.length}::uuid[])`);
+      }
+
+      const openRowsRes = await client.query<{
+        pos_trx_id: string;
+        seller_vkn_id: string | null;
+        bank_terminal_id: string;
+        gross_swipe_amt_try: string;
+        mdr_commission_pct: string;
+      }>(
+        `SELECT pos_trx_id::text, seller_vkn_id::text, bank_terminal_id,
+                gross_swipe_amt_try::text, mdr_commission_pct::text
+           FROM public.bank_pos_valor_settlement
+          WHERE ${conds.join(' AND ')}
+          FOR UPDATE`,
+        params,
+      );
+
+      if (openRowsRes.rows.length === 0) {
+        throw new Error(
+          `NO_OPEN_BANK_POS_TRANSACTIONS: No PENDING or UNBATCHED Bank POS rows found${terminalFilter ? ` for terminal ${terminalFilter}` : ''}.`,
+        );
+      }
+
+      const posTrxIds = openRowsRes.rows.map((r) => r.pos_trx_id);
+      await client.query(
+        `UPDATE public.bank_pos_valor_settlement
+            SET reconciliation_status = $3,
+                chargeback_case_status = CASE
+                  WHEN UPPER(COALESCE(chargeback_case_status, '')) = 'UNBATCHED' THEN 'NONE'
+                  ELSE chargeback_case_status
+                END
+          WHERE tenant_id = $1::uuid
+            AND pos_trx_id = ANY($2::uuid[])`,
+        [tenantUuid, posTrxIds, targetStatus],
+      );
+
+      let grossTotal = Money.zero('TRY');
+      let mdrTotal = Money.zero('TRY');
+      for (const row of openRowsRes.rows) {
+        const g = Money.from(row.gross_swipe_amt_try, 'TRY');
+        const mdr = Money.from(
+          g.amount.times(row.mdr_commission_pct).dividedBy(100),
+          'TRY',
+        );
+        grossTotal = grossTotal.add(g);
+        mdrTotal = mdrTotal.add(mdr);
+      }
+      const netTotal = grossTotal.subtract(mdrTotal);
+
+      const batchId = crypto.randomUUID();
+      const outboxId = crypto.randomUUID();
+      await client.query(
+        `INSERT INTO public.integration_transactional_outbox (
+           outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
+           payload_jsonb, delivery_status
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, 'LOGO_REST', $4, $5::jsonb, 'PENDING'
+         )`,
+        [
+          outboxId,
+          tenantUuid,
+          openRowsRes.rows[0]?.seller_vkn_id ?? sellerVknId,
+          `bank_pos_batch:${tenantUuid}:${batchId}`,
+          JSON.stringify({
+            voucherType: 'BANK_POS_VALOR_BATCH_CLOSE',
+            batchId,
+            businessDate,
+            bankTerminalId: terminalFilter ?? openRowsRes.rows[0]?.bank_terminal_id ?? null,
+            closedCount: posTrxIds.length,
+            status: targetStatus,
+            grossTotalTry: grossTotal.amount.toFixed(2),
+            mdrCommissionTry: mdrTotal.amount.toFixed(2),
+            netSettlementTry: netTotal.amount.toFixed(2),
+            posTrxIds,
+          }),
+        ],
+      );
+
+      return {
+        batchId,
+        outboxId,
+        bankTerminalId: terminalFilter,
+        closedCount: posTrxIds.length,
+        status: targetStatus,
+        businessDate,
+        grossTotalTry: grossTotal.amount.toFixed(2),
+        mdrCommissionTry: mdrTotal.amount.toFixed(2),
+        netSettlementTry: netTotal.amount.toFixed(2),
+        posTrxIds,
       };
     });
   }

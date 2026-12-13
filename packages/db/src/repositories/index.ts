@@ -34,6 +34,10 @@ export {
   type NightAuditPreCheckReport,
   type PrintableFolioStatement,
   type LiveManagementFlashReport,
+  type CityLedgerAgingAgencyBucket,
+  type CityLedgerAgingReport,
+  type BatchAgencyInvoiceResult,
+  type CloseBankPosBatchResult,
 } from './core-folio-night-audit-repository.js';
 export {
   CoreHkAndCmmsRepository,

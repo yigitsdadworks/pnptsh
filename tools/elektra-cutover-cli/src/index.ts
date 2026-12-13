@@ -12,6 +12,20 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { Money, Decimal } from '@panoptesh/kernel';
 import { getSharedPostgresPoolDriver, toDeterministicUuid } from '@panoptesh/db';
+import {
+  ElektraExportValidationError,
+  computeElektraFolioTrialBalanceSummary,
+  parseElektraGuestProfilesExport,
+  parseElektraOpenFolioBalancesExport,
+  parseElektraReservationsExport,
+  verifyElektraFolioTrialBalanceParityAsync,
+  type ElektraExportFormat,
+  type ParsedElektraGuestProfile,
+  type ParsedElektraOpenFolioBalance,
+  type ParsedElektraReservation,
+} from './elektraweb-adapter.js';
+
+export * from './elektraweb-adapter.js';
 
 // =============================================================================
 // Phase A.1: Master Crosswalk Importer (STEP_5 §5 Phase A.1)
@@ -1234,6 +1248,127 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
   const inputPath = extractCliFlagValue(argv, '--input');
   const usePgSource = argv.includes('--pg-source');
   const useDemoFixtures = argv.includes('--demo-fixtures');
+  const guestsFile = extractCliFlagValue(argv, '--guests-file');
+  const reservationsFile = extractCliFlagValue(argv, '--reservations-file');
+  const folioBalancesFile = extractCliFlagValue(argv, '--folio-balances-file');
+  const explicitFormat = extractCliFlagValue(argv, '--elektra-format');
+  const parseOnly = argv.includes('--parse-only');
+
+  if (guestsFile || reservationsFile || folioBalancesFile) {
+    const resolveFileFormat = (filePath: string): ElektraExportFormat => {
+      if (explicitFormat) {
+        const norm = explicitFormat.trim().toLowerCase();
+        if (norm === 'csv' || norm === 'json') return norm;
+        throw new ElektraExportValidationError(
+          `Unsupported --elektra-format='${explicitFormat}'. Must be 'csv' or 'json'.`,
+          [{ path: '--elektra-format', message: 'Must be csv or json' }],
+        );
+      }
+      const lower = filePath.toLowerCase();
+      if (lower.endsWith('.csv')) return 'csv';
+      if (lower.endsWith('.json')) return 'json';
+      throw new ElektraExportValidationError(
+        `Cannot determine export format for '${filePath}': specify --elektra-format=csv|json or use .csv/.json extension.`,
+        [{ path: filePath, message: 'Unknown file format extension' }],
+      );
+    };
+
+    try {
+      let guests: readonly ParsedElektraGuestProfile[] = [];
+      let reservations: readonly ParsedElektraReservation[] = [];
+      let folioBalances: readonly ParsedElektraOpenFolioBalance[] = [];
+
+      if (guestsFile) {
+        if (!fs.existsSync(guestsFile)) {
+          return {
+            exitCode: 2,
+            summary: { error: 'FILE_NOT_FOUND', message: `Guests file not found: ${guestsFile}` },
+          };
+        }
+        guests = parseElektraGuestProfilesExport(
+          fs.readFileSync(guestsFile, 'utf8'),
+          resolveFileFormat(guestsFile),
+        );
+      }
+      if (reservationsFile) {
+        if (!fs.existsSync(reservationsFile)) {
+          return {
+            exitCode: 2,
+            summary: {
+              error: 'FILE_NOT_FOUND',
+              message: `Reservations file not found: ${reservationsFile}`,
+            },
+          };
+        }
+        reservations = parseElektraReservationsExport(
+          fs.readFileSync(reservationsFile, 'utf8'),
+          resolveFileFormat(reservationsFile),
+        );
+      }
+      if (folioBalancesFile) {
+        if (!fs.existsSync(folioBalancesFile)) {
+          return {
+            exitCode: 2,
+            summary: {
+              error: 'FILE_NOT_FOUND',
+              message: `Folio balances file not found: ${folioBalancesFile}`,
+            },
+          };
+        }
+        folioBalances = parseElektraOpenFolioBalancesExport(
+          fs.readFileSync(folioBalancesFile, 'utf8'),
+          resolveFileFormat(folioBalancesFile),
+        );
+      }
+
+      const tenantId = extractCliFlagValue(argv, '--tenant-id') ?? 'narven-resort';
+      const elektraSummary =
+        folioBalances.length > 0 ? computeElektraFolioTrialBalanceSummary(folioBalances) : null;
+
+      if (folioBalances.length > 0 && !parseOnly) {
+        const driver = getSharedPostgresPoolDriver();
+        const parityReport = await verifyElektraFolioTrialBalanceParityAsync(
+          driver,
+          tenantId,
+          folioBalances,
+        );
+        return {
+          exitCode: parityReport.parityPassed ? 0 : 1,
+          summary: {
+            mode: 'ELEKTRAWEB_EXPORT_PG_PARITY',
+            parsedGuestsCount: guests.length,
+            parsedReservationsCount: reservations.length,
+            parsedFolioBalancesCount: folioBalances.length,
+            elektraSummary,
+            parityReport,
+          },
+        };
+      }
+
+      return {
+        exitCode: 0,
+        summary: {
+          mode: 'ELEKTRAWEB_EXPORT_PARSED',
+          parsedGuestsCount: guests.length,
+          parsedReservationsCount: reservations.length,
+          parsedFolioBalancesCount: folioBalances.length,
+          elektraSummary,
+        },
+      };
+    } catch (err) {
+      if (err instanceof ElektraExportValidationError) {
+        return {
+          exitCode: 2,
+          summary: {
+            error: 'ELEKTRA_EXPORT_VALIDATION_FAILED',
+            message: err.message,
+            issues: err.issues,
+          },
+        };
+      }
+      throw err;
+    }
+  }
 
   if (!usePgSource || inputPath || useDemoFixtures) {
     return runElektraCutoverCli(argv);

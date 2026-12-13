@@ -36,6 +36,9 @@ import type {
   CoreNightAuditRunRow,
   NightAuditPreCheckReport,
   LiveManagementFlashReport,
+  CityLedgerAgingReport,
+  B2bAllotmentBlockSummaryRow,
+  SpaWorkbenchSnapshot,
   CoreHkCleaningTaskRow,
   CoreCmmsWorkOrderRow,
   StaffIamUserRow,
@@ -120,6 +123,9 @@ export interface LiveScreenStateSnapshot {
   readonly nightAuditState?: { readonly currentBusinessDate: string; readonly runs: readonly CoreNightAuditRunRow[] };
   readonly nightAuditPreCheck?: NightAuditPreCheckReport | null;
   readonly managementFlash?: LiveManagementFlashReport | null;
+  readonly spaWorkbenchSnapshot?: SpaWorkbenchSnapshot | undefined;
+  readonly cityLedgerAging?: CityLedgerAgingReport | null | undefined;
+  readonly b2bAllotments?: readonly B2bAllotmentBlockSummaryRow[] | undefined;
   readonly hkTasks?: readonly CoreHkCleaningTaskRow[];
   readonly cmmsWorkOrders?: readonly CoreCmmsWorkOrderRow[];
   readonly staffUsers?: readonly StaffIamUserRow[];
@@ -1248,6 +1254,9 @@ export function queryLiveScreenStateSnapshot(
     nightAuditState: pgSnapshot?.nightAuditState ?? { currentBusinessDate: businessDate, runs: [] },
     nightAuditPreCheck: pgSnapshot?.nightAuditPreCheck ?? null,
     managementFlash: pgSnapshot?.managementFlash ?? null,
+    ...(pgSnapshot?.spaWorkbenchSnapshot ? { spaWorkbenchSnapshot: pgSnapshot.spaWorkbenchSnapshot } : {}),
+    ...(pgSnapshot?.cityLedgerAging !== undefined ? { cityLedgerAging: pgSnapshot.cityLedgerAging } : {}),
+    ...(pgSnapshot?.b2bAllotments ? { b2bAllotments: pgSnapshot.b2bAllotments } : {}),
     hkTasks: pgSnapshot?.hkTasks ?? [],
     cmmsWorkOrders: pgSnapshot?.cmmsWorkOrders ?? [],
     staffUsers: pgSnapshot?.staffUsers ?? [],

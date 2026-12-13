@@ -1450,7 +1450,51 @@ export const Exec02BiStudioScreen: FC = () => {
 };
 
 // 4. EXEC-03: Maker-Checker Governance & Approval Inbox
-export const Exec03MakerCheckerScreen: FC = () => {
+export const Exec03MakerCheckerScreen: FC<{ readonly liveState?: PortalLiveStateViewModel }> = ({
+  liveState,
+}) => {
+  const pgTables = (liveState?.['pgTables'] ?? {}) as Readonly<
+    Record<string, readonly Record<string, unknown>[]>
+  >;
+  const makerApprovals = pgTables['maker_checker_approval_request'] ?? [];
+  const aiProposals = pgTables['ai_action_proposal'] ?? [];
+  const auditEvents = (liveState?.['auditEvents'] ?? []) as readonly Record<string, unknown>[];
+
+  const normalizedProposals = [
+    ...makerApprovals.map((row) => ({
+      id: String(row['approval_id'] ?? ''),
+      source: 'MAKER_CHECKER',
+      actionType: String(row['action_code'] ?? row['screen_code'] ?? 'MUTATION'),
+      requestedBy: String(row['maker_user_id'] ?? ''),
+      targetEntity: `${String(row['target_aggregate_type'] ?? 'ENTITY')}:${String(
+        row['target_aggregate_id'] ?? '',
+      ).slice(0, 8)}`,
+      status: String(row['approval_status'] ?? 'PENDING').toUpperCase(),
+      impactTry: String(row['financial_impact_try'] ?? '0.00'),
+      diffSummary: JSON.stringify(row['proposed_after_jsonb'] ?? row['before_state_jsonb'] ?? {}),
+      stateHash: String(row['approval_id'] ?? ''),
+    })),
+    ...aiProposals.map((row) => ({
+      id: String(row['proposal_id'] ?? ''),
+      source: 'AI_COPILOT',
+      actionType: String(row['tool_or_job_name'] ?? row['target_department_code'] ?? 'PROPOSAL'),
+      requestedBy: String(row['requested_by_user_id'] ?? row['source_layer'] ?? ''),
+      targetEntity: `${String(row['target_entity_type'] ?? 'ENTITY')}:${String(
+        row['target_entity_code'] ?? '',
+      )}`,
+      status: String(row['approval_status'] ?? 'PENDING_HUMAN_APPROVAL').toUpperCase(),
+      impactTry: String(row['financial_impact_try'] ?? '0.00'),
+      diffSummary: String(row['rationale_summary'] ?? JSON.stringify(row['proposed_payload_jsonb'] ?? {})),
+      stateHash: String(row['precondition_state_hash'] ?? ''),
+    })),
+  ];
+
+  const pendingProposals = normalizedProposals.filter((p) =>
+    p.status.includes('PENDING'),
+  );
+  const latestProposal = pendingProposals[0] ?? normalizedProposals[0] ?? null;
+  const latestAudit = auditEvents[0] ?? null;
+
   return (
     <div data-testid="screen-EXEC-03" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
       <CanonicalScreenHeader
@@ -1468,7 +1512,12 @@ export const Exec03MakerCheckerScreen: FC = () => {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="h-2 w-2 rounded-full bg-amber-400"></span>
-            <span className="text-sm font-semibold text-slate-200">0 High-Risk Proposals Awaiting 2FA Verification</span>
+            <span
+              data-testid="exec03-pending-count-banner"
+              className="text-sm font-semibold text-slate-200"
+            >
+              {pendingProposals.length} Pending Proposal(s) · {normalizedProposals.length} Total Live Queue Record(s)
+            </span>
           </div>
           <span className="text-xs text-slate-400 font-mono">Precondition State SHA-256 Hash Enforced</span>
         </div>
@@ -1482,15 +1531,36 @@ export const Exec03MakerCheckerScreen: FC = () => {
                 <th className="py-2.5 px-3">Requested By (Maker)</th>
                 <th className="py-2.5 px-3">Target Entity</th>
                 <th className="py-2.5 px-3">Before / After Mutation Diff</th>
-                <th className="py-2.5 px-3 text-right">2FA Controls</th>
+                <th className="py-2.5 px-3 text-right">Status / Impact</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-700/60">
-              <tr>
-                <td colSpan={6} className="py-4 px-3 text-center text-slate-400">
-                  No live records in database.
-                </td>
-              </tr>
+              {normalizedProposals.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-4 px-3 text-center text-slate-400">
+                    Pending approval queue empty in PostgreSQL (0 rows).
+                  </td>
+                </tr>
+              ) : (
+                normalizedProposals.slice(0, 20).map((p) => (
+                  <tr key={p.id}>
+                    <td className="py-2 px-3 font-mono text-amber-300">{p.id}</td>
+                    <td className="py-2 px-3 font-mono">
+                      {p.actionType}
+                      <div className="text-[10px] text-slate-400">{p.source}</div>
+                    </td>
+                    <td className="py-2 px-3 font-mono text-slate-300">{p.requestedBy}</td>
+                    <td className="py-2 px-3 font-mono text-slate-200">{p.targetEntity}</td>
+                    <td className="py-2 px-3 font-mono text-[11px] text-slate-300 max-w-xs truncate">
+                      {p.diffSummary}
+                    </td>
+                    <td className="py-2 px-3 text-right font-mono">
+                      <span className="text-cyan-300">{p.status}</span>
+                      <div className="text-[10px] text-slate-400">{p.impactTry} TRY</div>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -1514,7 +1584,7 @@ export const Exec03MakerCheckerScreen: FC = () => {
             <input
               type="text"
               name="activeProposalId"
-              defaultValue=""
+              defaultValue={latestProposal?.id ?? ''}
               placeholder="Enter Proposal ID"
               className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
             />
@@ -1544,7 +1614,8 @@ export const Exec03MakerCheckerScreen: FC = () => {
             <button
               type="button"
               className="w-full py-2 btn btn-primary text-slate-100 rounded font-medium text-xs"
-             data-action="dept-action-verify-dual-signatory-proof">
+              data-action="dept-action-verify-dual-signatory-proof"
+            >
               Verify Dual-Signatory Proof
             </button>
           </div>
@@ -1554,27 +1625,45 @@ export const Exec03MakerCheckerScreen: FC = () => {
           <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
             <span className="font-semibold text-slate-300 block">1. Cryptographic Precondition State</span>
             <div className="space-y-1 text-slate-400 font-mono text-[11px]">
-              <div>Entity: —</div>
-              <div>Hash: —</div>
-              <div className="text-slate-400">No live proposal selected</div>
+              <div>Entity: {latestProposal?.targetEntity ?? 'NONE'}</div>
+              <div>Hash: {latestProposal?.stateHash ?? 'UNBOUND'}</div>
+              <div className="text-slate-300">
+                Status: {latestProposal?.status ?? 'IDLE'}
+              </div>
             </div>
           </div>
 
           <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
             <span className="font-semibold text-slate-300 block">2. Segregation of Duties (SoD) Assertion</span>
             <div className="space-y-1 text-slate-400 text-[11px]">
-              <div>Maker: <span className="font-mono text-slate-400">—</span></div>
-              <div>Checker: <span className="font-mono text-slate-400">—</span></div>
-              <div className="text-slate-400">Awaiting live proposal verification</div>
+              <div>
+                Maker: <span className="font-mono text-slate-300">{latestProposal?.requestedBy ?? 'NONE'}</span>
+              </div>
+              <div>
+                Impact: <span className="font-mono text-slate-300">{latestProposal?.impactTry ?? '0.00'} TRY</span>
+              </div>
+              <div className="text-slate-300">
+                Queue Depth: {pendingProposals.length} pending / {normalizedProposals.length} total
+              </div>
             </div>
           </div>
 
           <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
             <span className="font-semibold text-slate-300 block">3. Merkle Audit Shard Dispatch</span>
             <div className="space-y-1 text-slate-400 text-[11px]">
-              <div>Target Shard: <span className="font-mono text-slate-400">—</span></div>
-              <div>Next Sequence: <span className="font-mono text-slate-400">—</span></div>
-              <div className="text-slate-400">No live records in database</div>
+              <div>
+                Latest Event:{' '}
+                <span className="font-mono text-slate-300">
+                  {String(latestAudit?.['event_type'] ?? 'NONE')}
+                </span>
+              </div>
+              <div>
+                Event Seq / ID:{' '}
+                <span className="font-mono text-slate-300">
+                  {String(latestAudit?.['event_id'] ?? latestAudit?.['audit_event_id'] ?? 'NONE')}
+                </span>
+              </div>
+              <div className="text-slate-300">Audit Events Cached: {auditEvents.length}</div>
             </div>
           </div>
         </div>
@@ -4722,7 +4811,7 @@ export function renderDept01To04Screen(
       deptPrefix = 'EXEC';
       break;
     case 'EXEC-03':
-      baseVNode = <Exec03MakerCheckerScreen />;
+      baseVNode = <Exec03MakerCheckerScreen liveState={liveState} />;
       deptPrefix = 'EXEC';
       break;
     case 'EXEC-04A':

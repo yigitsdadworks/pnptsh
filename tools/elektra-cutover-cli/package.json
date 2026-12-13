@@ -12,9 +12,10 @@
   },
   "dependencies": {
     "@panoptesh/contracts": "workspace:*",
-    "@panoptesh/kernel": "workspace:*",
     "@panoptesh/db": "workspace:*",
-    "@panoptesh/domain": "workspace:*"
+    "@panoptesh/domain": "workspace:*",
+    "@panoptesh/kernel": "workspace:*",
+    "zod": "^3.24.2"
   },
   "devDependencies": {
     "@types/node": "^22.13.4",

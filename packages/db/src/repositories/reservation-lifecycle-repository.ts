@@ -18,6 +18,8 @@ import {
 } from '@panoptesh/contracts';
 import { Decimal, Money, toDecimal } from '@panoptesh/kernel';
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export class ReservationConflictError extends Error {
   public readonly statusCode = 409;
   public readonly code: 'CATEGORY_INVENTORY_EXHAUSTED' | 'DUPLICATE_PNR_CONFLICT' | 'UNIT_OVERLAP_CONFLICT';
@@ -210,7 +212,45 @@ export interface GroupBlockWithMasterFolioRow {
   readonly block_status: string;
   readonly routing_template_code: string;
   readonly master_pm_folio_win_id: string;
+  readonly category_id?: string | null;
+  readonly allocated_rooms?: number;
   readonly reservation_count: number;
+}
+
+export interface B2bAllotmentBlockSummaryRow {
+  readonly to_contract_id: string;
+  readonly contract_code: string;
+  readonly agency_code: string;
+  readonly agency_name: string;
+  readonly category_id: string;
+  readonly category_code: string;
+  readonly stay_date: string;
+  readonly allotment_type: string;
+  readonly allocated_rooms: number;
+  readonly sold_rooms: number;
+  readonly active_reservations_count: number;
+  readonly remaining_allotment: number;
+  readonly release_days_before: number;
+  readonly days_until_stay: number;
+  readonly is_cutoff_expired: boolean;
+  readonly stop_sell: boolean;
+}
+
+export interface ReleaseExpiredAllotmentsResult {
+  readonly businessDate: string;
+  readonly releasedBlocksCount: number;
+  readonly releasedRoomsCount: number;
+  readonly minStayDate: string | null;
+  readonly maxStayDate: string | null;
+  readonly releasedBlocks: readonly {
+    readonly toContractId: string;
+    readonly contractCode: string;
+    readonly categoryId: string;
+    readonly stayDate: string;
+    readonly previousAllocatedRooms: number;
+    readonly soldRooms: number;
+    readonly releasedRooms: number;
+  }[];
 }
 
 export interface RoomingListGuestInput {
@@ -218,9 +258,12 @@ export interface RoomingListGuestInput {
   readonly unitId?: string | null;
   readonly unitNumber?: string | null;
   readonly categoryId?: string | null;
+  readonly categoryCode?: string | null;
   readonly ratePlanId?: string | null;
+  readonly ratePlanCode?: string | null;
   readonly arrivalDate?: string;
   readonly departureDate?: string;
+  readonly adultCount?: number;
   readonly agreedTotalTry?: number | string;
   readonly boardBasisCode?: string;
 }
@@ -2821,6 +2864,8 @@ export class ReservationLifecycleRepository {
                 g.block_status,
                 g.routing_template_code,
                 g.master_pm_folio_win_id,
+                g.category_id::text,
+                g.allocated_rooms::int,
                 COUNT(r.reservation_id)::int AS reservation_count
          FROM public.group_block_master g
          LEFT JOIN public.reservation_master r
@@ -2844,6 +2889,8 @@ export class ReservationLifecycleRepository {
       readonly arrivalDate: string;
       readonly departureDate: string;
       readonly routingTemplateCode?: string | undefined;
+      readonly categoryId?: string | null | undefined;
+      readonly allocatedRooms?: number | undefined;
     },
   ): Promise<GroupBlockWithMasterFolioRow> {
     const tenantUuid = normalizeTenantUuid(tenantId);
@@ -2872,18 +2919,22 @@ export class ReservationLifecycleRepository {
 
       const groupId = crypto.randomUUID();
       const routingTpl = (input.routingTemplateCode || 'ROOM_TAX_TO_GROUP_MASTER').trim().slice(0, 32);
+      const allocatedRooms = Math.max(0, Math.trunc(Number(input.allocatedRooms ?? 0) || 0));
       const ins = await client.query<GroupBlockWithMasterFolioRow>(
         `INSERT INTO public.group_block_master (
            group_id, tenant_id, group_code, group_name, organizer_cari_id,
-           arrival_date, departure_date, block_status, routing_template_code, master_pm_folio_win_id
+           arrival_date, departure_date, block_status, routing_template_code, master_pm_folio_win_id,
+           category_id, allocated_rooms
          ) VALUES (
            $1::uuid, $2::uuid, $3, $4, $5::uuid,
-           $6::date, $7::date, 'DEFINITE', $8, $9::uuid
+           $6::date, $7::date, 'DEFINITE', $8, $9::uuid,
+           $10::uuid, $11::smallint
          )
          RETURNING group_id, tenant_id, group_code, group_name, organizer_cari_id,
                    TO_CHAR(arrival_date, 'YYYY-MM-DD') AS arrival_date,
                    TO_CHAR(departure_date, 'YYYY-MM-DD') AS departure_date,
                    block_status, routing_template_code, master_pm_folio_win_id,
+                   category_id::text, allocated_rooms::int,
                    0::int AS reservation_count`,
         [
           groupId,
@@ -2895,9 +2946,179 @@ export class ReservationLifecycleRepository {
           input.departureDate,
           routingTpl,
           masterFolioWindowId,
+          input.categoryId && UUID_REGEX.test(input.categoryId) ? input.categoryId : null,
+          allocatedRooms,
         ],
       );
       return ins.rows[0]!;
+    });
+  }
+
+  public async updateGroupMasterRoutingRules(
+    tenantId: string,
+    groupId: string,
+    input: {
+      readonly routingTemplateCode?: string | undefined;
+      readonly windowRouting?: Readonly<Record<string, number>> | undefined;
+    },
+  ): Promise<{
+    readonly groupId: string;
+    readonly routingTemplateCode: string;
+    readonly masterFolioWindowId: string;
+    readonly updatedReservationsCount: number;
+    readonly windowRouting: Readonly<Record<string, number>>;
+  }> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    if (!UUID_REGEX.test(groupId)) {
+      throw new Error(`INVALID_GROUP_ID: ${groupId}`);
+    }
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const grpRes = await client.query<{
+        group_id: string;
+        routing_template_code: string;
+        master_pm_folio_win_id: string | null;
+        organizer_cari_id: string;
+      }>(
+        `SELECT group_id::text, routing_template_code, master_pm_folio_win_id::text, organizer_cari_id::text
+           FROM public.group_block_master
+          WHERE tenant_id = $1::uuid AND group_id = $2::uuid
+          FOR UPDATE`,
+        [tenantUuid, groupId],
+      );
+      const grp = grpRes.rows[0];
+      if (!grp) throw new Error(`GROUP_BLOCK_NOT_FOUND: ${groupId}`);
+      if (!grp.master_pm_folio_win_id) {
+        throw new Error(`GROUP_MASTER_FOLIO_MISSING: ${groupId}`);
+      }
+
+      const nextTemplate = (
+        input.routingTemplateCode?.trim() ||
+        grp.routing_template_code ||
+        'ROOM_TAX_TO_GROUP_MASTER'
+      )
+        .toUpperCase()
+        .slice(0, 32);
+
+      const normalizedRouting: Record<string, number> = {};
+      if (input.windowRouting && typeof input.windowRouting === 'object') {
+        for (const [k, v] of Object.entries(input.windowRouting)) {
+          const code = k.trim().toUpperCase().slice(0, 32);
+          const winNum = Math.trunc(Number(v));
+          if (code && Number.isInteger(winNum) && winNum >= 1 && winNum <= 8) {
+            normalizedRouting[code] = winNum;
+          }
+        }
+      }
+      if (Object.keys(normalizedRouting).length === 0) {
+        if (nextTemplate === 'ALL_TO_GROUP_MASTER') {
+          normalizedRouting['ROOM_CHARGE'] = 1;
+          normalizedRouting['ACCOMMODATION'] = 1;
+          normalizedRouting['FNB'] = 1;
+          normalizedRouting['SPA'] = 1;
+          normalizedRouting['MINIBAR'] = 1;
+        } else if (nextTemplate === 'GUEST_PAYS_ALL') {
+          normalizedRouting['ROOM_CHARGE'] = 2;
+          normalizedRouting['ACCOMMODATION'] = 2;
+          normalizedRouting['FNB'] = 2;
+          normalizedRouting['SPA'] = 2;
+        } else {
+          normalizedRouting['ROOM_CHARGE'] = 1;
+          normalizedRouting['ACCOMMODATION'] = 1;
+          normalizedRouting['FNB'] = 2;
+          normalizedRouting['SPA'] = 3;
+        }
+      }
+
+      await client.query(
+        `UPDATE public.group_block_master
+            SET routing_template_code = $3
+          WHERE tenant_id = $1::uuid AND group_id = $2::uuid`,
+        [tenantUuid, groupId, nextTemplate],
+      );
+
+      const childRes = await client.query<{ reservation_id: string; primary_profile_id: string }>(
+        `SELECT reservation_id::text, primary_profile_id::text
+           FROM public.reservation_master
+          WHERE tenant_id = $1::uuid AND group_id = $2::uuid`,
+        [tenantUuid, groupId],
+      );
+
+      const sellerVknId = await ensureDefaultVknIdTx(client, tenantUuid);
+      for (const child of childRes.rows) {
+        await client.query(
+          `UPDATE public.reservation_master
+              SET folio_routing_rules_jsonb = $3::jsonb
+            WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid`,
+          [tenantUuid, child.reservation_id, JSON.stringify(normalizedRouting)],
+        );
+        await client.query(
+          `DELETE FROM public.folio_routing_rule
+            WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid AND group_id = $3::uuid`,
+          [tenantUuid, child.reservation_id, groupId],
+        );
+        for (const [pattern, winNo] of Object.entries(normalizedRouting)) {
+          if (winNo === 1) {
+            await client.query(
+              `INSERT INTO public.folio_routing_rule (
+                 tenant_id, reservation_id, group_id, trx_code_pattern,
+                 target_folio_window_id, target_seller_vkn_id, split_percentage
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4,
+                 $5::uuid, $6::uuid, 100.00
+               )`,
+              [tenantUuid, child.reservation_id, groupId, pattern, grp.master_pm_folio_win_id, sellerVknId],
+            );
+          } else {
+            const winRes = await client.query<{ folio_window_id: string }>(
+              `SELECT folio_window_id::text
+                 FROM public.folio_window
+                WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid AND window_number = $3
+                LIMIT 1`,
+              [tenantUuid, child.reservation_id, winNo],
+            );
+            let targetWinId = winRes.rows[0]?.folio_window_id;
+            if (!targetWinId) {
+              targetWinId = crypto.randomUUID();
+              await client.query(
+                `INSERT INTO public.folio_window (
+                   folio_window_id, tenant_id, reservation_id, window_number, window_purpose,
+                   seller_vkn_id, payer_profile_id, window_status
+                 ) VALUES (
+                   $1::uuid, $2::uuid, $3::uuid, $4, $5,
+                   $6::uuid, $7::uuid, 'OPEN'
+                 )`,
+                [
+                  targetWinId,
+                  tenantUuid,
+                  child.reservation_id,
+                  winNo,
+                  `WINDOW_${winNo}`,
+                  sellerVknId,
+                  child.primary_profile_id,
+                ],
+              );
+            }
+            await client.query(
+              `INSERT INTO public.folio_routing_rule (
+                 tenant_id, reservation_id, group_id, trx_code_pattern,
+                 target_folio_window_id, target_seller_vkn_id, split_percentage
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4,
+                 $5::uuid, $6::uuid, 100.00
+               )`,
+              [tenantUuid, child.reservation_id, groupId, pattern, targetWinId, sellerVknId],
+            );
+          }
+        }
+      }
+
+      return {
+        groupId,
+        routingTemplateCode: nextTemplate,
+        masterFolioWindowId: grp.master_pm_folio_win_id,
+        updatedReservationsCount: childRes.rows.length,
+        windowRouting: normalizedRouting,
+      };
     });
   }
 
@@ -2911,66 +3132,92 @@ export class ReservationLifecycleRepository {
       throw new Error('ROOMING_LIST_EMPTY');
     }
 
-    // Fetch group header first
-    const groupHeader = await this.driver.withTenantTransaction(tenantUuid, async (client) => {
-      const res = await client.query<{
+    // Execute the ENTIRE bulk rooming list import inside ONE atomic PostgreSQL transaction
+    // so any category capacity overrun or overlap rolls back 100% of child reservations.
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const grpRes = await client.query<{
         group_id: string;
         group_code: string;
         arrival_date: string;
         departure_date: string;
         master_pm_folio_win_id: string | null;
         organizer_cari_id: string;
+        category_id: string | null;
+        routing_template_code: string;
       }>(
-        `SELECT group_id, group_code,
+        `SELECT group_id::text, group_code,
                 TO_CHAR(arrival_date, 'YYYY-MM-DD') AS arrival_date,
                 TO_CHAR(departure_date, 'YYYY-MM-DD') AS departure_date,
-                master_pm_folio_win_id, organizer_cari_id
-         FROM public.group_block_master
-         WHERE tenant_id = $1::uuid AND group_id = $2::uuid`,
+                master_pm_folio_win_id::text, organizer_cari_id::text,
+                category_id::text, routing_template_code
+           FROM public.group_block_master
+          WHERE tenant_id = $1::uuid AND group_id = $2::uuid
+          FOR UPDATE`,
         [tenantUuid, groupId],
       );
-      return res.rows[0] ?? null;
-    });
+      const groupHeader = grpRes.rows[0] ?? null;
 
-    if (!groupHeader) throw new Error(`GROUP_BLOCK_NOT_FOUND: ${groupId}`);
-    if (!groupHeader.master_pm_folio_win_id) {
-      throw new Error(`GROUP_MASTER_FOLIO_MISSING: Group ${groupId} has no master_pm_folio_win_id`);
-    }
+      if (!groupHeader) throw new Error(`GROUP_BLOCK_NOT_FOUND: ${groupId}`);
+      if (!groupHeader.master_pm_folio_win_id) {
+        throw new Error(`GROUP_MASTER_FOLIO_MISSING: Group ${groupId} has no master_pm_folio_win_id`);
+      }
 
-    const reservations: ReservationLifecycleRow[] = [];
-    let routingRulesCreated = 0;
+      const masterPatterns =
+        groupHeader.routing_template_code === 'ALL_TO_GROUP_MASTER'
+          ? ['ROOM_CHARGE', 'ACCOMMODATION', 'FNB', 'SPA', 'MINIBAR', 'EXTRA']
+          : groupHeader.routing_template_code === 'GUEST_PAYS_ALL'
+            ? []
+            : ['ROOM_CHARGE', 'ACCOMMODATION'];
 
-    for (let idx = 0; idx < entries.length; idx++) {
-      const entry = entries[idx]!;
-      const arrivalDate = entry.arrivalDate?.trim() || groupHeader.arrival_date;
-      const departureDate = entry.departureDate?.trim() || groupHeader.departure_date;
-      const pnrSuffix = `${idx + 1}`.padStart(2, '0');
-      const pnrCode = `${groupHeader.group_code.slice(0, 9)}-${pnrSuffix}-${crypto.randomBytes(1).toString('hex').toUpperCase()}`.slice(0, 16);
+      const reservations: ReservationLifecycleRow[] = [];
+      let routingRulesCreated = 0;
 
-      const createdRes = await this.createReservation(tenantId, {
-        pnrCode,
-        guest: entry.guest,
-        groupId: groupHeader.group_id,
-        unitId: entry.unitId ?? null,
-        unitNumber: entry.unitNumber ?? null,
-        categoryId: entry.categoryId ?? null,
-        ratePlanId: entry.ratePlanId ?? null,
-        channelSourceCode: 'GROUP_BLOCK',
-        arrivalDate,
-        departureDate,
-        boardBasisCode: entry.boardBasisCode ?? 'BB',
-        agreedTotalTry: entry.agreedTotalTry ?? 0,
-      });
+      for (let idx = 0; idx < entries.length; idx++) {
+        const entry = entries[idx]!;
+        const arrivalDate = entry.arrivalDate?.trim() || groupHeader.arrival_date;
+        const departureDate = entry.departureDate?.trim() || groupHeader.departure_date;
+        const pnrSuffix = `${idx + 1}`.padStart(2, '0');
+        const pnrCode = `${groupHeader.group_code.slice(0, 9)}-${pnrSuffix}-${crypto.randomBytes(1).toString('hex').toUpperCase()}`.slice(0, 16);
 
-      // Create guest incidentals W1 folio + routing rules (Room & Tax -> Group Master Window)
-      await this.driver.withTenantTransaction(tenantUuid, async (client) => {
+        let resolvedCategoryId = entry.categoryId ?? null;
+        if (!resolvedCategoryId && entry.categoryCode?.trim()) {
+          const catRes = await client.query<{ category_id: string }>(
+            `SELECT category_id::text
+               FROM public.unit_category
+              WHERE tenant_id = $1::uuid AND UPPER(category_code) = UPPER($2)
+              LIMIT 1`,
+            [tenantUuid, entry.categoryCode.trim()],
+          );
+          resolvedCategoryId = catRes.rows[0]?.category_id ?? null;
+        }
+        if (!resolvedCategoryId && !entry.unitId && !entry.unitNumber) {
+          resolvedCategoryId = groupHeader.category_id ?? null;
+        }
+
+        const createdRes = await this.createReservationTx(client, tenantUuid, tenantId, {
+          pnrCode,
+          guest: entry.guest,
+          groupId: groupHeader.group_id,
+          unitId: entry.unitId ?? null,
+          unitNumber: entry.unitNumber ?? null,
+          categoryId: resolvedCategoryId,
+          ratePlanId: entry.ratePlanId ?? null,
+          ratePlanCode: entry.ratePlanCode ?? undefined,
+          channelSourceCode: 'GROUP_BLOCK',
+          arrivalDate,
+          departureDate,
+          adultCount: entry.adultCount ?? 2,
+          boardBasisCode: entry.boardBasisCode ?? 'BB',
+          agreedTotalTry: entry.agreedTotalTry ?? 0,
+        });
+
         const w1 = await ensureReservationWindow1Tx(
           client,
           tenantUuid,
           createdRes.reservation_id,
           createdRes.primary_profile_id,
         );
-        for (const pattern of ['ROOM_CHARGE', 'ACCOMMODATION']) {
+        for (const pattern of masterPatterns) {
           await client.query(
             `INSERT INTO public.folio_routing_rule (
                tenant_id, reservation_id, group_id, trx_code_pattern,
@@ -2990,18 +3237,212 @@ export class ReservationLifecycleRepository {
           );
           routingRulesCreated += 1;
         }
+
+        reservations.push(createdRes);
+      }
+
+      return {
+        groupId: groupHeader.group_id,
+        masterFolioWindowId: groupHeader.master_pm_folio_win_id,
+        importedCount: reservations.length,
+        reservations,
+        routingRulesCreated,
+      };
+    });
+  }
+
+  public async listB2bAllotments(tenantId: string): Promise<B2bAllotmentBlockSummaryRow[]> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const bdRes = await client.query<{ bd: string }>(
+        `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
+           FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid LIMIT 1`,
+        [tenantUuid],
+      );
+      const businessDate = bdRes.rows[0]?.bd ?? new Date().toISOString().slice(0, 10);
+      const res = await client.query<{
+        to_contract_id: string;
+        contract_code: string;
+        agency_code: string;
+        agency_name: string;
+        category_id: string;
+        category_code: string;
+        stay_date: string;
+        allotment_type: string;
+        allocated_rooms: number;
+        sold_rooms: number;
+        active_reservations_count: number;
+        release_days_before: number;
+        days_until_stay: number;
+        stop_sell: boolean;
+      }>(
+        `SELECT b.to_contract_id::text,
+                c.contract_code,
+                ca.logo_arp_code AS agency_code,
+                ca.legal_title AS agency_name,
+                b.category_id::text,
+                uc.category_code,
+                TO_CHAR(b.stay_date, 'YYYY-MM-DD') AS stay_date,
+                b.allotment_type,
+                b.allocated_rooms::int,
+                COALESCE(b.sold_rooms, 0)::int AS sold_rooms,
+                COALESCE((
+                  SELECT COUNT(*)::int
+                    FROM public.reservation_master rm
+                   WHERE rm.tenant_id = b.tenant_id
+                     AND rm.agency_cari_id = c.cari_id
+                     AND rm.booked_category_id = b.category_id
+                     AND rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'OPTION')
+                     AND rm.arrival_date <= b.stay_date
+                     AND rm.departure_date > b.stay_date
+                ), 0)::int AS active_reservations_count,
+                COALESCE(c.release_days_override, b.release_days_before)::int AS release_days_before,
+                (b.stay_date - $2::date)::int AS days_until_stay,
+                COALESCE(b.stop_sell, false) AS stop_sell
+           FROM public.b2b_allotment_daily_block b
+           INNER JOIN public.b2b_tour_operator_contract c
+             ON c.to_contract_id = b.to_contract_id AND c.tenant_id = b.tenant_id
+           INNER JOIN public.b2b_cari_account ca
+             ON ca.cari_id = c.cari_id
+           INNER JOIN public.unit_category uc
+             ON uc.category_id = b.category_id
+          WHERE b.tenant_id = $1::uuid
+          ORDER BY b.stay_date ASC, c.contract_code ASC`,
+        [tenantUuid, businessDate],
+      );
+      return res.rows.map((r) => {
+        const consumed = Math.max(r.sold_rooms, r.active_reservations_count);
+        const isCutoffExpired = r.days_until_stay <= r.release_days_before;
+        const remaining = r.stop_sell ? 0 : Math.max(0, r.allocated_rooms - consumed);
+        return {
+          ...r,
+          remaining_allotment: remaining,
+          is_cutoff_expired: isCutoffExpired,
+        };
       });
+    });
+  }
 
-      reservations.push(createdRes);
-    }
+  public async releaseExpiredB2bAllotments(
+    tenantId: string,
+    input?: { readonly contractId?: string | undefined; readonly asOfDate?: string | undefined; readonly actorUserId?: string | undefined },
+  ): Promise<ReleaseExpiredAllotmentsResult> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const contractFilter = input?.contractId?.trim() && UUID_REGEX.test(input.contractId.trim()) ? input.contractId.trim() : null;
+    const asOfDateOverride = input?.asOfDate?.trim() && /^\d{4}-\d{2}-\d{2}$/.test(input.asOfDate.trim()) ? input.asOfDate.trim() : null;
 
-    return {
-      groupId: groupHeader.group_id,
-      masterFolioWindowId: groupHeader.master_pm_folio_win_id,
-      importedCount: reservations.length,
-      reservations,
-      routingRulesCreated,
-    };
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const bdRes = await client.query<{ bd: string }>(
+        `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
+           FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid LIMIT 1`,
+        [tenantUuid],
+      );
+      const businessDate = asOfDateOverride ?? bdRes.rows[0]?.bd ?? new Date().toISOString().slice(0, 10);
+
+      const expiredRes = await client.query<{
+        to_contract_id: string;
+        contract_code: string;
+        category_id: string;
+        stay_date: string;
+        allocated_rooms: number;
+        sold_rooms: number;
+        active_res_count: number;
+      }>(
+        `SELECT b.to_contract_id::text,
+                c.contract_code,
+                b.category_id::text,
+                TO_CHAR(b.stay_date, 'YYYY-MM-DD') AS stay_date,
+                b.allocated_rooms::int,
+                COALESCE(b.sold_rooms, 0)::int AS sold_rooms,
+                COALESCE((
+                  SELECT COUNT(*)::int
+                    FROM public.reservation_master rm
+                   WHERE rm.tenant_id = b.tenant_id
+                     AND rm.agency_cari_id = c.cari_id
+                     AND rm.booked_category_id = b.category_id
+                     AND rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'OPTION')
+                     AND rm.arrival_date <= b.stay_date
+                     AND rm.departure_date > b.stay_date
+                ), 0)::int AS active_res_count
+           FROM public.b2b_allotment_daily_block b
+           INNER JOIN public.b2b_tour_operator_contract c
+             ON c.to_contract_id = b.to_contract_id AND c.tenant_id = b.tenant_id
+          WHERE b.tenant_id = $1::uuid
+            AND COALESCE(b.stop_sell, false) = false
+            AND ($2::uuid IS NULL OR b.to_contract_id = $2::uuid)
+            AND (b.stay_date - $3::date) <= COALESCE(c.release_days_override, b.release_days_before)
+            AND b.allocated_rooms > 0
+          FOR UPDATE OF b`,
+        [tenantUuid, contractFilter, businessDate],
+      );
+
+      const releasedBlocks: Array<{
+        toContractId: string;
+        contractCode: string;
+        categoryId: string;
+        stayDate: string;
+        previousAllocatedRooms: number;
+        soldRooms: number;
+        releasedRooms: number;
+      }> = [];
+      let releasedRoomsCount = 0;
+      let minStayDate: string | null = null;
+      let maxStayDate: string | null = null;
+
+      for (const blk of expiredRes.rows) {
+        const consumed = Math.max(blk.sold_rooms, blk.active_res_count);
+        const unused = Math.max(0, blk.allocated_rooms - consumed);
+        const newAllocated = Math.min(blk.allocated_rooms, consumed);
+        await client.query(
+          `UPDATE public.b2b_allotment_daily_block
+              SET allocated_rooms = $4::smallint,
+                  stop_sell = true,
+                  updated_at = NOW()
+            WHERE tenant_id = $1::uuid
+              AND to_contract_id = $2::uuid
+              AND category_id = $3::uuid
+              AND stay_date = $5::date`,
+          [tenantUuid, blk.to_contract_id, blk.category_id, newAllocated, blk.stay_date],
+        );
+        releasedRoomsCount += unused;
+        if (!minStayDate || blk.stay_date < minStayDate) minStayDate = blk.stay_date;
+        if (!maxStayDate || blk.stay_date > maxStayDate) maxStayDate = blk.stay_date;
+        releasedBlocks.push({
+          toContractId: blk.to_contract_id,
+          contractCode: blk.contract_code,
+          categoryId: blk.category_id,
+          stayDate: blk.stay_date,
+          previousAllocatedRooms: blk.allocated_rooms,
+          soldRooms: consumed,
+          releasedRooms: unused,
+        });
+      }
+
+      if (releasedBlocks.length > 0) {
+        await recordLifecycleAuditEventTx(client, tenantUuid, {
+          actorUserId: input?.actorUserId,
+          actionType: 'B2B_ALLOTMENT_CUTOFF_RELEASE',
+          aggregateId: releasedBlocks[0]!.toContractId,
+          reasonCode: 'CUTOFF_RELEASE',
+          diffPayload: {
+            businessDate,
+            releasedBlocksCount: releasedBlocks.length,
+            releasedRoomsCount,
+            minStayDate,
+            maxStayDate,
+          },
+        });
+      }
+
+      return {
+        businessDate,
+        releasedBlocksCount: releasedBlocks.length,
+        releasedRoomsCount,
+        minStayDate,
+        maxStayDate,
+        releasedBlocks,
+      };
+    });
   }
 
   public async updateUnitHousekeepingStatus(

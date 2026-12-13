@@ -18,6 +18,7 @@ import {
   CoreStaffIamRepository,
   CorePmsOperationsRepository,
   ExternalIntegrationHubRepository,
+  CanonicalFnbSpaRepository,
   type FacilityTopologySnapshot,
   type PropertyProfileRow,
   type AuditEventRow,
@@ -33,6 +34,9 @@ import {
   type CoreNightAuditRunRow,
   type NightAuditPreCheckReport,
   type LiveManagementFlashReport,
+  type CityLedgerAgingReport,
+  type B2bAllotmentBlockSummaryRow,
+  type SpaWorkbenchSnapshot,
   type CoreHkCleaningTaskRow,
   type CoreCmmsWorkOrderRow,
   type StaffIamUserRow,
@@ -79,6 +83,9 @@ export interface LivePgTenantSnapshot {
   readonly auditEvents: readonly AuditEventRow[];
   readonly folioInvoices: readonly FolioInvoiceRow[];
   readonly outboundMessages: readonly OutboundMessageRow[];
+  readonly spaWorkbenchSnapshot?: SpaWorkbenchSnapshot;
+  readonly cityLedgerAging?: CityLedgerAgingReport | null;
+  readonly b2bAllotments?: readonly B2bAllotmentBlockSummaryRow[];
   readonly viewUnits?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   readonly viewReservations?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   readonly snapshotError?: string | null;
@@ -107,6 +114,7 @@ let cachedHkCmmsRepo: CoreHkAndCmmsRepository | null = null;
 let cachedStaffRepo: CoreStaffIamRepository | null = null;
 let cachedOpsRepo: CorePmsOperationsRepository | null = null;
 let cachedExtHubRepo: ExternalIntegrationHubRepository | null = null;
+let cachedFnbSpaRepo: CanonicalFnbSpaRepository | null = null;
 
 export function getFacilityTopologyRepo(): FacilityTopologyRepository {
   if (!cachedFacilityRepo) {
@@ -176,6 +184,13 @@ export function getExternalIntegrationHubRepo(): ExternalIntegrationHubRepositor
     cachedExtHubRepo = new ExternalIntegrationHubRepository(getSharedPostgresPoolDriver());
   }
   return cachedExtHubRepo;
+}
+
+export function getCanonicalFnbSpaRepo(): CanonicalFnbSpaRepository {
+  if (!cachedFnbSpaRepo) {
+    cachedFnbSpaRepo = new CanonicalFnbSpaRepository(getSharedPostgresPoolDriver());
+  }
+  return cachedFnbSpaRepo;
 }
 
 export type LivePgRefreshScope =
@@ -454,6 +469,7 @@ export async function refreshLivePgSnapshot(
       const hkCmmsRepo = getCoreHkCmmsRepo();
       const staffRepo = getCoreStaffIamRepo();
       const opsRepo = getCorePmsOpsRepo();
+      const fnbSpaRepo = getCanonicalFnbSpaRepo();
 
       const existingCached = tenantPgCache.get(tenantId) ?? null;
       const effectiveScope: LivePgRefreshScope = existingCached ? scope : 'full';
@@ -476,6 +492,9 @@ export async function refreshLivePgSnapshot(
           stayOccupants,
           auditEvents,
           folioInvoices,
+          spaWorkbenchSnapshot,
+          cityLedgerAging,
+          b2bAllotments,
           revToken,
         ] = (await runWithBoundedConcurrency<unknown>([
           () => facilityRepo.getFullTopologySnapshot(tenantId),
@@ -490,6 +509,9 @@ export async function refreshLivePgSnapshot(
           () => resRepo.listStayOccupants(tenantId, undefined, 100),
           () => opsRepo.listAuditEvents(tenantId, 50),
           () => opsRepo.listFolioInvoices(tenantId, 50),
+          () => fnbSpaRepo.listSpaWorkbenchSnapshot(tenantId),
+          () => folioRepo.getCityLedgerAging(tenantId),
+          () => resRepo.listB2bAllotments(tenantId),
           () => dynamicRepo.queryTenantRevisionToken(tenantId),
         ])) as [
           FacilityTopologySnapshot,
@@ -504,6 +526,9 @@ export async function refreshLivePgSnapshot(
           LivePgTenantSnapshot['stayOccupants'],
           AuditEventRow[],
           FolioInvoiceRow[],
+          SpaWorkbenchSnapshot,
+          CityLedgerAgingReport,
+          B2bAllotmentBlockSummaryRow[],
           string,
         ];
 
@@ -541,6 +566,9 @@ export async function refreshLivePgSnapshot(
           stayOccupants,
           auditEvents,
           folioInvoices,
+          spaWorkbenchSnapshot,
+          cityLedgerAging,
+          b2bAllotments,
           snapshotError: null,
         };
         snapshot = {
@@ -640,6 +668,9 @@ export async function refreshLivePgSnapshot(
           auditEvents,
           folioInvoices,
           outboundMessages,
+          spaWorkbenchSnapshot,
+          cityLedgerAging,
+          b2bAllotments,
           revToken,
         ] = (await runWithBoundedConcurrency<unknown>([
           () => facilityRepo.getFullTopologySnapshot(tenantId),
@@ -665,6 +696,9 @@ export async function refreshLivePgSnapshot(
           () => opsRepo.listAuditEvents(tenantId, 50),
           () => opsRepo.listFolioInvoices(tenantId, 50),
           () => opsRepo.listOutboundMessages(tenantId, 50),
+          () => fnbSpaRepo.listSpaWorkbenchSnapshot(tenantId),
+          () => folioRepo.getCityLedgerAging(tenantId),
+          () => resRepo.listB2bAllotments(tenantId),
           () => dynamicRepo.queryTenantRevisionToken(tenantId),
         ])) as [
           FacilityTopologySnapshot,
@@ -687,6 +721,9 @@ export async function refreshLivePgSnapshot(
           AuditEventRow[],
           FolioInvoiceRow[],
           OutboundMessageRow[],
+          SpaWorkbenchSnapshot,
+          CityLedgerAgingReport,
+          B2bAllotmentBlockSummaryRow[],
           string,
         ];
 
@@ -732,6 +769,9 @@ export async function refreshLivePgSnapshot(
           auditEvents,
           folioInvoices,
           outboundMessages,
+          spaWorkbenchSnapshot,
+          cityLedgerAging,
+          b2bAllotments,
           snapshotError: null,
         };
         snapshot = {

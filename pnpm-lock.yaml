@@ -543,6 +543,9 @@ importers:
       '@panoptesh/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
     devDependencies:
       '@types/node':
         specifier: ^22.13.4

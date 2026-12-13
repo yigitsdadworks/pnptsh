@@ -4059,7 +4059,14 @@ export const Ts08AHoaOperatingBudgetScreen: FC = () => {
 };
 
 // 30. TS-08B: Secondary Market Authorized Resale (İkinci El Devir) & Right-of-First-Refusal Drawer
-export const Ts08BAidatCollectionScreen: FC = () => {
+export const Ts08BAidatCollectionScreen: FC<{ readonly liveState?: PortalLiveStateViewModel | undefined }> = (
+  props,
+) => {
+  const effectiveLiveState = props.liveState ?? activeDept13To16LiveState;
+  const pgTables = (effectiveLiveState?.['pgTables'] ?? {}) as Readonly<
+    Record<string, readonly Record<string, unknown>[]>
+  >;
+  const aidatRows = pgTables['hoa_aidat_installment_accrual'] ?? [];
   return (
     <div
       data-testid="screen-TS-08B"
@@ -4115,14 +4122,35 @@ export const Ts08BAidatCollectionScreen: FC = () => {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-700/50">
-            <tr>
-              <td className="py-2 font-bold text-slate-200">Delinquent Owner</td>
-              <td className="py-2">Unit</td>
-              <td className="py-2 font-mono text-slate-300">0.00 TRY</td>
-              <td className="py-2 font-mono text-amber-400">3 Months</td>
-              <td className="py-2 font-mono text-rose-400">0.00 TRY</td>
-              <td className="py-2 text-right font-mono text-rose-400 font-bold">0.00 TRY</td>
-            </tr>
+            {aidatRows.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="py-3 text-center text-slate-400">
+                  No Aidat accrual rows currently open in PostgreSQL public.hoa_aidat_installment_accrual.
+                </td>
+              </tr>
+            ) : (
+              aidatRows.slice(0, 20).map((r) => {
+                const principal = Number(r['principal_amount_try'] ?? 0);
+                const paid = Number(r['paid_principal_try'] ?? 0);
+                const delay = Number(r['simple_delay_comp_try'] ?? 0);
+                const paidDelay = Number(r['paid_delay_comp_try'] ?? 0);
+                const totalPayable = Math.max(0, principal - paid + delay - paidDelay);
+                return (
+                  <tr key={String(r['aidat_id'] ?? r['ts_contract_id'])}>
+                    <td className="py-2 font-mono text-slate-200">
+                      {String(r['ts_contract_id'] ?? '').slice(0, 12)}
+                    </td>
+                    <td className="py-2 font-mono">{String(r['billing_year_month'] ?? r['due_date'] ?? '')}</td>
+                    <td className="py-2 font-mono text-slate-300">{principal.toFixed(2)} TRY</td>
+                    <td className="py-2 font-mono text-amber-400">{String(r['accrual_status'] ?? 'OPEN')}</td>
+                    <td className="py-2 font-mono text-rose-400">{delay.toFixed(2)} TRY</td>
+                    <td className="py-2 text-right font-mono text-rose-400 font-bold">
+                      {totalPayable.toFixed(2)} TRY
+                    </td>
+                  </tr>
+                );
+              })
+            )}
           </tbody>
         </table>
       </div>
@@ -4953,7 +4981,7 @@ export function renderDept13To16Screen(
         baseVNode = <Ts08AHoaOperatingBudgetScreen />;
         break;
       case 'TS-08B':
-        baseVNode = <Ts08BAidatCollectionScreen />;
+        baseVNode = <Ts08BAidatCollectionScreen liveState={liveState} />;
         break;
       case 'TS-10':
         baseVNode = <Ts10RentalPoolPayoutScreen />;
