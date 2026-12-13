@@ -293,6 +293,33 @@ export function buildForwardOnlyMigrationPlan() {
         ),
       ],
     },
+    {
+      migrationId: '032_wave6_sprint03_pos_discount_bounds_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/029_wave6_sprint03_pos_discount_bounds.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '033_wave6_sprint05_consent_pii_and_pci_vault_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/030_wave6_sprint05_consent_pii_and_pci_vault.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '034_wave6_sprint06_tenant_revision_and_realtime_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/031_wave6_sprint06_tenant_revision_and_realtime.sql'),
+          'utf8',
+        ),
+      ],
+    },
   ];
 
   return migrations.map((step) => {

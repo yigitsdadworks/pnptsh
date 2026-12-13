@@ -11,7 +11,7 @@
  */
 
 import crypto from 'node:crypto';
-import { Decimal, Money, toDecimal } from '@panoptesh/kernel';
+import { Decimal, Money, computeGrossInclusiveTaxBreakdown, toDecimal } from '@panoptesh/kernel';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
@@ -302,26 +302,6 @@ async function resolveStatutoryTaxRatesTx(
     }
   }
   return { kdvPct, konaklamaPct };
-}
-
-function computeGrossInclusiveTaxBreakdown(
-  grossMoney: Money,
-  kdvPct: number,
-  konaklamaPct: number,
-): {
-  readonly netMoney: Money;
-  readonly konaklamaMoney: Money;
-  readonly kdvMoney: Money;
-  readonly grossMoney: Money;
-} {
-  const divisor = new Decimal(100).plus(kdvPct).plus(konaklamaPct);
-  const netMoney = Money.from(grossMoney.amount.times(100).dividedBy(divisor), 'TRY');
-  const konaklamaMoney =
-    konaklamaPct > 0
-      ? Money.from(netMoney.amount.times(konaklamaPct).dividedBy(100), 'TRY')
-      : Money.zero('TRY');
-  const kdvMoney = grossMoney.subtract(netMoney).subtract(konaklamaMoney);
-  return { netMoney, konaklamaMoney, kdvMoney, grossMoney };
 }
 
 function computeNetExclusiveTaxBreakdown(

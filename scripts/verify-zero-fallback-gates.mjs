@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -706,8 +707,333 @@ if (!skipDb) {
       );
     }
   }
+
+  // ---------------------------------------------------------------------------
+  // Live Behavioral Contract Checks (BC.1 .. BC.5) inside Rolled-Back Tx
+  // ---------------------------------------------------------------------------
+  let dbModule;
+  try {
+    dbModule = await import('@panoptesh/db');
+  } catch {
+    dbModule = await import('../packages/db/dist/index.js');
+  }
+  const { PostgresPoolSqlDriver, ensureSisterAppBaselineTx } = dbModule;
+  const driver = new PostgresPoolSqlDriver({ connectionString: dbUrl, max: 3 });
+
+  class BehavioralRollbackSentinel extends Error {
+    constructor(report) {
+      super('BEHAVIORAL_GATE_ROLLBACK');
+      this.report = report;
+    }
+  }
+
+  async function expectPgErrorInSavepoint(tx, spName, fn, expectedSqlStates) {
+    await tx.query(`SAVEPOINT ${spName}`);
+    try {
+      await fn();
+      await tx.query(`RELEASE SAVEPOINT ${spName}`);
+      return { rejected: false, code: null };
+    } catch (err) {
+      await tx.query(`ROLLBACK TO SAVEPOINT ${spName}`);
+      await tx.query(`RELEASE SAVEPOINT ${spName}`);
+      const code = String(err?.code ?? '');
+      if (expectedSqlStates && !expectedSqlStates.includes(code)) {
+        return { rejected: false, code, message: err?.message ?? String(err) };
+      }
+      return { rejected: true, code };
+    }
+  }
+
+  try {
+    let bcReport = null;
+    try {
+      await driver.withTransaction(async (tx) => {
+        const suffix = crypto.randomUUID().slice(0, 8);
+        const tenantSlugA = `zfg_a_${suffix}`;
+        const tenantSlugB = `zfg_b_${suffix}`;
+        const baseA = await ensureSisterAppBaselineTx(tx, tenantSlugA, '2026-12-13');
+        const baseB = await ensureSisterAppBaselineTx(tx, tenantSlugB, '2026-12-13');
+
+        // BC.1: Live DB Triggers Active & Append-Only Enforcement
+        const trgRes = await tx.query(
+          `SELECT tgname, COUNT(*)::int AS cnt
+             FROM pg_trigger
+            WHERE tgenabled <> 'D'
+              AND tgname = ANY($1::text[])
+            GROUP BY tgname`,
+          [
+            [
+              'trg_folio_ledger_double_entry_balance',
+              'folio_ledger_entry_append_only',
+              'ts_refund_payable_append_only',
+              'trg_bump_campus_self_revision',
+              'trg_notify_realtime_event_outbox',
+              'trg_bump_tenant_revision',
+            ],
+          ],
+        );
+        const trgMap = new Map(trgRes.rows.map((r) => [String(r.tgname), Number(r.cnt)]));
+        const refundId = crypto.randomUUID();
+        await tx.query(
+          `INSERT INTO public.ts_refund_payable (
+             refund_payable_id, tenant_id, ts_contract_id, buyer_profile_id,
+             refund_amount_try, penalty_amount_try, termination_mode, penalty_free,
+             statutory_window_verified
+           ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 1000.00, 0.00, 'STATUTORY_14D_PENALTY_FREE', true, true)`,
+          [refundId, baseA.tenantUuid, baseA.tsContractUuid, baseA.profileUuid],
+        );
+        const appendOnlyUpdate = await expectPgErrorInSavepoint(
+          tx,
+          'sp_bc1_upd',
+          () =>
+            tx.query(
+              `UPDATE public.ts_refund_payable SET refund_amount_try = 0.00 WHERE refund_payable_id = $1::uuid`,
+              [refundId],
+            ),
+        );
+        const appendOnlyDelete = await expectPgErrorInSavepoint(
+          tx,
+          'sp_bc1_del',
+          () =>
+            tx.query(`DELETE FROM public.ts_refund_payable WHERE refund_payable_id = $1::uuid`, [
+              refundId,
+            ]),
+        );
+
+        // BC.2: tenant_revision O(1) Trigger Bump
+        const revBeforeRes = await tx.query(
+          `SELECT tenant_revision::text AS rev FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid`,
+          [baseA.tenantUuid],
+        );
+        const revBefore = BigInt(revBeforeRes.rows[0]?.rev ?? '0');
+        const extraBlockId = crypto.randomUUID();
+        await tx.query(
+          `INSERT INTO public.campus_building_block (
+             block_id, tenant_id, block_code, block_name, block_type
+           ) VALUES ($1::uuid, $2::uuid, $3, 'BC2 Block', 'HOTEL_WING')`,
+          [extraBlockId, baseA.tenantUuid, `BC2_${suffix}`],
+        );
+        const revAfterInsRes = await tx.query(
+          `SELECT tenant_revision::text AS rev FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid`,
+          [baseA.tenantUuid],
+        );
+        const revAfterInsert = BigInt(revAfterInsRes.rows[0]?.rev ?? '0');
+        await tx.query(
+          `UPDATE public.campus_building_block SET block_name = 'BC2 Block Updated' WHERE block_id = $1::uuid`,
+          [extraBlockId],
+        );
+        const revAfterUpdRes = await tx.query(
+          `SELECT tenant_revision::text AS rev FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid`,
+          [baseA.tenantUuid],
+        );
+        const revAfterUpdate = BigInt(revAfterUpdRes.rows[0]?.rev ?? '0');
+
+        // BC.3: pos_check_discount CHECK Constraint Bounds
+        const posCheckId = crypto.randomUUID();
+        await tx.query(
+          `INSERT INTO public.pos_check_header (
+             pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id, business_date
+           ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '2026-12-13'::date)`,
+          [posCheckId, baseA.tenantUuid, baseA.profitCenterUuid, baseA.vknUuid, baseA.staffUserUuid],
+        );
+        const rejPctZero = await expectPgErrorInSavepoint(
+          tx,
+          'sp_bc3_pct0',
+          () =>
+            tx.query(
+              `INSERT INTO public.pos_check_discount (
+                 tenant_id, pos_check_id, scope, discount_type, discount_value,
+                 discount_amount_try, net_reduction_try, vat_reduction_try, reason
+               ) VALUES ($1::uuid, $2::uuid, 'CHECK', 'PERCENT', 0, 0, 0, 0, 'invalid-zero')`,
+              [baseA.tenantUuid, posCheckId],
+            ),
+          ['23514'],
+        );
+        const rejPctOver100 = await expectPgErrorInSavepoint(
+          tx,
+          'sp_bc3_pct101',
+          () =>
+            tx.query(
+              `INSERT INTO public.pos_check_discount (
+                 tenant_id, pos_check_id, scope, discount_type, discount_value,
+                 discount_amount_try, net_reduction_try, vat_reduction_try, reason
+               ) VALUES ($1::uuid, $2::uuid, 'CHECK', 'PERCENT', 100.01, 100, 90, 10, 'invalid-over100')`,
+              [baseA.tenantUuid, posCheckId],
+            ),
+          ['23514'],
+        );
+        const rejFixedNeg = await expectPgErrorInSavepoint(
+          tx,
+          'sp_bc3_fixneg',
+          () =>
+            tx.query(
+              `INSERT INTO public.pos_check_discount (
+                 tenant_id, pos_check_id, scope, discount_type, discount_value,
+                 discount_amount_try, net_reduction_try, vat_reduction_try, reason
+               ) VALUES ($1::uuid, $2::uuid, 'CHECK', 'FIXED_TRY', -5, 0, 0, 0, 'invalid-neg')`,
+              [baseA.tenantUuid, posCheckId],
+            ),
+          ['23514'],
+        );
+        await tx.query(
+          `INSERT INTO public.pos_check_discount (
+             tenant_id, pos_check_id, scope, discount_type, discount_value,
+             discount_amount_try, net_reduction_try, vat_reduction_try, reason
+           ) VALUES ($1::uuid, $2::uuid, 'CHECK', 'PERCENT', 15, 15, 13.64, 1.36, 'valid-pct')`,
+          [baseA.tenantUuid, posCheckId],
+        );
+
+        // BC.4: spa_health_intake_form (spa_medical_intake) Default PENDING_REVIEW / FALSE
+        const spaDefaultRes = await tx.query(
+          `INSERT INTO public.spa_health_intake_form (tenant_id, guest_name)
+           VALUES ($1::uuid, $2)
+           RETURNING thermal_clearance_status, kvkk_signed`,
+          [baseA.tenantUuid, `TenantAOnly_${suffix}`],
+        );
+        const spaRow = spaDefaultRes.rows[0];
+        const spaInvalidStatusRej = await expectPgErrorInSavepoint(
+          tx,
+          'sp_bc4_status',
+          () =>
+            tx.query(
+              `INSERT INTO public.spa_health_intake_form (tenant_id, guest_name, thermal_clearance_status)
+               VALUES ($1::uuid, 'BadStatus', 'AUTO_BYPASS_CLEARED')`,
+              [baseA.tenantUuid],
+            ),
+          ['23514'],
+        );
+        await tx.query(
+          `INSERT INTO public.spa_health_intake_form (tenant_id, guest_name)
+           VALUES ($1::uuid, $2)`,
+          [baseB.tenantUuid, `TenantBOnly_${suffix}`],
+        );
+
+        // BC.5: Cross-Tenant Isolation Enforcement under Forced RLS (app_user)
+        await tx.query(`SET LOCAL ROLE app_user`);
+        await tx.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [baseA.tenantUuid]);
+        const visibleRowsRes = await tx.query(
+          `SELECT tenant_id::text AS tenant_id, guest_name FROM public.spa_health_intake_form`,
+        );
+        const crossTenantInsertRej = await expectPgErrorInSavepoint(
+          tx,
+          'sp_bc5_rls_ins',
+          () =>
+            tx.query(
+              `INSERT INTO public.spa_health_intake_form (tenant_id, guest_name)
+               VALUES ($1::uuid, 'CrossTenantInjected')`,
+              [baseB.tenantUuid],
+            ),
+          ['42501'],
+        );
+        const crossTenantUpdRes = await tx.query(
+          `UPDATE public.spa_health_intake_form SET guest_name = 'BREACHED' WHERE tenant_id = $1::uuid`,
+          [baseB.tenantUuid],
+        );
+        await tx.query(`RESET ROLE`);
+
+        throw new BehavioralRollbackSentinel({
+          bc1: {
+            triggersActive:
+              (trgMap.get('trg_folio_ledger_double_entry_balance') ?? 0) >= 1 &&
+              (trgMap.get('folio_ledger_entry_append_only') ?? 0) >= 1 &&
+              (trgMap.get('ts_refund_payable_append_only') ?? 0) >= 1 &&
+              (trgMap.get('trg_bump_campus_self_revision') ?? 0) >= 1 &&
+              (trgMap.get('trg_notify_realtime_event_outbox') ?? 0) >= 1 &&
+              (trgMap.get('trg_bump_tenant_revision') ?? 0) >= 100,
+            bumpTenantRevisionTables: trgMap.get('trg_bump_tenant_revision') ?? 0,
+            appendOnlyRejected: appendOnlyUpdate.rejected && appendOnlyDelete.rejected,
+          },
+          bc2: {
+            revBefore: revBefore.toString(),
+            revAfterInsert: revAfterInsert.toString(),
+            revAfterUpdate: revAfterUpdate.toString(),
+            bumpedStrictly: revAfterInsert === revBefore + 1n && revAfterUpdate === revAfterInsert + 1n,
+          },
+          bc3: {
+            rejectedZeroPct: rejPctZero.rejected,
+            rejectedOver100Pct: rejPctOver100.rejected,
+            rejectedNegFixed: rejFixedNeg.rejected,
+          },
+          bc4: {
+            defaultClearanceStatus: spaRow?.thermal_clearance_status,
+            defaultKvkkSigned: spaRow?.kvkk_signed,
+            invalidStatusRejected: spaInvalidStatusRej.rejected,
+          },
+          bc5: {
+            visibleTenantIds: visibleRowsRes.rows.map((r) => String(r.tenant_id)),
+            allVisibleBelongToA:
+              visibleRowsRes.rows.length === 1 &&
+              visibleRowsRes.rows.every((r) => String(r.tenant_id) === baseA.tenantUuid),
+            crossTenantInsertRejected: crossTenantInsertRej.rejected,
+            crossTenantUpdateCount: crossTenantUpdRes.rowCount,
+          },
+        });
+      });
+    } catch (err) {
+      if (err instanceof BehavioralRollbackSentinel) {
+        bcReport = err.report;
+      } else {
+        throw err;
+      }
+    }
+
+    if (!bcReport.bc1.triggersActive || !bcReport.bc1.appendOnlyRejected) {
+      failed = true;
+      console.error(`[FAIL] BC.1: Live DB trigger behavioral check failed: ${JSON.stringify(bcReport.bc1)}`);
+    } else {
+      console.log(
+        `[PASS] BC.1: Live DB triggers active (${bcReport.bc1.bumpTenantRevisionTables} tenant_revision triggers; append-only UPDATE/DELETE rejected).`,
+      );
+    }
+
+    if (!bcReport.bc2.bumpedStrictly) {
+      failed = true;
+      console.error(`[FAIL] BC.2: tenant_revision trigger bump failed: ${JSON.stringify(bcReport.bc2)}`);
+    } else {
+      console.log(
+        `[PASS] BC.2: O(1) tenant_revision trigger bumped cleanly (${bcReport.bc2.revBefore} -> ${bcReport.bc2.revAfterInsert} -> ${bcReport.bc2.revAfterUpdate}).`,
+      );
+    }
+
+    if (!bcReport.bc3.rejectedZeroPct || !bcReport.bc3.rejectedOver100Pct || !bcReport.bc3.rejectedNegFixed) {
+      failed = true;
+      console.error(`[FAIL] BC.3: pos_check_discount CHECK bounds failed: ${JSON.stringify(bcReport.bc3)}`);
+    } else {
+      console.log(
+        '[PASS] BC.3: pos_check_discount CHECK constraint rejected PERCENT<=0, PERCENT>100, and FIXED_TRY<=0 (accepted valid bounds).',
+      );
+    }
+
+    if (
+      bcReport.bc4.defaultClearanceStatus !== 'PENDING_REVIEW' ||
+      bcReport.bc4.defaultKvkkSigned !== false ||
+      !bcReport.bc4.invalidStatusRejected
+    ) {
+      failed = true;
+      console.error(`[FAIL] BC.4: spa_health_intake_form default/check failed: ${JSON.stringify(bcReport.bc4)}`);
+    } else {
+      console.log(
+        "[PASS] BC.4: spa_health_intake_form defaults strictly to thermal_clearance_status='PENDING_REVIEW' and kvkk_signed=false.",
+      );
+    }
+
+    if (
+      !bcReport.bc5.allVisibleBelongToA ||
+      !bcReport.bc5.crossTenantInsertRejected ||
+      bcReport.bc5.crossTenantUpdateCount !== 0
+    ) {
+      failed = true;
+      console.error(`[FAIL] BC.5: Cross-tenant RLS isolation failed: ${JSON.stringify(bcReport.bc5)}`);
+    } else {
+      console.log(
+        '[PASS] BC.5: Forced RLS under app_user strictly isolated Tenant A from Tenant B (0 leaked rows, cross-tenant INSERT rejected 42501, UPDATE=0).',
+      );
+    }
+  } finally {
+    await driver.close();
+  }
 } else {
-  console.log('[SKIP] DB.1: Live PostgreSQL check skipped (--skip-db)');
+  console.log('[SKIP] DB.1 & BC.1..BC.5: Live PostgreSQL checks skipped (--skip-db)');
 }
 
 if (failed) {

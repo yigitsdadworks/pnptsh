@@ -74,6 +74,75 @@ export function evaluateKmkArt31ProxyLimit(
   };
 }
 
+export interface KmkArt31AssemblyVoteInput {
+  readonly rawShareVotes: number | string | Decimal;
+  readonly totalPoolShares: number | string | Decimal;
+  readonly totalIndependentUnits: number;
+  readonly heldProxyCount: number;
+  readonly isBoardMember?: boolean;
+  readonly isIbraResolution?: boolean;
+  readonly ibraConflictExcluded?: boolean;
+}
+
+export interface KmkArt31AssemblyVoteEvaluation {
+  readonly allowed: boolean;
+  readonly errorCode?: 'KMK_ART_31_PROXY_CAP_EXCEEDED' | undefined;
+  readonly rawShareVotes: string;
+  readonly oneThirdCapLimit: string;
+  readonly oneThirdCapApplied: boolean;
+  readonly ibraConflictExcluded: boolean;
+  readonly cappedEffectiveVotes: string;
+  readonly proxyEvaluation: KmkArt31ProxyLimitEvaluation;
+}
+
+/**
+ * Evaluates full Law 634 KMK Art. 31 General Assembly voting constraints:
+ * 1. 1/3 Arsa Payı single-owner voting ceiling (`floor4(totalPoolShares / 3)`).
+ * 2. 5% (1/20) proxy holder ceiling (>40 units) or max 2 proxies (<=40 units).
+ * 3. Board İbra conflict exclusion (`0.0000` votes for board members on discharge votes).
+ */
+export function evaluateKmkArt31AssemblyVote(
+  input: KmkArt31AssemblyVoteInput,
+): KmkArt31AssemblyVoteEvaluation {
+  const rawDec = toDecimal(input.rawShareVotes);
+  const poolDec = toDecimal(input.totalPoolShares);
+  if (!rawDec.isFinite() || rawDec.lte(0) || !poolDec.isFinite() || poolDec.lte(0)) {
+    throw new Error('KMK Art. 31 requires positive rawShareVotes and totalPoolShares.');
+  }
+
+  const proxyEvaluation = evaluateKmkArt31ProxyLimit(
+    input.totalIndependentUnits,
+    input.heldProxyCount,
+  );
+  const oneThirdLimitDec = poolDec
+    .dividedBy(new Decimal(3))
+    .toDecimalPlaces(4, Decimal.ROUND_DOWN);
+  const oneThirdCapApplied = rawDec.greaterThan(oneThirdLimitDec);
+  const afterOneThirdDec = (oneThirdCapApplied ? oneThirdLimitDec : rawDec).toDecimalPlaces(
+    4,
+    Decimal.ROUND_DOWN,
+  );
+
+  const ibraConflictExcluded =
+    input.ibraConflictExcluded === true ||
+    (input.isBoardMember === true && input.isIbraResolution === true);
+
+  const cappedEffectiveVotes = ibraConflictExcluded
+    ? '0.0000'
+    : afterOneThirdDec.toFixed(4);
+
+  return {
+    allowed: proxyEvaluation.allowed,
+    ...(proxyEvaluation.allowed ? {} : { errorCode: 'KMK_ART_31_PROXY_CAP_EXCEEDED' as const }),
+    rawShareVotes: rawDec.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
+    oneThirdCapLimit: oneThirdLimitDec.toFixed(4),
+    oneThirdCapApplied,
+    ibraConflictExcluded,
+    cappedEffectiveVotes,
+    proxyEvaluation,
+  };
+}
+
 /**
  * Statutory KMK Art. 20 monthly 5% simple delay compensation (`gecikme tazminatı`),
  * calculated on a daily simple basis (`principal * 0.05 * overdueDays / 30`) with zero compounding.

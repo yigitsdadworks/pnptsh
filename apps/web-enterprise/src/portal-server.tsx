@@ -13510,6 +13510,26 @@ export function createPanopteshPortalServer(
         if (!tenantId) return;
         const rateRepo = getRmsRateCalendarRepo();
         const resRepo = getReservationLifecycleRepo();
+        const resolveCoreReservationUuid = async (rawIdOrPnr: string): Promise<string> => {
+          const cleaned = rawIdOrPnr.trim();
+          if (!cleaned) throw new Error('RESERVATION_ID_REQUIRED');
+          if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleaned)) {
+            return cleaned.toLowerCase();
+          }
+          const tenantUuidResolved = toDeterministicUuid('tenant', tenantId);
+          const found = await getSharedPostgresPoolDriver().withTenantTransaction(tenantUuidResolved, async (client) => {
+            const r = await client.query<{ reservation_id: string }>(
+              `SELECT reservation_id::text
+                 FROM public.reservation_master
+                WHERE tenant_id = $1::uuid AND UPPER(pnr_code) = UPPER($2)
+                LIMIT 1`,
+              [tenantUuidResolved, cleaned],
+            );
+            return r.rows[0]?.reservation_id ?? null;
+          });
+          if (!found) throw new Error(`RESERVATION_NOT_FOUND: ${cleaned}`);
+          return found;
+        };
 
         try {
           if (req.method === 'GET' && subpath === 'rates/grid') {
@@ -14987,7 +15007,9 @@ export function createPanopteshPortalServer(
             return;
           }
           if (req.method === 'POST' && subpath.startsWith('reservations/') && subpath.endsWith('/modify')) {
-            const resId = decodeURIComponent(subpath.slice('reservations/'.length, -'/modify'.length));
+            const resId = await resolveCoreReservationUuid(
+              decodeURIComponent(subpath.slice('reservations/'.length, -'/modify'.length)),
+            );
             const reservation = await resRepo.modifyReservation(tenantId, resId, {
               arrivalDate: body['arrivalDate'] ? String(body['arrivalDate']) : undefined,
               departureDate: body['departureDate'] ? String(body['departureDate']) : undefined,
@@ -15002,7 +15024,9 @@ export function createPanopteshPortalServer(
             return;
           }
           if (req.method === 'POST' && subpath.startsWith('reservations/') && subpath.endsWith('/move-room')) {
-            const resId = decodeURIComponent(subpath.slice('reservations/'.length, -'/move-room'.length));
+            const resId = await resolveCoreReservationUuid(
+              decodeURIComponent(subpath.slice('reservations/'.length, -'/move-room'.length)),
+            );
             const targetUnitId = String(body['targetUnitId'] ?? body['target_unit_id'] ?? body['assignedUnitId'] ?? '').trim();
             const nextArrivalDate = String(body['arrivalDate'] ?? body['checkInDate'] ?? '').trim() || undefined;
             const nextDepartureDate = String(body['departureDate'] ?? body['checkOutDate'] ?? '').trim() || undefined;
@@ -15070,7 +15094,9 @@ export function createPanopteshPortalServer(
             return;
           }
           if (req.method === 'POST' && subpath.startsWith('reservations/') && subpath.endsWith('/reissue-keycard')) {
-            const resId = decodeURIComponent(subpath.slice('reservations/'.length, -'/reissue-keycard'.length));
+            const resId = await resolveCoreReservationUuid(
+              decodeURIComponent(subpath.slice('reservations/'.length, -'/reissue-keycard'.length)),
+            );
             const keyRes = await resRepo.revokeAndReissueKeycard(tenantId, resId, {
               mediaType: body['mediaType'] ? String(body['mediaType']) : undefined,
               mifareUidHex: body['mifareUidHex'] ? String(body['mifareUidHex']) : undefined,
@@ -15082,7 +15108,9 @@ export function createPanopteshPortalServer(
             return;
           }
           if (req.method === 'POST' && subpath.startsWith('reservations/') && subpath.endsWith('/early-late-fee')) {
-            const resId = decodeURIComponent(subpath.slice('reservations/'.length, -'/early-late-fee'.length));
+            const resId = await resolveCoreReservationUuid(
+              decodeURIComponent(subpath.slice('reservations/'.length, -'/early-late-fee'.length)),
+            );
             const feeType = String(body['feeType'] ?? 'LATE_CHECKOUT_FEE').trim().toUpperCase();
             const amountTry = Number(body['amountTry'] ?? body['grossAmountTry'] ?? 0);
             if (!Number.isFinite(amountTry) || amountTry <= 0) {
@@ -15469,7 +15497,9 @@ export function createPanopteshPortalServer(
             return;
           }
           if (req.method === 'POST' && subpath.startsWith('reservations/') && subpath.endsWith('/status')) {
-            const resId = decodeURIComponent(subpath.slice('reservations/'.length, -'/status'.length));
+            const resId = await resolveCoreReservationUuid(
+              decodeURIComponent(subpath.slice('reservations/'.length, -'/status'.length)),
+            );
             const nextStatus = String(body['status'] ?? body['targetStatus'] ?? body['nextStatus'] ?? '').trim().toUpperCase() as
               | 'CHECKED_IN'
               | 'CHECKED_OUT'

@@ -520,7 +520,44 @@ export function evaluateDevremulkCoolingOffAndSenet(
     }
   }
 
-  // 3. Late-Arriving Cayma Postmarked within 14 Days (CAYMA_AFTER_UNLOCK_POSTMARKED)
+  // 3. Explicit RESCIND_CONTRACT / Postmarked Cayma boundary enforcement (TKHK 6502 Art. 50)
+  if (input.attemptedAction === 'RESCIND_CONTRACT') {
+    const effectiveNoticeDate = input.rescissionPostmarkDate ?? input.evaluationDate;
+    if (effectiveNoticeDate.getTime() > coolingOffEndDate.getTime()) {
+      return {
+        allowed: false,
+        resolvedStatus: input.contractStatus,
+        errorCode: 'CAYMA_STATUTORY_WINDOW_EXPIRED',
+        errorMessage:
+          'TKHK 6502 Art. 50 Violation: 14-day statutory withdrawal window has expired; penalty-free rescission is rejected.',
+        coolingOffEndDate,
+        isCoolingOffActive: false,
+      };
+    }
+
+    const arrivalDate = input.rescissionArrivalDate ?? input.evaluationDate;
+    const refundDeadline = new Date(arrivalDate.getTime() + 14 * 24 * 60 * 60 * 1000);
+    const notesCount = input.senetNotes ? input.senetNotes.length : 0;
+    const paidAmount = input.attemptedPaymentAmount ?? Money.zero(input.contractTotalAmount.currency);
+
+    return {
+      allowed: true,
+      resolvedStatus: isCoolingOffActive
+        ? 'CAYMA_EXERCISED_WITHIN_14D'
+        : 'CAYMA_AFTER_UNLOCK_POSTMARKED',
+      coolingOffEndDate,
+      isCoolingOffActive,
+      caymaAfterUnlockReversal: {
+        voidSenetCount: notesCount,
+        reverseRevenueRequired: true,
+        refundMandateAmount: paidAmount,
+        refundDeadlineDate: refundDeadline,
+        restoreUnitPeriodShare: true,
+      },
+    };
+  }
+
+  // 4. Late-Arriving Cayma Postmarked within 14 Days (CAYMA_AFTER_UNLOCK_POSTMARKED)
   if (
     input.rescissionPostmarkDate &&
     input.rescissionPostmarkDate.getTime() <= coolingOffEndDate.getTime()

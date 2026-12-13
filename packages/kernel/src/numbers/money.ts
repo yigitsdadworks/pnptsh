@@ -577,3 +577,35 @@ export function computeThreeDateFxSplit(input: ThreeDateFxSplitInput): ThreeDate
     logoGlAccountDescription,
   };
 }
+
+export interface GrossInclusiveTaxBreakdown {
+  readonly netMoney: Money;
+  readonly konaklamaMoney: Money;
+  readonly kdvMoney: Money;
+  readonly grossMoney: Money;
+}
+
+/**
+ * Reverse-splits a gross tax-inclusive amount into Net Matrah, Law 7194 Konaklama Vergisi
+ * (strictly non-compounding on Net Matrah), and KDV with exact zero-residual kuruş reconciliation:
+ * `netMoney + konaklamaMoney + kdvMoney === grossMoney`.
+ */
+export function computeGrossInclusiveTaxBreakdown(
+  grossMoney: Money,
+  kdvPct: number | Decimal,
+  konaklamaPct: number | Decimal,
+): GrossInclusiveTaxBreakdown {
+  const kdvDec = toDecimal(kdvPct);
+  const kvDec = toDecimal(konaklamaPct);
+  if (kdvDec.isNegative() || kvDec.isNegative()) {
+    throw new InvalidMoneyError('Tax percentages must be non-negative in computeGrossInclusiveTaxBreakdown');
+  }
+  const divisor = new Decimal(100).plus(kdvDec).plus(kvDec);
+  const currency = grossMoney.currency;
+  const netMoney = Money.from(grossMoney.amount.times(100).dividedBy(divisor), currency);
+  const konaklamaMoney = kvDec.greaterThan(0)
+    ? Money.from(netMoney.amount.times(kvDec).dividedBy(100), currency)
+    : Money.zero(currency);
+  const kdvMoney = grossMoney.subtract(netMoney).subtract(konaklamaMoney);
+  return { netMoney, konaklamaMoney, kdvMoney, grossMoney };
+}
