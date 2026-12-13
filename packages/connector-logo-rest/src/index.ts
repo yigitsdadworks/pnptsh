@@ -1,4 +1,4 @@
-import { Decimal, Money, resolveStatutoryKonaklamaTaxRate } from '@panoptesh/kernel';
+import { Decimal, Money } from '@panoptesh/kernel';
 
 // =============================================================================
 // Types and Constants for Logo Tiger / Netsis / Bordro Plus REST API Connector
@@ -64,8 +64,8 @@ export interface PushSalesInvoiceWithKonaklamaTaxInput {
   readonly invoiceDate: Date;
   readonly arpCode: string; // Cari code e.g. "120.01.0042"
   readonly accommodationBaseMoney: Money;
-  readonly statutoryKvRateDecimal?: Decimal | undefined; // default 0.02 (2% Law 7194)
-  readonly statutoryKdvRateDecimal?: Decimal | undefined; // default 0.10 (10% KDV)
+  readonly statutoryKvRateDecimal: Decimal;
+  readonly statutoryKdvRateDecimal: Decimal;
   readonly invoiceDescription: string;
   readonly auxilCode?: string | undefined;
 }
@@ -312,8 +312,8 @@ export function pushSalesInvoiceWithKonaklamaTax(
 ): PushSalesInvoiceResult {
   const docNumber = normalizePanopteshDocNumber(input.invoiceId);
   const auxilCode = sanitizeLogoAuxilCode(input.auxilCode);
-  const kvRate = input.statutoryKvRateDecimal ?? resolveStatutoryKonaklamaTaxRate(input.invoiceDate);
-  const kdvRate = input.statutoryKdvRateDecimal ?? new Decimal('0.10');
+  const kvRate = input.statutoryKvRateDecimal;
+  const kdvRate = input.statutoryKdvRateDecimal;
 
   // Exact kuruş computation:
   // Base accommodation matrah

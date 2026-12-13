@@ -67,6 +67,12 @@ describe('Wave-3 Sprint 01 — Fix JS/Server Crashes, Core PMS Rewire, Atomic Da
         [tenantId, `W3S01_${suf}`, `Wave3 Sprint01 Resort ${suf}`],
       );
       await client.query(
+        `INSERT INTO public.statutory_tax_rate_schedule (tenant_id, tax_type_code, rate_percent, effective_from)
+         VALUES ($1::uuid, 'KDV_ACCOMMODATION', 10.0000, '2020-01-01'),
+                ($1::uuid, 'KONAKLAMA_VERGISI', 1.0000, '2020-01-01')`,
+        [tenantId],
+      );
+      await client.query(
         `INSERT INTO public.legal_entity_vkn
            (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
          VALUES ($1::uuid, $2::uuid, $3, 'Wave3 Sprint01 AS', 'Bolu VD', 'OPERATOR_RESORT', 1, 1)`,

@@ -8,7 +8,7 @@ import {
   type FolioWindowDefinition,
 } from '@panoptesh/ui';
 import { type NightAuditStage } from '@panoptesh/contracts';
-import { Decimal, Money, toDecimal, computeEightStepHospitalityWaterfall, computeMerkleRoot, resolveStatutoryKonaklamaTaxRate } from '@panoptesh/kernel';
+import { Decimal, Money, toDecimal, computeEightStepHospitalityWaterfall, computeMerkleRoot } from '@panoptesh/kernel';
 import { evaluateOccupancyChildPricing, type RatePlanChildPricingConfig } from '@panoptesh/domain';
 import {
   getRouterStateSynchronizer,
@@ -824,21 +824,31 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
           .dividedBy(new Decimal(totalSellableUnits))
           .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
       : new Decimal('0.00');
-  const liveSampleQuote = computeEightStepHospitalityWaterfall({
-    baseContractRate: Money.from(
-      liveAdrDec.greaterThan(0) ? liveAdrDec : new Decimal('0.00'),
-      'TRY',
-    ),
-    kdvRate: toDecimal('0.10'),
-    stayDate: stayDateColumns[0]?.date ?? realTodayIso,
-  });
-  const liveKvPctLabel = liveSampleQuote.step5NetAccommodationBase.amount.greaterThan(0)
-    ? liveSampleQuote.step6KonaklamaVergisi.amount
-        .dividedBy(liveSampleQuote.step5NetAccommodationBase.amount)
-        .times(100)
-        .toDecimalPlaces(0)
-        .toString()
-    : '1';
+  const rawServerKvRate = liveStateObj['statutoryKvRateDecimal'];
+  const serverKvRateDec =
+    rawServerKvRate !== undefined && rawServerKvRate !== null && String(rawServerKvRate).trim() !== ''
+      ? toDecimal(String(rawServerKvRate))
+      : null;
+  const liveSampleQuote =
+    serverKvRateDec !== null
+      ? computeEightStepHospitalityWaterfall({
+          baseContractRate: Money.from(
+            liveAdrDec.greaterThan(0) ? liveAdrDec : new Decimal('0.00'),
+            'TRY',
+          ),
+          kdvRate: toDecimal('0.10'),
+          kvRateOverride: serverKvRateDec,
+          stayDate: stayDateColumns[0]?.date ?? realTodayIso,
+        })
+      : null;
+  const liveKvPctLabel =
+    liveSampleQuote && liveSampleQuote.step5NetAccommodationBase.amount.greaterThan(0)
+      ? liveSampleQuote.step6KonaklamaVergisi.amount
+          .dividedBy(liveSampleQuote.step5NetAccommodationBase.amount)
+          .times(100)
+          .toDecimalPlaces(0)
+          .toString()
+      : '—';
   const horizonRangeLabel =
     stayDateColumns.length > 0
       ? `Today (${stayDateColumns[0]!.label.slice(0, 6)} – ${stayDateColumns[stayDateColumns.length - 1]!.label.slice(0, 6)})`
@@ -933,10 +943,14 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
         <div className="v2-kpi-card v2-kpi-card--amber">
           <span className="v2-kpi-label">Live 8-Step Gross Quote</span>
           <span className="v2-kpi-value">
-            {formatDecimalTryDisplay(liveSampleQuote.step8GrossFolioTotal.amount)} TRY
+            {liveSampleQuote
+              ? `${formatDecimalTryDisplay(liveSampleQuote.step8GrossFolioTotal.amount)} TRY`
+              : '—'}
           </span>
           <span className="v2-kpi-meta">
-            Matrah {formatDecimalTryDisplay(liveSampleQuote.step5NetAccommodationBase.amount)} + {liveKvPctLabel}% KV + 10% KDV
+            {liveSampleQuote
+              ? `Matrah ${formatDecimalTryDisplay(liveSampleQuote.step5NetAccommodationBase.amount)} + ${liveKvPctLabel}% KV + 10% KDV`
+              : 'Rate schedule pending'}
           </span>
         </div>
         <div className="v2-kpi-card v2-kpi-card--teal">
@@ -2728,11 +2742,17 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                 liveNetBaseMoney = liveNetBaseMoney.add(safeMoneyFromStr(rawLineTotal, 'TRY'));
               }
             }
-            if (liveNetBaseMoney.toKurus() > 0n) {
+            const folioStateKvRate = (synchronizer?.state as unknown as Record<string, unknown> | undefined)?.['statutoryKvRateDecimal'];
+            const folioServerKvRateDec =
+              folioStateKvRate !== undefined && folioStateKvRate !== null && String(folioStateKvRate).trim() !== ''
+                ? toDecimal(String(folioStateKvRate))
+                : null;
+            if (liveNetBaseMoney.toKurus() > 0n && folioServerKvRateDec !== null) {
               const liveWf = computeEightStepHospitalityWaterfall({
                 baseContractRate: liveNetBaseMoney,
                 stayDate: synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10),
                 kdvRate: toDecimal('0.10'),
+                kvRateOverride: folioServerKvRateDec,
               });
               waterfall = {
                 grossAmount: liveWf.step1BaseRate.toJSON().amount,
@@ -2995,11 +3015,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                       if (ratio.minus('0.02').abs().lt('0.002')) return '2';
                       if (ratio.minus('0.01').abs().lt('0.002')) return '1';
                     }
-                    return resolveStatutoryKonaklamaTaxRate(
-                      synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10),
-                    )
-                      .times(100)
-                      .toString();
+                    return '—';
                   })()}
                   )
                 </td>

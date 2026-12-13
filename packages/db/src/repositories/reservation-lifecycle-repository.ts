@@ -16,7 +16,8 @@ import {
   normalizeIsoCountryToIso3,
   normalizeKbsGender,
 } from '@panoptesh/contracts';
-import { Decimal, Money, toDecimal } from '@panoptesh/kernel';
+import { Decimal, Money, computeGrossInclusiveTaxBreakdown, toDecimal } from '@panoptesh/kernel';
+import { resolveStatutoryTaxRatesTx } from './statutory-tax-rates.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -374,16 +375,24 @@ async function postBalancedFolioChargeTx(
   const grossKurus = Math.round(grossDec.times(100).toNumber());
   if (!Number.isFinite(grossKurus) || grossKurus <= 0) return;
 
-  const kdvRate = new Decimal(10);
-  const konaklamaRate = opts.applyAccommodationTax ? new Decimal(2) : new Decimal(0);
-  const divisor = new Decimal(100).plus(kdvRate).plus(konaklamaRate).dividedBy(100);
-  const netDec = grossDec.dividedBy(divisor).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-  const konakDec = opts.applyAccommodationTax
-    ? netDec.times(konaklamaRate).dividedBy(100).toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
-    : new Decimal(0);
-  const kdvDec = grossDec.minus(netDec).minus(konakDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  const { kdvPct, konaklamaPct } = await resolveStatutoryTaxRatesTx(
+    client,
+    tenantUuid,
+    opts.businessDate,
+    opts.applyAccommodationTax,
+  );
+  const kdvRate = new Decimal(kdvPct);
+  const konaklamaRate = new Decimal(konaklamaPct);
+  const breakdown = computeGrossInclusiveTaxBreakdown(
+    Money.from(grossDec, 'TRY'),
+    kdvPct,
+    konaklamaPct,
+  );
+  const netDec = breakdown.netMoney.amount;
+  const konakDec = breakdown.konaklamaMoney.amount;
+  const kdvDec = breakdown.kdvMoney.amount;
 
-  const grossStr = grossDec.toFixed(2);
+  const grossStr = breakdown.grossMoney.amount.toFixed(2);
   const netStr = netDec.toFixed(2);
   const kdvStr = kdvDec.toFixed(2);
   const kvStr = konakDec.toFixed(2);

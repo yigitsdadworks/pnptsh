@@ -3,7 +3,6 @@ import {
   Money,
   allocateKurusWaterfall,
   canonicalizeJson,
-  resolveStatutoryKonaklamaTaxRate,
   SupportedCurrency,
 } from '@panoptesh/kernel';
 import { assertValidTransition, NightAuditStage } from '@panoptesh/contracts';
@@ -588,8 +587,7 @@ const PACKAGE_WEIGHTS: Record<
 export function decomposePackageNightlyPosting(
   packageCode: HospitalityPackageCode,
   packagePriceGross: Money,
-  kvRateOverride?: Decimal | number,
-  stayDate: string | Date = '2026-11-12',
+  kvRate: Decimal | number,
 ): PackageDecompositionResult {
   const configs = PACKAGE_WEIGHTS[packageCode];
   const weights = configs.map((c) => new Decimal(c.weight));
@@ -597,8 +595,7 @@ export function decomposePackageNightlyPosting(
   // Split gross package amount across components with exact zero-residual Hamilton-Hare waterfall
   const allocatedGrosses = allocateKurusWaterfall(packagePriceGross, weights);
 
-  const kvRate =
-    kvRateOverride != null ? new Decimal(kvRateOverride) : resolveStatutoryKonaklamaTaxRate(stayDate);
+  const kvRateDec = new Decimal(kvRate);
 
   const components: PackageComponentSplit[] = [];
   let totalNet = Money.zero(packagePriceGross.currency);
@@ -612,12 +609,12 @@ export function decomposePackageNightlyPosting(
 
     // Accommodation pays KV (Konaklama Vergisi) + KDV; Non-accommodation pays KDV only
     // Gross = Net * (1 + kdvRate + (isAccommodation ? kvRate : 0))
-    const totalTaxMultiplier = new Decimal(1).plus(kdvRate).plus(cfg.isAccommodation ? kvRate : new Decimal(0));
+    const totalTaxMultiplier = new Decimal(1).plus(kdvRate).plus(cfg.isAccommodation ? kvRateDec : new Decimal(0));
 
     const exactNetDec = compGross.amount.dividedBy(totalTaxMultiplier);
     const kdvMoney = Money.from(exactNetDec.times(kdvRate), packagePriceGross.currency);
     const kvMoney = cfg.isAccommodation
-      ? Money.from(exactNetDec.times(kvRate), packagePriceGross.currency)
+      ? Money.from(exactNetDec.times(kvRateDec), packagePriceGross.currency)
       : Money.zero(packagePriceGross.currency);
 
     // Derive netMoney by exact subtraction so netMoney + kdvMoney + kvMoney === compGross ALWAYS holds with 0n kuruş leak:
@@ -934,11 +931,15 @@ export function runNightAuditPipeline(input: NightAuditPipelineInput): NightAudi
       let postedPackageGross = Money.zero('TRY');
       if (input.inHouseStays && input.inHouseStays.length > 0) {
         for (const stay of input.inHouseStays) {
+          if (stay.kvRateOverride == null) {
+            throw new Error(
+              'KONAKLAMA_RATE_REQUIRED: NightAuditInHouseStayInput requires kvRateOverride from statutory_tax_rate_schedule',
+            );
+          }
           const decomp = decomposePackageNightlyPosting(
             stay.packageCode,
             stay.nightlyPackageGross,
             stay.kvRateOverride,
-            stay.stayDate ?? businessDateToClose,
           );
           decomposedStays.push(decomp);
           postedPackageGross = postedPackageGross.add(decomp.totalGrossPackageMoney);

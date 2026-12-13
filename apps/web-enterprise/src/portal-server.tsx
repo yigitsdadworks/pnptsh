@@ -88,6 +88,7 @@ import {
   ensureSisterAppBaselineTx,
   insertBalancedFolioDoubleEntryTx,
   resolveActiveFolioWindowByRoomOrReservation,
+  resolveStatutoryTaxRatesTx,
   resolveBusinessDateTx,
   resolvePosBomRecipeIngredientsTx,
   depleteFefoBySkuAtomicTx,
@@ -8838,16 +8839,17 @@ export function createPanopteshPortalServer(
                   : `SELECT rate_plan_id::text FROM public.rms_rate_plan WHERE tenant_id = $1::uuid ORDER BY ($2 <> '' AND UPPER(rate_plan_code) = UPPER($2)) DESC LIMIT 1`,
                 [pmsTenantUuid, rawPlan],
               );
-              const kdvRes = await client.query<{ rate_percent: string }>(
-                `SELECT rate_percent::text FROM public.statutory_tax_rate_schedule
-                  WHERE tenant_id = $1::uuid AND tax_type_code = 'KDV_ACCOMMODATION' AND effective_from <= $2::date
-                  ORDER BY effective_from DESC LIMIT 1`,
-                [pmsTenantUuid, checkInDate],
+              const { kdvPct, konaklamaPct } = await resolveStatutoryTaxRatesTx(
+                client,
+                pmsTenantUuid,
+                checkInDate,
+                true,
               );
               return {
                 categoryId: catRes.rows[0]?.category_id ?? '',
                 ratePlanId: rpRes.rows[0]?.rate_plan_id ?? '',
-                kdvPct: kdvRes.rows[0]?.rate_percent ?? '10.00',
+                kdvPct,
+                konaklamaPct,
               };
             });
             if (!meta.categoryId || !meta.ratePlanId) {
@@ -8888,6 +8890,7 @@ export function createPanopteshPortalServer(
                   childSupplements: childSuppTotal.toKurus() > 0n ? [childSuppTotal] : [],
                   stayDate: checkInDate,
                   kdvRate: new Decimal(meta.kdvPct).dividedBy(100),
+                  kvRateOverride: new Decimal(meta.konaklamaPct).dividedBy(100),
                 });
                 let reservation: unknown = undefined;
                 if (body['confirmReservation'] === true || body['action'] === 'CONFIRM_RESERVATION') {
@@ -14797,22 +14800,18 @@ export function createPanopteshPortalServer(
                  ORDER BY u.unit_number ASC`,
                 [tenantUuid, catId || null, checkInDate, checkOutDate],
               );
-              const kdvRes = await client.query<{ rate_pct: string }>(
-                `SELECT rate_percent::text AS rate_pct
-                 FROM public.statutory_tax_rate_schedule
-                 WHERE tenant_id = $1::uuid
-                   AND UPPER(tax_type_code) IN ('ACCOMMODATION', 'KDV_ACCOMMODATION', 'ACCOMMODATION_KDV', 'KDV')
-                   AND effective_from <= $2::date
-                   AND (effective_to IS NULL OR effective_to >= $2::date)
-                 ORDER BY effective_from DESC
-                 LIMIT 1`,
-                [tenantUuid, checkInDate],
+              const { kdvPct, konaklamaPct } = await resolveStatutoryTaxRatesTx(
+                client,
+                tenantUuid,
+                checkInDate,
+                true,
               );
               return {
                 catId,
                 rpId,
                 availableUnits: availUnits.rows,
-                kdvPct: kdvRes.rows[0]?.rate_pct ?? '10.00',
+                kdvPct,
+                konaklamaPct,
               };
             });
 
@@ -14849,11 +14848,13 @@ export function createPanopteshPortalServer(
             }
             const baseContractRate = adultRoomTotal.add(boardSuppTotal);
             const kdvRateDec = new Decimal(resolvedMeta.kdvPct).dividedBy(100);
+            const kvRateDec = new Decimal(resolvedMeta.konaklamaPct).dividedBy(100);
             const waterfall = computeEightStepHospitalityWaterfall({
               baseContractRate,
               childSupplements: childSuppTotal.toKurus() > 0n ? [childSuppTotal] : [],
               stayDate: checkInDate,
               kdvRate: kdvRateDec,
+              kvRateOverride: kvRateDec,
             });
 
             const selectedUnitNum = typeof body['selectedUnitNumber'] === 'string' && body['selectedUnitNumber'].trim()

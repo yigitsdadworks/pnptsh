@@ -8,7 +8,6 @@ import {
   PolicyEvaluationContext,
   canonicalizeJson,
   computeEightStepHospitalityWaterfall,
-  resolveStatutoryKonaklamaTaxRate,
   HospitalityWaterfallInput,
   HospitalityWaterfallResult,
   verifySignedSessionToken,
@@ -159,6 +158,7 @@ import {
   ReservationLifecycleRepository,
   CorePmsOperationsRepository,
   CoreFolioAndNightAuditRepository,
+  resolveStatutoryTaxRatesTx,
   NightAuditPrecheckError,
   NightAuditAuthorizationError,
   TimeshareConflictError,
@@ -4906,11 +4906,26 @@ export class EdgeHttpRpcGateway {
           };
         }
 
+        const quoteTenantUuid = resolveCopilotTenantUuid(effectiveTenantId);
+        const kvRateForQuote =
+          body['kvRate'] !== undefined && body['kvRate'] !== null && String(body['kvRate']).trim() !== ''
+            ? new Decimal(String(body['kvRate']))
+            : await getSharedPostgresPoolDriver().withTenantTransaction(quoteTenantUuid, async (client) => {
+                const { konaklamaPct } = await resolveStatutoryTaxRatesTx(
+                  client,
+                  quoteTenantUuid,
+                  checkInDate,
+                  true,
+                );
+                return new Decimal(konaklamaPct).dividedBy(100);
+              });
+
         const waterfall = computeEightStepHospitalityWaterfall({
           baseContractRate,
           childSupplements,
           stayDate: checkInDate,
           kdvRate: kdvRateForQuote,
+          kvRateOverride: kvRateForQuote,
         });
 
         let bookedReservationId: string | null = null;
@@ -8232,14 +8247,33 @@ export class EdgeHttpRpcGateway {
                     );
                   }
 
-                  const legalEntityMeta = await this.poolDriver.withTenantTransaction(tenantUuid, async (pgClient) => {
-                    const q = await pgClient.query<{ legal_title: string; tax_office_name: string | null }>(
-                      `SELECT legal_title, tax_office_name FROM public.legal_entity_vkn
-                       WHERE tenant_id = $1::uuid AND vkn_tax_number = $2 LIMIT 1`,
-                      [tenantUuid, sellerVkn],
-                    );
-                    return q.rows[0] ?? null;
-                  });
+                  const isCode325Requested = item['isCode325Exempt'] === true;
+                  const { legalEntityMeta, resolvedKvRateDecimal } = await this.poolDriver.withTenantTransaction(
+                    tenantUuid,
+                    async (pgClient) => {
+                      const q = await pgClient.query<{ legal_title: string; tax_office_name: string | null }>(
+                        `SELECT legal_title, tax_office_name FROM public.legal_entity_vkn
+                         WHERE tenant_id = $1::uuid AND vkn_tax_number = $2 LIMIT 1`,
+                        [tenantUuid, sellerVkn],
+                      );
+                      const kvRateDec = isCode325Requested
+                        ? new Decimal('0')
+                        : new Decimal(
+                            (
+                              await resolveStatutoryTaxRatesTx(
+                                pgClient,
+                                tenantUuid,
+                                itemDateObj.toISOString().slice(0, 10),
+                                true,
+                              )
+                            ).konaklamaPct,
+                          ).dividedBy(100);
+                      return {
+                        legalEntityMeta: q.rows[0] ?? null,
+                        resolvedKvRateDecimal: kvRateDec,
+                      };
+                    },
+                  );
 
                   const resolvedMukellef =
                     typeof item['documentProfile'] === 'string'
@@ -8260,7 +8294,6 @@ export class EdgeHttpRpcGateway {
                           integratorClient: gibClient,
                         });
 
-                  const isCode325Requested = item['isCode325Exempt'] === true;
                   const healthTourismDocs: HealthTourismDocuments | undefined = isCode325Requested
                     ? await verifyKdvk13lFromPostgres(item)
                     : undefined;
@@ -8306,9 +8339,7 @@ export class EdgeHttpRpcGateway {
                     guestVknOrTckn: guestVkn,
                     invoiceDate: itemDateObj,
                     grossAccommodationBaseMoney: Money.from(dynamicAmountStr, 'TRY'),
-                    statutoryKvRateDecimal: isCode325Requested
-                      ? new Decimal('0')
-                      : resolveStatutoryKonaklamaTaxRate(itemDateObj),
+                    statutoryKvRateDecimal: resolvedKvRateDecimal,
                     statutoryKdvRateDecimal: new Decimal('0.10'),
                     priorOkcReceipts,
                     ...(healthTourismDocs ? { healthTourismDocs } : {}),

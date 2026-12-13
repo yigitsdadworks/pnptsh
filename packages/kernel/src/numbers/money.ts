@@ -39,31 +39,6 @@ export class InvalidMoneyError extends Error {
   }
 }
 
-export const DECREE_11263_START_DATE = '2026-05-01';
-export const DECREE_11263_END_DATE = '2026-12-31';
-
-/**
- * Resolves the statutory Konaklama Vergisi rate (Law 7194 / 6802 Art. 34).
- * Baseline rate is 2% (0.02); Presidential Decree 11263 lowers rate to 1% (0.01)
- * strictly for stay dates in [2026-05-01 .. 2026-12-31].
- */
-export function resolveStatutoryKonaklamaTaxRate(stayDate: Date | string): Decimal {
-  if (stayDate instanceof Date && Number.isNaN(stayDate.getTime())) {
-    throw new InvalidMoneyError('Invalid stayDate for KV determination: Invalid Date');
-  }
-  const dateIso =
-    typeof stayDate === 'string'
-      ? stayDate.trim().slice(0, 10)
-      : new Date(stayDate.getTime() + 3 * 3600_000).toISOString().slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) {
-    throw new InvalidMoneyError(`Invalid stayDate for KV determination: ${String(stayDate)}`);
-  }
-  // 6802 Art. 34 baseline 2%; Presidential Decree 11263 lowers rate to 1% strictly for 2026-05-01..2026-12-31
-  return dateIso >= DECREE_11263_START_DATE && dateIso <= DECREE_11263_END_DATE
-    ? new Decimal('0.01')
-    : new Decimal('0.02');
-}
-
 /**
  * Immutable Money class wrapping Decimal (precision: 40, rounding: ROUND_HALF_EVEN).
  * Stores currency and guarantees exact kuruş/minor-unit integer arithmetic.
@@ -353,7 +328,7 @@ export interface HospitalityWaterfallResult {
  * 3. Campaign / SPO Sequential Discount (applied to balance after EB)
  * 4. Completed-Month Child Tier Pricing supplements
  * 5. Net Accommodation Base (Matrah)
- * 6. 2% Konaklama Vergisi (Law 7194, strictly on Matrah, never compounded with KDV)
+ * 6. Konaklama Vergisi at the scheduled rate (Law 7194, strictly on Matrah, never compounded with KDV)
  * 7. Statutory KDV (1% / 10% / 20%, with date-locked 2023 vs 2026 lookup)
  * 8. Gross Folio Total
  */
@@ -414,18 +389,20 @@ export function computeEightStepHospitalityWaterfall(
     ? balanceAfterEb.subtract(step3CampaignDiscount)
     : balanceAfterEb.subtract(step3CampaignDiscount).add(step4ChildSupplementsTotal);
 
-  // Step 6: 2% Konaklama Vergisi (Law 7194 / 6802 Art. 34)
+  // Step 6: Konaklama Vergisi at the scheduled rate (Law 7194 / 6802 Art. 34)
   // Evaluated strictly on Net Accommodation Base, NEVER compounded with KDV
-  let step6KvRate = new Decimal('0.02'); // Statutory default 2%
-  if (input.kvRateOverride != null) {
-    step6KvRate = toDecimal(input.kvRateOverride);
-  } else if (input.stayDate != null) {
-    step6KvRate = resolveStatutoryKonaklamaTaxRate(input.stayDate);
-  }
-
+  let step6KvRate = new Decimal('0');
   let step6KonaklamaVergisi = Money.zero(currency);
   if (!input.isExemptKv && step5NetAccommodationBase.isPositive()) {
+    if (input.kvRateOverride == null) {
+      throw new Error(
+        'KONAKLAMA_RATE_REQUIRED: computeEightStepHospitalityWaterfall needs kvRateOverride from statutory_tax_rate_schedule',
+      );
+    }
+    step6KvRate = toDecimal(input.kvRateOverride);
     step6KonaklamaVergisi = step5NetAccommodationBase.multiply(step6KvRate);
+  } else if (input.kvRateOverride != null) {
+    step6KvRate = toDecimal(input.kvRateOverride);
   }
 
   // Step 7: Statutory KDV (VAT)

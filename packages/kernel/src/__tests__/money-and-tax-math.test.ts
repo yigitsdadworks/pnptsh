@@ -10,7 +10,6 @@ import {
   computeGrossInclusiveTaxBreakdown,
   computeThreeDateFxSplit,
   formatDecimalString,
-  resolveStatutoryKonaklamaTaxRate,
   toDecimal,
 } from '../index.js';
 
@@ -104,14 +103,37 @@ describe('@panoptesh/kernel — Money, Decimal/Kuruş Math, Waterfall Allocation
     expect(alloc1000.reduce((acc, m) => acc + m.toKurus(), 0n)).toBe(totalMillion.toKurus());
   });
 
-  it('resolves Law 7194 Konaklama Vergisi rate boundaries (2% baseline vs 1% Decree 11263)', () => {
-    expect(resolveStatutoryKonaklamaTaxRate('2026-04-30').toFixed(2)).toBe('0.02');
-    expect(resolveStatutoryKonaklamaTaxRate('2026-05-01').toFixed(2)).toBe('0.01');
-    expect(resolveStatutoryKonaklamaTaxRate('2026-08-15').toFixed(2)).toBe('0.01');
-    expect(resolveStatutoryKonaklamaTaxRate('2026-12-31').toFixed(2)).toBe('0.01');
-    expect(resolveStatutoryKonaklamaTaxRate('2027-01-01').toFixed(2)).toBe('0.02');
-    expect(() => resolveStatutoryKonaklamaTaxRate('not-a-date')).toThrow(InvalidMoneyError);
-    expect(() => resolveStatutoryKonaklamaTaxRate(new Date('invalid'))).toThrow(InvalidMoneyError);
+  it('locks D1 non-compounding tax rule: KV and KDV both on net matrah at (10,1) and (10,2)', () => {
+    const split11100 = computeGrossInclusiveTaxBreakdown(Money.from('11100.00', 'TRY'), 10, 1);
+    expect(split11100.netMoney.amount.toFixed(2)).toBe('10000.00');
+    expect(split11100.konaklamaMoney.amount.toFixed(2)).toBe('100.00');
+    expect(split11100.kdvMoney.amount.toFixed(2)).toBe('1000.00');
+
+    const split11200 = computeGrossInclusiveTaxBreakdown(Money.from('11200.00', 'TRY'), 10, 2);
+    expect(split11200.netMoney.amount.toFixed(2)).toBe('10000.00');
+    expect(split11200.konaklamaMoney.amount.toFixed(2)).toBe('200.00');
+    expect(split11200.kdvMoney.amount.toFixed(2)).toBe('1000.00');
+
+    const grossList = [
+      '1.01', '1.03', '1.11', '1.12', '1.22', '1.99', '2.00', '2.24', '2.44',
+      '3.33', '5.55', '7.77', '9.99', '10.00', '10.01', '11.20', '12.20', '15.05',
+      '19.99', '25.50', '33.33', '49.95', '50.00', '61.00', '75.25', '88.88', '99.99',
+      '100.00', '103.00', '112.00', '122.00', '123.45', '199.99', '250.01', '333.33',
+      '456.78', '500.00', '610.00', '777.77', '888.88', '999.99', '1000.00',
+      '1120.00', '1220.00', '1234.56', '1500.05', '1999.99', '2499.50', '3333.33',
+      '4999.99', '5555.55', '7500.00', '8765.43', '9999.99', '10000.00',
+      '11200.00', '12200.00', '15432.10', '19999.99', '24680.13', '33333.33',
+      '49999.95', '50000.00', '65432.19', '77777.77', '88888.88', '99999.99',
+      '100000.00', '112000.00', '122000.00', '123456.78', '199999.99', '250000.01',
+      '333333.33', '456789.12', '500000.00', '610000.00', '654321.09', '750000.50',
+    ];
+    for (const g of grossList) {
+      const gross = Money.from(g, 'TRY');
+      const s = computeGrossInclusiveTaxBreakdown(gross, 10, 2);
+      expect(s.netMoney.toKurus() + s.konaklamaMoney.toKurus() + s.kdvMoney.toKurus()).toBe(
+        gross.toKurus(),
+      );
+    }
   });
 
   it('verifies Turkish KDV (1%, 10%, 20%) + 2% Konaklama Vergisi reverse-split invariants across 120+ edge amounts (0.01 to 999,999.99 TRY)', () => {
@@ -181,7 +203,8 @@ describe('@panoptesh/kernel — Money, Decimal/Kuruş Math, Waterfall Allocation
       earlyBirdDiscountPercent: new Decimal('0.10'), // -> 9000.00
       campaignDiscountPercent: new Decimal('0.10'), // -> 8100.00
       childSupplements: [Money.from('900.00', 'TRY')], // -> Matrah = 9000.00
-      stayDate: '2027-02-15', // 2% KV
+      stayDate: '2027-02-15',
+      kvRateOverride: new Decimal('0.02'),
       kdvRate: new Decimal('0.10'),
     });
     expect(wf.step5NetAccommodationBase.format()).toBe('9000.00 TRY');
@@ -190,10 +213,11 @@ describe('@panoptesh/kernel — Money, Decimal/Kuruş Math, Waterfall Allocation
     expect(wf.step7Kdv.format()).toBe('900.00 TRY');
     expect(wf.step8GrossFolioTotal.format()).toBe('10080.00 TRY');
 
-    // Decree 11263 + Historical 2023 KDV lock + Exempt KV
+    // Historical 2023 KDV lock with explicit 1% KV
     const wfDecree = computeEightStepHospitalityWaterfall({
       baseContractRate: Money.from('1000.00', 'TRY'),
-      stayDate: '2026-07-01', // 1% KV
+      stayDate: '2026-07-01',
+      kvRateOverride: new Decimal('0.01'),
       isHistorical2023RateLock: true, // 8% KDV
     });
     expect(wfDecree.step6KonaklamaVergisi.format()).toBe('10.00 TRY');

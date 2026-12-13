@@ -143,6 +143,14 @@ describe('Wave-6 Sprint 01 — Tenant Session Binding, Domain CRUD Lockdown, Ser
           bizDate,
         ],
       );
+      await client.query(
+        `INSERT INTO public.statutory_tax_rate_schedule (tenant_id, tax_type_code, rate_percent, effective_from)
+         VALUES ($1::uuid, 'KDV_ACCOMMODATION', 10.0000, '2020-01-01'),
+                ($1::uuid, 'KONAKLAMA_VERGISI', 1.0000, '2020-01-01'),
+                ($2::uuid, 'KDV_ACCOMMODATION', 10.0000, '2020-01-01'),
+                ($2::uuid, 'KONAKLAMA_VERGISI', 1.0000, '2020-01-01')`,
+        [tenantAId, tenantBId],
+      );
 
       // Legal Entities & Tax Numbers
       await client.query(

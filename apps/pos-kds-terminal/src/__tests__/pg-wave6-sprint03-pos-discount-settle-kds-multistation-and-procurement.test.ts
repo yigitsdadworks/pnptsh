@@ -109,6 +109,12 @@ describe('Wave-6 Sprint 03 — POS Discount Settle/Split, KDS Multi-Station, Sec
 
     await driver.withTenantTransaction(tenantUuid, async (client) => {
       const baseline = await ensureSisterAppBaselineTx(client, tenantId, today);
+      await client.query(
+        `INSERT INTO public.statutory_tax_rate_schedule (tenant_id, tax_type_code, rate_percent, effective_from)
+         VALUES ($1::uuid, 'KDV_ACCOMMODATION', 10.0000, '2020-01-01'),
+                ($1::uuid, 'KONAKLAMA_VERGISI', 1.0000, '2020-01-01')`,
+        [baseline.tenantUuid],
+      );
 
       for (const [tableNo, seats] of [
         ['T-60', 4],

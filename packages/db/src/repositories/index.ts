@@ -15,6 +15,7 @@ export * from './facility-topology-repository.js';
 export * from './dynamic-domain-table-repository.js';
 export * from './ota-channel-manager-repository.js';
 export * from './rms-rate-calendar-repository.js';
+export * from './statutory-tax-rates.js';
 export * from './reservation-lifecycle-repository.js';
 export {
   CoreFolioAndNightAuditRepository,

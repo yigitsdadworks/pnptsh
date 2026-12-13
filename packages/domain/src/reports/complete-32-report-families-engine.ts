@@ -100,6 +100,7 @@ export interface LiveResortReportDataSource {
   readonly auditTrailRows?: readonly Record<string, string | number | boolean>[] | undefined;
   readonly customRowsByReportCode?: Partial<Record<string, readonly Record<string, string | number | boolean>[]>> | undefined;
   readonly customSummaryByReportCode?: Partial<Record<string, Record<string, string>>> | undefined;
+  readonly statutoryKvRateDecimal?: number | string | undefined;
 }
 
 export interface ReportExecutionFilterInput {
@@ -709,9 +710,15 @@ const buildRpt03: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessD
   const netRoomRevenue = parseMoneyInput(live.netRoomRevenueTry, Money.zero('TRY'));
   const totalNetRevenue = parseMoneyInput(live.totalNetRevenueTry, Money.zero('TRY'));
 
+  if (live.statutoryKvRateDecimal == null) {
+    throw new Error(
+      'KONAKLAMA_RATE_REQUIRED: LiveResortReportDataSource.statutoryKvRateDecimal is required from statutory_tax_rate_schedule',
+    );
+  }
   const kvResult = computeKonaklamaVergisi({
     grossPackagePriceExclKdvTry: netRoomRevenue,
     businessDate,
+    kvRateDecimal: toDecimal(live.statutoryKvRateDecimal),
   });
   const kdv10 = netRoomRevenue.multiply(toDecimal('0.10'));
   const tga05 = totalNetRevenue.multiply(toDecimal('0.0050'));
@@ -1914,9 +1921,15 @@ const buildRpt28: FamilyBuilder = (_def, viewIndex, viewName, filter, businessDa
 
   if (viewIndex === 14) {
     const kvGross = parseMoneyInput(live.netRoomRevenueTry, Money.zero('TRY'));
+    if (live.statutoryKvRateDecimal == null) {
+      throw new Error(
+        'KONAKLAMA_RATE_REQUIRED: LiveResortReportDataSource.statutoryKvRateDecimal is required from statutory_tax_rate_schedule',
+      );
+    }
     const kv = computeKonaklamaVergisi({
       grossPackagePriceExclKdvTry: kvGross,
       businessDate,
+      kvRateDecimal: toDecimal(live.statutoryKvRateDecimal),
     });
     const tgaSales = parseMoneyInput(live.totalNetRevenueTry, Money.zero('TRY'));
     const passiveRent = parseMoneyInput(

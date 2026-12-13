@@ -235,6 +235,12 @@ describe('Wave-6 Sprint 05 — Cayma 14d, Explicit KVKK/Medical Consent, PII Enc
           WHERE tenant_id = $1::uuid`,
         [tenantUuid, businessDate],
       );
+      await client.query(
+        `INSERT INTO public.statutory_tax_rate_schedule (tenant_id, tax_type_code, rate_percent, effective_from)
+         VALUES ($1::uuid, 'KDV_ACCOMMODATION', 10.0000, '2020-01-01'),
+                ($1::uuid, 'KONAKLAMA_VERGISI', 1.0000, '2020-01-01')`,
+        [tenantUuid],
+      );
 
       // 1. Staff users: General Manager (tier 40) + Front Office Receptionist (tier 10)
       await client.query(

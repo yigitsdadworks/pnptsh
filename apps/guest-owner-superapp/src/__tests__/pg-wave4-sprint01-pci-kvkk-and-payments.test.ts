@@ -162,6 +162,12 @@ describe('Wave-4 Sprint 01 — SuperApp PCI/KVKK Isolation, Owner Aidat & Embedd
 
     await driver.withTenantTransaction(tenantUuid, async (client) => {
       const baseline = await ensureSisterAppBaselineTx(client, tenantSlug, businessDate);
+      await client.query(
+        `INSERT INTO public.statutory_tax_rate_schedule (tenant_id, tax_type_code, rate_percent, effective_from)
+         VALUES ($1::uuid, 'KDV_ACCOMMODATION', 10.0000, '2020-01-01'),
+                ($1::uuid, 'KONAKLAMA_VERGISI', 1.0000, '2020-01-01')`,
+        [baseline.tenantUuid],
+      );
       const effectiveVknId = baseline.vknUuid;
       const effectiveBlockId = baseline.blockUuid;
       const effectiveCatId = baseline.categoryUuid;

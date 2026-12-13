@@ -17,7 +17,6 @@ import {
   toDecimal,
   Money,
   Quantity,
-  resolveStatutoryKonaklamaTaxRate,
 } from '@panoptesh/kernel';
 
 // ============================================================================
@@ -758,23 +757,24 @@ export interface KonaklamaVergisiInput {
   readonly grossPackagePriceExclKdvTry: Money;
   readonly exemptStaysDeductionTry?: Money;
   readonly businessDate: string; // ISO date 'YYYY-MM-DD'
+  readonly kvRateDecimal: Decimal | number;
 }
 
 export interface KonaklamaVergisiResult {
   readonly taxBaseTry: Money;
-  readonly ratePercent: Decimal; // 0.01 (1%) through 2026-12-31, 0.02 (2%) thereafter
+  readonly ratePercent: Decimal;
   readonly taxAmountTry: Money;
 }
 
 /**
- * Computes Effective-Dated 6802 Art. 34 Konaklama Vergisi:
- * - Rate is 1% strictly for '2026-05-01'..'2026-12-31' (Presidential Decree 11263); 2% outside window.
+ * Computes 6802 Art. 34 Konaklama Vergisi using the company-dated rate resolved
+ * from `public.statutory_tax_rate_schedule`.
  */
 export function computeKonaklamaVergisi(input: KonaklamaVergisiInput): KonaklamaVergisiResult {
   const exempt = input.exemptStaysDeductionTry ?? Money.zero('TRY');
   const taxBaseTry = input.grossPackagePriceExclKdvTry.subtract(exempt);
 
-  const ratePercent = resolveStatutoryKonaklamaTaxRate(input.businessDate);
+  const ratePercent = toDecimal(input.kvRateDecimal);
 
   const taxDec = taxBaseTry.amount.times(ratePercent);
   const taxAmountTry = Money.from(taxDec, 'TRY');

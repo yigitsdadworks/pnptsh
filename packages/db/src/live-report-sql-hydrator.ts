@@ -12,6 +12,7 @@
 import { Decimal } from 'decimal.js';
 import type { DatabaseQueryClient } from './read-replica.js';
 import type { SqlQueryDriver } from './pg-pool-driver.js';
+import { resolveStatutoryTaxRatesTx } from './repositories/statutory-tax-rates.js';
 
 export interface HistoricalDailyReportRow {
   readonly dateIso: string;
@@ -74,6 +75,7 @@ export interface LiveResortReportSqlSnapshot {
   readonly auditTrailRows: readonly Record<string, string | number | boolean>[];
   readonly customRowsByReportCode?: Partial<Record<string, readonly Record<string, string | number | boolean>[]>>;
   readonly customSummaryByReportCode?: Partial<Record<string, Record<string, string>>>;
+  readonly statutoryKvRateDecimal?: number;
 }
 
 function hasWithTenantTransaction(
@@ -1212,6 +1214,9 @@ export class LiveReportSqlHydrator {
         })),
       };
 
+      const { konaklamaPct } = await resolveStatutoryTaxRatesTx(client, tenantUuid, businessDate, true);
+      const statutoryKvRateDecimal = konaklamaPct / 100;
+
       return {
         physicalRoomsCount,
         oooRoomsCount,
@@ -1250,6 +1255,7 @@ export class LiveReportSqlHydrator {
         segmentMixRows,
         auditTrailRows,
         customRowsByReportCode,
+        statutoryKvRateDecimal,
         ...(naRow
           ? {
               customSummaryByReportCode: {

@@ -15,6 +15,11 @@ import { Decimal, Money, computeGrossInclusiveTaxBreakdown, toDecimal } from '@p
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
+import {
+  normalizeStatutoryKdvPct,
+  normalizeStatutoryKonaklamaPct,
+  resolveStatutoryTaxRatesTx,
+} from './statutory-tax-rates.js';
 
 export interface FolioSummaryRow {
   readonly folio_window_id: string;
@@ -254,54 +259,6 @@ function normalizeTenantUuid(tenantId: string): string {
   const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if (uuidRe.test(tenantId)) return tenantId.toLowerCase();
   return toDeterministicUuid('tenant', tenantId);
-}
-
-function normalizeStatutoryKdvPct(rawPct: number): 0 | 1 | 10 | 20 {
-  if (rawPct === 0 || rawPct === 1 || rawPct === 10 || rawPct === 20) return rawPct;
-  if (rawPct >= 15) return 20;
-  if (rawPct >= 5) return 10;
-  if (rawPct > 0) return 1;
-  return 0;
-}
-
-function normalizeStatutoryKonaklamaPct(rawPct: number): 0 | 1 | 2 {
-  if (rawPct === 0 || rawPct === 1 || rawPct === 2) return rawPct;
-  if (rawPct >= 1.5) return 2;
-  if (rawPct > 0) return 1;
-  return 0;
-}
-
-async function resolveStatutoryTaxRatesTx(
-  client: DatabaseQueryClient,
-  tenantUuid: string,
-  businessDate: string,
-  isRoom: boolean,
-): Promise<{ readonly kdvPct: 0 | 1 | 10 | 20; readonly konaklamaPct: 0 | 1 | 2 }> {
-  const taxRes = await client.query<{ tax_type_code: string; rate_percent: string }>(
-    `SELECT UPPER(tax_type_code) AS tax_type_code, rate_percent::text
-     FROM public.statutory_tax_rate_schedule
-     WHERE tenant_id = $1::uuid
-       AND effective_from <= $2::date
-       AND (effective_to IS NULL OR effective_to >= $2::date)
-     ORDER BY effective_from DESC`,
-    [tenantUuid, businessDate],
-  );
-  let kdvPct: 0 | 1 | 10 | 20 = 10;
-  let konaklamaPct: 0 | 1 | 2 = isRoom ? 2 : 0;
-  let kdvSet = false;
-  let konakSet = false;
-  for (const row of taxRes.rows) {
-    const pct = Number(row.rate_percent);
-    if (!Number.isFinite(pct) || pct < 0) continue;
-    if (!kdvSet && (row.tax_type_code.includes('KDV') || row.tax_type_code.includes('VAT'))) {
-      kdvPct = normalizeStatutoryKdvPct(pct);
-      kdvSet = true;
-    } else if (isRoom && !konakSet && (row.tax_type_code.includes('KONAK') || row.tax_type_code.includes('ACCOM'))) {
-      konaklamaPct = normalizeStatutoryKonaklamaPct(pct);
-      konakSet = true;
-    }
-  }
-  return { kdvPct, konaklamaPct };
 }
 
 function computeNetExclusiveTaxBreakdown(
