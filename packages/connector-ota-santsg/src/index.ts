@@ -873,21 +873,165 @@ export async function processInboundOtaReservationWebhookAsync(
 
 export interface PushOtaHotelAvailNotifXmlInput {
   readonly endpointUrl: string;
+  readonly rateEndpointUrl?: string | undefined;
+  readonly pushRateNotif?: boolean | undefined;
   readonly hotelCode: string;
   readonly unitCategoryCode: string;
+  readonly ratePlanCode?: string | undefined;
+  readonly currencyCode?: string | undefined;
   readonly dateRange: { readonly start: string; readonly end: string };
   readonly bookingLimit: number;
   readonly rateAmountTry: string;
+  readonly apiKey?: string | undefined;
+  readonly authHeaderName?: string | undefined;
+  readonly bearerToken?: string | undefined;
+  readonly username?: string | undefined;
+  readonly password?: string | undefined;
+  readonly endpointHeaders?: Readonly<Record<string, string>> | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
+}
+
+export interface OtaParsedResponseError {
+  readonly code?: string | undefined;
+  readonly type?: string | undefined;
+  readonly message: string;
 }
 
 export interface PushOtaHotelAvailNotifXmlResult {
   readonly hotelCode: string;
   readonly unitCategoryCode: string;
   readonly otaXmlEnvelope: string;
+  readonly rateXmlEnvelope: string;
   readonly statusCode: number;
   readonly acknowledged: boolean;
+  readonly errors: readonly OtaParsedResponseError[];
   readonly wireDispatched: true;
+}
+
+function escapeXmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function extractXmlAttr(attrs: string, attrName: string): string | undefined {
+  const match = new RegExp(`\\b${attrName}\\s*=\\s*("([^"]*)"|'([^']*)')`, 'i').exec(attrs);
+  return (match?.[2] ?? match?.[3])?.trim() || undefined;
+}
+
+export function parseOtaResponsePayload(rawBody: string): {
+  readonly acknowledged: boolean;
+  readonly errors: readonly OtaParsedResponseError[];
+} {
+  const trimmed = (rawBody ?? '').trim();
+  if (!trimmed) {
+    return {
+      acknowledged: false,
+      errors: [{ message: 'EMPTY_OTA_RESPONSE' }],
+    };
+  }
+
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      const statusVal = typeof parsed['status'] === 'string' ? parsed['status'].trim().toUpperCase() : '';
+      const errorsList: OtaParsedResponseError[] = [];
+      if (Array.isArray(parsed['errors'])) {
+        for (const item of parsed['errors']) {
+          if (typeof item === 'string' && item.trim()) {
+            errorsList.push({ message: item.trim() });
+          } else if (item && typeof item === 'object') {
+            const obj = item as Record<string, unknown>;
+            errorsList.push({
+              code: obj['code'] !== undefined ? String(obj['code']) : undefined,
+              type: obj['type'] !== undefined ? String(obj['type']) : undefined,
+              message: String(obj['message'] ?? obj['shortText'] ?? obj['error'] ?? 'OTA_JSON_ERROR'),
+            });
+          }
+        }
+      } else if (parsed['error'] && typeof parsed['error'] === 'string') {
+        errorsList.push({ message: parsed['error'] });
+      }
+      const explicitlyFailed =
+        parsed['success'] === false ||
+        parsed['ok'] === false ||
+        statusVal === 'ERROR' ||
+        statusVal === 'FAILED' ||
+        statusVal === 'REJECTED' ||
+        errorsList.length > 0;
+      if (explicitlyFailed) {
+        return {
+          acknowledged: false,
+          errors: errorsList.length > 0 ? errorsList : [{ message: `OTA_STATUS_${statusVal || 'FAILED'}` }],
+        };
+      }
+      return { acknowledged: true, errors: [] };
+    } catch {
+      return {
+        acknowledged: false,
+        errors: [{ message: 'INVALID_JSON_OTA_RESPONSE' }],
+      };
+    }
+  }
+
+  const errors: OtaParsedResponseError[] = [];
+  const errorsBlocks: string[] = [];
+  const errorsContainerRe = /<(?:[a-z0-9_]+:)?Errors\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_]+:)?Errors>/gi;
+  let blockMatch: RegExpExecArray | null;
+  while ((blockMatch = errorsContainerRe.exec(trimmed)) !== null) {
+    if (blockMatch[1]) errorsBlocks.push(blockMatch[1]);
+  }
+  const searchSource = errorsBlocks.length > 0 ? errorsBlocks.join('\n') : trimmed;
+  const errorNodeRe = /<(?:[a-z0-9_]+:)?Error\b([^>]*)(?:\/>|>([\s\S]*?)<\/(?:[a-z0-9_]+:)?Error>)/gi;
+  let errMatch: RegExpExecArray | null;
+  while ((errMatch = errorNodeRe.exec(searchSource)) !== null) {
+    const attrs = errMatch[1] ?? '';
+    const innerText = (errMatch[2] ?? '').replace(/<[^>]+>/g, '').trim();
+    const code = extractXmlAttr(attrs, 'Code');
+    const type = extractXmlAttr(attrs, 'Type');
+    const shortText = extractXmlAttr(attrs, 'ShortText');
+    errors.push({
+      code,
+      type,
+      message: shortText || innerText || (code ? `OTA_ERROR_${code}` : 'OTA_XML_ERROR'),
+    });
+  }
+
+  if (errors.length > 0) {
+    return { acknowledged: false, errors };
+  }
+
+  // Also check explicit <Status>FAILED|ERROR</Status> node if non-OpenTravel SOAP/XML wrapper used
+  const statusNodeMatch = /<(?:[a-z0-9_]+:)?(?:Status|ResultCode)\b[^>]*>([^<]+)<\/(?:[a-z0-9_]+:)?(?:Status|ResultCode)>/i.exec(trimmed);
+  if (statusNodeMatch?.[1]) {
+    const statusText = statusNodeMatch[1].trim().toUpperCase();
+    if (statusText === 'ERROR' || statusText === 'FAILED' || statusText === 'REJECTED') {
+      return {
+        acknowledged: false,
+        errors: [{ message: `OTA_STATUS_${statusText}` }],
+      };
+    }
+  }
+
+  const hasSuccessNode = /<(?:[a-z0-9_]+:)?Success\b(?:\s*\/?>|\s+[^>]*>)/i.test(trimmed);
+  const hasRootRs = /<(?:[a-z0-9_]+:)?OTA_Hotel(?:Avail|RateAmount)NotifRS\b/i.test(trimmed);
+  if (hasSuccessNode) {
+    return { acknowledged: true, errors: [] };
+  }
+  if (hasRootRs) {
+    // OpenTravel RS present without <Success/> or <Errors> -> reject unacknowledged RS
+    return {
+      acknowledged: false,
+      errors: [{ message: 'OTA_RS_MISSING_SUCCESS_ELEMENT' }],
+    };
+  }
+
+  return {
+    acknowledged: false,
+    errors: [{ message: 'UNRECOGNIZED_OTA_RESPONSE_FORMAT' }],
+  };
 }
 
 export interface SyncSanTsgTourVisioAllotmentInput {
@@ -913,45 +1057,84 @@ export interface SyncSanTsgTourVisioAllotmentResult {
  * `OTA_HotelRateAmountNotifRQ`) and SanTSG TourVisio B2B Tour Operator allotment sync.
  */
 export class HttpSanTsgTourVisioAndOtaClient {
+  private buildAuthHeaders(input: PushOtaHotelAvailNotifXmlInput): Record<string, string> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/xml; charset=utf-8',
+      'X-OTA-HotelCode': input.hotelCode,
+      ...(input.endpointHeaders ?? {}),
+    };
+
+    const bearer = input.bearerToken?.trim();
+    const apiKey = input.apiKey?.trim();
+    const username = input.username?.trim();
+    const password = input.password?.trim();
+    const hasExplicitHeaderAuth = Boolean(
+      headers['Authorization'] ||
+        headers['authorization'] ||
+        headers['X-API-Key'] ||
+        headers['x-api-key'],
+    );
+
+    if (bearer) {
+      headers['Authorization'] = `Bearer ${bearer}`;
+    } else if (username && password) {
+      const encoded = Buffer.from(`${username}:${password}`, 'utf8').toString('base64');
+      headers['Authorization'] = `Basic ${encoded}`;
+    }
+
+    if (apiKey) {
+      const hdrName = input.authHeaderName?.trim() || 'X-API-Key';
+      headers[hdrName] = apiKey;
+    }
+
+    if (!bearer && !apiKey && !(username && password) && !hasExplicitHeaderAuth) {
+      throw new Error(
+        'OTA_AUTH_CREDENTIAL_REQUIRED: Authentication credential (bearerToken, apiKey, or username/password) is required for OpenTravel OTA XML dispatch.',
+      );
+    }
+
+    return headers;
+  }
+
   async pushOtaHotelAvailNotifXml(
     input: PushOtaHotelAvailNotifXmlInput,
   ): Promise<PushOtaHotelAvailNotifXmlResult> {
     const fetchFn = input.fetchImpl ?? globalThis.fetch;
+    const headers = this.buildAuthHeaders(input);
     const normalizedRate = new Decimal(input.rateAmountTry).toFixed(2);
+    const currencyCode = (input.currencyCode || 'TRY').trim().toUpperCase().slice(0, 3);
     const echoToken = `OTA-${input.hotelCode}-${input.unitCategoryCode}-${input.dateRange.start}`;
+    const timeStampIso = new Date().toISOString();
 
-    const otaXmlEnvelope = `<?xml version="1.0" encoding="UTF-8"?>
-<OTA_Envelope xmlns="http://www.opentravel.org/OTA/2003/05">
-  <OTA_HotelAvailNotifRQ EchoToken="${echoToken}" Version="1.006">
-    <AvailStatusMessages HotelCode="${input.hotelCode}">
-      <AvailStatusMessage BookingLimit="${input.bookingLimit}" BookingLimitMessageType="SetLimit">
-        <StatusApplicationControl Start="${input.dateRange.start}" End="${input.dateRange.end}" InvTypeCode="${input.unitCategoryCode}"/>
-      </AvailStatusMessage>
-    </AvailStatusMessages>
-  </OTA_HotelAvailNotifRQ>
-  <OTA_HotelRateAmountNotifRQ EchoToken="${echoToken}" Version="1.006">
-    <RateAmountMessages HotelCode="${input.hotelCode}">
-      <RateAmountMessage>
-        <StatusApplicationControl Start="${input.dateRange.start}" End="${input.dateRange.end}" InvTypeCode="${input.unitCategoryCode}"/>
-        <Rates>
-          <Rate>
-            <BaseByGuestAmts>
-              <BaseByGuestAmt AmountAfterTax="${normalizedRate}" CurrencyCode="TRY"/>
-            </BaseByGuestAmts>
-          </Rate>
-        </Rates>
-      </RateAmountMessage>
-    </RateAmountMessages>
-  </OTA_HotelRateAmountNotifRQ>
-</OTA_Envelope>`;
+    const availNotifXml = `<?xml version="1.0" encoding="UTF-8"?>
+<OTA_HotelAvailNotifRQ xmlns="http://www.opentravel.org/OTA/2003/05" EchoToken="${escapeXmlAttr(echoToken)}" TimeStamp="${timeStampIso}" Target="Production" Version="1.006">
+  <AvailStatusMessages HotelCode="${escapeXmlAttr(input.hotelCode)}">
+    <AvailStatusMessage BookingLimit="${Math.max(0, Math.trunc(input.bookingLimit))}" BookingLimitMessageType="SetLimit">
+      <StatusApplicationControl Start="${escapeXmlAttr(input.dateRange.start)}" End="${escapeXmlAttr(input.dateRange.end)}" InvTypeCode="${escapeXmlAttr(input.unitCategoryCode)}"${input.ratePlanCode ? ` RatePlanCode="${escapeXmlAttr(input.ratePlanCode)}"` : ''}/>
+    </AvailStatusMessage>
+  </AvailStatusMessages>
+</OTA_HotelAvailNotifRQ>`;
+
+    const rateNotifXml = `<?xml version="1.0" encoding="UTF-8"?>
+<OTA_HotelRateAmountNotifRQ xmlns="http://www.opentravel.org/OTA/2003/05" EchoToken="${escapeXmlAttr(echoToken)}-RATE" TimeStamp="${timeStampIso}" Target="Production" Version="1.006">
+  <RateAmountMessages HotelCode="${escapeXmlAttr(input.hotelCode)}">
+    <RateAmountMessage>
+      <StatusApplicationControl Start="${escapeXmlAttr(input.dateRange.start)}" End="${escapeXmlAttr(input.dateRange.end)}" InvTypeCode="${escapeXmlAttr(input.unitCategoryCode)}"${input.ratePlanCode ? ` RatePlanCode="${escapeXmlAttr(input.ratePlanCode)}"` : ''}/>
+      <Rates>
+        <Rate CurrencyCode="${escapeXmlAttr(currencyCode)}">
+          <BaseByGuestAmts>
+            <BaseByGuestAmt AmountAfterTax="${normalizedRate}" CurrencyCode="${escapeXmlAttr(currencyCode)}"/>
+          </BaseByGuestAmts>
+        </Rate>
+      </Rates>
+    </RateAmountMessage>
+  </RateAmountMessages>
+</OTA_HotelRateAmountNotifRQ>`;
 
     const response = await fetchFn(input.endpointUrl, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/xml; charset=utf-8',
-        'X-OTA-HotelCode': input.hotelCode,
-      },
-      body: otaXmlEnvelope,
+      headers,
+      body: availNotifXml,
     });
 
     if (!response.ok) {
@@ -959,14 +1142,36 @@ export class HttpSanTsgTourVisioAndOtaClient {
     }
 
     const respText = await response.text();
-    const acknowledged = !respText.includes('<Errors>') && !respText.includes('Error');
+    const parsedAvail = parseOtaResponsePayload(respText);
+    const collectedErrors: OtaParsedResponseError[] = [...parsedAvail.errors];
+    let acknowledged = parsedAvail.acknowledged;
+
+    if (input.pushRateNotif === true || input.rateEndpointUrl) {
+      const rateUrl = input.rateEndpointUrl ?? input.endpointUrl;
+      const rateResp = await fetchFn(rateUrl, {
+        method: 'POST',
+        headers,
+        body: rateNotifXml,
+      });
+      if (!rateResp.ok) {
+        throw new Error(`OTA Rate XML Push HTTP ${rateResp.status} on ${rateUrl}`);
+      }
+      const rateText = await rateResp.text();
+      const parsedRate = parseOtaResponsePayload(rateText);
+      if (!parsedRate.acknowledged) {
+        acknowledged = false;
+        collectedErrors.push(...parsedRate.errors);
+      }
+    }
 
     return {
       hotelCode: input.hotelCode,
       unitCategoryCode: input.unitCategoryCode,
-      otaXmlEnvelope,
+      otaXmlEnvelope: availNotifXml,
+      rateXmlEnvelope: rateNotifXml,
       statusCode: response.status,
       acknowledged,
+      errors: collectedErrors,
       wireDispatched: true,
     };
   }

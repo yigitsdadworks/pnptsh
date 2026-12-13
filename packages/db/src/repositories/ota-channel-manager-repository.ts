@@ -70,10 +70,12 @@ export interface OtaAriPushResult {
   readonly endpointUrl: string;
   readonly pushedSeqNo: number;
   readonly pushedAtIso: string;
-  readonly outboxId: string;
+  readonly outboxId: string | null;
   readonly horizonStartDate: string;
   readonly horizonDays: number;
   readonly mappedCategoryCount: number;
+  readonly deltaCellsCount?: number;
+  readonly skippedUnchanged?: boolean;
   readonly ariItems: readonly {
     readonly externalRoomCode: string;
     readonly externalRateCode: string;
@@ -294,20 +296,25 @@ export class OtaChannelManagerRepository {
       readonly startDate?: string;
       readonly days?: number;
       readonly autoDispatchTransport?: StatutoryOutboxTransport;
+      readonly deltaOnly?: boolean;
     },
   ): Promise<OtaAriPushResult> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     const horizonDays = Math.min(Math.max(1, Math.trunc(horizon?.days ?? 14)), 365);
+    const deltaOnly = horizon?.deltaOnly === true;
 
     const stagedPush = await this.driver.withTenantTransaction(tenantUuid, async (client) => {
-      const connRes = await client.query<OtaConnectionRow>(
+      const connRes = await client.query<
+        OtaConnectionRow & { last_pushed_ari_snapshot_jsonb: Record<string, string> | null }
+      >(
         `UPDATE public.channel_manager_connection
          SET last_pushed_seq_no = last_pushed_seq_no + 1,
              last_heartbeat_at = NOW()
          WHERE tenant_id = $1::uuid AND channel_id = $2::uuid
          RETURNING channel_id, tenant_id, channel_code, channel_name, endpoint_url,
                    commission_default_pct::text, is_foreign_non_resident,
-                   last_heartbeat_at::text, last_pushed_seq_no::text, is_active`,
+                   last_heartbeat_at::text, last_pushed_seq_no::text, is_active,
+                   last_pushed_ari_snapshot_jsonb`,
         [tenantUuid, channelId],
       );
       const conn = connRes.rows[0];
@@ -326,9 +333,12 @@ export class OtaChannelManagerRepository {
         horizonStartDate = bdRes.rows[0]?.bd ?? new Date().toISOString().slice(0, 10);
       }
 
-      // Compute true per-date availability + live daily rates & restrictions across the horizon:
-      //   COUNT(physical_unit for category) - OOO units - overlapping active reservations
-      //   LEFT JOIN rms_daily_rate_restriction_grid (with parent_rate_plan_id inheritance fallback)
+      // Compute true per-date availability across the horizon:
+      //   COUNT(physical_unit for category)
+      //   - OOO units (including dated CMMS work orders [ooo_start_date..ooo_end_date) and undated OUT_OF_ORDER rooms)
+      //   - Active reservations (CONFIRMED, CHECKED_IN, IN_HOUSE, RESERVED, GUARANTEED, and OPTION holds, including unassigned)
+      //   - Unpicked Group Block allocations (group_block_master)
+      //   - Unpicked B2B Allotments (b2b_allotment_daily_block joined with b2b_tour_operator_contract)
       const mapRes = await client.query<{
         mapping_id: string;
         external_room_code: string;
@@ -376,25 +386,103 @@ export class OtaChannelManagerRepository {
                     FROM public.physical_unit pu
                     WHERE pu.tenant_id = m.tenant_id
                       AND pu.category_id = m.category_id
-                      AND pu.hk_condition_status <> 'OUT_OF_ORDER'
-                      AND pu.fo_occupancy_status NOT IN ('OUT_OF_ORDER', 'OOO')
+                  ), 0)
+                  - COALESCE((
+                    SELECT COUNT(DISTINCT pu_ooo.unit_id)::int
+                    FROM public.physical_unit pu_ooo
+                    WHERE pu_ooo.tenant_id = m.tenant_id
+                      AND pu_ooo.category_id = m.category_id
+                      AND (
+                        EXISTS (
+                          SELECT 1 FROM public.cmms_engineering_work_order w
+                          WHERE w.tenant_id = pu_ooo.tenant_id
+                            AND w.unit_id = pu_ooo.unit_id
+                            AND w.hold_classification = 'OOO'
+                            AND w.wo_status NOT IN ('RESOLVED', 'COMPLETED', 'VERIFIED', 'CANCELLED')
+                            AND (
+                              (w.ooo_start_date IS NULL AND pu_ooo.hk_condition_status = 'OUT_OF_ORDER')
+                              OR (w.ooo_start_date IS NOT NULL
+                                  AND d.stay_date >= w.ooo_start_date
+                                  AND d.stay_date < COALESCE(w.ooo_end_date, (w.ooo_start_date + INTERVAL '1 day')::date))
+                            )
+                        )
+                        OR (
+                          (pu_ooo.hk_condition_status = 'OUT_OF_ORDER' OR pu_ooo.fo_occupancy_status IN ('OUT_OF_ORDER', 'OOO'))
+                          AND NOT EXISTS (
+                            SELECT 1 FROM public.cmms_engineering_work_order w2
+                            WHERE w2.tenant_id = pu_ooo.tenant_id
+                              AND w2.unit_id = pu_ooo.unit_id
+                              AND w2.hold_classification = 'OOO'
+                              AND w2.wo_status NOT IN ('RESOLVED', 'COMPLETED', 'VERIFIED', 'CANCELLED')
+                              AND w2.ooo_start_date IS NOT NULL
+                          )
+                        )
+                      )
                   ), 0)
                   - COALESCE((
                     SELECT COUNT(*)::int
                     FROM public.reservation_master r
                     WHERE r.tenant_id = m.tenant_id
-                      AND r.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'RESERVED', 'GUARANTEED')
+                      AND r.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'RESERVED', 'GUARANTEED', 'OPTION')
                       AND r.arrival_date <= d.stay_date
                       AND r.departure_date > d.stay_date
                       AND (
                         r.booked_category_id = m.category_id
-                        OR EXISTS (
-                          SELECT 1
-                          FROM public.physical_unit pu2
-                          WHERE pu2.unit_id = r.assigned_unit_id
-                            AND pu2.category_id = m.category_id
+                        OR (
+                          r.booked_category_id IS NULL
+                          AND EXISTS (
+                            SELECT 1
+                            FROM public.physical_unit pu2
+                            WHERE pu2.unit_id = r.assigned_unit_id
+                              AND pu2.category_id = m.category_id
+                          )
                         )
                       )
+                  ), 0)
+                  - COALESCE((
+                    SELECT SUM(
+                      GREATEST(0,
+                        g.allocated_rooms - (
+                          SELECT COUNT(*)::int FROM public.reservation_master rg
+                          WHERE rg.tenant_id = m.tenant_id
+                            AND rg.group_id = g.group_id
+                            AND rg.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'RESERVED', 'GUARANTEED', 'OPTION')
+                            AND rg.arrival_date <= d.stay_date
+                            AND rg.departure_date > d.stay_date
+                        )
+                      )
+                    )::int
+                    FROM public.group_block_master g
+                    WHERE g.tenant_id = m.tenant_id
+                      AND g.category_id = m.category_id
+                      AND g.allocated_rooms > 0
+                      AND UPPER(g.block_status) NOT IN ('CANCELLED', 'RELEASED')
+                      AND g.arrival_date <= d.stay_date
+                      AND g.departure_date > d.stay_date
+                  ), 0)
+                  - COALESCE((
+                    SELECT SUM(
+                      GREATEST(0,
+                        b.allocated_rooms - GREATEST(
+                          COALESCE(b.sold_rooms, 0),
+                          (SELECT COUNT(*)::int FROM public.reservation_master rb
+                           WHERE rb.tenant_id = m.tenant_id
+                             AND rb.agency_cari_id = c.cari_id
+                             AND rb.booked_category_id = m.category_id
+                             AND rb.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'RESERVED', 'GUARANTEED', 'OPTION')
+                             AND rb.arrival_date <= d.stay_date
+                             AND rb.departure_date > d.stay_date)
+                        )
+                      )
+                    )::int
+                    FROM public.b2b_allotment_daily_block b
+                    INNER JOIN public.b2b_tour_operator_contract c
+                      ON c.to_contract_id = b.to_contract_id AND c.tenant_id = b.tenant_id
+                    WHERE b.tenant_id = m.tenant_id
+                      AND b.category_id = m.category_id
+                      AND b.stay_date = d.stay_date
+                      AND COALESCE(b.stop_sell, false) = false
+                      AND UPPER(c.contract_status) IN ('ACTIVE', 'APPROVED', 'SIGNED')
                   ), 0)
                 )::int AS available_units,
                 g.single_rate::text,
@@ -448,6 +536,12 @@ export class OtaChannelManagerRepository {
         return Money.from(Decimal.max(new Decimal(0), channelAdjusted), 'TRY').amount.toFixed(2);
       };
 
+      const prevSnapshot: Record<string, string> =
+        conn.last_pushed_ari_snapshot_jsonb && typeof conn.last_pushed_ari_snapshot_jsonb === 'object'
+          ? { ...conn.last_pushed_ari_snapshot_jsonb }
+          : {};
+      const nextSnapshot: Record<string, string> = { ...prevSnapshot };
+
       const grouped = new Map<
         string,
         {
@@ -458,7 +552,50 @@ export class OtaChannelManagerRepository {
           dailyAvailability: OtaAriDailyEntry[];
         }
       >();
+      let deltaCellsCount = 0;
+
       for (const r of mapRes.rows) {
+        const stopSell = Boolean(r.stop_sell ?? r.parent_stop_sell ?? false);
+        const cta = Boolean(r.closed_to_arrival_cta ?? r.parent_cta ?? false);
+        const ctd = Boolean(r.closed_to_departure_ctd ?? r.parent_ctd ?? false);
+        const minLos = Number(r.min_los_nights ?? r.parent_min_los ?? 1);
+        const maxLos = Number(r.max_los_nights ?? r.parent_max_los ?? 30);
+
+        const dayEntry: OtaAriDailyEntry = {
+          stayDate: r.stay_date,
+          availableUnits: stopSell ? 0 : r.available_units,
+          doubleRateTry: applyChannelMultiplier(r.double_rate, r.parent_double_rate, r.derived_offset_pct, r.derived_offset_flat, r.rate_multiplier_pct),
+          singleRateTry: applyChannelMultiplier(r.single_rate, r.parent_single_rate, r.derived_offset_pct, r.derived_offset_flat, r.rate_multiplier_pct),
+          extraAdultRateTry: applyChannelMultiplier(r.extra_adult_rate, r.parent_extra_adult_rate, r.derived_offset_pct, r.derived_offset_flat, r.rate_multiplier_pct),
+          stopSell,
+          cta,
+          ctd,
+          minLos,
+          maxLos,
+        };
+
+        const cellKey = `${r.mapping_id}:${r.stay_date}`;
+        const cellSig = JSON.stringify([
+          dayEntry.availableUnits,
+          dayEntry.doubleRateTry,
+          dayEntry.singleRateTry,
+          dayEntry.extraAdultRateTry,
+          dayEntry.stopSell,
+          dayEntry.cta,
+          dayEntry.ctd,
+          dayEntry.minLos,
+          dayEntry.maxLos,
+        ]);
+        const isChanged = prevSnapshot[cellKey] !== cellSig;
+        nextSnapshot[cellKey] = cellSig;
+
+        if (deltaOnly && !isChanged) {
+          continue;
+        }
+        if (isChanged) {
+          deltaCellsCount += 1;
+        }
+
         let entry = grouped.get(r.mapping_id);
         if (!entry) {
           entry = {
@@ -470,25 +607,15 @@ export class OtaChannelManagerRepository {
           };
           grouped.set(r.mapping_id, entry);
         }
-        const stopSell = Boolean(r.stop_sell ?? r.parent_stop_sell ?? false);
-        const cta = Boolean(r.closed_to_arrival_cta ?? r.parent_cta ?? false);
-        const ctd = Boolean(r.closed_to_departure_ctd ?? r.parent_ctd ?? false);
-        const minLos = Number(r.min_los_nights ?? r.parent_min_los ?? 1);
-        const maxLos = Number(r.max_los_nights ?? r.parent_max_los ?? 30);
-
-        entry.dailyAvailability.push({
-          stayDate: r.stay_date,
-          availableUnits: stopSell ? 0 : r.available_units,
-          doubleRateTry: applyChannelMultiplier(r.double_rate, r.parent_double_rate, r.derived_offset_pct, r.derived_offset_flat, r.rate_multiplier_pct),
-          singleRateTry: applyChannelMultiplier(r.single_rate, r.parent_single_rate, r.derived_offset_pct, r.derived_offset_flat, r.rate_multiplier_pct),
-          extraAdultRateTry: applyChannelMultiplier(r.extra_adult_rate, r.parent_extra_adult_rate, r.derived_offset_pct, r.derived_offset_flat, r.rate_multiplier_pct),
-          stopSell,
-          cta,
-          ctd,
-          minLos,
-          maxLos,
-        });
+        entry.dailyAvailability.push(dayEntry);
       }
+
+      await client.query(
+        `UPDATE public.channel_manager_connection
+         SET last_pushed_ari_snapshot_jsonb = $3::jsonb
+         WHERE tenant_id = $1::uuid AND channel_id = $2::uuid`,
+        [tenantUuid, channelId, JSON.stringify(nextSnapshot)],
+      );
 
       const ariItems = Array.from(grouped.values()).map((g) => ({
         externalRoomCode: g.externalRoomCode,
@@ -501,8 +628,27 @@ export class OtaChannelManagerRepository {
 
       const pushedSeqNo = Number(conn.last_pushed_seq_no);
       const pushedAtIso = conn.last_heartbeat_at ?? new Date().toISOString();
+
+      if (deltaOnly && ariItems.length === 0) {
+        return {
+          channelId: conn.channel_id,
+          channelCode: conn.channel_code,
+          endpointUrl: conn.endpoint_url,
+          pushedSeqNo,
+          pushedAtIso,
+          outboxId: null,
+          horizonStartDate,
+          horizonDays,
+          mappedCategoryCount: 0,
+          deltaCellsCount: 0,
+          skippedUnchanged: true,
+          ariItems: [],
+          dbCredentialEndpointUrl: null,
+        };
+      }
+
       const outboxId = crypto.randomUUID();
-      const idempotencyKey = `ota_ari:${conn.channel_code}:${pushedSeqNo}:${horizonStartDate}:${horizonDays}d`;
+      const idempotencyKey = `ota_ari:${conn.channel_code}:${pushedSeqNo}:${horizonStartDate}:${horizonDays}d${deltaOnly ? ':delta' : ''}`;
 
       await client.query(
         `INSERT INTO public.integration_transactional_outbox (
@@ -523,6 +669,8 @@ export class OtaChannelManagerRepository {
             pushedAtIso,
             horizonStartDate,
             horizonDays,
+            deltaOnly,
+            deltaCellsCount,
             ariItems,
           }),
         ],
@@ -561,12 +709,20 @@ export class OtaChannelManagerRepository {
         horizonStartDate,
         horizonDays,
         mappedCategoryCount: ariItems.length,
+        deltaCellsCount,
+        skippedUnchanged: false,
         ariItems,
         dbCredentialEndpointUrl,
       };
     });
 
     const { dbCredentialEndpointUrl, ...publicStagedPush } = stagedPush;
+    if (publicStagedPush.skippedUnchanged || !publicStagedPush.outboxId) {
+      return {
+        ...publicStagedPush,
+        immediateDispatch: null,
+      };
+    }
 
     // W5-2.2: Immediately trigger outbound OTA_ARI dispatch when ANY live endpoint is configured:
     //   1. explicit `autoDispatchTransport` injected, OR
@@ -607,6 +763,7 @@ export class OtaChannelManagerRepository {
       readonly startDate?: string;
       readonly days?: number;
       readonly autoDispatchTransport?: StatutoryOutboxTransport;
+      readonly deltaOnly?: boolean;
     },
   ): Promise<readonly OtaAriPushResult[]> {
     const connections = await this.listConnections(tenantId);

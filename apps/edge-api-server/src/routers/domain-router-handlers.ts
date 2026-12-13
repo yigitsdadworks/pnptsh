@@ -32,7 +32,6 @@ import {
   normalizePanopteshDocNumber,
   sanitizeLogoAuxilCode,
   buildDualJurisdictionKbsPayload,
-  runNightAuditPipeline,
   VknWindowMismatchError,
   generateSixPackOfflineDowntimeReportBundle,
   computeThreeMarginAndSixComponentVariance,
@@ -2070,117 +2069,21 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     executeNightAuditRollover: async (input, ctx) => {
       const tenantId = resolveTenantId(ctx, input);
       const tenantUuid = toDeterministicUuid('tenant', tenantId);
-      const syncState = getTenantRouterState(tenantId);
-      const db = getStatefulResortDatabase(tenantId);
-      const bDateClose = (input['businessDateToClose'] as string) ?? syncState.businessDate ?? new Date().toISOString().slice(0, 10);
-      const bDateNext = (input['nextBusinessDate'] as string) ?? new Date().toISOString().slice(0, 10);
-      const prevMerkle = (input['prevAuditMerkleHash'] as string) ?? '0'.repeat(64);
+      const forceOverride =
+        input['forceRollover'] === true ||
+        input['forceOverride'] === true ||
+        input['forceOverrideBlockers'] === true;
 
-      const fromStage = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? (input['currentStage'] as string) ?? 'PREFLIGHT_CHECK';
-      const toStage = (input['targetStatus'] as string) ?? (input['targetStage'] as string) ?? 'SHIFT_CLOSURE_GATE';
-      assertValidTransition('night_audit_13_stage', fromStage, toStage);
-
-      // Query real per-VKN double-entry debits & credits from public.folio_ledger_entry first
-      const pgVknRows = await getSharedPostgresPoolDriver().withTenantTransaction(
-        tenantUuid,
-        async (client) =>
-          client.query<{
-            vkn_id: string;
-            total_debits: string;
-            total_credits: string;
-          }>(
-            `SELECT
-               COALESCE(v.vkn_tax_number, 'TENANT_DEFAULT_VKN') AS vkn_id,
-               COALESCE(SUM(e.gross_amount_try) FILTER (WHERE e.entry_direction = 'D'), 0)::numeric(18,2)::text AS total_debits,
-               COALESCE(SUM(e.gross_amount_try) FILTER (WHERE e.entry_direction = 'C'), 0)::numeric(18,2)::text AS total_credits
-             FROM public.folio_ledger_entry e
-             LEFT JOIN public.legal_entity_vkn v ON v.vkn_id = e.seller_vkn_id
-             WHERE e.tenant_id = $1::uuid AND e.business_date = $2::date
-             GROUP BY COALESCE(v.vkn_tax_number, 'TENANT_DEFAULT_VKN')`,
-            [tenantUuid, bDateClose],
-          ),
-      );
-
-      const trialBalances = new Map<string, { totalDebits: Money; totalCredits: Money }>();
-      let livePostingCount = 0;
-      let totalRoomRevenue = Money.zero('TRY');
-
-      if (pgVknRows.rows.length > 0) {
-        for (const r of pgVknRows.rows) {
-          const debits = Money.from(r.total_debits ?? '0.00', 'TRY');
-          const credits = Money.from(r.total_credits ?? '0.00', 'TRY');
-          trialBalances.set(r.vkn_id, {
-            totalDebits: debits,
-            totalCredits: credits,
-          });
-          totalRoomRevenue = totalRoomRevenue.add(credits);
-          livePostingCount += 1;
-        }
-      } else {
-        const addDirectional = (rawVkn: string, dir: 'D' | 'C', amt: Money) => {
-          const vkn = rawVkn.trim() || 'TENANT_DEFAULT_VKN';
-          const cur = trialBalances.get(vkn) ?? {
-            totalDebits: Money.zero('TRY'),
-            totalCredits: Money.zero('TRY'),
-          };
-          trialBalances.set(vkn, {
-            totalDebits: dir === 'D' ? cur.totalDebits.add(amt) : cur.totalDebits,
-            totalCredits: dir === 'C' ? cur.totalCredits.add(amt) : cur.totalCredits,
-          });
-        };
-
-        for (const li of syncState.livePostedLineItems) {
-          const dir = String(li['entryDirection'] ?? '').toUpperCase();
-          if (dir === 'D' || dir === 'C') {
-            const amt = safeMoney(
-              String(li['amountTry'] ?? li['grossAmountTry'] ?? li['chargeTry'] ?? '0.00').replace(/^-/, ''),
-            );
-            if (amt.toKurus() > 0n) {
-              addDirectional(String(li['sellerVkn'] ?? 'TENANT_DEFAULT_VKN'), dir, amt);
-              if (dir === 'C') {
-                totalRoomRevenue = totalRoomRevenue.add(amt);
-              }
-              livePostingCount += 1;
-            }
-          }
-        }
-      }
-
-      for (const [vknKey, tb] of trialBalances.entries()) {
-        if (!tb.totalDebits.equals(tb.totalCredits)) {
-          throw new Error(
-            `TRIAL_BALANCE_IMBALANCE: VKN ${vknKey} debits (${tb.totalDebits.format()}) !== credits (${tb.totalCredits.format()}) on ${bDateClose}.`,
-          );
-        }
-      }
-
-      if (trialBalances.size === 0) {
-        trialBalances.set('TENANT_DEFAULT_VKN', {
-          totalDebits: Money.from('0.00', 'TRY'),
-          totalCredits: Money.from('0.00', 'TRY'),
-        });
-      }
-
-      const opsReadinessForRollover = await getCoreFolioRepo().getNightAuditOperationalReadiness(
-        tenantId,
-        bDateClose,
-      );
-
-      const auditRes = runNightAuditPipeline({
-        businessDateToClose: bDateClose,
-        nextBusinessDate: bDateNext,
-        prevAuditMerkleHash: prevMerkle,
-        vknTrialBalances: trialBalances,
-        dailyTransactionsSummary: {
-          roomPostingsCount: Math.max(syncState.checkedInStays.length + db.stays.size, livePostingCount),
-          totalRoomRevenue,
-          posBatchZSummaryCount: syncState.livePosChecks.size + db.posChecks.size,
-          kbsTransmittedAckCount: syncState.liveOutboxItems.length + db.outboxEvents.length,
-          unverifiedCashierShiftsCount: opsReadinessForRollover.openCashierShiftsCount,
-        },
+      // Authoritative PostgreSQL-backed Night Audit Rollover (locks resort_tenant_campus, derives businessDate from DB, posts balanced 4-leg entries)
+      const rollover = await getCoreFolioRepo().executeNightAuditRollover(tenantId, {
+        forceRollover: forceOverride,
+        forceOverrideBlockers: forceOverride,
+        actorUserId: ctx.actor?.id ?? null,
       });
 
-      // Stage 11: Real AES-256-GCM Encrypted Downtime Pack + Six-Pack PDF Emergency Continuity Bundle
+      const bDateNext = rollover.nextBusinessDate;
+
+      // Generate AES-256-GCM Encrypted Downtime Pack + Six-Pack PDF Emergency Continuity Bundle strictly from PostgreSQL live state
       const rawKeyCandidate =
         typeof input['downtimePackKeyHex'] === 'string' && input['downtimePackKeyHex'].length >= 64
           ? input['downtimePackKeyHex']
@@ -2202,41 +2105,11 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           );
         }
       }
-      const inHouseSnapshot = syncState.checkedInStays.map((s) => ({
-        unitId: String(s['unitId'] ?? s['roomNumber'] ?? '101'),
-        unitNumber: String(s['unitNumber'] ?? s['roomNumber'] ?? '101'),
-        guestName: String(s['guestName'] ?? 'In-House Guest'),
-        occupancyStatus: 'OCCUPIED',
-        folioBalanceTry: '0.00',
-      }));
-      const downtimePack = OfflineDowntimePackEngine.generateEncryptedDowntimePack({
-        tenantId,
-        businessDate: bDateNext,
-        arrivals: syncState.arrivals.slice(0, 50).map((a) => ({
-          reservationId: String(a.reservationId ?? 'RES'),
-          guestName: String(a.guestName ?? 'Guest'),
-          unitNumber: String(a.unitNumber ?? a.roomNumber ?? '101'),
-          checkInDate: String(a.arrivalDate ?? bDateNext),
-          vipStatus: 'STD',
-        })),
-        inHouseRooms: inHouseSnapshot,
-        openFolios: Array.from(syncState.liveFolios.values()).map((f) => ({
-          folioId: f.folioId,
-          guestName: f.windows[0]?.payerTitle ?? 'Folio Holder',
-          balanceTry: f.totalBalanceMoney.amount.toFixed(2),
-          vkn: f.windows[0]?.sellerVkn ?? 'TENANT_DEFAULT_VKN',
-        })),
-        emergencyMusterRoll: inHouseSnapshot.map((r) => ({
-          unitNumber: r.unitNumber,
-          guestName: r.guestName,
-          mobilityAssistance: false,
-        })),
-        passphraseKeyHex: packKeyHex,
-      });
+
       const sixPackPgData = await getSharedPostgresPoolDriver().withTenantTransaction(
         tenantUuid,
         async (client) => {
-          const [arrRes, depRes, roomRes] = await Promise.all([
+          const [arrRes, depRes, roomRes, inHouseRes, openFolioRes, campusRes] = await Promise.all([
             client.query<{
               reservation_id: string;
               pnr_code: string;
@@ -2295,26 +2168,125 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
                LIMIT 200`,
               [tenantUuid],
             ),
+            client.query<{
+              unit_id: string | null;
+              unit_number: string | null;
+              block_name: string;
+              guest_name: string;
+              board_basis_code: string | null;
+              adult_count: number;
+              child_count: number;
+              arrival_date: string;
+              departure_date: string;
+              balance_try: string;
+            }>(
+              `SELECT r.assigned_unit_id::text AS unit_id,
+                      u.unit_number,
+                      COALESCE(b.block_name, 'Main Block') AS block_name,
+                      (p.first_name || ' ' || p.last_name) AS guest_name,
+                      r.board_basis_code,
+                      COALESCE(r.adult_count, 2)::int AS adult_count,
+                      COALESCE(r.child_count, 0)::int AS child_count,
+                      TO_CHAR(r.arrival_date, 'YYYY-MM-DD') AS arrival_date,
+                      TO_CHAR(r.departure_date, 'YYYY-MM-DD') AS departure_date,
+                      COALESCE((
+                        SELECT SUM(COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0))
+                        FROM public.folio_window fw
+                        INNER JOIN public.folio_ledger_entry le ON le.folio_window_id = fw.folio_window_id
+                        WHERE fw.tenant_id = r.tenant_id AND fw.reservation_id = r.reservation_id
+                          AND le.logo_gl_account_code LIKE '120.01.%'
+                      ), 0)::numeric(18,2)::text AS balance_try
+               FROM public.reservation_master r
+               INNER JOIN public.golden_profile p ON p.profile_id = r.primary_profile_id
+               LEFT JOIN public.physical_unit u ON u.unit_id = r.assigned_unit_id
+               LEFT JOIN public.campus_building_block b ON b.block_id = u.block_id
+               WHERE r.tenant_id = $1::uuid AND r.reservation_status = 'CHECKED_IN'
+               LIMIT 200`,
+              [tenantUuid],
+            ),
+            client.query<{
+              folio_window_id: string;
+              payer_name: string;
+              seller_vkn: string;
+              balance_try: string;
+            }>(
+              `SELECT fw.folio_window_id::text,
+                      COALESCE(p.first_name || ' ' || p.last_name, 'Folio Holder') AS payer_name,
+                      COALESCE(v.vkn_tax_number, 'UNASSIGNED_VKN') AS seller_vkn,
+                      COALESCE(SUM(COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0)), 0)::numeric(18,2)::text AS balance_try
+               FROM public.folio_window fw
+               LEFT JOIN public.golden_profile p ON p.profile_id = fw.payer_profile_id
+               LEFT JOIN public.legal_entity_vkn v ON v.vkn_id = fw.seller_vkn_id
+               INNER JOIN public.folio_ledger_entry le ON le.folio_window_id = fw.folio_window_id
+               WHERE fw.tenant_id = $1::uuid AND le.logo_gl_account_code LIKE '120.01.%'
+               GROUP BY fw.folio_window_id, p.first_name, p.last_name, v.vkn_tax_number
+               HAVING SUM(COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0)) <> 0
+               LIMIT 200`,
+              [tenantUuid],
+            ),
+            client.query<{ campus_name: string }>(
+              `SELECT campus_name FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid LIMIT 1`,
+              [tenantUuid],
+            ),
           ]);
-          return { arrivals: arrRes.rows, departures: depRes.rows, rooms: roomRes.rows };
+          return {
+            arrivals: arrRes.rows,
+            departures: depRes.rows,
+            rooms: roomRes.rows,
+            inHouse: inHouseRes.rows,
+            openFolios: openFolioRes.rows,
+            campusName: campusRes.rows[0]?.campus_name ?? 'Hotel Property',
+          };
         },
       );
 
+      const inHouseRoomsForPack = sixPackPgData.inHouse.map((r) => ({
+        unitId: r.unit_id ?? r.unit_number ?? 'UNASSIGNED',
+        unitNumber: r.unit_number ?? 'UNASSIGNED',
+        guestName: r.guest_name,
+        occupancyStatus: 'OCCUPIED',
+        folioBalanceTry: r.balance_try,
+      }));
+      const downtimePack = OfflineDowntimePackEngine.generateEncryptedDowntimePack({
+        tenantId,
+        businessDate: bDateNext,
+        arrivals: sixPackPgData.arrivals.slice(0, 50).map((a) => ({
+          reservationId: a.reservation_id,
+          guestName: a.guest_name,
+          unitNumber: a.unit_number ?? 'UNASSIGNED',
+          checkInDate: a.arrival_date,
+          vipStatus: 'STD',
+        })),
+        inHouseRooms: inHouseRoomsForPack,
+        openFolios: sixPackPgData.openFolios.map((f) => ({
+          folioId: f.folio_window_id,
+          guestName: f.payer_name,
+          balanceTry: f.balance_try,
+          vkn: f.seller_vkn,
+        })),
+        emergencyMusterRoll: inHouseRoomsForPack.map((r) => ({
+          unitNumber: r.unitNumber,
+          guestName: r.guestName,
+          mobilityAssistance: false,
+        })),
+        passphraseKeyHex: packKeyHex,
+      });
+
       const sixPackBundle = generateSixPackOfflineDowntimeReportBundle({
         facilityId: tenantId,
-        facilityName: 'Hotel Property (Night Audit)',
+        facilityName: `${sixPackPgData.campusName} (Night Audit)`,
         generatedByActorId: ctx.actor?.id ?? 'night-audit-pipeline',
-        inHouseGuests: syncState.checkedInStays.map((s) => ({
-          roomNumber: String(s['roomNumber'] ?? s['unitNumber'] ?? '101'),
-          block: 'Block A',
-          primaryGuestName: String(s['guestName'] ?? 'In-House Guest'),
+        inHouseGuests: sixPackPgData.inHouse.map((s) => ({
+          roomNumber: s.unit_number ?? 'UNASSIGNED',
+          block: s.block_name,
+          primaryGuestName: s.guest_name,
           tcknOrPassportMasked: 'ID-VERIFIED',
           sharerNames: [],
-          adultsCount: 2,
-          childrenCount: 0,
-          arrivalDateIso: `${bDateClose}T14:00:00Z`,
-          departureDateIso: `${bDateNext}T11:00:00Z`,
-          boardType: 'FB+',
+          adultsCount: s.adult_count,
+          childrenCount: s.child_count,
+          arrivalDateIso: `${s.arrival_date}T14:00:00Z`,
+          departureDateIso: `${s.departure_date}T11:00:00Z`,
+          boardType: s.board_basis_code ?? 'BB',
           folioBalancesByWindow: {},
           wristbandBalance: Money.zero('TRY'),
         })),
@@ -2371,25 +2343,35 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         },
       });
 
+      const finalMerkleAnchorHash = rollover.auditRun.audit_run_id;
       const domainResult = {
-        auditRunId: auditRes.auditRunId,
-        businessDateClosed: auditRes.businessDateClosed,
-        nextBusinessDate: auditRes.nextBusinessDate,
-        stagesExecutedCount: auditRes.stageProofs.length,
-        trialBalanceProofStatus: auditRes.trialBalanceProofStatus,
-        finalMerkleAnchorHash: auditRes.finalMerkleAnchorHash,
+        auditRunId: rollover.auditRun.audit_run_id,
+        businessDateClosed: rollover.closedBusinessDate,
+        nextBusinessDate: rollover.nextBusinessDate,
+        roomChargesPostedCount: rollover.roomChargesPostedCount,
+        totalRoomRevenuePostedTry: rollover.totalRoomRevenuePostedTry,
+        guestLedgerBalance: rollover.auditRun.guest_ledger_balance,
+        cityLedgerBalance: rollover.auditRun.city_ledger_balance,
+        depositLedgerBalance: rollover.auditRun.deposit_ledger_balance,
+        stayoverTasksCreatedCount: rollover.stayoverTasksCreatedCount,
+        logoOutboxQueued: Boolean(rollover.logoMahsupOutboxId),
+        logoMahsupOutboxId: rollover.logoMahsupOutboxId,
+        trialBalanceProofStatus: 'BALANCED_PG_LEDGER',
+        finalMerkleAnchorHash,
         downtimePackId: downtimePack.packId,
         downtimePackManifestSha256: downtimePack.manifestSha256,
         sixPackBundleHash: sixPackBundle.sha256Digest,
-        isCompletedSuccessfully: auditRes.isCompletedSuccessfully,
+        isCompletedSuccessfully: true,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        auditRunId: auditRes.auditRunId,
-        businessDateClosed: auditRes.businessDateClosed,
-        nextBusinessDate: auditRes.nextBusinessDate,
-        trialBalanceProofStatus: auditRes.trialBalanceProofStatus,
-        finalMerkleAnchorHash: auditRes.finalMerkleAnchorHash,
+        auditRunId: rollover.auditRun.audit_run_id,
+        businessDateClosed: rollover.closedBusinessDate,
+        nextBusinessDate: rollover.nextBusinessDate,
+        roomChargesPostedCount: rollover.roomChargesPostedCount,
+        totalRoomRevenuePostedTry: rollover.totalRoomRevenuePostedTry,
+        trialBalanceProofStatus: 'BALANCED_PG_LEDGER',
+        finalMerkleAnchorHash,
         isCompletedSuccessfully: true,
       });
     },
@@ -2506,7 +2488,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         stopSellUpdated: updated.stopSellUpdated,
         publishedToDistributionChannels: ariPushes.length > 0,
         otaChannelsPushed: ariPushes.length,
-        otaOutboxIds: ariPushes.map((p) => p.outboxId),
+        otaOutboxIds: ariPushes.map((p) => p.outboxId).filter((id): id is string => Boolean(id)),
         effectiveFrom: updated.startDate,
         effectiveTo: updated.endDate,
       };

@@ -17,6 +17,38 @@ import {
   normalizeKbsGender,
 } from '@panoptesh/contracts';
 import { Decimal, Money, toDecimal } from '@panoptesh/kernel';
+
+export class ReservationConflictError extends Error {
+  public readonly statusCode = 409;
+  public readonly code: 'CATEGORY_INVENTORY_EXHAUSTED' | 'DUPLICATE_PNR_CONFLICT' | 'UNIT_OVERLAP_CONFLICT';
+
+  public constructor(
+    code: 'CATEGORY_INVENTORY_EXHAUSTED' | 'DUPLICATE_PNR_CONFLICT' | 'UNIT_OVERLAP_CONFLICT',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ReservationConflictError';
+    this.code = code;
+  }
+}
+
+function computeCompletedMonthsFromIso(
+  birthDateIso: string | null | undefined,
+  referenceDateIso: string,
+): number | null {
+  if (!birthDateIso || !/^\d{4}-\d{2}-\d{2}$/.test(birthDateIso.trim())) {
+    return null;
+  }
+  if (!referenceDateIso || !/^\d{4}-\d{2}-\d{2}$/.test(referenceDateIso.trim())) {
+    return null;
+  }
+  const [by, bm, bd] = birthDateIso.trim().split('-').map(Number);
+  const [ry, rm, rd] = referenceDateIso.trim().split('-').map(Number);
+  if (!by || !bm || !bd || !ry || !rm || !rd) return null;
+  let months = (ry - by) * 12 + (rm - bm);
+  if (rd < bd) months -= 1;
+  return Math.max(0, months);
+}
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
@@ -88,28 +120,57 @@ export interface UpsertGuestProfileInput {
 }
 
 export interface CreateLifecycleReservationInput {
-  readonly pnrCode?: string;
+  readonly pnrCode?: string | undefined;
   readonly guest: UpsertGuestProfileInput;
-  readonly groupId?: string | null;
-  readonly unitId?: string | null;
-  readonly unitNumber?: string | null;
-  readonly categoryId?: string | null;
-  readonly ratePlanId?: string | null;
-  readonly channelSourceCode?: string;
+  readonly groupId?: string | null | undefined;
+  readonly unitId?: string | null | undefined;
+  readonly unitNumber?: string | null | undefined;
+  readonly categoryId?: string | null | undefined;
+  readonly ratePlanId?: string | null | undefined;
+  readonly ratePlanCode?: string | null | undefined;
+  readonly channelSourceCode?: string | undefined;
   readonly arrivalDate: string;
   readonly departureDate: string;
-  readonly adultCount?: number;
-  readonly childAgesMonths?: readonly number[];
-  readonly boardBasisCode?: string;
-  readonly agreedTotalTry?: number | string;
-  readonly agreedNightlyBreakdown?: readonly { readonly stayDate: string; readonly rateTry: string }[];
-  readonly paymentGuaranteeMethod?: string;
-  readonly specialRequests?: string | null;
-  readonly otaBookingRef?: string | null;
-  readonly agencyCariId?: string | null;
-  readonly overrideRestrictions?: boolean;
-  readonly overrideReason?: string;
-  readonly actorUserId?: string;
+  readonly adultCount?: number | undefined;
+  readonly childAgesMonths?: readonly number[] | undefined;
+  readonly boardBasisCode?: string | undefined;
+  readonly agreedTotalTry?: number | string | undefined;
+  readonly agreedNightlyBreakdown?: readonly { readonly stayDate: string; readonly rateTry: string }[] | undefined;
+  readonly paymentGuaranteeMethod?: string | undefined;
+  readonly specialRequests?: string | null | undefined;
+  readonly otaBookingRef?: string | null | undefined;
+  readonly agencyCariId?: string | null | undefined;
+  readonly overrideRestrictions?: boolean | undefined;
+  readonly overrideReason?: string | undefined;
+  readonly actorUserId?: string | undefined;
+}
+
+export interface WalkInAtomicInput extends CreateLifecycleReservationInput {
+  readonly overrideDirtyCheckIn?: boolean | undefined;
+  readonly earlyCheckInFeeTry?: number | undefined;
+  readonly kbsJurisdiction?: 'EGM_POLIS' | 'JANDARMA' | undefined;
+}
+
+export interface TransitionReservationStatusOptions {
+  readonly tcknOrPassport?: string | undefined;
+  readonly citizenshipCountry?: string | undefined;
+  readonly birthDate?: string | undefined;
+  readonly gender?: string | undefined;
+  readonly fatherName?: string | undefined;
+  readonly motherName?: string | undefined;
+  readonly overrideDirtyCheckIn?: boolean | undefined;
+  readonly actorUserId?: string | undefined;
+  readonly kbsJurisdiction?: 'EGM_POLIS' | 'JANDARMA' | undefined;
+  readonly earlyCheckInFeeTry?: number | undefined;
+  readonly lateCheckOutFeeTry?: number | undefined;
+  readonly allowOpenBalance?: boolean | undefined;
+  readonly allowCityLedgerTransfer?: boolean | undefined;
+  readonly targetCariId?: string | undefined;
+  readonly cancellationReason?: string | undefined;
+  readonly cancellationPenaltyTry?: number | undefined;
+  readonly earlyDeparturePenaltyTry?: number | undefined;
+  readonly applyEarlyDeparturePolicy?: boolean | undefined;
+  readonly waiveEarlyDeparturePenalty?: boolean | undefined;
 }
 
 export interface MoveRoomAtomicOptions {
@@ -266,20 +327,23 @@ async function postBalancedFolioChargeTx(
     readonly referenceNo?: string | null;
   },
 ): Promise<void> {
-  const grossKurus = Math.round(Number(opts.grossAmountTry) * 100);
+  const grossDec = toDecimal(opts.grossAmountTry).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  const grossKurus = Math.round(grossDec.times(100).toNumber());
   if (!Number.isFinite(grossKurus) || grossKurus <= 0) return;
 
-  const kdvRate = 10;
-  const konaklamaRate = opts.applyAccommodationTax ? 2 : 0;
-  const totalRateMultiplier = 100 + kdvRate + konaklamaRate;
-  const netKurus = Math.round((grossKurus * 100) / totalRateMultiplier);
-  const konaklamaKurus = opts.applyAccommodationTax ? Math.round((netKurus * konaklamaRate) / 100) : 0;
-  const kdvKurus = grossKurus - netKurus - konaklamaKurus;
+  const kdvRate = new Decimal(10);
+  const konaklamaRate = opts.applyAccommodationTax ? new Decimal(2) : new Decimal(0);
+  const divisor = new Decimal(100).plus(kdvRate).plus(konaklamaRate).dividedBy(100);
+  const netDec = grossDec.dividedBy(divisor).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  const konakDec = opts.applyAccommodationTax
+    ? netDec.times(konaklamaRate).dividedBy(100).toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+    : new Decimal(0);
+  const kdvDec = grossDec.minus(netDec).minus(konakDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 
-  const grossStr = (grossKurus / 100).toFixed(2);
-  const netStr = (netKurus / 100).toFixed(2);
-  const kdvStr = (kdvKurus / 100).toFixed(2);
-  const kvStr = (konaklamaKurus / 100).toFixed(2);
+  const grossStr = grossDec.toFixed(2);
+  const netStr = netDec.toFixed(2);
+  const kdvStr = kdvDec.toFixed(2);
+  const kvStr = konakDec.toFixed(2);
   const revGl = opts.revenueGlCode ?? '600.01.001';
   const batchId = crypto.randomUUID();
 
@@ -291,28 +355,48 @@ async function postBalancedFolioChargeTx(
      transaction_group, is_revenue, is_operating_expense, debit_amount_try, credit_amount_try, amount_net_try, journal_batch_id
    ) VALUES (
      $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date, $6::char(1),
-     $7, 'ROOMS', $8, false,
-     $9::numeric(18,2), $10::numeric(5,2), $11::numeric(18,2), $12::numeric(5,2), $13::numeric(18,2),
-     $14::numeric(18,2), 'TRY', $14::numeric(18,2), 1.000000, $15, $16::uuid,
-     'ROOM_REVENUE', $17::boolean, false, $18::numeric(18,2), $19::numeric(18,2), $9::numeric(18,2), $20::uuid
+     $7, $8, $9, false,
+     $10::numeric(18,2), $11::numeric(5,2), $12::numeric(18,2), $13::numeric(5,2), $14::numeric(18,2),
+     $15::numeric(18,2), 'TRY', $15::numeric(18,2), 1.000000, $16, $17::uuid,
+     $18, $19::boolean, false, $20::numeric(18,2), $21::numeric(18,2), $10::numeric(18,2), $22::uuid
    )`;
 
-  // Debit leg: 120.01.001 Guest Ledger AR
+  // Debit leg: 120.01.001 Guest Ledger AR (gross)
   await client.query(insertSql, [
     crypto.randomUUID(), tenantUuid, opts.folioWindowId, opts.sellerVknId, opts.businessDate, 'D',
-    opts.trxCode, '120.01.001',
-    netStr, kdvRate, kdvStr, konaklamaRate, kvStr,
+    opts.trxCode.slice(0, 24), 'ROOMS', '120.01.001',
+    netStr, kdvRate.toFixed(2), kdvStr, konaklamaRate.toFixed(2), kvStr,
     grossStr, opts.referenceNo ?? null, opts.unitId ?? null,
-    false, grossStr, '0.00', batchId,
+    'RECEIVABLE', false, grossStr, '0.00', batchId,
   ]);
-  // Credit leg: 600.01.001 Revenue
+  // Credit leg 1: 600.01.001 Room Revenue (net)
   await client.query(insertSql, [
     crypto.randomUUID(), tenantUuid, opts.folioWindowId, opts.sellerVknId, opts.businessDate, 'C',
-    opts.trxCode, revGl,
-    netStr, kdvRate, kdvStr, konaklamaRate, kvStr,
-    grossStr, opts.referenceNo ?? null, opts.unitId ?? null,
-    true, '0.00', grossStr, batchId,
+    opts.trxCode.slice(0, 24), 'ROOMS', revGl,
+    netStr, kdvRate.toFixed(2), '0.00', konaklamaRate.toFixed(2), '0.00',
+    netStr, opts.referenceNo ?? null, opts.unitId ?? null,
+    'ROOM_REVENUE', true, '0.00', netStr, batchId,
   ]);
+  // Credit leg 2: 391.01.010 VAT/KDV Liability (10%)
+  if (kdvDec.gt(0)) {
+    await client.query(insertSql, [
+      crypto.randomUUID(), tenantUuid, opts.folioWindowId, opts.sellerVknId, opts.businessDate, 'C',
+      `${opts.trxCode.slice(0, 20)}_KDV`, 'SCH-TAX-KDV', '391.01.010',
+      '0.00', kdvRate.toFixed(2), kdvStr, '0.00', '0.00',
+      kdvStr, opts.referenceNo ?? null, opts.unitId ?? null,
+      'TAX_LIABILITY', false, '0.00', kdvStr, batchId,
+    ]);
+  }
+  // Credit leg 3: 360.02.001 Accommodation Tax Liability (2%)
+  if (konakDec.gt(0)) {
+    await client.query(insertSql, [
+      crypto.randomUUID(), tenantUuid, opts.folioWindowId, opts.sellerVknId, opts.businessDate, 'C',
+      `${opts.trxCode.slice(0, 18)}_KONAK`, 'SCH-TAX-KONAK', '360.02.001',
+      '0.00', '0.00', '0.00', konaklamaRate.toFixed(2), kvStr,
+      kvStr, opts.referenceNo ?? null, opts.unitId ?? null,
+      'TAX_LIABILITY', false, '0.00', kvStr, batchId,
+    ]);
+  }
 }
 
 async function postCityLedgerTransferTx(
@@ -560,6 +644,17 @@ export class ReservationLifecycleRepository {
     input: UpsertGuestProfileInput,
   ): Promise<GuestProfile360Row> {
     const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) =>
+      this.upsertProfileTx(client, tenantUuid, tenantId, input),
+    );
+  }
+
+  private async upsertProfileTx(
+    client: DatabaseQueryClient,
+    tenantUuid: string,
+    rawTenantId: string,
+    input: UpsertGuestProfileInput,
+  ): Promise<GuestProfile360Row> {
     const firstName = input.firstName.trim();
     const lastName = input.lastName.trim();
     if (!firstName || !lastName) {
@@ -576,62 +671,60 @@ export class ReservationLifecycleRepository {
     const gender = normalizeKbsGender(input.gender) ?? null;
     const vip = (input.vipLoyaltyTier || 'CLASSIC').trim().toUpperCase().slice(0, 24);
 
-    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
-      await ensureTenantCampus(client, tenantUuid, tenantId);
+    await ensureTenantCampus(client, tenantUuid, rawTenantId);
 
-      // Deduplicate by TCKN/Passport if provided
-      let existingId: string | null = null;
-      if (tckn) {
-        const found = await client.query<{ profile_id: string }>(
-          `SELECT profile_id FROM public.golden_profile
-           WHERE tenant_id = $1::uuid AND tckn_or_passport = $2 LIMIT 1`,
-          [tenantUuid, tckn],
-        );
-        existingId = found.rows[0]?.profile_id ?? null;
-      }
+    // Deduplicate by TCKN/Passport if provided
+    let existingId: string | null = null;
+    if (tckn) {
+      const found = await client.query<{ profile_id: string }>(
+        `SELECT profile_id FROM public.golden_profile
+         WHERE tenant_id = $1::uuid AND tckn_or_passport = $2 LIMIT 1`,
+        [tenantUuid, tckn],
+      );
+      existingId = found.rows[0]?.profile_id ?? null;
+    }
 
-      if (existingId) {
-        const upd = await client.query<GuestProfile360Row>(
-          `UPDATE public.golden_profile
-           SET first_name = $3,
-               last_name = $4,
-               citizenship_country = $5,
-               identity_doc_type = $6,
-               mobile_phone_e164 = COALESCE($7, mobile_phone_e164),
-               email_address = COALESCE($8, email_address),
-               birth_date = COALESCE($9::date, birth_date),
-               vip_loyalty_tier = $10,
-               father_name = COALESCE($11, father_name),
-               mother_name = COALESCE($12, mother_name),
-               gender = COALESCE($13, gender)
-           WHERE tenant_id = $1::uuid AND profile_id = $2::uuid
-           RETURNING profile_id, tenant_id, identity_doc_type, tckn_or_passport,
-                     TRIM(citizenship_country) AS citizenship_country,
-                     first_name, last_name, TO_CHAR(birth_date, 'YYYY-MM-DD') AS birth_date,
-                     gender, mobile_phone_e164, email_address, vip_loyalty_tier, blacklist_status,
-                     0::int AS stay_count`,
-          [tenantUuid, existingId, firstName, lastName, country, docType, phone, email, dob, vip, fatherName, motherName, gender],
-        );
-        return upd.rows[0]!;
-      }
-
-      const ins = await client.query<GuestProfile360Row>(
-        `INSERT INTO public.golden_profile (
-           profile_id, tenant_id, identity_doc_type, tckn_or_passport,
-           citizenship_country, first_name, last_name, father_name, mother_name, birth_date,
-           gender, mobile_phone_e164, email_address, vip_loyalty_tier
-         ) VALUES (
-           $1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10::date, $11, $12, $13, $14
-         )
+    if (existingId) {
+      const upd = await client.query<GuestProfile360Row>(
+        `UPDATE public.golden_profile
+         SET first_name = $3,
+             last_name = $4,
+             citizenship_country = $5,
+             identity_doc_type = $6,
+             mobile_phone_e164 = COALESCE($7, mobile_phone_e164),
+             email_address = COALESCE($8, email_address),
+             birth_date = COALESCE($9::date, birth_date),
+             vip_loyalty_tier = $10,
+             father_name = COALESCE($11, father_name),
+             mother_name = COALESCE($12, mother_name),
+             gender = COALESCE($13, gender)
+         WHERE tenant_id = $1::uuid AND profile_id = $2::uuid
          RETURNING profile_id, tenant_id, identity_doc_type, tckn_or_passport,
                    TRIM(citizenship_country) AS citizenship_country,
                    first_name, last_name, TO_CHAR(birth_date, 'YYYY-MM-DD') AS birth_date,
                    gender, mobile_phone_e164, email_address, vip_loyalty_tier, blacklist_status,
                    0::int AS stay_count`,
-        [crypto.randomUUID(), tenantUuid, docType, tckn, country, firstName, lastName, fatherName, motherName, dob, gender, phone, email, vip],
+        [tenantUuid, existingId, firstName, lastName, country, docType, phone, email, dob, vip, fatherName, motherName, gender],
       );
-      return ins.rows[0]!;
-    });
+      return upd.rows[0]!;
+    }
+
+    const ins = await client.query<GuestProfile360Row>(
+      `INSERT INTO public.golden_profile (
+         profile_id, tenant_id, identity_doc_type, tckn_or_passport,
+         citizenship_country, first_name, last_name, father_name, mother_name, birth_date,
+         gender, mobile_phone_e164, email_address, vip_loyalty_tier
+       ) VALUES (
+         $1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10::date, $11, $12, $13, $14
+       )
+       RETURNING profile_id, tenant_id, identity_doc_type, tckn_or_passport,
+                 TRIM(citizenship_country) AS citizenship_country,
+                 first_name, last_name, TO_CHAR(birth_date, 'YYYY-MM-DD') AS birth_date,
+                 gender, mobile_phone_e164, email_address, vip_loyalty_tier, blacklist_status,
+                 0::int AS stay_count`,
+      [crypto.randomUUID(), tenantUuid, docType, tckn, country, firstName, lastName, fatherName, motherName, dob, gender, phone, email, vip],
+    );
+    return ins.rows[0]!;
   }
 
   public async listReservations(tenantId: string, limit = 150): Promise<ReservationLifecycleRow[]> {
@@ -691,105 +784,391 @@ export class ReservationLifecycleRepository {
     if (!input.arrivalDate || !input.departureDate || input.departureDate <= input.arrivalDate) {
       throw new Error('DEPARTURE_MUST_BE_AFTER_ARRIVAL');
     }
-    const profile = await this.upsertProfile(tenantId, input.guest);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) =>
+      this.createReservationTx(client, tenantUuid, tenantId, input),
+    );
+  }
 
+  public async createAndCheckInWalkInAtomic(
+    tenantId: string,
+    input: WalkInAtomicInput,
+  ): Promise<ReservationLifecycleRow> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    if (!input.arrivalDate || !input.departureDate || input.departureDate <= input.arrivalDate) {
+      throw new Error('DEPARTURE_MUST_BE_AFTER_ARRIVAL');
+    }
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
-      // Resolve unitId from unitId or unitNumber
-      let resolvedUnitId = input.unitId ?? null;
-      let resolvedCategoryId = input.categoryId ?? null;
-      if (!resolvedUnitId && input.unitNumber) {
-        const uRes = await client.query<{ unit_id: string; category_id: string; hk_condition_status: string }>(
-          `SELECT unit_id, category_id, hk_condition_status
-           FROM public.physical_unit
-           WHERE tenant_id = $1::uuid AND unit_number = $2
-           LIMIT 1`,
-          [tenantUuid, input.unitNumber.trim()],
-        );
-        if (uRes.rows[0]) {
-          if (uRes.rows[0].hk_condition_status === 'OUT_OF_ORDER') {
-            throw new Error(`UNIT_OUT_OF_ORDER: ${input.unitNumber}`);
-          }
-          resolvedUnitId = uRes.rows[0].unit_id;
-          resolvedCategoryId = resolvedCategoryId ?? uRes.rows[0].category_id;
-        }
-      } else if (resolvedUnitId && !resolvedCategoryId) {
-        const uRes = await client.query<{ category_id: string }>(
-          `SELECT category_id FROM public.physical_unit WHERE tenant_id = $1::uuid AND unit_id = $2::uuid LIMIT 1`,
-          [tenantUuid, resolvedUnitId],
-        );
-        resolvedCategoryId = uRes.rows[0]?.category_id ?? null;
+      const created = await this.createReservationTx(client, tenantUuid, tenantId, {
+        ...input,
+        channelSourceCode: input.channelSourceCode || 'WALK_IN',
+      });
+      return this.transitionReservationStatusTx(client, tenantUuid, created.reservation_id, 'CHECKED_IN', {
+        actorUserId: input.actorUserId,
+        overrideDirtyCheckIn: input.overrideDirtyCheckIn,
+        earlyCheckInFeeTry: input.earlyCheckInFeeTry,
+        kbsJurisdiction: input.kbsJurisdiction,
+        tcknOrPassport: input.guest.tcknOrPassport ?? undefined,
+        citizenshipCountry: input.guest.citizenshipCountry,
+        birthDate: input.guest.birthDate ?? undefined,
+        gender: input.guest.gender ?? undefined,
+        fatherName: input.guest.fatherName ?? undefined,
+        motherName: input.guest.motherName ?? undefined,
+      });
+    });
+  }
+
+  private async createReservationTx(
+    client: DatabaseQueryClient,
+    tenantUuid: string,
+    rawTenantId: string,
+    input: CreateLifecycleReservationInput,
+  ): Promise<ReservationLifecycleRow> {
+    // Profile upsert executes inside the same transaction so any downstream failure rolls back profile + reservation atomically
+    const profile = await this.upsertProfileTx(client, tenantUuid, rawTenantId, input.guest);
+
+    // Resolve unitId from unitId or unitNumber
+    let resolvedUnitId = input.unitId ?? null;
+    let resolvedCategoryId = input.categoryId ?? null;
+    if (!resolvedUnitId && input.unitNumber) {
+      const uRes = await client.query<{ unit_id: string; category_id: string; hk_condition_status: string }>(
+        `SELECT unit_id, category_id, hk_condition_status
+         FROM public.physical_unit
+         WHERE tenant_id = $1::uuid AND unit_number = $2
+         LIMIT 1`,
+        [tenantUuid, input.unitNumber.trim()],
+      );
+      if (uRes.rows[0]) {
+        resolvedUnitId = uRes.rows[0].unit_id;
+        resolvedCategoryId = resolvedCategoryId ?? uRes.rows[0].category_id;
       }
+    } else if (resolvedUnitId && !resolvedCategoryId) {
+      const uRes = await client.query<{ category_id: string }>(
+        `SELECT category_id FROM public.physical_unit WHERE tenant_id = $1::uuid AND unit_id = $2::uuid LIMIT 1`,
+        [tenantUuid, resolvedUnitId],
+      );
+      resolvedCategoryId = uRes.rows[0]?.category_id ?? null;
+    }
 
-      const resId = crypto.randomUUID();
-      const pnrCode = (input.pnrCode?.trim() || `PNR-${Date.now().toString(36).slice(-6).toUpperCase()}-${resId.slice(0, 3).toUpperCase()}`).slice(0, 16);
+    if (resolvedUnitId) {
+      const unitOooRes = await client.query<{
+        hk_condition_status: string;
+        unit_number: string;
+        has_dated_wo: boolean;
+        overlapping_dated_wo: boolean;
+      }>(
+        `SELECT pu.hk_condition_status,
+                pu.unit_number,
+                EXISTS (
+                  SELECT 1 FROM public.cmms_engineering_work_order w
+                  WHERE w.tenant_id = pu.tenant_id
+                    AND w.unit_id = pu.unit_id
+                    AND w.hold_classification = 'OOO'
+                    AND w.wo_status NOT IN ('RESOLVED', 'COMPLETED', 'VERIFIED', 'CANCELLED')
+                    AND w.ooo_start_date IS NOT NULL
+                ) AS has_dated_wo,
+                EXISTS (
+                  SELECT 1 FROM public.cmms_engineering_work_order w
+                  WHERE w.tenant_id = pu.tenant_id
+                    AND w.unit_id = pu.unit_id
+                    AND w.hold_classification = 'OOO'
+                    AND w.wo_status NOT IN ('RESOLVED', 'COMPLETED', 'VERIFIED', 'CANCELLED')
+                    AND w.ooo_start_date IS NOT NULL
+                    AND w.ooo_start_date < $4::date
+                    AND COALESCE(w.ooo_end_date, (w.ooo_start_date + INTERVAL '1 day')::date) > $3::date
+                ) AS overlapping_dated_wo
+         FROM public.physical_unit pu
+         WHERE pu.tenant_id = $1::uuid AND pu.unit_id = $2::uuid
+         LIMIT 1`,
+        [tenantUuid, resolvedUnitId, input.arrivalDate, input.departureDate],
+      );
+      const uOoo = unitOooRes.rows[0];
+      if (uOoo && (uOoo.overlapping_dated_wo || (uOoo.hk_condition_status === 'OUT_OF_ORDER' && !uOoo.has_dated_wo))) {
+        throw new Error(`UNIT_OUT_OF_ORDER: ${uOoo.unit_number}`);
+      }
+    }
 
-      // Check real PostgreSQL overlap on assigned_unit_id (excluding same PNR)
-      if (resolvedUnitId) {
-        const overlap = await client.query<{ pnr_code: string }>(
-          `SELECT pnr_code FROM public.reservation_master
-           WHERE tenant_id = $1::uuid
-             AND assigned_unit_id = $2::uuid
-             AND pnr_code <> $5
-             AND reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
-             AND departure_date > $3::date
-             AND arrival_date < $4::date
-           LIMIT 1`,
-          [tenantUuid, resolvedUnitId, input.arrivalDate, input.departureDate, pnrCode],
+    const resId = crypto.randomUUID();
+    const pnrCode = (input.pnrCode?.trim() || `PNR-${Date.now().toString(36).slice(-6).toUpperCase()}-${resId.slice(0, 3).toUpperCase()}`).slice(0, 16);
+
+    // Strict PNR uniqueness pre-check (never silently overwrite an existing PNR)
+    const dupPnrRes = await client.query<{ reservation_id: string }>(
+      `SELECT reservation_id::text
+       FROM public.reservation_master
+       WHERE tenant_id = $1::uuid AND pnr_code = $2
+       LIMIT 1`,
+      [tenantUuid, pnrCode],
+    );
+    if (dupPnrRes.rows[0]) {
+      throw new ReservationConflictError(
+        'DUPLICATE_PNR_CONFLICT',
+        `DUPLICATE_PNR_CONFLICT: Reservation PNR '${pnrCode}' already exists for this property.`,
+      );
+    }
+
+    // Check real PostgreSQL overlap on assigned_unit_id
+    if (resolvedUnitId) {
+      const overlap = await client.query<{ pnr_code: string }>(
+        `SELECT pnr_code FROM public.reservation_master
+         WHERE tenant_id = $1::uuid
+           AND assigned_unit_id = $2::uuid
+           AND reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'OPTION')
+           AND departure_date > $3::date
+           AND arrival_date < $4::date
+         LIMIT 1`,
+        [tenantUuid, resolvedUnitId, input.arrivalDate, input.departureDate],
+      );
+      if (overlap.rows[0]) {
+        throw new ReservationConflictError(
+          'UNIT_OVERLAP_CONFLICT',
+          `UNIT_OVERLAP_CONFLICT: Overlaps with ${overlap.rows[0].pnr_code}`,
         );
-        if (overlap.rows[0]) {
-          throw new Error(`UNIT_OVERLAP_CONFLICT: Overlaps with ${overlap.rows[0].pnr_code}`);
+      }
+    }
+
+    // Category-level concurrency serialization & physical capacity check (includes unassigned reservations, OPTION holds, group blocks, B2B allotments, OOO date ranges)
+    if (resolvedCategoryId) {
+      await client.query(
+        `SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext($2::text))`,
+        [tenantUuid, resolvedCategoryId],
+      );
+
+      const capRes = await client.query<{
+        stay_date: string;
+        sellable_units: number;
+        overbooking_ceiling: number;
+        committed_units: number;
+      }>(
+        `WITH cat_meta AS (
+           SELECT
+             uc.category_id,
+             GREATEST(COALESCE(uc.category_overbooking_limit, 0), COALESCE(uc.overbooking_buffer_qty, 0))::int AS overbooking_ceiling,
+             (SELECT COUNT(*)::int FROM public.physical_unit pu
+              WHERE pu.tenant_id = $1::uuid AND pu.category_id = uc.category_id) AS total_physical_units
+           FROM public.unit_category uc
+           WHERE uc.tenant_id = $1::uuid AND uc.category_id = $2::uuid
+         ),
+         stay_days AS (
+           SELECT gs::date AS stay_date
+           FROM generate_series($3::date, ($4::date - INTERVAL '1 day')::date, INTERVAL '1 day') AS gs
+         )
+         SELECT
+           TO_CHAR(d.stay_date, 'YYYY-MM-DD') AS stay_date,
+           GREATEST(0, cm.total_physical_units - (
+             SELECT COUNT(DISTINCT pu.unit_id)::int
+             FROM public.physical_unit pu
+             WHERE pu.tenant_id = $1::uuid
+               AND pu.category_id = $2::uuid
+               AND (
+                 EXISTS (
+                   SELECT 1 FROM public.cmms_engineering_work_order w
+                   WHERE w.tenant_id = pu.tenant_id
+                     AND w.unit_id = pu.unit_id
+                     AND w.hold_classification = 'OOO'
+                     AND w.wo_status NOT IN ('RESOLVED', 'COMPLETED', 'VERIFIED', 'CANCELLED')
+                     AND (
+                       (w.ooo_start_date IS NULL AND pu.hk_condition_status = 'OUT_OF_ORDER')
+                       OR (w.ooo_start_date IS NOT NULL
+                           AND d.stay_date >= w.ooo_start_date
+                           AND d.stay_date < COALESCE(w.ooo_end_date, (w.ooo_start_date + INTERVAL '1 day')::date))
+                     )
+                 )
+                 OR (
+                   pu.hk_condition_status = 'OUT_OF_ORDER'
+                   AND NOT EXISTS (
+                     SELECT 1 FROM public.cmms_engineering_work_order w2
+                     WHERE w2.tenant_id = pu.tenant_id
+                       AND w2.unit_id = pu.unit_id
+                       AND w2.hold_classification = 'OOO'
+                       AND w2.wo_status NOT IN ('RESOLVED', 'COMPLETED', 'VERIFIED', 'CANCELLED')
+                       AND w2.ooo_start_date IS NOT NULL
+                   )
+                 )
+               )
+           ))::int AS sellable_units,
+           cm.overbooking_ceiling,
+           (
+             (SELECT COUNT(*)::int
+              FROM public.reservation_master r
+              LEFT JOIN public.physical_unit pu ON pu.unit_id = r.assigned_unit_id AND pu.tenant_id = r.tenant_id
+              WHERE r.tenant_id = $1::uuid
+                AND COALESCE(r.booked_category_id, pu.category_id) = $2::uuid
+                AND r.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'OPTION')
+                AND r.arrival_date <= d.stay_date
+                AND r.departure_date > d.stay_date)
+             +
+             COALESCE((
+               SELECT SUM(
+                 CASE
+                   WHEN $5::uuid IS NOT NULL AND g.group_id = $5::uuid
+                     THEN GREATEST(0,
+                       g.allocated_rooms - (
+                         SELECT COUNT(*)::int FROM public.reservation_master rg
+                         WHERE rg.tenant_id = $1::uuid
+                           AND rg.group_id = g.group_id
+                           AND rg.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'OPTION')
+                           AND rg.arrival_date <= d.stay_date
+                           AND rg.departure_date > d.stay_date
+                       ) - 1
+                     )
+                   ELSE GREATEST(0,
+                     g.allocated_rooms - (
+                       SELECT COUNT(*)::int FROM public.reservation_master rg
+                       WHERE rg.tenant_id = $1::uuid
+                         AND rg.group_id = g.group_id
+                         AND rg.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'OPTION')
+                         AND rg.arrival_date <= d.stay_date
+                         AND rg.departure_date > d.stay_date
+                     )
+                   )
+                 END
+               )::int
+               FROM public.group_block_master g
+               WHERE g.tenant_id = $1::uuid
+                 AND g.category_id = $2::uuid
+                 AND g.allocated_rooms > 0
+                 AND UPPER(g.block_status) NOT IN ('CANCELLED', 'RELEASED')
+                 AND g.arrival_date <= d.stay_date
+                 AND g.departure_date > d.stay_date
+             ), 0)
+             +
+             COALESCE((
+               SELECT SUM(
+                 CASE
+                   WHEN $6::uuid IS NOT NULL AND c.cari_id = $6::uuid
+                     THEN 0
+                   ELSE GREATEST(0,
+                     b.allocated_rooms - GREATEST(
+                       COALESCE(b.sold_rooms, 0),
+                       (SELECT COUNT(*)::int FROM public.reservation_master rb
+                        WHERE rb.tenant_id = $1::uuid
+                          AND rb.agency_cari_id = c.cari_id
+                          AND rb.booked_category_id = b.category_id
+                          AND rb.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'OPTION')
+                          AND rb.arrival_date <= d.stay_date
+                          AND rb.departure_date > d.stay_date)
+                     )
+                   )
+                 END
+               )::int
+               FROM public.b2b_allotment_daily_block b
+               INNER JOIN public.b2b_tour_operator_contract c
+                 ON c.to_contract_id = b.to_contract_id AND c.tenant_id = b.tenant_id
+               WHERE b.tenant_id = $1::uuid
+                 AND b.category_id = $2::uuid
+                 AND b.stay_date = d.stay_date
+                 AND COALESCE(b.stop_sell, false) = false
+                 AND UPPER(c.contract_status) IN ('ACTIVE', 'APPROVED', 'SIGNED')
+             ), 0)
+           )::int AS committed_units
+         FROM stay_days d
+         CROSS JOIN cat_meta cm
+         ORDER BY d.stay_date ASC`,
+        [
+          tenantUuid,
+          resolvedCategoryId,
+          input.arrivalDate,
+          input.departureDate,
+          input.groupId ?? null,
+          input.agencyCariId ?? null,
+        ],
+      );
+
+      for (const dayCap of capRes.rows) {
+        const maxSellableWithOverbook = dayCap.sellable_units + dayCap.overbooking_ceiling;
+        if (dayCap.committed_units + 1 > maxSellableWithOverbook) {
+          throw new ReservationConflictError(
+            'CATEGORY_INVENTORY_EXHAUSTED',
+            `CATEGORY_INVENTORY_EXHAUSTED: No available inventory on ${dayCap.stay_date} (committed=${dayCap.committed_units}, sellable=${dayCap.sellable_units}, overbookingCeiling=${dayCap.overbooking_ceiling}).`,
+          );
         }
       }
+    }
 
-      const channel = (input.channelSourceCode || 'DIRECT_PMS').trim().toUpperCase().slice(0, 24);
+    const channel = (input.channelSourceCode || 'DIRECT_PMS').trim().toUpperCase().slice(0, 24);
+    const adultCount = Math.max(1, Math.trunc(Number(input.adultCount ?? 2)));
+    const childAges = Array.isArray(input.childAgesMonths) ? input.childAgesMonths.map((n) => Math.max(0, Math.trunc(Number(n) || 0))) : [];
+    const boardBasis = (input.boardBasisCode || 'BB').trim().toUpperCase().slice(0, 8);
 
-      const adultCount = Math.max(1, Math.trunc(Number(input.adultCount ?? 2)));
-      const childAges = Array.isArray(input.childAgesMonths) ? input.childAgesMonths.map((n) => Math.max(0, Math.trunc(Number(n) || 0))) : [];
-      const boardBasis = (input.boardBasisCode || 'BB').trim().toUpperCase().slice(0, 8);
+    // Resolve explicit ratePlanId, ratePlanCode, or category's default active BAR rate plan so RMS restrictions ALWAYS execute
+    let resolvedRatePlanId = input.ratePlanId ?? null;
+    const explicitRatePlanProvided = Boolean(input.ratePlanId || input.ratePlanCode);
+    if (!resolvedRatePlanId && input.ratePlanCode) {
+      const rpCodeRes = await client.query<{ rate_plan_id: string }>(
+        `SELECT rate_plan_id::text FROM public.rms_rate_plan
+         WHERE tenant_id = $1::uuid AND UPPER(rate_plan_code) = UPPER($2) LIMIT 1`,
+        [tenantUuid, input.ratePlanCode.trim()],
+      );
+      resolvedRatePlanId = rpCodeRes.rows[0]?.rate_plan_id ?? null;
+    }
+    if (!resolvedRatePlanId && resolvedCategoryId) {
+      const barRes = await client.query<{ rate_plan_id: string }>(
+        `SELECT rp.rate_plan_id::text
+         FROM public.rms_rate_plan rp
+         WHERE rp.tenant_id = $1::uuid
+         ORDER BY
+           CASE WHEN EXISTS (
+             SELECT 1 FROM public.rms_daily_rate_restriction_grid g
+             WHERE g.tenant_id = rp.tenant_id
+               AND g.rate_plan_id = rp.rate_plan_id
+               AND g.category_id = $2::uuid
+               AND g.stay_date >= $3::date
+               AND g.stay_date < $4::date
+           ) THEN 0 ELSE 1 END ASC,
+           CASE WHEN UPPER(rp.rate_plan_code) = 'BAR' THEN 0
+                WHEN UPPER(rp.rate_plan_code) LIKE 'BAR%' THEN 1
+                ELSE 2 END ASC,
+           CASE WHEN rp.parent_rate_plan_id IS NULL THEN 0 ELSE 1 END ASC
+         LIMIT 1`,
+        [tenantUuid, resolvedCategoryId, input.arrivalDate, input.departureDate],
+      );
+      resolvedRatePlanId = barRes.rows[0]?.rate_plan_id ?? null;
+    }
 
-      // Sprint 04: Live CTA / CTD / MinLOS / MaxLOS / Stop-Sale, Derived Rate Plan & Child-Age Bracket Pricing
-      let quotedTotalTry: string | null = null;
-      let quotedBreakdown: readonly StayNightlyBreakdownItem[] | null = null;
-      let overriddenViolations: readonly string[] = [];
+    // Live CTA / CTD / MinLOS / MaxLOS / Stop-Sale, Derived Rate Plan & Child-Age Bracket Pricing
+    let quotedTotalTry: string | null = null;
+    let quotedBreakdown: readonly StayNightlyBreakdownItem[] | null = null;
+    let overriddenViolations: readonly string[] = [];
 
-      if (resolvedCategoryId && input.ratePlanId) {
-        const hasExplicitTotal =
-          input.agreedTotalTry !== undefined &&
-          Number.isFinite(Number(input.agreedTotalTry)) &&
-          Number(input.agreedTotalTry) > 0;
-        const quote = await quoteAndValidateStayPricing(client, tenantUuid, {
-          categoryId: resolvedCategoryId,
-          ratePlanId: input.ratePlanId,
-          arrivalDate: input.arrivalDate,
-          departureDate: input.departureDate,
-          adultCount,
-          childAgesMonths: childAges,
-          boardBasisCode: boardBasis,
-          overrideRestrictions: Boolean(input.overrideRestrictions),
-          allowUnconfiguredDates: hasExplicitTotal,
-        });
-        overriddenViolations = quote.overriddenViolations;
-        if (quote.ok) {
-          quotedTotalTry = quote.agreedTotalTry;
-          quotedBreakdown = quote.agreedNightlyBreakdownJsonb;
-        }
+    if (resolvedCategoryId && resolvedRatePlanId) {
+      const hasExplicitTotal =
+        input.agreedTotalTry !== undefined &&
+        Number.isFinite(Number(input.agreedTotalTry)) &&
+        Number(input.agreedTotalTry) > 0;
+      const quote = await quoteAndValidateStayPricing(client, tenantUuid, {
+        categoryId: resolvedCategoryId,
+        ratePlanId: resolvedRatePlanId,
+        arrivalDate: input.arrivalDate,
+        departureDate: input.departureDate,
+        adultCount,
+        childAgesMonths: childAges,
+        boardBasisCode: boardBasis,
+        overrideRestrictions: Boolean(input.overrideRestrictions),
+        allowUnconfiguredDates: !explicitRatePlanProvided || hasExplicitTotal,
+      });
+      overriddenViolations = quote.overriddenViolations;
+      if (quote.ok) {
+        quotedTotalTry = quote.agreedTotalTry;
+        quotedBreakdown = quote.agreedNightlyBreakdownJsonb;
       }
+    }
 
-      const explicitTotalNum = Number(input.agreedTotalTry);
-      const agreedTotal =
-        input.agreedTotalTry !== undefined && Number.isFinite(explicitTotalNum) && explicitTotalNum > 0
-          ? explicitTotalNum.toFixed(2)
-          : (quotedTotalTry ?? (Number.isFinite(explicitTotalNum) ? explicitTotalNum.toFixed(2) : '0.00'));
-      const payMethod = (input.paymentGuaranteeMethod || 'PAY_AT_HOTEL').trim().toUpperCase().slice(0, 32);
-      const specReq = input.specialRequests?.trim() || null;
-      const otaRef = input.otaBookingRef?.trim().slice(0, 64) || null;
-      const effectiveBreakdown =
-        input.agreedNightlyBreakdown && input.agreedNightlyBreakdown.length > 0
-          ? input.agreedNightlyBreakdown
-          : quotedBreakdown;
-      const nightlyJson = effectiveBreakdown ? JSON.stringify(effectiveBreakdown) : null;
+    const explicitTotalNum = Number(input.agreedTotalTry);
+    const agreedTotal =
+      input.agreedTotalTry !== undefined && Number.isFinite(explicitTotalNum) && explicitTotalNum > 0
+        ? explicitTotalNum.toFixed(2)
+        : (quotedTotalTry ?? (Number.isFinite(explicitTotalNum) ? explicitTotalNum.toFixed(2) : '0.00'));
+    const payMethod = (input.paymentGuaranteeMethod || 'PAY_AT_HOTEL').trim().toUpperCase().slice(0, 32);
+    const specReq = input.specialRequests?.trim() || null;
+    const otaRef = input.otaBookingRef?.trim().slice(0, 64) || null;
+    const effectiveBreakdown =
+      input.agreedNightlyBreakdown && input.agreedNightlyBreakdown.length > 0
+        ? input.agreedNightlyBreakdown
+        : quotedBreakdown;
+    const nightlyJson = effectiveBreakdown ? JSON.stringify(effectiveBreakdown) : null;
 
-      const insRes = await client.query<{ reservation_id: string }>(
+    let insRes: { rows: { reservation_id: string }[] };
+    try {
+      insRes = await client.query<{ reservation_id: string }>(
         `INSERT INTO public.reservation_master (
            reservation_id, tenant_id, pnr_code, primary_profile_id, group_id,
            booked_category_id, assigned_unit_id, rate_plan_id,
@@ -804,24 +1183,6 @@ export class ReservationLifecycleRepository {
            $11, $12, $13::smallint[], $14,
            $15, $16::jsonb, $17, $18, $19
          )
-         ON CONFLICT (tenant_id, pnr_code) DO UPDATE SET
-           primary_profile_id = EXCLUDED.primary_profile_id,
-           group_id = COALESCE(EXCLUDED.group_id, public.reservation_master.group_id),
-           booked_category_id = EXCLUDED.booked_category_id,
-           assigned_unit_id = EXCLUDED.assigned_unit_id,
-           rate_plan_id = EXCLUDED.rate_plan_id,
-           agency_cari_id = COALESCE(EXCLUDED.agency_cari_id, public.reservation_master.agency_cari_id),
-           arrival_date = EXCLUDED.arrival_date,
-           departure_date = EXCLUDED.departure_date,
-           adult_count = EXCLUDED.adult_count,
-           child_count = EXCLUDED.child_count,
-           child_ages_months = EXCLUDED.child_ages_months,
-           board_basis_code = EXCLUDED.board_basis_code,
-           agreed_total_try = EXCLUDED.agreed_total_try,
-           agreed_nightly_breakdown_jsonb = EXCLUDED.agreed_nightly_breakdown_jsonb,
-           payment_guarantee_method = EXCLUDED.payment_guarantee_method,
-           special_requests = EXCLUDED.special_requests,
-           ota_booking_ref = COALESCE(EXCLUDED.ota_booking_ref, public.reservation_master.ota_booking_ref)
          RETURNING reservation_id`,
         [
           resId,
@@ -830,7 +1191,7 @@ export class ReservationLifecycleRepository {
           profile.profile_id,
           resolvedCategoryId,
           resolvedUnitId,
-          input.ratePlanId ?? null,
+          resolvedRatePlanId,
           channel,
           input.arrivalDate,
           input.departureDate,
@@ -847,68 +1208,76 @@ export class ReservationLifecycleRepository {
           input.agencyCariId ?? null,
         ],
       );
-      const effectiveResId = insRes.rows[0]?.reservation_id ?? resId;
-
-      if (input.overrideRestrictions && overriddenViolations.length > 0) {
-        await recordLifecycleAuditEventTx(client, tenantUuid, {
-          actorUserId: input.actorUserId,
-          actionType: 'RESTRICTION_OVERRIDE',
-          aggregateId: effectiveResId,
-          reasonCode: input.overrideReason ?? 'SUPERVISOR_OVERRIDE',
-          diffPayload: {
-            pnrCode,
-            ratePlanId: input.ratePlanId,
-            categoryId: resolvedCategoryId,
-            arrivalDate: input.arrivalDate,
-            departureDate: input.departureDate,
-            overriddenViolations,
-          },
-        });
-      }
-
-      if (resolvedUnitId) {
-        await client.query(
-          `UPDATE public.physical_unit
-           SET fo_occupancy_status = 'RESERVED'
-           WHERE tenant_id = $1::uuid AND unit_id = $2::uuid AND fo_occupancy_status = 'VACANT'`,
-          [tenantUuid, resolvedUnitId],
+    } catch (err) {
+      if ((err as { code?: string }).code === '23505') {
+        throw new ReservationConflictError(
+          'DUPLICATE_PNR_CONFLICT',
+          `DUPLICATE_PNR_CONFLICT: Reservation PNR '${pnrCode}' already exists for this property.`,
         );
       }
+      throw err;
+    }
+    const effectiveResId = insRes.rows[0]?.reservation_id ?? resId;
 
-      const full = await client.query<ReservationLifecycleRow>(
-        `SELECT r.reservation_id, r.tenant_id, r.pnr_code, r.primary_profile_id,
-                p.first_name AS guest_first_name, p.last_name AS guest_last_name,
-                TRIM(p.citizenship_country) AS guest_citizenship,
-                p.tckn_or_passport AS guest_tckn_or_passport,
-                p.mobile_phone_e164 AS guest_phone, p.email_address AS guest_email,
-                r.assigned_unit_id, u.unit_number, b.block_name,
-                r.booked_category_id, c.category_code,
-                r.rate_plan_id, rp.rate_plan_code,
-                r.channel_source_code,
-                TO_CHAR(r.arrival_date, 'YYYY-MM-DD') AS arrival_date,
-                TO_CHAR(r.departure_date, 'YYYY-MM-DD') AS departure_date,
-                r.reservation_status,
-                r.adult_count,
-                r.child_count,
-                r.board_basis_code,
-                r.agreed_total_try::text,
-                r.agreed_nightly_breakdown_jsonb,
-                r.payment_guarantee_method,
-                r.special_requests,
-                r.ota_booking_ref,
-                r.cancellation_reason,
-                r.created_at::text
-         FROM public.reservation_master r
-         INNER JOIN public.golden_profile p ON p.profile_id = r.primary_profile_id
-         LEFT JOIN public.physical_unit u ON u.unit_id = r.assigned_unit_id
-         LEFT JOIN public.campus_building_block b ON b.block_id = u.block_id
-         LEFT JOIN public.unit_category c ON c.category_id = r.booked_category_id
-         LEFT JOIN public.rms_rate_plan rp ON rp.rate_plan_id = r.rate_plan_id
-         WHERE r.tenant_id = $1::uuid AND r.reservation_id = $2::uuid`,
-        [tenantUuid, effectiveResId],
+    if (input.overrideRestrictions && overriddenViolations.length > 0) {
+      await recordLifecycleAuditEventTx(client, tenantUuid, {
+        actorUserId: input.actorUserId,
+        actionType: 'RESTRICTION_OVERRIDE',
+        aggregateId: effectiveResId,
+        reasonCode: input.overrideReason ?? 'SUPERVISOR_OVERRIDE',
+        diffPayload: {
+          pnrCode,
+          ratePlanId: resolvedRatePlanId,
+          categoryId: resolvedCategoryId,
+          arrivalDate: input.arrivalDate,
+          departureDate: input.departureDate,
+          overriddenViolations,
+        },
+      });
+    }
+
+    if (resolvedUnitId) {
+      await client.query(
+        `UPDATE public.physical_unit
+         SET fo_occupancy_status = 'RESERVED'
+         WHERE tenant_id = $1::uuid AND unit_id = $2::uuid AND fo_occupancy_status = 'VACANT'`,
+        [tenantUuid, resolvedUnitId],
       );
-      return full.rows[0]!;
-    });
+    }
+
+    const full = await client.query<ReservationLifecycleRow>(
+      `SELECT r.reservation_id, r.tenant_id, r.pnr_code, r.primary_profile_id,
+              p.first_name AS guest_first_name, p.last_name AS guest_last_name,
+              TRIM(p.citizenship_country) AS guest_citizenship,
+              p.tckn_or_passport AS guest_tckn_or_passport,
+              p.mobile_phone_e164 AS guest_phone, p.email_address AS guest_email,
+              r.assigned_unit_id, u.unit_number, b.block_name,
+              r.booked_category_id, c.category_code,
+              r.rate_plan_id, rp.rate_plan_code,
+              r.channel_source_code,
+              TO_CHAR(r.arrival_date, 'YYYY-MM-DD') AS arrival_date,
+              TO_CHAR(r.departure_date, 'YYYY-MM-DD') AS departure_date,
+              r.reservation_status,
+              r.adult_count,
+              r.child_count,
+              r.board_basis_code,
+              r.agreed_total_try::text,
+              r.agreed_nightly_breakdown_jsonb,
+              r.payment_guarantee_method,
+              r.special_requests,
+              r.ota_booking_ref,
+              r.cancellation_reason,
+              r.created_at::text
+       FROM public.reservation_master r
+       INNER JOIN public.golden_profile p ON p.profile_id = r.primary_profile_id
+       LEFT JOIN public.physical_unit u ON u.unit_id = r.assigned_unit_id
+       LEFT JOIN public.campus_building_block b ON b.block_id = u.block_id
+       LEFT JOIN public.unit_category c ON c.category_id = r.booked_category_id
+       LEFT JOIN public.rms_rate_plan rp ON rp.rate_plan_id = r.rate_plan_id
+       WHERE r.tenant_id = $1::uuid AND r.reservation_id = $2::uuid`,
+      [tenantUuid, effectiveResId],
+    );
+    return full.rows[0]!;
   }
 
   public async modifyReservation(
@@ -1472,31 +1841,28 @@ export class ReservationLifecycleRepository {
     tenantId: string,
     reservationId: string,
     nextStatus: 'CHECKED_IN' | 'CHECKED_OUT' | 'CANCELLED' | 'NO_SHOW' | 'CONFIRMED',
-    opts?: {
-      readonly tcknOrPassport?: string | undefined;
-      readonly citizenshipCountry?: string | undefined;
-      readonly birthDate?: string | undefined;
-      readonly gender?: string | undefined;
-      readonly fatherName?: string | undefined;
-      readonly motherName?: string | undefined;
-      readonly overrideDirtyCheckIn?: boolean | undefined;
-      readonly actorUserId?: string | undefined;
-      readonly kbsJurisdiction?: 'EGM_POLIS' | 'JANDARMA' | undefined;
-      readonly earlyCheckInFeeTry?: number | undefined;
-      readonly lateCheckOutFeeTry?: number | undefined;
-      readonly allowOpenBalance?: boolean | undefined;
-      readonly allowCityLedgerTransfer?: boolean | undefined;
-      readonly targetCariId?: string | undefined;
-      readonly cancellationReason?: string | undefined;
-      readonly cancellationPenaltyTry?: number | undefined;
-    },
+    opts?: TransitionReservationStatusOptions,
   ): Promise<ReservationLifecycleRow> {
     const tenantUuid = normalizeTenantUuid(tenantId);
-    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+    return this.driver.withTenantTransaction(tenantUuid, async (client) =>
+      this.transitionReservationStatusTx(client, tenantUuid, reservationId, nextStatus, opts),
+    );
+  }
+
+  private async transitionReservationStatusTx(
+    client: DatabaseQueryClient,
+    tenantUuid: string,
+    reservationId: string,
+    nextStatus: 'CHECKED_IN' | 'CHECKED_OUT' | 'CANCELLED' | 'NO_SHOW' | 'CONFIRMED',
+    opts?: TransitionReservationStatusOptions,
+  ): Promise<ReservationLifecycleRow> {
       const curRes = await client.query<{
         pnr_code: string;
         primary_profile_id: string;
         assigned_unit_id: string | null;
+        rate_plan_id: string | null;
+        agreed_total_try: string;
+        agreed_nightly_breakdown_jsonb: readonly StayNightlyBreakdownItem[] | null;
         reservation_status: string;
         arrival_date: string;
         departure_date: string;
@@ -1513,6 +1879,9 @@ export class ReservationLifecycleRepository {
         `SELECT r.pnr_code,
                 r.primary_profile_id,
                 r.assigned_unit_id,
+                r.rate_plan_id::text,
+                COALESCE(r.agreed_total_try, 0)::text AS agreed_total_try,
+                r.agreed_nightly_breakdown_jsonb,
                 r.reservation_status,
                 TO_CHAR(r.arrival_date, 'YYYY-MM-DD') AS arrival_date,
                 TO_CHAR(r.departure_date, 'YYYY-MM-DD') AS departure_date,
@@ -1660,7 +2029,8 @@ export class ReservationLifecycleRepository {
           ]);
         }
 
-        // 3. Ensure W1 folio & primary occupant row exist
+        // 3. Ensure W1 folio & primary occupant row exist with exact completed months from DOB relative to arrival_date
+        const completedMonthsAtArrival = computeCompletedMonthsFromIso(effectiveBirthDate, cur.arrival_date);
         const w1 = await ensureReservationWindow1Tx(client, tenantUuid, reservationId, cur.primary_profile_id);
         await client.query(
           `INSERT INTO public.reservation_stay_occupant (
@@ -1670,16 +2040,25 @@ export class ReservationLifecycleRepository {
            ) VALUES (
              $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date, $6::date,
              $7::uuid, $8::uuid, $5::date, $6::date,
-             360, $9::uuid, 'QUEUED', 'IN_HOUSE', $10::date
+             $11::smallint, $9::uuid, 'QUEUED', 'IN_HOUSE', $10::date
            )
            ON CONFLICT (tenant_id, reservation_id, profile_id) DO UPDATE SET
              unit_id = EXCLUDED.unit_id,
+             completed_months_at_ref = COALESCE(EXCLUDED.completed_months_at_ref, public.reservation_stay_occupant.completed_months_at_ref),
              occupant_status = 'IN_HOUSE',
              kbs_arrival_status = 'QUEUED'`,
           [
-            crypto.randomUUID(), tenantUuid, sellerVknId, cur.assigned_unit_id,
-            cur.arrival_date, cur.departure_date,
-            reservationId, cur.primary_profile_id, w1.folioWindowId, businessDate,
+            crypto.randomUUID(),
+            tenantUuid,
+            sellerVknId,
+            cur.assigned_unit_id,
+            cur.arrival_date,
+            cur.departure_date,
+            reservationId,
+            cur.primary_profile_id,
+            w1.folioWindowId,
+            businessDate,
+            completedMonthsAtArrival,
           ],
         );
 
@@ -1750,6 +2129,141 @@ export class ReservationLifecycleRepository {
       }
 
       if (nextStatus === 'CHECKED_OUT') {
+        // Evaluate Early-Departure policy when checking out strictly before departure_date
+        if (businessDate < cur.departure_date) {
+          const postedRes = await client.query<{ posted_room_try: string }>(
+            `SELECT COALESCE(SUM(le.gross_amount_try), 0)::numeric(18,2)::text AS posted_room_try
+             FROM public.folio_window fw
+             INNER JOIN public.folio_ledger_entry le ON le.folio_window_id = fw.folio_window_id
+             WHERE fw.tenant_id = $1::uuid
+               AND fw.reservation_id = $2::uuid
+               AND TRIM(le.entry_direction) = 'D'
+               AND le.trx_code = 'ROOM_NIGHT_AUDIT'`,
+            [tenantUuid, reservationId],
+          );
+          const postedRoomDec = toDecimal(postedRes.rows[0]?.posted_room_try ?? '0.00');
+          const agreedTotalDec = toDecimal(cur.agreed_total_try ?? '0.00');
+          const totalStayMs = Date.parse(`${cur.departure_date}T00:00:00Z`) - Date.parse(`${cur.arrival_date}T00:00:00Z`);
+          const totalNights = Math.max(1, Math.round(totalStayMs / 86_400_000));
+          const effCutoffIso = businessDate > cur.arrival_date ? businessDate : cur.arrival_date;
+          const unusedMs = Date.parse(`${cur.departure_date}T00:00:00Z`) - Date.parse(`${effCutoffIso}T00:00:00Z`);
+          const unusedNights = Math.max(1, Math.round(unusedMs / 86_400_000));
+
+          const rpPolRes = cur.rate_plan_id
+            ? await client.query<{
+                rate_plan_code: string;
+                policy_code: string | null;
+                late_cancel_penalty_type: string | null;
+                late_cancel_penalty_val: string | null;
+              }>(
+                `SELECT rp.rate_plan_code,
+                        cp.policy_code,
+                        cp.late_cancel_penalty_type,
+                        cp.late_cancel_penalty_val::text
+                 FROM public.rms_rate_plan rp
+                 LEFT JOIN public.cancellation_deposit_policy cp ON cp.policy_id = rp.cancel_policy_id
+                 WHERE rp.tenant_id = $1::uuid AND rp.rate_plan_id = $2::uuid
+                 LIMIT 1`,
+                [tenantUuid, cur.rate_plan_id],
+              )
+            : { rows: [] };
+          const rpPol = rpPolRes.rows[0];
+          const rpCodeUp = (rpPol?.rate_plan_code ?? '').toUpperCase();
+          const polCodeUp = (rpPol?.policy_code ?? '').toUpperCase();
+          const hasNonRefundOrEarlyPolicy =
+            polCodeUp.startsWith('NR') ||
+            polCodeUp.includes('NON_REFUND') ||
+            polCodeUp.includes('NONREFUND') ||
+            polCodeUp.includes('EARLY_DEP') ||
+            rpCodeUp.startsWith('NR') ||
+            rpCodeUp.includes('NON_REFUND') ||
+            rpCodeUp.includes('NONREFUND');
+
+          const remainingUnpostedDec = Decimal.max(new Decimal(0), agreedTotalDec.minus(postedRoomDec));
+          let penaltyDec = new Decimal(0);
+          let policyOutcome = 'UNPOSTED_NIGHTS_ADJUSTED';
+
+          if (!opts?.waiveEarlyDeparturePenalty && opts?.earlyDeparturePenaltyTry !== undefined && Number(opts.earlyDeparturePenaltyTry) > 0) {
+            penaltyDec = toDecimal(opts.earlyDeparturePenaltyTry).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+            policyOutcome = 'EXPLICIT_PENALTY_POSTED';
+          } else if (!opts?.waiveEarlyDeparturePenalty && (opts?.applyEarlyDeparturePolicy === true || hasNonRefundOrEarlyPolicy)) {
+            const pType = (rpPol?.late_cancel_penalty_type ?? 'ONE_NIGHT').toUpperCase();
+            if (pType === 'FULL_STAY') {
+              penaltyDec = remainingUnpostedDec;
+            } else if (pType === 'FIXED_TRY' || pType === 'FLAT') {
+              penaltyDec = Decimal.min(remainingUnpostedDec, toDecimal(rpPol?.late_cancel_penalty_val ?? '0'));
+            } else if (pType === 'PERCENT' || pType === 'PERCENTAGE') {
+              penaltyDec = remainingUnpostedDec
+                .times(toDecimal(rpPol?.late_cancel_penalty_val ?? '0').dividedBy(100))
+                .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+            } else {
+              const firstUnpostedItem = Array.isArray(cur.agreed_nightly_breakdown_jsonb)
+                ? cur.agreed_nightly_breakdown_jsonb.find((it) => it.stayDate >= effCutoffIso)
+                : null;
+              const oneNightDec = firstUnpostedItem
+                ? toDecimal(firstUnpostedItem.rateTry)
+                : agreedTotalDec.dividedBy(totalNights).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+              penaltyDec = Decimal.min(remainingUnpostedDec, oneNightDec);
+            }
+            if (penaltyDec.gt(0)) {
+              policyOutcome = 'EARLY_DEPARTURE_PENALTY_POSTED';
+            }
+          }
+
+          if (penaltyDec.gt(0)) {
+            const w1 = await ensureReservationWindow1Tx(client, tenantUuid, reservationId, cur.primary_profile_id);
+            await postBalancedFolioChargeTx(client, tenantUuid, {
+              folioWindowId: w1.folioWindowId,
+              sellerVknId: w1.sellerVknId,
+              unitId: cur.assigned_unit_id,
+              businessDate,
+              trxCode: 'EARLY_DEPARTURE_FEE',
+              grossAmountTry: penaltyDec.toNumber(),
+              applyAccommodationTax: false,
+              referenceNo: cur.pnr_code,
+            });
+          } else {
+            const stayedBreakdown = Array.isArray(cur.agreed_nightly_breakdown_jsonb)
+              ? cur.agreed_nightly_breakdown_jsonb.filter((it) => it.stayDate < effCutoffIso)
+              : null;
+            const adjustedTotalDec = postedRoomDec.gt(0)
+              ? Decimal.min(agreedTotalDec, postedRoomDec)
+              : new Decimal(0);
+            if (opts?.waiveEarlyDeparturePenalty) {
+              policyOutcome = 'WAIVED_ADJUSTED_TO_STAYED_NIGHTS';
+            }
+            await client.query(
+              `UPDATE public.reservation_master
+               SET agreed_total_try = $3::numeric(18,2),
+                   agreed_nightly_breakdown_jsonb = COALESCE($4::jsonb, agreed_nightly_breakdown_jsonb)
+               WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid`,
+              [
+                tenantUuid,
+                reservationId,
+                adjustedTotalDec.toFixed(2),
+                stayedBreakdown ? JSON.stringify(stayedBreakdown) : null,
+              ],
+            );
+          }
+
+          await recordLifecycleAuditEventTx(client, tenantUuid, {
+            actorUserId: opts?.actorUserId,
+            actionType: 'EARLY_DEPARTURE_ADJUSTMENT',
+            aggregateId: reservationId,
+            reasonCode: penaltyDec.gt(0) ? 'EARLY_DEPARTURE_PENALTY' : 'EARLY_DEPARTURE_FLEX',
+            diffPayload: {
+              pnrCode: cur.pnr_code,
+              businessDate,
+              scheduledDepartureDate: cur.departure_date,
+              unusedNights,
+              postedRoomTry: postedRoomDec.toFixed(2),
+              originalAgreedTotalTry: agreedTotalDec.toFixed(2),
+              penaltyPostedTry: penaltyDec.toFixed(2),
+              policyOutcome,
+            },
+          });
+        }
+
         // Optional late checkout fee posted prior to balance gate
         if (opts?.lateCheckOutFeeTry && Number(opts.lateCheckOutFeeTry) > 0) {
           const w1 = await ensureReservationWindow1Tx(client, tenantUuid, reservationId, cur.primary_profile_id);
@@ -2001,7 +2515,6 @@ export class ReservationLifecycleRepository {
         [tenantUuid, reservationId],
       );
       return full.rows[0]!;
-    });
   }
 
   public async revokeAndReissueKeycard(
@@ -2497,8 +3010,8 @@ export class ReservationLifecycleRepository {
     guest: UpsertGuestProfileInput,
   ): Promise<{ readonly stay_id: string; readonly reservation_id: string; readonly guest_name: string }> {
     const tenantUuid = normalizeTenantUuid(tenantId);
-    const profile = await this.upsertProfile(tenantId, guest);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const profile = await this.upsertProfileTx(client, tenantUuid, tenantId, guest);
       const rRes = await client.query<{
         assigned_unit_id: string | null;
         arrival_date: string;
@@ -2521,29 +3034,19 @@ export class ReservationLifecycleRepository {
       );
       let folioWindowId = fwRes.rows[0]?.folio_window_id;
       if (!folioWindowId) {
-        const vknRes = await client.query<{ vkn_id: string }>(
-          `SELECT vkn_id FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
-          [tenantUuid],
-        );
-        let vknId = vknRes.rows[0]?.vkn_id;
-        if (!vknId) {
-          vknId = toDeterministicUuid('vkn', `${tenantUuid}:DEFAULT`);
-          const taxNo = String((Math.abs(parseInt(tenantUuid.slice(0, 8), 16)) % 8999999999) + 1000000000).slice(0, 10);
-          await client.query(
-            `INSERT INTO public.legal_entity_vkn (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
-             VALUES ($1::uuid, $2::uuid, $3, 'Panoptes Hospitality A.S.', 'Bolu VD', 'HOTEL_OPERATOR', 1, 1)
-             ON CONFLICT (vkn_id) DO NOTHING`,
-            [vknId, tenantUuid, taxNo],
-          );
-        }
+        const sellerVknId = await ensureDefaultVknIdTx(client, tenantUuid);
         folioWindowId = crypto.randomUUID();
         await client.query(
           `INSERT INTO public.folio_window (folio_window_id, tenant_id, reservation_id, window_number, window_purpose, seller_vkn_id, payer_profile_id, window_status)
            VALUES ($1::uuid, $2::uuid, $3::uuid, 1, 'ACCOMMODATION', $4::uuid, $5::uuid, 'OPEN')`,
-          [folioWindowId, tenantUuid, reservationId, vknId, profile.profile_id],
+          [folioWindowId, tenantUuid, reservationId, sellerVknId, profile.profile_id],
         );
       }
 
+      const completedMonthsAtArrival = computeCompletedMonthsFromIso(
+        profile.birth_date ?? guest.birthDate ?? null,
+        r.arrival_date,
+      );
       const stayId = crypto.randomUUID();
       await client.query(
         `INSERT INTO public.reservation_stay_occupant (
@@ -2553,9 +3056,19 @@ export class ReservationLifecycleRepository {
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::date, $5::date,
            $6::uuid, $7::uuid, $4::date, $5::date,
-           360, $8::uuid, 'PENDING', 'IN_HOUSE'
+           $9::smallint, $8::uuid, 'PENDING', 'IN_HOUSE'
          )`,
-        [stayId, tenantUuid, r.assigned_unit_id, r.arrival_date, r.departure_date, reservationId, profile.profile_id, folioWindowId],
+        [
+          stayId,
+          tenantUuid,
+          r.assigned_unit_id,
+          r.arrival_date,
+          r.departure_date,
+          reservationId,
+          profile.profile_id,
+          folioWindowId,
+          completedMonthsAtArrival,
+        ],
       );
       return { stay_id: stayId, reservation_id: reservationId, guest_name: `${profile.first_name} ${profile.last_name}` };
     });

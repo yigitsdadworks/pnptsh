@@ -168,6 +168,8 @@ export interface CmmsWorkOrderRow {
   readonly verified_by_user_id?: string | null;
   readonly previous_hk_condition_status?: string | null;
   readonly hk_condition_status?: string | null;
+  readonly ooo_start_date?: string | null;
+  readonly ooo_end_date?: string | null;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -230,7 +232,9 @@ const CMMS_WO_SELECT_SQL = `
          w.verified_at::text,
          w.verified_by_user_id::text,
          w.previous_hk_condition_status,
-         u.hk_condition_status
+         u.hk_condition_status,
+         TO_CHAR(w.ooo_start_date, 'YYYY-MM-DD') AS ooo_start_date,
+         TO_CHAR(w.ooo_end_date, 'YYYY-MM-DD') AS ooo_end_date
     FROM public.cmms_engineering_work_order w
     LEFT JOIN public.physical_unit u ON u.unit_id = w.unit_id
     LEFT JOIN public.campus_building_block b ON b.block_id = u.block_id
@@ -961,10 +965,12 @@ export class CoreHkAndCmmsRepository {
       await client.query(
         `INSERT INTO public.cmms_engineering_work_order (
            wo_id, order_id, tenant_id, unit_id, asset_qr_code, wo_priority, hold_classification,
-           assigned_tech_user_id, wo_status, order_status, issue_description, previous_hk_condition_status
+           assigned_tech_user_id, wo_status, order_status, issue_description, previous_hk_condition_status,
+           ooo_start_date, ooo_end_date
          ) VALUES (
            $1::uuid, $1::uuid, $2::uuid, $3::uuid, $4, $5, $6,
-           $7::uuid, $8::varchar, $8::varchar, $9, $10
+           $7::uuid, $8::varchar, $8::varchar, $9, $10,
+           $11::date, $12::date
          )`,
         [
           woId,
@@ -977,6 +983,8 @@ export class CoreHkAndCmmsRepository {
           initialStatus,
           issueDesc,
           previousHkCondition,
+          hold === 'OOO' ? cleanOooStart : null,
+          hold === 'OOO' ? cleanOooEnd : null,
         ],
       );
 

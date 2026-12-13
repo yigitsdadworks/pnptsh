@@ -473,6 +473,32 @@ $$;`);
       AND (sorted_waste_kg IS NULL OR sorted_waste_kg >= 0)
     );`);
 
+  // 7b. Wave-6 Sprint 04 Schema Extensions (Idempotent Additive Columns)
+  statements.push(
+    `ALTER TABLE public.unit_category ADD COLUMN IF NOT EXISTS category_overbooking_limit smallint NOT NULL DEFAULT 0;`,
+  );
+  statements.push(
+    `ALTER TABLE public.cmms_engineering_work_order ADD COLUMN IF NOT EXISTS ooo_start_date date;`,
+  );
+  statements.push(
+    `ALTER TABLE public.cmms_engineering_work_order ADD COLUMN IF NOT EXISTS ooo_end_date date;`,
+  );
+  statements.push(
+    `CREATE INDEX IF NOT EXISTS idx_cmms_wo_unit_ooo_dates ON public.cmms_engineering_work_order (tenant_id, unit_id, ooo_start_date, ooo_end_date) WHERE unit_id IS NOT NULL AND hold_classification = 'OOO';`,
+  );
+  statements.push(
+    `ALTER TABLE public.group_block_master ADD COLUMN IF NOT EXISTS category_id uuid REFERENCES public.unit_category(category_id) ON DELETE SET NULL;`,
+  );
+  statements.push(
+    `ALTER TABLE public.group_block_master ADD COLUMN IF NOT EXISTS allocated_rooms smallint NOT NULL DEFAULT 0;`,
+  );
+  statements.push(
+    `ALTER TABLE public.channel_manager_connection ADD COLUMN IF NOT EXISTS last_pushed_ari_snapshot_jsonb jsonb NOT NULL DEFAULT '{}'::jsonb;`,
+  );
+  statements.push(
+    `ALTER TABLE public.reservation_stay_occupant ALTER COLUMN completed_months_at_ref DROP NOT NULL;`,
+  );
+
   // 8. Row-Level Security: FORCE ROW LEVEL SECURITY with fail-closed tenant predicate (USING + WITH CHECK)
   const rlsTables = CANONICAL_TABLE_REGISTRY.filter((t) => t.hasTenantRls);
   for (const table of rlsTables) {

@@ -95,6 +95,10 @@ import {
   setReservationFolioRoutingRules,
   HkAuthorizationError,
   HkInterlockError,
+  ReservationConflictError,
+  RateRestrictionViolationError,
+  NightAuditPrecheckError,
+  NightAuditAuthorizationError,
   type TicketActorContext,
   type TicketInboundChannel,
   type TicketCategoryCode,
@@ -13571,7 +13575,7 @@ export function createPanopteshPortalServer(
               ? (body['childAgesMonths'] as unknown[]).map((n) => Math.max(0, Math.trunc(Number(n)))).filter(Number.isFinite)
               : Array.from({ length: childCount }, () => 72);
 
-            const createdRes = await resRepo.createReservation(tenantId, {
+            const checkedInRes = await resRepo.createAndCheckInWalkInAtomic(tenantId, {
               guest: {
                 firstName: guestFirstName,
                 lastName: guestLastName,
@@ -13594,13 +13598,6 @@ export function createPanopteshPortalServer(
               agreedTotalTry: body['agreedTotalTry'] !== undefined && body['agreedTotalTry'] !== '' ? Number(body['agreedTotalTry']) : undefined,
               paymentGuaranteeMethod: String(body['paymentGuaranteeMethod'] ?? body['paymentMethod'] ?? 'PAY_AT_HOTEL'),
               specialRequests: body['specialRequests'] ? String(body['specialRequests']) : 'Walk-In Express Check-In',
-            });
-
-            const checkedInRes = await resRepo.transitionReservationStatus(tenantId, createdRes.reservation_id, 'CHECKED_IN', {
-              tcknOrPassport,
-              citizenshipCountry,
-              birthDate,
-              gender,
               overrideDirtyCheckIn,
               actorUserId: proxyCtx.reqActor.id,
             });
@@ -13987,6 +13984,7 @@ export function createPanopteshPortalServer(
                   : null,
               categoryId: resolvedIds.catId,
               ratePlanId: resolvedIds.rpId,
+              ratePlanCode: body['ratePlanCode'] ? String(body['ratePlanCode']) : undefined,
               channelSourceCode: body['channelSourceCode'] ? String(body['channelSourceCode']) : 'DIRECT_PMS',
               arrivalDate: String(body['arrivalDate'] ?? body['checkInDate'] ?? ''),
               departureDate: String(body['departureDate'] ?? body['checkOutDate'] ?? ''),
@@ -14078,6 +14076,7 @@ export function createPanopteshPortalServer(
                 recalculateRate,
                 reason,
               });
+              await triggerAutoOtaAriPushSafe(reservation.arrival_date, reservation.departure_date);
               await refreshLivePgSnapshot(tenantId, true, 'core-pms');
               res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(JSON.stringify({ ok: true, reservation, dateShiftOnly: true }));
@@ -14093,6 +14092,7 @@ export function createPanopteshPortalServer(
               arrivalDate: nextArrivalDate,
               departureDate: nextDepartureDate,
             });
+            await triggerAutoOtaAriPushSafe(result.reservation.arrival_date, result.reservation.departure_date);
             await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...result }));
@@ -14286,6 +14286,14 @@ export function createPanopteshPortalServer(
               targetCariId: body['targetCariId'] ? String(body['targetCariId']) : undefined,
               cancellationReason: autoCancelReason,
               cancellationPenaltyTry: autoPenaltyTry,
+              earlyDeparturePenaltyTry:
+                body['earlyDeparturePenaltyTry'] !== undefined && body['earlyDeparturePenaltyTry'] !== ''
+                  ? Number(body['earlyDeparturePenaltyTry'])
+                  : undefined,
+              applyEarlyDeparturePolicy:
+                body['applyEarlyDeparturePolicy'] === true || body['applyEarlyDeparturePolicy'] === 'true',
+              waiveEarlyDeparturePenalty:
+                body['waiveEarlyDeparturePenalty'] === true || body['waiveEarlyDeparturePenalty'] === 'true',
             });
             if (nextStatus === 'CANCELLED' && !waivePenalty && (autoPenaltyTry ?? 0) > 0) {
               await getCoreFolioNightAuditRepo()
@@ -15223,6 +15231,7 @@ export function createPanopteshPortalServer(
               citizenshipCountry: String(body['citizenshipCountry'] ?? 'TR'),
               tcknOrPassport: body['tcknOrPassport'] ? String(body['tcknOrPassport']) : null,
               mobilePhoneE164: body['mobilePhoneE164'] ? String(body['mobilePhoneE164']) : null,
+              birthDate: body['birthDate'] ? String(body['birthDate']) : null,
             });
             await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -15509,6 +15518,31 @@ export function createPanopteshPortalServer(
           if (err instanceof KbsIncompleteIdentityError) {
             res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: 'KBS_INCOMPLETE_IDENTITY_DATA', message: err.message, issues: err.issues }));
+            return;
+          }
+          if (err instanceof ReservationConflictError) {
+            res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+            return;
+          }
+          if (err instanceof RateRestrictionViolationError) {
+            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err.code, message: err.message, stayDate: err.stayDate }));
+            return;
+          }
+          if (err instanceof NightAuditPrecheckError) {
+            res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'NIGHT_AUDIT_PRECHECK_BLOCKED', message: err.message, preCheck: err.preCheck }));
+            return;
+          }
+          if (err instanceof NightAuditAuthorizationError) {
+            res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+            return;
+          }
+          if ((err as { code?: string }).code === '23P01' || (err as { code?: string }).code === '23505') {
+            res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'RESERVATION_CONFLICT', message: (err as Error).message }));
             return;
           }
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });

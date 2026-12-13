@@ -151,6 +151,9 @@ import {
   RmsRateCalendarRepository,
   ReservationLifecycleRepository,
   CorePmsOperationsRepository,
+  CoreFolioAndNightAuditRepository,
+  NightAuditPrecheckError,
+  NightAuditAuthorizationError,
   type PostgresPoolSqlDriver,
   type PostgresErrorHttpMapping,
   type RuntimeTenantSnapshotEnvelope,
@@ -2515,13 +2518,30 @@ export class EdgeHttpRpcGateway {
 
       case 'nightAudit.executeNightAuditRollover':
       case 'nightAudit.executeRollover': {
-        await this.canonicalRepos.nightAudit.recordNightAuditRollover(tenantUuid, {
-          businessDateClosed: businessDate,
-          guestLedgerBalance: String(payload['guestLedgerClosingTry'] ?? '0.00'),
-          cityLedgerBalance: String(payload['cityLedgerClosingTry'] ?? '0.00'),
-          depositLedgerBalance: String(payload['depositLedgerClosingTry'] ?? '0.00'),
-          logoMahsupPushed: Boolean(payload['logoMahsupPushed'] ?? false),
-        });
+        const existingRuns = await this.canonicalRepos.nightAudit.listNightAuditRuns(tenantUuid, 5);
+        const alreadyRecorded = existingRuns.some(
+          (r) => String(r.business_date_closed ?? '').slice(0, 10) === businessDate,
+        );
+        if (!alreadyRecorded) {
+          const balRes = await getSharedPostgresPoolDriver().withTenantTransaction(tenantUuid, async (client) =>
+            client.query<{ guest_bal: string; city_bal: string; deposit_bal: string }>(
+              `SELECT
+                 COALESCE(SUM(CASE WHEN logo_gl_account_code LIKE '120.01.%' THEN COALESCE(debit_amount_try, 0) - COALESCE(credit_amount_try, 0) ELSE 0 END), 0)::numeric(18,2)::text AS guest_bal,
+                 COALESCE(SUM(CASE WHEN logo_gl_account_code LIKE '120.02.%' THEN COALESCE(debit_amount_try, 0) - COALESCE(credit_amount_try, 0) ELSE 0 END), 0)::numeric(18,2)::text AS city_bal,
+                 COALESCE(SUM(CASE WHEN logo_gl_account_code LIKE '340.%' THEN COALESCE(credit_amount_try, 0) - COALESCE(debit_amount_try, 0) ELSE 0 END), 0)::numeric(18,2)::text AS deposit_bal
+               FROM public.folio_ledger_entry
+               WHERE tenant_id = $1::uuid`,
+              [tenantUuid],
+            ),
+          );
+          await this.canonicalRepos.nightAudit.recordNightAuditRollover(tenantUuid, {
+            businessDateClosed: businessDate,
+            guestLedgerBalance: balRes.rows[0]?.guest_bal ?? '0.00',
+            cityLedgerBalance: balRes.rows[0]?.city_bal ?? '0.00',
+            depositLedgerBalance: balRes.rows[0]?.deposit_bal ?? '0.00',
+            logoMahsupPushed: false,
+          });
+        }
         return { repositoryInvoked: 'nightAudit', procedurePath };
       }
 
@@ -6036,10 +6056,6 @@ export class EdgeHttpRpcGateway {
           typeof body['resolutionChoice'] === 'string' && body['resolutionChoice'].trim().length > 0
             ? body['resolutionChoice'].trim()
             : undefined;
-        const nextBusinessDate =
-          typeof body['nextBusinessDate'] === 'string' && body['nextBusinessDate'].trim().length > 0
-            ? body['nextBusinessDate'].trim()
-            : undefined;
 
         const { discrepancies, dueInNoShows, dueOuts } = this.ensureNightAuditPreFlightArrays(
           synchronizer.state as unknown as Record<string, unknown>,
@@ -6117,65 +6133,95 @@ export class EdgeHttpRpcGateway {
           }
           synchronizer.state.liveStateRevision += 1;
         } else if (actionType === 'EXECUTE_EOD_ROLLOVER') {
-          const openDiscrepancies = discrepancies.filter((d) => d.status === 'OPEN_EXCEPTION');
-          const pendingNoShows = dueInNoShows.filter((n) => n.status === 'PENDING_ARRIVAL');
-          const pendingDueOuts = dueOuts.filter((o) => o.status === 'PENDING_DEPARTURE');
-          if (
-            (openDiscrepancies.length > 0 ||
-              pendingNoShows.length > 0 ||
-              pendingDueOuts.length > 0) &&
-            body['forceOverride'] !== true &&
-            body['enforcePreFlightGate'] !== false
-          ) {
-            return {
-              status: 409,
-              headers: { 'content-type': 'application/json' },
-              body: {
-                ok: false,
-                error: 'NIGHT_AUDIT_PREFLIGHT_BLOCKED',
-                message: `Night Audit EOD rollover blocked: ${openDiscrepancies.length} open discrepancy(ies), ${pendingNoShows.length} pending no-show(s), ${pendingDueOuts.length} pending due-out(s).`,
-                openDiscrepanciesCount: openDiscrepancies.length,
-                pendingNoShowsCount: pendingNoShows.length,
-                pendingDueOutsCount: pendingDueOuts.length,
-              },
-            };
+          const coreFolioRepo = new CoreFolioAndNightAuditRepository(getSharedPostgresPoolDriver());
+          const forceOverride =
+            body['forceOverride'] === true ||
+            body['forceRollover'] === true ||
+            body['forceOverrideBlockers'] === true;
+
+          let rollover: Awaited<ReturnType<CoreFolioAndNightAuditRepository['executeNightAuditRollover']>>;
+          try {
+            rollover = await coreFolioRepo.executeNightAuditRollover(effectiveTenantId, {
+              forceRollover: forceOverride,
+              forceOverrideBlockers: forceOverride,
+              actorUserId: actor.id ?? null,
+            });
+          } catch (naErr) {
+            if (naErr instanceof NightAuditPrecheckError) {
+              return {
+                status: 409,
+                headers: { 'content-type': 'application/json' },
+                body: {
+                  ok: false,
+                  error: 'NIGHT_AUDIT_PREFLIGHT_BLOCKED',
+                  message: naErr.message,
+                  preCheck: naErr.preCheck,
+                },
+              };
+            }
+            if (naErr instanceof NightAuditAuthorizationError) {
+              return {
+                status: 403,
+                headers: { 'content-type': 'application/json' },
+                body: {
+                  ok: false,
+                  error: naErr.code,
+                  message: naErr.message,
+                },
+              };
+            }
+            const errMsg = (naErr as Error).message || 'NIGHT_AUDIT_ROLLOVER_FAILED';
+            if (
+              errMsg.includes('NIGHT_AUDIT_PRECHECK_FAILED') ||
+              errMsg.includes('NIGHT_AUDIT_UNPRICED_STAYS') ||
+              errMsg.includes('DOUBLE_ENTRY_IMBALANCE') ||
+              errMsg.includes('TRIAL_BALANCE_IMBALANCE')
+            ) {
+              return {
+                status: 409,
+                headers: { 'content-type': 'application/json' },
+                body: { ok: false, error: 'NIGHT_AUDIT_ROLLOVER_BLOCKED', message: errMsg },
+              };
+            }
+            throw naErr;
           }
 
-          const closingBusinessDate = synchronizer.state.businessDate || new Date().toISOString().slice(0, 10);
-          await this.flushTenantStateToPostgresAsync(
-            effectiveTenantId,
-            'TENANT_DEFAULT_VKN',
-            'nightAudit.preRolloverFlush',
-          );
-          const pgTrialBalance = await this.queryPostgresTrialBalanceForDateAsync(
-            effectiveTenantId,
-            closingBusinessDate,
-          );
-          if (!pgTrialBalance.isBalanced) {
-            return {
-              status: 409,
-              headers: { 'content-type': 'application/json' },
-              body: {
-                ok: false,
-                error: 'TRIAL_BALANCE_IMBALANCE',
-                message: `Night Audit EOD rollover blocked for ${closingBusinessDate}: PostgreSQL folio_ledger_entry Trial Balance variance ${pgTrialBalance.varianceTry} TRY (Debits=${pgTrialBalance.totalDebitTry}, Credits=${pgTrialBalance.totalCreditTry}).`,
-                businessDate: closingBusinessDate,
-                ...pgTrialBalance,
-              },
-            };
-          }
+          synchronizer.state.businessDate = rollover.nextBusinessDate;
+          synchronizer.state.auditCompletedCount += 1;
+          synchronizer.state.lastNightAuditClosure = {
+            auditRunId: rollover.auditRun.audit_run_id,
+            businessDateClosed: rollover.closedBusinessDate,
+            nextBusinessDate: rollover.nextBusinessDate,
+            staysProcessedCount: rollover.roomChargesPostedCount,
+            totalRoomRevenuePostedTry: rollover.totalRoomRevenuePostedTry,
+            completedAt: new Date().toISOString(),
+          };
+          synchronizer.state.liveStateRevision += 1;
 
-          synchronizeRouterExecutionWithLiveState(
-            effectiveTenantId,
-            'nightAudit',
-            'executeNightAuditRollover',
-            {
-              ...body,
-              tenantId: effectiveTenantId,
-              ...(nextBusinessDate ? { nextBusinessDate } : {}),
-            },
-            {},
-          );
+          const ssePayload = {
+            ok: true,
+            tenantId: effectiveTenantId,
+            actionType,
+            businessDate: rollover.nextBusinessDate,
+            businessDateClosed: rollover.closedBusinessDate,
+            auditCompletedCount: synchronizer.state.auditCompletedCount,
+            staysProcessedCount: rollover.roomChargesPostedCount,
+            totalPostedRevenueTry: rollover.totalRoomRevenuePostedTry,
+            guestLedgerBalance: rollover.auditRun.guest_ledger_balance,
+            cityLedgerBalance: rollover.auditRun.city_ledger_balance,
+            depositLedgerBalance: rollover.auditRun.deposit_ledger_balance,
+            auditRun: rollover.auditRun,
+            lastNightAuditClosure: synchronizer.state.lastNightAuditClosure,
+            liveStateRevision: synchronizer.state.liveStateRevision,
+          };
+
+          ensureHydratedResortDbView(effectiveTenantId);
+          this.broadcastSseEvent('NIGHT_AUDIT_UPDATED', ssePayload);
+          return {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+            body: ssePayload,
+          };
         } else {
           return {
             status: 400,
@@ -7639,6 +7685,7 @@ export class EdgeHttpRpcGateway {
                   },
                   bookingLimit: typeof item['bookingLimit'] === 'number' ? item['bookingLimit'] : 12,
                   rateAmountTry,
+                  bearerToken: otaToken,
                   fetchImpl: globalThis.fetch,
                 });
                 const santsgRes = await otaClient.pushRatePlanTariff({

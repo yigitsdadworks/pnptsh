@@ -479,7 +479,10 @@ describe('Wave-2 Sprint 02 — Operational Workbenches, Accounting Edge Cases & 
   });
 
   it('W2-2.2b: Night Audit skips out-of-bounds stays and honors W5 agency/group routing rule', async () => {
-    const rollover = await folioRepo.executeNightAuditRollover(tenantId, { forceRollover: true });
+    const rollover = await folioRepo.executeNightAuditRollover(tenantId, {
+      forceRollover: true,
+      actorUserId: adminUserId,
+    });
     expect(rollover.closedBusinessDate).toBe('2026-10-15');
 
     const auditEntries = await driver.withTenantTransaction(tenantId, async (client) => {
