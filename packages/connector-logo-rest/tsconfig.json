@@ -1,12 +1,13 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "noEmit": true,
+    "outDir": "./dist",
+    "rootDir": "./src",
     "paths": {
-      "@panoptesh/kernel": ["../kernel/src/index.ts"],
-      "@panoptesh/contracts": ["../contracts/src/index.ts"],
-      "@panoptesh/domain": ["../domain/src/index.ts"]
+      "@panoptesh/kernel": ["../kernel/dist/index.d.ts"],
+      "@panoptesh/contracts": ["../contracts/dist/index.d.ts"]
     }
   },
-  "include": ["src/**/*"]
+  "include": ["src/**/*"],
+  "exclude": ["src/**/*.test.ts"]
 }

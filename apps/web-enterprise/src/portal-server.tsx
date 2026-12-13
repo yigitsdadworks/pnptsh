@@ -168,9 +168,6 @@ import {
 } from '@panoptesh/edge-api-server';
 import {
   HttpKbsSoapTransmitter,
-  HttpGibSpecialIntegratorClient,
-  buildFinalCheckoutInvoice,
-  verifyUblTrXadesBesSignature,
 } from '@panoptesh/connector-tr-statutory';
 import {
   HttpLogoRestApiClient,
@@ -263,7 +260,6 @@ import {
   TouchPosTerminalScreen,
   CoursePacedKdsScreen,
   TouchPosTerminalController,
-  buildGibEAdisyonUblXml,
   allocateDiscountsAcrossPosLines,
   computeNetAndKdvFromGross,
   type PosOrderLine,
@@ -8430,9 +8426,7 @@ export function createPanopteshPortalServer(
         pathname.startsWith('/outbox/')
       ) {
         void HttpKbsSoapTransmitter;
-        void HttpGibSpecialIntegratorClient;
-        void buildFinalCheckoutInvoice;
-        void verifyUblTrXadesBesSignature;
+        // Wire connectors (KBS / Logo / OTA) are invoked inside EdgeHttpRpcGateway.handleOutboxRoute.
         void HttpLogoRestApiClient;
         void pushGlMahsupVoucher;
         void HttpSanTsgTourVisioAndOtaClient;
@@ -10272,11 +10266,9 @@ export function createPanopteshPortalServer(
               }
             }
 
-            // Emit real public.e_document_invoice + GIB_UBL_TR outbox event
-            const ettnUuid = crypto.randomUUID();
+            // Emit real public.e_document_invoice + LOGO_SALES_INVOICE outbox event (D7: Logo is sole legal issuer)
             const eDocumentInvoiceId = crypto.randomUUID();
             const businessDate = windowSnapshot.meta?.business_date ?? new Date().toISOString().slice(0, 10);
-            const eArchiveDocNo = `GIB${businessDate.replace(/-/g, '')}${ettnUuid.replace(/-/g, '').slice(0, 5).toUpperCase()}`;
             const primaryGuestWindow = guestPayableWindows[0] ?? windowSnapshot.windows[0];
 
             if (primaryGuestWindow) {
@@ -10288,16 +10280,14 @@ export function createPanopteshPortalServer(
                      business_date, earliest_checkout_date, already_sent_to_gib, logo_sync_status
                    ) VALUES (
                      $1::uuid, $2::uuid, $3::uuid, $4::uuid, NULL,
-                     $5::uuid, 'E_ARSIV', $6, NOW(),
-                     $7::date, $7::date, false, 'PENDING'
+                     NULL, 'E_ARSIV', NULL, NOW(),
+                     $5::date, $5::date, false, 'QUEUED'
                    )`,
                   [
                     eDocumentInvoiceId,
                     embedTenantUuid,
                     primaryGuestWindow.folio_window_id,
                     primaryGuestWindow.seller_vkn_id,
-                    ettnUuid,
-                    eArchiveDocNo.slice(0, 16),
                     businessDate,
                   ],
                 );
@@ -10312,21 +10302,14 @@ export function createPanopteshPortalServer(
                 await client.query(
                   `INSERT INTO public.integration_transactional_outbox (
                      outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key, payload_jsonb, delivery_status
-                   ) VALUES ($1::uuid, $2::uuid, $3::uuid, 'GIB_UBL_TR', $4, $5::jsonb, 'PENDING')`,
+                   ) VALUES ($1::uuid, $2::uuid, $3::uuid, 'LOGO_SALES_INVOICE', $4, $5::jsonb, 'PENDING')
+                   ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
                   [
                     crypto.randomUUID(),
                     embedTenantUuid,
                     primaryGuestWindow.seller_vkn_id,
-                    `GIB_EARSIV:${eDocumentInvoiceId}`,
-                    JSON.stringify({
-                      invoiceId: eDocumentInvoiceId,
-                      ettnUuid,
-                      eArchiveDocNo,
-                      reservationId: resolvedResId,
-                      settledAmountTry: totalSettledMoney.amount.toFixed(2),
-                      settledWindowIds: stampIds,
-                      untouchedNonGuestWindowIds,
-                    }),
+                    `LOGO_INV:${eDocumentInvoiceId}`,
+                    JSON.stringify({ invoiceId: eDocumentInvoiceId }),
                   ],
                 );
               });
@@ -10343,13 +10326,10 @@ export function createPanopteshPortalServer(
                   guestPayableMoney.toKurus() === totalSettledMoney.toKurus(),
               },
             );
-            // W5-2.1: Inline critical statutory dispatch for GİB e-Arşiv & KBS 1774 departure
+            // W5-2.1 / W7-02.2: Inline critical statutory dispatch for Logo sales invoice & KBS 1774 departure
             await getExternalIntegrationHubRepo().dispatchCriticalStatutoryOutboxIfConfigured(embedTenantId, {
               targetSystems: [
-                'GIB_UBL_TR',
-                'GIB_EARSIV',
-                'GIB_EFATURA',
-                'GIB_EADISYON',
+                'LOGO_SALES_INVOICE',
                 'KBS_CIKIS',
                 'KBS_EGM',
                 'KBS_JANDARMA',
@@ -10364,8 +10344,10 @@ export function createPanopteshPortalServer(
               paymentPostedTry: totalSettledMoney.amount.toFixed(2),
               remainingFolioBalanceTry: '0.00',
               eDocumentInvoiceId,
-              ettnUuid,
-              eArchiveDocNo,
+              gibInvoiceNumber: null,
+              logoSyncStatus: 'QUEUED',
+              ettnUuid: null,
+              eArchiveDocNo: null,
               settledWindowIds,
               untouchedNonGuestWindowIds,
               reservation,
@@ -12084,17 +12066,16 @@ export function createPanopteshPortalServer(
                 isNetworkOnline: true,
               });
 
-              const adisyonEttn = toDeterministicUuid(`gib_eadisyon:${baseline.tenantUuid}`, checkId);
               await client.query(
                 `UPDATE public.pos_check_header
                     SET closed_at = now(), check_status = $2, settlement_tender = $3,
                         voluntary_tip_amt_try = COALESCE(voluntary_tip_amt_try, 0) + $4::numeric(18,2),
-                        e_adisyon_ettn_uuid = COALESCE(e_adisyon_ettn_uuid, $5::uuid),
-                        fiscal_sync_status = $6,
-                        stay_id = COALESCE($7::uuid, stay_id),
-                        folio_window_id = COALESCE($8::uuid, folio_window_id)
-                  WHERE tenant_id = $1::uuid AND pos_check_id = $9::uuid`,
-                [baseline.tenantUuid, newStatus, tenderType.slice(0, 32), tipMoney.amount.toFixed(2), adisyonEttn, ctrlRes.fiscalSyncStatus ?? 'SYNCED', resolvedFolio?.stayId ?? null, resolvedFolio?.folioWindowId ?? null, posCheckUuid],
+                        e_adisyon_ettn_uuid = NULL,
+                        fiscal_sync_status = $5,
+                        stay_id = COALESCE($6::uuid, stay_id),
+                        folio_window_id = COALESCE($7::uuid, folio_window_id)
+                  WHERE tenant_id = $1::uuid AND pos_check_id = $8::uuid`,
+                [baseline.tenantUuid, newStatus, tenderType.slice(0, 32), tipMoney.amount.toFixed(2), ctrlRes.fiscalSyncStatus ?? 'SYNCED', resolvedFolio?.stayId ?? null, resolvedFolio?.folioWindowId ?? null, posCheckUuid],
               );
               await client.query(
                 `UPDATE public.pos_dining_table t SET table_state = 'VACANT'
@@ -12181,32 +12162,29 @@ export function createPanopteshPortalServer(
                 });
               }
 
-              const issueDt = new Date().toISOString();
-              const adisyonNo = `ADS${issueDt.slice(0, 10).replace(/-/g, '')}${checkId.replace(/[^A-Za-z0-9]/g, '').slice(-6).padStart(6, '0')}`;
-              const adisyonDoc = buildGibEAdisyonUblXml({
-                adisyonNumber: adisyonNo,
-                ettnUuid: adisyonEttn,
-                issueDateIso: issueDt.slice(0, 10),
-                issueTimeIso: issueDt.slice(11, 19),
-                supplierVkn,
-                supplierTitle,
-                tableCode: hdr.table_number || 'T-01',
-                checkId,
-                lines: activeLinesRes.rows.map((r, idx) => ({
-                  lineId: String(idx + 1),
-                  itemName: r.item_name_tr,
-                  quantity: Number(r.rem_qty) || 1,
-                  unitPriceTry: r.effective_unit_price_try,
-                  kdvRatePct: alloc.lines[idx]!.kdvRatePct,
-                  netAmountTry: alloc.lines[idx]!.discountedNetTry,
-                  kdvAmountTry: alloc.lines[idx]!.discountedKdvTry,
-                })),
-              });
               await client.query(
                 `INSERT INTO public.integration_transactional_outbox (outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key, payload_jsonb, delivery_status)
-                 VALUES ($1::uuid, $2::uuid, $3::uuid, 'GIB_EADISYON', $4, $5::jsonb, 'PENDING')
+                 VALUES ($1::uuid, $2::uuid, $3::uuid, 'LOGO_EADISYON', $4, $5::jsonb, 'PENDING')
                  ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
-                [adisyonEttn, baseline.tenantUuid, baseline.vknUuid, `gib_eadisyon:${checkId}`, JSON.stringify({ ettnUuid: adisyonEttn, adisyonNumber: adisyonNo, posCheckId: posCheckUuid, checkId, totalNetTry: adisyonDoc.totalNetTry, totalKdvTry: adisyonDoc.totalKdvTry, totalGrossTry: adisyonDoc.totalGrossTry, ublTrXml: adisyonDoc.xml })],
+                [
+                  crypto.randomUUID(),
+                  baseline.tenantUuid,
+                  baseline.vknUuid,
+                  `LOGO_ADS:${checkId}`,
+                  JSON.stringify({
+                    checkId,
+                    businessDate,
+                    tableNumber: hdr.table_number ?? null,
+                    lines: activeLinesRes.rows.map((r, idx) => ({
+                      itemName: r.item_name_tr,
+                      quantity: Number(r.rem_qty) || 1,
+                      unitPriceTry: r.effective_unit_price_try,
+                      kdvRatePct: alloc.lines[idx]!.kdvRatePct,
+                      netAmountTry: alloc.lines[idx]!.discountedNetTry,
+                      kdvAmountTry: alloc.lines[idx]!.discountedKdvTry,
+                    })),
+                  }),
+                ],
               );
 
               for (const r of activeLinesRes.rows) {
@@ -12232,7 +12210,7 @@ export function createPanopteshPortalServer(
               };
             });
 
-            await new ExternalIntegrationHubRepository(pgDriver).dispatchCriticalStatutoryOutboxIfConfigured(embedTenantId, { targetSystems: ['GIB_EADISYON'] });
+            await new ExternalIntegrationHubRepository(pgDriver).dispatchCriticalStatutoryOutboxIfConfigured(embedTenantId, { targetSystems: ['LOGO_EADISYON'] });
             await refreshLivePgSnapshot(embedTenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(
@@ -16168,7 +16146,7 @@ export function createPanopteshPortalServer(
             }).catch(() => {});
             if (docType !== 'PROFORMA') {
               await getExternalIntegrationHubRepo().dispatchCriticalStatutoryOutboxIfConfigured(tenantId, {
-                targetSystems: ['GIB_EFATURA', 'GIB_EARSIV', 'GIB_UBL_TR', 'GIB_EADISYON'],
+                targetSystems: ['LOGO_SALES_INVOICE'],
               });
             }
             await refreshLivePgSnapshot(tenantId, true, 'core-pms');
@@ -16331,6 +16309,71 @@ export function createPanopteshPortalServer(
             const xml = await getExternalIntegrationHubRepo().buildGibUblTrXmlPreview(tenantId, invId);
             res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8' });
             res.end(xml);
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'e-documents') {
+            if (!enforcePortalAbacAny(res, proxyCtx.reqActor, ['FIN_AUDIT_VERIFY'])) return;
+            const logoSyncStatus = parsedUrl.searchParams.get('logoSyncStatus')?.trim() || undefined;
+            const documents = await getExternalIntegrationHubRepo().listLogoDocuments(
+              tenantId,
+              logoSyncStatus,
+            );
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, documents }));
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('e-documents/') && subpath.endsWith('/logo-status')) {
+            if (!enforcePortalAbacAny(res, proxyCtx.reqActor, ['FIN_AUDIT_VERIFY'])) return;
+            const invoiceId = decodeURIComponent(
+              subpath.slice('e-documents/'.length, -'/logo-status'.length),
+            ).trim();
+            try {
+              const updated = await getExternalIntegrationHubRepo().recordLogoDocumentStatus(
+                tenantId,
+                invoiceId,
+                {
+                  status: String(body['status'] ?? '').trim().toUpperCase() as 'ISSUED' | 'REJECTED',
+                  gibInvoiceNumber:
+                    typeof body['gibInvoiceNumber'] === 'string' ? body['gibInvoiceNumber'] : undefined,
+                  gibEttnUuid:
+                    typeof body['gibEttnUuid'] === 'string' ? body['gibEttnUuid'] : undefined,
+                  evidenceRef: String(body['evidenceRef'] ?? ''),
+                  actorId: proxyCtx.reqActor.id,
+                },
+              );
+              await refreshLivePgSnapshot(tenantId, true);
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: true, document: updated }));
+            } catch (docErr: unknown) {
+              const statusCode = (docErr as { statusCode?: number })?.statusCode ?? 422;
+              const safe = toClientSafeError(docErr, 'LOGO_DOCUMENT_STATUS_ERROR');
+              if (safe.internal) console.error('[/api/core-pms/e-documents/:invoiceId/logo-status]', docErr);
+              res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
+            }
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('e-documents/') && subpath.endsWith('/requeue')) {
+            if (!enforcePortalAbacAny(res, proxyCtx.reqActor, ['FIN_AUDIT_VERIFY'])) return;
+            const invoiceId = decodeURIComponent(
+              subpath.slice('e-documents/'.length, -'/requeue'.length),
+            ).trim();
+            try {
+              const requeued = await getExternalIntegrationHubRepo().requeueLogoDocument(
+                tenantId,
+                invoiceId,
+                proxyCtx.reqActor.id,
+              );
+              await refreshLivePgSnapshot(tenantId, true);
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: true, ...requeued }));
+            } catch (docErr: unknown) {
+              const statusCode = (docErr as { statusCode?: number })?.statusCode ?? 422;
+              const safe = toClientSafeError(docErr, 'LOGO_DOCUMENT_REQUEUE_ERROR');
+              if (safe.internal) console.error('[/api/core-pms/e-documents/:invoiceId/requeue]', docErr);
+              res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
+            }
             return;
           }
           if (req.method === 'GET' && subpath === 'integrations/outbox/status') {

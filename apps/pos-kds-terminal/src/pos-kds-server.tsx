@@ -36,7 +36,6 @@ import {
   type PersistedPosDiscountInput,
   type SupportedKdvRate,
 } from './pos-discount-pricing.js';
-import { buildGibEAdisyonUblXml } from '@panoptesh/connector-tr-statutory';
 import {
   LivePostgresWriteThroughAdapter,
   getSharedPostgresPoolDriver,
@@ -4443,7 +4442,6 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               parentCheckClosed = openCount === 0;
             }
 
-            const adisyonEttn = toDeterministicUuid(`gib_eadisyon:${baseline.tenantUuid}`, candidateChk.checkId);
             if (parentCheckClosed) {
               await client.query(
                 `UPDATE public.pos_check_header
@@ -4452,8 +4450,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                      settlement_tender = $3,
                      voluntary_tip_amt_try = COALESCE(voluntary_tip_amt_try, 0) + $4::numeric(18,2),
                      gmp3_okc_receipt_no = COALESCE($5, gmp3_okc_receipt_no),
-                     e_adisyon_ettn_uuid = COALESCE(e_adisyon_ettn_uuid, $6::uuid),
-                     fiscal_sync_status = $7
+                     e_adisyon_ettn_uuid = NULL,
+                     fiscal_sync_status = $6
                  WHERE pos_check_id = $1::uuid`,
                 [
                   posCheckUuid,
@@ -4461,7 +4459,6 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   (subCheckId ? 'SPLIT_SETTLED' : tenderType || newStatus).slice(0, 32),
                   settlementSummary.tipLiabilityTry,
                   okcReceiptNo,
-                  adisyonEttn,
                   fiscalSyncStatus,
                 ],
               );
@@ -4518,47 +4515,17 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               );
             }
 
-            // Emit GİB UBL-TR 1.2 e-Adisyon XML via canonical buildGibEAdisyonUblXml into public.integration_transactional_outbox
+            // W7-02.3 (D7): Enqueue LOGO_EADISYON in public.integration_transactional_outbox (Logo is sole issuer)
             if (parentCheckClosed) {
-              const adisyonIssueDate = new Date().toISOString().slice(0, 10);
-              const adisyonIssueTime = new Date().toISOString().slice(11, 19);
-              const adisyonNo = `ADS${adisyonIssueDate.replace(/-/g, '')}${candidateChk.checkId.replace(/[^A-Za-z0-9]/g, '').slice(-6).padStart(6, '0')}`;
-              const vknLookupRes = await client.query<{ vkn_tax_number: string; legal_title: string }>(
-                `SELECT vkn_tax_number, legal_title
-                   FROM public.legal_entity_vkn
-                  WHERE vkn_id = $1::uuid AND tenant_id = $2::uuid
-                  LIMIT 1`,
-                [baseline.vknUuid, baseline.tenantUuid],
-              );
-              const supplierVkn = vknLookupRes.rows[0]?.vkn_tax_number?.trim();
-              if (!supplierVkn) {
-                throw new Error(
-                  `MISSING_SELLER_VKN: Cannot emit GİB e-Adisyon for check ${candidateChk.checkId} without a persisted legal_entity_vkn row.`,
-                );
-              }
-              const supplierTitle = vknLookupRes.rows[0]?.legal_title?.trim() || 'Panoptesh Resort F&B Outlet';
-              const adisyonDoc = buildGibEAdisyonUblXml({
-                adisyonNumber: adisyonNo,
-                ettnUuid: adisyonEttn,
-                issueDateIso: adisyonIssueDate,
-                issueTimeIso: adisyonIssueTime,
-                supplierVkn,
-                supplierTitle,
-                tableCode: candidateChk.tableCode,
-                checkId: candidateChk.checkId,
-                requireSignature: Boolean(
-                  process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM']?.trim() ||
-                    process.env['PANOPTESH_MALI_MUHUR_PKCS11_LIB']?.trim(),
-                ),
-                lines: (candidateItems ?? []).length > 0
-                  ? (candidateItems ?? []).map((it, idx) => {
+              const eAdisyonLines =
+                (candidateItems ?? []).length > 0
+                  ? (candidateItems ?? []).map((it) => {
                       const lineGrossDec = parseCleanMoneyAmount(it.grossTry, '0.00').amount;
                       const split =
                         it.netTry !== undefined && it.kdvTry !== undefined
                           ? { net: new Decimal(it.netTry), kdv: new Decimal(it.kdvTry) }
                           : computeNetAndKdvFromGross(lineGrossDec, it.kdvPercent);
                       return {
-                        lineId: String(idx + 1),
                         itemName: it.name,
                         quantity: it.quantity,
                         unitPriceTry: it.unitPriceTry,
@@ -4576,7 +4543,6 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                           ? Number(kdvDec.div(netDec).times(100).toFixed(0))
                           : 0;
                         return {
-                          lineId: '1',
                           itemName: `POS Check ${candidateChk.checkId}`,
                           quantity: 1,
                           unitPriceTry: netDec.toFixed(2),
@@ -4585,30 +4551,23 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                           kdvAmountTry: kdvDec.toFixed(2),
                         };
                       })(),
-                    ],
-              });
-              const adisyonXml = adisyonDoc.xml;
+                    ];
               await client.query(
                 `INSERT INTO public.integration_transactional_outbox (
                    outbox_id, tenant_id, seller_vkn_id, target_system,
                    idempotency_key, payload_jsonb, delivery_status
-                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, 'GIB_EADISYON', $4, $5::jsonb, 'PENDING')
+                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, 'LOGO_EADISYON', $4, $5::jsonb, 'PENDING')
                  ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
                 [
-                  adisyonEttn,
+                  crypto.randomUUID(),
                   baseline.tenantUuid,
                   baseline.vknUuid,
-                  `gib_eadisyon:${candidateChk.checkId}`,
+                  `LOGO_ADS:${candidateChk.checkId}`,
                   JSON.stringify({
-                    ettnUuid: adisyonEttn,
-                    adisyonNumber: adisyonNo,
-                    posCheckId: posCheckUuid,
                     checkId: candidateChk.checkId,
-                    tableCode: candidateChk.tableCode,
-                    totalNetTry: adisyonDoc.totalNetTry,
-                    totalKdvTry: adisyonDoc.totalKdvTry,
-                    totalGrossTry: adisyonDoc.totalGrossTry,
-                    ublTrXml: adisyonXml,
+                    businessDate,
+                    tableNumber: candidateChk.tableCode || null,
+                    lines: eAdisyonLines,
                   }),
                 ],
               );
@@ -4828,7 +4787,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         if (parentCheckClosed && pgDriver) {
           await new ExternalIntegrationHubRepository(pgDriver).dispatchCriticalStatutoryOutboxIfConfigured(
             tenantId,
-            { targetSystems: ['GIB_EADISYON', 'GIB_EARSIV', 'GIB_EFATURA'] },
+            { targetSystems: ['LOGO_EADISYON'] },
           );
         }
         if (options?.pgAdapter && pgWriteThrough) {

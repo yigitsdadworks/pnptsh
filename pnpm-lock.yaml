@@ -425,6 +425,9 @@ importers:
 
   packages/db:
     dependencies:
+      '@panoptesh/connector-logo-rest':
+        specifier: workspace:*
+        version: link:../connector-logo-rest
       '@panoptesh/contracts':
         specifier: workspace:*
         version: link:../contracts

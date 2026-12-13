@@ -7,7 +7,9 @@
       "@panoptesh/kernel": ["../kernel/dist/index.d.ts"],
       "@panoptesh/kernel/*": ["../kernel/dist/*"],
       "@panoptesh/contracts": ["../contracts/dist/index.d.ts"],
-      "@panoptesh/contracts/*": ["../contracts/dist/*"]
+      "@panoptesh/contracts/*": ["../contracts/dist/*"],
+      "@panoptesh/connector-logo-rest": ["../connector-logo-rest/dist/index.d.ts"],
+      "@panoptesh/connector-logo-rest/*": ["../connector-logo-rest/dist/*"]
     }
   },
   "include": ["src/**/*"],

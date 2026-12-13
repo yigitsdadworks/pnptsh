@@ -1,3 +1,6 @@
+/**
+ * NOT USED IN PRODUCTION since Wave-7 Sprint 02 (owner decision D7: Logo ERP is the sole issuer of legal documents). Known defects, unfixed: C14N entity handling (N2a), missing XAdES IssuerSerial (N2b), missing cbc:CopyIndicator (N2c), GİB 1200 treated as final (P2-1). Do not wire back into a production path without fixing all four. KBS helpers in this package remain in use.
+ */
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { Decimal, Money } from '@panoptesh/kernel';

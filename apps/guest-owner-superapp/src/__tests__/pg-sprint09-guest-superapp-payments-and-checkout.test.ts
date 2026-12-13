@@ -443,11 +443,12 @@ describe('Sprint 09 — Guest SuperApp Express Checkout, Payment Intents, Mobile
 
       const outbox = await tx.query<{ target_system: string; delivery_status: string }>(
         `SELECT target_system, delivery_status FROM public.integration_transactional_outbox
-          WHERE tenant_id = $1::uuid AND (payload_jsonb->>'reservationId') = $2`,
-        [tenantUuid, res201Id],
+          WHERE tenant_id = $1::uuid
+            AND ((payload_jsonb->>'reservationId') = $2 OR outbox_id = $3::uuid)`,
+        [tenantUuid, res201Id, coJson.gibOutboxId],
       );
       const targets = outbox.rows.map((o) => `${o.target_system}:${o.delivery_status}`);
-      expect(targets).toContain('GIB_UBL_TR:PENDING');
+      expect(targets).toContain('LOGO_SALES_INVOICE:PENDING');
       expect(targets).toContain('KBS_CIKIS:PENDING');
     });
   });

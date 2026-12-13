@@ -546,24 +546,27 @@ describe('Sprint 10 — Full Zero-Mock PostgreSQL 17.11 Day-1 Shift E2E Certific
     });
 
     // 4a. Transport Gate: No endpoint & sandboxMode=false -> PENDING_EXTERNAL_TRANSPORT (NEVER ACK_CONFIRMED)
+    //     Retired GIB_EARSIV goes directly to DEAD_LETTER (GIB_DIRECT_ISSUANCE_RETIRED) per D7.
     const noTransportRes = await outboxWorker.runBatch(tenantId, { sandboxMode: false });
     expect(noTransportRes.processed).toBeGreaterThanOrEqual(4);
     expect(noTransportRes.ackConfirmed).toBe(0);
-    expect(noTransportRes.pendingExternalTransport).toBe(noTransportRes.processed);
+    expect(noTransportRes.deadLetter).toBe(1);
+    expect(noTransportRes.pendingExternalTransport).toBe(noTransportRes.processed - 1);
 
-    // Verify generated UBL-TR XML and KBS 1774 XML were persisted cleanly
+    // Verify GIB_EARSIV retired to DEAD_LETTER and KBS 1774 XML was persisted cleanly
     const stagedItems = await hubRepo.listOutboxItems(tenantId, { limit: 10 });
     const gibRow = stagedItems.find((r) => r.outbox_id === gibOutboxId);
     const kbsRow = stagedItems.find((r) => r.outbox_id === kbsOutboxId);
-    expect(gibRow?.generated_payload_text).toContain('<cbc:CustomizationID>TR1.2</cbc:CustomizationID>');
+    expect(gibRow?.delivery_status).toBe('DEAD_LETTER');
+    expect(gibRow?.last_error_detail).toBe('GIB_DIRECT_ISSUANCE_RETIRED');
     expect(kbsRow?.generated_payload_text).toContain('<soap12:Envelope');
     expect(kbsRow?.generated_payload_text).toContain('<KbsKonaklamaBildirim kanun="1774"');
 
-    // 4b. Explicit Sandbox Gate: Requeue GIB row & run with sandboxMode=true -> SANDBOX_DISPATCHED
-    await hubRepo.requeueOutboxItem(tenantId, gibOutboxId);
+    // 4b. Explicit Sandbox Gate: Requeue KALE_REVOKE row & run with sandboxMode=true -> SANDBOX_DISPATCHED
+    await hubRepo.requeueOutboxItem(tenantId, kaleOutboxId);
     const sandboxRes = await outboxWorker.runBatch(tenantId, {
       sandboxMode: true,
-      targetSystems: ['GIB_EARSIV'],
+      targetSystems: ['KALE_REVOKE'],
     });
     expect(sandboxRes.sandboxDispatched).toBe(1);
     expect(sandboxRes.ackConfirmed).toBe(0);

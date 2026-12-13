@@ -23,6 +23,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@panoptesh/connector-logo-rest": "workspace:*",
     "@panoptesh/contracts": "workspace:*",
     "@panoptesh/kernel": "workspace:*",
     "decimal.js": "^10.5.0",

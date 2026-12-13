@@ -465,9 +465,9 @@ describe('Wave-2 Sprint 03 — SuperApp EFT Fraud Closure, Multi-Window Checkout
       expect(inv.rows[0]?.document_type).toBe('E_ARSIV_INVOICE');
 
       const outbox = await tx.query<{ inv_id: string }>(
-        `SELECT payload_jsonb->>'e_document_invoice_id' AS inv_id
+        `SELECT payload_jsonb->>'invoiceId' AS inv_id
            FROM public.integration_transactional_outbox
-          WHERE outbox_id = $1::uuid AND target_system = 'GIB_UBL_TR'`,
+          WHERE outbox_id = $1::uuid AND target_system = 'LOGO_SALES_INVOICE'`,
         [coJson.gibOutboxId],
       );
       expect(outbox.rows[0]?.inv_id).toBe(coJson.eDocumentInvoiceId);

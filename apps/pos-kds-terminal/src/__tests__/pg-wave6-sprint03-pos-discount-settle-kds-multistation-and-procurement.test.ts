@@ -490,19 +490,25 @@ describe('Wave-6 Sprint 03 — POS Discount Settle/Split, KDS Multi-Station, Sec
     expect(folioSum.kdv10_sum).toBe('43.64');
     expect(folioSum.kdv20_sum).toBe('53.33');
 
-    // Verify GİB e-Adisyon XML in integration_transactional_outbox reflects exact 800.00 TRY
+    // Verify LOGO_EADISYON payload in integration_transactional_outbox reflects exact 800.00 TRY (D7)
     const eAdisyonOutbox = await driver.withTenantTransaction(tenantUuid, async (client) => {
-      const r = await client.query<{ payload_jsonb: Record<string, unknown> }>(
-        `SELECT payload_jsonb FROM public.integration_transactional_outbox
+      const r = await client.query<{ target_system: string; payload_jsonb: Record<string, unknown> }>(
+        `SELECT target_system, payload_jsonb FROM public.integration_transactional_outbox
           WHERE tenant_id = $1::uuid AND idempotency_key = $2`,
-        [tenantUuid, `gib_eadisyon:${chkFolioId}`],
+        [tenantUuid, `LOGO_ADS:${chkFolioId}`],
       );
-      return r.rows[0]?.payload_jsonb ?? {};
+      return r.rows[0];
     });
-    expect(eAdisyonOutbox['totalGrossTry']).toBe('800.00');
-    expect(eAdisyonOutbox['totalNetTry']).toBe('703.03');
-    expect(eAdisyonOutbox['totalKdvTry']).toBe('96.97');
-    expect(String(eAdisyonOutbox['ublTrXml'] ?? '')).toContain('<cbc:PayableAmount currencyID="TRY">800.00</cbc:PayableAmount>');
+    expect(eAdisyonOutbox?.target_system).toBe('LOGO_EADISYON');
+    const eAdisyonLines = (eAdisyonOutbox?.payload_jsonb?.['lines'] ?? []) as Array<{
+      netAmountTry: string;
+      kdvAmountTry: string;
+    }>;
+    const sumNet = eAdisyonLines.reduce((acc, l) => acc + Number(l.netAmountTry), 0);
+    const sumKdv = eAdisyonLines.reduce((acc, l) => acc + Number(l.kdvAmountTry), 0);
+    expect(sumNet.toFixed(2)).toBe('703.03');
+    expect(sumKdv.toFixed(2)).toBe('96.97');
+    expect((sumNet + sumKdv).toFixed(2)).toBe('800.00');
 
     // 2. Second 20% discounted 1,000 TRY check settled via OKC GMP-3 Fiscal Card over live TCP loopback!
     capturedTlvFrames = [];

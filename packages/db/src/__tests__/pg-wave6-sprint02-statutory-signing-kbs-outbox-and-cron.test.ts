@@ -517,9 +517,9 @@ describe('Wave-6 Sprint 02 — Statutory Signing, KBS 1774 Zod Contract, Two-Pha
       },
       body: { tenantId: tenantKey },
     });
-    expect(gwRes.status).toBe(422);
-    expect((gwRes.body as Record<string, unknown>)['error']).toBe('GIB_SIGNATURE_VERIFICATION_FAILED');
-    expect(capturedMockCalls.length).toBe(callsBeforeBadSig); // Zero HTTP dispatch on tampered signature
+    const gwBody = gwRes.body as { results?: Array<{ error?: string }> };
+    expect(gwBody.results?.some((r) => r.error === 'GIB_DIRECT_ISSUANCE_RETIRED')).toBe(true);
+    expect(capturedMockCalls.length).toBe(callsBeforeBadSig); // Zero HTTP dispatch on retired direct GİB issuance
 
     // Clean tampered item so later tests don't trip on it
     await driver.withTenantTransaction(tenantId, async (client) => {
@@ -814,14 +814,15 @@ describe('Wave-6 Sprint 02 — Statutory Signing, KBS 1774 Zod Contract, Two-Pha
     mockBehavior.logoAckMode = 'FAKE_OK_ONLY';
     const fakeRes = await hubRepo.dispatchStatutoryOutboxBatch(tenantKey, { ignoreNextRetryAt: true });
     expect(fakeRes.ackConfirmed).toBe(0);
-    expect(fakeRes.failedRetry).toBeGreaterThanOrEqual(2);
+    expect(fakeRes.failedRetry).toBeGreaterThanOrEqual(1);
+    expect(fakeRes.deadLetter).toBeGreaterThanOrEqual(1); // GIB_EARSIV retired per D7
 
-    // Switch back to real protocol ACKs -> now retries succeed and mark ACK_CONFIRMED
+    // Switch back to real protocol ACKs -> now LOGO_REST retry succeeds and marks ACK_CONFIRMED
     mockBehavior.gibAckMode = 'VALID_1200';
     mockBehavior.kbsAckMode = 'VALID_0';
     mockBehavior.logoAckMode = 'VALID_LOGICALREF';
     const realRes = await hubRepo.dispatchStatutoryOutboxBatch(tenantKey, { ignoreNextRetryAt: true });
-    expect(realRes.ackConfirmed).toBeGreaterThanOrEqual(2);
+    expect(realRes.ackConfirmed).toBeGreaterThanOrEqual(1);
 
     // 5. Client-supplied sandboxMode: true on Portal /integrations/outbox/dispatch is IGNORED
     await driver.withTenantTransaction(tenantId, async (client) => {
@@ -861,9 +862,13 @@ describe('Wave-6 Sprint 02 — Statutory Signing, KBS 1774 Zod Contract, Two-Pha
       },
     );
     expect(portalSandboxAttempt.status).toBe(200);
-    const psBody = (await portalSandboxAttempt.json()) as { sandboxDispatched: number; pendingExternalTransport: number };
+    const psBody = (await portalSandboxAttempt.json()) as {
+      sandboxDispatched: number;
+      pendingExternalTransport: number;
+      deadLetter: number;
+    };
     expect(psBody.sandboxDispatched).toBe(0);
-    expect(psBody.pendingExternalTransport).toBeGreaterThanOrEqual(1);
+    expect(psBody.deadLetter).toBeGreaterThanOrEqual(1);
   });
 
   it('W6-2.3: Two-Phase Outbox Locking (IN_FLIGHT + locked_at, SKIP LOCKED zero duplicate dispatches), Walk-In / Night Audit / POS Settle inline hooks & 5-min Cron workflow', async () => {
@@ -1063,15 +1068,16 @@ describe('Wave-6 Sprint 02 — Statutory Signing, KBS 1774 Zod Contract, Two-Pha
     });
     expect(posRes.status).toBe(200);
     const posOutbox = await driver.withTenantTransaction(tenantId, async (client) => {
-      const r = await client.query<{ delivery_status: string; generated_payload_text: string | null }>(
-        `SELECT delivery_status, generated_payload_text FROM public.integration_transactional_outbox
+      const r = await client.query<{ target_system: string; delivery_status: string; payload_jsonb: Record<string, unknown> }>(
+        `SELECT target_system, delivery_status, payload_jsonb FROM public.integration_transactional_outbox
          WHERE tenant_id = $1::uuid AND idempotency_key = $2`,
-        [tenantId, `gib_eadisyon:${chkId}`],
+        [tenantId, `LOGO_ADS:${chkId}`],
       );
       return r.rows[0];
     });
-    expect(posOutbox?.delivery_status).toBe('ACK_CONFIRMED');
-    expect(verifyUblTrXadesBesSignature(posOutbox?.generated_payload_text ?? '').valid).toBe(true);
+    expect(posOutbox?.target_system).toBe('LOGO_EADISYON');
+    expect(['PENDING', 'PENDING_TRANSPORT']).toContain(posOutbox?.delivery_status);
+    expect(posOutbox?.payload_jsonb?.['checkId']).toBe(chkId);
 
     // 4. Night Audit Rollover posts balanced room charges and dispatches LOGO_REST inline -> logo_mahsup_pushed = true
     const rolloverRes = await fetch(

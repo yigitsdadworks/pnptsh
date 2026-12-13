@@ -181,24 +181,16 @@ import {
 } from './persistence/canonical-repository-registry.js';
 import {
   HttpKbsSoapTransmitter,
-  HttpGibSpecialIntegratorClient,
   HttpUetdsAndIysClient,
   KamuSmTsaClient,
   KbsIncompleteIdentityError,
   submitDualKbsNotification,
-  buildFinalCheckoutInvoice,
-  lookupGibTaxpayerInPostgresOrLive,
   parseAndValidateKbsOutboxPayload,
-  resolveGibIntegratorProfileFromCredential,
-  verifyUblTrXadesBesSignature,
   buildUetdsShuttleManifest,
   buildAndSignLaw5651HotspotLog,
   verifyRfc3161TimestampTokenDer,
   buildGibEAdisyonUblXml,
   buildGibEIrsaliyeDespatchAdviceXml,
-  type PriorOkcReceiptReference,
-  type FinalCheckoutInvoiceLineItemInput,
-  type HealthTourismDocuments,
 } from '@panoptesh/connector-tr-statutory';
 import {
   HttpLogoRestApiClient,
@@ -7679,29 +7671,6 @@ export class EdgeHttpRpcGateway {
           operatorPassword: process.env['PANOPTESH_KBS_OPERATOR_PASSWORD']!.trim(),
           fetchImpl: globalThis.fetch,
         });
-        const gibCredMeta = await this.poolDriver.withTenantTransaction(tenantUuid, async (pgClient) => {
-          const credQ = await pgClient.query<{
-            provider_name: string;
-            metadata_jsonb: Record<string, unknown> | null;
-          }>(
-            `SELECT provider_name, COALESCE(metadata_jsonb, '{}'::jsonb) AS metadata_jsonb
-             FROM public.system_integration_credential
-             WHERE tenant_id = $1::uuid AND integration_code IN ('GIB', 'GIB_EFATURA', 'GIB_EARSIV')
-             ORDER BY updated_at DESC LIMIT 1`,
-            [tenantUuid],
-          );
-          return credQ.rows[0] ?? null;
-        });
-        const gibProfile = resolveGibIntegratorProfileFromCredential(
-          process.env['PANOPTESH_GIB_INTEGRATOR_PROFILE']?.trim() || gibCredMeta?.provider_name,
-          gibCredMeta?.metadata_jsonb,
-        );
-        const gibClient = new HttpGibSpecialIntegratorClient({
-          integratorBaseUrl: process.env['PANOPTESH_GIB_INTEGRATOR_URL']!.trim(),
-          integratorProfile: gibProfile,
-          bearerToken: process.env['PANOPTESH_GIB_BEARER_TOKEN']!.trim(),
-          fetchImpl: globalThis.fetch,
-        });
         const logoClient = new HttpLogoRestApiClient({
           baseUrl: process.env['PANOPTESH_LOGO_REST_BASE_URL']!.trim(),
           username: process.env['PANOPTESH_LOGO_USERNAME']!.trim(),
@@ -7725,107 +7694,10 @@ export class EdgeHttpRpcGateway {
         });
 
         const results: Array<Record<string, unknown>> = [];
-        let overallXadesValid = true;
+        const overallXadesValid = true;
         let hasKdvk13lIncomplete = false;
         let hasKbsIncompleteIdentity = false;
         let hasGibSignatureFailure = false;
-
-        const verifyKdvk13lFromPostgres = async (
-          item: Record<string, unknown>,
-        ): Promise<HealthTourismDocuments> => {
-          const rawDossierId =
-            typeof item['dossierId'] === 'string' && item['dossierId'].trim().length > 0
-              ? item['dossierId'].trim()
-              : undefined;
-          const rawWindowId =
-            typeof item['folioWindowId'] === 'string' && item['folioWindowId'].trim().length > 0
-              ? item['folioWindowId'].trim()
-              : undefined;
-          const isUuid = (v: string | undefined): v is string =>
-            Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));
-          const dossierUuidParam = isUuid(rawDossierId)
-            ? rawDossierId
-            : rawDossierId
-              ? toDeterministicUuid(`ftr:${tenantUuid}`, rawDossierId)
-              : null;
-          const windowUuidParam = isUuid(rawWindowId) ? rawWindowId : null;
-
-          const rowRes = await this.poolDriver.withTenantTransaction(tenantUuid, async (pgClient) =>
-            pgClient.query<{
-              dossier_id: string;
-              folio_window_id: string;
-              citizenship_country: string;
-              holds_tr_ykn_residence: boolean;
-              days_in_tr_last_365d: number;
-              passport_no: string;
-              foreign_home_address: string;
-              entry_stamp_scan_uri: string | null;
-              licensed_clinic_premise: boolean;
-              service_class: string;
-              gib_exemption_code: string;
-              physician_approved_by: string | null;
-              auditor_approved_by: string | null;
-            }>(
-              `SELECT dossier_id::text, folio_window_id::text, citizenship_country,
-                      holds_tr_ykn_residence, days_in_tr_last_365d, passport_no,
-                      foreign_home_address, entry_stamp_scan_uri, licensed_clinic_premise,
-                      service_class, gib_exemption_code,
-                      physician_approved_by::text, auditor_approved_by::text
-               FROM public.health_tourism_exemption_dossier
-               WHERE tenant_id = $1::uuid
-                 AND ($2::uuid IS NULL OR dossier_id = $2::uuid)
-                 AND ($3::uuid IS NULL OR folio_window_id = $3::uuid)
-               ORDER BY dossier_id ASC
-               LIMIT 1`,
-              [tenantUuid, dossierUuidParam, windowUuidParam],
-            ),
-          );
-
-          const dossier = rowRes.rows[0];
-          if (!dossier) {
-            throw new Error(
-              'KDVK_13L_INCOMPLETE_8_DOCS: No verified record found in public.health_tourism_exemption_dossier for Code 325 claim.',
-            );
-          }
-
-          const hasFxProofInItem =
-            typeof item['fxBankReceiptDabRef'] === 'string' &&
-            item['fxBankReceiptDabRef'].trim().length > 0 &&
-            typeof item['crossBorderPaymentRef'] === 'string' &&
-            item['crossBorderPaymentRef'].trim().length > 0;
-
-          const docs: HealthTourismDocuments = {
-            health_tourism_authorization_cert: dossier.licensed_clinic_premise === true,
-            passport_copy:
-              Boolean(dossier.passport_no && dossier.passport_no.trim().length >= 6) &&
-              dossier.citizenship_country.trim().toUpperCase() !== 'TR' &&
-              dossier.holds_tr_ykn_residence === false &&
-              Number(dossier.days_in_tr_last_365d) < 183 &&
-              Boolean(dossier.foreign_home_address && dossier.foreign_home_address.trim().length > 0),
-            inbound_flight_ticket_or_boarding_pass: Boolean(
-              dossier.entry_stamp_scan_uri && dossier.entry_stamp_scan_uri.trim().length > 0,
-            ),
-            treatment_summary_epicrisis: Boolean(
-              dossier.service_class && dossier.service_class.trim().length > 0,
-            ),
-            licensed_physician_signature: Boolean(dossier.physician_approved_by),
-            fx_bank_receipt_dab: Boolean(dossier.auditor_approved_by) && hasFxProofInItem,
-            cross_border_payment_proof: Boolean(dossier.auditor_approved_by) && hasFxProofInItem,
-            service_breakdown_detail:
-              dossier.gib_exemption_code.trim() === '325' && Boolean(dossier.auditor_approved_by),
-          };
-
-          const allVerified = Object.values(docs).every(Boolean);
-          if (!allVerified) {
-            throw new Error(
-              `KDVK_13L_INCOMPLETE_8_DOCS: Dossier ${dossier.dossier_id} failed 8-document verification (${Object.entries(docs)
-                .filter(([, ok]) => !ok)
-                .map(([k]) => k)
-                .join(', ')}).`,
-            );
-          }
-          return docs;
-        };
 
         const batchResult = await this.outboxWorker.processBatchAsync(
           async (env: OutboxEnvelope) => {
@@ -8181,6 +8053,16 @@ export class EdgeHttpRpcGateway {
                 rawType.includes('EIRSALIYE')
               ) {
                 const isIrsaliye = rawChannel.includes('IRSALIYE') || rawType.includes('IRSALIYE');
+                if (!isIrsaliye) {
+                  // W7-02.4 Step 8 (D7): Direct GİB e-Adisyon issuance is retired; Logo ERP is sole issuer.
+                  results.push({
+                    id: itemId,
+                    channel: 'GIB_EADISYON',
+                    status: 'FAILED_ATTEMPT',
+                    error: 'GIB_DIRECT_ISSUANCE_RETIRED',
+                  });
+                  return { ok: false, error: 'GIB_DIRECT_ISSUANCE_RETIRED' };
+                }
                 let docXml =
                   typeof item['ublTrXml'] === 'string' && item['ublTrXml'].trim().length > 0
                     ? item['ublTrXml']
@@ -8188,55 +8070,34 @@ export class EdgeHttpRpcGateway {
                 if (!docXml) {
                   const supplierVkn = typeof item['supplierVkn'] === 'string' ? item['supplierVkn'].trim() : '';
                   const supplierTitle = typeof item['supplierTitle'] === 'string' ? item['supplierTitle'].trim() : '';
-                  if (isIrsaliye) {
-                    const customerVkn = typeof item['customerVkn'] === 'string' ? item['customerVkn'].trim() : '';
-                    const customerTitle = typeof item['customerTitle'] === 'string' ? item['customerTitle'].trim() : '';
-                    const vehiclePlate = typeof item['vehiclePlate'] === 'string' ? item['vehiclePlate'].trim() : '';
-                    const driverFullName = typeof item['driverFullName'] === 'string' ? item['driverFullName'].trim() : '';
-                    const driverTckn = typeof item['driverTckn'] === 'string' ? item['driverTckn'].trim() : '';
-                    const rawLines = Array.isArray(item['lines']) ? (item['lines'] as never[]) : [];
-                    if (!supplierVkn || !customerVkn || !vehiclePlate || !driverTckn || rawLines.length === 0) {
-                      throw new Error(
-                        'MISSING_STATUTORY_PAYLOAD: GIB_EIRSALIYE outbox item requires ublTrXml or supplierVkn, customerVkn, vehiclePlate, driverTckn, and non-empty lines.',
-                      );
-                    }
-                    docXml = buildGibEIrsaliyeDespatchAdviceXml({
-                      despatchId: String(item['despatchId'] ?? `IRS-${itemId.slice(0, 8)}`),
-                      issueDateIso: itemDateObj.toISOString().slice(0, 10),
-                      supplierVkn,
-                      supplierTitle: supplierTitle || 'Panoptesh Resort WMS',
-                      customerVkn,
-                      customerTitle: customerTitle || 'Receiving Party',
-                      vehiclePlate,
-                      driverFullName: driverFullName || 'Assigned Driver',
-                      driverTckn,
-                      lines: rawLines,
-                    }).xml;
-                  } else {
-                    const tableCode = typeof item['tableCode'] === 'string' ? item['tableCode'].trim() : '';
-                    const checkId = typeof item['checkId'] === 'string' ? item['checkId'].trim() : '';
-                    const rawLines = Array.isArray(item['lines']) ? (item['lines'] as never[]) : [];
-                    if (!supplierVkn || !tableCode || !checkId || rawLines.length === 0) {
-                      throw new Error(
-                        'MISSING_STATUTORY_PAYLOAD: GIB_EADISYON outbox item requires ublTrXml or supplierVkn, tableCode, checkId, and non-empty lines.',
-                      );
-                    }
-                    docXml = buildGibEAdisyonUblXml({
-                      adisyonNumber: String(item['adisyonNumber'] ?? `ADS-${itemId.slice(0, 8)}`),
-                      issueDateIso: itemDateObj.toISOString().slice(0, 10),
-                      issueTimeIso: itemDateObj.toISOString().slice(11, 19),
-                      supplierVkn,
-                      supplierTitle: supplierTitle || 'Panoptesh Resort F&B',
-                      tableCode,
-                      checkId,
-                      lines: rawLines,
-                    }).xml;
+                  const customerVkn = typeof item['customerVkn'] === 'string' ? item['customerVkn'].trim() : '';
+                  const customerTitle = typeof item['customerTitle'] === 'string' ? item['customerTitle'].trim() : '';
+                  const vehiclePlate = typeof item['vehiclePlate'] === 'string' ? item['vehiclePlate'].trim() : '';
+                  const driverFullName = typeof item['driverFullName'] === 'string' ? item['driverFullName'].trim() : '';
+                  const driverTckn = typeof item['driverTckn'] === 'string' ? item['driverTckn'].trim() : '';
+                  const rawLines = Array.isArray(item['lines']) ? (item['lines'] as never[]) : [];
+                  if (!supplierVkn || !customerVkn || !vehiclePlate || !driverTckn || rawLines.length === 0) {
+                    throw new Error(
+                      'MISSING_STATUTORY_PAYLOAD: GIB_EIRSALIYE outbox item requires ublTrXml or supplierVkn, customerVkn, vehiclePlate, driverTckn, and non-empty lines.',
+                    );
                   }
+                  docXml = buildGibEIrsaliyeDespatchAdviceXml({
+                    despatchId: String(item['despatchId'] ?? `IRS-${itemId.slice(0, 8)}`),
+                    issueDateIso: itemDateObj.toISOString().slice(0, 10),
+                    supplierVkn,
+                    supplierTitle: supplierTitle || 'Panoptesh Resort WMS',
+                    customerVkn,
+                    customerTitle: customerTitle || 'Receiving Party',
+                    vehiclePlate,
+                    driverFullName: driverFullName || 'Assigned Driver',
+                    driverTckn,
+                    lines: rawLines,
+                  }).xml;
                 }
                 const gibEndpoint = process.env['PANOPTESH_GIB_INTEGRATOR_URL']?.trim();
                 if (!gibEndpoint) {
                   throw new Error(
-                    `GIB_INTEGRATOR_URL_NOT_CONFIGURED: Cannot dispatch ${isIrsaliye ? 'GIB_EIRSALIYE' : 'GIB_EADISYON'} without PANOPTESH_GIB_INTEGRATOR_URL.`,
+                    'GIB_INTEGRATOR_URL_NOT_CONFIGURED: Cannot dispatch GIB_EIRSALIYE without PANOPTESH_GIB_INTEGRATOR_URL.',
                   );
                 }
                 const wireRes = await fetch(gibEndpoint, {
@@ -8245,11 +8106,11 @@ export class EdgeHttpRpcGateway {
                   body: docXml,
                 });
                 if (!wireRes.ok) {
-                  throw new Error(`GİB ${isIrsaliye ? 'e-İrsaliye' : 'e-Adisyon'} HTTP ${wireRes.status}`);
+                  throw new Error(`GİB e-İrsaliye HTTP ${wireRes.status}`);
                 }
                 results.push({
                   id: itemId,
-                  channel: isIrsaliye ? 'GIB_EIRSALIYE' : 'GIB_EADISYON',
+                  channel: 'GIB_EIRSALIYE',
                   connector: 'HttpGibSpecialIntegratorClient',
                   status: 'PUBLISHED',
                   deliveryStatus: 'PUBLISHED',
@@ -8258,185 +8119,14 @@ export class EdgeHttpRpcGateway {
                 });
                 return { ok: true };
               } else {
-                const prebuiltXml =
-                  typeof item['ublTrXml'] === 'string' && item['ublTrXml'].trim().length > 0
-                    ? item['ublTrXml']
-                    : typeof item['xmlPayload'] === 'string' && item['xmlPayload'].trim().length > 0
-                      ? item['xmlPayload']
-                      : '';
-
-                let ublXmlToDispatch: string;
-                let ettnToDispatch: string;
-                let docProfileToDispatch: 'TEMELFATURA' | 'TICARIFATURA' | 'EARSIVFATURA';
-                let sellerVkn =
-                  typeof item['sellerVkn'] === 'string' ? item['sellerVkn'].trim() : '';
-                const guestVkn =
-                  typeof item['guestVknOrTckn'] === 'string' && item['guestVknOrTckn'].trim()
-                    ? item['guestVknOrTckn'].trim()
-                    : sellerVkn;
-
-                if (prebuiltXml) {
-                  ublXmlToDispatch = prebuiltXml;
-                  ettnToDispatch = String(item['ettn'] ?? item['gibEttnUuid'] ?? itemId);
-                  docProfileToDispatch =
-                    item['documentProfile'] === 'TICARIFATURA'
-                      ? 'TICARIFATURA'
-                      : item['documentProfile'] === 'TEMELFATURA'
-                        ? 'TEMELFATURA'
-                        : 'EARSIVFATURA';
-                } else {
-                  const dynamicAmountStr =
-                    typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
-                      ? item['amountTry'].trim()
-                      : typeof item['amountTry'] === 'number'
-                        ? item['amountTry'].toFixed(2)
-                        : '';
-                  if (!sellerVkn || !guestVkn || !dynamicAmountStr) {
-                    throw new Error(
-                      'OUTBOX_GIB_INVOICE_INCOMPLETE: GIB_EFATURA payload requires sellerVkn, guestVknOrTckn, and amountTry.',
-                    );
-                  }
-
-                  const isCode325Requested = item['isCode325Exempt'] === true;
-                  const { legalEntityMeta, resolvedKvRateDecimal } = await this.poolDriver.withTenantTransaction(
-                    tenantUuid,
-                    async (pgClient) => {
-                      const q = await pgClient.query<{ legal_title: string; tax_office_name: string | null }>(
-                        `SELECT legal_title, tax_office_name FROM public.legal_entity_vkn
-                         WHERE tenant_id = $1::uuid AND vkn_tax_number = $2 LIMIT 1`,
-                        [tenantUuid, sellerVkn],
-                      );
-                      const kvRateDec = isCode325Requested
-                        ? new Decimal('0')
-                        : new Decimal(
-                            (
-                              await resolveStatutoryTaxRatesTx(
-                                pgClient,
-                                tenantUuid,
-                                itemDateObj.toISOString().slice(0, 10),
-                                true,
-                              )
-                            ).konaklamaPct,
-                          ).dividedBy(100);
-                      return {
-                        legalEntityMeta: q.rows[0] ?? null,
-                        resolvedKvRateDecimal: kvRateDec,
-                      };
-                    },
-                  );
-
-                  const resolvedMukellef =
-                    typeof item['documentProfile'] === 'string'
-                      ? {
-                          taxIdentifier: guestVkn,
-                          isEFaturaRegistered: item['documentProfile'] !== 'EARSIVFATURA',
-                          documentProfile:
-                            item['documentProfile'] === 'TICARIFATURA'
-                              ? ('TICARIFATURA' as const)
-                              : item['documentProfile'] === 'TEMELFATURA'
-                                ? ('TEMELFATURA' as const)
-                                : ('EARSIVFATURA' as const),
-                        }
-                      : await lookupGibTaxpayerInPostgresOrLive({
-                          driver: this.poolDriver,
-                          tenantUuid,
-                          taxIdentifier: guestVkn,
-                          integratorClient: gibClient,
-                        });
-
-                  const healthTourismDocs: HealthTourismDocuments | undefined = isCode325Requested
-                    ? await verifyKdvk13lFromPostgres(item)
-                    : undefined;
-
-                  const rawPriorReceipts = Array.isArray(item['priorOkcReceipts'])
-                    ? (item['priorOkcReceipts'] as Array<Record<string, unknown>>)
-                    : [];
-                  const priorOkcReceipts: PriorOkcReceiptReference[] = rawPriorReceipts.map((r, idx) => ({
-                    receiptNumber: String(r['receiptNumber'] ?? `OKC-${idx + 1}`),
-                    zNumber: String(r['zNumber'] ?? 'Z-001'),
-                    fiscalDate: new Date(String(r['fiscalDate'] ?? itemDateObj.toISOString())),
-                    receiptMoney: Money.from(
-                      String(r['amountTry'] ?? r['receiptMoney'] ?? '0.00'),
-                      'TRY',
-                    ),
-                    kdvMoney: Money.from(String(r['kdvTry'] ?? r['kdvMoney'] ?? '0.00'), 'TRY'),
-                    deviceSerial: String(r['deviceSerial'] ?? 'GMP3-NRV-01'),
-                  }));
-
-                  const rawInvoiceLines = Array.isArray(item['invoiceLines'])
-                    ? (item['invoiceLines'] as Array<Record<string, unknown>>)
-                    : undefined;
-                  const invoiceLines: FinalCheckoutInvoiceLineItemInput[] | undefined =
-                    rawInvoiceLines && rawInvoiceLines.length > 0
-                      ? rawInvoiceLines.map((l, idx) => ({
-                          id: String(l['id'] ?? idx + 1),
-                          name: String(l['name'] ?? 'Otel Konaklama Hizmeti'),
-                          quantity: typeof l['quantity'] === 'number' ? l['quantity'] : 1,
-                          unitCode: typeof l['unitCode'] === 'string' ? l['unitCode'] : 'DAY',
-                          netAmountMoney:
-                            l['netAmountMoney'] instanceof Money
-                              ? l['netAmountMoney']
-                              : Money.from(String(l['amountTry'] ?? dynamicAmountStr), 'TRY'),
-                        }))
-                      : undefined;
-
-                  const invoiceBuilt = buildFinalCheckoutInvoice({
-                    invoiceRef: itemId.replace(/[^A-Za-z0-9_-]/g, ''),
-                    sellerVkn,
-                    sellerPartyName: legalEntityMeta?.legal_title,
-                    sellerTaxOffice: legalEntityMeta?.tax_office_name ?? undefined,
-                    gibMukellefInfo: resolvedMukellef,
-                    guestVknOrTckn: guestVkn,
-                    invoiceDate: itemDateObj,
-                    grossAccommodationBaseMoney: Money.from(dynamicAmountStr, 'TRY'),
-                    statutoryKvRateDecimal: resolvedKvRateDecimal,
-                    statutoryKdvRateDecimal: new Decimal('0.10'),
-                    priorOkcReceipts,
-                    ...(healthTourismDocs ? { healthTourismDocs } : {}),
-                    ...(invoiceLines ? { invoiceLines } : {}),
-                  });
-                  ublXmlToDispatch = invoiceBuilt.xmlPayload;
-                  ettnToDispatch = invoiceBuilt.lockedEttnUuid;
-                  docProfileToDispatch = invoiceBuilt.documentProfile;
-                }
-
-                const xadesVerification = verifyUblTrXadesBesSignature(ublXmlToDispatch);
-                if (!xadesVerification.valid) {
-                  overallXadesValid = false;
-                  hasGibSignatureFailure = true;
-                  throw new Error(
-                    'GIB_SIGNATURE_VERIFICATION_FAILED: XMLDSig/XAdES-BES digest or RSA signature verification failed; dispatch aborted.',
-                  );
-                }
-
-                const gibRes = await gibClient.submitSignedUblDocument({
-                  ettn: ettnToDispatch,
-                  documentProfile: docProfileToDispatch,
-                  receiverVknOrTckn: guestVkn,
-                  ublXml: ublXmlToDispatch,
-                });
-
+                // W7-02.4 Step 8 (D7): Direct GİB invoice issuance is retired; Logo ERP is sole issuer.
                 results.push({
                   id: itemId,
-                  channel: 'GIB_UBL_TR',
-                  connector: 'HttpGibSpecialIntegratorClient',
-                  integratorProfile: gibRes.integratorProfile,
-                  status: 'PUBLISHED',
-                  deliveryStatus: 'PUBLISHED',
-                  invoiceDateIso: itemDateObj.toISOString(),
-                  ettn: gibRes.ettn,
-                  sellerVkn,
-                  guestVknOrTckn: guestVkn,
-                  documentProfile: docProfileToDispatch,
-                  integratorAckId: gibRes.integratorAckId,
-                  statusCode: gibRes.statusCode,
-                  wireTransmittedAtIso: nowIso,
-                  xadesSignatureValid: xadesVerification.valid,
-                  signatureAlgorithm: xadesVerification.algorithm,
-                  x509CertPresent: xadesVerification.x509CertPresent,
-                  digestVerified: xadesVerification.digestVerified,
+                  channel: rawChannel || 'GIB_UBL_TR',
+                  status: 'FAILED_ATTEMPT',
+                  error: 'GIB_DIRECT_ISSUANCE_RETIRED',
                 });
-                return { ok: true };
+                return { ok: false, error: 'GIB_DIRECT_ISSUANCE_RETIRED' };
               }
             } catch (itemErr: unknown) {
               const errMsg = itemErr instanceof Error ? itemErr.message : String(itemErr);

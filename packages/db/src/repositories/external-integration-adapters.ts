@@ -13,23 +13,24 @@ import path from 'node:path';
 import {
   buildKbsInnerXmlFromPayload,
   buildKbsSoap12EnvelopeXml,
-  buildGibIntegratorSoapEnvelope,
-  buildSharedGibEAdisyonUblXml,
-  buildSignedGibInvoiceXml,
-  type GibIntegratorProfile,
   KbsIncompleteIdentityError,
-  type MaliMuhurSigner,
   parseAndValidateKbsOutboxPayload,
-  resolveGibIntegratorProfileFromCredential,
-  resolveMaliMuhurSigner,
-  signGibEAdisyonTicketXml,
-  validateGibEnvelopeAckResponse,
   validateKbsSoapAckResponse,
   validateLogoLogicalRefAckResponse,
-  verifyUblTrXadesBesSignature,
 } from '@panoptesh/contracts';
-import { Decimal, Money, type SupportedCurrency } from '@panoptesh/kernel';
+import {
+  buildLogoEAdisyonPayload,
+  buildLogoSalesInvoicePayload,
+  HttpLogoRestApiClient,
+  normalizePanopteshDocNumber,
+  type HttpLogoRestApiClientConfig,
+  type LogoApiClient,
+  type LogoEAdisyonInput,
+  type LogoSalesInvoiceInput,
+} from '@panoptesh/connector-logo-rest';
+import { Decimal } from '@panoptesh/kernel';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
+import type { DatabaseQueryClient } from '../read-replica.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
 
 export interface MaskedIntegrationCredentialRow {
@@ -882,9 +883,9 @@ export class ExternalIntegrationHubRepository {
 
   /**
    * Resolves the real statutory XML/JSON wire payload for an `integration_transactional_outbox` row.
-   * Covers GİB UBL-TR 1.2 (signed e-Fatura / e-Arşiv / e-Adisyon), EGM/Jandarma KBS 1774 SOAP 1.2
-   * (`KbsNotificationPayloadSchema`), Logo Tiger REST balanced GL Mahsup JSON, Kale BLE/MIFARE lock
-   * commands, and GMP-3 fiscal receipts.
+   * Covers EGM/Jandarma KBS 1774 SOAP 1.2 (`KbsNotificationPayloadSchema`), Logo Tiger REST
+   * balanced GL Mahsup JSON, Kale BLE/MIFARE lock commands, and GMP-3 fiscal receipts.
+   * Direct GİB issuance is retired per Owner Decision D7 (Logo ERP is the sole legal issuer).
    */
   public buildStatutoryWirePayload(
     targetSystem: string,
@@ -899,252 +900,22 @@ export class ExternalIntegrationHubRepository {
         readonly password?: string | undefined;
         readonly facilityCode?: string | undefined;
       } | undefined;
-      readonly gibProfile?: GibIntegratorProfile | undefined;
     },
   ): {
     readonly contentType: 'application/xml' | 'application/json';
     readonly payloadText: string;
     readonly soapAction?: string | undefined;
-    readonly gibProfile?: GibIntegratorProfile | undefined;
   } {
     const sys = targetSystem.trim().toUpperCase();
 
-    if (sys.startsWith('GIB') || sys.includes('UBL') || sys.includes('EFATURA') || sys.includes('EARSIV') || sys.includes('EADISYON')) {
-      let activeSigner: MaliMuhurSigner | undefined;
-      try {
-        activeSigner = resolveMaliMuhurSigner();
-      } catch (signerErr) {
-        if (opts?.requireSignature) {
-          throw signerErr;
-        }
-      }
-
-      if (sys.includes('EADISYON') || String(payload['documentProfile'] ?? '').toUpperCase() === 'EADISYON') {
-        const rawXml =
-          typeof payload['ublTrXml'] === 'string'
-            ? payload['ublTrXml']
-            : typeof payload['xml'] === 'string'
-              ? payload['xml']
-              : '';
-        const adisyonNumber = String(
-          payload['adisyonNumber'] ??
-            `ADS${new Date().toISOString().slice(0, 10).replace(/-/g, '')}${idempotencyKey.replace(/[^A-Za-z0-9]/g, '').slice(-6).padStart(6, '0')}`,
-        );
-        let finalXml: string;
-        if (rawXml.trim().length > 0) {
-          const alreadySigned = rawXml.includes('<ds:Signature') && verifyUblTrXadesBesSignature(rawXml).valid;
-          if (alreadySigned) {
-            finalXml = rawXml;
-          } else if (activeSigner) {
-            finalXml = signGibEAdisyonTicketXml({
-              rawTicketXml: rawXml,
-              adisyonNumber,
-              signingTimeIso: new Date().toISOString(),
-              signer: activeSigner,
-            });
-          } else if (opts?.requireSignature) {
-            throw new Error('MALI_MUHUR_SIGNER_NOT_CONFIGURED: Live GİB e-Adisyon dispatch requires Mali Mühür signing key.');
-          } else {
-            finalXml = rawXml;
-          }
-        } else {
-          const supplierVkn = String(payload['sellerVkn'] ?? payload['supplierVkn'] ?? '').trim();
-          if (!supplierVkn) {
-            throw new Error('GIB_SELLER_VKN_REQUIRED: supplier/seller VKN is required for e-Adisyon XML.');
-          }
-          const issueIso = String(payload['issueDate'] ?? payload['businessDate'] ?? new Date().toISOString().slice(0, 10));
-          const built = buildSharedGibEAdisyonUblXml({
-            ettnUuid: String(payload['ettnUuid'] ?? payload['gibEttnUuid'] ?? crypto.randomUUID()),
-            adisyonNumber,
-            issueDateIso: issueIso,
-            issueTimeIso: String(payload['issueTime'] ?? '12:00:00'),
-            supplierVkn,
-            supplierTitle: String(payload['sellerTitle'] ?? payload['legalTitle'] ?? 'Hotel F&B Entity'),
-            tableCode: String(payload['tableCode'] ?? 'T1'),
-            checkId: String(payload['checkId'] ?? idempotencyKey),
-            lines: Array.isArray(payload['lines'])
-              ? (payload['lines'] as Array<Record<string, unknown>>).map((ln, idx) => ({
-                  lineId: String(ln['lineId'] ?? idx + 1),
-                  itemName: String(ln['itemName'] ?? ln['name'] ?? 'Menu Item'),
-                  quantity: Math.max(1, parseInt(String(ln['quantity'] ?? '1'), 10) || 1),
-                  unitPriceTry: String(ln['unitPriceTry'] ?? ln['unitAmountTry'] ?? '0.00'),
-                  kdvRatePct: Math.max(0, parseInt(String(ln['kdvRatePct'] ?? '10'), 10) || 0),
-                }))
-              : [],
-            signer: activeSigner,
-            requireSignature: Boolean(opts?.requireSignature),
-          });
-          finalXml = built.xml;
-        }
-
-        if (opts?.requireSignature && !verifyUblTrXadesBesSignature(finalXml).valid) {
-          throw new Error('GIB_SIGNATURE_VERIFICATION_FAILED: Signed e-Adisyon Ticket XML failed Exc-C14N XMLDSig verification.');
-        }
-
-        return { contentType: 'application/xml', payloadText: finalXml, gibProfile: opts?.gibProfile };
-      }
-
-      const prebuiltXml =
-        typeof payload['ublTrXml'] === 'string'
-          ? payload['ublTrXml']
-          : typeof payload['signedUblXml'] === 'string'
-            ? payload['signedUblXml']
-            : typeof payload['xmlPayload'] === 'string'
-              ? payload['xmlPayload']
-              : '';
-      if (prebuiltXml.trim().length > 0 && prebuiltXml.includes('<ds:Signature')) {
-        const preCheck = verifyUblTrXadesBesSignature(prebuiltXml);
-        if (!preCheck.valid) {
-          throw new Error('GIB_SIGNATURE_VERIFICATION_FAILED: Pre-built GİB UBL-TR signature failed verification.');
-        }
-        return { contentType: 'application/xml', payloadText: prebuiltXml, gibProfile: opts?.gibProfile };
-      }
-
-      const ettn = String(payload['gibEttnUuid'] ?? payload['ettn'] ?? crypto.randomUUID());
-      const docType = String(payload['documentType'] ?? (sys.includes('EARSIV') ? 'E_ARSIV' : 'E_FATURA')).toUpperCase();
-      const invNo = String(
-        payload['gibInvoiceNumber'] ??
-          payload['invoiceNumber'] ??
-          `PNT${new Date().getUTCFullYear()}${idempotencyKey.replace(/[^0-9]/g, '').padStart(9, '0').slice(-9)}`,
-      );
-      const issueDate = String(payload['businessDate'] ?? payload['issueDate'] ?? new Date().toISOString().slice(0, 10));
-      const supplierVkn = String(payload['sellerVkn'] ?? payload['supplierVkn'] ?? '').trim();
-      if (!supplierVkn) {
-        throw new Error(`GIB_SELLER_VKN_REQUIRED: Cannot build UBL-TR XML for ${idempotencyKey} without seller VKN.`);
-      }
-      const supplierTitle = String(payload['sellerTitle'] ?? payload['legalTitle'] ?? 'Hotel Operator Entity').trim();
-      const supplierTaxOffice = typeof payload['sellerTaxOffice'] === 'string' ? payload['sellerTaxOffice'] : undefined;
-      const buyerName = String(payload['buyerName'] ?? payload['guestName'] ?? 'MISAFIR').trim();
-      const buyerTaxId = String(payload['buyerTaxId'] ?? payload['tcknOrVkn'] ?? '').trim();
-      if (!buyerTaxId) {
-        throw new Error(`GIB_BUYER_TAX_ID_REQUIRED: Cannot build UBL-TR XML for ${idempotencyKey} without buyer VKN/TCKN.`);
-      }
-
-      const rawCurrency = String(payload['currencyCode'] ?? 'TRY').trim().toUpperCase();
-      const currency: SupportedCurrency =
-        rawCurrency === 'EUR' ||
-        rawCurrency === 'USD' ||
-        rawCurrency === 'GBP' ||
-        rawCurrency === 'CHF' ||
-        rawCurrency === 'AED' ||
-        rawCurrency === 'SAR' ||
-        rawCurrency === 'RUB'
-          ? rawCurrency
-          : 'TRY';
-
-      const grossDec = new Decimal(String(payload['grossAmountTry'] ?? payload['totalAmountTry'] ?? '0.00'));
-      const kdvDec = new Decimal(String(payload['kdvAmountTry'] ?? '0.00'));
-      const kvDec = new Decimal(String(payload['konaklamaTaxTry'] ?? '0.00'));
-      const computedBaseDec = payload['netAmountTry']
-        ? new Decimal(String(payload['netAmountTry']))
-        : Decimal.max(new Decimal('0'), grossDec.minus(kdvDec).minus(kvDec));
-      const priorPrepaidDec = new Decimal(String(payload['priorOkcPrepaidTry'] ?? '0.00'));
-      const netPayableDec = Decimal.max(new Decimal('0'), grossDec.minus(priorPrepaidDec));
-
-      const baseMoney = Money.from(computedBaseDec, currency);
-      const kdvMoney = Money.from(kdvDec, currency);
-      const kvMoney = Money.from(kvDec, currency);
-      const grossMoney = Money.from(
-        grossDec.gt(0) ? grossDec : computedBaseDec.plus(kdvDec).plus(kvDec),
-        currency,
-      );
-      const priorPrepaidMoney = Money.from(priorPrepaidDec, currency);
-      const netPayableMoney = Money.from(netPayableDec, currency);
-
-      const rawInvLines = Array.isArray(payload['invoiceLines'])
-        ? (payload['invoiceLines'] as Array<Record<string, unknown>>)
-        : [];
-      const invoiceLines =
-        rawInvLines.length > 0
-          ? rawInvLines.map((ln, idx) => ({
-              id: String(ln['id'] ?? idx + 1),
-              name: String(ln['name'] ?? 'Konaklama Hizmeti'),
-              qty: Math.max(1, parseInt(String(ln['qty'] ?? ln['quantity'] ?? '1'), 10) || 1),
-              unitCode: typeof ln['unitCode'] === 'string' ? ln['unitCode'] : 'DAY',
-              netMoney: Money.from(String(ln['netAmountTry'] ?? '0.00'), currency),
-            }))
-          : [
-              {
-                id: '1',
-                name: 'Otel Konaklama Hizmeti',
-                qty: 1,
-                unitCode: 'DAY',
-                netMoney: baseMoney,
-              },
-            ];
-
-      const rawDocProfile = String(payload['documentProfile'] ?? '').trim().toUpperCase();
-      const documentProfile: 'TEMELFATURA' | 'TICARIFATURA' | 'EARSIVFATURA' =
-        rawDocProfile === 'TICARIFATURA'
-          ? 'TICARIFATURA'
-          : rawDocProfile === 'TEMELFATURA'
-            ? 'TEMELFATURA'
-            : rawDocProfile === 'EARSIVFATURA'
-              ? 'EARSIVFATURA'
-              : docType === 'E_FATURA'
-                ? 'TICARIFATURA'
-                : 'EARSIVFATURA';
-
-      const kdvPercentStr = baseMoney.amount.gt(0)
-        ? kdvMoney.amount.div(baseMoney.amount).times(100).toDecimalPlaces(0).toFixed(0)
-        : '10';
-      const kvPercentStr = baseMoney.amount.gt(0)
-        ? kvMoney.amount.div(baseMoney.amount).times(100).toDecimalPlaces(0).toFixed(0)
-        : '2';
-      const isCode325Exempt = String(payload['gibExemptionCode'] ?? '') === '325';
-
-      const xml = buildSignedGibInvoiceXml({
-        invoiceRef: invNo,
-        ettnUuid: ettn,
-        documentProfile,
-        issueDateIso: issueDate,
-        signingTimeIso: `${issueDate}T12:00:00Z`,
-        invoiceTypeCode: isCode325Exempt ? 'ISTISNA' : 'SATIS',
-        currencyCode: currency,
-        sellerVkn: supplierVkn,
-        sellerPartyName: supplierTitle,
-        sellerTaxOffice: supplierTaxOffice,
-        buyerIdentifier: buyerTaxId,
-        buyerPartyName: buyerName,
-        baseMoney,
-        kdvMoney,
-        kvMoney,
-        kdvPercentStr,
-        kvPercentStr,
-        priorOkcPrepaidMoney: priorPrepaidMoney,
-        netPayableMoney,
-        unadjustedGrossMoney: grossMoney,
-        isCode325Exempt,
-        prepaymentFragmentsXml: Array.isArray(payload['prepaymentFragmentsXml'])
-          ? (payload['prepaymentFragmentsXml'] as string[])
-          : undefined,
-        lines: invoiceLines,
-        signer: activeSigner,
-        requireSignature: Boolean(opts?.requireSignature),
-      });
-
-      if (opts?.requireSignature && !verifyUblTrXadesBesSignature(xml).valid) {
-        throw new Error('GIB_SIGNATURE_VERIFICATION_FAILED: Generated GİB UBL-TR XML failed XMLDSig verification.');
-      }
-
-      if (opts?.gibProfile && opts.gibProfile !== 'GENERIC_SOAP') {
-        const enveloped = buildGibIntegratorSoapEnvelope({
-          profile: opts.gibProfile,
-          ettn,
-          documentProfile,
-          receiverVknOrTckn: buyerTaxId,
-          receiverAlias: typeof payload['receiverAlias'] === 'string' ? payload['receiverAlias'] : undefined,
-          ublXml: xml,
-        });
-        return {
-          contentType: 'application/xml',
-          payloadText: enveloped.body,
-          soapAction: enveloped.soapAction,
-          gibProfile: opts.gibProfile,
-        };
-      }
-
-      return { contentType: 'application/xml', payloadText: xml, gibProfile: opts?.gibProfile };
+    if (
+      sys === 'GIB_EFATURA' ||
+      sys === 'GIB_EARSIV' ||
+      sys === 'GIB_UBL_TR' ||
+      sys === 'GIB_EADISYON' ||
+      sys.startsWith('GIB')
+    ) {
+      throw new Error('GIB_DIRECT_ISSUANCE_RETIRED');
     }
 
     if (sys.startsWith('KBS')) {
@@ -1252,14 +1023,228 @@ export class ExternalIntegrationHubRepository {
     return { contentType: 'application/json', payloadText: JSON.stringify(payload, null, 2) };
   }
 
+  private async loadInvoiceForLogoTx(
+    client: DatabaseQueryClient,
+    tenantUuid: string,
+    invoiceId: string,
+  ): Promise<
+    | { ok: true; invoiceId: string; docNumber: string; input: LogoSalesInvoiceInput }
+    | { ok: false; error: string }
+  > {
+    const invRes = await client.query<{
+      invoice_id: string;
+      folio_window_id: string | null;
+      seller_vkn_id: string | null;
+      buyer_cari_id: string | null;
+      document_type: string;
+      business_date: string;
+      panoptesh_ext_ref_uid: string;
+      payer_profile_id: string | null;
+      payer_cari_id: string | null;
+    }>(
+      `SELECT edi.invoice_id::text, edi.folio_window_id::text, edi.seller_vkn_id::text,
+              edi.buyer_cari_id::text, edi.document_type,
+              TO_CHAR(edi.business_date, 'YYYY-MM-DD') AS business_date,
+              edi.panoptesh_ext_ref_uid::text,
+              fw.payer_profile_id::text, fw.payer_cari_id::text
+       FROM public.e_document_invoice edi
+       LEFT JOIN public.folio_window fw
+         ON fw.folio_window_id = edi.folio_window_id AND fw.tenant_id = edi.tenant_id
+       WHERE edi.tenant_id = $1::uuid
+         AND edi.invoice_id = $2::uuid
+       LIMIT 1`,
+      [tenantUuid, invoiceId],
+    );
+    const invRow = invRes.rows[0];
+    if (!invRow) {
+      return { ok: false, error: `LOGO_INVOICE_NOT_FOUND:${invoiceId}` };
+    }
+
+    // Include every folio window stamped with this invoice (generateBatchAgencyInvoice stamps multiple),
+    // as well as the primary folio_window_id on e_document_invoice.
+    const winRes = await client.query<{
+      folio_window_id: string;
+      payer_profile_id: string | null;
+      payer_cari_id: string | null;
+    }>(
+      `SELECT folio_window_id::text, payer_profile_id::text, payer_cari_id::text
+       FROM public.folio_window
+       WHERE tenant_id = $1::uuid
+         AND (
+           e_document_invoice_id = $2::uuid
+           OR ($3::uuid IS NOT NULL AND folio_window_id = $3::uuid)
+         )`,
+      [tenantUuid, invRow.invoice_id, invRow.folio_window_id],
+    );
+    const windowIds = Array.from(
+      new Set([
+        ...winRes.rows.map((w) => w.folio_window_id),
+        ...(invRow.folio_window_id ? [invRow.folio_window_id] : []),
+      ]),
+    );
+    if (windowIds.length === 0) {
+      return { ok: false, error: 'LOGO_INVOICE_HAS_NO_CHARGE_LINES' };
+    }
+
+    const fleRes = await client.query<{
+      entry_id: string;
+      trx_code: string;
+      description: string | null;
+      net_amount_try: string | null;
+      amount_net_try: string | null;
+      kdv_rate_pct: string | null;
+      kdv_amount_try: string | null;
+      konaklama_tax_rate_pct: string | null;
+      konaklama_tax_amt_try: string | null;
+      gross_amount_try: string;
+    }>(
+      `SELECT e.entry_id::text, e.trx_code, e.description,
+              e.net_amount_try::text, e.amount_net_try::text,
+              e.kdv_rate_pct::text, e.kdv_amount_try::text,
+              e.konaklama_tax_rate_pct::text, e.konaklama_tax_amt_try::text,
+              e.gross_amount_try::text
+       FROM public.folio_ledger_entry e
+       WHERE e.tenant_id = $1::uuid
+         AND e.folio_window_id = ANY($2::uuid[])
+         AND e.entry_direction = 'D'
+         AND e.transaction_group = 'RECEIVABLE'
+         AND e.reverses_entry_id IS NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM public.folio_ledger_entry r
+           WHERE r.tenant_id = e.tenant_id AND r.reverses_entry_id = e.entry_id
+         )
+       ORDER BY e.occurred_at ASC`,
+      [tenantUuid, windowIds],
+    );
+
+    if (fleRes.rows.length === 0) {
+      return { ok: false, error: 'LOGO_INVOICE_HAS_NO_CHARGE_LINES' };
+    }
+
+    // Load active trx_code -> logo_service_code mappings
+    const svcRes = await client.query<{ trx_code: string; logo_service_code: string }>(
+      `SELECT trx_code, logo_service_code
+       FROM public.logo_service_card_map
+       WHERE tenant_id = $1::uuid AND is_active = TRUE`,
+      [tenantUuid],
+    );
+    const serviceCardMap = new Map<string, string>();
+    for (const s of svcRes.rows) {
+      serviceCardMap.set(s.trx_code.trim(), s.logo_service_code.trim());
+    }
+
+    const lines: LogoSalesInvoiceInput['lines'][number][] = [];
+    for (const row of fleRes.rows) {
+      const code = row.trx_code.trim();
+      const logoServiceCode = serviceCardMap.get(code);
+      if (!logoServiceCode) {
+        return { ok: false, error: `LOGO_SERVICE_CARD_NOT_MAPPED:${code}` };
+      }
+      lines.push({
+        logoServiceCode,
+        description: row.description || code,
+        netTry: row.net_amount_try ?? row.amount_net_try ?? '',
+        kdvRatePct: row.kdv_rate_pct ?? '',
+        kdvTry: row.kdv_amount_try ?? '',
+        kvRatePct: row.konaklama_tax_rate_pct ?? '',
+        kvTry: row.konaklama_tax_amt_try ?? '',
+        grossTry: row.gross_amount_try ?? '',
+      });
+    }
+
+    // Resolve buyer arpCode, taxIdOrTckn, displayName
+    const cariId =
+      invRow.buyer_cari_id ??
+      invRow.payer_cari_id ??
+      winRes.rows.find((w) => w.payer_cari_id)?.payer_cari_id ??
+      null;
+    const payerProfileId =
+      invRow.payer_profile_id ??
+      winRes.rows.find((w) => w.payer_profile_id)?.payer_profile_id ??
+      null;
+
+    let arpCode: string | null = null;
+    let taxIdOrTckn: string | null = null;
+    let displayName: string | null = null;
+
+    if (cariId) {
+      const cariRes = await client.query<{
+        logo_arp_code: string | null;
+        vkn_tax_number: string | null;
+        legal_title: string | null;
+      }>(
+        `SELECT logo_arp_code, vkn_tax_number, legal_title
+         FROM public.b2b_cari_account
+         WHERE tenant_id = $1::uuid AND cari_id = $2::uuid
+         LIMIT 1`,
+        [tenantUuid, cariId],
+      );
+      const cari = cariRes.rows[0];
+      if (cari?.logo_arp_code?.trim()) {
+        arpCode = cari.logo_arp_code.trim();
+      }
+      if (cari?.vkn_tax_number?.trim()) {
+        taxIdOrTckn = cari.vkn_tax_number.trim();
+      }
+      if (cari?.legal_title?.trim()) {
+        displayName = cari.legal_title.trim();
+      }
+    }
+
+    if (!arpCode) {
+      const retailArp = process.env['PANOPTESH_LOGO_RETAIL_ARP_CODE']?.trim() || '';
+      if (!retailArp) {
+        return { ok: false, error: 'LOGO_RETAIL_ARP_CODE_NOT_CONFIGURED' };
+      }
+      arpCode = retailArp;
+    }
+
+    if (payerProfileId && !taxIdOrTckn) {
+      const gpRes = await client.query<{
+        tckn_or_passport: string | null;
+        first_name: string | null;
+        last_name: string | null;
+      }>(
+        `SELECT tckn_or_passport, first_name, last_name
+         FROM public.golden_profile
+         WHERE tenant_id = $1::uuid AND profile_id = $2::uuid
+         LIMIT 1`,
+        [tenantUuid, payerProfileId],
+      );
+      if (gpRes.rows[0]?.tckn_or_passport) {
+        taxIdOrTckn = gpRes.rows[0].tckn_or_passport;
+        displayName =
+          `${gpRes.rows[0].first_name ?? ''} ${gpRes.rows[0].last_name ?? ''}`.trim() ||
+          displayName;
+      }
+    }
+
+    const docNumber = normalizePanopteshDocNumber(invRow.panoptesh_ext_ref_uid);
+    return {
+      ok: true,
+      invoiceId: invRow.invoice_id,
+      docNumber,
+      input: {
+        docNumber,
+        invoiceDate: invRow.business_date,
+        documentType: invRow.document_type,
+        buyer: {
+          arpCode,
+          taxIdOrTckn,
+          displayName,
+        },
+        lines,
+      },
+    };
+  }
+
   /**
    * Real PostgreSQL-backed outbox dispatch worker for `public.integration_transactional_outbox`
    * using strict **Two-Phase Outbox Locking**:
    * - Phase 1 (short TX): Claim eligible rows (`FOR UPDATE SKIP LOCKED`) -> transition to
    *   `'IN_FLIGHT'` with `locked_at = NOW()` -> hydrate PG entity enrichment -> COMMIT.
-   * - Phase 2 (no DB connection/transaction held): Build & cryptographically sign statutory
-   *   payloads, execute HTTP/SOAP calls, and validate protocol-level ACKs (GİB 1200/1300,
-   *   KBS SOAP `<ResultCode>0</ResultCode>`, Logo positive `LOGICALREF`).
+   * - Phase 2 (no DB connection/transaction held): Build & send statutory payloads
+   *   (Logo REST salesInvoices/e-Adisyon/GL, KBS SOAP, OTA, etc.) and validate protocol ACKs.
    * - Phase 3 (short TX): Persist final status (`ACK_CONFIRMED` / `FAILED_RETRY` / `DEAD_LETTER` /
    *   `SANDBOX_DISPATCHED` / `PENDING_TRANSPORT`), clear `locked_at = NULL`, and update invoice/NA flags.
    */
@@ -1267,6 +1252,7 @@ export class ExternalIntegrationHubRepository {
     tenantId: string,
     options?: {
       readonly transport?: StatutoryOutboxTransport;
+      readonly logoClientFactory?: (cfg: HttpLogoRestApiClientConfig) => LogoApiClient;
       readonly sandboxMode?: boolean;
       readonly targetSystems?: readonly string[];
       readonly limit?: number;
@@ -1315,6 +1301,11 @@ export class ExternalIntegrationHubRepository {
       readonly enrichedPayload: Record<string, unknown>;
       readonly fallbackFacilityCode?: string | undefined;
       readonly invoiceIdToMarkSent?: string | undefined;
+      readonly logoSalesInvoiceId?: string | undefined;
+      readonly logoSalesInvoiceLoad?:
+        | { ok: true; invoiceId: string; docNumber: string; input: LogoSalesInvoiceInput }
+        | { ok: false; error: string }
+        | undefined;
       readonly businessDateToMarkLogoPushed?: string | undefined;
     }
 
@@ -1448,9 +1439,23 @@ export class ExternalIntegrationHubRepository {
         const sysKey = row.target_system.trim().toUpperCase();
         const enriched: Record<string, unknown> = { ...(row.payload_jsonb ?? {}) };
         let invoiceIdToMarkSent: string | undefined;
+        let logoSalesInvoiceId: string | undefined;
+        let logoSalesInvoiceLoad:
+          | { ok: true; invoiceId: string; docNumber: string; input: LogoSalesInvoiceInput }
+          | { ok: false; error: string }
+          | undefined;
         let businessDateToMarkLogoPushed: string | undefined;
 
-        if ((sysKey.startsWith('GIB') || sysKey.includes('EFATURA') || sysKey.includes('EARSIV')) && !sysKey.includes('EADISYON')) {
+        if (
+          sysKey === 'GIB_EFATURA' ||
+          sysKey === 'GIB_EARSIV' ||
+          sysKey === 'GIB_UBL_TR' ||
+          sysKey === 'GIB_EADISYON' ||
+          sysKey.startsWith('GIB')
+        ) {
+          // Retired per Owner Decision D7 (Logo ERP is the sole legal document issuer).
+          // Phase 2 transitions these rows directly to DEAD_LETTER with GIB_DIRECT_ISSUANCE_RETIRED.
+        } else if (sysKey === 'LOGO_SALES_INVOICE') {
           const invId =
             typeof enriched['invoiceId'] === 'string'
               ? enriched['invoiceId']
@@ -1459,173 +1464,16 @@ export class ExternalIntegrationHubRepository {
                 : typeof enriched['e_document_invoice_id'] === 'string'
                   ? enriched['e_document_invoice_id']
                   : null;
-          const ettnId =
-            typeof enriched['gibEttnUuid'] === 'string'
-              ? enriched['gibEttnUuid']
-              : typeof enriched['ettnUuid'] === 'string'
-                ? enriched['ettnUuid']
-                : null;
-          let invSellerVknId = row.seller_vkn_id;
-          let folioWindowId = typeof enriched['folioWindowId'] === 'string' ? enriched['folioWindowId'] : null;
-
-          if (invId || ettnId) {
-            const invRes = await client.query<{
-              invoice_id: string;
-              folio_window_id: string | null;
-              seller_vkn_id: string | null;
-              buyer_cari_id: string | null;
-              gib_ettn_uuid: string;
-              document_type: string;
-              gib_invoice_number: string;
-              business_date: string;
-              gib_exemption_code: string | null;
-              payer_profile_id: string | null;
-              payer_cari_id: string | null;
-            }>(
-              `SELECT edi.invoice_id::text, edi.folio_window_id::text, edi.seller_vkn_id::text,
-                      edi.buyer_cari_id::text, edi.gib_ettn_uuid::text, edi.document_type,
-                      edi.gib_invoice_number, TO_CHAR(edi.business_date, 'YYYY-MM-DD') AS business_date,
-                      edi.gib_exemption_code, fw.payer_profile_id::text, fw.payer_cari_id::text
-               FROM public.e_document_invoice edi
-               LEFT JOIN public.folio_window fw
-                 ON fw.folio_window_id = edi.folio_window_id AND fw.tenant_id = edi.tenant_id
-               WHERE edi.tenant_id = $1::uuid
-                 AND (($2::uuid IS NOT NULL AND edi.invoice_id = $2::uuid)
-                   OR ($3::uuid IS NOT NULL AND edi.gib_ettn_uuid = $3::uuid))
-               LIMIT 1`,
-              [tenantUuid, invId, ettnId],
-            );
-            const invRow = invRes.rows[0];
-            if (invRow) {
-              invoiceIdToMarkSent = invRow.invoice_id;
-              invSellerVknId = invRow.seller_vkn_id ?? invSellerVknId;
-              folioWindowId = invRow.folio_window_id ?? folioWindowId;
-              enriched['gibEttnUuid'] = invRow.gib_ettn_uuid;
-              enriched['gibInvoiceNumber'] = invRow.gib_invoice_number;
-              enriched['documentType'] = invRow.document_type;
-              enriched['businessDate'] = invRow.business_date;
-              if (invRow.gib_exemption_code) {
-                enriched['gibExemptionCode'] = invRow.gib_exemption_code;
-              }
-              const cariId = invRow.buyer_cari_id ?? invRow.payer_cari_id;
-              if (cariId && !enriched['buyerTaxId']) {
-                const cariRes = await client.query<{ vkn_tax_number: string | null; legal_title: string | null }>(
-                  `SELECT vkn_tax_number, legal_title FROM public.b2b_cari_account
-                   WHERE tenant_id = $1::uuid AND cari_id = $2::uuid LIMIT 1`,
-                  [tenantUuid, cariId],
-                );
-                if (cariRes.rows[0]?.vkn_tax_number) {
-                  enriched['buyerTaxId'] = cariRes.rows[0].vkn_tax_number;
-                  enriched['buyerName'] = cariRes.rows[0].legal_title ?? enriched['buyerName'];
-                }
-              }
-              if (invRow.payer_profile_id && !enriched['buyerTaxId']) {
-                const gpRes = await client.query<{ tckn_or_passport: string | null; first_name: string | null; last_name: string | null }>(
-                  `SELECT tckn_or_passport, first_name, last_name FROM public.golden_profile
-                   WHERE tenant_id = $1::uuid AND profile_id = $2::uuid LIMIT 1`,
-                  [tenantUuid, invRow.payer_profile_id],
-                );
-                if (gpRes.rows[0]?.tckn_or_passport) {
-                  enriched['buyerTaxId'] = gpRes.rows[0].tckn_or_passport;
-                  enriched['buyerName'] =
-                    `${gpRes.rows[0].first_name ?? ''} ${gpRes.rows[0].last_name ?? ''}`.trim() ||
-                    enriched['buyerName'];
-                }
-              }
+          if (!invId) {
+            logoSalesInvoiceLoad = { ok: false, error: 'LOGO_INVOICE_ID_MISSING' };
+          } else {
+            logoSalesInvoiceLoad = await this.loadInvoiceForLogoTx(client, tenantUuid, invId);
+            if (logoSalesInvoiceLoad.ok) {
+              logoSalesInvoiceId = logoSalesInvoiceLoad.invoiceId;
             }
           }
-
-          if (!enriched['sellerVkn'] || !enriched['sellerTitle']) {
-            const vknRes = await client.query<{
-              vkn_tax_number: string;
-              legal_title: string;
-              tax_office_name: string | null;
-            }>(
-              `SELECT vkn_tax_number, legal_title, tax_office_name
-               FROM public.legal_entity_vkn
-               WHERE tenant_id = $1::uuid
-                 AND ($2::uuid IS NULL OR vkn_id = $2::uuid)
-               ORDER BY CASE WHEN entity_role IN ('HOTEL_OPERATOR', 'PRIMARY_OPERATOR') THEN 0 ELSE 1 END, created_at ASC
-               LIMIT 1`,
-              [tenantUuid, invSellerVknId],
-            );
-            if (vknRes.rows[0]) {
-              if (!enriched['sellerVkn']) enriched['sellerVkn'] = vknRes.rows[0].vkn_tax_number;
-              if (!enriched['sellerTitle']) enriched['sellerTitle'] = vknRes.rows[0].legal_title;
-              if (!enriched['sellerTaxOffice'] && vknRes.rows[0].tax_office_name) {
-                enriched['sellerTaxOffice'] = vknRes.rows[0].tax_office_name;
-              }
-            }
-          }
-
-          if (folioWindowId && !Array.isArray(enriched['invoiceLines'])) {
-            const fleRes = await client.query<{
-              entry_id: string;
-              trx_code: string;
-              description: string | null;
-              net_amount_try: string | null;
-              amount_net_try: string | null;
-              kdv_amount_try: string | null;
-              konaklama_tax_amt_try: string | null;
-              gross_amount_try: string;
-              entry_direction: string;
-              is_revenue: boolean;
-              prior_okc_receipt_ref: string | null;
-            }>(
-              `SELECT entry_id::text, trx_code, description,
-                      net_amount_try::text, amount_net_try::text,
-                      kdv_amount_try::text, konaklama_tax_amt_try::text,
-                      gross_amount_try::text, entry_direction, is_revenue, prior_okc_receipt_ref
-               FROM public.folio_ledger_entry
-               WHERE tenant_id = $1::uuid AND folio_window_id = $2::uuid
-                 AND entry_direction = 'D'
-               ORDER BY occurred_at ASC`,
-              [tenantUuid, folioWindowId],
-            );
-            if (fleRes.rows.length > 0) {
-              let sumNet = new Decimal('0');
-              let sumKdv = new Decimal('0');
-              let sumKv = new Decimal('0');
-              let sumGross = new Decimal('0');
-              const lines = fleRes.rows.map((l, idx) => {
-                const netVal = new Decimal(l.net_amount_try ?? l.amount_net_try ?? l.gross_amount_try ?? '0');
-                const kdvVal = new Decimal(l.kdv_amount_try ?? '0');
-                const kvVal = new Decimal(l.konaklama_tax_amt_try ?? '0');
-                const gVal = new Decimal(l.gross_amount_try ?? '0');
-                sumNet = sumNet.plus(netVal);
-                sumKdv = sumKdv.plus(kdvVal);
-                sumKv = sumKv.plus(kvVal);
-                sumGross = sumGross.plus(gVal);
-                return {
-                  id: String(idx + 1),
-                  name: l.description || l.trx_code,
-                  qty: 1,
-                  unitCode: 'DAY',
-                  netAmountTry: netVal.toFixed(2),
-                };
-              });
-              enriched['invoiceLines'] = lines;
-              if (!enriched['netAmountTry']) enriched['netAmountTry'] = sumNet.toFixed(2);
-              if (!enriched['kdvAmountTry']) enriched['kdvAmountTry'] = sumKdv.toFixed(2);
-              if (!enriched['konaklamaTaxTry']) enriched['konaklamaTaxTry'] = sumKv.toFixed(2);
-              if (!enriched['grossAmountTry']) enriched['grossAmountTry'] = sumGross.toFixed(2);
-            }
-          }
-
-          if (typeof enriched['buyerTaxId'] === 'string' && !enriched['documentProfile']) {
-            const regRes = await client.query<{ document_profile: string; mailbox_alias: string | null }>(
-              `SELECT document_profile, mailbox_alias
-               FROM public.gib_taxpayer_registry
-               WHERE tenant_id = $1::uuid AND vkn_or_tckn = $2 LIMIT 1`,
-              [tenantUuid, enriched['buyerTaxId'].trim()],
-            );
-            if (regRes.rows[0]) {
-              enriched['documentProfile'] = regRes.rows[0].document_profile;
-              if (regRes.rows[0].mailbox_alias) {
-                enriched['receiverAlias'] = regRes.rows[0].mailbox_alias;
-              }
-            }
-          }
+        } else if (sysKey === 'LOGO_EADISYON') {
+          // Commercial e-Adisyon payload is already stored in payload_jsonb; sent via Logo REST in Phase 2.
         } else if (sysKey.startsWith('LOGO')) {
           const bDate = String(enriched['businessDate'] ?? enriched['businessDateClosed'] ?? '').trim();
           if (bDate) businessDateToMarkLogoPushed = bDate;
@@ -1696,6 +1544,8 @@ export class ExternalIntegrationHubRepository {
           enrichedPayload: enriched,
           fallbackFacilityCode: pgFallbackFacilityCode,
           invoiceIdToMarkSent,
+          logoSalesInvoiceId,
+          logoSalesInvoiceLoad,
           businessDateToMarkLogoPushed,
         });
       }
@@ -1746,6 +1596,7 @@ export class ExternalIntegrationHubRepository {
       readonly transportMode: 'LIVE_HTTP' | 'SANDBOX' | 'PENDING_EXTERNAL_TRANSPORT';
       readonly retryCount: number;
       readonly providerAckRef: string | null;
+      readonly logoLogicalRef?: number | undefined;
       readonly errorDetail: string | null;
       readonly payloadText: string | null;
       readonly backoffSeconds: number;
@@ -1785,15 +1636,271 @@ export class ExternalIntegrationHubRepository {
 
       const envMode = cred?.envMode ?? (sandboxFlag ? 'SANDBOX' : 'PRODUCTION');
       const isLiveHttpAttempt = Boolean(endpointUrl && !options?.transport);
-      const gibProfile = sysKey.startsWith('GIB')
-        ? resolveGibIntegratorProfileFromCredential(cred?.providerName, cred?.metadataJsonb)
-        : undefined;
-      const shouldWrapSoapGib = Boolean(
-        cred?.metadataJsonb &&
-          (cred.metadataJsonb['integratorProfile'] || cred.metadataJsonb['profile']) &&
-          gibProfile &&
-          gibProfile !== 'GENERIC_SOAP',
-      );
+
+      // W7-02.4 Step 1: Four GİB targets are retired (D7: Logo is sole legal issuer).
+      // Never build, sign, or send anything; transition directly to DEAD_LETTER.
+      if (
+        sysKey === 'GIB_EFATURA' ||
+        sysKey === 'GIB_EARSIV' ||
+        sysKey === 'GIB_UBL_TR' ||
+        sysKey === 'GIB_EADISYON' ||
+        sysKey.startsWith('GIB')
+      ) {
+        phase2Outcomes.push({
+          item,
+          deliveryStatus: 'DEAD_LETTER',
+          transportMode: 'PENDING_EXTERNAL_TRANSPORT',
+          retryCount: item.retryCount + 1,
+          providerAckRef: null,
+          errorDetail: 'GIB_DIRECT_ISSUANCE_RETIRED',
+          payloadText: null,
+          backoffSeconds: 0,
+        });
+        continue;
+      }
+
+      // W7-02.4 Step 5: LOGO_SALES_INVOICE dispatches via HttpLogoRestApiClient (query-before-post)
+      if (sysKey === 'LOGO_SALES_INVOICE') {
+        const loadRes = item.logoSalesInvoiceLoad;
+        if (!loadRes || !loadRes.ok) {
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'DEAD_LETTER',
+            transportMode: 'PENDING_EXTERNAL_TRANSPORT',
+            retryCount: item.retryCount + 1,
+            providerAckRef: null,
+            errorDetail: (loadRes ? loadRes.error : 'LOGO_INVOICE_LOAD_FAILED').slice(0, 1000),
+            payloadText: null,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+
+        let builtPayload: Record<string, unknown>;
+        try {
+          builtPayload = buildLogoSalesInvoicePayload(loadRes.input);
+        } catch (buildErr) {
+          const errMsg = buildErr instanceof Error ? buildErr.message : String(buildErr);
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'DEAD_LETTER',
+            transportMode: 'PENDING_EXTERNAL_TRANSPORT',
+            retryCount: item.retryCount + 1,
+            providerAckRef: null,
+            errorDetail: errMsg.slice(0, 1000),
+            payloadText: null,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+        const payloadText = JSON.stringify(builtPayload);
+
+        const logoBaseUrl = envEndpointForTarget('LOGO_SALES_INVOICE') || cred?.endpointUrl || null;
+        if (!logoBaseUrl && !options?.logoClientFactory) {
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'PENDING_TRANSPORT',
+            transportMode: 'PENDING_EXTERNAL_TRANSPORT',
+            retryCount: item.retryCount,
+            providerAckRef: null,
+            errorDetail: 'No live PANOPTES_LOGO_REST_URL configured for LOGO_SALES_INVOICE; payload staged.',
+            payloadText,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+
+        try {
+          const cfg: HttpLogoRestApiClientConfig = {
+            baseUrl: logoBaseUrl ?? 'https://logo-injected.invalid',
+            username: process.env['PANOPTESH_LOGO_USERNAME'] ?? cred?.accountOrMerchantId ?? undefined,
+            password: process.env['PANOPTESH_LOGO_PASSWORD'] ?? cred?.secretPlaintext ?? undefined,
+            firmNr: process.env['PANOPTESH_LOGO_FIRM_NR'] ?? undefined,
+          };
+          const logoClient = options?.logoClientFactory
+            ? options.logoClientFactory(cfg)
+            : new HttpLogoRestApiClient(cfg);
+
+          const existing = logoClient.getSalesInvoiceByDocNumber
+            ? await logoClient.getSalesInvoiceByDocNumber(loadRes.docNumber)
+            : logoClient.queryByDocTrackNr
+              ? await logoClient.queryByDocTrackNr(loadRes.docNumber, 'salesInvoices')
+              : await logoClient.getVoucherByDocNumber(loadRes.docNumber);
+
+          if (existing && existing.logicalRef > 0) {
+            phase2Outcomes.push({
+              item,
+              deliveryStatus: 'ACK_CONFIRMED',
+              transportMode: 'LIVE_HTTP',
+              retryCount: item.retryCount,
+              providerAckRef: String(existing.logicalRef),
+              logoLogicalRef: existing.logicalRef,
+              errorDetail: null,
+              payloadText,
+              backoffSeconds: 0,
+            });
+            continue;
+          }
+
+          const created = await logoClient.postVoucher('/api/v1/salesInvoices', builtPayload);
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'ACK_CONFIRMED',
+            transportMode: 'LIVE_HTTP',
+            retryCount: item.retryCount,
+            providerAckRef: String(created.logicalRef),
+            logoLogicalRef: created.logicalRef,
+            errorDetail: null,
+            payloadText,
+            backoffSeconds: 0,
+          });
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          const nextRetryCount = item.retryCount + 1;
+          const nonRetryable = errMsg.startsWith('LOGO_FIRM_NR_NOT_CONFIGURED');
+          const isDeadLetter = nonRetryable || nextRetryCount >= item.maxRetries;
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: isDeadLetter ? 'DEAD_LETTER' : 'FAILED_RETRY',
+            transportMode: 'LIVE_HTTP',
+            retryCount: nextRetryCount,
+            providerAckRef: null,
+            errorDetail: errMsg.slice(0, 1000),
+            payloadText,
+            backoffSeconds: Math.min(3600, 30 * Math.pow(2, nextRetryCount)),
+          });
+        }
+        continue;
+      }
+
+      // W7-02.4 Step 7: LOGO_EADISYON dispatches via HttpLogoRestApiClient when PANOPTESH_LOGO_EADISYON_PATH is set
+      if (sysKey === 'LOGO_EADISYON') {
+        const eAdisyonPath = process.env['PANOPTESH_LOGO_EADISYON_PATH']?.trim() || '';
+        const rawPayload = item.enrichedPayload;
+        const checkId = String(rawPayload['checkId'] ?? item.idempotencyKey);
+        const businessDate = String(rawPayload['businessDate'] ?? '');
+        const tableNumber =
+          typeof rawPayload['tableNumber'] === 'string' && rawPayload['tableNumber'].trim()
+            ? rawPayload['tableNumber'].trim()
+            : null;
+        const rawLines = Array.isArray(rawPayload['lines'])
+          ? (rawPayload['lines'] as Array<Record<string, unknown>>)
+          : [];
+        const docHashHex = crypto.createHash('sha256').update(checkId).digest('hex');
+        const docNumber = normalizePanopteshDocNumber(docHashHex);
+
+        let builtPayload: Record<string, unknown>;
+        try {
+          const adisyonInput: LogoEAdisyonInput = {
+            docNumber,
+            checkId,
+            businessDate,
+            tableNumber,
+            lines: rawLines.map((ln) => ({
+              itemName: String(ln['itemName'] ?? ''),
+              quantity: Number(ln['quantity']),
+              unitPriceTry: ln['unitPriceTry'] as string | number,
+              kdvRatePct: ln['kdvRatePct'] as string | number,
+              netAmountTry: ln['netAmountTry'] as string | number,
+              kdvAmountTry: ln['kdvAmountTry'] as string | number,
+            })),
+          };
+          builtPayload = buildLogoEAdisyonPayload(adisyonInput);
+        } catch (buildErr) {
+          const errMsg = buildErr instanceof Error ? buildErr.message : String(buildErr);
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'DEAD_LETTER',
+            transportMode: 'PENDING_EXTERNAL_TRANSPORT',
+            retryCount: item.retryCount + 1,
+            providerAckRef: null,
+            errorDetail: errMsg.slice(0, 1000),
+            payloadText: null,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+        const payloadText = JSON.stringify(builtPayload);
+
+        const logoBaseUrl = envEndpointForTarget('LOGO_EADISYON') || cred?.endpointUrl || null;
+        if (!eAdisyonPath || (!logoBaseUrl && !options?.logoClientFactory)) {
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'PENDING_TRANSPORT',
+            transportMode: 'PENDING_EXTERNAL_TRANSPORT',
+            retryCount: item.retryCount,
+            providerAckRef: null,
+            errorDetail: !eAdisyonPath
+              ? 'PANOPTESH_LOGO_EADISYON_PATH not configured; LOGO_EADISYON payload staged.'
+              : 'No live PANOPTES_LOGO_REST_URL configured for LOGO_EADISYON; payload staged.',
+            payloadText,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+
+        try {
+          const cfg: HttpLogoRestApiClientConfig = {
+            baseUrl: logoBaseUrl ?? 'https://logo-injected.invalid',
+            username: process.env['PANOPTESH_LOGO_USERNAME'] ?? cred?.accountOrMerchantId ?? undefined,
+            password: process.env['PANOPTESH_LOGO_PASSWORD'] ?? cred?.secretPlaintext ?? undefined,
+            firmNr: process.env['PANOPTESH_LOGO_FIRM_NR'] ?? undefined,
+          };
+          const logoClient = options?.logoClientFactory
+            ? options.logoClientFactory(cfg)
+            : new HttpLogoRestApiClient(cfg);
+
+          const existing = logoClient.queryByDocTrackNr
+            ? await logoClient.queryByDocTrackNr(docNumber, 'salesInvoices')
+            : logoClient.getSalesInvoiceByDocNumber
+              ? await logoClient.getSalesInvoiceByDocNumber(docNumber)
+              : await logoClient.getVoucherByDocNumber(docNumber);
+
+          if (existing && existing.logicalRef > 0) {
+            phase2Outcomes.push({
+              item,
+              deliveryStatus: 'ACK_CONFIRMED',
+              transportMode: 'LIVE_HTTP',
+              retryCount: item.retryCount,
+              providerAckRef: String(existing.logicalRef),
+              logoLogicalRef: existing.logicalRef,
+              errorDetail: null,
+              payloadText,
+              backoffSeconds: 0,
+            });
+            continue;
+          }
+
+          const created = await logoClient.postVoucher(eAdisyonPath, builtPayload);
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'ACK_CONFIRMED',
+            transportMode: 'LIVE_HTTP',
+            retryCount: item.retryCount,
+            providerAckRef: String(created.logicalRef),
+            logoLogicalRef: created.logicalRef,
+            errorDetail: null,
+            payloadText,
+            backoffSeconds: 0,
+          });
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          const nextRetryCount = item.retryCount + 1;
+          const nonRetryable = errMsg.startsWith('LOGO_FIRM_NR_NOT_CONFIGURED');
+          const isDeadLetter = nonRetryable || nextRetryCount >= item.maxRetries;
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: isDeadLetter ? 'DEAD_LETTER' : 'FAILED_RETRY',
+            transportMode: 'LIVE_HTTP',
+            retryCount: nextRetryCount,
+            providerAckRef: null,
+            errorDetail: errMsg.slice(0, 1000),
+            payloadText,
+            backoffSeconds: Math.min(3600, 30 * Math.pow(2, nextRetryCount)),
+          });
+        }
+        continue;
+      }
 
       let wire: {
         contentType: 'application/xml' | 'application/json';
@@ -1817,7 +1924,6 @@ export class ExternalIntegrationHubRepository {
                   ? cred.metadataJsonb['facilityCode']
                   : item.fallbackFacilityCode,
             },
-            gibProfile: shouldWrapSoapGib ? gibProfile : undefined,
           },
         );
       } catch (buildErr) {
@@ -1825,7 +1931,7 @@ export class ExternalIntegrationHubRepository {
         const nonRetryable =
           buildErr instanceof KbsIncompleteIdentityError ||
           errMsg.startsWith('KBS_INCOMPLETE_IDENTITY_DATA') ||
-          errMsg.startsWith('GIB_SIGNATURE_VERIFICATION_FAILED') ||
+          errMsg.startsWith('GIB_DIRECT_ISSUANCE_RETIRED') ||
           errMsg.startsWith('LOGO_EMPTY_GL_LINES') ||
           errMsg.startsWith('LOGO_UNBALANCED_GL_VOUCHER');
         const nextRetryCount = item.retryCount + 1;
@@ -1863,7 +1969,6 @@ export class ExternalIntegrationHubRepository {
               'x-panoptes-target-system': item.targetSystem,
             };
             if (wire.soapAction) headers['SOAPAction'] = wire.soapAction;
-            if (gibProfile) headers['x-gib-integrator-profile'] = gibProfile;
             if (cred?.accountOrMerchantId && cred.secretPlaintext) {
               headers['authorization'] = `Basic ${Buffer.from(`${cred.accountOrMerchantId}:${cred.secretPlaintext}`, 'utf8').toString('base64')}`;
             } else if (cred?.secretPlaintext) {
@@ -1883,14 +1988,6 @@ export class ExternalIntegrationHubRepository {
                 error: `HTTP_${httpRes.status}: ${bodyText.slice(0, 240)}`,
                 retryable: httpRes.status >= 500 || httpRes.status === 429 || httpRes.status === 408,
               };
-            } else if (sysKey.startsWith('GIB')) {
-              const gibAck = validateGibEnvelopeAckResponse(
-                bodyText,
-                httpRes.headers.get('x-provider-ack-ref'),
-              );
-              outcome = gibAck.ok
-                ? { ok: true, ackRef: gibAck.ackRef }
-                : { ok: false, error: gibAck.error, retryable: gibAck.retryable };
             } else if (sysKey.startsWith('KBS')) {
               const kbsAck = validateKbsSoapAckResponse(
                 bodyText,
@@ -2018,7 +2115,18 @@ export class ExternalIntegrationHubRepository {
 
           if (out.deliveryStatus === 'ACK_CONFIRMED') {
             ackConfirmed += 1;
-            if (out.item.invoiceIdToMarkSent) {
+            const outTarget = out.item.targetSystem.trim().toUpperCase();
+            if (outTarget === 'LOGO_SALES_INVOICE' && out.item.logoSalesInvoiceId && out.logoLogicalRef) {
+              // W7-02.4 Step 6: Mark SENT_TO_LOGO with LOGICALREF; do NOT set already_sent_to_gib.
+              await client.query(
+                `UPDATE public.e_document_invoice
+                 SET logo_sync_status = 'SENT_TO_LOGO',
+                     logo_logical_ref = $3::int,
+                     logo_status_updated_at = NOW()
+                 WHERE tenant_id = $1::uuid AND invoice_id = $2::uuid`,
+                [tenantUuid, out.item.logoSalesInvoiceId, out.logoLogicalRef],
+              );
+            } else if (out.item.invoiceIdToMarkSent && outTarget !== 'LOGO_SALES_INVOICE') {
               await client.query(
                 `UPDATE public.e_document_invoice
                  SET already_sent_to_gib = TRUE
@@ -2310,6 +2418,235 @@ export class ExternalIntegrationHubRepository {
       return row;
     });
   }
+
+  /**
+   * W7-02.5: Record Logo ERP legal issuance (ISSUED with GİB number + ETTN) or rejection (REJECTED)
+   * on a `public.e_document_invoice` row inside a single tenant transaction with `FOR UPDATE`.
+   */
+  public async recordLogoDocumentStatus(
+    tenantId: string,
+    invoiceId: string,
+    input: RecordLogoDocumentStatusInput,
+  ): Promise<LogoDocumentRow> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const makeErr = (code: string, statusCode: number): Error & { code: string; statusCode: number } => {
+      const e = new Error(code) as Error & { code: string; statusCode: number };
+      e.code = code;
+      e.statusCode = statusCode;
+      return e;
+    };
+
+    const evidence = typeof input.evidenceRef === 'string' ? input.evidenceRef.trim() : '';
+    if (evidence.length < 3 || evidence.length > 200) {
+      throw makeErr('LOGO_STATUS_EVIDENCE_REQUIRED', 422);
+    }
+
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const gibInvRe = /^[A-Z0-9]{3}20[0-9]{2}[0-9]{9}$/;
+    const actorUuid = uuidRe.test(input.actorId)
+      ? input.actorId
+      : toDeterministicUuid(`actor:${tenantUuid}`, input.actorId || 'system');
+
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const curRes = await client.query<{ invoice_id: string; logo_sync_status: string }>(
+        `SELECT invoice_id::text, logo_sync_status
+         FROM public.e_document_invoice
+         WHERE tenant_id = $1::uuid AND invoice_id = $2::uuid
+         FOR UPDATE`,
+        [tenantUuid, invoiceId],
+      );
+      const cur = curRes.rows[0];
+      if (!cur) {
+        throw makeErr('LOGO_DOCUMENT_NOT_FOUND', 404);
+      }
+
+      if (input.status === 'ISSUED') {
+        if (cur.logo_sync_status !== 'SENT_TO_LOGO') {
+          throw makeErr('LOGO_DOCUMENT_NOT_SENT', 409);
+        }
+        const gibNo = typeof input.gibInvoiceNumber === 'string' ? input.gibInvoiceNumber.trim() : '';
+        if (!gibInvRe.test(gibNo)) {
+          throw makeErr('LOGO_GIB_INVOICE_NUMBER_INVALID', 422);
+        }
+        const ettn = typeof input.gibEttnUuid === 'string' ? input.gibEttnUuid.trim() : '';
+        if (!uuidRe.test(ettn)) {
+          throw makeErr('LOGO_GIB_ETTN_INVALID', 422);
+        }
+        try {
+          const upd = await client.query<LogoDocumentRow>(
+            `UPDATE public.e_document_invoice
+                SET gib_invoice_number = $3,
+                    gib_ettn_uuid = $4::uuid,
+                    already_sent_to_gib = TRUE,
+                    logo_sync_status = 'ISSUED',
+                    logo_status_evidence_ref = $5,
+                    logo_status_updated_at = NOW(),
+                    logo_status_updated_by = $6::uuid
+              WHERE tenant_id = $1::uuid AND invoice_id = $2::uuid
+              RETURNING invoice_id::text, document_type,
+                        TO_CHAR(business_date, 'YYYY-MM-DD') AS business_date,
+                        logo_sync_status, logo_logical_ref, gib_invoice_number,
+                        gib_ettn_uuid::text, already_sent_to_gib,
+                        logo_status_evidence_ref, logo_status_updated_at::text,
+                        logo_status_updated_by::text`,
+            [tenantUuid, invoiceId, gibNo, ettn, evidence, actorUuid],
+          );
+          return upd.rows[0]!;
+        } catch (pgErr: unknown) {
+          const code = (pgErr as { code?: string; constraint?: string })?.code;
+          const constraint = (pgErr as { constraint?: string })?.constraint ?? '';
+          if (code === '23505' && constraint.includes('gib_invoice_number')) {
+            throw makeErr('LOGO_GIB_INVOICE_NUMBER_DUPLICATE', 409);
+          }
+          throw pgErr;
+        }
+      }
+
+      if (input.status === 'REJECTED') {
+        if (cur.logo_sync_status !== 'QUEUED' && cur.logo_sync_status !== 'SENT_TO_LOGO') {
+          throw makeErr('LOGO_DOCUMENT_NOT_REJECTABLE', 409);
+        }
+        const upd = await client.query<LogoDocumentRow>(
+          `UPDATE public.e_document_invoice
+              SET logo_sync_status = 'REJECTED',
+                  logo_status_evidence_ref = $3,
+                  logo_status_updated_at = NOW(),
+                  logo_status_updated_by = $4::uuid
+            WHERE tenant_id = $1::uuid AND invoice_id = $2::uuid
+            RETURNING invoice_id::text, document_type,
+                      TO_CHAR(business_date, 'YYYY-MM-DD') AS business_date,
+                      logo_sync_status, logo_logical_ref, gib_invoice_number,
+                      gib_ettn_uuid::text, already_sent_to_gib,
+                      logo_status_evidence_ref, logo_status_updated_at::text,
+                      logo_status_updated_by::text`,
+          [tenantUuid, invoiceId, evidence, actorUuid],
+        );
+        return upd.rows[0]!;
+      }
+
+      throw makeErr('LOGO_STATUS_INVALID', 422);
+    });
+  }
+
+  /**
+   * W7-02.5: Requeue a REJECTED Logo document back to QUEUED and reset its LOGO_INV:<invoiceId> outbox row.
+   */
+  public async requeueLogoDocument(
+    tenantId: string,
+    invoiceId: string,
+    actorId: string,
+  ): Promise<{ readonly document: LogoDocumentRow; readonly outbox: StatutoryOutboxItemRow }> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const makeErr = (code: string, statusCode: number): Error & { code: string; statusCode: number } => {
+      const e = new Error(code) as Error & { code: string; statusCode: number };
+      e.code = code;
+      e.statusCode = statusCode;
+      return e;
+    };
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const actorUuid = uuidRe.test(actorId)
+      ? actorId
+      : toDeterministicUuid(`actor:${tenantUuid}`, actorId || 'system');
+
+    const { document, outboxId } = await this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const curRes = await client.query<{ invoice_id: string; logo_sync_status: string }>(
+        `SELECT invoice_id::text, logo_sync_status
+         FROM public.e_document_invoice
+         WHERE tenant_id = $1::uuid AND invoice_id = $2::uuid
+         FOR UPDATE`,
+        [tenantUuid, invoiceId],
+      );
+      const cur = curRes.rows[0];
+      if (!cur) {
+        throw makeErr('LOGO_DOCUMENT_NOT_FOUND', 404);
+      }
+      if (cur.logo_sync_status !== 'REJECTED') {
+        throw makeErr('LOGO_DOCUMENT_NOT_REJECTED', 409);
+      }
+
+      const obRes = await client.query<{ outbox_id: string }>(
+        `SELECT outbox_id::text
+         FROM public.integration_transactional_outbox
+         WHERE tenant_id = $1::uuid AND idempotency_key = $2
+         LIMIT 1`,
+        [tenantUuid, `LOGO_INV:${invoiceId}`],
+      );
+      const obRow = obRes.rows[0];
+      if (!obRow) {
+        throw makeErr('LOGO_OUTBOX_ROW_NOT_FOUND', 404);
+      }
+
+      const upd = await client.query<LogoDocumentRow>(
+        `UPDATE public.e_document_invoice
+            SET logo_sync_status = 'QUEUED',
+                logo_status_updated_at = NOW(),
+                logo_status_updated_by = $3::uuid
+          WHERE tenant_id = $1::uuid AND invoice_id = $2::uuid
+          RETURNING invoice_id::text, document_type,
+                    TO_CHAR(business_date, 'YYYY-MM-DD') AS business_date,
+                    logo_sync_status, logo_logical_ref, gib_invoice_number,
+                    gib_ettn_uuid::text, already_sent_to_gib,
+                    logo_status_evidence_ref, logo_status_updated_at::text,
+                    logo_status_updated_by::text`,
+        [tenantUuid, invoiceId, actorUuid],
+      );
+      return { document: upd.rows[0]!, outboxId: obRow.outbox_id };
+    });
+
+    const outbox = await this.requeueOutboxItem(tenantId, outboxId);
+    return { document, outbox };
+  }
+
+  /**
+   * W7-02.5: List Logo documents for the FIN-02 workbench and GET /api/core-pms/e-documents.
+   */
+  public async listLogoDocuments(
+    tenantId: string,
+    logoSyncStatus?: string,
+  ): Promise<LogoDocumentListRow[]> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const statusFilter = logoSyncStatus?.trim().toUpperCase() || null;
+      const res = await client.query<LogoDocumentListRow>(
+        `SELECT invoice_id::text, document_type,
+                TO_CHAR(business_date, 'YYYY-MM-DD') AS business_date,
+                logo_sync_status, logo_logical_ref, gib_invoice_number,
+                logo_status_evidence_ref
+         FROM public.e_document_invoice
+         WHERE tenant_id = $1::uuid
+           AND ($2::text IS NULL OR logo_sync_status = $2::text)
+         ORDER BY business_date DESC
+         LIMIT 200`,
+        [tenantUuid, statusFilter],
+      );
+      return res.rows;
+    });
+  }
+}
+
+export interface RecordLogoDocumentStatusInput {
+  readonly status: 'ISSUED' | 'REJECTED';
+  readonly gibInvoiceNumber?: string | undefined;
+  readonly gibEttnUuid?: string | undefined;
+  readonly evidenceRef: string;
+  readonly actorId: string;
+}
+
+export interface LogoDocumentListRow {
+  readonly invoice_id: string;
+  readonly document_type: string;
+  readonly business_date: string;
+  readonly logo_sync_status: string;
+  readonly logo_logical_ref: number | null;
+  readonly gib_invoice_number: string | null;
+  readonly logo_status_evidence_ref: string | null;
+}
+
+export interface LogoDocumentRow extends LogoDocumentListRow {
+  readonly gib_ettn_uuid: string | null;
+  readonly already_sent_to_gib: boolean;
+  readonly logo_status_updated_at: string | null;
+  readonly logo_status_updated_by: string | null;
 }
 
 export class StatutoryTransactionalOutboxWorker {
@@ -2323,6 +2660,7 @@ export class StatutoryTransactionalOutboxWorker {
     tenantId: string,
     options?: {
       readonly transport?: StatutoryOutboxTransport;
+      readonly logoClientFactory?: (cfg: HttpLogoRestApiClientConfig) => LogoApiClient;
       readonly sandboxMode?: boolean;
       readonly targetSystems?: readonly string[];
       readonly limit?: number;

@@ -465,6 +465,6 @@ describe('Sprint 01 — Live PostgreSQL 17.11 Folio Accounting, Night Audit, Cas
     expect(kfCheck.ledger.some((l) => l.logo_gl_account_code === '646.01.001' && l.entry_direction === 'C')).toBe(true);
     expect(kfCheck.ledger.some((l) => l.logo_gl_account_code === '120.02.001' && l.entry_direction === 'D')).toBe(true);
     expect(kfCheck.invoice?.document_type).toBe('KUR_FARKI_EFATURA');
-    expect(kfCheck.outbox?.target_system).toBe('LOGO_REST');
+    expect(kfCheck.outbox?.target_system).toBe('LOGO_SALES_INVOICE');
   });
 });

@@ -33,9 +33,9 @@ export interface AuditEventRow {
 export interface FolioInvoiceRow {
   readonly invoice_id: string;
   readonly folio_window_id: string | null;
-  readonly gib_ettn_uuid: string;
+  readonly gib_ettn_uuid: string | null;
   readonly document_type: string;
-  readonly gib_invoice_number: string;
+  readonly gib_invoice_number: string | null;
   readonly fiscal_document_ts: string;
   readonly business_date: string;
   readonly already_sent_to_gib: boolean;
@@ -289,15 +289,8 @@ export class CorePmsOperationsRepository {
       const folioWindowId = fwRes.rows[0]?.folio_window_id ?? null;
       const sellerVknId = fwRes.rows[0]?.seller_vkn_id ?? vknId;
 
-      const cntRes = await client.query<{ cnt: number }>(
-        `SELECT COUNT(*)::int AS cnt FROM public.e_document_invoice WHERE tenant_id = $1::uuid`,
-        [tenantUuid],
-      );
-      const seqNum = (cntRes.rows[0]?.cnt ?? 0) + 1;
-      const year = businessDate.slice(0, 4);
-      const invNo = `PNT${year}${String(seqNum).padStart(9, '0')}`;
       const invId = crypto.randomUUID();
-      const ettn = crypto.randomUUID();
+      const logoSyncStatus = docType === 'PROFORMA' ? 'NOT_APPLICABLE' : 'QUEUED';
 
       const ins = await client.query<FolioInvoiceRow>(
         `INSERT INTO public.e_document_invoice (
@@ -307,42 +300,32 @@ export class CorePmsOperationsRepository {
            panoptesh_ext_ref_uid, logo_sync_status
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid,
-           $5::uuid, $6, $7, NOW(),
-           $8::date, false, 'NONE',
-           $9::uuid, 'PENDING_EXPORT'
+           NULL, $5, NULL, NOW(),
+           $6::date, false, 'NONE',
+           $7::uuid, $8
          )
          RETURNING invoice_id, folio_window_id, gib_ettn_uuid, document_type,
                    gib_invoice_number, fiscal_document_ts::text,
                    TO_CHAR(business_date, 'YYYY-MM-DD') AS business_date,
                    already_sent_to_gib, logo_sync_status`,
-        [invId, tenantUuid, folioWindowId, sellerVknId, ettn, docType, invNo, businessDate, crypto.randomUUID()],
+        [invId, tenantUuid, folioWindowId, sellerVknId, docType, businessDate, crypto.randomUUID(), logoSyncStatus],
       );
 
       if (docType !== 'PROFORMA') {
-        const gibTarget = docType === 'E_FATURA' ? 'GIB_EFATURA' : 'GIB_EARSIV';
         await client.query(
           `INSERT INTO public.integration_transactional_outbox (
              outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
              payload_jsonb, delivery_status
            ) VALUES (
-             $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb, 'PENDING'
+             $1::uuid, $2::uuid, $3::uuid, 'LOGO_SALES_INVOICE', $4, $5::jsonb, 'PENDING'
            )
            ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
           [
             crypto.randomUUID(),
             tenantUuid,
             sellerVknId,
-            gibTarget,
-            `GIB_INV:${invId}`,
-            JSON.stringify({
-              invoiceId: invId,
-              reservationId: input.reservationId,
-              folioWindowId,
-              gibEttnUuid: ettn,
-              gibInvoiceNumber: invNo,
-              documentType: docType,
-              businessDate,
-            }),
+            `LOGO_INV:${invId}`,
+            JSON.stringify({ invoiceId: invId }),
           ],
         );
       }

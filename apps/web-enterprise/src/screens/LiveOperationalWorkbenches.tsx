@@ -97,33 +97,149 @@ export function LiveFin02EDocumentWorkbench(props: {
         </div>
       </div>
 
-      <form
-        method="get"
-        action="/api/core-pms/integrations/gib/xml-preview"
-        target="_blank"
-        className="flex flex-wrap items-end gap-2 rounded-lg border border-slate-800 bg-slate-950/50 p-3 text-xs"
-      >
-        <div className="flex-1 min-w-[220px]">
-          <label className="block text-slate-400 mb-1">
-            UBL-TR 1.2 XML Preview / Download by Invoice UUID
-          </label>
-          <input
-            type="text"
-            name="invoiceId"
-            required
-            placeholder="Paste e_document_invoice UUID..."
-            data-testid="fin02-xml-invoice-id-input"
-            className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100 font-mono"
-          />
+      <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="font-semibold text-slate-100">Logo Documents (Sole Legal Issuer — D7)</div>
+            <div className="text-[11px] text-slate-400">
+              Live queue from <code className="font-mono">GET /api/core-pms/e-documents</code>. Legal GİB numbers and ETTNs are issued by Logo ERP and recorded with evidence.
+            </div>
+          </div>
+          <a
+            href="/api/core-pms/e-documents"
+            target="_blank"
+            rel="noreferrer"
+            data-testid="fin02-logo-documents-json-link"
+            className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+          >
+            Inspect Logo Documents JSON
+          </a>
         </div>
-        <button
-          type="submit"
-          data-testid="fin02-download-xml-btn"
-          className="rounded-lg bg-sky-600 px-3 py-1.5 font-semibold text-white hover:bg-sky-500"
-        >
-          Preview / Download UBL-TR XML
-        </button>
-      </form>
+
+        <div className="overflow-x-auto">
+          <table
+            data-testid="fin02-logo-documents-table"
+            className="w-full text-left border-collapse text-[11px]"
+          >
+            <thead>
+              <tr className="border-b border-slate-800 text-slate-400">
+                <th className="py-1.5 pr-2">Invoice ID</th>
+                <th className="py-1.5 pr-2">Doc Type</th>
+                <th className="py-1.5 pr-2">Business Date</th>
+                <th className="py-1.5 pr-2">Logo Status</th>
+                <th className="py-1.5 pr-2">Logo Ref</th>
+                <th className="py-1.5 pr-2">GİB Invoice No</th>
+                <th className="py-1.5 pr-2">Evidence / Reason</th>
+                <th className="py-1.5">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="fin02-logo-documents-tbody">
+              {((
+                (props.liveState as Record<string, unknown> | undefined)?.['logoDocuments'] as
+                  | Array<{
+                      invoice_id: string;
+                      document_type: string;
+                      business_date: string;
+                      logo_sync_status: string;
+                      logo_logical_ref: number | null;
+                      gib_invoice_number: string | null;
+                      logo_status_evidence_ref: string | null;
+                    }>
+                  | undefined
+              ) ?? []).map((doc) => (
+                <tr key={doc.invoice_id} className="border-b border-slate-800/60 align-top">
+                  <td className="py-2 pr-2 font-mono text-slate-300">{doc.invoice_id.slice(0, 8)}</td>
+                  <td className="py-2 pr-2 text-slate-200">{doc.document_type}</td>
+                  <td className="py-2 pr-2 font-mono text-slate-300">{doc.business_date}</td>
+                  <td className="py-2 pr-2 font-mono text-emerald-300">{doc.logo_sync_status}</td>
+                  <td className="py-2 pr-2 font-mono text-slate-300">{doc.logo_logical_ref ?? '—'}</td>
+                  <td className="py-2 pr-2 font-mono text-slate-200">
+                    {doc.gib_invoice_number ?? 'Logo düzenleyecek'}
+                  </td>
+                  <td className="py-2 pr-2 text-slate-400">{doc.logo_status_evidence_ref ?? '—'}</td>
+                  <td className="py-2 space-y-1.5">
+                    {doc.logo_sync_status === 'SENT_TO_LOGO' && (
+                      <form
+                        method="post"
+                        action={`/api/core-pms/e-documents/${encodeURIComponent(doc.invoice_id)}/logo-status`}
+                        data-pg-crud-form="true"
+                        className="flex flex-wrap gap-1"
+                      >
+                        <input type="hidden" name="status" value="ISSUED" />
+                        <input
+                          type="text"
+                          name="gibInvoiceNumber"
+                          required
+                          placeholder="GİB No (16 char)"
+                          className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-slate-100 w-36"
+                        />
+                        <input
+                          type="text"
+                          name="gibEttnUuid"
+                          required
+                          placeholder="ETTN UUID"
+                          className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-slate-100 w-44"
+                        />
+                        <input
+                          type="text"
+                          name="evidenceRef"
+                          required
+                          placeholder="Evidence ref"
+                          className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-100 w-32"
+                        />
+                        <button
+                          type="submit"
+                          className="rounded bg-emerald-600 px-2 py-0.5 font-semibold text-white hover:bg-emerald-500"
+                        >
+                          Record issued
+                        </button>
+                      </form>
+                    )}
+                    {(doc.logo_sync_status === 'QUEUED' || doc.logo_sync_status === 'SENT_TO_LOGO') && (
+                      <form
+                        method="post"
+                        action={`/api/core-pms/e-documents/${encodeURIComponent(doc.invoice_id)}/logo-status`}
+                        data-pg-crud-form="true"
+                        className="flex flex-wrap gap-1"
+                      >
+                        <input type="hidden" name="status" value="REJECTED" />
+                        <input
+                          type="text"
+                          name="evidenceRef"
+                          required
+                          placeholder="Rejection reason"
+                          className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-100 w-44"
+                        />
+                        <button
+                          type="submit"
+                          className="rounded bg-rose-600 px-2 py-0.5 font-semibold text-white hover:bg-rose-500"
+                        >
+                          Record rejected
+                        </button>
+                      </form>
+                    )}
+                    {doc.logo_sync_status === 'REJECTED' && (
+                      <form
+                        method="post"
+                        action={`/api/core-pms/e-documents/${encodeURIComponent(doc.invoice_id)}/requeue`}
+                        data-pg-crud-form="true"
+                        className="inline-flex"
+                      >
+                        <button
+                          type="submit"
+                          className="rounded bg-amber-600 px-2 py-0.5 font-semibold text-white hover:bg-amber-500"
+                        >
+                          Requeue
+                        </button>
+                      </form>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </section>
   );
 }

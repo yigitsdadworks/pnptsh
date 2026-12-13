@@ -2005,17 +2005,6 @@ function doThermalSlotsOverlapWithTurnaround(
   );
 }
 
-function buildDeterministicUuidEttn(seed: string): string {
-  const hex = createHash('sha256').update(seed).digest('hex');
-  const p1 = hex.slice(0, 8);
-  const p2 = hex.slice(8, 12);
-  const p3 = '4' + hex.slice(13, 16);
-  const variantNibble = ((parseInt(hex.slice(16, 17), 16) & 0x3) | 0x8).toString(16);
-  const p4 = variantNibble + hex.slice(17, 20);
-  const p5 = hex.slice(20, 32);
-  return `${p1}-${p2}-${p3}-${p4}-${p5}`.toLowerCase();
-}
-
 export function buildSuperAppStatementPdf14(
   docType: string,
   store: LiveGuestOwnerSuperAppStore,
@@ -7275,17 +7264,6 @@ export function createGuestOwnerSuperAppServer(
           ? 'E_FATURA_INVOICE'
           : 'E_ARSIV_INVOICE';
 
-        const ettnUuid =
-          typeof body.existingEttnUuid === 'string' && body.existingEttnUuid.trim()
-            ? body.existingEttnUuid.trim().toLowerCase()
-            : buildDeterministicUuidEttn(
-                `${tenantId}:${folioId}:${resolvedRes.reservationId}:${settledAmountTry}`,
-              );
-        const eArchiveDocNo =
-          typeof body.eArchiveDocNo === 'string' && body.eArchiveDocNo.trim()
-            ? body.eArchiveDocNo.trim()
-            : `GIB${new Date().getUTCFullYear()}${ettnUuid.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
-
         // 2. Payment Settlement Verification Gate when live 120.01.% balance > 0
         let vposAuthCode = 'ZERO_BAL_CO';
         let maskedPan: string | null = null;
@@ -7627,7 +7605,7 @@ export function createGuestOwnerSuperAppServer(
 
         const nowIso = new Date().toISOString();
         const nextOutboxIdx = (store.outboxEvents?.length ?? 0) + 1;
-        const outboxEventId = `OUTBOX-EARSHIV-${nextOutboxIdx}-${ettnUuid.slice(0, 8).toUpperCase()}`;
+        const outboxEventId = `OUTBOX-LOGO-INV-${nextOutboxIdx}-${resolvedRes.reservationId.slice(0, 8).toUpperCase()}`;
         const settlementDescription = hasPositiveBalance
           ? `1-Click Express Checkout Settlement (${paymentMethod} · Auth ${vposAuthCode})`
           : 'Zero-Balance Express Checkout';
@@ -7841,7 +7819,7 @@ export function createGuestOwnerSuperAppServer(
                     paymentMethod,
                     isEftMethod ? 'EFT_IBAN' : '3DS_PAYMENT',
                     paymentToken.slice(0, 128),
-                    `CO_SETTLE:${resolvedRes.reservationId}:${ettnUuid}`,
+                    `CO_SETTLE:${resolvedRes.reservationId}:${newIntentId}`,
                     primaryWindow?.folio_window_id ?? null,
                   ],
                 );
@@ -7870,9 +7848,8 @@ export function createGuestOwnerSuperAppServer(
               throw new Error(`POST_SETTLEMENT_BALANCE_NOT_ZERO:${remainingBalanceTry}`);
             }
 
-            // 3b-i. Insert real public.e_document_invoice row linked to settled guest-payable windows
+            // 3b-i. Insert real public.e_document_invoice row linked to settled guest-payable windows (D7: Logo is sole legal issuer)
             const eDocumentInvoiceId = randomUUID();
-            const invoiceDocNumber = eArchiveDocNo.slice(0, 16);
             await client.query(
               `INSERT INTO public.e_document_invoice (
                  invoice_id, tenant_id, folio_window_id, seller_vkn_id, buyer_cari_id,
@@ -7880,17 +7857,15 @@ export function createGuestOwnerSuperAppServer(
                  business_date, earliest_checkout_date, already_sent_to_gib, logo_sync_status
                ) VALUES (
                  $1::uuid, $2::uuid, $3::uuid, $4::uuid, NULL,
-                 $5::uuid, $6, $7, NOW(),
-                 $8::date, $8::date, false, 'PENDING'
+                 NULL, $5, NULL, NOW(),
+                 $6::date, $6::date, false, 'QUEUED'
                )`,
               [
                 eDocumentInvoiceId,
                 tenantUuid,
                 primaryWindow?.folio_window_id ?? null,
                 sellerVknId,
-                ettnUuid,
                 invoiceProfile,
-                invoiceDocNumber,
                 businessDate,
               ],
             );
@@ -8067,39 +8042,22 @@ export function createGuestOwnerSuperAppServer(
               ],
             );
 
-            // 3f. Enqueue GIB_UBL_TR (e-Arşiv / e-Fatura) in integration_transactional_outbox
+            // 3f. Enqueue LOGO_SALES_INVOICE in integration_transactional_outbox (D7: Logo is sole legal issuer)
             const gibOutboxId = randomUUID();
             await client.query(
               `INSERT INTO public.integration_transactional_outbox (
                  outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
                  payload_jsonb, delivery_status
                ) VALUES (
-                 $1::uuid, $2::uuid, $3::uuid, 'GIB_UBL_TR', $4, $5::jsonb, 'PENDING'
+                 $1::uuid, $2::uuid, $3::uuid, 'LOGO_SALES_INVOICE', $4, $5::jsonb, 'PENDING'
                )
                ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
               [
                 gibOutboxId,
                 tenantUuid,
                 sellerVknId,
-                `GIB_CO:${resolvedRes.reservationId}:${ettnUuid}`,
-                JSON.stringify({
-                  eventType: invoiceProfile,
-                  e_document_invoice_id: eDocumentInvoiceId,
-                  eDocumentInvoiceId,
-                  cashierShiftSessionId,
-                  settledWindowIds: guestWindowIdList,
-                  folioId: primaryWindow?.folio_window_id ?? folioId,
-                  reservationId: resolvedRes.reservationId,
-                  pnrCode: resolvedRes.pnrCode,
-                  ettnUuid,
-                  eArchiveDocNo: invoiceDocNumber,
-                  settledAmountTry,
-                  vposAuthCode,
-                  paymentMethod,
-                  maskedPan,
-                  cardBrand,
-                  paymentIntentId: settledIntentId,
-                }),
+                `LOGO_INV:${eDocumentInvoiceId}`,
+                JSON.stringify({ invoiceId: eDocumentInvoiceId }),
               ],
             );
 
@@ -8196,15 +8154,12 @@ export function createGuestOwnerSuperAppServer(
           throw txErr;
         }
 
-        // W5-2.1: Inline critical GİB e-Arşiv & KBS 1774 departure dispatch when a live endpoint is configured
+        // W5-2.1 / W7-02.2: Inline critical Logo sales invoice & KBS 1774 departure dispatch when a live endpoint is configured
         await new ExternalIntegrationHubRepository(pgDriver).dispatchCriticalStatutoryOutboxIfConfigured(
           tenantId,
           {
             targetSystems: [
-              'GIB_UBL_TR',
-              'GIB_EARSIV',
-              'GIB_EFATURA',
-              'GIB_EADISYON',
+              'LOGO_SALES_INVOICE',
               'KBS_CIKIS',
               'KBS_EGM',
               'KBS_JANDARMA',
@@ -8225,8 +8180,10 @@ export function createGuestOwnerSuperAppServer(
             ...(maskedPan ? { maskedPan } : {}),
             ...(cardBrand ? { cardBrand } : {}),
             requestEArsivInvoice,
-            ettnUuid,
-            eArchiveDocNo,
+            gibInvoiceNumber: null,
+            logoSyncStatus: 'QUEUED',
+            ettnUuid: null,
+            eArchiveDocNo: null,
             outboxEventId,
             gibOutboxId: checkoutTxSummary.gibOutboxId,
             kbsOutboxId: checkoutTxSummary.kbsOutboxId,
@@ -8258,8 +8215,10 @@ export function createGuestOwnerSuperAppServer(
               cashierShiftSessionId: checkoutTxSummary.cashierShiftSessionId,
               settledWindowIds: checkoutTxSummary.settledWindowIds,
               untouchedNonGuestWindowIds: checkoutTxSummary.untouchedNonGuestWindowIds,
-              ettnUuid,
-              eArchiveDocNo,
+              gibInvoiceNumber: null,
+              logoSyncStatus: 'QUEUED',
+              ettnUuid: null,
+              eArchiveDocNo: null,
               outboxEventId,
               gibOutboxId: checkoutTxSummary.gibOutboxId,
               kbsOutboxId: checkoutTxSummary.kbsOutboxId,
@@ -8285,8 +8244,10 @@ export function createGuestOwnerSuperAppServer(
             untouchedNonGuestWindowIds: checkoutTxSummary.untouchedNonGuestWindowIds,
             ...(maskedPan ? { maskedPan } : {}),
             ...(cardBrand ? { cardBrand } : {}),
-            ettnUuid,
-            eArchiveDocNo,
+            gibInvoiceNumber: null,
+            logoSyncStatus: 'QUEUED',
+            ettnUuid: null,
+            eArchiveDocNo: null,
             outboxEventId,
             gibOutboxId: checkoutTxSummary.gibOutboxId,
             kbsOutboxId: checkoutTxSummary.kbsOutboxId,
@@ -8306,8 +8267,10 @@ export function createGuestOwnerSuperAppServer(
               guestName,
               paymentMethod,
               vposAuthCode,
-              ettnUuid,
-              eArchiveDocNo,
+              gibInvoiceNumber: null,
+              logoSyncStatus: 'QUEUED',
+              ettnUuid: null,
+              eArchiveDocNo: null,
               outboxEventId,
               outboxQueued: true,
               settledAmountTry,

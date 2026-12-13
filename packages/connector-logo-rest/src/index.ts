@@ -28,7 +28,231 @@ export interface LogoRestVoucherResponse {
 
 export interface LogoApiClient {
   getVoucherByDocNumber(docNumber: string): Promise<LogoRestVoucherResponse | null>;
+  getSalesInvoiceByDocNumber?(docNumber: string): Promise<LogoRestVoucherResponse | null>;
+  queryByDocTrackNr?(
+    docTrackNr: string,
+    resource?: 'glVouchers' | 'salesInvoices',
+  ): Promise<LogoRestVoucherResponse | null>;
   postVoucher(endpoint: string, payload: Record<string, unknown>): Promise<LogoRestVoucherResponse>;
+}
+
+// =============================================================================
+// Single-Source Logo Sales Invoice & e-Adisyon Field Map (W7-02.4)
+// PROVISIONAL — verify against Logo REST documentation at vendor certification
+// =============================================================================
+
+export const LOGO_SALES_INVOICE_FIELD_MAP = {
+  // PROVISIONAL — verify against Logo REST documentation at vendor certification
+  TYPE: 'TYPE',
+  NUMBER: 'NUMBER',
+  DATE: 'DATE',
+  DOC_DATE: 'DOC_DATE',
+  DOC_NUMBER: 'DOC_NUMBER',
+  DOC_TRACK_NR: 'DOC_TRACK_NR',
+  ARP_CODE: 'ARP_CODE',
+  DOCUMENT_TYPE: 'DOCUMENT_TYPE',
+  BUYER_TAX_ID: 'BUYER_TAX_ID', // PROVISIONAL
+  BUYER_TITLE: 'BUYER_TITLE', // PROVISIONAL
+  TRANSACTIONS: 'TRANSACTIONS',
+  ITEMS: 'items',
+  LINE_TYPE: 'TYPE',
+  MASTER_CODE: 'MASTER_CODE',
+  QUANTITY: 'QUANTITY',
+  PRICE: 'PRICE',
+  TOTAL: 'TOTAL',
+  GROSS_TOTAL: 'GROSS_TOTAL', // PROVISIONAL
+  VAT_RATE: 'VAT_RATE',
+  VAT_AMOUNT: 'VAT_AMOUNT',
+  ADD_TAX_CODE: 'ADD_TAX_CODE',
+  ADD_TAX_RATE: 'ADD_TAX_RATE',
+  ADD_TAX_AMOUNT: 'ADD_TAX_AMOUNT',
+  DESCRIPTION: 'DESCRIPTION',
+  // e-Adisyon extra fields (PROVISIONAL)
+  CHECK_ID: 'CHECK_ID', // PROVISIONAL
+  TABLE_NUMBER: 'TABLE_NUMBER', // PROVISIONAL
+  ITEM_NAME: 'ITEM_NAME', // PROVISIONAL
+} as const;
+
+export interface LogoSalesInvoiceLineInput {
+  readonly logoServiceCode: string;
+  readonly description: string;
+  readonly netTry: string | number;
+  readonly kdvRatePct: string | number;
+  readonly kdvTry: string | number;
+  readonly kvRatePct: string | number;
+  readonly kvTry: string | number;
+  readonly grossTry: string | number;
+}
+
+export interface LogoSalesInvoiceInput {
+  readonly docNumber: string;
+  readonly invoiceDate: string;
+  readonly documentType: string;
+  readonly buyer: {
+    readonly arpCode: string;
+    readonly taxIdOrTckn: string | null;
+    readonly displayName: string | null;
+  };
+  readonly lines: readonly LogoSalesInvoiceLineInput[];
+}
+
+export interface LogoEAdisyonLineInput {
+  readonly itemName: string;
+  readonly quantity: number;
+  readonly unitPriceTry: string | number;
+  readonly kdvRatePct: string | number;
+  readonly netAmountTry: string | number;
+  readonly kdvAmountTry: string | number;
+}
+
+export interface LogoEAdisyonInput {
+  readonly docNumber: string;
+  readonly checkId: string;
+  readonly businessDate: string;
+  readonly tableNumber: string | null;
+  readonly lines: readonly LogoEAdisyonLineInput[];
+}
+
+function parseStrictNumericField(value: unknown, fieldName: string): Decimal {
+  if (value === null || value === undefined || value === '') {
+    throw new Error(`LOGO_INVOICE_LINE_INVALID: Missing required numeric field '${fieldName}'.`);
+  }
+  if (typeof value === 'number' && !Number.isFinite(value)) {
+    throw new Error(`LOGO_INVOICE_LINE_INVALID: Non-finite numeric field '${fieldName}'.`);
+  }
+  if (typeof value !== 'number' && typeof value !== 'string') {
+    throw new Error(`LOGO_INVOICE_LINE_INVALID: Invalid type for numeric field '${fieldName}'.`);
+  }
+  const str = typeof value === 'string' ? value.trim() : String(value);
+  if (!str || !/^-?\d+(?:\.\d+)?$/.test(str)) {
+    throw new Error(`LOGO_INVOICE_LINE_INVALID: Non-numeric value for '${fieldName}'.`);
+  }
+  const dec = new Decimal(str);
+  if (!dec.isFinite()) {
+    throw new Error(`LOGO_INVOICE_LINE_INVALID: Non-finite Decimal for '${fieldName}'.`);
+  }
+  return dec;
+}
+
+/**
+ * Multi-line Logo REST sales invoice payload builder (D7 / W7-02.4).
+ * Never invents default tax rates or amounts; every numeric field is validated strictly.
+ */
+export function buildLogoSalesInvoicePayload(input: LogoSalesInvoiceInput): Record<string, unknown> {
+  if (!input.docNumber || !input.docNumber.trim()) {
+    throw new Error('LOGO_INVOICE_LINE_INVALID: Missing docNumber.');
+  }
+  if (!input.invoiceDate || !input.invoiceDate.trim()) {
+    throw new Error('LOGO_INVOICE_LINE_INVALID: Missing invoiceDate.');
+  }
+  if (!input.buyer?.arpCode || !input.buyer.arpCode.trim()) {
+    throw new Error('LOGO_INVOICE_LINE_INVALID: Missing buyer.arpCode.');
+  }
+  if (!Array.isArray(input.lines) || input.lines.length === 0) {
+    throw new Error('LOGO_INVOICE_LINE_INVALID: At least one invoice line is required.');
+  }
+
+  const F = LOGO_SALES_INVOICE_FIELD_MAP;
+  const docNumber = normalizePanopteshDocNumber(input.docNumber);
+
+  const items = input.lines.map((line, idx) => {
+    if (!line || typeof line !== 'object') {
+      throw new Error(`LOGO_INVOICE_LINE_INVALID: Line ${idx} is not an object.`);
+    }
+    const serviceCode = typeof line.logoServiceCode === 'string' ? line.logoServiceCode.trim() : '';
+    if (!serviceCode) {
+      throw new Error(`LOGO_INVOICE_LINE_INVALID: Line ${idx} missing logoServiceCode.`);
+    }
+    const netDec = parseStrictNumericField(line.netTry, `lines[${idx}].netTry`);
+    const kdvRateDec = parseStrictNumericField(line.kdvRatePct, `lines[${idx}].kdvRatePct`);
+    const kdvDec = parseStrictNumericField(line.kdvTry, `lines[${idx}].kdvTry`);
+    const kvRateDec = parseStrictNumericField(line.kvRatePct, `lines[${idx}].kvRatePct`);
+    const kvDec = parseStrictNumericField(line.kvTry, `lines[${idx}].kvTry`);
+    const grossDec = parseStrictNumericField(line.grossTry, `lines[${idx}].grossTry`);
+
+    const row: Record<string, unknown> = {
+      [F.LINE_TYPE]: 4,
+      [F.MASTER_CODE]: serviceCode,
+      [F.QUANTITY]: 1,
+      [F.PRICE]: netDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
+      [F.TOTAL]: netDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
+      [F.GROSS_TOTAL]: grossDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
+      [F.VAT_RATE]: kdvRateDec.toNumber(),
+      [F.VAT_AMOUNT]: kdvDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
+      [F.ADD_TAX_RATE]: kvRateDec.toNumber(),
+      [F.ADD_TAX_AMOUNT]: kvDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
+      [F.DESCRIPTION]: (line.description || serviceCode).trim(),
+    };
+    if (kvRateDec.gt(0) || kvDec.gt(0)) {
+      row[F.ADD_TAX_CODE] = '0059_KONAKLAMA';
+    }
+    return row;
+  });
+
+  const payload: Record<string, unknown> = {
+    [F.TYPE]: 8,
+    [F.NUMBER]: docNumber.slice(0, 16),
+    [F.DATE]: input.invoiceDate.slice(0, 10),
+    [F.DOC_DATE]: input.invoiceDate.slice(0, 10),
+    [F.DOC_NUMBER]: docNumber,
+    [F.DOC_TRACK_NR]: docNumber,
+    [F.ARP_CODE]: input.buyer.arpCode.trim(),
+    [F.DOCUMENT_TYPE]: input.documentType,
+    [F.TRANSACTIONS]: {
+      [F.ITEMS]: items,
+    },
+  };
+  if (input.buyer.taxIdOrTckn) {
+    payload[F.BUYER_TAX_ID] = input.buyer.taxIdOrTckn.trim();
+  }
+  if (input.buyer.displayName) {
+    payload[F.BUYER_TITLE] = input.buyer.displayName.trim();
+  }
+  return payload;
+}
+
+/**
+ * Logo REST e-Adisyon payload builder (D7 / W7-02.4 step 7).
+ * Uses LOGO_SALES_INVOICE_FIELD_MAP exclusively.
+ */
+export function buildLogoEAdisyonPayload(input: LogoEAdisyonInput): Record<string, unknown> {
+  if (!input.docNumber || !input.docNumber.trim()) {
+    throw new Error('LOGO_INVOICE_LINE_INVALID: Missing docNumber.');
+  }
+  if (!Array.isArray(input.lines) || input.lines.length === 0) {
+    throw new Error('LOGO_INVOICE_LINE_INVALID: At least one e-Adisyon line is required.');
+  }
+
+  const F = LOGO_SALES_INVOICE_FIELD_MAP;
+  const docNumber = normalizePanopteshDocNumber(input.docNumber);
+
+  const items = input.lines.map((line, idx) => {
+    const qtyDec = parseStrictNumericField(line.quantity, `lines[${idx}].quantity`);
+    const unitDec = parseStrictNumericField(line.unitPriceTry, `lines[${idx}].unitPriceTry`);
+    const kdvRateDec = parseStrictNumericField(line.kdvRatePct, `lines[${idx}].kdvRatePct`);
+    const netDec = parseStrictNumericField(line.netAmountTry, `lines[${idx}].netAmountTry`);
+    const kdvDec = parseStrictNumericField(line.kdvAmountTry, `lines[${idx}].kdvAmountTry`);
+    return {
+      [F.ITEM_NAME]: line.itemName,
+      [F.QUANTITY]: qtyDec.toNumber(),
+      [F.PRICE]: unitDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
+      [F.TOTAL]: netDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
+      [F.VAT_RATE]: kdvRateDec.toNumber(),
+      [F.VAT_AMOUNT]: kdvDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
+    };
+  });
+
+  return {
+    [F.NUMBER]: docNumber.slice(0, 16),
+    [F.DATE]: input.businessDate.slice(0, 10),
+    [F.DOC_NUMBER]: docNumber,
+    [F.DOC_TRACK_NR]: docNumber,
+    [F.CHECK_ID]: input.checkId,
+    [F.TABLE_NUMBER]: input.tableNumber,
+    [F.TRANSACTIONS]: {
+      [F.ITEMS]: items,
+    },
+  };
 }
 
 export interface LogoGlTransactionLine {
@@ -678,7 +902,11 @@ export class HttpLogoRestApiClient implements LogoApiClient {
     this.baseUrl = config.baseUrl.replace(/\/+$/, '');
     this.username = config.username ?? process.env['PANOPTESH_LOGO_USERNAME'] ?? '';
     this.password = config.password ?? process.env['PANOPTESH_LOGO_PASSWORD'] ?? '';
-    this.firmNr = config.firmNr ?? process.env['PANOPTESH_LOGO_FIRM_NR'] ?? '001';
+    const resolvedFirmNr = (config.firmNr ?? process.env['PANOPTESH_LOGO_FIRM_NR'] ?? '').trim();
+    if (!resolvedFirmNr) {
+      throw new Error('LOGO_FIRM_NR_NOT_CONFIGURED');
+    }
+    this.firmNr = resolvedFirmNr;
     this.accessToken = config.staticAccessToken;
     if (config.staticAccessToken) {
       this.tokenExpiresAtMs = Date.now() + 3600 * 1000;
@@ -719,9 +947,14 @@ export class HttpLogoRestApiClient implements LogoApiClient {
     return token;
   }
 
-  async queryByDocTrackNr(docTrackNr: string): Promise<LogoRestVoucherResponse | null> {
+  async queryByDocTrackNr(
+    docTrackNr: string,
+    resource: 'glVouchers' | 'salesInvoices' = 'glVouchers',
+  ): Promise<LogoRestVoucherResponse | null> {
     let token = await this.acquireOAuth2Token();
-    const url = `${this.baseUrl}/api/v1/glVouchers?q=DOC_TRACK_NR='${docTrackNr}'`;
+    const escaped = docTrackNr.replace(/'/g, "''");
+    const qExpr = `DOC_TRACK_NR='${escaped}'`;
+    const url = `${this.baseUrl}/api/v1/${resource}?q=${encodeURIComponent(qExpr)}`;
 
     let response = await this.fetchFn(url, {
       method: 'GET',
@@ -748,7 +981,7 @@ export class HttpLogoRestApiClient implements LogoApiClient {
       if (response.status === 404) {
         return null;
       }
-      throw new Error(`Logo REST GET glVouchers failed with HTTP ${response.status}`);
+      throw new Error(`Logo REST GET ${resource} failed with HTTP ${response.status}`);
     }
 
     const body = (await response.json()) as {
@@ -784,7 +1017,11 @@ export class HttpLogoRestApiClient implements LogoApiClient {
   }
 
   async getVoucherByDocNumber(docNumber: string): Promise<LogoRestVoucherResponse | null> {
-    return this.queryByDocTrackNr(docNumber);
+    return this.queryByDocTrackNr(docNumber, 'glVouchers');
+  }
+
+  async getSalesInvoiceByDocNumber(docNumber: string): Promise<LogoRestVoucherResponse | null> {
+    return this.queryByDocTrackNr(docNumber, 'salesInvoices');
   }
 
   async postVoucher(

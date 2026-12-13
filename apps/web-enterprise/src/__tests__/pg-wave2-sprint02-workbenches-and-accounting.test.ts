@@ -203,7 +203,7 @@ describe('Wave-2 Sprint 02 — Operational Workbenches, Accounting Edge Cases & 
             document_type, gib_invoice_number, fiscal_document_ts, business_date, already_sent_to_gib, logo_sync_status)
          VALUES
            ($1::uuid, $2::uuid, $3::uuid, $4::uuid, gen_random_uuid(),
-            'E_FATURA', $5, NOW(), '2026-10-15'::date, false, 'PENDING')`,
+            'E_FATURA', $5, NOW(), '2026-10-15'::date, false, 'QUEUED')`,
         [invoiceIdForXml, tenantId, vknId, cariId, `GIB${suf.toUpperCase()}01`],
       );
     });
@@ -345,7 +345,7 @@ describe('Wave-2 Sprint 02 — Operational Workbenches, Accounting Edge Cases & 
     expect(finHtml).toContain('action="/api/core-pms/integrations/outbox/dispatch"');
     expect(finHtml).toContain('data-pg-crud-form="true"');
     expect(finHtml).toContain('href="/api/core-pms/integrations/outbox/status"');
-    expect(finHtml).toContain('action="/api/core-pms/integrations/gib/xml-preview"');
+    expect(finHtml).toContain('href="/api/core-pms/e-documents"');
     expect(finHtml).not.toContain('/api/pms/');
 
     expect(wmsHtml).toContain('action="/api/core-pms/wms/blind-receive-and-create-lot"');

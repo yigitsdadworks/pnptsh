@@ -672,7 +672,7 @@ describe('Wave-5 Sprint 02 — Live PG 17.11 High-Frequency Crons, Inline Statut
     expect(kbsArrivalRow?.provider_ack_ref).toContain('LIVE-ACK-');
     expect(kbsArrivalRow?.generated_payload_text).toContain('KbsKonaklamaBildirim');
 
-    // 4b. Issue E_ARSIV folio invoice -> immediately dispatches GIB_EARSIV UBL-TR XML to /gib-live -> ACK_CONFIRMED
+    // 4b. Issue E_ARSIV folio invoice -> enqueues LOGO_SALES_INVOICE with NULL legal number (D7)
     const invRes = await fetch(
       `${portalBaseUrl}/api/core-pms/folio/${encodeURIComponent(reservationId)}/issue-invoice?tenantId=${encodeURIComponent(tenantKey)}`,
       {
@@ -685,19 +685,23 @@ describe('Wave-5 Sprint 02 — Live PG 17.11 High-Frequency Crons, Inline Statut
       },
     );
     expect(invRes.status).toBe(201);
-    const invBody = (await invRes.json()) as { ok: boolean; invoice: { invoice_id: string } };
-    const gibRow = await driver.withTenantTransaction(tenantId, async (client) => {
-      const r = await client.query<{ delivery_status: string; provider_ack_ref: string | null; generated_payload_text: string | null }>(
-        `SELECT delivery_status, provider_ack_ref, generated_payload_text
+    const invBody = (await invRes.json()) as {
+      ok: boolean;
+      invoice: { invoice_id: string; gib_invoice_number: string | null; logo_sync_status: string };
+    };
+    expect(invBody.invoice.gib_invoice_number).toBeNull();
+    expect(invBody.invoice.logo_sync_status).toBe('QUEUED');
+    const logoInvRow = await driver.withTenantTransaction(tenantId, async (client) => {
+      const r = await client.query<{ target_system: string; payload_jsonb: Record<string, unknown> }>(
+        `SELECT target_system, payload_jsonb
          FROM public.integration_transactional_outbox
          WHERE tenant_id = $1::uuid AND idempotency_key = $2`,
-        [tenantId, `GIB_INV:${invBody.invoice.invoice_id}`],
+        [tenantId, `LOGO_INV:${invBody.invoice.invoice_id}`],
       );
       return r.rows[0];
     });
-    expect(gibRow?.delivery_status).toBe('ACK_CONFIRMED');
-    expect(gibRow?.provider_ack_ref).toContain('LIVE-ACK-');
-    expect(gibRow?.generated_payload_text).toContain('UBLVersionID');
+    expect(logoInvRow?.target_system).toBe('LOGO_SALES_INVOICE');
+    expect(logoInvRow?.payload_jsonb).toEqual({ invoiceId: invBody.invoice.invoice_id });
 
     // 4c. Point KBS credential to offline 503 endpoint & check out -> checkout still succeeds (200),
     //     and KBS_CIKIS row is durably preserved as FAILED_RETRY with retry_count = 1
@@ -738,7 +742,7 @@ describe('Wave-5 Sprint 02 — Live PG 17.11 High-Frequency Crons, Inline Statut
     // 4d. Remove GİB credential (unconfigured) & issue second invoice -> stays PENDING cleanly
     await driver.withTenantTransaction(tenantId, async (client) => {
       await client.query(
-        `DELETE FROM public.system_integration_credential WHERE tenant_id = $1::uuid AND integration_code = 'GIB'`,
+        `DELETE FROM public.system_integration_credential WHERE tenant_id = $1::uuid AND integration_code IN ('GIB', 'LOGO')`,
         [tenantId],
       );
     });
@@ -756,12 +760,13 @@ describe('Wave-5 Sprint 02 — Live PG 17.11 High-Frequency Crons, Inline Statut
     expect(invUnconfRes.status).toBe(201);
     const invUnconfBody = (await invUnconfRes.json()) as { ok: boolean; invoice: { invoice_id: string } };
     const gibPendingRow = await driver.withTenantTransaction(tenantId, async (client) => {
-      const r = await client.query<{ delivery_status: string }>(
-        `SELECT delivery_status FROM public.integration_transactional_outbox WHERE tenant_id = $1::uuid AND idempotency_key = $2`,
-        [tenantId, `GIB_INV:${invUnconfBody.invoice.invoice_id}`],
+      const r = await client.query<{ delivery_status: string; target_system: string }>(
+        `SELECT delivery_status, target_system FROM public.integration_transactional_outbox WHERE tenant_id = $1::uuid AND idempotency_key = $2`,
+        [tenantId, `LOGO_INV:${invUnconfBody.invoice.invoice_id}`],
       );
       return r.rows[0];
     });
+    expect(gibPendingRow?.target_system).toBe('LOGO_SALES_INVOICE');
     expect(gibPendingRow?.delivery_status).toBe('PENDING');
   });
 });

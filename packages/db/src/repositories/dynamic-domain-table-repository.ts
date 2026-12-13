@@ -1313,10 +1313,10 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     readPermission: 'FIN_AUDIT_VERIFY',
     writePermission: 'FIN_DOMAIN_WRITE',
     fields: [
-      { column: 'document_type', label: 'Doc Type', type: 'select', required: true, defaultValue: 'E_ARSIV', options: ['E_FATURA', 'E_ARSIV', 'E_IRSALIYE', 'E_ADISYON'] },
-      { column: 'gib_invoice_number', label: 'GİB Invoice No', type: 'text', required: true },
+      { column: 'document_type', label: 'Doc Type', type: 'select', required: true, defaultValue: 'E_ARSIV', options: ['E_FATURA', 'E_ARSIV', 'E_IRSALIYE', 'E_ADISYON', 'KUR_FARKI_EFATURA', 'PROFORMA'] },
+      { column: 'gib_invoice_number', label: 'GİB Invoice No', type: 'text', required: false },
       { column: 'business_date', label: 'Business Date', type: 'date', required: true },
-      { column: 'logo_sync_status', label: 'Logo Sync', type: 'select', defaultValue: 'PENDING', options: ['PENDING', 'SYNCED', 'FAILED'] },
+      { column: 'logo_sync_status', label: 'Logo Sync', type: 'select', defaultValue: 'QUEUED', options: ['NOT_APPLICABLE', 'QUEUED', 'SENT_TO_LOGO', 'ISSUED', 'REJECTED'] },
     ],
   },
   bank_pos_valor_settlement: {

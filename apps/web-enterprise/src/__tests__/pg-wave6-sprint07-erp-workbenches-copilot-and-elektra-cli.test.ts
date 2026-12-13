@@ -596,7 +596,7 @@ describe('Wave-6 Sprint 07 — Operational Workbenches (SPA/FIN/PMS/TS), AI Copi
       );
       return r.rows[0]?.target_system;
     });
-    expect(gibTarget).toBe('GIB_EFATURA');
+    expect(gibTarget).toBe('LOGO_SALES_INVOICE');
   });
 
   it('W6-7.1c: PMS-08 configures W1-W8 Master Folio routing and atomically imports/rolls back bulk CSV/JSON Rooming Lists', async () => {

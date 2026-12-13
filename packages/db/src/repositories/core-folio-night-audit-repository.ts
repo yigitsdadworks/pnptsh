@@ -142,8 +142,10 @@ export interface BatchAgencyInvoiceResult {
   readonly outboxId: string;
   readonly agencyCode: string;
   readonly cariId: string | null;
-  readonly invoiceNumber: string;
-  readonly ettnGuid: string;
+  readonly invoiceNumber: string | null;
+  readonly gibInvoiceNumber: string | null;
+  readonly ettnGuid: string | null;
+  readonly logoSyncStatus: 'QUEUED';
   readonly settledStaysCount: number;
   readonly totalNetTry: string;
   readonly kdvTotalTry: string;
@@ -172,6 +174,8 @@ export interface KurFarkiPostingResult {
   readonly journalBatchId: string;
   readonly outboxId: string;
   readonly postingStatus: 'POSTED_TO_GL';
+  readonly gibInvoiceNumber: string | null;
+  readonly logoSyncStatus: 'QUEUED';
   readonly routedGlAccount: string;
   readonly grossKurFarkiTry: string;
   readonly kdvInternalTry: string;
@@ -3338,9 +3342,6 @@ export class CoreFolioAndNightAuditRepository {
       }
 
       const invoiceId = crypto.randomUUID();
-      const ettnGuid = crypto.randomUUID();
-      const seqSuffix = `${Date.now().toString().slice(-6)}${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`;
-      const invoiceNumber = `GIB2026${seqSuffix}`.slice(0, 16);
 
       await client.query(
         `INSERT INTO public.e_document_invoice (
@@ -3349,10 +3350,10 @@ export class CoreFolioAndNightAuditRepository {
            business_date, earliest_checkout_date, already_sent_to_gib, logo_sync_status
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-           $6::uuid, 'E_FATURA', $7, NOW(),
-           $8::date, $9::date, false, 'PENDING'
+           NULL, 'E_FATURA', NULL, NOW(),
+           $6::date, $7::date, false, 'QUEUED'
          )`,
-        [invoiceId, tenantUuid, primaryWindowId, sellerVknId, resolvedCariId, ettnGuid, invoiceNumber, businessDate, earliestCheckout],
+        [invoiceId, tenantUuid, primaryWindowId, sellerVknId, resolvedCariId, businessDate, earliestCheckout],
       );
 
       // Stamp ALL included folio windows (1..N) with this batch e_document_invoice_id so windows 2..N cannot be double-billed
@@ -3401,25 +3402,15 @@ export class CoreFolioAndNightAuditRepository {
            outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
            payload_jsonb, delivery_status
          ) VALUES (
-           $1::uuid, $2::uuid, $3::uuid, 'GIB_EFATURA', $4, $5::jsonb, 'PENDING'
-         )`,
+           $1::uuid, $2::uuid, $3::uuid, 'LOGO_SALES_INVOICE', $4, $5::jsonb, 'PENDING'
+         )
+         ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
         [
           outboxId,
           tenantUuid,
           sellerVknId,
-          `gib_batch_invoice:${tenantUuid}:${invoiceId}`,
-          JSON.stringify({
-            invoiceId,
-            ettnGuid,
-            invoiceNumber,
-            agencyCode: resolvedAgencyCode,
-            cariId: resolvedCariId,
-            settledStaysCount: distinctStays.size,
-            totalNetTry: totalNet.amount.toFixed(2),
-            kdvTotalTry: totalKdv.amount.toFixed(2),
-            konaklamaTaxTotalTry: totalKonak.amount.toFixed(2),
-            totalGrossTry: totalGross.amount.toFixed(2),
-          }),
+          `LOGO_INV:${invoiceId}`,
+          JSON.stringify({ invoiceId }),
         ],
       );
 
@@ -3432,8 +3423,10 @@ export class CoreFolioAndNightAuditRepository {
         outboxId,
         agencyCode: resolvedAgencyCode,
         cariId: resolvedCariId,
-        invoiceNumber,
-        ettnGuid,
+        invoiceNumber: null,
+        gibInvoiceNumber: null,
+        ettnGuid: null,
+        logoSyncStatus: 'QUEUED',
         settledStaysCount: distinctStays.size,
         totalNetTry: totalNet.amount.toFixed(2),
         kdvTotalTry: totalKdv.amount.toFixed(2),
@@ -3501,8 +3494,6 @@ export class CoreFolioAndNightAuditRepository {
       const invoiceId = crypto.randomUUID();
       const outboxId = crypto.randomUUID();
       const voucherId = `KF-${Date.now().toString().slice(-8)}`;
-      const ettnGuid = crypto.randomUUID();
-      const invoiceNumber = `KRF2026${Date.now().toString().slice(-6)}${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`.slice(0, 16);
       const descText = input.description?.trim() || `Kur Farki Settlement (${glCode})`;
       const fxCcy = (input.fxCurrencyCode || 'EUR').trim().toUpperCase().slice(0, 3);
       const fxAmtStr = Money.from(input.fxAmount ?? absGross.amount, 'TRY').amount.toFixed(2);
@@ -3566,57 +3557,26 @@ export class CoreFolioAndNightAuditRepository {
            business_date, already_sent_to_gib, logo_sync_status
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-           $6::uuid, 'KUR_FARKI_EFATURA', $7, NOW(),
-           $8::date, false, 'PENDING'
+           NULL, 'KUR_FARKI_EFATURA', NULL, NOW(),
+           $6::date, false, 'QUEUED'
          )`,
-        [invoiceId, tenantUuid, folioWindowId, sellerVknId, input.cariId ?? null, ettnGuid, invoiceNumber, businessDate],
+        [invoiceId, tenantUuid, folioWindowId, sellerVknId, input.cariId ?? null, businessDate],
       );
-
-      const kfLedgerRows = await client.query<{
-        logo_gl_account_code: string;
-        entry_direction: string;
-        gross_amount_try: string;
-      }>(
-        `SELECT logo_gl_account_code, TRIM(entry_direction) AS entry_direction, gross_amount_try::text
-         FROM public.folio_ledger_entry
-         WHERE tenant_id = $1::uuid AND journal_batch_id = $2::uuid`,
-        [tenantUuid, journalBatchId],
-      );
-      const kfLines = kfLedgerRows.rows.map((r) => {
-        const amtDec = new Decimal(r.gross_amount_try || '0').toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
-        return {
-          GL_ACCOUNT: r.logo_gl_account_code,
-          ENTRY_DIRECTION: r.entry_direction,
-          DEBIT: r.entry_direction === 'D' ? amtDec.toFixed(2) : '0.00',
-          CREDIT: r.entry_direction === 'C' ? amtDec.toFixed(2) : '0.00',
-          USALI_SCHEDULE: 'SCH-KUR-FARKI',
-          DESCRIPTION: `Kur Farki ${invoiceNumber}`,
-        };
-      });
 
       await client.query(
         `INSERT INTO public.integration_transactional_outbox (
            outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
            payload_jsonb, delivery_status
          ) VALUES (
-           $1::uuid, $2::uuid, $3::uuid, 'LOGO_REST', $4, $5::jsonb, 'PENDING'
-         )`,
+           $1::uuid, $2::uuid, $3::uuid, 'LOGO_SALES_INVOICE', $4, $5::jsonb, 'PENDING'
+         )
+         ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
         [
           outboxId,
           tenantUuid,
           sellerVknId,
-          `logo_kur_farki:${tenantUuid}:${invoiceId}`,
-          JSON.stringify({
-            voucherId,
-            invoiceId,
-            journalBatchId,
-            businessDate,
-            routedGlAccount: glCode,
-            grossKurFarkiTry: grossSigned.amount.toFixed(2),
-            kdvInternalTry: kdvSigned.amount.toFixed(2),
-            netKurFarkiTry: netSigned.amount.toFixed(2),
-            lines: kfLines,
-          }),
+          `LOGO_INV:${invoiceId}`,
+          JSON.stringify({ invoiceId }),
         ],
       );
 
@@ -3626,6 +3586,8 @@ export class CoreFolioAndNightAuditRepository {
         journalBatchId,
         outboxId,
         postingStatus: 'POSTED_TO_GL',
+        gibInvoiceNumber: null,
+        logoSyncStatus: 'QUEUED',
         routedGlAccount: glCode,
         grossKurFarkiTry: grossSigned.amount.toFixed(2),
         kdvInternalTry: kdvSigned.amount.toFixed(2),
