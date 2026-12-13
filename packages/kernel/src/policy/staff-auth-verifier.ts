@@ -197,7 +197,7 @@ function pruneExpiredActorHeaderJtis(nowMs: number): void {
 export function mintSignedActorContextHeaders(
   actor: ActorContext,
   secret: string,
-  ttlMs: number = 300_000,
+  ttlMs: number = 60_000,
 ): { readonly 'x-actor-context': string; readonly 'x-actor-signature': string } {
   if (!actor || typeof actor.tenantUuid !== 'string' || !STAFF_AUTH_UUID_REGEX.test(actor.tenantUuid)) {
     throw new Error('ACTOR_HEADER_TENANT_REQUIRED: valid actor.tenantUuid UUID is required');

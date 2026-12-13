@@ -15,7 +15,7 @@ import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
 import type tls from 'node:tls';
-import { Money, isInsecureDevBypassAllowed } from '@panoptesh/kernel';
+import { Money, isInsecureDevBypassAllowed, toClientSafeError } from '@panoptesh/kernel';
 import { PostgresPoolSqlDriver } from '@panoptesh/db';
 
 // ============================================================================
@@ -1728,22 +1728,27 @@ export async function startPciTokenizationVaultDaemon(
       res.end(JSON.stringify({ error: 'Not Found' }));
     } catch (err) {
       if (err instanceof VposAcquirerNotConfiguredError) {
+        const safe = toClientSafeError(err, err.code);
         res.writeHead(err.statusCode);
-        res.end(JSON.stringify({ ok: false, success: false, error: err.code, message: err.message }));
+        res.end(JSON.stringify({ ok: false, success: false, error: err.code, message: safe.message }));
         return;
       }
       if (err instanceof VposDeclinedError) {
+        const safe = toClientSafeError(err, err.code);
         res.writeHead(err.statusCode);
-        res.end(JSON.stringify({ ok: false, success: false, error: err.code, message: err.message }));
+        res.end(JSON.stringify({ ok: false, success: false, error: err.code, message: safe.message }));
         return;
       }
       if (err instanceof VccChargingBlockedError || err instanceof VccLimitExceededError) {
+        const domainMessage = err.message;
         res.writeHead(422);
-        res.end(JSON.stringify({ ok: false, success: false, error: err.name, message: err.message }));
+        res.end(JSON.stringify({ ok: false, success: false, error: err.name, message: domainMessage }));
         return;
       }
+      const safe = toClientSafeError(err, 'PCI_VAULT_ERROR');
+      if (safe.internal) console.error('[pci-tokenization-vault]', err);
       res.writeHead(400);
-      res.end(JSON.stringify({ ok: false, success: false, error: err instanceof Error ? err.message : String(err) }));
+      res.end(JSON.stringify({ ok: false, success: false, error: safe.code, message: safe.message }));
     }
   };
 

@@ -33,6 +33,7 @@ import {
   PostgresStaffSessionStore,
   signBridgeEventPayload,
   can,
+  toClientSafeError,
   type ActorContext,
 } from '@panoptesh/kernel';
 import {
@@ -3395,8 +3396,10 @@ export function createGuestOwnerSuperAppServer(
           res.end(JSON.stringify({ ok: true, source: 'POSTGRESQL_SPA_BATH_SLOT_SCHEDULE', slots }));
           return;
         } catch (err) {
+          const safe = toClientSafeError(err, 'PG_SPA_SLOTS_ERROR');
+          if (safe.internal) console.error('[/api/superapp/pg-spa-slots]', err);
           res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: 'PG_SPA_SLOTS_ERROR', message: (err as Error).message }));
+          res.end(JSON.stringify({ ok: false, error: safe.internal ? 'PG_SPA_SLOTS_ERROR' : safe.code, message: safe.message }));
           return;
         }
       }
@@ -3413,8 +3416,10 @@ export function createGuestOwnerSuperAppServer(
           res.end(JSON.stringify({ ok: true, source: 'POSTGRESQL_RMS_RATE_GRID', rows: rows.filter((r) => !r.stop_sell) }));
           return;
         } catch (err) {
+          const safe = toClientSafeError(err, 'PG_RATES_ERROR');
+          if (safe.internal) console.error('[/api/superapp/pg-rates]', err);
           res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: 'PG_RATES_ERROR', message: (err as Error).message }));
+          res.end(JSON.stringify({ ok: false, error: safe.internal ? 'PG_RATES_ERROR' : safe.code, message: safe.message }));
           return;
         }
       }
@@ -3442,8 +3447,10 @@ export function createGuestOwnerSuperAppServer(
           res.end(JSON.stringify({ ok: true, source: 'POSTGRESQL_CORE_PMS', reservation: found, statement }));
           return;
         } catch (err) {
+          const safe = toClientSafeError(err, 'PG_STAY_ERROR');
+          if (safe.internal) console.error('[/api/superapp/pg-stay]', err);
           res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: 'PG_STAY_ERROR', message: (err as Error).message }));
+          res.end(JSON.stringify({ ok: false, error: safe.internal ? 'PG_STAY_ERROR' : safe.code, message: safe.message }));
           return;
         }
       }
@@ -3582,8 +3589,10 @@ export function createGuestOwnerSuperAppServer(
             return;
           }
         } catch (err) {
+          const safe = toClientSafeError(err, 'SUPERAPP_TICKET_ERROR');
+          if (safe.internal) console.error('[/api/superapp/tickets]', err);
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: 'SUPERAPP_TICKET_ERROR', message: (err as Error).message }));
+          res.end(JSON.stringify({ ok: false, error: safe.internal ? 'SUPERAPP_TICKET_ERROR' : safe.code, message: safe.message }));
           return;
         }
       }
@@ -3966,8 +3975,10 @@ export function createGuestOwnerSuperAppServer(
           );
           return;
         } catch (err: unknown) {
+          const safe = toClientSafeError(err, 'PCI_VAULT_UNREACHABLE');
+          if (safe.internal) console.error('[/api/superapp/payments/tokenize]', err);
           res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: 'PCI_VAULT_UNREACHABLE', message: (err as Error).message }));
+          res.end(JSON.stringify({ ok: false, error: safe.internal ? 'PCI_VAULT_UNREACHABLE' : safe.code, message: safe.message }));
           return;
         }
       }
@@ -5827,9 +5838,11 @@ export function createGuestOwnerSuperAppServer(
                     };
                   }
                 } catch (err: unknown) {
+                  const safe = toClientSafeError(err, 'PCI_VAULT_UNREACHABLE');
+                  if (safe.internal) console.error('[/api/superapp/payments:vault]', err);
                   vaultAuthResult = {
                     success: false,
-                    error: err instanceof Error ? err.message : 'PCI_VAULT_UNREACHABLE',
+                    error: safe.code,
                   };
                 }
               }
@@ -7583,9 +7596,11 @@ export function createGuestOwnerSuperAppServer(
                   };
                 }
               } catch (err: unknown) {
+                const safe = toClientSafeError(err, 'PCI_VAULT_UNREACHABLE');
+                if (safe.internal) console.error('[/api/superapp/aidat-pay:vault]', err);
                 vaultAuthResult = {
                   success: false,
-                  error: err instanceof Error ? err.message : 'PCI_VAULT_UNREACHABLE',
+                  error: safe.code,
                 };
               }
             }
@@ -9120,8 +9135,9 @@ export function createGuestOwnerSuperAppServer(
           return;
         } catch (err: unknown) {
           if (err instanceof FolioResolutionError) {
+            const safe = toClientSafeError(err, err.code);
             res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+            res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message }));
             return;
           }
           throw err;
@@ -9534,6 +9550,7 @@ export function createGuestOwnerSuperAppServer(
         return;
       }
       if (err instanceof KbsIncompleteIdentityError) {
+        const safe = toClientSafeError(err, err.code);
         if (!res.headersSent) {
           res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
         }
@@ -9541,19 +9558,22 @@ export function createGuestOwnerSuperAppServer(
           safeJsonStringify({
             ok: false,
             error: err.code,
-            message: err.message,
+            message: safe.message,
             issues: err.issues,
           }),
         );
         return;
       }
+      const safe = toClientSafeError(err, 'SUPERAPP_INTERNAL_ERROR');
+      if (safe.internal) console.error('[guest-owner-superapp]', err);
       if (!res.headersSent) {
         res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
       }
       res.end(
         safeJsonStringify({
           ok: false,
-          error: message,
+          error: safe.code,
+          message: safe.message,
         }),
       );
     }

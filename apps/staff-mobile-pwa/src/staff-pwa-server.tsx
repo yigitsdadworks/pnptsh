@@ -24,6 +24,7 @@ import {
   PostgresStaffSessionStore,
   signBridgeEventPayload,
   can,
+  toClientSafeError,
   type ActorContext,
 } from '@panoptesh/kernel';
 import {
@@ -3001,12 +3002,15 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           return;
         } catch (err: unknown) {
           if (err instanceof HkAuthorizationError || err instanceof HkInterlockError) {
+            const safe = toClientSafeError(err, err.code);
             res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+            res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message }));
             return;
           }
+          const safe = toClientSafeError(err, 'FAIL_INSPECTION_ERROR');
+          if (safe.internal) console.error('[/api/staff/hk/fail-inspection]', err);
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: 'FAIL_INSPECTION_ERROR', message: (err as Error).message }));
+          res.end(JSON.stringify({ ok: false, error: safe.internal ? 'FAIL_INSPECTION_ERROR' : safe.code, message: safe.message }));
           return;
         }
       }
@@ -3061,8 +3065,10 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           res.end(JSON.stringify({ ok: true, ...result, revision: store.revision }));
           return;
         } catch (err: unknown) {
+          const safe = toClientSafeError(err, 'DISCREPANCY_FLAG_ERROR');
+          if (safe.internal) console.error('[/api/staff/hk/flag-discrepancy]', err);
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: 'DISCREPANCY_FLAG_ERROR', message: (err as Error).message }));
+          res.end(JSON.stringify({ ok: false, error: safe.internal ? 'DISCREPANCY_FLAG_ERROR' : safe.code, message: safe.message }));
           return;
         }
       }

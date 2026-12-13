@@ -26,6 +26,7 @@ import {
   PostgresStaffSessionStore,
   signBridgeEventPayload,
   can,
+  toClientSafeError,
   type ActorContext,
 } from '@panoptesh/kernel';
 import {
@@ -5294,12 +5295,14 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           return;
         } catch (err) {
           const e = err as Error & { statusCode?: number; code?: string };
+          const safe = toClientSafeError(err, 'DISCOUNT_FAILED');
+          if (safe.internal) console.error('[/api/pos/apply-discount]', err);
           res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
             JSON.stringify({
               ok: false,
-              error: e.code ?? 'DISCOUNT_FAILED',
-              message: e.message,
+              error: safe.internal ? 'DISCOUNT_FAILED' : safe.code,
+              message: safe.message,
             }),
           );
           return;

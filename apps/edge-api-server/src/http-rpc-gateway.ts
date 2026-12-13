@@ -22,6 +22,7 @@ import {
   grantServerVerifiedCheckerApproval,
   UNAUTHENTICATED_TENANT_UUID,
   isValidTckn,
+  toClientSafeError,
 } from '@panoptesh/kernel';
 import {
   assertValidTransition,
@@ -165,6 +166,7 @@ import {
   WebTapuGateError,
   DomainCrudError,
   RealtimeOutboxRepository,
+  ActorHeaderJtiRepository,
   buildTenantScopedSseTopic,
   type PostgresPoolSqlDriver,
   type PostgresErrorHttpMapping,
@@ -947,6 +949,8 @@ export class ScopedAiCopilotService {
           );
         } catch (err) {
           if (err instanceof LocalLlmUnavailableError) {
+            const safe = toClientSafeError(err, 'LOCAL_LLM_UNAVAILABLE');
+            if (safe.internal) console.error('[copilot:local-llm]', err);
             return {
               permitted: false as const,
               status: 'MODEL_UNAVAILABLE' as const,
@@ -957,7 +961,7 @@ export class ScopedAiCopilotService {
               turnNonce,
               taintedByUntrustedFreeText: postEval.taintedByUntrustedFreeText,
               taintReasons: postEval.reasons,
-              message: err.message,
+              message: safe.message,
             };
           }
           throw err;
@@ -1625,8 +1629,8 @@ export class EdgeHttpRpcGateway {
   resolveActor(
     req: HttpRpcGatewayRequest,
   ):
-    | { actor: ActorContext; sessionToken?: string; errorResponse?: never }
-    | { actor?: never; sessionToken?: never; errorResponse: HttpRpcGatewayResponse } {
+    | { actor: ActorContext; sessionToken?: string; actorHeaderJti?: { jti: string; expMs: number } | undefined; errorResponse?: never }
+    | { actor?: never; sessionToken?: never; actorHeaderJti?: never; errorResponse: HttpRpcGatewayResponse } {
     const headers = req.headers ?? {};
     const actorHeader = headers['x-actor-context'] ?? headers['X-Actor-Context'];
     const signature = headers['x-actor-signature'] ?? headers['X-Actor-Signature'];
@@ -1678,7 +1682,7 @@ export class EdgeHttpRpcGateway {
         };
       }
       try {
-        const parsedActor = JSON.parse(actorHeader) as ActorContext;
+        const parsedActor = JSON.parse(actorHeader) as ActorContext & { jti?: unknown; exp?: unknown };
         if (
           !parsedActor ||
           typeof parsedActor !== 'object' ||
@@ -1703,6 +1707,10 @@ export class EdgeHttpRpcGateway {
             ...parsedActor,
             tenantUuid: resolveTenantUuidFromIdentifier(parsedActor.tenantUuid),
           },
+          actorHeaderJti:
+            typeof parsedActor.jti === 'string' && typeof parsedActor.exp === 'number' && Number.isFinite(parsedActor.exp)
+              ? { jti: parsedActor.jti, expMs: parsedActor.exp }
+              : undefined,
         };
       } catch {
         return {
@@ -1797,6 +1805,40 @@ export class EdgeHttpRpcGateway {
   ): Promise<{ actor: ActorContext; errorResponse?: never } | { actor?: never; errorResponse: HttpRpcGatewayResponse }> {
     const syncRes = this.resolveActor(req);
     if (syncRes.errorResponse) return syncRes;
+    if (syncRes.actorHeaderJti) {
+      if (!process.env['DATABASE_URL']?.trim()) {
+        return {
+          errorResponse: {
+            status: 503,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'ACTOR_HEADER_REPLAY_STORE_UNAVAILABLE',
+              status: 503,
+              message: 'Actor header replay store unavailable: DATABASE_URL is not configured.',
+            },
+          },
+        };
+      }
+      const claimed = await new ActorHeaderJtiRepository(this.poolDriver).claimOnce(
+        syncRes.actorHeaderJti.jti,
+        syncRes.actorHeaderJti.expMs,
+      );
+      if (!claimed) {
+        return {
+          errorResponse: {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'ACTOR_HEADER_REPLAYED',
+              status: 401,
+              message: 'Signed x-actor-context header has already been consumed.',
+            },
+          },
+        };
+      }
+    }
     if (syncRes.sessionToken) {
       const isRevoked = await this.isSessionRevokedAsync(syncRes.sessionToken);
       if (isRevoked) {
@@ -6886,12 +6928,14 @@ export class EdgeHttpRpcGateway {
               healthPayload,
             };
           } catch (err) {
+            const safe = toClientSafeError(err, 'HARDWARE_DAEMON_PROBE_FAILED');
+            if (safe.internal) console.error('[/hardware/status:probe]', err);
             return {
               configured: true,
               reachable: false,
               url: cleanUrl,
               port: boundPort,
-              error: (err as Error).message,
+              error: safe.code,
             };
           }
         };
@@ -7031,13 +7075,15 @@ export class EdgeHttpRpcGateway {
             body: bridgeJson,
           };
         } catch (err) {
+          const safe = toClientSafeError(err, 'OPTICAL_SCANNER_BRIDGE_UNREACHABLE');
+          if (safe.internal) console.error('[/hardware/mrz-scan]', err);
           return {
             status: 503,
             headers: { 'content-type': 'application/json' },
             body: {
               ok: false,
-              error: 'OPTICAL_SCANNER_BRIDGE_UNREACHABLE',
-              message: err instanceof Error ? err.message : String(err),
+              error: safe.internal ? 'OPTICAL_SCANNER_BRIDGE_UNREACHABLE' : safe.code,
+              message: safe.message,
             },
           };
         }
@@ -7373,24 +7419,26 @@ export class EdgeHttpRpcGateway {
     }
     } catch (err) {
       if (err instanceof HardwareDaemonUnreachableError) {
+        const safe = toClientSafeError(err, err.code);
         return {
           status: err.statusCode,
           headers: { 'content-type': 'application/json' },
           body: {
             ok: false,
             error: err.code,
-            message: err.message,
+            message: safe.message,
           },
         };
       }
       if (err instanceof CutoverInputRequiredError) {
+        const safe = toClientSafeError(err, err.code);
         return {
           status: err.statusCode,
           headers: { 'content-type': 'application/json' },
           body: {
             ok: false,
             error: err.code,
-            message: err.message,
+            message: safe.message,
           },
         };
       }
@@ -7574,13 +7622,15 @@ export class EdgeHttpRpcGateway {
             },
           };
         } catch (err: unknown) {
+          const safe = toClientSafeError(err, 'OUTBOX_NOT_IN_DLQ_OR_NOT_FOUND');
+          if (safe.internal) console.error('[/outbox/replay-dlq]', err);
           return {
             status: 404,
             headers: { 'content-type': 'application/json' },
             body: {
               ok: false,
-              error: 'OUTBOX_NOT_IN_DLQ_OR_NOT_FOUND',
-              message: err instanceof Error ? err.message : String(err),
+              error: safe.internal ? 'OUTBOX_NOT_IN_DLQ_OR_NOT_FOUND' : safe.code,
+              message: safe.message,
             },
           };
         }
@@ -10528,13 +10578,15 @@ export class EdgeHttpRpcGateway {
           },
         };
       } catch (err) {
+        const safe = toClientSafeError(err, 'REPORT_EXECUTION_ERROR');
+        if (safe.internal) console.error('[/reports/all]', err);
         return {
           status: 400,
           headers: { 'content-type': 'application/json' },
           body: {
             ok: false,
-            error: 'REPORT_EXECUTION_ERROR',
-            message: (err as Error).message,
+            error: safe.internal ? 'REPORT_EXECUTION_ERROR' : safe.code,
+            message: safe.message,
           },
         };
       }
@@ -11485,6 +11537,8 @@ export class EdgeHttpRpcGateway {
         (err as Error).message.includes('TKHK') ||
         (err as Error).message.includes('ETTN')
       ) {
+        const safe = toClientSafeError(err, 'STATUTORY_GUARD_VIOLATION');
+        if (safe.internal) console.error('[/documents/statutory]', err);
         return {
           status: 422,
           headers: { 'content-type': 'application/json' },
@@ -11492,18 +11546,20 @@ export class EdgeHttpRpcGateway {
             ok: false,
             error: 'STATUTORY_GUARD_VIOLATION',
             docType,
-            message: (err as Error).message,
+            message: safe.message,
           },
         };
       }
+      const safe = toClientSafeError(err, 'DOCUMENT_GENERATION_FAILED');
+      if (safe.internal) console.error('[/documents/statutory]', err);
       return {
         status: 400,
         headers: { 'content-type': 'application/json' },
         body: {
           ok: false,
-          error: 'DOCUMENT_GENERATION_FAILED',
+          error: safe.internal ? 'DOCUMENT_GENERATION_FAILED' : safe.code,
           docType,
-          message: (err as Error).message,
+          message: safe.message,
         },
       };
     }
@@ -11739,14 +11795,16 @@ export class EdgeHttpRpcGateway {
         },
       };
     } catch (err) {
+      const safe = toClientSafeError(err, 'SAGA_EXECUTION_FAILED');
+      if (safe.internal) console.error(`[/sagas/${sagaName}]`, err);
       return {
         status: 400,
         headers: { 'content-type': 'application/json' },
         body: {
           ok: false,
-          error: 'SAGA_EXECUTION_FAILED',
+          error: safe.internal ? 'SAGA_EXECUTION_FAILED' : safe.code,
           sagaName,
-          message: (err as Error).message,
+          message: safe.message,
         },
       };
     }
@@ -12339,12 +12397,14 @@ export class EdgeHttpRpcGateway {
             isQueueRoomHeld,
           });
         } catch (err) {
+          const safe = toClientSafeError(err, 'CHECKIN_GUARD_VIOLATION');
+          if (safe.internal) console.error('[/workflows/express-checkin]', err);
           return {
             status: 422,
             headers: { 'content-type': 'application/json' },
             body: {
               error: 'CHECKIN_GUARD_VIOLATION',
-              message: (err as Error).message,
+              message: safe.message,
             },
           };
         }
@@ -12536,12 +12596,14 @@ export class EdgeHttpRpcGateway {
           });
         } catch (err) {
           if (err instanceof VknWindowMismatchError) {
+            const safe = toClientSafeError(err, 'VKN_WINDOW_MISMATCH');
+            if (safe.internal) console.error('[/workflows/folio-waterfall-post]', err);
             return {
               status: 400,
               headers: { 'content-type': 'application/json' },
               body: {
                 error: 'VKN_WINDOW_MISMATCH',
-                message: err.message,
+                message: safe.message,
               },
             };
           }
@@ -12678,12 +12740,14 @@ export class EdgeHttpRpcGateway {
             isLanOffline: Boolean(body.isLanOffline ?? false),
           });
         } catch (err) {
+          const safe = toClientSafeError(err, 'POS_WRISTBAND_CHARGE_FAILED');
+          if (safe.internal) console.error('[/workflows/pos-wristband-charge]', err);
           return {
             status: 400,
             headers: { 'content-type': 'application/json' },
             body: {
-              error: 'POS_WRISTBAND_CHARGE_FAILED',
-              message: (err as Error).message,
+              error: safe.internal ? 'POS_WRISTBAND_CHARGE_FAILED' : safe.code,
+              message: safe.message,
             },
           };
         }

@@ -56,6 +56,7 @@ import {
   UNAUTHENTICATED_TENANT_UUID,
   resolveTenantUuidFromIdentifier,
   isInsecureDevBypassAllowed,
+  toClientSafeError,
   type ActorContext,
   type SgkEmploymentStatus,
 } from '@panoptesh/kernel';
@@ -105,6 +106,7 @@ import {
   EnvKvkkKmsProvider,
   PostgresSubjectEncryptionKeyRepository,
   encryptSubjectPiiFieldWithDek,
+  ActorHeaderJtiRepository,
   type TicketActorContext,
   type TicketInboundChannel,
   type TicketCategoryCode,
@@ -3975,21 +3977,6 @@ export function createPanopteshPortalServer(
   }>();
   const activeStreamTimers = new Set<ReturnType<typeof setInterval>>();
 
-  function resolveSseTenantUuid(
-    explicitTenant?: string | null,
-    reqActor?: ActorContext | null,
-    headerVal?: unknown,
-    paramVal?: unknown,
-  ): string | null {
-    const candidates = [explicitTenant, paramVal, headerVal, reqActor?.tenantUuid, reqActor?.tenantId];
-    for (const c of candidates) {
-      if (typeof c === 'string' && c.trim() && c.trim() !== UNAUTHENTICATED_TENANT_UUID) {
-        return resolveTenantUuidFromIdentifier(c.trim());
-      }
-    }
-    return null;
-  }
-
   function publishPortalTenantSse(
     tenantIdOrUuid: string | null | undefined,
     topic: string,
@@ -5166,6 +5153,7 @@ export function createPanopteshPortalServer(
     isAuthenticatedSession?: boolean | undefined;
     invalidOrRevokedSession?: boolean | undefined;
     authErrorCode?: string | undefined;
+    authErrorStatus?: number | undefined;
   }> {
     const hmacSecret = resolvePortalHmacSecret();
     const cookieResult = parseActiveSessionFromCookie(
@@ -5260,13 +5248,39 @@ export function createPanopteshPortalServer(
         };
       }
       try {
-        const parsedActor = JSON.parse(rawActorCtx) as ActorContext;
+        const parsedActor = JSON.parse(rawActorCtx) as ActorContext & { jti?: unknown; exp?: unknown };
         if (
           parsedActor &&
           typeof parsedActor.id === 'string' &&
           typeof parsedActor.tenantUuid === 'string' &&
-          parsedActor.tenantUuid.trim().length > 0
+          parsedActor.tenantUuid.trim().length > 0 &&
+          typeof parsedActor.jti === 'string' &&
+          typeof parsedActor.exp === 'number' &&
+          Number.isFinite(parsedActor.exp)
         ) {
+          if (!process.env['DATABASE_URL']?.trim()) {
+            return {
+              actor: PORTAL_GUEST_READ_ONLY_ACTOR,
+              sessionSignatureVerified: false,
+              isAuthenticatedSession: false,
+              authErrorCode: 'ACTOR_HEADER_REPLAY_STORE_UNAVAILABLE',
+              authErrorStatus: 503,
+            };
+          }
+          const claimed = await new ActorHeaderJtiRepository(getSharedPostgresPoolDriver()).claimOnce(
+            parsedActor.jti,
+            parsedActor.exp,
+          );
+          if (!claimed) {
+            return {
+              actor: PORTAL_GUEST_READ_ONLY_ACTOR,
+              sessionSignatureVerified: false,
+              isAuthenticatedSession: false,
+              invalidOrRevokedSession: true,
+              authErrorCode: 'ACTOR_HEADER_REPLAYED',
+              authErrorStatus: 401,
+            };
+          }
           return {
             actor: {
               ...parsedActor,
@@ -5338,17 +5352,22 @@ export function createPanopteshPortalServer(
 
     if (!resolved.isAuthenticatedSession) {
       const code = resolved.authErrorCode ?? 'UNAUTHORIZED';
+      const status = resolved.authErrorStatus ?? 401;
       return {
         reqActor,
         headers: {},
-        errorStatus: 401,
+        errorStatus: status,
         errorBody: {
           error: code,
-          status: 401,
+          status,
           message:
-            code === 'INVALID_OR_REVOKED_SESSION'
-              ? 'Session cookie is invalid, tampered, or revoked after badge rotation.'
-              : 'Authentication required: valid signed panoptesh_session cookie or signed x-actor-context header required.',
+            code === 'ACTOR_HEADER_REPLAY_STORE_UNAVAILABLE'
+              ? 'Actor header replay store unavailable: DATABASE_URL is not configured.'
+              : code === 'ACTOR_HEADER_REPLAYED'
+                ? 'Signed x-actor-context header has already been consumed.'
+                : code === 'INVALID_OR_REVOKED_SESSION'
+                  ? 'Session cookie is invalid, tampered, or revoked after badge rotation.'
+                  : 'Authentication required: valid signed panoptesh_session cookie or signed x-actor-context header required.',
         },
       };
     }
@@ -5694,6 +5713,7 @@ export function createPanopteshPortalServer(
         // GET/POST /api/cron/tick — Combined high-frequency sweep (SLA escalations + Statutory Outbox)
         const sla = await runSlaSweep();
         const ob = await runOutboxSweep();
+        const prunedActorHeaderJtis = await new ActorHeaderJtiRepository(pgDriver).pruneExpired();
         const durationMs = Date.now() - cronStartedAtMs;
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
@@ -5708,6 +5728,7 @@ export function createPanopteshPortalServer(
             acked: ob.totalAckConfirmed,
             failedRetry: ob.totalFailedRetry,
             escalated: sla.totalEscalated,
+            prunedActorHeaderJtis,
             durationMs,
             sla: {
               escalated: sla.totalEscalated,
@@ -6764,6 +6785,14 @@ export function createPanopteshPortalServer(
           return;
         }
         const body = (await parseRequestBody(req)) as Record<string, unknown>;
+        const sessionTenantUuid = resolvePortalSessionTenant(
+          res,
+          proxyCtx.reqActor,
+          req.headers['x-tenant-id'],
+          body?.['tenantId'],
+          searchParams.get('tenantId'),
+        );
+        if (!sessionTenantUuid) return;
         const rawScreenCode = (body?.screenCode as string | undefined)?.trim();
         if (!rawScreenCode) {
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -7565,13 +7594,15 @@ export function createPanopteshPortalServer(
             procedure = resolved.procedure;
           }
         } catch (err) {
+          const safe = toClientSafeError(err, 'UNMAPPED_WORKSPACE_SCREEN');
+          if (safe.internal) console.error('[/api/screen-action:resolve]', err);
           res.statusCode = 400;
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
           res.end(
             JSON.stringify({
               ok: false,
-              error: 'UNMAPPED_WORKSPACE_SCREEN',
-              message: err instanceof Error ? err.message : `Unmapped screenCode: ${screenCode}`,
+              error: safe.internal ? 'UNMAPPED_WORKSPACE_SCREEN' : safe.code,
+              message: safe.message,
             }),
           );
           return;
@@ -7593,12 +7624,7 @@ export function createPanopteshPortalServer(
         });
 
         const seqId = wsSeqCounter++;
-        const actionTenantUuid = resolveSseTenantUuid(
-          null,
-          proxyCtx.reqActor,
-          req.headers['x-tenant-id'],
-          body?.['tenantId'] ?? searchParams.get('tenantId'),
-        );
+        const actionTenantUuid = sessionTenantUuid;
 
         // Cross-Screen SSE Workflow Bus Dispatcher (strictly tenant-scoped)
         let sseEventId = '';
@@ -7735,6 +7761,14 @@ export function createPanopteshPortalServer(
           : pathname.slice('/trpc/'.length);
 
         const body = await parseRequestBody(req);
+        const sessionTenantUuid = resolvePortalSessionTenant(
+          res,
+          proxyCtx.reqActor,
+          req.headers['x-tenant-id'],
+          (body as Record<string, unknown> | undefined)?.['tenantId'],
+          searchParams.get('tenantId'),
+        );
+        if (!sessionTenantUuid) return;
         const gwRes = await gateway.handleRpcRequest({
           method: (req.method as 'GET' | 'POST') ?? 'POST',
           path: `/trpc/${trpcSubpath}`,
@@ -7744,12 +7778,7 @@ export function createPanopteshPortalServer(
 
         // Publish SSE mutation event if mutation (POST)
         if (req.method === 'POST') {
-          const trpcTenantUuid = resolveSseTenantUuid(
-            null,
-            proxyCtx.reqActor,
-            req.headers['x-tenant-id'],
-            (body as Record<string, unknown> | undefined)?.['tenantId'] ?? searchParams.get('tenantId'),
-          );
+          const trpcTenantUuid = sessionTenantUuid;
           if (trpcTenantUuid) {
             const seqId = wsSeqCounter++;
             const trpcEventPayload = {
@@ -8153,6 +8182,14 @@ export function createPanopteshPortalServer(
           : pathname.slice('/simulation/'.length);
 
         const body = await parseRequestBody(req);
+        const sessionTenantUuid = resolvePortalSessionTenant(
+          res,
+          reqActor,
+          req.headers['x-tenant-id'],
+          (body as Record<string, unknown> | undefined)?.['tenantId'],
+          searchParams.get('tenantId'),
+        );
+        if (!sessionTenantUuid) return;
         const gwRes = await gateway.handleRpcRequest({
           method: (req.method as 'GET' | 'POST') ?? 'POST',
           path: `/simulation/${simSubpath}${parsedUrl.search ? parsedUrl.search : ''}`,
@@ -8165,12 +8202,7 @@ export function createPanopteshPortalServer(
           simSubpath === 'run-24h-operational-day'
             ? 'SIMULATION_24H_CYCLE_COMPLETED'
             : 'DEMO_RESORT_SEEDED';
-        const simTenantUuid = resolveSseTenantUuid(
-          null,
-          reqActor,
-          req.headers['x-tenant-id'],
-          (body as Record<string, unknown> | undefined)?.['tenantId'] ?? searchParams.get('tenantId'),
-        );
+        const simTenantUuid = sessionTenantUuid;
         if (simTenantUuid) {
           publishPortalTenantSse(simTenantUuid, 'god-view-telemetry', eventType, {
             ws_seq_id: seqId,
@@ -8209,6 +8241,14 @@ export function createPanopteshPortalServer(
             : pathname.slice('/persistence/'.length);
 
         const body = req.method === 'GET' ? undefined : await parseRequestBody(req);
+        const sessionTenantUuid = resolvePortalSessionTenant(
+          res,
+          reqActor,
+          req.headers['x-tenant-id'],
+          (body as Record<string, unknown> | undefined)?.['tenantId'],
+          searchParams.get('tenantId'),
+        );
+        if (!sessionTenantUuid) return;
         const gwRes = await gateway.handleRpcRequest({
           method: (req.method as 'GET' | 'POST') ?? 'POST',
           path: `/persistence/${persistSubpath}${parsedUrl.search ? parsedUrl.search : ''}`,
@@ -8223,12 +8263,7 @@ export function createPanopteshPortalServer(
             : persistSubpath === 'restore-from-postgres'
               ? 'POSTGRES_STATE_RESTORED'
               : 'POSTGRES_PERSISTENCE_STATUS_CHECKED';
-        const persistTenantUuid = resolveSseTenantUuid(
-          null,
-          reqActor,
-          req.headers['x-tenant-id'],
-          (body as Record<string, unknown> | undefined)?.['tenantId'] ?? searchParams.get('tenantId'),
-        );
+        const persistTenantUuid = sessionTenantUuid;
         if (persistTenantUuid) {
           publishPortalTenantSse(persistTenantUuid, 'god-view-telemetry', eventType, {
             ws_seq_id: seqId,
@@ -8279,6 +8314,14 @@ export function createPanopteshPortalServer(
               : pathname.slice(`/${routeDomain}/`.length);
 
         const body = req.method === 'GET' ? undefined : await parseRequestBody(req);
+        const sessionTenantUuid = resolvePortalSessionTenant(
+          res,
+          reqActor,
+          req.headers['x-tenant-id'],
+          (body as Record<string, unknown> | undefined)?.['tenantId'],
+          searchParams.get('tenantId'),
+        );
+        if (!sessionTenantUuid) return;
         const gwRes = await gateway.handleRequest({
           method: (req.method as 'GET' | 'POST') ?? 'POST',
           path: `/api/v1/${routeDomain}/${subPath}${parsedUrl.search ? parsedUrl.search : ''}`,
@@ -8313,12 +8356,7 @@ export function createPanopteshPortalServer(
           timestamp: new Date().toISOString(),
         };
 
-        const hwTenantUuid = resolveSseTenantUuid(
-          null,
-          reqActor,
-          req.headers['x-tenant-id'],
-          (body as Record<string, unknown> | undefined)?.['tenantId'] ?? searchParams.get('tenantId'),
-        );
+        const hwTenantUuid = sessionTenantUuid;
         const targetTopics = [
           'god-view-telemetry',
           'all',
@@ -8418,6 +8456,14 @@ export function createPanopteshPortalServer(
             : pathname.slice('/outbox/'.length);
 
         const body = req.method === 'GET' ? undefined : await parseRequestBody(req);
+        const sessionTenantUuid = resolvePortalSessionTenant(
+          res,
+          reqActor,
+          req.headers['x-tenant-id'],
+          (body as Record<string, unknown> | undefined)?.['tenantId'],
+          searchParams.get('tenantId'),
+        );
+        if (!sessionTenantUuid) return;
         const gwRes = await gateway.handleRequest({
           method: (req.method as 'GET' | 'POST') ?? 'POST',
           path: `/api/outbox/${outboxSubpath}${parsedUrl.search ? parsedUrl.search : ''}`,
@@ -8434,12 +8480,7 @@ export function createPanopteshPortalServer(
           result: gwRes.body,
           timestamp: new Date().toISOString(),
         };
-        const outboxTenantUuid = resolveSseTenantUuid(
-          null,
-          reqActor,
-          req.headers['x-tenant-id'],
-          (body as Record<string, unknown> | undefined)?.['tenantId'] ?? searchParams.get('tenantId'),
-        );
+        const outboxTenantUuid = sessionTenantUuid;
         if (outboxTenantUuid) {
           publishPortalTenantSse(outboxTenantUuid, 'god-view-telemetry', 'OUTBOX_PENDING_DISPATCHED', ssePayload);
         }
@@ -9190,34 +9231,41 @@ export function createPanopteshPortalServer(
           }
         } catch (err) {
           if (err instanceof RateRestrictionViolationError) {
+            const safe = toClientSafeError(err, err.code);
             res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: err.code, message: err.message, stayDate: err.stayDate }));
+            res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message, stayDate: err.stayDate }));
             return;
           }
           if (err instanceof NightAuditPrecheckError) {
+            const safe = toClientSafeError(err, 'NIGHT_AUDIT_PRECHECK_BLOCKED');
             res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: 'NIGHT_AUDIT_PRECHECK_BLOCKED', message: err.message, preCheck: err.preCheck }));
+            res.end(JSON.stringify({ ok: false, error: 'NIGHT_AUDIT_PRECHECK_BLOCKED', message: safe.message, preCheck: err.preCheck }));
             return;
           }
           if (err instanceof NightAuditAuthorizationError) {
+            const safe = toClientSafeError(err, err.code);
             res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+            res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message }));
             return;
           }
           if (err instanceof KbsIncompleteIdentityError) {
+            const safe = toClientSafeError(err, 'KBS_INCOMPLETE_IDENTITY_DATA');
             res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: 'KBS_INCOMPLETE_IDENTITY_DATA', message: err.message, issues: err.issues }));
+            res.end(JSON.stringify({ ok: false, error: 'KBS_INCOMPLETE_IDENTITY_DATA', message: safe.message, issues: err.issues }));
             return;
           }
           if (err instanceof ReservationConflictError) {
+            const safe = toClientSafeError(err, err.code);
             res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+            res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message }));
             return;
           }
-          const msg = (err as Error).message || 'PMS_OPERATION_FAILED';
-          const status = msg.includes('NOT_FOUND') ? 404 : msg.includes('OVERLAP') || msg.includes('CONFLICT') || msg.includes('23P01') || msg.includes('23505') ? 409 : 400;
+          const rawMsg = err instanceof Error ? err.message : String(err);
+          const status = rawMsg.includes('NOT_FOUND') ? 404 : rawMsg.includes('OVERLAP') || rawMsg.includes('CONFLICT') || rawMsg.includes('23P01') || rawMsg.includes('23505') ? 409 : 400;
+          const safe = toClientSafeError(err, 'PMS_PG_OPERATION_ERROR');
+          if (safe.internal) console.error('[/api/pms/*]', err);
           res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: 'PMS_PG_OPERATION_ERROR', message: msg }));
+          res.end(JSON.stringify({ ok: false, error: safe.internal ? 'PMS_PG_OPERATION_ERROR' : safe.code, message: safe.message }));
           return;
         }
 
@@ -9464,12 +9512,14 @@ export function createPanopteshPortalServer(
             }
           });
         } catch (err) {
+          const safe = toClientSafeError(err, 'POSTGRES_EXPORT_UNAVAILABLE');
+          if (safe.internal) console.error('[/api/reports/export]', err);
           res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
             JSON.stringify({
               ok: false,
-              error: 'POSTGRES_EXPORT_UNAVAILABLE',
-              message: err instanceof Error ? err.message : 'Unable to query live PostgreSQL for report export.',
+              error: safe.internal ? 'POSTGRES_EXPORT_UNAVAILABLE' : safe.code,
+              message: safe.message,
             }),
           );
           return;
@@ -9731,12 +9781,14 @@ export function createPanopteshPortalServer(
             }
           });
         } catch (err) {
+          const safe = toClientSafeError(err, 'RCI_DEPOSIT_PERSISTENCE_FAILED');
+          if (safe.internal) console.error('[/api/superapp/rci-deposit]', err);
           res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
             JSON.stringify({
               ok: false,
-              error: 'RCI_DEPOSIT_PERSISTENCE_FAILED',
-              message: err instanceof Error ? err.message : 'Failed to persist RCI Spacebank deposit.',
+              error: safe.internal ? 'RCI_DEPOSIT_PERSISTENCE_FAILED' : safe.code,
+              message: safe.message,
             }),
           );
           return;
@@ -10158,9 +10210,11 @@ export function createPanopteshPortalServer(
                         };
                       }
                     } catch (err: unknown) {
+                      const safe = toClientSafeError(err, 'PCI_VAULT_UNREACHABLE');
+                      if (safe.internal) console.error('[/api/superapp/aidat-pay:vault]', err);
                       vaultAuthResult = {
                         success: false,
-                        error: err instanceof Error ? err.message : 'PCI_VAULT_UNREACHABLE',
+                        error: safe.code,
                       };
                     }
                   }
@@ -10635,13 +10689,15 @@ export function createPanopteshPortalServer(
             res.end(JSON.stringify({ ok: true, ...mahsupResult }));
           } catch (err) {
             if (err instanceof TimeshareConflictError) {
+              const safe = toClientSafeError(err, err.code);
               res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
-              res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+              res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message }));
               return;
             }
-            const msg = err instanceof Error ? err.message : String(err);
+            const safe = toClientSafeError(err, 'AIDAT_MAHSUP_ERROR');
+            if (safe.internal) console.error('[/api/superapp/aidat-mahsup]', err);
             res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: msg }));
+            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;
         }
@@ -11086,8 +11142,10 @@ export function createPanopteshPortalServer(
             res.end(JSON.stringify({ ok: true, ...bumped }));
           } catch (err) {
             const e = err as Error & { statusCode?: number; code?: string };
+            const safe = toClientSafeError(err, 'KDS_BUMP_ERROR');
+            if (safe.internal) console.error('[/api/kds/bump-ticket]', err);
             res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: e.code ?? e.message, message: e.message }));
+            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;
         }
@@ -11134,8 +11192,10 @@ export function createPanopteshPortalServer(
             res.end(JSON.stringify({ ok: true, ...recalled }));
           } catch (err) {
             const e = err as Error & { statusCode?: number; code?: string };
+            const safe = toClientSafeError(err, 'KDS_RECALL_ERROR');
+            if (safe.internal) console.error('[/api/kds/recall-ticket]', err);
             res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: e.code ?? e.message, message: e.message }));
+            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;
         }
@@ -11421,8 +11481,10 @@ export function createPanopteshPortalServer(
             res.end(JSON.stringify({ ok: true, ...voidRes }));
           } catch (err) {
             const e = err as Error & { statusCode?: number };
+            const safe = toClientSafeError(err, 'POS_VOID_ITEM_ERROR');
+            if (safe.internal) console.error('[/api/pos/void-item]', err);
             res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: e.message }));
+            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;
         }
@@ -11829,8 +11891,10 @@ export function createPanopteshPortalServer(
             res.end(JSON.stringify({ ok: true, check: opened }));
           } catch (err) {
             const e = err as Error & { statusCode?: number };
+            const safe = toClientSafeError(err, 'POS_OPEN_CHECK_ERROR');
+            if (safe.internal) console.error('[/api/pos/open-check]', err);
             res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: e.message }));
+            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;
         }
@@ -12182,13 +12246,16 @@ export function createPanopteshPortalServer(
             );
           } catch (err) {
             if (err instanceof FolioResolutionError) {
+              const safe = toClientSafeError(err, err.code);
               res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
-              res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+              res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message }));
               return;
             }
             const e = err as Error & { statusCode?: number; code?: string };
+            const safe = toClientSafeError(err, 'POS_SETTLE_CHECK_ERROR');
+            if (safe.internal) console.error('[/api/pos/settle-check]', err);
             res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: e.code ?? e.message, message: e.message }));
+            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;
         }
@@ -12252,8 +12319,10 @@ export function createPanopteshPortalServer(
             res.end(JSON.stringify({ ok: true, checkId, targetTableCode }));
           } catch (err) {
             const e = err as Error & { statusCode?: number };
+            const safe = toClientSafeError(err, 'POS_TRANSFER_TABLE_ERROR');
+            if (safe.internal) console.error('[/api/pos/transfer-table]', err);
             res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: e.message }));
+            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;
         }
@@ -12326,8 +12395,10 @@ export function createPanopteshPortalServer(
             res.end(JSON.stringify({ ok: true, ...mergeOut }));
           } catch (err) {
             const e = err as Error & { statusCode?: number };
+            const safe = toClientSafeError(err, 'POS_MERGE_TABLES_ERROR');
+            if (safe.internal) console.error('[/api/pos/merge-tables]', err);
             res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: e.message }));
+            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;
         }
@@ -12399,8 +12470,10 @@ export function createPanopteshPortalServer(
             res.end(JSON.stringify({ ok: true, ...xferOut }));
           } catch (err) {
             const e = err as Error & { statusCode?: number };
+            const safe = toClientSafeError(err, 'POS_TRANSFER_ITEM_ERROR');
+            if (safe.internal) console.error('[/api/pos/transfer-item]', err);
             res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: e.message }));
+            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;
         }
@@ -12460,8 +12533,10 @@ export function createPanopteshPortalServer(
             res.end(JSON.stringify({ ok: true, ...rsOut }));
           } catch (err) {
             const e = err as Error & { statusCode?: number };
+            const safe = toClientSafeError(err, 'POS_REASSIGN_SERVER_ERROR');
+            if (safe.internal) console.error('[/api/pos/reassign-server]', err);
             res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: e.message }));
+            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;
         }
@@ -12603,8 +12678,10 @@ export function createPanopteshPortalServer(
           res.end(JSON.stringify({ ok: false, error: 'UNKNOWN_FACILITY_ADMIN_ROUTE' }));
           return;
         } catch (err) {
+          const safe = toClientSafeError(err, 'FACILITY_ADMIN_ERROR');
+          if (safe.internal) console.error('[/api/admin/facility/*]', err);
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: 'FACILITY_ADMIN_ERROR', message: (err as Error).message }));
+          res.end(JSON.stringify({ ok: false, error: safe.internal ? 'FACILITY_ADMIN_ERROR' : safe.code, message: safe.message }));
           return;
         }
       }
@@ -12952,8 +13029,10 @@ export function createPanopteshPortalServer(
           res.end(JSON.stringify({ ok: false, error: 'UNKNOWN_TICKET_ROUTE' }));
           return;
         } catch (err) {
+          const safe = toClientSafeError(err, 'SERVICE_TICKET_ERROR');
+          if (safe.internal) console.error('[/api/tickets/*]', err);
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: 'SERVICE_TICKET_ERROR', message: (err as Error).message }));
+          res.end(JSON.stringify({ ok: false, error: safe.internal ? 'SERVICE_TICKET_ERROR' : safe.code, message: safe.message }));
           return;
         }
       }
@@ -13123,19 +13202,22 @@ export function createPanopteshPortalServer(
           return;
         } catch (err) {
           if (err instanceof DomainCrudError) {
+            const safe = toClientSafeError(err, err.code);
             res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(
               JSON.stringify({
                 ok: false,
                 error: err.code,
-                message: err.message,
+                message: safe.message,
                 ...(err.details ?? {}),
               }),
             );
             return;
           }
+          const safe = toClientSafeError(err, 'DOMAIN_CRUD_ERROR');
+          if (safe.internal) console.error('[/api/domain/records/*]', err);
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: 'DOMAIN_CRUD_ERROR', message: (err as Error).message }));
+          res.end(JSON.stringify({ ok: false, error: safe.internal ? 'DOMAIN_CRUD_ERROR' : safe.code, message: safe.message }));
           return;
         }
       }
@@ -13309,8 +13391,10 @@ export function createPanopteshPortalServer(
           res.end(JSON.stringify(ingestResult));
           return;
         } catch (err) {
+          const safe = toClientSafeError(err, 'OTA_WEBHOOK_ERROR');
+          if (safe.internal) console.error('[/api/ota/webhook/reservation-ingest]', err);
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: 'OTA_WEBHOOK_ERROR', message: (err as Error).message }));
+          res.end(JSON.stringify({ ok: false, error: safe.internal ? 'OTA_WEBHOOK_ERROR' : safe.code, message: safe.message }));
           return;
         }
       }
@@ -13389,8 +13473,10 @@ export function createPanopteshPortalServer(
           res.end(JSON.stringify({ ok: false, error: 'UNKNOWN_OTA_ROUTE' }));
           return;
         } catch (err) {
+          const safe = toClientSafeError(err, 'OTA_ENGINE_ERROR');
+          if (safe.internal) console.error('[/api/ota/*]', err);
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: 'OTA_ENGINE_ERROR', message: (err as Error).message }));
+          res.end(JSON.stringify({ ok: false, error: safe.internal ? 'OTA_ENGINE_ERROR' : safe.code, message: safe.message }));
           return;
         }
       }
@@ -16147,9 +16233,11 @@ export function createPanopteshPortalServer(
                         providerRef: respBody.providerRef ?? respBody.id ?? msg.messageId,
                       };
                     } catch (err) {
+                      const safe = toClientSafeError(err, 'OUTBOX_HTTP_TRANSPORT_ERROR');
+                      if (safe.internal) console.error('[/api/core-pms/outbox-dispatch:http]', err);
                       return {
                         ok: false,
-                        error: err instanceof Error ? err.message : String(err),
+                        error: safe.code,
                       };
                     }
                   },
@@ -16889,59 +16977,71 @@ export function createPanopteshPortalServer(
           return;
         } catch (err) {
           if (err instanceof HkAuthorizationError) {
+            const safe = toClientSafeError(err, err.code);
             res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+            res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message }));
             return;
           }
           if (err instanceof HkInterlockError) {
+            const safe = toClientSafeError(err, err.code);
             res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(
               JSON.stringify({
                 ok: false,
                 error: err.code,
-                message: err.message,
+                message: safe.message,
                 blockingWorkOrderId: err.blockingWorkOrderId,
               }),
             );
             return;
           }
           if (err instanceof KbsIncompleteIdentityError) {
+            const safe = toClientSafeError(err, 'KBS_INCOMPLETE_IDENTITY_DATA');
             res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: 'KBS_INCOMPLETE_IDENTITY_DATA', message: err.message, issues: err.issues }));
+            res.end(JSON.stringify({ ok: false, error: 'KBS_INCOMPLETE_IDENTITY_DATA', message: safe.message, issues: err.issues }));
             return;
           }
           if (err instanceof ReservationConflictError) {
+            const safe = toClientSafeError(err, err.code);
             res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+            res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message }));
             return;
           }
           if (err instanceof RateRestrictionViolationError) {
+            const safe = toClientSafeError(err, err.code);
             res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: err.code, message: err.message, stayDate: err.stayDate }));
+            res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message, stayDate: err.stayDate }));
             return;
           }
           if (err instanceof NightAuditPrecheckError) {
+            const safe = toClientSafeError(err, 'NIGHT_AUDIT_PRECHECK_BLOCKED');
             res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: 'NIGHT_AUDIT_PRECHECK_BLOCKED', message: err.message, preCheck: err.preCheck }));
+            res.end(JSON.stringify({ ok: false, error: 'NIGHT_AUDIT_PRECHECK_BLOCKED', message: safe.message, preCheck: err.preCheck }));
             return;
           }
           if (err instanceof NightAuditAuthorizationError) {
+            const safe = toClientSafeError(err, err.code);
             res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+            res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message }));
             return;
           }
           if (err instanceof TimeshareConflictError) {
+            const safe = toClientSafeError(err, err.code);
             res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: err.code, message: err.message, details: err.details }));
+            res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message, details: err.details }));
             return;
           }
           if ((err as { code?: string }).code === '23P01' || (err as { code?: string }).code === '23505') {
+            const safe = toClientSafeError(err, 'RESERVATION_CONFLICT');
+            if (safe.internal) console.error('[/api/core-pms/*:conflict]', err);
             res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: 'RESERVATION_CONFLICT', message: (err as Error).message }));
+            res.end(JSON.stringify({ ok: false, error: 'RESERVATION_CONFLICT', message: safe.message }));
             return;
           }
+          const safe = toClientSafeError(err, 'CORE_PMS_ERROR');
+          if (safe.internal) console.error('[/api/core-pms/*]', err);
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: 'CORE_PMS_ERROR', message: (err as Error).message }));
+          res.end(JSON.stringify({ ok: false, error: safe.internal ? 'CORE_PMS_ERROR' : safe.code, message: safe.message }));
           return;
         }
       }
@@ -17038,12 +17138,14 @@ export function createPanopteshPortalServer(
         }),
       );
     } catch (err) {
+      const safe = toClientSafeError(err, 'INTERNAL_SERVER_ERROR');
+      if (safe.internal) console.error('[portal-server]', err);
       if (!res.headersSent) {
         res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(
           JSON.stringify({
-            error: 'INTERNAL_SERVER_ERROR',
-            message: (err as Error).message,
+            error: safe.internal ? 'INTERNAL_SERVER_ERROR' : safe.code,
+            message: safe.message,
           }),
         );
       }

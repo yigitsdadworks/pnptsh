@@ -657,7 +657,7 @@ WITH DATA;`);
   END IF;
 END $$;`);
 
-  statements.push(`ALTER TABLE public.system_integration_credential
+  statements.push(`ALTER TABLE IF EXISTS public.system_integration_credential
   ADD COLUMN IF NOT EXISTS metadata_jsonb JSONB NOT NULL DEFAULT '{}'::jsonb;`);
 
   statements.push(`ALTER TABLE public.integration_transactional_outbox

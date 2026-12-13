@@ -16,7 +16,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import type tls from 'node:tls';
-import { Money, Decimal, isInsecureDevBypassAllowed } from '@panoptesh/kernel';
+import { Money, Decimal, isInsecureDevBypassAllowed, toClientSafeError } from '@panoptesh/kernel';
 
 // ============================================================================
 // 0. Hardware Daemon Errors & Auth Helpers
@@ -2429,12 +2429,15 @@ export async function startEdgeLanHardwareDaemon(
       res.end(JSON.stringify({ error: 'Not Found' }));
     } catch (err) {
       if (err instanceof HardwareControllerOfflineError) {
+        const safe = toClientSafeError(err, err.code);
         res.writeHead(err.statusCode);
-        res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+        res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message }));
         return;
       }
+      const safe = toClientSafeError(err, 'HARDWARE_SERVICE_ERROR');
+      if (safe.internal) console.error('[edge-lan-hardware-service]', err);
       res.writeHead(400);
-      res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+      res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
     }
   };
 

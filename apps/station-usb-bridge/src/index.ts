@@ -14,7 +14,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import type tls from 'node:tls';
-import { Money, Decimal, isInsecureDevBypassAllowed } from '@panoptesh/kernel';
+import { Money, Decimal, isInsecureDevBypassAllowed, toClientSafeError } from '@panoptesh/kernel';
 
 // ============================================================================
 // 0. Errors, Keys & Auth Helpers
@@ -1516,12 +1516,15 @@ export async function startStationUsbBridgeDaemon(
       res.end(JSON.stringify({ error: 'Not Found' }));
     } catch (err) {
       if (err instanceof CardReaderNotPresentError) {
+        const safe = toClientSafeError(err, err.code);
         res.writeHead(err.statusCode);
-        res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+        res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message }));
         return;
       }
+      const safe = toClientSafeError(err, 'STATION_USB_BRIDGE_ERROR');
+      if (safe.internal) console.error('[station-usb-bridge]', err);
       res.writeHead(400);
-      res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+      res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
     }
   };
 
@@ -1643,12 +1646,17 @@ export async function startStationUsbBridgeDaemon(
               ),
             );
           } catch (err) {
+            const safe = toClientSafeError(
+              err,
+              err instanceof CardReaderNotPresentError ? err.code : 'ENCODE_FAILED',
+            );
+            if (safe.internal) console.error('[station-usb-bridge:ws:ENCODE_KEYCARD]', err);
             socket.write(
               encodeWsTextFrame(
                 JSON.stringify({
                   type: 'ENCODE_ERROR',
-                  error: err instanceof CardReaderNotPresentError ? err.code : 'ENCODE_FAILED',
-                  message: err instanceof Error ? err.message : String(err),
+                  error: safe.code,
+                  message: safe.message,
                 }),
               ),
             );
