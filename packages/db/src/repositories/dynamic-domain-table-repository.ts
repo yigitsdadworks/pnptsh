@@ -2635,21 +2635,84 @@ export class DynamicDomainTableRepository {
         pushIfMissing('vendor_1_cari_id', cariId);
         pushIfMissing('selected_vendor_cari_id', cariId);
       } else if (def.fkPreset === 'WMS_RECEIVING' || def.fkPreset === 'WMS_THREE_WAY') {
-        const poRes = await client.query<{ po_id: string }>(`SELECT po_id FROM public.wms_purchase_order WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
-        const poId = poRes.rows[0]?.po_id;
-        if (!poId) throw new Error('NO_PURCHASE_ORDER_CONFIGURED_FOR_RECEIVING');
+        const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const explicitPoId = typeof payload['po_id'] === 'string' ? payload['po_id'].trim() : '';
+        if (!explicitPoId || !uuidPattern.test(explicitPoId)) {
+          throw new DomainCrudError(
+            'INVALID_INPUT',
+            400,
+            'EXPLICIT_PO_ID_REQUIRED: Purchase Order UUID (po_id) must be explicitly provided for receiving/3-way match inserts (LIMIT 1 fallback forbidden).',
+          );
+        }
+        const poCheckRes = await client.query<{ po_id: string }>(
+          `SELECT po_id::text FROM public.wms_purchase_order WHERE tenant_id = $1::uuid AND po_id = $2::uuid LIMIT 1`,
+          [tenantUuid, explicitPoId.toLowerCase()],
+        );
+        const poId = poCheckRes.rows[0]?.po_id;
+        if (!poId) {
+          throw new DomainCrudError(
+            'NOT_FOUND',
+            404,
+            `PURCHASE_ORDER_NOT_FOUND: PO ${explicitPoId} not found for tenant.`,
+          );
+        }
         const staffId = await ensureDefaultStaffUser(client, tenantUuid);
         if (def.fkPreset === 'WMS_RECEIVING') {
+          const rawLines = payload['received_lines_jsonb'];
+          const serializedLines =
+            typeof rawLines === 'string'
+              ? rawLines
+              : Array.isArray(rawLines) || (rawLines && typeof rawLines === 'object')
+                ? JSON.stringify(rawLines)
+                : '[]';
           pushIfMissing('po_id', poId);
-          pushIfMissing('received_lines_jsonb', '[]');
-          pushIfMissing('received_by_user_id', staffId);
+          pushIfMissing('received_lines_jsonb', serializedLines);
+          pushIfMissing(
+            'received_by_user_id',
+            typeof payload['received_by_user_id'] === 'string' && uuidPattern.test(payload['received_by_user_id'].trim())
+              ? payload['received_by_user_id'].trim().toLowerCase()
+              : staffId,
+          );
         } else {
-          const recRes = await client.query<{ receiving_id: string }>(`SELECT receiving_id FROM public.wms_blind_receiving_slip WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+          const explicitReceivingId =
+            typeof payload['receiving_id'] === 'string' ? payload['receiving_id'].trim() : '';
+          if (!explicitReceivingId || !uuidPattern.test(explicitReceivingId)) {
+            throw new DomainCrudError(
+              'INVALID_INPUT',
+              400,
+              'EXPLICIT_RECEIVING_ID_REQUIRED: Goods Receipt UUID (receiving_id) must be explicitly provided for 3-way match inserts (LIMIT 1 fallback forbidden).',
+            );
+          }
+          const recRes = await client.query<{ receiving_id: string }>(
+            `SELECT receiving_id::text FROM public.wms_blind_receiving_slip
+              WHERE tenant_id = $1::uuid AND receiving_id = $2::uuid AND po_id = $3::uuid
+              LIMIT 1`,
+            [tenantUuid, explicitReceivingId.toLowerCase(), poId],
+          );
           const recId = recRes.rows[0]?.receiving_id;
-          if (!recId) throw new Error('NO_BLIND_RECEIVING_SLIP_CONFIGURED_FOR_3WAY_MATCH');
+          if (!recId) {
+            throw new DomainCrudError(
+              'NOT_FOUND',
+              404,
+              `BLIND_RECEIVING_SLIP_NOT_FOUND: Receiving slip ${explicitReceivingId} was not found for PO ${poId}.`,
+            );
+          }
+          const explicitEttn =
+            typeof payload['supplier_e_fatura_ettn'] === 'string'
+              ? payload['supplier_e_fatura_ettn'].trim()
+              : typeof payload['e_fatura_ettn'] === 'string'
+                ? payload['e_fatura_ettn'].trim()
+                : '';
+          if (!explicitEttn || !uuidPattern.test(explicitEttn)) {
+            throw new DomainCrudError(
+              'INVALID_INPUT',
+              400,
+              'SUPPLIER_EFATURA_ETTN_REQUIRED: Valid supplier_e_fatura_ettn UUID is required (random UUID fallback forbidden).',
+            );
+          }
           pushIfMissing('po_id', poId);
           pushIfMissing('receiving_id', recId);
-          pushIfMissing('supplier_e_fatura_ettn', crypto.randomUUID());
+          pushIfMissing('supplier_e_fatura_ettn', explicitEttn.toLowerCase());
           pushIfMissing('logo_ext_ref_uid', crypto.randomUUID());
         }
       } else if (def.fkPreset === 'WMS_MOVEMENT') {

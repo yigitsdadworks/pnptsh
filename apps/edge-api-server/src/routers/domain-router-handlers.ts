@@ -70,6 +70,8 @@ import {
   OtaChannelManagerRepository,
   TimeshareHoaRepository,
   depleteFefoBySkuAtomicTx,
+  resolveActiveFolioWindowByRoomOrReservation,
+  recordAuditTrailEventTx,
   getSharedPostgresPoolDriver,
   toDeterministicUuid,
   isPgConnectivityError,
@@ -3775,18 +3777,147 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       });
     },
 
-    closeAdisyonCheckToFolio: (input, ctx) => {
-      const checkId = (input['checkId'] as string) ?? '';
+    closeAdisyonCheckToFolio: async (input, ctx) => {
+      const checkId = String(input['checkId'] ?? '').trim();
       const covers = parseInt(String(input['covers'] ?? 3), 10) || 3;
-      const checkMoney = safeMoney(input['chargeMoney'] ?? input['amountTry'] ?? '900.00');
+      const rawTenant = String(input['tenantId'] ?? ctx.scopeContext?.vknId ?? '').trim();
+      const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const tenantUuid = uuidRe.test(rawTenant)
+        ? rawTenant.toLowerCase()
+        : toDeterministicUuid('tenant', rawTenant || 'DEFAULT');
 
-      // Hamilton-Hare largest-remainder kuruş allocation across covers
+      const driver = getSharedPostgresPoolDriver();
+      const resolved = await driver.withTenantTransaction(tenantUuid, async (client) => {
+        let resolvedCheckUuid: string | null = null;
+        let checkPayableFromPg: Decimal | null = null;
+        let stayIdFromCheck: string | null = null;
+
+        if (checkId) {
+          const checkUuidA = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${tenantUuid}`, checkId);
+          const checkUuidB = toDeterministicUuid('pos_check', `${rawTenant}:${checkId}`);
+          const chkRes = await client.query<{ pos_check_id: string; stay_id: string | null }>(
+            `SELECT pos_check_id::text, stay_id::text
+               FROM public.pos_check_header
+              WHERE tenant_id = $1::uuid
+                AND (check_code = $2 OR pos_check_id = $3::uuid OR pos_check_id = $4::uuid)
+              LIMIT 1`,
+            [tenantUuid, checkId, checkUuidA, checkUuidB],
+          );
+          const hdr = chkRes.rows[0];
+          if (hdr) {
+            resolvedCheckUuid = hdr.pos_check_id;
+            stayIdFromCheck = hdr.stay_id;
+            const linesRes = await client.query<{ active_gross: string }>(
+              `SELECT COALESCE(SUM(GREATEST(0, l.net_payable_try - COALESCE(rev.rev_pay, 0))), 0)::numeric(18,2)::text AS active_gross
+                 FROM public.pos_check_line l
+                 LEFT JOIN LATERAL (
+                   SELECT COALESCE(SUM(ABS(r.net_payable_try)), 0) AS rev_pay,
+                          COALESCE(SUM(ABS(r.quantity)), 0) AS rev_qty
+                     FROM public.pos_check_line r
+                    WHERE r.tenant_id = l.tenant_id AND r.reverses_check_line_id = l.check_line_id
+                 ) rev ON TRUE
+                WHERE l.tenant_id = $1::uuid
+                  AND l.pos_check_id = $2::uuid
+                  AND l.quantity > 0
+                  AND l.reverses_check_line_id IS NULL
+                  AND (l.quantity - COALESCE(rev.rev_qty, 0)) > 0`,
+              [tenantUuid, resolvedCheckUuid],
+            );
+            const discRes = await client.query<{ disc_sum: string }>(
+              `SELECT COALESCE(SUM(discount_amount_try), 0)::numeric(18,2)::text AS disc_sum
+                 FROM public.pos_check_discount
+                WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`,
+              [tenantUuid, resolvedCheckUuid],
+            );
+            const grossBeforeDisc = new Decimal(linesRes.rows[0]?.active_gross ?? '0.00');
+            const totalDisc = new Decimal(discRes.rows[0]?.disc_sum ?? '0.00');
+            const netPayable = Decimal.max(new Decimal(0), grossBeforeDisc.minus(totalDisc));
+            if (netPayable.gt(0)) {
+              checkPayableFromPg = netPayable.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+            }
+          }
+        }
+
+        let resolvedReservationId = '';
+        const explicitResInput = typeof input['reservationId'] === 'string' ? input['reservationId'].trim() : '';
+        if (explicitResInput) {
+          if (uuidRe.test(explicitResInput)) {
+            resolvedReservationId = explicitResInput.toLowerCase();
+          } else {
+            const rLookup = await client.query<{ reservation_id: string }>(
+              `SELECT reservation_id::text FROM public.reservation_master
+                WHERE tenant_id = $1::uuid AND pnr_code = $2 LIMIT 1`,
+              [tenantUuid, explicitResInput],
+            );
+            resolvedReservationId = rLookup.rows[0]?.reservation_id ?? '';
+          }
+        }
+        const roomOrUnit = String(input['roomNumber'] ?? input['unitNumber'] ?? '').trim();
+        if (!resolvedReservationId && roomOrUnit) {
+          const activeWin = await resolveActiveFolioWindowByRoomOrReservation(client, tenantUuid, {
+            unitNumber: roomOrUnit,
+            departmentCode: 'FNB',
+            trxCode: 'POS_ROOM_CHARGE',
+            allowNoPost: true,
+          });
+          resolvedReservationId = activeWin.reservationId;
+        }
+        if (!resolvedReservationId && stayIdFromCheck) {
+          const stayLookup = await client.query<{ reservation_id: string }>(
+            `SELECT reservation_id::text FROM public.stay_check_in
+              WHERE tenant_id = $1::uuid AND stay_id = $2::uuid LIMIT 1`,
+            [tenantUuid, stayIdFromCheck],
+          );
+          resolvedReservationId = stayLookup.rows[0]?.reservation_id ?? '';
+        }
+        if (!resolvedReservationId) {
+          throw new Error('FOLIO_RESERVATION_REQUIRED: closeAdisyonCheckToFolio requires a valid reservationId or checked-in roomNumber.');
+        }
+
+        return { resolvedCheckUuid, checkPayableFromPg, resolvedReservationId };
+      });
+
+      const explicitChargeInput = input['chargeMoney'] ?? input['amountTry'];
+      const checkMoney =
+        resolved.checkPayableFromPg && resolved.checkPayableFromPg.gt(0)
+          ? Money.from(resolved.checkPayableFromPg.toFixed(2), 'TRY')
+          : explicitChargeInput !== undefined
+            ? safeMoney(explicitChargeInput)
+            : Money.zero('TRY');
+      if (checkMoney.toKurus() <= 0n) {
+        throw new Error('CHARGE_AMOUNT_MUST_BE_POSITIVE: Cannot close empty or zero-amount POS check to folio.');
+      }
+
+      const postedEntry = await getCoreFolioRepo().postFolioCharge(tenantUuid, {
+        reservationId: resolved.resolvedReservationId,
+        windowNumber: Number(input['windowNumber'] ?? input['folioWindowNumber'] ?? 2) || 2,
+        trxCode: String(input['trxCode'] ?? 'POS_ROOM_CHARGE'),
+        grossAmountTry: checkMoney.amount.toFixed(2),
+        applyAccommodationTax: false,
+        description: `POS Adisyon Check ${checkId || resolved.resolvedCheckUuid || 'DIRECT'}`,
+        referenceNo: checkId || null,
+      });
+
+      if (resolved.resolvedCheckUuid) {
+        await driver.withTenantTransaction(tenantUuid, async (client) => {
+          await client.query(
+            `UPDATE public.pos_check_header
+                SET check_status = 'SETTLED_ROOM_CHARGE',
+                    settlement_tender = 'ROOM_CHARGE',
+                    closed_at = COALESCE(closed_at, now()),
+                    folio_window_id = COALESCE($3::uuid, folio_window_id)
+              WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`,
+            [tenantUuid, resolved.resolvedCheckUuid, postedEntry.folio_window_id],
+          );
+        });
+      }
+
       const weights = Array(covers).fill(1);
       const splits = allocateKurusWaterfall(checkMoney, weights);
-
       const okcReceiptHash = createHash('sha256')
-        .update(`${checkId}:${checkMoney.format()}:${Date.now()}`)
+        .update(`${checkId}:${checkMoney.format()}:${postedEntry.entry_id}`)
         .digest('hex');
+      const postedGrossFormatted = Money.from(postedEntry.gross_amount_try, 'TRY').amount.toFixed(2);
 
       const domainResult = {
         checkId,
@@ -3795,12 +3926,19 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         okcReceiptHash,
         settledStatus: 'CLOSED_SETTLED',
         roomFolioPosted: true,
+        folioEntryId: postedEntry.entry_id,
+        folioWindowId: postedEntry.folio_window_id,
+        reservationId: resolved.resolvedReservationId,
+        postedGrossAmountTry: postedGrossFormatted,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
         checkId,
         settledStatus: 'CLOSED_SETTLED',
         okcReceiptHash,
+        folioEntryId: postedEntry.entry_id,
+        folioWindowId: postedEntry.folio_window_id,
+        postedGrossAmountTry: postedGrossFormatted,
       });
     },
   },
@@ -4187,33 +4325,323 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       });
     },
 
-    confirmBlindReceivingGoods: (input, ctx) => {
-      const poNumber = (input['poNumber'] as string) ?? 'PO-2026-881';
-      const eIrsaliyeNumber = (input['eIrsaliyeNumber'] as string) ?? 'IRS2026000004521';
-      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
+    confirmBlindReceivingGoods: async (input, ctx) => {
+      const poNumberInput = typeof input['poNumber'] === 'string' ? input['poNumber'].trim() : '';
+      const poIdInput = typeof input['poId'] === 'string' ? input['poId'].trim() : '';
+      const receivingIdInput = typeof input['receivingId'] === 'string' ? input['receivingId'].trim() : '';
+      const eIrsaliyeNumber = String(input['eIrsaliyeNumber'] ?? '').trim();
+      const rawTenant = String(input['tenantId'] ?? ctx.scopeContext?.vknId ?? '').trim();
+      const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const tenantUuid = uuidRe.test(rawTenant)
+        ? rawTenant.toLowerCase()
+        : toDeterministicUuid('tenant', rawTenant || 'DEFAULT');
 
-      const db = getStatefulResortDatabase(tenantId);
-      const existingPo = db.purchaseOrders.get(poNumber);
+      const db = getStatefulResortDatabase(rawTenant || tenantUuid);
+      const existingPo = poNumberInput ? db.purchaseOrders.get(poNumberInput) : undefined;
       const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? ((existingPo as any)?.status ?? existingPo?.threeWayMatchStatus) ?? 'BLIND_WEIGHED_AT_DOCK';
       const toState = (input['targetStatus'] as string) ?? 'QUALITY_HACCP_PASSED';
-
       assertValidTransition('blind_receiving_3way_match', fromState, toState);
 
+      interface MatchLineSpec {
+        sku: string;
+        qty: Decimal;
+        unitPriceTry: Decimal | null;
+        totalTry: Decimal | null;
+      }
+      const parseLineItems = (rawArr: unknown): MatchLineSpec[] => {
+        if (!Array.isArray(rawArr)) return [];
+        const out: MatchLineSpec[] = [];
+        for (const entry of rawArr) {
+          if (!entry || typeof entry !== 'object') continue;
+          const r = entry as Record<string, unknown>;
+          const sku = String(r['sku'] ?? r['skuCode'] ?? r['skuId'] ?? r['itemCode'] ?? 'ITEM').trim().toUpperCase();
+          const qty = new Decimal(String(r['qty'] ?? r['quantity'] ?? r['orderedQty'] ?? r['receivedQty'] ?? '0'));
+          const rawUnit = r['unitPriceTry'] ?? r['unitPrice'] ?? r['unitCostTry'] ?? r['priceTry'];
+          const rawTot = r['totalTry'] ?? r['lineTotalTry'];
+          const unitPriceTry = rawUnit !== undefined && rawUnit !== null ? new Decimal(String(rawUnit)) : null;
+          const totalTry = rawTot !== undefined && rawTot !== null
+            ? new Decimal(String(rawTot))
+            : unitPriceTry !== null
+              ? qty.times(unitPriceTry).toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+              : null;
+          out.push({ sku, qty, unitPriceTry, totalTry });
+        }
+        return out;
+      };
+
+      const qtyTolerancePct = new Decimal(String(input['qtyTolerancePct'] ?? '0'));
+      const priceToleranceTry = new Decimal(String(input['priceToleranceTry'] ?? '0'));
+
+      const matchOut = await getSharedPostgresPoolDriver().withTenantTransaction(tenantUuid, async (client) => {
+        if (!poIdInput && !poNumberInput) {
+          throw new Error('PO_IDENTIFIER_REQUIRED: confirmBlindReceivingGoods requires poId or poNumber.');
+        }
+        const poRes = await client.query<{
+          po_id: string;
+          po_number: string;
+          po_lines_jsonb: unknown;
+          po_status: string;
+        }>(
+          `SELECT po_id::text, po_number, po_lines_jsonb, po_status
+             FROM public.wms_purchase_order
+            WHERE tenant_id = $1::uuid
+              AND (
+                ($2::text <> '' AND po_id::text = LOWER($2::text))
+                OR ($3::text <> '' AND po_number = $3::text)
+              )
+            LIMIT 1
+            FOR UPDATE`,
+          [tenantUuid, uuidRe.test(poIdInput) ? poIdInput : '', poNumberInput],
+        );
+        const poRow = poRes.rows[0];
+        if (!poRow) {
+          throw new Error(`PO_NOT_FOUND: Purchase Order '${poIdInput || poNumberInput}' was not found in PostgreSQL.`);
+        }
+
+        const grnRes = await client.query<{
+          receiving_id: string;
+          received_lines_jsonb: unknown;
+          truck_temp_celsius: string | null;
+          inbound_e_irsaliye_ettn: string | null;
+        }>(
+          `SELECT receiving_id::text, received_lines_jsonb, truck_temp_celsius::text, inbound_e_irsaliye_ettn::text
+             FROM public.wms_blind_receiving_slip
+            WHERE tenant_id = $1::uuid
+              AND po_id = $2::uuid
+              AND ($3::text = '' OR receiving_id::text = LOWER($3::text))
+            ORDER BY received_at DESC
+            LIMIT 1`,
+          [tenantUuid, poRow.po_id, uuidRe.test(receivingIdInput) ? receivingIdInput : ''],
+        );
+        const grnRow = grnRes.rows[0];
+        if (!grnRow) {
+          throw new Error(`GRN_RECEIVING_SLIP_NOT_FOUND: No Goods Receipt Note exists in PostgreSQL for PO '${poRow.po_number}'.`);
+        }
+
+        const poLines = parseLineItems(poRow.po_lines_jsonb);
+        const grnLines = parseLineItems(grnRow.received_lines_jsonb);
+        let invoiceLines = parseLineItems(input['invoiceLines'] ?? input['eFaturaLines']);
+        if (invoiceLines.length === 0 && (input['invoiceQty'] !== undefined || input['invoiceTotalTry'] !== undefined || input['invoiceUnitPriceTry'] !== undefined)) {
+          const invQtySingle = new Decimal(String(input['invoiceQty'] ?? poLines.reduce((acc, l) => acc.plus(l.qty), new Decimal(0)).toString()));
+          const invUnitSingle = input['invoiceUnitPriceTry'] !== undefined ? new Decimal(String(input['invoiceUnitPriceTry'])) : null;
+          const invTotSingle = input['invoiceTotalTry'] !== undefined
+            ? new Decimal(String(input['invoiceTotalTry']))
+            : invUnitSingle !== null
+              ? invQtySingle.times(invUnitSingle).toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+              : null;
+          invoiceLines = [{ sku: poLines[0]?.sku ?? 'ITEM', qty: invQtySingle, unitPriceTry: invUnitSingle, totalTry: invTotSingle }];
+        }
+        if (invoiceLines.length === 0) {
+          throw new Error('SUPPLIER_INVOICE_REQUIRED: confirmBlindReceivingGoods requires supplier invoiceLines or invoiceQty/invoiceUnitPriceTry/invoiceTotalTry.');
+        }
+
+        if (poLines.length === 0 || grnLines.length === 0) {
+          throw new Error('PO_OR_GRN_LINES_EMPTY: Both PO and Blind Receiving GRN must contain line items for 3-way matching.');
+        }
+
+        const aggregateBySku = (list: MatchLineSpec[]): Map<string, { qty: Decimal; total: Decimal; unitPrices: Decimal[] }> => {
+          const map = new Map<string, { qty: Decimal; total: Decimal; unitPrices: Decimal[] }>();
+          for (const l of list) {
+            const cur = map.get(l.sku) ?? { qty: new Decimal(0), total: new Decimal(0), unitPrices: [] };
+            cur.qty = cur.qty.plus(l.qty);
+            if (l.totalTry !== null) {
+              cur.total = cur.total.plus(l.totalTry);
+            } else if (l.unitPriceTry !== null) {
+              cur.total = cur.total.plus(l.qty.times(l.unitPriceTry));
+            }
+            if (l.unitPriceTry !== null) cur.unitPrices.push(l.unitPriceTry);
+            map.set(l.sku, cur);
+          }
+          return map;
+        };
+
+        const poBySku = aggregateBySku(poLines);
+        const grnBySku = aggregateBySku(grnLines);
+        const invBySku = aggregateBySku(invoiceLines);
+        const allSkus = new Set<string>([...poBySku.keys(), ...grnBySku.keys(), ...invBySku.keys()]);
+
+        const sumQty = (list: MatchLineSpec[]): Decimal => list.reduce((a, b) => a.plus(b.qty), new Decimal(0));
+        const sumTotal = (list: MatchLineSpec[]): Decimal =>
+          list.reduce((a, b) => a.plus(b.totalTry ?? (b.unitPriceTry ? b.qty.times(b.unitPriceTry) : new Decimal(0))), new Decimal(0));
+
+        const totalPoQty = sumQty(poLines);
+        const totalGrnQty = sumQty(grnLines);
+        const totalInvQty = sumQty(invoiceLines);
+        const totalPoValue = sumTotal(poLines);
+        const totalInvValue = sumTotal(invoiceLines);
+
+        let maxSkuQtyVariancePct = new Decimal(0);
+        let maxSkuPriceVarianceTry = totalInvValue.minus(totalPoValue).abs();
+        let allSkuQtyWithinTol = true;
+        let allSkuPriceWithinTol = true;
+
+        for (const sku of allSkus) {
+          const p = poBySku.get(sku);
+          const g = grnBySku.get(sku);
+          const iv = invBySku.get(sku);
+          if (!p || !g || !iv) {
+            allSkuQtyWithinTol = false;
+            maxSkuQtyVariancePct = new Decimal(100);
+            continue;
+          }
+          const diffGrnPo = g.qty.minus(p.qty).abs();
+          const diffInvPo = iv.qty.minus(p.qty).abs();
+          const diffInvGrn = iv.qty.minus(g.qty).abs();
+          const maxLineQtyDiff = Decimal.max(diffGrnPo, Decimal.max(diffInvPo, diffInvGrn));
+          const lineQtyVarPct = p.qty.gt(0)
+            ? maxLineQtyDiff.dividedBy(p.qty).times(100).toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+            : maxLineQtyDiff.gt(0)
+              ? new Decimal(100)
+              : new Decimal(0);
+          if (lineQtyVarPct.gt(maxSkuQtyVariancePct)) {
+            maxSkuQtyVariancePct = lineQtyVarPct;
+          }
+          if (lineQtyVarPct.gt(qtyTolerancePct)) {
+            allSkuQtyWithinTol = false;
+          }
+          const pUnit = p.unitPrices[0] ?? (p.qty.gt(0) ? p.total.dividedBy(p.qty) : new Decimal(0));
+          const ivUnit = iv.unitPrices[0] ?? (iv.qty.gt(0) ? iv.total.dividedBy(iv.qty) : new Decimal(0));
+          const unitPriceDiff = ivUnit.minus(pUnit).abs();
+          const lineTotDiff = iv.total.minus(p.total).abs();
+          const maxLinePriceDiff = Decimal.max(unitPriceDiff, lineTotDiff);
+          if (maxLinePriceDiff.gt(maxSkuPriceVarianceTry)) {
+            maxSkuPriceVarianceTry = maxLinePriceDiff;
+          }
+          if (unitPriceDiff.gt(priceToleranceTry)) {
+            allSkuPriceWithinTol = false;
+          }
+        }
+
+        const totalQtyDiff = Decimal.max(
+          totalGrnQty.minus(totalPoQty).abs(),
+          Decimal.max(totalInvQty.minus(totalPoQty).abs(), totalInvQty.minus(totalGrnQty).abs()),
+        );
+        const aggQtyVariancePct = totalPoQty.gt(0)
+          ? totalQtyDiff.dividedBy(totalPoQty).times(100).toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+          : new Decimal(0);
+        const finalQtyVariancePct = Decimal.max(aggQtyVariancePct, maxSkuQtyVariancePct).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+        const finalPriceVarianceTry = maxSkuPriceVarianceTry.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+
+        const qtyMatched = allSkuQtyWithinTol && finalQtyVariancePct.lte(qtyTolerancePct);
+        const priceMatched = allSkuPriceWithinTol && finalPriceVarianceTry.lte(priceToleranceTry);
+        const isMatched = qtyMatched && priceMatched;
+        const matchStatus: 'MATCHED' | 'VARIANCE_HOLD' = isMatched ? 'MATCHED' : 'VARIANCE_HOLD';
+
+        const rawEttn = String(input['supplierEFaturaEttn'] ?? input['supplier_e_fatura_ettn'] ?? input['eFaturaEttn'] ?? '').trim();
+        const supplierEFaturaEttn = uuidRe.test(rawEttn)
+          ? rawEttn.toLowerCase()
+          : toDeterministicUuid(`wms_efatura:${tenantUuid}`, `${poRow.po_id}:${grnRow.receiving_id}:${eIrsaliyeNumber || rawEttn || 'INV'}`);
+        const matchId = toDeterministicUuid(`wms_3way:${tenantUuid}`, `${poRow.po_id}:${grnRow.receiving_id}:${supplierEFaturaEttn}`);
+
+        await client.query(
+          `INSERT INTO public.wms_three_way_match_voucher (
+             match_id, tenant_id, po_id, receiving_id, supplier_e_fatura_ettn,
+             qty_variance_pct, price_variance_try, match_status
+           ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::numeric(6,2), $7::numeric(18,2), $8)
+           ON CONFLICT (tenant_id, supplier_e_fatura_ettn) DO UPDATE SET
+             po_id = EXCLUDED.po_id,
+             receiving_id = EXCLUDED.receiving_id,
+             qty_variance_pct = EXCLUDED.qty_variance_pct,
+             price_variance_try = EXCLUDED.price_variance_try,
+             match_status = EXCLUDED.match_status`,
+          [
+            matchId,
+            tenantUuid,
+            poRow.po_id,
+            grnRow.receiving_id,
+            supplierEFaturaEttn,
+            finalQtyVariancePct.toFixed(2),
+            finalPriceVarianceTry.toFixed(2),
+            matchStatus,
+          ],
+        );
+
+        await client.query(
+          `UPDATE public.wms_purchase_order
+              SET po_status = $3
+            WHERE tenant_id = $1::uuid AND po_id = $2::uuid`,
+          [tenantUuid, poRow.po_id, matchStatus],
+        );
+
+        const vknRes = await client.query<{ vkn_id: string }>(
+          `SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
+          [tenantUuid],
+        );
+        const actorRes = await client.query<{ user_id: string }>(
+          `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid LIMIT 1`,
+          [tenantUuid],
+        );
+        if (vknRes.rows[0]?.vkn_id && actorRes.rows[0]?.user_id) {
+          await recordAuditTrailEventTx(client, {
+            tenantUuid,
+            vknUuid: vknRes.rows[0].vkn_id,
+            actorUserUuid: actorRes.rows[0].user_id,
+            departmentCode: 'WMS',
+            screenCode: 'WMS-03',
+            actionType: 'WMS_THREE_WAY_MATCH',
+            aggregateType: 'WMS_PURCHASE_ORDER',
+            aggregateUuid: poRow.po_id,
+            payload: {
+              poId: poRow.po_id,
+              poNumber: poRow.po_number,
+              receivingId: grnRow.receiving_id,
+              matchId,
+              supplierEFaturaEttn,
+              matchStatus,
+              qtyVariancePct: finalQtyVariancePct.toFixed(2),
+              priceVarianceTry: finalPriceVarianceTry.toFixed(2),
+            },
+            reasonCode: matchStatus,
+          });
+        }
+
+        return {
+          matchId,
+          poId: poRow.po_id,
+          poNumber: poRow.po_number,
+          receivingId: grnRow.receiving_id,
+          supplierEFaturaEttn,
+          matchStatus,
+          qtyMatched,
+          priceMatched,
+          isMatched,
+          qtyVariancePct: finalQtyVariancePct.toFixed(2),
+          priceVarianceTry: finalPriceVarianceTry.toFixed(2),
+          poTotalTry: totalPoValue.toFixed(2),
+          invoiceTotalTry: totalInvValue.toFixed(2),
+          totalGrnQty: totalGrnQty.toFixed(3),
+        };
+      });
+
       const domainResult = {
-        poNumber,
+        poId: matchOut.poId,
+        poNumber: matchOut.poNumber,
+        receivingId: matchOut.receivingId,
+        matchId: matchOut.matchId,
         eIrsaliyeNumber,
-        threeWayMatchStatus: 'THREE_WAY_MATCHED',
+        supplierEFaturaEttn: matchOut.supplierEFaturaEttn,
+        threeWayMatchStatus: matchOut.matchStatus,
+        matchStatus: matchOut.matchStatus,
         poMatched: true,
-        eIrsaliyeMatched: true,
-        eFaturaMatched: true,
-        scaleWeightVerifiedKg: '200.00',
-        varianceQuarantined: false,
+        eIrsaliyeMatched: matchOut.qtyMatched,
+        eFaturaMatched: matchOut.isMatched,
+        qtyVariancePct: matchOut.qtyVariancePct,
+        priceVarianceTry: matchOut.priceVarianceTry,
+        poTotalTry: matchOut.poTotalTry,
+        invoiceTotalTry: matchOut.invoiceTotalTry,
+        varianceQuarantined: !matchOut.isMatched,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        poNumber,
-        threeWayMatchStatus: 'THREE_WAY_MATCHED',
-        varianceQuarantined: false,
+        poNumber: matchOut.poNumber,
+        poId: matchOut.poId,
+        receivingId: matchOut.receivingId,
+        matchId: matchOut.matchId,
+        threeWayMatchStatus: matchOut.matchStatus,
+        matchStatus: matchOut.matchStatus,
+        qtyVariancePct: matchOut.qtyVariancePct,
+        priceVarianceTry: matchOut.priceVarianceTry,
+        varianceQuarantined: !matchOut.isMatched,
       });
     },
   },

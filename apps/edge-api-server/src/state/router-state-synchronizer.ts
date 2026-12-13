@@ -2944,7 +2944,11 @@ export class StatefulRouterSynchronizer {
             });
           }
 
-          // Mirror into resortDb
+          // Mirror into resortDb using actual settled amount
+          const postedTryStr = String(
+            dResult['postedGrossAmountTry'] ??
+              parseMoneySafe(input['chargeMoney'] ?? input['amountTry'] ?? '0.00').toJSON().amount,
+          );
           let dbCheck = resortDb.posChecks.get(checkId);
           if (dbCheck) {
             dbCheck.status = 'SETTLED';
@@ -2954,14 +2958,14 @@ export class StatefulRouterSynchronizer {
               outletId: 'OUTLET-MAIN',
               tableNo: (check ? (check['tableNumber'] as string) : undefined) ?? 'Table 4',
               status: 'SETTLED',
-              grossTotalTryString: '850.00',
+              grossTotalTryString: postedTryStr,
               items: [],
             });
           }
           for (const w of resortDb.folioWindows.values()) {
             if (w.windowNo === 2) {
               const curBal = Money.from(w.balanceTryString, 'TRY');
-              w.balanceTryString = curBal.add(Money.from('850.00', 'TRY')).toJSON().amount;
+              w.balanceTryString = curBal.add(Money.from(postedTryStr, 'TRY')).toJSON().amount;
               break;
             }
           }
@@ -3086,10 +3090,11 @@ export class StatefulRouterSynchronizer {
           procedure === 'confirmBlindReceivingGoods' ||
           procedure === 'verifyThreeWayPurchaseMatch'
         ) {
-          const poNumber = (input['poNumber'] as string) ?? 'PO-2026-881';
+          const poNumber = (input['poNumber'] as string) ?? '';
+          const matchStatus = String(dResult['threeWayMatchStatus'] ?? 'VARIANCE_HOLD');
           const po = this.state.livePurchaseOrders.find((p) => p['poNumber'] === poNumber);
           if (po) {
-            po['threeWayMatchStatus'] = 'THREE_WAY_MATCHED';
+            po['threeWayMatchStatus'] = matchStatus;
             po['matchedAt'] = new Date().toISOString();
           }
           const poCopy = [...this.state.livePurchaseOrders];

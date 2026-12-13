@@ -4502,17 +4502,20 @@ export function getHospitalityInteractiveClientScript(
       var discValEl = document.querySelector('[data-testid="pos-discount-value-input"]');
       var discReasonEl = document.querySelector('[data-testid="pos-discount-reason-input"]');
       var discPinEl = document.querySelector('[data-testid="pos-manager-pin-input"]');
+      var discActorEl = document.querySelector('[data-testid="pos-supervisor-actor-input"]');
       var discTypeVal = (discTypeEl && discTypeEl.value) ? String(discTypeEl.value) : (dds.discountType || 'PERCENT');
       var discAmountVal = (discValEl && discValEl.value) ? String(discValEl.value).trim() : (dds.discountValue || '');
       var discReasonVal = (discReasonEl && discReasonEl.value) ? String(discReasonEl.value).trim() : (dds.reason || 'GUEST_RECOVERY');
       var discPinVal = (discPinEl && discPinEl.value) ? String(discPinEl.value).trim() : '';
+      var discActorVal = (discActorEl && discActorEl.value) ? String(discActorEl.value).trim() : '';
       postJson('/api/pos/apply-discount', {
         checkId: posDiscountBtn.getAttribute('data-check-id') || dds.checkId || '',
         lineId: posDiscountBtn.getAttribute('data-line-id') || dds.lineId || undefined,
         discountType: discTypeVal,
         discountValue: discAmountVal,
         reason: discReasonVal,
-        managerPin: discPinVal
+        managerPin: discPinVal,
+        ...(discActorVal ? { supervisorActorId: discActorVal } : {})
       }).then(function(res) {
         var rData = (res && res.data) || {};
         if (!res || !res.ok || rData.ok === false) {
@@ -4572,13 +4575,16 @@ export function getHospitalityInteractiveClientScript(
         toast('Room Number or Wristband Required', 'Select a checked-in guest room, PNR, or tap an NFC wristband before charging to Room Folio.', 'error');
         return;
       }
+      var tipInputEl = typeof document !== 'undefined' ? document.getElementById('pos-tip-amount-input') : null;
+      var rawTipVal = (tipInputEl && typeof tipInputEl.value === 'string') ? tipInputEl.value.trim() : '';
       postJson('/api/pos/settle-check', {
         checkId: posSettleBtn.getAttribute('data-check-id') || sds.checkId || '',
         paymentMethod: tenderTypeVal,
         tenderType: tenderTypeVal,
         wristbandId: resolvedWristbandId,
         roomNumber: resolvedRoomNumber,
-        folioId: sds.folioId || ''
+        folioId: sds.folioId || '',
+        ...(rawTipVal ? { tipAmountTry: rawTipVal } : {})
       }).then(function(res) {
         var rData = (res && res.data) || {};
         if (!res || !res.ok || rData.ok === false) {
@@ -4586,6 +4592,61 @@ export function getHospitalityInteractiveClientScript(
           return;
         }
         toast('Check Settled & Posted to Folio', (posSettleBtn.getAttribute('data-check-id') || sds.checkId || '') + ' settled (' + tenderTypeVal + (resolvedRoomNumber ? ' · Room ' + resolvedRoomNumber : '') + ').', 'success');
+      });
+      return;
+    }
+
+    var posTransferItemBtn = target.closest('[data-action="pos-transfer-item"], [data-testid="pos-transfer-item-btn"]');
+    if (posTransferItemBtn) {
+      ev.preventDefault();
+      var xids = posTransferItemBtn.dataset || {};
+      var srcCheckId = posTransferItemBtn.getAttribute('data-check-id') || xids.checkId || '';
+      var tgtSel = document.querySelector('[data-testid="pos-transfer-item-target-select"]');
+      var tgtCheckId = (tgtSel && tgtSel.value) ? String(tgtSel.value).trim() : (posTransferItemBtn.getAttribute('data-target-check-id') || '');
+      var selBox = document.querySelector('[data-split-line-id]:checked');
+      var moveLineId = (selBox && selBox.getAttribute('data-split-line-id')) || posTransferItemBtn.getAttribute('data-line-id') || xids.lineId || '';
+      if (!srcCheckId || !tgtCheckId || !moveLineId) {
+        toast('Transfer Item Incomplete', 'Select target check and line before transferring.', 'error');
+        return;
+      }
+      postJson('/api/pos/transfer-item', {
+        sourceCheckId: srcCheckId,
+        targetCheckId: tgtCheckId,
+        lineId: moveLineId
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          toast('Item Transfer Rejected', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 422)), 'error');
+          return;
+        }
+        toast('Item Transferred', 'Moved ' + moveLineId + ' from ' + srcCheckId + ' to ' + tgtCheckId + '.', 'success');
+      });
+      return;
+    }
+
+    var posReassignServerBtn = target.closest('[data-action="pos-reassign-server"], [data-testid="pos-reassign-server-btn"]');
+    if (posReassignServerBtn) {
+      ev.preventDefault();
+      var rsds = posReassignServerBtn.dataset || {};
+      var rsCheckId = posReassignServerBtn.getAttribute('data-check-id') || rsds.checkId || '';
+      var rsInputEl = document.querySelector('[data-testid="pos-reassign-server-input"]');
+      var rsActor = (rsInputEl && rsInputEl.value) ? String(rsInputEl.value).trim() : (rsds.waiterActorId || '');
+      if (!rsCheckId || !rsActor) {
+        toast('Waiter Required', 'Enter server/waiter actor ID to reassign check.', 'error');
+        return;
+      }
+      postJson('/api/pos/reassign-server', {
+        checkId: rsCheckId,
+        newWaiterActorId: rsActor
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          toast('Server Reassign Rejected', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 422)), 'error');
+          return;
+        }
+        var srvBadge = document.querySelector('[data-testid="pos-check-server-badge"]');
+        if (srvBadge) srvBadge.textContent = rData.serverName || rsActor;
+        toast('Server Reassigned', rsCheckId + ' now assigned to ' + (rData.serverName || rsActor) + '.', 'success');
       });
       return;
     }

@@ -84,6 +84,14 @@ import {
   DYNAMIC_DOMAIN_TABLE_REGISTRY,
   DomainCrudError,
   ensureSisterAppBaselineTx,
+  insertBalancedFolioDoubleEntryTx,
+  resolveActiveFolioWindowByRoomOrReservation,
+  resolveBusinessDateTx,
+  resolvePosBomRecipeIngredientsTx,
+  depleteFefoBySkuAtomicTx,
+  FolioResolutionError,
+  recordAuditTrailEventTx,
+  ExternalIntegrationHubRepository,
   setReservationFolioRoutingRules,
   HkAuthorizationError,
   HkInterlockError,
@@ -240,6 +248,16 @@ import {
 import {
   TouchPosTerminalScreen,
   CoursePacedKdsScreen,
+  TouchPosTerminalController,
+  buildGibEAdisyonUblXml,
+  allocateDiscountsAcrossPosLines,
+  computeNetAndKdvFromGross,
+  type PosOrderLine,
+  type PosPluItem,
+  type DiscountablePosLineInput,
+  type PersistedPosDiscountInput,
+  type SupportedKdvRate,
+  type LivePosCheckItem,
 } from '@panoptesh/pos-kds-terminal';
 import {
   MaidRoomTurnoverScreen,
@@ -268,6 +286,61 @@ export const PORTAL_GUEST_READ_ONLY_ACTOR: ActorContext = {
   allowedOutletIds: [],
   singleActorLimitTry: 0,
 };
+
+const PORTAL_POS_SUPERVISOR_ROLES = new Set([
+  'SUPERADMIN',
+  'SUPER_ADMIN',
+  'SYSTEM_ADMIN',
+  'D01_PLATFORM_SYSTEM_ADMINISTRATOR',
+  'GENERAL_MANAGER',
+  'D01_GENERAL_MANAGER',
+  'FB_OUTLET_CAPTAIN',
+  'D09_FB_DIRECTOR',
+  'D09_FB_CAPTAIN',
+  'FINANCIAL_CONTROLLER',
+  'D16_FINANCIAL_CONTROLLER',
+  'NIGHT_AUDITOR',
+  'D05_NIGHT_AUDITOR',
+]);
+
+async function verifyPortalPosSupervisorPinAsync(
+  pgDriver: ReturnType<typeof getSharedPostgresPoolDriver>,
+  tenantUuid: string,
+  candidatePin: string,
+  supervisorActorId: string,
+): Promise<{ authorized: boolean; verifiedActorId?: string }> {
+  const trimmedPin = candidatePin.trim();
+  const trimmedActorId = supervisorActorId.trim();
+  if (!trimmedPin || !trimmedActorId) {
+    return { authorized: false };
+  }
+  try {
+    await loadStaffDirectoryFromPostgres(pgDriver, tenantUuid);
+  } catch {
+    // Best-effort PG staff load
+  }
+  const member = getStaffDirectoryMember(trimmedActorId);
+  if (
+    member &&
+    member.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED' &&
+    PORTAL_POS_SUPERVISOR_ROLES.has(member.roleCode) &&
+    (await StaffIamAuthenticator.verifyPinHashConstantTimeAsync(trimmedPin, member.pinSalt, member.pinHashHex))
+  ) {
+    return { authorized: true, verifiedActorId: member.actorId };
+  }
+  return { authorized: false };
+}
+
+function parsePortalPosMoney(raw: unknown, fallback = '0.00'): Money {
+  const cleaned = String(raw ?? '').replace(/[^0-9.-]/g, '').trim();
+  if (!cleaned) return Money.from(fallback, 'TRY');
+  try {
+    const dec = new Decimal(cleaned);
+    return Money.from(dec.isFinite() ? dec.toFixed(2) : fallback, 'TRY');
+  } catch {
+    return Money.from(fallback, 'TRY');
+  }
+}
 
 // ============================================================================
 // 2. Dedicated Screen Resolver
@@ -8862,13 +8935,20 @@ export function createPanopteshPortalServer(
       if (
         (req.method === 'GET' && pathname === '/api/pos/wristband-lookup') ||
         (req.method === 'POST' &&
-          (pathname === '/api/pos/fire-course' ||
+          (pathname === '/api/pos/open-check' ||
+            pathname === '/api/pos/fire-course' ||
+            pathname === '/api/pos/settle-check' ||
+            pathname === '/api/pos/transfer-table' ||
+            pathname === '/api/pos/merge-tables' ||
+            pathname === '/api/pos/transfer-item' ||
+            pathname === '/api/pos/reassign-server' ||
             pathname === '/api/pos/resolve-wristband' ||
             pathname === '/api/pos/void-or-comp-item' ||
             pathname === '/api/pos/apply-discount' ||
             pathname === '/api/pos/split-check' ||
             pathname === '/api/kds/bump-ticket' ||
             pathname === '/api/kds/stage-ticket' ||
+            pathname === '/api/kds/recall-ticket' ||
             pathname === '/api/superapp/mobile-checkin' ||
             pathname === '/api/superapp/book-thermal-bath' ||
             pathname === '/api/superapp/aidat-mahsup' ||
@@ -8891,6 +8971,25 @@ export function createPanopteshPortalServer(
         );
         if (!embedTenantId) return;
         const embedTenantUuid = embedTenantId;
+
+        if (pathname.startsWith('/api/pos/') || pathname.startsWith('/api/kds/')) {
+          const requiredPosAction =
+            pathname === '/api/pos/wristband-lookup' || pathname === '/api/pos/resolve-wristband'
+              ? 'FB_KDS_READ'
+              : 'FNB_ORDER_BILL';
+          const posAbacDecision = canEvaluateAbac(proxyCtx.reqActor, requiredPosAction);
+          if (!posAbacDecision.allowed) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: posAbacDecision.reason,
+                requiredAction: requiredPosAction,
+              }),
+            );
+            return;
+          }
+        }
 
         // Wave-3 Sprint 05 (W3-5.3): Full canonical PostgreSQL parity for embedded /api/superapp/* & /api/pos|kds/* routes
         // Zero Edge RAM proxy fallbacks!
@@ -9980,7 +10079,15 @@ export function createPanopteshPortalServer(
                 });
               }
 
+              const uniqueStations = new Set(targetLines.map((l) => l.stationCode));
+              const isMultiStationFire = uniqueStations.size > 1;
+              const resolveStationTicketCode = (stCode: string): string =>
+                isMultiStationFire
+                  ? `${ticketCode.slice(0, Math.max(1, 63 - stCode.length))}-${stCode}`
+                  : ticketCode;
+
               for (const line of targetLines) {
+                const stTicketCode = resolveStationTicketCode(line.stationCode);
                 await client.query(
                   `INSERT INTO public.pos_kds_ticket_state (
                      check_line_id, tenant_id, seller_vkn_id, kds_station_code, kds_status, ticket_code, course_number, fired_at
@@ -9991,17 +10098,25 @@ export function createPanopteshPortalServer(
                      ticket_code = EXCLUDED.ticket_code,
                      course_number = EXCLUDED.course_number,
                      fired_at = COALESCE(public.pos_kds_ticket_state.fired_at, NOW())`,
-                  [line.checkLineId, baseline.tenantUuid, baseline.vknUuid, line.stationCode, ticketCode, courseNumber],
+                  [line.checkLineId, baseline.tenantUuid, baseline.vknUuid, line.stationCode, stTicketCode, courseNumber],
                 );
               }
 
-              const firedStations = Array.from(new Set(targetLines.map((l) => l.stationCode)));
+              const firedStations = Array.from(uniqueStations);
+              const firedTickets = firedStations.map((stCode) => ({
+                ticketId: resolveStationTicketCode(stCode),
+                checkId,
+                courseNumber,
+                station: stCode,
+                status: 'FIRED',
+              }));
               return {
                 posCheckId: posCheckUuid,
-                ticketId: ticketCode,
+                ticketId: firedTickets[0]?.ticketId ?? ticketCode,
                 courseNumber,
                 station: firedStations[0] ?? explicitStationCode ?? 'HOT_LINE',
                 firedStations,
+                firedTickets,
                 firedLineIds: targetLines.map((l) => l.checkLineId),
               };
             });
@@ -10023,6 +10138,10 @@ export function createPanopteshPortalServer(
             const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
             const ticketCode = String(body['ticketId'] ?? body['ticketCode'] ?? '').trim();
             const checkLineIdInput = String(body['checkLineId'] ?? '').trim();
+            const stationFilter =
+              typeof body['station'] === 'string' && body['station'].trim()
+                ? body['station'].trim().slice(0, 24)
+                : null;
             if (!ticketCode && !uuidRe.test(checkLineIdInput)) {
               res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(JSON.stringify({ ok: false, error: 'TICKET_ID_OR_CHECK_LINE_ID_REQUIRED' }));
@@ -10033,12 +10152,11 @@ export function createPanopteshPortalServer(
               rawNext === 'IN_PREP' ? 'IN_PREP' : rawNext === 'READY' ? 'READY' : rawNext === 'BUMPED' ? 'BUMPED' : 'SERVED';
 
             const bumped = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
               const resolvedLineUuid = uuidRe.test(checkLineIdInput)
                 ? checkLineIdInput.toLowerCase()
-                : toDeterministicUuid(`kds_line:${baseline.tenantUuid}`, ticketCode);
+                : toDeterministicUuid(`kds_line:${embedTenantUuid}`, ticketCode);
 
-              const upd = await client.query<{ check_line_id: string }>(
+              const upd = await client.query<{ check_line_id: string; ticket_code: string | null; kds_station_code: string }>(
                 `UPDATE public.pos_kds_ticket_state
                     SET kds_status = $3::varchar,
                         prep_started_at = CASE WHEN $3::varchar IN ('IN_PREP','READY','SERVED','BUMPED') THEN COALESCE(prep_started_at, now()) ELSE prep_started_at END,
@@ -10048,75 +10166,83 @@ export function createPanopteshPortalServer(
                         table_delivered_at = CASE WHEN $3::varchar IN ('SERVED','BUMPED') THEN now() ELSE table_delivered_at END,
                         delivered_at = CASE WHEN $3::varchar IN ('SERVED','BUMPED') THEN now() ELSE delivered_at END
                   WHERE tenant_id = $1::uuid
-                    AND (ticket_code = $2 OR check_line_id = $4::uuid)
-                  RETURNING check_line_id::text`,
-                [baseline.tenantUuid, ticketCode, nextStatus, resolvedLineUuid],
+                    AND (ticket_code = $2 OR ticket_code || '-' || kds_station_code = $2 OR check_line_id = $4::uuid)
+                    AND ($5::varchar IS NULL OR kds_station_code = $5::varchar)
+                  RETURNING check_line_id::text, ticket_code, kds_station_code`,
+                [embedTenantUuid, ticketCode, nextStatus, resolvedLineUuid, stationFilter],
               );
 
-              const updatedLineIds = upd.rows.map((r) => r.check_line_id);
-              if (updatedLineIds.length === 0) {
-                const checkId = String(body['checkId'] ?? ticketCode).trim();
-                const posCheckUuid = uuidRe.test(checkId)
-                  ? checkId.toLowerCase()
-                  : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
-                const courseNo = Math.max(1, parseInt(String(body['courseNumber'] ?? '1'), 10) || 1);
-                const stationCode = String(body['station'] ?? 'KDS-HOT-LINE').trim().slice(0, 24);
-
-                await client.query(
-                  `INSERT INTO public.pos_check_header (
-                     pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id, business_date, guest_cover_count, check_code
-                   ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, 2, $7)
-                   ON CONFLICT (pos_check_id) DO NOTHING`,
-                  [
-                    posCheckUuid,
-                    baseline.tenantUuid,
-                    baseline.profitCenterUuid,
-                    baseline.vknUuid,
-                    baseline.staffUserUuid,
-                    new Date().toISOString().slice(0, 10),
-                    checkId.slice(0, 64),
-                  ],
-                );
-                await client.query(
-                  `INSERT INTO public.pos_check_line (
-                     check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no,
-                     quantity, unit_price_try, net_payable_try, fire_status
-                   ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 1, $6, 1.000, 0.00, 0.00, $7)
-                   ON CONFLICT (check_line_id) DO NOTHING`,
-                  [resolvedLineUuid, baseline.tenantUuid, baseline.vknUuid, posCheckUuid, baseline.pluUuid, courseNo, nextStatus],
-                );
-                await client.query(
-                  `INSERT INTO public.pos_kds_ticket_state (
-                     check_line_id, tenant_id, seller_vkn_id, kds_station_code, kds_status, ticket_code, course_number,
-                     fired_at, prep_started_at, expo_ready_at, bumped_ready_at, bumped_at, table_delivered_at, delivered_at
-                   ) VALUES (
-                     $1::uuid, $2::uuid, $3::uuid, $4, $5::varchar, $6, $7,
-                     now(),
-                     CASE WHEN $5::varchar IN ('IN_PREP','READY','SERVED','BUMPED') THEN now() ELSE NULL END,
-                     CASE WHEN $5::varchar IN ('READY','SERVED','BUMPED') THEN now() ELSE NULL END,
-                     CASE WHEN $5::varchar IN ('READY','SERVED','BUMPED') THEN now() ELSE NULL END,
-                     CASE WHEN $5::varchar IN ('SERVED','BUMPED') THEN now() ELSE NULL END,
-                     CASE WHEN $5::varchar IN ('SERVED','BUMPED') THEN now() ELSE NULL END,
-                     CASE WHEN $5::varchar IN ('SERVED','BUMPED') THEN now() ELSE NULL END
-                   )
-                   ON CONFLICT (check_line_id) DO UPDATE SET
-                     kds_status = EXCLUDED.kds_status,
-                     ticket_code = EXCLUDED.ticket_code`,
-                  [resolvedLineUuid, baseline.tenantUuid, baseline.vknUuid, stationCode, nextStatus, ticketCode || resolvedLineUuid, courseNo],
-                );
-                updatedLineIds.push(resolvedLineUuid);
+              if ((upd.rowCount ?? 0) === 0 || upd.rows.length === 0) {
+                const err = new Error(`KDS_TICKET_NOT_FOUND: Ticket ${ticketCode || checkLineIdInput} not found in PostgreSQL.`) as Error & {
+                  statusCode?: number;
+                  code?: string;
+                };
+                err.statusCode = 404;
+                err.code = 'KDS_TICKET_NOT_FOUND';
+                throw err;
               }
 
-              return { ticketId: ticketCode || resolvedLineUuid, status: nextStatus, updatedLineIds };
+              const updatedLineIds = upd.rows.map((r) => r.check_line_id);
+              const matchedStation = upd.rows[0]?.kds_station_code;
+              const matchedTicketCode = upd.rows[0]?.ticket_code || ticketCode || resolvedLineUuid;
+              return { ticketId: matchedTicketCode, station: matchedStation, status: nextStatus, updatedLineIds };
             });
 
             await refreshLivePgSnapshot(embedTenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...bumped }));
           } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: msg }));
+            const e = err as Error & { statusCode?: number; code?: string };
+            res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: e.code ?? e.message, message: e.message }));
+          }
+          return;
+        }
+
+        if (pathname === '/api/kds/recall-ticket') {
+          try {
+            const pgDriver = getSharedPostgresPoolDriver();
+            const ticketCode = String(body['ticketId'] ?? body['ticketCode'] ?? '').trim();
+            const stationFilter =
+              typeof body['station'] === 'string' && body['station'].trim()
+                ? body['station'].trim().slice(0, 24)
+                : null;
+            if (!ticketCode) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'MISSING_TICKET_ID' }));
+              return;
+            }
+            const recalled = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+              const kdsLineUuid = toDeterministicUuid(`kds_line:${embedTenantUuid}`, ticketCode);
+              const recRes = await client.query<{ recall_count: number }>(
+                `UPDATE public.pos_kds_ticket_state
+                    SET kds_status = 'IN_PREP',
+                        recalled_at = now(),
+                        recall_count = COALESCE(recall_count, 0) + 1
+                  WHERE tenant_id = $1::uuid
+                    AND (ticket_code = $2 OR ticket_code || '-' || kds_station_code = $2 OR check_line_id = $3::uuid)
+                    AND ($4::varchar IS NULL OR kds_station_code = $4::varchar)
+                  RETURNING recall_count`,
+                [embedTenantUuid, ticketCode, kdsLineUuid, stationFilter],
+              );
+              if ((recRes.rowCount ?? 0) === 0) {
+                const err = new Error(`KDS_TICKET_NOT_FOUND: Ticket ${ticketCode} not found.`) as Error & {
+                  statusCode?: number;
+                  code?: string;
+                };
+                err.statusCode = 404;
+                err.code = 'KDS_TICKET_NOT_FOUND';
+                throw err;
+              }
+              return { ticketId: ticketCode, status: 'IN_PREP', recallCount: recRes.rows[0]?.recall_count ?? 1 };
+            });
+            await refreshLivePgSnapshot(embedTenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...recalled }));
+          } catch (err) {
+            const e = err as Error & { statusCode?: number; code?: string };
+            res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: e.code ?? e.message, message: e.message }));
           }
           return;
         }
@@ -10231,18 +10357,25 @@ export function createPanopteshPortalServer(
 
         if (pathname === '/api/pos/void-or-comp-item') {
           try {
+            const pgDriver = getSharedPostgresPoolDriver();
             const managerPin = String(body['managerPin'] ?? '').trim();
-            const pinMembers = directListRegisteredStaffDirectoryMembers();
-            let pinVerifiedActor: string | null = null;
-            if (managerPin) {
-              for (const m of pinMembers) {
-                if (m.pinSalt && m.pinHashHex && (await StaffIamAuthenticator.verifyPinHashConstantTimeAsync(managerPin, m.pinSalt, m.pinHashHex))) {
-                  pinVerifiedActor = m.actorId;
-                  break;
-                }
-              }
-            }
-            if (!pinVerifiedActor) {
+            const hasExplicitSupKeyVoid =
+              Object.prototype.hasOwnProperty.call(body, 'supervisorActorId') ||
+              Object.prototype.hasOwnProperty.call(body, 'managerActorId') ||
+              Object.prototype.hasOwnProperty.call(body, 'managerBadgeUid');
+            const rawSupActorVoid = String(
+              body['supervisorActorId'] ?? body['managerActorId'] ?? body['managerBadgeUid'] ?? '',
+            ).trim();
+            const supActorIdVoid = hasExplicitSupKeyVoid
+              ? rawSupActorVoid
+              : proxyCtx.reqActor.id.trim();
+            const pinCheckVoid = await verifyPortalPosSupervisorPinAsync(
+              pgDriver,
+              embedTenantUuid,
+              managerPin,
+              supActorIdVoid,
+            );
+            if (!pinCheckVoid.authorized) {
               res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(JSON.stringify({ ok: false, error: 'INVALID_SUPERVISOR_PIN' }));
               return;
@@ -10266,12 +10399,17 @@ export function createPanopteshPortalServer(
               res.end(JSON.stringify({ ok: false, error: 'INVALID_VOID_QUANTITY' }));
               return;
             }
-            const pgDriver = getSharedPostgresPoolDriver();
             const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
             const voidRes = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
               const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
               const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
               const candidateLineUuid = uuidRe.test(lineId) ? lineId.toLowerCase() : toDeterministicUuid(`pos_line:${baseline.tenantUuid}`, `${checkId}:${lineId}`);
+              await client.query(
+                `SELECT pos_check_id FROM public.pos_check_header
+                  WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid
+                  FOR UPDATE`,
+                [baseline.tenantUuid, posCheckUuid],
+              );
               const pgLineRes = await client.query<{
                 check_line_id: string;
                 plu_id: string;
@@ -10297,7 +10435,8 @@ export function createPanopteshPortalServer(
                   WHERE l.tenant_id = $1::uuid AND l.pos_check_id = $2::uuid
                     AND (l.line_code = $3 OR l.check_line_id = $4::uuid)
                     AND l.quantity > 0 AND l.reverses_check_line_id IS NULL
-                  LIMIT 1`,
+                  LIMIT 1
+                  FOR UPDATE OF l`,
                 [baseline.tenantUuid, posCheckUuid, lineId, candidateLineUuid],
               );
               const pgLine = pgLineRes.rows[0];
@@ -10409,25 +10548,33 @@ export function createPanopteshPortalServer(
               res.end(JSON.stringify({ ok: false, error: 'INVALID_DISCOUNT_REQUEST' }));
               return;
             }
+            const pgDriver = getSharedPostgresPoolDriver();
+            const hasExplicitSupKeyDisc =
+              Object.prototype.hasOwnProperty.call(body, 'supervisorActorId') ||
+              Object.prototype.hasOwnProperty.call(body, 'managerActorId') ||
+              Object.prototype.hasOwnProperty.call(body, 'managerBadgeUid');
+            const rawSupActorDisc = String(
+              body['supervisorActorId'] ?? body['managerActorId'] ?? body['managerBadgeUid'] ?? '',
+            ).trim();
+            const supActorIdDisc = hasExplicitSupKeyDisc
+              ? rawSupActorDisc
+              : proxyCtx.reqActor.id.trim();
             const needsPin = (discountType === 'PERCENT' && discountValueDec.gt(10)) || (discountType === 'FIXED_TRY' && discountValueDec.gt(250));
             let authorizedBy: string | null = null;
-            if (needsPin || managerPin) {
-              const pinMembers = directListRegisteredStaffDirectoryMembers();
-              if (managerPin) {
-                for (const m of pinMembers) {
-                  if (m.pinSalt && m.pinHashHex && (await StaffIamAuthenticator.verifyPinHashConstantTimeAsync(managerPin, m.pinSalt, m.pinHashHex))) {
-                    authorizedBy = m.actorId;
-                    break;
-                  }
-                }
-              }
-              if (!authorizedBy) {
+            if (needsPin || managerPin || hasExplicitSupKeyDisc) {
+              const pinCheckDisc = await verifyPortalPosSupervisorPinAsync(
+                pgDriver,
+                embedTenantUuid,
+                managerPin,
+                supActorIdDisc,
+              );
+              if (!pinCheckDisc.authorized) {
                 res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
                 res.end(JSON.stringify({ ok: false, error: 'SUPERVISOR_PIN_REQUIRED' }));
                 return;
               }
+              authorizedBy = pinCheckDisc.verifiedActorId ?? null;
             }
-            const pgDriver = getSharedPostgresPoolDriver();
             const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
             const discountId = crypto.randomUUID();
             const discOut = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
@@ -10517,8 +10664,17 @@ export function createPanopteshPortalServer(
             const splitOut = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
               const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
               const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
-              const linesRes = await client.query<{ check_line_id: string; line_code: string | null; rem_pay: string; tax_type_code: string | null; is_alc: boolean | null }>(
-                `SELECT l.check_line_id::text, l.line_code,
+              const linesRes = await client.query<{
+                check_line_id: string;
+                line_code: string | null;
+                item_name_tr: string | null;
+                rem_qty: string;
+                rem_pay: string;
+                tax_type_code: string | null;
+                is_alc: boolean | null;
+              }>(
+                `SELECT l.check_line_id::text, l.line_code, p.item_name_tr,
+                        GREATEST(0, l.quantity - COALESCE(rev.rev_qty, 0))::numeric(10,3)::text AS rem_qty,
                         GREATEST(0, l.net_payable_try - COALESCE(rev.rev_pay, 0))::numeric(18,2)::text AS rem_pay,
                         p.tax_type_code, p.is_alcoholic_beverage AS is_alc
                    FROM public.pos_check_line l
@@ -10528,16 +10684,63 @@ export function createPanopteshPortalServer(
                        FROM public.pos_check_line r WHERE r.tenant_id = l.tenant_id AND r.reverses_check_line_id = l.check_line_id
                    ) rev ON TRUE
                   WHERE l.tenant_id = $1::uuid AND l.pos_check_id = $2::uuid AND l.quantity > 0 AND l.reverses_check_line_id IS NULL
-                    AND (l.quantity - COALESCE(rev.rev_qty, 0)) > 0`,
+                    AND (l.quantity - COALESCE(rev.rev_qty, 0)) > 0
+                  ORDER BY l.created_at ASC`,
                 [baseline.tenantUuid, posCheckUuid],
               );
-              const lines = linesRes.rows.map((r) => ({
-                id: r.check_line_id,
-                key: r.line_code ?? r.check_line_id,
-                gross: new Decimal(r.rem_pay || '0'),
-                kdv: r.is_alc || String(r.tax_type_code || '').toUpperCase() === 'KDV_ALCOHOL_GENERAL' ? 20 : 10,
+              const discRes = await client.query<{
+                check_line_id: string | null;
+                scope: string;
+                discount_type: string;
+                discount_value: string;
+                discount_amount_try: string;
+              }>(
+                `SELECT check_line_id::text, scope, discount_type, discount_value::text,
+                        discount_amount_try::numeric(18,2)::text AS discount_amount_try
+                   FROM public.pos_check_discount
+                  WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid
+                  ORDER BY created_at ASC, discount_id ASC`,
+                [baseline.tenantUuid, posCheckUuid],
+              );
+              const discInputs: DiscountablePosLineInput[] = linesRes.rows.map((r) => {
+                const taxUpper = String(r.tax_type_code || '').toUpperCase();
+                const kdvRatePct: SupportedKdvRate =
+                  r.is_alc || taxUpper === 'KDV_20' || taxUpper === 'KDV_ALCOHOL_GENERAL'
+                    ? 20
+                    : taxUpper === 'KDV_1' || taxUpper === 'KDV_STAPLE_1'
+                      ? 1
+                      : taxUpper === 'KDV_0'
+                        ? 0
+                        : 10;
+                return {
+                  lineId: r.check_line_id,
+                  lineCode: r.line_code ?? r.check_line_id,
+                  itemName: r.item_name_tr ?? r.line_code ?? 'POS Item',
+                  quantity: Number(r.rem_qty) || 1,
+                  grossBeforeDiscountTry: r.rem_pay || '0.00',
+                  kdvRatePct,
+                };
+              });
+              const persistedDiscs: PersistedPosDiscountInput[] = discRes.rows.map((d) => ({
+                scope: d.scope.toUpperCase() === 'ITEM' ? 'ITEM' : 'CHECK',
+                ...(d.check_line_id ? { checkLineId: d.check_line_id } : {}),
+                discountType: d.discount_type.toUpperCase() === 'FIXED_TRY' ? 'FIXED_TRY' : 'PERCENT',
+                discountValue: d.discount_value,
+                discountAmountTry: d.discount_amount_try,
               }));
-              const totalDec = lines.reduce((a, b) => a.plus(b.gross), new Decimal(0));
+              const allocated = allocateDiscountsAcrossPosLines(discInputs, persistedDiscs);
+              const lines = linesRes.rows.map((r, idx) => {
+                const aLine = allocated.lines[idx]!;
+                return {
+                  id: r.check_line_id,
+                  key: r.line_code ?? r.check_line_id,
+                  gross: new Decimal(aLine.discountedGrossTry),
+                  net: new Decimal(aLine.discountedNetTry),
+                  vat: new Decimal(aLine.discountedKdvTry),
+                  kdv: aLine.kdvRatePct,
+                };
+              });
+              const totalDec = new Decimal(allocated.totalDiscountedGrossTry);
               if (totalDec.lte(0)) throw new Error('EMPTY_CHECK_CANNOT_SPLIT');
               const subChecks: Array<{ subCheckId: string; shareIndex: number; seatLabel: string; amountTry: string; subtotalTry: string; vatTry: string; assignedLineIds: string[] }> = [];
               if (splitMode === 'BY_ITEM' && itemIds.length > 0) {
@@ -10553,10 +10756,8 @@ export function createPanopteshPortalServer(
                   let v = new Decimal(0);
                   for (const ln of b.rows) {
                     g = g.plus(ln.gross);
-                    const div = new Decimal(1).plus(new Decimal(ln.kdv).dividedBy(100));
-                    const lnNet = ln.gross.dividedBy(div).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-                    n = n.plus(lnNet);
-                    v = v.plus(ln.gross.minus(lnNet));
+                    n = n.plus(ln.net);
+                    v = v.plus(ln.vat);
                   }
                   subChecks.push({
                     subCheckId: `${checkId}-S${idx + 1}`,
@@ -10572,13 +10773,14 @@ export function createPanopteshPortalServer(
                 const count = Math.max(2, parseInt(String(body['splitCount'] ?? '2'), 10) || 2);
                 const shares = allocateKurusWaterfall(Money.from(totalDec.toFixed(2), 'TRY'), Array.from({ length: count }, () => new Decimal(1)));
                 shares.forEach((sh, idx) => {
+                  const splitTax = computeNetAndKdvFromGross(sh.amount, 10);
                   subChecks.push({
                     subCheckId: `${checkId}-S${idx + 1}`,
                     shareIndex: idx + 1,
                     seatLabel: `Seat ${idx + 1}`,
                     amountTry: sh.amount.toFixed(2),
-                    subtotalTry: sh.amount.toFixed(2),
-                    vatTry: '0.00',
+                    subtotalTry: splitTax.net.toFixed(2),
+                    vatTry: splitTax.kdv.toFixed(2),
                     assignedLineIds: [],
                   });
                 });
@@ -10603,6 +10805,770 @@ export function createPanopteshPortalServer(
             const msg = err instanceof Error ? err.message : String(err);
             res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: msg }));
+          }
+          return;
+        }
+
+        // Mirrored standalone :4100 POS operational routes (open-check, settle-check, transfer-table, merge-tables, transfer-item, reassign-server)
+        if (pathname === '/api/pos/open-check') {
+          try {
+            const pgDriver = getSharedPostgresPoolDriver();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const checkId = String(body['checkId'] || `CHK-${Date.now().toString(36).toUpperCase()}`).trim();
+            const tableCode = String(body['tableCode'] || 'T-01').trim();
+            const covers = Math.max(1, Number(body['covers'] ?? 2) || 2);
+            const defaultCourse = Number(body['courseNumber']) === 2 ? 2 : Number(body['courseNumber']) === 3 ? 3 : 1;
+            const defaultFireStatus = String(body['fireStatus'] || 'HELD').toUpperCase() === 'FIRED' ? 'FIRED' : 'HELD';
+            const rawItems = Array.isArray(body['items']) ? (body['items'] as Array<Record<string, unknown>>) : [];
+            const singleItemName = typeof body['itemName'] === 'string' && body['itemName'].trim() ? body['itemName'].trim() : '';
+            const normalizedItems: LivePosCheckItem[] =
+              rawItems.length > 0
+                ? rawItems.map((it, idx) => ({
+                    lineId: String(it['lineId'] || `L-${checkId}-${idx + 1}`),
+                    ...(it['itemCode'] || it['code'] ? { code: String(it['itemCode'] || it['code']) } : {}),
+                    name: String(it['name'] || it['itemName'] || `Menu Item ${idx + 1}`),
+                    quantity: Math.max(1, Number(it['quantity'] ?? 1) || 1),
+                    unitPriceTry: String(it['unitPriceTry'] ?? '0.00').replace(/[^0-9.-]/g, '') || '0.00',
+                    grossTry: String(it['grossTry'] || `${it['unitPriceTry'] ?? '0.00'} TRY`),
+                    kdvPercent: Number(it['kdvPercent'] ?? 10) === 1 ? 1 : Number(it['kdvPercent'] ?? 10) === 20 ? 20 : 10,
+                    seatNumber: Math.max(1, Number(it['seatNumber'] ?? 1) || 1),
+                    courseNumber: Number(it['courseNumber']) === 2 ? 2 : Number(it['courseNumber']) === 3 ? 3 : defaultCourse,
+                    fireStatus: String(it['fireStatus'] || defaultFireStatus).toUpperCase() === 'FIRED' ? 'FIRED' : 'HELD',
+                    ...(Array.isArray(it['modifiers']) ? { modifiers: (it['modifiers'] as unknown[]).map(String) } : {}),
+                    ...(it['allergyNotes'] ? { allergyNotes: String(it['allergyNotes']) } : {}),
+                    ...(it['kdsStationCode'] || it['station'] ? { kdsStationCode: String(it['kdsStationCode'] || it['station']) } : {}),
+                    ...(it['requiresModifier'] === true ? { requiresModifier: true } : {}),
+                  }))
+                : singleItemName
+                  ? [
+                      {
+                        lineId: String(body['lineId'] || `L-${checkId}-1`),
+                        ...(body['itemCode'] ? { code: String(body['itemCode']) } : {}),
+                        name: singleItemName,
+                        quantity: Math.max(1, Number(body['quantity'] ?? 1) || 1),
+                        unitPriceTry: String(body['unitPriceTry'] ?? '0.00').replace(/[^0-9.-]/g, '') || '0.00',
+                        grossTry: `${String(body['unitPriceTry'] ?? '0.00').replace(/[^0-9.-]/g, '') || '0.00'} TRY`,
+                        kdvPercent: Number(body['kdvPercent'] ?? 10) === 1 ? 1 : Number(body['kdvPercent'] ?? 10) === 20 ? 20 : 10,
+                        seatNumber: Math.max(1, Number(body['seatNumber'] ?? 1) || 1),
+                        courseNumber: defaultCourse,
+                        fireStatus: defaultFireStatus,
+                        ...(body['station'] ? { kdsStationCode: String(body['station']) } : {}),
+                      },
+                    ]
+                  : [];
+
+            const opened = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
+              const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
+              const tableUuid = toDeterministicUuid(`pos_table:${baseline.tenantUuid}`, tableCode);
+              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
+
+              await client.query(
+                `INSERT INTO public.pos_dining_table (table_id, tenant_id, profit_center_id, table_number, max_seats, table_state)
+                 VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, 'OCCUPIED')
+                 ON CONFLICT (table_id) DO UPDATE SET table_state = 'OCCUPIED'`,
+                [tableUuid, baseline.tenantUuid, baseline.profitCenterUuid, tableCode.slice(0, 16), Math.max(1, covers)],
+              );
+              await client.query(
+                `INSERT INTO public.pos_check_header (
+                   pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id, table_id, business_date, guest_cover_count, check_code, check_status
+                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7::date, $8, $9, 'OPEN')
+                 ON CONFLICT (pos_check_id) DO UPDATE SET table_id = EXCLUDED.table_id, guest_cover_count = EXCLUDED.guest_cover_count`,
+                [posCheckUuid, baseline.tenantUuid, baseline.profitCenterUuid, baseline.vknUuid, baseline.staffUserUuid, tableUuid, businessDate, covers, checkId.slice(0, 64)],
+              );
+
+              for (let idx = 0; idx < normalizedItems.length; idx++) {
+                const it = normalizedItems[idx]!;
+                const pluCode = String(it.code || `PLU-${it.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 12).toUpperCase() || idx + 1}`).slice(0, 24);
+                const pluUuid = toDeterministicUuid(`plu:${baseline.tenantUuid}`, pluCode);
+                const reqStation = (it.kdsStationCode || 'HOT_LINE').trim().slice(0, 24);
+                const pluTax = it.kdvPercent === 1 ? 'KDV_STAPLE_1' : it.kdvPercent === 20 ? 'KDV_ALCOHOL_GENERAL' : 'KDV_ROOM_FNB';
+                const pluRes = await client.query<{ plu_id: string; requires_modifier: boolean; kds_station_code: string; sale_price_try: string }>(
+                  `INSERT INTO public.pos_menu_plu_item (plu_id, tenant_id, profit_center_id, plu_code, item_name_tr, kds_station_code, sale_price_try, tax_type_code, is_alcoholic_beverage, requires_modifier)
+                   VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $9, $6::numeric(18,2), $7, $8, $10)
+                   ON CONFLICT (tenant_id, plu_code) DO UPDATE SET item_name_tr = EXCLUDED.item_name_tr
+                   RETURNING plu_id::text, requires_modifier, kds_station_code, sale_price_try::numeric(18,2)::text AS sale_price_try`,
+                  [pluUuid, baseline.tenantUuid, baseline.profitCenterUuid, pluCode, it.name, parsePortalPosMoney(it.unitPriceTry).amount.toFixed(2), pluTax, it.kdvPercent === 20, reqStation, it.requiresModifier === true],
+                );
+                const rowPlu = pluRes.rows[0]!;
+                const dbSale = new Decimal(rowPlu.sale_price_try || '0');
+                const unitPriceDec = dbSale.gt(0) ? dbSale : parsePortalPosMoney(it.unitPriceTry).amount;
+                const qtyDec = new Decimal(it.quantity || 1);
+                const lineGrossDec = unitPriceDec.times(qtyDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+                const mods = it.modifiers ?? [];
+                if ((it.fireStatus === 'FIRED') && rowPlu.requires_modifier && mods.length === 0) {
+                  const modErr = new Error(`REQUIRED_MODIFIER_MISSING: ${it.name} requires modifiers.`) as Error & { statusCode?: number };
+                  modErr.statusCode = 422;
+                  throw modErr;
+                }
+                const lineUuid = toDeterministicUuid(`pos_line:${baseline.tenantUuid}`, `${checkId}:${it.lineId}`);
+                await client.query(
+                  `INSERT INTO public.pos_check_line (
+                     check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no,
+                     quantity, unit_price_try, net_payable_try, modifiers_jsonb, allergy_clean_protocol, allergy_notes, fire_status, line_code
+                   ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::numeric(10,3), $9::numeric(18,2), $10::numeric(18,2), $11::jsonb, $12, $13, $14, $15)
+                   ON CONFLICT (check_line_id) DO NOTHING`,
+                  [
+                    lineUuid, baseline.tenantUuid, baseline.vknUuid, posCheckUuid, rowPlu.plu_id,
+                    Math.max(1, it.seatNumber ?? 1), it.courseNumber ?? 1, qtyDec.toFixed(3),
+                    unitPriceDec.toFixed(2), lineGrossDec.toFixed(2),
+                    JSON.stringify({ checkId, tableCode, lineId: it.lineId, modifiers: mods }),
+                    Boolean(it.allergyNotes), it.allergyNotes ?? null, it.fireStatus ?? 'HELD', it.lineId.slice(0, 64),
+                  ],
+                );
+                await client.query(
+                  `INSERT INTO public.pos_kds_ticket_state (check_line_id, tenant_id, seller_vkn_id, kds_station_code, kds_status, course_number, ticket_type, allergy_notes, modifiers_jsonb, fired_at)
+                   VALUES ($1::uuid, $2::uuid, $3::uuid, $4::varchar, $5::varchar, $6, 'ORDER', $7, $8::jsonb, CASE WHEN $5::varchar = 'FIRED' THEN now() ELSE NULL END)
+                   ON CONFLICT (check_line_id) DO NOTHING`,
+                  [lineUuid, baseline.tenantUuid, baseline.vknUuid, rowPlu.kds_station_code || reqStation, it.fireStatus ?? 'HELD', it.courseNumber ?? 1, it.allergyNotes ?? null, JSON.stringify(mods)],
+                );
+              }
+              const totRes = await client.query<{ total_try: string }>(
+                `SELECT COALESCE(SUM(net_payable_try), 0)::numeric(18,2)::text AS total_try
+                   FROM public.pos_check_line WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`,
+                [baseline.tenantUuid, posCheckUuid],
+              );
+              return { checkId, tableCode, totalTry: totRes.rows[0]?.total_try ?? '0.00', totalTryFormatted: `${totRes.rows[0]?.total_try ?? '0.00'} TRY`, status: 'OPEN' };
+            });
+
+            await refreshLivePgSnapshot(embedTenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, check: opened }));
+          } catch (err) {
+            const e = err as Error & { statusCode?: number };
+            res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: e.message }));
+          }
+          return;
+        }
+
+        if (pathname === '/api/pos/settle-check') {
+          try {
+            const pgDriver = getSharedPostgresPoolDriver();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const checkId = String(body['checkId'] || '').trim();
+            if (!checkId) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'CHECK_ID_REQUIRED' }));
+              return;
+            }
+            const subCheckId = typeof body['subCheckId'] === 'string' && body['subCheckId'].trim() ? body['subCheckId'].trim() : undefined;
+            const settlementType = String(body['paymentMethod'] || body['tenderType'] || body['settlementType'] || 'ROOM_CHARGE');
+            const tenderType = String(body['paymentMethod'] || body['tenderType'] || settlementType);
+            const roomNumber = String(body['roomNumber'] || '');
+            const wristbandId = String(body['wristbandId'] || '');
+            const newStatus =
+              settlementType === 'SETTLED_OKC_FISCAL' ||
+              settlementType.toUpperCase().includes('OKC') ||
+              settlementType.toUpperCase().includes('FISCAL') ||
+              settlementType.toUpperCase().includes('WRISTBAND') ||
+              settlementType.toUpperCase().includes('CASH') ||
+              settlementType.toUpperCase().includes('CARD')
+                ? 'SETTLED_OKC_FISCAL'
+                : 'SETTLED_ROOM_CHARGE';
+            const tipMoney =
+              body['tipAmountTry'] !== undefined || body['tipLiabilityTry'] !== undefined || body['tipTry'] !== undefined
+                ? parsePortalPosMoney(body['tipAmountTry'] ?? body['tipLiabilityTry'] ?? body['tipTry'], '0.00')
+                : Money.zero('TRY');
+
+            const settleOut = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
+              const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
+              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
+
+              const hdrRes = await client.query<{ pos_check_id: string; check_status: string; closed_at: Date | string | null; guest_cover_count: number; table_number: string | null }>(
+                `SELECT h.pos_check_id::text, h.check_status, h.closed_at, h.guest_cover_count, dt.table_number
+                   FROM public.pos_check_header h
+                   LEFT JOIN public.pos_dining_table dt ON dt.table_id = h.table_id AND dt.tenant_id = h.tenant_id
+                  WHERE h.tenant_id = $1::uuid AND h.pos_check_id = $2::uuid
+                  FOR UPDATE OF h`,
+                [baseline.tenantUuid, posCheckUuid],
+              );
+              const hdr = hdrRes.rows[0];
+              if (!hdr) {
+                const err = new Error(`CHECK_NOT_FOUND: Check ${checkId} not found in PostgreSQL.`) as Error & { statusCode?: number; code?: string };
+                err.statusCode = 404;
+                err.code = 'CHECK_NOT_FOUND';
+                throw err;
+              }
+              const hdrSt = String(hdr.check_status || 'OPEN').toUpperCase();
+              if (!subCheckId && (hdr.closed_at !== null || hdrSt === 'SETTLED_ROOM_CHARGE' || hdrSt === 'SETTLED_OKC_FISCAL' || hdrSt === 'SETTLED_OKC_CARD' || hdrSt === 'CLOSED' || hdrSt === 'MERGED_CLOSED')) {
+                const err = new Error(`CHECK_ALREADY_SETTLED: Check ${checkId} is already ${hdrSt}.`) as Error & { statusCode?: number; code?: string };
+                err.statusCode = 409;
+                err.code = 'CHECK_ALREADY_SETTLED';
+                throw err;
+              }
+
+              const activeLinesRes = await client.query<{
+                check_line_id: string;
+                line_code: string | null;
+                plu_code: string;
+                item_name_tr: string;
+                rem_qty: string;
+                effective_unit_price_try: string;
+                rem_pay: string;
+                tax_type_code: string | null;
+                is_alc: boolean;
+                department_no: number | null;
+              }>(
+                `SELECT l.check_line_id::text, l.line_code, p.plu_code, p.item_name_tr,
+                        GREATEST(0, l.quantity - COALESCE(rev.rev_qty, 0))::numeric(10,3)::text AS rem_qty,
+                        CASE WHEN p.sale_price_try > 0 THEN p.sale_price_try ELSE l.unit_price_try END::numeric(18,2)::text AS effective_unit_price_try,
+                        CASE
+                          WHEN p.sale_price_try > 0 THEN ROUND(GREATEST(0, l.quantity - COALESCE(rev.rev_qty, 0)) * p.sale_price_try, 2)
+                          ELSE GREATEST(0, l.net_payable_try - COALESCE(rev.rev_pay, 0))
+                        END::numeric(18,2)::text AS rem_pay,
+                        p.tax_type_code, p.is_alcoholic_beverage AS is_alc, 2 AS department_no
+                   FROM public.pos_check_line l
+                   JOIN public.pos_menu_plu_item p ON p.plu_id = l.plu_id AND p.tenant_id = l.tenant_id
+                   LEFT JOIN LATERAL (
+                     SELECT COALESCE(SUM(ABS(r.quantity)), 0) AS rev_qty, COALESCE(SUM(ABS(r.net_payable_try)), 0) AS rev_pay
+                       FROM public.pos_check_line r WHERE r.tenant_id = l.tenant_id AND r.reverses_check_line_id = l.check_line_id
+                   ) rev ON TRUE
+                  WHERE l.tenant_id = $1::uuid AND l.pos_check_id = $2::uuid AND l.quantity > 0 AND l.reverses_check_line_id IS NULL
+                    AND (l.quantity - COALESCE(rev.rev_qty, 0)) > 0
+                  ORDER BY l.created_at ASC`,
+                [baseline.tenantUuid, posCheckUuid],
+              );
+              if (activeLinesRes.rows.length === 0) {
+                const err = new Error(`EMPTY_CHECK_CANNOT_SETTLE: Check ${checkId} has no active billable lines.`) as Error & { statusCode?: number; code?: string };
+                err.statusCode = 422;
+                err.code = 'EMPTY_CHECK_CANNOT_SETTLE';
+                throw err;
+              }
+              const discRes = await client.query<{ check_line_id: string | null; scope: string; discount_type: string; discount_value: string; discount_amount_try: string }>(
+                `SELECT check_line_id::text, scope, discount_type, discount_value::text, discount_amount_try::numeric(18,2)::text AS discount_amount_try
+                   FROM public.pos_check_discount
+                  WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid
+                  ORDER BY created_at ASC, discount_id ASC`,
+                [baseline.tenantUuid, posCheckUuid],
+              );
+
+              const discInputs: DiscountablePosLineInput[] = activeLinesRes.rows.map((r) => {
+                const tu = String(r.tax_type_code || '').toUpperCase();
+                const rate: SupportedKdvRate = r.is_alc || tu === 'KDV_20' || tu === 'KDV_ALCOHOL_GENERAL' ? 20 : tu === 'KDV_1' || tu === 'KDV_STAPLE_1' ? 1 : tu === 'KDV_0' ? 0 : 10;
+                return {
+                  lineId: r.check_line_id,
+                  lineCode: r.line_code ?? r.check_line_id,
+                  itemName: r.item_name_tr,
+                  quantity: Number(r.rem_qty) || 1,
+                  grossBeforeDiscountTry: r.rem_pay,
+                  kdvRatePct: rate,
+                };
+              });
+              const persistedDiscs: PersistedPosDiscountInput[] = discRes.rows.map((d) => ({
+                scope: d.scope.toUpperCase() === 'ITEM' ? 'ITEM' : 'CHECK',
+                ...(d.check_line_id ? { checkLineId: d.check_line_id } : {}),
+                discountType: d.discount_type.toUpperCase() === 'FIXED_TRY' ? 'FIXED_TRY' : 'PERCENT',
+                discountValue: d.discount_value,
+                discountAmountTry: d.discount_amount_try,
+              }));
+              const alloc = allocateDiscountsAcrossPosLines(discInputs, persistedDiscs);
+
+              const vknRow = await client.query<{ vkn_tax_number: string; legal_title: string }>(
+                `SELECT vkn_tax_number, legal_title FROM public.legal_entity_vkn WHERE vkn_id = $1::uuid AND tenant_id = $2::uuid LIMIT 1`,
+                [baseline.vknUuid, baseline.tenantUuid],
+              );
+              const supplierVkn = vknRow.rows[0]?.vkn_tax_number?.trim() || '9990001111';
+              const supplierTitle = vknRow.rows[0]?.legal_title?.trim() || 'Panoptesh Resort F&B Outlet';
+
+              const posOrderLines: PosOrderLine[] = activeLinesRes.rows.map((row, idx) => {
+                const aLine = alloc.lines[idx]!;
+                const kdvPct: 1 | 10 | 20 = aLine.kdvRatePct === 1 ? 1 : aLine.kdvRatePct === 20 ? 20 : 10;
+                const taxCat: PosPluItem['taxCategory'] = kdvPct === 1 ? 'STAPLE_RETAIL_1' : kdvPct === 20 ? 'ALCOHOLIC_BEVERAGE_20' : 'FOOD_NON_ALCOHOLIC_10';
+                return {
+                  lineId: row.line_code ?? row.check_line_id,
+                  plu: {
+                    pluId: row.plu_code,
+                    code: row.plu_code,
+                    name: row.item_name_tr,
+                    unitPrice: Money.from(row.effective_unit_price_try, 'TRY'),
+                    taxCategory: taxCat,
+                    kdvPercent: kdvPct,
+                    isAlcoholic: kdvPct === 20,
+                    sellerVkn: supplierVkn,
+                    departmentCode: kdvPct === 20 ? 3 : 2,
+                  },
+                  quantity: Number(row.rem_qty) || 1,
+                  lineGross: Money.from(aLine.discountedGrossTry, 'TRY'),
+                  lineKdv: Money.from(aLine.discountedKdvTry, 'TRY'),
+                };
+              });
+
+              const resolvedFolio =
+                newStatus === 'SETTLED_ROOM_CHARGE'
+                  ? await resolveActiveFolioWindowByRoomOrReservation(client, baseline.tenantUuid, {
+                      unitNumber: roomNumber.trim() && roomNumber.trim().toUpperCase() !== 'UNASSIGNED' ? roomNumber.trim() : undefined,
+                      wristbandUid: wristbandId.trim() || undefined,
+                      reservationId: typeof body['reservationId'] === 'string' && body['reservationId'].trim() ? body['reservationId'].trim() : undefined,
+                      departmentCode: 'FNB',
+                      trxCode: 'POS_ROOM_CHARGE',
+                      sellerVknId: baseline.vknUuid,
+                    })
+                  : null;
+
+              const totalGrossMoney = Money.from(alloc.totalDiscountedGrossTry, 'TRY');
+              const grandTotalMoney = totalGrossMoney.add(tipMoney);
+              const gmpTender =
+                newStatus === 'SETTLED_ROOM_CHARGE'
+                  ? 'ROOM_CHARGE'
+                  : tenderType.toUpperCase().includes('CASH')
+                    ? 'CASH'
+                    : 'CREDIT_CARD';
+              const controller = new TouchPosTerminalController('PORTAL-POS-01', { hmacSecret: options.sessionHmacSecret });
+              const ctrlRes = await controller.settleCheck({
+                checkId,
+                waiterEmployeeId: proxyCtx.reqActor.id,
+                outlet: { outletId: 'PORTAL_FNB', outletName: 'Portal F&B', sellerVkn: supplierVkn, sellerTitle: supplierTitle, isTapdkAlcoholLicensed: true, isProhibitedAlcoholZone: false },
+                customer: { customerType: 'HOTEL_GUEST', stayId: resolvedFolio?.stayId ?? 'stay_portal', roomNumber, wristbandUid: wristbandId, assignedFolioWindowId: 1, assignedSellerVkn: supplierVkn },
+                lines: posOrderLines,
+                ...(tipMoney.amount.gt(0) ? { tipLiabilityAmount: tipMoney } : {}),
+                tenders: [{ tenderType: gmpTender, amount: grandTotalMoney }],
+                isNetworkOnline: true,
+              });
+
+              const adisyonEttn = toDeterministicUuid(`gib_eadisyon:${baseline.tenantUuid}`, checkId);
+              await client.query(
+                `UPDATE public.pos_check_header
+                    SET closed_at = now(), check_status = $2, settlement_tender = $3,
+                        voluntary_tip_amt_try = COALESCE(voluntary_tip_amt_try, 0) + $4::numeric(18,2),
+                        e_adisyon_ettn_uuid = COALESCE(e_adisyon_ettn_uuid, $5::uuid),
+                        fiscal_sync_status = $6,
+                        stay_id = COALESCE($7::uuid, stay_id),
+                        folio_window_id = COALESCE($8::uuid, folio_window_id)
+                  WHERE tenant_id = $1::uuid AND pos_check_id = $9::uuid`,
+                [baseline.tenantUuid, newStatus, tenderType.slice(0, 32), tipMoney.amount.toFixed(2), adisyonEttn, ctrlRes.fiscalSyncStatus ?? 'SYNCED', resolvedFolio?.stayId ?? null, resolvedFolio?.folioWindowId ?? null, posCheckUuid],
+              );
+              await client.query(
+                `UPDATE public.pos_dining_table t SET table_state = 'VACANT'
+                   FROM public.pos_check_header h
+                  WHERE h.pos_check_id = $1::uuid AND h.tenant_id = $2::uuid AND t.table_id = h.table_id AND t.tenant_id = h.tenant_id`,
+                [posCheckUuid, baseline.tenantUuid],
+              );
+
+              if (newStatus === 'SETTLED_ROOM_CHARGE' && resolvedFolio) {
+                const kdvBuckets = new Map<1 | 10 | 20, { net: Decimal; kdv: Decimal; gross: Decimal }>();
+                for (const al of alloc.lines) {
+                  const r: 1 | 10 | 20 = al.kdvRatePct === 1 ? 1 : al.kdvRatePct === 20 ? 20 : 10;
+                  const prev = kdvBuckets.get(r) ?? { net: new Decimal(0), kdv: new Decimal(0), gross: new Decimal(0) };
+                  kdvBuckets.set(r, {
+                    net: prev.net.plus(al.discountedNetTry),
+                    kdv: prev.kdv.plus(al.discountedKdvTry),
+                    gross: prev.gross.plus(al.discountedGrossTry),
+                  });
+                }
+                for (const [kPct, vals] of kdvBuckets.entries()) {
+                  if (!vals.gross.gt(0)) continue;
+                  const vatGl = kPct === 1 ? '391.01.001' : kPct === 20 ? '391.01.020' : '391.01.010';
+                  const legSql = `INSERT INTO public.folio_ledger_entry (
+                    entry_id, tenant_id, folio_window_id, seller_vkn_id, stay_id, business_date, entry_direction,
+                    trx_code, usali_schedule_code, logo_gl_account_code, is_non_fiscal_passthrough,
+                    net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+                    gross_amount_try, fx_currency_code, fx_amount, tcmb_fx_rate, prior_okc_receipt_ref, unit_id,
+                    transaction_group, is_revenue, is_operating_expense, debit_amount_try, credit_amount_try, amount_net_try
+                  ) VALUES (
+                    $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, $7::char(1),
+                    $8, $9, $10, false,
+                    $11::numeric(18,2), $12::numeric(5,2), $13::numeric(18,2), 0.00, 0.00,
+                    $14::numeric(18,2), 'TRY', $14::numeric(18,2), 1.000000, NULL, $15::uuid,
+                    $16, $17::boolean, false, $18::numeric(18,2), $19::numeric(18,2), $11::numeric(18,2)
+                  )`;
+                  await client.query(legSql, [
+                    crypto.randomUUID(), baseline.tenantUuid, resolvedFolio.folioWindowId, resolvedFolio.sellerVknId, resolvedFolio.stayId ?? null,
+                    businessDate, 'D', 'POS_ROOM_CHARGE', 'SCH-AR-GUEST', '120.01.001',
+                    vals.net.toFixed(2), kPct.toFixed(2), vals.kdv.toFixed(2), vals.gross.toFixed(2), resolvedFolio.unitId ?? null,
+                    'RECEIVABLE', false, vals.gross.toFixed(2), '0.00',
+                  ]);
+                  if (vals.net.gt(0)) {
+                    await client.query(legSql, [
+                      crypto.randomUUID(), baseline.tenantUuid, resolvedFolio.folioWindowId, resolvedFolio.sellerVknId, resolvedFolio.stayId ?? null,
+                      businessDate, 'C', 'FNB_POS_REV', 'SCH-02-FNB', '600.02.001',
+                      vals.net.toFixed(2), kPct.toFixed(2), '0.00', vals.net.toFixed(2), resolvedFolio.unitId ?? null,
+                      'FNB_REVENUE', true, '0.00', vals.net.toFixed(2),
+                    ]);
+                  }
+                  if (vals.kdv.gt(0)) {
+                    await client.query(legSql, [
+                      crypto.randomUUID(), baseline.tenantUuid, resolvedFolio.folioWindowId, resolvedFolio.sellerVknId, resolvedFolio.stayId ?? null,
+                      businessDate, 'C', `POS_KDV_${kPct}`, 'SCH-TAX-KDV', vatGl,
+                      '0.00', kPct.toFixed(2), vals.kdv.toFixed(2), vals.kdv.toFixed(2), resolvedFolio.unitId ?? null,
+                      'TAX_LIABILITY', false, '0.00', vals.kdv.toFixed(2),
+                    ]);
+                  }
+                }
+              }
+
+              if (tipMoney.amount.gt(0)) {
+                let tipWin = resolvedFolio?.folioWindowId ?? null;
+                const tipVkn = resolvedFolio?.sellerVknId ?? baseline.vknUuid;
+                if (!tipWin) {
+                  tipWin = toDeterministicUuid(`pos_tip_clearing_window:${baseline.tenantUuid}`, tipVkn);
+                  await client.query(
+                    `INSERT INTO public.folio_window (folio_window_id, tenant_id, reservation_id, window_number, window_purpose, seller_vkn_id, window_status)
+                     VALUES ($1::uuid, $2::uuid, NULL, 8, 'POS_TIP_POOL_CLEARING', $3::uuid, 'OPEN') ON CONFLICT (folio_window_id) DO NOTHING`,
+                    [tipWin, baseline.tenantUuid, tipVkn],
+                  );
+                }
+                await insertBalancedFolioDoubleEntryTx(client, baseline, {
+                  folioWindowId: tipWin,
+                  sellerVknId: tipVkn,
+                  stayId: resolvedFolio?.stayId ?? null,
+                  unitId: resolvedFolio?.unitId ?? null,
+                  businessDate,
+                  netAmountTry: tipMoney.amount.toFixed(2),
+                  kdvRatePct: 0,
+                  kdvAmountTry: '0.00',
+                  grossAmountTry: tipMoney.amount.toFixed(2),
+                  debitLeg: { trxCode: 'POS_TIP_TENDER', usaliScheduleCode: newStatus === 'SETTLED_ROOM_CHARGE' ? 'SCH-AR-GUEST' : 'SCH-CASH-CLR', logoGlAccountCode: newStatus === 'SETTLED_ROOM_CHARGE' ? '120.01.001' : '108.01.001', transactionGroup: 'RECEIVABLE', isRevenue: false },
+                  creditLeg: { trxCode: 'STAFF_TIP_POOL', usaliScheduleCode: 'SCH-TIP-POOL', logoGlAccountCode: '335.02.001', transactionGroup: 'TIP_LIABILITY', isRevenue: false },
+                });
+              }
+
+              const issueDt = new Date().toISOString();
+              const adisyonNo = `ADS${issueDt.slice(0, 10).replace(/-/g, '')}${checkId.replace(/[^A-Za-z0-9]/g, '').slice(-6).padStart(6, '0')}`;
+              const adisyonDoc = buildGibEAdisyonUblXml({
+                adisyonNumber: adisyonNo,
+                ettnUuid: adisyonEttn,
+                issueDateIso: issueDt.slice(0, 10),
+                issueTimeIso: issueDt.slice(11, 19),
+                supplierVkn,
+                supplierTitle,
+                tableCode: hdr.table_number || 'T-01',
+                checkId,
+                lines: activeLinesRes.rows.map((r, idx) => ({
+                  lineId: String(idx + 1),
+                  itemName: r.item_name_tr,
+                  quantity: Number(r.rem_qty) || 1,
+                  unitPriceTry: r.effective_unit_price_try,
+                  kdvRatePct: alloc.lines[idx]!.kdvRatePct,
+                  netAmountTry: alloc.lines[idx]!.discountedNetTry,
+                  kdvAmountTry: alloc.lines[idx]!.discountedKdvTry,
+                })),
+              });
+              await client.query(
+                `INSERT INTO public.integration_transactional_outbox (outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key, payload_jsonb, delivery_status)
+                 VALUES ($1::uuid, $2::uuid, $3::uuid, 'GIB_EADISYON', $4, $5::jsonb, 'PENDING')
+                 ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+                [adisyonEttn, baseline.tenantUuid, baseline.vknUuid, `gib_eadisyon:${checkId}`, JSON.stringify({ ettnUuid: adisyonEttn, adisyonNumber: adisyonNo, posCheckId: posCheckUuid, checkId, totalNetTry: adisyonDoc.totalNetTry, totalKdvTry: adisyonDoc.totalKdvTry, totalGrossTry: adisyonDoc.totalGrossTry, ublTrXml: adisyonDoc.xml })],
+              );
+
+              for (const r of activeLinesRes.rows) {
+                const bomSpecs = await resolvePosBomRecipeIngredientsTx(client, baseline.tenantUuid, { pluCode: r.plu_code, itemName: r.item_name_tr });
+                for (const spec of bomSpecs) {
+                  await depleteFefoBySkuAtomicTx(client, baseline.tenantUuid, spec.skuId, new Decimal(spec.qtyPerPortion).times(Math.max(1, Number(r.rem_qty) || 1)).toFixed(4), {
+                    movementType: 'POS_BOM_DEPLETION',
+                    businessDate,
+                    sellerVknId: baseline.vknUuid,
+                  });
+                }
+              }
+
+              return {
+                checkId,
+                status: newStatus,
+                totalTaxableGrossTry: ctrlRes.totalTaxableGross.amount.toFixed(2),
+                totalKdvTry: ctrlRes.totalKdv.amount.toFixed(2),
+                tipLiabilityTry: ctrlRes.tipLiability.amount.toFixed(2),
+                grandTotalPaidTry: ctrlRes.grandTotalPaid.amount.toFixed(2),
+                folioWindowId: resolvedFolio?.folioWindowId ?? null,
+                reservationId: resolvedFolio?.reservationId ?? null,
+              };
+            });
+
+            await new ExternalIntegrationHubRepository(pgDriver).dispatchCriticalStatutoryOutboxIfConfigured(embedTenantId, { targetSystems: ['GIB_EADISYON'] });
+            await refreshLivePgSnapshot(embedTenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: true,
+                check: { checkId, status: settleOut.status, totalTry: settleOut.totalTaxableGrossTry, totalTryFormatted: `${settleOut.totalTaxableGrossTry} TRY` },
+                settlement: settleOut,
+                ...(settleOut.folioWindowId ? { folioWindowId: settleOut.folioWindowId } : {}),
+                ...(settleOut.reservationId ? { reservationId: settleOut.reservationId } : {}),
+              }),
+            );
+          } catch (err) {
+            if (err instanceof FolioResolutionError) {
+              res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+              return;
+            }
+            const e = err as Error & { statusCode?: number; code?: string };
+            res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: e.code ?? e.message, message: e.message }));
+          }
+          return;
+        }
+
+        if (pathname === '/api/pos/transfer-table') {
+          try {
+            const pgDriver = getSharedPostgresPoolDriver();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const checkId = String(body['checkId'] || '').trim();
+            const targetTableCode = String(body['targetTableId'] || body['targetTableCode'] || '').trim();
+            if (!checkId || !targetTableCode) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'MISSING_TRANSFER_PARAMS' }));
+              return;
+            }
+            await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
+              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
+              const hdrRes = await client.query<{ pos_check_id: string; table_id: string | null; check_status: string; guest_cover_count: number }>(
+                `SELECT pos_check_id::text, table_id::text, check_status, guest_cover_count
+                   FROM public.pos_check_header WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid FOR UPDATE`,
+                [baseline.tenantUuid, posCheckUuid],
+              );
+              const hdr = hdrRes.rows[0];
+              if (!hdr) {
+                const err = new Error('CHECK_NOT_FOUND') as Error & { statusCode?: number };
+                err.statusCode = 404;
+                throw err;
+              }
+              if (hdr.check_status.startsWith('SETTLED') || hdr.check_status === 'MERGED_CLOSED') {
+                const err = new Error('CHECK_CLOSED') as Error & { statusCode?: number };
+                err.statusCode = 409;
+                throw err;
+              }
+              const targetTableUuid = toDeterministicUuid(`pos_table:${baseline.tenantUuid}`, targetTableCode);
+              const occ = await client.query<{ pos_check_id: string }>(
+                `SELECT pos_check_id::text FROM public.pos_check_header
+                  WHERE tenant_id = $1::uuid AND table_id = $2::uuid AND pos_check_id <> $3::uuid
+                    AND closed_at IS NULL AND check_status NOT IN ('SETTLED_ROOM_CHARGE', 'SETTLED_OKC_FISCAL', 'MERGED_CLOSED') LIMIT 1`,
+                [baseline.tenantUuid, targetTableUuid, posCheckUuid],
+              );
+              if (occ.rows[0]) {
+                const err = new Error('TARGET_TABLE_OCCUPIED') as Error & { statusCode?: number };
+                err.statusCode = 409;
+                throw err;
+              }
+              await client.query(
+                `INSERT INTO public.pos_dining_table (table_id, tenant_id, profit_center_id, table_number, max_seats, table_state)
+                 VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, 'OCCUPIED')
+                 ON CONFLICT (table_id) DO UPDATE SET table_state = 'OCCUPIED'`,
+                [targetTableUuid, baseline.tenantUuid, baseline.profitCenterUuid, targetTableCode.slice(0, 16), Math.max(2, hdr.guest_cover_count)],
+              );
+              if (hdr.table_id && hdr.table_id !== targetTableUuid) {
+                await client.query(`UPDATE public.pos_dining_table SET table_state = 'VACANT' WHERE tenant_id = $1::uuid AND table_id = $2::uuid`, [baseline.tenantUuid, hdr.table_id]);
+              }
+              await client.query(`UPDATE public.pos_check_header SET table_id = $3::uuid WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`, [baseline.tenantUuid, posCheckUuid, targetTableUuid]);
+              await recordAuditTrailEventTx(client, { tenantUuid: baseline.tenantUuid, vknUuid: baseline.vknUuid, actorUserUuid: baseline.staffUserUuid, departmentCode: 'FNB', screenCode: 'FNB-01', actionType: 'POS_TABLE_TRANSFER', aggregateType: 'POS_CHECK', aggregateUuid: posCheckUuid, payload: { checkId, targetTableCode }, reasonCode: 'TABLE_TRANSFER' });
+            });
+            await refreshLivePgSnapshot(embedTenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, checkId, targetTableCode }));
+          } catch (err) {
+            const e = err as Error & { statusCode?: number };
+            res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: e.message }));
+          }
+          return;
+        }
+
+        if (pathname === '/api/pos/merge-tables') {
+          try {
+            const pgDriver = getSharedPostgresPoolDriver();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const sourceCheckId = String(body['sourceCheckId'] || '').trim();
+            const targetCheckId = String(body['targetCheckId'] || '').trim();
+            if (!sourceCheckId || !targetCheckId || sourceCheckId === targetCheckId) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'INVALID_MERGE_PARAMS' }));
+              return;
+            }
+            const mergeOut = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
+              const sourceUuid = uuidRe.test(sourceCheckId) ? sourceCheckId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, sourceCheckId);
+              const targetUuid = uuidRe.test(targetCheckId) ? targetCheckId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, targetCheckId);
+              const hdrRes = await client.query<{ pos_check_id: string; check_status: string; table_id: string | null; guest_cover_count: number }>(
+                `SELECT pos_check_id::text, check_status, table_id::text, guest_cover_count
+                   FROM public.pos_check_header WHERE tenant_id = $1::uuid AND pos_check_id = ANY($2::uuid[]) ORDER BY pos_check_id ASC FOR UPDATE`,
+                [baseline.tenantUuid, [sourceUuid, targetUuid].sort()],
+              );
+              const srcHdr = hdrRes.rows.find((r) => r.pos_check_id === sourceUuid);
+              const tgtHdr = hdrRes.rows.find((r) => r.pos_check_id === targetUuid);
+              if (!srcHdr || !tgtHdr) {
+                const err = new Error('CHECK_NOT_FOUND') as Error & { statusCode?: number };
+                err.statusCode = 404;
+                throw err;
+              }
+              if (srcHdr.check_status.startsWith('SETTLED') || srcHdr.check_status === 'MERGED_CLOSED' || tgtHdr.check_status.startsWith('SETTLED') || tgtHdr.check_status === 'MERGED_CLOSED') {
+                const err = new Error('CHECK_CLOSED') as Error & { statusCode?: number };
+                err.statusCode = 409;
+                throw err;
+              }
+              const srcLines = await client.query<{ check_line_id: string; plu_id: string; seat_no: number; course_no: number; quantity: string; unit_price_try: string; net_payable_try: string; modifiers_jsonb: unknown; allergy_notes: string | null; fire_status: string; line_code: string | null }>(
+                `SELECT check_line_id::text, plu_id::text, seat_no, course_no, quantity::text, unit_price_try::numeric(18,2)::text, net_payable_try::numeric(18,2)::text, modifiers_jsonb, allergy_notes, fire_status, line_code
+                   FROM public.pos_check_line WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid AND quantity > 0 AND reverses_check_line_id IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM public.pos_check_line rev WHERE rev.tenant_id = public.pos_check_line.tenant_id AND rev.reverses_check_line_id = public.pos_check_line.check_line_id)`,
+                [baseline.tenantUuid, sourceUuid],
+              );
+              let mergedLinesCount = 0;
+              for (const ln of srcLines.rows) {
+                await client.query(
+                  `INSERT INTO public.pos_check_line (check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no, quantity, unit_price_try, net_payable_try, modifiers_jsonb, reverses_check_line_id, void_classification, void_reason_code, void_authorizer_id, fire_status, line_code, void_waste_tracked)
+                   VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::numeric(10,3), $9::numeric(18,2), $10::numeric(18,2), '[]'::jsonb, $11::uuid, 'TABLE_MERGE_OUT', 'TABLE_MERGE', $12::uuid, 'VOIDED', $13, FALSE)`,
+                  [crypto.randomUUID(), baseline.tenantUuid, baseline.vknUuid, sourceUuid, ln.plu_id, ln.seat_no, ln.course_no, new Decimal(ln.quantity).negated().toFixed(3), ln.unit_price_try, new Decimal(ln.net_payable_try).negated().toFixed(2), ln.check_line_id, baseline.staffUserUuid, `${ln.line_code || 'L'}:MOUT`.slice(0, 64)],
+                );
+                await client.query(
+                  `INSERT INTO public.pos_check_line (check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no, quantity, unit_price_try, net_payable_try, modifiers_jsonb, allergy_notes, fire_status, line_code)
+                   VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::numeric(10,3), $9::numeric(18,2), $10::numeric(18,2), $11::jsonb, $12, $13, $14)`,
+                  [crypto.randomUUID(), baseline.tenantUuid, baseline.vknUuid, targetUuid, ln.plu_id, ln.seat_no, ln.course_no, ln.quantity, ln.unit_price_try, ln.net_payable_try, JSON.stringify(ln.modifiers_jsonb ?? []), ln.allergy_notes, ln.fire_status, `${ln.line_code || 'L'}-M`.slice(0, 64)],
+                );
+                mergedLinesCount += 1;
+              }
+              await client.query(`UPDATE public.pos_check_header SET check_status = 'MERGED_CLOSED', closed_at = now(), settlement_tender = 'MERGED_CLOSED' WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`, [baseline.tenantUuid, sourceUuid]);
+              await client.query(`UPDATE public.pos_check_header SET guest_cover_count = guest_cover_count + $3 WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`, [baseline.tenantUuid, targetUuid, srcHdr.guest_cover_count]);
+              if (srcHdr.table_id && srcHdr.table_id !== tgtHdr.table_id) {
+                await client.query(`UPDATE public.pos_dining_table SET table_state = 'VACANT' WHERE tenant_id = $1::uuid AND table_id = $2::uuid`, [baseline.tenantUuid, srcHdr.table_id]);
+              }
+              const totRes = await client.query<{ net_total: string }>(
+                `SELECT COALESCE(SUM(net_payable_try), 0)::numeric(18,2)::text AS net_total FROM public.pos_check_line WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`,
+                [baseline.tenantUuid, targetUuid],
+              );
+              return { sourceCheckId, targetCheckId, sourceStatus: 'MERGED_CLOSED', mergedLinesCount, targetTotalTry: Decimal.max(new Decimal(0), new Decimal(totRes.rows[0]?.net_total ?? '0.00')).toFixed(2) };
+            });
+            await refreshLivePgSnapshot(embedTenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...mergeOut }));
+          } catch (err) {
+            const e = err as Error & { statusCode?: number };
+            res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: e.message }));
+          }
+          return;
+        }
+
+        if (pathname === '/api/pos/transfer-item') {
+          try {
+            const pgDriver = getSharedPostgresPoolDriver();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const sourceCheckId = String(body['sourceCheckId'] || body['checkId'] || '').trim();
+            const targetCheckId = String(body['targetCheckId'] || '').trim();
+            const lineId = String(body['lineId'] || '').trim();
+            if (!sourceCheckId || !targetCheckId || !lineId || sourceCheckId === targetCheckId) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'INVALID_TRANSFER_ITEM_PARAMS' }));
+              return;
+            }
+            const xferOut = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
+              const sourceUuid = uuidRe.test(sourceCheckId) ? sourceCheckId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, sourceCheckId);
+              const targetUuid = uuidRe.test(targetCheckId) ? targetCheckId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, targetCheckId);
+              const hdrRes = await client.query<{ pos_check_id: string; check_status: string }>(
+                `SELECT pos_check_id::text, check_status FROM public.pos_check_header WHERE tenant_id = $1::uuid AND pos_check_id = ANY($2::uuid[]) ORDER BY pos_check_id ASC FOR UPDATE`,
+                [baseline.tenantUuid, [sourceUuid, targetUuid].sort()],
+              );
+              if (hdrRes.rows.length < 2) {
+                const err = new Error('CHECK_NOT_FOUND') as Error & { statusCode?: number };
+                err.statusCode = 404;
+                throw err;
+              }
+              const candLineUuid = uuidRe.test(lineId) ? lineId.toLowerCase() : toDeterministicUuid(`pos_line:${baseline.tenantUuid}`, `${sourceCheckId}:${lineId}`);
+              const lineRes = await client.query<{ check_line_id: string; plu_id: string; seat_no: number; course_no: number; quantity: string; unit_price_try: string; net_payable_try: string; modifiers_jsonb: unknown; allergy_notes: string | null; fire_status: string; line_code: string | null }>(
+                `SELECT check_line_id::text, plu_id::text, seat_no, course_no, quantity::text, unit_price_try::numeric(18,2)::text, net_payable_try::numeric(18,2)::text, modifiers_jsonb, allergy_notes, fire_status, line_code
+                   FROM public.pos_check_line WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid AND (line_code = $3 OR check_line_id = $4::uuid) AND quantity > 0 AND reverses_check_line_id IS NULL LIMIT 1 FOR UPDATE`,
+                [baseline.tenantUuid, sourceUuid, lineId, candLineUuid],
+              );
+              const srcLine = lineRes.rows[0];
+              if (!srcLine) {
+                const err = new Error('LINE_NOT_FOUND_ON_CHECK') as Error & { statusCode?: number };
+                err.statusCode = 404;
+                throw err;
+              }
+              const revAgg = await client.query<{ reversed_qty: string; reversed_payable: string }>(
+                `SELECT COALESCE(SUM(ABS(quantity)), 0)::numeric(10,3)::text AS reversed_qty, COALESCE(SUM(ABS(net_payable_try)), 0)::numeric(18,2)::text AS reversed_payable
+                   FROM public.pos_check_line WHERE tenant_id = $1::uuid AND reverses_check_line_id = $2::uuid`,
+                [baseline.tenantUuid, srcLine.check_line_id],
+              );
+              const remQty = new Decimal(srcLine.quantity).abs().minus(new Decimal(revAgg.rows[0]?.reversed_qty ?? '0'));
+              const remPay = Decimal.max(new Decimal(0), new Decimal(srcLine.net_payable_try).abs().minus(new Decimal(revAgg.rows[0]?.reversed_payable ?? '0')));
+              if (remQty.lte(0)) {
+                const err = new Error('LINE_NOT_ACTIVE') as Error & { statusCode?: number };
+                err.statusCode = 409;
+                throw err;
+              }
+              await client.query(
+                `INSERT INTO public.pos_check_line (check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no, quantity, unit_price_try, net_payable_try, modifiers_jsonb, reverses_check_line_id, void_classification, void_reason_code, void_authorizer_id, fire_status, line_code, void_waste_tracked)
+                 VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::numeric(10,3), $9::numeric(18,2), $10::numeric(18,2), '[]'::jsonb, $11::uuid, 'ITEM_TRANSFER_OUT', 'ITEM_TRANSFER', $12::uuid, 'VOIDED', $13, FALSE)`,
+                [crypto.randomUUID(), baseline.tenantUuid, baseline.vknUuid, sourceUuid, srcLine.plu_id, srcLine.seat_no, srcLine.course_no, remQty.negated().toFixed(3), srcLine.unit_price_try, remPay.negated().toFixed(2), srcLine.check_line_id, baseline.staffUserUuid, `${lineId}:XOUT`.slice(0, 64)],
+              );
+              const movedLineId = `${(srcLine.line_code || lineId).slice(0, 44)}-X${Date.now().toString(36).slice(-4)}`;
+              await client.query(
+                `INSERT INTO public.pos_check_line (check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no, quantity, unit_price_try, net_payable_try, modifiers_jsonb, allergy_notes, fire_status, line_code)
+                 VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::numeric(10,3), $9::numeric(18,2), $10::numeric(18,2), $11::jsonb, $12, $13, $14)`,
+                [crypto.randomUUID(), baseline.tenantUuid, baseline.vknUuid, targetUuid, srcLine.plu_id, srcLine.seat_no, srcLine.course_no, remQty.toFixed(3), srcLine.unit_price_try, remPay.toFixed(2), JSON.stringify(srcLine.modifiers_jsonb ?? []), srcLine.allergy_notes, srcLine.fire_status, movedLineId],
+              );
+              return { sourceCheckId, targetCheckId, originalLineId: lineId, movedLineId, quantity: remQty.toNumber(), transferredAmountTry: remPay.toFixed(2) };
+            });
+            await refreshLivePgSnapshot(embedTenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...xferOut }));
+          } catch (err) {
+            const e = err as Error & { statusCode?: number };
+            res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: e.message }));
+          }
+          return;
+        }
+
+        if (pathname === '/api/pos/reassign-server') {
+          try {
+            const pgDriver = getSharedPostgresPoolDriver();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const checkId = String(body['checkId'] || '').trim();
+            const waiterCandidate = String(body['newWaiterActorId'] || body['waiterActorId'] || body['serverActorId'] || '').trim();
+            if (!checkId || !waiterCandidate) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'MISSING_REASSIGN_PARAMS' }));
+              return;
+            }
+            await loadStaffDirectoryFromPostgres(pgDriver, embedTenantUuid).catch(() => {});
+            const rsOut = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
+              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
+              const hdrRes = await client.query<{ pos_check_id: string }>(
+                `SELECT pos_check_id::text FROM public.pos_check_header WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid FOR UPDATE`,
+                [baseline.tenantUuid, posCheckUuid],
+              );
+              if (!hdrRes.rows[0]) {
+                const err = new Error('CHECK_NOT_FOUND') as Error & { statusCode?: number };
+                err.statusCode = 404;
+                throw err;
+              }
+              const stRes = await client.query<{ user_id: string; full_name: string; username: string }>(
+                `SELECT user_id::text, full_name, username FROM public.iam_staff_user
+                  WHERE tenant_id = $1::uuid AND is_active = TRUE AND (user_id::text = $2 OR UPPER(username) = UPPER($2) OR UPPER(full_name) = UPPER($2)) LIMIT 1`,
+                [baseline.tenantUuid, waiterCandidate],
+              );
+              let tgtUser = stRes.rows[0];
+              if (!tgtUser) {
+                const mem = getStaffDirectoryMember(waiterCandidate);
+                if (mem && mem.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED') {
+                  const stUuid = uuidRe.test(mem.actorId) ? mem.actorId.toLowerCase() : toDeterministicUuid(`staff:${baseline.tenantUuid}`, mem.actorId);
+                  await client.query(
+                    `INSERT INTO public.iam_staff_user (user_id, tenant_id, username, full_name, role_code, department_no, is_active)
+                     VALUES ($1::uuid, $2::uuid, $3, $4, $5, 9, TRUE) ON CONFLICT (user_id) DO UPDATE SET full_name = EXCLUDED.full_name`,
+                    [stUuid, baseline.tenantUuid, mem.actorId.slice(0, 64), mem.displayName, mem.roleCode.slice(0, 48)],
+                  );
+                  tgtUser = { user_id: stUuid, full_name: mem.displayName, username: mem.actorId };
+                }
+              }
+              if (!tgtUser) {
+                const err = new Error('STAFF_MEMBER_NOT_FOUND') as Error & { statusCode?: number };
+                err.statusCode = 404;
+                throw err;
+              }
+              await client.query(`UPDATE public.pos_check_header SET waiter_user_id = $3::uuid WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`, [baseline.tenantUuid, posCheckUuid, tgtUser.user_id]);
+              return { checkId, waiterUserId: tgtUser.user_id, serverName: tgtUser.full_name || tgtUser.username };
+            });
+            await refreshLivePgSnapshot(embedTenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...rsOut }));
+          } catch (err) {
+            const e = err as Error & { statusCode?: number };
+            res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: e.message }));
           }
           return;
         }

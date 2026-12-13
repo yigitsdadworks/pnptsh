@@ -13,6 +13,12 @@
 
 import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
 import { Money, Decimal, allocateKurusWaterfall } from '@panoptesh/kernel';
+import {
+  allocateDiscountsAcrossPosLines,
+  type DiscountablePosLineInput,
+  type PersistedPosDiscountInput,
+  type SupportedKdvRate,
+} from '../pos-discount-pricing.js';
 import type { PosOrderLine, PosKdsTicket, BuffetPanState } from '../index.js';
 
 void Fragment;
@@ -148,6 +154,8 @@ export interface LivePosCheck {
   vatTryFormatted?: string;
   discountTotalTry?: string;
   discounts?: LivePosDiscountEntry[];
+  waiterUserId?: string;
+  serverName?: string;
   items: LivePosCheckItem[];
   splitMode?: 'EQUAL_N_WAYS' | 'BY_SEAT' | 'BY_ITEM' | 'NONE';
   subChecks?: LivePosSubCheck[];
@@ -491,10 +499,49 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
           : Money.zero('TRY');
     }
   }
-  subtotalAccumulator =
-    grossAccumulator.toKurus() >= taxAccumulator.toKurus()
-      ? grossAccumulator.subtract(taxAccumulator)
-      : Money.zero('TRY');
+  if (!orderLines && primaryCheck && Array.isArray(primaryCheck.discounts) && primaryCheck.discounts.length > 0 && effectiveOrderLines.length > 0) {
+    const discInputs: DiscountablePosLineInput[] = effectiveOrderLines.map((ln) => {
+      const rate: SupportedKdvRate =
+        ln.plu.kdvPercent === 1 ? 1 : ln.plu.kdvPercent === 20 ? 20 : 10;
+      return {
+        lineId: ln.lineId,
+        lineCode: ln.lineId,
+        itemName: ln.plu.name,
+        quantity: ln.quantity,
+        grossBeforeDiscountTry: ln.lineGross.amount.toFixed(2),
+        kdvRatePct: rate,
+      };
+    });
+    const persistedDiscs: PersistedPosDiscountInput[] = primaryCheck.discounts.map((d) => ({
+      scope: d.scope,
+      ...(d.lineId ? { checkLineId: d.lineId } : {}),
+      discountType: d.discountType,
+      discountValue: d.discountValue,
+      discountAmountTry: d.discountAmountTry,
+    }));
+    const alloc = allocateDiscountsAcrossPosLines(discInputs, persistedDiscs);
+    grossAccumulator = Money.from(alloc.totalDiscountedGrossTry, 'TRY');
+    taxAccumulator = Money.from(alloc.totalDiscountedKdvTry, 'TRY');
+    subtotalAccumulator = Money.from(alloc.totalDiscountedNetTry, 'TRY');
+  } else if (!orderLines && primaryCheck?.discountTotalTry && new Decimal(primaryCheck.discountTotalTry).gt(0)) {
+    const discDec = Decimal.min(grossAccumulator.amount, new Decimal(primaryCheck.discountTotalTry));
+    grossAccumulator = Money.from(grossAccumulator.amount.minus(discDec).toFixed(2), 'TRY');
+    if (primaryCheck.vatTryFormatted) {
+      taxAccumulator = Money.from(
+        String(primaryCheck.vatTryFormatted).replace(/[^0-9.-]/g, '') || '0.00',
+        'TRY',
+      );
+    }
+    subtotalAccumulator =
+      grossAccumulator.toKurus() >= taxAccumulator.toKurus()
+        ? grossAccumulator.subtract(taxAccumulator)
+        : Money.zero('TRY');
+  } else {
+    subtotalAccumulator =
+      grossAccumulator.toKurus() >= taxAccumulator.toKurus()
+        ? grossAccumulator.subtract(taxAccumulator)
+        : Money.zero('TRY');
+  }
   const defaultWaterfallShares = allocateKurusWaterfall(grossAccumulator, [1, 1]);
   const activeSubChecks: readonly LivePosSubCheck[] =
     liveStore.lastSplitResult?.subChecks ??
@@ -854,6 +901,13 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     style="width:110px;"
                   />
                   <input
+                    type="text"
+                    data-testid="pos-supervisor-actor-input"
+                    value=""
+                    placeholder="Supervisor Actor ID"
+                    style="width:140px;"
+                  />
+                  <input
                     type="password"
                     data-testid="pos-manager-pin-input"
                     value=""
@@ -917,8 +971,53 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   <span data-testid="pos-active-check-meta" style="font-size:12px;color:var(--text-muted);">
                     {resolvedCoverCount} Covers · {totalItemQty} items
                   </span>
+                  <span
+                    data-testid="pos-check-server-badge"
+                    class="badge badge-blue font-mono"
+                    style="margin-left:6px;font-size:10.5px;"
+                  >
+                    {primaryCheck?.serverName || primaryCheck?.waiterUserId || 'Floor Staff'}
+                  </span>
                 </div>
                 <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex-shrink:0;">
+                  <input
+                    type="text"
+                    data-testid="pos-reassign-server-input"
+                    placeholder="Server Actor ID"
+                    style="width:120px;font-size:11.5px;padding:3px 6px;"
+                  />
+                  <button
+                    type="button"
+                    data-testid="pos-reassign-server-btn"
+                    data-action="pos-reassign-server"
+                    data-check-id={primaryCheckId}
+                    class="neon-row-btn"
+                  >
+                    Reassign Server
+                  </button>
+                  <select
+                    data-testid="pos-transfer-item-target-select"
+                    style="font-size:11.5px;padding:3px 6px;"
+                  >
+                    <option value="">Move Item To...</option>
+                    {activeChecks
+                      .filter((chk) => chk.checkId !== primaryCheckId)
+                      .map((chk) => (
+                        <option key={`xfer-${chk.checkId}`} value={chk.checkId}>
+                          {chk.tableCode} ({chk.checkId})
+                        </option>
+                      ))}
+                  </select>
+                  <button
+                    type="button"
+                    data-testid="pos-transfer-item-btn"
+                    data-action="pos-transfer-item"
+                    data-check-id={primaryCheckId}
+                    data-line-id={firstActiveLineId}
+                    class="neon-row-btn"
+                  >
+                    Transfer Item
+                  </button>
                   <input
                     type="text"
                     data-testid="pos-transfer-target-table-input"
@@ -1297,6 +1396,26 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   style="font-size:11px;color:var(--text-muted);margin-top:4px;"
                 >
                   Tap wristband to resolve live room, guest VIP tier, and daily spend cap.
+                </div>
+                <div style="margin-top:8px;">
+                  <label
+                    for="pos-tip-amount-input"
+                    style="display:block;font-size:11.5px;color:var(--text-secondary);margin-bottom:4px;font-weight:500;"
+                  >
+                    Optional Staff Tip / Bahşiş (TRY, KDV-Exempt GL 335.02.001)
+                  </label>
+                  <input
+                    id="pos-tip-amount-input"
+                    name="tipAmountTry"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    data-testid="pos-tip-amount-input"
+                    value=""
+                    placeholder="0.00"
+                    class="w-full px-2.5 py-1.5 rounded border text-xs font-mono"
+                    style="background:var(--surface-2);border-color:var(--border-subtle);color:var(--text-primary);"
+                  />
                 </div>
               </div>
 

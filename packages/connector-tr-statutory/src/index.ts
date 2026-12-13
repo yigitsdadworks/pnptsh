@@ -1394,6 +1394,8 @@ export interface GibEAdisyonLineItem {
   readonly quantity: number;
   readonly unitPriceTry: string;
   readonly kdvRatePct: number;
+  readonly netAmountTry?: string | undefined;
+  readonly kdvAmountTry?: string | undefined;
 }
 
 export interface GibEAdisyonInput {
@@ -1438,9 +1440,14 @@ export function buildGibEAdisyonUblXml(input: GibEAdisyonInput): GibEAdisyonXmlR
   const lineXmlBlocks = input.lines.map((line, idx) => {
     const qty = new Decimal(String(line.quantity));
     const unitPrice = new Decimal(line.unitPriceTry);
-    const lineNet = qty.times(unitPrice);
+    const lineNet = line.netAmountTry != null ? new Decimal(line.netAmountTry) : qty.times(unitPrice);
     const kdvRate = new Decimal(String(line.kdvRatePct));
-    const lineKdv = lineNet.times(kdvRate).dividedBy(new Decimal('100'));
+    const lineKdv =
+      line.kdvAmountTry != null
+        ? new Decimal(line.kdvAmountTry)
+        : lineNet.times(kdvRate).dividedBy(new Decimal('100'));
+    const effectiveUnitPrice =
+      line.netAmountTry != null && qty.greaterThan(0) ? lineNet.dividedBy(qty) : unitPrice;
     totalNet = totalNet.plus(lineNet);
     totalKdv = totalKdv.plus(lineKdv);
     return `  <cac:TicketLine>
@@ -1457,7 +1464,7 @@ export function buildGibEAdisyonUblXml(input: GibEAdisyonInput): GibEAdisyonXmlR
       </cac:TaxSubtotal>
     </cac:TaxTotal>
     <cac:Item><cbc:Name>${escapeXmlChars(line.itemName)}</cbc:Name></cac:Item>
-    <cac:Price><cbc:PriceAmount currencyID="TRY">${unitPrice.toFixed(2)}</cbc:PriceAmount></cac:Price>
+    <cac:Price><cbc:PriceAmount currencyID="TRY">${effectiveUnitPrice.toFixed(2)}</cbc:PriceAmount></cac:Price>
   </cac:TicketLine>`;
   });
 

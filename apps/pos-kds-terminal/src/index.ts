@@ -447,13 +447,17 @@ export class TouchPosTerminalController {
     }
 
     // 6. Online GMP-3 Fiscal Receipt Dispatch
-    const receiptItems: Gmp3ReceiptItem[] = request.lines.map((l) => ({
-      departmentCode: l.plu.departmentCode,
-      name: l.plu.name,
-      unitAmount: l.plu.unitPrice,
-      unitQty: l.quantity,
-      kdvPercent: l.plu.kdvPercent,
-    }));
+    const receiptItems: Gmp3ReceiptItem[] = request.lines.map((l) => {
+      const undiscountedGross = l.plu.unitPrice.multiply(l.quantity);
+      const isDiscountedOrCustomGross = !l.lineGross.equals(undiscountedGross);
+      return {
+        departmentCode: l.plu.departmentCode,
+        name: l.plu.name,
+        unitAmount: isDiscountedOrCustomGross ? l.lineGross : l.plu.unitPrice,
+        unitQty: isDiscountedOrCustomGross ? 1 : l.quantity,
+        kdvPercent: l.plu.kdvPercent,
+      };
+    });
 
     // If tip liability is present, add non-taxable tip line (Dept 0, 0% KDV)
     if (tipLiability.amount.greaterThan(0)) {
@@ -867,6 +871,8 @@ export class CoursePacedKitchenKdsController {
   }
 }
 
+export { buildGibEAdisyonUblXml } from '@panoptesh/connector-tr-statutory';
+export * from './pos-discount-pricing.js';
 export * from './screens/PosAndKdsScreens.js';
 export * from './pos-kds-server.js';
 
