@@ -10,6 +10,7 @@
 
 import crypto from 'node:crypto';
 import { Decimal, Money, toDecimal } from '@panoptesh/kernel';
+import { normalizeIsoCountryToIso3 } from '@panoptesh/contracts';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
 import { ReservationLifecycleRepository, type ReservationLifecycleRow } from './reservation-lifecycle-repository.js';
@@ -1124,12 +1125,33 @@ export class OtaChannelManagerRepository {
       const firstName = (payload.guestFirstName?.trim() || nameParts[0] || 'OTA').slice(0, 80);
       const lastName = (payload.guestLastName?.trim() || nameParts.slice(1).join(' ') || 'Guest').slice(0, 80);
 
+      const rawOtaCountry = payload.citizenshipCountry?.trim();
+      const otaIso3 = normalizeIsoCountryToIso3(rawOtaCountry);
+      if (!rawOtaCountry || !otaIso3) {
+        return recordAuditAndIdempotency({
+          ok: false,
+          statusCode: 422,
+          action,
+          channelCode,
+          externalReservationId,
+          idempotentReplay: false,
+          error: 'CITIZENSHIP_REQUIRED',
+          message: 'Explicit valid ISO-3166 citizenshipCountry is required for OTA reservation ingestion (no DE fallback).',
+        });
+      }
+      const normalizedOtaCountry =
+        rawOtaCountry.toUpperCase().length === 2
+          ? rawOtaCountry.toUpperCase()
+          : otaIso3 === 'TUR'
+            ? 'TR'
+            : rawOtaCountry.toUpperCase().slice(0, 2);
+
       try {
         const created = await lifecycleRepo.createReservation(tenantUuid, {
           guest: {
             firstName,
             lastName,
-            citizenshipCountry: payload.citizenshipCountry ?? 'DE',
+            citizenshipCountry: normalizedOtaCountry,
             tcknOrPassport: payload.tcknOrPassport ?? null,
             emailAddress: payload.guestEmail ?? null,
             mobilePhoneE164: payload.guestPhone ?? null,

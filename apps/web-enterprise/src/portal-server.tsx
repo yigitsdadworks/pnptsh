@@ -99,6 +99,9 @@ import {
   RateRestrictionViolationError,
   NightAuditPrecheckError,
   NightAuditAuthorizationError,
+  EnvKvkkKmsProvider,
+  PostgresSubjectEncryptionKeyRepository,
+  encryptSubjectPiiFieldWithDek,
   type TicketActorContext,
   type TicketInboundChannel,
   type TicketCategoryCode,
@@ -6827,9 +6830,101 @@ export function createPanopteshPortalServer(
             registeredUiTarget?.procedure === 'rejectMakerCheckerProposal'
           ) {
             const proposalId = String(payload['proposalId'] ?? payload['entityId'] ?? '').trim();
-            const requestedById = String(payload['requestedByActorId'] ?? '').trim();
+            const rejTenantId = resolvePortalSessionTenant(
+              res,
+              proxyCtx.reqActor,
+              req.headers['x-tenant-id'],
+              body?.['tenantId'],
+              payload['tenantId'],
+              searchParams.get('tenantId'),
+            );
+            if (!rejTenantId) return;
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            if (!uuidRe.test(proposalId)) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'INVALID_PROPOSAL_ID',
+                  message: 'Valid UUID proposalId is required to reject Maker-Checker request in PostgreSQL.',
+                }),
+              );
+              return;
+            }
             const reviewerId = proxyCtx.reqActor.id;
-            if (requestedById && reviewerId === requestedById) {
+            const rejResult = await getSharedPostgresPoolDriver().withTenantTransaction(
+              rejTenantId,
+              async (client) => {
+                const rowRes = await client.query<{
+                  approval_id: string;
+                  maker_user_id: string;
+                  maker_username: string | null;
+                  approval_status: string;
+                }>(
+                  `SELECT m.approval_id::text, m.maker_user_id::text, u.username AS maker_username, m.approval_status
+                     FROM public.maker_checker_approval_request m
+                     LEFT JOIN public.iam_staff_user u ON u.user_id = m.maker_user_id AND u.tenant_id = m.tenant_id
+                    WHERE m.tenant_id = $1::uuid AND m.approval_id = $2::uuid
+                    FOR UPDATE OF m`,
+                  [rejTenantId, proposalId],
+                );
+                const reqRow = rowRes.rows[0];
+                if (!reqRow) {
+                  return { kind: 'NOT_FOUND' as const };
+                }
+                if (reqRow.approval_status !== 'PENDING') {
+                  return { kind: 'ALREADY_PROCESSED' as const, status: reqRow.approval_status };
+                }
+                let checkerUserId = proxyCtx.reqActor.staffUserUuid ?? null;
+                if (!checkerUserId) {
+                  const cuRes = await client.query<{ user_id: string }>(
+                    `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid AND LOWER(username) = LOWER($2) LIMIT 1`,
+                    [rejTenantId, reviewerId],
+                  );
+                  checkerUserId = cuRes.rows[0]?.user_id ?? null;
+                }
+                if (
+                  (checkerUserId && checkerUserId === reqRow.maker_user_id) ||
+                  (reqRow.maker_username && reqRow.maker_username.toLowerCase() === reviewerId.toLowerCase()) ||
+                  reqRow.maker_user_id === reviewerId
+                ) {
+                  return { kind: 'SELF_REVIEW' as const };
+                }
+                const updRes = await client.query<{ approval_id: string; approval_status: string; decided_at: string }>(
+                  `UPDATE public.maker_checker_approval_request
+                      SET approval_status = 'REJECTED',
+                          decided_at = NOW()
+                    WHERE tenant_id = $1::uuid AND approval_id = $2::uuid
+                    RETURNING approval_id::text, approval_status, decided_at::text`,
+                  [rejTenantId, proposalId],
+                );
+                return { kind: 'REJECTED' as const, row: updRes.rows[0]! };
+              },
+            );
+
+            if (rejResult.kind === 'NOT_FOUND') {
+              res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'PROPOSAL_NOT_FOUND',
+                  message: `Approval request '${proposalId}' not found for tenant ${rejTenantId}.`,
+                }),
+              );
+              return;
+            }
+            if (rejResult.kind === 'ALREADY_PROCESSED') {
+              res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'PROPOSAL_ALREADY_PROCESSED',
+                  message: `Approval request '${proposalId}' is already ${rejResult.status}.`,
+                }),
+              );
+              return;
+            }
+            if (rejResult.kind === 'SELF_REVIEW') {
               res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(
                 JSON.stringify({
@@ -6840,23 +6935,15 @@ export function createPanopteshPortalServer(
               );
               return;
             }
-            const rejTenantId = resolvePortalSessionTenant(
-              res,
-              proxyCtx.reqActor,
-              req.headers['x-tenant-id'],
-              body?.['tenantId'],
-              payload['tenantId'],
-              searchParams.get('tenantId'),
-            );
-            if (!rejTenantId) return;
+
             const rejSync = getRouterStateSynchronizer(rejTenantId);
-            if (proposalId && rejSync.state.liveMakerCheckerProposals.has(proposalId)) {
+            if (rejSync.state.liveMakerCheckerProposals.has(proposalId)) {
               const existing = rejSync.state.liveMakerCheckerProposals.get(proposalId)!;
               rejSync.state.liveMakerCheckerProposals.set(proposalId, {
                 ...existing,
                 status: 'REJECTED',
                 reviewedBy: reviewerId,
-                reviewedAtIso: new Date().toISOString(),
+                reviewedAtIso: rejResult.row.decided_at,
               });
             }
             gateway.sseHub.publish('all', 'MAKER_CHECKER_REJECTED', {
@@ -6864,16 +6951,22 @@ export function createPanopteshPortalServer(
               decision: 'REJECTED',
               status: 'REJECTED',
               reviewedBy: reviewerId,
-              timestamp: new Date().toISOString(),
+              persistedToPostgres: true,
+              timestamp: rejResult.row.decided_at,
+            });
+            await refreshLivePgSnapshot(rejTenantId, true, {
+              dynamicTableKeys: ['maker_checker_approval_request'],
             });
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(
               JSON.stringify({
                 ok: true,
+                persistedToPostgres: true,
                 proposalId,
                 decision: 'REJECTED',
                 status: 'REJECTED',
                 reviewedBy: reviewerId,
+                decidedAt: rejResult.row.decided_at,
               }),
             );
             return;
@@ -7000,27 +7093,8 @@ export function createPanopteshPortalServer(
               }
             }
             const todayIso = new Date().toISOString().slice(0, 10);
-            // Supply clean domain-specific aliases so forms/tests using friendly names persist cleanly
-            if (targetTableKey === 'hoa_general_assembly_proxy_vote') {
-              if (!normalizedErpPayload['assembly_date']) normalizedErpPayload['assembly_date'] = todayIso;
-              const rawVotes = Number(normalizedErpPayload['raw_share_votes'] ?? normalizedErpPayload['votes'] ?? 1);
-              normalizedErpPayload['raw_share_votes'] = Number.isFinite(rawVotes) && rawVotes > 0 ? rawVotes : 1;
-              if (normalizedErpPayload['capped_effective_votes'] === undefined) {
-                // KMK Art. 31 statutory cap (1/3 voting cap approximation when caller doesn't override)
-                normalizedErpPayload['capped_effective_votes'] = Math.min(
-                  Number(normalizedErpPayload['raw_share_votes']),
-                  Number(normalizedErpPayload['kmk31_cap'] ?? normalizedErpPayload['raw_share_votes']),
-                );
-              }
-            } else if (targetTableKey === 'ts_tapu_transfer_dossier') {
-              if (!normalizedErpPayload['webtapu_application_no']) {
-                normalizedErpPayload['webtapu_application_no'] = String(
-                  normalizedErpPayload['application_no'] ??
-                    normalizedErpPayload['tapu_ref'] ??
-                    `WEBTAPU-${Date.now().toString().slice(-6)}`,
-                );
-              }
-            } else if (targetTableKey === 'cashier_shift_session') {
+            // Supply clean domain-specific aliases (excluding rule-governed tables routed via canonical engines below)
+            if (targetTableKey === 'cashier_shift_session') {
               if (!normalizedErpPayload['business_date']) normalizedErpPayload['business_date'] = todayIso;
               if (!normalizedErpPayload['shift_status']) normalizedErpPayload['shift_status'] = 'BLIND_DROPPED';
             } else if (targetTableKey === 'city_ledger_ar_settlement') {
@@ -7071,7 +7145,141 @@ export function createPanopteshPortalServer(
                 screenCode,
               };
               let persistedRow: Record<string, unknown> | null;
-              if (targetTableKey === 'spa_health_intake_form') {
+              if (targetTableKey === 'ts_tapu_transfer_dossier') {
+                if (!enforcePortalAbacAny(res, proxyCtx.reqActor, ['TS_CONTRACT_EXECUTE', 'TS_DOMAIN_WRITE'])) {
+                  return;
+                }
+                const pgDriver = getSharedPostgresPoolDriver();
+                const tsRepo = new TimeshareHoaRepository(pgDriver);
+                let managerUserId = proxyCtx.reqActor.staffUserUuid ?? null;
+                if (!managerUserId) {
+                  managerUserId = await pgDriver.withTenantTransaction(erpTenantId, async (client) => {
+                    const uRes = await client.query<{ user_id: string }>(
+                      `SELECT user_id::text FROM public.iam_staff_user
+                        WHERE tenant_id = $1::uuid AND LOWER(username) = LOWER($2) LIMIT 1`,
+                      [erpTenantId, proxyCtx.reqActor.id],
+                    );
+                    return uRes.rows[0]?.user_id ?? null;
+                  });
+                }
+                const tsContractId = String(
+                  normalizedErpPayload['ts_contract_id'] ?? normalizedErpPayload['contract_id'] ?? '',
+                ).trim();
+                const buyerProfileId = String(
+                  normalizedErpPayload['buyer_profile_id'] ?? '',
+                ).trim();
+                const expectedSellerProfileId = String(
+                  normalizedErpPayload['seller_profile_id'] ?? '',
+                ).trim();
+                const webtapuRef = String(
+                  normalizedErpPayload['webtapu_application_no'] ??
+                    normalizedErpPayload['application_no'] ??
+                    normalizedErpPayload['tapu_ref'] ??
+                    '',
+                ).trim();
+                const tapuTescilNo = normalizedErpPayload['tapu_tescil_no']
+                  ? String(normalizedErpPayload['tapu_tescil_no']).trim()
+                  : undefined;
+                const transferResult = await tsRepo.executeWebTapuResaleTransfer(erpTenantId, {
+                  tsContractId,
+                  buyerProfileId,
+                  ...(expectedSellerProfileId ? { expectedSellerProfileId } : {}),
+                  ...(webtapuRef ? { webtapuApplicationNo: webtapuRef } : {}),
+                  ...(tapuTescilNo ? { tapuTescilNo } : {}),
+                  ...(managerUserId ? { actorUserId: managerUserId } : {}),
+                });
+                persistedRow = {
+                  ...transferResult,
+                  transfer_id: transferResult.transferId,
+                  ts_contract_id: transferResult.tsContractId,
+                  seller_profile_id: transferResult.sellerProfileId,
+                  buyer_profile_id: transferResult.buyerProfileId,
+                  webtapu_application_no: transferResult.webtapuApplicationNo,
+                  completed_at: transferResult.completedAt,
+                };
+              } else if (targetTableKey === 'hoa_general_assembly_proxy_vote') {
+                if (!enforcePortalAbacAny(res, proxyCtx.reqActor, ['TS_DOMAIN_WRITE', 'TS_CONTRACT_EXECUTE'])) {
+                  return;
+                }
+                const tsRepo = new TimeshareHoaRepository(getSharedPostgresPoolDriver());
+                const voteRes = await tsRepo.recordAssemblyProxyVote(erpTenantId, {
+                  ...(normalizedErpPayload['assembly_date'] ? { assemblyDate: String(normalizedErpPayload['assembly_date']) } : {}),
+                  ...(normalizedErpPayload['assembly_session_id'] ? { assemblySessionId: String(normalizedErpPayload['assembly_session_id']) } : {}),
+                  ...(normalizedErpPayload['owner_profile_id'] ? { ownerProfileId: String(normalizedErpPayload['owner_profile_id']) } : {}),
+                  ...(normalizedErpPayload['ts_contract_id'] ? { tsContractId: String(normalizedErpPayload['ts_contract_id']) } : {}),
+                  proxyHolderProfileId: normalizedErpPayload['proxy_holder_profile_id']
+                    ? String(normalizedErpPayload['proxy_holder_profile_id'])
+                    : null,
+                  ...(normalizedErpPayload['raw_share_votes'] !== undefined ? { rawShareVotes: Number(normalizedErpPayload['raw_share_votes']) } : {}),
+                  ...(normalizedErpPayload['total_pool_shares'] !== undefined ? { totalPoolShares: Number(normalizedErpPayload['total_pool_shares']) } : {}),
+                  ...((normalizedErpPayload['total_independent_units'] ?? normalizedErpPayload['total_resort_owners']) !== undefined
+                    ? { totalIndependentUnits: Number(normalizedErpPayload['total_independent_units'] ?? normalizedErpPayload['total_resort_owners']) }
+                    : {}),
+                  ...(normalizedErpPayload['held_proxy_count'] !== undefined ? { heldProxyCount: Number(normalizedErpPayload['held_proxy_count']) } : {}),
+                  ibraConflictExcluded:
+                    normalizedErpPayload['ibra_conflict_excluded'] === true ||
+                    normalizedErpPayload['ibra_conflict_excluded'] === 'true',
+                  isBoardMember:
+                    normalizedErpPayload['is_board_member'] === true ||
+                    normalizedErpPayload['is_board_member'] === 'true',
+                  isIbraResolution:
+                    normalizedErpPayload['is_ibra_resolution'] === true ||
+                    normalizedErpPayload['is_ibra_resolution'] === 'true',
+                  ...(normalizedErpPayload['agenda_type'] ? { agendaType: String(normalizedErpPayload['agenda_type']) } : {}),
+                  ...(normalizedErpPayload['resolution_no'] !== undefined ? { resolutionNo: Number(normalizedErpPayload['resolution_no']) } : {}),
+                  ...(normalizedErpPayload['resolution_title'] ? { resolutionTitle: String(normalizedErpPayload['resolution_title']) } : {}),
+                });
+                persistedRow = {
+                  ...voteRes,
+                  assembly_vote_id: voteRes.assemblyVoteId,
+                  assembly_date: voteRes.assemblyDate,
+                  assembly_session_id: voteRes.assemblySessionId,
+                  owner_profile_id: voteRes.ownerProfileId,
+                  proxy_holder_profile_id: voteRes.proxyHolderProfileId,
+                  raw_share_votes: Number(voteRes.rawShareVotes),
+                  capped_effective_votes: Number(voteRes.cappedEffectiveVotes),
+                  ibra_conflict_excluded: voteRes.ibraConflictExcluded,
+                };
+              } else if (targetTableKey === 'spa_appointment_booking') {
+                if (!enforcePortalAbacAny(res, proxyCtx.reqActor, ['SPA_BOOKING_CREATE', 'SPA_DOMAIN_WRITE'])) {
+                  return;
+                }
+                const spaRepo = new CanonicalFnbSpaRepository(getSharedPostgresPoolDriver());
+                const appointmentStartTs = String(
+                  normalizedErpPayload['appointment_start_ts'] ??
+                    (normalizedErpPayload['appointment_date'] && normalizedErpPayload['start_time']
+                      ? `${normalizedErpPayload['appointment_date']}T${normalizedErpPayload['start_time']}`
+                      : ''),
+                ).trim();
+                const spaResult = await spaRepo.bookSpaAppointmentAtomic(erpTenantId, {
+                  guestProfileId: String(normalizedErpPayload['guest_profile_id'] ?? '').trim(),
+                  cabinId: String(normalizedErpPayload['cabin_id'] ?? '').trim(),
+                  serviceId: normalizedErpPayload['service_id']
+                    ? String(normalizedErpPayload['service_id']).trim()
+                    : null,
+                  therapistUserId: normalizedErpPayload['therapist_user_id']
+                    ? String(normalizedErpPayload['therapist_user_id']).trim()
+                    : null,
+                  appointmentStartTs,
+                  ...(normalizedErpPayload['duration_minutes'] !== undefined
+                    ? { durationMinutes: Number(normalizedErpPayload['duration_minutes']) }
+                    : {}),
+                  ...(normalizedErpPayload['requires_thermal_refill'] !== undefined
+                    ? { requiresThermalRefill: Boolean(normalizedErpPayload['requires_thermal_refill']) }
+                    : {}),
+                  ...(normalizedErpPayload['requires_medical_clearance'] !== undefined
+                    ? { requiresMedicalClearance: Boolean(normalizedErpPayload['requires_medical_clearance']) }
+                    : {}),
+                  reservationId: normalizedErpPayload['reservation_id']
+                    ? String(normalizedErpPayload['reservation_id']).trim()
+                    : null,
+                  postToFolio: normalizedErpPayload['post_to_folio'] !== false,
+                  ...(normalizedErpPayload['folio_window_number'] !== undefined
+                    ? { folioWindowNumber: Number(normalizedErpPayload['folio_window_number']) }
+                    : {}),
+                });
+                persistedRow = spaResult as unknown as Record<string, unknown>;
+              } else if (targetTableKey === 'spa_health_intake_form') {
                 if (!enforcePortalAbacAny(res, proxyCtx.reqActor, ['CLINIC_DOMAIN_READ', 'SPA_BOOKING_CREATE'])) {
                   return;
                 }
@@ -7098,13 +7306,26 @@ export function createPanopteshPortalServer(
                       return createdProfId;
                     });
                 const spaRepo = new CanonicalFnbSpaRepository(pgDriver);
+                const rawKvkk = normalizedErpPayload['kvkk_signed'];
+                const explicitKvkk = rawKvkk === true || rawKvkk === 'true';
                 const intake = await spaRepo.signSpaHealthIntakeClearance(erpTenantId, {
                   guestProfileId,
                   guestName: String(normalizedErpPayload['guest_name'] ?? 'Guest'),
                   unitNumber: normalizedErpPayload['unit_number'] ? String(normalizedErpPayload['unit_number']) : null,
                   contraindicationFlags: String(normalizedErpPayload['contraindication_flags'] ?? 'NONE'),
-                  thermalClearanceStatus: String(normalizedErpPayload['thermal_clearance_status'] ?? 'CLEARED'),
-                  kvkkSigned: normalizedErpPayload['kvkk_signed'] !== false && normalizedErpPayload['kvkk_signed'] !== 'false',
+                  thermalClearanceStatus: String(
+                    normalizedErpPayload['thermal_clearance_status'] ?? 'PENDING_REVIEW',
+                  ),
+                  kvkkSigned: explicitKvkk,
+                  ...(normalizedErpPayload['kvkk_consent_version']
+                    ? { kvkkConsentVersion: String(normalizedErpPayload['kvkk_consent_version']) }
+                    : {}),
+                  ...(normalizedErpPayload['clinical_notes']
+                    ? { clinicalNotes: String(normalizedErpPayload['clinical_notes']) }
+                    : {}),
+                  physicianClearedBy: normalizedErpPayload['physician_cleared_by']
+                    ? String(normalizedErpPayload['physician_cleared_by'])
+                    : null,
                 });
                 persistedRow = intake as unknown as Record<string, unknown>;
               } else {
@@ -7142,14 +7363,31 @@ export function createPanopteshPortalServer(
               );
               return;
             } catch (erpErr) {
-              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              const errWithStatus = erpErr as {
+                statusCode?: number;
+                httpStatus?: number;
+                code?: string;
+                message?: string;
+                details?: Record<string, unknown>;
+              };
+              const pgCode = errWithStatus.code;
+              const derivedStatus =
+                typeof errWithStatus.statusCode === 'number'
+                  ? errWithStatus.statusCode
+                  : typeof errWithStatus.httpStatus === 'number'
+                    ? errWithStatus.httpStatus
+                    : pgCode === '23P01' || pgCode === '23505'
+                      ? 409
+                      : 400;
+              res.writeHead(derivedStatus, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(
                 JSON.stringify({
                   ok: false,
-                  error: 'ERP_PG_PERSISTENCE_ERROR',
+                  error: errWithStatus.code ?? 'ERP_PG_PERSISTENCE_ERROR',
                   screenCode,
                   tableKey: targetTableKey,
                   message: (erpErr as Error).message,
+                  details: errWithStatus.details,
                 }),
               );
               return;
@@ -8358,17 +8596,410 @@ export function createPanopteshPortalServer(
               headers: {},
               body: { ok: true, persistedToPostgres: true, startDate: startDateParam, endDate, dateColumns, rows },
             };
-          } else {
-            gwRes = await gateway.handleRpcRequest({
-              method: (req.method as 'GET' | 'POST') ?? 'POST',
-              path: `/api/pms/${pmsSubpath}${parsedUrl.search ? parsedUrl.search : ''}`,
-              headers: proxyCtx.headers,
-              body,
+          } else if (req.method === 'POST' && pmsSubpath === 'look-to-book-quote') {
+            if (!enforcePortalAbacAny(res, reqActor, ['FO_RESERVATION_READ', 'RMS_DOMAIN_READ'])) return;
+            const checkInDate = String(body['checkInDate'] ?? body['arrivalDate'] ?? new Date().toISOString().slice(0, 10)).slice(0, 10);
+            const checkOutDate = String(
+              body['checkOutDate'] ??
+                body['departureDate'] ??
+                new Date(Date.parse(`${checkInDate}T00:00:00Z`) + 2 * 86400_000).toISOString().slice(0, 10),
+            ).slice(0, 10);
+            const adultCount = Math.max(1, Math.trunc(Number(body['adults'] ?? body['adultCount'] ?? 2) || 2));
+            const childAgesMonths = Array.isArray(body['childAgesMonths'])
+              ? (body['childAgesMonths'] as unknown[]).map((m) => Math.max(0, Math.trunc(Number(m) || 0)))
+              : [];
+            const boardBasisCode = String(body['boardBasisCode'] ?? body['boardBasis'] ?? 'BB').trim().toUpperCase() || 'BB';
+            const rawCat = String(body['categoryId'] ?? body['roomCategory'] ?? '').trim();
+            const rawPlan = String(body['ratePlanId'] ?? body['ratePlanCode'] ?? '').trim();
+
+            const meta = await getSharedPostgresPoolDriver().withTenantTransaction(pmsTenantUuid, async (client) => {
+              const catRes = await client.query<{ category_id: string }>(
+                uuidRe.test(rawCat)
+                  ? `SELECT category_id::text FROM public.unit_category WHERE tenant_id = $1::uuid AND category_id = $2::uuid LIMIT 1`
+                  : `SELECT category_id::text FROM public.unit_category WHERE tenant_id = $1::uuid ORDER BY ($2 <> '' AND UPPER(category_code) = UPPER($2)) DESC LIMIT 1`,
+                [pmsTenantUuid, rawCat],
+              );
+              const rpRes = await client.query<{ rate_plan_id: string }>(
+                uuidRe.test(rawPlan)
+                  ? `SELECT rate_plan_id::text FROM public.rms_rate_plan WHERE tenant_id = $1::uuid AND rate_plan_id = $2::uuid LIMIT 1`
+                  : `SELECT rate_plan_id::text FROM public.rms_rate_plan WHERE tenant_id = $1::uuid ORDER BY ($2 <> '' AND UPPER(rate_plan_code) = UPPER($2)) DESC LIMIT 1`,
+                [pmsTenantUuid, rawPlan],
+              );
+              const kdvRes = await client.query<{ rate_percent: string }>(
+                `SELECT rate_percent::text FROM public.statutory_tax_rate_schedule
+                  WHERE tenant_id = $1::uuid AND tax_type_code = 'KDV_ACCOMMODATION' AND effective_from <= $2::date
+                  ORDER BY effective_from DESC LIMIT 1`,
+                [pmsTenantUuid, checkInDate],
+              );
+              return {
+                categoryId: catRes.rows[0]?.category_id ?? '',
+                ratePlanId: rpRes.rows[0]?.rate_plan_id ?? '',
+                kdvPct: kdvRes.rows[0]?.rate_percent ?? '10.00',
+              };
             });
+            if (!meta.categoryId || !meta.ratePlanId) {
+              gwRes = {
+                status: 422,
+                headers: {},
+                body: { ok: false, error: 'CATEGORY_OR_RATE_PLAN_NOT_FOUND' },
+              };
+            } else {
+              const quote = await getRmsRateCalendarRepo().quoteStayPricing(tenantId, {
+                categoryId: meta.categoryId,
+                ratePlanId: meta.ratePlanId,
+                arrivalDate: checkInDate,
+                departureDate: checkOutDate,
+                adultCount,
+                childAgesMonths,
+                boardBasisCode,
+                overrideRestrictions: body['overrideRestrictions'] === true,
+                allowUnconfiguredDates: body['allowUnconfiguredDates'] === true,
+              });
+              if (!quote.ok) {
+                gwRes = {
+                  status: 422,
+                  headers: {},
+                  body: { ok: false, error: quote.errorCode ?? 'QUOTE_FAILED', message: quote.message },
+                };
+              } else {
+                let adultRoomTotal = Money.zero('TRY');
+                let boardSuppTotal = Money.zero('TRY');
+                let childSuppTotal = Money.zero('TRY');
+                for (const item of quote.agreedNightlyBreakdownJsonb) {
+                  adultRoomTotal = adultRoomTotal.add(Money.from(item.adultRoomTry, 'TRY'));
+                  boardSuppTotal = boardSuppTotal.add(Money.from(item.boardSupplementTry, 'TRY'));
+                  childSuppTotal = childSuppTotal.add(Money.from(item.childSupplementTry, 'TRY'));
+                }
+                const waterfall = computeEightStepHospitalityWaterfall({
+                  baseContractRate: adultRoomTotal.add(boardSuppTotal),
+                  childSupplements: childSuppTotal.toKurus() > 0n ? [childSuppTotal] : [],
+                  stayDate: checkInDate,
+                  kdvRate: new Decimal(meta.kdvPct).dividedBy(100),
+                });
+                let reservation: unknown = undefined;
+                if (body['confirmReservation'] === true || body['action'] === 'CONFIRM_RESERVATION') {
+                  const fullName = String(body['guestName'] ?? 'LookToBook Guest').trim();
+                  const firstName = String(body['guestFirstName'] ?? (fullName.split(' ')[0] || 'Guest')).trim();
+                  const lastName = String(body['guestLastName'] ?? (fullName.split(' ').slice(1).join(' ') || 'Guest')).trim();
+                  reservation = await resRepo.createReservation(tenantId, {
+                    guest: {
+                      firstName,
+                      lastName,
+                      citizenshipCountry: body['citizenshipCountry'] ? String(body['citizenshipCountry']) : 'TR',
+                      tcknOrPassport: body['tcknOrPassport'] ? String(body['tcknOrPassport']) : null,
+                      mobilePhoneE164: body['guestPhone'] ? String(body['guestPhone']) : null,
+                      emailAddress: body['guestEmail'] ? String(body['guestEmail']) : null,
+                    },
+                    categoryId: meta.categoryId,
+                    ratePlanId: meta.ratePlanId,
+                    arrivalDate: checkInDate,
+                    departureDate: checkOutDate,
+                    adultCount,
+                    childAgesMonths,
+                    boardBasisCode,
+                    agreedTotalTry: Number(waterfall.step8GrossFolioTotal.amount.toFixed(2)),
+                    channelSourceCode: 'LOOK_TO_BOOK',
+                  });
+                  await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+                }
+                gwRes = {
+                  status: 200,
+                  headers: {},
+                  body: {
+                    ok: true,
+                    persistedToPostgres: true,
+                    quote,
+                    nights: quote.nights,
+                    categoryId: meta.categoryId,
+                    ratePlanId: meta.ratePlanId,
+                    totalAmountTry: waterfall.step8GrossFolioTotal.amount.toFixed(2),
+                    netBaseTry: waterfall.step5NetAccommodationBase.amount.toFixed(2),
+                    kdvAmountTry: waterfall.step7Kdv.amount.toFixed(2),
+                    konaklamaVergisiTry: waterfall.step6KonaklamaVergisi.amount.toFixed(2),
+                    reservation,
+                  },
+                };
+              }
+            }
+          } else if (req.method === 'POST' && pmsSubpath === 'group-rooming-import') {
+            if (!enforcePortalAbacAny(res, reqActor, ['FO_CHECKIN_EXECUTE', 'FO_RESERVATION_READ'])) return;
+            const rawRows = Array.isArray(body['rows'])
+              ? (body['rows'] as Array<Record<string, unknown>>)
+              : Array.isArray(body['roomingRows'])
+                ? (body['roomingRows'] as Array<Record<string, unknown>>)
+                : [];
+            if (rawRows.length === 0) {
+              gwRes = { status: 400, headers: {}, body: { ok: false, error: 'ROOMING_LIST_EMPTY' } };
+            } else {
+              let groupId = String(body['groupId'] ?? '').trim();
+              const groupCode = String(body['groupCode'] ?? `GRP-${Date.now().toString().slice(-6)}`).trim();
+              const arrivalDate = String(body['arrivalDate'] ?? rawRows[0]?.['checkInDate'] ?? rawRows[0]?.['arrivalDate'] ?? '').slice(0, 10);
+              const departureDate = String(body['departureDate'] ?? rawRows[0]?.['checkOutDate'] ?? rawRows[0]?.['departureDate'] ?? '').slice(0, 10);
+              if (!uuidRe.test(groupId)) {
+                const foundOrCreated = await getSharedPostgresPoolDriver().withTenantTransaction(pmsTenantUuid, async (client) => {
+                  const existing = await client.query<{ group_id: string }>(
+                    `SELECT group_id::text FROM public.group_block_master WHERE tenant_id = $1::uuid AND UPPER(group_code) = UPPER($2) LIMIT 1`,
+                    [pmsTenantUuid, groupCode],
+                  );
+                  if (existing.rows[0]?.group_id) return { groupId: existing.rows[0].group_id, cariId: '' };
+                  const cariRes = await client.query<{ cari_id: string }>(
+                    `SELECT cari_id::text FROM public.b2b_cari_account WHERE tenant_id = $1::uuid LIMIT 1`,
+                    [pmsTenantUuid],
+                  );
+                  let cariId = cariRes.rows[0]?.cari_id ?? '';
+                  if (!cariId) {
+                    cariId = crypto.randomUUID();
+                    await client.query(
+                      `INSERT INTO public.b2b_cari_account (cari_id, tenant_id, account_type, logo_arp_code, legal_title, vkn_tax_number)
+                       VALUES ($1::uuid, $2::uuid, 'CORPORATE', $3, $4, '9990001111')`,
+                      [cariId, pmsTenantUuid, `CARI-${groupCode.slice(0, 10)}`, String(body['agencyName'] ?? 'Corporate MICE Agency')],
+                    );
+                  }
+                  return { groupId: '', cariId };
+                });
+                if (foundOrCreated.groupId) {
+                  groupId = foundOrCreated.groupId;
+                } else {
+                  const grp = await resRepo.createGroupBlockWithMasterFolio(tenantId, {
+                    groupCode,
+                    groupName: String(body['groupName'] ?? body['agencyName'] ?? groupCode),
+                    organizerCariId: String(body['organizerCariId'] ?? foundOrCreated.cariId),
+                    arrivalDate,
+                    departureDate,
+                  });
+                  groupId = grp.group_id;
+                }
+              }
+              const entries = rawRows.map((row) => {
+                const fullName = String(row['guestName'] ?? 'Group Guest').trim();
+                const firstName = String(row['guestFirstName'] ?? (fullName.split(' ')[0] || 'Group')).trim();
+                const lastName = String(row['guestLastName'] ?? (fullName.split(' ').slice(1).join(' ') || 'Guest')).trim();
+                const arrVal = row['checkInDate'] ? String(row['checkInDate']) : row['arrivalDate'] ? String(row['arrivalDate']) : undefined;
+                const depVal = row['checkOutDate'] ? String(row['checkOutDate']) : row['departureDate'] ? String(row['departureDate']) : undefined;
+                const totalVal = row['agreedTotalTry'] !== undefined ? Number(row['agreedTotalTry']) : row['rateTry'] !== undefined ? Number(row['rateTry']) : undefined;
+                return {
+                  guest: {
+                    firstName,
+                    lastName,
+                    citizenshipCountry: row['citizenshipCountry'] ? String(row['citizenshipCountry']) : 'TR',
+                    tcknOrPassport: row['tcknOrPassport'] ? String(row['tcknOrPassport']) : null,
+                  },
+                  unitId: row['unitId'] ? String(row['unitId']) : null,
+                  unitNumber: row['unitNumber'] ? String(row['unitNumber']) : null,
+                  ...(arrVal !== undefined ? { arrivalDate: arrVal } : {}),
+                  ...(depVal !== undefined ? { departureDate: depVal } : {}),
+                  boardBasisCode: row['boardBasisCode'] ? String(row['boardBasisCode']) : row['boardCode'] ? String(row['boardCode']) : 'BB',
+                  ...(totalVal !== undefined ? { agreedTotalTry: totalVal } : {}),
+                };
+              });
+              const imported = await resRepo.importGroupRoomingList(tenantId, groupId, entries);
+              await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+              gwRes = {
+                status: 201,
+                headers: {},
+                body: { ok: true, persistedToPostgres: true, ...imported },
+              };
+            }
+          } else if (req.method === 'POST' && pmsSubpath === 'night-audit-action') {
+            if (!enforcePortalAbacAny(res, reqActor, ['FIN_AUDIT_VERIFY', 'FO_FOLIO_POST'])) return;
+            const actionType = String(body['actionType'] ?? 'EXECUTE_EOD_ROLLOVER').toUpperCase();
+            const folioRepo = getCoreFolioNightAuditRepo();
+            if (actionType === 'EXECUTE_EOD_ROLLOVER') {
+              const rollover = await folioRepo.executeNightAuditRollover(tenantId, {
+                forceRollover: body['forceRollover'] === true,
+                forceOverrideBlockers: body['forceOverride'] === true || body['forceOverrideBlockers'] === true,
+                actorUserId: reqActor.id,
+              });
+              await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+              gwRes = { status: 200, headers: {}, body: { ok: true, persistedToPostgres: true, ...rollover } };
+            } else if (actionType === 'RESOLVE_DISCREPANCY') {
+              const hkRepo = getCoreHkCmmsRepo();
+              const targetId = String(body['hkTaskId'] ?? body['discrepancyId'] ?? body['targetId'] ?? '').trim();
+              const resolvedTaskId = uuidRe.test(targetId)
+                ? targetId
+                : await getSharedPostgresPoolDriver().withTenantTransaction(pmsTenantUuid, async (client) => {
+                    const r = await client.query<{ hk_task_id: string }>(
+                      `SELECT hk_task_id::text FROM public.hk_room_cleaning_task
+                        WHERE tenant_id = $1::uuid AND sleep_skip_discrepancy <> 'NONE' AND discrepancy_resolved_at IS NULL
+                        LIMIT 1`,
+                      [pmsTenantUuid],
+                    );
+                    if (!r.rows[0]?.hk_task_id) throw new Error('HK_DISCREPANCY_NOT_FOUND');
+                    return r.rows[0].hk_task_id;
+                  });
+              const updatedTask = await hkRepo.resolveDiscrepancy(
+                tenantId,
+                resolvedTaskId,
+                body['resolutionChoice'] ? String(body['resolutionChoice']) : null,
+              );
+              await refreshLivePgSnapshot(tenantId, true, 'hk-cmms');
+              gwRes = { status: 200, headers: {}, body: { ok: true, persistedToPostgres: true, task: updatedTask } };
+            } else if (actionType === 'PROCESS_NO_SHOW') {
+              const rawRes = String(body['reservationId'] ?? body['targetId'] ?? '').trim();
+              if (rawRes) {
+                const resUuid = await resolveReservationUuid(rawRes);
+                const updated = await resRepo.transitionReservationStatus(tenantId, resUuid, 'NO_SHOW', {
+                  actorUserId: reqActor.id,
+                });
+                await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+                gwRes = { status: 200, headers: {}, body: { ok: true, persistedToPostgres: true, reservation: updated } };
+              } else {
+                const bizDate = String(body['businessDate'] ?? new Date().toISOString().slice(0, 10)).slice(0, 10);
+                const batch = await resRepo.processNoShowBatch(tenantId, bizDate);
+                await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+                gwRes = { status: 200, headers: {}, body: { ok: true, persistedToPostgres: true, ...batch } };
+              }
+            } else if (actionType === 'RESOLVE_DUE_OUT') {
+              const rawRes = String(body['reservationId'] ?? body['targetId'] ?? '').trim();
+              const resUuid = await resolveReservationUuid(rawRes);
+              const updated = await resRepo.transitionReservationStatus(tenantId, resUuid, 'CHECKED_OUT', {
+                allowOpenBalance: body['allowOpenBalance'] === true,
+                actorUserId: reqActor.id,
+              });
+              await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+              gwRes = { status: 200, headers: {}, body: { ok: true, persistedToPostgres: true, reservation: updated } };
+            } else {
+              gwRes = { status: 400, headers: {}, body: { ok: false, error: 'UNSUPPORTED_NIGHT_AUDIT_ACTION', actionType } };
+            }
+          } else if (req.method === 'POST' && pmsSubpath === 'folio-split-transfer') {
+            if (!enforcePortalAbacAny(res, reqActor, ['FO_FOLIO_POST', 'FIN_REBATE_POST'])) return;
+            const targetWindowNumber = Number(body['targetWindowNumber'] ?? body['targetWindow'] ?? body['toWindow'] ?? 2);
+            const rawEntryId = String(body['entryId'] ?? body['ledgerEntryId'] ?? '').trim();
+            const entryId = uuidRe.test(rawEntryId)
+              ? rawEntryId
+              : await getSharedPostgresPoolDriver().withTenantTransaction(pmsTenantUuid, async (client) => {
+                  const resIdParam = String(body['reservationId'] ?? body['folioId'] ?? '').trim();
+                  const sourceWin = Number(body['sourceWindowNumber'] ?? body['sourceWindow'] ?? body['fromWindow'] ?? 1);
+                  if (!uuidRe.test(resIdParam)) throw new Error('FOLIO_ENTRY_OR_RESERVATION_ID_REQUIRED');
+                  const r = await client.query<{ entry_id: string }>(
+                    `SELECT le.entry_id::text
+                       FROM public.folio_ledger_entry le
+                       INNER JOIN public.folio_window fw ON fw.folio_window_id = le.folio_window_id
+                      WHERE le.tenant_id = $1::uuid
+                        AND fw.reservation_id = $2::uuid
+                        AND fw.window_number = $3
+                        AND COALESCE(le.debit_amount_try, 0) > 0
+                        AND (le.logo_gl_account_code LIKE '120.01.%' OR le.logo_gl_account_code LIKE '120.02.%')
+                      ORDER BY le.entry_id DESC LIMIT 1`,
+                    [pmsTenantUuid, resIdParam, sourceWin],
+                  );
+                  if (!r.rows[0]?.entry_id) throw new Error('FOLIO_ENTRY_NOT_FOUND');
+                  return r.rows[0].entry_id;
+                });
+            const transfer = await getCoreFolioNightAuditRepo().transferFolioEntryToWindow(
+              tenantId,
+              entryId,
+              targetWindowNumber,
+              {
+                operationMode: body['operationMode'] ? String(body['operationMode']) : undefined,
+                splitPercent: body['splitPercent'] !== undefined ? Number(body['splitPercent']) : body['splitRatioPercent'] !== undefined ? Number(body['splitRatioPercent']) : undefined,
+                amountTry: body['amountTry'] !== undefined ? Number(body['amountTry']) : body['transferAmountTry'] !== undefined ? Number(body['transferAmountTry']) : undefined,
+                reason: body['reason'] ? String(body['reason']) : undefined,
+              },
+            );
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+            gwRes = { status: 200, headers: {}, body: { ok: true, persistedToPostgres: true, ...transfer } };
+          } else if (req.method === 'POST' && pmsSubpath === 'guest-profile-update') {
+            if (!enforcePortalAbacAny(res, reqActor, ['CRM_DOMAIN_WRITE', 'FO_CHECKIN_EXECUTE', 'FO_RESERVATION_READ'])) return;
+            const rawProfId = String(body['profileId'] ?? body['guestProfileId'] ?? '').trim();
+            const rawResKey = String(body['reservationId'] ?? body['pnrCode'] ?? '').trim();
+            if (uuidRe.test(rawProfId) || rawResKey) {
+              const updatedProfile = await getSharedPostgresPoolDriver().withTenantTransaction(pmsTenantUuid, async (client) => {
+                let targetProfId = uuidRe.test(rawProfId) ? rawProfId : '';
+                if (!targetProfId && rawResKey) {
+                  const resUuid = await resolveReservationUuid(rawResKey);
+                  const rRes = await client.query<{ primary_profile_id: string }>(
+                    `SELECT primary_profile_id::text FROM public.reservation_master WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid LIMIT 1`,
+                    [pmsTenantUuid, resUuid],
+                  );
+                  targetProfId = rRes.rows[0]?.primary_profile_id ?? '';
+                }
+                if (!targetProfId) throw new Error('GUEST_PROFILE_NOT_FOUND');
+                const upd = await client.query(
+                  `UPDATE public.golden_profile
+                      SET first_name = COALESCE($3, first_name),
+                          last_name = COALESCE($4, last_name),
+                          citizenship_country = COALESCE($5, citizenship_country),
+                          tckn_or_passport = COALESCE($6, tckn_or_passport),
+                          mobile_phone_e164 = COALESCE($7, mobile_phone_e164),
+                          email_address = COALESCE($8, email_address),
+                          birth_date = COALESCE($9::date, birth_date),
+                          gender = COALESCE($10, gender),
+                          vip_loyalty_tier = COALESCE($11, vip_loyalty_tier)
+                    WHERE tenant_id = $1::uuid AND profile_id = $2::uuid
+                    RETURNING profile_id::text, tenant_id::text, first_name, last_name,
+                              TRIM(citizenship_country) AS citizenship_country, tckn_or_passport,
+                              mobile_phone_e164, email_address, TO_CHAR(birth_date, 'YYYY-MM-DD') AS birth_date,
+                              gender, vip_loyalty_tier`,
+                  [
+                    pmsTenantUuid,
+                    targetProfId,
+                    body['firstName'] ? String(body['firstName']).trim() : null,
+                    body['lastName'] ? String(body['lastName']).trim() : null,
+                    body['citizenshipCountry'] ? String(body['citizenshipCountry']).trim().toUpperCase().slice(0, 2) : null,
+                    body['tcknOrPassport'] ? String(body['tcknOrPassport']).trim() : null,
+                    body['mobilePhoneE164'] ?? body['phone'] ? String(body['mobilePhoneE164'] ?? body['phone']).trim() : null,
+                    body['emailAddress'] ?? body['email'] ? String(body['emailAddress'] ?? body['email']).trim() : null,
+                    body['birthDate'] ? String(body['birthDate']).slice(0, 10) : null,
+                    body['gender'] ? normalizeKbsGender(String(body['gender'])) : null,
+                    body['vipLoyaltyTier'] ? String(body['vipLoyaltyTier']).trim().toUpperCase() : null,
+                  ],
+                );
+                if (!upd.rows[0]) throw new Error('GUEST_PROFILE_NOT_FOUND');
+                return upd.rows[0];
+              });
+              await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+              gwRes = { status: 200, headers: {}, body: { ok: true, persistedToPostgres: true, profile: updatedProfile } };
+            } else {
+              const upserted = await resRepo.upsertProfile(tenantId, {
+                firstName: String(body['firstName'] ?? ''),
+                lastName: String(body['lastName'] ?? ''),
+                citizenshipCountry: body['citizenshipCountry'] ? String(body['citizenshipCountry']) : 'TR',
+                tcknOrPassport: body['tcknOrPassport'] ? String(body['tcknOrPassport']) : null,
+                mobilePhoneE164: body['mobilePhoneE164'] ? String(body['mobilePhoneE164']) : null,
+                emailAddress: body['emailAddress'] ? String(body['emailAddress']) : null,
+                birthDate: body['birthDate'] ? String(body['birthDate']) : null,
+                gender: body['gender'] ? String(body['gender']) : null,
+                ...(body['vipLoyaltyTier'] ? { vipLoyaltyTier: String(body['vipLoyaltyTier']) } : {}),
+              });
+              await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+              gwRes = { status: 200, headers: {}, body: { ok: true, persistedToPostgres: true, profile: upserted } };
+            }
+          } else {
+            gwRes = {
+              status: 404,
+              headers: {},
+              body: { ok: false, error: 'UNKNOWN_PMS_ROUTE', route: pmsSubpath },
+            };
           }
         } catch (err) {
+          if (err instanceof RateRestrictionViolationError) {
+            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err.code, message: err.message, stayDate: err.stayDate }));
+            return;
+          }
+          if (err instanceof NightAuditPrecheckError) {
+            res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'NIGHT_AUDIT_PRECHECK_BLOCKED', message: err.message, preCheck: err.preCheck }));
+            return;
+          }
+          if (err instanceof NightAuditAuthorizationError) {
+            res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+            return;
+          }
+          if (err instanceof KbsIncompleteIdentityError) {
+            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'KBS_INCOMPLETE_IDENTITY_DATA', message: err.message, issues: err.issues }));
+            return;
+          }
+          if (err instanceof ReservationConflictError) {
+            res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+            return;
+          }
           const msg = (err as Error).message || 'PMS_OPERATION_FAILED';
-          const status = msg.includes('NOT_FOUND') ? 404 : msg.includes('OVERLAP') || msg.includes('CONFLICT') ? 409 : 400;
+          const status = msg.includes('NOT_FOUND') ? 404 : msg.includes('OVERLAP') || msg.includes('CONFLICT') || msg.includes('23P01') || msg.includes('23505') ? 409 : 400;
           res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ ok: false, error: 'PMS_PG_OPERATION_ERROR', message: msg }));
           return;
@@ -9618,17 +10249,23 @@ export function createPanopteshPortalServer(
             }
             // Wave-4 Sprint 01 (W4-1.3): Enforce businessDate >= arrivalDate before flipping reservation to CHECKED_IN!
             const pgDriver = getSharedPostgresPoolDriver();
+            const kvkkVersion =
+              typeof body['kvkkConsentVersion'] === 'string' && body['kvkkConsentVersion'].trim()
+                ? body['kvkkConsentVersion'].trim().slice(0, 64)
+                : 'KVKK-6698-2026-V1';
             const resDateCheck = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
               const r = await client.query<{
                 reservation_id: string;
                 pnr_code: string;
                 reservation_status: string;
+                guest_profile_id: string | null;
                 arrival_date: string;
                 business_date: string;
               }>(
                 `SELECT rm.reservation_id::text,
                         rm.pnr_code,
                         rm.reservation_status,
+                        rm.primary_profile_id::text AS guest_profile_id,
                         TO_CHAR(rm.arrival_date, 'YYYY-MM-DD') AS arrival_date,
                         TO_CHAR(COALESCE(tc.current_business_date, CURRENT_DATE), 'YYYY-MM-DD') AS business_date
                    FROM public.reservation_master rm
@@ -9638,7 +10275,44 @@ export function createPanopteshPortalServer(
                   LIMIT 1`,
                 [embedTenantUuid, rawResId],
               );
-              return r.rows[0] ?? null;
+              const found = r.rows[0] ?? null;
+              if (found?.guest_profile_id) {
+                const rawDoc = String(body['tcknOrPassport'] ?? body['tckn'] ?? body['passportNumber'] ?? '').trim();
+                const isTckn = /^\d{11}$/.test(rawDoc);
+                let tcknEnc: string | null = null;
+                let passportEnc: string | null = null;
+                let keyVersion: number | null = null;
+                if (rawDoc) {
+                  const keyRepo = new PostgresSubjectEncryptionKeyRepository({
+                    driver: pgDriver,
+                    kmsProvider: new EnvKvkkKmsProvider(),
+                  });
+                  const { dekBuffer, keyVersion: kv } = await keyRepo.ensureOrLoadSubjectDekTx(client, {
+                    profileId: found.guest_profile_id,
+                    tenantId: embedTenantUuid,
+                  });
+                  keyVersion = kv;
+                  if (isTckn) {
+                    tcknEnc = encryptSubjectPiiFieldWithDek(rawDoc, dekBuffer, kv);
+                  } else {
+                    passportEnc = encryptSubjectPiiFieldWithDek(rawDoc, dekBuffer, kv);
+                  }
+                }
+                await client.query(
+                  `UPDATE public.golden_profile
+                      SET kvkk_consent_accepted = TRUE,
+                          kvkk_consent_at = COALESCE(kvkk_consent_at, NOW()),
+                          kvkk_consent_version = COALESCE(NULLIF($3, ''), kvkk_consent_version),
+                          tckn_encrypted = COALESCE($4, tckn_encrypted),
+                          passport_encrypted = COALESCE($5, passport_encrypted),
+                          key_version = COALESCE($6, key_version)
+                    WHERE tenant_id = $1::uuid
+                      AND profile_id = $2::uuid
+                      AND COALESCE(tckn_or_passport, '') <> '[KVKK_SHREDDED]'`,
+                  [embedTenantUuid, found.guest_profile_id, kvkkVersion, tcknEnc, passportEnc, keyVersion],
+                );
+              }
+              return found;
             });
             if (
               resDateCheck &&
@@ -15073,19 +15747,40 @@ export function createPanopteshPortalServer(
           }
           if (req.method === 'POST' && subpath === 'timeshare/trigger-cayma-clawback') {
             const tsContractId = String(body['tsContractId'] ?? '').trim();
-            const noticeDate = String(body['noticeDate'] ?? new Date().toISOString().slice(0, 10)).trim();
             if (!tsContractId) {
               res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(JSON.stringify({ ok: false, error: 'MISSING_TS_CONTRACT_ID' }));
               return;
             }
+            const terminationMode =
+              body['terminationMode'] === 'CONTRACTUAL_PENALTY'
+                ? ('CONTRACTUAL_PENALTY' as const)
+                : ('STATUTORY_14D_PENALTY_FREE' as const);
+            const supervisorApproved = body['supervisorApproved'] === true;
+            const supervisorUserId =
+              typeof body['supervisorUserId'] === 'string' && body['supervisorUserId'].trim().length > 0
+                ? body['supervisorUserId'].trim()
+                : supervisorApproved
+                  ? proxyCtx.reqActor.staffUserUuid ??
+                    (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(proxyCtx.reqActor.id)
+                      ? proxyCtx.reqActor.id
+                      : undefined)
+                  : undefined;
+            const penaltyAmountTry =
+              typeof body['penaltyAmountTry'] === 'string' || typeof body['penaltyAmountTry'] === 'number'
+                ? body['penaltyAmountTry']
+                : undefined;
             const tsTenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
               ? tenantId
               : toDeterministicUuid('tenant', tenantId);
             const tsRepo = new TimeshareHoaRepository(getSharedPostgresPoolDriver());
+            // Note: client-supplied noticeDate is intentionally ignored; server NOW() strictly enforces TKHK 6502 Art. 50 14-day window.
             const caymaResult = await tsRepo.exerciseCaymaAndClawback(tsTenantUuid, {
               tsContractId,
-              noticeDate,
+              terminationMode,
+              supervisorApproved,
+              supervisorUserId,
+              penaltyAmountTry,
             });
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -15538,6 +16233,11 @@ export function createPanopteshPortalServer(
           if (err instanceof NightAuditAuthorizationError) {
             res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+            return;
+          }
+          if (err instanceof TimeshareConflictError) {
+            res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err.code, message: err.message, details: err.details }));
             return;
           }
           if ((err as { code?: string }).code === '23P01' || (err as { code?: string }).code === '23505') {

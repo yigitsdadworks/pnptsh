@@ -3433,8 +3433,33 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const toState = (input['targetStatus'] as string) ?? 'CAYMA_EXERCISED_WITHIN_14D';
       assertValidTransition('devremulk_contract_cooling_off', fromState, toState);
 
+      const terminationMode =
+        input['terminationMode'] === 'CONTRACTUAL_PENALTY'
+          ? ('CONTRACTUAL_PENALTY' as const)
+          : ('STATUTORY_14D_PENALTY_FREE' as const);
+      const supervisorApproved = input['supervisorApproved'] === true;
+      const supervisorUserId =
+        typeof input['supervisorUserId'] === 'string' && input['supervisorUserId'].trim().length > 0
+          ? input['supervisorUserId'].trim()
+          : undefined;
+      const penaltyAmountTry =
+        typeof input['penaltyAmountTry'] === 'string' || typeof input['penaltyAmountTry'] === 'number'
+          ? input['penaltyAmountTry']
+          : undefined;
+
+      const reversal = await getTimeshareHoaRepo().executeContractCaymaReversal(
+        tenantUuid,
+        contract.tsContractId,
+        {
+          terminationMode,
+          supervisorApproved,
+          supervisorUserId,
+          penaltyAmountTry,
+        },
+      );
+
       const signDate = new Date(contract.signedAt);
-      const rescissionDate = new Date();
+      const rescissionDate = new Date(reversal.serverNowIso);
       const senetNotesList = senets.map((s) => ({
         noteId: s.senetId,
         sequenceNumber: s.installmentSeqNo,
@@ -3460,31 +3485,34 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         contractTotalAmount: Money.from(contract.totalContractPrice, 'TRY'),
       });
 
-      const reversal = await getTimeshareHoaRepo().executeContractCaymaReversal(
-        tenantUuid,
-        contract.tsContractId,
-      );
-
       const domainResult = {
+        refundPayableId: reversal.refundPayableId,
+        journalBatchId: reversal.journalBatchId,
         contractId: contract.tsContractId,
         contractNumber: contract.contractNo,
         resolvedStatus: evalRes.resolvedStatus,
         persistedContractStatus: reversal.contractStatus,
+        terminationMode: reversal.terminationMode,
+        withinStatutoryWindow: reversal.withinStatutoryWindow,
         voidSenetCount: reversal.voidSenetCount,
         clawedBackCommissionCount: reversal.clawedBackCommissionCount,
-        refundMandateAmountTry: evalRes.caymaAfterUnlockReversal?.refundMandateAmount.format() ?? '0.00',
+        refundAmountTry: reversal.refundAmountTry,
+        penaltyAmountTry: reversal.penaltyAmountTry,
+        refundMandateAmountTry: reversal.refundAmountTry,
         refundDeadlineDate:
           evalRes.caymaAfterUnlockReversal?.refundDeadlineDate.toISOString() ??
           new Date(Date.now() + 14 * 86400000).toISOString(),
-        penaltyFree: true,
+        penaltyFree: reversal.penaltyFree,
         unitPeriodShareRestored: evalRes.caymaAfterUnlockReversal?.restoreUnitPeriodShare ?? true,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
+        refundPayableId: reversal.refundPayableId,
         contractId: contract.tsContractId,
         resolvedStatus: evalRes.resolvedStatus,
+        terminationMode: reversal.terminationMode,
         voidSenetCount: reversal.voidSenetCount,
-        penaltyFree: true,
+        penaltyFree: reversal.penaltyFree,
       });
     },
   },
@@ -5938,6 +5966,9 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
                 SET first_name = '[KVKK-SHREDDED]',
                     last_name = $3,
                     tckn_or_passport = NULL,
+                    tckn_encrypted = NULL,
+                    passport_encrypted = NULL,
+                    clinical_notes_encrypted = NULL,
                     father_name = NULL,
                     mother_name = NULL,
                     birth_date = NULL,
@@ -5950,13 +5981,31 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           pgProfilesScrubbed = profRes.rowCount ?? 0;
           const dekRes = await client.query(
             `UPDATE public.subject_encryption_keys
-                SET encrypted_dek = '\\x00'::bytea,
+                SET encrypted_dek = NULL,
                     shredded_at = NOW()
               WHERE tenant_id = $1::uuid
                 AND profile_id = $2::uuid`,
             [pgTenantUuid, pgProfileUuid],
           );
           pgDeksShredded = dekRes.rowCount ?? 0;
+          await client.query(
+            `UPDATE public.spa_health_intake_form
+                SET clinical_notes_encrypted = NULL
+              WHERE tenant_id = $1::uuid AND guest_profile_id = $2::uuid`,
+            [pgTenantUuid, pgProfileUuid],
+          );
+          await client.query(
+            `UPDATE public.ftr_clinical_cure_session
+                SET clinical_notes_encrypted = NULL
+              WHERE tenant_id = $1::uuid AND patient_profile_id = $2::uuid`,
+            [pgTenantUuid, pgProfileUuid],
+          );
+          await client.query(
+            `UPDATE public.infirmary_and_muster_log
+                SET clinical_notes_encrypted = NULL
+              WHERE tenant_id = $1::uuid AND profile_id = $2::uuid`,
+            [pgTenantUuid, pgProfileUuid],
+          );
         });
       } catch (pgErr: unknown) {
         if (!isPgConnectivityError(pgErr)) {

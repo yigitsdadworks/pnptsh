@@ -434,7 +434,8 @@ describe('Wave-5 Sprint 06 — LivePgDomainTable Inline Edit/Workflow, Non-Folio
     expect(voteRes.json.persistedToPostgres).toBe(true);
     expect(voteRes.json.tableKey).toBe('hoa_general_assembly_proxy_vote');
     const voteRows = await dynamicRepo.listRows(tenantId, 'hoa_general_assembly_proxy_vote', 10);
-    expect(voteRows.some((r) => Number(r['raw_share_votes']) === 12 && Number(r['capped_effective_votes']) === 5)).toBe(true);
+    // Server KMK Art. 31 1/3 cap enforces 4 effective votes out of 12, overriding client-spoofed cappedEffectiveVotes=5
+    expect(voteRows.some((r) => Number(r['raw_share_votes']) === 12 && Number(r['capped_effective_votes']) === 4)).toBe(true);
 
     // 2. Devremülk WebTapu Resale Transfer Dossier (TS-11 -> ts_tapu_transfer_dossier)
     const tapuAppNo = `WEBTAPU-${suf}`;
@@ -489,6 +490,7 @@ describe('Wave-5 Sprint 06 — LivePgDomainTable Inline Edit/Workflow, Non-Folio
       unitNumber: '601',
       contraindicationFlags: 'NONE',
       thermalClearanceStatus: 'CLEARED',
+      kvkkSigned: true,
     });
     expect(spaRes.status).toBe(200);
     expect(spaRes.json.persistedToPostgres).toBe(true);

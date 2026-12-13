@@ -352,7 +352,7 @@ describe('Wave-4 Sprint 01 — SuperApp PCI/KVKK Isolation, Owner Aidat & Embedd
     portalUrl = `http://127.0.0.1:${(portalServer.address() as AddressInfo).port}`;
 
     const signedStaffTok = mintSignedTestStaffSession(
-      { roleCode: 'GENERAL_MANAGER' },
+      { roleCode: 'GENERAL_MANAGER', tenantId: tenantSlug, tenantUuid },
       SESSION_SECRET,
     ).replace(/^panoptesh_session=/, '');
     staffCookie = `panoptesh_session=${signedStaffTok}; panoptesh_staff_session=${signedStaffTok}`;

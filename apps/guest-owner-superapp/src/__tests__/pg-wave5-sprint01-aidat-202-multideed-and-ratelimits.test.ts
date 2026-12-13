@@ -264,7 +264,7 @@ describe('Wave-5 Sprint 01 — EFT Aidat 202 UX, Multi-Deed Owner Portal, PG Rat
     portalUrl = `http://127.0.0.1:${(portalServer.address() as AddressInfo).port}`;
 
     const signedStaffTok = mintSignedTestStaffSession(
-      { roleCode: 'GENERAL_MANAGER' },
+      { roleCode: 'GENERAL_MANAGER', tenantId: tenantSlug, tenantUuid },
       SESSION_SECRET,
     ).replace(/^panoptesh_session=/, '');
     staffCookie = `panoptesh_session=${signedStaffTok}; panoptesh_staff_session=${signedStaffTok}`;

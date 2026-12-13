@@ -205,7 +205,7 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
       { column: 'guest_name', label: 'Guest Name', type: 'text', required: true },
       { column: 'unit_number', label: 'Unit No', type: 'text' },
       { column: 'contraindication_flags', label: 'Contraindications', type: 'text', defaultValue: 'NONE' },
-      { column: 'thermal_clearance_status', label: 'Clearance', type: 'select', defaultValue: 'CLEARED', options: ['CLEARED', 'PHYSICIAN_REVIEW', 'RESTRICTED'] },
+      { column: 'thermal_clearance_status', label: 'Clearance', type: 'select', defaultValue: 'PENDING_REVIEW', options: ['PENDING_REVIEW', 'CLEARED', 'MEDICAL_HOLD', 'CONTRAINDICATED_HOLD', 'REJECTED'] },
     ],
   },
   spa_equipment_maintenance_log: {
@@ -2833,34 +2833,11 @@ export class DynamicDomainTableRepository {
           pushIfMissing('participant_profile_id', profileId);
         }
       } else if (def.fkPreset === 'SPA_BOOKING') {
-        const staffId = await ensureDefaultStaffUser(client, tenantUuid);
-        pushIfMissing('therapist_user_id', staffId);
-        if (!cols.includes('guest_profile_id')) {
-          const profileId = await ensureDefaultProfile(client, tenantUuid);
-          pushIfMissing('guest_profile_id', profileId);
-        }
-        if (!cols.includes('cabin_id')) {
-          const cRes = await client.query<{ cabin_id: string }>(
-            `SELECT cabin_id FROM public.spa_cabin_resource WHERE tenant_id = $1::uuid LIMIT 1`,
-            [tenantUuid],
-          );
-          const cabinId = cRes.rows[0]?.cabin_id;
-          if (!cabinId) throw new Error('NO_SPA_CABIN_CONFIGURED_FOR_BOOKING');
-          pushIfMissing('cabin_id', cabinId);
-        }
-        const apptDateRaw = String(payload['appointment_date'] || todayIso).slice(0, 10);
-        const durMin = Math.max(15, Number(payload['service_duration_minutes'] || 60));
-        const startMs = Date.parse(`${apptDateRaw}T10:00:00.000Z`);
-        const baseStartMs = Number.isFinite(startMs) ? startMs : Date.now() + 3600_000;
-        const endMs = baseStartMs + durMin * 60_000;
-        const cleanEndMs = endMs + 15 * 60_000;
-        const startIso = new Date(baseStartMs).toISOString();
-        const endIso = new Date(endMs).toISOString();
-        const cleanEndIso = new Date(cleanEndMs).toISOString();
-        pushIfMissing('appointment_start_ts', startIso);
-        pushIfMissing('appointment_end_ts', endIso);
-        pushIfMissing('treatment_range', `[${startIso},${endIso})`);
-        pushIfMissing('turnaround_clean_range', `[${endIso},${cleanEndIso})`);
+        throw new DomainCrudError(
+          'SPA_BOOKING_CANONICAL_REQUIRED',
+          422,
+          'Direct dynamic table insert into spa_appointment_booking is disabled; bookings must execute through CanonicalFnbSpaRepository.bookSpaAppointmentAtomic (25m buffer, gender/fatigue, medical clearance & Folio W2).',
+        );
       } else if (def.fkPreset === 'FTR_CLINICAL') {
         if (!cols.includes('patient_profile_id')) {
           const profileId = await ensureDefaultProfile(client, tenantUuid);

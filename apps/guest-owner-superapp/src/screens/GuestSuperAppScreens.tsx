@@ -326,6 +326,16 @@ export interface GuestAndOwnerSuperAppScreenProps {
     readonly tokenRef: string;
     readonly label: string;
   }[];
+  readonly selectedContractId?: string | undefined;
+  readonly pciVaultPublicUrl?: string | undefined;
+  readonly inRoomMenuItems?: readonly {
+    readonly pluId: string;
+    readonly pluCode: string;
+    readonly itemName: string;
+    readonly salePriceTry: string;
+    readonly kdsStationCode: string;
+    readonly remaining86Portions: number | null;
+  }[];
   readonly defaultBookingDate?: string | undefined;
   readonly liveState?: unknown | undefined;
   readonly tenantId?: string | undefined;
@@ -357,6 +367,9 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
   rentalPayout = DEFAULT_RENTAL_PAYOUT,
   agendaItems = [],
   savedCardTokens = [],
+  selectedContractId,
+  pciVaultPublicUrl,
+  inRoomMenuItems = [],
   defaultBookingDate,
   liveState,
   tenantId,
@@ -430,12 +443,32 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
   };
 
   const primaryOwnerDeed =
+    (selectedContractId
+      ? store.ownerTapuDeeds.find(
+          (d) =>
+            (d.ownerId === effectiveOwnerId || !effectiveOwnerId) &&
+            (d.deedId === selectedContractId),
+        )
+      : undefined) ??
+    ownerDeeds.find((d) => !selectedContractId || d.contractId === selectedContractId || d.contractNo === selectedContractId) ??
     store.ownerTapuDeeds.find((d) => d.ownerId === effectiveOwnerId) ?? {
       deedId: '—',
+      contractId: '—',
+      contractNo: '—',
       unitNumber: '—',
       annualPeriodNumber: 0,
       periodDurationDays: 0,
     };
+  const resolvedPrimaryDeedRef =
+    'deedId' in primaryOwnerDeed ? primaryOwnerDeed.deedId : primaryOwnerDeed.contractNo;
+  const resolvedPrimaryPeriod =
+    'annualPeriodNumber' in primaryOwnerDeed
+      ? primaryOwnerDeed.annualPeriodNumber
+      : primaryOwnerDeed.weekNumber;
+  const resolvedPrimaryNights =
+    'periodDurationDays' in primaryOwnerDeed
+      ? primaryOwnerDeed.periodDurationDays
+      : primaryOwnerDeed.periodNights;
 
   // Reusable RCI Spacebank Card (promoted on /rci-exchange, embedded in Owner Portal grid otherwise)
   const rciSpacebankPanelNode: VNode = (
@@ -457,8 +490,8 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
         <span class="label">Trading Power Allocation:</span>
         {' '}
         <span class="val font-mono">
-          {primaryOwnerDeed.periodDurationDays > 0
-            ? `KMK Art. 59 (${primaryOwnerDeed.periodDurationDays}-Day Tier)`
+          {resolvedPrimaryNights > 0
+            ? `KMK Art. 59 (${resolvedPrimaryNights}-Day Tier)`
             : 'Pending Deed Allocation'}
         </span>
       </div>
@@ -466,9 +499,9 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
         <span class="label">Eligible Deed Contract:</span>
         {' '}
         <span class="val font-mono">
-          {primaryOwnerDeed.deedId === '—'
+          {resolvedPrimaryDeedRef === '—'
             ? 'Pending Deed Assignment'
-            : `${primaryOwnerDeed.deedId} (${primaryOwnerDeed.unitNumber})`}
+            : `${resolvedPrimaryDeedRef} (${primaryOwnerDeed.unitNumber})`}
         </span>
       </div>
 
@@ -476,12 +509,12 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
         type="button"
         data-testid="rci-deposit-btn"
         data-action="superapp-rci-deposit"
-        data-deed-id={primaryOwnerDeed.deedId}
+        data-deed-id={resolvedPrimaryDeedRef}
         data-owner-id={effectiveOwnerId}
         data-unit={primaryOwnerDeed.unitNumber}
         data-unit-number={primaryOwnerDeed.unitNumber}
-        data-period={String(primaryOwnerDeed.annualPeriodNumber ?? 0)}
-        data-days={String(primaryOwnerDeed.periodDurationDays ?? 0)}
+        data-period={String(resolvedPrimaryPeriod ?? 0)}
+        data-days={String(resolvedPrimaryNights ?? 0)}
         class="btn btn-owner-action"
       >
         Deposit Period into RCI Spacebank
@@ -667,7 +700,11 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
               : heroTitleText;
 
   return (
-    <div class="superapp-container" data-testid="guest-owner-superapp-root">
+    <div
+      class="superapp-container"
+      data-testid="guest-owner-superapp-root"
+      {...(pciVaultPublicUrl ? { 'data-pci-vault-public-url': pciVaultPublicUrl } : {})}
+    >
       <div class="superapp-screen-shell" data-testid="guest-owner-superapp-screen">
         {/* 1. Hero + 4-KPI Bento strictly on My Stay (/); compact 64px contextual header on secondary views */}
         {isStayLanding ? (
@@ -1135,6 +1172,84 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
           </section>
         )}
 
+        {/* 3b. APP-04: Live In-Room Dining Menu & Room Charge Ordering */}
+        {(showAll || activeTab === 'DIGITAL_KEY' || activeTab === 'FOLIO_CHECKOUT') && (
+          <section data-testid="app-04-in-room-dining" class="superapp-card inroom-dining-card">
+            <div class="card-header">
+              <div>
+                <span class="section-eyebrow">IN-ROOM DINING &amp; KDS KITCHEN DISPATCH</span>
+                <h3>Order to Suite {effectiveRoom} (POS Check + Folio Room Charge)</h3>
+              </div>
+              <span class="badge badge-verified">Live Menu ({inRoomMenuItems.length} PLUs)</span>
+            </div>
+            <div class="card-body">
+              <form
+                data-testid="inroom-order-form"
+                style="display:flex;flex-wrap:wrap;gap:0.65rem;align-items:flex-end;"
+              >
+                <div style="flex:1.5;min-width:220px;">
+                  <label for="inroom-plu-select" style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">
+                    Menu Item (Live PostgreSQL PLU Pricing)
+                  </label>
+                  <select
+                    id="inroom-plu-select"
+                    name="pluId"
+                    data-testid="inroom-plu-select"
+                    style="width:100%;padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;"
+                  >
+                    {inRoomMenuItems.length === 0 ? (
+                      <option value="">No Active Menu PLUs Available</option>
+                    ) : (
+                      inRoomMenuItems.map((item) => (
+                        <option key={item.pluId} value={item.pluId} data-price-try={item.salePriceTry}>
+                          {item.itemName} ({item.pluCode}) — {item.salePriceTry} TRY [{item.kdsStationCode}]
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+                <div style="width:90px;">
+                  <label for="inroom-qty-input" style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">
+                    Qty
+                  </label>
+                  <input
+                    id="inroom-qty-input"
+                    name="quantity"
+                    type="number"
+                    min="1"
+                    max="20"
+                    value="1"
+                    data-testid="inroom-qty-input"
+                    style="width:100%;padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;"
+                  />
+                </div>
+                <div style="flex:1;min-width:180px;">
+                  <label for="inroom-allergy-notes" style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">
+                    Dietary / Delivery Notes
+                  </label>
+                  <input
+                    id="inroom-allergy-notes"
+                    name="notes"
+                    type="text"
+                    placeholder="No nuts, deliver to suite..."
+                    data-testid="inroom-allergy-notes"
+                    style="width:100%;padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;"
+                  />
+                </div>
+                <button
+                  type="button"
+                  data-testid="inroom-order-submit-btn"
+                  data-action="superapp-inroom-order"
+                  data-reservation-id={effectiveReservationId}
+                  class="btn btn-primary"
+                >
+                  Place In-Room Order
+                </button>
+              </form>
+            </div>
+          </section>
+        )}
+
         {/* 4. APP-05: Itemized Guest Folio & 1-Click Express Checkout */}
         {(showAll || activeTab === 'FOLIO_CHECKOUT') && (
           <section data-testid="app-05-guest-folio" class="superapp-card guest-folio-card">
@@ -1316,7 +1431,28 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                 <span class="section-eyebrow">CO-OWNER DEED &amp; FINANCIAL STATEMENT</span>
                 <h3>Devremülk Co-Owner Portal &amp; Statutory Tapu Governance</h3>
               </div>
-              <span class="badge badge-gold">Law 634 · KMK Governance</span>
+              <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+                {ownerDeeds.length > 0 && (
+                  <select
+                    id="owner-contract-filter-select"
+                    data-testid="owner-contract-filter-select"
+                    data-action="superapp-contract-filter"
+                    style="padding:0.4rem 0.65rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.82rem;font-family:var(--font-mono);"
+                  >
+                    <option value="" selected={!selectedContractId}>All Deeds ({ownerDeeds.length})</option>
+                    {ownerDeeds.map((deed) => (
+                      <option
+                        key={`filter-${deed.contractId}`}
+                        value={deed.contractId}
+                        selected={selectedContractId === deed.contractId || selectedContractId === deed.contractNo}
+                      >
+                        {deed.contractNo} · {deed.unitNumber} ({deed.periodCode})
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <span class="badge badge-gold">Law 634 · KMK Governance</span>
+              </div>
             </div>
 
             <div class="card-body owner-portal-grid">

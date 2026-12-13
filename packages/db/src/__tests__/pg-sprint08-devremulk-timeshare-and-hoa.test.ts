@@ -125,7 +125,7 @@ describe('Sprint 08 — Live PostgreSQL 17.11 Devremülk / Timeshare, Aidat FIFO
          ) VALUES
            ($1::uuid, $4::uuid, $5::uuid, $6, 'KMK_634_DEED_MIN_15D', $9::uuid, 10, 15, 1, 1, 1, 24, $12::uuid, 450000.00, '2026-01-10T10:00:00Z', true, '2026-01-24T10:00:00Z', 'ACTIVE_DEEDED'),
            ($2::uuid, $4::uuid, $5::uuid, $7, 'KMK_634_DEED_MIN_15D', $10::uuid, 11, 15, 1, 1, 1, 24, $13::uuid, 450000.00, '2026-01-10T10:00:00Z', true, '2026-01-24T10:00:00Z', 'ACTIVE_DEEDED'),
-           ($3::uuid, $4::uuid, $5::uuid, $8, 'KMK_634_DEED_MIN_15D', $11::uuid, 12, 15, 1, 1, 1, 24, $14::uuid, 450000.00, '2026-08-10T10:00:00Z', true, '2026-08-24T10:00:00Z', 'COOLING_OFF_LOCKED')`,
+           ($3::uuid, $4::uuid, $5::uuid, $8, 'KMK_634_DEED_MIN_15D', $11::uuid, 12, 15, 1, 1, 1, 24, $14::uuid, 450000.00, NOW() - INTERVAL '5 days', true, NOW() + INTERVAL '9 days', 'COOLING_OFF_LOCKED')`,
         [
           contract1Id,
           contract2Id,

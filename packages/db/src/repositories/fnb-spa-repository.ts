@@ -8,6 +8,10 @@ import crypto from 'node:crypto';
 import { Decimal, Money } from '@panoptesh/kernel';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
+import {
+  PostgresSubjectEncryptionKeyRepository,
+  encryptSubjectPiiFieldWithDek,
+} from '../kvkk-crypto-shredder-and-outbox-worker.js';
 
 export interface PosCheckHeaderRow {
   readonly pos_check_id: string;
@@ -487,27 +491,67 @@ export class CanonicalFnbSpaRepository {
         guestName = profRes.rows[0]?.full_name || 'Guest';
       }
 
+      if (input.kvkkSigned !== true) {
+        throw createSpaDomainError(
+          'KVKK_CONSENT_REQUIRED',
+          'Explicit KVKK medical/health data consent (kvkkSigned=true) is required before creating spa health intake.',
+          422,
+        );
+      }
+
       const contraindicationFlags = (input.contraindicationFlags ?? 'NONE').trim() || 'NONE';
-      const clearanceStatus = (input.thermalClearanceStatus ?? 'CLEARED').trim().toUpperCase();
-      const kvkkSigned = input.kvkkSigned ?? true;
+      const clearanceStatus = (input.thermalClearanceStatus?.trim() || 'PENDING_REVIEW').toUpperCase();
+      const kvkkSigned = true;
+      const kvkkConsentVersion =
+        input.kvkkConsentVersion?.trim() || 'KVKK-HEALTH-2026-v1';
+      const kvkkConsentTimestamp =
+        input.kvkkConsentTimestamp instanceof Date
+          ? input.kvkkConsentTimestamp.toISOString()
+          : typeof input.kvkkConsentTimestamp === 'string' &&
+              input.kvkkConsentTimestamp.trim().length > 0
+            ? input.kvkkConsentTimestamp.trim()
+            : null;
       const physicianClearedBy =
         input.physicianClearedBy && UUID_REGEX.test(input.physicianClearedBy)
           ? input.physicianClearedBy
           : null;
 
+      let clinicalNotesEncrypted: string | null = null;
+      let keyVersion = 1;
+      const rawClinicalNotes = input.clinicalNotes?.trim();
+      if (rawClinicalNotes && rawClinicalNotes.length > 0) {
+        const keyRepo = new PostgresSubjectEncryptionKeyRepository({
+          driver: this.driver,
+        });
+        const dekRes = await keyRepo.ensureOrLoadSubjectDekTx(client, {
+          profileId: input.guestProfileId,
+          tenantId,
+        });
+        keyVersion = dekRes.keyVersion;
+        clinicalNotesEncrypted = encryptSubjectPiiFieldWithDek(
+          rawClinicalNotes,
+          dekRes.dekBuffer,
+          dekRes.keyVersion,
+        );
+      }
+
       const res = await client.query<SpaHealthIntakeRow>(
         `INSERT INTO public.spa_health_intake_form (
            intake_id, tenant_id, guest_profile_id, guest_name, unit_number,
            contraindication_flags, thermal_clearance_status, kvkk_signed,
+           kvkk_consent_timestamp, kvkk_consent_version, clinical_notes_encrypted, key_version,
            physician_cleared_by, physician_cleared_at, signed_at
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4, $5,
            $6, $7, $8,
-           $9::uuid, CASE WHEN $9::uuid IS NOT NULL THEN NOW() ELSE NULL END, NOW()
+           COALESCE($9::timestamptz, NOW()), $10, $11, $12,
+           $13::uuid, CASE WHEN $13::uuid IS NOT NULL THEN NOW() ELSE NULL END, NOW()
          )
          RETURNING intake_id::text, tenant_id::text, guest_profile_id::text, guest_name,
                    unit_number, contraindication_flags, thermal_clearance_status,
-                   kvkk_signed, physician_cleared_by::text, physician_cleared_at::text, signed_at::text`,
+                   kvkk_signed, kvkk_consent_timestamp::text, kvkk_consent_version,
+                   clinical_notes_encrypted, key_version,
+                   physician_cleared_by::text, physician_cleared_at::text, signed_at::text`,
         [
           intakeId,
           tenantId,
@@ -517,6 +561,10 @@ export class CanonicalFnbSpaRepository {
           contraindicationFlags,
           clearanceStatus,
           kvkkSigned,
+          kvkkConsentTimestamp,
+          kvkkConsentVersion,
+          clinicalNotesEncrypted,
+          keyVersion,
           physicianClearedBy,
         ],
       );
@@ -1603,6 +1651,9 @@ export interface SignSpaHealthIntakeInput {
   readonly contraindicationFlags?: string;
   readonly thermalClearanceStatus?: string;
   readonly kvkkSigned?: boolean;
+  readonly kvkkConsentTimestamp?: string | Date;
+  readonly kvkkConsentVersion?: string;
+  readonly clinicalNotes?: string;
   readonly physicianClearedBy?: string | null;
 }
 
@@ -1615,6 +1666,10 @@ export interface SpaHealthIntakeRow {
   readonly contraindication_flags: string;
   readonly thermal_clearance_status: string;
   readonly kvkk_signed: boolean;
+  readonly kvkk_consent_timestamp?: string | null;
+  readonly kvkk_consent_version?: string | null;
+  readonly clinical_notes_encrypted?: string | null;
+  readonly key_version?: number;
   readonly physician_cleared_by: string | null;
   readonly physician_cleared_at: string | null;
   readonly signed_at: string;

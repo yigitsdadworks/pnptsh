@@ -168,7 +168,7 @@ describe('Wave-2 Sprint 02 — Operational Workbenches, Accounting Edge Cases & 
          VALUES
            ($1::uuid, $2::uuid, $3::uuid, $4, 'KMK_634_DEED_MIN_15D', $5::uuid,
             1, 15, $6::uuid, 450000.00,
-            '2026-10-10T10:00:00Z'::timestamptz, '2026-10-24T23:59:59Z'::timestamptz, 'COOLING_OFF_LOCKED')`,
+            NOW() - INTERVAL '5 days', NOW() + INTERVAL '9 days', 'COOLING_OFF_LOCKED')`,
         [tsContractId, tenantId, vknId, `TS_${suf}`, unit804Id, buyerProfileId],
       );
 

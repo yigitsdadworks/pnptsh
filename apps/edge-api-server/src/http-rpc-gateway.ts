@@ -154,6 +154,9 @@ import {
   CoreFolioAndNightAuditRepository,
   NightAuditPrecheckError,
   NightAuditAuthorizationError,
+  TimeshareConflictError,
+  WebTapuGateError,
+  DomainCrudError,
   type PostgresPoolSqlDriver,
   type PostgresErrorHttpMapping,
   type RuntimeTenantSnapshotEnvelope,
@@ -9955,6 +9958,23 @@ export class EdgeHttpRpcGateway {
             error: 'MAKER_CHECKER_SELF_APPROVAL_PROHIBITED',
             status: 403,
             message: msg,
+          },
+        };
+      }
+      if (
+        rpcErr instanceof TimeshareConflictError ||
+        rpcErr instanceof WebTapuGateError ||
+        rpcErr instanceof DomainCrudError
+      ) {
+        return {
+          status: rpcErr.statusCode,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: false,
+            error: rpcErr.code,
+            status: rpcErr.statusCode,
+            message: rpcErr.message,
+            details: rpcErr.details,
           },
         };
       }

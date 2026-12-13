@@ -642,6 +642,7 @@ describe('Wave-6 Sprint 02 — Statutory Signing, KBS 1774 Zod Contract, Two-Pha
       headers: { 'content-type': 'application/json', cookie: guestCookie },
       body: JSON.stringify({
         reservationId: resMissingGender.pnr_code,
+        kvkkConsentAccepted: true,
         tckn: '10000000146',
         birthDate: '1992-01-10',
         citizenshipCountry: 'TR',
@@ -657,6 +658,7 @@ describe('Wave-6 Sprint 02 — Statutory Signing, KBS 1774 Zod Contract, Two-Pha
       headers: { 'content-type': 'application/json', cookie: guestCookie },
       body: JSON.stringify({
         reservationId: resMissingGender.pnr_code,
+        kvkkConsentAccepted: true,
         tckn: '10000000146',
         birthDate: '1992-01-10',
         citizenshipCountry: 'TR',

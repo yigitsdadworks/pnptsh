@@ -2,8 +2,8 @@
  * @panoptesh/pci-tokenization-vault
  *
  * Isolated Zero-Middleman PCI-DSS Vault:
- * - Envelope encryption (AES-256-GCM DEK + AES-256-GCM KEK from required PANOPTES_PCI_VAULT_KEK >= 32 bytes).
- * - Durable persistence via PostgreSQL `panoptesh_pci.vault_tokens` schema and/or KMS-sealed encrypted disk store.
+ * - Envelope encryption (AES-256-GCM DEK + AES-256-GCM KEK via KmsProvider with key_version rotation).
+ * - Durable persistence via PostgreSQL `public.pci_vault_token_store` (with tenant RLS) and/or KMS-sealed disk store.
  * - Live Bank VPOS / Acquirer Gateway authorization over TLS inside `authorizeAndChargeInVault`,
  *   with immediate plaintext PAN Buffer zeroization (`panBuf.fill(0)`) in `finally` and fail-closed 503/402 semantics.
  * - Unconditional `isPciServiceTokenAuthorized` / mTLS enforcement across ALL `/api/pci/*` routes.
@@ -101,12 +101,101 @@ export function detectCardBrand(pan: string): string {
 // 2. Durable Vault Persistence Backends (PostgreSQL `panoptesh_pci` & KMS-Sealed Store)
 // ============================================================================
 
+export interface PciKmsProvider {
+  readonly activeKeyVersion: number;
+  registerKekVersion(keyVersion: number, kekSecret: string | Buffer): void;
+  wrapDek(dekBuffer: Buffer, keyVersion?: number): { wrappedDekHex: string; keyVersion: number };
+  unwrapDek(wrappedDekHex: string, keyVersion?: number): Buffer;
+}
+
+export class EnvPciKmsProvider implements PciKmsProvider {
+  public activeKeyVersion: number;
+  private readonly kekByVersion = new Map<number, Buffer>();
+
+  constructor(initialKek?: string | Buffer | undefined, initialVersion?: number | undefined) {
+    const envVersion = Number(process.env['PANOPTES_PCI_KMS_KEY_VERSION'] ?? '1');
+    const resolvedVersion =
+      initialVersion && Number.isInteger(initialVersion) && initialVersion > 0
+        ? initialVersion
+        : Number.isInteger(envVersion) && envVersion > 0
+          ? envVersion
+          : 1;
+
+    const ringJson = process.env['PANOPTES_PCI_KEK_RING_JSON']?.trim();
+    if (ringJson) {
+      const ringObj = JSON.parse(ringJson) as Record<string, string>;
+      for (const [verStr, secret] of Object.entries(ringObj)) {
+        const ver = Number(verStr);
+        if (Number.isInteger(ver) && ver > 0 && secret) {
+          this.kekByVersion.set(ver, resolvePciVaultKek(secret));
+        }
+      }
+    }
+
+    const primaryKek = resolvePciVaultKek(initialKek);
+    if (!this.kekByVersion.has(resolvedVersion)) {
+      this.kekByVersion.set(resolvedVersion, primaryKek);
+    }
+    this.activeKeyVersion = resolvedVersion;
+  }
+
+  public registerKekVersion(keyVersion: number, kekSecret: string | Buffer): void {
+    if (!Number.isInteger(keyVersion) || keyVersion <= 0) {
+      throw new Error(`INVALID_KEY_VERSION: expected positive integer, received ${keyVersion}`);
+    }
+    this.kekByVersion.set(keyVersion, resolvePciVaultKek(kekSecret));
+    this.activeKeyVersion = keyVersion;
+  }
+
+  public wrapDek(
+    dekBuffer: Buffer,
+    keyVersion = this.activeKeyVersion,
+  ): { wrappedDekHex: string; keyVersion: number } {
+    const kek = this.kekByVersion.get(keyVersion);
+    if (!kek) {
+      throw new Error(`PCI_KMS_KEY_VERSION_NOT_FOUND: v${keyVersion}`);
+    }
+    const wrapIv = crypto.randomBytes(12);
+    const wrapCipher = crypto.createCipheriv('aes-256-gcm', kek, wrapIv);
+    const wrappedDek = Buffer.concat([wrapCipher.update(dekBuffer), wrapCipher.final()]);
+    const wrapTag = wrapCipher.getAuthTag();
+    return {
+      wrappedDekHex: `${wrapIv.toString('hex')}:${wrapTag.toString('hex')}:${wrappedDek.toString('hex')}`,
+      keyVersion,
+    };
+  }
+
+  public unwrapDek(wrappedDekHex: string, keyVersion = this.activeKeyVersion): Buffer {
+    const parts = wrappedDekHex.split(':');
+    if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+      throw new Error('INVALID_WRAPPED_DEK_ENVELOPE: expected iv:authTag:ciphertext');
+    }
+    const kek = this.kekByVersion.get(keyVersion) ?? this.kekByVersion.get(this.activeKeyVersion);
+    if (!kek) {
+      throw new Error(`PCI_KMS_KEY_VERSION_NOT_FOUND: v${keyVersion}`);
+    }
+    const [wrapIvHex, wrapTagHex, encHex] = parts;
+    const unwrapCipher = crypto.createDecipheriv(
+      'aes-256-gcm',
+      kek,
+      Buffer.from(wrapIvHex, 'hex'),
+    );
+    unwrapCipher.setAuthTag(Buffer.from(wrapTagHex, 'hex'));
+    return Buffer.concat([
+      unwrapCipher.update(Buffer.from(encHex, 'hex')),
+      unwrapCipher.final(),
+    ]);
+  }
+}
+
 export interface TokenizeCardInput {
   pan: string;
   expiryMonth: number;
   expiryYear: number;
   cvv?: string | undefined;
   isVirtualCreditCard: boolean;
+  tenantId?: string | undefined;
+  cardholderName?: string | undefined;
   channelCode?: string | undefined;
   channelReservationId?: string | undefined;
   vccActivationDate?: string | undefined;
@@ -119,14 +208,18 @@ export interface EncryptedPayloadEnvelope {
   ivHex: string;
   authTagHex: string;
   wrappedDekHex: string;
+  keyVersion?: number | undefined;
 }
 
 export interface VaultTokenRecord {
   token: string;
+  tenantId?: string | undefined;
   maskedPan: string;
+  last4?: string | undefined;
   cardBrand: string;
   expiryMonth: number;
   expiryYear: number;
+  cardholderName?: string | undefined;
   isVirtualCreditCard: boolean;
   channelCode?: string | undefined;
   channelReservationId?: string | undefined;
@@ -135,16 +228,21 @@ export interface VaultTokenRecord {
   vccMaxChargeableAmount?: Money | undefined;
   remainingChargeableAmount?: Money | undefined;
   envelope: EncryptedPayloadEnvelope;
+  keyVersion: number;
   createdAtUtc: string;
+  rotatedAtUtc?: string | undefined;
   cvvStripped: boolean;
 }
 
 interface SerializedVaultTokenRecord {
   token: string;
+  tenantId?: string | undefined;
   maskedPan: string;
+  last4?: string | undefined;
   cardBrand: string;
   expiryMonth: number;
   expiryYear: number;
+  cardholderName?: string | undefined;
   isVirtualCreditCard: boolean;
   channelCode?: string | undefined;
   channelReservationId?: string | undefined;
@@ -153,17 +251,22 @@ interface SerializedVaultTokenRecord {
   vccMaxChargeableAmount?: { amount: string; currency: string } | undefined;
   remainingChargeableAmount?: { amount: string; currency: string } | undefined;
   envelope: EncryptedPayloadEnvelope;
+  keyVersion?: number | undefined;
   createdAtUtc: string;
+  rotatedAtUtc?: string | undefined;
   cvvStripped: boolean;
 }
 
 function serializeVaultTokenRecord(r: VaultTokenRecord): SerializedVaultTokenRecord {
   return {
     token: r.token,
+    ...(r.tenantId ? { tenantId: r.tenantId } : {}),
     maskedPan: r.maskedPan,
+    ...(r.last4 ? { last4: r.last4 } : {}),
     cardBrand: r.cardBrand,
     expiryMonth: r.expiryMonth,
     expiryYear: r.expiryYear,
+    ...(r.cardholderName ? { cardholderName: r.cardholderName } : {}),
     isVirtualCreditCard: r.isVirtualCreditCard,
     ...(r.channelCode ? { channelCode: r.channelCode } : {}),
     ...(r.channelReservationId ? { channelReservationId: r.channelReservationId } : {}),
@@ -186,18 +289,24 @@ function serializeVaultTokenRecord(r: VaultTokenRecord): SerializedVaultTokenRec
         }
       : {}),
     envelope: r.envelope,
+    keyVersion: r.keyVersion,
     createdAtUtc: r.createdAtUtc,
+    ...(r.rotatedAtUtc ? { rotatedAtUtc: r.rotatedAtUtc } : {}),
     cvvStripped: r.cvvStripped,
   };
 }
 
 function deserializeVaultTokenRecord(s: SerializedVaultTokenRecord): VaultTokenRecord {
+  const kv = s.keyVersion ?? s.envelope.keyVersion ?? 1;
   return {
     token: s.token,
+    tenantId: s.tenantId,
     maskedPan: s.maskedPan,
+    last4: s.last4 ?? s.maskedPan.slice(-4),
     cardBrand: s.cardBrand,
     expiryMonth: s.expiryMonth,
     expiryYear: s.expiryYear,
+    cardholderName: s.cardholderName,
     isVirtualCreditCard: s.isVirtualCreditCard,
     channelCode: s.channelCode,
     channelReservationId: s.channelReservationId,
@@ -215,8 +324,10 @@ function deserializeVaultTokenRecord(s: SerializedVaultTokenRecord): VaultTokenR
           s.remainingChargeableAmount.currency as 'TRY' | 'EUR' | 'USD' | 'GBP',
         )
       : undefined,
-    envelope: s.envelope,
+    envelope: { ...s.envelope, keyVersion: kv },
+    keyVersion: kv,
     createdAtUtc: s.createdAtUtc,
+    rotatedAtUtc: s.rotatedAtUtc,
     cvvStripped: s.cvvStripped,
   };
 }
@@ -273,54 +384,177 @@ export class KmsSealedFilePciVaultStore {
   }
 }
 
+const PCI_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface PciVaultStoreRow {
+  token: string;
+  tenant_id: string;
+  encrypted_pan: string;
+  pan_iv_hex: string;
+  pan_auth_tag_hex: string;
+  dek_wrapped: string;
+  key_version: number;
+  last4: string;
+  masked_pan: string;
+  brand: string;
+  exp_month: number;
+  exp_year: number;
+  cardholder_name: string | null;
+  created_at: string;
+  rotated_at: string | null;
+  expires_at: string | null;
+}
+
+function rowToVaultTokenRecord(row: PciVaultStoreRow): VaultTokenRecord {
+  const keyVersion = Number(row.key_version ?? 1);
+  return {
+    token: row.token,
+    tenantId: row.tenant_id,
+    maskedPan: row.masked_pan,
+    last4: row.last4,
+    cardBrand: row.brand,
+    expiryMonth: Number(row.exp_month),
+    expiryYear: Number(row.exp_year),
+    cardholderName: row.cardholder_name ?? undefined,
+    isVirtualCreditCard: row.token.startsWith('tok_vcc_'),
+    vccExpirationDate: row.expires_at ? String(row.expires_at).slice(0, 10) : undefined,
+    envelope: {
+      encryptedPanHex: row.encrypted_pan,
+      ivHex: row.pan_iv_hex,
+      authTagHex: row.pan_auth_tag_hex,
+      wrappedDekHex: row.dek_wrapped,
+      keyVersion,
+    },
+    keyVersion,
+    createdAtUtc: row.created_at,
+    rotatedAtUtc: row.rotated_at ?? undefined,
+    cvvStripped: true,
+  };
+}
+
 export class PostgresPciVaultStore {
   private readonly pgDriver: PostgresPoolSqlDriver;
-  private schemaReady = false;
 
   constructor(pgDriver: PostgresPoolSqlDriver) {
     this.pgDriver = pgDriver;
   }
 
-  private async ensureSchemaAsync(): Promise<void> {
-    if (this.schemaReady) return;
-    await this.pgDriver.query(`CREATE SCHEMA IF NOT EXISTS panoptesh_pci`);
-    await this.pgDriver.query(`
-      CREATE TABLE IF NOT EXISTS panoptesh_pci.vault_tokens (
-        token TEXT PRIMARY KEY,
-        payload_json JSONB NOT NULL,
-        created_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    `);
-    this.schemaReady = true;
+  async loadAllAsync(tenantId?: string): Promise<VaultTokenRecord[]> {
+    if (tenantId && PCI_UUID_REGEX.test(tenantId)) {
+      return this.pgDriver.withTenantTransaction(tenantId, async (client) => {
+        const res = await client.query<PciVaultStoreRow>(
+          `SELECT token, tenant_id::text, encrypted_pan, pan_iv_hex, pan_auth_tag_hex,
+                  dek_wrapped, key_version::int, TRIM(last4) AS last4, masked_pan, brand,
+                  exp_month::int, exp_year::int, cardholder_name,
+                  created_at::text, rotated_at::text, expires_at::text
+             FROM public.pci_vault_token_store
+            WHERE tenant_id = $1::uuid
+            ORDER BY created_at ASC`,
+          [tenantId],
+        );
+        return res.rows.map(rowToVaultTokenRecord);
+      });
+    }
+    const res = await this.pgDriver.query<PciVaultStoreRow>(
+      `SELECT token, tenant_id::text, encrypted_pan, pan_iv_hex, pan_auth_tag_hex,
+              dek_wrapped, key_version::int, TRIM(last4) AS last4, masked_pan, brand,
+              exp_month::int, exp_year::int, cardholder_name,
+              created_at::text, rotated_at::text, expires_at::text
+         FROM public.pci_vault_token_store
+        ORDER BY created_at ASC`,
+    );
+    return res.rows.map(rowToVaultTokenRecord);
   }
 
-  async loadAllAsync(): Promise<VaultTokenRecord[]> {
-    await this.ensureSchemaAsync();
-    const res = await this.pgDriver.query<{ payload_json: SerializedVaultTokenRecord }>(
-      `SELECT payload_json FROM panoptesh_pci.vault_tokens ORDER BY created_at_utc ASC`,
+  async getTokenAsync(token: string, tenantId?: string): Promise<VaultTokenRecord | undefined> {
+    if (tenantId && PCI_UUID_REGEX.test(tenantId)) {
+      return this.pgDriver.withTenantTransaction(tenantId, async (client) => {
+        const res = await client.query<PciVaultStoreRow>(
+          `SELECT token, tenant_id::text, encrypted_pan, pan_iv_hex, pan_auth_tag_hex,
+                  dek_wrapped, key_version::int, TRIM(last4) AS last4, masked_pan, brand,
+                  exp_month::int, exp_year::int, cardholder_name,
+                  created_at::text, rotated_at::text, expires_at::text
+             FROM public.pci_vault_token_store
+            WHERE tenant_id = $1::uuid AND token = $2
+            LIMIT 1`,
+          [tenantId, token],
+        );
+        return res.rows[0] ? rowToVaultTokenRecord(res.rows[0]) : undefined;
+      });
+    }
+    const res = await this.pgDriver.query<PciVaultStoreRow>(
+      `SELECT token, tenant_id::text, encrypted_pan, pan_iv_hex, pan_auth_tag_hex,
+              dek_wrapped, key_version::int, TRIM(last4) AS last4, masked_pan, brand,
+              exp_month::int, exp_year::int, cardholder_name,
+              created_at::text, rotated_at::text, expires_at::text
+         FROM public.pci_vault_token_store
+        WHERE token = $1
+        LIMIT 1`,
+      [token],
     );
-    return res.rows.map((r: { payload_json: SerializedVaultTokenRecord }) =>
-      deserializeVaultTokenRecord(r.payload_json),
-    );
+    return res.rows[0] ? rowToVaultTokenRecord(res.rows[0]) : undefined;
   }
 
   async upsertTokenAsync(record: VaultTokenRecord): Promise<void> {
-    const serialized = serializeVaultTokenRecord(record);
-    await this.ensureSchemaAsync();
-    await this.pgDriver.query(
-      `INSERT INTO panoptesh_pci.vault_tokens (token, payload_json, created_at_utc, updated_at_utc)
-       VALUES ($1, $2::jsonb, $3::timestamptz, NOW())
-       ON CONFLICT (token) DO UPDATE SET
-         payload_json = EXCLUDED.payload_json,
-         updated_at_utc = NOW()`,
-      [record.token, JSON.stringify(serialized), record.createdAtUtc],
-    );
+    if (!record.tenantId || !PCI_UUID_REGEX.test(record.tenantId)) {
+      throw new Error(
+        `PCI_VAULT_TENANT_REQUIRED: valid UUID tenantId is required to persist token ${record.token} into public.pci_vault_token_store.`,
+      );
+    }
+    const last4 = (record.last4 ?? record.maskedPan.slice(-4)).slice(-4);
+    const expiresAt = record.vccExpirationDate
+      ? `${record.vccExpirationDate.slice(0, 10)}T23:59:59.000Z`
+      : null;
+
+    await this.pgDriver.withTenantTransaction(record.tenantId, async (client) => {
+      await client.query(
+        `INSERT INTO public.pci_vault_token_store (
+           token, tenant_id, encrypted_pan, pan_iv_hex, pan_auth_tag_hex,
+           dek_wrapped, key_version, last4, masked_pan, brand,
+           exp_month, exp_year, cardholder_name, created_at, rotated_at, expires_at
+         ) VALUES (
+           $1, $2::uuid, $3, $4, $5,
+           $6, $7::int, $8, $9, $10,
+           $11::smallint, $12::smallint, $13, $14::timestamptz, $15::timestamptz, $16::timestamptz
+         )
+         ON CONFLICT (token) DO UPDATE SET
+           dek_wrapped = EXCLUDED.dek_wrapped,
+           key_version = EXCLUDED.key_version,
+           rotated_at = EXCLUDED.rotated_at,
+           expires_at = COALESCE(EXCLUDED.expires_at, public.pci_vault_token_store.expires_at)`,
+        [
+          record.token,
+          record.tenantId,
+          record.envelope.encryptedPanHex,
+          record.envelope.ivHex,
+          record.envelope.authTagHex,
+          record.envelope.wrappedDekHex,
+          record.keyVersion,
+          last4,
+          record.maskedPan,
+          record.cardBrand,
+          record.expiryMonth,
+          record.expiryYear,
+          record.cardholderName ?? null,
+          record.createdAtUtc,
+          record.rotatedAtUtc ?? null,
+          expiresAt,
+        ],
+      );
+    });
   }
 
-  async deleteTokenAsync(token: string): Promise<void> {
-    await this.ensureSchemaAsync();
-    await this.pgDriver.query(`DELETE FROM panoptesh_pci.vault_tokens WHERE token = $1`, [token]);
+  async deleteTokenAsync(token: string, tenantId?: string): Promise<void> {
+    if (tenantId && PCI_UUID_REGEX.test(tenantId)) {
+      await this.pgDriver.withTenantTransaction(tenantId, async (client) => {
+        await client.query(
+          `DELETE FROM public.pci_vault_token_store WHERE tenant_id = $1::uuid AND token = $2`,
+          [tenantId, token],
+        );
+      });
+      return;
+    }
+    await this.pgDriver.query(`DELETE FROM public.pci_vault_token_store WHERE token = $1`, [token]);
   }
 }
 
@@ -435,8 +669,12 @@ export class VposAcquirerGatewayClient {
 
 export interface PciVaultConstructorOptions {
   readonly kekSecret?: string | Buffer | undefined;
+  readonly keyVersion?: number | undefined;
+  readonly kmsProvider?: PciKmsProvider | undefined;
+  readonly defaultTenantId?: string | undefined;
   readonly pgDriver?: PostgresPoolSqlDriver | undefined;
   readonly pgConnectionString?: string | undefined;
+  readonly disablePgStore?: boolean | undefined;
   readonly sealedStorePath?: string | undefined;
   readonly disableDiskStore?: boolean | undefined;
   readonly vposConfig?: VposAcquirerGatewayConfig | undefined;
@@ -469,10 +707,13 @@ function resolvePciVaultKek(explicitKek?: string | Buffer | undefined): Buffer {
 }
 
 export class PciTokenizationVault {
+  private readonly kmsProvider: PciKmsProvider;
   private readonly masterKek: Buffer;
+  private readonly defaultTenantId: string | undefined;
   private readonly tokens: Map<string, VaultTokenRecord> = new Map();
   private readonly sealedFileStore: KmsSealedFilePciVaultStore | undefined;
   private readonly pgStore: PostgresPciVaultStore | undefined;
+  private readonly ownedPgDriver: PostgresPoolSqlDriver | undefined;
   private readonly vposClient: VposAcquirerGatewayClient;
 
   constructor(secretOrOptions?: string | Buffer | PciVaultConstructorOptions | undefined) {
@@ -483,7 +724,13 @@ export class PciTokenizationVault {
         ? (secretOrOptions as PciVaultConstructorOptions)
         : { kekSecret: secretOrOptions as string | Buffer | undefined };
 
+    this.kmsProvider =
+      opts.kmsProvider ?? new EnvPciKmsProvider(opts.kekSecret, opts.keyVersion);
     this.masterKek = resolvePciVaultKek(opts.kekSecret);
+    this.defaultTenantId =
+      opts.defaultTenantId?.trim() ||
+      process.env['PANOPTES_DEFAULT_TENANT_UUID']?.trim() ||
+      undefined;
     this.vposClient = new VposAcquirerGatewayClient(opts.vposConfig);
 
     if (opts.sealedStorePath) {
@@ -501,20 +748,39 @@ export class PciTokenizationVault {
       }
     }
 
-    const connStr =
-      opts.pgConnectionString ?? process.env['PANOPTESH_PCI_DATABASE_URL']?.trim();
-    if (opts.pgDriver) {
-      this.pgStore = new PostgresPciVaultStore(opts.pgDriver);
-    } else if (connStr) {
-      this.pgStore = new PostgresPciVaultStore(new PostgresPoolSqlDriver({ connectionString: connStr }));
+    if (!opts.disablePgStore) {
+      const connStr =
+        opts.pgConnectionString ??
+        process.env['PANOPTESH_PCI_DATABASE_URL']?.trim() ??
+        process.env['DATABASE_URL']?.trim();
+      if (opts.pgDriver) {
+        this.pgStore = new PostgresPciVaultStore(opts.pgDriver);
+      } else if (connStr) {
+        this.ownedPgDriver = new PostgresPoolSqlDriver({ connectionString: connStr });
+        this.pgStore = new PostgresPciVaultStore(this.ownedPgDriver);
+      }
     }
   }
 
-  async hydrateFromStoreAsync(): Promise<number> {
+  async closeAsync(): Promise<void> {
+    if (this.ownedPgDriver) {
+      await this.ownedPgDriver.close();
+    }
+  }
+
+  getActiveKeyVersion(): number {
+    return this.kmsProvider.activeKeyVersion;
+  }
+
+  async hydrateFromStoreAsync(tenantId = this.defaultTenantId): Promise<number> {
     if (this.pgStore) {
-      const pgRecords = await this.pgStore.loadAllAsync();
-      for (const rec of pgRecords) {
-        this.tokens.set(rec.token, rec);
+      try {
+        const pgRecords = await this.pgStore.loadAllAsync(tenantId);
+        for (const rec of pgRecords) {
+          this.tokens.set(rec.token, rec);
+        }
+      } catch {
+        // Under strict app_user RLS without tenant context on startup, lazy getTokenAsync handles per-request loading.
       }
     }
     if (this.sealedFileStore) {
@@ -538,8 +804,9 @@ export class PciTokenizationVault {
   }
 
   async tokenizeCardAsync(input: TokenizeCardInput): Promise<VaultTokenRecord> {
-    const record = this.tokenizeCard(input);
-    if (this.pgStore) {
+    const effectiveTenantId = input.tenantId?.trim() || this.defaultTenantId;
+    const record = this.tokenizeCard({ ...input, tenantId: effectiveTenantId });
+    if (this.pgStore && effectiveTenantId && PCI_UUID_REGEX.test(effectiveTenantId)) {
       await this.pgStore.upsertTokenAsync(record);
     }
     return record;
@@ -553,7 +820,8 @@ export class PciTokenizationVault {
 
     const prefix = input.isVirtualCreditCard ? 'tok_vcc_' : 'tok_pan_';
     const token = `${prefix}${crypto.randomBytes(16).toString('hex')}`;
-    const maskedPan = `${cleanPan.slice(0, 6)}******${cleanPan.slice(-4)}`;
+    const last4 = cleanPan.slice(-4);
+    const maskedPan = `${cleanPan.slice(0, 6)}******${last4}`;
     const cardBrand = detectCardBrand(cleanPan);
 
     const dek = crypto.randomBytes(32);
@@ -564,28 +832,26 @@ export class PciTokenizationVault {
     encryptedPan += cipher.final('hex');
     const authTag = cipher.getAuthTag().toString('hex');
 
-    const wrapIv = crypto.randomBytes(12);
-    const wrapCipher = crypto.createCipheriv('aes-256-gcm', this.masterKek, wrapIv);
-    let wrappedDek = wrapCipher.update(dek).toString('hex');
-    wrappedDek += wrapCipher.final('hex');
-    const wrapTag = wrapCipher.getAuthTag().toString('hex');
-    const wrappedPayload = `${wrapIv.toString('hex')}:${wrapTag}:${wrappedDek}`;
-
+    const { wrappedDekHex, keyVersion } = this.kmsProvider.wrapDek(dek);
     dek.fill(0);
 
     const envelope: EncryptedPayloadEnvelope = {
       encryptedPanHex: encryptedPan,
       ivHex: iv.toString('hex'),
       authTagHex: authTag,
-      wrappedDekHex: wrappedPayload,
+      wrappedDekHex,
+      keyVersion,
     };
 
     const record: VaultTokenRecord = {
       token,
+      tenantId: input.tenantId?.trim() || this.defaultTenantId,
       maskedPan,
+      last4,
       cardBrand,
       expiryMonth: input.expiryMonth,
       expiryYear: input.expiryYear,
+      cardholderName: input.cardholderName,
       isVirtualCreditCard: input.isVirtualCreditCard,
       channelCode: input.channelCode,
       channelReservationId: input.channelReservationId,
@@ -594,6 +860,7 @@ export class PciTokenizationVault {
       vccMaxChargeableAmount: input.vccMaxChargeableAmount,
       remainingChargeableAmount: input.vccMaxChargeableAmount,
       envelope,
+      keyVersion,
       createdAtUtc: new Date().toISOString(),
       cvvStripped: true,
     };
@@ -611,37 +878,97 @@ export class PciTokenizationVault {
     return Array.from(this.tokens.keys());
   }
 
+  decryptPanWithRecord(record: VaultTokenRecord): string {
+    const keyVersion = record.keyVersion ?? record.envelope.keyVersion ?? 1;
+    const dek = this.kmsProvider.unwrapDek(record.envelope.wrappedDekHex, keyVersion);
+    try {
+      const decipher = crypto.createDecipheriv(
+        'aes-256-gcm',
+        dek,
+        Buffer.from(record.envelope.ivHex, 'hex'),
+      );
+      decipher.setAuthTag(Buffer.from(record.envelope.authTagHex, 'hex'));
+      let decrypted = decipher.update(record.envelope.encryptedPanHex, 'hex', 'utf-8');
+      decrypted += decipher.final('utf-8');
+      return decrypted;
+    } finally {
+      dek.fill(0);
+    }
+  }
+
   decryptPan(token: string): string {
     const record = this.tokens.get(token);
     if (!record) throw new Error(`Token ${token} not found in vault`);
+    return this.decryptPanWithRecord(record);
+  }
 
-    const parts = record.envelope.wrappedDekHex.split(':');
-    if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
-      throw new Error(
-        `Invalid wrapped DEK envelope format for token ${token}: expected iv:authTag:ciphertext`,
-      );
+  async resolveTokenRecordAsync(token: string, tenantId?: string): Promise<VaultTokenRecord | undefined> {
+    const cached = this.tokens.get(token);
+    if (cached && (!tenantId || !cached.tenantId || cached.tenantId === tenantId)) {
+      return cached;
     }
-    const [wrapIvHex, wrapTagHex, wrappedDekHex] = parts;
-    const wrapIv = Buffer.from(wrapIvHex, 'hex');
-    const wrapTag = Buffer.from(wrapTagHex, 'hex');
-    const unwrapCipher = crypto.createDecipheriv('aes-256-gcm', this.masterKek, wrapIv);
-    unwrapCipher.setAuthTag(wrapTag);
-    const dek = Buffer.concat([
-      unwrapCipher.update(Buffer.from(wrappedDekHex, 'hex')),
-      unwrapCipher.final(),
-    ]);
+    if (this.pgStore) {
+      const loaded = await this.pgStore.getTokenAsync(token, tenantId);
+      if (loaded) {
+        this.tokens.set(loaded.token, loaded);
+        return loaded;
+      }
+    }
+    return undefined;
+  }
 
-    const decipher = crypto.createDecipheriv(
-      'aes-256-gcm',
-      dek,
-      Buffer.from(record.envelope.ivHex, 'hex'),
-    );
-    decipher.setAuthTag(Buffer.from(record.envelope.authTagHex, 'hex'));
-    let decrypted = decipher.update(record.envelope.encryptedPanHex, 'hex', 'utf-8');
-    decrypted += decipher.final('utf-8');
+  async rotateKekAsync(params: {
+    newKekSecret: string | Buffer;
+    newKeyVersion: number;
+    tenantId?: string | undefined;
+  }): Promise<{ rotatedCount: number; activeKeyVersion: number }> {
+    const targetTenantId = params.tenantId?.trim() || this.defaultTenantId;
+    if (this.pgStore && targetTenantId) {
+      await this.hydrateFromStoreAsync(targetTenantId);
+    }
+    this.kmsProvider.registerKekVersion(params.newKeyVersion, params.newKekSecret);
+    let rotatedCount = 0;
+    const rotatedAtUtc = new Date().toISOString();
 
-    dek.fill(0);
-    return decrypted;
+    for (const [token, record] of this.tokens.entries()) {
+      if (targetTenantId && record.tenantId && record.tenantId !== targetTenantId) {
+        continue;
+      }
+      const oldVer = record.keyVersion ?? record.envelope.keyVersion ?? 1;
+      if (oldVer === params.newKeyVersion) {
+        continue;
+      }
+      const dek = this.kmsProvider.unwrapDek(record.envelope.wrappedDekHex, oldVer);
+      let wrapped: { wrappedDekHex: string; keyVersion: number };
+      try {
+        wrapped = this.kmsProvider.wrapDek(dek, params.newKeyVersion);
+      } finally {
+        dek.fill(0);
+      }
+      const updatedRecord: VaultTokenRecord = {
+        ...record,
+        keyVersion: wrapped.keyVersion,
+        rotatedAtUtc,
+        envelope: {
+          ...record.envelope,
+          wrappedDekHex: wrapped.wrappedDekHex,
+          keyVersion: wrapped.keyVersion,
+        },
+      };
+      this.tokens.set(token, updatedRecord);
+      if (this.pgStore && updatedRecord.tenantId && PCI_UUID_REGEX.test(updatedRecord.tenantId)) {
+        await this.pgStore.upsertTokenAsync(updatedRecord);
+      }
+      rotatedCount += 1;
+    }
+
+    if (rotatedCount > 0) {
+      this.flushDiskStoreSync();
+    }
+    return {
+      rotatedCount,
+      activeKeyVersion: this.kmsProvider.activeKeyVersion,
+    };
   }
 
   /**
@@ -650,6 +977,7 @@ export class PciTokenizationVault {
    */
   async authorizeAndChargeInVault(params: {
     token: string;
+    tenantId?: string | undefined;
     amount?: Money | undefined;
     currentDateIso?: string | undefined;
     merchantTransactionRef?: string | undefined;
@@ -660,12 +988,13 @@ export class PciTokenizationVault {
     cardBrand: string;
     expiryMonth: number;
     expiryYear: number;
+    keyVersion: number;
     isVirtualCreditCard: boolean;
     vposAuthCode: string;
     rrn?: string | undefined;
     vccChargeResult?: VccChargeResult | undefined;
   }> {
-    const record = this.tokens.get(params.token);
+    const record = await this.resolveTokenRecordAsync(params.token, params.tenantId);
     if (!record) {
       throw new Error(`Token ${params.token} not found in vault`);
     }
@@ -680,7 +1009,7 @@ export class PciTokenizationVault {
       });
     }
 
-    const panBuf = Buffer.from(this.decryptPan(params.token), 'utf8');
+    const panBuf = Buffer.from(this.decryptPanWithRecord(record), 'utf8');
     let vposResult: { authCode: string; rrn?: string | undefined };
     try {
       vposResult = await this.vposClient.authorizeChargeWithPanBuffer({
@@ -705,7 +1034,7 @@ export class PciTokenizationVault {
     }
 
     this.flushDiskStoreSync();
-    if (this.pgStore) {
+    if (this.pgStore && record.tenantId && PCI_UUID_REGEX.test(record.tenantId)) {
       await this.pgStore.upsertTokenAsync(record);
     }
 
@@ -716,6 +1045,7 @@ export class PciTokenizationVault {
       cardBrand: record.cardBrand,
       expiryMonth: record.expiryMonth,
       expiryYear: record.expiryYear,
+      keyVersion: record.keyVersion,
       isVirtualCreditCard: record.isVirtualCreditCard,
       vposAuthCode: vposResult.authCode,
       ...(vposResult.rrn ? { rrn: vposResult.rrn } : {}),
@@ -770,10 +1100,11 @@ export class PciTokenizationVault {
   async purgeExpiredTokensAsync(
     referenceDateIso: string,
   ): Promise<{ purgedCount: number; purgedTokens: string[] }> {
+    const snapshotRecords = new Map(this.tokens);
     const out = this.purgeExpiredTokens(referenceDateIso);
     if (this.pgStore && out.purgedTokens.length > 0) {
       for (const tok of out.purgedTokens) {
-        await this.pgStore.deleteTokenAsync(tok);
+        await this.pgStore.deleteTokenAsync(tok, snapshotRecords.get(tok)?.tenantId);
       }
     }
     return out;
@@ -953,9 +1284,13 @@ export interface PciTokenizationVaultDaemonOptions {
   port?: number | undefined;
   host?: string | undefined;
   masterKek?: string | Buffer | undefined;
+  keyVersion?: number | undefined;
+  kmsProvider?: PciKmsProvider | undefined;
+  defaultTenantId?: string | undefined;
   serviceAuthToken?: string | undefined;
   pgDriver?: PostgresPoolSqlDriver | undefined;
   pgConnectionString?: string | undefined;
+  disablePgStore?: boolean | undefined;
   sealedStorePath?: string | undefined;
   disableDiskStore?: boolean | undefined;
   vposConfig?: VposAcquirerGatewayConfig | undefined;
@@ -997,6 +1332,45 @@ export function isPciServiceTokenAuthorized(
   const b = Buffer.from(expectedToken, 'utf8');
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
+}
+
+export function verifyPciHostedTokenizationGrant(
+  req: http.IncomingMessage,
+  serviceToken: string,
+): { valid: boolean; tenantId?: string; subjectId?: string } {
+  if (!serviceToken) return { valid: false };
+  const grantHeader = req.headers['x-pci-hosted-grant'];
+  const rawGrant = typeof grantHeader === 'string' ? grantHeader.trim() : '';
+  const dotIdx = rawGrant.indexOf('.');
+  if (dotIdx <= 0) return { valid: false };
+  const payloadB64 = rawGrant.slice(0, dotIdx);
+  const sigHex = rawGrant.slice(dotIdx + 1);
+  if (!/^[0-9a-f]{64}$/i.test(sigHex)) return { valid: false };
+  const grantKey = crypto
+    .createHmac('sha256', serviceToken)
+    .update('PANOPTESH_PCI_HOSTED_GRANT_V1')
+    .digest();
+  const expectedHex = crypto.createHmac('sha256', grantKey).update(payloadB64).digest('hex');
+  const a = Buffer.from(sigHex, 'hex');
+  const b = Buffer.from(expectedHex, 'hex');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return { valid: false };
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
+      tenantId?: string;
+      subjectId?: string;
+      exp?: number;
+    };
+    if (!parsed.exp || Date.now() > parsed.exp || !parsed.tenantId) {
+      return { valid: false };
+    }
+    return {
+      valid: true,
+      tenantId: parsed.tenantId,
+      ...(parsed.subjectId !== undefined ? { subjectId: parsed.subjectId } : {}),
+    };
+  } catch {
+    return { valid: false };
+  }
 }
 
 function formatVccChargeResult(vccChargeResult: VccChargeResult) {
@@ -1043,8 +1417,12 @@ export async function startPciTokenizationVaultDaemon(
 
   const vault = new PciTokenizationVault({
     kekSecret: normalizedOptions.masterKek,
+    keyVersion: normalizedOptions.keyVersion,
+    kmsProvider: normalizedOptions.kmsProvider,
+    defaultTenantId: normalizedOptions.defaultTenantId,
     pgDriver: normalizedOptions.pgDriver,
     pgConnectionString: normalizedOptions.pgConnectionString,
+    disablePgStore: normalizedOptions.disablePgStore,
     sealedStorePath: normalizedOptions.sealedStorePath,
     disableDiskStore: normalizedOptions.disableDiskStore,
     vposConfig: normalizedOptions.vposConfig,
@@ -1066,6 +1444,71 @@ export async function startPciTokenizationVaultDaemon(
             service: 'pci-tokenization-vault',
             envelopeEncryption: 'AES-256-GCM+AES-256-GCM-KEK',
             requireServiceAuth: true,
+          }),
+        );
+        return;
+      }
+
+      const reqOrigin = typeof req.headers['origin'] === 'string' ? req.headers['origin'].trim() : '';
+      const allowedOrigins = (process.env['PANOPTES_ALLOWED_PCI_ORIGINS'] ?? '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (reqOrigin && allowedOrigins.includes(reqOrigin)) {
+        res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'content-type, x-pci-hosted-grant');
+      }
+      if (method === 'OPTIONS' && urlPath === '/api/pci/hosted-tokenize') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/pci/hosted-tokenize') {
+        const grantCheck = verifyPciHostedTokenizationGrant(req, serviceAuthToken);
+        if (!grantCheck.valid || !grantCheck.tenantId) {
+          res.writeHead(401);
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'UNAUTHORIZED_HOSTED_TOKENIZATION_GRANT',
+              message: 'Valid HMAC-signed x-pci-hosted-grant is required for hosted tokenization.',
+            }),
+          );
+          return;
+        }
+        const body = await readVaultJsonBody(req);
+        const pan = typeof body.pan === 'string' ? body.pan : '';
+        const expiryMonth = typeof body.expiryMonth === 'number' ? body.expiryMonth : 12;
+        const expiryYear = typeof body.expiryYear === 'number' ? body.expiryYear : 2028;
+        const cvv = typeof body.cvv === 'string' ? body.cvv : undefined;
+        const cardholderName =
+          typeof body.cardholderName === 'string' ? body.cardholderName.trim() : undefined;
+        const record = await vault.tokenizeCardAsync({
+          pan,
+          expiryMonth,
+          expiryYear,
+          cvv,
+          isVirtualCreditCard: false,
+          tenantId: grantCheck.tenantId,
+          cardholderName,
+        });
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            ok: true,
+            success: true,
+            token: record.token,
+            tenantId: record.tenantId,
+            maskedPan: record.maskedPan,
+            last4: record.last4,
+            cardBrand: record.cardBrand,
+            expiryMonth: record.expiryMonth,
+            expiryYear: record.expiryYear,
+            keyVersion: record.keyVersion,
+            cvvStripped: record.cvvStripped,
           }),
         );
         return;
@@ -1093,6 +1536,9 @@ export async function startPciTokenizationVaultDaemon(
         const expiryYear = typeof body.expiryYear === 'number' ? body.expiryYear : 2028;
         const cvv = typeof body.cvv === 'string' ? body.cvv : undefined;
         const isVirtualCreditCard = Boolean(body.isVirtualCreditCard);
+        const tenantId = typeof body.tenantId === 'string' ? body.tenantId.trim() : undefined;
+        const cardholderName =
+          typeof body.cardholderName === 'string' ? body.cardholderName.trim() : undefined;
         const channelCode = typeof body.channelCode === 'string' ? body.channelCode : undefined;
         const channelReservationId =
           typeof body.channelReservationId === 'string' ? body.channelReservationId : undefined;
@@ -1116,6 +1562,8 @@ export async function startPciTokenizationVaultDaemon(
           expiryYear,
           cvv,
           isVirtualCreditCard,
+          tenantId,
+          cardholderName,
           channelCode,
           channelReservationId,
           vccActivationDate,
@@ -1128,16 +1576,35 @@ export async function startPciTokenizationVaultDaemon(
           JSON.stringify({
             success: true,
             token: record.token,
+            ...(record.tenantId ? { tenantId: record.tenantId } : {}),
             maskedPan: record.maskedPan,
+            last4: record.last4,
             cardBrand: record.cardBrand,
             expiryMonth: record.expiryMonth,
             expiryYear: record.expiryYear,
+            keyVersion: record.keyVersion,
             isVirtualCreditCard: record.isVirtualCreditCard,
             cvvStripped: record.cvvStripped,
             envelope: record.envelope,
             createdAtUtc: record.createdAtUtc,
           }),
         );
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/pci/rotate-kek') {
+        const body = await readVaultJsonBody(req);
+        const newKekSecret =
+          typeof body.newKekSecret === 'string' ? body.newKekSecret : '';
+        const newKeyVersion = Number(body.newKeyVersion ?? vault.getActiveKeyVersion() + 1);
+        const tenantId = typeof body.tenantId === 'string' ? body.tenantId.trim() : undefined;
+        const rotated = await vault.rotateKekAsync({
+          newKekSecret,
+          newKeyVersion,
+          tenantId,
+        });
+        res.writeHead(200);
+        res.end(JSON.stringify({ ok: true, success: true, ...rotated }));
         return;
       }
 
@@ -1149,6 +1616,7 @@ export async function startPciTokenizationVaultDaemon(
         }
         const body = await readVaultJsonBody(req);
         const token = typeof body.token === 'string' ? body.token : '';
+        const tenantId = typeof body.tenantId === 'string' ? body.tenantId.trim() : undefined;
         const currentDateIso =
           typeof body.currentDateIso === 'string' ? body.currentDateIso : undefined;
         const merchantTransactionRef =
@@ -1165,6 +1633,7 @@ export async function startPciTokenizationVaultDaemon(
 
         const chargeOut = await vault.authorizeAndChargeInVault({
           token,
+          tenantId,
           amount,
           currentDateIso,
           merchantTransactionRef,
@@ -1179,6 +1648,7 @@ export async function startPciTokenizationVaultDaemon(
             cardBrand: chargeOut.cardBrand,
             expiryMonth: chargeOut.expiryMonth,
             expiryYear: chargeOut.expiryYear,
+            keyVersion: chargeOut.keyVersion,
             isVirtualCreditCard: chargeOut.isVirtualCreditCard,
             vposAuthCode: chargeOut.vposAuthCode,
             ...(chargeOut.rrn ? { rrn: chargeOut.rrn } : {}),
@@ -1329,6 +1799,7 @@ export async function startPciTokenizationVaultDaemon(
     vault,
     stop: async () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      await vault.closeAsync();
     },
   };
 }

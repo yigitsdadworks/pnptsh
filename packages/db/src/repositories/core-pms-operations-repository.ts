@@ -702,6 +702,7 @@ export class CorePmsOperationsRepository {
     }[];
     readonly aidatAccruals: readonly {
       readonly aidat_id: string;
+      readonly ts_contract_id: string;
       readonly due_date: string;
       readonly principal_amount_try: string;
       readonly paid_principal_try: string;
@@ -709,6 +710,7 @@ export class CorePmsOperationsRepository {
     }[];
     readonly rentalPayouts: readonly {
       readonly payout_id: string;
+      readonly ts_contract_id: string;
       readonly fiscal_year: number;
       readonly gross_room_revenue_try: string;
       readonly operator_mgmt_share_try: string;
@@ -786,12 +788,13 @@ export class CorePmsOperationsRepository {
         scopedOwnerProfileId
           ? client.query<{
               aidat_id: string;
+              ts_contract_id: string;
               due_date: string;
               principal_amount_try: string;
               paid_principal_try: string;
               simple_delay_comp_try: string;
             }>(
-              `SELECT a.aidat_id::text, a.due_date::text, a.principal_amount_try::text,
+              `SELECT a.aidat_id::text, a.ts_contract_id::text, a.due_date::text, a.principal_amount_try::text,
                       a.paid_principal_try::text, a.simple_delay_comp_try::text
                FROM public.hoa_aidat_installment_accrual a
                INNER JOIN public.timeshare_deed_contract d
@@ -805,6 +808,7 @@ export class CorePmsOperationsRepository {
         scopedOwnerProfileId
           ? client.query<{
               payout_id: string;
+              ts_contract_id: string;
               fiscal_year: number;
               gross_room_revenue_try: string;
               operator_mgmt_share_try: string;
@@ -812,7 +816,7 @@ export class CorePmsOperationsRepository {
               net_bank_payout_try: string;
               mahsup_settlement_status: string | null;
             }>(
-              `SELECT p.payout_id::text, p.fiscal_year, p.gross_room_revenue_try::text,
+              `SELECT p.payout_id::text, p.ts_contract_id::text, p.fiscal_year, p.gross_room_revenue_try::text,
                       p.operator_mgmt_share_try::text, p.gvk_stopaj_amount_try::text,
                       p.net_bank_payout_try::text, p.mahsup_settlement_status
                FROM public.rental_pool_consignment_payout p

@@ -521,6 +521,46 @@ export function getHospitalityInteractiveClientScript(
     });
   }
 
+  function tokenizeCardForSuperApp(pan, expMonth, expYear, cvv) {
+    var payload = {
+      pan: pan,
+      expiryMonth: expMonth,
+      expiryYear: expYear,
+      cvv: cvv
+    };
+    var saRoot = document.querySelector('[data-testid="guest-owner-superapp-root"]');
+    var hostedVaultUrl = saRoot && saRoot.getAttribute('data-pci-vault-public-url')
+      ? String(saRoot.getAttribute('data-pci-vault-public-url')).trim()
+      : '';
+    if (!hostedVaultUrl) {
+      return postJson('/api/superapp/payments/tokenize', payload);
+    }
+    return postJson('/api/superapp/payments/hosted-session', {}).then(function(sessRes) {
+      var sData = (sessRes && sessRes.data) || {};
+      if (!sessRes || !sessRes.ok || !sData.hostedTokenizeUrl || !sData.hostedGrant) {
+        return {
+          ok: false,
+          status: (sessRes && sessRes.status) || 503,
+          data: sData
+        };
+      }
+      return fetch(sData.hostedTokenizeUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-pci-hosted-grant': sData.hostedGrant
+        },
+        body: JSON.stringify(payload)
+      }).then(function(res) {
+        return res.json().catch(function() { return {}; }).then(function(data) {
+          return { ok: res.ok, status: res.status, data: data };
+        });
+      }).catch(function(err) {
+        return { ok: false, status: 0, data: { message: err ? err.message : 'Hosted PCI Vault network error' } };
+      });
+    });
+  }
+
   function detectActiveScreenCode() {
     var codeBadge = document.querySelector('[data-testid="screen-code"]');
     if (codeBadge && codeBadge.textContent && codeBadge.textContent.trim()) {
@@ -3976,12 +4016,12 @@ export function getHospitalityInteractiveClientScript(
         var expMonth = parseInt(expParts[0] || '12', 10) || 12;
         var expYearRaw = parseInt(expParts[1] || '2028', 10) || 2028;
         var expYear = expYearRaw < 100 ? 2000 + expYearRaw : expYearRaw;
-        postJson('/api/superapp/payments/tokenize', {
-          pan: rawPan,
-          expiryMonth: expMonth,
-          expiryYear: expYear,
-          cvv: (cvvEl && cvvEl.value) ? String(cvvEl.value).trim() : undefined
-        }).then(function(tokRes) {
+        tokenizeCardForSuperApp(
+          rawPan,
+          expMonth,
+          expYear,
+          (cvvEl && cvvEl.value) ? String(cvvEl.value).trim() : undefined
+        ).then(function(tokRes) {
           var tData = (tokRes && tokRes.data) || {};
           if (!tokRes || !tokRes.ok || !tData.token) {
             toast('Card Tokenization Failed', (tData && (tData.message || tData.error)) || 'Unable to tokenize card in PCI Vault.', 'error');
@@ -4199,12 +4239,12 @@ export function getHospitalityInteractiveClientScript(
         var aidatExpMonth = parseInt(aidatExpParts[0] || '12', 10) || 12;
         var aidatExpYearRaw = parseInt(aidatExpParts[1] || '2028', 10) || 2028;
         var aidatExpYear = aidatExpYearRaw < 100 ? 2000 + aidatExpYearRaw : aidatExpYearRaw;
-        postJson('/api/superapp/payments/tokenize', {
-          pan: aidatRawPan,
-          expiryMonth: aidatExpMonth,
-          expiryYear: aidatExpYear,
-          cvv: (aidatCvvInput && aidatCvvInput.value) ? String(aidatCvvInput.value).trim() : undefined
-        }).then(function(tokRes) {
+        tokenizeCardForSuperApp(
+          aidatRawPan,
+          aidatExpMonth,
+          aidatExpYear,
+          (aidatCvvInput && aidatCvvInput.value) ? String(aidatCvvInput.value).trim() : undefined
+        ).then(function(tokRes) {
           var tData = (tokRes && tokRes.data) || {};
           if (!tokRes || !tokRes.ok || !tData.token) {
             toast('Card Tokenization Failed', (tData && (tData.message || tData.error)) || 'Unable to tokenize card in PCI Vault.', 'error');
@@ -4218,6 +4258,48 @@ export function getHospitalityInteractiveClientScript(
       } else {
         submitAidatPayment('', rawAidatMethod === 'EFT_IBAN' ? 'EFT_IBAN' : 'CARD_3DS');
       }
+      return;
+    }
+
+    // 6c. SuperApp In-Room Dining Order (:4103 -> POST /api/superapp/in-room-order)
+    var inroomBtn = target.closest('[data-testid="inroom-order-submit-btn"], [data-action="superapp-inroom-order"]');
+    if (inroomBtn) {
+      ev.preventDefault();
+      var irds = inroomBtn.dataset || {};
+      var inroomForm = inroomBtn.closest('form') || document.querySelector('[data-testid="inroom-order-form"]');
+      var pluEl = inroomForm ? inroomForm.querySelector('[name="pluId"], #inroom-plu-select') : document.querySelector('#inroom-plu-select');
+      var qtyEl = inroomForm ? inroomForm.querySelector('[name="quantity"], #inroom-qty-input') : document.querySelector('#inroom-qty-input');
+      var notesEl = inroomForm ? inroomForm.querySelector('[name="notes"], #inroom-allergy-notes') : document.querySelector('#inroom-allergy-notes');
+      var pluId = pluEl && pluEl.value ? String(pluEl.value).trim() : '';
+      var qtyVal = qtyEl && qtyEl.value ? parseInt(qtyEl.value, 10) : 1;
+      if (!pluId) {
+        toast('Menu Item Required', 'Please select an active in-room dining item.', 'error');
+        return;
+      }
+      postJson('/api/superapp/in-room-order', {
+        reservationId: irds.reservationId || '',
+        pluId: pluId,
+        quantity: isNaN(qtyVal) || qtyVal < 1 ? 1 : qtyVal,
+        notes: notesEl && notesEl.value ? String(notesEl.value).trim() : undefined
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          toast('In-Room Order Rejected', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
+          return;
+        }
+        var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');
+        if (balanceBadge && rData.updatedFolioBalanceTry) {
+          balanceBadge.textContent = 'Balance: ' + rData.updatedFolioBalanceTry + ' TRY';
+        }
+        var totalValueEl = document.querySelector('[data-testid="folio-total-value"]');
+        if (totalValueEl && rData.updatedFolioBalanceTry) {
+          totalValueEl.textContent = rData.updatedFolioBalanceTry + ' TRY';
+        }
+        if (notesEl) notesEl.value = '';
+        var orderTotalDisplay = rData.totalAmountTry || rData.totalPriceTry || '0.00';
+        inroomBtn.textContent = 'Order Dispatched (' + orderTotalDisplay + ' TRY)';
+        toast('In-Room Dining Order Sent to Kitchen', 'POS Check & Folio Room Charge (' + orderTotalDisplay + ' TRY) dispatched to KDS.', 'success');
+      });
       return;
     }
 
@@ -5554,6 +5636,24 @@ export function getHospitalityInteractiveClientScript(
     }
   }
 
+  function handleInteractiveChange(ev) {
+    var target = ev && ev.target;
+    if (!target || typeof target.closest !== 'function') return;
+    var filterEl = target.closest('[data-testid="owner-contract-filter-select"], [data-action="superapp-contract-filter"]');
+    if (filterEl) {
+      try {
+        var nextUrl = new URL(window.location.href);
+        var val = filterEl.value ? String(filterEl.value).trim() : '';
+        if (val) {
+          nextUrl.searchParams.set('contractId', val);
+        } else {
+          nextUrl.searchParams.delete('contractId');
+        }
+        window.location.assign(nextUrl.toString());
+      } catch (_e) {}
+    }
+  }
+
   var PanopteshUI = {
     appSuite: ACTIVE_SUITE,
     toast: toast,
@@ -5596,6 +5696,7 @@ export function getHospitalityInteractiveClientScript(
     ensureToastContainer();
     syncThemeToggleButtons(getActiveTheme());
     document.addEventListener('click', handleInteractiveClick, false);
+    document.addEventListener('change', handleInteractiveChange, false);
     document.addEventListener('submit', handleRpcFormSubmit, true);
     document.addEventListener('keydown', handleGlobalKeyDown, false);
     document.addEventListener('dragstart', handleDragStart, false);

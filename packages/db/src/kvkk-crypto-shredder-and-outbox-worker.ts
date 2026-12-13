@@ -15,7 +15,113 @@
 
 import crypto from 'node:crypto';
 import type { SqlQueryDriver } from './pg-pool-driver.js';
+import type { DatabaseQueryClient } from './read-replica.js';
 import { toDeterministicUuid } from './live-postgres-write-through-adapter.js';
+
+export interface KvkkKmsProvider {
+  readonly activeKeyVersion: number;
+  wrapDek(dekBuffer: Buffer, keyVersion?: number): { wrappedDek: Buffer; keyVersion: number };
+  unwrapDek(wrappedDek: Buffer, keyVersion?: number): Buffer;
+}
+
+export class EnvKvkkKmsProvider implements KvkkKmsProvider {
+  public readonly activeKeyVersion: number;
+  private readonly keksByVersion = new Map<number, Buffer>();
+
+  constructor(explicitHex?: string, activeKeyVersion?: number) {
+    const ringJson = (process.env['PANOPTES_KVKK_KEK_RING_JSON'] ?? '').trim();
+    const envVersion = Number(process.env['PANOPTES_KMS_KEY_VERSION'] ?? '1');
+    const resolvedVersion =
+      activeKeyVersion ?? (Number.isInteger(envVersion) && envVersion > 0 ? envVersion : 1);
+
+    if (ringJson.length > 0) {
+      const parsed = JSON.parse(ringJson) as Record<string, string>;
+      for (const [verStr, hex] of Object.entries(parsed)) {
+        const ver = Number(verStr);
+        if (!Number.isInteger(ver) || ver <= 0 || !/^[0-9a-fA-F]{64}$/.test(hex.trim())) {
+          throw new Error(`INVALID_KVKK_KEK_RING_ENTRY: version=${verStr}`);
+        }
+        this.keksByVersion.set(ver, Buffer.from(hex.trim(), 'hex'));
+      }
+    }
+
+    const primaryKek = resolveKvkkMasterKekBuffer(explicitHex);
+    if (!this.keksByVersion.has(resolvedVersion)) {
+      this.keksByVersion.set(resolvedVersion, primaryKek);
+    }
+    this.activeKeyVersion = resolvedVersion;
+  }
+
+  public wrapDek(
+    dekBuffer: Buffer,
+    keyVersion = this.activeKeyVersion,
+  ): { wrappedDek: Buffer; keyVersion: number } {
+    if (dekBuffer.length !== 32) {
+      throw new Error(`INVALID_DEK_LENGTH: Expected 32 bytes, received ${dekBuffer.length}`);
+    }
+    const kek = this.keksByVersion.get(keyVersion);
+    if (!kek) {
+      throw new Error(`UNKNOWN_KMS_KEY_VERSION: v${keyVersion}`);
+    }
+    const wrapIv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', kek, wrapIv);
+    const wrappedDek = Buffer.concat([cipher.update(dekBuffer), cipher.final()]);
+    const authTag = cipher.getAuthTag();
+    return { wrappedDek: Buffer.concat([wrapIv, authTag, wrappedDek]), keyVersion };
+  }
+
+  public unwrapDek(encryptedDek: Buffer, keyVersion = this.activeKeyVersion): Buffer {
+    if (encryptedDek.length !== KVKK_WRAPPED_DEK_BYTE_LENGTH) {
+      throw new Error(
+        `INVALID_WRAPPED_DEK_LENGTH: Expected ${KVKK_WRAPPED_DEK_BYTE_LENGTH} bytes, received ${encryptedDek.length}`,
+      );
+    }
+    const kek = this.keksByVersion.get(keyVersion) ?? this.keksByVersion.get(this.activeKeyVersion);
+    if (!kek) {
+      throw new Error(`UNKNOWN_KMS_KEY_VERSION: v${keyVersion}`);
+    }
+    const wrapIv = encryptedDek.subarray(0, 12);
+    const authTag = encryptedDek.subarray(12, 28);
+    const wrappedDek = encryptedDek.subarray(28);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', kek, wrapIv);
+    decipher.setAuthTag(authTag);
+    return Buffer.concat([decipher.update(wrappedDek), decipher.final()]);
+  }
+}
+
+export function encryptSubjectPiiFieldWithDek(
+  plaintext: string,
+  dekBuffer: Buffer,
+  keyVersion = 1,
+): string {
+  if (dekBuffer.length !== 32) {
+    throw new Error(`INVALID_DEK_LENGTH: Expected 32 bytes, received ${dekBuffer.length}`);
+  }
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', dekBuffer, iv);
+  const ciphertext = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return `v${keyVersion}:${iv.toString('hex')}:${authTag.toString('hex')}:${ciphertext.toString('hex')}`;
+}
+
+export function decryptSubjectPiiFieldWithDek(
+  encryptedEnvelope: string,
+  dekBuffer: Buffer,
+): string {
+  if (dekBuffer.length !== 32) {
+    throw new Error(`INVALID_DEK_LENGTH: Expected 32 bytes, received ${dekBuffer.length}`);
+  }
+  const parts = encryptedEnvelope.split(':');
+  if (parts.length !== 4 || !parts[0]?.startsWith('v')) {
+    throw new Error('INVALID_PII_CIPHER_ENVELOPE');
+  }
+  const iv = Buffer.from(parts[1]!, 'hex');
+  const authTag = Buffer.from(parts[2]!, 'hex');
+  const ciphertext = Buffer.from(parts[3]!, 'hex');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', dekBuffer, iv);
+  decipher.setAuthTag(authTag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+}
 
 // ============================================================================
 // 0. PostgreSQL Per-Subject Encryption Key Repository (AES-256-GCM KEK Wrap)
@@ -59,11 +165,13 @@ function resolveKvkkMasterKekBuffer(explicitHex?: string): Buffer {
 export interface PostgresSubjectEncryptionKeyRepositoryOptions {
   readonly driver: SqlQueryDriver;
   readonly masterKekHex?: string | undefined;
+  readonly kmsProvider?: KvkkKmsProvider | undefined;
 }
 
 export interface SubjectKeyDbRecord {
   readonly profileId: string;
   readonly tenantId: string;
+  readonly keyVersion: number;
   readonly dekBuffer: Buffer | null;
   readonly shreddedAt: Date | null;
   readonly shredReasonDsarId: string | null;
@@ -71,43 +179,70 @@ export interface SubjectKeyDbRecord {
 
 export class PostgresSubjectEncryptionKeyRepository {
   private readonly driver: SqlQueryDriver;
-  private readonly masterKek: Buffer;
+  private readonly kmsProvider: KvkkKmsProvider;
 
   constructor(options: PostgresSubjectEncryptionKeyRepositoryOptions) {
     this.driver = options.driver;
-    this.masterKek = resolveKvkkMasterKekBuffer(options.masterKekHex);
+    this.kmsProvider =
+      options.kmsProvider ?? new EnvKvkkKmsProvider(options.masterKekHex);
   }
 
   /**
-   * Wraps a 32-byte DEK using AES-256-GCM under the master KEK:
+   * Wraps a 32-byte DEK using AES-256-GCM under the configured KmsProvider:
    * Layout: [12-byte wrap IV || 16-byte GCM authTag || 32-byte wrapped DEK]
    */
-  public wrapDek(dekBuffer: Buffer): Buffer {
-    if (dekBuffer.length !== 32) {
-      throw new Error(`INVALID_DEK_LENGTH: Expected 32 bytes, received ${dekBuffer.length}`);
-    }
-    const wrapIv = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', this.masterKek, wrapIv);
-    const wrappedDek = Buffer.concat([cipher.update(dekBuffer), cipher.final()]);
-    const authTag = cipher.getAuthTag();
-    return Buffer.concat([wrapIv, authTag, wrappedDek]);
+  public wrapDek(dekBuffer: Buffer, keyVersion = this.kmsProvider.activeKeyVersion): Buffer {
+    return this.kmsProvider.wrapDek(dekBuffer, keyVersion).wrappedDek;
   }
 
   /**
    * Unwraps a 60-byte `encrypted_dek` BYTEA column back into a 32-byte plaintext DEK.
    */
-  public unwrapDek(encryptedDek: Buffer): Buffer {
-    if (encryptedDek.length !== KVKK_WRAPPED_DEK_BYTE_LENGTH) {
-      throw new Error(
-        `INVALID_WRAPPED_DEK_LENGTH: Expected ${KVKK_WRAPPED_DEK_BYTE_LENGTH} bytes, received ${encryptedDek.length}`,
-      );
+  public unwrapDek(encryptedDek: Buffer, keyVersion = this.kmsProvider.activeKeyVersion): Buffer {
+    return this.kmsProvider.unwrapDek(encryptedDek, keyVersion);
+  }
+
+  public async ensureOrLoadSubjectDekTx(
+    client: DatabaseQueryClient,
+    input: { readonly profileId: string; readonly tenantId: string },
+  ): Promise<{ readonly dekBuffer: Buffer; readonly keyVersion: number }> {
+    const existingRes = await client.query<{
+      encrypted_dek: Buffer | null;
+      key_version: number | null;
+      shredded_at: Date | string | null;
+    }>(
+      `SELECT encrypted_dek, key_version, shredded_at
+         FROM public.subject_encryption_keys
+        WHERE profile_id = $1::uuid AND tenant_id = $2::uuid
+        LIMIT 1`,
+      [input.profileId, input.tenantId],
+    );
+    const existing = existingRes.rows[0];
+    if (existing) {
+      if (existing.shredded_at !== null || existing.encrypted_dek === null) {
+        throw new Error(`SUBJECT_KEY_SHREDDED_UNRECOVERABLE: profile ${input.profileId} DEK was shredded`);
+      }
+      const keyVersion = existing.key_version ?? this.kmsProvider.activeKeyVersion;
+      const wrapped = Buffer.isBuffer(existing.encrypted_dek)
+        ? existing.encrypted_dek
+        : Buffer.from(existing.encrypted_dek);
+      return {
+        dekBuffer: this.unwrapDek(wrapped, keyVersion),
+        keyVersion,
+      };
     }
-    const wrapIv = encryptedDek.subarray(0, 12);
-    const authTag = encryptedDek.subarray(12, 28);
-    const wrappedDek = encryptedDek.subarray(28);
-    const decipher = crypto.createDecipheriv('aes-256-gcm', this.masterKek, wrapIv);
-    decipher.setAuthTag(authTag);
-    return Buffer.concat([decipher.update(wrappedDek), decipher.final()]);
+
+    const dekBuffer = crypto.randomBytes(32);
+    const keyVersion = this.kmsProvider.activeKeyVersion;
+    const encryptedDek = this.wrapDek(dekBuffer, keyVersion);
+    await client.query(
+      `INSERT INTO public.subject_encryption_keys (
+         profile_id, tenant_id, key_algorithm, encrypted_dek, key_version, created_at
+       ) VALUES ($1::uuid, $2::uuid, 'AES-256-GCM', $3, $4, NOW())
+       ON CONFLICT (profile_id) DO NOTHING`,
+      [input.profileId, input.tenantId, encryptedDek, keyVersion],
+    );
+    return { dekBuffer, keyVersion };
   }
 
   public async upsertSubjectEncryptionKey(input: {
@@ -115,8 +250,10 @@ export class PostgresSubjectEncryptionKeyRepository {
     tenantId: string;
     dekBuffer: Buffer;
     keyAlgorithm?: string;
-  }): Promise<{ profileId: string; tenantId: string; encryptedDek: Buffer }> {
-    const encryptedDek = this.wrapDek(input.dekBuffer);
+    keyVersion?: number;
+  }): Promise<{ profileId: string; tenantId: string; keyVersion: number; encryptedDek: Buffer }> {
+    const keyVersion = input.keyVersion ?? this.kmsProvider.activeKeyVersion;
+    const encryptedDek = this.wrapDek(input.dekBuffer, keyVersion);
     const keyAlgorithm = input.keyAlgorithm ?? 'AES-256-GCM';
 
     await this.driver.withTenantTransaction(input.tenantId, async (client) => {
@@ -126,21 +263,26 @@ export class PostgresSubjectEncryptionKeyRepository {
            tenant_id,
            key_algorithm,
            encrypted_dek,
+           key_version,
            shredded_at,
-           shred_reason_dsar_id
-         ) VALUES ($1::uuid, $2::uuid, $3, $4, NULL, NULL)
+           shred_reason_dsar_id,
+           created_at
+         ) VALUES ($1::uuid, $2::uuid, $3, $4, $5, NULL, NULL, NOW())
          ON CONFLICT (profile_id) DO UPDATE SET
            key_algorithm = EXCLUDED.key_algorithm,
            encrypted_dek = EXCLUDED.encrypted_dek,
+           key_version = EXCLUDED.key_version,
+           rotated_at = NOW(),
            shredded_at = NULL,
            shred_reason_dsar_id = NULL`,
-        [input.profileId, input.tenantId, keyAlgorithm, encryptedDek],
+        [input.profileId, input.tenantId, keyAlgorithm, encryptedDek, keyVersion],
       );
     });
 
     return {
       profileId: input.profileId,
       tenantId: input.tenantId,
+      keyVersion,
       encryptedDek,
     };
   }
@@ -153,11 +295,12 @@ export class PostgresSubjectEncryptionKeyRepository {
       const res = await client.query<{
         profile_id: string;
         tenant_id: string;
+        key_version: number | null;
         encrypted_dek: Buffer | null;
         shredded_at: Date | string | null;
         shred_reason_dsar_id: string | null;
       }>(
-        `SELECT profile_id, tenant_id, encrypted_dek, shredded_at, shred_reason_dsar_id
+        `SELECT profile_id, tenant_id, key_version, encrypted_dek, shredded_at, shred_reason_dsar_id
          FROM public.subject_encryption_keys
          WHERE profile_id = $1::uuid AND tenant_id = $2::uuid`,
         [profileId, tenantId],
@@ -166,13 +309,20 @@ export class PostgresSubjectEncryptionKeyRepository {
         return null;
       }
       const row = res.rows[0]!;
+      const keyVersion = row.key_version ?? this.kmsProvider.activeKeyVersion;
       const dekBuffer =
         row.encrypted_dek !== null && row.encrypted_dek !== undefined
-          ? this.unwrapDek(Buffer.isBuffer(row.encrypted_dek) ? row.encrypted_dek : Buffer.from(row.encrypted_dek))
+          ? this.unwrapDek(
+              Buffer.isBuffer(row.encrypted_dek)
+                ? row.encrypted_dek
+                : Buffer.from(row.encrypted_dek),
+              keyVersion,
+            )
           : null;
       return {
         profileId: row.profile_id,
         tenantId: row.tenant_id,
+        keyVersion,
         dekBuffer,
         shreddedAt: row.shredded_at ? new Date(row.shredded_at) : null,
         shredReasonDsarId: row.shred_reason_dsar_id ?? null,
@@ -180,9 +330,23 @@ export class PostgresSubjectEncryptionKeyRepository {
     });
   }
 
+  public async decryptFieldForSubjectAsync(input: {
+    profileId: string;
+    tenantId: string;
+    encryptedValue: string;
+  }): Promise<string> {
+    const keyRow = await this.getSubjectEncryptionKey(input.profileId, input.tenantId);
+    if (!keyRow || keyRow.shreddedAt !== null || !keyRow.dekBuffer) {
+      throw new Error(
+        `SUBJECT_KEY_SHREDDED_UNRECOVERABLE: cannot decrypt PII for shredded profile ${input.profileId}`,
+      );
+    }
+    return decryptSubjectPiiFieldWithDek(input.encryptedValue, keyRow.dekBuffer);
+  }
+
   /**
    * Irreversibly shreds `public.subject_encryption_keys.encrypted_dek` (sets NULL + shredded_at = NOW())
-   * and overwrites PII columns in `public.golden_profile` while strictly preserving
+   * and overwrites PII columns in `public.golden_profile` and clinical encrypted columns while strictly preserving
    * `public.folio_ledger_entry` and `public.e_document_invoice` (213 VUK Art. 253).
    */
   public async shredSubjectEncryptionKeyAndProfile(input: {
@@ -222,6 +386,9 @@ export class PostgresSubjectEncryptionKeyRepository {
       await client.query(
         `UPDATE public.golden_profile
          SET tckn_or_passport = CASE WHEN tckn_or_passport IS NOT NULL THEN '[KVKK_SHREDDED]' ELSE NULL END,
+             tckn_encrypted = NULL,
+             passport_encrypted = NULL,
+             clinical_notes_encrypted = NULL,
              first_name = '[KVKK_SHREDDED]',
              last_name = '[KVKK_SHREDDED]',
              father_name = NULL,
@@ -230,6 +397,27 @@ export class PostgresSubjectEncryptionKeyRepository {
              mobile_phone_e164 = NULL,
              email_address = NULL
          WHERE profile_id = $1::uuid AND tenant_id = $2::uuid`,
+        [input.profileId, input.tenantId],
+      );
+
+      await client.query(
+        `UPDATE public.spa_health_intake_form
+            SET clinical_notes_encrypted = NULL
+          WHERE guest_profile_id = $1::uuid AND tenant_id = $2::uuid`,
+        [input.profileId, input.tenantId],
+      );
+
+      await client.query(
+        `UPDATE public.ftr_clinical_cure_session
+            SET clinical_notes_encrypted = NULL
+          WHERE patient_profile_id = $1::uuid AND tenant_id = $2::uuid`,
+        [input.profileId, input.tenantId],
+      );
+
+      await client.query(
+        `UPDATE public.infirmary_and_muster_log
+            SET clinical_notes_encrypted = NULL
+          WHERE profile_id = $1::uuid AND tenant_id = $2::uuid`,
         [input.profileId, input.tenantId],
       );
     });
