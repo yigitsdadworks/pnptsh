@@ -5395,6 +5395,16 @@ export function getHospitalityInteractiveClientScript(
         );
         return;
       }
+      if (registeredTarget.blockedStatus) {
+        var blockedCode = registeredTarget.blockedCode || 'NOT_IMPLEMENTED';
+        actionBtn.setAttribute('data-last-action-status', blockedCode);
+        toast(
+          blockedCode,
+          registeredTarget.blockedReason || ('Action "' + (actionName || label) + '" is blocked (' + registeredTarget.blockedStatus + ').'),
+          'error'
+        );
+        return;
+      }
 
       var harvestedPayload = {
         buttonAction: lookupKey || actionName,

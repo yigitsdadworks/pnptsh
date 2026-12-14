@@ -1655,16 +1655,32 @@ export class CoreFolioAndNightAuditRepository {
         child_ages_months: number[] | null;
         agreed_total_try: string;
         agreed_nightly_breakdown_jsonb: unknown;
+        segment_unit_id: string | null;
+        segment_nightly_rate_try: string | null;
       }>(
-        `SELECT rm.reservation_id, rm.pnr_code, rm.booked_category_id, rm.rate_plan_id,
+        `SELECT rm.reservation_id, rm.pnr_code,
+                COALESCE(seg.category_id, rm.booked_category_id) AS booked_category_id,
+                rm.rate_plan_id,
                 TO_CHAR(rm.arrival_date, 'YYYY-MM-DD') AS arrival_date,
                 TO_CHAR(rm.departure_date, 'YYYY-MM-DD') AS departure_date,
                 COALESCE(rm.adult_count, 2)::int AS adult_count,
                 COALESCE(rm.child_count, 0)::int AS child_count,
                 rm.child_ages_months,
                 COALESCE(rm.agreed_total_try, 0)::numeric(18,2)::text AS agreed_total_try,
-                rm.agreed_nightly_breakdown_jsonb
+                rm.agreed_nightly_breakdown_jsonb,
+                seg.unit_id::text AS segment_unit_id,
+                seg.nightly_rate_try::numeric(18,2)::text AS segment_nightly_rate_try
          FROM public.reservation_master rm
+         LEFT JOIN LATERAL (
+           SELECT s.unit_id, s.category_id, s.nightly_rate_try
+             FROM public.reservation_stay_segment s
+            WHERE s.tenant_id = rm.tenant_id
+              AND s.reservation_id = rm.reservation_id
+              AND $2::date >= s.segment_start
+              AND $2::date < s.segment_end
+            ORDER BY s.created_at DESC
+            LIMIT 1
+         ) seg ON TRUE
          WHERE rm.tenant_id = $1::uuid
            AND rm.reservation_status = 'CHECKED_IN'
            AND rm.arrival_date <= $2::date`,
@@ -1765,7 +1781,8 @@ export class CoreFolioAndNightAuditRepository {
           defaultWindowNumber: 1,
           allowNoPost: true,
         });
-        const { folioWindowId, sellerVknId, unitId } = resolvedWin;
+        const { folioWindowId, sellerVknId } = resolvedWin;
+        const unitId = stay.segment_unit_id ?? resolvedWin.unitId;
         const naReferenceNo = `NA:${stay.reservation_id}`;
 
         // Idempotency guard keyed by reservation (reference_no = 'NA:<reservation_id>'), falling back
@@ -1801,13 +1818,24 @@ export class CoreFolioAndNightAuditRepository {
             }
           }
         } else {
+          // Priority (0 — Wave-13 Sprint 02 P0-10): Active reservation_stay_segment nightly_rate_try
+          // for mid-stay room moves ($closedDate >= seg.segment_start AND $closedDate < seg.segment_end)
+          if (stay.segment_nightly_rate_try !== null) {
+            const segmentNightlyGross = Money.from(stay.segment_nightly_rate_try, 'TRY');
+            if (segmentNightlyGross.toKurus() > 0n) {
+              breakdown = computeGrossInclusiveTaxBreakdown(segmentNightlyGross, kdvPct, konaklamaPct);
+            }
+          }
+
           // Priority (a): agreed_nightly_breakdown_jsonb[closedDate] (GROSS-inclusive)
-          const nightlyGrossFromJson = extractNightlyBreakdownAmountTry(
-            stay.agreed_nightly_breakdown_jsonb,
-            closedDate,
-          );
-          if (nightlyGrossFromJson && nightlyGrossFromJson.toKurus() > 0n) {
-            breakdown = computeGrossInclusiveTaxBreakdown(nightlyGrossFromJson, kdvPct, konaklamaPct);
+          if (!breakdown) {
+            const nightlyGrossFromJson = extractNightlyBreakdownAmountTry(
+              stay.agreed_nightly_breakdown_jsonb,
+              closedDate,
+            );
+            if (nightlyGrossFromJson && nightlyGrossFromJson.toKurus() > 0n) {
+              breakdown = computeGrossInclusiveTaxBreakdown(nightlyGrossFromJson, kdvPct, konaklamaPct);
+            }
           }
 
           // Priority (b): agreed_total_try / totalNights with final-night exact kuruş reconciliation
@@ -2041,13 +2069,13 @@ export class CoreFolioAndNightAuditRepository {
         if (insTask.rows.length > 0) stayoverTasksCreatedCount += 1;
       }
 
-      // P1-08: Reset all CHECKED_IN / IN_HOUSE stayover rooms (departure_date > nextBusinessDate)
+      // P1-08: Reset all CHECKED_IN stayover rooms (departure_date > nextBusinessDate)
       // from CLEAN / INSPECTED to DIRTY and create idempotent STAYOVER_CLEAN HK tasks.
       const stayoverUnitsRes = await client.query<{ unit_id: string }>(
         `SELECT DISTINCT rm.assigned_unit_id::text AS unit_id
          FROM public.reservation_master rm
          WHERE rm.tenant_id = $1::uuid
-           AND rm.reservation_status IN ('CHECKED_IN', 'IN_HOUSE')
+           AND rm.reservation_status = 'CHECKED_IN'
            AND rm.assigned_unit_id IS NOT NULL
            AND rm.departure_date > $2::date
          ORDER BY rm.assigned_unit_id::text ASC`,

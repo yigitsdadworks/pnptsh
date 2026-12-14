@@ -205,7 +205,7 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
     const hk = String(u['hkConditionStatus'] ?? u['hk_condition_status'] ?? u['hkCondition'] ?? 'INSPECTED').toUpperCase();
     if (hk === 'OUT_OF_ORDER' || hk === 'OUT_OF_SERVICE' || hk === 'OOO' || fo === 'OUT_OF_ORDER') {
       unitOooCount += 1;
-    } else if (fo === 'OCCUPIED' || fo === 'OCCUPIED_STAYOVER' || fo === 'CHECKED_IN' || fo === 'IN_HOUSE') {
+    } else if (fo === 'OCCUPIED' || fo === 'OCCUPIED_STAYOVER' || fo === 'CHECKED_IN') {
       unitOccupiedCount += 1;
     } else if (hk === 'DIRTY' || hk === 'CLEANING_IN_PROGRESS') {
       unitDirtyCount += 1;
@@ -228,7 +228,7 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
     : Math.max(1, totalUnitsForRing - unitOooCount);
   const occupiedFromRes = pgReservations.filter((r) => {
     const st = String(r['reservation_status'] ?? r['res_status'] ?? r['status'] ?? '').toUpperCase();
-    return st === 'CHECKED_IN' || st === 'OCCUPIED_STAYOVER' || st === 'IN_HOUSE';
+    return st === 'CHECKED_IN' || st === 'OCCUPIED_STAYOVER';
   }).length;
   const occupiedUnits = flashData ? flashOccupiedUnits : Math.max(occupiedFromRes, unitOccupiedCount);
   const occPctNum = totalUnitsForRing > 0 ? Math.min(100, Math.round((occupiedUnits / sellableUnits) * 100)) : 0;

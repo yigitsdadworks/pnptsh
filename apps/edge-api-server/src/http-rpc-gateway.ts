@@ -5261,6 +5261,19 @@ export class EdgeHttpRpcGateway {
           batchUnitSpans.push({ unitNumber, checkInDate, checkOutDate });
         }
 
+        const preparedRows: Array<{
+          readonly resId: string;
+          readonly guestName: string;
+          readonly unitNumber: string;
+          readonly assignedUnitId: string;
+          readonly targetUnit: LiveUnitState | undefined;
+          readonly checkInDate: string;
+          readonly checkOutDate: string;
+          readonly rateMoney: Money;
+          readonly tcknOrPassport: string | undefined;
+          readonly resRecord: Record<string, unknown>;
+        }> = [];
+
         rawRows.forEach((row, idx) => {
           const guestName =
             typeof row['guestName'] === 'string' && row['guestName'].trim().length > 0
@@ -5324,45 +5337,123 @@ export class EdgeHttpRpcGateway {
             createdAt: new Date().toISOString(),
           };
 
-          synchronizer.state.liveReservations.set(resId, resRecord);
-          synchronizer.state.arrivals.push({
-            reservationId: resId,
+          preparedRows.push({
+            resId,
             guestName,
-            roomNumber: `ROOM-${unitNumber}`,
             unitNumber,
-            groupCode,
-            agencyName,
+            assignedUnitId,
+            targetUnit,
             checkInDate,
             checkOutDate,
-            ...(tcknOrPassport ? { tcknOrPassport } : {}),
+            rateMoney,
+            tcknOrPassport,
+            resRecord,
+          });
+        });
+
+        // Wave-13 Sprint 02 (P0-07): Persist to PostgreSQL FIRST and fail closed on any DB rejection.
+        // Zero swallowed promise rejections or silent RAM-only split-brain.
+        try {
+          const opsRepoGrp = new CorePmsOperationsRepository(getSharedPostgresPoolDriver());
+          const lifecycleRepoGrp = new ReservationLifecycleRepository(getSharedPostgresPoolDriver());
+          const firstPrepared = preparedRows[0];
+          if (firstPrepared) {
+            await opsRepoGrp.upsertGroupBlock(effectiveTenantId, {
+              groupCode,
+              groupName: agencyName,
+              arrivalDate: firstPrepared.checkInDate,
+              departureDate: firstPrepared.checkOutDate,
+            });
+          }
+          for (const item of preparedRows) {
+            const nameParts = item.guestName.trim().split(/\s+/);
+            const firstName = nameParts[0] || item.guestName;
+            const lastName = nameParts.slice(1).join(' ') || firstName;
+            await lifecycleRepoGrp.createReservation(effectiveTenantId, {
+              pnrCode: item.resId,
+              guest: {
+                firstName,
+                lastName,
+                citizenshipCountry: 'TR',
+                tcknOrPassport: item.tcknOrPassport ?? null,
+              },
+              unitNumber: item.unitNumber,
+              channelSourceCode: 'GROUP_MICE',
+              arrivalDate: item.checkInDate,
+              departureDate: item.checkOutDate,
+              agreedTotalTry: Number(item.rateMoney.amount.toFixed(2)),
+              otaBookingRef: groupCode,
+            });
+          }
+          await opsRepoGrp.recordAuditEvent(effectiveTenantId, {
+            actorId: actor.id,
+            departmentCode: 'SALES',
+            screenCode: 'PMS-02',
+            actionType: 'GROUP_ROOMING_IMPORTED',
+            aggregateType: 'GROUP_BLOCK',
+            aggregateId: groupCode,
+            diffPayload: { groupCode, agencyName, importedCount: preparedRows.length },
+          });
+        } catch (pgErr: unknown) {
+          const errObj = pgErr as { code?: string; statusCode?: number; name?: string; message?: string };
+          const pgCode = typeof errObj?.code === 'string' ? errObj.code : '';
+          const status =
+            pgCode === '23P01' || pgCode === '23505' || errObj?.name === 'ReservationConflictError' || errObj?.statusCode === 409
+              ? 409
+              : typeof errObj?.statusCode === 'number' && errObj.statusCode >= 400 && errObj.statusCode < 500
+                ? errObj.statusCode
+                : 500;
+          return {
+            status,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: pgCode === '23P01' ? 'UNIT_DATE_OVERLAP_CONFLICT' : errObj?.code || 'GROUP_ROOMING_PERSISTENCE_FAILED',
+              message: errObj?.message || 'PostgreSQL rejected group rooming import.',
+            },
+          };
+        }
+
+        for (const item of preparedRows) {
+          synchronizer.state.liveReservations.set(item.resId, item.resRecord);
+          synchronizer.state.arrivals.push({
+            reservationId: item.resId,
+            guestName: item.guestName,
+            roomNumber: `ROOM-${item.unitNumber}`,
+            unitNumber: item.unitNumber,
+            groupCode,
+            agencyName,
+            checkInDate: item.checkInDate,
+            checkOutDate: item.checkOutDate,
+            ...(item.tcknOrPassport ? { tcknOrPassport: item.tcknOrPassport } : {}),
             vipTier: 'CORPORATE_GROUP',
             hkConditionStatus: 'INSPECTED',
             kbsStagingStatus: 'READY_TO_STAGE',
             regCardSigned: false,
           });
 
-          if (targetUnit) {
-            targetUnit.foOccupancyStatus = 'RESERVED';
-            targetUnit.assignedReservationId = resId;
+          if (item.targetUnit) {
+            item.targetUnit.foOccupancyStatus = 'RESERVED';
+            item.targetUnit.assignedReservationId = item.resId;
           } else {
             const newUnit: LiveUnitState = {
-              unitId: assignedUnitId,
-              unitNumber,
+              unitId: item.assignedUnitId,
+              unitNumber: item.unitNumber,
               categoryCode: 'STD_ROOM_A',
               role: 'STANDALONE_UNIT',
               foOccupancyStatus: 'RESERVED',
               hkConditionStatus: 'INSPECTED',
               lockOffCoupled: false,
-              assignedReservationId: resId,
+              assignedReservationId: item.resId,
               isOutOfOrder: false,
             };
-            synchronizer.state.units.set(assignedUnitId, newUnit);
-            synchronizer.state.units.set(`ROOM-${unitNumber}`, newUnit);
+            synchronizer.state.units.set(item.assignedUnitId, newUnit);
+            synchronizer.state.units.set(`ROOM-${item.unitNumber}`, newUnit);
           }
 
-          reservationIds.push(resId);
-          createdReservations.push(resRecord);
-        });
+          reservationIds.push(item.resId);
+          createdReservations.push(item.resRecord);
+        }
 
         synchronizer.state.liveStateRevision += 1;
         ensureHydratedResortDbView(effectiveTenantId);
@@ -5379,48 +5470,6 @@ export class EdgeHttpRpcGateway {
         };
 
         this.broadcastSseEvent('GROUP_ROOMING_IMPORTED', ssePayload, 'god-view-telemetry', effectiveTenantId);
-        try {
-          const opsRepoGrp = new CorePmsOperationsRepository(getSharedPostgresPoolDriver());
-          const lifecycleRepoGrp = new ReservationLifecycleRepository(getSharedPostgresPoolDriver());
-          const firstRow = createdReservations[0];
-          if (firstRow) {
-            await opsRepoGrp.upsertGroupBlock(effectiveTenantId, {
-              groupCode,
-              groupName: agencyName,
-              arrivalDate: String(firstRow['arrivalDate'] ?? new Date().toISOString().slice(0, 10)),
-              departureDate: String(firstRow['departureDate'] ?? new Date(Date.now() + 86400000).toISOString().slice(0, 10)),
-            });
-          }
-          for (const rec of createdReservations) {
-            const fullName = String(rec['guestName'] ?? 'Group Guest');
-            await lifecycleRepoGrp.createReservation(effectiveTenantId, {
-              pnrCode: String(rec['reservationId']),
-              guest: {
-                firstName: fullName.split(' ')[0] || fullName,
-                lastName: fullName.split(' ').slice(1).join(' ') || 'Guest',
-                citizenshipCountry: 'TR',
-                tcknOrPassport: typeof rec['tcknOrPassport'] === 'string' ? rec['tcknOrPassport'] : null,
-              },
-              unitNumber: String(rec['unitNumber'] ?? ''),
-              channelSourceCode: 'GROUP_MICE',
-              arrivalDate: String(rec['arrivalDate']),
-              departureDate: String(rec['departureDate']),
-              agreedTotalTry: Number(rec['rateTry'] ?? 0),
-              otaBookingRef: groupCode,
-            }).catch(() => {});
-          }
-          await opsRepoGrp.recordAuditEvent(effectiveTenantId, {
-            actorId: actor.id,
-            departmentCode: 'SALES',
-            screenCode: 'PMS-02',
-            actionType: 'GROUP_ROOMING_IMPORTED',
-            aggregateType: 'GROUP_BLOCK',
-            aggregateId: groupCode,
-            diffPayload: { groupCode, agencyName, importedCount: createdReservations.length },
-          }).catch(() => {});
-        } catch {
-          // Non-fatal in unit-test environments without PostgreSQL
-        }
 
         return {
           status: 200,
@@ -5564,6 +5613,73 @@ export class EdgeHttpRpcGateway {
           }
         }
 
+        // Wave-13 Sprint 02 (P0-07): Execute PostgreSQL persistence FIRST and fail closed on any error.
+        // Zero swallowed exceptions or RAM-first split-brain.
+        try {
+          const lifecycleRepoMove = new ReservationLifecycleRepository(getSharedPostgresPoolDriver());
+          const opsRepoMove = new CorePmsOperationsRepository(getSharedPostgresPoolDriver());
+          const allPgRes = await lifecycleRepoMove.listReservations(effectiveTenantId, 500);
+          const pgMatch = allPgRes.find(
+            (r) => r.reservation_id === reservationId || r.pnr_code === reservationId,
+          );
+          if (!pgMatch) {
+            return {
+              status: 404,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                ok: false,
+                error: 'RESERVATION_NOT_FOUND',
+                message: `Reservation '${reservationId}' not found in PostgreSQL.`,
+              },
+            };
+          }
+          const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+          const pgTargetUnitId =
+            targetUnit?.unitId && uuidRe.test(targetUnit.unitId)
+              ? targetUnit.unitId
+              : uuidRe.test(rawTargetUnit)
+                ? rawTargetUnit
+                : undefined;
+          await lifecycleRepoMove.modifyReservation(effectiveTenantId, pgMatch.reservation_id, {
+            ...(checkInDate ? { arrivalDate: checkInDate } : {}),
+            ...(checkOutDate ? { departureDate: checkOutDate } : {}),
+            ...(pgTargetUnitId ? { assignedUnitId: pgTargetUnitId } : {}),
+          });
+          await opsRepoMove.recordAuditEvent(effectiveTenantId, {
+            actorId: actor.id,
+            departmentCode: 'FO',
+            screenCode: 'PMS-01',
+            actionType: 'TAPE_CHART_MOVE',
+            aggregateType: 'RESERVATION',
+            aggregateId: pgMatch.reservation_id,
+            diffPayload: {
+              pnrCode: pgMatch.pnr_code,
+              targetUnit: targetUnit?.unitNumber ?? resolvedUnitId,
+              checkInDate: checkInDate ?? pgMatch.arrival_date,
+              checkOutDate: checkOutDate ?? pgMatch.departure_date,
+            },
+          });
+        } catch (pgErr: unknown) {
+          const errObj = pgErr as { code?: string; statusCode?: number; name?: string; message?: string };
+          const pgCode = typeof errObj?.code === 'string' ? errObj.code : '';
+          const status =
+            pgCode === '23P01' || pgCode === '23505' || errObj?.name === 'ReservationConflictError' || errObj?.statusCode === 409
+              ? 409
+              : typeof errObj?.statusCode === 'number' && errObj.statusCode >= 400 && errObj.statusCode < 500
+                ? errObj.statusCode
+                : 500;
+          return {
+            status,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              status: status === 409 ? 'CONFLICT_REJECTED' : 'PERSISTENCE_ERROR',
+              error: pgCode === '23P01' ? 'UNIT_DATE_OVERLAP_CONFLICT' : errObj?.code || 'TAPE_CHART_MOVE_FAILED',
+              message: errObj?.message || 'PostgreSQL rejected tape-chart move.',
+            },
+          };
+        }
+
         const syncOut = synchronizeRouterExecutionWithLiveState(
           effectiveTenantId,
           'pmsTapeChart',
@@ -5581,39 +5697,6 @@ export class EdgeHttpRpcGateway {
         );
 
         ensureHydratedResortDbView(effectiveTenantId);
-        try {
-          const lifecycleRepoMove = new ReservationLifecycleRepository(getSharedPostgresPoolDriver());
-          const opsRepoMove = new CorePmsOperationsRepository(getSharedPostgresPoolDriver());
-          const allPgRes = await lifecycleRepoMove.listReservations(effectiveTenantId, 200);
-          const pgMatch = allPgRes.find(
-            (r) => r.reservation_id === reservationId || r.pnr_code === reservationId,
-          );
-          if (pgMatch) {
-            await lifecycleRepoMove.modifyReservation(effectiveTenantId, pgMatch.reservation_id, {
-              ...(checkInDate ? { arrivalDate: checkInDate } : {}),
-              ...(checkOutDate ? { departureDate: checkOutDate } : {}),
-              ...(targetUnit?.unitId && /^[0-9a-f-]{36}$/i.test(targetUnit.unitId)
-                ? { assignedUnitId: targetUnit.unitId }
-                : {}),
-            });
-            await opsRepoMove.recordAuditEvent(effectiveTenantId, {
-              actorId: actor.id,
-              departmentCode: 'FO',
-              screenCode: 'PMS-01',
-              actionType: 'TAPE_CHART_MOVE',
-              aggregateType: 'RESERVATION',
-              aggregateId: pgMatch.reservation_id,
-              diffPayload: {
-                pnrCode: pgMatch.pnr_code,
-                targetUnit: targetUnit?.unitNumber ?? resolvedUnitId,
-                checkInDate: checkInDate ?? pgMatch.arrival_date,
-                checkOutDate: checkOutDate ?? pgMatch.departure_date,
-              },
-            }).catch(() => {});
-          }
-        } catch {
-          // Non-fatal in unit-test environments without PostgreSQL
-        }
         const updatedRes = synchronizer.state.liveReservations.get(reservationId);
         const updatedUnit = resolveUnitHelper(resolvedUnitId);
         const seenIds = new Set<string>();
@@ -6215,6 +6298,15 @@ export class EdgeHttpRpcGateway {
               : {}),
             ...(typeof body['dailySpendCapTry'] === 'string'
               ? { dailySpendCapTry: body['dailySpendCapTry'] }
+              : {}),
+            ...(typeof body['guestName'] === 'string'
+              ? { guestName: body['guestName'] }
+              : {}),
+            ...(typeof body['validUntilIso'] === 'string'
+              ? { validUntilIso: body['validUntilIso'] }
+              : {}),
+            ...(typeof body['checkOutDate'] === 'string'
+              ? { checkOutDate: body['checkOutDate'] }
               : {}),
           },
           daemonsCfg,

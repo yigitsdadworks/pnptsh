@@ -55,7 +55,6 @@ export const ALLOWED_RESERVATION_STATUS_TRANSITIONS: Readonly<Record<string, rea
   ASSIGNED: ['CONFIRMED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
   CONFIRMED: ['CONFIRMED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
   CHECKED_IN: ['CHECKED_OUT', 'CANCELLED'],
-  IN_HOUSE: ['CHECKED_OUT', 'CANCELLED'],
   CHECKED_OUT: [],
   CANCELLED: ['CONFIRMED'],
   NO_SHOW: ['CONFIRMED', 'CANCELLED'],
@@ -1239,7 +1238,7 @@ export class ReservationLifecycleRepository {
         `SELECT pnr_code FROM public.reservation_master
          WHERE tenant_id = $1::uuid
            AND assigned_unit_id = $2::uuid
-           AND reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'OPTION')
+           AND reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
            AND departure_date > $3::date
            AND arrival_date < $4::date
          LIMIT 1`,
@@ -1320,7 +1319,7 @@ export class ReservationLifecycleRepository {
               LEFT JOIN public.physical_unit pu ON pu.unit_id = r.assigned_unit_id AND pu.tenant_id = r.tenant_id
               WHERE r.tenant_id = $1::uuid
                 AND COALESCE(r.booked_category_id, pu.category_id) = $2::uuid
-                AND r.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'OPTION')
+                AND r.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
                 AND r.arrival_date <= d.stay_date
                 AND r.departure_date > d.stay_date)
              +
@@ -1333,7 +1332,7 @@ export class ReservationLifecycleRepository {
                          SELECT COUNT(*)::int FROM public.reservation_master rg
                          WHERE rg.tenant_id = $1::uuid
                            AND rg.group_id = g.group_id
-                           AND rg.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'OPTION')
+                           AND rg.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
                            AND rg.arrival_date <= d.stay_date
                            AND rg.departure_date > d.stay_date
                        ) - 1
@@ -1343,7 +1342,7 @@ export class ReservationLifecycleRepository {
                        SELECT COUNT(*)::int FROM public.reservation_master rg
                        WHERE rg.tenant_id = $1::uuid
                          AND rg.group_id = g.group_id
-                         AND rg.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'OPTION')
+                         AND rg.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
                          AND rg.arrival_date <= d.stay_date
                          AND rg.departure_date > d.stay_date
                      )
@@ -1371,7 +1370,7 @@ export class ReservationLifecycleRepository {
                         WHERE rb.tenant_id = $1::uuid
                           AND rb.agency_cari_id = c.cari_id
                           AND rb.booked_category_id = b.category_id
-                          AND rb.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'OPTION')
+                          AND rb.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
                           AND rb.arrival_date <= d.stay_date
                           AND rb.departure_date > d.stay_date)
                      )
@@ -2091,7 +2090,7 @@ export class ReservationLifecycleRepository {
 
       // P0-14 (Law 1774 KBS + Physical Security): When moving an in-house reservation,
       // atomically revoke prior active keycards/wristbands for the old room and enqueue KBS_ODA_DEGISIKLIGI
-      if (cur.reservation_status === 'CHECKED_IN' || cur.reservation_status === 'IN_HOUSE') {
+      if (cur.reservation_status === 'CHECKED_IN') {
         await client.query(
           `UPDATE public.credential_media_pass
               SET scope_1_door_status = 'REVOKED',
@@ -2334,7 +2333,7 @@ export class ReservationLifecycleRepository {
 
       // P0-18: Enforce explicit finite-state transition matrix
       assertValidReservationStatusTransition(cur.reservation_status, nextStatus);
-      const wasInHouse = cur.reservation_status === 'CHECKED_IN' || cur.reservation_status === 'IN_HOUSE';
+      const wasInHouse = cur.reservation_status === 'CHECKED_IN';
       const isDepartingInHouse = wasInHouse && (nextStatus === 'CHECKED_OUT' || nextStatus === 'CANCELLED');
 
       const curDecryptedId = await decryptProfileIdentityFieldTx(this.driver, client, {
@@ -3881,7 +3880,7 @@ export class ReservationLifecycleRepository {
                    WHERE rm.tenant_id = b.tenant_id
                      AND rm.agency_cari_id = c.cari_id
                      AND rm.booked_category_id = b.category_id
-                     AND rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'OPTION')
+                     AND rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
                      AND rm.arrival_date <= b.stay_date
                      AND rm.departure_date > b.stay_date
                 ), 0)::int AS active_reservations_count,
@@ -3949,7 +3948,7 @@ export class ReservationLifecycleRepository {
                    WHERE rm.tenant_id = b.tenant_id
                      AND rm.agency_cari_id = c.cari_id
                      AND rm.booked_category_id = b.category_id
-                     AND rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'OPTION')
+                     AND rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
                      AND rm.arrival_date <= b.stay_date
                      AND rm.departure_date > b.stay_date
                 ), 0)::int AS active_res_count
@@ -4211,7 +4210,7 @@ export class ReservationLifecycleRepository {
         );
       }
 
-      const isInHouse = r.reservation_status === 'CHECKED_IN' || r.reservation_status === 'IN_HOUSE';
+      const isInHouse = r.reservation_status === 'CHECKED_IN';
       const completedMonthsAtArrival = computeCompletedMonthsFromIso(
         profile.birth_date ?? guest.birthDate ?? null,
         r.arrival_date,

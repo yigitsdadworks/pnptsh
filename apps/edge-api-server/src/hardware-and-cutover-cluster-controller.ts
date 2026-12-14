@@ -96,6 +96,9 @@ export interface EncodeKaleCardAndSyncRoomInput {
   readonly turnstileZones?: string[] | undefined;
   readonly dailySpendCapTry?: string | undefined;
   readonly keySequenceCounter?: number | undefined;
+  readonly guestName?: string | undefined;
+  readonly validUntilIso?: string | undefined;
+  readonly checkOutDate?: string | undefined;
 }
 
 export interface EncodedCardState {
@@ -393,6 +396,28 @@ export class HardwareAndCutoverClusterController {
     const prevKeySeq = tenantState.cardStateByUid.get(input.cardUid)?.keySequenceCounter ?? 0;
     const keySequenceCounter = input.keySequenceCounter ?? prevKeySeq + 1;
 
+    const existingStay = resortDb.stays.get(input.stayId);
+    const resolvedGuestName = (input.guestName ?? existingStay?.guestName ?? '').trim();
+    if (!resolvedGuestName) {
+      throw new HardwareDaemonUnreachableError(
+        'GUEST_NAME_REQUIRED',
+        'Explicit guestName is required to encode a Kale keycard (hardcoded guest fallback is forbidden).',
+        422,
+      );
+    }
+    const rawExpiry =
+      (input.validUntilIso ?? '').trim() ||
+      (input.checkOutDate && /^\d{4}-\d{2}-\d{2}/.test(input.checkOutDate.trim())
+        ? `${input.checkOutDate.trim().slice(0, 10)}T12:00:00.000Z`
+        : '');
+    if (!rawExpiry || Number.isNaN(Date.parse(rawExpiry))) {
+      throw new HardwareDaemonUnreachableError(
+        'CHECKOUT_EXPIRY_REQUIRED',
+        'Explicit validUntilIso or checkOutDate is required to encode a Kale keycard (7-day fallback is forbidden).',
+        422,
+      );
+    }
+
     const daemonResp = await this.postJsonToDaemon(
       usbBridgeUrl,
       'station-usb-bridge',
@@ -405,7 +430,7 @@ export class HardwareAndCutoverClusterController {
         primaryDoorAddr: input.primaryDoorAddr,
         lockOffConnectingDoors,
         validFromIso: new Date().toISOString(),
-        validUntilIso: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+        validUntilIso: new Date(rawExpiry).toISOString(),
         keySequenceCounter,
         overridePreviousGuestKeys: true,
         doorActivationState,
@@ -429,7 +454,7 @@ export class HardwareAndCutoverClusterController {
       doorActivationState,
     });
 
-    const dailySpendCap = Money.from(input.dailySpendCapTry ?? '5000.00', 'TRY');
+    const dailySpendCap = Money.from(input.dailySpendCapTry ?? '0.00', 'TRY');
     const { hkConditionStatus, foOccupancyStatus } = mapReadinessToHkAndFo(unitReadinessStatus);
 
     const existingDbUnit = resortDb.physicalUnits.get(input.primaryDoorAddr);
@@ -466,7 +491,6 @@ export class HardwareAndCutoverClusterController {
       });
     }
 
-    const existingStay = resortDb.stays.get(input.stayId);
     if (existingStay) {
       existingStay.unitId = input.primaryDoorAddr;
       existingStay.wristbandUid = input.cardUid;
@@ -477,7 +501,7 @@ export class HardwareAndCutoverClusterController {
         stayId: input.stayId,
         reservationId: `RES-${input.stayId}`,
         unitId: input.primaryDoorAddr,
-        guestName: 'Hotel Guest',
+        guestName: resolvedGuestName,
         checkInAt: new Date().toISOString(),
         kbsStatus: 'DISPATCHED_EGM',
         folioId: folioWindowId,
@@ -508,7 +532,7 @@ export class HardwareAndCutoverClusterController {
     resortDb.wristbands.set(input.cardUid, {
       wristbandUid: input.cardUid,
       stayId: input.stayId,
-      guestName: existingStay?.guestName ?? 'Hotel Guest',
+      guestName: resolvedGuestName,
       ageCategory: 'ADULT',
       balanceTryString: dailySpendCap.amount.toFixed(2),
       chargeLimitTryString: dailySpendCap.amount.toFixed(2),

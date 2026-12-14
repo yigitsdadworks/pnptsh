@@ -7007,6 +7007,20 @@ export function createPanopteshPortalServer(
           const buttonActionKey =
             typeof payload['buttonAction'] === 'string' ? payload['buttonAction'].trim() : '';
           registeredUiTarget = buttonActionKey ? resolveUiActionTarget(buttonActionKey) : undefined;
+          if (registeredUiTarget?.blockedStatus) {
+            res.writeHead(registeredUiTarget.blockedStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: registeredUiTarget.blockedCode ?? 'NOT_IMPLEMENTED',
+                action: buttonActionKey,
+                message:
+                  registeredUiTarget.blockedReason ??
+                  `UI action '${buttonActionKey}' is blocked (${registeredUiTarget.blockedStatus}).`,
+              }),
+            );
+            return;
+          }
           if (registeredUiTarget?.defaultPayload) {
             payload = {
               ...registeredUiTarget.defaultPayload,
@@ -7458,6 +7472,30 @@ export function createPanopteshPortalServer(
               ts_qa_and_commission_ledger: ['TS_DOMAIN_WRITE', 'FIN_DOMAIN_WRITE'],
             };
 
+            // Wave-13 Sprint 02 (P0-05): Block raw SQL CRUD writes on canonical workflow tables
+            // that enforce statutory locks, double-entry GL, or cashier reconciliation.
+            const CANONICAL_WORKFLOW_ONLY_TABLES: ReadonlySet<string> = new Set([
+              'cashier_shift_session',
+              'timeshare_deed_contract',
+              'promissory_senet_note',
+              'hoa_aidat_installment_accrual',
+              'rental_pool_consignment_payout',
+              'city_ledger_ar_settlement',
+            ]);
+            if (CANONICAL_WORKFLOW_ONLY_TABLES.has(targetTableKey)) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'USE_DOMAIN_WORKFLOW_ENDPOINT',
+                  tableKey: targetTableKey,
+                  screenCode,
+                  message: `Raw CRUD writes to '${targetTableKey}' via /api/screen-action are forbidden; use the canonical domain workflow endpoint.`,
+                }),
+              );
+              return;
+            }
+
             const requiredTableActions = SECONDARY_ERP_TABLE_WRITE_ABAC_MAP[targetTableKey];
             if (!requiredTableActions || requiredTableActions.length === 0) {
               res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -7498,12 +7536,7 @@ export function createPanopteshPortalServer(
             }
             const todayIso = new Date().toISOString().slice(0, 10);
             // Supply clean domain-specific aliases (excluding rule-governed tables routed via canonical engines below)
-            if (targetTableKey === 'cashier_shift_session') {
-              if (!normalizedErpPayload['business_date']) normalizedErpPayload['business_date'] = todayIso;
-              if (!normalizedErpPayload['shift_status']) normalizedErpPayload['shift_status'] = 'BLIND_DROPPED';
-            } else if (targetTableKey === 'city_ledger_ar_settlement') {
-              if (!normalizedErpPayload['invoice_date']) normalizedErpPayload['invoice_date'] = todayIso;
-            } else if (targetTableKey === 'bank_pos_valor_settlement') {
+            if (targetTableKey === 'bank_pos_valor_settlement') {
               if (!normalizedErpPayload['expected_valor_date']) normalizedErpPayload['expected_valor_date'] = todayIso;
               if (!normalizedErpPayload['bank_terminal_id']) {
                 normalizedErpPayload['bank_terminal_id'] = String(
@@ -8957,26 +8990,34 @@ export function createPanopteshPortalServer(
                   reservation_status: string;
                   adult_count: number;
                   agreed_total_try: string;
+                  segment_id: string | null;
+                  segment_nightly_rate_try: string | null;
                 }>(
                   `SELECT rm.reservation_id::text,
                           rm.pnr_code,
-                          rm.assigned_unit_id::text,
+                          COALESCE(seg.unit_id, rm.assigned_unit_id)::text AS assigned_unit_id,
                           pu.unit_number,
                           TRIM(COALESCE(gp.first_name, '') || ' ' || COALESCE(gp.last_name, '')) AS guest_name,
-                          TO_CHAR(rm.arrival_date, 'YYYY-MM-DD') AS arrival_date,
-                          TO_CHAR(rm.departure_date, 'YYYY-MM-DD') AS departure_date,
+                          TO_CHAR(COALESCE(seg.segment_start, rm.arrival_date), 'YYYY-MM-DD') AS arrival_date,
+                          TO_CHAR(COALESCE(seg.segment_end, rm.departure_date), 'YYYY-MM-DD') AS departure_date,
                           rm.reservation_status,
                           COALESCE(rm.adult_count, 2)::int AS adult_count,
-                          COALESCE(rm.agreed_total_try, 0)::numeric(18,2)::text AS agreed_total_try
+                          COALESCE(rm.agreed_total_try, 0)::numeric(18,2)::text AS agreed_total_try,
+                          seg.segment_id::text AS segment_id,
+                          seg.nightly_rate_try::numeric(18,2)::text AS segment_nightly_rate_try
                      FROM public.reservation_master rm
-                     INNER JOIN public.physical_unit pu ON pu.unit_id = rm.assigned_unit_id
+                     LEFT JOIN public.reservation_stay_segment seg
+                       ON seg.tenant_id = rm.tenant_id
+                      AND seg.reservation_id = rm.reservation_id
+                      AND seg.segment_end > seg.segment_start
+                     INNER JOIN public.physical_unit pu ON pu.unit_id = COALESCE(seg.unit_id, rm.assigned_unit_id)
                      LEFT JOIN public.golden_profile gp ON gp.profile_id = rm.primary_profile_id
                     WHERE rm.tenant_id = $1::uuid
-                      AND rm.assigned_unit_id IS NOT NULL
+                      AND COALESCE(seg.unit_id, rm.assigned_unit_id) IS NOT NULL
                       AND rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
-                      AND rm.departure_date > $2::date
-                      AND rm.arrival_date < $3::date
-                    ORDER BY pu.unit_number ASC, rm.arrival_date ASC`,
+                      AND COALESCE(seg.segment_end, rm.departure_date) > $2::date
+                      AND COALESCE(seg.segment_start, rm.arrival_date) < $3::date
+                    ORDER BY pu.unit_number ASC, COALESCE(seg.segment_start, rm.arrival_date) ASC`,
                   [pmsTenantUuid, startDateParam, endDateExclusive],
                 ),
               ]);
@@ -9010,6 +9051,8 @@ export function createPanopteshPortalServer(
                     unitCode: u.unit_number,
                     resId: b.reservation_id,
                     pnrCode: b.pnr_code,
+                    ...(b.segment_id ? { segmentId: b.segment_id } : {}),
+                    ...(b.segment_nightly_rate_try ? { segmentNightlyRateTry: b.segment_nightly_rate_try } : {}),
                     guestName: b.guest_name || 'Registered Guest',
                     checkInDate: b.arrival_date,
                     checkOutDate: b.departure_date,
@@ -14935,26 +14978,34 @@ export function createPanopteshPortalServer(
                   reservation_status: string;
                   adult_count: number;
                   agreed_total_try: string;
+                  segment_id: string | null;
+                  segment_nightly_rate_try: string | null;
                 }>(
                   `SELECT rm.reservation_id::text,
                           rm.pnr_code,
-                          rm.assigned_unit_id::text,
+                          COALESCE(seg.unit_id, rm.assigned_unit_id)::text AS assigned_unit_id,
                           pu.unit_number,
                           TRIM(COALESCE(gp.first_name, '') || ' ' || COALESCE(gp.last_name, '')) AS guest_name,
-                          TO_CHAR(rm.arrival_date, 'YYYY-MM-DD') AS arrival_date,
-                          TO_CHAR(rm.departure_date, 'YYYY-MM-DD') AS departure_date,
+                          TO_CHAR(COALESCE(seg.segment_start, rm.arrival_date), 'YYYY-MM-DD') AS arrival_date,
+                          TO_CHAR(COALESCE(seg.segment_end, rm.departure_date), 'YYYY-MM-DD') AS departure_date,
                           rm.reservation_status,
                           COALESCE(rm.adult_count, 2)::int AS adult_count,
-                          COALESCE(rm.agreed_total_try, 0)::numeric(18,2)::text AS agreed_total_try
+                          COALESCE(rm.agreed_total_try, 0)::numeric(18,2)::text AS agreed_total_try,
+                          seg.segment_id::text AS segment_id,
+                          seg.nightly_rate_try::numeric(18,2)::text AS segment_nightly_rate_try
                      FROM public.reservation_master rm
-                     INNER JOIN public.physical_unit pu ON pu.unit_id = rm.assigned_unit_id
+                     LEFT JOIN public.reservation_stay_segment seg
+                       ON seg.tenant_id = rm.tenant_id
+                      AND seg.reservation_id = rm.reservation_id
+                      AND seg.segment_end > seg.segment_start
+                     INNER JOIN public.physical_unit pu ON pu.unit_id = COALESCE(seg.unit_id, rm.assigned_unit_id)
                      LEFT JOIN public.golden_profile gp ON gp.profile_id = rm.primary_profile_id
                     WHERE rm.tenant_id = $1::uuid
-                      AND rm.assigned_unit_id IS NOT NULL
+                      AND COALESCE(seg.unit_id, rm.assigned_unit_id) IS NOT NULL
                       AND rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
-                      AND rm.departure_date > $2::date
-                      AND rm.arrival_date < $3::date
-                    ORDER BY pu.unit_number ASC, rm.arrival_date ASC`,
+                      AND COALESCE(seg.segment_end, rm.departure_date) > $2::date
+                      AND COALESCE(seg.segment_start, rm.arrival_date) < $3::date
+                    ORDER BY pu.unit_number ASC, COALESCE(seg.segment_start, rm.arrival_date) ASC`,
                   [gridTenantUuid, startDateParam, endDateExclusive],
                 ),
               ]);
@@ -14989,6 +15040,8 @@ export function createPanopteshPortalServer(
                     unitCode: u.unit_number,
                     resId: b.reservation_id,
                     pnrCode: b.pnr_code,
+                    ...(b.segment_id ? { segmentId: b.segment_id } : {}),
+                    ...(b.segment_nightly_rate_try ? { segmentNightlyRateTry: b.segment_nightly_rate_try } : {}),
                     guestName: guestLabel,
                     checkInDate: b.arrival_date,
                     checkOutDate: b.departure_date,
