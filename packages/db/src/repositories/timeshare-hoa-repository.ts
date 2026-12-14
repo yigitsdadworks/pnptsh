@@ -510,6 +510,32 @@ export class TimeshareHoaRepository {
             refNo,
           ],
         );
+        const accrualOutboxPayload = {
+          voucherType: 'HOA_AIDAT_ACCRUAL_GL',
+          journalBatchId,
+          billingYearMonth: ym,
+          businessDate: dueDate,
+          referenceNo: refNo,
+          contractsCount: insertedCount,
+          totalDebitTry: batchAmount,
+          totalCreditTry: batchAmount,
+          lines: [
+            { glAccountCode: '120.03.001', entryDirection: 'D', debitTry: batchAmount, creditTry: '0.00' },
+            { glAccountCode: '600.08.001', entryDirection: 'C', debitTry: '0.00', creditTry: batchAmount },
+          ],
+        };
+        await client.query(
+          `INSERT INTO public.integration_transactional_outbox (
+             tenant_id, seller_vkn_id, target_system, idempotency_key,
+             payload_jsonb, delivery_status
+           ) VALUES (
+             $1::uuid, NULL, 'LOGO_REST_GL', $2,
+             $3::jsonb, 'PENDING'
+           )
+           ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET
+             payload_jsonb = EXCLUDED.payload_jsonb`,
+          [tenantId, `HOA_AIDAT_ACCRUAL:${tenantId}:${ym}`, JSON.stringify(accrualOutboxPayload)],
+        );
       }
 
       return {
@@ -875,6 +901,32 @@ export class TimeshareHoaRepository {
           ],
         );
       }
+
+      const paymentOutboxPayload = {
+        voucherType: 'HOA_AIDAT_PAYMENT_FIFO_GL',
+        journalBatchId,
+        paymentId,
+        tsContractId: input.tsContractId,
+        contractNo: contract.contract_no,
+        businessDate: paymentDate,
+        paymentMethod: input.paymentMethod,
+        referenceNo: paymentRef,
+        totalDebitTry: formatKurus(paidKurus),
+        totalCreditTry: formatKurus(paidKurus),
+        lines: glEntries,
+      };
+      await client.query(
+        `INSERT INTO public.integration_transactional_outbox (
+           tenant_id, seller_vkn_id, target_system, idempotency_key,
+           payload_jsonb, delivery_status
+         ) VALUES (
+           $1::uuid, NULL, 'LOGO_REST_GL', $2,
+           $3::jsonb, 'PENDING'
+         )
+         ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET
+           payload_jsonb = EXCLUDED.payload_jsonb`,
+        [tenantId, `HOA_AIDAT_PAYMENT:${tenantId}:${paymentId}`, JSON.stringify(paymentOutboxPayload)],
+      );
 
       return {
         paymentId,
@@ -2519,15 +2571,32 @@ export class TimeshareHoaRepository {
   public async registerSenetCollection(
     tenantId: string,
     senetId: string,
-  ): Promise<{ senetId: string; custodyStatus: string; amountTry: string } | null> {
+    options?: {
+      readonly paymentMethod?: 'CASH' | 'BANK_WIRE' | 'CREDIT_CARD';
+      readonly tenderGlAccount?: string;
+      readonly businessDate?: string;
+    },
+  ): Promise<{
+    senetId: string;
+    custodyStatus: string;
+    amountTry: string;
+    journalBatchId: string;
+    tenderGlAccount: string;
+  } | null> {
     if (!isUuid(senetId)) return null;
     return this.driver.withTenantTransaction(tenantId, async (client) => {
       const coolRes = await client.query<{
         senet_id: string;
+        ts_contract_id: string;
+        contract_no: string;
+        seller_vkn_id: string | null;
         within_cooling_off: boolean;
         cooling_off_ends_at: string | null;
       }>(
         `SELECT s.senet_id::text,
+                s.ts_contract_id::text,
+                c.contract_no,
+                c.seller_vkn_id::text,
                 (c.cooling_off_ends_at > NOW()) AS within_cooling_off,
                 c.cooling_off_ends_at::text
            FROM public.promissory_senet_note s
@@ -2559,10 +2628,80 @@ export class TimeshareHoaRepository {
       );
       const row = res.rows[0];
       if (!row) return null;
+
+      const tenderGlAccount =
+        options?.tenderGlAccount?.trim() ||
+        (options?.paymentMethod === 'CASH'
+          ? '100.01.001'
+          : options?.paymentMethod === 'CREDIT_CARD'
+            ? '108.01.001'
+            : '102.01.001');
+      const businessDate =
+        options?.businessDate?.trim() ||
+        (await client.query<{ d: string }>(`SELECT CURRENT_DATE::text AS d`)).rows[0]!.d;
+      const journalBatchId = crypto.randomUUID();
+      const formattedAmount = formatKurus(parseKurus(row.amount_try));
+      const refNo = `SENET-${row.senet_id.slice(0, 8).toUpperCase()}`;
+
+      await client.query(
+        `INSERT INTO public.hoa_gl_journal_entry (
+           tenant_id, journal_batch_id, ts_contract_id, business_date,
+           gl_account_code, entry_direction, debit_amount_try, credit_amount_try,
+           description, reference_no
+         ) VALUES
+           ($1::uuid, $2::uuid, $3::uuid, $4::date, $5, 'D', $6::numeric, 0.00, $7, $8),
+           ($1::uuid, $2::uuid, $3::uuid, $4::date, '121.01.001', 'C', 0.00, $6::numeric, $7, $8)`,
+        [
+          tenantId,
+          journalBatchId,
+          coolRow.ts_contract_id,
+          businessDate,
+          tenderGlAccount,
+          formattedAmount,
+          `Senet Collection (${coolRow.contract_no})`,
+          refNo,
+        ],
+      );
+
+      const senetOutboxPayload = {
+        voucherType: 'SENET_COLLECTION_GL',
+        journalBatchId,
+        senetId: row.senet_id,
+        tsContractId: coolRow.ts_contract_id,
+        contractNo: coolRow.contract_no,
+        businessDate,
+        referenceNo: refNo,
+        totalDebitTry: formattedAmount,
+        totalCreditTry: formattedAmount,
+        lines: [
+          { glAccountCode: tenderGlAccount, entryDirection: 'D', debitTry: formattedAmount, creditTry: '0.00' },
+          { glAccountCode: '121.01.001', entryDirection: 'C', debitTry: '0.00', creditTry: formattedAmount },
+        ],
+      };
+      await client.query(
+        `INSERT INTO public.integration_transactional_outbox (
+           tenant_id, seller_vkn_id, target_system, idempotency_key,
+           payload_jsonb, delivery_status
+         ) VALUES (
+           $1::uuid, $2::uuid, 'LOGO_REST_GL', $3,
+           $4::jsonb, 'PENDING'
+         )
+         ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET
+           payload_jsonb = EXCLUDED.payload_jsonb`,
+        [
+          tenantId,
+          coolRow.seller_vkn_id,
+          `SENET_COLLECTION_GL:${tenantId}:${row.senet_id}`,
+          JSON.stringify(senetOutboxPayload),
+        ],
+      );
+
       return {
         senetId: row.senet_id,
         custodyStatus: row.custody_status,
         amountTry: row.amount_try,
+        journalBatchId,
+        tenderGlAccount,
       };
     });
   }
@@ -2985,12 +3124,13 @@ export class TimeshareHoaRepository {
         : 0n;
 
     const payoutRow = await this.driver.withTenantTransaction(tenantId, async (client) => {
-      const cRes = await client.query<{ buyer_profile_id: string }>(
-        `SELECT buyer_profile_id::text FROM public.timeshare_deed_contract
+      const cRes = await client.query<{ buyer_profile_id: string; seller_vkn_id: string | null }>(
+        `SELECT buyer_profile_id::text, seller_vkn_id::text FROM public.timeshare_deed_contract
           WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid`,
         [tenantId, params.tsContractId],
       );
       const ownerProfileId = cRes.rows[0]?.buyer_profile_id;
+      const sellerVknId = cRes.rows[0]?.seller_vkn_id ?? null;
       if (!ownerProfileId) {
         throw new TimeshareConflictError(
           'CONTRACT_NOT_FOUND',
@@ -3030,7 +3170,37 @@ export class TimeshareHoaRepository {
           formatKurus(netBankPayoutKurus),
         ],
       );
-      return { payoutId: insRes.rows[0]!.payout_id, ownerProfileId };
+      const payoutId = insRes.rows[0]!.payout_id;
+      const mahsupOutboxPayload = {
+        voucherType: 'HOA_RENTAL_POOL_MAHSUP_GL',
+        payoutId,
+        tsContractId: params.tsContractId,
+        ownerProfileId,
+        fiscalYear: params.fiscalYear,
+        grossRoomRevenueTry: formatKurus(grossKurus),
+        netDistributableTry: formatKurus(netDistKurus),
+        gvkStopajAmountTry: formatKurus(stopajKurus),
+        aidatMahsupOffsetTry: formatKurus(actualAppliedOffsetKurus),
+        netBankPayoutTry: formatKurus(netBankPayoutKurus),
+      };
+      await client.query(
+        `INSERT INTO public.integration_transactional_outbox (
+           tenant_id, seller_vkn_id, target_system, idempotency_key,
+           payload_jsonb, delivery_status
+         ) VALUES (
+           $1::uuid, $2::uuid, 'LOGO_REST_GL', $3,
+           $4::jsonb, 'PENDING'
+         )
+         ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET
+           payload_jsonb = EXCLUDED.payload_jsonb`,
+        [
+          tenantId,
+          sellerVknId,
+          `HOA_RENTAL_POOL_MAHSUP:${tenantId}:${payoutId}`,
+          JSON.stringify(mahsupOutboxPayload),
+        ],
+      );
+      return { payoutId, ownerProfileId };
     });
 
     return {

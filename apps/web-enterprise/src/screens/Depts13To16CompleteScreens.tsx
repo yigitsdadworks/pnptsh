@@ -3489,15 +3489,15 @@ export const Ts13OpcLeadTourDeskDrawer: FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Prospect Couple</span>
-            <div className="font-bold text-slate-200 mt-1">Murat &amp; Aslı Yılmaz</div>
-            <div className="text-slate-300">Qualified: Married, Homeowner, 35-55 yo</div>
-            <div className="text-slate-400 mt-1">Assigned OPC Agent (Beach Walk)</div>
+            <div className="font-bold text-slate-200 mt-1">No Active Prospect Selected</div>
+            <div className="text-slate-300">Awaiting live OPC lead from PostgreSQL</div>
+            <div className="text-slate-400 mt-1">Assigned OPC Agent: —</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Tour Slot &amp; Assigned Table</span>
-            <div className="font-bold text-slate-100 mt-1">Scheduled Tour Slot</div>
-            <div className="text-slate-300">Assigned Sales Rep</div>
-            <div className="text-emerald-400 mt-1">Check-in confirmed in lounge</div>
+            <div className="font-bold text-slate-100 mt-1">No Tour Slot Scheduled</div>
+            <div className="text-slate-300">Assigned Sales Rep: —</div>
+            <div className="text-slate-400 mt-1">Awaiting lounge check-in</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Çark Gift Voucher Issued</span>
@@ -3538,18 +3538,18 @@ export const Ts02SalesTourReceptionScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Active Tour Tables</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">Live Tables</div>
-          <div className="text-xs text-emerald-400 mt-1">8 Reps on Presentation</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 Active</div>
+          <div className="text-xs text-slate-400 mt-1">Awaiting live tour check-ins</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Fair Rep Rotation (Çark)</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">NEXT: Rep #04</div>
-          <div className="text-xs text-slate-400 mt-1">Assigned Closer (Top Closer)</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">—</div>
+          <div className="text-xs text-slate-400 mt-1">No active rotation queue</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">T.O. Closer Stage</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">3 Active</div>
-          <div className="text-xs text-slate-400 mt-1">T.O. Manager on table</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 Active</div>
+          <div className="text-xs text-slate-400 mt-1">No T.O. calls pending</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Unit Pricing Par</div>
@@ -3575,27 +3575,9 @@ export const Ts02SalesTourReceptionScreen: FC = () => {
           </thead>
           <tbody className="divide-y divide-slate-700/50">
             <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">Table 01</td>
-              <td className="py-2">Assigned Rep</td>
-              <td className="py-2">Prospect Party</td>
-              <td className="py-2 font-mono text-amber-400">65 mins</td>
-              <td className="py-2">Unit &amp; Thermal Facility Tour Completed</td>
-              <td className="py-2 text-right">
-                <button
-                  type="button"
-                  className="px-2.5 py-1 btn btn-primary rounded text-slate-100 font-bold"
-                 data-action="dept-action-call-t-o-closer">
-                  CALL T.O. CLOSER
-                </button>
+              <td colSpan={6} className="py-4 text-center text-slate-400">
+                No active sales floor presentations recorded in PostgreSQL.
               </td>
-            </tr>
-            <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">Table 04</td>
-              <td className="py-2">Assigned Closer</td>
-              <td className="py-2">Dr. Melis Tekin &amp; Spouse</td>
-              <td className="py-2 font-mono text-emerald-400">25 mins</td>
-              <td className="py-2">Video Deck &amp; Ownership Concept</td>
-              <td className="py-2 text-right text-slate-400">Presentation in progress</td>
             </tr>
           </tbody>
         </table>
@@ -3665,7 +3647,7 @@ export const Ts03StatutoryContractScreen: FC = () => {
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400">Selected Unit:</span>
-              <span className="font-bold text-slate-200">Block B Unit 204 (Period 18)</span>
+              <span className="font-bold text-slate-400">Not Selected</span>
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400">Contract Total Price:</span>
@@ -3743,11 +3725,11 @@ export const Ts14QaCommissionClawbackDrawer: FC = () => {
         </h3>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
-            <span className="text-slate-400">Contract #TS-2026-089</span>
-            <div className="font-bold text-slate-200 mt-1">Sale: 0.00 TRY</div>
-            <div className="text-slate-300">Sales Rep Share (4%): 0.00 TRY</div>
-            <div className="text-slate-300">T.O. Closer Share (2%): 0.00 TRY</div>
-            <div className="text-amber-400 mt-1 font-semibold">STATUS: ACCRUED_LOCKED_DAY_15</div>
+            <span className="text-slate-400">Selected Contract</span>
+            <div className="font-bold text-slate-200 mt-1">No Contract Selected</div>
+            <div className="text-slate-300">Sales Rep Share: 0.00 TRY</div>
+            <div className="text-slate-300">T.O. Closer Share: 0.00 TRY</div>
+            <div className="text-slate-400 mt-1 font-semibold">STATUS: PENDING_SELECTION</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Day 15 Escrow Release Rule</span>
@@ -3806,8 +3788,8 @@ export const Ts05InstallmentSenetVaultScreen: FC = () => {
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Pre-Protest Bank Recall</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">1 Note Recalled</div>
-          <div className="text-xs text-slate-400 mt-1">Logo wire payment synced</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 Recalled</div>
+          <div className="text-xs text-slate-400 mt-1">Awaiting Logo bank sync</div>
         </div>
       </div>
 
@@ -3828,22 +3810,9 @@ export const Ts05InstallmentSenetVaultScreen: FC = () => {
           </thead>
           <tbody className="divide-y divide-slate-700/50">
             <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">Note #1</td>
-              <td className="py-2">Registered Owner</td>
-              <td className="py-2 font-mono">Due Date</td>
-              <td className="py-2 font-mono text-emerald-400 font-bold">0.00 TRY</td>
-              <td className="py-2">Configured Bank Vault (Tahsil)</td>
-              <td className="py-2 text-right text-slate-300 font-semibold">
-                DEPOSITED_FOR_COLLECTION
+              <td colSpan={6} className="py-4 text-center text-slate-400">
+                No promissory Senet notes hydrated from PostgreSQL.
               </td>
-            </tr>
-            <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">Note #2</td>
-              <td className="py-2">Registered Owner</td>
-              <td className="py-2 font-mono">Due Date</td>
-              <td className="py-2 font-mono text-emerald-400 font-bold">0.00 TRY</td>
-              <td className="py-2">Hotel Central Safe (Ana Kasa)</td>
-              <td className="py-2 text-right text-emerald-400 font-semibold">IN_PHYSICAL_SAFE</td>
             </tr>
           </tbody>
         </table>
@@ -3874,8 +3843,8 @@ export const Ts06OwnerAnnualUsageScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Annual Owner Elections</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">84% Completed</div>
-          <div className="text-xs text-emerald-400 mt-1">2027 Usage Cycle</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">0 Recorded</div>
+          <div className="text-xs text-slate-400 mt-1">Awaiting live PostgreSQL elections</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Split-Week (3N + 4N)</div>
@@ -3901,18 +3870,18 @@ export const Ts06OwnerAnnualUsageScreen: FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
           <div className="p-4 bg-slate-900 rounded border border-slate-700 space-y-2">
             <span className="font-bold text-slate-100 uppercase text-sm">
-              Owner Deed Dossier: Registered Owner
+              Owner Deed Dossier: No Owner Selected
             </span>
-            <div className="text-slate-300">Deed: Ada 142 / Parsel 8 | Block A Unit 104</div>
-            <div className="text-slate-300">Period: Week 32 (Aug 07 - Aug 21, 15 Days)</div>
-            <div className="text-emerald-400 font-semibold">2026/2027 HOA Aidat: PAID (0.00 TRY Arrears)</div>
+            <div className="text-slate-400">Deed: Select a live contract from PostgreSQL</div>
+            <div className="text-slate-400">Period: —</div>
+            <div className="text-slate-400 font-semibold">HOA Aidat Status: PENDING_VERIFICATION</div>
           </div>
           <div className="p-4 bg-slate-900 rounded border border-slate-700 space-y-2">
             <span className="font-bold text-amber-400 uppercase text-sm">
               Selected Usage Mode: Misafir Kullandırım (Guest Pass)
             </span>
-            <div className="text-slate-300">Authorized Guest: Selim &amp; Hande Gündüz</div>
-            <div className="text-slate-400">KBS Statutory Security Dispatch: Configured</div>
+            <div className="text-slate-400">Authorized Guest: None Selected</div>
+            <div className="text-slate-400">KBS Statutory Security Dispatch: Required on issue</div>
             <button
               type="button"
               className="mt-2 px-3 py-1.5 btn btn-primary rounded text-slate-100 font-bold"
@@ -3952,20 +3921,20 @@ export const Ts07ClubPointsExchangeDrawer: FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Day-Use Thermal Quota</span>
-            <div className="font-bold text-emerald-400 mt-1">12/15 Passes Remaining</div>
-            <div className="text-slate-300">Turnstile NFC Wristband: Active</div>
-            <div className="text-slate-400">Thermal Pool &amp; Turkish Bath Access</div>
+            <div className="font-bold text-slate-200 mt-1">0 Passes Loaded</div>
+            <div className="text-slate-400">Turnstile NFC Wristband: —</div>
+            <div className="text-slate-400">Select an owner contract to view quota</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">ClubPoints Balance</span>
-            <div className="font-bold text-slate-100 mt-1 font-mono">24,500 ClubPoints</div>
-            <div className="text-slate-300">Banked from 2026: 5,000 pts</div>
-            <div className="text-slate-400">Borrow Limit: 15,000 pts</div>
+            <div className="font-bold text-slate-100 mt-1 font-mono">0 ClubPoints</div>
+            <div className="text-slate-400">Banked: 0 pts</div>
+            <div className="text-slate-400">Borrow Limit: Configured per tier</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">External Exchange Deposit</span>
             <div className="font-bold text-slate-200 mt-1">RCI Spacebank / Interval</div>
-            <div className="text-emerald-400 mt-1 font-mono">Deposit ID: RCI-TR-99412</div>
+            <div className="text-slate-400 mt-1 font-mono">Deposit ID: None</div>
             <button
               type="button"
               className="mt-2 px-2 py-1 btn btn-primary rounded text-slate-100 font-bold"
@@ -4265,23 +4234,23 @@ export const Ts11TitleDeedTransferDrawer: FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Gate 1: Cooling-Off</span>
-            <div className="font-bold text-emerald-400 mt-1">PASSED (Day 18)</div>
-            <div className="text-slate-400">14-Day Cayma elapsed</div>
+            <div className="font-bold text-amber-400 mt-1">PENDING_VERIFICATION</div>
+            <div className="text-slate-400">Awaiting contract selection</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Gate 2: Promissory Notes</span>
-            <div className="font-bold text-emerald-400 mt-1">CLEARED</div>
-            <div className="text-slate-400">Down-payment + notes bank verified</div>
+            <div className="font-bold text-amber-400 mt-1">PENDING_VERIFICATION</div>
+            <div className="text-slate-400">Awaiting bank clearance check</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Gate 3: Aidat Arrears</span>
-            <div className="font-bold text-emerald-400 mt-1 font-mono">0.00 TRY</div>
-            <div className="text-slate-400">Zero dues balance</div>
+            <div className="font-bold text-amber-400 mt-1 font-mono">PENDING_VERIFICATION</div>
+            <div className="text-slate-400">Awaiting HOA ledger check</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Gate 4: Stay Conflict</span>
-            <div className="font-bold text-emerald-400 mt-1">NO CONFLICT</div>
-            <div className="text-slate-400">Unit vacant &amp; ready</div>
+            <div className="font-bold text-amber-400 mt-1">PENDING_VERIFICATION</div>
+            <div className="text-slate-400">Awaiting PMS occupancy check</div>
           </div>
         </div>
       </div>
@@ -4402,23 +4371,23 @@ export const Fin12GeneralCashierAnaKasaScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">2-Way Logo / Mikro Bridge</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">CONNECTED</div>
-          <div className="text-xs text-slate-400 mt-1">10-char SPECODE mapped</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">PENDING_SYNC</div>
+          <div className="text-xs text-slate-400 mt-1">10-char SPECODE configured</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">DOC_NUMBER Idempotency</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">GUARANTEED</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">ENFORCED</div>
           <div className="text-xs text-slate-400 mt-1">Zero duplicate voucher risk</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Physical Main Safe (Kasa)</div>
           <div className="text-2xl font-bold text-slate-100 mt-1 font-mono">0.00 TRY</div>
-          <div className="text-xs text-slate-400 mt-1">Plus 0.00 EUR count</div>
+          <div className="text-xs text-slate-400 mt-1">Awaiting shift count</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase">Bank Cash Sweep</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">STAGED</div>
-          <div className="text-xs text-slate-400 mt-1">Armored transport pickup</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">NONE_STAGED</div>
+          <div className="text-xs text-slate-400 mt-1">Awaiting verified blind drops</div>
         </div>
       </div>
 
@@ -4439,20 +4408,9 @@ export const Fin12GeneralCashierAnaKasaScreen: FC = () => {
           </thead>
           <tbody className="divide-y divide-slate-700/50">
             <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">Shift Drop #1</td>
-              <td className="py-2">Front Desk Terminal A (PMS-06)</td>
-              <td className="py-2 font-mono">0.00 TRY</td>
-              <td className="py-2 font-mono text-emerald-400">0.00 TRY</td>
-              <td className="py-2 font-mono text-emerald-400 font-bold">0.00 TRY</td>
-              <td className="py-2 text-right text-emerald-400 font-bold">VERIFIED_MATCH</td>
-            </tr>
-            <tr>
-              <td className="py-2 font-mono font-bold text-slate-200">Shift Drop #2</td>
-              <td className="py-2">Sunset Lounge Bar Station 2</td>
-              <td className="py-2 font-mono">0.00 TRY</td>
-              <td className="py-2 font-mono text-emerald-400">0.00 TRY</td>
-              <td className="py-2 font-mono text-emerald-400 font-bold">0.00 TRY</td>
-              <td className="py-2 text-right text-emerald-400 font-bold">VERIFIED_MATCH</td>
+              <td colSpan={6} className="py-4 text-center text-slate-400">
+                No blind shift drops recorded for current business date in PostgreSQL.
+              </td>
             </tr>
           </tbody>
         </table>

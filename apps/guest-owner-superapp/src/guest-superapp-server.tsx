@@ -531,7 +531,7 @@ async function resolveAuthenticatedOwnerContractsTx(
              JOIN public.timeshare_deed_contract d
                ON d.tenant_id = gp.tenant_id
               AND d.buyer_profile_id = gp.profile_id
-              AND d.contract_status NOT IN ('CANCELLED', 'CAYMA_VOIDED')
+              AND d.contract_status NOT IN ('CANCELLED', 'CAYMA_VOIDED', 'CAYMA_RESCINDED')
             WHERE gp.tenant_id = $1::uuid
               AND (
                 ($2 <> '' AND gp.identity_doc_blind_index = $2)
@@ -575,7 +575,7 @@ async function resolveAuthenticatedOwnerContractsTx(
            FROM public.timeshare_deed_contract
           WHERE tenant_id = $1::uuid
             AND buyer_profile_id = $2::uuid
-            AND contract_status NOT IN ('CANCELLED', 'CAYMA_VOIDED')
+            AND contract_status NOT IN ('CANCELLED', 'CAYMA_VOIDED', 'CAYMA_RESCINDED')
             AND (ts_contract_id::text = $3 OR UPPER(contract_no) = UPPER($3))
           ORDER BY signed_at DESC`
       : `SELECT ts_contract_id::text, contract_no, buyer_profile_id::text, unit_id::text,
@@ -586,7 +586,7 @@ async function resolveAuthenticatedOwnerContractsTx(
            FROM public.timeshare_deed_contract
           WHERE tenant_id = $1::uuid
             AND buyer_profile_id = $2::uuid
-            AND contract_status NOT IN ('CANCELLED', 'CAYMA_VOIDED')
+            AND contract_status NOT IN ('CANCELLED', 'CAYMA_VOIDED', 'CAYMA_RESCINDED')
           ORDER BY signed_at DESC`,
     cleanContractRef ? [tenantUuid, resolvedProfileId, cleanContractRef] : [tenantUuid, resolvedProfileId],
   );

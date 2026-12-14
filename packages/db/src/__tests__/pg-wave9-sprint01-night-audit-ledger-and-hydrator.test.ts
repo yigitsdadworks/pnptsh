@@ -130,7 +130,7 @@ describe('Wave-9 Sprint 01 — Night Audit, Ledger Tax Integrity, City Ledger, H
       );
       await client.query(
         `INSERT INTO public.iam_staff_user (user_id, tenant_id, username, full_name, role_code, department_no, supervisor_override_cap)
-         VALUES ($1::uuid, $2::uuid, $3, 'Wave9 GM', 'GM', 1, 50000.00)`,
+         VALUES ($1::uuid, $2::uuid, $3, 'Wave9 GM', 'D01_GENERAL_MANAGER', 1, 50000.00)`,
         [staffUserId, tenantId, `w9_gm_${suf}`],
       );
       // Configure custom card tender 'TROY_VIP' -> 108.01.009
@@ -253,16 +253,19 @@ describe('Wave-9 Sprint 01 — Night Audit, Ledger Tax Integrity, City Ledger, H
     // Execute Night Audit for 3 consecutive business dates: 2026-08-01, 2026-08-02, 2026-08-03
     const na1 = await folioRepo.executeNightAuditRollover(tenantId, {
       forceRollover: true,
+      overrideReason: 'Wave9 Night Audit day-1 overstay test',
       actorUserId: staffUserId,
     });
     expect(na1.closedBusinessDate).toBe('2026-08-01');
     const na2 = await folioRepo.executeNightAuditRollover(tenantId, {
       forceRollover: true,
+      overrideReason: 'Wave9 Night Audit day-2 overstay test',
       actorUserId: staffUserId,
     });
     expect(na2.closedBusinessDate).toBe('2026-08-02');
     const na3 = await folioRepo.executeNightAuditRollover(tenantId, {
       forceRollover: true,
+      overrideReason: 'Wave9 Night Audit day-3 overstay test',
       actorUserId: staffUserId,
     });
     expect(na3.closedBusinessDate).toBe('2026-08-03');

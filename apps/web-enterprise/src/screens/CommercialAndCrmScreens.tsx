@@ -1282,7 +1282,7 @@ export const HrPdksAndKvkkScreen: FC<HrPdksAndKvkkScreenProps> = (props) => {
     (Array.isArray(rawLive['dsarRequests'])
       ? (rawLive['dsarRequests'] as readonly DsarPrivacyRequest[])
       : []);
-  const isSgkVerified = props.isSgkVerified ?? true;
+  const isSgkVerified = props.isSgkVerified === true && roster.length > 0;
   const isShredded = props.isShredded ?? false;
   const openDsars = dsarList.filter((d) => d.status !== 'COMPLETED');
   const minSlaDays = openDsars.length > 0 ? Math.min(...openDsars.map((d) => d.statutoryDaysRemaining)) : null;
@@ -1312,19 +1312,31 @@ export const HrPdksAndKvkkScreen: FC<HrPdksAndKvkkScreenProps> = (props) => {
         {/* SGK Active Verified Gate Badge */}
         <div
           data-testid="sgk-gate-badge"
-          className="sgk-gate-badge bg-emerald-950 border border-emerald-500 text-emerald-200 px-5 py-4 rounded-lg my-4 flex items-center justify-between"
+          className={
+            isSgkVerified
+              ? 'sgk-gate-badge bg-emerald-950 border border-emerald-500 text-emerald-200 px-5 py-4 rounded-lg my-4 flex items-center justify-between'
+              : 'sgk-gate-badge bg-amber-950 border border-amber-500 text-amber-200 px-5 py-4 rounded-lg my-4 flex items-center justify-between'
+          }
         >
           <div className="flex items-center gap-3">
             <div>
               <div className="font-bold text-base">
-                SGK Active Verified: Gate Clear (100% Shift Attendance Registered with Law 4857 Compliance)
+                {isSgkVerified
+                  ? 'SGK Active Verified: Gate Clear (Shift Attendance Registered with Law 4857 Compliance)'
+                  : 'SGK Verification Pending: Awaiting Live Biometric PDKS Roster & SGK Gate Check'}
               </div>
-              <div className="text-xs text-emerald-300">
+              <div className={isSgkVerified ? 'text-xs text-emerald-300' : 'text-xs text-amber-300'}>
                 11h Daily Rest Guard: Active | Max 7.5h Night Limit: Active | Active Roster: {roster.length} Staff
               </div>
             </div>
           </div>
-          <span className="bg-emerald-900 border border-emerald-600 text-emerald-100 font-mono text-xs px-3 py-1 rounded font-bold">
+          <span
+            className={
+              isSgkVerified
+                ? 'bg-emerald-900 border border-emerald-600 text-emerald-100 font-mono text-xs px-3 py-1 rounded font-bold'
+                : 'bg-amber-900 border border-amber-600 text-amber-100 font-mono text-xs px-3 py-1 rounded font-bold'
+            }
+          >
             {isSgkVerified ? 'GATE PASS: UNLOCKED' : 'VERIFICATION REQUIRED'}
           </span>
         </div>

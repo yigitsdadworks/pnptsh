@@ -113,6 +113,7 @@ export interface EodNoShowSweepResult {
 export interface NightAuditOperationalReadiness {
   readonly businessDate: string;
   readonly openCashierShiftsCount: number;
+  readonly openPosChecksCount: number;
   readonly unbatchedEftPosTerminalsCount: number;
   readonly pendingDueInsCount: number;
   readonly pendingDueOutsCount: number;
@@ -556,6 +557,7 @@ export interface NightAuditPreCheckBlocker {
     | 'UNRESOLVED_DUE_OUTS'
     | 'IN_HOUSE_MISSING_RATES'
     | 'OPEN_CASHIER_SHIFTS'
+    | 'OPEN_POS_CHECKS'
     | 'UNBATCHED_EFT_POS'
     | 'UNRESOLVED_HK_DISCREPANCIES';
   readonly count: number;
@@ -568,6 +570,7 @@ export interface NightAuditPreCheckReport {
   readonly unresolvedDueOuts: readonly { readonly reservation_id: string; readonly pnr_code: string; readonly guest_name: string; readonly unit_number: string | null }[];
   readonly inHouseMissingRates: readonly { readonly reservation_id: string; readonly pnr_code: string; readonly guest_name: string; readonly unit_number: string | null }[];
   readonly openCashierShiftsCount: number;
+  readonly openPosChecksCount: number;
   readonly unbatchedEftPosCount: number;
   readonly unresolvedHkDiscrepanciesCount: number;
   readonly blockers: readonly NightAuditPreCheckBlocker[];
@@ -1466,11 +1469,22 @@ export class CoreFolioAndNightAuditRepository {
     options?: {
       readonly forceRollover?: boolean;
       readonly forceOverrideBlockers?: boolean;
+      readonly overrideReason?: string | null;
       readonly actorUserId?: string | null;
       readonly executedByUserId?: string | null;
     },
   ): Promise<NightAuditRolloverResult> {
     const tenantUuid = normalizeTenantUuid(tenantId);
+    const NIGHT_AUDIT_FORCE_OVERRIDE_ROLES = new Set<string>([
+      'D01_GENERAL_MANAGER',
+      'D05_FRONT_OFFICE_MANAGER',
+      'D05_ASSISTANT_FOM_DUTY_MANAGER',
+      'D05_NIGHT_MANAGER',
+      'D16_FINANCIAL_CONTROLLER',
+      'D16_CFO',
+      'D16_CHIEF_FINANCIAL_OFFICER',
+      'D01_SYSTEM_ADMIN',
+    ]);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       // Serialize concurrent Night Audit rollovers per tenant & lock resort_tenant_campus row exclusively
       await client.query(
@@ -1492,8 +1506,8 @@ export class CoreFolioAndNightAuditRepository {
       );
       const closedDate = nextOpenDateRes.rows[0]?.bd ?? (await getTenantBusinessDate(client, tenantUuid));
 
-      // Enforce Night Audit Pre-Check gate (due-ins, due-outs, unpriced stays, open cashier shifts, unbatched EFT-POS, unresolved HK discrepancies)
-      const [dueIns, dueOuts, missingRates, openShiftsRes, unbatchedPosRes, hkDiscrepRes] = await Promise.all([
+      // Enforce Night Audit Pre-Check gate (due-ins, due-outs, unpriced stays, open cashier shifts, open POS checks, unbatched EFT-POS, unresolved HK discrepancies)
+      const [dueIns, dueOuts, missingRates, openShiftsRes, openPosChecksRes, unbatchedPosRes, hkDiscrepRes] = await Promise.all([
         client.query<{ reservation_id: string; pnr_code: string }>(
           `SELECT r.reservation_id, r.pnr_code
            FROM public.reservation_master r
@@ -1530,6 +1544,13 @@ export class CoreFolioAndNightAuditRepository {
         ),
         client.query<{ cnt: number }>(
           `SELECT COUNT(*)::int AS cnt
+           FROM public.pos_check_header
+           WHERE tenant_id = $1::uuid
+             AND check_status IN ('OPEN', 'PARTIALLY_SETTLED')`,
+          [tenantUuid],
+        ),
+        client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt
            FROM public.bank_pos_valor_settlement
            WHERE tenant_id = $1::uuid
              AND (
@@ -1549,6 +1570,7 @@ export class CoreFolioAndNightAuditRepository {
       ]);
 
       const openCashierShiftsCount = openShiftsRes.rows[0]?.cnt ?? 0;
+      const openPosChecksCount = openPosChecksRes.rows[0]?.cnt ?? 0;
       const unbatchedEftPosCount = unbatchedPosRes.rows[0]?.cnt ?? 0;
       const unresolvedHkDiscrepanciesCount = hkDiscrepRes.rows[0]?.cnt ?? 0;
 
@@ -1564,6 +1586,9 @@ export class CoreFolioAndNightAuditRepository {
       }
       if (openCashierShiftsCount > 0) {
         reasons.push(`openCashierShiftsCount=${openCashierShiftsCount}`);
+      }
+      if (openPosChecksCount > 0) {
+        reasons.push(`openPosChecksCount=${openPosChecksCount}`);
       }
       if (unbatchedEftPosCount > 0) {
         reasons.push(`unbatchedEftPosCount=${unbatchedEftPosCount}`);
@@ -1589,26 +1614,40 @@ export class CoreFolioAndNightAuditRepository {
             'NIGHT_AUDIT_OVERRIDE_REQUIRES_AUTHENTICATED_ACTOR: Forced Night Audit blocker override requires an authenticated staff actorUserId.',
           );
         }
+        const overrideReason = options?.overrideReason?.trim() ?? '';
+        if (!overrideReason) {
+          throw new NightAuditAuthorizationError(
+            'NIGHT_AUDIT_OVERRIDE_REASON_REQUIRED',
+            'NIGHT_AUDIT_OVERRIDE_REASON_REQUIRED: Forced Night Audit blocker override requires a non-empty overrideReason.',
+          );
+        }
         const staffRes = UUID_REGEX.test(rawActorId)
-          ? await client.query<{ user_id: string }>(
-              `SELECT user_id::text FROM public.iam_staff_user
+          ? await client.query<{ user_id: string; role_code: string }>(
+              `SELECT user_id::text, role_code FROM public.iam_staff_user
                WHERE tenant_id = $1::uuid AND user_id = $2::uuid AND is_active = true
                LIMIT 1`,
               [tenantUuid, rawActorId],
             )
-          : await client.query<{ user_id: string }>(
-              `SELECT user_id::text FROM public.iam_staff_user
+          : await client.query<{ user_id: string; role_code: string }>(
+              `SELECT user_id::text, role_code FROM public.iam_staff_user
                WHERE tenant_id = $1::uuid AND LOWER(username) = LOWER($2) AND is_active = true
                LIMIT 1`,
               [tenantUuid, rawActorId],
             );
-        const actorUserId = staffRes.rows[0]?.user_id ?? null;
-        if (!actorUserId) {
+        const staffRow = staffRes.rows[0] ?? null;
+        if (!staffRow) {
           throw new NightAuditAuthorizationError(
             'NIGHT_AUDIT_OVERRIDE_REQUIRES_AUTHENTICATED_ACTOR',
             `NIGHT_AUDIT_OVERRIDE_REQUIRES_AUTHENTICATED_ACTOR: Staff actor '${rawActorId}' is not authorized for this property.`,
           );
         }
+        if (!NIGHT_AUDIT_FORCE_OVERRIDE_ROLES.has(staffRow.role_code.trim().toUpperCase())) {
+          throw new NightAuditAuthorizationError(
+            'NIGHT_AUDIT_OVERRIDE_INSUFFICIENT_ROLE',
+            `NIGHT_AUDIT_OVERRIDE_INSUFFICIENT_ROLE: Role '${staffRow.role_code}' is not permitted to force Night Audit rollover.`,
+          );
+        }
+        const actorUserId = staffRow.user_id;
         {
           const seqRes = await client.query<{ next_seq: string; prev_hash: string | null }>(
             `SELECT COALESCE(MAX(shard_seq_no), 0) + 1 AS next_seq,
@@ -1623,8 +1662,10 @@ export class CoreFolioAndNightAuditRepository {
           const prevHash = seqRes.rows[0]?.prev_hash ?? '0'.repeat(64);
           const diffPayload = {
             closedDate,
+            overrideReason,
             overriddenBlockers: reasons,
             openCashierShiftsCount,
+            openPosChecksCount,
             unbatchedEftPosCount,
             unresolvedHkDiscrepanciesCount,
           };
@@ -3402,7 +3443,7 @@ export class CoreFolioAndNightAuditRepository {
     const tenantUuid = normalizeTenantUuid(tenantId);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const currentBusinessDate = await getTenantBusinessDate(client, tenantUuid);
-      const [dueIns, dueOuts, missingRates, openShiftsRes, unbatchedPosRes, hkDiscrepRes] = await Promise.all([
+      const [dueIns, dueOuts, missingRates, openShiftsRes, openPosChecksRes, unbatchedPosRes, hkDiscrepRes] = await Promise.all([
         client.query<{ reservation_id: string; pnr_code: string; guest_name: string; unit_number: string | null }>(
           `SELECT r.reservation_id, r.pnr_code, (p.first_name || ' ' || p.last_name) AS guest_name, u.unit_number
            FROM public.reservation_master r
@@ -3448,6 +3489,13 @@ export class CoreFolioAndNightAuditRepository {
         ),
         client.query<{ cnt: number }>(
           `SELECT COUNT(*)::int AS cnt
+           FROM public.pos_check_header
+           WHERE tenant_id = $1::uuid
+             AND check_status IN ('OPEN', 'PARTIALLY_SETTLED')`,
+          [tenantUuid],
+        ),
+        client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt
            FROM public.bank_pos_valor_settlement
            WHERE tenant_id = $1::uuid
              AND (
@@ -3467,6 +3515,7 @@ export class CoreFolioAndNightAuditRepository {
       ]);
 
       const openCashierShiftsCount = openShiftsRes.rows[0]?.cnt ?? 0;
+      const openPosChecksCount = openPosChecksRes.rows[0]?.cnt ?? 0;
       const unbatchedEftPosCount = unbatchedPosRes.rows[0]?.cnt ?? 0;
       const unresolvedHkDiscrepanciesCount = hkDiscrepRes.rows[0]?.cnt ?? 0;
 
@@ -3499,6 +3548,13 @@ export class CoreFolioAndNightAuditRepository {
           message: `${openCashierShiftsCount} open cashier shift(s) must perform Z-Report blind close before Night Audit.`,
         });
       }
+      if (openPosChecksCount > 0) {
+        blockers.push({
+          code: 'OPEN_POS_CHECKS',
+          count: openPosChecksCount,
+          message: `${openPosChecksCount} open or partially settled POS check(s) must be settled or voided before Night Audit.`,
+        });
+      }
       if (unbatchedEftPosCount > 0) {
         blockers.push({
           code: 'UNBATCHED_EFT_POS',
@@ -3521,6 +3577,7 @@ export class CoreFolioAndNightAuditRepository {
         unresolvedDueOuts: dueOuts.rows,
         inHouseMissingRates: missingRates.rows,
         openCashierShiftsCount,
+        openPosChecksCount,
         unbatchedEftPosCount,
         unresolvedHkDiscrepanciesCount,
         blockers,
@@ -4364,12 +4421,19 @@ export class CoreFolioAndNightAuditRepository {
     const tenantUuid = normalizeTenantUuid(tenantId);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const businessDate = businessDateOverride?.trim() || (await getTenantBusinessDate(client, tenantUuid));
-      const [shiftsRes, eftPosRes, dueInsRes, dueOutsRes] = await Promise.all([
+      const [shiftsRes, openPosRes, eftPosRes, dueInsRes, dueOutsRes] = await Promise.all([
         client.query<{ cnt: number }>(
           `SELECT COUNT(*)::int AS cnt
            FROM public.cashier_shift_session
            WHERE tenant_id = $1::uuid
              AND (shift_status = 'OPEN' OR closed_at IS NULL)`,
+          [tenantUuid],
+        ),
+        client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt
+           FROM public.pos_check_header
+           WHERE tenant_id = $1::uuid
+             AND check_status IN ('OPEN', 'PARTIALLY_SETTLED')`,
           [tenantUuid],
         ),
         client.query<{ cnt: number }>(
@@ -4420,6 +4484,7 @@ export class CoreFolioAndNightAuditRepository {
       return {
         businessDate,
         openCashierShiftsCount: shiftsRes.rows[0]?.cnt ?? 0,
+        openPosChecksCount: openPosRes.rows[0]?.cnt ?? 0,
         unbatchedEftPosTerminalsCount: eftPosRes.rows[0]?.cnt ?? 0,
         pendingDueInsCount: dueInsRes.rows[0]?.cnt ?? 0,
         pendingDueOutsCount: dueOutsRes.rows[0]?.cnt ?? 0,

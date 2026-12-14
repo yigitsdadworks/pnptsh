@@ -1646,12 +1646,19 @@ export class AnprGateMatcher {
     const res = await queryFn(
       `SELECT v.license_plate AS plate,
               COALESCE(rso.stay_id::text, v.valet_ticket_id::text) AS stay_id,
-              COALESCE(rso.occupant_status::text, 'IN_HOUSE') AS occupant_status,
-              COALESCE(pu.unit_number, 'UNASSIGNED') AS room_number
+              COALESCE(rso.occupant_status::text, rm.reservation_status::text, 'IN_HOUSE') AS occupant_status,
+              COALESCE(pu.unit_number, 'UNASSIGNED') AS room_number,
+              TRIM(COALESCE(gp.first_name, '') || ' ' || COALESCE(gp.last_name, '')) AS guest_name,
+              UPPER(COALESCE(gp.vip_loyalty_tier, 'CLASSIC')) AS vip_loyalty_tier,
+              TO_CHAR(rm.arrival_date, 'YYYY-MM-DD') AS arrival_date
          FROM public.valet_vehicle_custody v
+         LEFT JOIN public.reservation_master rm
+                ON rm.reservation_id = v.reservation_id AND rm.tenant_id = v.tenant_id
          LEFT JOIN public.reservation_stay_occupant rso
                 ON rso.reservation_id = v.reservation_id AND rso.tenant_id = v.tenant_id
-         LEFT JOIN public.physical_unit pu ON pu.unit_id = rso.unit_id
+         LEFT JOIN public.golden_profile gp
+                ON gp.profile_id = COALESCE(rso.profile_id, rm.primary_profile_id) AND gp.tenant_id = v.tenant_id
+         LEFT JOIN public.physical_unit pu ON pu.unit_id = COALESCE(rso.unit_id, rm.assigned_unit_id)
         WHERE v.tenant_id = $1::uuid
           AND v.license_plate IS NOT NULL`,
       [tenantUuid],
@@ -1664,22 +1671,27 @@ export class AnprGateMatcher {
       const status = String(row['occupant_status'] ?? '').toUpperCase();
       const stayId = String(row['stay_id'] ?? '');
       const roomNumber = String(row['room_number'] ?? 'UNASSIGNED');
+      const rawGuestName = String(row['guest_name'] ?? '').trim();
+      const guestName = rawGuestName.length > 0 ? rawGuestName : `Guest (${stayId})`;
+      const vipTier = String(row['vip_loyalty_tier'] ?? 'CLASSIC').trim().toUpperCase();
+      const isVip = vipTier.length > 0 && vipTier !== 'CLASSIC' && vipTier !== 'STANDARD' && vipTier !== 'NONE';
+      const arrivalDate = String(row['arrival_date'] ?? '').trim();
       if (status === 'DUE_IN' || status === 'CONFIRMED') {
         this.registerExpectedArrival({
           plate,
-          guestName: `Stay ${stayId}`,
+          guestName,
           stayId,
-          expectedDate: new Date().toISOString().slice(0, 10),
-          isVip: false,
+          expectedDate: arrivalDate || new Date().toISOString().slice(0, 10),
+          isVip,
         });
         loadedArrivals += 1;
       } else {
         this.registerInHouseGuest({
           plate,
-          guestName: `Stay ${stayId}`,
+          guestName,
           stayId,
           roomNumber,
-          isVip: false,
+          isVip,
         });
         loadedInHouse += 1;
       }

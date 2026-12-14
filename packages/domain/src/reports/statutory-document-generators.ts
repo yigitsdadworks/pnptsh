@@ -2591,76 +2591,31 @@ function safeMoneyFromTryString(val: string | undefined): Money {
 export function generateEnterpriseStatutoryPdfDocument(
   input: EnterpriseStatutoryPdfDocumentInput,
 ): EnterpriseStatutoryPdfDocumentResult {
-  const tenantId = input.tenantId?.trim() ? input.tenantId.trim() : 'TENANT-NARVEN-01';
+  const tenantId = input.tenantId?.trim() ?? '';
+  if (!tenantId) {
+    throw new Error('INVALID_DOCUMENT_INPUT: tenantId is required for statutory document generation.');
+  }
+  const sellerVkn = input.sellerVkn?.trim() ?? '';
+  if (!sellerVkn) {
+    throw new Error('INVALID_DOCUMENT_INPUT: sellerVkn is required for statutory document generation.');
+  }
+  const entityId = input.entityId?.trim() ?? '';
+  if (!entityId) {
+    throw new Error('INVALID_DOCUMENT_INPUT: entityId is required for statutory document generation.');
+  }
+  const guestName = input.guestName?.trim() ?? '';
+  if (!guestName) {
+    throw new Error('INVALID_DOCUMENT_INPUT: guestName is required for statutory document generation.');
+  }
+  if (!Array.isArray(input.lines) || input.lines.length === 0) {
+    throw new Error('INVALID_DOCUMENT_INPUT: at least one statutory document line item is required.');
+  }
   const windowNumber =
-    typeof input.windowNumber === 'number' && input.windowNumber >= 1 && input.windowNumber <= 4
+    typeof input.windowNumber === 'number' && input.windowNumber >= 1 && input.windowNumber <= 8
       ? input.windowNumber
       : 1;
-  const defaultVkn =
-    windowNumber === 2
-      ? '9990002222'
-      : windowNumber === 3
-        ? '9990003333'
-        : windowNumber === 4
-          ? '9990004444'
-          : '9990001111';
-  const sellerVkn = input.sellerVkn?.trim() ? input.sellerVkn.trim() : defaultVkn;
-  const entityId = input.entityId?.trim() ? input.entityId.trim() : 'FOL-001';
-  const guestName = input.guestName?.trim() ? input.guestName.trim() : 'Prof. Dr. İrem Çelik';
 
-  const defaultLinesByType: Record<
-    EnterpriseStatutoryPdfDocumentType,
-    ReadonlyArray<EnterpriseStatutoryPdfLineItem>
-  > = {
-    FOLIO_INVOICE: [
-      {
-        code: `WIN-${windowNumber}-ACCOM`,
-        description: 'Termal Konaklama ve Balneoterapi Hizmeti (Şifa Termal A.Ş.)',
-        netTry: '7589.29',
-        taxTry: '910.71',
-        totalTry: '8500.00',
-      },
-    ],
-    UBL_EFATURA: [
-      {
-        code: 'UBL-TR-121',
-        description: 'GİB UBL-TR 1.2.1 Elektronik Fatura Kalemi (KDV %10 + KV %2)',
-        netTry: '10000.00',
-        taxTry: '1200.00',
-        totalTry: '11200.00',
-      },
-    ],
-    GIDER_PUSULASI_041: [
-      {
-        code: 'VUK-234-GP041',
-        description: '6502 TKHK Madde 50 Cayma İadesi Gider Pusulası (Logo TRCODE 041)',
-        netTry: '25000.00',
-        taxTry: '0.00',
-        totalTry: '25000.00',
-      },
-    ],
-    CAYMA_FORM: [
-      {
-        code: 'TKHK-50-CAYMA',
-        description: '634 KMK Madde 59 & 6502 TKHK Madde 50 14 Günlük Cayma Hakkı Belgesi',
-        netTry: '240000.00',
-        taxTry: '0.00',
-        totalTry: '240000.00',
-      },
-    ],
-    NIGHT_AUDIT_PACK: [
-      {
-        code: 'EOD-MIZAN-01',
-        description: 'Gece Denetimi (Night Audit) Üçlü Defter Mizan Özeti',
-        netTry: '33228.57',
-        taxTry: '3987.43',
-        totalTry: '37216.00',
-      },
-    ],
-  };
-
-  const effectiveLines =
-    input.lines && input.lines.length > 0 ? input.lines : defaultLinesByType[input.documentType];
+  const effectiveLines = input.lines;
 
   let computedTotalMoney = Money.zero('TRY');
   for (const line of effectiveLines) {

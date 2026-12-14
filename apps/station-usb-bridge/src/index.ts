@@ -1962,7 +1962,18 @@ export async function startStationUsbBridgeDaemon(
               : frame.text.trim();
         if (action === 'ENCODE_KEYCARD') {
           try {
+            const tenantIdFromCmd =
+              typeof parsedCmd?.tenantId === 'string' && parsedCmd.tenantId.trim()
+                ? parsedCmd.tenantId.trim()
+                : undefined;
+            const explicitSeq =
+              typeof parsedCmd?.keySequenceCounter === 'number' &&
+              Number.isFinite(parsedCmd.keySequenceCounter) &&
+              parsedCmd.keySequenceCounter > 0
+                ? Math.trunc(parsedCmd.keySequenceCounter)
+                : undefined;
             const encoded = await kaleEncoder.encodeCard({
+              ...(tenantIdFromCmd ? { tenantId: tenantIdFromCmd } : {}),
               encoderStationId: 'FO_RECEPTION_DESK_01',
               stayId:
                 typeof parsedCmd?.stayId === 'string' ? parsedCmd.stayId : `STAY_WS_${Date.now()}`,
@@ -1979,8 +1990,7 @@ export async function startStationUsbBridgeDaemon(
                 : [],
               validFromIso: new Date().toISOString(),
               validUntilIso: new Date(Date.now() + 3 * 86400000).toISOString(),
-              keySequenceCounter:
-                typeof parsedCmd?.keySequenceCounter === 'number' ? parsedCmd.keySequenceCounter : 1,
+              ...(explicitSeq !== undefined ? { keySequenceCounter: explicitSeq } : {}),
               overridePreviousGuestKeys: true,
               doorActivationState: 'ACTIVE',
             });

@@ -300,17 +300,10 @@ function extractMedicalLiveCollection(source: unknown): Array<Record<string, unk
 
 function renderMed01Live13lDossierGrid(liveState: unknown): VNode {
   const raw = (liveState && typeof liveState === 'object' ? (liveState as Record<string, unknown>) : {}) as Record<string, unknown>;
-  const reservations = [
-    ...extractMedicalLiveCollection(raw['reservations']),
-    ...extractMedicalLiveCollection(raw['liveReservations']),
-  ];
-  const spaAppointments = [
-    ...extractMedicalLiveCollection(raw['spaAppointments']),
-    ...extractMedicalLiveCollection(raw['liveSpaAppointments']),
-  ];
-  const folios = [
-    ...extractMedicalLiveCollection(raw['folios']),
-    ...extractMedicalLiveCollection(raw['liveFolios']),
+  const dossiers = [
+    ...extractMedicalLiveCollection(raw['healthTourismDossiers']),
+    ...extractMedicalLiveCollection(raw['medicalDossiers']),
+    ...extractMedicalLiveCollection(raw['kdvk13lAudits']),
   ];
 
   interface MedLiveDossierRow {
@@ -325,48 +318,18 @@ function renderMed01Live13lDossierGrid(liveState: unknown): VNode {
   const rows: MedLiveDossierRow[] = [];
   const seen = new Set<string>();
 
-  for (let i = 0; i < reservations.length; i += 1) {
-    const r = reservations[i]!;
-    const id = String(r['reservationId'] ?? r['dossierId'] ?? r['id'] ?? r['_key'] ?? `MED-RES-${i + 1}`);
+  for (let i = 0; i < dossiers.length; i += 1) {
+    const d = dossiers[i]!;
+    const id = String(d['dossierId'] ?? d['id'] ?? d['_key'] ?? `MED-DOSSIER-${i + 1}`);
     if (seen.has(id)) continue;
     seen.add(id);
     rows.push({
       rowId: id,
-      patientName: String(r['guestName'] ?? r['guestFullName'] ?? r['patientName'] ?? 'Patient'),
-      roomAndPassport: `Room ${String(r['roomNumber'] ?? r['assignedUnitId'] ?? r['unitId'] ?? 'Unassigned')} | ${String(r['passportNumber'] ?? r['nationality'] ?? 'Not Recorded')}`,
-      protocolAndFacility: String(r['therapyProtocol'] ?? r['diagnosis'] ?? r['specialTrace'] ?? 'Pending FTR Prescription'),
-      unbundledAmountTry: String(r['folioBalanceTry'] ?? r['balanceTryString'] ?? r['unbundledMedicalCureFormatted'] ?? '0.00 TRY'),
-      gateStatus: String(r['status'] ?? 'PENDING_VERIFICATION'),
-    });
-  }
-
-  for (let i = 0; i < spaAppointments.length; i += 1) {
-    const a = spaAppointments[i]!;
-    const id = String(a['appointmentId'] ?? a['id'] ?? a['_key'] ?? `MED-APPT-${i + 1}`);
-    if (seen.has(id)) continue;
-    seen.add(id);
-    rows.push({
-      rowId: id,
-      patientName: String(a['guestName'] ?? a['patientName'] ?? 'Clinical Cure Guest'),
-      roomAndPassport: `Room ${String(a['roomNumber'] ?? a['unitId'] ?? 'Unassigned')} | ${String(a['therapistId'] ?? a['therapistName'] ?? 'Unassigned Clinician')}`,
-      protocolAndFacility: `${String(a['facilityCode'] ?? a['cabinId'] ?? 'FTR')} — ${String(a['treatmentName'] ?? a['serviceName'] ?? 'FTR Cure Session')}`,
-      unbundledAmountTry: String(a['priceTry'] ?? a['amountTry'] ?? '0.00 TRY'),
-      gateStatus: String(a['status'] ?? 'SCHEDULED'),
-    });
-  }
-
-  for (let i = 0; i < folios.length; i += 1) {
-    const f = folios[i]!;
-    const id = String(f['folioId'] ?? f['id'] ?? f['_key'] ?? `MED-FOLIO-${i + 1}`);
-    if (seen.has(id)) continue;
-    seen.add(id);
-    rows.push({
-      rowId: id,
-      patientName: String(f['guestName'] ?? f['payerName'] ?? 'Folio Holder'),
-      roomAndPassport: `Room ${String(f['roomNumber'] ?? f['unitId'] ?? 'Window 3')}`,
-      protocolAndFacility: 'Window 3 Unbundled Medical Cure Ledger (KDVK Art. 13/l Code 325)',
-      unbundledAmountTry: String(f['balanceTryString'] ?? f['folioBalanceTry'] ?? f['balance'] ?? '0.00 TRY'),
-      gateStatus: String(f['status'] ?? 'WINDOW_3_READY'),
+      patientName: String(d['patientName'] ?? d['guestName'] ?? 'Patient'),
+      roomAndPassport: `Room ${String(d['roomNumber'] ?? d['unitId'] ?? 'Unassigned')} | ${String(d['passportNumber'] ?? d['nationality'] ?? 'Not Recorded')}`,
+      protocolAndFacility: String(d['therapyProtocol'] ?? d['diagnosis'] ?? 'Pending FTR Prescription'),
+      unbundledAmountTry: String(d['unbundledMedicalCureFormatted'] ?? d['unbundledAmountTry'] ?? '0.00 TRY'),
+      gateStatus: String(d['gateStatus'] ?? d['status'] ?? 'PENDING_VERIFICATION'),
     });
   }
 
@@ -502,17 +465,9 @@ function renderMed01Live13lDossierGrid(liveState: unknown): VNode {
 
 function renderRec01LiveCustodyGrid(liveState: unknown): VNode {
   const raw = (liveState && typeof liveState === 'object' ? (liveState as Record<string, unknown>) : {}) as Record<string, unknown>;
-  const reservations = [
-    ...extractMedicalLiveCollection(raw['reservations']),
-    ...extractMedicalLiveCollection(raw['liveReservations']),
-  ];
-  const rooms = [
-    ...extractMedicalLiveCollection(raw['rooms']),
-    ...extractMedicalLiveCollection(raw['units']),
-  ];
-  const spaAppointments = [
-    ...extractMedicalLiveCollection(raw['spaAppointments']),
-    ...extractMedicalLiveCollection(raw['liveSpaAppointments']),
+  const custodySessions = [
+    ...extractMedicalLiveCollection(raw['kidsClubCustody']),
+    ...extractMedicalLiveCollection(raw['custodySessions']),
   ];
 
   interface RecLiveCustodyRow {
@@ -527,48 +482,18 @@ function renderRec01LiveCustodyGrid(liveState: unknown): VNode {
   const rows: RecLiveCustodyRow[] = [];
   const seen = new Set<string>();
 
-  for (let i = 0; i < reservations.length; i += 1) {
-    const r = reservations[i]!;
-    const id = String(r['reservationId'] ?? r['childId'] ?? r['id'] ?? r['_key'] ?? `REC-RES-${i + 1}`);
+  for (let i = 0; i < custodySessions.length; i += 1) {
+    const c = custodySessions[i]!;
+    const id = String(c['custodySessionId'] ?? c['childId'] ?? c['id'] ?? c['_key'] ?? `REC-CUST-${i + 1}`);
     if (seen.has(id)) continue;
     seen.add(id);
     rows.push({
       rowId: id,
-      childOrGuestName: String(r['childName'] ?? r['guestName'] ?? r['guestFullName'] ?? 'Guest'),
-      roomNumber: String(r['roomNumber'] ?? r['assignedUnitId'] ?? r['unitId'] ?? 'Unassigned'),
-      guardianAndWristband: String(r['guardianWristbandUid'] ?? r['primaryCustodian'] ?? 'Not Registered'),
-      allergyAndSafetyNote: String(r['allergen'] ?? r['specialTrace'] ?? r['childCompletedMonths'] ?? 'No Alerts Recorded'),
-      custodyStatus: String(r['status'] ?? 'ACTIVE'),
-    });
-  }
-
-  for (let i = 0; i < rooms.length; i += 1) {
-    const rm = rooms[i]!;
-    const id = String(rm['unitId'] ?? rm['roomNumber'] ?? rm['unitNumber'] ?? rm['unitCode'] ?? rm['_key'] ?? `REC-RM-${i + 1}`);
-    if (seen.has(id)) continue;
-    seen.add(id);
-    rows.push({
-      rowId: id,
-      childOrGuestName: String(rm['guestName'] ?? rm['currentGuestName'] ?? `Unit ${id}`),
-      roomNumber: id,
-      guardianAndWristband: String(rm['guardianWristbandUid'] ?? 'Not Issued'),
-      allergyAndSafetyNote: String(rm['specialTrace'] ?? rm['unitType'] ?? 'Standard Access'),
-      custodyStatus: String(rm['foOccupancyStatus'] ?? rm['foStatus'] ?? 'VACANT'),
-    });
-  }
-
-  for (let i = 0; i < spaAppointments.length; i += 1) {
-    const a = spaAppointments[i]!;
-    const id = String(a['appointmentId'] ?? a['id'] ?? a['_key'] ?? `REC-APPT-${i + 1}`);
-    if (seen.has(id)) continue;
-    seen.add(id);
-    rows.push({
-      rowId: id,
-      childOrGuestName: String(a['guestName'] ?? 'Activity Participant'),
-      roomNumber: String(a['roomNumber'] ?? a['unitId'] ?? 'Unassigned'),
-      guardianAndWristband: String(a['facilityCode'] ?? 'REC'),
-      allergyAndSafetyNote: String(a['treatmentName'] ?? 'Scheduled Activity'),
-      custodyStatus: String(a['status'] ?? 'CONFIRMED'),
+      childOrGuestName: String(c['childName'] ?? 'Registered Child'),
+      roomNumber: String(c['roomNumber'] ?? c['unitId'] ?? 'Unassigned'),
+      guardianAndWristband: String(c['guardianWristbandUid'] ?? c['primaryCustodian'] ?? 'Not Registered'),
+      allergyAndSafetyNote: String(c['allergen'] ?? c['specialTrace'] ?? 'No Alerts Recorded'),
+      custodyStatus: String(c['custodyState'] ?? c['status'] ?? 'ACTIVE'),
     });
   }
 
@@ -796,9 +721,8 @@ export const MedicalFtrAndHealthTourismScreen: FC<MedicalFtrAndHealthTourismScre
             </p>
           </div>
           <div className="flex gap-2">
-            <span className="bg-teal-950 text-teal-300 border border-teal-700 text-xs font-mono px-3 py-1.5 rounded flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-teal-400 inline-block animate-pulse"></span>
-              MoH Accreditation: AKR-SAGTUR-2026-8812
+            <span className="bg-slate-900 text-amber-300 border border-amber-700 text-xs font-mono px-3 py-1.5 rounded flex items-center gap-1.5">
+              MoH Accreditation: UNCONFIGURED
             </span>
             <span className="bg-slate-900 text-amber-300 border border-amber-700 text-xs font-mono px-3 py-1.5 rounded">
               CLINIC_LOCAL_DOSSIER_ONLY | FHIR_DISCONNECTED
@@ -830,7 +754,7 @@ export const MedicalFtrAndHealthTourismScreen: FC<MedicalFtrAndHealthTourismScre
               FHIR_DISCONNECTED
             </div>
             <span className="text-[11px] font-mono text-slate-400">
-              MoH Permit: AKR-SAGTUR-2026-8812
+              MoH Permit: Pending Property Configuration
             </span>
           </div>
           <div className="bg-slate-900 border border-slate-700 rounded p-3">
@@ -2007,7 +1931,7 @@ export class RetailConcessionLeasingController {
   private readonly postedUnits: Set<string> = new Set();
 
   constructor(initialTenants?: readonly RetailTenantLease[]) {
-    this.tenants = initialTenants ? [...initialTenants] : [...DEFAULT_RETAIL_TENANTS];
+    this.tenants = initialTenants ? [...initialTenants] : [];
   }
 
   getTenants(): readonly RetailTenantLease[] {

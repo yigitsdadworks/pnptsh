@@ -833,7 +833,7 @@ export interface CutoverReconciliationCheck {
   readonly elektraVal: string;
   readonly panopteshVal: string;
   readonly varianceFormatted: string;
-  readonly status: 'PASSED' | 'FAILED';
+  readonly status: 'PASSED' | 'FAILED' | 'PENDING_VERIFICATION';
   readonly description: string;
 }
 
@@ -848,20 +848,20 @@ export interface ElektraCutoverCommandScreenProps {
 export const DEFAULT_CUTOVER_CHECKS: readonly CutoverReconciliationCheck[]  = [];
 
 export const ElektraCutoverCommandScreen: FC<ElektraCutoverCommandScreenProps> = (props) => {
-  const tenantId = props.tenantId ?? 'default-tenant';
+  const tenantId = props.tenantId?.trim() ?? '';
   let synchronizer: any = null;
   let resortDb: any = null;
-  try {
-    synchronizer = getRouterStateSynchronizer(tenantId);
-    resortDb = getDefaultStatefulResortDb(tenantId);
-  } catch {
-    // Edge fallback
+  if (tenantId) {
+    try {
+      synchronizer = getRouterStateSynchronizer(tenantId);
+      resortDb = getDefaultStatefulResortDb(tenantId);
+    } catch {
+      synchronizer = null;
+      resortDb = null;
+    }
   }
 
-  const liveRevision = synchronizer?.liveStateRevision ?? 1;
-  void liveRevision;
-  const businessDate = synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10);
-  void resortDb;
+  const businessDate = synchronizer?.state?.businessDate ?? 'UNSPECIFIED';
   const liveUnitsCount = synchronizer?.state?.units?.size ?? resortDb?.units?.size ?? 0;
   const liveReservationsCount = synchronizer?.state?.liveReservations?.size ?? resortDb?.reservations?.size ?? 0;
   const liveFoliosCount = synchronizer?.state?.liveFolios?.size ?? resortDb?.folioWindows?.size ?? 0;
@@ -879,46 +879,46 @@ export const ElektraCutoverCommandScreen: FC<ElektraCutoverCommandScreenProps> =
       id: 'chk-room-inv',
       testId: 'cutover-check-room-inventory',
       checkName: '1. Room Inventory Parity',
-      elektraVal: `${liveUnitsCount} Units`,
+      elektraVal: 'PENDING_ELEKTRA_EXPORT',
       panopteshVal: `${liveUnitsCount} Units`,
-      varianceFormatted: '0 Units',
-      status: 'PASS',
-      description: 'Live physical room units synchronized from PostgreSQL room inventory.',
+      varianceFormatted: 'PENDING_VERIFICATION',
+      status: 'PENDING_VERIFICATION',
+      description: 'Awaiting verified ElektraWeb room inventory extract for shadow parity check.',
     },
     {
       id: 'chk-trial-bal',
       testId: 'cutover-check-trial-balance',
       checkName: '2. Guest Folio Trial Balance Parity',
-      elektraVal: formatTryMoney(liveFolioTotal),
+      elektraVal: 'PENDING_ELEKTRA_EXPORT',
       panopteshVal: formatTryMoney(liveFolioTotal),
-      varianceFormatted: '0.00 TRY',
-      status: 'PASS',
-      description: `Live balance across ${liveFoliosCount} active folio windows.`,
+      varianceFormatted: 'PENDING_VERIFICATION',
+      status: 'PENDING_VERIFICATION',
+      description: `Live balance across ${liveFoliosCount} active folio windows awaiting ElektraWeb Trial Balance reconciliation.`,
     },
     {
       id: 'chk-reservations',
       testId: 'cutover-check-deposit-liability',
       checkName: '3. Active Reservation Crosswalk',
-      elektraVal: `${liveReservationsCount} Reservations`,
+      elektraVal: 'PENDING_ELEKTRA_EXPORT',
       panopteshVal: `${liveReservationsCount} Reservations`,
-      varianceFormatted: '0 Reservations',
-      status: 'PASS',
-      description: 'Confirmed reservations verified against live database state.',
+      varianceFormatted: 'PENDING_VERIFICATION',
+      status: 'PENDING_VERIFICATION',
+      description: 'Awaiting ElektraWeb reservation crosswalk verification.',
     },
     {
       id: 'chk-timeshare-senet',
       testId: 'cutover-check-timeshare-senet',
       checkName: '4. Timeshare & Senet Crosswalk',
-      elektraVal: `${liveContractsCount} Contracts`,
+      elektraVal: 'PENDING_ELEKTRA_EXPORT',
       panopteshVal: `${liveContractsCount} Contracts`,
-      varianceFormatted: '0.00 TRY',
-      status: 'PASS',
-      description: 'Devremülk deed records and promissory Senet notes synced from live database.',
+      varianceFormatted: 'PENDING_VERIFICATION',
+      status: 'PENDING_VERIFICATION',
+      description: 'Awaiting ElektraWeb Devremülk deed & promissory Senet crosswalk verification.',
     },
   ];
   const checks = props.checks ?? liveDerivedChecks;
   const isApproved = props.isApproved ?? false;
-  const passedChecks = checks.filter((c) => c.status === 'PASS').length;
+  const passedChecks = checks.filter((c) => c.status === 'PASSED').length;
   const allPassed = checks.length > 0 && passedChecks === checks.length;
 
   return (
@@ -938,23 +938,35 @@ export const ElektraCutoverCommandScreen: FC<ElektraCutoverCommandScreenProps> =
           </span>
         </div>
 
-        {/* 0.00 TRY Variance Gate Badge */}
+        {/* Cutover Gate Badge */}
         <div
           data-testid="cutover-go-nogo-badge"
-          className="cutover-go-nogo-badge bg-emerald-950 border border-emerald-500 text-emerald-200 px-5 py-4 rounded-lg my-4 flex items-center justify-between"
+          className={
+            allPassed
+              ? 'cutover-go-nogo-badge bg-emerald-950 border border-emerald-500 text-emerald-200 px-5 py-4 rounded-lg my-4 flex items-center justify-between'
+              : 'cutover-go-nogo-badge bg-amber-950 border border-amber-500 text-amber-200 px-5 py-4 rounded-lg my-4 flex items-center justify-between'
+          }
         >
           <div className="flex items-center gap-3">
             <div>
               <div className="font-bold text-base">
-                CUTOVER GATE: {allPassed ? `GO (0.00 TRY VARIANCE DETECTED across all ${checks.length} checks)` : `HOLD (${passedChecks}/${checks.length} passed)`}
+                CUTOVER GATE: {allPassed ? `GO (0.00 TRY VARIANCE VERIFIED across all ${checks.length} checks)` : `NO-GO / PENDING_VERIFICATION (${passedChecks}/${checks.length} passed)`}
               </div>
-              <div className="text-xs text-emerald-300">
-                Penny-by-Penny parity confirmed across Room Inventory, Trial Balance, Active Reservations &amp; Timeshare Senets.
+              <div className={allPassed ? 'text-xs text-emerald-300' : 'text-xs text-amber-300'}>
+                {allPassed
+                  ? 'Penny-by-Penny parity confirmed across Room Inventory, Trial Balance, Active Reservations & Timeshare Senets.'
+                  : 'External ElektraWeb shadow-replay extract has not been reconciled yet. Cutover gate remains locked.'}
               </div>
             </div>
           </div>
-          <span className="bg-emerald-900 border border-emerald-600 text-emerald-100 font-mono text-sm px-3 py-1 rounded font-bold">
-            {allPassed ? 'GATE: UNLOCKED' : 'GATE: LOCKED'}
+          <span
+            className={
+              allPassed
+                ? 'bg-emerald-900 border border-emerald-600 text-emerald-100 font-mono text-sm px-3 py-1 rounded font-bold'
+                : 'bg-amber-900 border border-amber-600 text-amber-100 font-mono text-sm px-3 py-1 rounded font-bold'
+            }
+          >
+            {allPassed ? 'GATE: UNLOCKED' : 'GATE: LOCKED (NO-GO)'}
           </span>
         </div>
 
@@ -968,7 +980,7 @@ export const ElektraCutoverCommandScreen: FC<ElektraCutoverCommandScreenProps> =
               3-Phase Cutover Readiness
             </span>
             <div className="text-slate-100 text-lg font-bold font-mono mt-1">
-              {allPassed ? '100% READY (GO)' : `${passedChecks}/${checks.length} PASSED`}
+              {allPassed ? '100% READY (GO)' : `NO-GO (${passedChecks}/${checks.length} PASSED)`}
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               {passedChecks} / {checks.length} Mandatory Gates Passed

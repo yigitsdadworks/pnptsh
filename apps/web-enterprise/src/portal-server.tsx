@@ -7725,23 +7725,19 @@ export function createPanopteshPortalServer(
                 const rawProf = String(
                   normalizedErpPayload['guest_profile_id'] ?? normalizedErpPayload['guestProfileId'] ?? '',
                 ).trim();
-                const guestProfileId = uuidRe.test(rawProf)
-                  ? rawProf.toLowerCase()
-                  : await pgDriver.withTenantTransaction(erpTenantId, async (client) => {
-                      const existingProf = await client.query<{ profile_id: string }>(
-                        `SELECT profile_id::text FROM public.golden_profile WHERE tenant_id = $1::uuid LIMIT 1`,
-                        [erpTenantId],
-                      );
-                      if (existingProf.rows[0]?.profile_id) return existingProf.rows[0].profile_id;
-                      const createdProfId = toDeterministicUuid('profile', `${erpTenantId}:DEFAULT_GUEST`);
-                      await client.query(
-                        `INSERT INTO public.golden_profile (profile_id, tenant_id, citizenship_country, first_name, last_name)
-                         VALUES ($1::uuid, $2::uuid, 'TR', 'Spa', 'Guest')
-                         ON CONFLICT (profile_id) DO NOTHING`,
-                        [createdProfId, erpTenantId],
-                      );
-                      return createdProfId;
-                    });
+                if (!uuidRe.test(rawProf)) {
+                  res.writeHead(400, { 'content-type': 'application/json; charset=utf-8' });
+                  res.end(
+                    JSON.stringify({
+                      ok: false,
+                      error: 'EXPLICIT_GUEST_PROFILE_ID_REQUIRED',
+                      message:
+                        'An explicit guest_profile_id UUID is required for spa_health_intake_form. Synthetic or fallback profiles are prohibited.',
+                    }),
+                  );
+                  return;
+                }
+                const guestProfileId = rawProf.toLowerCase();
                 const spaRepo = new CanonicalFnbSpaRepository(pgDriver);
                 const rawKvkk = normalizedErpPayload['kvkk_signed'];
                 const explicitKvkk = rawKvkk === true || rawKvkk === 'true';
@@ -9329,10 +9325,49 @@ export function createPanopteshPortalServer(
             const actionType = String(body['actionType'] ?? 'EXECUTE_EOD_ROLLOVER').toUpperCase();
             const folioRepo = getCoreFolioNightAuditRepo();
             if (actionType === 'EXECUTE_EOD_ROLLOVER') {
+              const forceRollover = body['forceRollover'] === true || body['forceRollover'] === 'true';
+              const forceOverrideBlockers =
+                body['forceOverride'] === true || body['forceOverrideBlockers'] === true;
+              const overrideReason = String(body['overrideReason'] ?? body['reason'] ?? '').trim();
+              let rolloverActorId = reqActor.id;
+              if (forceRollover || forceOverrideBlockers) {
+                if (!overrideReason) {
+                  res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+                  res.end(
+                    JSON.stringify({
+                      ok: false,
+                      error: 'NIGHT_AUDIT_OVERRIDE_REASON_REQUIRED',
+                      message: 'Forced Night Audit rollover requires a non-empty overrideReason.',
+                    }),
+                  );
+                  return;
+                }
+                const supervisorPin = String(body['supervisorPin'] ?? body['pinCode'] ?? '').trim();
+                const supervisorActorId = String(body['supervisorActorId'] ?? reqActor.id).trim();
+                const pinCheck = await verifyPortalPosSupervisorPinAsync(
+                  getSharedPostgresPoolDriver(),
+                  pmsTenantUuid,
+                  supervisorPin,
+                  supervisorActorId,
+                );
+                if (!pinCheck.authorized || !pinCheck.verifiedActorId) {
+                  res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+                  res.end(
+                    JSON.stringify({
+                      ok: false,
+                      error: 'SUPERVISOR_PIN_REQUIRED',
+                      message: 'Forced Night Audit rollover requires live Supervisor PIN verification.',
+                    }),
+                  );
+                  return;
+                }
+                rolloverActorId = pinCheck.verifiedActorId;
+              }
               const rollover = await folioRepo.executeNightAuditRollover(tenantId, {
-                forceRollover: body['forceRollover'] === true,
-                forceOverrideBlockers: body['forceOverride'] === true || body['forceOverrideBlockers'] === true,
-                actorUserId: reqActor.id,
+                forceRollover,
+                forceOverrideBlockers,
+                overrideReason: overrideReason || null,
+                actorUserId: rolloverActorId,
               });
               await refreshLivePgSnapshot(tenantId, true, 'core-pms');
               gwRes = { status: 200, headers: {}, body: { ok: true, persistedToPostgres: true, ...rollover } };
@@ -17584,6 +17619,7 @@ export function createPanopteshPortalServer(
             const folioRepo = getCoreFolioNightAuditRepo();
             const preCheck = await folioRepo.getNightAuditPreCheck(tenantId);
             const forceRollover = body['forceRollover'] === true || body['forceRollover'] === 'true' || body['forceRollover'] === 'on';
+            const overrideReason = String(body['overrideReason'] ?? body['reason'] ?? '').trim();
             if (!preCheck.canRolloverCleanly && !forceRollover) {
               const blockerParts: string[] = [];
               if (preCheck.unresolvedDueIns.length > 0) {
@@ -17597,6 +17633,9 @@ export function createPanopteshPortalServer(
               }
               if (preCheck.openCashierShiftsCount > 0) {
                 blockerParts.push(`${preCheck.openCashierShiftsCount} Open Cashier Shifts`);
+              }
+              if (preCheck.openPosChecksCount > 0) {
+                blockerParts.push(`${preCheck.openPosChecksCount} Open POS Checks`);
               }
               if (preCheck.unbatchedEftPosCount > 0) {
                 blockerParts.push(`${preCheck.unbatchedEftPosCount} Unbatched EFT-POS Batches`);
@@ -17613,16 +17652,54 @@ export function createPanopteshPortalServer(
                 JSON.stringify({
                   ok: false,
                   error: 'NIGHT_AUDIT_PRECHECK_BLOCKED',
-                  message: `Pre-audit blocked for ${preCheck.currentBusinessDate}: ${blockerSummary}. Resolve all blockers or check Force Rollover.`,
+                  message: `Pre-audit blocked for ${preCheck.currentBusinessDate}: ${blockerSummary}. Resolve all blockers or authorize Force Rollover with Supervisor PIN.`,
                   blockers: preCheck.blockers,
                   preCheck,
                 }),
               );
               return;
             }
+            let rolloverActorId = proxyCtx.reqActor.id;
+            if (forceRollover) {
+              if (!overrideReason) {
+                res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: 'NIGHT_AUDIT_OVERRIDE_REASON_REQUIRED',
+                    message: 'Forced Night Audit rollover requires a non-empty overrideReason.',
+                  }),
+                );
+                return;
+              }
+              const naTenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
+                ? tenantId.toLowerCase()
+                : toDeterministicUuid('tenant', tenantId);
+              const supervisorPin = String(body['supervisorPin'] ?? body['pinCode'] ?? '').trim();
+              const supervisorActorId = String(body['supervisorActorId'] ?? proxyCtx.reqActor.id).trim();
+              const pinCheck = await verifyPortalPosSupervisorPinAsync(
+                getSharedPostgresPoolDriver(),
+                naTenantUuid,
+                supervisorPin,
+                supervisorActorId,
+              );
+              if (!pinCheck.authorized || !pinCheck.verifiedActorId) {
+                res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: 'SUPERVISOR_PIN_REQUIRED',
+                    message: 'Forced Night Audit rollover requires live Supervisor PIN verification.',
+                  }),
+                );
+                return;
+              }
+              rolloverActorId = pinCheck.verifiedActorId;
+            }
             const result = await folioRepo.executeNightAuditRollover(tenantId, {
               forceRollover,
-              actorUserId: proxyCtx.reqActor.id,
+              overrideReason: overrideReason || null,
+              actorUserId: rolloverActorId,
             });
             // W6-2.3: Inline Logo REST Mahsup GL push after Night Audit Rollover commits
             const logoInlineDispatch = await getExternalIntegrationHubRepo().dispatchCriticalStatutoryOutboxIfConfigured(
@@ -18218,12 +18295,21 @@ export function createPanopteshPortalServer(
           if (req.method === 'POST' && subpath === 'wms/blind-receive-and-create-lot') {
             const skuId = String(body['skuId'] ?? '').trim();
             const depotCode = String(body['depotCode'] ?? 'MAIN_KITCHEN').trim().toUpperCase().slice(0, 32);
+            const poId = String(body['poId'] ?? body['po_id'] ?? '').trim();
             const poExpectedQty = Number(body['poExpectedQty'] ?? 0);
             const actualReceivedQty = Number(body['actualReceivedQty'] ?? 0);
             const unitCostTry = Number(body['unitCostTry'] ?? 0);
             const expiryDateSkt = String(body['expiryDateSkt'] ?? '').trim();
             const measuredTempCelsius = Number(body['measuredTempCelsius'] ?? 0);
-            if (!skuId || !expiryDateSkt || !Number.isFinite(actualReceivedQty) || actualReceivedQty <= 0) {
+            const temperatureRegimeRaw = String(body['temperatureRegime'] ?? 'CHILLED_0_4C').trim().toUpperCase();
+            if (
+              !skuId ||
+              !/^\d{4}-\d{2}-\d{2}$/.test(expiryDateSkt) ||
+              !Number.isFinite(actualReceivedQty) ||
+              actualReceivedQty <= 0 ||
+              !Number.isFinite(unitCostTry) ||
+              unitCostTry < 0
+            ) {
               res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(JSON.stringify({ ok: false, error: 'INVALID_WMS_RECEIVING_INPUT' }));
               return;
@@ -18231,14 +18317,99 @@ export function createPanopteshPortalServer(
             const varianceQty = Number((actualReceivedQty - poExpectedQty).toFixed(3));
             const variancePct =
               poExpectedQty > 0 ? Number(((varianceQty / poExpectedQty) * 100).toFixed(2)) : 0;
-            const coldChainCompliant = measuredTempCelsius <= 4.0;
+            const isChilledRegime = temperatureRegimeRaw !== 'AMBIENT' && temperatureRegimeRaw !== 'DRY';
+            const coldChainCompliant =
+              body['coldChainCompliant'] === false
+                ? false
+                : isChilledRegime
+                  ? Number.isFinite(measuredTempCelsius) && measuredTempCelsius <= 4.0
+                  : true;
             const wmsTenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
               ? tenantId
               : toDeterministicUuid('tenant', tenantId);
-            const lotId = crypto.randomUUID();
-            const createdLot = await getSharedPostgresPoolDriver().withTenantTransaction(
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            if (poId && !uuidRe.test(poId)) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'INVALID_PO_ID_FORMAT' }));
+              return;
+            }
+            const receiveOutcome = await getSharedPostgresPoolDriver().withTenantTransaction(
               wmsTenantUuid,
               async (client) => {
+                const bdRes = await client.query<{ bd: string }>(
+                  `SELECT COALESCE(
+                            (SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD')
+                               FROM public.resort_tenant_campus
+                              WHERE tenant_id = $1::uuid
+                              LIMIT 1),
+                            TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD')
+                          ) AS bd`,
+                  [wmsTenantUuid],
+                );
+                const businessDate = bdRes.rows[0]!.bd;
+                const isExpiredSkt = expiryDateSkt <= businessDate;
+                if (!coldChainCompliant || isExpiredSkt) {
+                  const reasons: string[] = [];
+                  if (!coldChainCompliant) {
+                    reasons.push(`COLD_CHAIN_BREACH(${measuredTempCelsius}C > 4.0C)`);
+                  }
+                  if (isExpiredSkt) {
+                    reasons.push(`EXPIRED_SKT(${expiryDateSkt} <= ${businessDate})`);
+                  }
+                  return {
+                    quarantined: true as const,
+                    businessDate,
+                    quarantineReason: reasons.join('; '),
+                  };
+                }
+
+                if (poId) {
+                  const poRes = await client.query<{ po_id: string }>(
+                    `SELECT po_id::text FROM public.wms_purchase_order
+                      WHERE tenant_id = $1::uuid AND po_id = $2::uuid
+                      LIMIT 1`,
+                    [wmsTenantUuid, poId],
+                  );
+                  if (!poRes.rows[0]?.po_id) {
+                    return {
+                      quarantined: false as const,
+                      poNotFound: true as const,
+                    };
+                  }
+                }
+
+                const skuRes = await client.query<{ moving_weighted_avg_try: string }>(
+                  `SELECT moving_weighted_avg_try::text
+                     FROM public.wms_sku_master
+                    WHERE tenant_id = $1::uuid AND sku_id = $2::uuid
+                    FOR UPDATE`,
+                  [wmsTenantUuid, skuId],
+                );
+                if (!skuRes.rows[0]) {
+                  return {
+                    quarantined: false as const,
+                    skuNotFound: true as const,
+                  };
+                }
+                const existingMwac = new Decimal(skuRes.rows[0].moving_weighted_avg_try || '0');
+                const qtyRes = await client.query<{ total_qty: string }>(
+                  `SELECT COALESCE(SUM(qty_on_hand_stock_uom), 0)::text AS total_qty
+                     FROM public.wms_depot_physical_lot
+                    WHERE tenant_id = $1::uuid AND sku_id = $2::uuid AND qty_on_hand_stock_uom > 0`,
+                  [wmsTenantUuid, skuId],
+                );
+                const existingQty = new Decimal(qtyRes.rows[0]?.total_qty ?? '0');
+                const recvQtyDec = new Decimal(actualReceivedQty.toFixed(4));
+                const unitCostDec = new Decimal(Math.max(0, unitCostTry).toFixed(4));
+                const newTotalQty = existingQty.plus(recvQtyDec);
+                const newMwac = newTotalQty.gt(0)
+                  ? existingQty
+                      .mul(existingMwac)
+                      .plus(recvQtyDec.mul(unitCostDec))
+                      .div(newTotalQty)
+                      .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+                  : unitCostDec;
+
                 const depRes = await client.query<{ depot_id: string }>(
                   `INSERT INTO public.wms_depot_location (depot_id, tenant_id, depot_code, depot_name_tr, temperature_regime)
                    VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4)
@@ -18248,10 +18419,11 @@ export function createPanopteshPortalServer(
                     wmsTenantUuid,
                     depotCode,
                     depotCode,
-                    coldChainCompliant ? 'CHILLED_0_4C' : 'AMBIENT',
+                    isChilledRegime ? 'CHILLED_0_4C' : 'AMBIENT',
                   ],
                 );
                 const depotId = depRes.rows[0]!.depot_id;
+                const lotId = crypto.randomUUID();
                 const ins = await client.query<{
                   lot_id: string;
                   depot_id: string;
@@ -18263,7 +18435,7 @@ export function createPanopteshPortalServer(
                      received_date, expiry_date_skt, qty_on_hand_stock_uom, lot_purchase_unit_cost
                    ) VALUES (
                      $1::uuid, $2::uuid, $3::uuid, $4::uuid, 0,
-                     CURRENT_DATE, $5::date, $6::numeric, $7::numeric
+                     $5::date, $6::date, $7::numeric, $8::numeric
                    )
                    RETURNING lot_id::text, depot_id::text, qty_on_hand_stock_uom::text, TO_CHAR(expiry_date_skt, 'YYYY-MM-DD') AS expiry_date_skt`,
                   [
@@ -18271,20 +18443,59 @@ export function createPanopteshPortalServer(
                     wmsTenantUuid,
                     depotId,
                     skuId,
+                    businessDate,
                     expiryDateSkt,
                     actualReceivedQty.toFixed(3),
-                    Math.max(0, unitCostTry).toFixed(2),
+                    Math.max(0, unitCostTry).toFixed(4),
                   ],
                 );
-                return ins.rows[0]!;
+                await client.query(
+                  `UPDATE public.wms_sku_master
+                      SET moving_weighted_avg_try = $3::numeric
+                    WHERE tenant_id = $1::uuid AND sku_id = $2::uuid`,
+                  [wmsTenantUuid, skuId, newMwac.toFixed(4)],
+                );
+                return {
+                  quarantined: false as const,
+                  createdLot: ins.rows[0]!,
+                  movingWeightedAvgTry: newMwac.toFixed(4),
+                };
               },
             );
+            if (receiveOutcome.quarantined) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'WMS_COLD_CHAIN_OR_SKT_QUARANTINE',
+                  message: `Delivery rejected to quarantine: ${receiveOutcome.quarantineReason}. No usable stock lot created.`,
+                  quarantineReason: receiveOutcome.quarantineReason,
+                  coldChainCompliant,
+                  measuredTempCelsius,
+                  expiryDateSkt,
+                  businessDate: receiveOutcome.businessDate,
+                }),
+              );
+              return;
+            }
+            if ('poNotFound' in receiveOutcome && receiveOutcome.poNotFound) {
+              res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'WMS_PURCHASE_ORDER_NOT_FOUND', poId }));
+              return;
+            }
+            if ('skuNotFound' in receiveOutcome && receiveOutcome.skuNotFound) {
+              res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'WMS_SKU_NOT_FOUND', skuId }));
+              return;
+            }
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(
               JSON.stringify({
                 ok: true,
-                lot: createdLot,
+                lot: receiveOutcome.createdLot,
+                movingWeightedAvgTry: receiveOutcome.movingWeightedAvgTry,
+                poId: poId || null,
                 poVarianceQty: varianceQty,
                 poVariancePct: variancePct,
                 coldChainCompliant,
