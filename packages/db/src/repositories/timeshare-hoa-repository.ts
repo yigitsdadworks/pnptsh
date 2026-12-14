@@ -68,7 +68,7 @@ export interface CaymaReversalOptions {
 }
 
 export interface CanonicalCaymaRescissionResult {
-  readonly refundPayableId: string;
+  readonly refundPayableId: string | null;
   readonly journalBatchId: string | null;
   readonly glOutboxId: string | null;
   readonly tsContractId: string;
@@ -1967,6 +1967,53 @@ export class TimeshareHoaRepository {
           commissionClawbackTriggered: existingPayable.clawed_back_commission_count > 0,
         };
       }
+      // Idempotent replay for a zero-collected cooling-off rescission (no ts_refund_payable created)
+      const voidedCountRes = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt
+           FROM public.promissory_senet_note
+          WHERE tenant_id = $1::uuid
+            AND ts_contract_id = $2::uuid
+            AND custody_status IN ('CANCELLED_CAYMA', 'VOIDED_CAYMA')`,
+        [tenantId, tsContractId],
+      );
+      const clawedCountRes = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt
+           FROM public.ts_qa_and_commission_ledger
+          WHERE tenant_id = $1::uuid
+            AND ts_contract_id = $2::uuid
+            AND commission_state IN ('CLAWED_BACK', 'CLAWED_BACK_CAYMA')`,
+        [tenantId, tsContractId],
+      );
+      const voidedCnt = Number(voidedCountRes.rows[0]?.cnt ?? 0);
+      const clawedCnt = Number(clawedCountRes.rows[0]?.cnt ?? 0);
+      return {
+        refundPayableId: null,
+        journalBatchId: null,
+        glOutboxId: null,
+        tsContractId: contract.ts_contract_id,
+        contractNo: contract.contract_no,
+        signedAt: contract.signed_at,
+        noticeDate: contract.server_notice_date,
+        serverNowIso: contract.server_now_iso,
+        coolingOffEndsAt: contract.cooling_off_ends_at,
+        statutoryRefundDeadlineDate: contract.statutory_refund_deadline_date,
+        daysSinceSigning,
+        withinStatutoryWindow,
+        terminationMode:
+          options.terminationMode === 'CONTRACTUAL_PENALTY'
+            ? 'CONTRACTUAL_PENALTY'
+            : 'STATUTORY_14D_PENALTY_FREE',
+        penaltyFree: options.terminationMode !== 'CONTRACTUAL_PENALTY',
+        refundAmountTry: '0.00',
+        cashDownpaymentRefundTry: '0.00',
+        paidSenetRefundTry: '0.00',
+        penaltyAmountTry: '0.00',
+        contractStatus: 'CAYMA_RESCINDED',
+        voidSenetCount: voidedCnt,
+        voidedSenetCount: voidedCnt,
+        clawedBackCommissionCount: clawedCnt,
+        commissionClawbackTriggered: clawedCnt > 0,
+      };
     }
 
     const requestedMode: CaymaTerminationMode =
@@ -2072,9 +2119,8 @@ export class TimeshareHoaRepository {
     const totalCollectedDec = paidSenetDec
       .plus(cashDownpaymentCollectedDec)
       .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-    const contractPriceDec = new Decimal(contract.total_contract_price ?? '0.00');
-    const grossRefundBase = (totalCollectedDec.greaterThan(0) ? totalCollectedDec : contractPriceDec)
-      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    // Wave-13 P0-04: NEVER fall back to total_contract_price when 0.00 TRY was collected during cooling-off!
+    const grossRefundBase = totalCollectedDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 
     let penaltyDec = new Decimal('0.00');
     if (!penaltyFree && grossRefundBase.greaterThan(0)) {
@@ -2160,7 +2206,7 @@ export class TimeshareHoaRepository {
     }
 
     let journalBatchId: string | null = null;
-    if (grossRefundBase.greaterThan(0)) {
+    if (grossRefundBase.greaterThan(0) && netRefundDec.greaterThan(0)) {
       journalBatchId = crypto.randomUUID();
       const glRef = `CAYMA-${contract.contract_no}`;
       await client.query(
@@ -2181,26 +2227,24 @@ export class TimeshareHoaRepository {
           glRef,
         ],
       );
-      if (netRefundDec.greaterThan(0)) {
-        await client.query(
-          `INSERT INTO public.hoa_gl_journal_entry (
-             tenant_id, journal_batch_id, ts_contract_id, business_date,
-             gl_account_code, entry_direction, debit_amount_try, credit_amount_try, description, reference_no
-           ) VALUES (
-             $1::uuid, $2::uuid, $3::uuid, $4::date,
-             '326.02.001', 'C', 0.00, $5::numeric, $6, $7
-           )`,
-          [
-            tenantId,
-            journalBatchId,
-            tsContractId,
-            contract.server_notice_date,
-            netRefundDec.toFixed(2),
-            `Timeshare Cayma Refund Payable - ${contract.contract_no}`,
-            glRef,
-          ],
-        );
-      }
+      await client.query(
+        `INSERT INTO public.hoa_gl_journal_entry (
+           tenant_id, journal_batch_id, ts_contract_id, business_date,
+           gl_account_code, entry_direction, debit_amount_try, credit_amount_try, description, reference_no
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::date,
+           '326.02.001', 'C', 0.00, $5::numeric, $6, $7
+         )`,
+        [
+          tenantId,
+          journalBatchId,
+          tsContractId,
+          contract.server_notice_date,
+          netRefundDec.toFixed(2),
+          `Timeshare Cayma Refund Payable - ${contract.contract_no}`,
+          glRef,
+        ],
+      );
       if (penaltyDec.greaterThan(0)) {
         await client.query(
           `INSERT INTO public.hoa_gl_journal_entry (
@@ -2223,48 +2267,55 @@ export class TimeshareHoaRepository {
       }
     }
 
-    const payableRes = await client.query<{
-      refund_payable_id: string;
-      notice_received_server_at: string;
-    }>(
-      `INSERT INTO public.ts_refund_payable (
-         tenant_id, ts_contract_id, buyer_profile_id, journal_batch_id,
-         refund_amount_try, penalty_amount_try, termination_mode, penalty_free,
-         statutory_window_verified, supervisor_approved_by,
-         voided_senet_count, clawed_back_commission_count, payable_status,
-         notice_dispatched_at, notice_evidence_ref, checker_actor_id
-       ) VALUES (
-         $1::uuid, $2::uuid, $3::uuid, $4::uuid,
-         $5::numeric, $6::numeric, $7, $8,
-         $9, $10::uuid,
-         $11::int, $12::int, 'ACCRUED',
-         $13::timestamptz, $14, $15
-       ) RETURNING refund_payable_id::text, notice_received_server_at::text`,
-      [
-        tenantId,
-        tsContractId,
-        contract.buyer_profile_id,
-        journalBatchId,
-        netRefundDec.toFixed(2),
-        penaltyDec.toFixed(2),
-        requestedMode,
-        penaltyFree,
-        withinStatutoryWindow,
-        verifiedSupervisorId,
-        voidRes.rows.length,
-        clawedBackCount,
-        noticeDispatchedAtPersist,
-        noticeEvidenceRefPersist,
-        checkerActorIdPersist,
-      ],
-    );
-
     const cashDownpaymentRefundDec = penaltyFree
       ? cashDownpaymentCollectedDec
       : Decimal.min(cashDownpaymentCollectedDec, netRefundDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 
+    // Wave-13 P0-04: Skip creating ts_refund_payable & GL refund reversal outbox when netRefundDec <= 0
+    // (e.g. 0.00 TRY collected during 14-day cooling-off), while senets are voided & period share is released.
+    let refundPayableId: string | null = null;
+    let noticeReceivedServerAt = contract.server_now_iso;
     let glOutboxId: string | null = null;
+
     if (netRefundDec.greaterThan(0)) {
+      const payableRes = await client.query<{
+        refund_payable_id: string;
+        notice_received_server_at: string;
+      }>(
+        `INSERT INTO public.ts_refund_payable (
+           tenant_id, ts_contract_id, buyer_profile_id, journal_batch_id,
+           refund_amount_try, penalty_amount_try, termination_mode, penalty_free,
+           statutory_window_verified, supervisor_approved_by,
+           voided_senet_count, clawed_back_commission_count, payable_status,
+           notice_dispatched_at, notice_evidence_ref, checker_actor_id
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+           $5::numeric, $6::numeric, $7, $8,
+           $9, $10::uuid,
+           $11::int, $12::int, 'ACCRUED',
+           $13::timestamptz, $14, $15
+         ) RETURNING refund_payable_id::text, notice_received_server_at::text`,
+        [
+          tenantId,
+          tsContractId,
+          contract.buyer_profile_id,
+          journalBatchId,
+          netRefundDec.toFixed(2),
+          penaltyDec.toFixed(2),
+          requestedMode,
+          penaltyFree,
+          withinStatutoryWindow,
+          verifiedSupervisorId,
+          voidRes.rows.length,
+          clawedBackCount,
+          noticeDispatchedAtPersist,
+          noticeEvidenceRefPersist,
+          checkerActorIdPersist,
+        ],
+      );
+      refundPayableId = payableRes.rows[0]!.refund_payable_id;
+      noticeReceivedServerAt = payableRes.rows[0]!.notice_received_server_at;
+
       const glOutboxLines: Array<{
         readonly accountCode: string;
         readonly direction: 'D' | 'C';
@@ -2302,7 +2353,7 @@ export class TimeshareHoaRepository {
         tenantId,
         tsContractId: contract.ts_contract_id,
         contractNo: contract.contract_no,
-        refundPayableId: payableRes.rows[0]!.refund_payable_id,
+        refundPayableId,
         journalBatchId,
         businessDate: contract.server_notice_date,
         statutoryRefundDeadlineDate: contract.statutory_refund_deadline_date,
@@ -2335,14 +2386,14 @@ export class TimeshareHoaRepository {
     }
 
     return {
-      refundPayableId: payableRes.rows[0]!.refund_payable_id,
+      refundPayableId,
       journalBatchId,
       glOutboxId,
       tsContractId: contract.ts_contract_id,
       contractNo: contract.contract_no,
       signedAt: contract.signed_at,
       noticeDate: contract.server_notice_date,
-      serverNowIso: payableRes.rows[0]!.notice_received_server_at,
+      serverNowIso: noticeReceivedServerAt,
       coolingOffEndsAt: contract.cooling_off_ends_at,
       statutoryRefundDeadlineDate: contract.statutory_refund_deadline_date,
       daysSinceSigning,

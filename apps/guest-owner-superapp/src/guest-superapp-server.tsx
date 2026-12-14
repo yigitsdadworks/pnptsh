@@ -4599,6 +4599,18 @@ export function createGuestOwnerSuperAppServer(
           );
           return;
         }
+        if ((citizenshipCountry === 'TR' || citizenshipCountry === 'TUR') && !tcknVerified) {
+          res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'INVALID_TURKISH_TCKN',
+              message:
+                'Turkish citizens (TR/TUR) must provide a valid 11-digit T.C. Kimlik Numarası (TCKN) for KBS Law 1774 mobile check-in.',
+            }),
+          );
+          return;
+        }
 
         if (!pgDriver) {
           res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -4806,11 +4818,8 @@ export function createGuestOwnerSuperAppServer(
             ? 'OFFLINE_PENDING_ENCODER'
             : 'AWAITING_ROOM_READY';
 
-        if (roomIsReadyForCheckIn) {
-          bleKeyTokenId = signedMobileKeyToken;
-        }
-
         // Only call Kale BLE encoder if the assigned room is actually INSPECTED and ready!
+        // P0-09: Only populate bleKeyTokenId & mark CHECKED_IN_BLE_ISSUED when keycard encoding succeeds.
         if (roomIsReadyForCheckIn && usbBridgeUrl) {
           try {
             const validUntilIso = `${preLookup.departureDate}T12:00:00.000Z`;
@@ -4848,12 +4857,13 @@ export function createGuestOwnerSuperAppServer(
                 keySequenceCounter?: number;
               };
               if (encoded.writeSuccess === true && typeof encoded.encodedPayloadHex === 'string' && encoded.encodedPayloadHex.length > 0) {
+                bleKeyTokenId = signedMobileKeyToken;
                 checkInStatus = 'CHECKED_IN_BLE_ISSUED';
                 encoderSource = 'STATION_USB_BRIDGE';
               }
             }
           } catch {
-            // Encoder daemon offline: signed HMAC key still persisted for PG door provisioning
+            // Encoder daemon offline: remain PENDING_FRONT_DESK_ENCODER without issuing ACTIVE pass or OCCUPIED room
           }
         }
 
@@ -5191,9 +5201,12 @@ export function createGuestOwnerSuperAppServer(
             return persisted;
           };
 
-          if (isPreArrivalTx || !roomIsReadyForCheckIn) {
-            // Either businessDate < arrivalDate OR room is NOT INSPECTED / NOT READY:
-            // Record pre-check-in data without flipping reservation_master, physical_unit, or issuing active door keys!
+          const encoderOfflineOrFailed = checkInStatus === 'PENDING_FRONT_DESK_ENCODER';
+          if (isPreArrivalTx || !roomIsReadyForCheckIn || encoderOfflineOrFailed) {
+            // Either businessDate < arrivalDate, room is NOT INSPECTED / NOT READY, OR keycard encoder is offline/failed:
+            // Record pre-check-in data without flipping reservation_master to CHECKED_IN, physical_unit to OCCUPIED,
+            // or marking credential_media_pass = 'ACTIVE'!
+            const effectivePendingStatus = encoderOfflineOrFailed ? 'PENDING_FRONT_DESK_ENCODER' : awaitingStatus;
             if (preLookup.assignedUnitId) {
               await client.query(
                 `INSERT INTO public.reservation_stay_occupant (
@@ -5233,14 +5246,14 @@ export function createGuestOwnerSuperAppServer(
                   kvkkConsentAccepted,
                   digitalSignatureHash,
                   businessDate,
-                  awaitingStatus,
+                  effectivePendingStatus,
                 ],
               );
             }
             const persistedCompanions = await persistCompanionsTx(false);
             return {
-              preCheckInStatus: awaitingStatus,
-              roomReady: false,
+              preCheckInStatus: effectivePendingStatus,
+              roomReady: roomIsReadyForCheckIn && !isPreArrivalTx,
               kbsOutboxQueued: false,
               credentialId: null as string | null,
               businessDate,
@@ -5435,7 +5448,8 @@ export function createGuestOwnerSuperAppServer(
             preCheckInStatus: txOutcome.preCheckInStatus,
             roomReady: txOutcome.roomReady,
             roomHkCondition: preLookup.hkConditionStatus,
-            roomFoOccupancy: txOutcome.roomReady ? 'OCCUPIED' : preLookup.foOccupancyStatus,
+            roomFoOccupancy:
+              txOutcome.preCheckInStatus === 'CHECKED_IN' ? 'OCCUPIED' : preLookup.foOccupancyStatus,
             businessDate: txOutcome.businessDate,
             arrivalDate: preLookup.arrivalDate,
             departureDate: preLookup.departureDate,
@@ -5443,7 +5457,7 @@ export function createGuestOwnerSuperAppServer(
             credentialId: txOutcome.credentialId,
             keySequenceCounter: nextSequenceCounter,
             mobileKeyToken: bleKeyTokenId,
-            keyExpiresAtIso: txOutcome.roomReady ? keyExpiresAtIso : null,
+            keyExpiresAtIso: txOutcome.credentialId ? keyExpiresAtIso : null,
             companionsPersistedCount: txOutcome.companions.length,
             companions: txOutcome.companions,
             encoderSource,
@@ -7472,8 +7486,9 @@ export function createGuestOwnerSuperAppServer(
               const rawDec = new Decimal(b.raw_share_votes || '0');
               const effDec = new Decimal(b.capped_effective_votes || '0');
               const sessionId = b.assembly_session_id?.trim() ?? '';
-              const voteChoice = b.vote_choice?.trim() ?? '';
-              if (!sessionId || (voteChoice !== 'KABUL' && voteChoice !== 'RET' && voteChoice !== 'CEKIMSER')) {
+              const rawVoteChoice = b.vote_choice?.trim().toUpperCase() ?? '';
+              const voteChoice = rawVoteChoice === 'RET' ? 'RED' : rawVoteChoice;
+              if (!sessionId || (voteChoice !== 'KABUL' && voteChoice !== 'RED' && voteChoice !== 'CEKIMSER')) {
                 throw new Error(
                   `GA_BALLOT_RECORD_INCOMPLETE: Ballot ${b.assembly_vote_id} is missing assembly_session_id or valid vote_choice.`,
                 );
@@ -7967,11 +7982,18 @@ export function createGuestOwnerSuperAppServer(
           closedWindowsCount: number;
           settledWindowIds: string[];
           untouchedNonGuestWindowIds: string[];
-          eDocumentInvoiceId: string;
-          cashierShiftSessionId: string;
+          eDocumentInvoiceId: string | null;
+          eDocumentInvoices: Array<{
+            readonly invoiceId: string;
+            readonly sellerVknId: string;
+            readonly folioWindowIds: readonly string[];
+          }>;
+          cashierShiftSessionId: string | null;
+          settlementChannel: 'SELF_SERVICE_GATEWAY';
           revokedKeysCount: number;
           hkTaskId: string | null;
-          gibOutboxId: string;
+          gibOutboxId: string | null;
+          gibOutboxIds: string[];
           kbsOutboxId: string;
           paymentIntentId: string | null;
         };
@@ -8212,111 +8234,105 @@ export function createGuestOwnerSuperAppServer(
               throw new Error(`POST_SETTLEMENT_BALANCE_NOT_ZERO:${remainingBalanceTry}`);
             }
 
-            // 3b-i. Insert real public.e_document_invoice row linked to settled guest-payable windows (D7: Logo is sole legal issuer)
-            const eDocumentInvoiceId = randomUUID();
-            await client.query(
-              `INSERT INTO public.e_document_invoice (
-                 invoice_id, tenant_id, folio_window_id, seller_vkn_id, buyer_cari_id,
-                 gib_ettn_uuid, document_type, gib_invoice_number, fiscal_document_ts,
-                 business_date, earliest_checkout_date, already_sent_to_gib, logo_sync_status
-               ) VALUES (
-                 $1::uuid, $2::uuid, $3::uuid, $4::uuid, NULL,
-                 NULL, $5, NULL, NOW(),
-                 $6::date, $6::date, false, 'QUEUED'
-               )`,
-              [
-                eDocumentInvoiceId,
-                tenantUuid,
-                primaryWindow?.folio_window_id ?? null,
-                sellerVknId,
-                invoiceProfile,
-                businessDate,
-              ],
-            );
-
-            // 3b-ii. Close ONLY guest-payable folio windows and stamp e_document_invoice_id (never close AGENCY/CORPORATE windows!)
-            const closedWinRes =
-              guestWindowIdList.length > 0
-                ? await client.query<{ folio_window_id: string }>(
-                    `UPDATE public.folio_window
-                        SET window_status = 'CLOSED',
-                            e_document_invoice_id = $3::uuid
-                      WHERE tenant_id = $1::uuid
-                        AND folio_window_id = ANY($2::uuid[])
-                      RETURNING folio_window_id::text`,
-                    [tenantUuid, guestWindowIdList, eDocumentInvoiceId],
-                  )
-                : { rows: [] as Array<{ folio_window_id: string }> };
-
-            // 3b-iii. Attach / credit active online self-service public.cashier_shift_session for this business_date
-            const openShiftRes = await client.query<{ shift_session_id: string }>(
-              `SELECT shift_session_id::text
-                 FROM public.cashier_shift_session
-                WHERE tenant_id = $1::uuid
-                  AND business_date = $2::date
-                  AND shift_status = 'OPEN'
-                ORDER BY opened_at DESC
-                LIMIT 1
-                FOR UPDATE`,
-              [tenantUuid, businessDate],
-            );
-            let cashierShiftSessionId = openShiftRes.rows[0]?.shift_session_id ?? null;
-            if (!cashierShiftSessionId) {
-              const staffLookup = await client.query<{ user_id: string }>(
-                `SELECT user_id::text FROM public.iam_staff_user
-                  WHERE tenant_id = $1::uuid AND is_active = true
-                  ORDER BY privilege_tier DESC LIMIT 1`,
-                [tenantUuid],
-              );
-              const cashierUserId = staffLookup.rows[0]?.user_id ?? null;
-              if (!cashierUserId) {
-                throw new Error(
-                  `CONFIG_MISSING: Active IAM cashier user is not provisioned for tenant ${tenantUuid}.`,
-                );
+            // 3b-i & 3b-ii. Wave-13 P0-02: Group guest-payable windows strictly by seller_vkn_id;
+            // create ONE e_document_invoice + ONE LOGO_SALES_INVOICE outbox row per distinct seller_vkn_id
+            // and stamp each folio_window ONLY with the invoice matching its own seller_vkn_id (D7: Logo is sole legal issuer).
+            const windowsToInvoiceRows =
+              guestPayableRows.length > 0 ? guestPayableRows : primaryWindow ? [primaryWindow] : [];
+            const windowsBySellerVkn = new Map<string, Set<string>>();
+            for (const row of windowsToInvoiceRows) {
+              const rowVknId = row.seller_vkn_id?.trim() ?? '';
+              if (!rowVknId) {
+                throw new Error(`LEGAL_ENTITY_VKN_NOT_FOUND: Folio window ${row.folio_window_id} has no seller_vkn_id.`);
               }
-
-              const pcLookup = await client.query<{ profit_center_id: string }>(
-                `SELECT profit_center_id::text FROM public.profit_center_facility
-                  WHERE tenant_id = $1::uuid AND is_active = true
-                  ORDER BY department_no ASC LIMIT 1`,
-                [tenantUuid],
-              );
-              const profitCenterId = pcLookup.rows[0]?.profit_center_id ?? null;
-              if (!profitCenterId) {
-                throw new Error(
-                  `CONFIG_MISSING: Active profit_center_facility is not provisioned for tenant ${tenantUuid}.`,
-                );
+              let bucket = windowsBySellerVkn.get(rowVknId);
+              if (!bucket) {
+                bucket = new Set<string>();
+                windowsBySellerVkn.set(rowVknId, bucket);
               }
+              bucket.add(row.folio_window_id);
+            }
 
-              cashierShiftSessionId = randomUUID();
+            const createdInvoices: Array<{
+              readonly invoiceId: string;
+              readonly sellerVknId: string;
+              readonly folioWindowIds: readonly string[];
+            }> = [];
+            const gibOutboxIds: string[] = [];
+            let closedWindowsCount = 0;
+
+            for (const [groupSellerVknId, windowIdSet] of windowsBySellerVkn.entries()) {
+              const groupWindowIds = Array.from(windowIdSet);
+              const groupInvoiceId = randomUUID();
               await client.query(
-                `INSERT INTO public.cashier_shift_session (
-                   shift_session_id, tenant_id, cashier_user_id, profit_center_id,
-                   business_date, opening_float_try, system_expected_cash, system_expected_card,
-                   shift_status, opened_at
+                `INSERT INTO public.e_document_invoice (
+                   invoice_id, tenant_id, folio_window_id, seller_vkn_id, buyer_cari_id,
+                   gib_ettn_uuid, document_type, gib_invoice_number, fiscal_document_ts,
+                   business_date, earliest_checkout_date, already_sent_to_gib, logo_sync_status
                  ) VALUES (
-                   $1::uuid, $2::uuid, $3::uuid, $4::uuid,
-                   $5::date, 0.00, 0.00, $6::numeric(18,2),
-                   'OPEN', NOW()
+                   $1::uuid, $2::uuid, $3::uuid, $4::uuid, NULL,
+                   NULL, $5, NULL, NOW(),
+                   $6::date, $6::date, false, 'QUEUED'
                  )`,
                 [
-                  cashierShiftSessionId,
+                  groupInvoiceId,
                   tenantUuid,
-                  cashierUserId,
-                  profitCenterId,
+                  groupWindowIds[0] ?? null,
+                  groupSellerVknId,
+                  invoiceProfile,
                   businessDate,
-                  hasPositiveBalance && !isEftMethod ? settledAmountTry : '0.00',
                 ],
               );
-            } else if (hasPositiveBalance && !isEftMethod) {
-              await client.query(
-                `UPDATE public.cashier_shift_session
-                    SET system_expected_card = COALESCE(system_expected_card, 0.00) + $3::numeric(18,2)
+
+              // Close ONLY guest-payable folio windows belonging to this seller_vkn_id (never close AGENCY/CORPORATE windows!)
+              const groupClosedRes = await client.query<{ folio_window_id: string }>(
+                `UPDATE public.folio_window
+                    SET window_status = 'CLOSED',
+                        e_document_invoice_id = $3::uuid
                   WHERE tenant_id = $1::uuid
-                    AND shift_session_id = $2::uuid`,
-                [tenantUuid, cashierShiftSessionId, settledAmountTry],
+                    AND folio_window_id = ANY($2::uuid[])
+                    AND seller_vkn_id = $4::uuid
+                  RETURNING folio_window_id::text`,
+                [tenantUuid, groupWindowIds, groupInvoiceId, groupSellerVknId],
               );
+              closedWindowsCount += groupClosedRes.rows.length;
+
+              const groupOutboxId = randomUUID();
+              await client.query(
+                `INSERT INTO public.integration_transactional_outbox (
+                   outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
+                   payload_jsonb, delivery_status
+                 ) VALUES (
+                   $1::uuid, $2::uuid, $3::uuid, 'LOGO_SALES_INVOICE', $4, $5::jsonb, 'PENDING'
+                 )
+                 ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+                [
+                  groupOutboxId,
+                  tenantUuid,
+                  groupSellerVknId,
+                  `LOGO_INV:${groupInvoiceId}`,
+                  JSON.stringify({
+                    invoiceId: groupInvoiceId,
+                    sellerVknId: groupSellerVknId,
+                    folioWindowIds: groupWindowIds,
+                  }),
+                ],
+              );
+              createdInvoices.push({
+                invoiceId: groupInvoiceId,
+                sellerVknId: groupSellerVknId,
+                folioWindowIds: groupWindowIds,
+              });
+              gibOutboxIds.push(groupOutboxId);
             }
+
+            const eDocumentInvoiceId = createdInvoices[0]?.invoiceId ?? null;
+            const gibOutboxId = gibOutboxIds[0] ?? null;
+
+            // 3b-iii. Wave-13 P0-09: Self-service SuperApp express checkout settles via online PSP / EFT gateway
+            // and MUST NEVER mutate or pollute any physical front-desk cashier_shift_session.system_expected_card.
+            const cashierShiftSessionId: string | null = null;
+            const settlementChannel = 'SELF_SERVICE_GATEWAY' as const;
 
             // P0-11: Capture all active non-primary stay companions BEFORE marking occupants CHECKED_OUT so KBS_CIKIS is emitted for ALL occupants
             const departingCompanionsRes = await client.query<{
@@ -8417,24 +8433,7 @@ export function createGuestOwnerSuperAppServer(
               ],
             );
 
-            // 3f. Enqueue LOGO_SALES_INVOICE in integration_transactional_outbox (D7: Logo is sole legal issuer)
-            const gibOutboxId = randomUUID();
-            await client.query(
-              `INSERT INTO public.integration_transactional_outbox (
-                 outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
-                 payload_jsonb, delivery_status
-               ) VALUES (
-                 $1::uuid, $2::uuid, $3::uuid, 'LOGO_SALES_INVOICE', $4, $5::jsonb, 'PENDING'
-               )
-               ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
-              [
-                gibOutboxId,
-                tenantUuid,
-                sellerVknId,
-                `LOGO_INV:${eDocumentInvoiceId}`,
-                JSON.stringify({ invoiceId: eDocumentInvoiceId }),
-              ],
-            );
+            // 3f. LOGO_SALES_INVOICE outbox rows already enqueued per distinct seller_vkn_id in step 3b-i above.
 
             // 3g. Validate & enqueue canonical KbsNotificationPayloadSchema (CIKIS) into integration_transactional_outbox
             const kbsCoNatIso3 = normalizeIsoCountryToIso3(resolvedRes.citizenshipCountry);
@@ -8565,14 +8564,17 @@ export function createGuestOwnerSuperAppServer(
             applyCheckoutMemory();
             return {
               remainingBalanceTry,
-              closedWindowsCount: closedWinRes.rows.length,
+              closedWindowsCount,
               settledWindowIds: guestWindowIdList,
               untouchedNonGuestWindowIds,
               eDocumentInvoiceId,
+              eDocumentInvoices: createdInvoices,
               cashierShiftSessionId,
+              settlementChannel,
               revokedKeysCount: revokedKeysRes.rows.length,
               hkTaskId,
               gibOutboxId,
+              gibOutboxIds,
               kbsOutboxId,
               paymentIntentId: settledIntentId,
             };
@@ -8656,7 +8658,9 @@ export function createGuestOwnerSuperAppServer(
               vposAuthCode,
               paymentIntentId: checkoutTxSummary.paymentIntentId,
               eDocumentInvoiceId: checkoutTxSummary.eDocumentInvoiceId,
+              eDocumentInvoices: checkoutTxSummary.eDocumentInvoices,
               cashierShiftSessionId: checkoutTxSummary.cashierShiftSessionId,
+              settlementChannel: checkoutTxSummary.settlementChannel,
               settledWindowIds: checkoutTxSummary.settledWindowIds,
               untouchedNonGuestWindowIds: checkoutTxSummary.untouchedNonGuestWindowIds,
               gibInvoiceNumber: null,
@@ -8665,6 +8669,7 @@ export function createGuestOwnerSuperAppServer(
               eArchiveDocNo: null,
               outboxEventId,
               gibOutboxId: checkoutTxSummary.gibOutboxId,
+              gibOutboxIds: checkoutTxSummary.gibOutboxIds,
               kbsOutboxId: checkoutTxSummary.kbsOutboxId,
               hkTaskId: checkoutTxSummary.hkTaskId,
               revokedKeysCount: checkoutTxSummary.revokedKeysCount,
@@ -8683,7 +8688,9 @@ export function createGuestOwnerSuperAppServer(
             vposAuthCode,
             paymentIntentId: checkoutTxSummary.paymentIntentId,
             eDocumentInvoiceId: checkoutTxSummary.eDocumentInvoiceId,
+            eDocumentInvoices: checkoutTxSummary.eDocumentInvoices,
             cashierShiftSessionId: checkoutTxSummary.cashierShiftSessionId,
+            settlementChannel: checkoutTxSummary.settlementChannel,
             settledWindowIds: checkoutTxSummary.settledWindowIds,
             untouchedNonGuestWindowIds: checkoutTxSummary.untouchedNonGuestWindowIds,
             ...(maskedPan ? { maskedPan } : {}),
@@ -8694,6 +8701,7 @@ export function createGuestOwnerSuperAppServer(
             eArchiveDocNo: null,
             outboxEventId,
             gibOutboxId: checkoutTxSummary.gibOutboxId,
+            gibOutboxIds: checkoutTxSummary.gibOutboxIds,
             kbsOutboxId: checkoutTxSummary.kbsOutboxId,
             hkTaskId: checkoutTxSummary.hkTaskId,
             revokedKeysCount: checkoutTxSummary.revokedKeysCount,

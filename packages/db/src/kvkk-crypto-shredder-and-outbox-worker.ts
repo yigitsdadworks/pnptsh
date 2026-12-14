@@ -18,6 +18,127 @@ import type { SqlQueryDriver } from './pg-pool-driver.js';
 import type { DatabaseQueryClient } from './read-replica.js';
 import { toDeterministicUuid } from './live-postgres-write-through-adapter.js';
 
+export interface SubjectFiscalRetentionStatus {
+  readonly blocked: boolean;
+  readonly reasonCode: 'VUK_253_FISCAL_RETENTION_ACTIVE' | null;
+  readonly recentInvoiceCount: number;
+  readonly activeReservationCount: number;
+  readonly recentFolioEntryCount: number;
+  readonly activeTimeshareDeedCount: number;
+  readonly latestFiscalDate: string | null;
+}
+
+export class KvkkFiscalRetentionError extends Error {
+  public readonly code = 'VUK_253_FISCAL_RETENTION_ACTIVE' as const;
+  public readonly statusCode = 409 as const;
+  public readonly retention: SubjectFiscalRetentionStatus;
+
+  constructor(retention: SubjectFiscalRetentionStatus, message?: string) {
+    super(
+      message ??
+        `VUK_253_FISCAL_RETENTION_ACTIVE: Cannot destroy subject DEK or taxpayer identity under 213 VUK Art. 253 / 6102 TTK Art. 82 10-year retention (invoices=${retention.recentInvoiceCount}, activeReservations=${retention.activeReservationCount}, folioEntries=${retention.recentFolioEntryCount}, activeTimeshareDeeds=${retention.activeTimeshareDeedCount}).`,
+    );
+    this.name = 'KvkkFiscalRetentionError';
+    this.retention = retention;
+  }
+}
+
+/**
+ * Queries live PostgreSQL inside an active tenant transaction for 213 VUK Art. 253 / 6102 TTK Art. 82
+ * 10-year statutory fiscal retention obligations:
+ *  - Any e_document_invoice within 10 years
+ *  - Any active reservation_master
+ *  - Any open/recent folio_ledger_entry within 10 years
+ *  - Any non-rescinded timeshare_deed_contract
+ */
+export async function checkSubjectFiscalRetentionTx(
+  client: DatabaseQueryClient,
+  tenantId: string,
+  profileId: string,
+  referenceDateIso?: string | null,
+): Promise<SubjectFiscalRetentionStatus> {
+  const refTs =
+    referenceDateIso && !Number.isNaN(Date.parse(referenceDateIso))
+      ? new Date(referenceDateIso).toISOString()
+      : new Date().toISOString();
+
+  const [invRes, resRes, folioRes, deedRes] = await Promise.all([
+    client.query<{ cnt: number; latest_ts: string | null }>(
+      `SELECT COUNT(*)::int AS cnt, MAX(edi.fiscal_document_ts)::text AS latest_ts
+         FROM public.e_document_invoice edi
+         INNER JOIN public.folio_window fw
+           ON fw.folio_window_id = edi.folio_window_id
+          AND fw.tenant_id = edi.tenant_id
+         LEFT JOIN public.reservation_master rm
+           ON rm.reservation_id = fw.reservation_id
+          AND rm.tenant_id = fw.tenant_id
+        WHERE edi.tenant_id = $1::uuid
+          AND (fw.payer_profile_id = $2::uuid OR rm.primary_profile_id = $2::uuid)
+          AND edi.fiscal_document_ts >= ($3::timestamptz - INTERVAL '10 years')`,
+      [tenantId, profileId, refTs],
+    ),
+    client.query<{ cnt: number }>(
+      `SELECT COUNT(*)::int AS cnt
+         FROM public.reservation_master
+        WHERE tenant_id = $1::uuid
+          AND primary_profile_id = $2::uuid
+          AND reservation_status IN ('INQUIRY', 'TENTATIVE_OPTION', 'CONFIRMED', 'QUEUE_ROOM_HELD', 'CHECKED_IN')`,
+      [tenantId, profileId],
+    ),
+    client.query<{ cnt: number; latest_ts: string | null }>(
+      `SELECT COUNT(*)::int AS cnt, MAX(le.occurred_at)::text AS latest_ts
+         FROM public.folio_ledger_entry le
+         INNER JOIN public.folio_window fw
+           ON fw.folio_window_id = le.folio_window_id
+          AND fw.tenant_id = le.tenant_id
+         LEFT JOIN public.reservation_master rm
+           ON rm.reservation_id = fw.reservation_id
+          AND rm.tenant_id = fw.tenant_id
+        WHERE le.tenant_id = $1::uuid
+          AND (fw.payer_profile_id = $2::uuid OR rm.primary_profile_id = $2::uuid)
+          AND le.occurred_at >= ($3::timestamptz - INTERVAL '10 years')`,
+      [tenantId, profileId, refTs],
+    ),
+    client.query<{ cnt: number; latest_ts: string | null }>(
+      `SELECT COUNT(*)::int AS cnt, MAX(signed_at)::text AS latest_ts
+         FROM public.timeshare_deed_contract
+        WHERE tenant_id = $1::uuid
+          AND buyer_profile_id = $2::uuid
+          AND contract_status NOT IN ('CAYMA_RESCINDED', 'CANCELLED', 'TERMINATED')`,
+      [tenantId, profileId],
+    ),
+  ]);
+
+  const recentInvoiceCount = Number(invRes.rows[0]?.cnt ?? 0);
+  const activeReservationCount = Number(resRes.rows[0]?.cnt ?? 0);
+  const recentFolioEntryCount = Number(folioRes.rows[0]?.cnt ?? 0);
+  const activeTimeshareDeedCount = Number(deedRes.rows[0]?.cnt ?? 0);
+
+  const candidates = [
+    invRes.rows[0]?.latest_ts ?? null,
+    folioRes.rows[0]?.latest_ts ?? null,
+    deedRes.rows[0]?.latest_ts ?? null,
+  ].filter((v): v is string => typeof v === 'string' && v.length > 0);
+  candidates.sort();
+  const latestFiscalDate = candidates.length > 0 ? candidates[candidates.length - 1]! : null;
+
+  const blocked =
+    recentInvoiceCount > 0 ||
+    activeReservationCount > 0 ||
+    recentFolioEntryCount > 0 ||
+    activeTimeshareDeedCount > 0;
+
+  return {
+    blocked,
+    reasonCode: blocked ? 'VUK_253_FISCAL_RETENTION_ACTIVE' : null,
+    recentInvoiceCount,
+    activeReservationCount,
+    recentFolioEntryCount,
+    activeTimeshareDeedCount,
+    latestFiscalDate,
+  };
+}
+
 export interface KvkkKmsProvider {
   readonly activeKeyVersion: number;
   wrapDek(dekBuffer: Buffer, keyVersion?: number): { wrappedDek: Buffer; keyVersion: number };
@@ -344,17 +465,73 @@ export class PostgresSubjectEncryptionKeyRepository {
     return decryptSubjectPiiFieldWithDek(input.encryptedValue, keyRow.dekBuffer);
   }
 
+  public async checkSubjectFiscalRetention(
+    profileId: string,
+    tenantId: string,
+    referenceDateIso?: string | null,
+  ): Promise<SubjectFiscalRetentionStatus> {
+    return this.driver.withTenantTransaction(tenantId, async (client) =>
+      checkSubjectFiscalRetentionTx(client, tenantId, profileId, referenceDateIso),
+    );
+  }
+
   /**
-   * Irreversibly shreds `public.subject_encryption_keys.encrypted_dek` (sets NULL + shredded_at = NOW())
-   * and overwrites PII columns in `public.golden_profile` and clinical encrypted columns while strictly preserving
-   * `public.folio_ledger_entry` and `public.e_document_invoice` (213 VUK Art. 253).
+   * Evaluates 213 VUK Art. 253 / 6102 TTK Art. 82 10-year statutory retention inside the PostgreSQL
+   * transaction before shredding `public.subject_encryption_keys.encrypted_dek` and taxpayer identity
+   * fields on `public.golden_profile`. If under statutory retention:
+   *  - Full DEK destruction is rejected with `VUK_253_FISCAL_RETENTION_ACTIVE` (409).
+   *  - When `partialNonFiscalOnly: true`, only marketing/clinical fields are scrubbed while preserving
+   *    the DEK and taxpayer identity columns.
    */
   public async shredSubjectEncryptionKeyAndProfile(input: {
     profileId: string;
     tenantId: string;
     dsarId?: string | null;
-  }): Promise<void> {
-    await this.driver.withTenantTransaction(input.tenantId, async (client) => {
+    partialNonFiscalOnly?: boolean;
+    referenceDateIso?: string | null;
+  }): Promise<{ mode: 'FULL_SHRED' | 'PARTIAL_NON_FISCAL_ONLY'; retention: SubjectFiscalRetentionStatus }> {
+    return this.driver.withTenantTransaction(input.tenantId, async (client) => {
+      const retention = await checkSubjectFiscalRetentionTx(
+        client,
+        input.tenantId,
+        input.profileId,
+        input.referenceDateIso ?? null,
+      );
+
+      if (retention.blocked) {
+        if (!input.partialNonFiscalOnly) {
+          throw new KvkkFiscalRetentionError(retention);
+        }
+        // Partial non-fiscal/marketing/clinical scrub ONLY — preserve DEK & taxpayer identity
+        await client.query(
+          `UPDATE public.golden_profile
+              SET clinical_notes_encrypted = NULL,
+                  mobile_phone_e164 = NULL,
+                  email_address = NULL
+            WHERE profile_id = $1::uuid AND tenant_id = $2::uuid`,
+          [input.profileId, input.tenantId],
+        );
+        await client.query(
+          `UPDATE public.spa_health_intake_form
+              SET clinical_notes_encrypted = NULL
+            WHERE guest_profile_id = $1::uuid AND tenant_id = $2::uuid`,
+          [input.profileId, input.tenantId],
+        );
+        await client.query(
+          `UPDATE public.ftr_clinical_cure_session
+              SET clinical_notes_encrypted = NULL
+            WHERE patient_profile_id = $1::uuid AND tenant_id = $2::uuid`,
+          [input.profileId, input.tenantId],
+        );
+        await client.query(
+          `UPDATE public.infirmary_and_muster_log
+              SET clinical_notes_encrypted = NULL
+            WHERE profile_id = $1::uuid AND tenant_id = $2::uuid`,
+          [input.profileId, input.tenantId],
+        );
+        return { mode: 'PARTIAL_NON_FISCAL_ONLY' as const, retention };
+      }
+
       const updateKeyRes = await client.query<{ profile_id: string }>(
         `UPDATE public.subject_encryption_keys
          SET encrypted_dek = NULL,
@@ -421,6 +598,8 @@ export class PostgresSubjectEncryptionKeyRepository {
           WHERE profile_id = $1::uuid AND tenant_id = $2::uuid`,
         [input.profileId, input.tenantId],
       );
+
+      return { mode: 'FULL_SHRED' as const, retention };
     });
   }
 }
@@ -717,18 +896,49 @@ export class KvkkSubjectCryptoShredder {
       }
     }
 
-    // If active 10-year fiscal retention applies and no partial non-fiscal override is set:
-    if (isWithin10FiscalYears && !input.forceOverrideNonFiscalOnly) {
+    // If active 10-year fiscal retention applies:
+    if (isWithin10FiscalYears) {
+      if (!input.forceOverrideNonFiscalOnly) {
+        const auditHashSha256 = crypto
+          .createHash('sha256')
+          .update(
+            `${input.tenantId}:${input.guestSubjectId}:${input.requestedAtDate}:BLOCKED_STATUTORY_RETENTION:VUK_253_FISCAL_RETENTION_ACTIVE`,
+          )
+          .digest('hex');
+
+        return {
+          status: 'BLOCKED_STATUTORY_RETENTION',
+          retentionReason: 'VUK_253_FISCAL_RETENTION_ACTIVE',
+          shreddedKeyBytesZeroized: false,
+          auditHashSha256,
+        };
+      }
+
+      // Partial non-fiscal/marketing scrubbing ONLY — DO NOT destroy DEK while under VUK 253 retention!
+      if (this.keyRepository) {
+        this.trackDbWrite(
+          this.keyRepository
+            .shredSubjectEncryptionKeyAndProfile({
+              profileId: input.guestSubjectId,
+              tenantId: input.tenantId,
+              dsarId: input.dsarId ?? null,
+              partialNonFiscalOnly: true,
+              referenceDateIso: input.requestedAtDate,
+            })
+            .then(() => undefined),
+        );
+      }
+
       const auditHashSha256 = crypto
         .createHash('sha256')
         .update(
-          `${input.tenantId}:${input.guestSubjectId}:${input.requestedAtDate}:BLOCKED_STATUTORY_RETENTION:VUK_253_10_YEAR_FISCAL_RETENTION_ACTIVE`,
+          `${input.tenantId}:${input.guestSubjectId}:${input.requestedAtDate}:PARTIAL_NON_FISCAL_SHREDDED:DEK_PRESERVED`,
         )
         .digest('hex');
 
       return {
-        status: 'BLOCKED_STATUTORY_RETENTION',
-        retentionReason: 'VUK_253_10_YEAR_FISCAL_RETENTION_ACTIVE',
+        status: 'PARTIAL_NON_FISCAL_SHREDDED',
+        retentionReason: 'VUK_253_FISCAL_RETENTION_ACTIVE',
         shreddedKeyBytesZeroized: false,
         auditHashSha256,
       };
@@ -770,11 +980,15 @@ export class KvkkSubjectCryptoShredder {
 
     if (this.keyRepository) {
       this.trackDbWrite(
-        this.keyRepository.shredSubjectEncryptionKeyAndProfile({
-          profileId: input.guestSubjectId,
-          tenantId: input.tenantId,
-          dsarId: input.dsarId ?? null,
-        }),
+        this.keyRepository
+          .shredSubjectEncryptionKeyAndProfile({
+            profileId: input.guestSubjectId,
+            tenantId: input.tenantId,
+            dsarId: input.dsarId ?? null,
+            partialNonFiscalOnly: Boolean(input.forceOverrideNonFiscalOnly),
+            referenceDateIso: input.requestedAtDate,
+          })
+          .then(() => undefined),
       );
     }
 
@@ -799,6 +1013,48 @@ export class KvkkSubjectCryptoShredder {
   public async executeRightToErasureShredAsync(
     input: RightToErasureInput & { dsarId?: string | null },
   ): Promise<RightToErasureOutput> {
+    if (this.keyRepository) {
+      const retention = await this.keyRepository.checkSubjectFiscalRetention(
+        input.guestSubjectId,
+        input.tenantId,
+        input.requestedAtDate,
+      );
+      if (retention.blocked) {
+        if (!input.forceOverrideNonFiscalOnly) {
+          const auditHashSha256 = crypto
+            .createHash('sha256')
+            .update(
+              `${input.tenantId}:${input.guestSubjectId}:${input.requestedAtDate}:BLOCKED_STATUTORY_RETENTION:VUK_253_FISCAL_RETENTION_ACTIVE`,
+            )
+            .digest('hex');
+          return {
+            status: 'BLOCKED_STATUTORY_RETENTION',
+            retentionReason: 'VUK_253_FISCAL_RETENTION_ACTIVE',
+            shreddedKeyBytesZeroized: false,
+            auditHashSha256,
+          };
+        }
+        await this.keyRepository.shredSubjectEncryptionKeyAndProfile({
+          profileId: input.guestSubjectId,
+          tenantId: input.tenantId,
+          dsarId: input.dsarId ?? null,
+          partialNonFiscalOnly: true,
+          referenceDateIso: input.requestedAtDate,
+        });
+        const auditHashSha256 = crypto
+          .createHash('sha256')
+          .update(
+            `${input.tenantId}:${input.guestSubjectId}:${input.requestedAtDate}:PARTIAL_NON_FISCAL_SHREDDED:DEK_PRESERVED`,
+          )
+          .digest('hex');
+        return {
+          status: 'PARTIAL_NON_FISCAL_SHREDDED',
+          retentionReason: 'VUK_253_FISCAL_RETENTION_ACTIVE',
+          shreddedKeyBytesZeroized: false,
+          auditHashSha256,
+        };
+      }
+    }
     const out = this.executeRightToErasureShred(input);
     await this.flushPendingDbWrites();
     return out;

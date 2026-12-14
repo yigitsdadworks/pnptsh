@@ -283,7 +283,16 @@ describe('Wave-7 Sprint 07 — KVKK PII Blind Index, Backfill, and TKHK 6502 Cay
     const kbsXml = await extRepo.buildKbsXmlPreview(tenantId, reservationId);
     expect(kbsXml).toContain(`<KimlikVeyaPasaportNo>${tckn}</KimlikVeyaPasaportNo>`);
 
-    // 5. Crypto-shredding clears blind index and causes KBS build to fail with KBS_INCOMPLETE_IDENTITY_DATA
+    // 5. Cancel the active reservation (VUK Art. 253 / active-stay retention gate), then verify
+    //    crypto-shredding clears blind index and causes KBS build to fail with KBS_INCOMPLETE_IDENTITY_DATA
+    await driver.withTenantTransaction(tenantId, async (client) => {
+      await client.query(
+        `UPDATE public.reservation_master
+            SET reservation_status = 'CANCELLED'
+          WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid`,
+        [tenantId, reservationId],
+      );
+    });
     await keyRepo.shredSubjectEncryptionKeyAndProfile({
       tenantId,
       profileId: created.profile_id,
@@ -627,6 +636,7 @@ describe('Wave-7 Sprint 07 — KVKK PII Blind Index, Backfill, and TKHK 6502 Cay
       noticeDispatchedAtIso: dispatchDay13Iso,
       noticeEvidenceRef: 'PTT-NOTER-2026-009182',
       checkerContext: checkerCtx,
+      cashDownpaymentTry: '25000.00',
     });
     expect(result.withinStatutoryWindow).toBe(true);
     expect(result.penaltyFree).toBe(true);

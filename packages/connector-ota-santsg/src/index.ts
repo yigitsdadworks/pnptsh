@@ -851,15 +851,22 @@ export class BookingComOtaAdapter {
   async pushAvailabilityAndRateBxml(input: BookingComAriPushInput): Promise<{ ok: boolean; statusCode: number }> {
     const fetchFn = input.fetchImpl ?? globalThis.fetch;
     const auth = Buffer.from(`${input.username}:${input.password}`, 'utf8').toString('base64');
+    const escapeXml = (val: string): string =>
+      String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&apos;');
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <request>
-  <hotel_id>${input.hotelId}</hotel_id>
-  <room id="${input.roomId}">
-    <date value="${input.stayDate}">
-      <rate id="${input.ratePlanId}"/>
-      <roomstosell>${input.roomsToSell}</roomstosell>
-      <price>${new Decimal(input.doublePriceTry).toFixed(2)}</price>
-      <price1>${new Decimal(input.singlePriceTry).toFixed(2)}</price1>
+  <hotel_id>${escapeXml(input.hotelId)}</hotel_id>
+  <room id="${escapeXml(input.roomId)}">
+    <date value="${escapeXml(input.stayDate)}">
+      <rate id="${escapeXml(input.ratePlanId)}"/>
+      <roomstosell>${escapeXml(String(input.roomsToSell))}</roomstosell>
+      <price>${escapeXml(new Decimal(input.doublePriceTry).toFixed(2))}</price>
+      <price1>${escapeXml(new Decimal(input.singlePriceTry).toFixed(2))}</price1>
       <closed>${input.closed ? 1 : 0}</closed>
     </date>
   </room>

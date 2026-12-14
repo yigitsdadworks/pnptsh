@@ -682,10 +682,17 @@ export class FrontDeskExpressCheckInController {
     const dataToSign = `${request.wristbandUid}|${request.stayId}|25000|TRY|${nonce}|${request.departureDate.toISOString()}`;
     const sigHex = crypto.createHmac('sha256', this.getMasterHmacKey()).update(dataToSign).digest('hex');
 
-    // 8. Dual KBS (EGM / Jandarma) Outbox Staging
+    // 8. Dual KBS (EGM / Jandarma) Outbox Staging (Wave-13 P0-08: strict XML escaping)
+    const escapeXml = (val: string): string =>
+      String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&apos;');
     const jurisdiction = request.jurisdiction ?? 'JANDARMA';
     const tesisTag = (request.buildingBlock || 'HOTEL_PROPERTY').replace(/[^A-Za-z0-9_]/g, '_');
-    const kbsXml = `<GIRIS_BILDIRIMI><TESIS>${tesisTag}</TESIS><JURISDICTION>${jurisdiction}</JURISDICTION><STAY_ID>${request.stayId}</STAY_ID><ODA_NO>${request.assignedUnitCode}</ODA_NO><KIMLIK_NO>${mrz.documentNumber}</KIMLIK_NO><UYRUK>${mrz.nationality}</UYRUK><AD>${mrz.givenNames}</AD><SOYAD>${mrz.surname}</SOYAD><DOGUM_TARIHI>${mrz.birthDateIso}</DOGUM_TARIHI><GIRIS_ZAMANI>${nowUtc}</GIRIS_ZAMANI></GIRIS_BILDIRIMI>`;
+    const kbsXml = `<GIRIS_BILDIRIMI><TESIS>${escapeXml(tesisTag)}</TESIS><JURISDICTION>${escapeXml(jurisdiction)}</JURISDICTION><STAY_ID>${escapeXml(request.stayId)}</STAY_ID><ODA_NO>${escapeXml(request.assignedUnitCode)}</ODA_NO><KIMLIK_NO>${escapeXml(mrz.documentNumber)}</KIMLIK_NO><UYRUK>${escapeXml(mrz.nationality)}</UYRUK><AD>${escapeXml(mrz.givenNames)}</AD><SOYAD>${escapeXml(mrz.surname)}</SOYAD><DOGUM_TARIHI>${escapeXml(mrz.birthDateIso)}</DOGUM_TARIHI><GIRIS_ZAMANI>${escapeXml(nowUtc)}</GIRIS_ZAMANI></GIRIS_BILDIRIMI>`;
     const kbsSha256 = crypto.createHash('sha256').update(kbsXml, 'utf-8').digest('hex');
 
     const kbsOutboxRecord: DualKbsOutboxRecord = {

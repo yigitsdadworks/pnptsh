@@ -2349,6 +2349,12 @@ export function getHospitalityInteractiveClientScript(
           reason: reasonVal
         }).then(function(res) {
           var rData = (res && res.data) || {};
+          if (!res || !res.ok || rData.ok === false) {
+            var errCode = (rData && rData.error) || (res && res.error) || 'SPLIT_TRANSFER_FAILED';
+            var errMsg = (rData && rData.message) || (res && res.message) || 'Folio split/transfer request was rejected by the server.';
+            toast('Folio Split / Transfer Failed', errCode + ': ' + errMsg, 'error');
+            return;
+          }
           var sourceRow = document.querySelector(
             '#folio-window-table-' + srcWinVal + ' [data-line-id="' + lineId + '"], ' +
             '[data-testid="folio-window-table-' + srcWinVal + '"] [data-line-id="' + lineId + '"], ' +
@@ -4805,7 +4811,14 @@ export function getHospitalityInteractiveClientScript(
         freeChlorinePpm: plds.chlorine || '0.00',
         phLevel: plds.ph || '0.00',
         tempCelsius: plds.temp || ''
-      }).then(function() {
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          var errCode = (rData && rData.error) || (res && res.error) || 'POOL_TELEMETRY_FAILED';
+          var errMsg = (rData && rData.message) || (res && res.message) || 'Failed to record thermal pool sensor telemetry.';
+          toast('Thermal Pool Telemetry Failed', errCode + ': ' + errMsg, 'error');
+          return;
+        }
         toast('Thermal Pool Sensor Telemetry Recorded', 'Ministry of Health free chlorine and pH telemetry log verified.', 'success');
       });
       return;
@@ -4819,7 +4832,14 @@ export function getHospitalityInteractiveClientScript(
         ticketId: vlds.ticketId || '',
         plateNumber: vlds.plateNumber || '',
         newStatus: vlds.status || 'DELIVERED'
-      }).then(function() {
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          var errCode = (rData && rData.error) || (res && res.error) || 'VALET_DISPATCH_FAILED';
+          var errMsg = (rData && rData.message) || (res && res.message) || 'Failed to dispatch valet vehicle retrieval.';
+          toast('Valet Dispatch Failed', errCode + ': ' + errMsg, 'error');
+          return;
+        }
         toast('Valet Vehicle Retrieval Dispatched', 'Retrieval status updated for vehicle ' + (vlds.plateNumber || '') + '.', 'success');
       });
       return;

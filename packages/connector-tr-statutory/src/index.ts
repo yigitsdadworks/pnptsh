@@ -368,34 +368,43 @@ export async function submitDualKbsNotification(
       ? 'JANDARMA_GENEL_KOMUTANLIGI'
       : 'EMNIYET_GENEL_MUDURLUGU';
 
-  // 3. Build statutory XML fragment
+function escapeXml(str: string): string {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+  // 3. Build statutory XML fragment (Wave-13 P0-08: strict XML escaping on all interpolated fields)
   const guestXmlFragments = input.guests.map((g) => {
     return `    <KimlikBilgisi>
-      <KimlikNo>${g.tcknOrPassport}</KimlikNo>
-      <Uyruk>${g.nationalityCode.toUpperCase()}</Uyruk>
-      <Adi>${g.firstName.toUpperCase()}</Adi>
-      <Soyadi>${g.lastName.toUpperCase()}</Soyadi>
-      <BabaAdi>${(g.fatherName ?? '').toUpperCase()}</BabaAdi>
-      <AnaAdi>${(g.motherName ?? '').toUpperCase()}</AnaAdi>
-      <DogumTarihi>${g.birthDate.toISOString().slice(0, 10)}</DogumTarihi>
-      <Cinsiyet>${g.gender}</Cinsiyet>
+      <KimlikNo>${escapeXml(g.tcknOrPassport)}</KimlikNo>
+      <Uyruk>${escapeXml(g.nationalityCode.toUpperCase())}</Uyruk>
+      <Adi>${escapeXml(g.firstName.toUpperCase())}</Adi>
+      <Soyadi>${escapeXml(g.lastName.toUpperCase())}</Soyadi>
+      <BabaAdi>${escapeXml((g.fatherName ?? '').toUpperCase())}</BabaAdi>
+      <AnaAdi>${escapeXml((g.motherName ?? '').toUpperCase())}</AnaAdi>
+      <DogumTarihi>${escapeXml(g.birthDate.toISOString().slice(0, 10))}</DogumTarihi>
+      <Cinsiyet>${escapeXml(g.gender)}</Cinsiyet>
       <KimlikTuru>${g.isTurkishCitizen ? 'TC_KIMLIK_KARTI' : 'YABANCI_PASAPORT'}</KimlikTuru>
-      ${g.isMinor ? `<VeliKimlikNo>${g.parentTcknOrPassport}</VeliKimlikNo>` : ''}
+      ${g.isMinor ? `<VeliKimlikNo>${escapeXml(g.parentTcknOrPassport ?? '')}</VeliKimlikNo>` : ''}
     </KimlikBilgisi>`;
   }).join('\n');
 
   const submissionId = `KBS-${input.jurisdiction}-${Date.now()}`;
   const xmlPayload = `<?xml version="1.0" encoding="UTF-8"?>
-<KBSKonaklamaBildirim kbsAuthority="${kbsAuthority}">
-  <BildirimId>${submissionId}</BildirimId>
-  <TesisKodu>${input.facilityCode}</TesisKodu>
-  <IslemTipi>${input.operationType}</IslemTipi>
-  <PanopteshStayId>${input.stayId}</PanopteshStayId>
-  <OdaNumarasi>${input.roomNumber}</OdaNumarasi>
+<KBSKonaklamaBildirim kbsAuthority="${escapeXml(kbsAuthority)}">
+  <BildirimId>${escapeXml(submissionId)}</BildirimId>
+  <TesisKodu>${escapeXml(input.facilityCode)}</TesisKodu>
+  <IslemTipi>${escapeXml(input.operationType)}</IslemTipi>
+  <PanopteshStayId>${escapeXml(input.stayId)}</PanopteshStayId>
+  <OdaNumarasi>${escapeXml(input.roomNumber)}</OdaNumarasi>
   <Konaklayanlar>
 ${guestXmlFragments}
   </Konaklayanlar>
-  <BildirimZamani>${input.notificationTimestamp.toISOString()}</BildirimZamani>
+  <BildirimZamani>${escapeXml(input.notificationTimestamp.toISOString())}</BildirimZamani>
 </KBSKonaklamaBildirim>`;
 
   // 4. WAN Transmission with automatic 4G cellular fallback
@@ -946,28 +955,36 @@ export function generateDevremulkCoolingOffGiderPusulasi(
   const currency = input.refundMoney.currency;
   const zeroWithholding = Money.zero(currency);
 
+  const escXml = (val: string): string =>
+    String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+
   const xmlDocument = `<?xml version="1.0" encoding="UTF-8"?>
 <GiderPusulasi xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2">
-  <cbc:UUID>${lockedEttnUuid}</cbc:UUID>
-  <cbc:ID>${giderPusulasiNumber}</cbc:ID>
-  <cbc:IssueDate>${input.withdrawalNoticeDate.toISOString().slice(0, 10)}</cbc:IssueDate>
+  <cbc:UUID>${escXml(lockedEttnUuid)}</cbc:UUID>
+  <cbc:ID>${escXml(giderPusulasiNumber)}</cbc:ID>
+  <cbc:IssueDate>${escXml(input.withdrawalNoticeDate.toISOString().slice(0, 10))}</cbc:IssueDate>
   <cbc:InvoiceTypeCode>GIDER_PUSULASI</cbc:InvoiceTypeCode>
   <cbc:Note>6502 sayili TKHK Madde 50 Devremulk Cayma Hakki Iadesi</cbc:Note>
   <cac:AccountingCustomerParty>
     <cac:Party>
       <cac:PartyIdentification>
-        <cbc:ID schemeID="TCKN">${input.consumerTckn}</cbc:ID>
+        <cbc:ID schemeID="TCKN">${escXml(input.consumerTckn)}</cbc:ID>
       </cac:PartyIdentification>
       <cac:Person>
-        <cbc:FirstName>${input.consumerName}</cbc:FirstName>
+        <cbc:FirstName>${escXml(input.consumerName)}</cbc:FirstName>
       </cac:Person>
     </cac:Party>
   </cac:AccountingCustomerParty>
   <cac:LegalMonetaryTotal>
-    <cbc:LineExtensionAmount currencyID="${currency}">${input.refundMoney.amount.toFixed(2)}</cbc:LineExtensionAmount>
-    <cbc:TaxExclusiveAmount currencyID="${currency}">${input.refundMoney.amount.toFixed(2)}</cbc:TaxExclusiveAmount>
-    <cbc:TaxInclusiveAmount currencyID="${currency}">${input.refundMoney.amount.toFixed(2)}</cbc:TaxInclusiveAmount>
-    <cbc:PayableAmount currencyID="${currency}">${input.refundMoney.amount.toFixed(2)}</cbc:PayableAmount>
+    <cbc:LineExtensionAmount currencyID="${escXml(currency)}">${escXml(input.refundMoney.amount.toFixed(2))}</cbc:LineExtensionAmount>
+    <cbc:TaxExclusiveAmount currencyID="${escXml(currency)}">${escXml(input.refundMoney.amount.toFixed(2))}</cbc:TaxExclusiveAmount>
+    <cbc:TaxInclusiveAmount currencyID="${escXml(currency)}">${escXml(input.refundMoney.amount.toFixed(2))}</cbc:TaxInclusiveAmount>
+    <cbc:PayableAmount currencyID="${escXml(currency)}">${escXml(input.refundMoney.amount.toFixed(2))}</cbc:PayableAmount>
   </cac:LegalMonetaryTotal>
 </GiderPusulasi>`;
 

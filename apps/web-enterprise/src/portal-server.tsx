@@ -10750,15 +10750,20 @@ export function createPanopteshPortalServer(
               }
             }
 
-            // P0-10: Execute payment settlement, e-Document invoice creation, and CHECKED_OUT transition
-            // atomically in ONE single PostgreSQL transaction so no partial failure can strand unpaid
-            // checked-out rooms or paid un-checked-out rooms.
-            const eDocumentInvoiceId = crypto.randomUUID();
+            // P0-10 / Wave-13 P0-02: Execute payment settlement, per-VKN e-Document invoice creation,
+            // and CHECKED_OUT transition atomically in ONE single PostgreSQL transaction so no partial
+            // failure can strand unpaid checked-out rooms and each seller_vkn_id gets its own invoice.
             const businessDate = windowSnapshot.meta?.business_date ?? new Date().toISOString().slice(0, 10);
             const primaryGuestWindow = guestPayableWindows[0] ?? windowSnapshot.windows[0];
             const paymentTenderAtomic = rawPaymentMethod || 'CREDIT_CARD';
+            const createdInvoices: Array<{
+              readonly invoiceId: string;
+              readonly sellerVknId: string;
+              readonly folioWindowIds: readonly string[];
+            }> = [];
 
             const reservation = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+              const settledWindows: typeof guestPayableWindows = [];
               if (guestPayableMoney.toKurus() > 0n) {
                 for (const w of guestPayableWindows) {
                   const wm = Money.from(w.balance_try ?? '0.00', 'TRY');
@@ -10780,6 +10785,7 @@ export function createPanopteshPortalServer(
                     });
                     totalSettledMoney = totalSettledMoney.add(wm);
                     settledWindowIds.push(w.folio_window_id);
+                    settledWindows.push(w);
                   }
                 }
 
@@ -10793,7 +10799,34 @@ export function createPanopteshPortalServer(
                 }
               }
 
-              if (primaryGuestWindow) {
+              const windowsToInvoice =
+                settledWindows.length > 0
+                  ? settledWindows
+                  : guestPayableWindows.length > 0
+                    ? guestPayableWindows
+                    : primaryGuestWindow
+                      ? [primaryGuestWindow]
+                      : [];
+
+              const windowsBySellerVkn = new Map<string, typeof windowsToInvoice>();
+              for (const win of windowsToInvoice) {
+                const winSellerVknId = win.seller_vkn_id?.trim() ?? '';
+                if (!winSellerVknId) {
+                  throw new Error(`LEGAL_ENTITY_VKN_NOT_FOUND: Folio window ${win.folio_window_id} has no seller_vkn_id.`);
+                }
+                const existing = windowsBySellerVkn.get(winSellerVknId);
+                if (existing) {
+                  if (!existing.some((x) => x.folio_window_id === win.folio_window_id)) {
+                    existing.push(win);
+                  }
+                } else {
+                  windowsBySellerVkn.set(winSellerVknId, [win]);
+                }
+              }
+
+              for (const [groupSellerVknId, groupWindows] of windowsBySellerVkn.entries()) {
+                const groupInvoiceId = crypto.randomUUID();
+                const groupWindowIds = groupWindows.map((w) => w.folio_window_id);
                 await client.query(
                   `INSERT INTO public.e_document_invoice (
                      invoice_id, tenant_id, folio_window_id, seller_vkn_id, buyer_cari_id,
@@ -10805,20 +10838,20 @@ export function createPanopteshPortalServer(
                      $5::date, $5::date, false, 'QUEUED'
                    )`,
                   [
-                    eDocumentInvoiceId,
+                    groupInvoiceId,
                     embedTenantUuid,
-                    primaryGuestWindow.folio_window_id,
-                    primaryGuestWindow.seller_vkn_id,
+                    groupWindowIds[0]!,
+                    groupSellerVknId,
                     businessDate,
                   ],
                 );
-                const stampIds = settledWindowIds.length > 0 ? settledWindowIds : [primaryGuestWindow.folio_window_id];
                 await client.query(
                   `UPDATE public.folio_window
                       SET e_document_invoice_id = $3::uuid
                     WHERE tenant_id = $1::uuid
-                      AND folio_window_id = ANY($2::uuid[])`,
-                  [embedTenantUuid, stampIds, eDocumentInvoiceId],
+                      AND folio_window_id = ANY($2::uuid[])
+                      AND seller_vkn_id = $4::uuid`,
+                  [embedTenantUuid, groupWindowIds, groupInvoiceId, groupSellerVknId],
                 );
                 await client.query(
                   `INSERT INTO public.integration_transactional_outbox (
@@ -10828,11 +10861,20 @@ export function createPanopteshPortalServer(
                   [
                     crypto.randomUUID(),
                     embedTenantUuid,
-                    primaryGuestWindow.seller_vkn_id,
-                    `LOGO_INV:${eDocumentInvoiceId}`,
-                    JSON.stringify({ invoiceId: eDocumentInvoiceId }),
+                    groupSellerVknId,
+                    `LOGO_INV:${groupInvoiceId}`,
+                    JSON.stringify({
+                      invoiceId: groupInvoiceId,
+                      sellerVknId: groupSellerVknId,
+                      folioWindowIds: groupWindowIds,
+                    }),
                   ],
                 );
+                createdInvoices.push({
+                  invoiceId: groupInvoiceId,
+                  sellerVknId: groupSellerVknId,
+                  folioWindowIds: groupWindowIds,
+                });
               }
 
               return resRepo.transitionReservationStatusTx(
@@ -10848,6 +10890,7 @@ export function createPanopteshPortalServer(
                 },
               );
             });
+            const eDocumentInvoiceId = createdInvoices[0]?.invoiceId ?? null;
             // W5-2.1 / W7-02.2: Inline critical statutory dispatch for Logo sales invoice & KBS 1774 departure
             await getExternalIntegrationHubRepo().dispatchCriticalStatutoryOutboxIfConfigured(embedTenantId, {
               targetSystems: [
@@ -10866,6 +10909,7 @@ export function createPanopteshPortalServer(
               paymentPostedTry: totalSettledMoney.amount.toFixed(2),
               remainingFolioBalanceTry: '0.00',
               eDocumentInvoiceId,
+              eDocumentInvoices: createdInvoices,
               gibInvoiceNumber: null,
               logoSyncStatus: 'QUEUED',
               ettnUuid: null,

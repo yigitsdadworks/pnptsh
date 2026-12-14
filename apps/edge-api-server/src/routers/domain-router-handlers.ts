@@ -64,6 +64,8 @@ import {
   getSharedPostgresPoolDriver,
   toDeterministicUuid,
   isPgConnectivityError,
+  checkSubjectFiscalRetentionTx,
+  KvkkFiscalRetentionError,
 } from '@panoptesh/db';
 import { queryLiveLegionellaTelemetry } from '../persistence/legionella-telemetry-query.js';
 
@@ -6294,60 +6296,54 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const tenantId = resolveTenantId(ctx, input);
       const liveState = getTenantRouterState(tenantId);
       const resortDb = getLinkedStatefulResortDb(tenantId);
-      const subjectId = (input['subjectId'] as string) ?? (input['entityId'] as string) ?? 'KVKK-SUBJ-001';
+      const rawSubjectId = String(input['subjectId'] ?? input['entityId'] ?? '').trim();
+      if (!rawSubjectId) {
+        const err = new Error('KVKK_SUBJECT_ID_REQUIRED: subjectId or entityId is required for KVKK crypto-shredding.') as Error & {
+          code: string;
+          statusCode: number;
+        };
+        err.code = 'KVKK_SUBJECT_ID_REQUIRED';
+        err.statusCode = 400;
+        throw err;
+      }
+      const subjectId = rawSubjectId;
       const legalBasis = (input['legalBasis'] as string) ?? 'KVKK_ART_7_ERASURE';
+      const partialNonFiscalOnly = input['partialNonFiscalOnly'] === true || input['forceOverrideNonFiscalOnly'] === true;
       const executedAtIso = new Date().toISOString();
       const shredReceiptHash = createHash('sha256')
         .update(`${tenantId}:${subjectId}:${legalBasis}:${ctx.actor.id}:${executedAtIso}`)
         .digest('hex');
 
-      // Anonymize any matching live reservation / guest PII in tenant state
-      let scrubbedRecordsCount = 0;
-      for (const [resId, res] of liveState.liveReservations.entries()) {
-        if (resId === subjectId || String(res['guestId'] ?? '') === subjectId) {
-          res['guestName'] = `[KVKK-SHREDDED-${shredReceiptHash.slice(0, 8)}]`;
-          res['guestFullName'] = `[KVKK-SHREDDED-${shredReceiptHash.slice(0, 8)}]`;
-          scrubbedRecordsCount += 1;
-        }
-      }
-
-      // Anonymize matching public.golden_profile PII & revoke DEK in public.subject_encryption_keys synchronously
-      const pgTenantUuid = toDeterministicUuid('tenant', tenantId);
+      // Anonymize matching public.golden_profile PII & revoke DEK in public.subject_encryption_keys synchronously,
+      // AFTER enforcing 213 VUK Art. 253 / 6102 TTK Art. 82 10-year statutory fiscal retention inside PG.
+      const pgTenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
+        ? tenantId
+        : toDeterministicUuid('tenant', tenantId);
       const pgProfileUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(subjectId)
         ? subjectId
         : toDeterministicUuid('guest', `${tenantId}:${subjectId}`);
       let pgProfilesScrubbed = 0;
       let pgDeksShredded = 0;
-      try {
-        await getSharedPostgresPoolDriver().withTenantTransaction(pgTenantUuid, async (client) => {
+      let shredMode: 'FULL_CRYPTO_SHRED' | 'PARTIAL_NON_FISCAL_SHREDDED' = 'FULL_CRYPTO_SHRED';
+
+      await getSharedPostgresPoolDriver().withTenantTransaction(pgTenantUuid, async (client) => {
+        const retention = await checkSubjectFiscalRetentionTx(client, pgTenantUuid, pgProfileUuid, executedAtIso);
+        if (retention.blocked) {
+          if (!partialNonFiscalOnly) {
+            throw new KvkkFiscalRetentionError(retention);
+          }
+          // Under 10-year fiscal retention: allow ONLY marketing / non-fiscal clinical scrubbing; preserve DEK & taxpayer identity!
+          shredMode = 'PARTIAL_NON_FISCAL_SHREDDED';
           const profRes = await client.query(
             `UPDATE public.golden_profile
-                SET first_name = '[KVKK-SHREDDED]',
-                    last_name = $3,
-                    tckn_or_passport = NULL,
-                    tckn_encrypted = NULL,
-                    passport_encrypted = NULL,
-                    identity_doc_blind_index = NULL,
-                    clinical_notes_encrypted = NULL,
-                    father_name = NULL,
-                    mother_name = NULL,
-                    birth_date = NULL,
+                SET clinical_notes_encrypted = NULL,
                     email_address = NULL,
                     mobile_phone_e164 = NULL
               WHERE tenant_id = $1::uuid
                 AND profile_id = $2::uuid`,
-            [pgTenantUuid, pgProfileUuid, shredReceiptHash.slice(0, 12)],
-          );
-          pgProfilesScrubbed = profRes.rowCount ?? 0;
-          const dekRes = await client.query(
-            `UPDATE public.subject_encryption_keys
-                SET encrypted_dek = NULL,
-                    shredded_at = NOW()
-              WHERE tenant_id = $1::uuid
-                AND profile_id = $2::uuid`,
             [pgTenantUuid, pgProfileUuid],
           );
-          pgDeksShredded = dekRes.rowCount ?? 0;
+          pgProfilesScrubbed = profRes.rowCount ?? 0;
           await client.query(
             `UPDATE public.spa_health_intake_form
                 SET clinical_notes_encrypted = NULL
@@ -6366,10 +6362,66 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
               WHERE tenant_id = $1::uuid AND profile_id = $2::uuid`,
             [pgTenantUuid, pgProfileUuid],
           );
-        });
-      } catch (pgErr: unknown) {
-        if (!isPgConnectivityError(pgErr)) {
-          throw pgErr;
+          return;
+        }
+
+        const profRes = await client.query(
+          `UPDATE public.golden_profile
+              SET first_name = '[KVKK-SHREDDED]',
+                  last_name = $3,
+                  tckn_or_passport = NULL,
+                  tckn_encrypted = NULL,
+                  passport_encrypted = NULL,
+                  identity_doc_blind_index = NULL,
+                  clinical_notes_encrypted = NULL,
+                  father_name = NULL,
+                  mother_name = NULL,
+                  birth_date = NULL,
+                  email_address = NULL,
+                  mobile_phone_e164 = NULL
+            WHERE tenant_id = $1::uuid
+              AND profile_id = $2::uuid`,
+          [pgTenantUuid, pgProfileUuid, shredReceiptHash.slice(0, 12)],
+        );
+        pgProfilesScrubbed = profRes.rowCount ?? 0;
+        const dekRes = await client.query(
+          `UPDATE public.subject_encryption_keys
+              SET encrypted_dek = NULL,
+                  shredded_at = NOW()
+            WHERE tenant_id = $1::uuid
+              AND profile_id = $2::uuid`,
+          [pgTenantUuid, pgProfileUuid],
+        );
+        pgDeksShredded = dekRes.rowCount ?? 0;
+        await client.query(
+          `UPDATE public.spa_health_intake_form
+              SET clinical_notes_encrypted = NULL
+            WHERE tenant_id = $1::uuid AND guest_profile_id = $2::uuid`,
+          [pgTenantUuid, pgProfileUuid],
+        );
+        await client.query(
+          `UPDATE public.ftr_clinical_cure_session
+              SET clinical_notes_encrypted = NULL
+            WHERE tenant_id = $1::uuid AND patient_profile_id = $2::uuid`,
+          [pgTenantUuid, pgProfileUuid],
+        );
+        await client.query(
+          `UPDATE public.infirmary_and_muster_log
+              SET clinical_notes_encrypted = NULL
+            WHERE tenant_id = $1::uuid AND profile_id = $2::uuid`,
+          [pgTenantUuid, pgProfileUuid],
+        );
+      });
+
+      // Anonymize any matching live reservation / guest PII in tenant state only after PG transaction succeeds
+      let scrubbedRecordsCount = 0;
+      if (shredMode === 'FULL_CRYPTO_SHRED') {
+        for (const [resId, res] of liveState.liveReservations.entries()) {
+          if (resId === subjectId || String(res['guestId'] ?? '') === subjectId) {
+            res['guestName'] = `[KVKK-SHREDDED-${shredReceiptHash.slice(0, 8)}]`;
+            res['guestFullName'] = `[KVKK-SHREDDED-${shredReceiptHash.slice(0, 8)}]`;
+            scrubbedRecordsCount += 1;
+          }
         }
       }
       scrubbedRecordsCount += pgProfilesScrubbed + pgDeksShredded;
