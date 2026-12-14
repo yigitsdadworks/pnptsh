@@ -388,8 +388,8 @@ describe('Wave-10 Sprint 02 — P0-11, P0-12, P0-13 & P1-07 Remediation (Live PG
             webhook_status, bank_rrn_auth_code, expires_at, payment_method, intent_type, payment_token_ref)
          VALUES
            ($1::uuid, $2::uuid, $3::uuid, NULL, NULL,
-            $4::uuid, 500.00, 'TRY', 1, 'IYZICO_3DS',
-            'PENDING_PAYMENT', NULL, NOW() + INTERVAL '2 hours', 'CARD_3DS', 'CHECKOUT', 'TOK-PEND'),
+            $4::uuid, 500.00, 'TRY', 1, 'EFT_FAST_IBAN',
+            'PENDING_VERIFICATION', NULL, NOW() + INTERVAL '2 hours', 'EFT_IBAN_REF', 'EFT_IBAN', 'TR330006100519786457841326'),
            ($5::uuid, $2::uuid, $3::uuid, NULL, NULL,
             $6::uuid, 500.00, 'TRY', 1, 'IYZICO_3DS',
             'SETTLED', 'RRN-DONE-001', NOW() + INTERVAL '2 hours', 'CARD_3DS', 'CHECKOUT', 'TOK-DONE'),

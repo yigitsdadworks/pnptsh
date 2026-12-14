@@ -53,6 +53,7 @@ import {
   insertBalancedFolioDoubleEntryTx,
   resolveBusinessDateTx,
   resolveActiveFolioWindowByRoomOrReservation,
+  resolveTenderGlAccountTx,
   resolvePosBomRecipeIngredientsTx,
   depleteFefoBySkuAtomicTx,
   FolioResolutionError,
@@ -4963,6 +4964,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               }
             }
 
+            let directSettlementTenderGlCode: string | null = null;
             if (newStatus === 'SETTLED_ROOM_CHARGE' && resolvedFolio) {
               // W2-4.1: Post exact per-rate net (600.02.001) + VAT (391.01.001 / 391.01.010 / 391.01.020) legs
               for (const b of kdvBreakdown) {
@@ -4975,13 +4977,15 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                    trx_code, usali_schedule_code, logo_gl_account_code, is_non_fiscal_passthrough,
                    net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
                    gross_amount_try, fx_currency_code, fx_amount, tcmb_fx_rate, prior_okc_receipt_ref, unit_id,
-                   transaction_group, is_revenue, is_operating_expense, debit_amount_try, credit_amount_try, amount_net_try
+                   transaction_group, is_revenue, is_operating_expense, debit_amount_try, credit_amount_try, amount_net_try,
+                   posted_by_user_id, reference_no
                  ) VALUES (
                    $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, $7::char(1),
                    $8, $9, $10, false,
                    $11::numeric(18,2), $12::numeric(5,2), $13::numeric(18,2), 0.00, 0.00,
                    $14::numeric(18,2), 'TRY', $14::numeric(18,2), 1.000000, NULL, $15::uuid,
-                   $16, $17::boolean, false, $18::numeric(18,2), $19::numeric(18,2), $11::numeric(18,2)
+                   $16, $17::boolean, false, $18::numeric(18,2), $19::numeric(18,2), $11::numeric(18,2),
+                   $20::uuid, $21
                  )`;
                 // 1. Debit AR Guest (120.01.001) = Gross
                 await client.query(legInsertSql, [
@@ -5004,6 +5008,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   false,
                   bGross.toFixed(2),
                   '0.00',
+                  tenantCtx.actorStaffUserUuid,
+                  candidateChk.checkId.slice(0, 64),
                 ]);
                 // 2. Credit F&B Revenue (600.02.001) = Net
                 if (bNet.gt(0)) {
@@ -5027,6 +5033,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                     true,
                     '0.00',
                     bNet.toFixed(2),
+                    tenantCtx.actorStaffUserUuid,
+                    candidateChk.checkId.slice(0, 64),
                   ]);
                 }
                 // 3. Credit Statutory Output VAT (391.01.001 / 391.01.010 / 391.01.020) = KDV
@@ -5051,6 +5059,172 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                     false,
                     '0.00',
                     bKdv.toFixed(2),
+                    tenantCtx.actorStaffUserUuid,
+                    candidateChk.checkId.slice(0, 64),
+                  ]);
+                }
+              }
+            } else if (newStatus !== 'SETTLED_ROOM_CHARGE') {
+              // Wave-14 Sprint 02 (P0-1 / D8): Direct POS Cash / Credit Card / ÖKC / Wire GL postings
+              // Resolve tender GL strictly from public.folio_tender_gl_account (fail closed if unmapped)
+              const tenderUpper = tenderType.toUpperCase();
+              const canonicalTenderCode =
+                effectivePrimaryTender === 'CASH' || tenderUpper.includes('CASH')
+                  ? 'CASH'
+                  : tenderUpper.includes('WIRE') || tenderUpper.includes('BANK') || tenderUpper.includes('EFT')
+                    ? 'BANK'
+                    : effectivePrimaryTender === 'CREDIT_CARD' || tenderUpper.includes('CARD') || tenderUpper.includes('OKC')
+                      ? 'CREDIT_CARD'
+                      : effectivePrimaryTender;
+
+              let resolvedTenderGl: Awaited<ReturnType<typeof resolveTenderGlAccountTx>>;
+              try {
+                resolvedTenderGl = await resolveTenderGlAccountTx(
+                  client,
+                  tenantCtx.tenantUuid,
+                  canonicalTenderCode,
+                );
+              } catch (glErr: unknown) {
+                const errMsg = glErr instanceof Error ? glErr.message : String(glErr);
+                throw new FolioResolutionError(422, 'FOLIO_TENDER_GL_NOT_MAPPED', errMsg);
+              }
+              directSettlementTenderGlCode = resolvedTenderGl.glAccountCode;
+
+              // Resolve open cashier shift session for the authenticated staff actor
+              const shiftRes = await client.query<{ shift_session_id: string }>(
+                `SELECT shift_session_id::text
+                   FROM public.cashier_shift_session
+                  WHERE tenant_id = $1::uuid
+                    AND cashier_user_id = $2::uuid
+                    AND shift_status = 'OPEN'
+                  LIMIT 1`,
+                [tenantCtx.tenantUuid, tenantCtx.actorStaffUserUuid],
+              );
+              const cashierShiftSessionId = shiftRes.rows[0]?.shift_session_id ?? null;
+              if (resolvedTenderGl.tenderKind === 'CASH' && !cashierShiftSessionId) {
+                throw new FolioResolutionError(
+                  409,
+                  'CASHIER_SHIFT_NOT_OPEN',
+                  `CASHIER_SHIFT_NOT_OPEN: staff user ${tenantCtx.actorStaffUserUuid} has no OPEN cashier shift for cash tender ${resolvedTenderGl.tenderCode}`,
+                );
+              }
+
+              // Reuse or create the tenant's POS outlet clearing folio_window for profit_center.seller_vkn_id
+              const outletClearingWinUuid = toDeterministicUuid(
+                `pos_outlet_clearing_window:${tenantCtx.tenantUuid}`,
+                pc.vknUuid,
+              );
+              await client.query(
+                `INSERT INTO public.folio_window (
+                   folio_window_id, tenant_id, reservation_id, window_number,
+                   window_purpose, seller_vkn_id, window_status
+                 ) VALUES ($1::uuid, $2::uuid, NULL, 7, 'POS_DIRECT_OUTLET_CLEARING', $3::uuid, 'OPEN')
+                 ON CONFLICT (folio_window_id) DO NOTHING`,
+                [outletClearingWinUuid, tenantCtx.tenantUuid, pc.vknUuid],
+              );
+
+              const directJournalBatchId = randomUUID();
+              const directDebitTrxCode =
+                resolvedTenderGl.tenderKind === 'CASH'
+                  ? 'POS_CASH_SALE'
+                  : resolvedTenderGl.tenderKind === 'BANK_TRANSFER'
+                    ? 'POS_WIRE_SALE'
+                    : 'POS_CARD_SALE';
+              const directLegInsertSql = `INSERT INTO public.folio_ledger_entry (
+                 entry_id, tenant_id, folio_window_id, seller_vkn_id, stay_id, business_date, entry_direction,
+                 trx_code, usali_schedule_code, logo_gl_account_code, is_non_fiscal_passthrough,
+                 net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+                 gross_amount_try, fx_currency_code, fx_amount, tcmb_fx_rate, prior_okc_receipt_ref, unit_id,
+                 transaction_group, is_revenue, is_operating_expense, debit_amount_try, credit_amount_try, amount_net_try,
+                 journal_batch_id, reference_no, posted_by_user_id, cashier_shift_session_id
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4::uuid, NULL, $5::date, $6::char(1),
+                 $7, $8, $9, false,
+                 $10::numeric(18,2), $11::numeric(5,2), $12::numeric(18,2), 0.00, 0.00,
+                 $13::numeric(18,2), 'TRY', $13::numeric(18,2), 1.000000, NULL, NULL,
+                 $14, $15::boolean, false, $16::numeric(18,2), $17::numeric(18,2), $10::numeric(18,2),
+                 $18::uuid, $19, $20::uuid, $21::uuid
+               )`;
+
+              for (const b of kdvBreakdown) {
+                const bGross = new Decimal(b.grossTry);
+                const bNet = new Decimal(b.netTry);
+                const bKdv = new Decimal(b.kdvTry);
+                if (!bGross.gt(0)) continue;
+                // 1. Debit Tender GL Account (100.xx Cash / 108.xx Card / 102.xx Wire) = Gross
+                await client.query(directLegInsertSql, [
+                  randomUUID(),
+                  tenantCtx.tenantUuid,
+                  outletClearingWinUuid,
+                  pc.vknUuid,
+                  businessDate,
+                  'D',
+                  directDebitTrxCode,
+                  'SCH-CASH-CLR',
+                  resolvedTenderGl.glAccountCode,
+                  bNet.toFixed(2),
+                  b.kdvPercent.toFixed(2),
+                  bKdv.toFixed(2),
+                  bGross.toFixed(2),
+                  'PAYMENT_CLEARING',
+                  false,
+                  bGross.toFixed(2),
+                  '0.00',
+                  directJournalBatchId,
+                  candidateChk.checkId.slice(0, 64),
+                  tenantCtx.actorStaffUserUuid,
+                  cashierShiftSessionId,
+                ]);
+                // 2. Credit F&B Revenue (600.02.001) = Net
+                if (bNet.gt(0)) {
+                  await client.query(directLegInsertSql, [
+                    randomUUID(),
+                    tenantCtx.tenantUuid,
+                    outletClearingWinUuid,
+                    pc.vknUuid,
+                    businessDate,
+                    'C',
+                    'FNB_POS_REV',
+                    'SCH-02-FNB',
+                    '600.02.001',
+                    bNet.toFixed(2),
+                    b.kdvPercent.toFixed(2),
+                    '0.00',
+                    bNet.toFixed(2),
+                    'FNB_REVENUE',
+                    true,
+                    '0.00',
+                    bNet.toFixed(2),
+                    directJournalBatchId,
+                    candidateChk.checkId.slice(0, 64),
+                    tenantCtx.actorStaffUserUuid,
+                    cashierShiftSessionId,
+                  ]);
+                }
+                // 3. Credit Statutory Output VAT (391.01.001 / 391.01.010 / 391.01.020) = KDV
+                if (bKdv.gt(0)) {
+                  await client.query(directLegInsertSql, [
+                    randomUUID(),
+                    tenantCtx.tenantUuid,
+                    outletClearingWinUuid,
+                    pc.vknUuid,
+                    businessDate,
+                    'C',
+                    `POS_KDV_${b.kdvPercent}`,
+                    'SCH-TAX-KDV',
+                    b.vatGlAccountCode,
+                    '0.00',
+                    b.kdvPercent.toFixed(2),
+                    bKdv.toFixed(2),
+                    bKdv.toFixed(2),
+                    'TAX_LIABILITY',
+                    false,
+                    '0.00',
+                    bKdv.toFixed(2),
+                    directJournalBatchId,
+                    candidateChk.checkId.slice(0, 64),
+                    tenantCtx.actorStaffUserUuid,
+                    cashierShiftSessionId,
                   ]);
                 }
               }
@@ -5079,13 +5253,10 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 );
                 tipFolioWindowId = outletTipWinUuid;
               }
-              const isCashTender = tenderType.toUpperCase().includes('CASH');
               const debitGl =
                 newStatus === 'SETTLED_ROOM_CHARGE'
                   ? '120.01.001'
-                  : isCashTender
-                    ? '100.01.001'
-                    : '108.01.001';
+                  : directSettlementTenderGlCode!;
               await insertBalancedFolioDoubleEntryTx(client, { tenantUuid: tenantCtx.tenantUuid, operatorVknUuid: pc.vknUuid }, {
                 folioWindowId: tipFolioWindowId,
                 sellerVknId: tipSellerVknId,

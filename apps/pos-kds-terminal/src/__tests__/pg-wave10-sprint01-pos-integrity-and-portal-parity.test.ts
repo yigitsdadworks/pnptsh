@@ -182,6 +182,7 @@ describe('Wave-10 Sprint 01 — POS Integrity & Portal Parity (P0-07..P0-10)', (
       tenantId,
       pgDriver: driver,
       sessionHmacSecret: SESSION_HMAC_SECRET,
+      terminalId: 'POS-TERM-01',
     });
     await new Promise<void>((resolve) => {
       posServer.listen(0, '127.0.0.1', () => {

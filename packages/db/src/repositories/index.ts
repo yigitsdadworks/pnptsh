@@ -46,6 +46,7 @@ export {
   type LiveManagementFlashReport,
   type CityLedgerAgingAgencyBucket,
   type CityLedgerAgingReport,
+  type BatchAgencyVknInvoiceItem,
   type BatchAgencyInvoiceResult,
   type CloseBankPosBatchResult,
 } from './core-folio-night-audit-repository.js';

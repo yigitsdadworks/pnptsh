@@ -4110,18 +4110,23 @@ export function createGuestOwnerSuperAppServer(
           res.end(JSON.stringify({ ok: false, error: 'INVALID_PAYMENT_METHOD', paymentMethod: rawMethod }));
           return;
         }
-        const intentType = String(
-          body.intentType ?? (rawMethod === 'EFT_IBAN_REF' ? 'EFT_IBAN' : '3DS_PAYMENT'),
-        ).toUpperCase();
-        const vposGatewayCode = String(
-          body.vposGatewayCode ?? (rawMethod === 'EFT_IBAN_REF' ? 'EFT_FAST_IBAN' : 'IYZICO_3DS'),
-        ).slice(0, 24);
-        const initialStatus =
-          intentType === 'PRE_AUTH'
-            ? 'PRE_AUTH_HELD'
-            : intentType === 'PAY_BY_LINK'
-              ? 'LINK_SENT'
-              : '3DS_CHALLENGE_PENDING';
+        // Wave-14 Sprint 02 (P0-2 / Decision D3): Fail closed with HTTP 503 for all non-EFT online card payment intents until a live Turkish PSP is integrated
+        if (rawMethod !== 'EFT_IBAN_REF') {
+          res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'ONLINE_CARD_PAYMENT_PROVIDER_NOT_CONFIGURED',
+              message:
+                'Online card payment provider is not configured. Please use EFT_IBAN_REF (bank transfer) or settle at Front Desk.',
+              paymentMethod: rawMethod,
+            }),
+          );
+          return;
+        }
+        const intentType = String(body.intentType ?? 'EFT_IBAN').toUpperCase();
+        const vposGatewayCode = String(body.vposGatewayCode ?? 'EFT_FAST_IBAN').slice(0, 24);
+        const initialStatus = 'PENDING_VERIFICATION';
 
         const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
           ? tenantId.trim()
@@ -4436,8 +4441,12 @@ export function createGuestOwnerSuperAppServer(
           ? tenantId.trim()
           : requireSuperAppTenantUuid(tenantId);
         const webhookResult = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-          const existingRes = await client.query<{ webhook_status: string | null }>(
-            `SELECT webhook_status
+          const existingRes = await client.query<{
+            webhook_status: string | null;
+            payment_method: string | null;
+            vpos_gateway_code: string | null;
+          }>(
+            `SELECT webhook_status, payment_method, vpos_gateway_code
                FROM public.pay_by_link_intent
               WHERE tenant_id = $1::uuid
                 AND payment_intent_id = $2::uuid
@@ -4450,6 +4459,21 @@ export function createGuestOwnerSuperAppServer(
           }
           if (String(existingRow.webhook_status ?? '').toUpperCase() === 'SETTLED') {
             return { outcome: 'ALREADY_SETTLED' as const };
+          }
+          // Wave-14 Sprint 02 (P0-2 / Decision D3): Block capturing/authorizing non-EFT (IYZICO_3DS / card) intents when no live PSP is configured
+          const existingMethod = String(existingRow.payment_method ?? '').toUpperCase();
+          const existingGateway = String(existingRow.vpos_gateway_code ?? '').toUpperCase();
+          const isPositiveSettlementTransition =
+            nextStatus === 'CAPTURED' ||
+            nextStatus === 'AUTHORIZED' ||
+            nextStatus === 'VERIFIED' ||
+            nextStatus === 'BANK_CONFIRMED' ||
+            nextStatus === 'PRE_AUTH_HELD';
+          if (
+            isPositiveSettlementTransition &&
+            (existingMethod !== 'EFT_IBAN_REF' || existingGateway.includes('IYZICO'))
+          ) {
+            return { outcome: 'ONLINE_CARD_NOT_CONFIGURED' as const };
           }
           const upd = await client.query<{
             payment_intent_id: string;
@@ -4487,6 +4511,18 @@ export function createGuestOwnerSuperAppServer(
               ok: false,
               error: 'PAYMENT_INTENT_ALREADY_SETTLED',
               message: 'Payment intent is already SETTLED and cannot be replayed.',
+            }),
+          );
+          return;
+        }
+        if (webhookResult.outcome === 'ONLINE_CARD_NOT_CONFIGURED') {
+          res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'ONLINE_CARD_PAYMENT_PROVIDER_NOT_CONFIGURED',
+              message:
+                'Non-EFT online card payment intents cannot be captured or verified without a configured Turkish PSP integration.',
             }),
           );
           return;
@@ -6252,7 +6288,8 @@ export function createGuestOwnerSuperAppServer(
             : Money.zero('TRY');
         const netPayoutMoney = netAfterTaxMoney.subtract(aidatOffsetMoney);
 
-        const giderPusulasiDocNo = String(body.giderPusulasiDocNo || `GP-VUK234-${statementId}`);
+        // Wave-14 Sprint 02 (P0-3 / Decision D7): Logo ERP is the sole issuer of legal VUK Art. 234 Gider Pusulası numbers
+        const giderPusulasiDocNo: string | null = null;
 
         const statement: LiveAidatMahsupStatementRecord = {
           statementId,
@@ -6281,6 +6318,8 @@ export function createGuestOwnerSuperAppServer(
         let mahsupSettledPayoutIds: string[] = [];
         let mahsupAlreadySettled = false;
         let mahsupAidatPaymentResult: unknown = null;
+        let giderPusulasiInvoiceId: string | null = null;
+        let giderPusulasiOutboxId: string | null = null;
         if (pgDriver) {
           const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
           ? tenantId.trim()
@@ -6299,6 +6338,7 @@ export function createGuestOwnerSuperAppServer(
               );
               return {
                 tenantUuid: tenantCtx.tenantUuid,
+                sellerVknId: tenantCtx.operatorVknUuid,
                 businessDate,
                 targetContract: ownerContracts[0]!,
               };
@@ -6348,6 +6388,77 @@ export function createGuestOwnerSuperAppServer(
             mahsupSettledPayoutIds = mahsupResult.settledPayoutIds;
             mahsupAlreadySettled = mahsupResult.alreadySettled;
             mahsupAidatPaymentResult = mahsupResult.aidatPaymentResult;
+
+            // Wave-14 Sprint 02 (P0-3 / Decision D7): Queue GIDER_PUSULASI_041 in e_document_invoice (NULL GİB number/ETTN) + LOGO_GIDER_PUSULASI outbox
+            const gpIdempotencyKey = `LOGO_GP:${mahsupResult.payoutId ?? resolvedContract.targetContract.tsContractId}:${resolvedContract.businessDate}`;
+            const queuedGp = await pgDriver.withTenantTransaction(resolvedContract.tenantUuid, async (client) => {
+              const existingOutbox = await client.query<{ outbox_id: string; payload_jsonb: { invoiceId?: string } | null }>(
+                `SELECT outbox_id::text, payload_jsonb
+                   FROM public.integration_transactional_outbox
+                  WHERE tenant_id = $1::uuid
+                    AND idempotency_key = $2
+                  LIMIT 1`,
+                [resolvedContract.tenantUuid, gpIdempotencyKey],
+              );
+              if (existingOutbox.rows[0]) {
+                return {
+                  invoiceId: existingOutbox.rows[0].payload_jsonb?.invoiceId ?? null,
+                  outboxId: existingOutbox.rows[0].outbox_id,
+                };
+              }
+              const newInvoiceId = randomUUID();
+              const newOutboxId = randomUUID();
+              await client.query(
+                `INSERT INTO public.e_document_invoice (
+                   invoice_id, tenant_id, folio_window_id, seller_vkn_id, buyer_cari_id,
+                   gib_ettn_uuid, document_type, gib_invoice_number, fiscal_document_ts,
+                   business_date, already_sent_to_gib, logo_sync_status
+                 ) VALUES (
+                   $1::uuid, $2::uuid, NULL, $3::uuid, NULL,
+                   NULL, 'GIDER_PUSULASI_041', NULL, NOW(),
+                   $4::date, false, 'QUEUED'
+                 )`,
+                [
+                  newInvoiceId,
+                  resolvedContract.tenantUuid,
+                  resolvedContract.sellerVknId,
+                  resolvedContract.businessDate,
+                ],
+              );
+              await client.query(
+                `INSERT INTO public.integration_transactional_outbox (
+                   outbox_id, tenant_id, seller_vkn_id, target_system,
+                   idempotency_key, payload_jsonb, delivery_status
+                 ) VALUES (
+                   $1::uuid, $2::uuid, $3::uuid, 'LOGO_GIDER_PUSULASI',
+                   $4, $5::jsonb, 'PENDING'
+                 )
+                 ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+                [
+                  newOutboxId,
+                  resolvedContract.tenantUuid,
+                  resolvedContract.sellerVknId,
+                  gpIdempotencyKey,
+                  JSON.stringify({
+                    invoiceId: newInvoiceId,
+                    documentType: 'GIDER_PUSULASI_041',
+                    muhtasarCode: '041',
+                    tsContractId: resolvedContract.targetContract.tsContractId,
+                    ownerId,
+                    businessDate: resolvedContract.businessDate,
+                    grossRentalShareTry: mahsupResult.grossRoomRevenueTry,
+                    stopajWithholding20PctTry: mahsupResult.gvkStopajAmountTry,
+                    netAfterTaxTry: dbNetAfterTaxMoney.amount.toFixed(2),
+                    aidatOffsetTry: dbAidatOffsetMoney.amount.toFixed(2),
+                    netPayoutTry: dbNetPayoutMoney.amount.toFixed(2),
+                    settledPayoutIds: mahsupResult.settledPayoutIds,
+                  }),
+                ],
+              );
+              return { invoiceId: newInvoiceId, outboxId: newOutboxId };
+            });
+            giderPusulasiInvoiceId = queuedGp.invoiceId;
+            giderPusulasiOutboxId = queuedGp.outboxId;
 
             finalStatement = {
               statementId: mahsupResult.payoutId ?? statementId,
@@ -6409,6 +6520,9 @@ export function createGuestOwnerSuperAppServer(
           JSON.stringify({
             ok: true,
             statement: finalStatement,
+            giderPusulasiDocNo: null,
+            giderPusulasiInvoiceId,
+            giderPusulasiOutboxId,
             remainingAidatDueTry: finalRemainingAidatDueMoney.amount.toFixed(2),
             overdueInterestPenaltyTry: finalOverduePenaltyMoney.amount.toFixed(2),
             monthsOverdue,
@@ -7447,7 +7561,7 @@ export function createGuestOwnerSuperAppServer(
             const pgAidatMahsupStatements = payoutsRes.rows.map((p) => ({
               statementId: p.payout_id,
               ownerId: p.owner_profile_id,
-              giderPusulasiDocNo: p.logo_ext_ref_uid ?? `PENDING-GP-${p.fiscal_year}`,
+              giderPusulasiDocNo: p.logo_ext_ref_uid ?? null,
               grossRentalShareTry: new Decimal(p.gross_room_revenue_try || '0').toFixed(2),
               stopajWithholding20PctTry: new Decimal(p.gvk_stopaj_amount_try || '0').toFixed(2),
               aidatOffsetTry: new Decimal(p.aidat_mahsup_offset_try || '0').toFixed(2),

@@ -144,7 +144,7 @@ export interface LiveAidatMahsupStatementRecord {
   readonly netPayoutTry: string;
   readonly overdueInterestPenaltyTry?: string | undefined;
   readonly monthsOverdue?: number | undefined;
-  readonly giderPusulasiDocNo: string;
+  readonly giderPusulasiDocNo: string | null;
   readonly muhtasarCode: '041';
   readonly settledAtIso?: string | undefined;
 }
@@ -1920,7 +1920,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                         </span>
                         <span class="meta-sep" aria-hidden="true"> · </span>
                         <span class="font-mono text-xs">
-                          VUK 234 Doc: {stmt.giderPusulasiDocNo}
+                          VUK 234 Doc: {stmt.giderPusulasiDocNo ?? 'PENDING_LOGO_GIB_ISSUE'}
                         </span>
                       </div>
                     </div>

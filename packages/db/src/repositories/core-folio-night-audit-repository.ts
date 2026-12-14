@@ -477,6 +477,23 @@ export interface CityLedgerAgingReport {
   }[];
 }
 
+export interface BatchAgencyVknInvoiceItem {
+  readonly invoiceId: string;
+  readonly outboxId: string;
+  readonly sellerVknId: string;
+  readonly gibInvoiceNumber: string | null;
+  readonly ettnGuid: string | null;
+  readonly logoSyncStatus: 'QUEUED';
+  readonly windowIds: readonly string[];
+  readonly settledStaysCount: number;
+  readonly totalNetTry: string;
+  readonly kdvTotalTry: string;
+  readonly konaklamaTaxTotalTry: string;
+  readonly totalGrossTry: string;
+  readonly taxBuckets: readonly WindowTaxBucket[];
+  readonly vuk231StatutoryDeadlineMet: boolean;
+}
+
 export interface BatchAgencyInvoiceResult {
   readonly invoiceId: string;
   readonly outboxId: string;
@@ -494,6 +511,7 @@ export interface BatchAgencyInvoiceResult {
   readonly taxBuckets?: readonly WindowTaxBucket[];
   readonly vuk231StatutoryDeadlineMet: boolean;
   readonly eFaturaOutboxStaged: boolean;
+  readonly invoices: readonly BatchAgencyVknInvoiceItem[];
 }
 
 export interface CloseBankPosBatchResult {
@@ -4629,7 +4647,7 @@ export class CoreFolioAndNightAuditRepository {
     const agencyCode = (input.agencyCode || '').trim();
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const businessDate = await getTenantBusinessDate(client, tenantUuid);
-      const sellerVknId = await ensureDefaultVknId(client, tenantUuid);
+      await ensureDefaultVknId(client, tenantUuid);
 
       let resolvedCariId: string | null = input.cariId ?? null;
       let resolvedAgencyCode = agencyCode;
@@ -4645,6 +4663,7 @@ export class CoreFolioAndNightAuditRepository {
 
       const entriesRes = await client.query<{
         folio_window_id: string;
+        seller_vkn_id: string;
         reservation_id: string | null;
         departure_date: string | null;
         net_amount_try: string;
@@ -4653,6 +4672,7 @@ export class CoreFolioAndNightAuditRepository {
         gross_amount_try: string;
       }>(
         `SELECT le.folio_window_id::text,
+                fw.seller_vkn_id::text AS seller_vkn_id,
                 fw.reservation_id::text,
                 TO_CHAR(r.departure_date, 'YYYY-MM-DD') AS departure_date,
                 (COALESCE(le.net_amount_try, le.amount_net_try, 0) - COALESCE(rev.rev_net, 0))::numeric(18,2)::text AS net_amount_try,
@@ -4711,78 +4731,254 @@ export class CoreFolioAndNightAuditRepository {
         );
       }
 
-      let totalNet = Money.zero('TRY');
-      let totalKdv = Money.zero('TRY');
-      let totalKonak = Money.zero('TRY');
-      let totalGross = Money.zero('TRY');
-      const distinctStays = new Set<string>();
-      const includedWindowIds = new Set<string>();
-      const grossByWindow = new Map<string, Money>();
-      let earliestCheckout: string | null = null;
-      let primaryWindowId: string | null = null;
-
+      // Wave-14 Sprint 02 (P0-5): Partition strictly by fw.seller_vkn_id so distinct legal entity VKNs
+      // NEVER share a single e_document_invoice, city_ledger_ar_settlement, or LOGO_SALES_INVOICE outbox row.
+      const rowsByVkn = new Map<string, typeof entriesRes.rows>();
       for (const row of entriesRes.rows) {
-        if (!primaryWindowId) primaryWindowId = row.folio_window_id;
-        includedWindowIds.add(row.folio_window_id);
-        if (row.reservation_id) distinctStays.add(row.reservation_id);
-        if (row.departure_date && (!earliestCheckout || row.departure_date < earliestCheckout)) {
-          earliestCheckout = row.departure_date;
+        if (!row.seller_vkn_id) {
+          throw new Error(
+            `SELLER_VKN_MISSING: folio_window ${row.folio_window_id} has no seller_vkn_id.`,
+          );
         }
-        const rowGross = Money.from(row.gross_amount_try, 'TRY');
-        const prevWinGross = grossByWindow.get(row.folio_window_id) ?? Money.zero('TRY');
-        grossByWindow.set(row.folio_window_id, prevWinGross.add(rowGross));
+        const existing = rowsByVkn.get(row.seller_vkn_id);
+        if (existing) {
+          existing.push(row);
+        } else {
+          rowsByVkn.set(row.seller_vkn_id, [row]);
+        }
       }
 
-      // Re-derive verified multi-rate tax buckets (0%/1%/10%/20% KDV + 2% KV) directly from each
-      // included folio window's underlying revenue postings so mixed outlets are never flattened.
-      const combinedBucketMap = new Map<
+      let grandTotalNet = Money.zero('TRY');
+      let grandTotalKdv = Money.zero('TRY');
+      let grandTotalKonak = Money.zero('TRY');
+      let grandTotalGross = Money.zero('TRY');
+      const grandDistinctStays = new Set<string>();
+      const grandBucketMap = new Map<
         number,
         { net: Money; kdv: Money; kv: Money; gross: Money }
       >();
+      const vknInvoices: BatchAgencyVknInvoiceItem[] = [];
+      let allVukDeadlinesMet = true;
 
-      for (const [winId, winGross] of grossByWindow.entries()) {
-        const winTax = await aggregateWindowTaxBreakdownTx(
-          client,
-          tenantUuid,
-          winId,
-          winGross,
-          businessDate,
-        );
-        if (winTax.derivedFromUnderlyingPostings) {
-          totalNet = totalNet.add(winTax.netMoney);
-          totalKdv = totalKdv.add(winTax.kdvMoney);
-          totalKonak = totalKonak.add(winTax.konaklamaMoney);
-          totalGross = totalGross.add(winTax.grossMoney);
-          for (const b of winTax.taxBuckets) {
-            const bNet = Money.from(b.netAmountTry, 'TRY');
-            const bKdv = Money.from(b.kdvAmountTry, 'TRY');
-            const bKv = Money.from(b.konaklamaTaxAmtTry, 'TRY');
-            const bGross = Money.from(b.grossAmountTry, 'TRY');
-            const prev = combinedBucketMap.get(b.kdvRatePct);
-            if (prev) {
-              combinedBucketMap.set(b.kdvRatePct, {
-                net: prev.net.add(bNet),
-                kdv: prev.kdv.add(bKdv),
-                kv: prev.kv.add(bKv),
-                gross: prev.gross.add(bGross),
-              });
-            } else {
-              combinedBucketMap.set(b.kdvRatePct, { net: bNet, kdv: bKdv, kv: bKv, gross: bGross });
+      for (const groupSellerVknId of Array.from(rowsByVkn.keys()).sort()) {
+        const groupRows = rowsByVkn.get(groupSellerVknId)!;
+        let groupTotalNet = Money.zero('TRY');
+        let groupTotalKdv = Money.zero('TRY');
+        let groupTotalKonak = Money.zero('TRY');
+        let groupTotalGross = Money.zero('TRY');
+        const groupDistinctStays = new Set<string>();
+        const groupIncludedWindowIds = new Set<string>();
+        const groupGrossByWindow = new Map<string, Money>();
+        let groupEarliestCheckout: string | null = null;
+        let groupPrimaryWindowId: string | null = null;
+
+        for (const row of groupRows) {
+          if (!groupPrimaryWindowId) groupPrimaryWindowId = row.folio_window_id;
+          groupIncludedWindowIds.add(row.folio_window_id);
+          if (row.reservation_id) {
+            groupDistinctStays.add(row.reservation_id);
+            grandDistinctStays.add(row.reservation_id);
+          }
+          if (row.departure_date && (!groupEarliestCheckout || row.departure_date < groupEarliestCheckout)) {
+            groupEarliestCheckout = row.departure_date;
+          }
+          const rowGross = Money.from(row.gross_amount_try, 'TRY');
+          const prevWinGross = groupGrossByWindow.get(row.folio_window_id) ?? Money.zero('TRY');
+          groupGrossByWindow.set(row.folio_window_id, prevWinGross.add(rowGross));
+        }
+
+        // Re-derive verified multi-rate tax buckets (0%/1%/10%/20% KDV + 2% KV) directly from each
+        // included folio window's underlying revenue postings so mixed outlets are never flattened.
+        const groupBucketMap = new Map<
+          number,
+          { net: Money; kdv: Money; kv: Money; gross: Money }
+        >();
+
+        for (const [winId, winGross] of groupGrossByWindow.entries()) {
+          const winTax = await aggregateWindowTaxBreakdownTx(
+            client,
+            tenantUuid,
+            winId,
+            winGross,
+            businessDate,
+          );
+          if (winTax.derivedFromUnderlyingPostings) {
+            groupTotalNet = groupTotalNet.add(winTax.netMoney);
+            groupTotalKdv = groupTotalKdv.add(winTax.kdvMoney);
+            groupTotalKonak = groupTotalKonak.add(winTax.konaklamaMoney);
+            groupTotalGross = groupTotalGross.add(winTax.grossMoney);
+            for (const b of winTax.taxBuckets) {
+              const bNet = Money.from(b.netAmountTry, 'TRY');
+              const bKdv = Money.from(b.kdvAmountTry, 'TRY');
+              const bKv = Money.from(b.konaklamaTaxAmtTry, 'TRY');
+              const bGross = Money.from(b.grossAmountTry, 'TRY');
+              const prev = groupBucketMap.get(b.kdvRatePct);
+              if (prev) {
+                groupBucketMap.set(b.kdvRatePct, {
+                  net: prev.net.add(bNet),
+                  kdv: prev.kdv.add(bKdv),
+                  kv: prev.kv.add(bKv),
+                  gross: prev.gross.add(bGross),
+                });
+              } else {
+                groupBucketMap.set(b.kdvRatePct, { net: bNet, kdv: bKdv, kv: bKv, gross: bGross });
+              }
+              const grandPrev = grandBucketMap.get(b.kdvRatePct);
+              if (grandPrev) {
+                grandBucketMap.set(b.kdvRatePct, {
+                  net: grandPrev.net.add(bNet),
+                  kdv: grandPrev.kdv.add(bKdv),
+                  kv: grandPrev.kv.add(bKv),
+                  gross: grandPrev.gross.add(bGross),
+                });
+              } else {
+                grandBucketMap.set(b.kdvRatePct, { net: bNet, kdv: bKdv, kv: bKv, gross: bGross });
+              }
+            }
+          } else {
+            // Window has only direct 120.02 entries without underlying 120.01 postings: sum directly from entry rows
+            for (const row of groupRows) {
+              if (row.folio_window_id !== winId) continue;
+              groupTotalNet = groupTotalNet.add(Money.from(row.net_amount_try, 'TRY'));
+              groupTotalKdv = groupTotalKdv.add(Money.from(row.kdv_amount_try, 'TRY'));
+              groupTotalKonak = groupTotalKonak.add(Money.from(row.konaklama_tax_amt_try, 'TRY'));
+              groupTotalGross = groupTotalGross.add(Money.from(row.gross_amount_try, 'TRY'));
             }
           }
-        } else {
-          // Window has only direct 120.02 entries without underlying 120.01 postings: sum directly from entry rows
-          for (const row of entriesRes.rows) {
-            if (row.folio_window_id !== winId) continue;
-            totalNet = totalNet.add(Money.from(row.net_amount_try, 'TRY'));
-            totalKdv = totalKdv.add(Money.from(row.kdv_amount_try, 'TRY'));
-            totalKonak = totalKonak.add(Money.from(row.konaklama_tax_amt_try, 'TRY'));
-            totalGross = totalGross.add(Money.from(row.gross_amount_try, 'TRY'));
-          }
         }
+
+        grandTotalNet = grandTotalNet.add(groupTotalNet);
+        grandTotalKdv = grandTotalKdv.add(groupTotalKdv);
+        grandTotalKonak = grandTotalKonak.add(groupTotalKonak);
+        grandTotalGross = grandTotalGross.add(groupTotalGross);
+
+        const groupInvoiceTaxBuckets: WindowTaxBucket[] = Array.from(groupBucketMap.entries())
+          .sort(([a], [b]) => a - b)
+          .map(([kdvRatePct, b]) => ({
+            kdvRatePct,
+            netAmountTry: b.net.amount.toFixed(2),
+            kdvAmountTry: b.kdv.amount.toFixed(2),
+            konaklamaTaxAmtTry: b.kv.amount.toFixed(2),
+            grossAmountTry: b.gross.amount.toFixed(2),
+          }));
+
+        const groupInvoiceId = crypto.randomUUID();
+        const groupWindowIds = Array.from(groupIncludedWindowIds);
+
+        await client.query(
+          `INSERT INTO public.e_document_invoice (
+             invoice_id, tenant_id, folio_window_id, seller_vkn_id, buyer_cari_id,
+             gib_ettn_uuid, document_type, gib_invoice_number, fiscal_document_ts,
+             business_date, earliest_checkout_date, already_sent_to_gib, logo_sync_status
+           ) VALUES (
+             $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+             NULL, 'E_FATURA', NULL, NOW(),
+             $6::date, $7::date, false, 'QUEUED'
+           )`,
+          [
+            groupInvoiceId,
+            tenantUuid,
+            groupPrimaryWindowId,
+            groupSellerVknId,
+            resolvedCariId,
+            businessDate,
+            groupEarliestCheckout,
+          ],
+        );
+
+        // Stamp ONLY the folio windows belonging to this groupSellerVknId so distinct VKNs are never cross-stamped
+        if (groupWindowIds.length > 0) {
+          await client.query(
+            `UPDATE public.folio_window
+                SET e_document_invoice_id = $2::uuid
+              WHERE tenant_id = $1::uuid
+                AND folio_window_id = ANY($3::uuid[])
+                AND seller_vkn_id = $4::uuid`,
+            [tenantUuid, groupInvoiceId, groupWindowIds, groupSellerVknId],
+          );
+        }
+
+        if (resolvedCariId) {
+          await client.query(
+            `INSERT INTO public.city_ledger_ar_settlement (
+               settlement_id, tenant_id, invoice_id, cari_id,
+               logo_bank_voucher_ref, invoice_fx_rate, payment_fx_rate,
+               settled_fx_amount, realized_kur_farki_try,
+               pro_rata_kdv_10_try, konaklama_vergisi_excluded_try,
+               open_balance_try, settlement_status, invoice_date
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+               0, 1.000000, 1.000000,
+               0.00, 0.00,
+               $5, $6,
+               $7, 'OPEN_RECEIVABLE', $8::date
+             )`,
+            [
+              crypto.randomUUID(),
+              tenantUuid,
+              groupInvoiceId,
+              resolvedCariId,
+              groupTotalKdv.amount.toFixed(2),
+              groupTotalKonak.amount.toFixed(2),
+              groupTotalGross.amount.toFixed(2),
+              businessDate,
+            ],
+          );
+        }
+
+        const groupOutboxId = crypto.randomUUID();
+        await client.query(
+          `INSERT INTO public.integration_transactional_outbox (
+             outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
+             payload_jsonb, delivery_status
+           ) VALUES (
+             $1::uuid, $2::uuid, $3::uuid, 'LOGO_SALES_INVOICE', $4, $5::jsonb, 'PENDING'
+           )
+           ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+          [
+            groupOutboxId,
+            tenantUuid,
+            groupSellerVknId,
+            `LOGO_INV:${groupInvoiceId}`,
+            JSON.stringify({
+              invoiceId: groupInvoiceId,
+              sellerVknId: groupSellerVknId,
+              windowIds: groupWindowIds,
+              totalNetTry: groupTotalNet.amount.toFixed(2),
+              kdvTotalTry: groupTotalKdv.amount.toFixed(2),
+              konaklamaTaxTotalTry: groupTotalKonak.amount.toFixed(2),
+              totalGrossTry: groupTotalGross.amount.toFixed(2),
+              taxBuckets: groupInvoiceTaxBuckets,
+            }),
+          ],
+        );
+
+        const groupVukDeadlineMet = groupEarliestCheckout
+          ? computeTotalStayNights(groupEarliestCheckout, businessDate) <= 7
+          : true;
+        if (!groupVukDeadlineMet) {
+          allVukDeadlinesMet = false;
+        }
+
+        vknInvoices.push({
+          invoiceId: groupInvoiceId,
+          outboxId: groupOutboxId,
+          sellerVknId: groupSellerVknId,
+          gibInvoiceNumber: null,
+          ettnGuid: null,
+          logoSyncStatus: 'QUEUED',
+          windowIds: groupWindowIds,
+          settledStaysCount: groupDistinctStays.size,
+          totalNetTry: groupTotalNet.amount.toFixed(2),
+          kdvTotalTry: groupTotalKdv.amount.toFixed(2),
+          konaklamaTaxTotalTry: groupTotalKonak.amount.toFixed(2),
+          totalGrossTry: groupTotalGross.amount.toFixed(2),
+          taxBuckets: groupInvoiceTaxBuckets,
+          vuk231StatutoryDeadlineMet: groupVukDeadlineMet,
+        });
       }
 
-      const invoiceTaxBuckets: WindowTaxBucket[] = Array.from(combinedBucketMap.entries())
+      const combinedTaxBuckets: WindowTaxBucket[] = Array.from(grandBucketMap.entries())
         .sort(([a], [b]) => a - b)
         .map(([kdvRatePct, b]) => ({
           kdvRatePct,
@@ -4792,107 +4988,25 @@ export class CoreFolioAndNightAuditRepository {
           grossAmountTry: b.gross.amount.toFixed(2),
         }));
 
-      const invoiceId = crypto.randomUUID();
-
-      await client.query(
-        `INSERT INTO public.e_document_invoice (
-           invoice_id, tenant_id, folio_window_id, seller_vkn_id, buyer_cari_id,
-           gib_ettn_uuid, document_type, gib_invoice_number, fiscal_document_ts,
-           business_date, earliest_checkout_date, already_sent_to_gib, logo_sync_status
-         ) VALUES (
-           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-           NULL, 'E_FATURA', NULL, NOW(),
-           $6::date, $7::date, false, 'QUEUED'
-         )`,
-        [invoiceId, tenantUuid, primaryWindowId, sellerVknId, resolvedCariId, businessDate, earliestCheckout],
-      );
-
-      // Stamp ALL included folio windows (1..N) with this batch e_document_invoice_id so windows 2..N cannot be double-billed
-      const allWindowIds = Array.from(includedWindowIds);
-      if (allWindowIds.length > 0) {
-        await client.query(
-          `UPDATE public.folio_window
-              SET e_document_invoice_id = $2::uuid
-            WHERE tenant_id = $1::uuid
-              AND folio_window_id = ANY($3::uuid[])`,
-          [tenantUuid, invoiceId, allWindowIds],
-        );
-      }
-
-      if (resolvedCariId) {
-        await client.query(
-          `INSERT INTO public.city_ledger_ar_settlement (
-             settlement_id, tenant_id, invoice_id, cari_id,
-             logo_bank_voucher_ref, invoice_fx_rate, payment_fx_rate,
-             settled_fx_amount, realized_kur_farki_try,
-             pro_rata_kdv_10_try, konaklama_vergisi_excluded_try,
-             open_balance_try, settlement_status, invoice_date
-           ) VALUES (
-             $1::uuid, $2::uuid, $3::uuid, $4::uuid,
-             0, 1.000000, 1.000000,
-             0.00, 0.00,
-             $5, $6,
-             $7, 'OPEN_RECEIVABLE', $8::date
-           )`,
-          [
-            crypto.randomUUID(),
-            tenantUuid,
-            invoiceId,
-            resolvedCariId,
-            totalKdv.amount.toFixed(2),
-            totalKonak.amount.toFixed(2),
-            totalGross.amount.toFixed(2),
-            businessDate,
-          ],
-        );
-      }
-
-      const outboxId = crypto.randomUUID();
-      await client.query(
-        `INSERT INTO public.integration_transactional_outbox (
-           outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
-           payload_jsonb, delivery_status
-         ) VALUES (
-           $1::uuid, $2::uuid, $3::uuid, 'LOGO_SALES_INVOICE', $4, $5::jsonb, 'PENDING'
-         )
-         ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
-        [
-          outboxId,
-          tenantUuid,
-          sellerVknId,
-          `LOGO_INV:${invoiceId}`,
-          JSON.stringify({
-            invoiceId,
-            totalNetTry: totalNet.amount.toFixed(2),
-            kdvTotalTry: totalKdv.amount.toFixed(2),
-            konaklamaTaxTotalTry: totalKonak.amount.toFixed(2),
-            totalGrossTry: totalGross.amount.toFixed(2),
-            taxBuckets: invoiceTaxBuckets,
-          }),
-        ],
-      );
-
-      const vukDeadlineMet = earliestCheckout
-        ? computeTotalStayNights(earliestCheckout, businessDate) <= 7
-        : true;
-
+      const primaryInvoice = vknInvoices[0]!;
       return {
-        invoiceId,
-        outboxId,
+        invoiceId: primaryInvoice.invoiceId,
+        outboxId: primaryInvoice.outboxId,
         agencyCode: resolvedAgencyCode,
         cariId: resolvedCariId,
         invoiceNumber: null,
         gibInvoiceNumber: null,
         ettnGuid: null,
         logoSyncStatus: 'QUEUED',
-        settledStaysCount: distinctStays.size,
-        totalNetTry: totalNet.amount.toFixed(2),
-        kdvTotalTry: totalKdv.amount.toFixed(2),
-        konaklamaTaxTotalTry: totalKonak.amount.toFixed(2),
-        totalGrossTry: totalGross.amount.toFixed(2),
-        taxBuckets: invoiceTaxBuckets,
-        vuk231StatutoryDeadlineMet: vukDeadlineMet,
+        settledStaysCount: grandDistinctStays.size,
+        totalNetTry: grandTotalNet.amount.toFixed(2),
+        kdvTotalTry: grandTotalKdv.amount.toFixed(2),
+        konaklamaTaxTotalTry: grandTotalKonak.amount.toFixed(2),
+        totalGrossTry: grandTotalGross.amount.toFixed(2),
+        taxBuckets: combinedTaxBuckets,
+        vuk231StatutoryDeadlineMet: allVukDeadlinesMet,
         eFaturaOutboxStaged: true,
+        invoices: vknInvoices,
       };
     });
   }

@@ -3946,7 +3946,7 @@ export function getHospitalityInteractiveClientScript(
             return;
           }
           var remBal = (rData.data && rData.data.remainingFolioBalanceTry) || rData.remainingFolioBalanceTry || '0.00';
-          var docNo = (rData.data && rData.data.eArchiveDocNo) || rData.eArchiveDocNo || (rData.checkout && rData.checkout.eArchiveDocNo) || 'GIB-EARSHIV';
+          var docNo = (rData.data && rData.data.eArchiveDocNo) || rData.eArchiveDocNo || (rData.checkout && rData.checkout.eArchiveDocNo) || 'PENDING_LOGO_GIB_ISSUE';
           var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');
           if (balanceBadge) {
             balanceBadge.textContent = 'Balance: ' + remBal + ' TRY (PAID — e-Arşiv #' + docNo + ')';
@@ -5198,12 +5198,11 @@ export function getHospitalityInteractiveClientScript(
         gibActionBtn.getAttribute('data-document-id') ||
         rawTestId.replace(/^gib-(retry|void)-btn-/, '') ||
         (gibRow && (gibRow.getAttribute('data-doc-id') || String(gibRow.getAttribute('data-testid') || '').replace(/^gib-row-/, ''))) ||
-        'GIB-DOC-001';
+        null;
       var gibEttn =
         gibActionBtn.getAttribute('data-ettn') ||
         (gibRow && gibRow.getAttribute('data-ettn')) ||
-        (gibRow && gibRow.querySelector('td') && (gibRow.querySelector('td').textContent || '').trim()) ||
-        'f47ac10b-58cc-4372-a567-0e02b2c3d479';
+        null;
       var nextStatusText = isVoidAction ? 'VOIDED_CANCELLED' : 'RETRY_DISPATCHED';
 
       postJson('/api/screen-action', {
