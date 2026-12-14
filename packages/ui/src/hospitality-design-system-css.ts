@@ -4606,6 +4606,207 @@ details.inspector-drawer[open] > summary {
   font-weight: 600;
 }
 
+/* Top-Right Accessible User Menu Dropdown & Submenu */
+.portal-user-menu {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.portal-user-menu-trigger {
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.portal-user-menu-trigger:hover,
+.portal-user-menu-trigger[aria-expanded="true"] {
+  border-color: var(--border-strong);
+  background: var(--surface-3);
+}
+.portal-user-menu-trigger:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+.portal-user-menu-caret {
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-inline-start: 2px;
+  transition: transform 120ms ease;
+}
+.portal-user-menu-trigger[aria-expanded="true"] .portal-user-menu-caret {
+  transform: rotate(180deg);
+}
+.portal-user-menu-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  inset-inline-end: 0;
+  min-width: 264px;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 6px;
+  background: var(--surface-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md, 10px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.portal-user-menu-dropdown[hidden] {
+  display: none;
+}
+.portal-user-menu-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 10px;
+}
+.portal-user-menu-header-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.portal-user-menu-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.portal-user-menu-role {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.portal-user-menu-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.portal-user-menu-shift-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--surface-2);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+}
+.portal-user-menu-sep {
+  border: 0;
+  border-top: 1px solid var(--border-hairline);
+  margin: 4px 2px;
+}
+.portal-user-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+.portal-user-menu-item:hover,
+.portal-user-menu-item:focus-visible {
+  background: var(--surface-2);
+  outline: none;
+}
+.portal-user-menu-item:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--accent-primary);
+}
+.portal-user-menu-item .hint {
+  margin-inline-start: auto;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.portal-user-menu-item--danger {
+  color: var(--status-danger, #dc2626);
+}
+.portal-user-menu-item--danger:hover,
+.portal-user-menu-item--danger:focus-visible {
+  background: rgba(220, 38, 38, 0.1);
+}
+.portal-user-submenu-wrap {
+  position: relative;
+}
+.portal-user-submenu-panel {
+  margin-top: 2px;
+  margin-inline-start: 10px;
+  padding: 4px 0 4px 8px;
+  border-inline-start: 2px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.portal-user-submenu-panel[hidden] {
+  display: none;
+}
+.portal-user-menu-lang-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+}
+.portal-user-menu-lang-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.portal-user-menu-lang-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-hairline);
+}
+.portal-lang-btn {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.portal-lang-btn:hover {
+  color: var(--text-primary);
+}
+.portal-lang-btn.is-active,
+.portal-lang-btn[aria-checked="true"] {
+  background: var(--accent-primary);
+  color: var(--text-inverse, #ffffff);
+}
+.portal-lang-btn:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
+}
+.portal-user-menu-pill {
+  padding: 1px 7px;
+  border-radius: 9999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-hairline);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
 /* Single 44px Page Header Strip (Replaces giant Workspace Hero Metadata Cards) */
 .neon-page-header {
   display: flex;

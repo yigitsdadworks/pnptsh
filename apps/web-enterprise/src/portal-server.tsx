@@ -198,12 +198,6 @@ import {
   buildDesfireEv3ApduSequence,
   computeIso14443Crc32,
 } from '@panoptesh/station-usb-bridge';
-import {
-  resolvePosPublicUrl,
-  resolveKdsPublicUrl,
-  resolveStaffPwaPublicUrl,
-  resolveGuestAppPublicUrl,
-} from './screens/sister-app-urls.js';
 
 let cachedPortalSchemaParity: DatabaseSchemaParityResult | null = null;
 let cachedPortalSchemaParityAtMs = 0;
@@ -309,9 +303,8 @@ import {
   validateDrawerDomainPayload,
 } from './drawer-overlay-engine.js';
 
-// Dedicated screens from sister apps
+// POS/KDS domain helpers & FNB-04 KDS view
 import {
-  TouchPosTerminalScreen,
   CoursePacedKdsScreen,
   TouchPosTerminalController,
   allocateDiscountsAcrossPosLines,
@@ -323,13 +316,6 @@ import {
   type SupportedKdvRate,
   type LivePosCheckItem,
 } from '@panoptesh/pos-kds-terminal';
-import {
-  MaidRoomTurnoverScreen,
-  ValetAndPoolPlantScreen,
-} from '@panoptesh/staff-mobile-pwa';
-import {
-  GuestAndOwnerSuperAppScreen,
-} from '@panoptesh/guest-owner-superapp';
 
 // Ensure JSX Fragment is actively utilized
 void Fragment;
@@ -419,123 +405,20 @@ function parsePortalPosMoney(raw: unknown, fallback = '0.00'): Money {
 // 2. Dedicated Screen Resolver
 // ============================================================================
 
-export type PanopteshAppSuite =
-  | 'web-enterprise'
-  | 'pos-kds'
-  | 'staff-mobile'
-  | 'guest-superapp';
-
 /**
- * Resolves canonical screenIds and appSuites to dedicated .tsx screens.
+ * Resolves canonical screenIds to dedicated .tsx screens.
  * For any unmapped screen in SCREEN_CATALOGUE (192 total screens),
  * cleanly falls back to UniversalScreenWorkspace.
  */
 export function resolveDedicatedScreenVNode(
   screenId?: string,
-  appSuite?: string,
   actor: ActorContext = PORTAL_GUEST_READ_ONLY_ACTOR,
   tenantId: string = 'default-tenant',
 ): VNode {
   const normId = (screenId ?? '').trim().toUpperCase();
-  const suite = (appSuite ?? '').trim().toLowerCase();
-
   const liveSnapshot = queryLiveScreenStateSnapshot(normId || 'PMS-01', actor, tenantId);
 
-  // 1. App Suite overrides (pass liveState + standalone Sister App launcher banner)
-  if (suite === 'pos-kds') {
-    const isKds = normId === 'FNB-02' || normId === 'FNB-04';
-    const targetUrl = isKds ? resolveKdsPublicUrl() : resolvePosPublicUrl();
-    return (
-      <div class="space-y-3">
-        <div
-          class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-500/40 bg-indigo-950/60 px-4 py-2.5 text-xs text-indigo-100"
-          data-testid="sister-app-launcher-pos-kds"
-        >
-          <div class="flex items-center gap-2">
-            <span class="rounded bg-indigo-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-              STANDALONE POS &amp; KDS
-            </span>
-            <span>Embedded preview — open the dedicated live Sister App terminal for full POS/KDS operations.</span>
-          </div>
-          <a
-            href={targetUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            class="rounded bg-indigo-600 px-3 py-1 font-semibold text-white hover:bg-indigo-500"
-          >
-            Launch Standalone App ({targetUrl}) →
-          </a>
-        </div>
-        {isKds ? (
-          <CoursePacedKdsScreen {...({ liveState: liveSnapshot, serverNowIso: new Date().toISOString() } as any)} />
-        ) : (
-          <TouchPosTerminalScreen {...({ liveState: liveSnapshot } as any)} />
-        )}
-      </div>
-    );
-  }
-
-  if (suite === 'staff-mobile') {
-    const targetUrl = resolveStaffPwaPublicUrl();
-    return (
-      <div class="space-y-3">
-        <div
-          class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/40 bg-emerald-950/60 px-4 py-2.5 text-xs text-emerald-100"
-          data-testid="sister-app-launcher-staff-mobile"
-        >
-          <div class="flex items-center gap-2">
-            <span class="rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-              STANDALONE STAFF MOBILE PWA
-            </span>
-            <span>Embedded preview — open the dedicated live Staff Mobile PWA for HK, Valet &amp; CMMS field execution.</span>
-          </div>
-          <a
-            href={targetUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            class="rounded bg-emerald-600 px-3 py-1 font-semibold text-white hover:bg-emerald-500"
-          >
-            Launch Standalone App ({targetUrl}) →
-          </a>
-        </div>
-        {normId === 'OPS-05' ? (
-          <ValetAndPoolPlantScreen {...({ liveState: liveSnapshot } as any)} />
-        ) : (
-          <MaidRoomTurnoverScreen {...({ liveState: liveSnapshot } as any)} />
-        )}
-      </div>
-    );
-  }
-
-  if (suite === 'guest-superapp') {
-    const targetUrl = resolveGuestAppPublicUrl();
-    return (
-      <div class="space-y-3">
-        <div
-          class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-950/60 px-4 py-2.5 text-xs text-amber-100"
-          data-testid="sister-app-launcher-guest-superapp"
-        >
-          <div class="flex items-center gap-2">
-            <span class="rounded bg-amber-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-              STANDALONE GUEST &amp; OWNER SUPERAPP
-            </span>
-            <span>Embedded preview — open the dedicated live Guest &amp; Co-Owner SuperApp portal.</span>
-          </div>
-          <a
-            href={targetUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            class="rounded bg-amber-600 px-3 py-1 font-semibold text-white hover:bg-amber-500"
-          >
-            Launch Standalone App ({targetUrl}) →
-          </a>
-        </div>
-        <GuestAndOwnerSuperAppScreen {...({ liveState: liveSnapshot } as any)} />
-      </div>
-    );
-  }
-
-  // 2. Canonical Screen ID mappings
+  // Canonical Screen ID mappings
   switch (normId) {
     // Core Front Office & Reception (Layer 04 Workstations)
     case 'PMS-01':
@@ -713,7 +596,6 @@ export function resolveScreenToRpc(
 
 export interface PanopteshUnifiedPortalAppProps {
   readonly currentScreenId?: string | undefined;
-  readonly currentAppSuite?: string | undefined;
   readonly searchQuery?: string | undefined;
   readonly actor?: ActorContext | undefined;
   readonly isWanPartitioned?: boolean | undefined;
@@ -722,6 +604,7 @@ export interface PanopteshUnifiedPortalAppProps {
   readonly drawerId?: string | undefined;
   readonly entityId?: string | undefined;
   readonly tenantId?: string | undefined;
+  readonly lang?: 'tr' | 'en' | undefined;
 }
 
 interface DeptSidebarMeta {
@@ -784,7 +667,6 @@ function renderLucideIcon(paths: readonly string[], color?: string): VNode {
 
 export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
   currentScreenId,
-  currentAppSuite,
   searchQuery,
   actor = PORTAL_GUEST_READ_ONLY_ACTOR,
   isWanPartitioned = false,
@@ -793,9 +675,10 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
   drawerId,
   entityId,
   tenantId = 'default-tenant',
+  lang = 'en',
 }) => {
-  const activeSuite = (currentAppSuite || 'web-enterprise').toLowerCase();
-  const activeScreenId = (currentScreenId || (activeSuite === 'web-enterprise' ? 'PMS-01' : '')).trim().toUpperCase();
+  const activeScreenId = (currentScreenId || 'PMS-01').trim().toUpperCase();
+  const activeLang: 'tr' | 'en' = lang === 'tr' ? 'tr' : 'en';
   const query = (searchQuery || '').trim().toLowerCase();
 
   const screenDef = SCREEN_CATALOGUE.find((s) => s.code === activeScreenId);
@@ -841,7 +724,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
     );
   });
 
-  const activeVNode = resolveDedicatedScreenVNode(activeScreenId, activeSuite, actor, tenantId);
+  const activeVNode = resolveDedicatedScreenVNode(activeScreenId, actor, tenantId);
   const snapshotTelemetry = getLivePgCacheTelemetry(tenantId);
   const cachedPgSnap = getCachedLivePgSnapshot(tenantId);
   const snapshotError = snapshotTelemetry.lastRefreshError ?? cachedPgSnap?.snapshotError ?? null;
@@ -868,10 +751,19 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
       ? actorRoleLabel
       : `${actorDisplayName} · ${actorRoleLabel}`;
   const actorInitials = getInitials(actorDisplayName, 'SA');
+  const actorStationRaw = (actor as unknown as Record<string, unknown>)['stationId'];
+  const shiftBadgeLabel =
+    typeof actorStationRaw === 'string' && actorStationRaw.trim()
+      ? `Shift · ${actorStationRaw.trim()}`
+      : 'Active Shift';
+  const propertyBadgeLabel =
+    typeof actor.tenantId === 'string' && actor.tenantId.trim()
+      ? actor.tenantId.trim()
+      : tenantId;
 
   return (
     <div data-testid="panoptesh-unified-portal" class="panoptesh-portal-shell portal-shell">
-      {/* 1. Unified 52px Neon Command Header (Collapses 4 stacked bars into 1 slim command bar) */}
+      {/* 1. Unified 52px Neon Command Header */}
       <header data-testid="portal-top-header" class="neon-topbar">
         <div class="neon-topbar-left">
           <button
@@ -884,51 +776,15 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
             ☰
           </button>
 
-          <a href="/?app=web-enterprise&screen=PMS-01" class="neon-brand-mark" style="text-decoration:none;">
+          <a href="/?screen=PMS-01" class="neon-brand-mark" style="text-decoration:none;">
             <span class="neon-brand-dot" />
             <span>Panoptes</span>
           </a>
-
-          <nav data-testid="portal-suite-switcher" class="neon-app-switcher" aria-label="App Switcher">
-            <a
-              href="/?app=web-enterprise&screen=PMS-01"
-              class={activeSuite === 'web-enterprise' ? 'active' : ''}
-              data-suite="web-enterprise"
-              data-testid="suite-tab-web-enterprise"
-            >
-              ERP
-            </a>
-            <a
-              href="/?app=pos-kds&screen=FNB-01"
-              class={activeSuite === 'pos-kds' ? 'active' : ''}
-              data-suite="pos-kds"
-              data-testid="suite-tab-pos-kds"
-            >
-              POS
-            </a>
-            <a
-              href="/?app=staff-mobile&screen=OPS-02"
-              class={activeSuite === 'staff-mobile' ? 'active' : ''}
-              data-suite="staff-mobile"
-              data-testid="suite-tab-staff-mobile"
-            >
-              Staff
-            </a>
-            <a
-              href="/?app=guest-superapp&screen=APP-01"
-              class={activeSuite === 'guest-superapp' ? 'active' : ''}
-              data-suite="guest-superapp"
-              data-testid="suite-tab-guest-superapp"
-            >
-              Guest
-            </a>
-          </nav>
         </div>
 
         {/* Center: Full Cmd+K Command Search & Hotkey Launcher */}
         <div data-testid="portal-omnibox-bar" class="neon-topbar-center">
           <form method="GET" action="/" class="omnibox-search-form" style="width:100%;">
-            <input type="hidden" name="app" value={activeSuite} />
             <div
               class="neon-cmd-trigger"
               data-testid="portal-omnibox-trigger"
@@ -950,20 +806,8 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
           </form>
         </div>
 
-        {/* Right: Theme Toggle + Help (?) + Single-dot live sync + Human Role Pill */}
+        {/* Right: Help (?) + Single-dot live sync + Accessible User Menu */}
         <div class="neon-topbar-right">
-          <button
-            type="button"
-            class="theme-toggle-btn"
-            data-action="toggle-theme"
-            data-testid="theme-toggle-btn"
-            aria-label="Toggle light and dark theme"
-            title="Switch Light / Dark Theme"
-          >
-            <span class="theme-toggle-icon" aria-hidden="true">☾</span>
-            <span class="theme-toggle-label">Dark</span>
-          </button>
-
           <button
             type="button"
             class="neon-row-btn neon-desktop-only"
@@ -991,17 +835,156 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
             </span>
           </span>
 
-          <button
-            type="button"
-            data-testid="portal-fast-badge-switch-btn"
-            data-action="open-badge-switch-modal"
-            class="neon-role-chip"
-            title={actorChipLabel}
-          >
-            <span class="neon-avatar">{actorInitials}</span>
-            <span class="neon-desktop-only" data-testid="operator-role">{actorChipLabel}</span>
-            <span data-testid="operator-id" style="display:none;">{actor.id}</span>
-          </button>
+          <div class="portal-user-menu" data-testid="portal-user-menu">
+            <button
+              type="button"
+              id="portal-user-menu-trigger"
+              data-testid="portal-user-menu-trigger"
+              data-action="toggle-user-menu"
+              class="neon-role-chip portal-user-menu-trigger"
+              aria-haspopup="menu"
+              aria-expanded="false"
+              aria-controls="portal-user-menu-dropdown"
+              title={actorChipLabel}
+            >
+              <span class="neon-avatar">{actorInitials}</span>
+              <span class="neon-desktop-only" data-testid="operator-role">{actorChipLabel}</span>
+              <span data-testid="operator-id" style="display:none;">{actor.id}</span>
+              <span class="portal-user-menu-caret" aria-hidden="true">▾</span>
+            </button>
+
+            <div
+              id="portal-user-menu-dropdown"
+              data-testid="portal-user-menu-dropdown"
+              class="portal-user-menu-dropdown"
+              role="menu"
+              aria-labelledby="portal-user-menu-trigger"
+              hidden
+            >
+              <div class="portal-user-menu-header" data-testid="user-menu-operator-header">
+                <span class="neon-avatar">{actorInitials}</span>
+                <div class="portal-user-menu-header-meta">
+                  <span class="portal-user-menu-name" data-testid="user-menu-operator-name">{actorDisplayName}</span>
+                  <span class="portal-user-menu-role" data-testid="user-menu-operator-role">{actorRoleLabel}</span>
+                  <div class="portal-user-menu-badges">
+                    <span class="portal-user-menu-shift-badge" data-testid="user-menu-shift-badge">{shiftBadgeLabel}</span>
+                    {propertyBadgeLabel ? (
+                      <span class="portal-user-menu-shift-badge" data-testid="user-menu-property-badge">{propertyBadgeLabel}</span>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+
+              <hr aria-hidden="true" class="portal-user-menu-sep" />
+
+              <div class="portal-user-submenu-wrap" data-testid="user-menu-operator-switch-submenu">
+                <button
+                  type="button"
+                  id="user-menu-switch-operator-trigger"
+                  role="menuitem"
+                  aria-haspopup="menu"
+                  aria-expanded="false"
+                  aria-controls="user-menu-switch-operator-panel"
+                  class="portal-user-menu-item"
+                  data-testid="user-menu-switch-operator-trigger"
+                  data-action="toggle-user-submenu"
+                >
+                  <span>Switch Operator</span>
+                  <span class="hint" aria-hidden="true">›</span>
+                </button>
+                <div
+                  id="user-menu-switch-operator-panel"
+                  data-testid="user-menu-switch-operator-panel"
+                  class="portal-user-submenu-panel"
+                  role="menu"
+                  aria-labelledby="user-menu-switch-operator-trigger"
+                  hidden
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="portal-user-menu-item"
+                    data-testid="portal-fast-badge-switch-btn"
+                    data-action="open-badge-switch-modal"
+                  >
+                    <span>Badge / PIN Switch</span>
+                    <span class="hint" aria-hidden="true">F12</span>
+                  </button>
+                  <a
+                    href="/login"
+                    role="menuitem"
+                    class="portal-user-menu-item"
+                    data-testid="user-menu-switch-login-link"
+                  >
+                    <span>Full Operator Sign-In</span>
+                  </a>
+                </div>
+              </div>
+
+              <hr aria-hidden="true" class="portal-user-menu-sep" />
+
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked="false"
+                class="portal-user-menu-item theme-toggle-btn"
+                data-action="toggle-theme"
+                data-testid="user-menu-theme-toggle"
+                aria-label="Toggle light and dark theme"
+                title="Switch Light / Dark Theme"
+              >
+                <span class="theme-toggle-icon" aria-hidden="true">☾</span>
+                <span class="theme-toggle-label">Theme</span>
+                <span class="hint portal-user-menu-pill" data-theme-pill="true">Light</span>
+              </button>
+
+              <div
+                class="portal-user-menu-lang-row"
+                role="group"
+                aria-label="Language"
+                data-testid="user-menu-language-toggle"
+              >
+                <span class="portal-user-menu-lang-label">Language</span>
+                <div class="portal-user-menu-lang-pills">
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={activeLang === 'tr' ? 'true' : 'false'}
+                    class={`portal-lang-btn ${activeLang === 'tr' ? 'is-active' : ''}`}
+                    data-action="set-language"
+                    data-lang-choice="tr"
+                    data-testid="user-menu-lang-tr"
+                  >
+                    TR
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={activeLang === 'en' ? 'true' : 'false'}
+                    class={`portal-lang-btn ${activeLang === 'en' ? 'is-active' : ''}`}
+                    data-action="set-language"
+                    data-lang-choice="en"
+                    data-testid="user-menu-lang-en"
+                  >
+                    EN
+                  </button>
+                </div>
+              </div>
+
+              <hr aria-hidden="true" class="portal-user-menu-sep" />
+
+              <button
+                type="button"
+                role="menuitem"
+                class="portal-user-menu-item portal-user-menu-item--danger"
+                data-action="portal-logout"
+                data-testid="user-menu-logout-btn"
+                data-logout-endpoint="/api/auth/logout"
+              >
+                <span>Log Out</span>
+              </button>
+            </div>
+          </div>
         </div>
       </header>
 
@@ -1126,7 +1109,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
                       return (
                         <li class={`nav-screen-row ${isActive ? 'active-row' : ''}`}>
                           <a
-                            href={`/?app=${activeSuite}&screen=${screen.code}`}
+                            href={`/?screen=${screen.code}`}
                             data-screen-code={screen.code}
                             data-active-screen={isActive ? 'true' : 'false'}
                             class="screen-link-anchor"
@@ -1165,7 +1148,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
                   return (
                     <li class={`nav-screen-row ${isActive ? 'active-row' : ''}`}>
                       <a
-                        href={`/?app=${activeSuite}&screen=${rpt.code}`}
+                        href={`/?screen=${rpt.code}`}
                         data-screen-code={rpt.code}
                         data-active-screen={isActive ? 'true' : 'false'}
                         class="screen-link-anchor"
@@ -1245,7 +1228,6 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
               <WorkspaceQuickDrawersStrip
                 workspaceScreenId={parentWorkspaceId}
                 activeDrawerId={isDrawerScreen ? effectiveDrawerCode : undefined}
-                appSuite={activeSuite}
                 entityId={entityId}
               />
 
@@ -1264,7 +1246,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
           {isDrawerScreen && (
             <div style="display:contents;">
               <a
-                href={`/?app=${activeSuite}&screen=${parentWorkspaceId}`}
+                href={`/?screen=${parentWorkspaceId}`}
                 class="portal-drawer-backdrop"
                 aria-label="Close slide-over panel"
               />
@@ -1285,7 +1267,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
                     )}
                   </div>
                   <a
-                    href={`/?app=${activeSuite}&screen=${parentWorkspaceId}`}
+                    href={`/?screen=${parentWorkspaceId}`}
                     data-testid="portal-close-drawer-btn"
                     class="drawer-close-link"
                     title="Close Panel"
@@ -1298,7 +1280,6 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
                     drawerCode={effectiveDrawerCode}
                     parentWorkspaceId={parentWorkspaceId}
                     entityId={entityId}
-                    appSuite={activeSuite}
                     router={drawerRpc.router}
                     procedure={drawerRpc.procedure}
                   />
@@ -1311,16 +1292,16 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
 
       {/* Mobile 4-Item Bottom Navigation Bar (<= 1023px) */}
       <nav class="atelier-erp-bottom-nav" aria-label="Quick Navigation">
-        <a href="/?app=web-enterprise&screen=PMS-01" class={activeScreenId === 'PMS-01' ? 'active' : ''}>
+        <a href="/?screen=PMS-01" class={activeScreenId === 'PMS-01' ? 'active' : ''}>
           <span>Rooms</span>
         </a>
-        <a href="/?app=web-enterprise&screen=PMS-02" class={activeScreenId === 'PMS-02' ? 'active' : ''}>
+        <a href="/?screen=PMS-02" class={activeScreenId === 'PMS-02' ? 'active' : ''}>
           <span>Reservations</span>
         </a>
-        <a href="/?app=web-enterprise&screen=PMS-05" class={activeScreenId === 'PMS-05' ? 'active' : ''}>
+        <a href="/?screen=PMS-05" class={activeScreenId === 'PMS-05' ? 'active' : ''}>
           <span>Folios</span>
         </a>
-        <a href="/?app=web-enterprise&screen=EXEC-01A" class={activeScreenId === 'EXEC-01A' ? 'active' : ''}>
+        <a href="/?screen=EXEC-01A" class={activeScreenId === 'EXEC-01A' ? 'active' : ''}>
           <span>Briefing</span>
         </a>
       </nav>
@@ -1334,7 +1315,6 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
 
 export interface RenderPortalDocumentOptions {
   readonly screenId?: string | undefined;
-  readonly appSuite?: string | undefined;
   readonly query?: string | undefined;
   readonly actor?: ActorContext | undefined;
   readonly isWanPartitioned?: boolean | undefined;
@@ -1343,16 +1323,16 @@ export interface RenderPortalDocumentOptions {
   readonly drawerId?: string | undefined;
   readonly entityId?: string | undefined;
   readonly tenantId?: string | undefined;
+  readonly lang?: 'tr' | 'en' | undefined;
 }
 
 export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = {}): string {
-  const currentSuite = options.appSuite || 'web-enterprise';
-  const currentScreen = options.screenId || (currentSuite === 'web-enterprise' ? 'PMS-01' : '');
+  const currentScreen = options.screenId || 'PMS-01';
+  const activeLang: 'tr' | 'en' = options.lang === 'tr' ? 'tr' : 'en';
 
   const portalVNode = (
     <PanopteshUnifiedPortalApp
       currentScreenId={currentScreen}
-      currentAppSuite={currentSuite}
       searchQuery={options.query}
       actor={options.actor}
       isWanPartitioned={options.isWanPartitioned}
@@ -1361,6 +1341,7 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       drawerId={options.drawerId}
       entityId={options.entityId}
       tenantId={options.tenantId}
+      lang={activeLang}
     />
   );
 
@@ -1368,15 +1349,15 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
 
   return `<!DOCTYPE html>
 <!-- statutory-locale: <html lang="tr"> -->
-<html lang="en" data-theme="travertine">
+<html lang="${activeLang}" data-lang="${activeLang}" data-theme="travertine">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#F7F5F0" />
-  <script>(function(){try{var t=localStorage.getItem('panoptes_theme');if(t==='travertine'||t==='dusk'){document.documentElement.setAttribute('data-theme',t);}}catch(e){}})();</script>
+  <script>(function(){try{var t=localStorage.getItem('panoptes_theme');if(t==='travertine'||t==='dusk'){document.documentElement.setAttribute('data-theme',t);}var l=localStorage.getItem('panoptesh_lang');if(l!=='tr'&&l!=='en'){var m=document.cookie.match(/(?:^|;\\s*)panoptesh_lang=(tr|en)(?:;|$)/);if(m){l=m[1];}}if(l==='tr'||l==='en'){document.documentElement.setAttribute('lang',l);document.documentElement.setAttribute('data-lang',l);}}catch(e){}})();</script>
   <link rel="manifest" href="/manifest.webmanifest" />
   ${renderHospitalityAssetHeadLinks()}
-  <title>Panoptes — ${currentScreen || currentSuite.toUpperCase()}</title>
+  <title>Panoptes — ${currentScreen}</title>
   <style>
 
     /* Reset & Base — Neon Obsidian Precision Surface Hierarchy */
@@ -7002,6 +6983,51 @@ export function createPanopteshPortalServer(
             elapsedMs,
             activeActor,
             preservedDraftState: draftState ?? null,
+          }),
+        );
+        return;
+      }
+
+      // 5A. Staff Portal Session Logout (POST /api/auth/logout)
+      if (pathname === '/api/auth/logout' && req.method === 'POST') {
+        const callerCookies = parseCookies(req.headers.cookie);
+        const existingSessionId = callerCookies['panoptesh_session'];
+        if (existingSessionId) {
+          let logoutActorId = 'LOGOUT';
+          let logoutRoleCode = 'STAFF';
+          try {
+            const hmacSecret = resolvePortalHmacSecret();
+            const verified = verifySignedSessionToken(`panoptesh_session=${existingSessionId}`, hmacSecret ?? undefined);
+            if (verified.valid && verified.payload) {
+              if (typeof verified.payload['actorId'] === 'string' && verified.payload['actorId']) {
+                logoutActorId = verified.payload['actorId'];
+              }
+              if (typeof verified.payload['roleCode'] === 'string' && verified.payload['roleCode']) {
+                logoutRoleCode = verified.payload['roleCode'];
+              }
+            }
+          } catch {
+            // Proceed to revoke raw session token even if signature parsing fails
+          }
+          await gateway
+            .revokeSessionTokenAsync(existingSessionId, logoutActorId, logoutRoleCode)
+            .catch(() => {});
+        }
+        const secureCookieAttr =
+          process.env['NODE_ENV'] === 'production' || process.env['VERCEL'] === '1'
+            ? '; Secure'
+            : '';
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'Set-Cookie': `panoptesh_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT${secureCookieAttr}`,
+        });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            authenticated: false,
+            loggedOut: true,
+            loginPath: '/login',
           }),
         );
         return;
@@ -19647,10 +19673,12 @@ export function createPanopteshPortalServer(
           rawScreenParam && SCREEN_ALIAS_MAP[rawScreenParam.toUpperCase()]
             ? SCREEN_ALIAS_MAP[rawScreenParam.toUpperCase()]
             : rawScreenParam;
-        const appParam = searchParams.get('app') ?? undefined;
         const queryParam = searchParams.get('q') ?? undefined;
         const drawerParam = searchParams.get('drawer') ?? searchParams.get('drawerId') ?? undefined;
         const entityIdParam = searchParams.get('entityId') ?? searchParams.get('entity') ?? undefined;
+        const reqCookies = parseCookies(req.headers.cookie);
+        const cookieLangRaw = (reqCookies['panoptesh_lang'] ?? '').trim().toLowerCase();
+        const resolvedLang: 'tr' | 'en' = cookieLangRaw === 'tr' ? 'tr' : 'en';
         const tenantParam = resolvePortalSessionTenant(
           res,
           reqActor,
@@ -19692,7 +19720,6 @@ export function createPanopteshPortalServer(
 
         const html = renderPortalDocumentHtml({
           screenId: screenParam,
-          appSuite: appParam,
           query: queryParam,
           actor: reqActor,
           isWanPartitioned: effectiveWanPartition,
@@ -19701,6 +19728,7 @@ export function createPanopteshPortalServer(
           drawerId: drawerParam,
           entityId: entityIdParam,
           tenantId: tenantParam,
+          lang: resolvedLang,
         });
 
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });

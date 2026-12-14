@@ -1141,10 +1141,8 @@ export interface WorkspaceQuickDrawersStripProps {
 export const WorkspaceQuickDrawersStrip: FC<WorkspaceQuickDrawersStripProps> = ({
   workspaceScreenId,
   activeDrawerId,
-  appSuite,
   entityId,
 }) => {
-  const suite = appSuite || 'web-enterprise';
   const childDrawers = getDrawersForWorkspace(workspaceScreenId);
   const targetEntity = entityId || 'ENT-101';
 
@@ -1156,7 +1154,7 @@ export const WorkspaceQuickDrawersStrip: FC<WorkspaceQuickDrawersStripProps> = (
       <div class="workspace-drawer-strip-links">
         {childDrawers.map((drawer) => {
           const isSelected = activeDrawerId?.toUpperCase() === drawer.code.toUpperCase();
-          const href = `/?app=${encodeURIComponent(suite)}&screen=${encodeURIComponent(
+          const href = `/?screen=${encodeURIComponent(
             workspaceScreenId,
           )}&drawer=${encodeURIComponent(drawer.code)}&entityId=${encodeURIComponent(targetEntity)}`;
 
@@ -1205,15 +1203,13 @@ export interface ContextualDrawerSlideOverOverlayProps {
  */
 export const ContextualDrawerSlideOverOverlay: FC<ContextualDrawerSlideOverOverlayProps> = ({
   context,
-  appSuite,
   drawerContentVNode,
 }) => {
   if (!context.isDrawerOverlayActive) {
     return null;
   }
 
-  const suite = appSuite || 'web-enterprise';
-  const closeHref = `/?app=${encodeURIComponent(suite)}&screen=${encodeURIComponent(
+  const closeHref = `/?screen=${encodeURIComponent(
     context.workspaceScreenId,
   )}`;
   const displayEntityId = context.entityId || 'LIVE-CTX-01';
@@ -2227,7 +2223,7 @@ export const ContextualDrawerOverlayContent: FC<ContextualDrawerOverlayContentPr
             Apply Drawer Action ({normCode})
           </button>
           <a
-            href={`/?app=${encodeURIComponent(appSuite)}&screen=${encodeURIComponent(parentWorkspaceId)}`}
+            href={`/?screen=${encodeURIComponent(parentWorkspaceId)}`}
             class="drawer-sheet-cancel-link"
           >
             Return to {parentWorkspaceId}
@@ -2244,7 +2240,7 @@ export const ContextualDrawerOverlayContent: FC<ContextualDrawerOverlayContentPr
               return (
                 <a
                   key={sib.code}
-                  href={`/?app=${encodeURIComponent(appSuite)}&screen=${encodeURIComponent(parentWorkspaceId)}&drawer=${encodeURIComponent(sib.code)}&entityId=${encodeURIComponent(displayEntity)}`}
+                  href={`/?screen=${encodeURIComponent(parentWorkspaceId)}&drawer=${encodeURIComponent(sib.code)}&entityId=${encodeURIComponent(displayEntity)}`}
                   class={`drawer-sibling-pill ${isCurrent ? 'active' : ''}`}
                 >
                   <span class="sib-code">{sib.code}</span>

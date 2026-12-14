@@ -3602,13 +3602,25 @@ export function getHospitalityInteractiveClientScript(
     for (var i = 0; i < btns.length; i++) {
       var btn = btns[i];
       if (!btn) continue;
-      btn.setAttribute('aria-pressed', active === 'dusk' ? 'true' : 'false');
-      if (active === 'dusk') {
-        btn.innerHTML = '<span class="theme-toggle-icon" aria-hidden="true">☀</span><span class="theme-toggle-label">Light</span>';
-        btn.setAttribute('title', 'Switch to Warm Travertine Daylight');
+      var isMenuToggle = btn.getAttribute('data-testid') === 'user-menu-theme-toggle' || btn.getAttribute('role') === 'menuitemcheckbox';
+      if (isMenuToggle) {
+        btn.setAttribute('aria-checked', active === 'dusk' ? 'true' : 'false');
+        var iconEl = btn.querySelector('.theme-toggle-icon');
+        var labelEl = btn.querySelector('.theme-toggle-label');
+        var pillEl = btn.querySelector('[data-theme-pill]');
+        if (iconEl) iconEl.textContent = active === 'dusk' ? '☀' : '☾';
+        if (labelEl) labelEl.textContent = 'Theme';
+        if (pillEl) pillEl.textContent = active === 'dusk' ? 'Dark' : 'Light';
+        btn.setAttribute('title', active === 'dusk' ? 'Switch to Light Theme' : 'Switch to Dark Theme');
       } else {
-        btn.innerHTML = '<span class="theme-toggle-icon" aria-hidden="true">☾</span><span class="theme-toggle-label">Dark</span>';
-        btn.setAttribute('title', 'Switch to Dusk Charcoal Dark');
+        btn.setAttribute('aria-pressed', active === 'dusk' ? 'true' : 'false');
+        if (active === 'dusk') {
+          btn.innerHTML = '<span class="theme-toggle-icon" aria-hidden="true">☀</span><span class="theme-toggle-label">Light</span>';
+          btn.setAttribute('title', 'Switch to Warm Travertine Daylight');
+        } else {
+          btn.innerHTML = '<span class="theme-toggle-icon" aria-hidden="true">☾</span><span class="theme-toggle-label">Dark</span>';
+          btn.setAttribute('title', 'Switch to Dusk Charcoal Dark');
+        }
       }
     }
     var metaTheme = document.querySelector('meta[name="theme-color"]');
@@ -3626,6 +3638,138 @@ export function getHospitalityInteractiveClientScript(
     } catch (_e) {}
     syncThemeToggleButtons(next);
     return next;
+  }
+
+  function getActiveLanguage() {
+    var attr = (document.documentElement.getAttribute('data-lang') || document.documentElement.getAttribute('lang') || '').toLowerCase();
+    if (attr === 'tr' || attr === 'en') return attr;
+    try {
+      var stored = (window.localStorage.getItem('panoptesh_lang') || '').toLowerCase();
+      if (stored === 'tr' || stored === 'en') return stored;
+    } catch (_e) {}
+    return 'en';
+  }
+
+  function syncLanguageButtons(lang) {
+    var normalized = lang === 'tr' ? 'tr' : 'en';
+    document.documentElement.setAttribute('lang', normalized);
+    document.documentElement.setAttribute('data-lang', normalized);
+    var btns = document.querySelectorAll('[data-action="set-language"]');
+    for (var i = 0; i < btns.length; i++) {
+      var b = btns[i];
+      if (!b) continue;
+      var choice = (b.getAttribute('data-lang-choice') || '').toLowerCase();
+      var isSelected = choice === normalized;
+      b.setAttribute('aria-checked', isSelected ? 'true' : 'false');
+      if (isSelected) {
+        b.classList.add('is-active');
+      } else {
+        b.classList.remove('is-active');
+      }
+    }
+  }
+
+  function setLanguage(lang) {
+    var normalized = String(lang || '').toLowerCase() === 'tr' ? 'tr' : 'en';
+    document.documentElement.setAttribute('lang', normalized);
+    document.documentElement.setAttribute('data-lang', normalized);
+    try {
+      window.localStorage.setItem('panoptesh_lang', normalized);
+    } catch (_e) {}
+    try {
+      document.cookie = 'panoptesh_lang=' + normalized + '; Path=/; Max-Age=31536000; SameSite=Lax';
+    } catch (_e) {}
+    syncLanguageButtons(normalized);
+    return normalized;
+  }
+
+  function getUserMenuElements() {
+    var root = document.querySelector('[data-testid="portal-user-menu"]');
+    if (!root) return null;
+    return {
+      root: root,
+      trigger: root.querySelector('[data-testid="portal-user-menu-trigger"]'),
+      dropdown: root.querySelector('[data-testid="portal-user-menu-dropdown"]'),
+      subTrigger: root.querySelector('[data-testid="user-menu-switch-operator-trigger"]'),
+      subPanel: root.querySelector('[data-testid="user-menu-switch-operator-panel"]')
+    };
+  }
+
+  function getFocusableMenuItems(container) {
+    if (!container) return [];
+    var all = container.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]');
+    var out = [];
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+      var hiddenAncestor = el.closest('[hidden]');
+      if (hiddenAncestor && hiddenAncestor !== container) continue;
+      out.push(el);
+    }
+    return out;
+  }
+
+  function closeUserSubmenu(restoreFocus) {
+    var els = getUserMenuElements();
+    if (!els || !els.subPanel || !els.subTrigger) return;
+    els.subPanel.setAttribute('hidden', '');
+    els.subTrigger.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) {
+      els.subTrigger.focus();
+    }
+  }
+
+  function openUserSubmenu(focusFirst) {
+    var els = getUserMenuElements();
+    if (!els || !els.subPanel || !els.subTrigger) return;
+    els.subPanel.removeAttribute('hidden');
+    els.subTrigger.setAttribute('aria-expanded', 'true');
+    if (focusFirst) {
+      var subItems = getFocusableMenuItems(els.subPanel);
+      if (subItems.length > 0 && subItems[0]) subItems[0].focus();
+    }
+  }
+
+  function toggleUserSubmenu(focusFirst) {
+    var els = getUserMenuElements();
+    if (!els || !els.subPanel) return;
+    if (els.subPanel.hasAttribute('hidden')) {
+      openUserSubmenu(focusFirst);
+    } else {
+      closeUserSubmenu(false);
+    }
+  }
+
+  function closeUserMenu(restoreFocus) {
+    var els = getUserMenuElements();
+    if (!els || !els.dropdown || !els.trigger) return;
+    closeUserSubmenu(false);
+    els.dropdown.setAttribute('hidden', '');
+    els.trigger.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) {
+      els.trigger.focus();
+    }
+  }
+
+  function openUserMenu(focusFirst) {
+    var els = getUserMenuElements();
+    if (!els || !els.dropdown || !els.trigger) return;
+    els.dropdown.removeAttribute('hidden');
+    els.trigger.setAttribute('aria-expanded', 'true');
+    if (focusFirst) {
+      var items = getFocusableMenuItems(els.dropdown);
+      if (items.length > 0 && items[0]) items[0].focus();
+    }
+  }
+
+  function toggleUserMenu(focusFirst) {
+    var els = getUserMenuElements();
+    if (!els || !els.dropdown) return;
+    if (els.dropdown.hasAttribute('hidden')) {
+      openUserMenu(focusFirst);
+    } else {
+      closeUserMenu(false);
+    }
   }
 
   function escapeHtml(val) {
@@ -3767,7 +3911,56 @@ export function getHospitalityInteractiveClientScript(
     var target = ev.target;
     if (!target || typeof target.closest !== 'function') return;
 
-    // 0. Persistent Light / Dark Theme Toggle (All 4 Ports)
+    // 0. User Menu Trigger, Submenu, Language Toggle, Portal Logout & Outside-Click Dismissal
+    var userMenuRoot = target.closest('[data-testid="portal-user-menu"]');
+    if (!userMenuRoot) {
+      var openDropdown = document.querySelector('[data-testid="portal-user-menu-dropdown"]:not([hidden])');
+      if (openDropdown) {
+        closeUserMenu(false);
+      }
+    }
+
+    var userMenuTrigger = target.closest('[data-action="toggle-user-menu"], [data-testid="portal-user-menu-trigger"]');
+    if (userMenuTrigger) {
+      ev.preventDefault();
+      toggleUserMenu(false);
+      return;
+    }
+
+    var userSubmenuTrigger = target.closest('[data-action="toggle-user-submenu"], [data-testid="user-menu-switch-operator-trigger"]');
+    if (userSubmenuTrigger) {
+      ev.preventDefault();
+      toggleUserSubmenu(false);
+      return;
+    }
+
+    var langBtn = target.closest('[data-action="set-language"]');
+    if (langBtn) {
+      ev.preventDefault();
+      var chosenLang = langBtn.getAttribute('data-lang-choice') || 'en';
+      setLanguage(chosenLang);
+      return;
+    }
+
+    var portalLogoutBtn = target.closest('[data-action="portal-logout"], [data-testid="user-menu-logout-btn"]');
+    if (portalLogoutBtn) {
+      ev.preventDefault();
+      closeUserMenu(false);
+      var logoutEndpoint = portalLogoutBtn.getAttribute('data-logout-endpoint') || '/api/auth/logout';
+      fetch(logoutEndpoint, { method: 'POST', credentials: 'same-origin' })
+        .then(function(res) {
+          return res.json().catch(function() { return {}; });
+        })
+        .then(function(data) {
+          window.location.href = (data && typeof data.loginPath === 'string' && data.loginPath) || '/login';
+        })
+        .catch(function() {
+          window.location.href = '/login';
+        });
+      return;
+    }
+
+    // 0A. Persistent Light / Dark Theme Toggle (All 4 Ports & User Menu)
     var themeToggleBtn = target.closest('[data-action="toggle-theme"]');
     if (themeToggleBtn) {
       ev.preventDefault();
@@ -3800,6 +3993,7 @@ export function getHospitalityInteractiveClientScript(
     );
     if (badgeSwitchBtn) {
       ev.preventDefault();
+      closeUserMenu(false);
       openBadgeSwitchModal();
       return;
     }
@@ -5521,6 +5715,70 @@ export function getHospitalityInteractiveClientScript(
   }
 
   function handleGlobalKeyDown(ev) {
+    var userMenuEls = getUserMenuElements();
+    if (userMenuEls && userMenuEls.trigger && userMenuEls.dropdown) {
+      var isMenuOpen = !userMenuEls.dropdown.hasAttribute('hidden');
+      var isSubOpen = Boolean(userMenuEls.subPanel && !userMenuEls.subPanel.hasAttribute('hidden'));
+      var activeEl = document.activeElement;
+
+      if (activeEl === userMenuEls.trigger && (ev.key === 'ArrowDown' || ev.key === 'Enter' || ev.key === ' ')) {
+        if (ev.key === 'ArrowDown') {
+          ev.preventDefault();
+          openUserMenu(true);
+          return;
+        }
+        if (!isMenuOpen && (ev.key === 'Enter' || ev.key === ' ')) {
+          ev.preventDefault();
+          openUserMenu(true);
+          return;
+        }
+      }
+
+      if (isMenuOpen) {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          if (isSubOpen && userMenuEls.subPanel && userMenuEls.subPanel.contains(activeEl)) {
+            closeUserSubmenu(true);
+          } else {
+            closeUserMenu(true);
+          }
+          return;
+        }
+        if (ev.key === 'Tab') {
+          closeUserMenu(false);
+        }
+        if (userMenuEls.dropdown.contains(activeEl)) {
+          if (ev.key === 'ArrowRight' && activeEl === userMenuEls.subTrigger) {
+            ev.preventDefault();
+            openUserSubmenu(true);
+            return;
+          }
+          if (ev.key === 'ArrowLeft' && isSubOpen && userMenuEls.subPanel && userMenuEls.subPanel.contains(activeEl)) {
+            ev.preventDefault();
+            closeUserSubmenu(true);
+            return;
+          }
+          if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp' || ev.key === 'Home' || ev.key === 'End') {
+            var scope = isSubOpen && userMenuEls.subPanel && userMenuEls.subPanel.contains(activeEl)
+              ? userMenuEls.subPanel
+              : userMenuEls.dropdown;
+            var items = getFocusableMenuItems(scope);
+            if (items.length > 0) {
+              var idx = items.indexOf(activeEl);
+              var nextIdx = 0;
+              if (ev.key === 'Home') nextIdx = 0;
+              else if (ev.key === 'End') nextIdx = items.length - 1;
+              else if (ev.key === 'ArrowDown') nextIdx = idx < 0 ? 0 : (idx + 1) % items.length;
+              else if (ev.key === 'ArrowUp') nextIdx = idx <= 0 ? items.length - 1 : idx - 1;
+              ev.preventDefault();
+              if (items[nextIdx]) items[nextIdx].focus();
+              return;
+            }
+          }
+        }
+      }
+    }
+
     if (ev.key === 'Escape') {
       closeModal();
       return;
@@ -5601,6 +5859,9 @@ export function getHospitalityInteractiveClientScript(
     applyClientFilterPill: applyClientFilterPill,
     refreshLiveStateInDom: refreshLiveStateInDom,
     toggleTheme: toggleTheme,
+    setLanguage: setLanguage,
+    openUserMenu: openUserMenu,
+    closeUserMenu: closeUserMenu,
     openDynamicDomainEditModal: openDynamicDomainEditModal,
     executeDynamicDomainWorkflow: executeDynamicDomainWorkflow
   };
@@ -5616,6 +5877,7 @@ export function getHospitalityInteractiveClientScript(
     ensureStylesInjected();
     ensureToastContainer();
     syncThemeToggleButtons(getActiveTheme());
+    syncLanguageButtons(getActiveLanguage());
     document.addEventListener('click', handleInteractiveClick, false);
     document.addEventListener('change', handleInteractiveChange, false);
     document.addEventListener('submit', handleRpcFormSubmit, true);

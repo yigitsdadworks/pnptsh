@@ -52,10 +52,12 @@ export const DEDICATED_CLIENT_UI_ACTIONS: ReadonlySet<string> = new Set([
   'pos-settle-check',
   'pos-simulate-wristband-tap',
   'pos-transfer-item',
+  'portal-logout',
   'kds-stage-ticket',
   'post-folio-charge',
   'resize-stay-minus',
   'resize-stay-plus',
+  'set-language',
   'split-transfer-line',
   'staff-hk-fail-inspection',
   'staff-hk-flag-discrepancy',
@@ -76,6 +78,9 @@ export const DEDICATED_CLIENT_UI_ACTIONS: ReadonlySet<string> = new Set([
   'tape-pan-next',
   'tape-pan-prev',
   'tape-pan-today',
+  'toggle-theme',
+  'toggle-user-menu',
+  'toggle-user-submenu',
   'trigger-queue-room-sms',
 ]);
 
