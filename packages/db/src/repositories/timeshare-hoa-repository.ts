@@ -20,6 +20,7 @@ import {
 } from '@panoptesh/kernel';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
+import { computeIdentityDocBlindIndex } from '../pii-blind-index.js';
 
 export class TimeshareConflictError extends Error {
   readonly code: string;
@@ -45,6 +46,7 @@ export type WebTapuGateErrorCode =
   | 'GATE_2_SENET_DEBT_BLOCK'
   | 'GATE_3_RCI_SPACEBANK_LOCK_BLOCK'
   | 'GATE_4_WEBTAPU_REF_REQUIRED'
+  | 'GATE_4_ACTIVE_INHOUSE_STAY_BLOCK'
   | 'GATE_DISTINCT_PARTIES_REQUIRED'
   | 'GATE_CONTRACT_RESCINDED'
   | 'GATE_COOLING_OFF_NOT_EXPIRED'
@@ -914,8 +916,15 @@ export class TimeshareHoaRepository {
         annual_period_no: number;
         period_nights: number;
         contract_status: string;
+        cooling_off_ends_at: string | null;
+        within_cooling_off: boolean;
       }>(
-        `SELECT ts_contract_id::text, annual_period_no::int, period_nights::int, contract_status
+        `SELECT ts_contract_id::text,
+                annual_period_no::int,
+                period_nights::int,
+                contract_status,
+                cooling_off_ends_at::text,
+                (cooling_off_ends_at IS NULL OR cooling_off_ends_at > NOW()) AS within_cooling_off
            FROM public.timeshare_deed_contract
           WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
           FOR UPDATE`,
@@ -927,6 +936,24 @@ export class TimeshareHoaRepository {
           'CONTRACT_NOT_FOUND',
           `Timeshare deed contract ${input.tsContractId} not found.`,
           404,
+        );
+      }
+
+      // P1-02: Reject usage election lock on rescinded contracts or contracts still in TKHK 6502 Art. 50 cooling-off
+      if (contract.contract_status === 'CAYMA_RESCINDED') {
+        throw new TimeshareConflictError(
+          'CONTRACT_RESCINDED',
+          `Contract ${input.tsContractId} is CAYMA_RESCINDED and cannot lock annual usage elections.`,
+          409,
+          { contractStatus: contract.contract_status },
+        );
+      }
+      if (contract.within_cooling_off) {
+        throw new TimeshareConflictError(
+          'TKHK6502_COOLING_OFF_ACTIVE',
+          `TKHK 6502 Art. 50: Annual usage election cannot be locked while contract ${input.tsContractId} is within cooling-off (cooling_off_ends_at=${contract.cooling_off_ends_at ?? 'UNSET'}).`,
+          409,
+          { coolingOffEndsAt: contract.cooling_off_ends_at },
         );
       }
 
@@ -990,6 +1017,12 @@ export class TimeshareHoaRepository {
           ? (input.rciTradingPowerPoints ?? 28)
           : null;
 
+      // P1-02: Never store plaintext guest TCKN; store deterministic HMAC-SHA256 blind index
+      const rawGuestTckn = input.authorizedGuestTckn?.trim() || null;
+      const authorizedGuestTcknToken = rawGuestTckn
+        ? computeIdentityDocBlindIndex(rawGuestTckn)
+        : null;
+
       const insRes = await client.query<{
         election_id: string;
         elected_at: string;
@@ -1012,7 +1045,7 @@ export class TimeshareHoaRepository {
           input.electionPath,
           input.linkedReservationId ?? null,
           input.authorizedGuestName ?? null,
-          input.authorizedGuestTckn ?? null,
+          authorizedGuestTcknToken,
           input.electionPath === 'RENTAL_POOL',
           periodNo,
           rciRef,
@@ -1069,14 +1102,16 @@ export class TimeshareHoaRepository {
         buyer_profile_id: string;
         seller_vkn_id: string | null;
         contract_status: string;
-        days_since_signing: string;
+        cooling_off_ends_at: string | null;
+        within_cooling_off: boolean;
       }>(
         `SELECT ts_contract_id::text,
                 contract_no,
                 buyer_profile_id::text,
                 seller_vkn_id::text,
                 contract_status,
-                GREATEST(0, EXTRACT(EPOCH FROM (NOW() - signed_at)) / 86400.0)::text AS days_since_signing
+                cooling_off_ends_at::text,
+                (cooling_off_ends_at IS NULL OR cooling_off_ends_at > NOW()) AS within_cooling_off
            FROM public.timeshare_deed_contract
           WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
           FOR UPDATE`,
@@ -1099,12 +1134,12 @@ export class TimeshareHoaRepository {
         );
       }
 
-      const daysSinceSigning = Number(contract.days_since_signing ?? 0);
-      if (!Number.isFinite(daysSinceSigning) || daysSinceSigning <= 14) {
+      // P1-02 / D5: Enforce statutory consumer-dispatch cooling_off_ends_at (NOT signed_at + 14d)
+      if (contract.within_cooling_off) {
         throw new WebTapuGateError(
           'GATE_COOLING_OFF_NOT_EXPIRED',
-          `WebTapu Gate rejected: TKHK 6502 14-day cooling-off period has not expired (${Math.floor(daysSinceSigning)} days since signing).`,
-          { daysSinceSigning },
+          `WebTapu Gate rejected: TKHK 6502 Art. 50 14-day cooling-off period has not expired (cooling_off_ends_at=${contract.cooling_off_ends_at ?? 'UNSET'}).`,
+          { coolingOffEndsAt: contract.cooling_off_ends_at },
         );
       }
 
@@ -1263,6 +1298,110 @@ export class TimeshareHoaRepository {
         );
       }
 
+      // P1-02: Actually verify & migrate future stays linked to this contract from seller to buyer (never hardcode gate4_future_stays_moved)
+      const linkedStaysRes = await client.query<{
+        reservation_id: string;
+        reservation_status: string;
+      }>(
+        `SELECT rm.reservation_id::text, rm.reservation_status
+           FROM public.reservation_master rm
+          WHERE rm.tenant_id = $1::uuid
+            AND rm.primary_profile_id = $2::uuid
+            AND rm.arrival_date >= $3::date
+            AND rm.reservation_status NOT IN ('CHECKED_OUT', 'CANCELLED', 'NO_SHOW')
+            AND (
+              rm.reservation_id IN (
+                SELECT e.linked_reservation_id
+                  FROM public.ts_annual_usage_election e
+                 WHERE e.tenant_id = $1::uuid
+                   AND e.ts_contract_id = $4::uuid
+                   AND e.usage_year >= $5
+                   AND e.linked_reservation_id IS NOT NULL
+              )
+              OR rm.reservation_id IN (
+                SELECT a.reservation_id
+                  FROM public.ts_election_stay_allocation a
+                  INNER JOIN public.ts_annual_usage_election e
+                    ON e.election_id = a.election_id AND e.tenant_id = a.tenant_id
+                 WHERE a.tenant_id = $1::uuid
+                   AND e.ts_contract_id = $4::uuid
+                   AND a.check_in_date >= $3::date
+              )
+            )
+          FOR UPDATE OF rm`,
+        [tenantId, sellerProfileId, asOfDate, input.tsContractId, currentYear],
+      );
+
+      const activeInHouseStay = linkedStaysRes.rows.find(
+        (r) => r.reservation_status === 'CHECKED_IN' || r.reservation_status === 'IN_HOUSE',
+      );
+      if (activeInHouseStay) {
+        throw new WebTapuGateError(
+          'GATE_4_ACTIVE_INHOUSE_STAY_BLOCK',
+          `WebTapu Gate 4 rejected: contract ${contract.contract_no} has an active in-house stay (${activeInHouseStay.reservation_id}). Check out before resale transfer.`,
+          { reservationId: activeInHouseStay.reservation_id },
+        );
+      }
+
+      const migratedReservationIds = linkedStaysRes.rows.map((r) => r.reservation_id);
+      if (migratedReservationIds.length > 0) {
+        await client.query(
+          `UPDATE public.reservation_master
+              SET primary_profile_id = $3::uuid
+            WHERE tenant_id = $1::uuid
+              AND reservation_id = ANY($2::uuid[])`,
+          [tenantId, migratedReservationIds, input.buyerProfileId],
+        );
+        await client.query(
+          `UPDATE public.folio_window
+              SET payer_profile_id = $3::uuid
+            WHERE tenant_id = $1::uuid
+              AND reservation_id = ANY($2::uuid[])
+              AND payer_profile_id = $4::uuid
+              AND window_status = 'OPEN'`,
+          [tenantId, migratedReservationIds, input.buyerProfileId, sellerProfileId],
+        );
+        await client.query(
+          `UPDATE public.reservation_stay_occupant
+              SET profile_id = $3::uuid
+            WHERE tenant_id = $1::uuid
+              AND reservation_id = ANY($2::uuid[])
+              AND profile_id = $4::uuid
+              AND occupant_status NOT IN ('IN_HOUSE', 'CHECKED_OUT')`,
+          [tenantId, migratedReservationIds, input.buyerProfileId, sellerProfileId],
+        );
+      }
+
+      const unmigratedCheckRes = await client.query<{ remaining_cnt: number }>(
+        `SELECT COUNT(*)::int AS remaining_cnt
+           FROM public.reservation_master rm
+          WHERE rm.tenant_id = $1::uuid
+            AND rm.primary_profile_id = $2::uuid
+            AND rm.arrival_date >= $3::date
+            AND rm.reservation_status NOT IN ('CHECKED_OUT', 'CANCELLED', 'NO_SHOW')
+            AND (
+              rm.reservation_id IN (
+                SELECT e.linked_reservation_id
+                  FROM public.ts_annual_usage_election e
+                 WHERE e.tenant_id = $1::uuid
+                   AND e.ts_contract_id = $4::uuid
+                   AND e.usage_year >= $5
+                   AND e.linked_reservation_id IS NOT NULL
+              )
+              OR rm.reservation_id IN (
+                SELECT a.reservation_id
+                  FROM public.ts_election_stay_allocation a
+                  INNER JOIN public.ts_annual_usage_election e
+                    ON e.election_id = a.election_id AND e.tenant_id = a.tenant_id
+                 WHERE a.tenant_id = $1::uuid
+                   AND e.ts_contract_id = $4::uuid
+                   AND a.check_in_date >= $3::date
+              )
+            )`,
+        [tenantId, sellerProfileId, asOfDate, input.tsContractId, currentYear],
+      );
+      const gate4FutureStaysMoved = Number(unmigratedCheckRes.rows[0]?.remaining_cnt ?? 0) === 0;
+
       // Execute atomic deed ownership transfer
       await client.query(
         `UPDATE public.timeshare_deed_contract
@@ -1280,9 +1419,9 @@ export class TimeshareHoaRepository {
            gate4_future_stays_moved, webtapu_application_no, completed_at
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid,
-           true, true, true, true, $5, now()
+           true, true, true, $6::boolean, $5, now()
          ) RETURNING transfer_id::text, completed_at::text`,
-        [tenantId, input.tsContractId, sellerProfileId, input.buyerProfileId, webtapuRef],
+        [tenantId, input.tsContractId, sellerProfileId, input.buyerProfileId, webtapuRef, gate4FutureStaysMoved],
       );
 
       // Log TAPU_TRANSFERRED into immutable audit_trail_events if actor user exists

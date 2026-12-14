@@ -346,6 +346,9 @@ $$;`);
       OR period_nights >= 15
     );`);
 
+  statements.push(`ALTER TABLE public.ts_annual_usage_election
+    ALTER COLUMN authorized_guest_tckn TYPE VARCHAR(64);`);
+
   statements.push(`ALTER TABLE public.folio_ledger_entry
     ADD COLUMN IF NOT EXISTS journal_batch_id uuid;`);
 

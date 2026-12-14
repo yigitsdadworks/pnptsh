@@ -3283,8 +3283,8 @@ export function createGuestOwnerSuperAppServer(
                   failed_attempts = 0,
                   locked_until = NULL,
                   updated_at = NOW()
-            WHERE owner_id = $1`,
-          [cred.owner_id, newHash],
+            WHERE owner_id = $1 AND tenant_id = $3`,
+          [cred.owner_id, newHash, tenantId],
         );
 
         const fullOwnerToken = mintGuestOrOwnerSubjectToken('owner', cred.owner_id, sessionSecret, {

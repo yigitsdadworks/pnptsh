@@ -158,6 +158,8 @@ import {
   isPgConnectivityError,
   RmsRateCalendarRepository,
   ReservationLifecycleRepository,
+  ReservationConflictError,
+  assertValidReservationStatusTransition,
   CorePmsOperationsRepository,
   resolveStatutoryTaxRatesTx,
   resolveOutputKdvGlAccount,
@@ -9560,7 +9562,9 @@ export class EdgeHttpRpcGateway {
         }
 
         if (!proposal && isPgUuid) {
-          const pgApproveRes = await this.poolDriver.withTenantTransaction(workflowTenantId, async (client) => {
+          let pgApproveRes;
+          try {
+            pgApproveRes = await this.poolDriver.withTenantTransaction(workflowTenantId, async (client) => {
             const rowRes = await client.query<{
               approval_id: string;
               tenant_id: string;
@@ -9644,30 +9648,75 @@ export class EdgeHttpRpcGateway {
                 params.push(depVal.slice(0, 10));
                 setClauses.push(`departure_date = $${params.length}::date`);
               }
-              const statusVal = proposed['reservation_status'] ?? proposed['reservationStatus'];
-              if (typeof statusVal === 'string' && statusVal.trim()) {
-                params.push(statusVal.trim().toUpperCase());
-                setClauses.push(`reservation_status = $${params.length}`);
-              }
               const unitVal = proposed['assigned_unit_id'] ?? proposed['assignedUnitId'];
               if (typeof unitVal === 'string' && /^[0-9a-f-]{36}$/i.test(unitVal)) {
                 params.push(unitVal);
                 setClauses.push(`assigned_unit_id = $${params.length}::uuid`);
               }
-              if (setClauses.length === 0) {
+              const statusVal = proposed['reservation_status'] ?? proposed['reservationStatus'];
+              const hasStatusTransition = typeof statusVal === 'string' && statusVal.trim().length > 0;
+              if (setClauses.length === 0 && !hasStatusTransition) {
                 return { kind: 'UNSUPPORTED_TARGET' as const, targetType, actionCode: reqRow.action_code };
               }
-              const upd = await client.query<{ reservation_id: string }>(
-                `UPDATE public.reservation_master
-                    SET ${setClauses.join(', ')}
-                  WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
-                  RETURNING reservation_id::text`,
-                params,
-              );
-              if (upd.rowCount === 0) {
-                return { kind: 'TARGET_NOT_FOUND' as const, targetType, targetId };
+              if (setClauses.length > 0) {
+                const upd = await client.query<{ reservation_id: string }>(
+                  `UPDATE public.reservation_master
+                      SET ${setClauses.join(', ')}
+                    WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
+                    RETURNING reservation_id::text`,
+                  params,
+                );
+                if (upd.rowCount === 0) {
+                  return { kind: 'TARGET_NOT_FOUND' as const, targetType, targetId };
+                }
               }
-              executionSummary = { targetType, targetId, updatedColumns: setClauses.length };
+              if (hasStatusTransition) {
+                // P0-17: Route Maker-Checker reservation_status mutations through ReservationLifecycleRepository
+                // so finite-state transition matrix, HK turnover, key revocation, and KBS 1774 are enforced atomically.
+                const nextResStatus = statusVal.trim().toUpperCase();
+                if (
+                  nextResStatus !== 'CHECKED_IN' &&
+                  nextResStatus !== 'CHECKED_OUT' &&
+                  nextResStatus !== 'CANCELLED' &&
+                  nextResStatus !== 'NO_SHOW' &&
+                  nextResStatus !== 'CONFIRMED'
+                ) {
+                  throw new ReservationConflictError(
+                    'INVALID_RESERVATION_STATUS_TRANSITION',
+                    `INVALID_RESERVATION_STATUS_TRANSITION: Unsupported reservation_status '${nextResStatus}'.`,
+                  );
+                }
+                const lifecycleRepo = new ReservationLifecycleRepository(this.poolDriver);
+                await lifecycleRepo.transitionReservationStatusTx(
+                  client,
+                  workflowTenantId,
+                  targetId,
+                  nextResStatus,
+                  {
+                    actorUserId: checkerUserId ?? undefined,
+                    cancellationReason:
+                      typeof proposed['cancellation_reason'] === 'string'
+                        ? proposed['cancellation_reason']
+                        : typeof proposed['cancellationReason'] === 'string'
+                          ? proposed['cancellationReason']
+                          : undefined,
+                    cancellationPenaltyTry:
+                      proposed['cancellation_penalty_try'] !== undefined
+                        ? Number(proposed['cancellation_penalty_try'])
+                        : proposed['cancellationPenaltyTry'] !== undefined
+                          ? Number(proposed['cancellationPenaltyTry'])
+                          : undefined,
+                    overrideDirtyCheckIn: Boolean(proposed['overrideDirtyCheckIn']),
+                    allowOpenBalance: Boolean(proposed['allowOpenBalance']),
+                  },
+                );
+              }
+              executionSummary = {
+                targetType,
+                targetId,
+                updatedColumns: setClauses.length + (hasStatusTransition ? 1 : 0),
+                ...(hasStatusTransition ? { reservationStatus: statusVal.trim().toUpperCase() } : {}),
+              };
             } else if (targetType === 'FOLIO_WINDOW') {
               const rawRebate =
                 proposed['rebateTry'] ??
@@ -10006,17 +10055,54 @@ export class EdgeHttpRpcGateway {
               if (typeof statusVal !== 'string' || !statusVal.trim()) {
                 return { kind: 'UNSUPPORTED_TARGET' as const, targetType, actionCode: reqRow.action_code };
               }
-              const upd = await client.query<{ ts_contract_id: string }>(
-                `UPDATE public.timeshare_deed_contract
-                    SET contract_status = $3
+              const nextContractStatus = statusVal.trim().toUpperCase();
+              // P0-17: Enforce TKHK 6502 Art. 50 Cayma & cooling-off domain guards on Maker-Checker contract_status updates
+              const curContractRes = await client.query<{
+                ts_contract_id: string;
+                contract_status: string;
+                cooling_off_ends_at: string | null;
+                within_cooling_off: boolean;
+              }>(
+                `SELECT ts_contract_id::text,
+                        contract_status,
+                        cooling_off_ends_at::text,
+                        (cooling_off_ends_at IS NULL OR cooling_off_ends_at > NOW()) AS within_cooling_off
+                   FROM public.timeshare_deed_contract
                   WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
-                  RETURNING ts_contract_id::text`,
-                [workflowTenantId, targetId, statusVal.trim().toUpperCase()],
+                  FOR UPDATE`,
+                [workflowTenantId, targetId],
               );
-              if (upd.rowCount === 0) {
+              const curContract = curContractRes.rows[0];
+              if (!curContract) {
                 return { kind: 'TARGET_NOT_FOUND' as const, targetType, targetId };
               }
-              executionSummary = { targetType, targetId, contractStatus: statusVal.trim().toUpperCase() };
+              if (curContract.contract_status === 'CAYMA_RESCINDED') {
+                throw new TimeshareConflictError(
+                  'CONTRACT_ALREADY_RESCINDED',
+                  `Contract ${targetId} is CAYMA_RESCINDED and cannot transition to ${nextContractStatus}.`,
+                  409,
+                );
+              }
+              const postCoolingOffStatuses = new Set([
+                'ACTIVE_DEEDED',
+                'DEPOSITED_RCI',
+                'RENTAL_POOL',
+                'RESOLD_TRANSFERRED',
+              ]);
+              if (postCoolingOffStatuses.has(nextContractStatus) && curContract.within_cooling_off) {
+                throw new TimeshareConflictError(
+                  'TKHK6502_COOLING_OFF_ACTIVE',
+                  `TKHK 6502 Art. 50: Contract ${targetId} is within cooling-off (cooling_off_ends_at=${curContract.cooling_off_ends_at ?? 'UNSET'}) and cannot transition to ${nextContractStatus}.`,
+                  409,
+                );
+              }
+              await client.query(
+                `UPDATE public.timeshare_deed_contract
+                    SET contract_status = $3
+                  WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid`,
+                [workflowTenantId, targetId, nextContractStatus],
+              );
+              executionSummary = { targetType, targetId, contractStatus: nextContractStatus };
             } else {
               return { kind: 'UNSUPPORTED_TARGET' as const, targetType, actionCode: reqRow.action_code };
             }
@@ -10051,7 +10137,22 @@ export class EdgeHttpRpcGateway {
               actionCode: reqRow.action_code,
               executionSummary,
             };
-          });
+            });
+          } catch (mcErr) {
+            if (mcErr instanceof ReservationConflictError || mcErr instanceof TimeshareConflictError) {
+              return {
+                status: mcErr.statusCode,
+                headers: { 'content-type': 'application/json' },
+                body: {
+                  ok: false,
+                  error: mcErr.code,
+                  status: mcErr.statusCode,
+                  message: mcErr.message,
+                },
+              };
+            }
+            throw mcErr;
+          }
           if (pgApproveRes.kind === 'NOT_FOUND') {
             return {
               status: 404,
@@ -10453,6 +10554,23 @@ export class EdgeHttpRpcGateway {
           };
         }
 
+        // P0-17: Enforce reservation finite-state transition guard before express-checkin
+        if (resolvedPgRes) {
+          try {
+            assertValidReservationStatusTransition(resolvedPgRes.reservation_status, 'CHECKED_IN');
+          } catch (err) {
+            const safe = toClientSafeError(err, 'INVALID_RESERVATION_STATUS_TRANSITION');
+            return {
+              status: 409,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                error: 'INVALID_RESERVATION_STATUS_TRANSITION',
+                message: safe.message,
+              },
+            };
+          }
+        }
+
         // Check-in state transition guard
         try {
           assertValidTransition('physical_unit_occupancy', unitFromState, 'OCCUPIED', {
@@ -10486,124 +10604,128 @@ export class EdgeHttpRpcGateway {
         });
 
         // Step 3: Persist CHECKED_IN, OCCUPIED, and KBS outbox durably to PostgreSQL
+        // P0-17: When a PostgreSQL reservation exists, route through ReservationLifecycleRepository.transitionReservationStatusTx
+        // (with WHERE reservation_status IN ('CONFIRMED','ASSIGNED','RESERVED','GUARANTEED','OPTION') guard) so cancelled /
+        // checked-out / no-show stays can NEVER be checked in and all companion KBS + HK + W1 invariants hold atomically.
         const kbsTargetSystem = jurisdiction === 'EGM_POLIS' ? 'KBS_EGM' : 'KBS_JANDARMA';
         const kbsIdempotencyKey = `KBS-GIRIS-${resolvedPgRes?.reservation_id ?? reservationId}`;
-        await this.poolDriver.withTenantTransaction(pgTenantUuid, async (client) => {
-          if (resolvedPgUnit) {
-            await client.query(
-              `UPDATE public.physical_unit
-               SET fo_occupancy_status = 'OCCUPIED'
-               WHERE tenant_id = $1::uuid AND unit_id = $2::uuid`,
-              [pgTenantUuid, resolvedPgUnit.unit_id],
-            );
-          }
-          if (resolvedPgRes) {
-            await client.query(
-              `UPDATE public.reservation_master
-               SET reservation_status = 'CHECKED_IN',
-                   assigned_unit_id = COALESCE(assigned_unit_id, $3::uuid)
-               WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid`,
-              [pgTenantUuid, resolvedPgRes.reservation_id, resolvedPgUnit?.unit_id ?? null],
-            );
-          }
-          const vknRes = await client.query<{ vkn_id: string }>(
-            `SELECT vkn_id FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
-            [pgTenantUuid],
-          );
-          const sellerVknId = vknRes.rows[0]?.vkn_id ?? null;
-
-          // Ensure Folio Window W1 and primary reservation_stay_occupant exist atomically
-          if (resolvedPgRes) {
-            const existingW1 = await client.query<{ folio_window_id: string }>(
-              `SELECT folio_window_id::text
-                 FROM public.folio_window
-                WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid AND window_number = 1
-                LIMIT 1`,
-              [pgTenantUuid, resolvedPgRes.reservation_id],
-            );
-            let w1Id = existingW1.rows[0]?.folio_window_id ?? null;
-            if (!w1Id && sellerVknId) {
-              w1Id = crypto.randomUUID();
-              await client.query(
-                `INSERT INTO public.folio_window (
-                   folio_window_id, tenant_id, reservation_id, window_number, window_purpose,
-                   seller_vkn_id, payer_profile_id, window_status
-                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, 1, 'ACCOMMODATION', $4::uuid, $5::uuid, 'OPEN')`,
-                [w1Id, pgTenantUuid, resolvedPgRes.reservation_id, sellerVknId, resolvedPgRes.primary_profile_id],
-              );
-            }
-
-            if (resolvedPgUnit && w1Id && resolvedPgRes.primary_profile_id) {
-              const existingOcc = await client.query<{ stay_id: string }>(
-                `SELECT stay_id::text
-                   FROM public.reservation_stay_occupant
-                  WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
-                    AND occupant_status NOT IN ('CHECKED_OUT', 'CANCELLED', 'VOIDED', 'NO_SHOW')
-                  LIMIT 1`,
-                [pgTenantUuid, resolvedPgRes.reservation_id],
-              );
-              if (existingOcc.rows.length === 0) {
-                const birthDateMs = guest.birthDate.getTime();
-                const arrDateMs = Date.parse(`${resolvedPgRes.arrival_date}T00:00:00Z`);
-                const completedMonths = Number.isFinite(birthDateMs) && Number.isFinite(arrDateMs) && arrDateMs >= birthDateMs
-                  ? Math.min(32767, Math.max(0, Math.floor((arrDateMs - birthDateMs) / (30.4375 * 86_400_000))))
-                  : 360;
-                await client.query(
-                  `INSERT INTO public.reservation_stay_occupant (
-                     stay_id, tenant_id, unit_id, arrival_date, departure_date,
-                     reservation_id, profile_id, sharer_arrival_date, sharer_departure_date,
-                     completed_months_at_ref, target_folio_window_id, kbs_arrival_status, occupant_status
-                   ) VALUES (
-                     gen_random_uuid(), $1::uuid, $2::uuid, $3::date, $4::date,
-                     $5::uuid, $6::uuid, $3::date, $4::date,
-                     $7::smallint, $8::uuid, 'QUEUED', 'IN_HOUSE'
-                   )`,
-                  [
-                    pgTenantUuid,
-                    resolvedPgUnit.unit_id,
-                    resolvedPgRes.arrival_date,
-                    resolvedPgRes.departure_date,
-                    resolvedPgRes.reservation_id,
-                    resolvedPgRes.primary_profile_id,
-                    completedMonths,
-                    w1Id,
-                  ],
+        try {
+          await this.poolDriver.withTenantTransaction(pgTenantUuid, async (client) => {
+            if (resolvedPgRes) {
+              if (resolvedPgUnit) {
+                const assignUpd = await client.query<{ reservation_id: string }>(
+                  `UPDATE public.reservation_master
+                      SET assigned_unit_id = COALESCE(assigned_unit_id, $3::uuid)
+                    WHERE tenant_id = $1::uuid
+                      AND reservation_id = $2::uuid
+                      AND reservation_status IN ('CONFIRMED', 'ASSIGNED', 'RESERVED', 'GUARANTEED', 'OPTION')
+                    RETURNING reservation_id::text`,
+                  [pgTenantUuid, resolvedPgRes.reservation_id, resolvedPgUnit.unit_id],
                 );
+                if (assignUpd.rowCount === 0) {
+                  throw new ReservationConflictError(
+                    'INVALID_RESERVATION_STATUS_TRANSITION',
+                    `INVALID_RESERVATION_STATUS_TRANSITION: Reservation ${resolvedPgRes.reservation_id} is not in a check-in eligible status.`,
+                  );
+                }
               }
+              const lifecycleRepo = new ReservationLifecycleRepository(this.poolDriver);
+              const expressCitizenship =
+                guest.nationalityCode === 'TUR' ? 'TR' : guest.nationalityCode.slice(0, 2);
+              await lifecycleRepo.transitionReservationStatusTx(
+                client,
+                pgTenantUuid,
+                resolvedPgRes.reservation_id,
+                'CHECKED_IN',
+                {
+                  tcknOrPassport: guest.tcknOrPassport,
+                  citizenshipCountry: expressCitizenship,
+                  birthDate: rawBirthDate.slice(0, 10),
+                  gender: typeof guestRaw.gender === 'string' ? guestRaw.gender : undefined,
+                  fatherName: guest.fatherName,
+                  motherName: guest.motherName,
+                  kbsJurisdiction: jurisdiction,
+                  overrideDirtyCheckIn: Boolean(body.overrideDirtyCheckIn),
+                },
+              );
+              return;
             }
-          }
 
-          await client.query(
-            `INSERT INTO public.integration_transactional_outbox (
-               outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
-               payload_jsonb, delivery_status
-             ) VALUES (
-               gen_random_uuid(), $1::uuid, $2::uuid, $3, $4, $5::jsonb, 'PENDING'
-             )
-             ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
-            [
-              pgTenantUuid,
-              sellerVknId,
-              kbsTargetSystem,
-              kbsIdempotencyKey,
-              JSON.stringify({
-                eventType: 'KBS_GIRIS',
-                reservationId: resolvedPgRes?.reservation_id ?? reservationId,
-                unitId: resolvedPgUnit?.unit_id ?? unitId,
-                roomNumber: resolvedPgUnit?.unit_number ?? unitId,
-                facilityCode,
-                jurisdiction,
-                guestFirstName: guest.firstName,
-                guestLastName: guest.lastName,
-                tcknOrPassport: guest.tcknOrPassport,
-                nationalityCode: guest.nationalityCode,
-                birthDateIso: guest.birthDate.toISOString(),
-                businessDate: arrivalDate,
-                xmlPayload: kbsRes.xmlPayload,
-              }),
-            ],
-          );
-        });
+            if (resolvedPgUnit) {
+              await client.query(
+                `UPDATE public.physical_unit
+                 SET fo_occupancy_status = 'OCCUPIED'
+                 WHERE tenant_id = $1::uuid AND unit_id = $2::uuid`,
+                [pgTenantUuid, resolvedPgUnit.unit_id],
+              );
+            }
+            const vknRes = await client.query<{ vkn_id: string }>(
+              `SELECT vkn_id FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
+              [pgTenantUuid],
+            );
+            const sellerVknId = vknRes.rows[0]?.vkn_id ?? null;
+
+            await client.query(
+              `INSERT INTO public.integration_transactional_outbox (
+                 outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
+                 payload_jsonb, delivery_status
+               ) VALUES (
+                 gen_random_uuid(), $1::uuid, $2::uuid, $3, $4, $5::jsonb, 'PENDING'
+               )
+               ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+              [
+                pgTenantUuid,
+                sellerVknId,
+                kbsTargetSystem,
+                kbsIdempotencyKey,
+                JSON.stringify({
+                  eventType: 'KBS_GIRIS',
+                  reservationId,
+                  unitId: resolvedPgUnit?.unit_id ?? unitId,
+                  roomNumber: resolvedPgUnit?.unit_number ?? unitId,
+                  facilityCode,
+                  jurisdiction,
+                  guestFirstName: guest.firstName,
+                  guestLastName: guest.lastName,
+                  tcknOrPassport: guest.tcknOrPassport,
+                  nationalityCode: guest.nationalityCode,
+                  birthDateIso: guest.birthDate.toISOString(),
+                  businessDate: arrivalDate,
+                  xmlPayload: kbsRes.xmlPayload,
+                }),
+              ],
+            );
+          });
+        } catch (err) {
+          if (err instanceof ReservationConflictError) {
+            const safe = toClientSafeError(err, err.code);
+            return {
+              status: err.statusCode,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                error: err.code,
+                message: safe.message,
+              },
+            };
+          }
+          const safe = toClientSafeError(err, 'CHECKIN_GUARD_VIOLATION');
+          const errMsg = safe.message;
+          if (
+            errMsg.includes('ROOM_NOT_INSPECTED_FOR_CHECKIN') ||
+            errMsg.includes('UNIT_OUT_OF_ORDER') ||
+            errMsg.includes('KBS_1774_')
+          ) {
+            return {
+              status: 422,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                error: 'CHECKIN_GUARD_VIOLATION',
+                message: errMsg,
+              },
+            };
+          }
+          throw err;
+        }
 
         this.publishTenantSseEvent(workflowTenantId, 'god-view-telemetry', 'EXPRESS_CHECKIN_COMPLETED', {
           reservationId,

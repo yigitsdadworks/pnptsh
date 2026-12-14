@@ -376,6 +376,16 @@ export class PgOtaWebhookIdempotencyRepository implements OtaWebhookIdempotencyS
   }
 }
 
+function requireExplicitOtaVersionNumber(payload: InboundOtaReservationWebhookPayload): number {
+  const version = payload.versionNumber;
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
+    throw new Error(
+      `OTA_VERSION_NUMBER_REQUIRED: Explicit positive integer versionNumber is required for ${payload.channelCode} reservation ${payload.channelReservationId} (action=${payload.action}).`,
+    );
+  }
+  return version;
+}
+
 export function processInboundOtaReservationWebhook(
   payload: InboundOtaReservationWebhookPayload,
   queueManager?: InFlightHoldQueueManager,
@@ -384,7 +394,7 @@ export function processInboundOtaReservationWebhook(
     readonly priorResult?: ProcessedReservationResult | undefined;
   },
 ): ProcessedReservationResult {
-  const version = payload.versionNumber ?? 1;
+  const version = requireExplicitOtaVersionNumber(payload);
   const idempotencyKey = `${payload.channelCode}_${payload.channelReservationId}_${version}`;
 
   if (options?.priorResult) {
@@ -452,7 +462,7 @@ export async function processInboundOtaReservationWebhookAsync(
   queueManager?: InFlightHoldQueueManager,
   propertyUtcOffsetHours = 3,
 ): Promise<ProcessedReservationResult> {
-  const version = payload.versionNumber ?? 1;
+  const version = requireExplicitOtaVersionNumber(payload);
   const idempotencyKey = `${payload.channelCode}_${payload.channelReservationId}_${version}`;
   const { result } = await idempotencyStore.claimOrGetReplay(idempotencyKey, payload, () =>
     processInboundOtaReservationWebhook(payload, queueManager, propertyUtcOffsetHours),

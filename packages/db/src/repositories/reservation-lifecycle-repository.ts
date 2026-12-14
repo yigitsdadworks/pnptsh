@@ -28,17 +28,51 @@ import {
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+export type ReservationConflictCode =
+  | 'CATEGORY_INVENTORY_EXHAUSTED'
+  | 'DUPLICATE_PNR_CONFLICT'
+  | 'UNIT_OVERLAP_CONFLICT'
+  | 'INVALID_RESERVATION_STATUS_TRANSITION';
+
 export class ReservationConflictError extends Error {
   public readonly statusCode = 409;
-  public readonly code: 'CATEGORY_INVENTORY_EXHAUSTED' | 'DUPLICATE_PNR_CONFLICT' | 'UNIT_OVERLAP_CONFLICT';
+  public readonly code: ReservationConflictCode;
 
   public constructor(
-    code: 'CATEGORY_INVENTORY_EXHAUSTED' | 'DUPLICATE_PNR_CONFLICT' | 'UNIT_OVERLAP_CONFLICT',
+    code: ReservationConflictCode,
     message: string,
   ) {
     super(message);
     this.name = 'ReservationConflictError';
     this.code = code;
+  }
+}
+
+export const ALLOWED_RESERVATION_STATUS_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
+  OPTION: ['CONFIRMED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
+  RESERVED: ['CONFIRMED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
+  GUARANTEED: ['CONFIRMED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
+  ASSIGNED: ['CONFIRMED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
+  CONFIRMED: ['CONFIRMED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
+  CHECKED_IN: ['CHECKED_OUT', 'CANCELLED'],
+  IN_HOUSE: ['CHECKED_OUT', 'CANCELLED'],
+  CHECKED_OUT: [],
+  CANCELLED: ['CONFIRMED'],
+  NO_SHOW: ['CONFIRMED', 'CANCELLED'],
+};
+
+export function assertValidReservationStatusTransition(
+  currentStatus: string,
+  nextStatus: string,
+): void {
+  const from = String(currentStatus ?? '').trim().toUpperCase();
+  const to = String(nextStatus ?? '').trim().toUpperCase();
+  const allowed = ALLOWED_RESERVATION_STATUS_TRANSITIONS[from];
+  if (!allowed || !allowed.includes(to)) {
+    throw new ReservationConflictError(
+      'INVALID_RESERVATION_STATUS_TRANSITION',
+      `INVALID_RESERVATION_STATUS_TRANSITION: Transition from ${from || 'UNKNOWN'} to ${to || 'UNKNOWN'} is forbidden.`,
+    );
   }
 }
 
@@ -1111,7 +1145,7 @@ export class ReservationLifecycleRepository {
     });
   }
 
-  private async createReservationTx(
+  public async createReservationTx(
     client: DatabaseQueryClient,
     tenantUuid: string,
     rawTenantId: string,
@@ -1968,10 +2002,12 @@ export class ReservationLifecycleRepository {
 
       let adjustmentMoney = Money.zero('TRY');
       let remainingNewTotalDec: Decimal | null = null;
+      let chargeViaExplicitFolioFee = false;
       if (opts?.upgradeFeeTry !== undefined && opts.upgradeFeeTry !== null && String(opts.upgradeFeeTry).trim() !== '') {
         const explicitDec = toDecimal(opts.upgradeFeeTry);
         if (explicitDec.gt(0)) {
           adjustmentMoney = Money.from(explicitDec, 'TRY');
+          chargeViaExplicitFolioFee = true;
         }
       } else if (opts?.recalculateRate && (targetUnit.category_id !== cur.booked_category_id || datesChanged)) {
         const remainingNewTotal = await computeGridTotalForRangeTx(
@@ -2003,19 +2039,26 @@ export class ReservationLifecycleRepository {
         }
       }
 
-      const nextAgreedTotalMoney = Money.from(
-        Decimal.max(new Decimal(0), curAgreedMoney.amount.plus(adjustmentMoney.amount)),
-        'TRY',
-      );
-      const newNightlyRateMoney = remainingNewTotalDec !== null
-        ? Money.from(Decimal.max(new Decimal(0), remainingNewTotalDec.dividedBy(remainingNights)), 'TRY')
+      // P0-18: Never double-charge room move upgrades.
+      // - Explicit one-time upgradeFeeTry -> posted once as ROOM_MOVE_UPGRADE on Window 1; agreed_total_try stays unchanged for future Night Audits.
+      // - Rate recalculation (recalculateRate) -> updates agreed_total_try & future segment nightly_rate_try; no separate immediate ROOM_MOVE_UPGRADE folio debit.
+      const nextAgreedTotalMoney = chargeViaExplicitFolioFee
+        ? curAgreedMoney
         : Money.from(
-            Decimal.max(
-              new Decimal(0),
-              baseNightlyRateMoney.amount.plus(adjustmentMoney.amount.dividedBy(remainingNights)),
-            ),
+            Decimal.max(new Decimal(0), curAgreedMoney.amount.plus(adjustmentMoney.amount)),
             'TRY',
           );
+      const newNightlyRateMoney = chargeViaExplicitFolioFee
+        ? baseNightlyRateMoney
+        : remainingNewTotalDec !== null
+          ? Money.from(Decimal.max(new Decimal(0), remainingNewTotalDec.dividedBy(remainingNights)), 'TRY')
+          : Money.from(
+              Decimal.max(
+                new Decimal(0),
+                baseNightlyRateMoney.amount.plus(adjustmentMoney.amount.dividedBy(remainingNights)),
+              ),
+              'TRY',
+            );
 
       // Update reservation_master (DB GiST + Lock-Off trigger enforce non-overlap atomically)
       await client.query(
@@ -2137,8 +2180,8 @@ export class ReservationLifecycleRepository {
         ],
       );
 
-      // Post upgrade / rate adjustment to W1 folio if positive
-      if (adjustmentMoney.toKurus() > 0n) {
+      // Post explicit one-time upgrade fee to W1 folio ONLY when charging via explicit fee (never double-charged with agreed_total_try)
+      if (chargeViaExplicitFolioFee && adjustmentMoney.toKurus() > 0n) {
         const w1 = await ensureReservationWindow1Tx(client, tenantUuid, reservationId, cur.primary_profile_id);
         await postBalancedFolioChargeTx(client, tenantUuid, {
           folioWindowId: w1.folioWindowId,
@@ -2231,7 +2274,7 @@ export class ReservationLifecycleRepository {
     );
   }
 
-  private async transitionReservationStatusTx(
+  public async transitionReservationStatusTx(
     client: DatabaseQueryClient,
     tenantUuid: string,
     reservationId: string,
@@ -2288,6 +2331,12 @@ export class ReservationLifecycleRepository {
       );
       const cur = curRes.rows[0];
       if (!cur) throw new Error(`RESERVATION_NOT_FOUND: ${reservationId}`);
+
+      // P0-18: Enforce explicit finite-state transition matrix
+      assertValidReservationStatusTransition(cur.reservation_status, nextStatus);
+      const wasInHouse = cur.reservation_status === 'CHECKED_IN' || cur.reservation_status === 'IN_HOUSE';
+      const isDepartingInHouse = wasInHouse && (nextStatus === 'CHECKED_OUT' || nextStatus === 'CANCELLED');
+
       const curDecryptedId = await decryptProfileIdentityFieldTx(this.driver, client, {
         profileId: cur.primary_profile_id,
         tenantId: tenantUuid,
@@ -2470,7 +2519,8 @@ export class ReservationLifecycleRepository {
           ],
         );
 
-        // 4. Enqueue canonical KbsNotificationPayloadSchema row in public.integration_transactional_outbox
+        // 4. Enqueue canonical KbsNotificationPayloadSchema rows in public.integration_transactional_outbox
+        //    for PRIMARY + ALL companion occupants in public.reservation_stay_occupant (Law 1774 KBS)
         const kbsTarget = inferredJurisdiction === 'JANDARMA' ? 'KBS_JANDARMA' : 'KBS_EGM';
         await client.query(
           `INSERT INTO public.integration_transactional_outbox (
@@ -2504,6 +2554,144 @@ export class ReservationLifecycleRepository {
             }),
           ],
         );
+
+        // Emit KBS_GIRIS for all non-primary companion/sharer occupants in reservation_stay_occupant
+        const companionRowsRes = await client.query<{
+          stay_id: string;
+          profile_id: string;
+          first_name: string;
+          last_name: string;
+          citizenship_country: string;
+          tckn_encrypted: string | null;
+          passport_encrypted: string | null;
+          birth_date: string | null;
+          gender: string | null;
+          father_name: string | null;
+          mother_name: string | null;
+        }>(
+          `SELECT o.stay_id::text,
+                  o.profile_id::text,
+                  p.first_name,
+                  p.last_name,
+                  TRIM(p.citizenship_country) AS citizenship_country,
+                  p.tckn_encrypted,
+                  p.passport_encrypted,
+                  TO_CHAR(p.birth_date, 'YYYY-MM-DD') AS birth_date,
+                  p.gender,
+                  p.father_name,
+                  p.mother_name
+             FROM public.reservation_stay_occupant o
+             INNER JOIN public.golden_profile p ON p.profile_id = o.profile_id
+            WHERE o.tenant_id = $1::uuid
+              AND o.reservation_id = $2::uuid
+              AND o.profile_id <> $3::uuid
+              AND o.occupant_status NOT IN ('CHECKED_OUT', 'CANCELLED', 'VOIDED', 'NO_SHOW')`,
+          [tenantUuid, reservationId, cur.primary_profile_id],
+        );
+
+        if (companionRowsRes.rows.length > 0) {
+          await client.query(
+            `UPDATE public.reservation_stay_occupant
+                SET unit_id = $3::uuid,
+                    occupant_status = 'IN_HOUSE',
+                    kbs_arrival_status = 'QUEUED'
+              WHERE tenant_id = $1::uuid
+                AND reservation_id = $2::uuid
+                AND profile_id <> $4::uuid
+                AND occupant_status NOT IN ('CHECKED_OUT', 'CANCELLED', 'VOIDED', 'NO_SHOW')`,
+            [tenantUuid, reservationId, cur.assigned_unit_id, cur.primary_profile_id],
+          );
+
+          for (const comp of companionRowsRes.rows) {
+            const compId = (
+              (await decryptProfileIdentityFieldTx(this.driver, client, {
+                profileId: comp.profile_id,
+                tenantId: tenantUuid,
+                tcknEncrypted: comp.tckn_encrypted,
+                passportEncrypted: comp.passport_encrypted,
+              })) ?? ''
+            ).trim();
+            const compCountry = (comp.citizenship_country || '').trim();
+            const compNatIso3 = normalizeIsoCountryToIso3(compCountry);
+            const compGender = normalizeKbsGender(comp.gender);
+            const compBirthDate = comp.birth_date;
+            const compDocType =
+              compNatIso3 === 'TUR' && /^[1-9]\d{10}$/.test(compId)
+                ? 'TC_KIMLIK_KARTI'
+                : 'YABANCI_PASAPORT';
+            const compMissing: string[] = [];
+            if (!comp.first_name?.trim()) compMissing.push('first_name');
+            if (!comp.last_name?.trim()) compMissing.push('last_name');
+            if (!compNatIso3) compMissing.push('citizenship_country');
+            if (!compId) compMissing.push('tckn_or_passport');
+            if (!compBirthDate) compMissing.push('birth_date');
+            if (!compGender) compMissing.push('gender');
+            if (compMissing.length > 0) {
+              throw new KbsIncompleteIdentityError([
+                `KBS_1774_COMPANION_REQUIRED_FIELDS_MISSING(${comp.profile_id}): ${compMissing.join(', ')}`,
+              ]);
+            }
+            const compKbsCheck = KbsNotificationPayloadSchema.safeParse({
+              eventType: 'GIRIS',
+              identityNumber: compId,
+              documentType: compDocType,
+              firstName: comp.first_name.trim(),
+              lastName: comp.last_name.trim(),
+              birthDate: compBirthDate,
+              nationalityIso3: compNatIso3,
+              gender: compGender,
+              roomNumber: unit.unit_number,
+              eventTimestampIso: new Date().toISOString(),
+              facilityCode: effectiveFacilityCode,
+              jurisdiction: inferredJurisdiction,
+              reservationId,
+              pnrCode: cur.pnr_code,
+              ...(comp.father_name?.trim() ? { fatherName: comp.father_name.trim() } : {}),
+              ...(comp.mother_name?.trim() ? { motherName: comp.mother_name.trim() } : {}),
+              arrivalDate: cur.arrival_date,
+              departureDate: cur.departure_date,
+              businessDate,
+            });
+            if (!compKbsCheck.success) {
+              throw new KbsIncompleteIdentityError([
+                `KBS_1774_COMPANION_REQUIRED_FIELDS_MISSING(${comp.profile_id})`,
+                ...compKbsCheck.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
+              ]);
+            }
+            await client.query(
+              `INSERT INTO public.integration_transactional_outbox (
+                 outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
+                 payload_jsonb, delivery_status
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb, 'PENDING'
+               )
+               ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+              [
+                crypto.randomUUID(),
+                tenantUuid,
+                sellerVknId,
+                kbsTarget,
+                `KBS-GIRIS-${reservationId}-${comp.profile_id}`,
+                JSON.stringify({
+                  ...compKbsCheck.data,
+                  unitId: cur.assigned_unit_id,
+                  unitNumber: unit.unit_number,
+                  occupant: {
+                    profileId: comp.profile_id,
+                    firstName: comp.first_name,
+                    lastName: comp.last_name,
+                    citizenshipCountry: compCountry,
+                    tcknOrPassport: compId,
+                    birthDate: compBirthDate,
+                    gender: compGender,
+                    fatherName: comp.father_name ?? null,
+                    motherName: comp.mother_name ?? null,
+                  },
+                }),
+              ],
+            );
+          }
+        }
 
         // 5. Audit dirty override if used
         if (unit.hk_condition_status !== 'INSPECTED' && opts?.overrideDirtyCheckIn) {
@@ -2719,7 +2907,10 @@ export class ReservationLifecycleRepository {
 
       if (nextStatus === 'CANCELLED' || nextStatus === 'NO_SHOW') {
         const reason = opts?.cancellationReason?.trim() || null;
-        const penalty = Number.isFinite(Number(opts?.cancellationPenaltyTry)) ? Number(opts?.cancellationPenaltyTry).toFixed(2) : '0.00';
+        const penaltyDec = Number.isFinite(Number(opts?.cancellationPenaltyTry))
+          ? Decimal.max(new Decimal(0), toDecimal(opts!.cancellationPenaltyTry!).toDecimalPlaces(2, Decimal.ROUND_HALF_UP))
+          : new Decimal(0);
+        const penalty = penaltyDec.toFixed(2);
         await client.query(
           `UPDATE public.reservation_master
            SET reservation_status = $3,
@@ -2729,6 +2920,20 @@ export class ReservationLifecycleRepository {
            WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid`,
           [tenantUuid, reservationId, nextStatus, reason, penalty],
         );
+        // P0-18: Post cancellation/no-show penalty atomically into Window 1 inside the same TX
+        if (penaltyDec.gt(0)) {
+          const w1 = await ensureReservationWindow1Tx(client, tenantUuid, reservationId, cur.primary_profile_id);
+          await postBalancedFolioChargeTx(client, tenantUuid, {
+            folioWindowId: w1.folioWindowId,
+            sellerVknId: w1.sellerVknId,
+            unitId: cur.assigned_unit_id,
+            businessDate,
+            trxCode: nextStatus === 'NO_SHOW' ? 'NO_SHOW_PENALTY' : 'CANCELLATION_PENALTY',
+            grossAmountTry: penalty,
+            applyAccommodationTax: false,
+            referenceNo: cur.pnr_code,
+          });
+        }
       } else if (nextStatus === 'CONFIRMED') {
         // Reinstatement from CANCELLED / NO_SHOW (DB GiST + Lock-Off trigger verify availability)
         await client.query(
@@ -2755,7 +2960,8 @@ export class ReservationLifecycleRepository {
              WHERE tenant_id = $1::uuid AND unit_id = $2::uuid`,
             [tenantUuid, cur.assigned_unit_id],
           );
-        } else if (nextStatus === 'CHECKED_OUT') {
+        } else if (isDepartingInHouse) {
+          // P0-18: ANY departure from CHECKED_IN/IN_HOUSE (CHECKED_OUT or CANCELLED) MUST mark room VACANT + DIRTY
           await client.query(
             `UPDATE public.physical_unit
              SET fo_occupancy_status = 'VACANT', hk_condition_status = 'DIRTY'
@@ -2768,7 +2974,7 @@ export class ReservationLifecycleRepository {
             cur.assigned_unit_id,
             businessDate,
             'DEPARTURE_CLEAN',
-            `Departure clean after checkout of ${cur.pnr_code}`,
+            `Departure clean after ${nextStatus.toLowerCase()} of in-house stay ${cur.pnr_code}`,
           );
         } else if (nextStatus === 'CANCELLED' || nextStatus === 'NO_SHOW') {
           await client.query(
@@ -2785,15 +2991,43 @@ export class ReservationLifecycleRepository {
         }
       }
 
-      if (nextStatus === 'CHECKED_OUT') {
-        // Mark stay occupants CHECKED_OUT, revoke all active credential_media_pass keys, enqueue KBS_CIKIS
+      if (isDepartingInHouse) {
+        // P0-18: Fetch all active occupants BEFORE updating status so KBS_CIKIS is emitted for ALL occupants
+        const departingCompanionsRes = await client.query<{
+          profile_id: string;
+          first_name: string;
+          last_name: string;
+          citizenship_country: string;
+          tckn_encrypted: string | null;
+          passport_encrypted: string | null;
+          birth_date: string | null;
+          gender: string | null;
+        }>(
+          `SELECT o.profile_id::text,
+                  p.first_name,
+                  p.last_name,
+                  TRIM(p.citizenship_country) AS citizenship_country,
+                  p.tckn_encrypted,
+                  p.passport_encrypted,
+                  TO_CHAR(p.birth_date, 'YYYY-MM-DD') AS birth_date,
+                  p.gender
+             FROM public.reservation_stay_occupant o
+             INNER JOIN public.golden_profile p ON p.profile_id = o.profile_id
+            WHERE o.tenant_id = $1::uuid
+              AND o.reservation_id = $2::uuid
+              AND o.profile_id <> $3::uuid
+              AND o.occupant_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW', 'CHECKED_OUT')`,
+          [tenantUuid, reservationId, cur.primary_profile_id],
+        );
+
+        // Mark stay occupants CHECKED_OUT / CANCELLED, revoke all active credential_media_pass keys, enqueue KBS_CIKIS
         await client.query(
           `UPDATE public.reservation_stay_occupant
-           SET occupant_status = 'CHECKED_OUT',
+           SET occupant_status = $3,
                kbs_departure_status = 'QUEUED'
            WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
              AND occupant_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW')`,
-          [tenantUuid, reservationId],
+          [tenantUuid, reservationId, nextStatus === 'CHECKED_OUT' ? 'CHECKED_OUT' : 'CANCELLED'],
         );
 
         await client.query(
@@ -2889,6 +3123,72 @@ export class ReservationLifecycleRepository {
             }),
           ],
         );
+
+        // Emit KBS_CIKIS for every non-primary companion/sharer occupant
+        for (const comp of departingCompanionsRes.rows) {
+          const compId = (
+            (await decryptProfileIdentityFieldTx(this.driver, client, {
+              profileId: comp.profile_id,
+              tenantId: tenantUuid,
+              tcknEncrypted: comp.tckn_encrypted,
+              passportEncrypted: comp.passport_encrypted,
+            })) ?? ''
+          ).trim();
+          const compCountry = (comp.citizenship_country || '').trim();
+          const compNatIso3 = normalizeIsoCountryToIso3(compCountry);
+          const compGender = normalizeKbsGender(comp.gender);
+          const compDocType =
+            compNatIso3 === 'TUR' && /^[1-9]\d{10}$/.test(compId)
+              ? 'TC_KIMLIK_KARTI'
+              : 'YABANCI_PASAPORT';
+          const compCikisCheck = KbsNotificationPayloadSchema.safeParse({
+            eventType: 'CIKIS',
+            identityNumber: compId,
+            documentType: compDocType,
+            firstName: comp.first_name.trim(),
+            lastName: comp.last_name.trim(),
+            birthDate: comp.birth_date ?? '',
+            nationalityIso3: compNatIso3 ?? '',
+            gender: compGender ?? '',
+            roomNumber: coUnit?.unit_number?.trim() || '',
+            eventTimestampIso: new Date().toISOString(),
+            facilityCode: coFacilityCode,
+            jurisdiction: coJurisdiction,
+            reservationId,
+            pnrCode: cur.pnr_code,
+            arrivalDate: cur.arrival_date,
+            departureDate: cur.departure_date,
+            businessDate,
+          });
+          if (!compCikisCheck.success) {
+            throw new KbsIncompleteIdentityError([
+              `KBS_1774_COMPANION_REQUIRED_FIELDS_MISSING(${comp.profile_id})`,
+              ...compCikisCheck.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
+            ]);
+          }
+          await client.query(
+            `INSERT INTO public.integration_transactional_outbox (
+               outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
+               payload_jsonb, delivery_status
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, 'KBS_CIKIS', $4, $5::jsonb, 'PENDING'
+             )
+             ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+            [
+              crypto.randomUUID(),
+              tenantUuid,
+              sellerVknId,
+              `KBS-CIKIS-${reservationId}-${comp.profile_id}`,
+              JSON.stringify({
+                ...compCikisCheck.data,
+                unitId: cur.assigned_unit_id,
+                unitNumber: compCikisCheck.data.roomNumber,
+                occupantProfileId: comp.profile_id,
+                checkedOutAt: compCikisCheck.data.eventTimestampIso,
+              }),
+            ],
+          );
+        }
       }
 
       const full = await client.query<

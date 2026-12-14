@@ -1062,65 +1062,6 @@ export class OtaChannelManagerRepository {
         });
       }
 
-      // Validate live category availability & pick a free unit if available
-      const availCheck = await this.driver.withTenantTransaction(tenantUuid, async (client) => {
-        const totalRes = await client.query<{ cnt: number }>(
-          `SELECT COUNT(*)::int AS cnt
-           FROM public.physical_unit
-           WHERE tenant_id = $1::uuid
-             AND category_id = $2::uuid
-             AND hk_condition_status <> 'OUT_OF_ORDER'
-             AND fo_occupancy_status NOT IN ('OUT_OF_ORDER', 'OOO')`,
-          [tenantUuid, mapping.category_id],
-        );
-        const bookedRes = await client.query<{ cnt: number }>(
-          `SELECT COUNT(*)::int AS cnt
-           FROM public.reservation_master
-           WHERE tenant_id = $1::uuid
-             AND booked_category_id = $2::uuid
-             AND reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
-             AND departure_date > $3::date
-             AND arrival_date < $4::date`,
-          [tenantUuid, mapping.category_id, checkInDate, checkOutDate],
-        );
-        const freeUnitRes = await client.query<{ unit_id: string }>(
-          `SELECT pu.unit_id::text
-           FROM public.physical_unit pu
-           WHERE pu.tenant_id = $1::uuid
-             AND pu.category_id = $2::uuid
-             AND pu.hk_condition_status <> 'OUT_OF_ORDER'
-             AND pu.fo_occupancy_status NOT IN ('OUT_OF_ORDER', 'OOO')
-             AND NOT EXISTS (
-               SELECT 1 FROM public.reservation_master rm
-               WHERE rm.tenant_id = pu.tenant_id
-                 AND rm.assigned_unit_id = pu.unit_id
-                 AND rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
-                 AND rm.departure_date > $3::date
-                 AND rm.arrival_date < $4::date
-             )
-           ORDER BY pu.unit_number ASC
-           LIMIT 1`,
-          [tenantUuid, mapping.category_id, checkInDate, checkOutDate],
-        );
-        return {
-          availableCount: (totalRes.rows[0]?.cnt ?? 0) - (bookedRes.rows[0]?.cnt ?? 0),
-          freeUnitId: freeUnitRes.rows[0]?.unit_id ?? null,
-        };
-      });
-
-      if (availCheck.availableCount <= 0) {
-        return recordAuditAndIdempotency({
-          ok: false,
-          statusCode: 409,
-          action,
-          channelCode,
-          externalReservationId,
-          idempotentReplay: false,
-          error: 'OTA_NO_AVAILABILITY',
-          message: `No sellable inventory in category ${mapping.category_code} for ${checkInDate}..${checkOutDate}.`,
-        });
-      }
-
       const rawGuestName = String(payload.guestName ?? '').trim();
       const nameParts = rawGuestName ? rawGuestName.split(/\s+/) : [];
       const firstName = (payload.guestFirstName?.trim() || nameParts[0] || 'OTA').slice(0, 80);
@@ -1147,29 +1088,189 @@ export class OtaChannelManagerRepository {
             ? 'TR'
             : rawOtaCountry.toUpperCase().slice(0, 2);
 
+      // P1-01: Single-TX category lock + per-night availability check (subtracting dated CMMS OOO blocks,
+      // unpicked group_block_master allocations, and unpicked b2b_allotment_daily_block allotments) + reservation creation.
       try {
-        const created = await lifecycleRepo.createReservation(tenantUuid, {
-          guest: {
-            firstName,
-            lastName,
-            citizenshipCountry: normalizedOtaCountry,
-            tcknOrPassport: payload.tcknOrPassport ?? null,
-            emailAddress: payload.guestEmail ?? null,
-            mobilePhoneE164: payload.guestPhone ?? null,
-          },
-          unitId: availCheck.freeUnitId,
-          categoryId: mapping.category_id,
-          ratePlanId: mapping.rate_plan_id,
-          channelSourceCode: channelCode,
-          arrivalDate: checkInDate,
-          departureDate: checkOutDate,
-          adultCount: Number(payload.adults ?? 2),
-          childAgesMonths: payload.childAgesMonths ?? [],
-          boardBasisCode: payload.boardBasis ?? 'BB',
-          ...(payload.agreedTotalTry !== undefined ? { agreedTotalTry: payload.agreedTotalTry } : {}),
-          paymentGuaranteeMethod: 'AGENCY_VOUCHER',
-          specialRequests: payload.specialRequests ?? `OTA ${channelCode} #${externalReservationId}`,
-          otaBookingRef: externalReservationId,
+        const created = await this.driver.withTenantTransaction(tenantUuid, async (client) => {
+          await client.query(
+            `SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext($2::text))`,
+            [tenantUuid, mapping.category_id],
+          );
+
+          const availPerNightRes = await client.query<{
+            stay_date: string;
+            sellable_units: number;
+            committed_units: number;
+          }>(
+            `WITH stay_days AS (
+               SELECT gs::date AS stay_date
+               FROM generate_series($3::date, ($4::date - INTERVAL '1 day')::date, INTERVAL '1 day') AS gs
+             ),
+             cat_total AS (
+               SELECT COUNT(*)::int AS total_physical_units
+               FROM public.physical_unit pu
+               WHERE pu.tenant_id = $1::uuid
+                 AND pu.category_id = $2::uuid
+                 AND pu.fo_occupancy_status NOT IN ('OUT_OF_ORDER', 'OOO')
+             )
+             SELECT
+               TO_CHAR(d.stay_date, 'YYYY-MM-DD') AS stay_date,
+               GREATEST(0, ct.total_physical_units - (
+                 SELECT COUNT(DISTINCT pu.unit_id)::int
+                 FROM public.physical_unit pu
+                 WHERE pu.tenant_id = $1::uuid
+                   AND pu.category_id = $2::uuid
+                   AND (
+                     EXISTS (
+                       SELECT 1 FROM public.cmms_engineering_work_order w
+                       WHERE w.tenant_id = pu.tenant_id
+                         AND w.unit_id = pu.unit_id
+                         AND w.hold_classification = 'OOO'
+                         AND w.wo_status NOT IN ('RESOLVED', 'COMPLETED', 'VERIFIED', 'CANCELLED')
+                         AND (
+                           (w.ooo_start_date IS NULL AND pu.hk_condition_status = 'OUT_OF_ORDER')
+                           OR (w.ooo_start_date IS NOT NULL
+                               AND d.stay_date >= w.ooo_start_date
+                               AND d.stay_date < COALESCE(w.ooo_end_date, (w.ooo_start_date + INTERVAL '1 day')::date))
+                         )
+                     )
+                     OR (
+                       pu.hk_condition_status = 'OUT_OF_ORDER'
+                       AND NOT EXISTS (
+                         SELECT 1 FROM public.cmms_engineering_work_order w2
+                         WHERE w2.tenant_id = pu.tenant_id
+                           AND w2.unit_id = pu.unit_id
+                           AND w2.hold_classification = 'OOO'
+                           AND w2.wo_status NOT IN ('RESOLVED', 'COMPLETED', 'VERIFIED', 'CANCELLED')
+                           AND w2.ooo_start_date IS NOT NULL
+                       )
+                     )
+                   )
+               ))::int AS sellable_units,
+               (
+                 (SELECT COUNT(*)::int
+                  FROM public.reservation_master r
+                  LEFT JOIN public.physical_unit pu ON pu.unit_id = r.assigned_unit_id AND pu.tenant_id = r.tenant_id
+                  WHERE r.tenant_id = $1::uuid
+                    AND COALESCE(r.booked_category_id, pu.category_id) = $2::uuid
+                    AND r.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'OPTION')
+                    AND r.arrival_date <= d.stay_date
+                    AND r.departure_date > d.stay_date)
+                 +
+                 COALESCE((
+                   SELECT SUM(
+                     GREATEST(0,
+                       g.allocated_rooms - (
+                         SELECT COUNT(*)::int FROM public.reservation_master rg
+                         WHERE rg.tenant_id = $1::uuid
+                           AND rg.group_id = g.group_id
+                           AND rg.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'OPTION')
+                           AND rg.arrival_date <= d.stay_date
+                           AND rg.departure_date > d.stay_date
+                       )
+                     )
+                   )::int
+                   FROM public.group_block_master g
+                   WHERE g.tenant_id = $1::uuid
+                     AND g.category_id = $2::uuid
+                     AND g.allocated_rooms > 0
+                     AND UPPER(g.block_status) NOT IN ('CANCELLED', 'RELEASED')
+                     AND g.arrival_date <= d.stay_date
+                     AND g.departure_date > d.stay_date
+                 ), 0)
+                 +
+                 COALESCE((
+                   SELECT SUM(
+                     GREATEST(0,
+                       b.allocated_rooms - GREATEST(
+                         COALESCE(b.sold_rooms, 0),
+                         (SELECT COUNT(*)::int FROM public.reservation_master rb
+                          WHERE rb.tenant_id = $1::uuid
+                            AND rb.agency_cari_id = c.cari_id
+                            AND rb.booked_category_id = b.category_id
+                            AND rb.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'OPTION')
+                            AND rb.arrival_date <= d.stay_date
+                            AND rb.departure_date > d.stay_date)
+                       )
+                     )
+                   )::int
+                   FROM public.b2b_allotment_daily_block b
+                   INNER JOIN public.b2b_tour_operator_contract c
+                     ON c.to_contract_id = b.to_contract_id AND c.tenant_id = b.tenant_id
+                   WHERE b.tenant_id = $1::uuid
+                     AND b.category_id = $2::uuid
+                     AND b.stay_date = d.stay_date
+                     AND COALESCE(b.stop_sell, false) = false
+                     AND UPPER(c.contract_status) IN ('ACTIVE', 'APPROVED', 'SIGNED')
+                 ), 0)
+               )::int AS committed_units
+             FROM stay_days d
+             CROSS JOIN cat_total ct
+             ORDER BY d.stay_date ASC`,
+            [tenantUuid, mapping.category_id, checkInDate, checkOutDate],
+          );
+
+          for (const dayRow of availPerNightRes.rows) {
+            if (dayRow.sellable_units - dayRow.committed_units <= 0) {
+              throw new Error(
+                `OTA_NO_AVAILABILITY: No sellable inventory in category ${mapping.category_code} on ${dayRow.stay_date} (sellable=${dayRow.sellable_units}, committed=${dayRow.committed_units}).`,
+              );
+            }
+          }
+
+          const freeUnitRes = await client.query<{ unit_id: string }>(
+            `SELECT pu.unit_id::text
+             FROM public.physical_unit pu
+             WHERE pu.tenant_id = $1::uuid
+               AND pu.category_id = $2::uuid
+               AND pu.hk_condition_status <> 'OUT_OF_ORDER'
+               AND pu.fo_occupancy_status NOT IN ('OUT_OF_ORDER', 'OOO')
+               AND NOT EXISTS (
+                 SELECT 1 FROM public.reservation_master rm
+                 WHERE rm.tenant_id = pu.tenant_id
+                   AND rm.assigned_unit_id = pu.unit_id
+                   AND rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'IN_HOUSE', 'OPTION')
+                   AND rm.departure_date > $3::date
+                   AND rm.arrival_date < $4::date
+               )
+               AND NOT EXISTS (
+                 SELECT 1 FROM public.cmms_engineering_work_order w
+                 WHERE w.tenant_id = pu.tenant_id
+                   AND w.unit_id = pu.unit_id
+                   AND w.hold_classification = 'OOO'
+                   AND w.wo_status NOT IN ('RESOLVED', 'COMPLETED', 'VERIFIED', 'CANCELLED')
+                   AND w.ooo_start_date IS NOT NULL
+                   AND w.ooo_start_date < $4::date
+                   AND COALESCE(w.ooo_end_date, (w.ooo_start_date + INTERVAL '1 day')::date) > $3::date
+               )
+             ORDER BY pu.unit_number ASC
+             LIMIT 1`,
+            [tenantUuid, mapping.category_id, checkInDate, checkOutDate],
+          );
+
+          return lifecycleRepo.createReservationTx(client, tenantUuid, tenantUuid, {
+            guest: {
+              firstName,
+              lastName,
+              citizenshipCountry: normalizedOtaCountry,
+              tcknOrPassport: payload.tcknOrPassport ?? null,
+              emailAddress: payload.guestEmail ?? null,
+              mobilePhoneE164: payload.guestPhone ?? null,
+            },
+            unitId: freeUnitRes.rows[0]?.unit_id ?? null,
+            categoryId: mapping.category_id,
+            ratePlanId: mapping.rate_plan_id,
+            channelSourceCode: channelCode,
+            arrivalDate: checkInDate,
+            departureDate: checkOutDate,
+            adultCount: Number(payload.adults ?? 2),
+            childAgesMonths: payload.childAgesMonths ?? [],
+            boardBasisCode: payload.boardBasis ?? 'BB',
+            ...(payload.agreedTotalTry !== undefined ? { agreedTotalTry: payload.agreedTotalTry } : {}),
+            paymentGuaranteeMethod: 'AGENCY_VOUCHER',
+            specialRequests: payload.specialRequests ?? `OTA ${channelCode} #${externalReservationId}`,
+            otaBookingRef: externalReservationId,
+          });
         });
 
         return recordAuditAndIdempotency({
@@ -1189,7 +1290,9 @@ export class OtaChannelManagerRepository {
         });
       } catch (err) {
         const msg = (err as Error).message;
-        const statusCode = msg.includes('RESTRICTION_VIOLATION') ? 422 : 400;
+        const isNoAvail =
+          msg.includes('OTA_NO_AVAILABILITY') || msg.includes('CATEGORY_INVENTORY_EXHAUSTED');
+        const statusCode = isNoAvail ? 409 : msg.includes('RESTRICTION_VIOLATION') ? 422 : 400;
         return recordAuditAndIdempotency({
           ok: false,
           statusCode,
@@ -1197,7 +1300,11 @@ export class OtaChannelManagerRepository {
           channelCode,
           externalReservationId,
           idempotentReplay: false,
-          error: msg.includes('RESTRICTION_VIOLATION') ? 'RESTRICTION_VIOLATION' : 'OTA_CREATE_FAILED',
+          error: isNoAvail
+            ? 'OTA_NO_AVAILABILITY'
+            : msg.includes('RESTRICTION_VIOLATION')
+              ? 'RESTRICTION_VIOLATION'
+              : 'OTA_CREATE_FAILED',
           message: msg,
         });
       }
@@ -1357,6 +1464,27 @@ export class OtaChannelManagerRepository {
       });
     }
 
+    // P1-01: Forbid OTA cancellation once the guest has checked in or checked out
+    if (
+      targetRes.reservation_status === 'CHECKED_IN' ||
+      targetRes.reservation_status === 'IN_HOUSE' ||
+      targetRes.reservation_status === 'CHECKED_OUT'
+    ) {
+      return recordAuditAndIdempotency({
+        ok: false,
+        statusCode: 409,
+        action,
+        channelCode,
+        externalReservationId,
+        idempotentReplay: false,
+        reservationId: targetRes.reservation_id,
+        pnrCode: targetRes.pnr_code,
+        reservationStatus: targetRes.reservation_status,
+        error: 'OTA_CANCEL_FORBIDDEN_AFTER_CHECKIN',
+        message: `OTA cancellation rejected: reservation ${targetRes.pnr_code} is already ${targetRes.reservation_status}.`,
+      });
+    }
+
     // Evaluate real cancellation policy bound to the reservation's rate_plan_id -> cancel_policy_id
     const cancelOutcome = await this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const bdRes = await client.query<{ bd: string }>(
@@ -1410,28 +1538,19 @@ export class OtaChannelManagerRepository {
       }
 
       const reason = payload.cancellationReason?.trim() || `OTA_CANCEL:${channelCode}:${externalReservationId}`;
-      await client.query(
-        `UPDATE public.reservation_master
-         SET reservation_status = 'CANCELLED',
-             cancellation_reason = $3,
-             cancellation_penalty_try = $4::numeric,
-             cancelled_at = NOW()
-         WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid`,
-        [tenantUuid, targetRes.reservation_id, reason, penaltyMoney.amount.toFixed(2)],
+      const penaltyTryStr = penaltyMoney.amount.toFixed(2);
+      await lifecycleRepo.transitionReservationStatusTx(
+        client,
+        tenantUuid,
+        targetRes.reservation_id,
+        'CANCELLED',
+        {
+          cancellationReason: reason,
+          cancellationPenaltyTry: Number(penaltyTryStr),
+        },
       );
 
-      if (targetRes.assigned_unit_id) {
-        await client.query(
-          `UPDATE public.physical_unit
-           SET fo_occupancy_status = 'VACANT'
-           WHERE tenant_id = $1::uuid
-             AND unit_id = $2::uuid
-             AND fo_occupancy_status = 'RESERVED'`,
-          [tenantUuid, targetRes.assigned_unit_id],
-        );
-      }
-
-      return { penaltyTry: penaltyMoney.amount.toFixed(2) };
+      return { penaltyTry: penaltyTryStr };
     });
 
     return recordAuditAndIdempotency({

@@ -2399,7 +2399,7 @@ model ts_annual_usage_election {
   election_path              String           @db.VarChar(32)
   linked_reservation_id      String?          @db.Uuid
   authorized_guest_name      String?          @db.Text
-  authorized_guest_tckn      String?          @db.VarChar(32)
+  authorized_guest_tckn      String?          @db.VarChar(64)
   tri_party_mahsup_signed    Boolean          @default(false)
   elected_at                 DateTime         @default(now()) @db.Timestamptz(6)
 
