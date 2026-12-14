@@ -3546,20 +3546,20 @@ export class DynamicDomainTableRepository {
   }
 
   /**
-   * O(1) trigger-bumped tenant revision token from `public.resort_tenant_campus.tenant_revision`.
-   * Covers all core AND secondary mutable tables via `trg_bump_tenant_revision` without
-   * performing any O(rows) `COUNT(*)` or `string_agg` scans.
+   * O(1) statement-trigger-appended tenant revision token from `public.tenant_revision_event`.
+   * Covers all core AND secondary mutable tables via `trg_tenant_rev_ins/upd/del` without
+   * contending on a single hot row or performing any O(rows) scans.
    */
   public async queryTenantRevisionToken(tenantId: string): Promise<string> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const res = await client.query<{ tenant_revision: string }>(
-        `SELECT tenant_revision::text AS tenant_revision
-           FROM public.resort_tenant_campus
+        `SELECT COALESCE(MAX(rev_id), 0)::text AS tenant_revision
+           FROM public.tenant_revision_event
           WHERE tenant_id = $1::uuid`,
         [tenantUuid],
       );
-      return res.rows[0]?.tenant_revision ?? '';
+      return res.rows[0]?.tenant_revision ?? '0';
     });
   }
 

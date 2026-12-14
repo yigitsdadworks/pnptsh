@@ -20,8 +20,21 @@ export function LiveFin02EDocumentWorkbench(props: {
         failedPendingRetryCount?: number;
         deadLetterCount?: number;
         pendingExternalTransportCount?: number;
+        uncertainDeliveryCount?: number;
       }
     | undefined;
+  const uncertainOutboxItems = (
+    ((props.liveState as Record<string, unknown> | undefined)?.['outboxItems'] as
+      | Array<{
+          outbox_id: string;
+          target_system: string;
+          idempotency_key: string;
+          delivery_status: string;
+          last_error_detail: string | null;
+          created_at: string;
+        }>
+      | undefined) ?? []
+  ).filter((it) => String(it.delivery_status).toUpperCase() === 'UNCERTAIN_DELIVERY');
 
   return (
     <section
@@ -64,7 +77,7 @@ export function LiveFin02EDocumentWorkbench(props: {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-3 text-xs">
         <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
           <div className="text-slate-400">Staged / Pending</div>
           <div className="text-lg font-mono font-bold text-amber-300">
@@ -89,11 +102,102 @@ export function LiveFin02EDocumentWorkbench(props: {
             {outboxStats?.failedPendingRetryCount ?? 0}
           </div>
         </div>
+        <div className="rounded-lg border border-amber-500/40 bg-slate-950/70 p-3">
+          <div className="text-amber-300">Uncertain Delivery</div>
+          <div className="text-lg font-mono font-bold text-amber-400">
+            {outboxStats?.uncertainDeliveryCount ?? 0}
+          </div>
+        </div>
         <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
           <div className="text-slate-400">Dead Letter</div>
           <div className="text-lg font-mono font-bold text-rose-400">
             {outboxStats?.deadLetterCount ?? 0}
           </div>
+        </div>
+      </div>
+
+      <div className="rounded-lg border border-amber-500/30 bg-slate-950/60 p-3 space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="font-semibold text-amber-200">
+              Uncertain delivery — verify at Logo/KBS before requeue
+            </div>
+            <div className="text-[11px] text-slate-400">
+              Items from <code className="font-mono">GET /api/core-pms/integrations/outbox/status</code> filtered to{' '}
+              <code className="font-mono">UNCERTAIN_DELIVERY</code>. Confirm with evidence or requeue after checking Logo/KBS.
+            </div>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table
+            data-testid="fin02-uncertain-outbox-table"
+            className="w-full text-left border-collapse text-[11px]"
+          >
+            <thead>
+              <tr className="border-b border-slate-800 text-slate-400">
+                <th className="py-1.5 pr-2">Outbox ID</th>
+                <th className="py-1.5 pr-2">Target</th>
+                <th className="py-1.5 pr-2">Idempotency Key</th>
+                <th className="py-1.5 pr-2">Detail</th>
+                <th className="py-1.5">Resolution</th>
+              </tr>
+            </thead>
+            <tbody id="fin02-uncertain-outbox-tbody">
+              {uncertainOutboxItems.map((item) => (
+                <tr key={item.outbox_id} className="border-b border-slate-800/60 align-top">
+                  <td className="py-2 pr-2 font-mono text-slate-300">{item.outbox_id.slice(0, 8)}</td>
+                  <td className="py-2 pr-2 font-mono text-amber-300">{item.target_system}</td>
+                  <td className="py-2 pr-2 font-mono text-slate-300">{item.idempotency_key}</td>
+                  <td className="py-2 pr-2 text-slate-400">{item.last_error_detail ?? '—'}</td>
+                  <td className="py-2 space-y-1.5">
+                    <form
+                      method="post"
+                      action={`/api/core-pms/integrations/outbox/${encodeURIComponent(item.outbox_id)}/resolve`}
+                      data-pg-crud-form="true"
+                      className="flex flex-wrap gap-1"
+                    >
+                      <input type="hidden" name="resolution" value="CONFIRMED_FINAL" />
+                      <input
+                        type="text"
+                        name="evidenceRef"
+                        required
+                        placeholder="Evidence ref (Logo/KBS)"
+                        className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-100 w-40"
+                      />
+                      <button
+                        type="submit"
+                        className="rounded bg-emerald-600 px-2 py-0.5 font-semibold text-white hover:bg-emerald-500"
+                      >
+                        Confirm delivered (evidence)
+                      </button>
+                    </form>
+                    <form
+                      method="post"
+                      action={`/api/core-pms/integrations/outbox/${encodeURIComponent(item.outbox_id)}/resolve`}
+                      data-pg-crud-form="true"
+                      className="flex flex-wrap gap-1"
+                    >
+                      <input type="hidden" name="resolution" value="REQUEUE" />
+                      <input
+                        type="text"
+                        name="evidenceRef"
+                        required
+                        placeholder="Verification note"
+                        className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-100 w-40"
+                      />
+                      <button
+                        type="submit"
+                        className="rounded bg-amber-600 px-2 py-0.5 font-semibold text-white hover:bg-amber-500"
+                      >
+                        Requeue
+                      </button>
+                    </form>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
 

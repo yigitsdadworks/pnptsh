@@ -745,6 +745,7 @@ export class OtaChannelManagerRepository {
         ...(horizon?.autoDispatchTransport ? { transport: horizon.autoDispatchTransport } : {}),
         limit: 25,
         requestTimeoutMs: 4500,
+        deadlineAtMs: Date.now() + 10_000,
       });
       return {
         ...publicStagedPush,

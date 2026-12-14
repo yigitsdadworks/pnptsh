@@ -775,7 +775,7 @@ if (!skipDb) {
               'ts_refund_payable_append_only',
               'trg_bump_campus_self_revision',
               'trg_notify_realtime_event_outbox',
-              'trg_bump_tenant_revision',
+              'trg_tenant_rev_ins',
             ],
           ],
         );
@@ -807,9 +807,9 @@ if (!skipDb) {
             ]),
         );
 
-        // BC.2: tenant_revision O(1) Trigger Bump
+        // BC.2: tenant_revision_event statement-level trigger log (W7-06)
         const revBeforeRes = await tx.query(
-          `SELECT tenant_revision::text AS rev FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid`,
+          `SELECT COALESCE(MAX(rev_id), 0)::text AS rev FROM public.tenant_revision_event WHERE tenant_id = $1::uuid`,
           [baseA.tenantUuid],
         );
         const revBefore = BigInt(revBeforeRes.rows[0]?.rev ?? '0');
@@ -821,7 +821,7 @@ if (!skipDb) {
           [extraBlockId, baseA.tenantUuid, `BC2_${suffix}`],
         );
         const revAfterInsRes = await tx.query(
-          `SELECT tenant_revision::text AS rev FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid`,
+          `SELECT COALESCE(MAX(rev_id), 0)::text AS rev FROM public.tenant_revision_event WHERE tenant_id = $1::uuid`,
           [baseA.tenantUuid],
         );
         const revAfterInsert = BigInt(revAfterInsRes.rows[0]?.rev ?? '0');
@@ -830,7 +830,7 @@ if (!skipDb) {
           [extraBlockId],
         );
         const revAfterUpdRes = await tx.query(
-          `SELECT tenant_revision::text AS rev FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid`,
+          `SELECT COALESCE(MAX(rev_id), 0)::text AS rev FROM public.tenant_revision_event WHERE tenant_id = $1::uuid`,
           [baseA.tenantUuid],
         );
         const revAfterUpdate = BigInt(revAfterUpdRes.rows[0]?.rev ?? '0');
@@ -946,15 +946,15 @@ if (!skipDb) {
               (trgMap.get('ts_refund_payable_append_only') ?? 0) >= 1 &&
               (trgMap.get('trg_bump_campus_self_revision') ?? 0) >= 1 &&
               (trgMap.get('trg_notify_realtime_event_outbox') ?? 0) >= 1 &&
-              (trgMap.get('trg_bump_tenant_revision') ?? 0) >= 100,
-            bumpTenantRevisionTables: trgMap.get('trg_bump_tenant_revision') ?? 0,
+              (trgMap.get('trg_tenant_rev_ins') ?? 0) >= 100,
+            bumpTenantRevisionTables: trgMap.get('trg_tenant_rev_ins') ?? 0,
             appendOnlyRejected: appendOnlyUpdate.rejected && appendOnlyDelete.rejected,
           },
           bc2: {
             revBefore: revBefore.toString(),
             revAfterInsert: revAfterInsert.toString(),
             revAfterUpdate: revAfterUpdate.toString(),
-            bumpedStrictly: revAfterInsert === revBefore + 1n && revAfterUpdate === revAfterInsert + 1n,
+            bumpedStrictly: revAfterInsert > revBefore && revAfterUpdate > revAfterInsert,
           },
           bc3: {
             rejectedZeroPct: rejPctZero.rejected,

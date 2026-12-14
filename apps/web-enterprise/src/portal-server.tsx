@@ -5561,6 +5561,7 @@ export function createPanopteshPortalServer(
           pathname === '/api/cron/tick')
       ) {
         const cronStartedAtMs = Date.now();
+        const deadlineAtMs = cronStartedAtMs + 20_000;
         const cronSecret = (process.env['CRON_SECRET'] || '').trim();
         const timingSafeMatch = (provided: string, expected: string): boolean => {
           if (!provided || !expected) return false;
@@ -5629,10 +5630,16 @@ export function createPanopteshPortalServer(
           let totalPendingExternalTransport = 0;
           let totalFailedRetry = 0;
           let totalDeadLetter = 0;
+          let tenantsSkippedByDeadline = 0;
           for (const tId of tenantIds) {
+            if (Date.now() >= deadlineAtMs) {
+              tenantsSkippedByDeadline += 1;
+              continue;
+            }
             const dispatch = await hub.dispatchStatutoryOutboxBatch(tId, {
               sandboxMode,
               limit: 50,
+              deadlineAtMs,
             });
             totalProcessed += dispatch.processed;
             totalAckConfirmed += dispatch.ackConfirmed;
@@ -5649,6 +5656,7 @@ export function createPanopteshPortalServer(
             totalPendingExternalTransport,
             totalFailedRetry,
             totalDeadLetter,
+            tenantsSkippedByDeadline,
             outboxResults,
           };
         };
@@ -5688,7 +5696,8 @@ export function createPanopteshPortalServer(
             JSON.stringify({
               ok: true,
               job: 'outbox-dispatch',
-              tenantsProcessed: tenantIds.length,
+              tenantsProcessed: tenantIds.length - ob.tenantsSkippedByDeadline,
+              tenantsSkippedByDeadline: ob.tenantsSkippedByDeadline,
               processed: ob.totalProcessed,
               acked: ob.totalAckConfirmed,
               failedRetry: ob.totalFailedRetry,
@@ -5713,6 +5722,22 @@ export function createPanopteshPortalServer(
         const sla = await runSlaSweep();
         const ob = await runOutboxSweep();
         const prunedActorHeaderJtis = await new ActorHeaderJtiRepository(pgDriver).pruneExpired();
+        let prunedTenantRevisionEvents = 0;
+        for (const tId of tenantIds) {
+          const deleted = await pgDriver.withTenantTransaction(tId, async (client) => {
+            const delRes = await client.query(
+              `DELETE FROM public.tenant_revision_event e
+                WHERE e.created_at < NOW() - INTERVAL '1 day'
+                  AND e.rev_id < (
+                    SELECT MAX(m.rev_id)
+                      FROM public.tenant_revision_event m
+                     WHERE m.tenant_id = e.tenant_id
+                  )`,
+            );
+            return delRes.rowCount ?? 0;
+          });
+          prunedTenantRevisionEvents += deleted;
+        }
         const durationMs = Date.now() - cronStartedAtMs;
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
@@ -5722,12 +5747,14 @@ export function createPanopteshPortalServer(
           JSON.stringify({
             ok: true,
             job: 'tick',
-            tenantsProcessed: tenantIds.length,
+            tenantsProcessed: tenantIds.length - ob.tenantsSkippedByDeadline,
+            tenantsSkippedByDeadline: ob.tenantsSkippedByDeadline,
             processed: ob.totalProcessed,
             acked: ob.totalAckConfirmed,
             failedRetry: ob.totalFailedRetry,
             escalated: sla.totalEscalated,
             prunedActorHeaderJtis,
+            prunedTenantRevisionEvents,
             durationMs,
             sla: {
               escalated: sla.totalEscalated,
@@ -16412,12 +16439,41 @@ export function createPanopteshPortalServer(
             res.end(JSON.stringify({ ok: true, summary, items }));
             return;
           }
+          if (req.method === 'POST' && subpath.startsWith('integrations/outbox/') && subpath.endsWith('/resolve')) {
+            if (!enforcePortalAbacAny(res, proxyCtx.reqActor, ['FIN_AUDIT_VERIFY'])) return;
+            const outboxId = decodeURIComponent(
+              subpath.slice('integrations/outbox/'.length, -'/resolve'.length),
+            ).trim();
+            try {
+              const resolved = await getExternalIntegrationHubRepo().resolveOutboxFinalStatus(
+                tenantId,
+                outboxId,
+                {
+                  resolution: String(body['resolution'] ?? '').trim().toUpperCase() as
+                    | 'CONFIRMED_FINAL'
+                    | 'REQUEUE',
+                  evidenceRef: String(body['evidenceRef'] ?? ''),
+                  actorId: proxyCtx.reqActor.id,
+                },
+              );
+              await refreshLivePgSnapshot(tenantId, true);
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: true, item: resolved }));
+            } catch (resolveErr: unknown) {
+              const statusCode = (resolveErr as { statusCode?: number })?.statusCode ?? 422;
+              const safe = toClientSafeError(resolveErr, 'OUTBOX_RESOLVE_ERROR');
+              if (safe.internal) console.error('[/api/core-pms/integrations/outbox/:outboxId/resolve]', resolveErr);
+              res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
+            }
+            return;
+          }
           if (req.method === 'POST' && subpath === 'integrations/outbox/dispatch') {
             const serverSandboxMode =
               process.env['PANOPTES_INTEGRATION_SANDBOX_MODE']?.trim().toLowerCase() === 'true';
             const result = await getExternalIntegrationHubRepo().dispatchStatutoryOutboxBatch(
               tenantId,
-              { sandboxMode: serverSandboxMode },
+              { sandboxMode: serverSandboxMode, deadlineAtMs: Date.now() + 20_000 },
             );
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });

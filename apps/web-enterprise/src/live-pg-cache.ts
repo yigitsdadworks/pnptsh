@@ -396,7 +396,7 @@ function windowMatchesCachedPagination(
 
 /**
  * Refreshes the live PostgreSQL snapshot for `tenantId` using a bounded `2000ms` TTL
- * paired with an O(1) cross-lambda PostgreSQL `tenant_revision` check (unless `force = true`),
+ * paired with an O(1) cross-lambda PostgreSQL `tenant_revision_event` check (unless `force = true`),
  * supports narrow domain scopes (`'core-pms' | 'hk-cmms' | 'ota-rates' | 'full' | { dynamicTableKeys }`),
  * supports date-window & page-number pagination for Tape Chart & Folio ledger slices,
  * caps concurrent pool queries at `<= 4`, and builds immutable snapshot views without mutating

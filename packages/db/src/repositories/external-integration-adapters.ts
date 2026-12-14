@@ -123,7 +123,8 @@ export interface StatutoryOutboxDispatchItemResult {
     | 'SANDBOX_DISPATCHED'
     | 'PENDING_TRANSPORT'
     | 'FAILED_RETRY'
-    | 'DEAD_LETTER';
+    | 'DEAD_LETTER'
+    | 'UNCERTAIN_DELIVERY';
   readonly transportMode: 'LIVE_HTTP' | 'SANDBOX' | 'PENDING_EXTERNAL_TRANSPORT';
   readonly retryCount: number;
   readonly providerAckRef: string | null;
@@ -137,6 +138,8 @@ export interface StatutoryOutboxDispatchBatchResult {
   readonly pendingExternalTransport: number;
   readonly failedRetry: number;
   readonly deadLetter: number;
+  readonly leaseLost: number;
+  readonly deferredByDeadline: number;
   readonly items: readonly StatutoryOutboxDispatchItemResult[];
 }
 
@@ -148,6 +151,7 @@ export interface OutboxQueueStatusSummary {
   readonly deadLetterCount: number;
   readonly pendingExternalTransportCount: number;
   readonly sandboxDispatchedCount: number;
+  readonly uncertainDeliveryCount: number;
   readonly totalCount: number;
 }
 
@@ -1258,11 +1262,14 @@ export class ExternalIntegrationHubRepository {
       readonly limit?: number;
       readonly ignoreNextRetryAt?: boolean;
       readonly requestTimeoutMs?: number;
+      readonly deadlineAtMs?: number;
     },
   ): Promise<StatutoryOutboxDispatchBatchResult> {
     const tenantUuid = normalizeTenantUuid(tenantId);
+    const claimToken = crypto.randomUUID();
     const limit = Math.min(Math.max(1, options?.limit ?? 25), 100);
     const requestTimeoutMs = Math.min(Math.max(500, options?.requestTimeoutMs ?? 8000), 30000);
+    const deadlineAtMs = options?.deadlineAtMs;
     const sandboxFlag =
       options?.sandboxMode ??
       (process.env['PANOPTES_INTEGRATION_SANDBOX_MODE']?.trim().toLowerCase() === 'true');
@@ -1296,6 +1303,7 @@ export class ExternalIntegrationHubRepository {
       readonly outboxId: string;
       readonly targetSystem: string;
       readonly idempotencyKey: string;
+      readonly preClaimStatus: string;
       readonly retryCount: number;
       readonly maxRetries: number;
       readonly enrichedPayload: Record<string, unknown>;
@@ -1373,6 +1381,34 @@ export class ExternalIntegrationHubRepository {
       }
 
       const targetFilter = options?.targetSystems?.map((s) => s.trim().toUpperCase()).filter(Boolean) ?? [];
+
+      // W7-06.2: Stale-lease reclaim guard for statutory targets without query-before-post
+      // (KBS* and LOGO_REST / LOGO_REST_GL). Transition expired IN_FLIGHT leases to UNCERTAIN_DELIVERY
+      // so they are never blindly re-dispatched.
+      const staleParams: unknown[] = [tenantUuid];
+      let staleTargetClause = '';
+      if (targetFilter.length > 0) {
+        staleParams.push(targetFilter);
+        staleTargetClause = `AND UPPER(target_system) = ANY($2::text[])`;
+      }
+      await client.query(
+        `UPDATE public.integration_transactional_outbox
+            SET delivery_status = 'UNCERTAIN_DELIVERY',
+                locked_at = NULL,
+                locked_by = NULL,
+                last_error_detail = 'LEASE_EXPIRED_AFTER_POSSIBLE_TRANSMISSION'
+          WHERE tenant_id = $1::uuid
+            AND delivery_status = 'IN_FLIGHT'
+            AND locked_at IS NOT NULL
+            AND locked_at < NOW() - INTERVAL '5 minutes'
+            AND (
+              UPPER(target_system) LIKE 'KBS%'
+              OR UPPER(target_system) IN ('LOGO_REST', 'LOGO_REST_GL')
+            )
+            ${staleTargetClause}`,
+        staleParams,
+      );
+
       const pollParams: unknown[] = [tenantUuid, limit];
       let targetClause = '';
       if (targetFilter.length > 0) {
@@ -1414,10 +1450,12 @@ export class ExternalIntegrationHubRepository {
       await client.query(
         `UPDATE public.integration_transactional_outbox
          SET delivery_status = 'IN_FLIGHT',
-             locked_at = NOW()
+             locked_at = NOW(),
+             locked_by = $3::uuid,
+             delivery_attempt_count = delivery_attempt_count + 1
          WHERE tenant_id = $1::uuid
            AND outbox_id = ANY($2::uuid[])`,
-        [tenantUuid, claimedIds],
+        [tenantUuid, claimedIds, claimToken],
       );
 
       // Tenant campus / primary VKN defaults for real PG enrichment
@@ -1539,6 +1577,7 @@ export class ExternalIntegrationHubRepository {
           outboxId: row.outbox_id,
           targetSystem: row.target_system,
           idempotencyKey: row.idempotency_key,
+          preClaimStatus: row.delivery_status,
           retryCount: row.retry_count,
           maxRetries: row.max_retries,
           enrichedPayload: enriched,
@@ -1561,6 +1600,8 @@ export class ExternalIntegrationHubRepository {
         pendingExternalTransport: 0,
         failedRetry: 0,
         deadLetter: 0,
+        leaseLost: 0,
+        deferredByDeadline: 0,
         items: [],
       };
     }
@@ -1592,7 +1633,8 @@ export class ExternalIntegrationHubRepository {
         | 'SANDBOX_DISPATCHED'
         | 'PENDING_TRANSPORT'
         | 'FAILED_RETRY'
-        | 'DEAD_LETTER';
+        | 'DEAD_LETTER'
+        | 'UNCERTAIN_DELIVERY';
       readonly transportMode: 'LIVE_HTTP' | 'SANDBOX' | 'PENDING_EXTERNAL_TRANSPORT';
       readonly retryCount: number;
       readonly providerAckRef: string | null;
@@ -1606,7 +1648,15 @@ export class ExternalIntegrationHubRepository {
     // PHASE 2: ZERO DB connections / locks held — Sign, Dispatch, Validate ACKs
     // -------------------------------------------------------------------------
     const phase2Outcomes: Phase2Outcome[] = [];
-    for (const item of phase1.claimedItems) {
+    const deferredItems: ClaimedWorkItem[] = [];
+    for (let idx = 0; idx < phase1.claimedItems.length; idx++) {
+      const item = phase1.claimedItems[idx]!;
+      if (deadlineAtMs !== undefined && Date.now() + requestTimeoutMs > deadlineAtMs) {
+        for (let j = idx; j < phase1.claimedItems.length; j++) {
+          deferredItems.push(phase1.claimedItems[j]!);
+        }
+        break;
+      }
       const sysKey = item.targetSystem.trim().toUpperCase();
       const cred = resolveCredForTarget(sysKey);
       let endpointUrl = cred?.endpointUrl || envEndpointForTarget(sysKey);
@@ -2081,7 +2131,7 @@ export class ExternalIntegrationHubRepository {
     }
 
     // -------------------------------------------------------------------------
-    // PHASE 3: Short TX — Persist outcomes & clear locked_at = NULL
+    // PHASE 3: Short TX — Persist outcomes & clear locked_at / locked_by = NULL
     // -------------------------------------------------------------------------
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       let ackConfirmed = 0;
@@ -2089,20 +2139,26 @@ export class ExternalIntegrationHubRepository {
       let pendingExternalTransport = 0;
       let failedRetry = 0;
       let deadLetter = 0;
+      let leaseLost = 0;
+      let deferredByDeadline = 0;
       const items: StatutoryOutboxDispatchItemResult[] = [];
 
       for (const out of phase2Outcomes) {
         if (out.deliveryStatus === 'ACK_CONFIRMED' || out.deliveryStatus === 'SANDBOX_DISPATCHED') {
-          await client.query(
+          const updRes = await client.query(
             `UPDATE public.integration_transactional_outbox
              SET delivery_status = $3,
                  locked_at = NULL,
+                 locked_by = NULL,
                  transport_mode = $4,
                  generated_payload_text = $5,
                  provider_ack_ref = $6,
                  dispatched_at = NOW(),
                  last_error_detail = NULL
-             WHERE tenant_id = $1::uuid AND outbox_id = $2::uuid`,
+             WHERE tenant_id = $1::uuid
+               AND outbox_id = $2::uuid
+               AND locked_by = $7::uuid
+               AND delivery_status = 'IN_FLIGHT'`,
             [
               tenantUuid,
               out.item.outboxId,
@@ -2110,8 +2166,14 @@ export class ExternalIntegrationHubRepository {
               out.transportMode,
               out.payloadText,
               out.providerAckRef,
+              claimToken,
             ],
           );
+
+          if ((updRes.rowCount ?? 0) === 0) {
+            leaseLost += 1;
+            continue;
+          }
 
           if (out.deliveryStatus === 'ACK_CONFIRMED') {
             ackConfirmed += 1;
@@ -2146,30 +2208,40 @@ export class ExternalIntegrationHubRepository {
             sandboxDispatched += 1;
           }
         } else if (out.deliveryStatus === 'PENDING_TRANSPORT') {
-          pendingExternalTransport += 1;
-          await client.query(
+          const updRes = await client.query(
             `UPDATE public.integration_transactional_outbox
              SET delivery_status = 'PENDING_TRANSPORT',
                  locked_at = NULL,
+                 locked_by = NULL,
                  transport_mode = 'PENDING_EXTERNAL_TRANSPORT',
                  generated_payload_text = $3,
                  last_error_detail = $4
-             WHERE tenant_id = $1::uuid AND outbox_id = $2::uuid`,
-            [tenantUuid, out.item.outboxId, out.payloadText, out.errorDetail],
+             WHERE tenant_id = $1::uuid
+               AND outbox_id = $2::uuid
+               AND locked_by = $5::uuid
+               AND delivery_status = 'IN_FLIGHT'`,
+            [tenantUuid, out.item.outboxId, out.payloadText, out.errorDetail, claimToken],
           );
+          if ((updRes.rowCount ?? 0) === 0) {
+            leaseLost += 1;
+            continue;
+          }
+          pendingExternalTransport += 1;
         } else {
-          if (out.deliveryStatus === 'DEAD_LETTER') deadLetter += 1;
-          else failedRetry += 1;
-          await client.query(
+          const updRes = await client.query(
             `UPDATE public.integration_transactional_outbox
              SET delivery_status = $3,
                  locked_at = NULL,
+                 locked_by = NULL,
                  transport_mode = $4,
                  generated_payload_text = COALESCE($5, generated_payload_text),
                  retry_count = $6,
                  next_retry_at = NOW() + make_interval(secs => $7::double precision),
                  last_error_detail = $8
-             WHERE tenant_id = $1::uuid AND outbox_id = $2::uuid`,
+             WHERE tenant_id = $1::uuid
+               AND outbox_id = $2::uuid
+               AND locked_by = $9::uuid
+               AND delivery_status = 'IN_FLIGHT'`,
             [
               tenantUuid,
               out.item.outboxId,
@@ -2179,8 +2251,15 @@ export class ExternalIntegrationHubRepository {
               out.retryCount,
               out.backoffSeconds,
               out.errorDetail,
+              claimToken,
             ],
           );
+          if ((updRes.rowCount ?? 0) === 0) {
+            leaseLost += 1;
+            continue;
+          }
+          if (out.deliveryStatus === 'DEAD_LETTER') deadLetter += 1;
+          else failedRetry += 1;
         }
 
         items.push({
@@ -2194,13 +2273,35 @@ export class ExternalIntegrationHubRepository {
         });
       }
 
+      for (const deferred of deferredItems) {
+        const relRes = await client.query(
+          `UPDATE public.integration_transactional_outbox
+           SET delivery_status = $3,
+               locked_at = NULL,
+               locked_by = NULL,
+               delivery_attempt_count = GREATEST(0, delivery_attempt_count - 1)
+           WHERE tenant_id = $1::uuid
+             AND outbox_id = $2::uuid
+             AND locked_by = $4::uuid
+             AND delivery_status = 'IN_FLIGHT'`,
+          [tenantUuid, deferred.outboxId, deferred.preClaimStatus, claimToken],
+        );
+        if ((relRes.rowCount ?? 0) > 0) {
+          deferredByDeadline += 1;
+        } else {
+          leaseLost += 1;
+        }
+      }
+
       return {
-        processed: phase1.claimedItems.length,
+        processed: phase2Outcomes.length,
         ackConfirmed,
         sandboxDispatched,
         pendingExternalTransport,
         failedRetry,
         deadLetter,
+        leaseLost,
+        deferredByDeadline,
         items,
       };
     });
@@ -2290,11 +2391,13 @@ export class ExternalIntegrationHubRepository {
         (await this.hasConfiguredEndpointForTargets(tenantId, options.targetSystems));
       if (!configured) return null;
 
+      const timeoutMs = options.timeoutMs ?? 4500;
       return await this.dispatchStatutoryOutboxBatch(tenantId, {
         targetSystems: options.targetSystems,
         ...(options.transport ? { transport: options.transport } : {}),
         limit: options.limit ?? 10,
-        requestTimeoutMs: options.timeoutMs ?? 4500,
+        requestTimeoutMs: timeoutMs,
+        deadlineAtMs: Date.now() + timeoutMs + 500,
       });
     } catch {
       // Never roll back or fail an already-committed PMS/SuperApp mutation;
@@ -2323,6 +2426,7 @@ export class ExternalIntegrationHubRepository {
       let deadLetterCount = 0;
       let pendingExternalTransportCount = 0;
       let sandboxDispatchedCount = 0;
+      let uncertainDeliveryCount = 0;
       let totalCount = 0;
 
       for (const r of res.rows) {
@@ -2345,6 +2449,8 @@ export class ExternalIntegrationHubRepository {
           failedPendingRetryCount += c;
         } else if (s === 'DEAD_LETTER') {
           deadLetterCount += c;
+        } else if (s === 'UNCERTAIN_DELIVERY') {
+          uncertainDeliveryCount += c;
         }
       }
 
@@ -2356,6 +2462,7 @@ export class ExternalIntegrationHubRepository {
         deadLetterCount,
         pendingExternalTransportCount,
         sandboxDispatchedCount,
+        uncertainDeliveryCount,
         totalCount,
       };
     });
@@ -2395,13 +2502,18 @@ export class ExternalIntegrationHubRepository {
     });
   }
 
-  public async requeueOutboxItem(tenantId: string, outboxId: string): Promise<StatutoryOutboxItemRow> {
+  public async requeueOutboxItem(
+    tenantId: string,
+    outboxId: string,
+    existingClient?: DatabaseQueryClient,
+  ): Promise<StatutoryOutboxItemRow> {
     const tenantUuid = normalizeTenantUuid(tenantId);
-    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+    const run = async (client: DatabaseQueryClient): Promise<StatutoryOutboxItemRow> => {
       const res = await client.query<StatutoryOutboxItemRow>(
         `UPDATE public.integration_transactional_outbox
          SET delivery_status = 'PENDING',
              locked_at = NULL,
+             locked_by = NULL,
              retry_count = 0,
              next_retry_at = NOW(),
              last_error_detail = NULL
@@ -2416,6 +2528,101 @@ export class ExternalIntegrationHubRepository {
       const row = res.rows[0];
       if (!row) throw new Error(`OUTBOX_ITEM_NOT_FOUND: ${outboxId}`);
       return row;
+    };
+    if (existingClient) {
+      return run(existingClient);
+    }
+    return this.driver.withTenantTransaction(tenantUuid, run);
+  }
+
+  /**
+   * W7-06.2: Resolve an `UNCERTAIN_DELIVERY` outbox row after manual verification at Logo/KBS.
+   * - `CONFIRMED_FINAL`: marks `ACK_CONFIRMED` with actor+evidence audit detail and runs dependent
+   *   updates (`logo_mahsup_pushed` for Logo GL; none for KBS; never touches `already_sent_to_gib`).
+   * - `REQUEUE`: delegates to `requeueOutboxItem` inside the same tenant transaction.
+   */
+  public async resolveOutboxFinalStatus(
+    tenantId: string,
+    outboxId: string,
+    input: {
+      readonly resolution: 'CONFIRMED_FINAL' | 'REQUEUE';
+      readonly evidenceRef: string;
+      readonly actorId: string;
+    },
+  ): Promise<StatutoryOutboxItemRow> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const makeErr = (code: string, statusCode: number): Error & { code: string; statusCode: number } => {
+      const e = new Error(code) as Error & { code: string; statusCode: number };
+      e.code = code;
+      e.statusCode = statusCode;
+      return e;
+    };
+
+    const evidence = typeof input.evidenceRef === 'string' ? input.evidenceRef.trim() : '';
+    if (evidence.length < 3 || evidence.length > 200) {
+      throw makeErr('OUTBOX_RESOLUTION_EVIDENCE_REQUIRED', 422);
+    }
+    if (input.resolution !== 'CONFIRMED_FINAL' && input.resolution !== 'REQUEUE') {
+      throw makeErr('OUTBOX_RESOLUTION_INVALID', 422);
+    }
+
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const curRes = await client.query<{
+        outbox_id: string;
+        target_system: string;
+        delivery_status: string;
+        payload_jsonb: Record<string, unknown> | null;
+      }>(
+        `SELECT outbox_id::text, target_system, delivery_status, payload_jsonb
+         FROM public.integration_transactional_outbox
+         WHERE tenant_id = $1::uuid AND outbox_id = $2::uuid
+         FOR UPDATE`,
+        [tenantUuid, outboxId],
+      );
+      const cur = curRes.rows[0];
+      if (!cur) {
+        throw makeErr('OUTBOX_ITEM_NOT_FOUND', 404);
+      }
+      if (cur.delivery_status.trim().toUpperCase() !== 'UNCERTAIN_DELIVERY') {
+        throw makeErr('OUTBOX_NOT_UNCERTAIN', 409);
+      }
+
+      if (input.resolution === 'REQUEUE') {
+        return this.requeueOutboxItem(tenantId, outboxId, client);
+      }
+
+      const detail = `FINAL_CONFIRMED_BY:${input.actorId}:${evidence}`.slice(0, 1000);
+      const updRes = await client.query<StatutoryOutboxItemRow>(
+        `UPDATE public.integration_transactional_outbox
+         SET delivery_status = 'ACK_CONFIRMED',
+             locked_at = NULL,
+             locked_by = NULL,
+             dispatched_at = COALESCE(dispatched_at, NOW()),
+             last_error_detail = $3
+         WHERE tenant_id = $1::uuid AND outbox_id = $2::uuid
+         RETURNING outbox_id::text, target_system, idempotency_key, delivery_status,
+                   COALESCE(transport_mode, 'UNCONFIGURED') AS transport_mode,
+                   retry_count, COALESCE(max_retries, 5) AS max_retries,
+                   next_retry_at::text, dispatched_at::text, provider_ack_ref,
+                   last_error_detail, generated_payload_text, payload_jsonb, created_at::text`,
+        [tenantUuid, outboxId, detail],
+      );
+
+      const sysKey = cur.target_system.trim().toUpperCase();
+      if (sysKey === 'LOGO_REST' || sysKey === 'LOGO_REST_GL') {
+        const payloadObj = cur.payload_jsonb ?? {};
+        const bDate = String(payloadObj['businessDate'] ?? payloadObj['businessDateClosed'] ?? '').trim();
+        if (bDate) {
+          await client.query(
+            `UPDATE public.night_audit_run_log
+             SET logo_mahsup_pushed = TRUE
+             WHERE tenant_id = $1::uuid AND business_date_closed = $2::date`,
+            [tenantUuid, bDate],
+          );
+        }
+      }
+
+      return updRes.rows[0]!;
     });
   }
 
@@ -2665,6 +2872,8 @@ export class StatutoryTransactionalOutboxWorker {
       readonly targetSystems?: readonly string[];
       readonly limit?: number;
       readonly ignoreNextRetryAt?: boolean;
+      readonly requestTimeoutMs?: number;
+      readonly deadlineAtMs?: number;
     },
   ): Promise<StatutoryOutboxDispatchBatchResult> {
     return this.hub.dispatchStatutoryOutboxBatch(tenantId, options);
