@@ -2917,6 +2917,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               [tableUuid, tenantCtx.tenantUuid, pc.profitCenterUuid, tableNumber, Math.max(1, check.covers)],
             );
 
+            const openCheckBusinessDate = await resolveBusinessDateTx(client, tenantCtx.tenantUuid);
             await client.query(
               `INSERT INTO public.pos_check_header (
                  pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id,
@@ -2934,30 +2935,24 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 tenantCtx.actorStaffUserUuid,
                 tableUuid,
                 null,
-                new Date().toISOString().slice(0, 10),
+                openCheckBusinessDate,
                 Math.max(1, check.covers),
                 check.checkId.slice(0, 64),
               ],
             );
 
-            const itemsToPersist: readonly LivePosCheckItem[] =
-              items.length > 0
-                ? items
-                : parseCleanMoneyAmount(check.totalTry ?? '0.00', '0.00').toKurus() > 0n
-                  ? [
-                      {
-                        lineId: `L-${check.checkId}-BASE`,
-                        code: 'PLU-FNB-001',
-                        name: String(body['itemName'] || `Adisyon ${check.checkId}`),
-                        quantity: 1,
-                        unitPriceTry: check.totalTry ?? '0.00',
-                        grossTry: check.totalTryFormatted,
-                        kdvPercent: 10,
-                        courseNumber: defaultCourseNumber,
-                        fireStatus: defaultFireStatus,
-                      },
-                    ]
-                  : [];
+            const requestedNonZeroTotal =
+              parseCleanMoneyAmount(check.totalTry ?? '0.00', '0.00').toKurus() > 0n ||
+              parseCleanMoneyAmount(body['totalTry'] ?? '0.00', '0.00').toKurus() > 0n;
+            if (items.length === 0 && requestedNonZeroTotal) {
+              const codeErr = new Error(
+                'POS_PLU_CODE_REQUIRED: Explicit PLU line items are required when opening a check with a non-zero total.',
+              ) as Error & { statusCode?: number; code?: string };
+              codeErr.statusCode = 422;
+              codeErr.code = 'POS_PLU_CODE_REQUIRED';
+              throw codeErr;
+            }
+            const itemsToPersist: readonly LivePosCheckItem[] = items;
 
             const resolvedPersistedItems = new Map<
               string,
@@ -3350,6 +3345,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             }
             const pc = await resolveProfitCenterVknTx(client, tenantCtx.tenantUuid, targetPcUuid);
 
+            const fireCourseBusinessDate = await resolveBusinessDateTx(client, tenantCtx.tenantUuid);
             await client.query(
               `INSERT INTO public.pos_check_header (
                  pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id, business_date, guest_cover_count, check_code
@@ -3361,7 +3357,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 pc.profitCenterUuid,
                 pc.vknUuid,
                 tenantCtx.actorStaffUserUuid,
-                new Date().toISOString().slice(0, 10),
+                fireCourseBusinessDate,
                 checkId.slice(0, 64),
               ],
             );
@@ -4119,6 +4115,38 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               amount: singleAmount,
             },
           ];
+        }
+
+        // P1-03: Enforce an OPEN cashier_shift_session for the authenticated cashier on CASH tender
+        const hasCashTender = splitTenders.some((t) => t.tenderType === 'CASH');
+        if (hasCashTender && pgDriver) {
+          const tenantUuidShift = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const hasOpenShift = await pgDriver.withTenantTransaction(tenantUuidShift, async (client) => {
+            const shiftTenantCtx = await resolveTenantWriteContextTx(client, tenantUuidShift, {
+              staffUserUuid: authenticatedActor?.staffUserUuid,
+            });
+            const shiftQ = await client.query<{ shift_session_id: string }>(
+              `SELECT shift_session_id::text
+                 FROM public.cashier_shift_session
+                WHERE tenant_id = $1::uuid
+                  AND cashier_user_id = $2::uuid
+                  AND shift_status = 'OPEN'
+                LIMIT 1`,
+              [shiftTenantCtx.tenantUuid, shiftTenantCtx.actorStaffUserUuid],
+            );
+            return shiftQ.rows.length > 0;
+          });
+          if (!hasOpenShift) {
+            res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'CASHIER_SHIFT_NOT_OPEN',
+                message: 'CASHIER_SHIFT_NOT_OPEN: An OPEN cashier_shift_session for the authenticated cashier is required for CASH settlement.',
+              }),
+            );
+            return;
+          }
         }
 
         const isNetworkOnline =
@@ -4958,11 +4986,21 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               ? checkId.toLowerCase()
               : toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, checkId);
 
-            const hdrPcRes = await client.query<{ profit_center_id: string }>(
-              `SELECT profit_center_id::text FROM public.pos_check_header
-                WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid LIMIT 1`,
+            const hdrPcRes = await client.query<{ profit_center_id: string; check_status: string }>(
+              `SELECT profit_center_id::text, check_status FROM public.pos_check_header
+                WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid
+                FOR UPDATE`,
               [tenantCtx.tenantUuid, posCheckUuid],
             );
+            const discHdrStatus = String(hdrPcRes.rows[0]?.check_status ?? '').toUpperCase();
+            if (discHdrStatus.startsWith('SETTLED') || discHdrStatus === 'MERGED_CLOSED') {
+              const closedErr = new Error(
+                `POS_CHECK_ALREADY_CLOSED: Cannot apply discount to check ${checkId} in status ${discHdrStatus}.`,
+              ) as Error & { statusCode?: number; code?: string };
+              closedErr.statusCode = 409;
+              closedErr.code = 'POS_CHECK_ALREADY_CLOSED';
+              throw closedErr;
+            }
             const discSellerVknUuid = hdrPcRes.rows[0]?.profit_center_id
               ? (await resolveProfitCenterVknTx(client, tenantCtx.tenantUuid, hdrPcRes.rows[0].profit_center_id)).vknUuid
               : tenantCtx.operatorVknUuid;
@@ -5816,6 +5854,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             }
             const pc = await resolveProfitCenterVknTx(client, tenantCtx.tenantUuid, targetPcUuid);
 
+            const splitCheckBusinessDate = await resolveBusinessDateTx(client, tenantCtx.tenantUuid);
             await client.query(
               `INSERT INTO public.pos_check_header (
                  pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id, folio_window_id, business_date, guest_cover_count
@@ -5829,7 +5868,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 pc.vknUuid,
                 tenantCtx.actorStaffUserUuid,
                 null,
-                new Date().toISOString().slice(0, 10),
+                splitCheckBusinessDate,
                 Math.max(1, subChecks.length),
               ],
             );
@@ -6092,16 +6131,28 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               staffUserUuid: authenticatedActor?.staffUserUuid,
             });
             const businessDate = await resolveBusinessDateTx(client, tenantCtx.tenantUuid);
-            const posCheckUuid = toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, checkId);
+            const uuidReVoid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const posCheckUuid = uuidReVoid.test(checkId)
+              ? checkId.toLowerCase()
+              : toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, checkId);
 
             // Serialize concurrent voids on the same check via header + target line row locks
-            const hdrPcRes = await client.query<{ pos_check_id: string; profit_center_id: string }>(
-              `SELECT pos_check_id::text, profit_center_id::text
+            const hdrPcRes = await client.query<{ pos_check_id: string; profit_center_id: string; check_status: string }>(
+              `SELECT pos_check_id::text, profit_center_id::text, check_status
                  FROM public.pos_check_header
                 WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid
                 FOR UPDATE`,
               [tenantCtx.tenantUuid, posCheckUuid],
             );
+            const voidHdrStatus = String(hdrPcRes.rows[0]?.check_status ?? '').toUpperCase();
+            if (voidHdrStatus.startsWith('SETTLED') || voidHdrStatus === 'MERGED_CLOSED') {
+              const closedErr = new Error(
+                `POS_CHECK_ALREADY_CLOSED: Cannot void or comp item on check ${checkId} in status ${voidHdrStatus}.`,
+              ) as Error & { statusCode?: number; code?: string };
+              closedErr.statusCode = 409;
+              closedErr.code = 'POS_CHECK_ALREADY_CLOSED';
+              throw closedErr;
+            }
             const voidSellerVknUuid = hdrPcRes.rows[0]?.profit_center_id
               ? (await resolveProfitCenterVknTx(client, tenantCtx.tenantUuid, hdrPcRes.rows[0].profit_center_id)).vknUuid
               : tenantCtx.operatorVknUuid;
@@ -6672,8 +6723,13 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             const tenantCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
               staffUserUuid: authenticatedActor?.staffUserUuid,
             });
-            const sourceUuid = toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, sourceCheckId);
-            const targetUuid = toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, targetCheckId);
+            const uuidReMerge = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const sourceUuid = uuidReMerge.test(sourceCheckId)
+              ? sourceCheckId.toLowerCase()
+              : toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, sourceCheckId);
+            const targetUuid = uuidReMerge.test(targetCheckId)
+              ? targetCheckId.toLowerCase()
+              : toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, targetCheckId);
 
             const hdrs = await client.query<{
               pos_check_id: string;
@@ -6805,8 +6861,35 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   sl.check_line_id,
                 ],
               );
+
+              // P1-01: Re-parent KDS kitchen tickets and item-scoped discounts to the new target line
+              await client.query(
+                `UPDATE public.pos_kds_ticket_state
+                    SET check_line_id = $3::uuid
+                  WHERE tenant_id = $1::uuid
+                    AND check_line_id = $2::uuid`,
+                [tenantCtx.tenantUuid, sl.check_line_id, newTargetLineUuid],
+              );
+              await client.query(
+                `UPDATE public.pos_check_discount
+                    SET pos_check_id = $3::uuid,
+                        check_line_id = $4::uuid
+                  WHERE tenant_id = $1::uuid
+                    AND pos_check_id = $2::uuid
+                    AND check_line_id = $5::uuid`,
+                [tenantCtx.tenantUuid, sourceUuid, targetUuid, newTargetLineUuid, sl.check_line_id],
+              );
               mergedLinesCount += 1;
             }
+
+            // P1-01: Migrate check-scoped (and any remaining) discounts from source check to target check
+            await client.query(
+              `UPDATE public.pos_check_discount
+                  SET pos_check_id = $3::uuid
+                WHERE tenant_id = $1::uuid
+                  AND pos_check_id = $2::uuid`,
+              [tenantCtx.tenantUuid, sourceUuid, targetUuid],
+            );
 
             // Close source check as MERGED_CLOSED and free source table
             await client.query(
@@ -6835,11 +6918,13 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               [tenantCtx.tenantUuid, targetUuid, Math.max(0, srcHdr.guest_cover_count)],
             );
 
-            // Recompute target check total directly from PostgreSQL
+            // Recompute target check total directly from PostgreSQL (including migrated discounts)
             const totalRes = await client.query<{ net_total: string }>(
-              `SELECT COALESCE(SUM(net_payable_try), 0)::numeric(18,2)::text AS net_total
-                 FROM public.pos_check_line
-                WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`,
+              `SELECT GREATEST(
+                 0,
+                 COALESCE((SELECT SUM(net_payable_try) FROM public.pos_check_line WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid), 0)
+                 - COALESCE((SELECT SUM(discount_amount_try) FROM public.pos_check_discount WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid), 0)
+               )::numeric(18,2)::text AS net_total`,
               [tenantCtx.tenantUuid, targetUuid],
             );
             newTargetTotalTry = Decimal.max(
@@ -6878,6 +6963,14 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           sourceChk.mergedIntoCheckId = targetCheckId;
           sourceChk.totalTry = '0.00';
           sourceChk.totalTryFormatted = '0.00 TRY';
+          for (const ticket of store.kdsTickets) {
+            if (ticket.checkId === sourceCheckId) {
+              ticket.checkId = targetCheckId;
+              if (targetChk.tableCode) {
+                ticket.tableCode = targetChk.tableCode;
+              }
+            }
+          }
         }
         store.revision += 1;
 
@@ -6978,12 +7071,12 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               tgtHdr.check_status.startsWith('SETTLED') ||
               tgtHdr.check_status === 'MERGED_CLOSED'
             ) {
-              const err = new Error('CHECK_CLOSED: Cannot transfer items between closed checks.') as Error & {
+              const err = new Error('POS_CHECK_ALREADY_CLOSED: Cannot transfer items between settled or merged checks.') as Error & {
                 statusCode?: number;
                 code?: string;
               };
               err.statusCode = 409;
-              err.code = 'CHECK_CLOSED';
+              err.code = 'POS_CHECK_ALREADY_CLOSED';
               throw err;
             }
             const pc = await resolveProfitCenterVknTx(client, tenantCtx.tenantUuid, srcHdr.profit_center_id);

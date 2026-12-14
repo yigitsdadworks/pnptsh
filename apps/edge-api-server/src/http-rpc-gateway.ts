@@ -11010,6 +11010,9 @@ export class EdgeHttpRpcGateway {
           reservation_id: string;
           pnr_code: string;
           reservation_status: string;
+          primary_profile_id: string;
+          arrival_date: string;
+          departure_date: string;
         } | null = null;
 
         await this.poolDriver.withTenantTransaction(pgTenantUuid, async (client) => {
@@ -11046,8 +11049,13 @@ export class EdgeHttpRpcGateway {
                   reservation_id: string;
                   pnr_code: string;
                   reservation_status: string;
+                  primary_profile_id: string;
+                  arrival_date: string;
+                  departure_date: string;
                 }>(
-                  `SELECT reservation_id, pnr_code, reservation_status
+                  `SELECT reservation_id, pnr_code, reservation_status, primary_profile_id,
+                          TO_CHAR(arrival_date, 'YYYY-MM-DD') AS arrival_date,
+                          TO_CHAR(departure_date, 'YYYY-MM-DD') AS departure_date
                    FROM public.reservation_master
                    WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
                    LIMIT 1`,
@@ -11057,8 +11065,13 @@ export class EdgeHttpRpcGateway {
                   reservation_id: string;
                   pnr_code: string;
                   reservation_status: string;
+                  primary_profile_id: string;
+                  arrival_date: string;
+                  departure_date: string;
                 }>(
-                  `SELECT reservation_id, pnr_code, reservation_status
+                  `SELECT reservation_id, pnr_code, reservation_status, primary_profile_id,
+                          TO_CHAR(arrival_date, 'YYYY-MM-DD') AS arrival_date,
+                          TO_CHAR(departure_date, 'YYYY-MM-DD') AS departure_date
                    FROM public.reservation_master
                    WHERE tenant_id = $1::uuid AND pnr_code = $2
                    LIMIT 1`,
@@ -11078,6 +11091,9 @@ export class EdgeHttpRpcGateway {
           reservation_id: string;
           pnr_code: string;
           reservation_status: string;
+          primary_profile_id: string;
+          arrival_date: string;
+          departure_date: string;
         } | null;
 
         let unitFromState: string;
@@ -11170,6 +11186,69 @@ export class EdgeHttpRpcGateway {
             `SELECT vkn_id FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
             [pgTenantUuid],
           );
+          const sellerVknId = vknRes.rows[0]?.vkn_id ?? null;
+
+          // Ensure Folio Window W1 and primary reservation_stay_occupant exist atomically
+          if (resolvedPgRes) {
+            const existingW1 = await client.query<{ folio_window_id: string }>(
+              `SELECT folio_window_id::text
+                 FROM public.folio_window
+                WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid AND window_number = 1
+                LIMIT 1`,
+              [pgTenantUuid, resolvedPgRes.reservation_id],
+            );
+            let w1Id = existingW1.rows[0]?.folio_window_id ?? null;
+            if (!w1Id && sellerVknId) {
+              w1Id = crypto.randomUUID();
+              await client.query(
+                `INSERT INTO public.folio_window (
+                   folio_window_id, tenant_id, reservation_id, window_number, window_purpose,
+                   seller_vkn_id, payer_profile_id, window_status
+                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, 1, 'ACCOMMODATION', $4::uuid, $5::uuid, 'OPEN')`,
+                [w1Id, pgTenantUuid, resolvedPgRes.reservation_id, sellerVknId, resolvedPgRes.primary_profile_id],
+              );
+            }
+
+            if (resolvedPgUnit && w1Id && resolvedPgRes.primary_profile_id) {
+              const existingOcc = await client.query<{ stay_id: string }>(
+                `SELECT stay_id::text
+                   FROM public.reservation_stay_occupant
+                  WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
+                    AND occupant_status NOT IN ('CHECKED_OUT', 'CANCELLED', 'VOIDED', 'NO_SHOW')
+                  LIMIT 1`,
+                [pgTenantUuid, resolvedPgRes.reservation_id],
+              );
+              if (existingOcc.rows.length === 0) {
+                const birthDateMs = guest.birthDate.getTime();
+                const arrDateMs = Date.parse(`${resolvedPgRes.arrival_date}T00:00:00Z`);
+                const completedMonths = Number.isFinite(birthDateMs) && Number.isFinite(arrDateMs) && arrDateMs >= birthDateMs
+                  ? Math.min(32767, Math.max(0, Math.floor((arrDateMs - birthDateMs) / (30.4375 * 86_400_000))))
+                  : 360;
+                await client.query(
+                  `INSERT INTO public.reservation_stay_occupant (
+                     stay_id, tenant_id, unit_id, arrival_date, departure_date,
+                     reservation_id, profile_id, sharer_arrival_date, sharer_departure_date,
+                     completed_months_at_ref, target_folio_window_id, kbs_arrival_status, occupant_status
+                   ) VALUES (
+                     gen_random_uuid(), $1::uuid, $2::uuid, $3::date, $4::date,
+                     $5::uuid, $6::uuid, $3::date, $4::date,
+                     $7::smallint, $8::uuid, 'QUEUED', 'IN_HOUSE'
+                   )`,
+                  [
+                    pgTenantUuid,
+                    resolvedPgUnit.unit_id,
+                    resolvedPgRes.arrival_date,
+                    resolvedPgRes.departure_date,
+                    resolvedPgRes.reservation_id,
+                    resolvedPgRes.primary_profile_id,
+                    completedMonths,
+                    w1Id,
+                  ],
+                );
+              }
+            }
+          }
+
           await client.query(
             `INSERT INTO public.integration_transactional_outbox (
                outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
@@ -11180,7 +11259,7 @@ export class EdgeHttpRpcGateway {
              ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
             [
               pgTenantUuid,
-              vknRes.rows[0]?.vkn_id ?? null,
+              sellerVknId,
               kbsTargetSystem,
               kbsIdempotencyKey,
               JSON.stringify({
@@ -11200,28 +11279,6 @@ export class EdgeHttpRpcGateway {
               }),
             ],
           );
-        });
-
-        await this.outboxWorker.enqueueAsync({
-          outboxId: `OUTBOX-KBS-CKI-${reservationId}`,
-          tenantId: workflowTenantId,
-          topic: jurisdiction === 'EGM_POLIS' ? 'EGM_KBS' : 'JANDARMA_KBS',
-          payload: {
-            reservationId,
-            referenceId: reservationId,
-            unitId,
-            roomNumber: resolvedPgUnit?.unit_number ?? unitId,
-            facilityCode,
-            jurisdiction,
-            ...(guest.nationalityCode === 'TUR'
-              ? { tckn: guest.tcknOrPassport }
-              : { passportNumber: guest.tcknOrPassport, nationalityCode: guest.nationalityCode }),
-            guestFirstName: guest.firstName,
-            guestLastName: guest.lastName,
-            birthDateIso: guest.birthDate.toISOString(),
-            businessDate: arrivalDate,
-            outboxStatus: kbsRes.outboxStatus,
-          },
         });
 
         this.publishTenantSseEvent(workflowTenantId, 'god-view-telemetry', 'EXPRESS_CHECKIN_COMPLETED', {

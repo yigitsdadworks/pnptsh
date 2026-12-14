@@ -11344,6 +11344,7 @@ export function createPanopteshPortalServer(
               }
               const pc = await resolveProfitCenterVknTx(client, tenantCtx.tenantUuid, requestedPcUuid);
 
+              const fireBusinessDate = await resolveBusinessDateTx(client, tenantCtx.tenantUuid);
               await client.query(
                 `INSERT INTO public.pos_check_header (
                    pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id, business_date, guest_cover_count, check_code
@@ -11355,7 +11356,7 @@ export function createPanopteshPortalServer(
                   pc.profitCenterUuid,
                   pc.vknUuid,
                   tenantCtx.actorStaffUserUuid,
-                  new Date().toISOString().slice(0, 10),
+                  fireBusinessDate,
                   checkId.slice(0, 64),
                 ],
               );
@@ -11732,12 +11733,19 @@ export function createPanopteshPortalServer(
               });
               const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, checkId);
               const candidateLineUuid = uuidRe.test(lineId) ? lineId.toLowerCase() : toDeterministicUuid(`pos_line:${tenantCtx.tenantUuid}`, `${checkId}:${lineId}`);
-              const hdrPcRes = await client.query<{ pos_check_id: string; profit_center_id: string }>(
-                `SELECT pos_check_id::text, profit_center_id::text FROM public.pos_check_header
+              const hdrPcRes = await client.query<{ pos_check_id: string; profit_center_id: string; check_status: string }>(
+                `SELECT pos_check_id::text, profit_center_id::text, check_status FROM public.pos_check_header
                   WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid
                   FOR UPDATE`,
                 [tenantCtx.tenantUuid, posCheckUuid],
               );
+              const voidHdrSt = String(hdrPcRes.rows[0]?.check_status ?? '').toUpperCase();
+              if (voidHdrSt.startsWith('SETTLED') || voidHdrSt === 'MERGED_CLOSED') {
+                const e = new Error(`POS_CHECK_ALREADY_CLOSED: Check ${checkId} is ${voidHdrSt}.`) as Error & { statusCode?: number; code?: string };
+                e.statusCode = 409;
+                e.code = 'POS_CHECK_ALREADY_CLOSED';
+                throw e;
+              }
               const sellerVknUuid = hdrPcRes.rows[0]?.profit_center_id
                 ? (await resolveProfitCenterVknTx(client, tenantCtx.tenantUuid, hdrPcRes.rows[0].profit_center_id)).vknUuid
                 : tenantCtx.operatorVknUuid;
@@ -11915,6 +11923,19 @@ export function createPanopteshPortalServer(
                 staffUserUuid: proxyCtx.reqActor.staffUserUuid,
               });
               const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, checkId);
+              const discHdrRes = await client.query<{ check_status: string }>(
+                `SELECT check_status FROM public.pos_check_header
+                  WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid
+                  FOR UPDATE`,
+                [tenantCtx.tenantUuid, posCheckUuid],
+              );
+              const discHdrSt = String(discHdrRes.rows[0]?.check_status ?? '').toUpperCase();
+              if (discHdrSt.startsWith('SETTLED') || discHdrSt === 'MERGED_CLOSED') {
+                const e = new Error(`POS_CHECK_ALREADY_CLOSED: Check ${checkId} is ${discHdrSt}.`) as Error & { statusCode?: number; code?: string };
+                e.statusCode = 409;
+                e.code = 'POS_CHECK_ALREADY_CLOSED';
+                throw e;
+              }
               const linesRes = await client.query<{ check_line_id: string; line_code: string | null; rem_pay: string; tax_type_code: string | null; is_alc: boolean | null }>(
                 `SELECT l.check_line_id::text, l.line_code,
                         GREATEST(0, l.net_payable_try - COALESCE(rev.rev_pay, 0))::numeric(18,2)::text AS rem_pay,
@@ -12515,6 +12536,23 @@ export function createPanopteshPortalServer(
                   : tenderType.toUpperCase().includes('CASH')
                     ? 'CASH'
                     : 'CREDIT_CARD';
+              if (gmpTender === 'CASH') {
+                const shiftQ = await client.query<{ shift_session_id: string }>(
+                  `SELECT shift_session_id::text
+                     FROM public.cashier_shift_session
+                    WHERE tenant_id = $1::uuid
+                      AND cashier_user_id = $2::uuid
+                      AND shift_status = 'OPEN'
+                    LIMIT 1`,
+                  [tenantCtx.tenantUuid, tenantCtx.actorStaffUserUuid],
+                );
+                if (shiftQ.rows.length === 0) {
+                  const err = new Error('CASHIER_SHIFT_NOT_OPEN: An OPEN cashier_shift_session for the authenticated cashier is required for CASH settlement.') as Error & { statusCode?: number; code?: string };
+                  err.statusCode = 409;
+                  err.code = 'CASHIER_SHIFT_NOT_OPEN';
+                  throw err;
+                }
+              }
               const controller = new TouchPosTerminalController('PORTAL-POS-01', { hmacSecret: options.sessionHmacSecret });
               const ctrlRes = await controller.settleCheck({
                 checkId,
@@ -12812,6 +12850,7 @@ export function createPanopteshPortalServer(
               );
               let mergedLinesCount = 0;
               for (const ln of srcLines.rows) {
+                const newTargetLineUuid = crypto.randomUUID();
                 await client.query(
                   `INSERT INTO public.pos_check_line (check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no, quantity, unit_price_try, net_payable_try, modifiers_jsonb, reverses_check_line_id, void_classification, void_reason_code, void_authorizer_id, fire_status, line_code, void_waste_tracked)
                    VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::numeric(10,3), $9::numeric(18,2), $10::numeric(18,2), '[]'::jsonb, $11::uuid, 'TABLE_MERGE_OUT', 'TABLE_MERGE', $12::uuid, 'VOIDED', $13, FALSE)`,
@@ -12820,17 +12859,41 @@ export function createPanopteshPortalServer(
                 await client.query(
                   `INSERT INTO public.pos_check_line (check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no, quantity, unit_price_try, net_payable_try, modifiers_jsonb, allergy_notes, fire_status, line_code)
                    VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::numeric(10,3), $9::numeric(18,2), $10::numeric(18,2), $11::jsonb, $12, $13, $14)`,
-                  [crypto.randomUUID(), tenantCtx.tenantUuid, pc.vknUuid, targetUuid, ln.plu_id, ln.seat_no, ln.course_no, ln.quantity, ln.unit_price_try, ln.net_payable_try, JSON.stringify(ln.modifiers_jsonb ?? []), ln.allergy_notes, ln.fire_status, `${ln.line_code || 'L'}-M`.slice(0, 64)],
+                  [newTargetLineUuid, tenantCtx.tenantUuid, pc.vknUuid, targetUuid, ln.plu_id, ln.seat_no, ln.course_no, ln.quantity, ln.unit_price_try, ln.net_payable_try, JSON.stringify(ln.modifiers_jsonb ?? []), ln.allergy_notes, ln.fire_status, `${ln.line_code || 'L'}-M`.slice(0, 64)],
+                );
+                // P1-01: Migrate KDS kitchen ticket & item-scoped discounts to the new target line
+                await client.query(
+                  `UPDATE public.pos_kds_ticket_state
+                      SET check_line_id = $3::uuid
+                    WHERE tenant_id = $1::uuid AND check_line_id = $2::uuid`,
+                  [tenantCtx.tenantUuid, ln.check_line_id, newTargetLineUuid],
+                );
+                await client.query(
+                  `UPDATE public.pos_check_discount
+                      SET pos_check_id = $3::uuid, check_line_id = $4::uuid
+                    WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid AND check_line_id = $5::uuid`,
+                  [tenantCtx.tenantUuid, sourceUuid, targetUuid, newTargetLineUuid, ln.check_line_id],
                 );
                 mergedLinesCount += 1;
               }
+              // P1-01: Migrate check-scoped discounts from source check to target check
+              await client.query(
+                `UPDATE public.pos_check_discount
+                    SET pos_check_id = $3::uuid
+                  WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`,
+                [tenantCtx.tenantUuid, sourceUuid, targetUuid],
+              );
               await client.query(`UPDATE public.pos_check_header SET check_status = 'MERGED_CLOSED', closed_at = now(), settlement_tender = 'MERGED_CLOSED' WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`, [tenantCtx.tenantUuid, sourceUuid]);
               await client.query(`UPDATE public.pos_check_header SET guest_cover_count = guest_cover_count + $3 WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`, [tenantCtx.tenantUuid, targetUuid, srcHdr.guest_cover_count]);
               if (srcHdr.table_id && srcHdr.table_id !== tgtHdr.table_id) {
                 await client.query(`UPDATE public.pos_dining_table SET table_state = 'VACANT' WHERE tenant_id = $1::uuid AND table_id = $2::uuid`, [tenantCtx.tenantUuid, srcHdr.table_id]);
               }
               const totRes = await client.query<{ net_total: string }>(
-                `SELECT COALESCE(SUM(net_payable_try), 0)::numeric(18,2)::text AS net_total FROM public.pos_check_line WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`,
+                `SELECT GREATEST(
+                   0,
+                   COALESCE((SELECT SUM(net_payable_try) FROM public.pos_check_line WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid), 0)
+                   - COALESCE((SELECT SUM(discount_amount_try) FROM public.pos_check_discount WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid), 0)
+                 )::numeric(18,2)::text AS net_total`,
                 [tenantCtx.tenantUuid, targetUuid],
               );
               return { sourceCheckId, targetCheckId, sourceStatus: 'MERGED_CLOSED', mergedLinesCount, targetTotalTry: Decimal.max(new Decimal(0), new Decimal(totRes.rows[0]?.net_total ?? '0.00')).toFixed(2) };
@@ -12876,6 +12939,18 @@ export function createPanopteshPortalServer(
                 throw err;
               }
               const srcHdr = hdrRes.rows.find((r) => r.pos_check_id === sourceUuid)!;
+              const tgtHdr = hdrRes.rows.find((r) => r.pos_check_id === targetUuid)!;
+              if (
+                srcHdr.check_status.startsWith('SETTLED') ||
+                srcHdr.check_status === 'MERGED_CLOSED' ||
+                tgtHdr.check_status.startsWith('SETTLED') ||
+                tgtHdr.check_status === 'MERGED_CLOSED'
+              ) {
+                const err = new Error('POS_CHECK_ALREADY_CLOSED: Cannot transfer items between settled or merged checks.') as Error & { statusCode?: number; code?: string };
+                err.statusCode = 409;
+                err.code = 'POS_CHECK_ALREADY_CLOSED';
+                throw err;
+              }
               const pc = await resolveProfitCenterVknTx(client, tenantCtx.tenantUuid, srcHdr.profit_center_id);
               const candLineUuid = uuidRe.test(lineId) ? lineId.toLowerCase() : toDeterministicUuid(`pos_line:${tenantCtx.tenantUuid}`, `${sourceCheckId}:${lineId}`);
               const lineRes = await client.query<{ check_line_id: string; plu_id: string; seat_no: number; course_no: number; quantity: string; unit_price_try: string; net_payable_try: string; modifiers_jsonb: unknown; allergy_notes: string | null; fire_status: string; line_code: string | null }>(

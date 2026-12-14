@@ -2035,6 +2035,73 @@ export class ReservationLifecycleRepository {
         [tenantUuid, reservationId, resolvedTargetUnitId],
       );
 
+      // P0-14 (Law 1774 KBS + Physical Security): When moving an in-house reservation,
+      // atomically revoke prior active keycards/wristbands for the old room and enqueue KBS_ODA_DEGISIKLIGI
+      if (cur.reservation_status === 'CHECKED_IN' || cur.reservation_status === 'IN_HOUSE') {
+        await client.query(
+          `UPDATE public.credential_media_pass
+              SET scope_1_door_status = 'REVOKED',
+                  revoked_at = NOW()
+            WHERE tenant_id = $1::uuid
+              AND stay_id IN (
+                SELECT stay_id FROM public.reservation_stay_occupant
+                 WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
+              )
+              AND scope_1_door_status = 'ACTIVE'`,
+          [tenantUuid, reservationId],
+        );
+
+        const oldUnitNumRes = cur.assigned_unit_id
+          ? await client.query<{ unit_number: string }>(
+              `SELECT unit_number FROM public.physical_unit
+                WHERE tenant_id = $1::uuid AND unit_id = $2::uuid LIMIT 1`,
+              [tenantUuid, cur.assigned_unit_id],
+            )
+          : { rows: [] };
+        const targetBlockRes = await client.query<{
+          kbs_tesis_kodu: string | null;
+          kbs_authority_type: string | null;
+        }>(
+          `SELECT b.kbs_tesis_kodu, b.kbs_authority_type
+             FROM public.physical_unit u
+             LEFT JOIN public.campus_building_block b ON b.block_id = u.block_id
+            WHERE u.tenant_id = $1::uuid AND u.unit_id = $2::uuid
+            LIMIT 1`,
+          [tenantUuid, resolvedTargetUnitId],
+        );
+        const kbsTarget = targetBlockRes.rows[0]?.kbs_authority_type === 'JANDARMA' ? 'KBS_JANDARMA' : 'KBS_EGM';
+        const sellerVknId = await ensureDefaultVknIdTx(client, tenantUuid);
+        await client.query(
+          `INSERT INTO public.integration_transactional_outbox (
+             outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
+             payload_jsonb, delivery_status
+           ) VALUES (
+             $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb, 'PENDING'
+           )
+           ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+          [
+            crypto.randomUUID(),
+            tenantUuid,
+            sellerVknId,
+            kbsTarget,
+            `KBS-ODA-${reservationId}-${resolvedTargetUnitId}-${businessDate}`,
+            JSON.stringify({
+              eventType: 'KBS_ODA_DEGISIKLIGI',
+              reservationId,
+              pnrCode: cur.pnr_code,
+              fromUnitId: cur.assigned_unit_id,
+              fromUnitNumber: oldUnitNumRes.rows[0]?.unit_number ?? null,
+              toUnitId: resolvedTargetUnitId,
+              toUnitNumber: targetUnit.unit_number,
+              facilityCode: targetBlockRes.rows[0]?.kbs_tesis_kodu ?? null,
+              jurisdiction: kbsTarget === 'KBS_JANDARMA' ? 'JANDARMA' : 'EGM_POLIS',
+              businessDate,
+              reason: opts?.reason ?? null,
+            }),
+          ],
+        );
+      }
+
       // Record split-night stay segments with actual Decimal nightly_rate_try
       if (cur.assigned_unit_id && splitDate > nextArrivalDate) {
         await client.query(
@@ -3775,10 +3842,14 @@ export class ReservationLifecycleRepository {
       const profile = await this.upsertProfileTx(client, tenantUuid, tenantId, guest);
       const rRes = await client.query<{
         assigned_unit_id: string | null;
+        reservation_status: string;
+        pnr_code: string;
         arrival_date: string;
         departure_date: string;
       }>(
         `SELECT assigned_unit_id,
+                reservation_status,
+                pnr_code,
                 TO_CHAR(arrival_date, 'YYYY-MM-DD') AS arrival_date,
                 TO_CHAR(departure_date, 'YYYY-MM-DD') AS departure_date
          FROM public.reservation_master
@@ -3804,6 +3875,7 @@ export class ReservationLifecycleRepository {
         );
       }
 
+      const isInHouse = r.reservation_status === 'CHECKED_IN' || r.reservation_status === 'IN_HOUSE';
       const completedMonthsAtArrival = computeCompletedMonthsFromIso(
         profile.birth_date ?? guest.birthDate ?? null,
         r.arrival_date,
@@ -3817,7 +3889,7 @@ export class ReservationLifecycleRepository {
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::date, $5::date,
            $6::uuid, $7::uuid, $4::date, $5::date,
-           $9::smallint, $8::uuid, 'PENDING', 'IN_HOUSE'
+           $9::smallint, $8::uuid, $10, 'IN_HOUSE'
          )`,
         [
           stayId,
@@ -3829,8 +3901,66 @@ export class ReservationLifecycleRepository {
           profile.profile_id,
           folioWindowId,
           completedMonthsAtArrival,
+          isInHouse ? 'QUEUED' : 'PENDING',
         ],
       );
+
+      // P0-14 (Law 1774 KBS): Enqueue KBS_GIRIS outbox row when adding an occupant to an already CHECKED_IN / IN_HOUSE reservation
+      if (isInHouse) {
+        const unitBlockRes = await client.query<{
+          unit_number: string;
+          kbs_tesis_kodu: string | null;
+          kbs_authority_type: string | null;
+        }>(
+          `SELECT u.unit_number, b.kbs_tesis_kodu, b.kbs_authority_type
+             FROM public.physical_unit u
+             LEFT JOIN public.campus_building_block b ON b.block_id = u.block_id
+            WHERE u.tenant_id = $1::uuid AND u.unit_id = $2::uuid
+            LIMIT 1`,
+          [tenantUuid, r.assigned_unit_id],
+        );
+        const unitBlock = unitBlockRes.rows[0];
+        const kbsTarget = unitBlock?.kbs_authority_type === 'JANDARMA' ? 'KBS_JANDARMA' : 'KBS_EGM';
+        const sellerVknId = await ensureDefaultVknIdTx(client, tenantUuid);
+        const businessDate = await getTenantBusinessDateTx(client, tenantUuid);
+        await client.query(
+          `INSERT INTO public.integration_transactional_outbox (
+             outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
+             payload_jsonb, delivery_status
+           ) VALUES (
+             $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb, 'PENDING'
+           )
+           ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+          [
+            crypto.randomUUID(),
+            tenantUuid,
+            sellerVknId,
+            kbsTarget,
+            `KBS-GIRIS-${reservationId}-${stayId}`,
+            JSON.stringify({
+              eventType: 'KBS_GIRIS',
+              reservationId,
+              pnrCode: r.pnr_code,
+              stayId,
+              unitId: r.assigned_unit_id,
+              unitNumber: unitBlock?.unit_number ?? null,
+              facilityCode: unitBlock?.kbs_tesis_kodu ?? null,
+              jurisdiction: kbsTarget === 'KBS_JANDARMA' ? 'JANDARMA' : 'EGM_POLIS',
+              businessDate,
+              occupant: {
+                profileId: profile.profile_id,
+                firstName: profile.first_name,
+                lastName: profile.last_name,
+                citizenshipCountry: profile.citizenship_country,
+                tcknOrPassport: profile.tckn_or_passport,
+                birthDate: profile.birth_date,
+                gender: profile.gender,
+              },
+            }),
+          ],
+        );
+      }
+
       return { stay_id: stayId, reservation_id: reservationId, guest_name: `${profile.first_name} ${profile.last_name}` };
     });
   }
