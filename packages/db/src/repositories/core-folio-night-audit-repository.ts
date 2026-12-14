@@ -15,6 +15,7 @@ import { Decimal, Money, computeGrossInclusiveTaxBreakdown, toDecimal } from '@p
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
+import { decryptProfileIdentityFieldTx } from '../pii-blind-index.js';
 import {
   normalizeStatutoryKdvPct,
   normalizeStatutoryKonaklamaPct,
@@ -2144,16 +2145,19 @@ export class CoreFolioAndNightAuditRepository {
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const rRes = await client.query<{
         reservation_id: string;
+        primary_profile_id: string;
         pnr_code: string;
         guest_name: string;
-        tckn_or_passport: string | null;
+        tckn_encrypted: string | null;
+        passport_encrypted: string | null;
+        key_version: number | null;
         unit_number: string | null;
         block_name: string | null;
         arrival_date: string;
         departure_date: string;
       }>(
-        `SELECT r.reservation_id, r.pnr_code, (p.first_name || ' ' || p.last_name) AS guest_name,
-                p.tckn_or_passport, u.unit_number, b.block_name,
+        `SELECT r.reservation_id, r.primary_profile_id::text, r.pnr_code, (p.first_name || ' ' || p.last_name) AS guest_name,
+                p.tckn_encrypted, p.passport_encrypted, p.key_version, u.unit_number, b.block_name,
                 TO_CHAR(r.arrival_date, 'YYYY-MM-DD') AS arrival_date,
                 TO_CHAR(r.departure_date, 'YYYY-MM-DD') AS departure_date
          FROM public.reservation_master r
@@ -2165,6 +2169,12 @@ export class CoreFolioAndNightAuditRepository {
       );
       const r = rRes.rows[0];
       if (!r) throw new Error(`RESERVATION_NOT_FOUND: ${reservationId}`);
+      const decryptedGuestDoc = await decryptProfileIdentityFieldTx(this.driver, client, {
+        profileId: r.primary_profile_id,
+        tenantId: tenantUuid,
+        tcknEncrypted: r.tckn_encrypted,
+        passportEncrypted: r.passport_encrypted,
+      });
 
       const eRes = await client.query<
         FolioLedgerEntryRow & { readonly transaction_group: string | null; readonly reverses_entry_id: string | null }
@@ -2248,7 +2258,7 @@ export class CoreFolioAndNightAuditRepository {
         phone: prop?.phone ?? null,
         email: prop?.email ?? null,
         guestName: r.guest_name,
-        guestTcknOrPassport: r.tckn_or_passport,
+        guestTcknOrPassport: decryptedGuestDoc,
         unitNumber: r.unit_number,
         blockName: r.block_name,
         arrivalDate: r.arrival_date,

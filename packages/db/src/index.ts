@@ -16,6 +16,7 @@ export * from './metric-catalogue.js';
 export * from './schema-ddl-manifest.js';
 export * from './tenant-rls-repository.js';
 export * from './kvkk-crypto-shredder-and-outbox-worker.js';
+export * from './pii-blind-index.js';
 export * from './live-postgres-write-through-adapter.js';
 export * from './pg-pool-driver.js';
 export * from './live-report-sql-hydrator.js';

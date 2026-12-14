@@ -69,6 +69,9 @@ import {
   isPgConnectivityError,
   PostgresSubjectEncryptionKeyRepository,
   encryptSubjectPiiFieldWithDek,
+  computeIdentityDocBlindIndex,
+  decryptProfileIdentityFieldTx,
+  encryptProfileIdentityFieldsTx,
   type DatabaseQueryClient,
   type PostgresPoolSqlDriver,
 } from '@panoptesh/db';
@@ -185,7 +188,9 @@ async function resolveReservationForSuperAppTx(
     primary_profile_id: string;
     first_name: string | null;
     last_name: string | null;
-    tckn_or_passport: string | null;
+    tckn_encrypted: string | null;
+    passport_encrypted: string | null;
+    key_version: number | null;
     citizenship_country: string | null;
     birth_date: string | null;
     gender: string | null;
@@ -206,7 +211,9 @@ async function resolveReservationForSuperAppTx(
             rm.primary_profile_id::text,
             gp.first_name,
             gp.last_name,
-            gp.tckn_or_passport,
+            gp.tckn_encrypted,
+            gp.passport_encrypted,
+            gp.key_version,
             TRIM(gp.citizenship_country) AS citizenship_country,
             TO_CHAR(gp.birth_date, 'YYYY-MM-DD') AS birth_date,
             gp.gender,
@@ -238,13 +245,19 @@ async function resolveReservationForSuperAppTx(
   );
   const row = res.rows[0];
   if (!row) return null;
+  const decryptedDoc = await decryptProfileIdentityFieldTx(getSharedPostgresPoolDriver(), client, {
+    profileId: row.primary_profile_id,
+    tenantId: tenantUuid,
+    tcknEncrypted: row.tckn_encrypted,
+    passportEncrypted: row.passport_encrypted,
+  });
   return {
     reservationId: row.reservation_id,
     pnrCode: row.pnr_code,
     primaryProfileId: row.primary_profile_id,
     firstName: row.first_name ?? 'Guest',
     lastName: row.last_name ?? '',
-    tcknOrPassport: row.tckn_or_passport ?? null,
+    tcknOrPassport: decryptedDoc,
     citizenshipCountry: row.citizenship_country ?? null,
     birthDate: row.birth_date ?? null,
     gender: row.gender ?? null,
@@ -496,9 +509,10 @@ async function resolveAuthenticatedOwnerContractsTx(
     // resolve golden_profile bound to an active timeshare_deed_contract by TCKN, email, or phone_e164.
     if (!resolvedProfileId) {
       const fallbackTckn = (credRow?.tckn ?? '').trim() || (/^\d{11}$/.test(cleanOwner) ? cleanOwner : '');
+      const fallbackBlindIndex = fallbackTckn ? computeIdentityDocBlindIndex(fallbackTckn) : '';
       const fallbackEmail = (credRow?.email ?? '').trim() || (cleanOwner.includes('@') ? cleanOwner : '');
       const fallbackPhone = (credRow?.phone_e164 ?? '').trim();
-      if (fallbackTckn || fallbackEmail || fallbackPhone) {
+      if (fallbackBlindIndex || fallbackEmail || fallbackPhone) {
         const gpRes = await client.query<{ profile_id: string }>(
           `SELECT gp.profile_id::text
              FROM public.golden_profile gp
@@ -508,13 +522,13 @@ async function resolveAuthenticatedOwnerContractsTx(
               AND d.contract_status NOT IN ('CANCELLED', 'CAYMA_VOIDED')
             WHERE gp.tenant_id = $1::uuid
               AND (
-                ($2 <> '' AND gp.tckn_or_passport = $2)
+                ($2 <> '' AND gp.identity_doc_blind_index = $2)
                 OR ($3 <> '' AND LOWER(COALESCE(gp.email_address, '')) = LOWER($3))
                 OR ($4 <> '' AND gp.mobile_phone_e164 = $4)
               )
             ORDER BY d.signed_at DESC
             LIMIT 1`,
-          [tenantUuid, fallbackTckn, fallbackEmail, fallbackPhone],
+          [tenantUuid, fallbackBlindIndex, fallbackEmail, fallbackPhone],
         );
         resolvedProfileId = gpRes.rows[0]?.profile_id ?? null;
       }
@@ -3449,7 +3463,9 @@ export function createGuestOwnerSuperAppServer(
       if (pathname === '/api/superapp/tickets') {
         const driver = pgDriver ?? getSharedPostgresPoolDriver();
         const ticketRepo = new ServiceTicketRepository(driver);
-        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
+          ? tenantId.trim()
+          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
 
         let ticketActor: {
           tenantId: string;
@@ -3804,7 +3820,9 @@ export function createGuestOwnerSuperAppServer(
         const actorLabel = staffAuthValid
           ? `STAFF:${staffActor?.userId ?? 'FRONT_DESK'}`
           : `GUEST:${guestTokenCheck.subjectId}`;
-        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
+          ? tenantId.trim()
+          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
 
         const revokeResult = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
           const resolved = await resolveReservationForSuperAppTx(client, tenantUuid, targetResRef);
@@ -3996,7 +4014,9 @@ export function createGuestOwnerSuperAppServer(
           res.end(JSON.stringify({ ok: false, error: 'PCI_VAULT_NOT_CONFIGURED' }));
           return;
         }
-        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
+          ? tenantId.trim()
+          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
         const subjectId = guestTokenCheck.subjectId ?? ownerTokenCheck.subjectId ?? staffActor?.id ?? 'staff';
         const exp = Date.now() + 5 * 60_000;
         const payloadB64 = Buffer.from(JSON.stringify({ tenantId: tenantUuid, subjectId, exp }), 'utf8').toString('base64url');
@@ -4034,10 +4054,11 @@ export function createGuestOwnerSuperAppServer(
             return;
           }
         }
+        const rawTsContractId = String(body.tsContractId ?? body.ts_contract_id ?? '').trim();
         const targetResRef =
           (!staffAuthValid && guestTokenCheck.subjectId) ||
           String(body.reservationId ?? '').trim();
-        if (!targetResRef) {
+        if (!targetResRef && !rawTsContractId) {
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ ok: false, error: 'RESERVATION_ID_REQUIRED' }));
           return;
@@ -4068,35 +4089,77 @@ export function createGuestOwnerSuperAppServer(
               ? 'LINK_SENT'
               : '3DS_CHALLENGE_PENDING';
 
-        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
+          ? tenantId.trim()
+          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
         const folioRepo = new CoreFolioAndNightAuditRepository(pgDriver);
 
         const created = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-          const resolved = await resolveReservationForSuperAppTx(client, tenantUuid, targetResRef);
-          if (!resolved) return null;
+          let resolvedTsContract: { ts_contract_id: string; buyer_profile_id: string } | null = null;
+          if (rawTsContractId && SUPERAPP_UUID_RE.test(rawTsContractId)) {
+            const tsCheck = await client.query<{
+              ts_contract_id: string;
+              buyer_profile_id: string;
+              within_cooling_off: boolean;
+              cooling_off_ends_at: string | null;
+            }>(
+              `SELECT ts_contract_id::text,
+                      buyer_profile_id::text,
+                      (cooling_off_ends_at > NOW()) AS within_cooling_off,
+                      cooling_off_ends_at::text
+                 FROM public.timeshare_deed_contract
+                WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
+                LIMIT 1`,
+              [tenantUuid, rawTsContractId],
+            );
+            const tsRow = tsCheck.rows[0];
+            if (tsRow?.within_cooling_off) {
+              return {
+                error: 'TKHK6502_COOLING_OFF_NO_PAYMENT' as const,
+                statusCode: 422 as const,
+                message: `TKHK 6502 Art. 50: No payment intent may be taken during the 14-day cooling-off window (ends ${tsRow.cooling_off_ends_at ?? ''}).`,
+                liveBalanceTry: '0.00',
+              };
+            }
+            if (tsRow) {
+              resolvedTsContract = {
+                ts_contract_id: tsRow.ts_contract_id,
+                buyer_profile_id: tsRow.buyer_profile_id,
+              };
+            }
+          }
 
-          const liveBalanceTry = await folioRepo.getReservationBalanceTry(tenantId, resolved.reservationId);
+          const resolved = targetResRef
+            ? await resolveReservationForSuperAppTx(client, tenantUuid, targetResRef)
+            : null;
+          if (!resolved && !resolvedTsContract) return null;
+
+          const liveBalanceTry = resolved
+            ? await folioRepo.getReservationBalanceTry(tenantId, resolved.reservationId)
+            : '0.00';
           const requestedMoney =
             body.amountTry !== undefined
               ? Money.from(String(body.amountTry), 'TRY')
               : Money.from(liveBalanceTry, 'TRY');
           if (requestedMoney.toKurus() <= 0n) {
-            return { error: 'AMOUNT_MUST_BE_POSITIVE' as const, liveBalanceTry };
+            return { error: 'AMOUNT_MUST_BE_POSITIVE' as const, statusCode: 400 as const, liveBalanceTry };
           }
 
-          const winRes = await client.query<{ folio_window_id: string }>(
-            `SELECT folio_window_id::text FROM public.folio_window
-              WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
-              ORDER BY window_number ASC LIMIT 1`,
-            [tenantUuid, resolved.reservationId],
-          );
+          const winRes = resolved
+            ? await client.query<{ folio_window_id: string }>(
+                `SELECT folio_window_id::text FROM public.folio_window
+                  WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
+                  ORDER BY window_number ASC LIMIT 1`,
+                [tenantUuid, resolved.reservationId],
+              )
+            : { rows: [] };
           const folioWindowId = winRes.rows[0]?.folio_window_id ?? null;
           const paymentIntentId = randomUUID();
           const holdToken = randomUUID();
           const idempotencyKey =
             typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
               ? body.idempotencyKey.trim().slice(0, 128)
-              : `INTENT:${resolved.reservationId}:${Date.now()}:${paymentIntentId.slice(0, 8)}`;
+              : `INTENT:${resolved?.reservationId ?? resolvedTsContract?.ts_contract_id}:${Date.now()}:${paymentIntentId.slice(0, 8)}`;
           const paymentTokenRef =
             typeof body.paymentToken === 'string' && body.paymentToken.trim()
               ? body.paymentToken.trim().slice(0, 128)
@@ -4105,7 +4168,8 @@ export function createGuestOwnerSuperAppServer(
 
           const ins = await client.query<{
             payment_intent_id: string;
-            reservation_id: string;
+            reservation_id: string | null;
+            ts_contract_id: string | null;
             amount_requested: string;
             currency_code: string;
             vpos_gateway_code: string;
@@ -4115,25 +4179,29 @@ export function createGuestOwnerSuperAppServer(
             expires_at: string;
           }>(
             `INSERT INTO public.pay_by_link_intent (
-               payment_intent_id, tenant_id, reservation_id, hold_generation_token,
+               payment_intent_id, tenant_id, reservation_id, ts_contract_id, owner_profile_id,
+               hold_generation_token,
                amount_requested, currency_code, installment_count, vpos_gateway_code,
                webhook_status, expires_at, payment_method, intent_type,
                payment_token_ref, idempotency_key, folio_window_id
              ) VALUES (
-               $1::uuid, $2::uuid, $3::uuid, $4::uuid,
-               $5::numeric(18,2), 'TRY', $6::smallint, $7,
-               $8, $9::timestamptz, $10, $11,
-               $12, $13, $14::uuid
+               $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+               $6::uuid,
+               $7::numeric(18,2), 'TRY', $8::smallint, $9,
+               $10, $11::timestamptz, $12, $13,
+               $14, $15, $16::uuid
              )
              ON CONFLICT (tenant_id, idempotency_key) WHERE idempotency_key IS NOT NULL
              DO UPDATE SET updated_at = NOW()
-             RETURNING payment_intent_id::text, reservation_id::text, amount_requested::text,
+             RETURNING payment_intent_id::text, reservation_id::text, ts_contract_id::text, amount_requested::text,
                        TRIM(currency_code) AS currency_code, vpos_gateway_code, payment_method,
                        intent_type, webhook_status, expires_at::text`,
             [
               paymentIntentId,
               tenantUuid,
-              resolved.reservationId,
+              resolved?.reservationId ?? null,
+              resolvedTsContract?.ts_contract_id ?? null,
+              resolvedTsContract?.buyer_profile_id ?? null,
               holdToken,
               requestedMoney.amount.toFixed(2),
               Math.max(1, Math.min(12, Number(body.installmentCount ?? 1) || 1)),
@@ -4156,8 +4224,16 @@ export function createGuestOwnerSuperAppServer(
           return;
         }
         if ('error' in created) {
-          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: created.error, folioBalanceTry: created.liveBalanceTry }));
+          const errStatus: number = typeof created.statusCode === 'number' ? created.statusCode : 400;
+          res.writeHead(errStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: created.error,
+              ...('message' in created && created.message ? { message: created.message } : {}),
+              folioBalanceTry: created.liveBalanceTry,
+            }),
+          );
           return;
         }
         res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -4192,7 +4268,9 @@ export function createGuestOwnerSuperAppServer(
           }
         }
         const targetResRef = (!staffAuthValid && guestTokenCheck.subjectId) || queryResRef;
-        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
+          ? tenantId.trim()
+          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
         const rows = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
           const resolved = targetResRef
             ? await resolveReservationForSuperAppTx(client, tenantUuid, targetResRef)
@@ -4292,7 +4370,9 @@ export function createGuestOwnerSuperAppServer(
           return;
         }
 
-        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
+          ? tenantId.trim()
+          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
         const updated = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
           const upd = await client.query<{
             payment_intent_id: string;
@@ -4443,7 +4523,9 @@ export function createGuestOwnerSuperAppServer(
           return;
         }
 
-        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
+          ? tenantId.trim()
+          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
         const nowIso = new Date().toISOString();
 
         // First look up real reservation + profile + assigned physical_unit + live tenant business_date + monotonic DB key seq
@@ -4733,10 +4815,12 @@ export function createGuestOwnerSuperAppServer(
             ? encryptSubjectPiiFieldWithDek(passportPlaintext, subjectDek.dekBuffer, subjectDek.keyVersion)
             : null;
 
+          const identityBlindIndex = computeIdentityDocBlindIndex(effectiveIdentityDoc);
           await client.query(
             `UPDATE public.golden_profile
                 SET identity_doc_type = $3,
-                    tckn_or_passport = $4,
+                    tckn_or_passport = NULL,
+                    identity_doc_blind_index = $4,
                     citizenship_country = $5,
                     birth_date = $6::date,
                     first_name = $7,
@@ -4754,7 +4838,7 @@ export function createGuestOwnerSuperAppServer(
               tenantUuid,
               preLookup.primaryProfileId,
               identityDocType,
-              effectiveIdentityDoc,
+              identityBlindIndex,
               effectiveCitizenship,
               effectiveBirthDate,
               firstName,
@@ -4800,17 +4884,24 @@ export function createGuestOwnerSuperAppServer(
           const persistCompanionsTx = async (checkedInNow: boolean): Promise<Array<{ profileId: string; stayId: string; fullName: string }>> => {
             const persisted: Array<{ profileId: string; stayId: string; fullName: string }> = [];
             for (const comp of normalizedCompanions) {
+              const compBlindIndex = computeIdentityDocBlindIndex(comp.tcknOrPassport);
               const existingProf = await client.query<{ profile_id: string }>(
                 `SELECT profile_id::text FROM public.golden_profile
-                  WHERE tenant_id = $1::uuid AND tckn_or_passport = $2
+                  WHERE tenant_id = $1::uuid AND identity_doc_blind_index = $2
                   LIMIT 1`,
-                [tenantUuid, comp.tcknOrPassport],
+                [tenantUuid, compBlindIndex],
               );
               const compProfileId =
                 existingProf.rows[0]?.profile_id ??
                 toDeterministicUuid(`companion:${tenantUuid}`, `${preLookup.reservationId}:${comp.tcknOrPassport}`);
 
               if (existingProf.rows[0]) {
+                const compEnc = await encryptProfileIdentityFieldsTx(pgDriver, client, {
+                  profileId: compProfileId,
+                  tenantId: tenantUuid,
+                  rawDocument: comp.tcknOrPassport,
+                  identityDocType: comp.identityDocType,
+                });
                 await client.query(
                   `UPDATE public.golden_profile
                       SET identity_doc_type = $3,
@@ -4820,7 +4911,12 @@ export function createGuestOwnerSuperAppServer(
                           last_name = $7,
                           kvkk_consent_accepted = $8::boolean,
                           kvkk_consent_at = CASE WHEN $8::boolean THEN COALESCE(kvkk_consent_at, NOW()) ELSE kvkk_consent_at END,
-                          gender = $9
+                          gender = $9,
+                          tckn_or_passport = NULL,
+                          tckn_encrypted = COALESCE($10, tckn_encrypted),
+                          passport_encrypted = COALESCE($11, passport_encrypted),
+                          identity_doc_blind_index = $12,
+                          key_version = $13
                     WHERE tenant_id = $1::uuid AND profile_id = $2::uuid`,
                   [
                     tenantUuid,
@@ -4832,6 +4928,10 @@ export function createGuestOwnerSuperAppServer(
                     comp.lastName,
                     kvkkConsentAccepted,
                     comp.gender,
+                    compEnc.tcknEncrypted,
+                    compEnc.passportEncrypted,
+                    compEnc.identityDocBlindIndex,
+                    compEnc.keyVersion,
                   ],
                 );
               } else {
@@ -4841,9 +4941,9 @@ export function createGuestOwnerSuperAppServer(
                      citizenship_country, first_name, last_name, birth_date,
                      gender, kvkk_consent_accepted, kvkk_consent_at
                    ) VALUES (
-                     $1::uuid, $2::uuid, $3, $4,
-                     $5, $6, $7, $8::date,
-                     $9, $10::boolean, NOW()
+                     $1::uuid, $2::uuid, $3, NULL,
+                     $4, $5, $6, $7::date,
+                     $8, $9::boolean, NOW()
                    )
                    ON CONFLICT (profile_id) DO UPDATE SET
                      first_name = EXCLUDED.first_name,
@@ -4855,13 +4955,35 @@ export function createGuestOwnerSuperAppServer(
                     compProfileId,
                     tenantUuid,
                     comp.identityDocType,
-                    comp.tcknOrPassport,
                     comp.citizenshipCountry,
                     comp.firstName,
                     comp.lastName,
                     comp.birthDate,
                     comp.gender,
                     kvkkConsentAccepted,
+                  ],
+                );
+                const compEnc = await encryptProfileIdentityFieldsTx(pgDriver, client, {
+                  profileId: compProfileId,
+                  tenantId: tenantUuid,
+                  rawDocument: comp.tcknOrPassport,
+                  identityDocType: comp.identityDocType,
+                });
+                await client.query(
+                  `UPDATE public.golden_profile
+                      SET tckn_or_passport = NULL,
+                          tckn_encrypted = $3,
+                          passport_encrypted = $4,
+                          identity_doc_blind_index = $5,
+                          key_version = $6
+                    WHERE tenant_id = $1::uuid AND profile_id = $2::uuid`,
+                  [
+                    tenantUuid,
+                    compProfileId,
+                    compEnc.tcknEncrypted,
+                    compEnc.passportEncrypted,
+                    compEnc.identityDocBlindIndex,
+                    compEnc.keyVersion,
                   ],
                 );
               }
@@ -5363,7 +5485,9 @@ export function createGuestOwnerSuperAppServer(
         } | null = null;
 
         if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
+          ? tenantId.trim()
+          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           try {
             const targetContract = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
               const tenantCtx = await resolveOperatorVknTx(client, tenantUuid);
@@ -5541,7 +5665,9 @@ export function createGuestOwnerSuperAppServer(
             ? body.paymentDate
             : undefined;
 
-        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
+          ? tenantId.trim()
+          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
         try {
           const resolved = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const tenantCtx = await resolveOperatorVknTx(client, tenantUuid);
@@ -5613,6 +5739,24 @@ export function createGuestOwnerSuperAppServer(
               verifiedPaymentRef = verifiedEftIntent.bank_rrn_auth_code;
             } else {
               const pendingIntentId = await pgDriver.withTenantTransaction(resolved.tenantUuid, async (client) => {
+                const coolCheck = await client.query<{
+                  within_cooling_off: boolean;
+                  cooling_off_ends_at: string | null;
+                }>(
+                  `SELECT (cooling_off_ends_at > NOW()) AS within_cooling_off,
+                          cooling_off_ends_at::text
+                     FROM public.timeshare_deed_contract
+                    WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
+                    LIMIT 1`,
+                  [resolved.tenantUuid, resolved.contract.tsContractId],
+                );
+                if (coolCheck.rows[0]?.within_cooling_off) {
+                  throw new TimeshareConflictError(
+                    'TKHK6502_COOLING_OFF_NO_PAYMENT',
+                    `TKHK 6502 Art. 50: No payment intent may be taken during the 14-day cooling-off window (ends ${coolCheck.rows[0].cooling_off_ends_at ?? ''}).`,
+                    422,
+                  );
+                }
                 const newId = randomUUID();
                 const refKey = (ibanRef || `EFT-${Date.now()}`).slice(0, 48).toUpperCase();
                 const idempKey = `AIDAT_EFT_PENDING:${resolved.contract.tsContractId}:${refKey}:${paidMoney.amount.toFixed(2)}`;
@@ -5857,6 +6001,24 @@ export function createGuestOwnerSuperAppServer(
 
               // Persist captured owner payment intent so token is bound to this owner in PG
               await pgDriver.withTenantTransaction(resolved.tenantUuid, async (client) => {
+                const coolCheck = await client.query<{
+                  within_cooling_off: boolean;
+                  cooling_off_ends_at: string | null;
+                }>(
+                  `SELECT (cooling_off_ends_at > NOW()) AS within_cooling_off,
+                          cooling_off_ends_at::text
+                     FROM public.timeshare_deed_contract
+                    WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
+                    LIMIT 1`,
+                  [resolved.tenantUuid, resolved.contract.tsContractId],
+                );
+                if (coolCheck.rows[0]?.within_cooling_off) {
+                  throw new TimeshareConflictError(
+                    'TKHK6502_COOLING_OFF_NO_PAYMENT',
+                    `TKHK 6502 Art. 50: No payment intent may be taken during the 14-day cooling-off window (ends ${coolCheck.rows[0].cooling_off_ends_at ?? ''}).`,
+                    422,
+                  );
+                }
                 await client.query(
                   `INSERT INTO public.pay_by_link_intent (
                      payment_intent_id, tenant_id, reservation_id, ts_contract_id, owner_profile_id,
@@ -6041,7 +6203,9 @@ export function createGuestOwnerSuperAppServer(
         let mahsupAlreadySettled = false;
         let mahsupAidatPaymentResult: unknown = null;
         if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
+          ? tenantId.trim()
+          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           try {
             const resolvedContract = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
               const tenantCtx = await resolveOperatorVknTx(client, tenantUuid);
@@ -6300,7 +6464,9 @@ export function createGuestOwnerSuperAppServer(
         let persistedProxyHolderProfileId: string | null = null;
         let persistedAssemblySessionId: string | null = null;
         if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
+          ? tenantId.trim()
+          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           try {
             const pgVoteResult = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
               const tenantCtx = await resolveOperatorVknTx(client, tenantUuid);
@@ -6657,7 +6823,9 @@ export function createGuestOwnerSuperAppServer(
             ? body.therapistUserId.trim()
             : undefined;
 
-        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
+          ? tenantId.trim()
+          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
 
         try {
           const resolvedContext = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
@@ -7164,7 +7332,9 @@ export function createGuestOwnerSuperAppServer(
             ? body.paymentIntentId.trim()
             : null;
 
-        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
+          ? tenantId.trim()
+          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
 
         // 1. Resolve real reservation & true 120.01.% Guest Ledger AR balance from PostgreSQL (NEVER global RAM!)
         const preSnapshot = await loadGuestLiveFolioFromPg(pgDriver, tenantId, reservationRef);
@@ -8755,7 +8925,9 @@ export function createGuestOwnerSuperAppServer(
           res.end(JSON.stringify({ ok: false, error: 'POSTGRES_PERSISTENCE_UNAVAILABLE' }));
           return;
         }
-        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
+          ? tenantId.trim()
+          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
         const menuItems = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
           const r = await client.query<{
             plu_id: string;
@@ -8840,7 +9012,9 @@ export function createGuestOwnerSuperAppServer(
           return;
         }
 
-        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
+          ? tenantId.trim()
+          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
         const requestedWindow = Number(body.windowNumber ?? 1) === 2 ? 2 : 1;
         const allergyNotes =
           typeof body.notes === 'string' && body.notes.trim().length > 0

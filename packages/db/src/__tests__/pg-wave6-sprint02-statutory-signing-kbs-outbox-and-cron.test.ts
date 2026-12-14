@@ -306,6 +306,7 @@ describe('Wave-6 Sprint 02 — Statutory Signing, KBS 1774 Zod Contract, Two-Pha
     process.env['PANOPTESH_IYS_BASE_URL'] = `${mockBaseUrl}/iys`;
     process.env['PANOPTESH_IYS_BEARER_TOKEN'] = 'iys-tok';
     process.env['PANOPTESH_KAMUSM_TSA_URL'] = `${mockBaseUrl}/tsa`;
+    process.env['PANOPTES_PII_BLIND_INDEX_KEY'] = 'wave6-sprint02-test-pii-blind-index-key-32bytes-ok';
     delete process.env['PANOPTES_INTEGRATION_SANDBOX_MODE'];
 
     // 2. Seed PG 17.11 tenant topology

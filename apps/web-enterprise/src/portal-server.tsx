@@ -57,7 +57,9 @@ import {
   resolveTenantUuidFromIdentifier,
   isInsecureDevBypassAllowed,
   toClientSafeError,
+  grantServerVerifiedCheckerApproval,
   type ActorContext,
+  type PolicyEvaluationContext,
   type SgkEmploymentStatus,
 } from '@panoptesh/kernel';
 import { evaluateKmkArt31ProxyLimit } from '@panoptesh/domain';
@@ -108,6 +110,9 @@ import {
   EnvKvkkKmsProvider,
   PostgresSubjectEncryptionKeyRepository,
   encryptSubjectPiiFieldWithDek,
+  computeIdentityDocBlindIndex,
+  decryptProfileIdentityFieldTx,
+  encryptProfileIdentityFieldsTx,
   ActorHeaderJtiRepository,
   kdvPercentForPluTaxTypeCode,
   type TicketActorContext,
@@ -9143,12 +9148,41 @@ export function createPanopteshPortalServer(
                   targetProfId = rRes.rows[0]?.primary_profile_id ?? '';
                 }
                 if (!targetProfId) throw new Error('GUEST_PROFILE_NOT_FOUND');
-                const upd = await client.query(
+                const rawDocUpdate = body['tcknOrPassport'] ? String(body['tcknOrPassport']).trim() : '';
+                const countryUpdate = body['citizenshipCountry']
+                  ? String(body['citizenshipCountry']).trim().toUpperCase().slice(0, 2)
+                  : null;
+                const encUpdate = rawDocUpdate
+                  ? await encryptProfileIdentityFieldsTx(getSharedPostgresPoolDriver(), client, {
+                      profileId: targetProfId,
+                      tenantId: pmsTenantUuid,
+                      rawDocument: rawDocUpdate,
+                      identityDocType: countryUpdate ? (countryUpdate === 'TR' ? 'TCKK' : 'PASSPORT') : undefined,
+                    })
+                  : null;
+                const upd = await client.query<{
+                  profile_id: string;
+                  tenant_id: string;
+                  first_name: string;
+                  last_name: string;
+                  citizenship_country: string;
+                  tckn_encrypted: string | null;
+                  passport_encrypted: string | null;
+                  mobile_phone_e164: string | null;
+                  email_address: string | null;
+                  birth_date: string | null;
+                  gender: string | null;
+                  vip_loyalty_tier: string;
+                }>(
                   `UPDATE public.golden_profile
                       SET first_name = COALESCE($3, first_name),
                           last_name = COALESCE($4, last_name),
                           citizenship_country = COALESCE($5, citizenship_country),
-                          tckn_or_passport = COALESCE($6, tckn_or_passport),
+                          tckn_or_passport = CASE WHEN $6::text IS NOT NULL THEN NULL ELSE tckn_or_passport END,
+                          tckn_encrypted = COALESCE($12, tckn_encrypted),
+                          passport_encrypted = COALESCE($13, passport_encrypted),
+                          identity_doc_blind_index = COALESCE($6, identity_doc_blind_index),
+                          key_version = COALESCE($14, key_version),
                           mobile_phone_e164 = COALESCE($7, mobile_phone_e164),
                           email_address = COALESCE($8, email_address),
                           birth_date = COALESCE($9::date, birth_date),
@@ -9156,7 +9190,8 @@ export function createPanopteshPortalServer(
                           vip_loyalty_tier = COALESCE($11, vip_loyalty_tier)
                     WHERE tenant_id = $1::uuid AND profile_id = $2::uuid
                     RETURNING profile_id::text, tenant_id::text, first_name, last_name,
-                              TRIM(citizenship_country) AS citizenship_country, tckn_or_passport,
+                              TRIM(citizenship_country) AS citizenship_country,
+                              tckn_encrypted, passport_encrypted,
                               mobile_phone_e164, email_address, TO_CHAR(birth_date, 'YYYY-MM-DD') AS birth_date,
                               gender, vip_loyalty_tier`,
                   [
@@ -9164,15 +9199,30 @@ export function createPanopteshPortalServer(
                     targetProfId,
                     body['firstName'] ? String(body['firstName']).trim() : null,
                     body['lastName'] ? String(body['lastName']).trim() : null,
-                    body['citizenshipCountry'] ? String(body['citizenshipCountry']).trim().toUpperCase().slice(0, 2) : null,
-                    body['tcknOrPassport'] ? String(body['tcknOrPassport']).trim() : null,
+                    countryUpdate,
+                    encUpdate?.identityDocBlindIndex ?? null,
                     body['mobilePhoneE164'] ?? body['phone'] ? String(body['mobilePhoneE164'] ?? body['phone']).trim() : null,
                     body['emailAddress'] ?? body['email'] ? String(body['emailAddress'] ?? body['email']).trim() : null,
                     body['birthDate'] ? String(body['birthDate']).slice(0, 10) : null,
                     body['gender'] ? normalizeKbsGender(String(body['gender'])) : null,
                     body['vipLoyaltyTier'] ? String(body['vipLoyaltyTier']).trim().toUpperCase() : null,
+                    encUpdate?.tcknEncrypted ?? null,
+                    encUpdate?.passportEncrypted ?? null,
+                    encUpdate?.keyVersion ?? null,
                   ],
                 );
+                const updRow = upd.rows[0] ?? null;
+                if (!updRow) return null;
+                const decryptedDoc =
+                  rawDocUpdate ||
+                  (await decryptProfileIdentityFieldTx(getSharedPostgresPoolDriver(), client, {
+                    profileId: updRow.profile_id,
+                    tenantId: pmsTenantUuid,
+                    tcknEncrypted: updRow.tckn_encrypted,
+                    passportEncrypted: updRow.passport_encrypted,
+                  }));
+                const { tckn_encrypted: _te, passport_encrypted: _pe, ...restUpd } = updRow;
+                return { ...restUpd, tckn_or_passport: decryptedDoc };
                 if (!upd.rows[0]) throw new Error('GUEST_PROFILE_NOT_FOUND');
                 return upd.rows[0];
               });
@@ -10507,8 +10557,10 @@ export function createPanopteshPortalServer(
                 const isTckn = /^\d{11}$/.test(rawDoc);
                 let tcknEnc: string | null = null;
                 let passportEnc: string | null = null;
+                let blindIdx: string | null = null;
                 let keyVersion: number | null = null;
                 if (rawDoc) {
+                  blindIdx = computeIdentityDocBlindIndex(rawDoc);
                   const keyRepo = new PostgresSubjectEncryptionKeyRepository({
                     driver: pgDriver,
                     kmsProvider: new EnvKvkkKmsProvider(),
@@ -10529,13 +10581,15 @@ export function createPanopteshPortalServer(
                       SET kvkk_consent_accepted = TRUE,
                           kvkk_consent_at = COALESCE(kvkk_consent_at, NOW()),
                           kvkk_consent_version = COALESCE(NULLIF($3, ''), kvkk_consent_version),
+                          tckn_or_passport = CASE WHEN $7::text IS NOT NULL THEN NULL ELSE tckn_or_passport END,
                           tckn_encrypted = COALESCE($4, tckn_encrypted),
                           passport_encrypted = COALESCE($5, passport_encrypted),
+                          identity_doc_blind_index = COALESCE($7, identity_doc_blind_index),
                           key_version = COALESCE($6, key_version)
                     WHERE tenant_id = $1::uuid
                       AND profile_id = $2::uuid
                       AND COALESCE(tckn_or_passport, '') <> '[KVKK_SHREDDED]'`,
-                  [embedTenantUuid, found.guest_profile_id, kvkkVersion, tcknEnc, passportEnc, keyVersion],
+                  [embedTenantUuid, found.guest_profile_id, kvkkVersion, tcknEnc, passportEnc, keyVersion, blindIdx],
                 );
               }
               return found;
@@ -14120,52 +14174,104 @@ export function createPanopteshPortalServer(
               }
 
               let profileRow: Record<string, unknown> | null = null;
+              const trimmedDoc = tcknOrPassport?.trim() || '';
               if (resolvedProfileId) {
+                const enc = trimmedDoc
+                  ? await encryptProfileIdentityFieldsTx(getSharedPostgresPoolDriver(), client, {
+                      profileId: resolvedProfileId,
+                      tenantId: profTenantUuid,
+                      rawDocument: trimmedDoc,
+                      identityDocType: citizenshipCountry ? (citizenshipCountry === 'TR' ? 'TCKK' : 'PASSPORT') : undefined,
+                    })
+                  : null;
                 const upd = await client.query<Record<string, unknown>>(
                   `UPDATE public.golden_profile
                       SET first_name = COALESCE(NULLIF($3, ''), first_name),
                           last_name = COALESCE(NULLIF($4, ''), last_name),
-                          tckn_or_passport = COALESCE($5, tckn_or_passport),
+                          tckn_or_passport = CASE WHEN $5::text IS NOT NULL THEN NULL ELSE tckn_or_passport END,
+                          tckn_encrypted = COALESCE($10, tckn_encrypted),
+                          passport_encrypted = COALESCE($11, passport_encrypted),
+                          identity_doc_blind_index = COALESCE($5, identity_doc_blind_index),
+                          key_version = COALESCE($12, key_version),
                           citizenship_country = COALESCE($6, citizenship_country),
                           mobile_phone_e164 = COALESCE($7, mobile_phone_e164),
                           email_address = COALESCE($8, email_address),
                           vip_loyalty_tier = COALESCE($9, vip_loyalty_tier)
                     WHERE tenant_id = $1::uuid AND profile_id = $2::uuid
-                    RETURNING profile_id::text, first_name, last_name, tckn_or_passport, citizenship_country, mobile_phone_e164, email_address, vip_loyalty_tier`,
+                    RETURNING profile_id::text, first_name, last_name, tckn_encrypted, passport_encrypted, citizenship_country, mobile_phone_e164, email_address, vip_loyalty_tier`,
                   [
                     profTenantUuid,
                     resolvedProfileId,
                     firstName,
                     lastName,
-                    tcknOrPassport ?? null,
+                    enc?.identityDocBlindIndex ?? null,
                     citizenshipCountry ?? null,
                     mobilePhoneE164 ?? null,
                     emailAddress ?? null,
                     vipLoyaltyTier ?? null,
+                    enc?.tcknEncrypted ?? null,
+                    enc?.passportEncrypted ?? null,
+                    enc?.keyVersion ?? null,
                   ],
                 );
-                profileRow = upd.rows[0] ?? null;
+                const updRow = upd.rows[0] ?? null;
+                if (updRow) {
+                  const decrypted =
+                    trimmedDoc ||
+                    (await decryptProfileIdentityFieldTx(getSharedPostgresPoolDriver(), client, {
+                      profileId: String(updRow['profile_id']),
+                      tenantId: profTenantUuid,
+                      tcknEncrypted: updRow['tckn_encrypted'] as string | null,
+                      passportEncrypted: updRow['passport_encrypted'] as string | null,
+                    }));
+                  const { tckn_encrypted: _te, passport_encrypted: _pe, ...restRow } = updRow;
+                  profileRow = { ...restRow, tckn_or_passport: decrypted };
+                }
               } else {
                 const insertedId = uuidRe.test(rawTargetId) ? rawTargetId : crypto.randomUUID();
                 const ins = await client.query<Record<string, unknown>>(
                   `INSERT INTO public.golden_profile (
                      profile_id, tenant_id, first_name, last_name, tckn_or_passport,
                      citizenship_country, mobile_phone_e164, email_address, vip_loyalty_tier
-                   ) VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9)
-                   RETURNING profile_id::text, first_name, last_name, tckn_or_passport, citizenship_country, mobile_phone_e164, email_address, vip_loyalty_tier`,
+                   ) VALUES ($1::uuid, $2::uuid, $3, $4, NULL, $5, $6, $7, $8)
+                   RETURNING profile_id::text, first_name, last_name, citizenship_country, mobile_phone_e164, email_address, vip_loyalty_tier`,
                   [
                     insertedId,
                     profTenantUuid,
                     firstName || 'Guest',
                     lastName || 'Profile',
-                    tcknOrPassport ?? null,
                     citizenshipCountry || 'TR',
                     mobilePhoneE164 ?? null,
                     emailAddress ?? null,
                     vipLoyaltyTier || 'CLASSIC',
                   ],
                 );
-                profileRow = ins.rows[0] ?? null;
+                if (trimmedDoc) {
+                  const enc = await encryptProfileIdentityFieldsTx(getSharedPostgresPoolDriver(), client, {
+                    profileId: insertedId,
+                    tenantId: profTenantUuid,
+                    rawDocument: trimmedDoc,
+                    identityDocType: (citizenshipCountry || 'TR') === 'TR' ? 'TCKK' : 'PASSPORT',
+                  });
+                  await client.query(
+                    `UPDATE public.golden_profile
+                        SET tckn_or_passport = NULL,
+                            tckn_encrypted = $3,
+                            passport_encrypted = $4,
+                            identity_doc_blind_index = $5,
+                            key_version = $6
+                      WHERE tenant_id = $1::uuid AND profile_id = $2::uuid`,
+                    [
+                      profTenantUuid,
+                      insertedId,
+                      enc.tcknEncrypted,
+                      enc.passportEncrypted,
+                      enc.identityDocBlindIndex,
+                      enc.keyVersion,
+                    ],
+                  );
+                }
+                profileRow = ins.rows[0] ? { ...ins.rows[0], tckn_or_passport: trimmedDoc || null } : null;
               }
 
               if (resolvedResId && (specialTrace !== undefined || routingRule !== undefined)) {
@@ -14276,12 +14382,13 @@ export function createPanopteshPortalServer(
                         let shProfileId: string | null = null;
                         let existingBirthDate: string | null = null;
                         if (sh.tcknOrPassport) {
+                          const shBlindIdx = computeIdentityDocBlindIndex(sh.tcknOrPassport);
                           const byTckn = await client.query<{ profile_id: string; birth_date: string | null }>(
                             `SELECT profile_id::text, TO_CHAR(birth_date, 'YYYY-MM-DD') AS birth_date
                                FROM public.golden_profile
-                              WHERE tenant_id = $1::uuid AND tckn_or_passport = $2
+                              WHERE tenant_id = $1::uuid AND identity_doc_blind_index = $2
                               LIMIT 1`,
-                            [profTenantUuid, sh.tcknOrPassport],
+                            [profTenantUuid, shBlindIdx],
                           );
                           shProfileId = byTckn.rows[0]?.profile_id ?? null;
                           existingBirthDate = byTckn.rows[0]?.birth_date ?? null;
@@ -14306,24 +14413,68 @@ export function createPanopteshPortalServer(
                             `INSERT INTO public.golden_profile (
                                profile_id, tenant_id, first_name, last_name, tckn_or_passport,
                                citizenship_country, birth_date, vip_loyalty_tier
-                             ) VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::date, 'CLASSIC')`,
+                             ) VALUES ($1::uuid, $2::uuid, $3, $4, NULL, $5, $6::date, 'CLASSIC')`,
                             [
                               shProfileId,
                               profTenantUuid,
                               sh.firstName,
                               sh.lastName,
-                              sh.tcknOrPassport,
                               sh.citizenshipCountry,
                               effectiveBirthDate,
                             ],
                           );
+                          if (sh.tcknOrPassport) {
+                            const shEnc = await encryptProfileIdentityFieldsTx(getSharedPostgresPoolDriver(), client, {
+                              profileId: shProfileId,
+                              tenantId: profTenantUuid,
+                              rawDocument: sh.tcknOrPassport,
+                              identityDocType: sh.citizenshipCountry === 'TR' ? 'TCKK' : 'PASSPORT',
+                            });
+                            await client.query(
+                              `UPDATE public.golden_profile
+                                  SET tckn_or_passport = NULL,
+                                      tckn_encrypted = $3,
+                                      passport_encrypted = $4,
+                                      identity_doc_blind_index = $5,
+                                      key_version = $6
+                                WHERE tenant_id = $1::uuid AND profile_id = $2::uuid`,
+                              [
+                                profTenantUuid,
+                                shProfileId,
+                                shEnc.tcknEncrypted,
+                                shEnc.passportEncrypted,
+                                shEnc.identityDocBlindIndex,
+                                shEnc.keyVersion,
+                              ],
+                            );
+                          }
                         } else if (sh.tcknOrPassport || sh.birthDate) {
+                          const shEnc = sh.tcknOrPassport
+                            ? await encryptProfileIdentityFieldsTx(getSharedPostgresPoolDriver(), client, {
+                                profileId: shProfileId,
+                                tenantId: profTenantUuid,
+                                rawDocument: sh.tcknOrPassport,
+                                identityDocType: sh.citizenshipCountry === 'TR' ? 'TCKK' : 'PASSPORT',
+                              })
+                            : null;
                           await client.query(
                             `UPDATE public.golden_profile
-                                SET tckn_or_passport = COALESCE($3, tckn_or_passport),
+                                SET tckn_or_passport = CASE WHEN $3::text IS NOT NULL THEN NULL ELSE tckn_or_passport END,
+                                    tckn_encrypted = COALESCE($5, tckn_encrypted),
+                                    passport_encrypted = COALESCE($6, passport_encrypted),
+                                    identity_doc_blind_index = COALESCE($3, identity_doc_blind_index),
+                                    key_version = COALESCE($7, key_version),
                                     birth_date = COALESCE($4::date, birth_date)
                               WHERE tenant_id = $1::uuid AND profile_id = $2::uuid`,
-                            [profTenantUuid, shProfileId, sh.tcknOrPassport, sh.birthDate],
+                            [
+                              profTenantUuid,
+                              shProfileId,
+                              shEnc?.identityDocBlindIndex ?? null,
+                              sh.birthDate,
+                              shEnc?.tcknEncrypted ?? null,
+                              shEnc?.passportEncrypted ?? null,
+                              shEnc?.keyVersion ?? null,
+                            ],
                           );
                         }
 
@@ -16600,14 +16751,131 @@ export function createPanopteshPortalServer(
             const tsTenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
               ? tenantId
               : toDeterministicUuid('tenant', tenantId);
+            const noticeDispatchedAtIso =
+              typeof body['noticeDispatchedAtIso'] === 'string' && body['noticeDispatchedAtIso'].trim().length > 0
+                ? body['noticeDispatchedAtIso'].trim()
+                : undefined;
+            const noticeEvidenceRef =
+              typeof body['noticeEvidenceRef'] === 'string'
+                ? body['noticeEvidenceRef']
+                : undefined;
+
+            let checkerContext: PolicyEvaluationContext | undefined = undefined;
+            if (noticeDispatchedAtIso) {
+              const rawBodyApprover =
+                body['approverActor'] && typeof body['approverActor'] === 'object'
+                  ? (body['approverActor'] as ActorContext)
+                  : undefined;
+              const explicitApproverId =
+                typeof body['approverActorId'] === 'string' ? body['approverActorId'].trim() : undefined;
+              const requestedApproverId = rawBodyApprover?.id ?? explicitApproverId;
+              const approverPinCode =
+                typeof body['approverPinCode'] === 'string' ? body['approverPinCode'].trim() : '';
+              const approverSignature =
+                typeof body['approverSignature'] === 'string' ? body['approverSignature'].trim() : '';
+
+              let verifiedApproverActor: ActorContext | null = null;
+              if (requestedApproverId && approverPinCode) {
+                const hmacSecret = resolvePortalHmacSecret();
+                if (!hmacSecret) {
+                  res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+                  res.end(
+                    JSON.stringify({
+                      ok: false,
+                      error: 'SESSION_HMAC_SECRET_NOT_CONFIGURED',
+                      message: 'Session HMAC secret is required for checker PIN approval.',
+                    }),
+                  );
+                  return;
+                }
+                const authResult = await verifyStaffBadgeSwitchAsync(
+                  {
+                    actorId: requestedApproverId,
+                    tenantUuid: tsTenantUuid,
+                    roleCode: String(rawBodyApprover?.roleCode ?? body['approverRoleCode'] ?? ''),
+                    pinCode: approverPinCode,
+                    stationId: String(body['stationId'] ?? 'STATION-CHECKER-01'),
+                  },
+                  hmacSecret,
+                );
+                if (!authResult.authenticated || !authResult.staffMember) {
+                  res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+                  res.end(
+                    JSON.stringify({
+                      ok: false,
+                      error: authResult.reason ?? 'INVALID_APPROVER_PIN',
+                      message: 'Checker credential verification failed.',
+                    }),
+                  );
+                  return;
+                }
+                const verifiedMember = authResult.staffMember;
+                verifiedApproverActor = buildActorContextFromSessionPayload(
+                  {
+                    actorId: verifiedMember.actorId,
+                    tenantUuid: verifiedMember.tenantUuid ?? tsTenantUuid,
+                    roleCode: verifiedMember.roleCode,
+                    allowedVknIds: verifiedMember.allowedVknIds,
+                    allowedOutletIds: verifiedMember.allowedOutletIds,
+                    maxApprovalLimitTry: verifiedMember.maxApprovalLimitTry,
+                  },
+                  verifiedMember,
+                );
+              } else if (approverSignature && rawBodyApprover) {
+                const hmacSecret = resolvePortalHmacSecret();
+                const rawApproverPayload =
+                  typeof body['approverActorRaw'] === 'string'
+                    ? body['approverActorRaw']
+                    : JSON.stringify(rawBodyApprover);
+                const sigVerify = hmacSecret
+                  ? verifyActorSessionHeader(rawApproverPayload, approverSignature, hmacSecret)
+                  : { valid: false, reason: 'SESSION_HMAC_SECRET_NOT_CONFIGURED' };
+                if (!sigVerify.valid) {
+                  res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+                  res.end(
+                    JSON.stringify({
+                      ok: false,
+                      error: sigVerify.reason ?? 'INVALID_APPROVER_SIGNATURE',
+                      message: 'Approver HMAC signature verification failed.',
+                    }),
+                  );
+                  return;
+                }
+                verifiedApproverActor = rawBodyApprover;
+              }
+
+              if (verifiedApproverActor) {
+                if (verifiedApproverActor.id === proxyCtx.reqActor.id) {
+                  res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+                  res.end(
+                    JSON.stringify({
+                      ok: false,
+                      error: 'SELF_APPROVAL_FORBIDDEN',
+                      message: 'Checker and maker must be distinct actors.',
+                    }),
+                  );
+                  return;
+                }
+                checkerContext = grantServerVerifiedCheckerApproval(
+                  verifiedApproverActor,
+                  proxyCtx.reqActor.id,
+                  {},
+                );
+              }
+            }
+
             const tsRepo = new TimeshareHoaRepository(getSharedPostgresPoolDriver());
-            // Note: client-supplied noticeDate is intentionally ignored; server NOW() strictly enforces TKHK 6502 Art. 50 14-day window.
+            // Server NOW() governs the 14-day TKHK 6502 Art. 50 window by default; when consumer dispatch date
+            // (noticeDispatchedAtIso) is provided, it requires evidence (3-200 chars) and server-verified checker approval.
             const caymaResult = await tsRepo.exerciseCaymaAndClawback(tsTenantUuid, {
               tsContractId,
               terminationMode,
               supervisorApproved,
               supervisorUserId,
               penaltyAmountTry,
+              noticeDispatchedAtIso,
+              noticeEvidenceRef,
+              checkerContext,
             });
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });

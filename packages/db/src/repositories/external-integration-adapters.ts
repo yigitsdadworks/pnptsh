@@ -32,6 +32,7 @@ import { Decimal } from '@panoptesh/kernel';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
+import { decryptProfileIdentityFieldTx } from '../pii-blind-index.js';
 
 export interface MaskedIntegrationCredentialRow {
   readonly credential_id: string;
@@ -516,10 +517,13 @@ export class ExternalIntegrationHubRepository {
         email: string | null;
         default_checkin_time: string;
         default_checkout_time: string;
+        primary_profile_id: string;
         first_name: string;
         last_name: string;
         citizenship_country: string;
-        tckn_or_passport: string | null;
+        tckn_encrypted: string | null;
+        passport_encrypted: string | null;
+        key_version: number | null;
         birth_date: string | null;
         mobile_phone_e164: string | null;
         email_address: string | null;
@@ -537,8 +541,10 @@ export class ExternalIntegrationHubRepository {
         `SELECT r.reservation_id, r.pnr_code,
                 c.campus_name, c.property_address, c.city, c.phone, c.email,
                 c.default_checkin_time::text, c.default_checkout_time::text,
+                r.primary_profile_id::text,
                 p.first_name, p.last_name, TRIM(p.citizenship_country) AS citizenship_country,
-                p.tckn_or_passport, TO_CHAR(p.birth_date, 'YYYY-MM-DD') AS birth_date,
+                p.tckn_encrypted, p.passport_encrypted, p.key_version,
+                TO_CHAR(p.birth_date, 'YYYY-MM-DD') AS birth_date,
                 p.mobile_phone_e164, p.email_address,
                 b.block_name, u.unit_number,
                 TO_CHAR(r.arrival_date, 'YYYY-MM-DD') AS arrival_date,
@@ -555,6 +561,12 @@ export class ExternalIntegrationHubRepository {
       );
       const row = res.rows[0];
       if (!row) throw new Error(`RESERVATION_NOT_FOUND: ${reservationId}`);
+      const decryptedDoc = await decryptProfileIdentityFieldTx(this.driver, client, {
+        profileId: row.primary_profile_id,
+        tenantId: tenantUuid,
+        tcknEncrypted: row.tckn_encrypted,
+        passportEncrypted: row.passport_encrypted,
+      });
       return {
         reservationId: row.reservation_id,
         pnrCode: row.pnr_code,
@@ -568,7 +580,7 @@ export class ExternalIntegrationHubRepository {
         guestFirstName: row.first_name,
         guestLastName: row.last_name,
         citizenshipCountry: row.citizenship_country,
-        tcknOrPassport: row.tckn_or_passport,
+        tcknOrPassport: decryptedDoc,
         birthDate: row.birth_date,
         mobilePhone: row.mobile_phone_e164,
         guestEmail: row.email_address,
@@ -591,6 +603,11 @@ export class ExternalIntegrationHubRepository {
    */
   public async buildKbsXmlPreview(tenantId: string, reservationId: string): Promise<string> {
     const reg = await this.getRegistrationCardData(tenantId, reservationId);
+    if (!reg.tcknOrPassport || !reg.tcknOrPassport.trim()) {
+      throw new KbsIncompleteIdentityError([
+        'Missing or shredded guest identity document for KBS payload.',
+      ]);
+    }
     return [
       '<?xml version="1.0" encoding="UTF-8"?>',
       '<KbsKonaklamaBildirim>',
@@ -1205,21 +1222,31 @@ export class ExternalIntegrationHubRepository {
 
     if (payerProfileId && !taxIdOrTckn) {
       const gpRes = await client.query<{
-        tckn_or_passport: string | null;
+        tckn_encrypted: string | null;
+        passport_encrypted: string | null;
+        key_version: number | null;
         first_name: string | null;
         last_name: string | null;
       }>(
-        `SELECT tckn_or_passport, first_name, last_name
+        `SELECT tckn_encrypted, passport_encrypted, key_version, first_name, last_name
          FROM public.golden_profile
          WHERE tenant_id = $1::uuid AND profile_id = $2::uuid
          LIMIT 1`,
         [tenantUuid, payerProfileId],
       );
-      if (gpRes.rows[0]?.tckn_or_passport) {
-        taxIdOrTckn = gpRes.rows[0].tckn_or_passport;
-        displayName =
-          `${gpRes.rows[0].first_name ?? ''} ${gpRes.rows[0].last_name ?? ''}`.trim() ||
-          displayName;
+      if (gpRes.rows[0]) {
+        const decryptedBuyerDoc = await decryptProfileIdentityFieldTx(this.driver, client, {
+          profileId: payerProfileId,
+          tenantId: tenantUuid,
+          tcknEncrypted: gpRes.rows[0].tckn_encrypted,
+          passportEncrypted: gpRes.rows[0].passport_encrypted,
+        });
+        if (decryptedBuyerDoc) {
+          taxIdOrTckn = decryptedBuyerDoc;
+          displayName =
+            `${gpRes.rows[0].first_name ?? ''} ${gpRes.rows[0].last_name ?? ''}`.trim() ||
+            displayName;
+        }
       }
     }
 

@@ -18,6 +18,12 @@ import {
 } from '@panoptesh/contracts';
 import { Decimal, Money, computeGrossInclusiveTaxBreakdown, toDecimal } from '@panoptesh/kernel';
 import { resolveStatutoryTaxRatesTx } from './statutory-tax-rates.js';
+import {
+  computeIdentityDocBlindIndex,
+  decryptProfileIdentityFieldTx,
+  encryptProfileIdentityFieldsTx,
+  normalizeIdentityDocument,
+} from '../pii-blind-index.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -648,26 +654,72 @@ async function computeGridTotalForRangeTx(
 export class ReservationLifecycleRepository {
   constructor(private readonly driver: SqlQueryDriver) {}
 
+  private async hydrateReservationIdentityTx(
+    client: DatabaseQueryClient,
+    tenantUuid: string,
+    rows: readonly (Omit<ReservationLifecycleRow, 'guest_tckn_or_passport'> & {
+      readonly tckn_encrypted?: string | null;
+      readonly passport_encrypted?: string | null;
+      readonly key_version?: number | null;
+    })[],
+  ): Promise<ReservationLifecycleRow[]> {
+    const out: ReservationLifecycleRow[] = [];
+    for (const row of rows) {
+      const decrypted = await decryptProfileIdentityFieldTx(this.driver, client, {
+        profileId: row.primary_profile_id,
+        tenantId: tenantUuid,
+        tcknEncrypted: row.tckn_encrypted,
+        passportEncrypted: row.passport_encrypted,
+      });
+      const { tckn_encrypted: _te, passport_encrypted: _pe, key_version: _kv, ...rest } = row;
+      out.push({
+        ...rest,
+        guest_tckn_or_passport: decrypted,
+      });
+    }
+    return out;
+  }
+
   public async listProfiles(tenantId: string, search?: string, limit = 100): Promise<GuestProfile360Row[]> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const params: unknown[] = [tenantUuid];
       let whereSearch = '';
       if (search && search.trim()) {
-        params.push(`%${search.trim()}%`);
+        const trimmed = search.trim();
+        params.push(`%${trimmed}%`);
+        let blindClause = '';
+        try {
+          const normalized = normalizeIdentityDocument(trimmed);
+          if (/^[A-Z0-9]{5,20}$/.test(normalized)) {
+            const blindIdx = computeIdentityDocBlindIndex(trimmed);
+            params.push(blindIdx);
+            blindClause = `p.identity_doc_blind_index = $${params.length} OR`;
+          }
+        } catch {
+          // Non-identity search term; skip blind-index branch
+        }
         whereSearch = `AND (
           p.first_name ILIKE $2 OR p.last_name ILIKE $2 OR
-          COALESCE(p.tckn_or_passport, '') ILIKE $2 OR
+          ${blindClause}
           COALESCE(p.email_address, '') ILIKE $2 OR
           COALESCE(p.mobile_phone_e164, '') ILIKE $2
         )`;
       }
       params.push(Math.min(Math.max(1, limit), 300));
-      const res = await client.query<GuestProfile360Row>(
+      const res = await client.query<
+        Omit<GuestProfile360Row, 'tckn_or_passport'> & {
+          readonly tckn_encrypted: string | null;
+          readonly passport_encrypted: string | null;
+          readonly key_version: number | null;
+        }
+      >(
         `SELECT p.profile_id,
                 p.tenant_id,
                 p.identity_doc_type,
-                p.tckn_or_passport,
+                p.tckn_encrypted,
+                p.passport_encrypted,
+                p.key_version,
                 TRIM(p.citizenship_country) AS citizenship_country,
                 p.first_name,
                 p.last_name,
@@ -687,7 +739,21 @@ export class ReservationLifecycleRepository {
          LIMIT $${params.length}`,
         params,
       );
-      return res.rows;
+      const hydrated: GuestProfile360Row[] = [];
+      for (const row of res.rows) {
+        const decrypted = await decryptProfileIdentityFieldTx(this.driver, client, {
+          profileId: row.profile_id,
+          tenantId: tenantUuid,
+          tcknEncrypted: row.tckn_encrypted,
+          passportEncrypted: row.passport_encrypted,
+        });
+        const { tckn_encrypted: _te, passport_encrypted: _pe, key_version: _kv, ...rest } = row;
+        hydrated.push({
+          ...rest,
+          tckn_or_passport: decrypted,
+        });
+      }
+      return hydrated;
     });
   }
 
@@ -725,19 +791,33 @@ export class ReservationLifecycleRepository {
 
     await ensureTenantCampus(client, tenantUuid, rawTenantId);
 
-    // Deduplicate by TCKN/Passport if provided
+    // Deduplicate by blind index if identity document provided
     let existingId: string | null = null;
     if (tckn) {
+      const blindIndex = computeIdentityDocBlindIndex(tckn);
       const found = await client.query<{ profile_id: string }>(
         `SELECT profile_id FROM public.golden_profile
-         WHERE tenant_id = $1::uuid AND tckn_or_passport = $2 LIMIT 1`,
-        [tenantUuid, tckn],
+         WHERE tenant_id = $1::uuid AND identity_doc_blind_index = $2 LIMIT 1`,
+        [tenantUuid, blindIndex],
       );
       existingId = found.rows[0]?.profile_id ?? null;
     }
 
     if (existingId) {
-      const upd = await client.query<GuestProfile360Row>(
+      const encrypted = tckn
+        ? await encryptProfileIdentityFieldsTx(this.driver, client, {
+            profileId: existingId,
+            tenantId: tenantUuid,
+            rawDocument: tckn,
+            identityDocType: docType,
+          })
+        : null;
+      const upd = await client.query<
+        Omit<GuestProfile360Row, 'tckn_or_passport'> & {
+          readonly tckn_encrypted: string | null;
+          readonly passport_encrypted: string | null;
+        }
+      >(
         `UPDATE public.golden_profile
          SET first_name = $3,
              last_name = $4,
@@ -749,34 +829,93 @@ export class ReservationLifecycleRepository {
              vip_loyalty_tier = $10,
              father_name = COALESCE($11, father_name),
              mother_name = COALESCE($12, mother_name),
-             gender = COALESCE($13, gender)
+             gender = COALESCE($13, gender),
+             tckn_or_passport = NULL,
+             tckn_encrypted = COALESCE($14, tckn_encrypted),
+             passport_encrypted = COALESCE($15, passport_encrypted),
+             identity_doc_blind_index = COALESCE($16, identity_doc_blind_index),
+             key_version = COALESCE($17, key_version)
          WHERE tenant_id = $1::uuid AND profile_id = $2::uuid
-         RETURNING profile_id, tenant_id, identity_doc_type, tckn_or_passport,
+         RETURNING profile_id, tenant_id, identity_doc_type, tckn_encrypted, passport_encrypted,
                    TRIM(citizenship_country) AS citizenship_country,
                    first_name, last_name, TO_CHAR(birth_date, 'YYYY-MM-DD') AS birth_date,
                    gender, mobile_phone_e164, email_address, vip_loyalty_tier, blacklist_status,
                    0::int AS stay_count`,
-        [tenantUuid, existingId, firstName, lastName, country, docType, phone, email, dob, vip, fatherName, motherName, gender],
+        [
+          tenantUuid,
+          existingId,
+          firstName,
+          lastName,
+          country,
+          docType,
+          phone,
+          email,
+          dob,
+          vip,
+          fatherName,
+          motherName,
+          gender,
+          encrypted?.tcknEncrypted ?? null,
+          encrypted?.passportEncrypted ?? null,
+          encrypted?.identityDocBlindIndex ?? null,
+          encrypted?.keyVersion ?? null,
+        ],
       );
-      return upd.rows[0]!;
+      const row = upd.rows[0]!;
+      const resolvedDoc =
+        tckn ??
+        (await decryptProfileIdentityFieldTx(this.driver, client, {
+          profileId: row.profile_id,
+          tenantId: tenantUuid,
+          tcknEncrypted: row.tckn_encrypted,
+          passportEncrypted: row.passport_encrypted,
+        }));
+      const { tckn_encrypted: _te, passport_encrypted: _pe, ...rest } = row;
+      return { ...rest, tckn_or_passport: resolvedDoc };
     }
 
-    const ins = await client.query<GuestProfile360Row>(
+    const newProfileId = crypto.randomUUID();
+    const ins = await client.query<Omit<GuestProfile360Row, 'tckn_or_passport'>>(
       `INSERT INTO public.golden_profile (
          profile_id, tenant_id, identity_doc_type, tckn_or_passport,
          citizenship_country, first_name, last_name, father_name, mother_name, birth_date,
          gender, mobile_phone_e164, email_address, vip_loyalty_tier
        ) VALUES (
-         $1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10::date, $11, $12, $13, $14
+         $1::uuid, $2::uuid, $3, NULL, $4, $5, $6, $7, $8, $9::date, $10, $11, $12, $13
        )
-       RETURNING profile_id, tenant_id, identity_doc_type, tckn_or_passport,
+       RETURNING profile_id, tenant_id, identity_doc_type,
                  TRIM(citizenship_country) AS citizenship_country,
                  first_name, last_name, TO_CHAR(birth_date, 'YYYY-MM-DD') AS birth_date,
                  gender, mobile_phone_e164, email_address, vip_loyalty_tier, blacklist_status,
                  0::int AS stay_count`,
-      [crypto.randomUUID(), tenantUuid, docType, tckn, country, firstName, lastName, fatherName, motherName, dob, gender, phone, email, vip],
+      [newProfileId, tenantUuid, docType, country, firstName, lastName, fatherName, motherName, dob, gender, phone, email, vip],
     );
-    return ins.rows[0]!;
+    if (tckn) {
+      const encrypted = await encryptProfileIdentityFieldsTx(this.driver, client, {
+        profileId: newProfileId,
+        tenantId: tenantUuid,
+        rawDocument: tckn,
+        identityDocType: docType,
+      });
+      await client.query(
+        `UPDATE public.golden_profile
+            SET tckn_or_passport = NULL,
+                tckn_encrypted = $3,
+                passport_encrypted = $4,
+                identity_doc_blind_index = $5,
+                key_version = $6
+          WHERE tenant_id = $1::uuid AND profile_id = $2::uuid`,
+        [
+          tenantUuid,
+          newProfileId,
+          encrypted.tcknEncrypted,
+          encrypted.passportEncrypted,
+          encrypted.identityDocBlindIndex,
+          encrypted.keyVersion,
+        ],
+      );
+    }
+    return { ...ins.rows[0]!, tckn_or_passport: tckn };
   }
 
   public async listReservations(
@@ -854,7 +993,13 @@ export class ReservationLifecycleRepository {
           ? 'r.arrival_date ASC, r.created_at DESC, r.reservation_id ASC'
           : 'r.created_at DESC, r.reservation_id ASC';
 
-      const res = await client.query<ReservationLifecycleRow>(
+      const res = await client.query<
+        Omit<ReservationLifecycleRow, 'guest_tckn_or_passport'> & {
+          readonly tckn_encrypted: string | null;
+          readonly passport_encrypted: string | null;
+          readonly key_version: number | null;
+        }
+      >(
         `SELECT r.reservation_id,
                 r.tenant_id,
                 r.pnr_code,
@@ -862,7 +1007,9 @@ export class ReservationLifecycleRepository {
                 p.first_name AS guest_first_name,
                 p.last_name AS guest_last_name,
                 TRIM(p.citizenship_country) AS guest_citizenship,
-                p.tckn_or_passport AS guest_tckn_or_passport,
+                p.tckn_encrypted,
+                p.passport_encrypted,
+                p.key_version,
                 p.mobile_phone_e164 AS guest_phone,
                 p.email_address AS guest_email,
                 r.assigned_unit_id,
@@ -897,9 +1044,10 @@ export class ReservationLifecycleRepository {
         queryParams,
       );
 
+      const hydratedRows = await this.hydrateReservationIdentityTx(client, tenantUuid, res.rows);
       const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
       return {
-        rows: res.rows,
+        rows: hydratedRows,
         totalCount,
         page,
         pageSize,
@@ -1380,11 +1528,17 @@ export class ReservationLifecycleRepository {
       );
     }
 
-    const full = await client.query<ReservationLifecycleRow>(
+    const full = await client.query<
+      Omit<ReservationLifecycleRow, 'guest_tckn_or_passport'> & {
+        readonly tckn_encrypted: string | null;
+        readonly passport_encrypted: string | null;
+        readonly key_version: number | null;
+      }
+    >(
       `SELECT r.reservation_id, r.tenant_id, r.pnr_code, r.primary_profile_id,
               p.first_name AS guest_first_name, p.last_name AS guest_last_name,
               TRIM(p.citizenship_country) AS guest_citizenship,
-              p.tckn_or_passport AS guest_tckn_or_passport,
+              p.tckn_encrypted, p.passport_encrypted, p.key_version,
               p.mobile_phone_e164 AS guest_phone, p.email_address AS guest_email,
               r.assigned_unit_id, u.unit_number, b.block_name,
               r.booked_category_id, c.category_code,
@@ -1412,7 +1566,8 @@ export class ReservationLifecycleRepository {
        WHERE r.tenant_id = $1::uuid AND r.reservation_id = $2::uuid`,
       [tenantUuid, effectiveResId],
     );
-    return full.rows[0]!;
+    const hydrated = await this.hydrateReservationIdentityTx(client, tenantUuid, full.rows);
+    return hydrated[0]!;
   }
 
   public async modifyReservation(
@@ -1604,11 +1759,17 @@ export class ReservationLifecycleRepository {
         );
       }
 
-      const full = await client.query<ReservationLifecycleRow>(
+      const full = await client.query<
+        Omit<ReservationLifecycleRow, 'guest_tckn_or_passport'> & {
+          readonly tckn_encrypted: string | null;
+          readonly passport_encrypted: string | null;
+          readonly key_version: number | null;
+        }
+      >(
         `SELECT r.reservation_id, r.tenant_id, r.pnr_code, r.primary_profile_id,
                 p.first_name AS guest_first_name, p.last_name AS guest_last_name,
                 TRIM(p.citizenship_country) AS guest_citizenship,
-                p.tckn_or_passport AS guest_tckn_or_passport,
+                p.tckn_encrypted, p.passport_encrypted, p.key_version,
                 p.mobile_phone_e164 AS guest_phone, p.email_address AS guest_email,
                 r.assigned_unit_id, u.unit_number, b.block_name,
                 r.booked_category_id, c.category_code,
@@ -1635,7 +1796,8 @@ export class ReservationLifecycleRepository {
          WHERE r.tenant_id = $1::uuid AND r.reservation_id = $2::uuid`,
         [tenantUuid, reservationId],
       );
-      return full.rows[0]!;
+      const hydrated = await this.hydrateReservationIdentityTx(client, tenantUuid, full.rows);
+      return hydrated[0]!;
     });
   }
 
@@ -1929,11 +2091,17 @@ export class ReservationLifecycleRepository {
         },
       });
 
-      const full = await client.query<ReservationLifecycleRow>(
+      const full = await client.query<
+        Omit<ReservationLifecycleRow, 'guest_tckn_or_passport'> & {
+          readonly tckn_encrypted: string | null;
+          readonly passport_encrypted: string | null;
+          readonly key_version: number | null;
+        }
+      >(
         `SELECT r.reservation_id, r.tenant_id, r.pnr_code, r.primary_profile_id,
                 p.first_name AS guest_first_name, p.last_name AS guest_last_name,
                 TRIM(p.citizenship_country) AS guest_citizenship,
-                p.tckn_or_passport AS guest_tckn_or_passport,
+                p.tckn_encrypted, p.passport_encrypted, p.key_version,
                 p.mobile_phone_e164 AS guest_phone, p.email_address AS guest_email,
                 r.assigned_unit_id, u.unit_number, b.block_name,
                 r.booked_category_id, c.category_code,
@@ -1961,8 +2129,9 @@ export class ReservationLifecycleRepository {
         [tenantUuid, reservationId],
       );
 
+      const hydrated = await this.hydrateReservationIdentityTx(client, tenantUuid, full.rows);
       return {
-        reservation: full.rows[0]!,
+        reservation: hydrated[0]!,
         previousUnitId: cur.assigned_unit_id,
         targetUnitId: resolvedTargetUnitId,
         hkTaskId,
@@ -2004,7 +2173,9 @@ export class ReservationLifecycleRepository {
         first_name: string;
         last_name: string;
         citizenship_country: string;
-        tckn_or_passport: string | null;
+        tckn_encrypted: string | null;
+        passport_encrypted: string | null;
+        key_version: number | null;
         birth_date: string | null;
         gender: string | null;
         identity_doc_type: string;
@@ -2023,7 +2194,9 @@ export class ReservationLifecycleRepository {
                 p.first_name,
                 p.last_name,
                 TRIM(p.citizenship_country) AS citizenship_country,
-                p.tckn_or_passport,
+                p.tckn_encrypted,
+                p.passport_encrypted,
+                p.key_version,
                 TO_CHAR(p.birth_date, 'YYYY-MM-DD') AS birth_date,
                 p.gender,
                 p.identity_doc_type,
@@ -2037,6 +2210,12 @@ export class ReservationLifecycleRepository {
       );
       const cur = curRes.rows[0];
       if (!cur) throw new Error(`RESERVATION_NOT_FOUND: ${reservationId}`);
+      const curDecryptedId = await decryptProfileIdentityFieldTx(this.driver, client, {
+        profileId: cur.primary_profile_id,
+        tenantId: tenantUuid,
+        tcknEncrypted: cur.tckn_encrypted,
+        passportEncrypted: cur.passport_encrypted,
+      });
 
       const businessDate = await getTenantBusinessDateTx(client, tenantUuid);
       const sellerVknId = await ensureDefaultVknIdTx(client, tenantUuid);
@@ -2080,7 +2259,7 @@ export class ReservationLifecycleRepository {
         }
 
         // 2. Update profile with any supplied KBS 1774 fields & validate completeness via KbsNotificationPayloadSchema
-        const effectiveId = opts?.tcknOrPassport?.trim() || cur.tckn_or_passport?.trim() || '';
+        const effectiveId = opts?.tcknOrPassport?.trim() || curDecryptedId?.trim() || '';
         const effectiveCountry = (opts?.citizenshipCountry?.trim().toUpperCase().slice(0, 2) || cur.citizenship_country || '').trim();
         const effectiveBirthDate =
           (opts?.birthDate && /^\d{4}-\d{2}-\d{2}$/.test(opts.birthDate.trim()) ? opts.birthDate.trim() : null) ||
@@ -2090,19 +2269,35 @@ export class ReservationLifecycleRepository {
         const effectiveMother = opts?.motherName?.trim() || cur.mother_name || null;
 
         if (opts?.tcknOrPassport || opts?.citizenshipCountry || opts?.birthDate || opts?.fatherName || opts?.motherName || opts?.gender) {
+          const suppliedDoc = opts?.tcknOrPassport?.trim() || null;
+          const encrypted = suppliedDoc
+            ? await encryptProfileIdentityFieldsTx(this.driver, client, {
+                profileId: cur.primary_profile_id,
+                tenantId: tenantUuid,
+                rawDocument: suppliedDoc,
+                identityDocType: effectiveCountry === 'TR' ? 'TCKK' : 'PASSPORT',
+              })
+            : null;
           await client.query(
             `UPDATE public.golden_profile
-             SET tckn_or_passport = COALESCE($3, tckn_or_passport),
-                 citizenship_country = COALESCE($4, citizenship_country),
-                 birth_date = COALESCE($5::date, birth_date),
-                 father_name = COALESCE($6, father_name),
-                 mother_name = COALESCE($7, mother_name),
-                 gender = COALESCE($8, gender)
+             SET tckn_or_passport = CASE WHEN $3::text IS NOT NULL THEN NULL ELSE tckn_or_passport END,
+                 tckn_encrypted = COALESCE($4, tckn_encrypted),
+                 passport_encrypted = COALESCE($5, passport_encrypted),
+                 identity_doc_blind_index = COALESCE($3, identity_doc_blind_index),
+                 key_version = COALESCE($6, key_version),
+                 citizenship_country = COALESCE($7, citizenship_country),
+                 birth_date = COALESCE($8::date, birth_date),
+                 father_name = COALESCE($9, father_name),
+                 mother_name = COALESCE($10, mother_name),
+                 gender = COALESCE($11, gender)
              WHERE tenant_id = $1::uuid AND profile_id = $2::uuid`,
             [
               tenantUuid,
               cur.primary_profile_id,
-              opts?.tcknOrPassport?.trim() || null,
+              encrypted?.identityDocBlindIndex ?? null,
+              encrypted?.tcknEncrypted ?? null,
+              encrypted?.passportEncrypted ?? null,
+              encrypted?.keyVersion ?? null,
               opts?.citizenshipCountry?.trim().toUpperCase().slice(0, 2) || null,
               effectiveBirthDate,
               effectiveFather,
@@ -2552,7 +2747,7 @@ export class ReservationLifecycleRepository {
           : { rows: [] };
         const coUnit = coUnitRes.rows[0];
         const coFacilityCode = coUnit?.kbs_tesis_kodu?.trim() || campusFacilityFallback;
-        const coIdentity = (opts?.tcknOrPassport?.trim() || cur.tckn_or_passport?.trim() || '').trim();
+        const coIdentity = (opts?.tcknOrPassport?.trim() || curDecryptedId?.trim() || '').trim();
         const coCountry = (opts?.citizenshipCountry?.trim() || cur.citizenship_country || '').trim();
         const coNatIso3 = normalizeIsoCountryToIso3(coCountry);
         const coGender = normalizeKbsGender(opts?.gender) ?? normalizeKbsGender(cur.gender);
@@ -2618,11 +2813,17 @@ export class ReservationLifecycleRepository {
         );
       }
 
-      const full = await client.query<ReservationLifecycleRow>(
+      const full = await client.query<
+        Omit<ReservationLifecycleRow, 'guest_tckn_or_passport'> & {
+          readonly tckn_encrypted: string | null;
+          readonly passport_encrypted: string | null;
+          readonly key_version: number | null;
+        }
+      >(
         `SELECT r.reservation_id, r.tenant_id, r.pnr_code, r.primary_profile_id,
                 p.first_name AS guest_first_name, p.last_name AS guest_last_name,
                 TRIM(p.citizenship_country) AS guest_citizenship,
-                p.tckn_or_passport AS guest_tckn_or_passport,
+                p.tckn_encrypted, p.passport_encrypted, p.key_version,
                 p.mobile_phone_e164 AS guest_phone, p.email_address AS guest_email,
                 r.assigned_unit_id, u.unit_number, b.block_name,
                 r.booked_category_id, c.category_code,
@@ -2649,7 +2850,8 @@ export class ReservationLifecycleRepository {
          WHERE r.tenant_id = $1::uuid AND r.reservation_id = $2::uuid`,
         [tenantUuid, reservationId],
       );
-      return full.rows[0]!;
+      const hydrated = await this.hydrateReservationIdentityTx(client, tenantUuid, full.rows);
+      return hydrated[0]!;
   }
 
   public async revokeAndReissueKeycard(
@@ -3507,21 +3709,27 @@ export class ReservationLifecycleRepository {
       const res = await client.query<{
         stay_id: string;
         reservation_id: string;
+        profile_id: string;
         pnr_code: string;
         unit_number: string;
         guest_name: string;
         citizenship_country: string;
-        tckn_or_passport: string | null;
+        tckn_encrypted: string | null;
+        passport_encrypted: string | null;
+        key_version: number | null;
         kbs_arrival_status: string;
         occupant_status: string;
       }>(
         `SELECT o.stay_id,
                 o.reservation_id,
+                o.profile_id::text,
                 r.pnr_code,
                 u.unit_number,
                 (p.first_name || ' ' || p.last_name) AS guest_name,
                 TRIM(p.citizenship_country) AS citizenship_country,
-                p.tckn_or_passport,
+                p.tckn_encrypted,
+                p.passport_encrypted,
+                p.key_version,
                 o.kbs_arrival_status,
                 o.occupant_status
          FROM public.reservation_stay_occupant o
@@ -3533,7 +3741,27 @@ export class ReservationLifecycleRepository {
          LIMIT $${params.length}`,
         params,
       );
-      return res.rows;
+      const out = [];
+      for (const row of res.rows) {
+        const decrypted = await decryptProfileIdentityFieldTx(this.driver, client, {
+          profileId: row.profile_id,
+          tenantId: tenantUuid,
+          tcknEncrypted: row.tckn_encrypted,
+          passportEncrypted: row.passport_encrypted,
+        });
+        out.push({
+          stay_id: row.stay_id,
+          reservation_id: row.reservation_id,
+          pnr_code: row.pnr_code,
+          unit_number: row.unit_number,
+          guest_name: row.guest_name,
+          citizenship_country: row.citizenship_country,
+          tckn_or_passport: decrypted,
+          kbs_arrival_status: row.kbs_arrival_status,
+          occupant_status: row.occupant_status,
+        });
+      }
+      return out;
     });
   }
 

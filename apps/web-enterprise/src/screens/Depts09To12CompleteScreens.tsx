@@ -743,7 +743,8 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
               <input
                 type="text"
                 name="passportCountry"
-                defaultValue="DE"
+                placeholder="—"
+                required
                 className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-slate-700"
               />
             </div>

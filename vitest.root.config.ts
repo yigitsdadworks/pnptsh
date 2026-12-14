@@ -20,6 +20,9 @@ export default defineConfig({
     passWithNoTests: true,
     fileParallelism: false,
     testTimeout: 15000,
+    env: {
+      PANOPTES_PII_BLIND_INDEX_KEY: 'vitest-only-wave7-sprint07-pii-blind-index-key-32bytes',
+    },
   },
   resolve: {
     alias: {

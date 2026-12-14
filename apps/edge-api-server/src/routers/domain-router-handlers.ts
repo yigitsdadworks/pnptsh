@@ -63,6 +63,7 @@ import {
 } from '../state/stateful-resort-database.js';
 import {
   CanonicalFnbSpaRepository,
+  decryptProfileIdentityFieldTx,
   CoreFolioAndNightAuditRepository,
   ExternalIntegrationHubRepository,
   RmsRateCalendarRepository,
@@ -942,8 +943,13 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           pgUnit = uRes.rows[0] ?? null;
         }
         if (reservationId.trim()) {
+          type RawPgResRow = Omit<NonNullable<typeof pgRes>, 'profile_tckn_or_passport'> & {
+            tckn_encrypted: string | null;
+            passport_encrypted: string | null;
+            key_version: number | null;
+          };
           const rRes = uuidRe.test(reservationId.trim())
-            ? await client.query<NonNullable<typeof pgRes>>(
+            ? await client.query<RawPgResRow>(
                 `SELECT r.reservation_id, r.pnr_code, r.reservation_status, r.assigned_unit_id,
                         r.primary_profile_id,
                         TO_CHAR(r.arrival_date, 'YYYY-MM-DD') AS arrival_date,
@@ -951,7 +957,9 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
                         p.first_name AS profile_first_name,
                         p.last_name AS profile_last_name,
                         TRIM(p.citizenship_country) AS profile_citizenship,
-                        p.tckn_or_passport AS profile_tckn_or_passport,
+                        p.tckn_encrypted,
+                        p.passport_encrypted,
+                        p.key_version,
                         TO_CHAR(p.birth_date, 'YYYY-MM-DD') AS profile_birth_date,
                         p.gender AS profile_gender
                  FROM public.reservation_master r
@@ -960,7 +968,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
                  LIMIT 1`,
                 [pgTenantUuid, reservationId.trim()],
               )
-            : await client.query<NonNullable<typeof pgRes>>(
+            : await client.query<RawPgResRow>(
                 `SELECT r.reservation_id, r.pnr_code, r.reservation_status, r.assigned_unit_id,
                         r.primary_profile_id,
                         TO_CHAR(r.arrival_date, 'YYYY-MM-DD') AS arrival_date,
@@ -968,7 +976,9 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
                         p.first_name AS profile_first_name,
                         p.last_name AS profile_last_name,
                         TRIM(p.citizenship_country) AS profile_citizenship,
-                        p.tckn_or_passport AS profile_tckn_or_passport,
+                        p.tckn_encrypted,
+                        p.passport_encrypted,
+                        p.key_version,
                         TO_CHAR(p.birth_date, 'YYYY-MM-DD') AS profile_birth_date,
                         p.gender AS profile_gender
                  FROM public.reservation_master r
@@ -977,7 +987,22 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
                  LIMIT 1`,
                 [pgTenantUuid, reservationId.trim()],
               );
-          pgRes = rRes.rows[0] ?? null;
+          const rawRow = rRes.rows[0] ?? null;
+          if (rawRow) {
+            const decryptedDoc = await decryptProfileIdentityFieldTx(getSharedPostgresPoolDriver(), client, {
+              profileId: rawRow.primary_profile_id,
+              tenantId: pgTenantUuid,
+              tcknEncrypted: rawRow.tckn_encrypted,
+              passportEncrypted: rawRow.passport_encrypted,
+            });
+            const { tckn_encrypted: _te, passport_encrypted: _pe, key_version: _kv, ...rest } = rawRow;
+            pgRes = {
+              ...rest,
+              profile_tckn_or_passport: decryptedDoc,
+            };
+          } else {
+            pgRes = null;
+          }
         }
       });
 
@@ -5979,6 +6004,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
                     tckn_or_passport = NULL,
                     tckn_encrypted = NULL,
                     passport_encrypted = NULL,
+                    identity_doc_blind_index = NULL,
                     clinical_notes_encrypted = NULL,
                     father_name = NULL,
                     mother_name = NULL,

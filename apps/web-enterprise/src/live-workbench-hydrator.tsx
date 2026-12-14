@@ -79,7 +79,8 @@ export interface InteractiveFormField {
   readonly name: string;
   readonly label: string;
   readonly type: 'text' | 'select';
-  readonly defaultValue: string;
+  readonly defaultValue?: string | undefined;
+  readonly required?: boolean | undefined;
   readonly options?: readonly string[] | undefined;
 }
 
@@ -473,7 +474,7 @@ export function getInteractiveFormFieldsForRouter(
           name: 'passportCountry',
           label: 'Passport Country',
           type: 'select',
-          defaultValue: 'DEU',
+          required: true,
           options: ['DEU', 'GBR', 'FRA', 'NLD', 'RUS', 'AZE'],
         },
         {
@@ -1387,7 +1388,13 @@ export const LiveStatefulScreenWorkbench: FC<LiveStatefulScreenWorkbenchProps> =
                       name={field.name}
                       data-testid={`rpc-field-${field.name}`}
                       class="form-select-control"
+                      required={field.required ? true : undefined}
                     >
+                      {!field.defaultValue ? (
+                        <option value="" selected={true}>
+                          —
+                        </option>
+                      ) : null}
                       {field.options?.map((opt) => (
                         <option value={opt} selected={opt === field.defaultValue}>
                           {opt}
@@ -1406,9 +1413,10 @@ export const LiveStatefulScreenWorkbench: FC<LiveStatefulScreenWorkbenchProps> =
                     id={`input-${field.name}`}
                     type="text"
                     name={field.name}
-                    value={field.defaultValue}
+                    value={field.defaultValue ?? ''}
                     data-testid={`rpc-field-${field.name}`}
                     class="form-input-control"
+                    required={field.required ? true : undefined}
                   />
                 </div>
               );

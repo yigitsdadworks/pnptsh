@@ -14,7 +14,9 @@ import {
   Decimal,
   Money,
   RationalShare,
+  SERVER_VERIFIED_CHECKER_SYMBOL,
   allocateKurusWaterfall,
+  type PolicyEvaluationContext,
 } from '@panoptesh/kernel';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
@@ -57,6 +59,9 @@ export interface CaymaReversalOptions {
   readonly supervisorApproved?: boolean | undefined;
   readonly supervisorUserId?: string | undefined;
   readonly penaltyAmountTry?: string | number | undefined;
+  readonly noticeDispatchedAtIso?: string | undefined;
+  readonly noticeEvidenceRef?: string | undefined;
+  readonly checkerContext?: PolicyEvaluationContext | undefined;
 }
 
 export interface CanonicalCaymaRescissionResult {
@@ -548,8 +553,12 @@ export class TimeshareHoaRepository {
         ts_contract_id: string;
         buyer_profile_id: string;
         contract_no: string;
+        within_cooling_off: boolean;
+        cooling_off_ends_at: string | null;
       }>(
-        `SELECT ts_contract_id::text, buyer_profile_id::text, contract_no
+        `SELECT ts_contract_id::text, buyer_profile_id::text, contract_no,
+                (cooling_off_ends_at > NOW()) AS within_cooling_off,
+                cooling_off_ends_at::text
            FROM public.timeshare_deed_contract
           WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
           FOR UPDATE`,
@@ -561,6 +570,13 @@ export class TimeshareHoaRepository {
           'CONTRACT_NOT_FOUND',
           `Timeshare deed contract ${input.tsContractId} not found for tenant.`,
           404,
+        );
+      }
+      if (contract.within_cooling_off) {
+        throw new TimeshareConflictError(
+          'TKHK6502_COOLING_OFF_NO_PAYMENT',
+          `TKHK 6502 Art. 50: No aidat payment may be posted during the 14-day cooling-off window (ends ${contract.cooling_off_ends_at ?? ''}).`,
+          422,
         );
       }
 
@@ -1662,7 +1678,63 @@ export class TimeshareHoaRepository {
       );
     }
 
-    const daysSinceSigning = Number(contract.days_since_signing ?? 0);
+    let daysSinceSigning = Number(contract.days_since_signing ?? 0);
+    let noticeDispatchedAtPersist: string | null = null;
+    let noticeEvidenceRefPersist: string | null = null;
+    let checkerActorIdPersist: string | null = null;
+
+    const rawDispatchIso = options.noticeDispatchedAtIso?.trim() || '';
+    if (rawDispatchIso.length > 0) {
+      if (Number.isNaN(Date.parse(rawDispatchIso))) {
+        throw new TimeshareConflictError(
+          'CAYMA_DISPATCH_DATE_INVALID',
+          'noticeDispatchedAtIso must be a valid ISO-8601 timestamp >= signed_at and <= server NOW().',
+          422,
+        );
+      }
+      const dispatchCheckRes = await client.query<{
+        valid_range: boolean;
+        dispatch_days_since_signing: string;
+      }>(
+        `SELECT ($1::timestamptz >= signed_at AND $1::timestamptz <= NOW()) AS valid_range,
+                GREATEST(0, EXTRACT(EPOCH FROM ($1::timestamptz - signed_at)) / 86400.0)::text AS dispatch_days_since_signing
+           FROM public.timeshare_deed_contract
+          WHERE tenant_id = $2::uuid AND ts_contract_id = $3::uuid`,
+        [rawDispatchIso, tenantId, tsContractId],
+      );
+      const dispatchRow = dispatchCheckRes.rows[0];
+      if (!dispatchRow?.valid_range) {
+        throw new TimeshareConflictError(
+          'CAYMA_DISPATCH_DATE_INVALID',
+          'noticeDispatchedAtIso must be >= contract signed_at and <= server NOW().',
+          422,
+        );
+      }
+
+      const trimmedEvidence = (options.noticeEvidenceRef ?? '').trim();
+      if (trimmedEvidence.length < 3 || trimmedEvidence.length > 200) {
+        throw new TimeshareConflictError(
+          'CAYMA_DISPATCH_EVIDENCE_REQUIRED',
+          'noticeEvidenceRef (3 to 200 characters) is required when noticeDispatchedAtIso is provided.',
+          422,
+        );
+      }
+
+      const verifiedGrant = options.checkerContext?.[SERVER_VERIFIED_CHECKER_SYMBOL];
+      if (!verifiedGrant || !verifiedGrant.checkerActorId) {
+        throw new TimeshareConflictError(
+          'CAYMA_DISPATCH_REQUIRES_CHECKER',
+          'A server-verified checker approval is required when using a consumer dispatch date.',
+          422,
+        );
+      }
+
+      daysSinceSigning = Number(dispatchRow.dispatch_days_since_signing ?? 0);
+      noticeDispatchedAtPersist = rawDispatchIso;
+      noticeEvidenceRefPersist = trimmedEvidence;
+      checkerActorIdPersist = verifiedGrant.checkerActorId;
+    }
+
     const withinStatutoryWindow = Number.isFinite(daysSinceSigning) && daysSinceSigning <= 14;
 
     if (contract.contract_status === 'CAYMA_RESCINDED') {
@@ -1950,12 +2022,14 @@ export class TimeshareHoaRepository {
          tenant_id, ts_contract_id, buyer_profile_id, journal_batch_id,
          refund_amount_try, penalty_amount_try, termination_mode, penalty_free,
          statutory_window_verified, supervisor_approved_by,
-         voided_senet_count, clawed_back_commission_count, payable_status
+         voided_senet_count, clawed_back_commission_count, payable_status,
+         notice_dispatched_at, notice_evidence_ref, checker_actor_id
        ) VALUES (
          $1::uuid, $2::uuid, $3::uuid, $4::uuid,
          $5::numeric, $6::numeric, $7, $8,
          $9, $10::uuid,
-         $11::int, $12::int, 'ACCRUED'
+         $11::int, $12::int, 'ACCRUED',
+         $13::timestamptz, $14, $15
        ) RETURNING refund_payable_id::text, notice_received_server_at::text`,
       [
         tenantId,
@@ -1970,6 +2044,9 @@ export class TimeshareHoaRepository {
         verifiedSupervisorId,
         voidRes.rows.length,
         clawedBackCount,
+        noticeDispatchedAtPersist,
+        noticeEvidenceRefPersist,
+        checkerActorIdPersist,
       ],
     );
 
@@ -2009,13 +2086,17 @@ export class TimeshareHoaRepository {
   /**
    * TKHK Art. 50 14-day Cayma rescission + Nama Yazılı Senet voiding +
    * append-only `ts_qa_and_commission_ledger` CLAWED_BACK reversal + immutable refund payable in a single PG transaction.
-   * Server `NOW()` strictly governs the 14-day statutory window (any client noticeDate is ignored).
+   * Server `NOW()` governs the 14-day statutory window unless a consumer dispatch date
+   * (`noticeDispatchedAtIso`) with evidence (`noticeEvidenceRef`) and server-verified checker approval (`checkerContext`) is provided.
    */
   public async exerciseCaymaAndClawback(
     tenantId: string,
     input: {
       readonly tsContractId: string;
       readonly noticeDate?: string | undefined;
+      readonly noticeDispatchedAtIso?: string | undefined;
+      readonly noticeEvidenceRef?: string | undefined;
+      readonly checkerContext?: PolicyEvaluationContext | undefined;
       readonly terminationMode?: CaymaTerminationMode | undefined;
       readonly supervisorApproved?: boolean | undefined;
       readonly supervisorUserId?: string | undefined;
@@ -2029,6 +2110,9 @@ export class TimeshareHoaRepository {
         supervisorApproved: input.supervisorApproved,
         supervisorUserId: input.supervisorUserId,
         penaltyAmountTry: input.penaltyAmountTry,
+        noticeDispatchedAtIso: input.noticeDispatchedAtIso,
+        noticeEvidenceRef: input.noticeEvidenceRef,
+        checkerContext: input.checkerContext,
       }),
     );
   }
@@ -2097,6 +2181,30 @@ export class TimeshareHoaRepository {
   ): Promise<{ senetId: string; custodyStatus: string; amountTry: string } | null> {
     if (!isUuid(senetId)) return null;
     return this.driver.withTenantTransaction(tenantId, async (client) => {
+      const coolRes = await client.query<{
+        senet_id: string;
+        within_cooling_off: boolean;
+        cooling_off_ends_at: string | null;
+      }>(
+        `SELECT s.senet_id::text,
+                (c.cooling_off_ends_at > NOW()) AS within_cooling_off,
+                c.cooling_off_ends_at::text
+           FROM public.promissory_senet_note s
+           JOIN public.timeshare_deed_contract c
+             ON c.ts_contract_id = s.ts_contract_id
+          WHERE s.tenant_id = $1::uuid AND s.senet_id = $2::uuid
+          LIMIT 1`,
+        [tenantId, senetId],
+      );
+      const coolRow = coolRes.rows[0];
+      if (!coolRow) return null;
+      if (coolRow.within_cooling_off) {
+        throw new TimeshareConflictError(
+          'TKHK6502_COOLING_OFF_NO_DEBT',
+          `TKHK6502_COOLING_OFF_NO_DEBT: senet cannot be collected before ${coolRow.cooling_off_ends_at ?? ''}`,
+          422,
+        );
+      }
       const res = await client.query<{
         senet_id: string;
         custody_status: string;

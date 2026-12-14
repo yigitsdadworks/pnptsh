@@ -388,6 +388,7 @@ export class PostgresSubjectEncryptionKeyRepository {
          SET tckn_or_passport = CASE WHEN tckn_or_passport IS NOT NULL THEN '[KVKK_SHREDDED]' ELSE NULL END,
              tckn_encrypted = NULL,
              passport_encrypted = NULL,
+             identity_doc_blind_index = NULL,
              clinical_notes_encrypted = NULL,
              first_name = '[KVKK_SHREDDED]',
              last_name = '[KVKK_SHREDDED]',

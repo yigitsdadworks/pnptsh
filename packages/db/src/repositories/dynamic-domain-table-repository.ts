@@ -925,7 +925,6 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
       { column: 'first_name', label: 'First Name', type: 'text', required: true },
       { column: 'last_name', label: 'Last Name', type: 'text', required: true },
       { column: 'citizenship_country', label: 'Country (2-char)', type: 'text', required: true, defaultValue: 'TR' },
-      { column: 'tckn_or_passport', label: 'TCKN / Passport', type: 'text' },
       { column: 'mobile_phone_e164', label: 'Mobile Phone', type: 'text' },
       { column: 'email_address', label: 'Email', type: 'text' },
       { column: 'vip_loyalty_tier', label: 'VIP Tier', type: 'select', defaultValue: 'STANDARD', options: ['STANDARD', 'SILVER', 'GOLD', 'PLATINUM', 'VIP_OWNER'] },
