@@ -71,6 +71,7 @@ import {
   FolioResolutionError,
   isPgConnectivityError,
   PostgresSubjectEncryptionKeyRepository,
+  resolveKvkkArt9CrossBorderNotice,
   encryptSubjectPiiFieldWithDek,
   computeIdentityDocBlindIndex,
   decryptProfileIdentityFieldTx,
@@ -2892,8 +2893,30 @@ export function createGuestOwnerSuperAppServer(
         pathname === '/api/superapp/auth/logout' ||
         pathname === '/api/superapp/payments/intents/webhook' ||
         pathname === '/api/superapp/pg-rates' ||
-        pathname === '/api/superapp/pg-spa-slots';
+        pathname === '/api/superapp/pg-spa-slots' ||
+        pathname === '/api/superapp/legal/kvkk-disclosure';
       const isChangePasswordRoute = pathname === '/api/superapp/auth/owner-change-password';
+
+      // KVKK Law 6698 Art. 9 cross-border data-transfer disclosure (Wave-15 Sprint 04, O-P2-16)
+      if (pathname === '/api/superapp/legal/kvkk-disclosure' && req.method === 'GET') {
+        try {
+          const tenantUuid = toDeterministicUuid('tenant', tenantId);
+          const disclosure = await resolveKvkkArt9CrossBorderNotice(
+            pgDriver ?? getSharedPostgresPoolDriver(),
+            tenantUuid,
+          );
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+          });
+          res.end(JSON.stringify({ ok: true, disclosure }));
+        } catch (err) {
+          const safe = toClientSafeError(err, 500, 'KVKK_DISCLOSURE_FAILED');
+          res.writeHead(safe.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
+        }
+        return;
+      }
 
       if (pathname.startsWith('/api/') && !isPublicSuperAppAuthRoute) {
         if (!staffAuthValid && !guestTokenCheck.valid && !ownerTokenCheck.valid) {

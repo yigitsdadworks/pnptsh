@@ -934,11 +934,17 @@ export class ExternalIntegrationHubRepository {
     }
 
     if (sys.startsWith('KBS')) {
+      // Wave-15 Sprint 04 (O-P1-13): Configured KBS credential facilityCode ALWAYS takes
+      // precedence over building-block or campus_code fallbacks.
+      const configuredCredFacilityCode = opts?.kbsCredentials?.facilityCode?.trim() || undefined;
+      const effectiveFallbackFacilityCode =
+        configuredCredFacilityCode ?? opts?.fallbackFacilityCode?.trim() ?? undefined;
       const kbsValidated = parseAndValidateKbsOutboxPayload(
         payload,
         sys,
-        opts?.fallbackFacilityCode ?? opts?.kbsCredentials?.facilityCode,
+        effectiveFallbackFacilityCode,
       );
+      const resolvedFacilityCode = configuredCredFacilityCode || kbsValidated.facilityCode;
       const operatorTckn = (
         opts?.kbsCredentials?.username ??
         process.env['PANOPTES_KBS_USERNAME'] ??
@@ -957,13 +963,13 @@ export class ExternalIntegrationHubRepository {
       const jurisdiction =
         kbsValidated.jurisdiction ?? (sys.includes('JANDARMA') ? 'JANDARMA' : 'EGM_POLIS');
       const innerXml = buildKbsInnerXmlFromPayload(
-        { ...kbsValidated, jurisdiction },
+        { ...kbsValidated, facilityCode: resolvedFacilityCode, jurisdiction },
         idempotencyKey,
       );
       const soapEnvelope = buildKbsSoap12EnvelopeXml({
         innerXmlPayload: innerXml,
         jurisdiction,
-        facilityCode: opts?.kbsCredentials?.facilityCode || kbsValidated.facilityCode,
+        facilityCode: resolvedFacilityCode,
         operatorTckn,
         operatorPassword,
       });
@@ -2085,9 +2091,10 @@ export class ExternalIntegrationHubRepository {
               username: cred?.accountOrMerchantId ?? undefined,
               password: cred?.secretPlaintext ?? undefined,
               facilityCode:
-                typeof cred?.metadataJsonb?.['facilityCode'] === 'string'
-                  ? cred.metadataJsonb['facilityCode']
-                  : item.fallbackFacilityCode,
+                typeof cred?.metadataJsonb?.['facilityCode'] === 'string' &&
+                cred.metadataJsonb['facilityCode'].trim().length > 0
+                  ? cred.metadataJsonb['facilityCode'].trim()
+                  : undefined,
             },
           },
         );

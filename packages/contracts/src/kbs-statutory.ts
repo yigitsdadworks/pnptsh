@@ -28,6 +28,30 @@ export type KbsCanonicalJurisdiction = z.infer<typeof KbsJurisdictionSchema>;
  *
  * Strictly forbids synthetic defaults ('GIRIS', 'DEU', 'M').
  */
+export const KbsGuestInfoSchema = z.object({
+  profileId: z.string().trim().optional(),
+  stayId: z.string().trim().optional(),
+  identityNumber: z.string().trim().min(5, 'identityNumber must be at least 5 characters'),
+  tcknOrPassport: z.string().trim().optional(),
+  documentType: KbsDocumentTypeSchema,
+  firstName: z.string().trim().min(1, 'firstName is required'),
+  lastName: z.string().trim().min(1, 'lastName is required'),
+  birthDate: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'birthDate must be YYYY-MM-DD'),
+  nationalityIso3: z
+    .string()
+    .trim()
+    .regex(/^[A-Z]{3}$/, 'nationalityIso3 must be a 3-letter ISO 3166-1 alpha-3 code'),
+  citizenshipCountry: z.string().trim().optional(),
+  gender: KbsGenderSchema,
+  fatherName: z.string().trim().optional(),
+  motherName: z.string().trim().optional(),
+});
+
+export type KbsGuestInfo = z.infer<typeof KbsGuestInfoSchema>;
+
 export const KbsNotificationPayloadSchema = z.object({
   eventType: KbsEventTypeSchema,
   identityNumber: z.string().trim().min(5, 'identityNumber must be at least 5 characters'),
@@ -59,6 +83,7 @@ export const KbsNotificationPayloadSchema = z.object({
   arrivalDate: z.string().trim().optional(),
   departureDate: z.string().trim().optional(),
   businessDate: z.string().trim().optional(),
+  guests: z.array(KbsGuestInfoSchema).optional(),
 });
 
 export type KbsNotificationPayload = z.infer<typeof KbsNotificationPayloadSchema>;
@@ -123,7 +148,14 @@ export function normalizeKbsGender(raw: string | null | undefined): 'M' | 'F' | 
 export function normalizeKbsEventType(raw: unknown): 'GIRIS' | 'CIKIS' | null {
   if (typeof raw !== 'string') return null;
   const up = raw.trim().toUpperCase();
-  if (up === 'GIRIS' || up === 'KBS_GIRIS' || up === 'KBS_1774_ARRIVAL' || up === 'GIRIS_BILDIRIMI') {
+  if (
+    up === 'GIRIS' ||
+    up === 'KBS_GIRIS' ||
+    up === 'KBS_1774_ARRIVAL' ||
+    up === 'GIRIS_BILDIRIMI' ||
+    up === 'KBS_ODA_DEGISIKLIGI' ||
+    up === 'ODA_DEGISIKLIGI'
+  ) {
     return 'GIRIS';
   }
   if (up === 'CIKIS' || up === 'KBS_CIKIS' || up === 'KBS_1774_DEPARTURE' || up === 'CIKIS_BILDIRIMI') {
@@ -173,10 +205,15 @@ export function parseAndValidateKbsOutboxPayload(
   targetSystemHint?: string,
   fallbackFacilityCode?: string,
 ): KbsNotificationPayload {
+  const guestsRaw = Array.isArray(raw['guests'])
+    ? (raw['guests'] as unknown[]).filter(
+        (g): g is Record<string, unknown> => Boolean(g && typeof g === 'object'),
+      )
+    : [];
   const occ =
-    raw['occupant'] && typeof raw['occupant'] === 'object'
+    (raw['occupant'] && typeof raw['occupant'] === 'object'
       ? (raw['occupant'] as Record<string, unknown>)
-      : undefined;
+      : undefined) ?? guestsRaw[0];
 
   const eventType =
     normalizeKbsEventType(raw['eventType'] ?? raw['operationType'] ?? raw['voucherType']) ??
@@ -187,6 +224,7 @@ export function parseAndValidateKbsOutboxPayload(
       raw['tcknOrPassport'] ??
       raw['tckn'] ??
       raw['passportNumber'] ??
+      occ?.['identityNumber'] ??
       occ?.['tcknOrPassport'] ??
       '',
   ).trim();
@@ -195,6 +233,7 @@ export function parseAndValidateKbsOutboxPayload(
     raw['nationalityIso3'] ??
     raw['nationalityCode'] ??
     raw['citizenshipCountry'] ??
+    occ?.['nationalityIso3'] ??
     occ?.['citizenshipCountry'];
   const nationalityIso3 = normalizeIsoCountryToIso3(
     typeof rawNat === 'string' ? rawNat : null,
@@ -204,7 +243,7 @@ export function parseAndValidateKbsOutboxPayload(
   const gender = normalizeKbsGender(typeof rawGender === 'string' ? rawGender : null);
 
   const documentType = normalizeKbsDocumentType(
-    raw['documentType'] ?? raw['identityDocType'] ?? occ?.['identityDocType'],
+    raw['documentType'] ?? raw['identityDocType'] ?? occ?.['documentType'] ?? occ?.['identityDocType'],
     identityNumber,
     nationalityIso3,
   );
@@ -222,7 +261,7 @@ export function parseAndValidateKbsOutboxPayload(
   const birthDate = /^\d{4}-\d{2}-\d{2}/.test(rawBirth) ? rawBirth.slice(0, 10) : rawBirth;
 
   const roomNumber = String(
-    raw['roomNumber'] ?? raw['unitNumber'] ?? raw['unitId'] ?? '',
+    raw['roomNumber'] ?? raw['toUnitNumber'] ?? raw['unitNumber'] ?? raw['unitId'] ?? '',
   ).trim();
 
   const eventTimestampIso = String(
@@ -285,6 +324,52 @@ export function parseAndValidateKbsOutboxPayload(
       : {}),
     ...(typeof raw['businessDate'] === 'string' && raw['businessDate'].trim()
       ? { businessDate: raw['businessDate'].trim() }
+      : {}),
+    ...(guestsRaw.length > 0
+      ? {
+          guests: guestsRaw.map((g) => {
+            const gId = String(g['identityNumber'] ?? g['tcknOrPassport'] ?? '').trim();
+            const gNat = normalizeIsoCountryToIso3(
+              typeof (g['nationalityIso3'] ?? g['citizenshipCountry']) === 'string'
+                ? String(g['nationalityIso3'] ?? g['citizenshipCountry'])
+                : null,
+            );
+            const gGender = normalizeKbsGender(
+              typeof g['gender'] === 'string' ? g['gender'] : null,
+            );
+            const gDocType = normalizeKbsDocumentType(
+              g['documentType'] ?? g['identityDocType'],
+              gId,
+              gNat,
+            );
+            const gBirthRaw = String(g['birthDate'] ?? g['birthDateIso'] ?? '').trim();
+            return {
+              ...(typeof g['profileId'] === 'string' && g['profileId'].trim()
+                ? { profileId: g['profileId'].trim() }
+                : {}),
+              ...(typeof g['stayId'] === 'string' && g['stayId'].trim()
+                ? { stayId: g['stayId'].trim() }
+                : {}),
+              identityNumber: gId,
+              ...(gId ? { tcknOrPassport: gId } : {}),
+              documentType: gDocType,
+              firstName: String(g['firstName'] ?? '').trim(),
+              lastName: String(g['lastName'] ?? '').trim(),
+              birthDate: /^\d{4}-\d{2}-\d{2}/.test(gBirthRaw) ? gBirthRaw.slice(0, 10) : gBirthRaw,
+              nationalityIso3: gNat ?? '',
+              ...(typeof g['citizenshipCountry'] === 'string' && g['citizenshipCountry'].trim()
+                ? { citizenshipCountry: g['citizenshipCountry'].trim() }
+                : {}),
+              gender: gGender ?? '',
+              ...(typeof g['fatherName'] === 'string' && g['fatherName'].trim()
+                ? { fatherName: g['fatherName'].trim() }
+                : {}),
+              ...(typeof g['motherName'] === 'string' && g['motherName'].trim()
+                ? { motherName: g['motherName'].trim() }
+                : {}),
+            };
+          }),
+        }
       : {}),
   };
 
@@ -353,10 +438,42 @@ export function buildKbsInnerXmlFromPayload(
       ? 'JANDARMA_GENEL_KOMUTANLIGI'
       : 'EMNIYET_GENEL_MUDURLUGU';
   const rootTag = payload.eventType === 'CIKIS' ? 'KbsCikisBildirim' : 'KbsKonaklamaBildirim';
-  const kimlikTuru =
-    payload.documentType === 'TCKK' || payload.documentType === 'TC_KIMLIK_KARTI'
-      ? 'TC_KIMLIK_KARTI'
-      : 'YABANCI_PASAPORT';
+  const guestsToEmit: readonly KbsGuestInfo[] =
+    payload.guests && payload.guests.length > 0
+      ? payload.guests
+      : [
+          {
+            identityNumber: payload.identityNumber,
+            documentType: payload.documentType,
+            firstName: payload.firstName,
+            lastName: payload.lastName,
+            birthDate: payload.birthDate,
+            nationalityIso3: payload.nationalityIso3,
+            gender: payload.gender,
+            fatherName: payload.fatherName,
+            motherName: payload.motherName,
+          },
+        ];
+
+  const guestXmlBlocks = guestsToEmit
+    .map((g) => {
+      const gKimlikTuru =
+        g.documentType === 'TCKK' || g.documentType === 'TC_KIMLIK_KARTI'
+          ? 'TC_KIMLIK_KARTI'
+          : 'YABANCI_PASAPORT';
+      return `    <KimlikBilgisi>
+      <KimlikNo>${escapeKbsXml(g.identityNumber)}</KimlikNo>
+      <Uyruk>${escapeKbsXml(g.nationalityIso3)}</Uyruk>
+      <Adi>${escapeKbsXml(g.firstName.toUpperCase())}</Adi>
+      <Soyadi>${escapeKbsXml(g.lastName.toUpperCase())}</Soyadi>
+      <BabaAdi>${escapeKbsXml((g.fatherName ?? '').toUpperCase())}</BabaAdi>
+      <AnaAdi>${escapeKbsXml((g.motherName ?? '').toUpperCase())}</AnaAdi>
+      <DogumTarihi>${escapeKbsXml(g.birthDate)}</DogumTarihi>
+      <Cinsiyet>${g.gender}</Cinsiyet>
+      <KimlikTuru>${gKimlikTuru}</KimlikTuru>
+    </KimlikBilgisi>`;
+    })
+    .join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <${rootTag} kanun="1774" kbsAuthority="${kbsAuthority}">
@@ -370,17 +487,7 @@ export function buildKbsInnerXmlFromPayload(
   ${payload.departureDate ? `<CikisTarihi>${escapeKbsXml(payload.departureDate)}</CikisTarihi>` : ''}
   <BildirimZamani>${escapeKbsXml(payload.eventTimestampIso)}</BildirimZamani>
   <Konaklayanlar>
-    <KimlikBilgisi>
-      <KimlikNo>${escapeKbsXml(payload.identityNumber)}</KimlikNo>
-      <Uyruk>${escapeKbsXml(payload.nationalityIso3)}</Uyruk>
-      <Adi>${escapeKbsXml(payload.firstName.toUpperCase())}</Adi>
-      <Soyadi>${escapeKbsXml(payload.lastName.toUpperCase())}</Soyadi>
-      <BabaAdi>${escapeKbsXml((payload.fatherName ?? '').toUpperCase())}</BabaAdi>
-      <AnaAdi>${escapeKbsXml((payload.motherName ?? '').toUpperCase())}</AnaAdi>
-      <DogumTarihi>${escapeKbsXml(payload.birthDate)}</DogumTarihi>
-      <Cinsiyet>${payload.gender}</Cinsiyet>
-      <KimlikTuru>${kimlikTuru}</KimlikTuru>
-    </KimlikBilgisi>
+${guestXmlBlocks}
   </Konaklayanlar>
 </${rootTag}>`;
 }

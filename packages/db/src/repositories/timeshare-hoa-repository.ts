@@ -1917,6 +1917,7 @@ export class TimeshareHoaRepository {
       statutory_refund_deadline_date: string;
       server_now_iso: string;
       days_since_signing: string;
+      within_statutory_window: boolean;
       contract_status: string;
     }>(
       `SELECT ts_contract_id::text,
@@ -1924,12 +1925,18 @@ export class TimeshareHoaRepository {
               contract_no,
               buyer_profile_id::text,
               total_contract_price::text,
-              TO_CHAR(signed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS signed_at,
-              TO_CHAR(cooling_off_ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS cooling_off_ends_at,
-              TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS server_notice_date,
-              TO_CHAR((NOW() + INTERVAL '14 days') AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS statutory_refund_deadline_date,
+              TO_CHAR(signed_at AT TIME ZONE 'Europe/Istanbul', 'YYYY-MM-DD') AS signed_at,
+              TO_CHAR(COALESCE(cooling_off_ends_at, signed_at + INTERVAL '14 days') AT TIME ZONE 'Europe/Istanbul', 'YYYY-MM-DD') AS cooling_off_ends_at,
+              TO_CHAR(NOW() AT TIME ZONE 'Europe/Istanbul', 'YYYY-MM-DD') AS server_notice_date,
+              TO_CHAR((NOW() + INTERVAL '14 days') AT TIME ZONE 'Europe/Istanbul', 'YYYY-MM-DD') AS statutory_refund_deadline_date,
               NOW()::text AS server_now_iso,
-              GREATEST(0, EXTRACT(EPOCH FROM (NOW() - signed_at)) / 86400.0)::text AS days_since_signing,
+              GREATEST(0, ((NOW() AT TIME ZONE 'Europe/Istanbul')::date - (signed_at AT TIME ZONE 'Europe/Istanbul')::date))::text AS days_since_signing,
+              (
+                NOW() <= (
+                  (((COALESCE(cooling_off_ends_at, signed_at + INTERVAL '14 days') AT TIME ZONE 'Europe/Istanbul')::date + INTERVAL '1 day') - INTERVAL '1 millisecond')
+                  AT TIME ZONE 'Europe/Istanbul'
+                )
+              ) AS within_statutory_window,
               contract_status
          FROM public.timeshare_deed_contract
         WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
@@ -1946,6 +1953,7 @@ export class TimeshareHoaRepository {
     }
 
     let daysSinceSigning = Number(contract.days_since_signing ?? 0);
+    let withinStatutoryWindow = Boolean(contract.within_statutory_window);
     let noticeDispatchedAtPersist: string | null = null;
     let noticeEvidenceRefPersist: string | null = null;
     let checkerActorIdPersist: string | null = null;
@@ -1962,9 +1970,16 @@ export class TimeshareHoaRepository {
       const dispatchCheckRes = await client.query<{
         valid_range: boolean;
         dispatch_days_since_signing: string;
+        dispatch_within_statutory_window: boolean;
       }>(
         `SELECT ($1::timestamptz >= signed_at AND $1::timestamptz <= NOW()) AS valid_range,
-                GREATEST(0, EXTRACT(EPOCH FROM ($1::timestamptz - signed_at)) / 86400.0)::text AS dispatch_days_since_signing
+                GREATEST(0, (($1::timestamptz AT TIME ZONE 'Europe/Istanbul')::date - (signed_at AT TIME ZONE 'Europe/Istanbul')::date))::text AS dispatch_days_since_signing,
+                (
+                  $1::timestamptz <= (
+                    (((COALESCE(cooling_off_ends_at, signed_at + INTERVAL '14 days') AT TIME ZONE 'Europe/Istanbul')::date + INTERVAL '1 day') - INTERVAL '1 millisecond')
+                    AT TIME ZONE 'Europe/Istanbul'
+                  )
+                ) AS dispatch_within_statutory_window
            FROM public.timeshare_deed_contract
           WHERE tenant_id = $2::uuid AND ts_contract_id = $3::uuid`,
         [rawDispatchIso, tenantId, tsContractId],
@@ -1997,12 +2012,11 @@ export class TimeshareHoaRepository {
       }
 
       daysSinceSigning = Number(dispatchRow.dispatch_days_since_signing ?? 0);
+      withinStatutoryWindow = Boolean(dispatchRow.dispatch_within_statutory_window);
       noticeDispatchedAtPersist = rawDispatchIso;
       noticeEvidenceRefPersist = trimmedEvidence;
       checkerActorIdPersist = verifiedGrant.checkerActorId;
     }
-
-    const withinStatutoryWindow = Number.isFinite(daysSinceSigning) && daysSinceSigning <= 14;
 
     if (contract.contract_status === 'CAYMA_RESCINDED') {
       const existingPayableRes = await client.query<{

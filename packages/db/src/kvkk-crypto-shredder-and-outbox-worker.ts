@@ -518,7 +518,12 @@ export class PostgresSubjectEncryptionKeyRepository {
     dsarId?: string | null;
     partialNonFiscalOnly?: boolean;
     referenceDateIso?: string | null;
-  }): Promise<{ mode: 'FULL_SHRED' | 'PARTIAL_NON_FISCAL_ONLY'; retention: SubjectFiscalRetentionStatus }> {
+  }): Promise<{
+    mode: 'FULL_SHRED' | 'PARTIAL_NON_FISCAL_ONLY';
+    retention: SubjectFiscalRetentionStatus;
+    redactedOutboxCount?: number;
+    deletedAttachmentCount?: number;
+  }> {
     return this.driver.withTenantTransaction(input.tenantId, async (client) => {
       const retention = await checkSubjectFiscalRetentionTx(
         client,
@@ -628,9 +633,168 @@ export class PostgresSubjectEncryptionKeyRepository {
         [input.profileId, input.tenantId],
       );
 
-      return { mode: 'FULL_SHRED' as const, retention };
+      // Wave-15 Sprint 04 (O-P1-3): Redact plaintext PII inside acknowledged outbox rows
+      // and shred/delete guest_document_attachment records for this subject.
+      await client.query(`SET LOCAL app.kvkk_redaction_active = 'true'`);
+
+      const outboxRowsRes = await client.query<{
+        outbox_id: string;
+        payload_jsonb: unknown;
+      }>(
+        `SELECT o.outbox_id::text, o.payload_jsonb
+           FROM public.integration_transactional_outbox o
+          WHERE o.tenant_id = $1::uuid
+            AND o.delivery_status IN ('ACK_CONFIRMED', 'DEAD_LETTER')
+            AND (
+              o.payload_jsonb::text ILIKE '%' || $2 || '%'
+              OR (o.payload_jsonb->>'reservationId') IN (
+                SELECT rm.reservation_id::text
+                  FROM public.reservation_master rm
+                 WHERE rm.tenant_id = $1::uuid AND rm.primary_profile_id = $2::uuid
+                UNION
+                SELECT rso.reservation_id::text
+                  FROM public.reservation_stay_occupant rso
+                 WHERE rso.tenant_id = $1::uuid AND rso.profile_id = $2::uuid
+              )
+            )`,
+        [input.tenantId, input.profileId],
+      );
+
+      let redactedOutboxCount = 0;
+      for (const row of outboxRowsRes.rows) {
+        const redactedPayload = redactKvkkOutboxPayloadJson(row.payload_jsonb);
+        await client.query(
+          `UPDATE public.integration_transactional_outbox
+              SET payload_jsonb = $3::jsonb,
+                  generated_payload_text = NULL
+            WHERE tenant_id = $1::uuid
+              AND outbox_id = $2::uuid`,
+          [input.tenantId, row.outbox_id, JSON.stringify(redactedPayload)],
+        );
+        redactedOutboxCount += 1;
+      }
+
+      const delAttachRes = await client.query(
+        `DELETE FROM public.guest_document_attachment
+          WHERE tenant_id = $1::uuid
+            AND (
+              profile_id = $2::uuid
+              OR reservation_id IN (
+                SELECT rm.reservation_id
+                  FROM public.reservation_master rm
+                 WHERE rm.tenant_id = $1::uuid AND rm.primary_profile_id = $2::uuid
+              )
+            )`,
+        [input.tenantId, input.profileId],
+      );
+      const deletedAttachmentCount = delAttachRes.rowCount ?? 0;
+
+      return {
+        mode: 'FULL_SHRED' as const,
+        retention,
+        redactedOutboxCount,
+        deletedAttachmentCount,
+      };
     });
   }
+}
+
+const KVKK_REDACT_FIELD_NAMES = new Set<string>([
+  'tcknOrPassport',
+  'tckn',
+  'passportNumber',
+  'identityNumber',
+  'birthDate',
+  'birthDateIso',
+  'fatherName',
+  'motherName',
+  'firstName',
+  'lastName',
+  'guestFirstName',
+  'guestLastName',
+]);
+
+export function redactKvkkOutboxPayloadJson(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => redactKvkkOutboxPayloadJson(item));
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (KVKK_REDACT_FIELD_NAMES.has(k)) {
+        out[k] = v === null || v === undefined ? null : '[KVKK_REDACTED]';
+      } else {
+        out[k] = redactKvkkOutboxPayloadJson(v);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+export interface KvkkArt9CrossBorderNotice {
+  readonly tenantId: string;
+  readonly campusName: string | null;
+  readonly hostingRegion: string | null;
+  readonly isCrossBorderTransfer: boolean;
+  readonly crossBorderNoticeRequired: boolean;
+  readonly noticeUrl: string | null;
+  readonly legalBasis: 'KVKK_6698_ART_9_CROSS_BORDER_TRANSFER' | 'KVKK_6698_DOMESTIC_PROCESSING';
+  readonly disclosureSummary: string;
+}
+
+/**
+ * Resolves KVKK Law 6698 Article 9 cross-border data-transfer disclosure metadata
+ * from `public.resort_tenant_campus` (Wave-15 Sprint 04, O-P2-16).
+ */
+export async function resolveKvkkArt9CrossBorderNotice(
+  driver: SqlQueryDriver,
+  tenantId: string,
+): Promise<KvkkArt9CrossBorderNotice> {
+  const row = await driver.withTenantTransaction(tenantId, async (client) => {
+    const res = await client.query<{
+      campus_name: string | null;
+      kvkk_art9_cross_border_notice_url: string | null;
+      kvkk_art9_hosting_region: string | null;
+    }>(
+      `SELECT campus_name,
+              kvkk_art9_cross_border_notice_url,
+              kvkk_art9_hosting_region
+         FROM public.resort_tenant_campus
+        WHERE tenant_id = $1::uuid
+        LIMIT 1`,
+      [tenantId],
+    );
+    return res.rows[0] ?? null;
+  });
+
+  const hostingRegion =
+    row?.kvkk_art9_hosting_region?.trim() ||
+    process.env['PANOPTES_HOSTING_REGION']?.trim() ||
+    process.env['VERCEL_REGION']?.trim() ||
+    null;
+
+  const isCrossBorderTransfer = Boolean(
+    hostingRegion &&
+      !/^tr([-_]|$)/i.test(hostingRegion) &&
+      !/^ist/i.test(hostingRegion) &&
+      !/^turkey$/i.test(hostingRegion),
+  );
+
+  return {
+    tenantId,
+    campusName: row?.campus_name ?? null,
+    hostingRegion,
+    isCrossBorderTransfer,
+    crossBorderNoticeRequired: isCrossBorderTransfer,
+    noticeUrl: row?.kvkk_art9_cross_border_notice_url?.trim() || null,
+    legalBasis: isCrossBorderTransfer
+      ? 'KVKK_6698_ART_9_CROSS_BORDER_TRANSFER'
+      : 'KVKK_6698_DOMESTIC_PROCESSING',
+    disclosureSummary: isCrossBorderTransfer
+      ? `Personal data is processed and hosted outside Türkiye (region: ${hostingRegion}) pursuant to KVKK Law 6698 Article 9 cross-border transfer safeguards.`
+      : 'Personal data is processed domestically under KVKK Law 6698.',
+  };
 }
 
 // ============================================================================

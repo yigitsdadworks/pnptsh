@@ -29,8 +29,11 @@ model resort_tenant_campus {
   campus_name              String   @db.Text
   current_business_date    DateTime @db.Date
   night_audit_cutoff_time  DateTime @default(dbgenerated("'03:00:00'::time")) @db.Time(6)
-  default_currency         String   @default("TRY") @db.Char(3)
-  created_at               DateTime @default(now()) @db.Timestamptz(6)
+  default_currency                 String    @default("TRY") @db.Char(3)
+  early_departure_penalty_kdv_pct  Decimal?  @db.Decimal(5, 2)
+  kvkk_art9_cross_border_notice_url String?  @db.Text
+  kvkk_art9_hosting_region         String?   @db.VarChar(32)
+  created_at                       DateTime  @default(now()) @db.Timestamptz(6)
 
   legal_entity_vkn_rel legal_entity_vkn? @relation("ResortTenantCampusToLegalEntityVkn", fields: [seller_vkn_id], references: [vkn_id], onDelete: SetNull)
 
@@ -203,7 +206,7 @@ model legal_entity_vkn {
   health_tourism_cert_no  String?  @db.VarChar(64)
   logo_company_nr         Int      @db.SmallInt
   logo_period_nr          Int      @db.SmallInt
-  e_defter_locked_until   DateTime @default(dbgenerated("'2025-12-31'::date")) @db.Date
+  e_defter_locked_until   DateTime? @db.Date
   created_at              DateTime @default(now()) @db.Timestamptz(6)
 
   tenant_campus resort_tenant_campus @relation("LegalEntityVknToTenant", fields: [tenant_id], references: [tenant_id], onDelete: Cascade)

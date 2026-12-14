@@ -438,6 +438,15 @@ export function buildForwardOnlyMigrationPlan() {
         ),
       ],
     },
+    {
+      migrationId: '048_wave15_sprint04_package_tax_edefter_and_kvkk_art9_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/045_wave15_sprint04_package_tax_edefter_and_kvkk_art9.sql'),
+          'utf8',
+        ),
+      ],
+    },
   ];
 
   return migrations.map((step) => {

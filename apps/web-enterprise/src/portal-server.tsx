@@ -81,6 +81,7 @@ import {
 import {
   getSharedPostgresPoolDriver,
   toDeterministicUuid,
+  resolveKvkkArt9CrossBorderNotice,
   CanonicalFnbSpaRepository,
   ServiceTicketRepository,
   TimeshareHoaRepository,
@@ -5922,7 +5923,37 @@ export function createPanopteshPortalServer(
         return;
       }
 
-      // 2B. Interactive Operator Login Screen (/login)
+        // 2A-LEGAL: Public KVKK Law 6698 Art. 9 cross-border data-transfer disclosure (Wave-15 Sprint 04, O-P2-16)
+        if (pathname === '/api/legal/kvkk-disclosure' && req.method === 'GET') {
+          try {
+            const rawTenantParam =
+              searchParams.get('tenantId')?.trim() ||
+              (typeof req.headers['x-tenant-id'] === 'string' ? req.headers['x-tenant-id'].trim() : '') ||
+              '';
+            if (!rawTenantParam) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'TENANT_ID_REQUIRED' }));
+              return;
+            }
+            const tenantUuid = toDeterministicUuid('tenant', rawTenantParam);
+            const disclosure = await resolveKvkkArt9CrossBorderNotice(
+              getSharedPostgresPoolDriver(),
+              tenantUuid,
+            );
+            res.writeHead(200, {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Cache-Control': 'no-store',
+            });
+            res.end(JSON.stringify({ ok: true, disclosure }));
+          } catch (err) {
+            const safe = toClientSafeError(err, 500, 'KVKK_DISCLOSURE_FAILED');
+            res.writeHead(safe.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
+          }
+          return;
+        }
+
+        // 2B. Interactive Operator Login Screen (/login)
       if (pathname === '/login' && req.method === 'GET') {
         const nextUrl = searchParams.get('next') || '/?screen=PMS-01';
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -8953,6 +8984,19 @@ export function createPanopteshPortalServer(
               cancellationPenaltyTry: wantsPenaltyOverride ? Number(body['cancellationPenaltyTry']) : undefined,
               actorUserId: reqActor.id,
             });
+            // Wave-15 Sprint 04 (O-P1-8): Non-blocking inline KBS dispatch immediately after check-in/check-out commit
+            if (pmsSubpath === 'check-in' || pmsSubpath === 'check-out') {
+              const inlineSandbox =
+                process.env['PANOPTES_INTEGRATION_SANDBOX_MODE']?.trim().toLowerCase() === 'true' &&
+                process.env['NODE_ENV']?.trim().toLowerCase() !== 'production';
+              void getExternalIntegrationHubRepo()
+                .dispatchStatutoryOutboxBatch(tenantId, {
+                  sandboxMode: inlineSandbox,
+                  limit: 10,
+                  deadlineAtMs: Date.now() + 8_000,
+                })
+                .catch(() => undefined);
+            }
             await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             gwRes = {
               status: 200,
@@ -8997,6 +9041,19 @@ export function createPanopteshPortalServer(
               recalculateRate: body['recalculateRate'] === true || body['recalculateRate'] === 'true',
               actorUserId: reqActor.id,
             });
+            // Wave-15 Sprint 04 (O-P1-8): Non-blocking inline KBS dispatch immediately after room-move commit
+            {
+              const inlineSandbox =
+                process.env['PANOPTES_INTEGRATION_SANDBOX_MODE']?.trim().toLowerCase() === 'true' &&
+                process.env['NODE_ENV']?.trim().toLowerCase() !== 'production';
+              void getExternalIntegrationHubRepo()
+                .dispatchStatutoryOutboxBatch(tenantId, {
+                  sandboxMode: inlineSandbox,
+                  limit: 10,
+                  deadlineAtMs: Date.now() + 8_000,
+                })
+                .catch(() => undefined);
+            }
             await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             gwRes = {
               status: 200,

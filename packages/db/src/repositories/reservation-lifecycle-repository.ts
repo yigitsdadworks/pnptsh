@@ -15,9 +15,14 @@ import {
   KbsNotificationPayloadSchema,
   normalizeIsoCountryToIso3,
   normalizeKbsGender,
+  type KbsGuestInfo,
 } from '@panoptesh/contracts';
 import { Decimal, Money, computeGrossInclusiveTaxBreakdown, toDecimal } from '@panoptesh/kernel';
-import { resolveStatutoryTaxRatesTx } from './statutory-tax-rates.js';
+import {
+  normalizeStatutoryKdvPct,
+  resolveOutputKdvGlAccount,
+  resolveStatutoryTaxRatesTx,
+} from './statutory-tax-rates.js';
 import { aggregateWindowTaxBreakdownTx } from './core-folio-night-audit-repository.js';
 import {
   computeIdentityDocBlindIndex,
@@ -413,6 +418,7 @@ async function postBalancedFolioChargeTx(
     readonly trxCode: string;
     readonly grossAmountTry: number | string;
     readonly applyAccommodationTax: boolean;
+    readonly overrideKdvPct?: 0 | 1 | 10 | 20;
     readonly revenueGlCode?: string;
     readonly referenceNo?: string | null;
   },
@@ -421,12 +427,24 @@ async function postBalancedFolioChargeTx(
   const grossKurus = Number.parseInt(grossDec.times(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toFixed(0), 10);
   if (!Number.isFinite(grossKurus) || grossKurus <= 0) return;
 
-  const { kdvPct, konaklamaPct } = await resolveStatutoryTaxRatesTx(
-    client,
-    tenantUuid,
-    opts.businessDate,
-    opts.applyAccommodationTax,
-  );
+  let kdvPct: 0 | 1 | 10 | 20;
+  let konaklamaPct: 0 | 1 | 2;
+  if (opts.overrideKdvPct !== undefined && !opts.applyAccommodationTax) {
+    kdvPct = normalizeStatutoryKdvPct(opts.overrideKdvPct);
+    konaklamaPct = 0;
+  } else {
+    const resolved = await resolveStatutoryTaxRatesTx(
+      client,
+      tenantUuid,
+      opts.businessDate,
+      opts.applyAccommodationTax,
+    );
+    kdvPct =
+      opts.overrideKdvPct !== undefined
+        ? normalizeStatutoryKdvPct(opts.overrideKdvPct)
+        : resolved.kdvPct;
+    konaklamaPct = resolved.konaklamaPct;
+  }
   const kdvRate = new Decimal(kdvPct);
   const konaklamaRate = new Decimal(konaklamaPct);
   const breakdown = computeGrossInclusiveTaxBreakdown(
@@ -475,11 +493,12 @@ async function postBalancedFolioChargeTx(
     netStr, opts.referenceNo ?? null, opts.unitId ?? null,
     'ROOM_REVENUE', true, '0.00', netStr, batchId,
   ]);
-  // Credit leg 2: 391.01.010 VAT/KDV Liability (10%)
+  // Credit leg 2: 391.01.xxx VAT/KDV Liability
   if (kdvDec.gt(0)) {
+    const kdvGlAccount = resolveOutputKdvGlAccount(kdvPct);
     await client.query(insertSql, [
       crypto.randomUUID(), tenantUuid, opts.folioWindowId, opts.sellerVknId, opts.businessDate, 'C',
-      `${opts.trxCode.slice(0, 20)}_KDV`, 'SCH-TAX-KDV', '391.01.010',
+      `${opts.trxCode.slice(0, 20)}_KDV`, 'SCH-TAX-KDV', kdvGlAccount,
       '0.00', kdvRate.toFixed(2), kdvStr, '0.00', '0.00',
       kdvStr, opts.referenceNo ?? null, opts.unitId ?? null,
       'TAX_LIABILITY', false, '0.00', kdvStr, batchId,
@@ -2132,6 +2151,121 @@ export class ReservationLifecycleRepository {
         );
         const kbsTarget = targetBlockRes.rows[0]?.kbs_authority_type === 'JANDARMA' ? 'KBS_JANDARMA' : 'KBS_EGM';
         const sellerVknId = await ensureDefaultVknIdTx(client, tenantUuid);
+
+        // Wave-15 Sprint 04 (N-P1-8): Hydrate all IN_HOUSE occupants (reservation_stay_occupant +
+        // decrypted golden_profile identity fields) into guests[] (KbsGuestInfo[]) on KBS_ODA_DEGISIKLIGI.
+        const inHouseOccRes = await client.query<{
+          stay_id: string | null;
+          profile_id: string;
+          first_name: string;
+          last_name: string;
+          citizenship_country: string;
+          tckn_encrypted: string | null;
+          passport_encrypted: string | null;
+          birth_date: string | null;
+          gender: string | null;
+          father_name: string | null;
+          mother_name: string | null;
+        }>(
+          `SELECT o.stay_id::text,
+                  o.profile_id::text,
+                  p.first_name,
+                  p.last_name,
+                  TRIM(COALESCE(p.citizenship_country, '')) AS citizenship_country,
+                  p.tckn_encrypted,
+                  p.passport_encrypted,
+                  TO_CHAR(p.birth_date, 'YYYY-MM-DD') AS birth_date,
+                  p.gender,
+                  p.father_name,
+                  p.mother_name
+             FROM public.reservation_stay_occupant o
+             INNER JOIN public.golden_profile p ON p.profile_id = o.profile_id
+            WHERE o.tenant_id = $1::uuid
+              AND o.reservation_id = $2::uuid
+              AND o.occupant_status = 'IN_HOUSE'
+            ORDER BY (CASE WHEN o.profile_id = $3::uuid THEN 0 ELSE 1 END) ASC, o.stay_id ASC`,
+          [tenantUuid, reservationId, cur.primary_profile_id],
+        );
+
+        let occupantSourceRows = inHouseOccRes.rows;
+        if (occupantSourceRows.length === 0) {
+          const primaryFallbackRes = await client.query<{
+            stay_id: string | null;
+            profile_id: string;
+            first_name: string;
+            last_name: string;
+            citizenship_country: string;
+            tckn_encrypted: string | null;
+            passport_encrypted: string | null;
+            birth_date: string | null;
+            gender: string | null;
+            father_name: string | null;
+            mother_name: string | null;
+          }>(
+            `SELECT NULL::text AS stay_id,
+                    p.profile_id::text,
+                    p.first_name,
+                    p.last_name,
+                    TRIM(COALESCE(p.citizenship_country, '')) AS citizenship_country,
+                    p.tckn_encrypted,
+                    p.passport_encrypted,
+                    TO_CHAR(p.birth_date, 'YYYY-MM-DD') AS birth_date,
+                    p.gender,
+                    p.father_name,
+                    p.mother_name
+               FROM public.golden_profile p
+              WHERE p.tenant_id = $1::uuid
+                AND p.profile_id = $2::uuid
+              LIMIT 1`,
+            [tenantUuid, cur.primary_profile_id],
+          );
+          occupantSourceRows = primaryFallbackRes.rows;
+        }
+
+        const kbsRoomMoveGuests: KbsGuestInfo[] = [];
+        for (const occ of occupantSourceRows) {
+          const decryptedId = (
+            (await decryptProfileIdentityFieldTx(this.driver, client, {
+              profileId: occ.profile_id,
+              tenantId: tenantUuid,
+              tcknEncrypted: occ.tckn_encrypted,
+              passportEncrypted: occ.passport_encrypted,
+            })) ?? ''
+          ).trim();
+          const occNatIso3 = normalizeIsoCountryToIso3(occ.citizenship_country) ?? 'TUR';
+          const occGender = normalizeKbsGender(occ.gender) ?? 'M';
+          const occDocType =
+            occNatIso3 === 'TUR' && /^[1-9]\d{10}$/.test(decryptedId)
+              ? 'TC_KIMLIK_KARTI'
+              : 'YABANCI_PASAPORT';
+          kbsRoomMoveGuests.push({
+            profileId: occ.profile_id,
+            ...(occ.stay_id ? { stayId: occ.stay_id } : {}),
+            identityNumber: decryptedId,
+            tcknOrPassport: decryptedId,
+            documentType: occDocType,
+            firstName: occ.first_name.trim(),
+            lastName: occ.last_name.trim(),
+            birthDate: occ.birth_date ?? '',
+            nationalityIso3: occNatIso3,
+            citizenshipCountry: occ.citizenship_country,
+            gender: occGender,
+            ...(occ.father_name?.trim() ? { fatherName: occ.father_name.trim() } : {}),
+            ...(occ.mother_name?.trim() ? { motherName: occ.mother_name.trim() } : {}),
+          });
+        }
+
+        const odaSeqRes = await client.query<{ next_seq: number }>(
+          `SELECT (COUNT(*)::int + 1) AS next_seq
+             FROM public.integration_transactional_outbox
+            WHERE tenant_id = $1::uuid
+              AND idempotency_key LIKE $2`,
+          [tenantUuid, `KBS-ODA-${reservationId}-${resolvedTargetUnitId}-${businessDate}%`],
+        );
+        const odaEventSeq = odaSeqRes.rows[0]?.next_seq ?? 1;
+        const primaryMoveGuest = kbsRoomMoveGuests[0];
+        const moveTimestampIso = new Date().toISOString();
+
         await client.query(
           `INSERT INTO public.integration_transactional_outbox (
              outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
@@ -2145,7 +2279,7 @@ export class ReservationLifecycleRepository {
             tenantUuid,
             sellerVknId,
             kbsTarget,
-            `KBS-ODA-${reservationId}-${resolvedTargetUnitId}-${businessDate}`,
+            `KBS-ODA-${reservationId}-${resolvedTargetUnitId}-${businessDate}-${odaEventSeq}`,
             JSON.stringify({
               eventType: 'KBS_ODA_DEGISIKLIGI',
               reservationId,
@@ -2154,10 +2288,14 @@ export class ReservationLifecycleRepository {
               fromUnitNumber: oldUnitNumRes.rows[0]?.unit_number ?? null,
               toUnitId: resolvedTargetUnitId,
               toUnitNumber: targetUnit.unit_number,
+              roomNumber: targetUnit.unit_number,
+              eventTimestampIso: moveTimestampIso,
               facilityCode: targetBlockRes.rows[0]?.kbs_tesis_kodu ?? null,
               jurisdiction: kbsTarget === 'KBS_JANDARMA' ? 'JANDARMA' : 'EGM_POLIS',
               businessDate,
               reason: opts?.reason ?? null,
+              guests: kbsRoomMoveGuests,
+              ...(primaryMoveGuest ? { occupant: primaryMoveGuest } : {}),
             }),
           ],
         );
@@ -2527,8 +2665,17 @@ export class ReservationLifecycleRepository {
         );
 
         // 4. Enqueue canonical KbsNotificationPayloadSchema rows in public.integration_transactional_outbox
-        //    for PRIMARY + ALL companion occupants in public.reservation_stay_occupant (Law 1774 KBS)
+        //    for PRIMARY + ALL companion occupants in public.reservation_stay_occupant (Law 1774 KBS).
+        //    Wave-15 Sprint 04 (O-P1-9): Per-event sequence idempotency keys so reinstated stays re-report to KBS.
         const kbsTarget = inferredJurisdiction === 'JANDARMA' ? 'KBS_JANDARMA' : 'KBS_EGM';
+        const girisSeqRes = await client.query<{ next_seq: number }>(
+          `SELECT (COUNT(*)::int + 1) AS next_seq
+             FROM public.integration_transactional_outbox
+            WHERE tenant_id = $1::uuid
+              AND idempotency_key LIKE $2`,
+          [tenantUuid, `KBS-GIRIS-${reservationId}%`],
+        );
+        const girisEventSeq = girisSeqRes.rows[0]?.next_seq ?? 1;
         await client.query(
           `INSERT INTO public.integration_transactional_outbox (
              outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
@@ -2542,7 +2689,7 @@ export class ReservationLifecycleRepository {
             tenantUuid,
             sellerVknId,
             kbsTarget,
-            `KBS-GIRIS-${reservationId}`,
+            `KBS-GIRIS-${reservationId}-${girisEventSeq}`,
             JSON.stringify({
               ...kbsGirisCheck.data,
               unitId: cur.assigned_unit_id,
@@ -2678,7 +2825,7 @@ export class ReservationLifecycleRepository {
                 tenantUuid,
                 sellerVknId,
                 kbsTarget,
-                `KBS-GIRIS-${reservationId}-${comp.profile_id}`,
+                `KBS-GIRIS-${reservationId}-${comp.profile_id}-${girisEventSeq}`,
                 JSON.stringify({
                   ...compKbsCheck.data,
                   unitId: cur.assigned_unit_id,
@@ -2815,6 +2962,20 @@ export class ReservationLifecycleRepository {
 
           if (penaltyDec.gt(0)) {
             const w1 = await ensureReservationWindow1Tx(client, tenantUuid, reservationId, cur.primary_profile_id);
+            // Wave-15 Sprint 04 (O-P2-15): Read tenant early_departure_penalty_kdv_pct policy
+            // (supports 0% statutory compensation / tazminat or configured KDV rate).
+            const earlyDepKdvRes = await client.query<{ early_departure_penalty_kdv_pct: string | null }>(
+              `SELECT early_departure_penalty_kdv_pct::text
+                 FROM public.resort_tenant_campus
+                WHERE tenant_id = $1::uuid
+                LIMIT 1`,
+              [tenantUuid],
+            );
+            const rawEarlyDepKdv = earlyDepKdvRes.rows[0]?.early_departure_penalty_kdv_pct;
+            const earlyDepOverrideKdv =
+              rawEarlyDepKdv !== null && rawEarlyDepKdv !== undefined
+                ? normalizeStatutoryKdvPct(Number(rawEarlyDepKdv))
+                : undefined;
             await postBalancedFolioChargeTx(client, tenantUuid, {
               folioWindowId: w1.folioWindowId,
               sellerVknId: w1.sellerVknId,
@@ -2823,6 +2984,7 @@ export class ReservationLifecycleRepository {
               trxCode: 'EARLY_DEPARTURE_FEE',
               grossAmountTry: penaltyDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
               applyAccommodationTax: false,
+              ...(earlyDepOverrideKdv !== undefined ? { overrideKdvPct: earlyDepOverrideKdv } : {}),
               referenceNo: cur.pnr_code,
             });
           } else {
@@ -3135,6 +3297,16 @@ export class ReservationLifecycleRepository {
           ]);
         }
 
+        // Wave-15 Sprint 04 (O-P1-9): Per-event sequence idempotency keys so reinstated stays re-report KBS_CIKIS
+        const cikisSeqRes = await client.query<{ next_seq: number }>(
+          `SELECT (COUNT(*)::int + 1) AS next_seq
+             FROM public.integration_transactional_outbox
+            WHERE tenant_id = $1::uuid
+              AND idempotency_key LIKE $2`,
+          [tenantUuid, `KBS-CIKIS-${reservationId}%`],
+        );
+        const cikisEventSeq = cikisSeqRes.rows[0]?.next_seq ?? 1;
+
         await client.query(
           `INSERT INTO public.integration_transactional_outbox (
              outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
@@ -3147,7 +3319,7 @@ export class ReservationLifecycleRepository {
             crypto.randomUUID(),
             tenantUuid,
             sellerVknId,
-            `KBS-CIKIS-${reservationId}`,
+            `KBS-CIKIS-${reservationId}-${cikisEventSeq}`,
             JSON.stringify({
               ...kbsCikisCheck.data,
               unitId: cur.assigned_unit_id,
@@ -3211,7 +3383,7 @@ export class ReservationLifecycleRepository {
               crypto.randomUUID(),
               tenantUuid,
               sellerVknId,
-              `KBS-CIKIS-${reservationId}-${comp.profile_id}`,
+              `KBS-CIKIS-${reservationId}-${comp.profile_id}-${cikisEventSeq}`,
               JSON.stringify({
                 ...compCikisCheck.data,
                 unitId: cur.assigned_unit_id,

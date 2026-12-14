@@ -2,17 +2,16 @@ import type { DatabaseQueryClient } from '../read-replica.js';
 
 export function normalizeStatutoryKdvPct(rawPct: number): 0 | 1 | 10 | 20 {
   if (rawPct === 0 || rawPct === 1 || rawPct === 10 || rawPct === 20) return rawPct;
-  if (rawPct >= 15) return 20;
-  if (rawPct >= 5) return 10;
-  if (rawPct > 0) return 1;
-  return 0;
+  throw new Error(
+    `UNSUPPORTED_STATUTORY_KDV_RATE: KDV rate ${String(rawPct)}% is not a valid Turkish statutory KDV tier (allowed: 0, 1, 10, 20).`,
+  );
 }
 
 export function normalizeStatutoryKonaklamaPct(rawPct: number): 0 | 1 | 2 {
   if (rawPct === 0 || rawPct === 1 || rawPct === 2) return rawPct;
-  if (rawPct >= 1.5) return 2;
-  if (rawPct > 0) return 1;
-  return 0;
+  throw new Error(
+    `UNSUPPORTED_STATUTORY_KONAKLAMA_RATE: Konaklama Vergisi rate ${String(rawPct)}% is not a valid Turkish statutory tier (allowed: 0, 1, 2).`,
+  );
 }
 
 export function resolveOutputKdvGlAccount(kdvPct: 0 | 1 | 10 | 20): string {
