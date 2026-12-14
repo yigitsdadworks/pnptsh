@@ -36,6 +36,10 @@ import {
   type NightAuditPreCheckReport,
   type LiveManagementFlashReport,
   type CityLedgerAgingReport,
+  type CashierShiftListRow,
+  type ProfitCenterOption,
+  type AdvanceDepositBalanceRow,
+  type ResolvedTenderGlAccount,
   type RmsPaceReport,
   type RmsBarThresholdRuleRow,
   type RmsBarRecommendationRow,
@@ -89,6 +93,12 @@ export interface LivePgTenantSnapshot {
   readonly outboundMessages: readonly OutboundMessageRow[];
   readonly spaWorkbenchSnapshot?: SpaWorkbenchSnapshot;
   readonly cityLedgerAging?: CityLedgerAgingReport | null;
+  readonly cashierWorkbench?: {
+    readonly shifts: readonly CashierShiftListRow[];
+    readonly profitCenters: readonly ProfitCenterOption[];
+    readonly activeTenders: readonly ResolvedTenderGlAccount[];
+  } | null;
+  readonly depositQueue?: readonly AdvanceDepositBalanceRow[] | null;
   readonly rmsPaceReport?: RmsPaceReport | null;
   readonly rmsBarRules?: readonly RmsBarThresholdRuleRow[];
   readonly rmsBarRecommendations?: readonly RmsBarRecommendationRow[];
@@ -510,6 +520,10 @@ export async function refreshLivePgSnapshot(
           folioInvoices,
           spaWorkbenchSnapshot,
           cityLedgerAging,
+          cashierShifts,
+          activeProfitCenters,
+          activeTenders,
+          advanceDepositBalances,
           rmsPaceReport,
           rmsBarRules,
           rmsBarRecommendationsResult,
@@ -530,6 +544,10 @@ export async function refreshLivePgSnapshot(
           () => opsRepo.listFolioInvoices(tenantId, 50),
           () => fnbSpaRepo.listSpaWorkbenchSnapshot(tenantId),
           () => folioRepo.getCityLedgerAging(tenantId),
+          () => folioRepo.listCashierShifts(tenantId, { limit: 50 }),
+          () => folioRepo.listActiveProfitCenters(tenantId),
+          () => folioRepo.listActiveTenders(tenantId),
+          () => folioRepo.listAdvanceDepositBalances(tenantId, { limit: 100 }),
           () => rmsPaceRepo.getPaceReport(tenantId, { horizonDays: 30 }),
           () => rmsPaceRepo.listBarRules(tenantId),
           () => rmsPaceRepo.getBarRecommendations(tenantId, { horizonDays: 30 }),
@@ -550,6 +568,10 @@ export async function refreshLivePgSnapshot(
           FolioInvoiceRow[],
           SpaWorkbenchSnapshot,
           CityLedgerAgingReport,
+          readonly CashierShiftListRow[],
+          readonly ProfitCenterOption[],
+          readonly ResolvedTenderGlAccount[],
+          readonly AdvanceDepositBalanceRow[],
           RmsPaceReport,
           readonly RmsBarThresholdRuleRow[],
           { readonly snapshotDate: string | null; readonly rows: readonly RmsBarRecommendationRow[] },
@@ -593,6 +615,12 @@ export async function refreshLivePgSnapshot(
           folioInvoices,
           spaWorkbenchSnapshot,
           cityLedgerAging,
+          cashierWorkbench: {
+            shifts: cashierShifts,
+            profitCenters: activeProfitCenters,
+            activeTenders,
+          },
+          depositQueue: advanceDepositBalances,
           rmsPaceReport,
           rmsBarRules,
           rmsBarRecommendations: rmsBarRecommendationsResult.rows,
@@ -712,6 +740,10 @@ export async function refreshLivePgSnapshot(
           outboundMessages,
           spaWorkbenchSnapshot,
           cityLedgerAging,
+          cashierShifts,
+          activeProfitCenters,
+          activeTenders,
+          advanceDepositBalances,
           rmsPaceReport,
           rmsBarRules,
           rmsBarRecommendationsResult,
@@ -743,6 +775,10 @@ export async function refreshLivePgSnapshot(
           () => opsRepo.listOutboundMessages(tenantId, 50),
           () => fnbSpaRepo.listSpaWorkbenchSnapshot(tenantId),
           () => folioRepo.getCityLedgerAging(tenantId),
+          () => folioRepo.listCashierShifts(tenantId, { limit: 50 }),
+          () => folioRepo.listActiveProfitCenters(tenantId),
+          () => folioRepo.listActiveTenders(tenantId),
+          () => folioRepo.listAdvanceDepositBalances(tenantId, { limit: 100 }),
           () => rmsPaceRepo.getPaceReport(tenantId, { horizonDays: 30 }),
           () => rmsPaceRepo.listBarRules(tenantId),
           () => rmsPaceRepo.getBarRecommendations(tenantId, { horizonDays: 30 }),
@@ -771,6 +807,10 @@ export async function refreshLivePgSnapshot(
           OutboundMessageRow[],
           SpaWorkbenchSnapshot,
           CityLedgerAgingReport,
+          readonly CashierShiftListRow[],
+          readonly ProfitCenterOption[],
+          readonly ResolvedTenderGlAccount[],
+          readonly AdvanceDepositBalanceRow[],
           RmsPaceReport,
           readonly RmsBarThresholdRuleRow[],
           { readonly snapshotDate: string | null; readonly rows: readonly RmsBarRecommendationRow[] },
@@ -822,6 +862,12 @@ export async function refreshLivePgSnapshot(
           outboundMessages,
           spaWorkbenchSnapshot,
           cityLedgerAging,
+          cashierWorkbench: {
+            shifts: cashierShifts,
+            profitCenters: activeProfitCenters,
+            activeTenders,
+          },
+          depositQueue: advanceDepositBalances,
           rmsPaceReport,
           rmsBarRules,
           rmsBarRecommendations: rmsBarRecommendationsResult.rows,

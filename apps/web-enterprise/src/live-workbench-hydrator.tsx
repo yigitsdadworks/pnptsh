@@ -37,6 +37,10 @@ import type {
   NightAuditPreCheckReport,
   LiveManagementFlashReport,
   CityLedgerAgingReport,
+  CashierShiftListRow,
+  ProfitCenterOption,
+  AdvanceDepositBalanceRow,
+  ResolvedTenderGlAccount,
   RmsPaceReport,
   RmsBarThresholdRuleRow,
   RmsBarRecommendationRow,
@@ -129,6 +133,12 @@ export interface LiveScreenStateSnapshot {
   readonly managementFlash?: LiveManagementFlashReport | null;
   readonly spaWorkbenchSnapshot?: SpaWorkbenchSnapshot | undefined;
   readonly cityLedgerAging?: CityLedgerAgingReport | null | undefined;
+  readonly cashierWorkbench?: {
+    readonly shifts: readonly CashierShiftListRow[];
+    readonly profitCenters: readonly ProfitCenterOption[];
+    readonly activeTenders: readonly ResolvedTenderGlAccount[];
+  } | null | undefined;
+  readonly depositQueue?: readonly AdvanceDepositBalanceRow[] | null | undefined;
   readonly rmsPaceReport?: RmsPaceReport | null | undefined;
   readonly rmsBarRules?: readonly RmsBarThresholdRuleRow[] | undefined;
   readonly rmsBarRecommendations?: readonly RmsBarRecommendationRow[] | undefined;
@@ -1267,6 +1277,8 @@ export function queryLiveScreenStateSnapshot(
     managementFlash: pgSnapshot?.managementFlash ?? null,
     ...(pgSnapshot?.spaWorkbenchSnapshot ? { spaWorkbenchSnapshot: pgSnapshot.spaWorkbenchSnapshot } : {}),
     ...(pgSnapshot?.cityLedgerAging !== undefined ? { cityLedgerAging: pgSnapshot.cityLedgerAging } : {}),
+    ...(pgSnapshot?.cashierWorkbench !== undefined ? { cashierWorkbench: pgSnapshot.cashierWorkbench } : {}),
+    ...(pgSnapshot?.depositQueue !== undefined ? { depositQueue: pgSnapshot.depositQueue } : {}),
     ...(pgSnapshot?.rmsPaceReport !== undefined ? { rmsPaceReport: pgSnapshot.rmsPaceReport } : {}),
     ...(pgSnapshot?.rmsBarRules !== undefined ? { rmsBarRules: pgSnapshot.rmsBarRules } : {}),
     ...(pgSnapshot?.rmsBarRecommendations !== undefined ? { rmsBarRecommendations: pgSnapshot.rmsBarRecommendations } : {}),

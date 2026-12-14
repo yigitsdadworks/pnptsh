@@ -768,6 +768,7 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'shift_session_id',
     orderByColumn: 'business_date',
     fkPreset: 'CASHIER_SHIFT',
+    readOnly: true,
     hardDeleteForbidden: true,
     readPermission: 'FIN_AUDIT_VERIFY',
     writePermission: 'FIN_DOMAIN_WRITE',

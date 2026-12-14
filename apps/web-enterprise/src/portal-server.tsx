@@ -13623,6 +13623,28 @@ export function createPanopteshPortalServer(
           ) {
             return ['RMS_DOMAIN_WRITE'];
           }
+          if (req.method === 'GET' && subpath === 'cashier/shifts') {
+            return ['FO_FOLIO_POST', 'FIN_AUDIT_VERIFY'];
+          }
+          if (req.method === 'POST' && subpath === 'cashier/shifts/open') {
+            return ['FO_FOLIO_POST'];
+          }
+          if (
+            req.method === 'POST' &&
+            subpath.startsWith('cashier/shifts/') &&
+            subpath.endsWith('/close-blind')
+          ) {
+            return ['FO_FOLIO_POST', 'FIN_AUDIT_VERIFY'];
+          }
+          if (req.method === 'GET' && subpath === 'deposits/balances') {
+            return ['FO_FOLIO_POST', 'FO_RESERVATION_READ'];
+          }
+          if (
+            req.method === 'POST' &&
+            (subpath === 'deposits/advance' || subpath === 'deposits/apply' || subpath === 'deposits/refund')
+          ) {
+            return ['FO_FOLIO_POST'];
+          }
           if (req.method === 'GET') return ['FO_RESERVATION_READ', 'FIN_AUDIT_VERIFY'];
           return ['FO_CHECKIN_EXECUTE'];
         })();
@@ -16180,6 +16202,429 @@ export function createPanopteshPortalServer(
             res.end(pmtPayloadJson);
             return;
           }
+          if (req.method === 'GET' && subpath === 'cashier/shifts') {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const rawStatus = searchParams.get('status')?.trim().toUpperCase();
+            const statusFilter =
+              rawStatus === 'OPEN' || rawStatus === 'CLOSED' ? rawStatus : undefined;
+            const businessDateFilter = searchParams.get('businessDate')?.trim() || undefined;
+            const rawLimit = searchParams.get('limit');
+            const parsedLimit =
+              rawLimit !== null && rawLimit !== '' && Number.isFinite(Number(rawLimit))
+                ? Number(rawLimit)
+                : 50;
+            const shifts = await folioRepo.listCashierShifts(tenantId, {
+              ...(statusFilter ? { status: statusFilter } : {}),
+              ...(businessDateFilter ? { businessDate: businessDateFilter } : {}),
+              limit: parsedLimit,
+            });
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, shifts }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'cashier/shifts/open') {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const cTenantUuid = uuidRe.test(tenantId)
+              ? tenantId.toLowerCase()
+              : toDeterministicUuid('tenant', tenantId);
+            const profitCenterId = String(
+              body['profitCenterId'] ?? body['profit_center_id'] ?? '',
+            ).trim();
+            if (!profitCenterId || !uuidRe.test(profitCenterId)) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'PROFIT_CENTER_REQUIRED',
+                  message: 'A valid profitCenterId UUID is required.',
+                }),
+              );
+              return;
+            }
+            const rawFloat = body['openingFloatTry'] ?? body['opening_float_try'];
+            const openingFloatNum = Number(rawFloat);
+            if (
+              rawFloat === undefined ||
+              rawFloat === null ||
+              String(rawFloat).trim() === '' ||
+              !Number.isFinite(openingFloatNum) ||
+              openingFloatNum < 0
+            ) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'OPENING_FLOAT_INVALID',
+                  message: 'openingFloatTry is required and must be >= 0.',
+                }),
+              );
+              return;
+            }
+            const actorStaffUserUuid = await getSharedPostgresPoolDriver().withTenantTransaction(
+              cTenantUuid,
+              async (client) => {
+                const writeCtx = await resolveTenantWriteContextTx(client, cTenantUuid, {
+                  staffUserUuid: proxyCtx.reqActor.staffUserUuid,
+                });
+                await resolveProfitCenterVknTx(client, cTenantUuid, profitCenterId);
+                return writeCtx.actorStaffUserUuid;
+              },
+            );
+            const shift = await folioRepo.openCashierShift(tenantId, {
+              cashierUserId: actorStaffUserUuid,
+              profitCenterId,
+              openingFloatTry: openingFloatNum,
+            });
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, shift }));
+            return;
+          }
+          if (
+            req.method === 'POST' &&
+            subpath.startsWith('cashier/shifts/') &&
+            subpath.endsWith('/close-blind')
+          ) {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const cTenantUuid = uuidRe.test(tenantId)
+              ? tenantId.toLowerCase()
+              : toDeterministicUuid('tenant', tenantId);
+            const shiftId = subpath
+              .slice('cashier/shifts/'.length, -'/close-blind'.length)
+              .trim();
+            if (!uuidRe.test(shiftId)) {
+              res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'CASHIER_SHIFT_NOT_FOUND',
+                  message: 'Cashier shift not found.',
+                }),
+              );
+              return;
+            }
+            const rawDeclared =
+              body['blindDeclaredCashTry'] ??
+              body['blind_declared_cash'] ??
+              body['blindDeclaredCash'];
+            const blindDeclaredNum = Number(rawDeclared);
+            if (
+              rawDeclared === undefined ||
+              rawDeclared === null ||
+              String(rawDeclared).trim() === '' ||
+              !Number.isFinite(blindDeclaredNum) ||
+              blindDeclaredNum < 0
+            ) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'BLIND_DECLARED_CASH_REQUIRED',
+                  message: 'blindDeclaredCashTry is required and must be >= 0.',
+                }),
+              );
+              return;
+            }
+            const { actorStaffUserUuid, shiftRow } =
+              await getSharedPostgresPoolDriver().withTenantTransaction(
+                cTenantUuid,
+                async (client) => {
+                  const writeCtx = await resolveTenantWriteContextTx(client, cTenantUuid, {
+                    staffUserUuid: proxyCtx.reqActor.staffUserUuid,
+                  });
+                  const sRes = await client.query<{
+                    shift_session_id: string;
+                    cashier_user_id: string;
+                    shift_status: string;
+                  }>(
+                    `SELECT shift_session_id::text, cashier_user_id::text, shift_status
+                       FROM public.cashier_shift_session
+                      WHERE tenant_id = $1::uuid AND shift_session_id = $2::uuid
+                      LIMIT 1`,
+                    [cTenantUuid, shiftId],
+                  );
+                  return {
+                    actorStaffUserUuid: writeCtx.actorStaffUserUuid,
+                    shiftRow: sRes.rows[0] ?? null,
+                  };
+                },
+              );
+            if (!shiftRow) {
+              res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'CASHIER_SHIFT_NOT_FOUND',
+                  message: 'Cashier shift not found.',
+                }),
+              );
+              return;
+            }
+            if (
+              shiftRow.cashier_user_id !== actorStaffUserUuid &&
+              !can(proxyCtx.reqActor, 'FIN_AUDIT_VERIFY').allowed
+            ) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'CASHIER_SHIFT_NOT_OWNER',
+                  message:
+                    'Only the shift owner or an actor with FIN_AUDIT_VERIFY can close this shift.',
+                }),
+              );
+              return;
+            }
+            const rawReason = body['varianceReasonCode'] ?? body['variance_reason_code'];
+            const shift = await folioRepo.closeCashierShiftBlind(tenantId, {
+              shiftSessionId: shiftId,
+              blindDeclaredCashTry: blindDeclaredNum,
+              closedByUserId: actorStaffUserUuid,
+              varianceReasonCode:
+                typeof rawReason === 'string' && rawReason.trim() ? rawReason.trim() : null,
+            });
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, shift }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'deposits/balances') {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const rawLimit = searchParams.get('limit');
+            const parsedLimit =
+              rawLimit !== null && rawLimit !== '' && Number.isFinite(Number(rawLimit))
+                ? Number(rawLimit)
+                : 100;
+            const balances = await folioRepo.listAdvanceDepositBalances(tenantId, {
+              limit: parsedLimit,
+            });
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, balances }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'deposits/advance') {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const cTenantUuid = uuidRe.test(tenantId)
+              ? tenantId.toLowerCase()
+              : toDeterministicUuid('tenant', tenantId);
+            const tenderCode = String(
+              body['tenderCode'] ?? body['tender_code'] ?? '',
+            ).trim();
+            if (!tenderCode) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'DEPOSIT_TENDER_REQUIRED',
+                  message: 'A valid tenderCode is required.',
+                }),
+              );
+              return;
+            }
+            const rawAmt = body['amountTry'] ?? body['amount_try'];
+            const amountNum = Number(rawAmt);
+            if (
+              rawAmt === undefined ||
+              rawAmt === null ||
+              String(rawAmt).trim() === '' ||
+              !Number.isFinite(amountNum) ||
+              amountNum <= 0
+            ) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'ADVANCE_DEPOSIT_AMOUNT_MUST_BE_POSITIVE',
+                  message: 'amountTry must be a positive number.',
+                }),
+              );
+              return;
+            }
+            const rawResId = String(
+              body['reservationId'] ??
+                body['reservation_id'] ??
+                body['pnrCode'] ??
+                body['pnr_code'] ??
+                '',
+            ).trim();
+            const reservationId = await resolveCoreReservationUuid(rawResId);
+            const actorStaffUserUuid = await getSharedPostgresPoolDriver().withTenantTransaction(
+              cTenantUuid,
+              async (client) => {
+                const writeCtx = await resolveTenantWriteContextTx(client, cTenantUuid, {
+                  staffUserUuid: proxyCtx.reqActor.staffUserUuid,
+                });
+                return writeCtx.actorStaffUserUuid;
+              },
+            );
+            const result = await folioRepo.postAdvanceDeposit(tenantId, {
+              reservationId,
+              amountTry: amountNum,
+              tenderCode,
+              postedByUserId: actorStaffUserUuid,
+              referenceNo:
+                typeof (body['referenceNo'] ?? body['reference_no']) === 'string'
+                  ? String(body['referenceNo'] ?? body['reference_no']).trim() || null
+                  : null,
+              description:
+                typeof body['description'] === 'string'
+                  ? body['description'].trim() || null
+                  : null,
+            });
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, result }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'deposits/apply') {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const cTenantUuid = uuidRe.test(tenantId)
+              ? tenantId.toLowerCase()
+              : toDeterministicUuid('tenant', tenantId);
+            const rawResId = String(
+              body['reservationId'] ??
+                body['reservation_id'] ??
+                body['pnrCode'] ??
+                body['pnr_code'] ??
+                '',
+            ).trim();
+            const rawAmt = body['amountTry'] ?? body['amount_try'];
+            const hasAmt =
+              rawAmt !== undefined && rawAmt !== null && String(rawAmt).trim() !== '';
+            const amountNum = hasAmt ? Number(rawAmt) : undefined;
+            if (hasAmt && (!Number.isFinite(amountNum) || (amountNum ?? 0) <= 0)) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'DEPOSIT_APPLICATION_AMOUNT_MUST_BE_POSITIVE',
+                  message: 'amountTry must be a positive number when provided.',
+                }),
+              );
+              return;
+            }
+            const reservationId = await resolveCoreReservationUuid(rawResId);
+            const actorStaffUserUuid = await getSharedPostgresPoolDriver().withTenantTransaction(
+              cTenantUuid,
+              async (client) => {
+                const writeCtx = await resolveTenantWriteContextTx(client, cTenantUuid, {
+                  staffUserUuid: proxyCtx.reqActor.staffUserUuid,
+                });
+                return writeCtx.actorStaffUserUuid;
+              },
+            );
+            const result = await folioRepo.applyDepositToStayFolio(tenantId, {
+              reservationId,
+              ...(amountNum !== undefined ? { amountTry: amountNum } : {}),
+              postedByUserId: actorStaffUserUuid,
+              referenceNo:
+                typeof (body['referenceNo'] ?? body['reference_no']) === 'string'
+                  ? String(body['referenceNo'] ?? body['reference_no']).trim() || null
+                  : null,
+              description:
+                typeof body['description'] === 'string'
+                  ? body['description'].trim() || null
+                  : null,
+            });
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, result }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'deposits/refund') {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const cTenantUuid = uuidRe.test(tenantId)
+              ? tenantId.toLowerCase()
+              : toDeterministicUuid('tenant', tenantId);
+            const reasonCode = String(
+              body['reasonCode'] ?? body['reason_code'] ?? '',
+            ).trim();
+            if (!reasonCode) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'DEPOSIT_REFUND_REASON_REQUIRED',
+                  message: 'A non-empty reasonCode is required to refund an advance deposit.',
+                }),
+              );
+              return;
+            }
+            const tenderCode = String(
+              body['tenderCode'] ?? body['tender_code'] ?? '',
+            ).trim();
+            if (!tenderCode) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'DEPOSIT_TENDER_REQUIRED',
+                  message: 'A valid tenderCode is required.',
+                }),
+              );
+              return;
+            }
+            const rawAmt = body['amountTry'] ?? body['amount_try'];
+            const amountNum = Number(rawAmt);
+            if (
+              rawAmt === undefined ||
+              rawAmt === null ||
+              String(rawAmt).trim() === '' ||
+              !Number.isFinite(amountNum) ||
+              amountNum <= 0
+            ) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'DEPOSIT_REFUND_AMOUNT_MUST_BE_POSITIVE',
+                  message: 'amountTry must be a positive number.',
+                }),
+              );
+              return;
+            }
+            const rawResId = String(
+              body['reservationId'] ??
+                body['reservation_id'] ??
+                body['pnrCode'] ??
+                body['pnr_code'] ??
+                '',
+            ).trim();
+            const reservationId = await resolveCoreReservationUuid(rawResId);
+            const actorStaffUserUuid = await getSharedPostgresPoolDriver().withTenantTransaction(
+              cTenantUuid,
+              async (client) => {
+                const writeCtx = await resolveTenantWriteContextTx(client, cTenantUuid, {
+                  staffUserUuid: proxyCtx.reqActor.staffUserUuid,
+                });
+                return writeCtx.actorStaffUserUuid;
+              },
+            );
+            const result = await folioRepo.refundAdvanceDeposit(tenantId, {
+              reservationId,
+              amountTry: amountNum,
+              tenderCode,
+              postedByUserId: actorStaffUserUuid,
+              reasonCode,
+              referenceNo:
+                typeof (body['referenceNo'] ?? body['reference_no']) === 'string'
+                  ? String(body['referenceNo'] ?? body['reference_no']).trim() || null
+                  : null,
+              description:
+                typeof body['description'] === 'string'
+                  ? body['description'].trim() || null
+                  : null,
+            });
+            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, result }));
+            return;
+          }
           if (req.method === 'POST' && subpath === 'night-audit/rollover') {
             const folioRepo = getCoreFolioNightAuditRepo();
             const preCheck = await folioRepo.getNightAuditPreCheck(tenantId);
@@ -17595,6 +18040,27 @@ export function createPanopteshPortalServer(
             res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message, details: err.details }));
             return;
           }
+          if ((err as { code?: string }).code === '23505') {
+            const pgConstraint = (err as { constraint?: string }).constraint ?? '';
+            const pgMsg = err instanceof Error ? err.message : String(err ?? '');
+            if (
+              pgConstraint === 'uq_cashier_shift_one_open_per_cashier' ||
+              pgMsg.includes('uq_cashier_shift_one_open_per_cashier')
+            ) {
+              const safe = toClientSafeError(err, 'CASHIER_SHIFT_ALREADY_OPEN');
+              res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'CASHIER_SHIFT_ALREADY_OPEN',
+                  message: safe.internal
+                    ? 'An open cashier shift already exists for this cashier.'
+                    : safe.message,
+                }),
+              );
+              return;
+            }
+          }
           if ((err as { code?: string }).code === '23P01' || (err as { code?: string }).code === '23505') {
             const safe = toClientSafeError(err, 'RESERVATION_CONFLICT');
             if (safe.internal) console.error('[/api/core-pms/*:conflict]', err);
@@ -17603,12 +18069,28 @@ export function createPanopteshPortalServer(
             return;
           }
           const rawErrMsg = err instanceof Error ? err.message : String(err);
+          if (rawErrMsg.includes('CASHIER_SHIFT_NOT_FOUND')) {
+            const safe = toClientSafeError(err, 'CASHIER_SHIFT_NOT_FOUND');
+            res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
+            return;
+          }
           if (
             rawErrMsg.includes('FOLIO_BUSINESS_DATE_CLOSED') ||
             rawErrMsg.includes('FOLIO_LEDGER_APPEND_ONLY') ||
-            rawErrMsg.includes('CASHIER_SHIFT_NOT_OPEN')
+            rawErrMsg.includes('CASHIER_SHIFT_NOT_OPEN') ||
+            rawErrMsg.includes('CASHIER_SHIFT_ALREADY_CLOSED') ||
+            rawErrMsg.includes('NO_AVAILABLE_ADVANCE_DEPOSIT_BALANCE') ||
+            rawErrMsg.includes('INSUFFICIENT_ADVANCE_DEPOSIT_BALANCE')
           ) {
-            const safe = toClientSafeError(err, 'FOLIO_CONFLICT');
+            const fallbackConflictCode = rawErrMsg.includes('CASHIER_SHIFT_ALREADY_CLOSED')
+              ? 'CASHIER_SHIFT_ALREADY_CLOSED'
+              : rawErrMsg.includes('NO_AVAILABLE_ADVANCE_DEPOSIT_BALANCE')
+                ? 'NO_AVAILABLE_ADVANCE_DEPOSIT_BALANCE'
+                : rawErrMsg.includes('INSUFFICIENT_ADVANCE_DEPOSIT_BALANCE')
+                  ? 'INSUFFICIENT_ADVANCE_DEPOSIT_BALANCE'
+                  : 'FOLIO_CONFLICT';
+            const safe = toClientSafeError(err, fallbackConflictCode);
             res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
             return;
@@ -17617,9 +18099,23 @@ export function createPanopteshPortalServer(
             rawErrMsg.includes('FOLIO_TENDER_GL_NOT_MAPPED') ||
             rawErrMsg.includes('CASH_TENDER_REQUIRES_STAFF_ACTOR') ||
             rawErrMsg.includes('PAYMENT_TENDER_REQUIRED') ||
-            rawErrMsg.includes('DEPOSIT_TENDER_REQUIRED')
+            rawErrMsg.includes('DEPOSIT_TENDER_REQUIRED') ||
+            rawErrMsg.includes('DEPOSIT_REFUND_REASON_REQUIRED') ||
+            rawErrMsg.includes('RESERVATION_ID_REQUIRED') ||
+            rawErrMsg.includes('ADVANCE_DEPOSIT_AMOUNT_MUST_BE_POSITIVE') ||
+            rawErrMsg.includes('DEPOSIT_APPLICATION_AMOUNT_MUST_BE_POSITIVE') ||
+            rawErrMsg.includes('DEPOSIT_REFUND_AMOUNT_MUST_BE_POSITIVE') ||
+            rawErrMsg.includes('OPENING_FLOAT_CANNOT_BE_NEGATIVE') ||
+            rawErrMsg.includes('BLIND_DECLARED_CASH_CANNOT_BE_NEGATIVE')
           ) {
-            const safe = toClientSafeError(err, 'FOLIO_VALIDATION_ERROR');
+            const fallbackValCode = rawErrMsg.includes('DEPOSIT_TENDER_REQUIRED')
+              ? 'DEPOSIT_TENDER_REQUIRED'
+              : rawErrMsg.includes('DEPOSIT_REFUND_REASON_REQUIRED')
+                ? 'DEPOSIT_REFUND_REASON_REQUIRED'
+                : rawErrMsg.includes('RESERVATION_ID_REQUIRED')
+                  ? 'RESERVATION_ID_REQUIRED'
+                  : 'FOLIO_VALIDATION_ERROR';
+            const safe = toClientSafeError(err, fallbackValCode);
             res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
             return;

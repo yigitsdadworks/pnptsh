@@ -13,6 +13,10 @@ import { LiveServiceTicketWorkbench } from './LiveServiceTicketWorkbench.js';
 import { LiveOtaChannelManagerPanel } from './LiveOtaChannelManagerPanel.js';
 import { LiveRmsPacePanel } from './LiveRmsPacePanel.js';
 import {
+  LiveFoCashierShiftWorkbench,
+  LiveAdvanceDepositWorkbench,
+} from './LiveCashieringWorkbenches.js';
+import {
   LiveFin02EDocumentWorkbench,
   LiveWms02BlindReceivingWorkbench,
   LiveTs05CaymaSenetWorkbench,
@@ -102,7 +106,7 @@ export const SCREEN_PG_TABLE_MAP: Readonly<Record<string, ScreenPgBinding>> = {
   'PMS-12-PKG': { tableKey: 'package_wrapper', title: 'Cross-Facility Package Wrappers & Allowances', submitLabel: 'Add Package' },
   'PMS-15': { tableKey: 'pay_by_link_intent', title: 'Call Center (CRO) Pay-by-Link Intents', submitLabel: 'Create Pay-by-Link' },
   'PMS-14-INB': { tableKey: 'to_voucher_price_check_queue', title: 'Tour Operator Voucher Price-Check Queue', submitLabel: 'Add Voucher Check' },
-  'PMS-02-DEP': { tableKey: 'payment_card_preauth', title: 'Advance Deposit & Pre-Auth Queue', submitLabel: 'Record Deposit' },
+  'PMS-02-DEP': { tableKey: 'payment_card_preauth', title: 'Card Pre-Authorizations (read-only)', submitLabel: 'Record Deposit' },
   'SLS-01': { tableKey: 'sales_b2b_crm_opportunity', title: 'B2B, Corporate & MICE Sales CRM Pipeline', submitLabel: 'Add Opportunity' },
   'PMS-14A': { tableKey: 'b2b_tour_operator_contract', title: 'B2B Tour Operator Contracts & Tariffs', submitLabel: 'Add TO Contract' },
   'PMS-14B': { tableKey: 'b2b_allotment_daily_block', title: 'Tour Operator Daily Allotments & Release', submitLabel: 'Add Allotment Block' },
@@ -122,7 +126,7 @@ export const SCREEN_PG_TABLE_MAP: Readonly<Record<string, ScreenPgBinding>> = {
   'FIN-15': { tableKey: 'finance_petty_cash_voucher', title: 'Property Petty Cash (İş Avansı) & Expense Claims', submitLabel: 'Add Voucher' },
   'FIN-16': { tableKey: 'finance_management_fee_accrual', title: 'Management Contract Fee & Owner Reporting Accruals', submitLabel: 'Record Fee Accrual' },
   'PMS-11-LOG': { tableKey: 'ota_sync_audit_log', title: 'OTA Channel Sync Audit Log', submitLabel: 'Log OTA Sync' },
-  'PMS-06-CLS': { tableKey: 'fx_daily_exchange_rate', title: 'Daily FX Exchange Rates & Cashier Closure', submitLabel: 'Save FX Rate' },
+  'PMS-06-CLS': { tableKey: 'cashier_shift_session', title: 'Cashier Shift Close & Blind Drop', submitLabel: 'Close Shift' },
   'FIN-05': { tableKey: 'payment_card_preauth', title: 'Payment Card Pre-Authorizations', submitLabel: 'Record Pre-Auth' },
   'FNB-01': { tableKey: 'pos_dining_table', title: 'POS Dining Tables & Floor Plan', submitLabel: 'Add Dining Table' },
   'FNB-02': { tableKey: 'pos_menu_plu_item', title: 'Multi-Station Kitchen Display (KDS) & Pass Expo Menu Routing', submitLabel: 'Add PLU Item', externalLauncher: { badge: 'LIVE KDS :4101', label: 'Multi-Station Kitchen Display (KDS) & Pass Expo', url: process.env['VERCEL'] ? '/kds' : 'http://127.0.0.1:4101/kds' } },
@@ -288,7 +292,11 @@ export function renderLivePgPanelForScreen(
   }
   return (
     <div className="my-4 space-y-4">
-      {norm === 'FIN-02' ? (
+      {norm === 'PMS-06' || norm === 'PMS-06-CLS' || norm === 'FIN-12' ? (
+        <LiveFoCashierShiftWorkbench liveState={resolvedLiveState} />
+      ) : norm === 'PMS-02-DEP' ? (
+        <LiveAdvanceDepositWorkbench liveState={resolvedLiveState} />
+      ) : norm === 'FIN-02' ? (
         <LiveFin02EDocumentWorkbench liveState={resolvedLiveState} />
       ) : norm === 'FIN-04' ? (
         <LiveFin04BankPosValorWorkbench liveState={resolvedLiveState} />
