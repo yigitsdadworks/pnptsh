@@ -7,7 +7,6 @@ import {
   PostgresPoolSqlDriver,
   toDeterministicUuid,
 } from '@panoptesh/db';
-import { startPciTokenizationVaultDaemon, type PciTokenizationVaultDaemonHandle } from '../../../pci-tokenization-vault/src/index.js';
 import { createGuestOwnerSuperAppServer } from '../guest-superapp-server.js';
 
 const DB_URL =
@@ -71,11 +70,7 @@ describe('Sprint 09 — Guest SuperApp Express Checkout, Payment Intents, Mobile
 
   const sessionHmacSecret = `s09-session-secret-${suf}`;
   const webhookHmacSecret = `s09-webhook-secret-${suf}`;
-  const pciServiceToken = `s09-pci-token-${suf}`;
 
-  let vposAcquirerServer: http.Server;
-  let vposAcquirerUrl = '';
-  let pciVaultHandle: PciTokenizationVaultDaemonHandle;
   let superAppServer: ReturnType<typeof createGuestOwnerSuperAppServer>;
   let superAppBaseUrl = '';
 
@@ -101,37 +96,7 @@ describe('Sprint 09 — Guest SuperApp Express Checkout, Payment Intents, Mobile
   }
 
   beforeAll(async () => {
-    // 1. Local HTTP VPOS acquirer listener for real PCI Vault authorize-and-charge roundtrip
-    vposAcquirerServer = http.createServer((req, res) => {
-      const chunks: Buffer[] = [];
-      req.on('data', (c: Buffer) => chunks.push(c));
-      req.on('end', () => {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            approved: true,
-            authCode: `VPOS${suf.slice(0, 6)}`,
-            rrn: `RRN${Date.now().toString().slice(-9)}`,
-          }),
-        );
-      });
-    });
-    vposAcquirerUrl = await listenServer(vposAcquirerServer);
-
-    // 2. Real PCI Tokenization Vault daemon (envelope AES-256-GCM + Luhn validation)
-    pciVaultHandle = await startPciTokenizationVaultDaemon({
-      port: 0,
-      host: '127.0.0.1',
-      masterKek: crypto.randomBytes(32),
-      serviceAuthToken: pciServiceToken,
-      disableDiskStore: true,
-      vposConfig: {
-        gatewayUrl: vposAcquirerUrl,
-        apiKey: 's09-vpos-api-key',
-      },
-    });
-
-    // 3. Seed real PostgreSQL 17.11 tenant, VKN, units, profiles, reservations, stays, keys, and folio charges
+    // 1. Seed real PostgreSQL 17.11 tenant, VKN, units, profiles, reservations, stays, keys, and folio charges
     await driver.withTransaction(async (client) => {
       await client.query(
         `INSERT INTO public.resort_tenant_campus (tenant_id, campus_code, campus_name, current_business_date)
@@ -273,18 +238,13 @@ describe('Sprint 09 — Guest SuperApp Express Checkout, Payment Intents, Mobile
       requireAuth: true,
       sessionHmacSecret,
       bridgeHmacSecret: webhookHmacSecret,
-      hardwareDaemons: {
-        pciVaultUrl: pciVaultHandle.url,
-        pciServiceToken,
-      },
+      paymentWebhookSecret: webhookHmacSecret,
     });
     superAppBaseUrl = await listenServer(superAppServer);
   }, 30_000);
 
   afterAll(async () => {
     await new Promise<void>((resolve) => superAppServer?.close(() => resolve()));
-    await pciVaultHandle?.stop();
-    await new Promise<void>((resolve) => vposAcquirerServer?.close(() => resolve()));
     await driver.close();
   }, 20_000);
 
@@ -313,10 +273,8 @@ describe('Sprint 09 — Guest SuperApp Express Checkout, Payment Intents, Mobile
     expect(htmlRes.status).toBe(200);
     const html = await htmlRes.text();
     expect(html).toContain('1120.00 TRY');
-    expect(html).toContain('value="3DS_CREDIT_CARD"');
-    expect(html).toContain('value="SAVED_VCC_TOKEN"');
-    expect(html).toContain('value="APPLE_GOOGLE_PAY"');
     expect(html).toContain('value="EFT_IBAN_REF"');
+    expect(html).toContain('Online card payment is not available yet.');
     expect(html).not.toContain('Enter PCI Vault Payment Token');
   });
 
@@ -348,109 +306,6 @@ describe('Sprint 09 — Guest SuperApp Express Checkout, Payment Intents, Mobile
     });
     expect(state?.reservation_status).toBe('CHECKED_IN');
     expect(state?.fo_occupancy_status).toBe('OCCUPIED');
-  });
-
-  it('3. PCI Vault Tokenize + Express Checkout (CARD_3DS_TOKEN) settles 1,120.00 TRY -> 0.00, closes windows, CHECKED_OUT, VACANT/DIRTY, DEPARTURE_CLEAN, revokes keys, enqueues GIB_UBL_TR + KBS_CIKIS', async () => {
-    const cookie = await guestLogin(pnr201, 'Yilmaz');
-
-    // Tokenize card via SuperApp proxy -> real PCI Vault daemon
-    const tokRes = await fetch(`${superAppBaseUrl}/api/superapp/payments/tokenize`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', cookie },
-      body: JSON.stringify({
-        pan: '4532015112830366',
-        expiryMonth: 12,
-        expiryYear: 2029,
-        cvv: '842',
-      }),
-    });
-    expect(tokRes.status).toBe(200);
-    const tokJson = (await tokRes.json()) as { ok: boolean; token: string; cardBrand: string };
-    expect(tokJson.ok).toBe(true);
-    expect(tokJson.token).toMatch(/^tok_/);
-
-    // Execute Express Checkout with CARD_3DS_TOKEN (previously rejected with 400!)
-    const coRes = await fetch(`${superAppBaseUrl}/api/superapp/express-checkout`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', cookie },
-      body: JSON.stringify({
-        paymentMethod: 'CARD_3DS_TOKEN',
-        paymentToken: tokJson.token,
-        expectedAmountTry: '1120.00',
-      }),
-    });
-    const coJson = (await coRes.json()) as {
-      ok: boolean;
-      error?: string;
-      settledAmountTry: string;
-      remainingFolioBalanceTry: string;
-      revokedKeysCount: number;
-      closedWindowsCount: number;
-      hkTaskId: string;
-      gibOutboxId: string;
-      kbsOutboxId: string;
-    };
-    expect(coRes.status, JSON.stringify(coJson)).toBe(200);
-    expect(coJson.ok).toBe(true);
-    expect(coJson.settledAmountTry).toBe('1120.00');
-    expect(coJson.remainingFolioBalanceTry).toBe('0.00');
-    expect(coJson.revokedKeysCount).toBe(1);
-    expect(coJson.closedWindowsCount).toBeGreaterThanOrEqual(1);
-    expect(coJson.hkTaskId).toBeTruthy();
-
-    // Verify all PostgreSQL side effects
-    expect(await folioRepo.getReservationBalanceTry(tenantKey, res201Id)).toBe('0.00');
-
-    await driver.withTenantTransaction(tenantUuid, async (tx) => {
-      const rm = await tx.query<{ reservation_status: string }>(
-        `SELECT reservation_status FROM public.reservation_master WHERE reservation_id = $1::uuid`,
-        [res201Id],
-      );
-      expect(rm.rows[0]?.reservation_status).toBe('CHECKED_OUT');
-
-      const rso = await tx.query<{ occupant_status: string }>(
-        `SELECT occupant_status FROM public.reservation_stay_occupant WHERE reservation_id = $1::uuid`,
-        [res201Id],
-      );
-      expect(rso.rows[0]?.occupant_status).toBe('CHECKED_OUT');
-
-      const fw = await tx.query<{ window_status: string }>(
-        `SELECT window_status FROM public.folio_window WHERE reservation_id = $1::uuid`,
-        [res201Id],
-      );
-      expect(fw.rows.every((w) => w.window_status === 'CLOSED')).toBe(true);
-
-      const pu = await tx.query<{ fo_occupancy_status: string; hk_condition_status: string }>(
-        `SELECT fo_occupancy_status, hk_condition_status FROM public.physical_unit WHERE unit_id = $1::uuid`,
-        [unit201Id],
-      );
-      expect(pu.rows[0]?.fo_occupancy_status).toBe('VACANT');
-      expect(pu.rows[0]?.hk_condition_status).toBe('DIRTY');
-
-      const hk = await tx.query<{ task_type: string; task_status: string }>(
-        `SELECT task_type, task_status FROM public.hk_room_cleaning_task WHERE unit_id = $1::uuid AND task_type = 'DEPARTURE_CLEAN'`,
-        [unit201Id],
-      );
-      expect(hk.rows.length).toBeGreaterThanOrEqual(1);
-      expect(hk.rows[0]?.task_status).toBe('QUEUED');
-
-      const key = await tx.query<{ scope_1_door_status: string; revoked_reason: string | null }>(
-        `SELECT scope_1_door_status, revoked_reason FROM public.credential_media_pass WHERE credential_id = $1::uuid`,
-        [cred201Id],
-      );
-      expect(key.rows[0]?.scope_1_door_status).toBe('REVOKED');
-      expect(key.rows[0]?.revoked_reason).toBe('EXPRESS_CHECKOUT');
-
-      const outbox = await tx.query<{ target_system: string; delivery_status: string }>(
-        `SELECT target_system, delivery_status FROM public.integration_transactional_outbox
-          WHERE tenant_id = $1::uuid
-            AND ((payload_jsonb->>'reservationId') = $2 OR outbox_id = $3::uuid)`,
-        [tenantUuid, res201Id, coJson.gibOutboxId],
-      );
-      const targets = outbox.rows.map((o) => `${o.target_system}:${o.delivery_status}`);
-      expect(targets).toContain('LOGO_SALES_INVOICE:PENDING');
-      expect(targets).toContain('KBS_CIKIS:PENDING');
-    });
   });
 
   it('4. Persisted 3DS Payment Intent lifecycle (rejects unverified intent & bad HMAC webhook, accepts verified webhook) + EFT_IBAN_REF checkout', async () => {

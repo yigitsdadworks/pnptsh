@@ -39,7 +39,6 @@ export default defineConfig({
       '@panoptesh/edge-api-server': path.resolve(__dirname, './apps/edge-api-server/src'),
       '@panoptesh/edge-lan-hardware-service': path.resolve(__dirname, './apps/edge-lan-hardware-service/src'),
       '@panoptesh/station-usb-bridge': path.resolve(__dirname, './apps/station-usb-bridge/src'),
-      '@panoptesh/pci-tokenization-vault': path.resolve(__dirname, './apps/pci-tokenization-vault/src'),
       '@panoptesh/web-enterprise': path.resolve(__dirname, './apps/web-enterprise/src'),
       '@panoptesh/pos-kds-terminal': path.resolve(__dirname, './apps/pos-kds-terminal/src'),
       '@panoptesh/staff-mobile-pwa': path.resolve(__dirname, './apps/staff-mobile-pwa/src'),

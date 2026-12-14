@@ -343,6 +343,7 @@ describe('Wave-2 Sprint 03 — SuperApp EFT Fraud Closure, Multi-Window Checkout
       requireAuth: true,
       sessionHmacSecret,
       bridgeHmacSecret: webhookHmacSecret,
+      paymentWebhookSecret: webhookHmacSecret,
     });
     superAppBaseUrl = await listenServer(superAppServer);
   }, 30_000);
@@ -794,6 +795,7 @@ describe('Wave-2 Sprint 03 — SuperApp EFT Fraud Closure, Multi-Window Checkout
       requireAuth: true,
       sessionHmacSecret,
       bridgeHmacSecret: webhookHmacSecret,
+      paymentWebhookSecret: webhookHmacSecret,
     });
     const restartedUrl = await listenServer(restartedServer);
     try {

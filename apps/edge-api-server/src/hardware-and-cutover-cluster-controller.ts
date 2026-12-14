@@ -1,10 +1,9 @@
 /**
  * Hardware & Cutover Cluster Controller (@panoptesh/edge-api-server)
  *
- * Strictly delegates hardware operations over authenticated HTTP/mTLS to live LAN/USB/PCI daemons:
+ * Strictly delegates hardware operations over authenticated HTTP/mTLS to live LAN/USB daemons:
  * - @panoptesh/station-usb-bridge (/api/usb/kale-encode)
  * - @panoptesh/edge-lan-hardware-service (/api/turnstile/tap, /api/gmp3/pair-and-print, /healthz)
- * - @panoptesh/pci-tokenization-vault (/api/pci/authorize-and-charge)
  * - @panoptesh/elektra-cutover-cli (Master Crosswalk + Shadow Replay Parity + Overnight Runbook)
  *
  * ZERO in-process HIL simulators or fixture arrays exist here.
@@ -55,9 +54,7 @@ export interface HardwareDaemonsEndpointConfig {
   readonly edgeLanTcpPort?: number | undefined;
   readonly usbBridgeUrl?: string | undefined;
   readonly usbBridgeWsUrl?: string | undefined;
-  readonly pciVaultUrl?: string | undefined;
   readonly hardwareServiceToken?: string | undefined;
-  readonly pciServiceToken?: string | undefined;
 }
 
 export interface CutoverHistoryEntry {
@@ -252,7 +249,6 @@ export interface HardwareAndCutoverStatusResult {
   readonly daemonsConfigured: {
     readonly edgeLanHttpUrl: boolean;
     readonly usbBridgeUrl: boolean;
-    readonly pciVaultUrl: boolean;
   };
   readonly fireAlarmFailOpen: boolean;
   readonly cutoverRunsCount: number;
@@ -684,8 +680,6 @@ export class HardwareAndCutoverClusterController {
 
     const edgeLanHttpUrl = daemons.edgeLanHttpUrl ?? process.env['PANOPTESH_EDGE_LAN_HTTP_URL'];
     const hwToken = daemons.hardwareServiceToken ?? process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN'];
-    const pciVaultUrl = daemons.pciVaultUrl ?? process.env['PANOPTESH_PCI_VAULT_URL'];
-    const pciToken = daemons.pciServiceToken ?? process.env['PANOPTESH_PCI_SERVICE_TOKEN'];
 
     const itemGross = Money.from(input.itemGrossTry ?? '1100.00', 'TRY');
     const voluntaryTip = Money.from(input.voluntaryTipTry ?? '0.00', 'TRY');
@@ -696,23 +690,7 @@ export class HardwareAndCutoverClusterController {
     const tableOrOutletId = input.tableOrOutletId ?? 'OUT-THERMAL-REST-01';
     const terminalId = input.terminalId ?? 'OKC_FRONT_DESK_01';
 
-    let vposAuthCode: string | undefined;
-    if (tenderType === 'CREDIT_CARD' && input.paymentToken) {
-      const vposResp = await this.postJsonToDaemon(
-        pciVaultUrl,
-        'pci-tokenization-vault',
-        '/api/pci/authorize-and-charge',
-        {
-          token: input.paymentToken,
-          amount: totalTenderAmount.amount.toFixed(2),
-          currency: 'TRY',
-          merchantTransactionRef: input.checkId,
-        },
-        'x-pci-service-token',
-        pciToken,
-      );
-      vposAuthCode = String(vposResp['vposAuthCode'] ?? '');
-    }
+    const vposAuthCode: string | undefined = undefined;
 
     const mappedGmpTender: 'CASH' | 'CREDIT_CARD' | 'ROOM_FOLIO_CARI' | 'WRISTBAND' =
       tenderType === 'CASH'
@@ -1093,7 +1071,6 @@ export class HardwareAndCutoverClusterController {
           daemons.edgeLanHttpUrl ?? process.env['PANOPTESH_EDGE_LAN_HTTP_URL'],
         ),
         usbBridgeUrl: Boolean(daemons.usbBridgeUrl ?? process.env['PANOPTESH_USB_BRIDGE_URL']),
-        pciVaultUrl: Boolean(daemons.pciVaultUrl ?? process.env['PANOPTESH_PCI_VAULT_URL']),
       },
       fireAlarmFailOpen: this.fireAlarmFailOpen,
       cutoverRunsCount: tenantState.cutoverHistory.length,

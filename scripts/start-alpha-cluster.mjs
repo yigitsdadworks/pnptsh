@@ -30,7 +30,7 @@ const REPO_ROOT = path.resolve(__dirname, '..');
  */
 async function loadClusterServerFactories() {
   if (process.env.VITEST) {
-    const [kernelMod, portalMod, posMod, staffMod, guestMod, edgeLanMod, usbBridgeMod, pciVaultMod] =
+    const [kernelMod, portalMod, posMod, staffMod, guestMod, edgeLanMod, usbBridgeMod] =
       await Promise.all([
         import('../packages/kernel/src/index.ts'),
         import('../apps/web-enterprise/src/portal-server.tsx'),
@@ -39,7 +39,6 @@ async function loadClusterServerFactories() {
         import('../apps/guest-owner-superapp/src/index.ts'),
         import('../apps/edge-lan-hardware-service/src/index.ts'),
         import('../apps/station-usb-bridge/src/index.ts'),
-        import('../apps/pci-tokenization-vault/src/index.ts'),
       ]);
     return {
       mintSignedSessionToken: kernelMod.mintSignedSessionToken,
@@ -51,7 +50,6 @@ async function loadClusterServerFactories() {
       createGuestOwnerSuperAppServer: guestMod.createGuestOwnerSuperAppServer,
       startEdgeLanHardwareDaemon: edgeLanMod.startEdgeLanHardwareDaemon,
       startStationUsbBridgeDaemon: usbBridgeMod.startStationUsbBridgeDaemon,
-      startPciTokenizationVaultDaemon: pciVaultMod.startPciTokenizationVaultDaemon,
       viteLoader: null,
     };
   }
@@ -69,7 +67,6 @@ async function loadClusterServerFactories() {
       'apps/guest-owner-superapp/dist/index.js',
       'apps/edge-lan-hardware-service/dist/index.js',
       'apps/station-usb-bridge/dist/index.js',
-      'apps/pci-tokenization-vault/dist/index.js',
     ];
     for (const rel of compiledEntryRelPaths) {
       const abs = path.join(REPO_ROOT, rel);
@@ -80,7 +77,7 @@ async function loadClusterServerFactories() {
       }
     }
 
-    const [kernelMod, dbMod, portalMod, posMod, staffMod, guestMod, edgeLanMod, usbBridgeMod, pciVaultMod] =
+    const [kernelMod, dbMod, portalMod, posMod, staffMod, guestMod, edgeLanMod, usbBridgeMod] =
       await Promise.all(
         compiledEntryRelPaths.map((rel) => import(pathToFileURL(path.join(REPO_ROOT, rel)).href)),
       );
@@ -97,7 +94,6 @@ async function loadClusterServerFactories() {
       createGuestOwnerSuperAppServer: guestMod.createGuestOwnerSuperAppServer,
       startEdgeLanHardwareDaemon: edgeLanMod.startEdgeLanHardwareDaemon,
       startStationUsbBridgeDaemon: usbBridgeMod.startStationUsbBridgeDaemon,
-      startPciTokenizationVaultDaemon: pciVaultMod.startPciTokenizationVaultDaemon,
       viteLoader: null,
     };
   }
@@ -118,7 +114,7 @@ async function loadClusterServerFactories() {
     logLevel: 'error',
   });
 
-  const [kernelMod, dbMod, portalMod, posMod, staffMod, guestMod, edgeLanMod, usbBridgeMod, pciVaultMod] =
+  const [kernelMod, dbMod, portalMod, posMod, staffMod, guestMod, edgeLanMod, usbBridgeMod] =
     await Promise.all([
       viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'packages/kernel/src/index.ts')),
       viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'packages/db/src/index.ts')),
@@ -130,7 +126,6 @@ async function loadClusterServerFactories() {
         path.join(REPO_ROOT, 'apps/edge-lan-hardware-service/src/index.ts'),
       ),
       viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'apps/station-usb-bridge/src/index.ts')),
-      viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'apps/pci-tokenization-vault/src/index.ts')),
     ]);
 
   return {
@@ -145,7 +140,6 @@ async function loadClusterServerFactories() {
     createGuestOwnerSuperAppServer: guestMod.createGuestOwnerSuperAppServer,
     startEdgeLanHardwareDaemon: edgeLanMod.startEdgeLanHardwareDaemon,
     startStationUsbBridgeDaemon: usbBridgeMod.startStationUsbBridgeDaemon,
-    startPciTokenizationVaultDaemon: pciVaultMod.startPciTokenizationVaultDaemon,
     viteLoader,
   };
 }
@@ -240,7 +234,6 @@ export async function startPanopteshAlphaCluster(options = {}) {
     createGuestOwnerSuperAppServer,
     startEdgeLanHardwareDaemon,
     startStationUsbBridgeDaemon,
-    startPciTokenizationVaultDaemon,
     viteLoader,
   } = await loadClusterServerFactories();
 
@@ -255,13 +248,12 @@ export async function startPanopteshAlphaCluster(options = {}) {
 
   const sessionHmacSecret = options.sessionHmacSecret ?? process.env['PANOPTESH_SESSION_HMAC_SECRET'];
   const bridgeHmacSecret = options.bridgeHmacSecret ?? process.env['PANOPTESH_BRIDGE_HMAC_SECRET'];
-  const pciServiceToken = options.pciServiceToken ?? process.env['PANOPTESH_PCI_SERVICE_TOKEN'];
   const hardwareServiceToken =
     options.hardwareServiceToken ?? process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN'];
 
-  // Boot hardware and PCI daemons FIRST so their live bound ports/URLs can be wired into the portal gateway
+  // Boot hardware daemons FIRST so their live bound ports/URLs can be wired into the portal gateway
   const startHardwareDaemons = options.startHardwareDaemons !== false;
-  const [edgeLanHandle, usbBridgeHandle, pciVaultHandle] = startHardwareDaemons
+  const [edgeLanHandle, usbBridgeHandle] = startHardwareDaemons
     ? await Promise.all([
         startEdgeLanHardwareDaemon({
           host,
@@ -290,25 +282,15 @@ export async function startPanopteshAlphaCluster(options = {}) {
             : {}),
           ...(options.daemonTls ? { tls: options.daemonTls } : {}),
         }),
-        startPciTokenizationVaultDaemon({
-          host,
-          port: options.pciVaultPort ?? 0,
-          ...(pciServiceToken ? { serviceAuthToken: pciServiceToken } : {}),
-          ...(options.pciMasterKek ? { masterKek: options.pciMasterKek } : {}),
-          ...(options.vposConfig ? { vposConfig: options.vposConfig } : {}),
-          ...(options.daemonTls ? { tls: options.daemonTls } : {}),
-        }),
       ])
-    : [null, null, null];
+    : [null, null];
 
   const daemonUrlConfig = {
     edgeLanHttpUrl: edgeLanHandle?.httpUrl ?? undefined,
     edgeLanTcpPort: edgeLanHandle?.tcpPort ?? undefined,
     usbBridgeUrl: usbBridgeHandle?.url ?? undefined,
     usbBridgeWsUrl: usbBridgeHandle?.wsUrl ?? undefined,
-    pciVaultUrl: pciVaultHandle?.url ?? undefined,
     ...(hardwareServiceToken ? { hardwareServiceToken } : {}),
-    ...(pciServiceToken ? { pciServiceToken } : {}),
   };
 
   const portalServer = createPanopteshPortalServer({
@@ -430,7 +412,6 @@ export async function startPanopteshAlphaCluster(options = {}) {
     gmp3TlvReady: true,
     desfireApduReady: true,
     apduStepCount: 5,
-    pciVaultReady: true,
     edgeLanHardwareService: {
       service: '@panoptesh/edge-lan-hardware-service',
       vip: '10.10.0.10',
@@ -453,15 +434,6 @@ export async function startPanopteshAlphaCluster(options = {}) {
       apduStepCount: 5,
       handle: usbBridgeHandle,
       startDaemon: startStationUsbBridgeDaemon,
-    },
-    pciTokenizationVault: {
-      service: '@panoptesh/pci-tokenization-vault',
-      pciVaultReady: true,
-      url: pciVaultHandle?.url ?? null,
-      httpUrl: pciVaultHandle?.url ?? null,
-      port: pciVaultHandle?.port ?? null,
-      handle: pciVaultHandle,
-      startDaemon: startPciTokenizationVaultDaemon,
     },
     async getStatus(customHeaders) {
       const headers = customHeaders ?? (adminSessionCookie ? { Cookie: adminSessionCookie } : {});
@@ -529,7 +501,6 @@ export async function stopPanopteshAlphaCluster(cluster) {
     closeServer(cluster.servers?.guestSuperApp),
     daemons?.edgeLanHardwareService?.handle?.stop?.(),
     daemons?.stationUsbBridge?.handle?.stop?.(),
-    daemons?.pciTokenizationVault?.handle?.stop?.(),
   ]);
   if (cluster._viteLoader) {
     await cluster._viteLoader.close();

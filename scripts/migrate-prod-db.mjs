@@ -356,11 +356,24 @@ export function buildForwardOnlyMigrationPlan() {
         ),
       ],
     },
+    {
+      migrationId: '039_wave7_sprint08_drop_card_vault_storage_ddl',
+      allowExplicitTableDrop: true,
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/036_wave7_sprint08_drop_card_vault_storage.sql'),
+          'utf8',
+        ),
+      ],
+    },
   ];
 
   return migrations.map((step) => {
     const joined = step.statements.join('\n\n');
-    if (/\bDROP\s+(?:TABLE|SCHEMA)\b/i.test(joined)) {
+    const hasForbiddenDrop = step.allowExplicitTableDrop
+      ? /\bDROP\s+SCHEMA\b/i.test(joined)
+      : /\bDROP\s+(?:TABLE|SCHEMA)\b/i.test(joined);
+    if (hasForbiddenDrop) {
       throw new Error(
         `SAFETY VIOLATION: Migration step '${step.migrationId}' contains forbidden DROP TABLE/SCHEMA statement.`,
       );

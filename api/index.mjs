@@ -12,7 +12,8 @@
  * Required Vercel Environment Variables:
  *   - DATABASE_URL                  (Neon PostgreSQL pooled connection string)
  *   - PANOPTESH_SESSION_HMAC_SECRET (32+ char random secret)
- *   - PANOPTES_PCI_VAULT_KEK        (32-byte key encryption key)
+ *   - PANOPTES_PCI_VAULT_KEK        (32-byte integration-credential KEK; no card data stored per D3)
+ *   - PANOPTESH_PAYMENT_WEBHOOK_SECRET (HMAC-SHA256 secret for payment webhook callbacks)
  */
 
 import { randomUUID } from 'node:crypto';

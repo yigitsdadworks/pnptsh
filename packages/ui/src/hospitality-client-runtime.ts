@@ -521,46 +521,6 @@ export function getHospitalityInteractiveClientScript(
     });
   }
 
-  function tokenizeCardForSuperApp(pan, expMonth, expYear, cvv) {
-    var payload = {
-      pan: pan,
-      expiryMonth: expMonth,
-      expiryYear: expYear,
-      cvv: cvv
-    };
-    var saRoot = document.querySelector('[data-testid="guest-owner-superapp-root"]');
-    var hostedVaultUrl = saRoot && saRoot.getAttribute('data-pci-vault-public-url')
-      ? String(saRoot.getAttribute('data-pci-vault-public-url')).trim()
-      : '';
-    if (!hostedVaultUrl) {
-      return postJson('/api/superapp/payments/tokenize', payload);
-    }
-    return postJson('/api/superapp/payments/hosted-session', {}).then(function(sessRes) {
-      var sData = (sessRes && sessRes.data) || {};
-      if (!sessRes || !sessRes.ok || !sData.hostedTokenizeUrl || !sData.hostedGrant) {
-        return {
-          ok: false,
-          status: (sessRes && sessRes.status) || 503,
-          data: sData
-        };
-      }
-      return fetch(sData.hostedTokenizeUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-pci-hosted-grant': sData.hostedGrant
-        },
-        body: JSON.stringify(payload)
-      }).then(function(res) {
-        return res.json().catch(function() { return {}; }).then(function(data) {
-          return { ok: res.ok, status: res.status, data: data };
-        });
-      }).catch(function(err) {
-        return { ok: false, status: 0, data: { message: err ? err.message : 'Hosted PCI Vault network error' } };
-      });
-    });
-  }
-
   function detectActiveScreenCode() {
     var codeBadge = document.querySelector('[data-testid="screen-code"]');
     if (codeBadge && codeBadge.textContent && codeBadge.textContent.trim()) {
@@ -3952,15 +3912,9 @@ export function getHospitalityInteractiveClientScript(
       ev.preventDefault();
       var cds = checkoutBtn.dataset || {};
       var tokenEl = document.querySelector('#express-checkout-payment-token');
-      var savedTokenEl = document.querySelector('#express-checkout-saved-token');
       var methodEl = document.querySelector('#express-checkout-payment-method');
-      var panEl = document.querySelector('#express-checkout-card-pan');
-      var expEl = document.querySelector('#express-checkout-card-expiry');
-      var cvvEl = document.querySelector('#express-checkout-card-cvv');
       var ibanEl = document.querySelector('#express-checkout-iban-ref');
-      var selectedMethod = (methodEl && methodEl.value) || cds.paymentMethod || '3DS_CREDIT_CARD';
-      var selectedSavedToken = savedTokenEl && savedTokenEl.value ? String(savedTokenEl.value).trim() : '';
-      var rawPan = panEl && panEl.value ? String(panEl.value).replace(/[\s-]/g, '') : '';
+      var selectedMethod = (methodEl && methodEl.value) || cds.paymentMethod || 'EFT_IBAN_REF';
       var rawIban = ibanEl && ibanEl.value ? String(ibanEl.value).trim() : '';
 
       var submitCheckout = function(resolvedToken) {
@@ -4005,35 +3959,6 @@ export function getHospitalityInteractiveClientScript(
 
       if (selectedMethod === 'EFT_IBAN_REF') {
         submitCheckout(rawIban || (tokenEl && tokenEl.value) || '');
-      } else if (selectedMethod === 'SAVED_VCC_TOKEN') {
-        var resolvedSavedTok = selectedSavedToken || cds.paymentToken || (tokenEl && tokenEl.value) || '';
-        if (!resolvedSavedTok) {
-          toast('Saved Card Required', 'Please select a saved card token on file or switch to 3D-Secure Credit Card.', 'error');
-          return;
-        }
-        if (tokenEl) tokenEl.value = resolvedSavedTok;
-        submitCheckout(resolvedSavedTok);
-      } else if (rawPan.length >= 13) {
-        var expParts = (expEl && expEl.value ? String(expEl.value) : '12/28').split('/');
-        var expMonth = parseInt(expParts[0] || '12', 10) || 12;
-        var expYearRaw = parseInt(expParts[1] || '2028', 10) || 2028;
-        var expYear = expYearRaw < 100 ? 2000 + expYearRaw : expYearRaw;
-        tokenizeCardForSuperApp(
-          rawPan,
-          expMonth,
-          expYear,
-          (cvvEl && cvvEl.value) ? String(cvvEl.value).trim() : undefined
-        ).then(function(tokRes) {
-          var tData = (tokRes && tokRes.data) || {};
-          if (!tokRes || !tokRes.ok || !tData.token) {
-            toast('Card Tokenization Failed', (tData && (tData.message || tData.error)) || 'Unable to tokenize card in PCI Vault.', 'error');
-            return;
-          }
-          if (tokenEl) tokenEl.value = tData.token;
-          if (panEl) panEl.value = '';
-          if (cvvEl) cvvEl.value = '';
-          return submitCheckout(tData.token);
-        });
       } else {
         submitCheckout('');
       }
@@ -4183,14 +4108,8 @@ export function getHospitalityInteractiveClientScript(
         || '';
       var amtInput = payAidatForm ? payAidatForm.querySelector('[name="amountTry"]') : document.querySelector('#owner-pay-aidat-amount');
       var methodInput = payAidatForm ? payAidatForm.querySelector('[name="paymentMethod"]') : document.querySelector('#owner-pay-aidat-method');
-      var savedTokInput = payAidatForm ? payAidatForm.querySelector('[name="savedCardToken"]') : document.querySelector('#owner-pay-aidat-saved-token');
-      var aidatPanInput = payAidatForm ? payAidatForm.querySelector('[name="cardPan"]') : document.querySelector('#owner-pay-aidat-card-pan');
-      var aidatExpInput = payAidatForm ? payAidatForm.querySelector('[name="cardExpiry"]') : document.querySelector('#owner-pay-aidat-card-expiry');
-      var aidatCvvInput = payAidatForm ? payAidatForm.querySelector('[name="cardCvv"]') : document.querySelector('#owner-pay-aidat-card-cvv');
       var refInput = payAidatForm ? payAidatForm.querySelector('[name="paymentRef"]') : document.querySelector('#owner-pay-aidat-ref');
-      var rawAidatMethod = (methodInput && methodInput.value ? String(methodInput.value).trim() : '') || 'CARD_3DS';
-      var aidatRawPan = aidatPanInput && aidatPanInput.value ? String(aidatPanInput.value).replace(/[\s-]/g, '') : '';
-      var aidatSavedTok = savedTokInput && savedTokInput.value ? String(savedTokInput.value).trim() : '';
+      var rawAidatMethod = (methodInput && methodInput.value ? String(methodInput.value).trim() : '') || 'EFT_IBAN';
 
       var submitAidatPayment = function(resolvedRef, effectiveMethod) {
         var payAidatPayload = {
@@ -4230,36 +4149,7 @@ export function getHospitalityInteractiveClientScript(
         });
       };
 
-      if (rawAidatMethod === 'SAVED_VCC_TOKEN') {
-        if (!aidatSavedTok) {
-          toast('Saved Card Required', 'Please select a saved card token or enter card details for PCI Vault tokenization.', 'error');
-          return;
-        }
-        submitAidatPayment(aidatSavedTok, 'CARD_3DS');
-      } else if (rawAidatMethod === 'CARD_3DS' && aidatRawPan.length >= 13) {
-        var aidatExpParts = (aidatExpInput && aidatExpInput.value ? String(aidatExpInput.value) : '12/28').split('/');
-        var aidatExpMonth = parseInt(aidatExpParts[0] || '12', 10) || 12;
-        var aidatExpYearRaw = parseInt(aidatExpParts[1] || '2028', 10) || 2028;
-        var aidatExpYear = aidatExpYearRaw < 100 ? 2000 + aidatExpYearRaw : aidatExpYearRaw;
-        tokenizeCardForSuperApp(
-          aidatRawPan,
-          aidatExpMonth,
-          aidatExpYear,
-          (aidatCvvInput && aidatCvvInput.value) ? String(aidatCvvInput.value).trim() : undefined
-        ).then(function(tokRes) {
-          var tData = (tokRes && tokRes.data) || {};
-          if (!tokRes || !tokRes.ok || !tData.token) {
-            toast('Card Tokenization Failed', (tData && (tData.message || tData.error)) || 'Unable to tokenize card in PCI Vault.', 'error');
-            return;
-          }
-          if (refInput) refInput.value = tData.token;
-          if (aidatPanInput) aidatPanInput.value = '';
-          if (aidatCvvInput) aidatCvvInput.value = '';
-          return submitAidatPayment(tData.token, 'CARD_3DS');
-        });
-      } else {
-        submitAidatPayment('', rawAidatMethod === 'EFT_IBAN' ? 'EFT_IBAN' : 'CARD_3DS');
-      }
+      submitAidatPayment('', rawAidatMethod);
       return;
     }
 

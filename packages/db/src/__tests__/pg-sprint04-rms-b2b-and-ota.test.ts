@@ -553,4 +553,57 @@ describe('Sprint 04 — Live PostgreSQL 17.11 RMS Restrictions, Child Brackets, 
     expect(dbRes.rows[0]?.reservation_status).toBe('CANCELLED');
     expect(dbRes.rows[0]?.fo_occupancy_status).toBe('VACANT');
   });
+
+  it('W7-08.4 (D3): OTA reservation ingest discards card fields; stored reservation and outbox payloads contain none of the card values', async () => {
+    const testCardPan = '4532015112830366';
+    const testCvv = '847';
+    const testExpiry = '12/2029';
+    const payloadWithCard = {
+      action: 'CREATE',
+      channelCode: 'BOOKING_COM',
+      externalReservationId: 'BDC-VCC-DISCARD-01',
+      idempotencyKey: 'BDC-VCC-DISCARD-01-V1',
+      externalRoomCode: 'BDC-DLX-01',
+      externalRateCode: 'BDC-BAR-STD',
+      checkInDate: '2026-07-10',
+      checkOutDate: '2026-07-12',
+      adults: 2,
+      boardBasis: 'BB',
+      guestFirstName: 'Eren',
+      guestLastName: 'Kaya',
+      citizenshipCountry: 'TR',
+      cardNumber: testCardPan,
+      rawCardNumber: testCardPan,
+      cvv: testCvv,
+      rawCvv: testCvv,
+      expiry: testExpiry,
+      cardExpiry: testExpiry,
+    };
+
+    const ingested = await otaRepo.ingestOtaReservationWebhook(
+      tenantId,
+      payloadWithCard as unknown as Parameters<typeof otaRepo.ingestOtaReservationWebhook>[1],
+      { authMethod: 'HMAC_SHA256' },
+    );
+    expect(ingested.ok).toBe(true);
+    expect(ingested.reservationId).toBeTruthy();
+
+    // Assert stored reservation row and all outbox payloads contain none of the card values
+    const persisted = await driver.withTenantTransaction(tenantId, async (client) => {
+      const resRow = await client.query(
+        `SELECT * FROM public.reservation_master WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid`,
+        [tenantId, ingested.reservationId],
+      );
+      const outboxRows = await client.query(
+        `SELECT payload_jsonb FROM public.integration_transactional_outbox WHERE tenant_id = $1::uuid`,
+        [tenantId],
+      );
+      return { resRow: resRow.rows[0], outboxRows: outboxRows.rows };
+    });
+
+    const combinedJson = JSON.stringify(persisted);
+    expect(combinedJson).not.toContain(testCardPan);
+    expect(combinedJson).not.toContain(testCvv);
+    expect(combinedJson).not.toContain(testExpiry);
+  });
 });

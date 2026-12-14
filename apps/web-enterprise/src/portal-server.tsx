@@ -192,9 +192,6 @@ import {
   buildDesfireEv3ApduSequence,
   computeIso14443Crc32,
 } from '@panoptesh/station-usb-bridge';
-import {
-  PciTokenizationVault,
-} from '@panoptesh/pci-tokenization-vault';
 export {
   LiveStatefulScreenWorkbench,
   queryLiveScreenStateSnapshot,
@@ -8416,7 +8413,6 @@ export function createPanopteshPortalServer(
         void computeCrc16Ccitt;
         void buildDesfireEv3ApduSequence;
         void computeIso14443Crc32;
-        void PciTokenizationVault;
 
         const proxyCtx = await buildPortalGatewayProxyContextAsync(req);
         if (proxyCtx.errorStatus) {
@@ -10099,7 +10095,7 @@ export function createPanopteshPortalServer(
             if (guestPayableMoney.toKurus() > 0n) {
               const isCashMethod = rawPaymentMethod === 'CASH';
               if (!isCashMethod) {
-                // Card-based payment: require verified pay_by_link_intent OR live PCI Vault /api/pci/authorize-and-charge!
+                // Verify pre-authorized pay_by_link_intent if provided; otherwise online card capture fails closed (D3).
                 const rawIntentId =
                   typeof body['paymentIntentId'] === 'string' && uuidRe.test(body['paymentIntentId'].trim())
                     ? body['paymentIntentId'].trim()
@@ -10138,121 +10134,15 @@ export function createPanopteshPortalServer(
                   settledIntentId = verifiedIntent.payment_intent_id;
                   settledAuthRef = verifiedIntent.bank_rrn_auth_code;
                 } else {
-                  const paymentToken = String(
-                    body['paymentToken'] ?? body['paymentTokenRef'] ?? body['cardTokenRef'] ?? '',
-                  ).trim();
-                  if (
-                    !paymentToken ||
-                    paymentToken.toUpperCase() === 'INVALID' ||
-                    !/^(tok_|3ds_)[A-Za-z0-9_-]{6,}$/i.test(paymentToken)
-                  ) {
-                    res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-                    res.end(
-                      JSON.stringify({
-                        ok: false,
-                        error: 'INVALID_PAYMENT_TOKEN',
-                        message:
-                          'Verified PCI vault token (tok_...) or verified paymentIntentId is required for card express checkout.',
-                      }),
-                    );
-                    return;
-                  }
-
-                  // Verify token ownership in PG (block foreign SAVED_VCC_TOKEN / cross-guest tokens)
-                  const tokenOwnership = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
-                    const r = await client.query<{ owned_by_subject: boolean }>(
-                      `SELECT (
-                         p.reservation_id = $3::uuid
-                         OR ($4::uuid IS NOT NULL AND rm.primary_profile_id = $4::uuid)
-                       ) AS owned_by_subject
-                         FROM public.pay_by_link_intent p
-                         LEFT JOIN public.reservation_master rm
-                           ON rm.reservation_id = p.reservation_id AND rm.tenant_id = p.tenant_id
-                        WHERE p.tenant_id = $1::uuid
-                          AND p.payment_token_ref = $2`,
-                      [
-                        embedTenantUuid,
-                        paymentToken,
-                        resolvedResId,
-                        windowSnapshot.meta?.primary_profile_id ?? null,
-                      ],
-                    );
-                    const anyOwned = r.rows.some((row) => row.owned_by_subject === true);
-                    const anyForeign = r.rows.some((row) => row.owned_by_subject !== true);
-                    return { count: r.rows.length, anyOwned, anyForeign };
-                  });
-                  if (
-                    (rawPaymentMethod === 'SAVED_VCC_TOKEN' && !tokenOwnership.anyOwned) ||
-                    (tokenOwnership.count > 0 && !tokenOwnership.anyOwned && tokenOwnership.anyForeign)
-                  ) {
-                    res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-                    res.end(
-                      JSON.stringify({
-                        ok: false,
-                        error: 'PAYMENT_TOKEN_OWNERSHIP_MISMATCH',
-                        message: 'Submitted payment token does not belong to the reservation or guest profile.',
-                      }),
-                    );
-                    return;
-                  }
-
-                  const pciVaultUrl = process.env['PANOPTESH_PCI_VAULT_URL'];
-                  const pciServiceToken = process.env['PANOPTESH_PCI_SERVICE_TOKEN'] ?? '';
-                  let vaultAuthResult: { success: boolean; vposAuthCode?: string; error?: string } | null = null;
-                  if (pciVaultUrl) {
-                    try {
-                      const chargeRes = await fetch(
-                        `${pciVaultUrl.replace(/\/+$/, '')}/api/pci/authorize-and-charge`,
-                        {
-                          method: 'POST',
-                          headers: {
-                            'content-type': 'application/json',
-                            'x-pci-service-token': pciServiceToken,
-                          },
-                          body: JSON.stringify({
-                            token: paymentToken,
-                            amount: guestPayableMoney.amount.toFixed(2),
-                            currency: 'TRY',
-                            merchantTransactionRef: `CHECKOUT-${windowSnapshot.meta?.pnr_code ?? resolvedResId}`,
-                          }),
-                        },
-                      );
-                      const parsedVault = (await chargeRes.json().catch(() => null)) as
-                        | { success?: boolean; vposAuthCode?: string; error?: string }
-                        | null;
-                      if (chargeRes.status === 200 && parsedVault?.success === true && parsedVault.vposAuthCode) {
-                        vaultAuthResult = { success: true, vposAuthCode: parsedVault.vposAuthCode };
-                      } else {
-                        vaultAuthResult = {
-                          success: false,
-                          error: parsedVault?.error ?? `PCI_VAULT_HTTP_${chargeRes.status}`,
-                        };
-                      }
-                    } catch (err: unknown) {
-                      const safe = toClientSafeError(err, 'PCI_VAULT_UNREACHABLE');
-                      if (safe.internal) console.error('[/api/superapp/aidat-pay:vault]', err);
-                      vaultAuthResult = {
-                        success: false,
-                        error: safe.code,
-                      };
-                    }
-                  }
-
-                  if (!pciVaultUrl || !vaultAuthResult?.success || !vaultAuthResult.vposAuthCode) {
-                    res.writeHead(402, { 'Content-Type': 'application/json; charset=utf-8' });
-                    res.end(
-                      JSON.stringify({
-                        ok: false,
-                        error: 'PAYMENT_DECLINED',
-                        reason: !pciVaultUrl
-                          ? 'PCI_VAULT_NOT_CONFIGURED'
-                          : (vaultAuthResult?.error ?? 'VPOS_AUTHORIZATION_DECLINED'),
-                        folioBalanceTry: guestPayableMoney.amount.toFixed(2),
-                      }),
-                    );
-                    return;
-                  }
-                  settledAuthRef = vaultAuthResult.vposAuthCode;
+                  res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+                  res.end(
+                    JSON.stringify({
+                      ok: false,
+                      error: 'ONLINE_CARD_PAYMENT_PROVIDER_NOT_CONFIGURED',
+                      message: 'Online card payment is not available. Pay at the front desk or by bank transfer.',
+                    }),
+                  );
+                  return;
                 }
               }
 

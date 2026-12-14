@@ -30,7 +30,6 @@ const WORKSPACE_ALIASES = {
   '@panoptesh/edge-api-server': path.join(REPO_ROOT, 'apps/edge-api-server/src/index.ts'),
   '@panoptesh/edge-lan-hardware-service': path.join(REPO_ROOT, 'apps/edge-lan-hardware-service/src/index.ts'),
   '@panoptesh/station-usb-bridge': path.join(REPO_ROOT, 'apps/station-usb-bridge/src/index.ts'),
-  '@panoptesh/pci-tokenization-vault': path.join(REPO_ROOT, 'apps/pci-tokenization-vault/src/index.ts'),
   '@panoptesh/elektra-cutover-cli': path.join(REPO_ROOT, 'tools/elektra-cutover-cli/src/index.ts'),
   '@panoptesh/pos-kds-terminal': path.join(REPO_ROOT, 'apps/pos-kds-terminal/src/index.ts'),
   '@panoptesh/staff-mobile-pwa': path.join(REPO_ROOT, 'apps/staff-mobile-pwa/src/index.ts'),

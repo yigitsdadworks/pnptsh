@@ -425,7 +425,7 @@ describe('Wave-3 Sprint 05: SuperApp Thermal Spa/Owner Parity, :4100 Embedded Un
     expect(overlapRes.json?.['error']).toBe('SLOT_ALREADY_BOOKED_GIST_EXCLUSION');
   });
 
-  it('W3-5.2: SuperApp SSR renders SAVED_VCC_TOKEN selector, PCI Vault Aidat card inputs, and exact ALL-row Decimal aggregation for Rental Pool & Aidat', async () => {
+  it('W3-5.2: SuperApp SSR omits card inputs/saved tokens (D3) and renders exact ALL-row Decimal aggregation for Rental Pool & Aidat', async () => {
     const guestTok = mintGuestOrOwnerSubjectToken('guest', reservationId, SESSION_SECRET);
     const ownerTok = mintGuestOrOwnerSubjectToken('owner', ownerProfileId, SESSION_SECRET);
 
@@ -433,16 +433,18 @@ describe('Wave-3 Sprint 05: SuperApp Thermal Spa/Owner Parity, :4100 Embedded Un
       headers: { cookie: `panoptesh_guest_session=${guestTok}` },
     });
     expect(htmlFolio.status).toBe(200);
-    expect(htmlFolio.text).toContain('id="express-checkout-saved-token"');
-    expect(htmlFolio.text).toContain('tok_vcc_saved_9911');
+    expect(htmlFolio.text).not.toContain('id="express-checkout-saved-token"');
+    expect(htmlFolio.text).not.toContain('tok_vcc_saved_9911');
+    expect(htmlFolio.text).toContain('Online card payment is not available yet.');
 
     const htmlOwner = await httpRequest(superAppUrl, `/owner-portal?tenantId=${encodeURIComponent(tenantSlug)}`, {
       headers: { cookie: `panoptesh_owner_session=${ownerTok}` },
     });
     expect(htmlOwner.status).toBe(200);
-    // PCI Vault card inputs in owner-pay-aidat-form
-    expect(htmlOwner.text).toContain('id="owner-pay-aidat-card-pan"');
-    expect(htmlOwner.text).toContain('id="owner-pay-aidat-saved-token"');
+    // D3: No card inputs or saved-token dropdowns in owner-pay-aidat-form
+    expect(htmlOwner.text).not.toContain('id="owner-pay-aidat-card-pan"');
+    expect(htmlOwner.text).not.toContain('id="owner-pay-aidat-saved-token"');
+    expect(htmlOwner.text).toContain('Online card payment is not available yet.');
     // Exact Decimal sum across BOTH Aidat rows (1200.10 + 800.20 = 2000.30 TRY)
     expect(htmlOwner.text).toContain('2000.30 TRY');
     // Exact Decimal sum across BOTH Rental Pool payout rows (10000.10 + 15000.25 = 25000.35 TRY gross; 5600.06 + 8400.14 = 14000.20 TRY net)

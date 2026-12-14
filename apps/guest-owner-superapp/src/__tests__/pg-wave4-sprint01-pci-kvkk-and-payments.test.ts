@@ -28,10 +28,6 @@ import {
 } from '@panoptesh/db';
 import { seedSisterAppBaselineFixtureTx } from '@panoptesh/db/testing';
 import {
-  startPciTokenizationVaultDaemon,
-  type PciTokenizationVaultDaemonHandle,
-} from '../../../pci-tokenization-vault/src/index.js';
-import {
   createGuestOwnerSuperAppServer,
   mintGuestOrOwnerSubjectToken,
 } from '../guest-superapp-server.js';
@@ -45,7 +41,6 @@ process.env['DATABASE_URL'] = DB_URL;
 
 const SESSION_SECRET = 'wave4-sprint01-test-hmac-secret-32chars!';
 process.env['PANOPTESH_SESSION_HMAC_SECRET'] = SESSION_SECRET;
-const PCI_SERVICE_TOKEN = 'w4-sprint01-pci-service-token';
 
 function mintSubjectToken(kind: 'guest' | 'owner', subjectId: string): string {
   return mintGuestOrOwnerSubjectToken(kind, subjectId, SESSION_SECRET);
@@ -118,10 +113,6 @@ describe('Wave-4 Sprint 01 — SuperApp PCI/KVKK Isolation, Owner Aidat & Embedd
   const ownerAAidatId = crypto.randomUUID();
   const ownerBAidatId = crypto.randomUUID();
 
-  let vposServer: http.Server;
-  let pciVault: PciTokenizationVaultDaemonHandle;
-  let superAppWithVault: http.Server;
-  let superAppWithVaultUrl = '';
   let superAppNoVault: http.Server;
   let superAppNoVaultUrl = '';
   let portalServer: http.Server;
@@ -129,37 +120,6 @@ describe('Wave-4 Sprint 01 — SuperApp PCI/KVKK Isolation, Owner Aidat & Embedd
   let staffCookie = '';
 
   beforeAll(async () => {
-    vposServer = http.createServer((req, res) => {
-      let raw = '';
-      req.on('data', (c) => {
-        raw += String(c);
-      });
-      req.on('end', () => {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            approved: true,
-            authCode: `AUTH-W4-${Date.now().toString(36).toUpperCase().slice(-6)}`,
-            rrn: `RRN${Date.now().toString().slice(-9)}`,
-          }),
-        );
-      });
-    });
-    await new Promise<void>((resolve) => vposServer.listen(0, '127.0.0.1', resolve));
-    const vposUrl = `http://127.0.0.1:${(vposServer.address() as AddressInfo).port}`;
-
-    pciVault = await startPciTokenizationVaultDaemon({
-      host: '127.0.0.1',
-      port: 0,
-      masterKek: crypto.randomBytes(32),
-      serviceAuthToken: PCI_SERVICE_TOKEN,
-      disableDiskStore: true,
-      vposConfig: {
-        gatewayUrl: vposUrl,
-        apiKey: 'w4-vpos-api-key',
-      },
-    });
-
     await driver.withTenantTransaction(tenantUuid, async (client) => {
       const baseline = await seedSisterAppBaselineFixtureTx(client, tenantSlug, businessDate);
       await client.query(
@@ -333,18 +293,6 @@ describe('Wave-4 Sprint 01 — SuperApp PCI/KVKK Isolation, Owner Aidat & Embedd
       description: 'Agency Package Charge W3',
     });
 
-    superAppWithVault = createGuestOwnerSuperAppServer({
-      tenantId: tenantSlug,
-      pgDriver: driver,
-      enablePostgresWriteThrough: true,
-      hardwareDaemons: {
-        pciVaultUrl: pciVault.url,
-        pciServiceToken: PCI_SERVICE_TOKEN,
-      },
-    });
-    await new Promise<void>((resolve) => superAppWithVault.listen(0, '127.0.0.1', resolve));
-    superAppWithVaultUrl = `http://127.0.0.1:${(superAppWithVault.address() as AddressInfo).port}`;
-
     superAppNoVault = createGuestOwnerSuperAppServer({
       tenantId: tenantSlug,
       pgDriver: driver,
@@ -365,82 +313,26 @@ describe('Wave-4 Sprint 01 — SuperApp PCI/KVKK Isolation, Owner Aidat & Embedd
   });
 
   afterAll(async () => {
-    if (superAppWithVault) {
-      await new Promise<void>((resolve) => superAppWithVault.close(() => resolve()));
-    }
     if (superAppNoVault) {
       await new Promise<void>((resolve) => superAppNoVault.close(() => resolve()));
     }
     if (portalServer) {
       await new Promise<void>((resolve) => portalServer.close(() => resolve()));
     }
-    if (pciVault) await pciVault.stop();
-    if (vposServer) {
-      await new Promise<void>((resolve) => vposServer.close(() => resolve()));
-    }
     await driver.close();
   });
 
-  it('1. W4-1.1a: Unscoped snapshot returns 0 tokens/owner data; Guest A /folio-checkout shows ONLY Guest A tokens (0 from Guest B); foreign SAVED_VCC_TOKEN returns 403 PAYMENT_TOKEN_OWNERSHIP_MISMATCH', async () => {
-    // 1. Unscoped call MUST return empty arrays for sensitive fields
+  it('1. W4-1.1a: Unscoped snapshot returns 0 owner financial rows (D3: savedCardTokens removed)', async () => {
     const unscoped = await opsRepo.getGuestSuperAppLiveSnapshot(tenantSlug);
-    expect(unscoped.savedCardTokens).toEqual([]);
     expect(unscoped.deedContracts).toEqual([]);
     expect(unscoped.aidatAccruals).toEqual([]);
     expect(unscoped.rentalPayouts).toEqual([]);
-
-    // 2. Scoped call for Guest A returns ONLY Guest A's token
-    const scopedA = await opsRepo.getGuestSuperAppLiveSnapshot(tenantSlug, {
-      reservationId: reservationAId,
-      guestProfileId: guestAProfileId,
-    });
-    expect(scopedA.savedCardTokens.map((t) => t.payment_token_ref)).toEqual([tokenGuestA]);
-    expect(scopedA.savedCardTokens.some((t) => t.payment_token_ref === tokenGuestB)).toBe(false);
-
-    // 3. Guest A SSR /folio-checkout contains Guest A's token and NEVER Guest B's token
-    const guestACookie = `panoptesh_guest_session=${mintSubjectToken('guest', reservationAId)}`;
-    const folioHtml = await httpRequest(
-      superAppWithVaultUrl,
-      `/folio-checkout?tenantId=${encodeURIComponent(tenantSlug)}`,
-      { headers: { cookie: guestACookie } },
-    );
-    expect(folioHtml.status).toBe(200);
-    expect(folioHtml.text).toContain(tokenGuestA);
-    expect(folioHtml.text).not.toContain(tokenGuestB);
-
-    // 4. Guest A attempting to charge Guest B's token via SAVED_VCC_TOKEN -> 403 PAYMENT_TOKEN_OWNERSHIP_MISMATCH
-    const foreignVccRes = await httpRequest(superAppWithVaultUrl, '/api/superapp/express-checkout', {
-      method: 'POST',
-      headers: { cookie: guestACookie },
-      body: {
-        tenantId: tenantSlug,
-        reservationId: reservationAId,
-        paymentMethod: 'SAVED_VCC_TOKEN',
-        paymentToken: tokenGuestB,
-      },
-    });
-    expect(foreignVccRes.status).toBe(403);
-    expect(foreignVccRes.json?.['error']).toBe('PAYMENT_TOKEN_OWNERSHIP_MISMATCH');
-
-    // 5. Guest A attempting to charge Guest B's token even by switching paymentMethod to 3DS_CREDIT_CARD -> 403 PAYMENT_TOKEN_OWNERSHIP_MISMATCH
-    const foreignCardRes = await httpRequest(superAppWithVaultUrl, '/api/superapp/express-checkout', {
-      method: 'POST',
-      headers: { cookie: guestACookie },
-      body: {
-        tenantId: tenantSlug,
-        reservationId: reservationAId,
-        paymentMethod: '3DS_CREDIT_CARD',
-        paymentToken: tokenGuestB,
-      },
-    });
-    expect(foreignCardRes.status).toBe(403);
-    expect(foreignCardRes.json?.['error']).toBe('PAYMENT_TOKEN_OWNERSHIP_MISMATCH');
   });
 
   it('2. W4-1.1b: Owner A /owner-portal SSR shows ONLY Owner A deeds (hydrated from PG), Aidat, and rental payouts (0 data from Owner B)', async () => {
     const ownerACookie = `panoptesh_owner_session=${mintSubjectToken('owner', ownerAProfileId)}`;
     const ownerHtml = await httpRequest(
-      superAppWithVaultUrl,
+      superAppNoVaultUrl,
       `/owner-portal?tenantId=${encodeURIComponent(tenantSlug)}`,
       { headers: { cookie: ownerACookie } },
     );
@@ -461,27 +353,11 @@ describe('Wave-4 Sprint 01 — SuperApp PCI/KVKK Isolation, Owner Aidat & Embedd
     expect(ownerHtml.text).not.toContain('44800.00 TRY');
   });
 
-  it('3. W4-1.2: Authenticated Owner can tokenize card on /payments/tokenize (200); /pay-aidat enforces EFT 202 hold, 402 when PCI Vault unconfigured, and 200 when PCI Vault authorizes', async () => {
+  it('3. W4-1.2: /pay-aidat enforces EFT 202 hold and fails closed (503) on online card payments (D3)', async () => {
     const ownerACookie = `panoptesh_owner_session=${mintSubjectToken('owner', ownerAProfileId)}`;
 
-    // 1. Authenticated Owner can tokenize card via PCI Vault (NOT 403!)
-    const tokRes = await httpRequest(superAppWithVaultUrl, '/api/superapp/payments/tokenize', {
-      method: 'POST',
-      headers: { cookie: ownerACookie },
-      body: {
-        pan: '4532015112830366',
-        expiryMonth: 12,
-        expiryYear: 2029,
-        cvv: '123',
-      },
-    });
-    expect(tokRes.status, `tokenize body: ${tokRes.text}`).toBe(200);
-    expect(tokRes.json?.['ok']).toBe(true);
-    const ownerCardToken = String(tokRes.json?.['token'] ?? '');
-    expect(ownerCardToken).toMatch(/^tok_/i);
-
-    // 2. Unverified EFT_IBAN -> HTTP 202 PENDING_BANK_VERIFICATION + Finance ticket, Aidat debt UNCHANGED in PG
-    const eftRes = await httpRequest(superAppWithVaultUrl, '/api/superapp/pay-aidat', {
+    // 1. Unverified EFT_IBAN -> HTTP 202 PENDING_BANK_VERIFICATION + Finance ticket, Aidat debt UNCHANGED in PG
+    const eftRes = await httpRequest(superAppNoVaultUrl, '/api/superapp/pay-aidat', {
       method: 'POST',
       headers: { cookie: ownerACookie },
       body: {
@@ -508,29 +384,8 @@ describe('Wave-4 Sprint 01 — SuperApp PCI/KVKK Isolation, Owner Aidat & Embedd
     );
     expect(Number(afterEftCheck.rows[0]?.paid_principal_try)).toBe(0);
 
-    // 3. CARD_3DS when PCI Vault is UNCONFIGURED -> HTTP 402 PAYMENT_DECLINED, Aidat debt UNCHANGED
-    const prevEnvVault = process.env['PANOPTESH_PCI_VAULT_URL'];
-    delete process.env['PANOPTESH_PCI_VAULT_URL'];
-    try {
-      const noVaultRes = await httpRequest(superAppNoVaultUrl, '/api/superapp/pay-aidat', {
-        method: 'POST',
-        headers: { cookie: ownerACookie },
-        body: {
-          tenantId: tenantSlug,
-          contractId: ownerAContractId,
-          amountTry: '500.00',
-          paymentMethod: 'CARD_3DS',
-          paymentTokenRef: ownerCardToken,
-        },
-      });
-      expect(noVaultRes.status, `noVaultRes body: ${noVaultRes.text}`).toBe(402);
-      expect(noVaultRes.json?.['error']).toBe('PAYMENT_DECLINED');
-    } finally {
-      if (prevEnvVault !== undefined) process.env['PANOPTESH_PCI_VAULT_URL'] = prevEnvVault;
-    }
-
-    // 4. CARD_3DS with live PCI Vault -> HTTP 200, vposAuthCode returned, Aidat debt reduced in PG
-    const paidCardRes = await httpRequest(superAppWithVaultUrl, '/api/superapp/pay-aidat', {
+    // 2. CARD_3DS fails closed with HTTP 503 ONLINE_CARD_PAYMENT_PROVIDER_NOT_CONFIGURED (D3), Aidat debt UNCHANGED
+    const cardFailClosedRes = await httpRequest(superAppNoVaultUrl, '/api/superapp/pay-aidat', {
       method: 'POST',
       headers: { cookie: ownerACookie },
       body: {
@@ -538,24 +393,13 @@ describe('Wave-4 Sprint 01 — SuperApp PCI/KVKK Isolation, Owner Aidat & Embedd
         contractId: ownerAContractId,
         amountTry: '500.00',
         paymentMethod: 'CARD_3DS',
-        paymentTokenRef: ownerCardToken,
       },
     });
-    expect(paidCardRes.status, `paidCardRes body: ${paidCardRes.text}`).toBe(200);
-    expect(paidCardRes.json?.['ok']).toBe(true);
-    expect(paidCardRes.json?.['vposAuthCode']).toBeTruthy();
-
-    const afterCardCheck = await driver.withTenantTransaction(tenantUuid, async (client) =>
-      client.query<{ paid_principal_try: string }>(
-        `SELECT paid_principal_try::text FROM public.hoa_aidat_installment_accrual
-          WHERE tenant_id = $1::uuid AND aidat_id = $2::uuid`,
-        [tenantUuid, ownerAAidatId],
-      ),
-    );
-    expect(Number(afterCardCheck.rows[0]?.paid_principal_try)).toBe(500);
+    expect(cardFailClosedRes.status, `cardFailClosedRes body: ${cardFailClosedRes.text}`).toBe(503);
+    expect(cardFailClosedRes.json?.['error']).toBe('ONLINE_CARD_PAYMENT_PROVIDER_NOT_CONFIGURED');
   });
 
-  it('4. W4-1.3a: :4100 embedded /express-checkout rejects empty paymentMethod with 402 even with agency window & requires PCI Vault on card; :4100 /mobile-checkin blocks pre-arrival', async () => {
+  it('4. W4-1.3a: :4100 embedded /express-checkout rejects empty paymentMethod with 402 even with agency window & fails closed (503) on online card; :4100 /mobile-checkin blocks pre-arrival', async () => {
     const portalHeaders = { cookie: staffCookie, 'x-tenant-id': tenantSlug };
 
     // 1. Empty paymentMethod on unpaid Guest A (who ALSO has W3 Agency window!) -> 402 OUTSTANDING_FOLIO_BALANCE_REQUIRES_PAYMENT
@@ -581,25 +425,18 @@ describe('Wave-4 Sprint 01 — SuperApp PCI/KVKK Isolation, Owner Aidat & Embedd
     );
     expect(resACheck.rows[0]?.reservation_status).toBe('CHECKED_IN');
 
-    // 2. Card method without PCI Vault configured -> 402 PAYMENT_DECLINED
-    const prevVault = process.env['PANOPTESH_PCI_VAULT_URL'];
-    delete process.env['PANOPTESH_PCI_VAULT_URL'];
-    try {
-      const cardNoVaultRes = await httpRequest(portalUrl, '/api/superapp/express-checkout', {
-        method: 'POST',
-        headers: portalHeaders,
-        body: {
-          tenantId: tenantSlug,
-          reservationId: reservationAId,
-          paymentMethod: '3DS_CREDIT_CARD',
-          paymentToken: 'tok_unauth_portal_999',
-        },
-      });
-      expect(cardNoVaultRes.status, `cardNoVaultRes: ${cardNoVaultRes.text}`).toBe(402);
-      expect(cardNoVaultRes.json?.['error']).toBe('PAYMENT_DECLINED');
-    } finally {
-      if (prevVault !== undefined) process.env['PANOPTESH_PCI_VAULT_URL'] = prevVault;
-    }
+    // 2. Online card method fails closed -> 503 ONLINE_CARD_PAYMENT_PROVIDER_NOT_CONFIGURED (D3)
+    const cardNoVaultRes = await httpRequest(portalUrl, '/api/superapp/express-checkout', {
+      method: 'POST',
+      headers: portalHeaders,
+      body: {
+        tenantId: tenantSlug,
+        reservationId: reservationAId,
+        paymentMethod: '3DS_CREDIT_CARD',
+      },
+    });
+    expect(cardNoVaultRes.status, `cardNoVaultRes: ${cardNoVaultRes.text}`).toBe(503);
+    expect(cardNoVaultRes.json?.['error']).toBe('ONLINE_CARD_PAYMENT_PROVIDER_NOT_CONFIGURED');
 
     // 3. :4100 /api/superapp/mobile-checkin on future reservation (businessDate < arrivalDate) -> PRE_CHECKED_IN_AWAITING_ARRIVAL_DATE, stays CONFIRMED
     const preCheckInRes = await httpRequest(portalUrl, '/api/superapp/mobile-checkin', {
@@ -632,7 +469,7 @@ describe('Wave-4 Sprint 01 — SuperApp PCI/KVKK Isolation, Owner Aidat & Embedd
     try {
       const guestACookie = `panoptesh_guest_session=${mintSubjectToken('guest', reservationAId)}`;
       const htmlRes = await httpRequest(
-        superAppWithVaultUrl,
+        superAppNoVaultUrl,
         `/guest?tenantId=${encodeURIComponent(tenantSlug)}`,
         { headers: { cookie: guestACookie } },
       );

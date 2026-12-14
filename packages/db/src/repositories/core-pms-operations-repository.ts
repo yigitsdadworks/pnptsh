@@ -709,24 +709,14 @@ export class CorePmsOperationsRepository {
       readonly quorum_requirement: string;
       readonly resolution_status: string;
     }[];
-    readonly savedCardTokens: readonly {
-      readonly payment_token_ref: string;
-      readonly reservation_id: string | null;
-      readonly vpos_gateway_code: string | null;
-      readonly payment_method: string | null;
-    }[];
   }> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    const scopedReservationId =
-      scope?.reservationId && uuidRe.test(scope.reservationId.trim()) ? scope.reservationId.trim() : null;
-    const scopedGuestProfileId =
-      scope?.guestProfileId && uuidRe.test(scope.guestProfileId.trim()) ? scope.guestProfileId.trim() : null;
     const scopedOwnerProfileId =
       scope?.ownerProfileId && uuidRe.test(scope.ownerProfileId.trim()) ? scope.ownerProfileId.trim() : null;
 
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
-      const [slotsRes, deedsRes, aidatRes, payoutRes, agendaRes, savedTokensRes] = await Promise.all([
+      const [slotsRes, deedsRes, aidatRes, payoutRes, agendaRes] = await Promise.all([
         client.query<{
           slot_id: string;
           slot_code: string;
@@ -825,35 +815,6 @@ export class CorePmsOperationsRepository {
            ORDER BY fiscal_year DESC, agenda_code ASC LIMIT 50`,
           [tenantUuid],
         ),
-        scopedReservationId || scopedGuestProfileId || scopedOwnerProfileId
-          ? client.query<{
-              payment_token_ref: string;
-              reservation_id: string | null;
-              vpos_gateway_code: string | null;
-              payment_method: string | null;
-            }>(
-              `SELECT DISTINCT ON (p.payment_token_ref)
-                      p.payment_token_ref,
-                      p.reservation_id::text,
-                      p.vpos_gateway_code,
-                      p.payment_method
-                 FROM public.pay_by_link_intent p
-                 LEFT JOIN public.reservation_master rm
-                   ON rm.reservation_id = p.reservation_id AND rm.tenant_id = p.tenant_id
-                WHERE p.tenant_id = $1::uuid
-                  AND p.payment_token_ref IS NOT NULL
-                  AND BTRIM(p.payment_token_ref) <> ''
-                  AND COALESCE(p.payment_method, '') <> 'EFT_IBAN_REF'
-                  AND (
-                    ($2::uuid IS NOT NULL AND p.reservation_id = $2::uuid)
-                    OR ($3::uuid IS NOT NULL AND rm.primary_profile_id = $3::uuid)
-                    OR ($4::uuid IS NOT NULL AND p.owner_profile_id = $4::uuid)
-                  )
-                ORDER BY p.payment_token_ref, p.created_at DESC
-                LIMIT 20`,
-              [tenantUuid, scopedReservationId, scopedGuestProfileId, scopedOwnerProfileId],
-            )
-          : Promise.resolve({ rows: [] }),
       ]);
       return {
         spaSlots: slotsRes.rows,
@@ -861,7 +822,6 @@ export class CorePmsOperationsRepository {
         aidatAccruals: aidatRes.rows,
         rentalPayouts: payoutRes.rows,
         agendaItems: agendaRes.rows,
-        savedCardTokens: savedTokensRes.rows,
       };
     });
   }

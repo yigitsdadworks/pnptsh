@@ -125,37 +125,9 @@ importers:
         specifier: ^3.24.2
         version: 3.25.76
     devDependencies:
-      '@panoptesh/pci-tokenization-vault':
-        specifier: workspace:*
-        version: link:../pci-tokenization-vault
       '@panoptesh/station-usb-bridge':
         specifier: workspace:*
         version: link:../station-usb-bridge
-      '@types/node':
-        specifier: ^22.13.4
-        version: 22.20.5
-      typescript:
-        specifier: ^5.7.3
-        version: 5.9.3
-      vitest:
-        specifier: ^2.1.8
-        version: 2.1.9(@types/node@22.20.5)
-
-  apps/pci-tokenization-vault:
-    dependencies:
-      '@panoptesh/contracts':
-        specifier: workspace:*
-        version: link:../../packages/contracts
-      '@panoptesh/db':
-        specifier: workspace:*
-        version: link:../../packages/db
-      '@panoptesh/kernel':
-        specifier: workspace:*
-        version: link:../../packages/kernel
-      decimal.js:
-        specifier: ^10.5.0
-        version: 10.6.0
-    devDependencies:
       '@types/node':
         specifier: ^22.13.4
         version: 22.20.5
@@ -325,9 +297,6 @@ importers:
       '@panoptesh/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@panoptesh/domain':
-        specifier: workspace:*
-        version: link:../domain
       '@panoptesh/kernel':
         specifier: workspace:*
         version: link:../kernel

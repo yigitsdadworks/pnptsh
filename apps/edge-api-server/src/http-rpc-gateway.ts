@@ -1379,9 +1379,7 @@ export interface EdgeGatewayOptions {
     edgeLanTcpPort?: number | undefined;
     usbBridgeUrl?: string | undefined;
     usbBridgeWsUrl?: string | undefined;
-    pciVaultUrl?: string | undefined;
     hardwareServiceToken?: string | undefined;
-    pciServiceToken?: string | undefined;
   } | undefined;
 }
 
@@ -6893,25 +6891,17 @@ export class EdgeHttpRpcGateway {
           daemonsCfg.usbBridgeWsUrl ??
           process.env['PANOPTESH_USB_BRIDGE_WS_URL'] ??
           undefined;
-        const pciVaultUrl =
-          daemonsCfg.pciVaultUrl ??
-          process.env['PANOPTESH_PCI_VAULT_URL'] ??
-          undefined;
-
-        const [edgeLanProbe, usbBridgeProbe, pciVaultProbe] = await Promise.all([
+        const [edgeLanProbe, usbBridgeProbe] = await Promise.all([
           probeDaemonHealth(edgeLanHttpUrl, true),
           probeDaemonHealth(usbBridgeUrl, true),
-          probeDaemonHealth(pciVaultUrl, false),
         ]);
 
         const anyConfiguredUnreachable =
           (edgeLanProbe.configured && !edgeLanProbe.reachable) ||
-          (usbBridgeProbe.configured && !usbBridgeProbe.reachable) ||
-          (pciVaultProbe.configured && !pciVaultProbe.reachable);
+          (usbBridgeProbe.configured && !usbBridgeProbe.reachable);
 
         const gmp3TlvReady = edgeLanProbe.configured && edgeLanProbe.reachable && gmp3FramingOk;
         const desfireApduReady = usbBridgeProbe.configured && usbBridgeProbe.reachable;
-        const pciVaultReady = pciVaultProbe.configured && pciVaultProbe.reachable;
 
         return {
           status: 200,
@@ -6922,7 +6912,7 @@ export class EdgeHttpRpcGateway {
             hilSimulatorsActive: false,
             tenantId: effectiveTenantId,
             liveSocketProbed:
-              edgeLanProbe.configured || usbBridgeProbe.configured || pciVaultProbe.configured,
+              edgeLanProbe.configured || usbBridgeProbe.configured,
             gmp3TlvReady,
             sampleFrameHex: sampleGmp3Frame.frameHex,
             crc16: sampleGmp3Frame.crc16Hex,
@@ -6932,10 +6922,6 @@ export class EdgeHttpRpcGateway {
             desfireApduReady,
             apduStepCount: Number(usbBridgeProbe.healthPayload?.['apduStepCount'] ?? 5),
             desfireIso14443Crc32Hex: crc32ProbeHex,
-            pciVaultReady,
-            pciVaultEncryption: String(
-              pciVaultProbe.healthPayload?.['envelopeEncryption'] ?? 'AES-256-GCM+AES-256-GCM-KEK',
-            ),
             daemons: {
               edgeLanHardwareService: {
                 service: '@panoptesh/edge-lan-hardware-service',
@@ -6962,17 +6948,6 @@ export class EdgeHttpRpcGateway {
                 liveReachable: usbBridgeProbe.reachable,
                 ...(usbBridgeProbe.healthPayload ? { health: usbBridgeProbe.healthPayload } : {}),
                 ...(usbBridgeProbe.error ? { probeError: usbBridgeProbe.error } : {}),
-              },
-              pciTokenizationVault: {
-                service: '@panoptesh/pci-tokenization-vault',
-                pciVaultReady,
-                cvvStripped: true,
-                httpUrl: pciVaultProbe.url,
-                port: pciVaultProbe.port,
-                configured: pciVaultProbe.configured,
-                liveReachable: pciVaultProbe.reachable,
-                ...(pciVaultProbe.healthPayload ? { health: pciVaultProbe.healthPayload } : {}),
-                ...(pciVaultProbe.error ? { probeError: pciVaultProbe.error } : {}),
               },
             },
           },

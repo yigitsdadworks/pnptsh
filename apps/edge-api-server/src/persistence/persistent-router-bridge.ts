@@ -826,42 +826,8 @@ export class DurableHospitalitySagaOrchestrator {
       }
 
       const secondTender = input.tenders[1] ?? firstTender;
-      const pciVaultUrl = process.env['PANOPTESH_PCI_VAULT_URL']?.trim();
-      let secondAuthCode: string;
-      if (pciVaultUrl) {
-        const rawPciToken = (secondTender as unknown as Record<string, unknown>)?.['pciToken'];
-        if (typeof rawPciToken !== 'string' || rawPciToken.trim().length === 0) {
-          throw new Error(
-            'PCI_TOKEN_REQUIRED_FOR_SECOND_TENDER: secondTender.pciToken is required when PANOPTESH_PCI_VAULT_URL is configured.',
-          );
-        }
-        const pciRes = await fetch(`${pciVaultUrl.replace(/\/+$/, '')}/api/pci/authorize-and-charge`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(process.env['PANOPTESH_PCI_SERVICE_TOKEN']
-              ? { 'x-pci-service-token': process.env['PANOPTESH_PCI_SERVICE_TOKEN'] }
-              : {}),
-          },
-          body: JSON.stringify({
-            token: rawPciToken.trim(),
-            amount: secondTender !== undefined ? secondTender.amount.amount.toFixed(2) : '0.00',
-            currency: 'TRY',
-            merchantTransactionRef: sagaId,
-          }),
-        });
-        if (!pciRes.ok) {
-          throw new Error(`PCI Vault second-tender authorization failed: HTTP ${pciRes.status}`);
-        }
-        const pciBody = (await pciRes.json()) as { authCode?: string; transactionId?: string };
-        secondAuthCode = pciBody.authCode ?? pciBody.transactionId ?? `PCI-${randomUUID().slice(0, 8).toUpperCase()}`;
-      } else if (process.env['VITEST'] === 'true') {
-        secondAuthCode = `TEST-VPOS-${randomUUID().slice(0, 8).toUpperCase()}`;
-      } else {
-        throw new Error(
-          'SAGA_PCI_VAULT_NOT_CONFIGURED: PANOPTESH_PCI_VAULT_URL is required for real second-tender authorization.',
-        );
-      }
+      // D3: Card tenders taken on a physical bank POS terminal are recorded as tenders without vault tokenization,
+      // matching POS settle (`apps/pos-kds-terminal/src/pos-kds-server.tsx`).
       steps.push({
         stepName: 'STEP_2_SECOND_TENDER_AUTH',
         timestamp: new Date().toISOString(),
@@ -869,7 +835,7 @@ export class DurableHospitalitySagaOrchestrator {
         payload: {
           tenderType: secondTender !== undefined ? secondTender.tenderType : 'CARD_2',
           amount: secondTender !== undefined ? secondTender.amount.format() : '0.00',
-          authCode: secondAuthCode,
+          tenderRecorded: true,
         },
       });
       this.store.saveSagaRecord(input.tenantId, sagaRecord);

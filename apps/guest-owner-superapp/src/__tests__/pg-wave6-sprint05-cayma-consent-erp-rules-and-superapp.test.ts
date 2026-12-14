@@ -56,10 +56,6 @@ import {
 } from '@panoptesh/domain';
 import { getHospitalityInteractiveClientScript } from '@panoptesh/ui';
 import {
-  startPciTokenizationVaultDaemon,
-  type PciTokenizationVaultDaemonHandle,
-} from '../../../pci-tokenization-vault/src/index.js';
-import {
   createGuestOwnerSuperAppServer,
   mintGuestOrOwnerSubjectToken,
 } from '../guest-superapp-server.js';
@@ -77,12 +73,8 @@ process.env['PANOPTESH_SESSION_HMAC_SECRET'] = SESSION_SECRET;
 process.env['PANOPTESH_ALLOW_INSECURE_DEV_TRANSPORT'] = 'true';
 
 const KEK_V1_HEX = 'a1'.repeat(32);
-const KEK_V2_HEX = 'b2'.repeat(32);
 process.env['PANOPTESH_KVKK_MASTER_KEK_HEX'] = KEK_V1_HEX;
 process.env['PANOPTES_PCI_VAULT_KEK'] = KEK_V1_HEX;
-
-const PCI_SERVICE_TOKEN = 'w6-sprint05-pci-service-token';
-process.env['PANOPTESH_PCI_SERVICE_TOKEN'] = PCI_SERVICE_TOKEN;
 
 function mintSubjectToken(kind: 'guest' | 'owner', subjectId: string): string {
   return mintGuestOrOwnerSubjectToken(kind, subjectId, SESSION_SECRET);
@@ -195,36 +187,12 @@ describe('Wave-6 Sprint 05 — Cayma 14d, Explicit KVKK/Medical Consent, PII Enc
   const approvalSelfId = crypto.randomUUID();
   const approvalPeerId = crypto.randomUUID();
 
-  let vposServer: http.Server;
-  let vposPort = 0;
-  let pciVault: PciTokenizationVaultDaemonHandle | null = null;
   let superAppServer: http.Server;
   let superAppUrl = '';
   let portalServer: http.Server;
   let portalUrl = '';
 
-  const prevAllowedOrigins = process.env['PANOPTES_ALLOWED_PCI_ORIGINS'];
-  const prevPublicVaultUrl = process.env['PANOPTES_PCI_VAULT_PUBLIC_URL'];
-  const prevPciKeyVer = process.env['PANOPTES_PCI_KMS_KEY_VERSION'];
-  const prevPciKekRing = process.env['PANOPTES_PCI_KEK_RING_JSON'];
-
   beforeAll(async () => {
-    vposServer = http.createServer((req, res) => {
-      req.on('data', () => {});
-      req.on('end', () => {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            approved: true,
-            authCode: `AUTH-W6-${Date.now().toString(36).toUpperCase().slice(-6)}`,
-            rrn: `RRN${Date.now().toString().slice(-9)}`,
-          }),
-        );
-      });
-    });
-    await new Promise<void>((resolve) => vposServer.listen(0, '127.0.0.1', resolve));
-    vposPort = (vposServer.address() as AddressInfo).port;
-
     await driver.withTenantTransaction(tenantUuid, async (client) => {
       const baseline = await seedSisterAppBaselineFixtureTx(client, tenantSlug, businessDate);
 
@@ -579,35 +547,13 @@ describe('Wave-6 Sprint 05 — Cayma 14d, Explicit KVKK/Medical Consent, PII Enc
       description: 'Accommodation Split Src',
     });
 
-    // Start PCI Vault Daemon (PG-backed, v1 KEK)
-    pciVault = await startPciTokenizationVaultDaemon({
-      port: 0,
-      host: '127.0.0.1',
-      serviceAuthToken: PCI_SERVICE_TOKEN,
-      masterKek: KEK_V1_HEX,
-      keyVersion: 1,
-      pgConnectionString: DB_URL,
-      disableDiskStore: true,
-      vposConfig: {
-        gatewayUrl: `http://127.0.0.1:${vposPort}/vpos`,
-        apiKey: 'w6-vpos-api-key',
-      },
-    });
-
-    // Start SuperApp server first so we know its origin for PCI Vault allowlisted CORS
+    // Start SuperApp server
     superAppServer = createGuestOwnerSuperAppServer({
       pgDriver: driver,
-      hardwareDaemons: {
-        pciVaultUrl: pciVault.url,
-        pciServiceToken: PCI_SERVICE_TOKEN,
-      },
     });
     await new Promise<void>((resolve) => superAppServer.listen(0, '127.0.0.1', resolve));
     const saPort = (superAppServer.address() as AddressInfo).port;
     superAppUrl = `http://127.0.0.1:${saPort}`;
-
-    process.env['PANOPTES_PCI_VAULT_PUBLIC_URL'] = pciVault.url;
-    process.env['PANOPTES_ALLOWED_PCI_ORIGINS'] = `${superAppUrl},http://127.0.0.1:${saPort}`;
 
     // Start Portal server (:4100)
     portalServer = createPanopteshPortalServer();
@@ -637,19 +583,8 @@ describe('Wave-6 Sprint 05 — Cayma 14d, Explicit KVKK/Medical Consent, PII Enc
   });
 
   afterAll(async () => {
-    if (prevAllowedOrigins === undefined) delete process.env['PANOPTES_ALLOWED_PCI_ORIGINS'];
-    else process.env['PANOPTES_ALLOWED_PCI_ORIGINS'] = prevAllowedOrigins;
-    if (prevPublicVaultUrl === undefined) delete process.env['PANOPTES_PCI_VAULT_PUBLIC_URL'];
-    else process.env['PANOPTES_PCI_VAULT_PUBLIC_URL'] = prevPublicVaultUrl;
-    if (prevPciKeyVer === undefined) delete process.env['PANOPTES_PCI_KMS_KEY_VERSION'];
-    else process.env['PANOPTES_PCI_KMS_KEY_VERSION'] = prevPciKeyVer;
-    if (prevPciKekRing === undefined) delete process.env['PANOPTES_PCI_KEK_RING_JSON'];
-    else process.env['PANOPTES_PCI_KEK_RING_JSON'] = prevPciKekRing;
-
     if (portalServer) await new Promise<void>((r) => portalServer.close(() => r()));
     if (superAppServer) await new Promise<void>((r) => superAppServer.close(() => r()));
-    if (pciVault) await pciVault.stop();
-    if (vposServer) await new Promise<void>((r) => vposServer.close(() => r()));
     await driver.close();
   });
 
@@ -1340,101 +1275,9 @@ describe('Wave-6 Sprint 05 — Cayma 14d, Explicit KVKK/Medical Consent, PII Enc
       expect(kr!.key_token_hmac).not.toContain('SEED');
     });
 
-    // 4e. Hosted tokenization directly from client origin to PCI Vault + PG persistence + KEK rotation + vault restart
-    const hostedSess = await httpRequest(superAppUrl, `/api/superapp/payments/hosted-session?tenantId=${encodeURIComponent(tenantSlug)}`, {
-      method: 'POST',
-      headers: { Cookie: guestCookie },
-      body: {},
-    });
-    expect(hostedSess.status, `hostedSess=${hostedSess.text}`).toBe(200);
-    const hostedTokenizeUrl = String(hostedSess.json?.['hostedTokenizeUrl'] ?? '');
-    const hostedGrant = String(hostedSess.json?.['hostedGrant'] ?? '');
-    expect(hostedTokenizeUrl).toContain('/api/pci/hosted-tokenize');
-    expect(hostedGrant).toContain('.');
-
-    const hostedTokRes = await fetch(hostedTokenizeUrl, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        origin: superAppUrl,
-        'x-pci-hosted-grant': hostedGrant,
-      },
-      body: JSON.stringify({
-        pan: '4532015112830366',
-        expiryMonth: 12,
-        expiryYear: 2029,
-        cardholderName: 'Leyla SuperAppGuest',
-      }),
-    });
-    expect(hostedTokRes.headers.get('access-control-allow-origin')).toBe(superAppUrl);
-    expect(hostedTokRes.status).toBe(200);
-    const hostedTokJson = (await hostedTokRes.json()) as Record<string, unknown>;
-    const persistedToken = String(hostedTokJson['token'] ?? '');
-    expect(persistedToken.startsWith('tok_')).toBe(true);
-
-    // Verify token persisted in PG public.pci_vault_token_store at key_version=1
-    await driver.withTenantTransaction(tenantUuid, async (client) => {
-      const vtRes = await client.query<{ key_version: number; encrypted_pan: string; last4: string }>(
-        `SELECT key_version, encrypted_pan, last4 FROM public.pci_vault_token_store WHERE tenant_id = $1::uuid AND token = $2`,
-        [tenantUuid, persistedToken],
-      );
-      expect(vtRes.rows[0]?.key_version).toBe(1);
-      expect(vtRes.rows[0]?.last4).toBe('0366');
-      expect(vtRes.rows[0]?.encrypted_pan).not.toContain('4532015112830366');
-    });
-
-    // Rotate KEK to v2 via /api/pci/rotate-kek
-    const rotateRes = await httpRequest(pciVault!.url, '/api/pci/rotate-kek', {
-      method: 'POST',
-      headers: { 'x-pci-service-token': PCI_SERVICE_TOKEN },
-      body: { newKekSecret: KEK_V2_HEX, newKeyVersion: 2, tenantId: tenantUuid },
-    });
-    expect(rotateRes.status, `rotateRes=${rotateRes.text}`).toBe(200);
-    expect(Number(rotateRes.json?.['activeKeyVersion'])).toBe(2);
-    expect(Number(rotateRes.json?.['rotatedCount'])).toBeGreaterThanOrEqual(1);
-
-    await driver.withTenantTransaction(tenantUuid, async (client) => {
-      const vtRes = await client.query<{ key_version: number }>(
-        `SELECT key_version FROM public.pci_vault_token_store WHERE tenant_id = $1::uuid AND token = $2`,
-        [tenantUuid, persistedToken],
-      );
-      expect(vtRes.rows[0]?.key_version).toBe(2);
-    });
-
-    // Stop v1 vault & spin up a FRESH vault instance hydrated from PostgreSQL with KEK v2!
-    await pciVault!.stop();
-    process.env['PANOPTES_PCI_KMS_KEY_VERSION'] = '2';
-    process.env['PANOPTES_PCI_KEK_RING_JSON'] = JSON.stringify({ '1': KEK_V1_HEX, '2': KEK_V2_HEX });
-    pciVault = await startPciTokenizationVaultDaemon({
-      port: 0,
-      host: '127.0.0.1',
-      serviceAuthToken: PCI_SERVICE_TOKEN,
-      masterKek: KEK_V2_HEX,
-      keyVersion: 2,
-      pgConnectionString: DB_URL,
-      disableDiskStore: true,
-      vposConfig: {
-        gatewayUrl: `http://127.0.0.1:${vposPort}/vpos`,
-        apiKey: 'w6-vpos-api-key',
-      },
-    });
-    const chargeAfterRestart = await httpRequest(pciVault.url, '/api/pci/authorize-and-charge', {
-      method: 'POST',
-      headers: { 'x-pci-service-token': PCI_SERVICE_TOKEN },
-      body: {
-        tenantId: tenantUuid,
-        token: persistedToken,
-        amount: '100.00',
-        currency: 'TRY',
-        merchantTransactionRef: `W6-RESTART-${suf}`,
-      },
-    });
-    expect(chargeAfterRestart.status, `chargeAfterRestart=${chargeAfterRestart.text}`).toBe(200);
-    expect(chargeAfterRestart.json?.['success']).toBe(true);
-
-    // Verify UI client script renders hosted tokenization, in-room order, and multi-deed contract filter wiring
+    // Verify UI client script renders in-room order and multi-deed contract filter wiring (D3: no hosted-session)
     const guestScript = getHospitalityInteractiveClientScript('guest-superapp');
-    expect(guestScript).toContain('/api/superapp/payments/hosted-session');
+    expect(guestScript).not.toContain('/api/superapp/payments/hosted-session');
     expect(guestScript).toContain('/api/superapp/in-room-order');
     expect(guestScript).toContain('owner-contract-filter-select');
   });

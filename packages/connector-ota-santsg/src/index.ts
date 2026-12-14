@@ -38,41 +38,6 @@ export interface InboundChildGuest {
   readonly birthDate: Date;
 }
 
-export interface VccVaultEnvelope {
-  readonly ciphertextHex: string;
-  readonly ivHex: string;
-  readonly authTagHex: string;
-  readonly wrappedDekHex: string;
-  readonly wrappedDekIvHex: string;
-  readonly wrappedDekTagHex: string;
-  readonly aad: string;
-}
-
-export interface VccTokenRecord {
-  readonly vccToken: string;
-  readonly cardBrand: 'VISA' | 'MASTERCARD';
-  readonly last4Digits: string;
-  readonly vccActivationDate: Date;
-  readonly vccExpirationDate: Date;
-  readonly authorizedChargeMoney: Money;
-  readonly encryptedVaultEnvelope?: VccVaultEnvelope | undefined;
-}
-
-export interface DetokenizeVccResult {
-  readonly allowed: boolean;
-  readonly decryptedPan?: string | undefined;
-  readonly reason?: string | undefined;
-}
-
-export interface VccChargeEvaluationResult {
-  readonly allowed: boolean;
-  readonly status: 'VCC_CHARGEABLE' | 'VCC_PRE_ACTIVATION_BLOCKED' | 'VCC_EXPIRED_BLOCKED';
-  readonly vccToken: string;
-  readonly earliestActivationDate: Date;
-  readonly expirationDate: Date;
-  readonly message: string;
-}
-
 export interface BuildAriDeltaPushInput {
   readonly channelCode: OtaChannelCode;
   readonly roomTypeCode: string;
@@ -126,7 +91,7 @@ export interface ProcessedReservationResult {
   readonly action: ReservationActionType;
   readonly status: 'PROCESSED_IMMEDIATELY' | 'BUFFERED_CUTOVER_NIGHT' | 'RELEASED_POST_CUTOVER';
   readonly mappedChildren: readonly ChildTierMappingResult[];
-  readonly vccRecord?: VccTokenRecord | undefined;
+  readonly virtualCardSuppliedByChannel: boolean;
   readonly totalGrossMoney: Money;
   readonly receivedAt: Date;
   readonly scheduledDrainAt?: Date | undefined;
@@ -270,364 +235,7 @@ export function mapCompletedMonthChildTier(completedMonthsCount: number): ChildT
   };
 }
 
-// =============================================================================
-// 3. Virtual Credit Card (VCC) Token Isolation & Activation Window (PMS-11)
-// =============================================================================
-
-/**
- * Resolves AES-256-GCM Master Key Encryption Key (KEK) for OTA VCC envelope wrapping.
- * Fails closed when PANOPTES_PCI_VAULT_KEK is absent or too short (zero default seed fallback).
- */
-export function resolveOtaVaultMasterKek(kekSecret?: string | Buffer): Buffer {
-  if (Buffer.isBuffer(kekSecret)) {
-    if (kekSecret.byteLength < 32) {
-      throw new Error('[OTA_PCI_VAULT_KEK_INVALID] Explicit KEK Buffer must be at least 32 bytes.');
-    }
-    return kekSecret;
-  }
-  const raw = (kekSecret ?? process.env['PANOPTES_PCI_VAULT_KEK'] ?? '').trim();
-  if (raw.length < 16) {
-    throw new Error(
-      '[OTA_PCI_VAULT_KEK_NOT_CONFIGURED] PANOPTES_PCI_VAULT_KEK (min 16 chars) is required for OTA VCC Vault operations.',
-    );
-  }
-  return crypto.scryptSync(raw, 'panoptesh-ota-vcc-salt-v1', 32);
-}
-
-export interface OtaVccStorageStore {
-  put(record: VccTokenRecord): Promise<void> | void;
-  get(vccToken: string): Promise<VccTokenRecord | undefined> | VccTokenRecord | undefined;
-}
-
-export interface HttpPciVaultStorageConfig {
-  readonly vaultBaseUrl: string;
-  readonly serviceAuthToken: string;
-  readonly fetchImpl?: typeof fetch | undefined;
-}
-
-/**
- * Remote PCI Tokenization Vault HTTP storage client delegating VCC tokenization & storage
- * to @panoptesh/pci-tokenization-vault instead of process-local RAM Maps.
- */
-export class HttpPciVaultOtaVccClient {
-  private readonly baseUrl: string;
-  private readonly serviceAuthToken: string;
-  private readonly fetchFn: typeof fetch;
-
-  constructor(config: HttpPciVaultStorageConfig) {
-    if (!config.vaultBaseUrl.trim() || !config.serviceAuthToken.trim()) {
-      throw new Error('[PCI_VAULT_CLIENT_CONFIG_REQUIRED] vaultBaseUrl and serviceAuthToken are required.');
-    }
-    this.baseUrl = config.vaultBaseUrl.replace(/\/+$/, '');
-    this.serviceAuthToken = config.serviceAuthToken;
-    this.fetchFn = config.fetchImpl ?? globalThis.fetch;
-  }
-
-  async tokenizeVccInVault(params: {
-    readonly rawCardNumber: string;
-    readonly vccActivationDate: Date;
-    readonly vccExpirationDate: Date;
-    readonly authorizedChargeMoney: Money;
-  }): Promise<VccTokenRecord> {
-    const response = await this.fetchFn(`${this.baseUrl}/api/pci/tokenize`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-pci-service-token': this.serviceAuthToken,
-      },
-      body: JSON.stringify({
-        pan: params.rawCardNumber,
-        vccActivationDateIso: params.vccActivationDate.toISOString(),
-        vccExpirationDateIso: params.vccExpirationDate.toISOString(),
-        authorizedLimitTry: params.authorizedChargeMoney.amount.toFixed(2),
-      }),
-    });
-    if (!response.ok) {
-      throw new Error(`PCI Vault /api/pci/tokenize HTTP ${response.status}`);
-    }
-    const body = (await response.json()) as {
-      token: string;
-      cardBrand?: 'VISA' | 'MASTERCARD';
-      last4Digits: string;
-    };
-    return {
-      vccToken: body.token,
-      cardBrand: body.cardBrand ?? (params.rawCardNumber.trim().startsWith('4') ? 'VISA' : 'MASTERCARD'),
-      last4Digits: body.last4Digits,
-      vccActivationDate: params.vccActivationDate,
-      vccExpirationDate: params.vccExpirationDate,
-      authorizedChargeMoney: params.authorizedChargeMoney,
-    };
-  }
-
-  async detokenizeVccFromVault(vccToken: string): Promise<DetokenizeVccResult> {
-    const response = await this.fetchFn(`${this.baseUrl}/api/pci/detokenize`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-pci-service-token': this.serviceAuthToken,
-      },
-      body: JSON.stringify({ token: vccToken }),
-    });
-    if (!response.ok) {
-      return {
-        allowed: false,
-        reason: `PCI Vault /api/pci/detokenize returned HTTP ${response.status}`,
-      };
-    }
-    const body = (await response.json()) as { pan?: string };
-    if (!body.pan) {
-      return { allowed: false, reason: 'PCI Vault detokenization omitted PAN.' };
-    }
-    return { allowed: true, decryptedPan: body.pan };
-  }
-}
-
-export class OtaVccVaultManager {
-  private readonly masterKek: Buffer;
-  private readonly store: OtaVccStorageStore;
-
-  constructor(config: {
-    readonly store: OtaVccStorageStore;
-    readonly kekSecret?: string | Buffer | undefined;
-  }) {
-    this.masterKek = resolveOtaVaultMasterKek(config.kekSecret);
-    this.store = config.store;
-  }
-
-  encryptAndStore(
-    rawCardNumber: string,
-    activationDate: Date,
-    expirationDate: Date,
-    authorizedMoney: Money,
-  ): VccTokenRecord {
-    const cleanPan = rawCardNumber.replace(/\D/g, '');
-    if (!/^\d{13,19}$/.test(cleanPan)) {
-      throw new Error(`Invalid PAN: Card number must be 13-19 digits, received length ${cleanPan.length}`);
-    }
-    const last4 = cleanPan.slice(-4);
-    const cardBrand = cleanPan.startsWith('4') ? 'VISA' : 'MASTERCARD';
-
-    const aad = `${activationDate.toISOString()}|${expirationDate.toISOString()}`;
-    const aadBuffer = Buffer.from(aad, 'utf8');
-
-    const dek = crypto.randomBytes(32);
-    const iv = crypto.randomBytes(12);
-    const wrappedDekIv = crypto.randomBytes(12);
-
-    let ciphertextHex = '';
-    let authTagHex = '';
-    let wrappedDekHex = '';
-    let wrappedDekTagHex = '';
-
-    try {
-      const cipher = crypto.createCipheriv('aes-256-gcm', dek, iv);
-      cipher.setAAD(aadBuffer);
-      ciphertextHex = cipher.update(cleanPan, 'utf8', 'hex');
-      ciphertextHex += cipher.final('hex');
-      authTagHex = cipher.getAuthTag().toString('hex');
-
-      const wrapCipher = crypto.createCipheriv('aes-256-gcm', this.masterKek, wrappedDekIv);
-      wrappedDekHex = wrapCipher.update(dek).toString('hex');
-      wrappedDekHex += wrapCipher.final().toString('hex');
-      wrappedDekTagHex = wrapCipher.getAuthTag().toString('hex');
-    } finally {
-      dek.fill(0);
-    }
-
-    const vccToken = `tok_vcc_${crypto.randomBytes(8).toString('hex')}_${last4}`;
-    const envelope: VccVaultEnvelope = {
-      ciphertextHex,
-      ivHex: iv.toString('hex'),
-      authTagHex,
-      wrappedDekHex,
-      wrappedDekIvHex: wrappedDekIv.toString('hex'),
-      wrappedDekTagHex,
-      aad,
-    };
-
-    const record: VccTokenRecord = {
-      vccToken,
-      cardBrand,
-      last4Digits: last4,
-      vccActivationDate: activationDate,
-      vccExpirationDate: expirationDate,
-      authorizedChargeMoney: authorizedMoney,
-      encryptedVaultEnvelope: envelope,
-    };
-
-    void this.store.put(record);
-    return record;
-  }
-
-  decryptAndAuthorize(
-    vcc: VccTokenRecord,
-    attemptedChargeDate: Date,
-    chargeAmount: Money,
-  ): DetokenizeVccResult {
-    const windowResult = evaluateVccChargeWindow(vcc, attemptedChargeDate);
-    if (!windowResult.allowed) {
-      return { allowed: false, reason: windowResult.message };
-    }
-    if (chargeAmount.currency !== vcc.authorizedChargeMoney.currency) {
-      return {
-        allowed: false,
-        reason: `Currency mismatch: Attempted charge currency ${chargeAmount.currency} does not match authorized currency ${vcc.authorizedChargeMoney.currency}.`,
-      };
-    }
-    if (chargeAmount.amount.greaterThan(vcc.authorizedChargeMoney.amount)) {
-      return {
-        allowed: false,
-        reason: `Charge amount ${chargeAmount.format()} exceeds authorized amount ${vcc.authorizedChargeMoney.format()}.`,
-      };
-    }
-
-    const envelope = vcc.encryptedVaultEnvelope;
-    if (!envelope) {
-      return { allowed: false, reason: `No encrypted vault envelope found for token ${vcc.vccToken}.` };
-    }
-
-    let unwrappedDek: Buffer | null = null;
-    try {
-      const unwrapCipher = crypto.createDecipheriv(
-        'aes-256-gcm',
-        this.masterKek,
-        Buffer.from(envelope.wrappedDekIvHex, 'hex'),
-      );
-      unwrapCipher.setAuthTag(Buffer.from(envelope.wrappedDekTagHex, 'hex'));
-      unwrappedDek = Buffer.concat([
-        unwrapCipher.update(Buffer.from(envelope.wrappedDekHex, 'hex')),
-        unwrapCipher.final(),
-      ]);
-
-      const decipher = crypto.createDecipheriv(
-        'aes-256-gcm',
-        unwrappedDek,
-        Buffer.from(envelope.ivHex, 'hex'),
-      );
-      decipher.setAAD(Buffer.from(envelope.aad, 'utf8'));
-      decipher.setAuthTag(Buffer.from(envelope.authTagHex, 'hex'));
-      let decryptedPan = decipher.update(envelope.ciphertextHex, 'hex', 'utf8');
-      decryptedPan += decipher.final('utf8');
-
-      return { allowed: true, decryptedPan };
-    } catch (err) {
-      return { allowed: false, reason: `Decryption failed: ${(err as Error).message}` };
-    } finally {
-      if (unwrappedDek) {
-        unwrappedDek.fill(0);
-      }
-    }
-  }
-}
-
-/**
- * Validates Luhn checksum algorithm for 13-19 digit payment cards.
- */
-export function validateLuhnChecksum(pan: string): boolean {
-  const clean = pan.replace(/\D/g, '');
-  if (clean.length < 13 || clean.length > 19) return false;
-  let sum = 0;
-  let shouldDouble = false;
-  for (let i = clean.length - 1; i >= 0; i--) {
-    let digit = parseInt(clean.charAt(i), 10);
-    if (shouldDouble) {
-      digit *= 2;
-      if (digit > 9) digit -= 9;
-    }
-    sum += digit;
-    shouldDouble = !shouldDouble;
-  }
-  return sum % 10 === 0;
-}
-
-/**
- * Encrypts a raw credit card into PCI Vault format (tok_vcc_...) using an injected persistent store.
- */
-export function isolateVccToPciVault(
-  rawCardNumber: string,
-  activationDate: Date,
-  expirationDate: Date,
-  authorizedMoney: Money,
-  store?: OtaVccStorageStore,
-  kekSecret?: string | Buffer,
-): VccTokenRecord {
-  const effectiveStore: OtaVccStorageStore = store ?? {
-    put() {
-      // Stateless envelope emission when caller manages persistence externally
-    },
-    get() {
-      return undefined;
-    },
-  };
-  const manager = new OtaVccVaultManager({ store: effectiveStore, kekSecret });
-  return manager.encryptAndStore(rawCardNumber, activationDate, expirationDate, authorizedMoney);
-}
-
-/**
- * Detokenizes a stored VccTokenRecord after verifying activation window and authorized limit.
- */
-export function detokenizeVccForAuthorizedCharge(
-  vccOrStore: VccTokenRecord | { readonly record: VccTokenRecord },
-  attemptedChargeDate: Date,
-  chargeAmount: Money,
-  kekSecret?: string | Buffer,
-): DetokenizeVccResult {
-  const vcc = 'record' in vccOrStore ? vccOrStore.record : vccOrStore;
-  const manager = new OtaVccVaultManager({
-    store: {
-      put() {},
-      get: () => vcc,
-    },
-    kekSecret,
-  });
-  return manager.decryptAndAuthorize(vcc, attemptedChargeDate, chargeAmount);
-}
-
-/**
- * Enforces PMS-11 VCC charging rules across the activation window:
- * - Cannot charge before vcc_activation_date
- * - Cannot charge after vcc_expiration_date
- */
-export function evaluateVccChargeWindow(
-  vcc: VccTokenRecord,
-  attemptedChargeDate: Date,
-): VccChargeEvaluationResult {
-  const chargeTime = attemptedChargeDate.getTime();
-  const activationTime = vcc.vccActivationDate.getTime();
-  const expirationTime = vcc.vccExpirationDate.getTime();
-
-  if (chargeTime < activationTime) {
-    return {
-      allowed: false,
-      status: 'VCC_PRE_ACTIVATION_BLOCKED',
-      vccToken: vcc.vccToken,
-      earliestActivationDate: vcc.vccActivationDate,
-      expirationDate: vcc.vccExpirationDate,
-      message: `Charge blocked: Attempted charge date ${attemptedChargeDate.toISOString().slice(0, 10)} is prior to VCC activation date ${vcc.vccActivationDate.toISOString().slice(0, 10)}. PMS-11 mandates deferral until activation window opens.`,
-    };
-  }
-
-  if (chargeTime > expirationTime) {
-    return {
-      allowed: false,
-      status: 'VCC_EXPIRED_BLOCKED',
-      vccToken: vcc.vccToken,
-      earliestActivationDate: vcc.vccActivationDate,
-      expirationDate: vcc.vccExpirationDate,
-      message: `Charge blocked: VCC card expired on ${vcc.vccExpirationDate.toISOString().slice(0, 10)}.`,
-    };
-  }
-
-  return {
-    allowed: true,
-    status: 'VCC_CHARGEABLE',
-    vccToken: vcc.vccToken,
-    earliestActivationDate: vcc.vccActivationDate,
-    expirationDate: vcc.vccExpirationDate,
-    message: `VCC card is active and chargeable for authorized amount ${vcc.authorizedChargeMoney.format()}.`,
-  };
-}
+// Note (D3): OTA virtual credit card numbers are discarded on ingest; no card data is tokenized, encrypted, logged or stored.
 
 // =============================================================================
 // 4. In-Flight Reservation Hold Queue during Cutover Night (00:00–02:00)
@@ -726,7 +334,7 @@ export class PgOtaWebhookIdempotencyRepository implements OtaWebhookIdempotencyS
       channelReservationId: payload.channelReservationId,
       status: built.status,
       totalGrossTry: built.totalGrossMoney.amount.toFixed(2),
-      vccToken: built.vccRecord?.vccToken ?? null,
+      virtualCardSuppliedByChannel: built.virtualCardSuppliedByChannel,
     };
 
     return this.driver.withTenantTransaction(this.tenantUuid, async (client) => {
@@ -774,8 +382,6 @@ export function processInboundOtaReservationWebhook(
   queueManager?: InFlightHoldQueueManager,
   propertyUtcOffsetHours = 3,
   options?: {
-    readonly vccStore?: OtaVccStorageStore | undefined;
-    readonly kekSecret?: string | Buffer | undefined;
     readonly priorResult?: ProcessedReservationResult | undefined;
   },
 ): ProcessedReservationResult {
@@ -795,18 +401,10 @@ export function processInboundOtaReservationWebhook(
     return mapCompletedMonthChildTier(months);
   });
 
-  // 2. Tokenize Virtual Credit Card if present
-  let vccRecord: VccTokenRecord | undefined;
-  if (payload.rawCardNumber && payload.vccActivationDate && payload.vccExpirationDate) {
-    vccRecord = isolateVccToPciVault(
-      payload.rawCardNumber,
-      payload.vccActivationDate,
-      payload.vccExpirationDate,
-      payload.totalGrossMoney,
-      options?.vccStore,
-      options?.kekSecret,
-    );
-  }
+  // 2. D3: Discard any OTA virtual card fields (rawCardNumber, rawCvv, expiry) — never log, persist, or forward.
+  const virtualCardSuppliedByChannel = Boolean(
+    typeof payload.rawCardNumber === 'string' && payload.rawCardNumber.trim().length > 0,
+  );
 
   // 3. Cutover Night (00:00–02:00) Hold Queue Buffering
   const inCutover = isCutoverNightWindow(payload.webhookReceivedAt, propertyUtcOffsetHours);
@@ -820,7 +418,7 @@ export function processInboundOtaReservationWebhook(
       action: payload.action,
       status: 'BUFFERED_CUTOVER_NIGHT',
       mappedChildren,
-      vccRecord,
+      virtualCardSuppliedByChannel,
       totalGrossMoney: payload.totalGrossMoney,
       receivedAt: payload.webhookReceivedAt,
       scheduledDrainAt: drainDate,
@@ -841,7 +439,7 @@ export function processInboundOtaReservationWebhook(
     action: payload.action,
     status: 'PROCESSED_IMMEDIATELY',
     mappedChildren,
-    vccRecord,
+    virtualCardSuppliedByChannel,
     totalGrossMoney: payload.totalGrossMoney,
     receivedAt: payload.webhookReceivedAt,
     isDuplicateReplay: false,
@@ -854,15 +452,11 @@ export async function processInboundOtaReservationWebhookAsync(
   idempotencyStore: OtaWebhookIdempotencyStore,
   queueManager?: InFlightHoldQueueManager,
   propertyUtcOffsetHours = 3,
-  options?: {
-    readonly vccStore?: OtaVccStorageStore | undefined;
-    readonly kekSecret?: string | Buffer | undefined;
-  },
 ): Promise<ProcessedReservationResult> {
   const version = payload.versionNumber ?? 1;
   const idempotencyKey = `${payload.channelCode}_${payload.channelReservationId}_${version}`;
   const { result } = await idempotencyStore.claimOrGetReplay(idempotencyKey, payload, () =>
-    processInboundOtaReservationWebhook(payload, queueManager, propertyUtcOffsetHours, options),
+    processInboundOtaReservationWebhook(payload, queueManager, propertyUtcOffsetHours),
   );
   return result;
 }

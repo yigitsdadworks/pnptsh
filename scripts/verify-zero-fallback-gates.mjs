@@ -468,10 +468,10 @@ const minCountGates = [
   },
   {
     id: 'P2.W2',
-    desc: 'SuperApp wires PCI Vault /api/pci/authorize-and-charge',
-    pattern: String.raw`/api/pci/authorize-and-charge`,
+    desc: 'SuperApp fails closed on online card payments (D3: no card data stored)',
+    pattern: String.raw`ONLINE_CARD_PAYMENT_PROVIDER_NOT_CONFIGURED`,
     roots: [path.join(REPO_ROOT, 'apps/guest-owner-superapp/src')],
-    min: 1,
+    min: 2,
   },
   {
     id: 'P2.W3',
@@ -497,10 +497,10 @@ const minCountGates = [
   },
   {
     id: 'P3.S2',
-    desc: 'PCI Vault enforces isPciServiceTokenAuthorized across all routes (>= 4, /api/pci/detokenize disabled)',
-    pattern: String.raw`isPciServiceTokenAuthorized`,
-    roots: [path.join(REPO_ROOT, 'apps/pci-tokenization-vault/src')],
-    min: 4,
+    desc: 'SuperApp payment webhook fails closed when PANOPTESH_PAYMENT_WEBHOOK_SECRET is unset (N13)',
+    pattern: String.raw`PAYMENT_WEBHOOK_SECRET_NOT_CONFIGURED`,
+    roots: [path.join(REPO_ROOT, 'apps/guest-owner-superapp/src')],
+    min: 1,
   },
   {
     id: 'R7.OLTP3',

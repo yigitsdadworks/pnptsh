@@ -180,19 +180,13 @@ function normalizeTenantUuid(tenantId: string): string {
 }
 
 function deriveAes256Key(kekOverride?: string): Buffer {
-  const configuredKek = kekOverride || process.env['PANOPTES_PCI_VAULT_KEK'];
-  if (configuredKek && configuredKek.trim().length > 0) {
+  const configuredKek = (kekOverride ?? process.env['PANOPTES_PCI_VAULT_KEK'] ?? '').trim();
+  if (configuredKek.length > 0) {
     return crypto.createHash('sha256').update(configuredKek, 'utf8').digest();
   }
-  if (process.env['NODE_ENV'] === 'production') {
-    throw new Error(
-      'PANOPTES_PCI_VAULT_KEK_REQUIRED: PANOPTES_PCI_VAULT_KEK must be configured when NODE_ENV=production.',
-    );
-  }
-  // Dev/test-only fallback explicitly gated on NODE_ENV !== 'production'
-  const devFallback =
-    process.env['PANOPTESH_SESSION_HMAC_SECRET'] || 'panoptesh-dev-local-kek-do-not-use-in-prod';
-  return crypto.createHash('sha256').update(devFallback, 'utf8').digest();
+  throw new Error(
+    'PANOPTES_PCI_VAULT_KEK_REQUIRED: PANOPTES_PCI_VAULT_KEK must be configured to encrypt or decrypt integration credentials.',
+  );
 }
 
 export function encryptIntegrationSecret(plaintext: string, kekOverride?: string): string {

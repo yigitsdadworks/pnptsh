@@ -26,7 +26,6 @@ export const TEST_SESSION_HMAC_SECRET =
   'panoptesh-vitest-session-hmac-secret-2026-high-entropy-9f4a';
 export const TEST_BRIDGE_HMAC_SECRET =
   'panoptesh-vitest-bridge-hmac-secret-2026-high-entropy-7c2b';
-export const TEST_PCI_SERVICE_TOKEN = 'panoptesh-vitest-pci-service-token-2026-9a3d';
 export const TEST_HARDWARE_SERVICE_TOKEN = 'panoptesh-vitest-hw-service-token-2026-4e1c';
 export const TEST_PCI_VAULT_KEK = 'panoptesh-vitest-pci-vault-aes256-kek-material-32b';
 export const TEST_KALE_ENCODER_AES_HEX = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
@@ -379,12 +378,10 @@ export function seedTestStaffDirectory(resetFirst: boolean = false): readonly St
 export function ensureTestAuthEnvironment(): {
   sessionHmacSecret: string;
   bridgeHmacSecret: string;
-  pciServiceToken: string;
   hardwareServiceToken: string;
 } {
   process.env['PANOPTESH_SESSION_HMAC_SECRET'] ??= TEST_SESSION_HMAC_SECRET;
   process.env['PANOPTESH_BRIDGE_HMAC_SECRET'] ??= TEST_BRIDGE_HMAC_SECRET;
-  process.env['PANOPTESH_PCI_SERVICE_TOKEN'] ??= TEST_PCI_SERVICE_TOKEN;
   process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN'] ??= TEST_HARDWARE_SERVICE_TOKEN;
   process.env['PANOPTES_PCI_VAULT_KEK'] ??= TEST_PCI_VAULT_KEK;
   process.env['PANOPTESH_KALE_ENCODER_AES_HEX'] ??= TEST_KALE_ENCODER_AES_HEX;
@@ -393,7 +390,6 @@ export function ensureTestAuthEnvironment(): {
   return {
     sessionHmacSecret: process.env['PANOPTESH_SESSION_HMAC_SECRET'],
     bridgeHmacSecret: process.env['PANOPTESH_BRIDGE_HMAC_SECRET'],
-    pciServiceToken: process.env['PANOPTESH_PCI_SERVICE_TOKEN'],
     hardwareServiceToken: process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN'],
   };
 }

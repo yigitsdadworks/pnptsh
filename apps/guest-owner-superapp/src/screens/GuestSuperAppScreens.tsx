@@ -322,12 +322,7 @@ export interface GuestAndOwnerSuperAppScreenProps {
     readonly quorumRequirement: string;
     readonly resolutionStatus: string;
   }[];
-  readonly savedCardTokens?: readonly {
-    readonly tokenRef: string;
-    readonly label: string;
-  }[];
   readonly selectedContractId?: string | undefined;
-  readonly pciVaultPublicUrl?: string | undefined;
   readonly inRoomMenuItems?: readonly {
     readonly pluId: string;
     readonly pluCode: string;
@@ -366,9 +361,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
   rciExchangeStatus = 'No Active Exchange',
   rentalPayout = DEFAULT_RENTAL_PAYOUT,
   agendaItems = [],
-  savedCardTokens = [],
   selectedContractId,
-  pciVaultPublicUrl,
   inRoomMenuItems = [],
   defaultBookingDate,
   liveState,
@@ -703,7 +696,6 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
     <div
       class="superapp-container"
       data-testid="guest-owner-superapp-root"
-      {...(pciVaultPublicUrl ? { 'data-pci-vault-public-url': pciVaultPublicUrl } : {})}
     >
       <div class="superapp-screen-shell" data-testid="guest-owner-superapp-screen">
         {/* 1. Hero + 4-KPI Bento strictly on My Stay (/); compact 64px contextual header on secondary views */}
@@ -1313,8 +1305,8 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
               </div>
 
               <div class="checkout-footer">
-                <span class="checkout-note">
-                  Encrypted 3D-Secure card token on file · Zero front desk queues · Automatic Kale Kilit BLE release
+                <span class="checkout-note" data-testid="express-checkout-online-card-notice">
+                  Online card payment is not available yet. Please pay at the front desk or by bank transfer.
                 </span>
                 <div class="checkout-token-row" style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;margin:0.5rem 0;">
                   <select
@@ -1322,59 +1314,8 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     data-testid="express-checkout-payment-method"
                     style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;"
                   >
-                    <option value="3DS_CREDIT_CARD">3D-Secure Credit Card</option>
-                    <option value="SAVED_VCC_TOKEN">Saved Card on File</option>
-                    <option value="APPLE_GOOGLE_PAY">Apple Pay / Google Pay</option>
                     <option value="EFT_IBAN_REF">Bank Transfer / IBAN</option>
                   </select>
-                  <select
-                    id="express-checkout-saved-token"
-                    name="savedCardToken"
-                    data-testid="express-checkout-saved-token"
-                    style="padding:0.45rem 0.65rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);min-width:190px;"
-                  >
-                    {savedCardTokens.length === 0 ? (
-                      <option value="">No Saved Card Token on File</option>
-                    ) : (
-                      savedCardTokens.map((tok) => (
-                        <option key={tok.tokenRef} value={tok.tokenRef}>
-                          {tok.label}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                  <input
-                    id="express-checkout-card-pan"
-                    name="cardPan"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="cc-number"
-                    data-testid="express-checkout-card-pan"
-                    value=""
-                    placeholder="Card Number (PCI Vault Tokenized)"
-                    style="flex:1.4;min-width:190px;padding:0.45rem 0.65rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
-                  />
-                  <input
-                    id="express-checkout-card-expiry"
-                    name="cardExpiry"
-                    type="text"
-                    autoComplete="cc-exp"
-                    data-testid="express-checkout-card-expiry"
-                    value=""
-                    placeholder="MM/YY"
-                    style="width:76px;padding:0.45rem 0.55rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
-                  />
-                  <input
-                    id="express-checkout-card-cvv"
-                    name="cardCvv"
-                    type="password"
-                    inputMode="numeric"
-                    autoComplete="cc-csc"
-                    data-testid="express-checkout-card-cvv"
-                    value=""
-                    placeholder="CVV"
-                    style="width:68px;padding:0.45rem 0.55rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
-                  />
                   <input
                     id="express-checkout-iban-ref"
                     name="ibanReference"
@@ -1410,7 +1351,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     data-reservation-id={effectiveReservationId}
                     data-guest-name={effectiveGuestName}
                     data-room-number={effectiveRoom}
-                    data-payment-method="SAVED_VCC_TOKEN"
+                    data-payment-method="EFT_IBAN_REF"
                     data-total={effectiveFolioBalanceTry}
                     class="btn btn-express-checkout"
                     onClick={onExpressCheckout}
@@ -1602,65 +1543,15 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                       data-testid="owner-pay-aidat-method"
                       style="padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;"
                     >
-                      <option value="CARD_3DS">3D-Secure Card (PCI Vault)</option>
-                      <option value="SAVED_VCC_TOKEN">Saved Card on File</option>
                       <option value="EFT_IBAN">Bank Transfer / EFT IBAN</option>
                     </select>
-                    <select
-                      id="owner-pay-aidat-saved-token"
-                      name="savedCardToken"
-                      data-testid="owner-pay-aidat-saved-token"
-                      style="padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);min-width:165px;"
-                    >
-                      {savedCardTokens.length === 0 ? (
-                        <option value="">Saved Card (None)</option>
-                      ) : (
-                        savedCardTokens.map((tok) => (
-                          <option key={`aidat-${tok.tokenRef}`} value={tok.tokenRef}>
-                            {tok.label}
-                          </option>
-                        ))
-                      )}
-                    </select>
-                    <input
-                      id="owner-pay-aidat-card-pan"
-                      name="cardPan"
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="cc-number"
-                      data-testid="owner-pay-aidat-card-pan"
-                      value=""
-                      placeholder="Card Number (PCI Vault Tokenized)"
-                      style="flex:1.2;min-width:170px;padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
-                    />
-                    <input
-                      id="owner-pay-aidat-card-expiry"
-                      name="cardExpiry"
-                      type="text"
-                      autoComplete="cc-exp"
-                      data-testid="owner-pay-aidat-card-expiry"
-                      value=""
-                      placeholder="MM/YY"
-                      style="width:74px;padding:0.45rem 0.55rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
-                    />
-                    <input
-                      id="owner-pay-aidat-card-cvv"
-                      name="cardCvv"
-                      type="password"
-                      inputMode="numeric"
-                      autoComplete="cc-csc"
-                      data-testid="owner-pay-aidat-card-cvv"
-                      value=""
-                      placeholder="CVV"
-                      style="width:66px;padding:0.45rem 0.55rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
-                    />
                     <input
                       id="owner-pay-aidat-ref"
                       name="paymentRef"
                       type="text"
                       data-testid="owner-pay-aidat-ref"
                       value=""
-                      placeholder="EFT / IBAN Reference (or Vault Token)"
+                      placeholder="EFT / IBAN Reference"
                       style="flex:1;min-width:150px;padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
                     />
                     <button
@@ -1674,6 +1565,12 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                       Pay Aidat Direct (FIFO)
                     </button>
                   </form>
+                  <div
+                    data-testid="aidat-online-card-notice"
+                    style="font-size:0.8rem;color:var(--text-secondary);margin-bottom:0.35rem;"
+                  >
+                    Online card payment is not available yet. Please pay at the front desk or by bank transfer.
+                  </div>
                   <div
                     data-testid="aidat-payment-status"
                     style="font-size:0.8rem;color:var(--text-secondary);margin-bottom:0.5rem;"
