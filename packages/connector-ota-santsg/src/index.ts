@@ -78,7 +78,6 @@ export interface InboundOtaReservationWebhookPayload {
   readonly childGuests: readonly InboundChildGuest[];
   readonly totalGrossMoney: Money;
   readonly rawCardNumber?: string | undefined;
-  readonly rawCvv?: string | undefined;
   readonly vccActivationDate?: Date | undefined;
   readonly vccExpirationDate?: Date | undefined;
   readonly webhookReceivedAt: Date;
@@ -401,7 +400,7 @@ export function processInboundOtaReservationWebhook(
     return mapCompletedMonthChildTier(months);
   });
 
-  // 2. D3: Discard any OTA virtual card fields (rawCardNumber, rawCvv, expiry) — never log, persist, or forward.
+  // 2. D3: Discard any OTA virtual card fields (rawCardNumber, card security code, expiry) — never log, persist, or forward.
   const virtualCardSuppliedByChannel = Boolean(
     typeof payload.rawCardNumber === 'string' && payload.rawCardNumber.trim().length > 0,
   );

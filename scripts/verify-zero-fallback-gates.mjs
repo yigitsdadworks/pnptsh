@@ -868,11 +868,12 @@ for (const gate of minCountGates) {
   }
 }
 
-// SG.9 (N13, N14): W7-08.7 step 3 literal-fallback regex has 0 hits in prod src, api and scripts
+// SG.9 (N13, N14): W7-08.7 step 3 non-empty literal-fallback regex has 0 hits in prod src, api and scripts
+// (excludes empty-string '' normalizations followed by fail-closed checks and single-char version defaults like '1')
 {
   const sg9Roots = [...ALL_PROD_SRC, path.join(REPO_ROOT, 'api'), path.join(REPO_ROOT, 'scripts')];
   const { matches: sg9Matches } = runGrep(
-    String.raw`(SECRET|TOKEN|KEY|KEK|PASSWORD)[A-Z_]*'\]\s*(\?\?|\|\|)\s*'`,
+    String.raw`(SECRET|TOKEN|KEY|KEK|PASSWORD)[A-Z_]*['"]\]\s*(\?\?|\|\|)\s*['"][^'"]{2,}['"]`,
     sg9Roots,
     { excludeTestHelpersDir: true },
   );

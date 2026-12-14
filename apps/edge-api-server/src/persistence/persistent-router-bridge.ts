@@ -1144,11 +1144,9 @@ export class DurableHospitalitySagaOrchestrator {
     const steps: SagaStepExecution[] = [];
     const compensations: SagaCompensationAction[] = [];
 
-    // Deterministic ETTN (UUID v4 format based on tenant + voucherId)
-    const ettnHash = createHash('sha256')
-      .update(`ETTN:${input.tenantId}:${input.voucherId}`)
-      .digest('hex');
-    const ettn = `${ettnHash.slice(0, 8)}-${ettnHash.slice(8, 12)}-4${ettnHash.slice(13, 16)}-a${ettnHash.slice(17, 20)}-${ettnHash.slice(20, 32)}`;
+    // D7 (Logo Sole-Issuer): Panoptesh NEVER fabricates GİB ETTN UUIDs or GİB invoice numbers.
+    // Official gib_ettn_uuid and gib_invoice_number remain NULL until Logo e-Fatura/e-Arşiv issues them.
+    const ettn = '';
 
     // 32-char hex UID doc number & 10-char specode
     const docNumber = normalizePanopteshDocNumber(input.voucherId);
@@ -1159,14 +1157,13 @@ export class DurableHospitalitySagaOrchestrator {
       tenantId: input.tenantId,
       sagaType: 'GIB_LOGO_ETTN_SAGA',
       status: 'INITIALIZED',
-      currentStep: 'STEP_1_LOCK_DETERMINISTIC_ETTN',
+      currentStep: 'STEP_1_PREPARE_LOGO_SOLE_ISSUER_VOUCHER',
       stepsExecuted: steps,
       compensationActions: compensations,
       sagaInput: {
         voucherId: input.voucherId,
         voucherType: input.voucherType,
         sellerVkn: input.sellerVkn,
-        ettn,
         docNumber,
         auxilCode,
       },
@@ -1177,69 +1174,32 @@ export class DurableHospitalitySagaOrchestrator {
     };
     this.store.saveSagaRecord(input.tenantId, sagaRecord);
 
-    // Step 1: Lock Deterministic ETTN BEFORE External Dispatch
+    // Step 1: Prepare Logo Sole-Issuer Voucher Reference (D7)
     sagaRecord.status = 'IN_FLIGHT';
-    sagaRecord.currentStep = 'STEP_1_LOCK_DETERMINISTIC_ETTN';
+    sagaRecord.currentStep = 'STEP_1_PREPARE_LOGO_SOLE_ISSUER_VOUCHER';
     steps.push({
-      stepName: 'STEP_1_LOCK_DETERMINISTIC_ETTN',
+      stepName: 'STEP_1_PREPARE_LOGO_SOLE_ISSUER_VOUCHER',
       timestamp: new Date().toISOString(),
       status: 'SUCCESS',
       payload: {
         voucherId: input.voucherId,
-        ettn,
         docNumber,
         auxilCode,
-        lockedOnVoucher: true,
+        soleIssuer: 'LOGO_SALES_INVOICE',
       },
     });
     this.store.saveSagaRecord(input.tenantId, sagaRecord);
 
-    // Step 2: Submit UBL-TR 1.2 to GİB Special Integrator
-    sagaRecord.currentStep = 'STEP_2_SUBMIT_GIB_SPECIAL_INTEGRATOR';
-    const gibUrl = process.env['PANOPTESH_GIB_INTEGRATOR_URL']?.trim();
-    let envelopeId = `ENV-${randomUUID().slice(0, 12).toUpperCase()}`;
-    let gibStatusCode = 'PENDING_OUTBOX_DISPATCH';
-    if (gibUrl) {
-      const gibRes = await fetch(gibUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ettn, voucherId: input.voucherId, totalAmountTry: input.totalAmount.amount.toFixed(2) }),
-      });
-      if (!gibRes.ok) {
-        throw new Error(`GİB Special Integrator HTTP ${gibRes.status} for ETTN ${ettn}`);
-      }
-      const gibBody = (await gibRes.json()) as { envelopeId?: string; statusCode?: string };
-      if (gibBody.envelopeId) envelopeId = gibBody.envelopeId;
-      gibStatusCode = gibBody.statusCode ?? 'HTTP_ACCEPTED';
-    } else if (process.env['VITEST'] !== 'true') {
-      throw new Error(
-        'SAGA_GIB_INTEGRATOR_NOT_CONFIGURED: PANOPTESH_GIB_INTEGRATOR_URL is required for live GİB UBL-TR dispatch.',
-      );
-    }
+    // Step 2: D7 Logo Sole-Issuer Guard — no direct GİB UBL-TR dispatch or outbox row
+    sagaRecord.currentStep = 'STEP_2_STAGE_LOGO_SOLE_ISSUER';
     steps.push({
-      stepName: 'STEP_2_SUBMIT_GIB_SPECIAL_INTEGRATOR',
+      stepName: 'STEP_2_STAGE_LOGO_SOLE_ISSUER',
       timestamp: new Date().toISOString(),
       status: 'SUCCESS',
       payload: {
-        ettn,
-        envelopeId,
-        gibStatusCode,
-        gibMessage: gibUrl ? 'Envelope delivered to GİB gateway' : 'Staged in transactional outbox (test mode)',
-      },
-    });
-
-    this.store.enqueueOutboxItem(input.tenantId, {
-      targetSystem: 'GIB_UBL_TR',
-      aggregateType: 'E_INVOICE_VOUCHER',
-      aggregateId: input.voucherId,
-      eventType: gibUrl ? 'GIB_UBL_TR_DISPATCH_ACKNOWLEDGED' : 'GIB_UBL_TR_PENDING_DISPATCH',
-      status: gibUrl ? 'ACKNOWLEDGED' : 'PENDING',
-      idempotencyKey: `idem_gib_${ettn}`,
-      payload: {
-        voucherId: input.voucherId,
-        ettn,
-        envelopeId,
-        totalAmount: input.totalAmount.format(),
+        docNumber,
+        targetSystem: 'LOGO_SALES_INVOICE',
+        gibIssuanceDelegatedToLogo: true,
       },
     });
     this.store.saveSagaRecord(input.tenantId, sagaRecord);
@@ -1250,9 +1210,9 @@ export class DurableHospitalitySagaOrchestrator {
       (input.companyLockedUntilDate !== undefined &&
         input.date.getTime() <= input.companyLockedUntilDate.getTime());
 
-    // Helper to durably persist e_document_invoice + integration_transactional_outbox in PostgreSQL
+    // Helper to durably persist e_document_invoice + LOGO_SALES_INVOICE outbox in PostgreSQL (D7)
     const persistGibLogoSagaToPg = async (
-      logoSyncStatus: string,
+      _logoSyncStatus: string,
       logoLogicalRef: number | null,
       logoOutboxIdemKey: string,
       logoOutboxStatus: string,
@@ -1265,7 +1225,7 @@ export class DurableHospitalitySagaOrchestrator {
         : toDeterministicUuid('tenant', input.tenantId);
       const businessDate = input.date.toISOString().slice(0, 10);
       const docType = input.voucherType.slice(0, 24);
-      const invNo = docNumber.slice(0, 16);
+      const invoiceId = randomUUID();
 
       await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
         const vknRes = await client.query<{ vkn_id: string }>(
@@ -1291,25 +1251,18 @@ export class DurableHospitalitySagaOrchestrator {
                gib_invoice_number, fiscal_document_ts, business_date, already_sent_to_gib,
                refund_workflow_state, panoptesh_ext_ref_uid, logo_sync_status, logo_logical_ref
              ) VALUES (
-               $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5,
-               $6, $7::timestamptz, $8::date, $9,
-               'ACTIVE', $10::uuid, $11, $12
-             )
-             ON CONFLICT (tenant_id, gib_ettn_uuid) DO UPDATE SET
-               logo_sync_status = EXCLUDED.logo_sync_status,
-               logo_logical_ref = COALESCE(EXCLUDED.logo_logical_ref, public.e_document_invoice.logo_logical_ref)`,
+               $1::uuid, $2::uuid, $3::uuid, NULL, $4,
+               NULL, $5::timestamptz, $6::date, false,
+               'NONE', $7::uuid, 'QUEUED', $8
+             )`,
             [
-              randomUUID(),
+              invoiceId,
               tenantUuid,
               sellerVknId,
-              ettn,
               docType,
-              invNo,
               input.date.toISOString(),
               businessDate,
-              Boolean(gibUrl),
               randomUUID(),
-              logoSyncStatus.slice(0, 24),
               logoLogicalRef,
             ],
           );
@@ -1319,32 +1272,7 @@ export class DurableHospitalitySagaOrchestrator {
           `INSERT INTO public.integration_transactional_outbox (
              outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key, payload_jsonb, delivery_status
            ) VALUES (
-             $1::uuid, $2::uuid, $3::uuid, 'GIB_UBL_TR', $4, $5::jsonb, $6
-           )
-           ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET
-             delivery_status = EXCLUDED.delivery_status,
-             payload_jsonb = EXCLUDED.payload_jsonb`,
-          [
-            randomUUID(),
-            tenantUuid,
-            sellerVknId,
-            `idem_gib_${ettn}`.slice(0, 128),
-            JSON.stringify({
-              sagaId,
-              voucherId: input.voucherId,
-              ettn,
-              envelopeId,
-              totalAmountTry: input.totalAmount.amount.toFixed(2),
-            }),
-            gibUrl ? 'ACKNOWLEDGED' : 'PENDING',
-          ],
-        );
-
-        await client.query(
-          `INSERT INTO public.integration_transactional_outbox (
-             outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key, payload_jsonb, delivery_status
-           ) VALUES (
-             $1::uuid, $2::uuid, $3::uuid, 'LOGO_REST', $4, $5::jsonb, $6
+             $1::uuid, $2::uuid, $3::uuid, 'LOGO_SALES_INVOICE', $4, $5::jsonb, $6
            )
            ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET
              delivery_status = EXCLUDED.delivery_status,
@@ -1354,7 +1282,7 @@ export class DurableHospitalitySagaOrchestrator {
             tenantUuid,
             sellerVknId,
             logoOutboxIdemKey.slice(0, 128),
-            JSON.stringify(logoOutboxPayload),
+            JSON.stringify({ ...logoOutboxPayload, invoiceId }),
             logoOutboxStatus.slice(0, 24),
           ],
         );

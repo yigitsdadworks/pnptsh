@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   CoreFolioAndNightAuditRepository,
   PostgresPoolSqlDriver,
@@ -154,7 +154,29 @@ describe('Wave-7 Sprint 03 — Live PostgreSQL Tax Base (D1) & Fail-Closed Rate 
   const folioRepo = new CoreFolioAndNightAuditRepository(driver);
   const lifecycleRepo = new ReservationLifecycleRepository(driver);
 
+  const savedBlindKey = process.env['PANOPTES_PII_BLIND_INDEX_KEY'];
+  const savedKvkkKek = process.env['PANOPTESH_KVKK_MASTER_KEK_HEX'];
+
+  beforeAll(() => {
+    if (!process.env['PANOPTES_PII_BLIND_INDEX_KEY']) {
+      process.env['PANOPTES_PII_BLIND_INDEX_KEY'] = 'wave7-sprint03-test-blind-key-0000000000000000';
+    }
+    if (!process.env['PANOPTESH_KVKK_MASTER_KEK_HEX']) {
+      process.env['PANOPTESH_KVKK_MASTER_KEK_HEX'] = '0123456789abcdef'.repeat(4);
+    }
+  });
+
   afterAll(async () => {
+    if (savedBlindKey === undefined) {
+      delete process.env['PANOPTES_PII_BLIND_INDEX_KEY'];
+    } else {
+      process.env['PANOPTES_PII_BLIND_INDEX_KEY'] = savedBlindKey;
+    }
+    if (savedKvkkKek === undefined) {
+      delete process.env['PANOPTESH_KVKK_MASTER_KEK_HEX'];
+    } else {
+      process.env['PANOPTESH_KVKK_MASTER_KEK_HEX'] = savedKvkkKek;
+    }
     await driver.close();
   });
 
@@ -275,6 +297,7 @@ describe('Wave-7 Sprint 03 — Live PostgreSQL Tax Base (D1) & Fail-Closed Rate 
     await lifecycleRepo.transitionReservationStatus(tenantId, reservationId, 'CHECKED_IN', {
       actorUserId: staffUserId,
       earlyCheckInFeeTry: 12100,
+      tcknOrPassport: '10000000146',
     });
 
     const rows = await driver.withTenantTransaction(tenantId, async (client) => {

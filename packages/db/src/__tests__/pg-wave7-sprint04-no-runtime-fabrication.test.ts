@@ -152,6 +152,18 @@ describe('Wave-7 Sprint 04 — No Runtime Fabrication, Tenant Provisioning & Sim
           logoServiceCode: 'SRV-ROOM-01',
         },
       ],
+      tenderGlAccounts: [
+        {
+          tenderCode: 'CASH',
+          tenderKind: 'CASH',
+          logoGlAccountCode: '100.01.001',
+        },
+        {
+          tenderCode: 'CREDIT_CARD',
+          tenderKind: 'CARD',
+          logoGlAccountCode: '108.01.001',
+        },
+      ],
     };
     fs.writeFileSync(tmpJsonPath, JSON.stringify(payload, null, 2), 'utf8');
 

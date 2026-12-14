@@ -2617,7 +2617,7 @@ export class DynamicDomainTableRepository {
         pushIfMissing('before_state_jsonb', '{}');
         pushIfMissing('proposed_after_jsonb', '{}');
       } else if (def.fkPreset === 'SHIFT_TERMINAL') {
-        const thumbprint = crypto.createHash('sha256').update(`${tenantUuid}:${Date.now()}:${Math.random()}`).digest('hex');
+        const thumbprint = crypto.createHash('sha256').update(`${tenantUuid}:${Date.now()}:${crypto.randomBytes(16).toString('hex')}`).digest('hex');
         pushIfMissing('mtls_cert_thumbprint', thumbprint);
       } else if (def.fkPreset === 'ADMIN_POLICY') {
         const staffId = await ensureDefaultStaffUser(client, tenantUuid);

@@ -8,10 +8,10 @@ import { chromium, type Browser } from '@playwright/test';
 import {
   CoreStaffIamRepository,
   PostgresPoolSqlDriver,
-  ensureSisterAppBaselineTx,
   insertBalancedFolioDoubleEntryTx,
   toDeterministicUuid,
 } from '@panoptesh/db';
+import { seedSisterAppBaselineFixtureTx } from '@panoptesh/db/testing';
 import { selectTargetServer } from '../api/index.mjs';
 import {
   createPanopteshPortalServer,
@@ -136,7 +136,7 @@ describe('Wave-6 Sprint 08 — Live Playwright Chromium Full Shift Smoke Certifi
 
     // Seed real PostgreSQL 17.11 fixtures under dedicated tenantUuid
     await driver.withTenantTransaction(tenantUuid, async (client) => {
-      const baseline = await ensureSisterAppBaselineTx(client, tenantUuid, businessDate);
+      const baseline = await seedSisterAppBaselineFixtureTx(client, tenantUuid, businessDate);
       await client.query(
         `UPDATE public.resort_tenant_campus
             SET current_business_date = $2::date,
