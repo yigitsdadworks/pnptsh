@@ -222,35 +222,16 @@ describe('Wave-5 Sprint 01 — EFT Aidat 202 UX, Multi-Deed Owner Portal, PG Rat
       );
     });
 
-    // Seed Owner B credential with profile_id IS NULL (to verify W5-1.2 SSR fallback)
-    await driver.query(
-      `CREATE SCHEMA IF NOT EXISTS panoptesh_iam`,
-    );
-    await driver.query(
-      `CREATE TABLE IF NOT EXISTS panoptesh_iam.owner_credential (
-        owner_id TEXT PRIMARY KEY,
-        tenant_id TEXT NOT NULL,
-        profile_id UUID,
-        full_name TEXT NOT NULL,
-        email TEXT,
-        tckn TEXT,
-        phone_e164 TEXT NOT NULL,
-        password_hash_scrypt TEXT NOT NULL,
-        must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
-        temp_password_expires_at TIMESTAMPTZ,
-        last_reset_requested_at TIMESTAMPTZ,
-        failed_attempts INTEGER NOT NULL DEFAULT 0,
-        locked_until TIMESTAMPTZ,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )`,
-    );
-    await driver.query(
-      `INSERT INTO panoptesh_iam.owner_credential (
-         owner_id, tenant_id, profile_id, full_name, email, tckn, phone_e164, password_hash_scrypt
-       ) VALUES ($1, $2, NULL, 'NullProf OwnerB', $3, NULL, $4, 'scrypt$test$hash')
-       ON CONFLICT (owner_id) DO UPDATE SET profile_id = NULL, email = EXCLUDED.email, phone_e164 = EXCLUDED.phone_e164`,
-      [ownerBOwnerId, tenantSlug, ownerBEmail, ownerBPhone],
-    );
+    // Seed Owner B credential via schema-migrated panoptesh_iam.owner_credential (RLS + UUID tenant_id, no plaintext tckn)
+    await driver.withTenantTransaction(tenantUuid, async (client) => {
+      await client.query(
+        `INSERT INTO panoptesh_iam.owner_credential (
+           owner_id, tenant_id, profile_id, full_name, email, identity_doc_blind_index, phone_e164, password_hash_scrypt
+         ) VALUES ($1, $2::uuid, $3::uuid, 'NullProf OwnerB', $4, NULL, $5, 'scrypt$test$hash')
+         ON CONFLICT (owner_id) DO UPDATE SET profile_id = EXCLUDED.profile_id, email = EXCLUDED.email, phone_e164 = EXCLUDED.phone_e164`,
+        [ownerBOwnerId, tenantUuid, ownerBProfileId, ownerBEmail, ownerBPhone],
+      );
+    });
 
     superAppServer = createGuestOwnerSuperAppServer({
       tenantId: tenantSlug,
@@ -273,8 +254,8 @@ describe('Wave-5 Sprint 01 — EFT Aidat 202 UX, Multi-Deed Owner Portal, PG Rat
   afterAll(async () => {
     if (superAppServer) await new Promise<void>((resolve) => superAppServer.close(() => resolve()));
     if (portalServer) await new Promise<void>((resolve) => portalServer.close(() => resolve()));
-    await driver.query(`DELETE FROM panoptesh_iam.owner_credential WHERE tenant_id = $1`, [tenantSlug]).catch(() => {});
     await driver.withTenantTransaction(tenantUuid, async (client) => {
+      await client.query(`DELETE FROM panoptesh_iam.owner_credential WHERE tenant_id = $1::uuid`, [tenantUuid]);
       await client.query(`DELETE FROM public.superapp_rate_limit_bucket WHERE tenant_id = $1::uuid`, [tenantUuid]);
     }).catch(() => {});
     await driver.close();

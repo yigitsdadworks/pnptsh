@@ -853,6 +853,95 @@ export function verifySignedSessionToken(
   }
 }
 
+export interface StaffActiveCheckResult {
+  readonly active: boolean;
+  readonly reason?: 'STAFF_USER_DEACTIVATED';
+}
+
+export type StaffActiveQueryDriver = SqlQueryExecutor & {
+  withTenantTransaction?: <T>(
+    tenantId: string,
+    fn: (client: SqlQueryExecutor) => Promise<T>,
+  ) => Promise<T>;
+};
+
+/**
+ * Per-request live `is_active = true` enforcement against `public.iam_staff_user` (O-P2-13).
+ * Immediately rejects deactivated staff even when holding an unexpired signed session token.
+ */
+export async function verifyStaffUserActiveInPostgresAsync(
+  driver: StaffActiveQueryDriver,
+  tenantUuid: string,
+  actorId: string,
+  staffUserUuid?: string,
+): Promise<StaffActiveCheckResult> {
+  const cleanTenant = tenantUuid.trim().toLowerCase();
+  const cleanActor = actorId.trim();
+  const cleanStaffUuid =
+    staffUserUuid && STAFF_AUTH_UUID_REGEX.test(staffUserUuid.trim())
+      ? staffUserUuid.trim().toLowerCase()
+      : STAFF_AUTH_UUID_REGEX.test(cleanActor)
+        ? cleanActor.toLowerCase()
+        : null;
+
+  if (!STAFF_AUTH_UUID_REGEX.test(cleanTenant) || !cleanActor) {
+    return { active: false, reason: 'STAFF_USER_DEACTIVATED' };
+  }
+
+  const runQuery = async (client: SqlQueryExecutor): Promise<StaffActiveCheckResult> => {
+    const res = await client.query<{ user_id: string; is_active: boolean }>(
+      `SELECT user_id::text, is_active
+         FROM public.iam_staff_user
+        WHERE tenant_id = $1::uuid
+          AND (
+            ($2::uuid IS NOT NULL AND user_id = $2::uuid)
+            OR LOWER(username) = LOWER($3)
+            OR user_id::text = $3
+          )
+        LIMIT 1`,
+      [cleanTenant, cleanStaffUuid, cleanActor],
+    );
+    const row = res.rows[0];
+    if (row && row.is_active !== true) {
+      return { active: false, reason: 'STAFF_USER_DEACTIVATED' };
+    }
+    return { active: true };
+  };
+
+  if (typeof driver.withTenantTransaction === 'function') {
+    return driver.withTenantTransaction(cleanTenant, runQuery);
+  }
+  return runQuery(driver);
+}
+
+/**
+ * Verifies a signed staff session token AND checks live `iam_staff_user.is_active = true` in PostgreSQL.
+ */
+export async function verifySignedSessionTokenWithActiveCheckAsync(
+  token: string,
+  driver: StaffActiveQueryDriver,
+  overrideSecret?: string,
+): Promise<VerifySignedSessionTokenResult> {
+  const base = verifySignedSessionToken(token, overrideSecret);
+  if (!base.valid || !base.payload) {
+    return base;
+  }
+  const tenantUuid = String(base.payload['tenantUuid'] ?? '');
+  const actorId = String(base.payload['actorId'] ?? '');
+  const staffUserUuid =
+    typeof base.payload['staffUserUuid'] === 'string' ? base.payload['staffUserUuid'] : undefined;
+  const activeCheck = await verifyStaffUserActiveInPostgresAsync(
+    driver,
+    tenantUuid,
+    actorId,
+    staffUserUuid,
+  );
+  if (!activeCheck.active) {
+    return { valid: false, reason: activeCheck.reason ?? 'STAFF_USER_DEACTIVATED' };
+  }
+  return base;
+}
+
 /**
  * Maps a cryptographically verified `panoptesh_session` payload (and optional directory record)
  * into a least-privilege `ActorContext` whose `roleIndex` reflects the staff member's actual role.

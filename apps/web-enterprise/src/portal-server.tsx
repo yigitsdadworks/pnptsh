@@ -67,6 +67,7 @@ import {
   StaffIamAuthenticator as DirectStaffIamAuthenticator,
   verifyStaffBadgeSwitchAsync as directVerifyStaffBadgeSwitchAsync,
   verifySignedSessionToken as directVerifySignedSessionToken,
+  verifyStaffUserActiveInPostgresAsync as directVerifyStaffUserActiveInPostgresAsync,
   buildActorContextFromSessionPayload as directBuildActorContextFromSessionPayload,
   listRegisteredStaffDirectoryMembers as directListRegisteredStaffDirectoryMembers,
   getStaffDirectoryMember as directGetStaffDirectoryMember,
@@ -5241,6 +5242,25 @@ export function createPanopteshPortalServer(
           authErrorCode: 'INVALID_OR_REVOKED_SESSION',
         };
       }
+      if (process.env['DATABASE_URL']?.trim()) {
+        const activeRes = await directVerifyStaffUserActiveInPostgresAsync(
+          getSharedPostgresPoolDriver(),
+          cookieResult.actor.tenantUuid,
+          cookieResult.actor.id,
+          cookieResult.actor.staffUserUuid,
+        );
+        if (!activeRes.active) {
+          return {
+            actor: PORTAL_GUEST_READ_ONLY_ACTOR,
+            sessionId: cookieResult.sessionId,
+            sessionSignatureVerified: false,
+            isAuthenticatedSession: false,
+            invalidOrRevokedSession: true,
+            authErrorCode: 'STAFF_USER_DEACTIVATED',
+            authErrorStatus: 401,
+          };
+        }
+      }
       return {
         ...cookieResult,
         isAuthenticatedSession: true,
@@ -5374,6 +5394,47 @@ export function createPanopteshPortalServer(
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  }
+
+  function isSupervisorOrHasDualApproval(
+    actor: ActorContext,
+    body: Record<string, unknown>,
+    req: IncomingMessage,
+  ): boolean {
+    if (
+      can(actor, 'FIN_AUDIT_VERIFY').allowed ||
+      can(actor, 'FIN_REBATE_POST').allowed ||
+      actor.isDepartmentLead === true ||
+      (actor.privilegeTier ?? 0) >= 20
+    ) {
+      return true;
+    }
+    const rawApproverToken =
+      typeof body['approverSessionToken'] === 'string' && body['approverSessionToken'].trim()
+        ? body['approverSessionToken'].trim()
+        : typeof req.headers['x-approver-session'] === 'string' && req.headers['x-approver-session'].trim()
+          ? req.headers['x-approver-session'].trim()
+          : '';
+    if (rawApproverToken) {
+      const hmacSecret = resolvePortalHmacSecret();
+      const verified = verifySignedSessionToken(rawApproverToken, hmacSecret ?? undefined);
+      if (verified.valid && verified.payload) {
+        const approverActor = buildActorContextFromSessionPayload(
+          verified.payload,
+          StaffIamAuthenticator.getStaffDirectoryMember(String(verified.payload['actorId'] ?? '')),
+        );
+        if (
+          approverActor.id.trim().toLowerCase() !== actor.id.trim().toLowerCase() &&
+          (can(approverActor, 'FIN_AUDIT_VERIFY').allowed ||
+            can(approverActor, 'FIN_REBATE_POST').allowed ||
+            approverActor.isDepartmentLead === true ||
+            (approverActor.privilegeTier ?? 0) >= 20)
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   function enforcePortalAbacAny(
@@ -8839,7 +8900,38 @@ export function createPanopteshPortalServer(
             req.method === 'POST' &&
             (pmsSubpath === 'check-in' || pmsSubpath === 'check-out' || pmsSubpath === 'cancel')
           ) {
-            if (!enforcePortalAbacAny(res, reqActor, ['FO_CHECKIN_EXECUTE', 'FO_CHECKOUT_EXECUTE', 'FO_RESERVATION_CREATE'])) {
+            const requiredPerm =
+              pmsSubpath === 'check-in'
+                ? 'FO_CHECKIN_EXECUTE'
+                : pmsSubpath === 'check-out'
+                  ? 'FO_CHECKOUT_EXECUTE'
+                  : 'FO_RESERVATION_CANCEL';
+            if (!enforcePortalAbacAny(res, reqActor, [requiredPerm])) {
+              return;
+            }
+            const wantsDirtyOverride =
+              body['overrideDirtyCheckIn'] === true || body['overrideDirtyCheckIn'] === 'true';
+            const wantsOpenBalanceOverride =
+              body['allowOpenBalance'] === true || body['allowOpenBalance'] === 'true';
+            const wantsPenaltyOverride =
+              pmsSubpath === 'cancel' &&
+              body['cancellationPenaltyTry'] !== undefined &&
+              body['cancellationPenaltyTry'] !== null &&
+              String(body['cancellationPenaltyTry']).trim() !== '';
+
+            if (
+              (wantsDirtyOverride || wantsOpenBalanceOverride || wantsPenaltyOverride) &&
+              !isSupervisorOrHasDualApproval(reqActor, body, req)
+            ) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'SUPERVISOR_OVERRIDE_REQUIRED',
+                  message:
+                    'allowOpenBalance, overrideDirtyCheckIn, and cancellationPenaltyTry overrides require supervisor clearance or verified dual-control supervisor approval.',
+                }),
+              );
               return;
             }
             const rawResKey = String(body['reservationId'] ?? body['pnrCode'] ?? body['id'] ?? '').trim();
@@ -8857,10 +8949,10 @@ export function createPanopteshPortalServer(
               gender: body['gender'] ? normalizeKbsGender(String(body['gender'])) ?? undefined : undefined,
               fatherName: body['fatherName'] ? String(body['fatherName']) : undefined,
               motherName: body['motherName'] ? String(body['motherName']) : undefined,
-              overrideDirtyCheckIn: body['overrideDirtyCheckIn'] === true || body['overrideDirtyCheckIn'] === 'true',
-              allowOpenBalance: body['allowOpenBalance'] === true || body['allowOpenBalance'] === 'true',
+              overrideDirtyCheckIn: wantsDirtyOverride,
+              allowOpenBalance: wantsOpenBalanceOverride,
               cancellationReason: body['reason'] ? String(body['reason']) : body['cancellationReason'] ? String(body['cancellationReason']) : undefined,
-              cancellationPenaltyTry: body['cancellationPenaltyTry'] !== undefined ? Number(body['cancellationPenaltyTry']) : undefined,
+              cancellationPenaltyTry: wantsPenaltyOverride ? Number(body['cancellationPenaltyTry']) : undefined,
               actorUserId: reqActor.id,
             });
             await refreshLivePgSnapshot(tenantId, true, 'core-pms');
@@ -9670,8 +9762,21 @@ export function createPanopteshPortalServer(
                   },
                 };
               } else if (resolutionChoice === 'CHECK_OUT' || resolutionChoice === 'EXPRESS_CHECKOUT') {
+                const wantsNaOpenBalance =
+                  body['allowOpenBalance'] === true || body['allowOpenBalance'] === 'true';
+                if (wantsNaOpenBalance && !isSupervisorOrHasDualApproval(reqActor, body, req)) {
+                  res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+                  res.end(
+                    JSON.stringify({
+                      ok: false,
+                      error: 'SUPERVISOR_OVERRIDE_REQUIRED',
+                      message: 'allowOpenBalance during Night Audit resolution requires supervisor clearance or dual-control approval.',
+                    }),
+                  );
+                  return;
+                }
                 const updated = await resRepo.transitionReservationStatus(tenantId, resUuid, 'CHECKED_OUT', {
-                  allowOpenBalance: body['allowOpenBalance'] === true,
+                  allowOpenBalance: wantsNaOpenBalance,
                   actorUserId: reqActor.id,
                 });
                 await refreshLivePgSnapshot(tenantId, true, 'core-pms');
@@ -10964,7 +11069,8 @@ export function createPanopteshPortalServer(
                   actorUserId: proxyCtx.reqActor.id,
                   allowOpenBalance:
                     untouchedNonGuestWindowIds.length > 0 &&
-                    guestPayableMoney.toKurus() === totalSettledMoney.toKurus(),
+                    guestPayableMoney.toKurus() === totalSettledMoney.toKurus() &&
+                    can(proxyCtx.reqActor, 'FO_CHECKOUT_EXECUTE').allowed,
                 },
               );
             });

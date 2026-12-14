@@ -2223,7 +2223,7 @@ export class ExternalIntegrationHubRepository {
             [
               tenantUuid,
               out.item.outboxId,
-              out.deliveryStatus,
+              'ACK_CONFIRMED',
               out.transportMode,
               out.payloadText,
               out.providerAckRef,
@@ -2271,7 +2271,7 @@ export class ExternalIntegrationHubRepository {
         } else if (out.deliveryStatus === 'PENDING_TRANSPORT') {
           const updRes = await client.query(
             `UPDATE public.integration_transactional_outbox
-             SET delivery_status = 'PENDING_TRANSPORT',
+             SET delivery_status = 'PENDING',
                  locked_at = NULL,
                  locked_by = NULL,
                  transport_mode = 'PENDING_EXTERNAL_TRANSPORT',

@@ -80,7 +80,7 @@ export class CanonicalOutboxRepository {
            SELECT outbox_id
            FROM public.integration_transactional_outbox
            WHERE tenant_id = $1::uuid
-             AND delivery_status IN ('PENDING', 'RETRY_SCHEDULED')
+             AND delivery_status IN ('PENDING', 'FAILED_RETRY')
              AND next_retry_at <= NOW()
            ORDER BY created_at ASC
            LIMIT $2
@@ -106,7 +106,7 @@ export class CanonicalOutboxRepository {
     return this.driver.withTenantTransaction(tenantId, async (client) => {
       const res = await client.query<OutboxEventRow>(
         `UPDATE public.integration_transactional_outbox
-         SET delivery_status = 'DELIVERED',
+         SET delivery_status = 'ACK_CONFIRMED',
              last_error_detail = NULL
          WHERE tenant_id = $1::uuid AND outbox_id = $2::uuid
          RETURNING outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
@@ -127,7 +127,7 @@ export class CanonicalOutboxRepository {
     return this.driver.withTenantTransaction(tenantId, async (client) => {
       const res = await client.query<OutboxEventRow>(
         `UPDATE public.integration_transactional_outbox
-         SET delivery_status = CASE WHEN retry_count + 1 >= 5 THEN 'DLQ_MANUAL_REVIEW' ELSE 'RETRY_SCHEDULED' END,
+         SET delivery_status = CASE WHEN retry_count + 1 >= 5 THEN 'DEAD_LETTER' ELSE 'FAILED_RETRY' END,
              retry_count = retry_count + 1,
              next_retry_at = NOW() + ($4::int * INTERVAL '1 second'),
              last_error_detail = $3

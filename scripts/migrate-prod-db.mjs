@@ -411,6 +411,15 @@ export function buildForwardOnlyMigrationPlan() {
         ),
       ],
     },
+    {
+      migrationId: '045_wave15_sprint01_outbox_owner_cred_and_token_revocation_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/042_wave15_sprint01_outbox_owner_cred_and_token_revocation.sql'),
+          'utf8',
+        ),
+      ],
+    },
   ];
 
   return migrations.map((step) => {

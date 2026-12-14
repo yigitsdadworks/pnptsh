@@ -468,8 +468,8 @@ const minCountGates = [
   },
   {
     id: 'P1.W2',
-    desc: 'TransactionalOutboxWorker processBatchAsync call sites in apps/*/src',
-    pattern: String.raw`processBatchAsync`,
+    desc: 'Canonical ExternalIntegrationHubRepository dispatchStatutoryOutboxBatch call sites in apps/*/src',
+    pattern: String.raw`dispatchStatutoryOutboxBatch`,
     roots: ALL_APP_SRC,
     min: 1,
   },

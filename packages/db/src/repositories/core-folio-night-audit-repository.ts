@@ -2235,15 +2235,22 @@ export class CoreFolioAndNightAuditRepository {
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, 'LOGO_REST', $4, $5::jsonb, 'PENDING'
          )
-         ON CONFLICT (tenant_id, idempotency_key) DO UPDATE
-           SET payload_jsonb = EXCLUDED.payload_jsonb
+         ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
          RETURNING outbox_id, delivery_status`,
         [crypto.randomUUID(), tenantUuid, defaultVknId, mahsupIdempotencyKey, JSON.stringify(mahsupPayload)],
       );
-      const outboxRow = outboxIns.rows[0]!;
-      const logoMahsupPushed = ['ACK_CONFIRMED', 'ACKED', 'ACK_LINKED', 'DISPATCHED_ACK', 'DELIVERED'].includes(
-        String(outboxRow.delivery_status).toUpperCase(),
-      );
+      let outboxRow = outboxIns.rows[0];
+      if (!outboxRow) {
+        const existingOutbox = await client.query<{ outbox_id: string; delivery_status: string }>(
+          `SELECT outbox_id::text, delivery_status
+             FROM public.integration_transactional_outbox
+            WHERE tenant_id = $1::uuid AND idempotency_key = $2
+            LIMIT 1`,
+          [tenantUuid, mahsupIdempotencyKey],
+        );
+        outboxRow = existingOutbox.rows[0]!;
+      }
+      const logoMahsupPushed = String(outboxRow.delivery_status).toUpperCase() === 'ACK_CONFIRMED';
 
       const auditId = crypto.randomUUID();
       const runIns = await client.query<NightAuditRunRow>(

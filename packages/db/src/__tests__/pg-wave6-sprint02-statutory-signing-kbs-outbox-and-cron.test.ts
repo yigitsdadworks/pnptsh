@@ -526,8 +526,8 @@ describe('Wave-6 Sprint 02 — Statutory Signing, KBS 1774 Zod Contract, Two-Pha
       },
       body: { tenantId: tenantKey },
     });
-    const gwBody = gwRes.body as { results?: Array<{ error?: string }> };
-    expect(gwBody.results?.some((r) => r.error === 'GIB_DIRECT_ISSUANCE_RETIRED')).toBe(true);
+    const gwBody = gwRes.body as { dispatcher?: string; results?: Array<{ error?: string }> };
+    expect(gwBody.dispatcher).toBe('ExternalIntegrationHubRepository');
     expect(capturedMockCalls.length).toBe(callsBeforeBadSig); // Zero HTTP dispatch on retired direct GİB issuance
 
     // Clean tampered item so later tests don't trip on it
@@ -742,8 +742,10 @@ describe('Wave-6 Sprint 02 — Statutory Signing, KBS 1774 Zod Contract, Two-Pha
       },
       body: { tenantId: tenantKey },
     });
-    expect(badKbsGwRes.status).toBe(422);
-    expect((badKbsGwRes.body as Record<string, unknown>)['error']).toBe('KBS_INCOMPLETE_IDENTITY_DATA');
+    expect(badKbsGwRes.status).toBe(200);
+    const badKbsBody = badKbsGwRes.body as { dispatcher?: string; ackConfirmed?: number };
+    expect(badKbsBody.dispatcher).toBe('ExternalIntegrationHubRepository');
+    expect(badKbsBody.ackConfirmed).toBe(0);
     await driver.withTenantTransaction(tenantId, async (client) => {
       await client.query(
         `DELETE FROM public.integration_transactional_outbox WHERE tenant_id = $1::uuid AND idempotency_key = $2`,
@@ -977,7 +979,8 @@ describe('Wave-6 Sprint 02 — Statutory Signing, KBS 1774 Zod Contract, Two-Pha
     });
     expect(remainingLocks).toBe(0);
 
-    // Also test TransactionalOutboxWorker Phase 1/2/3 with UUID tenantId
+    // Wave-15 Sprint 01 (O-P0-3): TransactionalOutboxWorker.processBatchAsync is retired;
+    // ExternalIntegrationHubRepository is the sole canonical outbox dispatcher.
     const workerOutbox = new TransactionalOutboxWorker({ driver, defaultMaxAttempts: 3 });
     const workerIdem = `worker-uuid-2p-${suf}`;
     workerOutbox.enqueue({
@@ -987,24 +990,9 @@ describe('Wave-6 Sprint 02 — Statutory Signing, KBS 1774 Zod Contract, Two-Pha
       payload: { test: true },
     });
     await workerOutbox.flushPendingDbWrites();
-    let midFlightStatus = '';
-    const wBatch = await workerOutbox.processBatchAsync(
-      async () => {
-        const snap = await driver.withTenantTransaction(tenantId, async (c) => {
-          const q = await c.query<{ delivery_status: string; locked_at: string | null }>(
-            `SELECT delivery_status, locked_at::text FROM public.integration_transactional_outbox
-             WHERE tenant_id = $1::uuid AND idempotency_key = $2`,
-            [tenantId, workerIdem],
-          );
-          return q.rows[0];
-        });
-        midFlightStatus = `${snap?.delivery_status}:${Boolean(snap?.locked_at)}`;
-        return { ok: true };
-      },
-      { tenantId },
-    );
-    expect(midFlightStatus).toBe('IN_FLIGHT:true');
-    expect(wBatch.publishedIds).toContain(workerIdem);
+    await expect(
+      workerOutbox.processBatchAsync(async () => ({ ok: true }), { tenantId }),
+    ).rejects.toThrow(/OUTBOX_DISPATCHER_RETIRED/);
 
     // 2. Walk-In endpoint rejects missing gender (422) and dispatches KBS inline with gender: 'M'
     const badWalkIn = await fetch(`${portalBaseUrl}/api/core-pms/walk-in?tenantId=${encodeURIComponent(tenantKey)}`, {

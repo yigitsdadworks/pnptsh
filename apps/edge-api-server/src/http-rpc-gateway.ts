@@ -12,6 +12,7 @@ import {
   HospitalityWaterfallInput,
   HospitalityWaterfallResult,
   verifySignedSessionToken,
+  verifyStaffUserActiveInPostgresAsync,
   verifyStaffBadgeSwitchAsync,
   getStaffDirectoryMember,
   buildActorContextFromSessionPayload,
@@ -168,6 +169,7 @@ import {
   DomainCrudError,
   RealtimeOutboxRepository,
   ActorHeaderJtiRepository,
+  ExternalIntegrationHubRepository,
   buildTenantScopedSseTopic,
   type PostgresPoolSqlDriver,
   type PostgresErrorHttpMapping,
@@ -1866,7 +1868,129 @@ export class EdgeHttpRpcGateway {
         };
       }
     }
+    if (process.env['DATABASE_URL']?.trim()) {
+      const activeCheck = await verifyStaffUserActiveInPostgresAsync(
+        this.poolDriver,
+        syncRes.actor.tenantUuid,
+        syncRes.actor.id,
+        syncRes.actor.staffUserUuid,
+      );
+      if (!activeCheck.active) {
+        return {
+          errorResponse: {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'STAFF_USER_DEACTIVATED',
+              status: 401,
+              message: 'Staff user account is deactivated in PostgreSQL IAM.',
+            },
+          },
+        };
+      }
+    }
     return { actor: syncRes.actor };
+  }
+
+  private async verifyDualControlMakerCheckerAsync(
+    actor: ActorContext,
+    req: HttpRpcGatewayRequest,
+    body: Record<string, unknown>,
+  ): Promise<{ approverActorId: string; errorResponse?: never } | { approverActorId?: never; errorResponse: HttpRpcGatewayResponse }> {
+    const rawApproverToken =
+      typeof body['approverSessionToken'] === 'string' && body['approverSessionToken'].trim()
+        ? body['approverSessionToken'].trim()
+        : typeof req.headers['x-approver-session'] === 'string' && req.headers['x-approver-session'].trim()
+          ? req.headers['x-approver-session'].trim()
+          : typeof req.headers['X-Approver-Session'] === 'string' && req.headers['X-Approver-Session'].trim()
+            ? req.headers['X-Approver-Session'].trim()
+            : '';
+
+    let approverActorId = '';
+    let approverStaffUuid: string | undefined;
+
+    if (rawApproverToken) {
+      const hmacSecret = this.resolveGatewayHmacSecret();
+      const verified = verifySignedSessionToken(rawApproverToken, hmacSecret ?? undefined);
+      if (!verified.valid || !verified.payload) {
+        return {
+          errorResponse: {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: verified.reason ?? 'INVALID_APPROVER_SESSION',
+              message: 'Approver session token failed cryptographic verification.',
+            },
+          },
+        };
+      }
+      approverActorId = String(verified.payload['actorId'] ?? '').trim();
+      approverStaffUuid =
+        typeof verified.payload['staffUserUuid'] === 'string'
+          ? verified.payload['staffUserUuid'].trim()
+          : undefined;
+    } else {
+      const rawId =
+        body['approverActorId'] ??
+        body['checkerActorId'] ??
+        req.headers['x-approver-actor-id'] ??
+        req.headers['X-Approver-Actor-Id'];
+      approverActorId = typeof rawId === 'string' ? rawId.trim() : '';
+    }
+
+    if (!approverActorId) {
+      return {
+        errorResponse: {
+          status: 403,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: false,
+            error: 'MAKER_CHECKER_REQUIRED',
+            message: 'Dual-control approval (approverActorId !== actorId) is required for this privileged operation.',
+          },
+        },
+      };
+    }
+
+    if (approverActorId.toLowerCase() === actor.id.trim().toLowerCase()) {
+      return {
+        errorResponse: {
+          status: 403,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: false,
+            error: 'MAKER_CHECKER_SELF_APPROVAL_FORBIDDEN',
+            message: 'Self-approval is forbidden: approverActorId must be distinct from the requesting actorId.',
+          },
+        },
+      };
+    }
+
+    if (process.env['DATABASE_URL']?.trim()) {
+      const approverActive = await verifyStaffUserActiveInPostgresAsync(
+        this.poolDriver,
+        actor.tenantUuid,
+        approverActorId,
+        approverStaffUuid,
+      );
+      if (!approverActive.active) {
+        return {
+          errorResponse: {
+            status: 403,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'APPROVER_STAFF_DEACTIVATED',
+              message: 'Approver staff account is deactivated in PostgreSQL IAM.',
+            },
+          },
+        };
+      }
+    }
+
+    return { approverActorId };
   }
 
   private resolveSessionTenant(
@@ -3964,7 +4088,7 @@ export class EdgeHttpRpcGateway {
           const obRes = await this.poolDriver.query<{ target_system: string; cnt: number }>(
             `SELECT COALESCE(target_system, 'OTHER') AS target_system, COUNT(*)::int AS cnt
                FROM public.integration_transactional_outbox
-              WHERE delivery_status IN ('PENDING', 'RETRY_SCHEDULED')
+              WHERE delivery_status IN ('PENDING', 'FAILED_RETRY')
               GROUP BY target_system`,
           );
           for (const r of obRes.rows) {
@@ -4359,14 +4483,13 @@ export class EdgeHttpRpcGateway {
     'pms:folio-split-transfer': 'FO_FOLIO_POST',
     'pms:folio-settle-payment': 'FO_FOLIO_POST',
     'pms:folio-void-rebate': 'FO_FOLIO_POST',
-    'pms:night-audit-action': 'FO_FOLIO_POST',
+    'pms:night-audit-action': 'NA_EXECUTE',
     'hardware:kale-encode-and-tap': 'SEC_GATE_OVERRIDE',
     'hardware:gmp3-settle-check': 'FO_FOLIO_POST',
-    'hardware:run-elektra-pipeline': 'FO_FOLIO_POST',
-    'outbox:enqueue': 'FO_FOLIO_POST',
-    'outbox:replay-dlq': 'FO_FOLIO_POST',
-    'outbox:dispatch-pending': 'FO_FOLIO_POST',
-    'outbox:dispatch-all': 'FO_FOLIO_POST',
+    'hardware:run-elektra-pipeline': 'CUTOVER_EXECUTE',
+    'outbox:replay-dlq': 'OUTBOX_ADMIN',
+    'outbox:dispatch-pending': 'OUTBOX_ADMIN',
+    'outbox:dispatch-all': 'OUTBOX_ADMIN',
     'godview:snapshot': 'FO_CHECKIN_EXECUTE',
     'godview:replay': 'FIN_AUDIT_VERIFY',
     'godview:action': 'FO_CHECKIN_EXECUTE',
@@ -6473,6 +6596,8 @@ export class EdgeHttpRpcGateway {
       }
 
       case 'run-elektra-pipeline': {
+        const mcCheck = await this.verifyDualControlMakerCheckerAsync(actor, req, body);
+        if (mcCheck.errorResponse) return mcCheck.errorResponse;
         const rawCrosswalk =
           body['crosswalk'] && typeof body['crosswalk'] === 'object'
             ? (body['crosswalk'] as Record<string, unknown>)
@@ -6663,6 +6788,18 @@ export class EdgeHttpRpcGateway {
     if (actorRes.errorResponse) return actorRes.errorResponse;
     const actor = actorRes.actor;
 
+    if (outboxRoute === 'enqueue') {
+      return {
+        status: 404,
+        headers: { 'content-type': 'application/json' },
+        body: {
+          ok: false,
+          error: 'OUTBOX_ROUTE_NOT_FOUND',
+          message: 'Direct HTTP outbox enqueue is permanently removed; only internal DB repositories may enqueue outbox rows.',
+        },
+      };
+    }
+
     const body =
       req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
     const outboxTargetVkn =
@@ -6725,70 +6862,9 @@ export class EdgeHttpRpcGateway {
         };
       }
 
-      case 'enqueue': {
-        const nowIso = new Date().toISOString();
-        const rawChannel = String(
-          body['topic'] ?? body['channel'] ?? body['voucherType'] ?? 'GIB_EFATURA',
-        );
-        const topic = this.mapRawChannelToOutboxTopic(rawChannel);
-        const outboxId = String(
-          body['outboxId'] ??
-            body['eventId'] ??
-            body['id'] ??
-            `OUTBOX-${topic}-${Date.now()}-${randomUUID().slice(0, 8)}`,
-        ).trim();
-        const rawPayload =
-          body['payload'] && typeof body['payload'] === 'object'
-            ? ({ ...(body['payload'] as Record<string, unknown>) } as Record<string, unknown>)
-            : ({ ...body } as Record<string, unknown>);
-        rawPayload['id'] = outboxId;
-        rawPayload['eventId'] = outboxId;
-        if (!rawPayload['channel']) rawPayload['channel'] = rawChannel;
-        if (!rawPayload['createdAt']) rawPayload['createdAt'] = nowIso;
-
-        const envelope = await this.outboxWorker.enqueueAsync({
-          outboxId,
-          tenantId: effectiveTenantId,
-          topic,
-          payload: rawPayload,
-          ...(typeof body['maxAttempts'] === 'number' ? { maxAttempts: body['maxAttempts'] } : {}),
-          ...(typeof body['nowMs'] === 'number' ? { nowMs: body['nowMs'] } : {}),
-        });
-
-        synchronizer.state.liveOutboxItems.push({
-          ...rawPayload,
-          id: envelope.outboxId,
-          eventId: envelope.outboxId,
-          channel: topic,
-          status: envelope.status,
-          deliveryStatus: envelope.status,
-          createdAt: nowIso,
-        });
-        resortDb.outboxEvents.push({
-          eventId: envelope.outboxId,
-          channel: topic as any,
-          referenceId: String(rawPayload['referenceId'] ?? envelope.outboxId),
-          status: envelope.status as any,
-          payloadSummary: String(rawPayload['payloadSummary'] ?? `${topic} staged (${envelope.outboxId})`),
-          createdAt: nowIso,
-        });
-        synchronizer.state.liveStateRevision += 1;
-
-        return {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-          body: {
-            ok: true,
-            tenantId: effectiveTenantId,
-            outboxId: envelope.outboxId,
-            topic: envelope.topic,
-            status: envelope.status,
-            envelope,
-          },
-        };
-      }
-
       case 'replay-dlq': {
+        const mcCheck = await this.verifyDualControlMakerCheckerAsync(actor, req, body);
+        if (mcCheck.errorResponse) return mcCheck.errorResponse;
         const outboxId = String(body['outboxId'] ?? body['eventId'] ?? body['id'] ?? '').trim();
         if (!outboxId) {
           return {
@@ -6797,7 +6873,7 @@ export class EdgeHttpRpcGateway {
             body: {
               ok: false,
               error: 'OUTBOX_ID_REQUIRED',
-              message: 'outboxId is required to replay an envelope from DEAD_LETTER_QUEUE.',
+              message: 'outboxId is required to replay an envelope from DEAD_LETTER.',
             },
           };
         }
@@ -6822,6 +6898,7 @@ export class EdgeHttpRpcGateway {
               ok: true,
               tenantId: effectiveTenantId,
               outboxId: envelope.outboxId,
+              approverActorId: mcCheck.approverActorId,
               status: envelope.status,
               envelope,
             },
@@ -6843,918 +6920,33 @@ export class EdgeHttpRpcGateway {
 
       case 'dispatch-pending':
       case 'dispatch-all': {
-        // P0-4: Gate each WAN connector strictly on its OWN credentials so missing
-        // IYS / U-ETDS / OTA / KamuSM env vars NEVER block KBS or Logo dispatch with 503.
-        const kbsEnvVars = [
-          'PANOPTESH_KBS_WAN_ENDPOINT',
-          'PANOPTESH_KBS_4G_ENDPOINT',
-          'PANOPTESH_KBS_OPERATOR_TCKN',
-          'PANOPTESH_KBS_OPERATOR_PASSWORD',
-        ] as const;
-        const logoEnvVars = [
-          'PANOPTESH_LOGO_REST_BASE_URL',
-          'PANOPTESH_LOGO_USERNAME',
-          'PANOPTESH_LOGO_PASSWORD',
-        ] as const;
-        const otaEnvVars = [
-          'PANOPTESH_OTA_SANTSG_URL',
-          'PANOPTESH_OTA_SANTSG_TOKEN',
-        ] as const;
-        const uetdsEnvVars = ['PANOPTESH_UETDS_SOAP_URL'] as const;
-        const iysEnvVars = [
-          'PANOPTESH_IYS_BASE_URL',
-          'PANOPTESH_IYS_BEARER_TOKEN',
-        ] as const;
-        const kamuSmEnvVars = ['PANOPTESH_KAMUSM_TSA_URL'] as const;
-        const gibEnvVars = [
-          'PANOPTESH_GIB_INTEGRATOR_URL',
-          'PANOPTESH_GIB_BEARER_TOKEN',
-        ] as const;
-
-        const missingKbs = kbsEnvVars.filter((k) => !process.env[k]?.trim());
-        const missingLogo = logoEnvVars.filter((k) => !process.env[k]?.trim());
-        const missingOta = otaEnvVars.filter((k) => !process.env[k]?.trim());
-        const missingUetds = uetdsEnvVars.filter((k) => !process.env[k]?.trim());
-        const missingIys = iysEnvVars.filter((k) => !process.env[k]?.trim());
-        const missingKamuSm = kamuSmEnvVars.filter((k) => !process.env[k]?.trim());
-        const missingGib = gibEnvVars.filter((k) => !process.env[k]?.trim());
-
-        const kbsConfigured = missingKbs.length === 0;
-        const logoConfigured = missingLogo.length === 0;
-        const otaConfigured = missingOta.length === 0;
-        const uetdsConfigured = missingUetds.length === 0;
-        const iysConfigured = missingIys.length === 0;
-        const kamuSmConfigured = missingKamuSm.length === 0;
-        const gibConfigured = missingGib.length === 0;
-
-        const anyConnectorConfigured =
-          kbsConfigured ||
-          logoConfigured ||
-          otaConfigured ||
-          uetdsConfigured ||
-          iysConfigured ||
-          kamuSmConfigured ||
-          gibConfigured;
-
-        if (!anyConnectorConfigured) {
-          const missingEnvVars = [
-            ...missingKbs,
-            ...missingGib,
-            ...missingLogo,
-            ...missingOta,
-            ...missingUetds,
-            ...missingIys,
-            ...missingKamuSm,
-          ];
-          return {
-            status: 503,
-            headers: { 'content-type': 'application/json' },
-            body: {
-              ok: false,
-              error: 'CONNECTOR_ENDPOINT_NOT_CONFIGURED',
-              message: `Outbox dispatch requires at least one configured WAN connector endpoint: ${missingEnvVars.join(', ')}`,
-              missingEnvVars,
-            },
-          };
-        }
-
+        // Wave-15 Sprint 01 (O-P0-3): Sole canonical outbox dispatcher is ExternalIntegrationHubRepository.
         const nowIso = new Date().toISOString();
-        const kbsTransmitter = kbsConfigured
-          ? new HttpKbsSoapTransmitter({
-              primaryEndpointUrl: process.env['PANOPTESH_KBS_WAN_ENDPOINT']!.trim(),
-              cellular4gEndpointUrl: process.env['PANOPTESH_KBS_4G_ENDPOINT']!.trim(),
-              facilityCode: process.env['PANOPTESH_KBS_FACILITY_CODE']?.trim() || '',
-              operatorTckn: process.env['PANOPTESH_KBS_OPERATOR_TCKN']!.trim(),
-              operatorPassword: process.env['PANOPTESH_KBS_OPERATOR_PASSWORD']!.trim(),
-              fetchImpl: globalThis.fetch,
-            })
-          : null;
-        const logoClient = logoConfigured
-          ? new HttpLogoRestApiClient({
-              baseUrl: process.env['PANOPTESH_LOGO_REST_BASE_URL']!.trim(),
-              username: process.env['PANOPTESH_LOGO_USERNAME']!.trim(),
-              password: process.env['PANOPTESH_LOGO_PASSWORD']!.trim(),
-              firmNr: process.env['PANOPTESH_LOGO_FIRM_NR']?.trim() || '001',
-              fetchImpl: globalThis.fetch,
-            })
-          : null;
-        const otaClient = otaConfigured ? new HttpSanTsgTourVisioAndOtaClient() : null;
-        const otaBaseUrl = otaConfigured ? process.env['PANOPTESH_OTA_SANTSG_URL']!.trim() : '';
-        const otaToken = otaConfigured ? process.env['PANOPTESH_OTA_SANTSG_TOKEN']!.trim() : '';
-        const uetdsClient = uetdsConfigured
-          ? new HttpUetdsAndIysClient({
-              uetdsSoapEndpointUrl: process.env['PANOPTESH_UETDS_SOAP_URL']!.trim(),
-              fetchImpl: globalThis.fetch,
-            })
-          : null;
-        const iysClient = iysConfigured
-          ? new HttpUetdsAndIysClient({
-              iysBaseUrl: process.env['PANOPTESH_IYS_BASE_URL']!.trim(),
-              bearerToken: process.env['PANOPTESH_IYS_BEARER_TOKEN']!.trim(),
-              fetchImpl: globalThis.fetch,
-            })
-          : null;
-        const kamuSmTsaClient = kamuSmConfigured
-          ? new KamuSmTsaClient({
-              tsaEndpointUrl: process.env['PANOPTESH_KAMUSM_TSA_URL']!.trim(),
-              trustedTsaRootCertPem: process.env['PANOPTESH_KAMUSM_TSA_ROOT_CERT_PEM'],
-              fetchImpl: globalThis.fetch,
-            })
-          : null;
-
-        const results: Array<Record<string, unknown>> = [];
-        const overallXadesValid = true;
-        let hasKdvk13lIncomplete = false;
-        let hasKbsIncompleteIdentity = false;
-        let hasGibSignatureFailure = false;
-
-        const batchResult = await this.outboxWorker.processBatchAsync(
-          async (env: OutboxEnvelope) => {
-            const item = env.payload;
-            const itemId = env.outboxId;
-            const rawChannel = String(
-              item['channel'] ?? item['voucherType'] ?? item['type'] ?? env.topic,
-            ).toUpperCase();
-            const rawType = String(
-              item['voucherType'] ?? item['type'] ?? item['channel'] ?? env.topic,
-            ).toUpperCase();
-            const itemTimestampIso = String(
-              item['businessDate'] ??
-                item['voucherDate'] ??
-                item['invoiceDate'] ??
-                item['departureAtIso'] ??
-                item['createdAtIso'] ??
-                item['createdAt'] ??
-                nowIso,
-            );
-            const itemDateObj = isNaN(new Date(itemTimestampIso).getTime())
-              ? new Date(nowIso)
-              : new Date(itemTimestampIso);
-
-            try {
-              if (
-                env.topic === 'EGM_KBS' ||
-                env.topic === 'JANDARMA_KBS' ||
-                rawChannel.includes('KBS') ||
-                rawType.includes('KBS')
-              ) {
-                if (!kbsTransmitter) {
-                  throw new Error(
-                    `CONNECTOR_ENDPOINT_NOT_CONFIGURED: KBS dispatch requires ${missingKbs.join(', ')}`,
-                  );
-                }
-                const validatedKbs = parseAndValidateKbsOutboxPayload(
-                  item,
-                  rawChannel || env.topic,
-                  process.env['PANOPTESH_KBS_FACILITY_CODE']?.trim() || undefined,
-                );
-                const kbsJurisdiction = validatedKbs.jurisdiction ?? (env.topic === 'EGM_KBS' || rawChannel.includes('EGM') ? 'EGM_POLIS' : 'JANDARMA');
-                const kbsEventTs = new Date(validatedKbs.eventTimestampIso);
-                const birthDate = new Date(validatedKbs.birthDate);
-                const stayId = validatedKbs.stayId ?? String(item['referenceId'] ?? item['reservationId'] ?? itemId);
-                const isTurkishCitizen =
-                  validatedKbs.nationalityIso3 === 'TUR' && validatedKbs.documentType === 'TC_KIMLIK_KARTI';
-
-                const kbsRes = await submitDualKbsNotification(
-                  {
-                    jurisdiction: kbsJurisdiction,
-                    facilityCode: validatedKbs.facilityCode,
-                    stayId,
-                    roomNumber: validatedKbs.roomNumber,
-                    operationType: validatedKbs.eventType,
-                    guests: [
-                      {
-                        tcknOrPassport: validatedKbs.identityNumber,
-                        isTurkishCitizen,
-                        firstName: validatedKbs.firstName,
-                        lastName: validatedKbs.lastName,
-                        birthDate,
-                        nationalityCode: validatedKbs.nationalityIso3,
-                        gender: validatedKbs.gender,
-                      },
-                    ],
-                    notificationTimestamp: Number.isNaN(kbsEventTs.getTime()) ? itemDateObj : kbsEventTs,
-                  },
-                  kbsTransmitter,
-                );
-
-                results.push({
-                  id: itemId,
-                  channel: 'DUAL_KBS',
-                  connector: 'HttpKbsSoapTransmitter',
-                  status: 'PUBLISHED',
-                  deliveryStatus: 'PUBLISHED',
-                  acknowledged: kbsRes.acknowledged,
-                  statusCode: kbsRes.statusCode,
-                  jurisdiction: kbsRes.jurisdiction,
-                  networkRoute: kbsRes.networkRoute,
-                  isCellular4gFallback: kbsRes.isCellular4gFallback,
-                  wireTransmittedAtIso: nowIso,
-                  signatureType: 'SOAP_TLS_TRANSPORT',
-                });
-                return { ok: true };
-              } else if (
-                env.topic === 'LOGO_SALES_INVOICE' ||
-                rawChannel === 'LOGO_SALES_INVOICE' ||
-                rawType === 'LOGO_SALES_INVOICE' ||
-                rawType === 'SALES_INVOICE'
-              ) {
-                if (!logoClient) {
-                  throw new Error(
-                    `CONNECTOR_ENDPOINT_NOT_CONFIGURED: LOGO_SALES_INVOICE dispatch requires ${missingLogo.join(', ')}`,
-                  );
-                }
-                const rawLogoInput =
-                  item['logoSalesInvoice'] && typeof item['logoSalesInvoice'] === 'object'
-                    ? (item['logoSalesInvoice'] as LogoSalesInvoiceInput)
-                    : (item as unknown as LogoSalesInvoiceInput);
-                const salesPayload = buildLogoSalesInvoicePayload(rawLogoInput);
-                const docTrackNr = String(salesPayload['DOC_TRACK_NR'] ?? salesPayload['DOC_NUMBER'] ?? itemId);
-                const existing = await logoClient.getSalesInvoiceByDocNumber(docTrackNr);
-                const logoRes =
-                  existing && existing.logicalRef > 0
-                    ? existing
-                    : await logoClient.postVoucher('/api/v1/salesInvoices', salesPayload);
-
-                results.push({
-                  id: itemId,
-                  channel: 'LOGO_SALES_INVOICE',
-                  connector: 'HttpLogoRestApiClient',
-                  status: 'PUBLISHED',
-                  deliveryStatus: 'PUBLISHED',
-                  logoStatus: logoRes.status,
-                  docNumber: logoRes.docNumber,
-                  logicalRef: logoRes.logicalRef,
-                  wireTransmittedAtIso: nowIso,
-                  signatureType: 'OAUTH2_REST_TLS',
-                });
-                return { ok: true };
-              } else if (
-                env.topic === 'LOGO_EADISYON' ||
-                rawChannel === 'LOGO_EADISYON' ||
-                rawType === 'LOGO_EADISYON'
-              ) {
-                if (!logoClient) {
-                  throw new Error(
-                    `CONNECTOR_ENDPOINT_NOT_CONFIGURED: LOGO_EADISYON dispatch requires ${missingLogo.join(', ')}`,
-                  );
-                }
-                const eAdisyonPath = process.env['PANOPTESH_LOGO_EADISYON_PATH']?.trim() || '';
-                if (!eAdisyonPath) {
-                  throw new Error(
-                    'LOGO_EADISYON_PATH_NOT_CONFIGURED: Set PANOPTESH_LOGO_EADISYON_PATH to dispatch LOGO_EADISYON via Logo ERP.',
-                  );
-                }
-                const rawAdisyonInput =
-                  item['logoEAdisyon'] && typeof item['logoEAdisyon'] === 'object'
-                    ? (item['logoEAdisyon'] as LogoEAdisyonInput)
-                    : (item as unknown as LogoEAdisyonInput);
-                const adisyonPayload = buildLogoEAdisyonPayload(rawAdisyonInput);
-                const logoRes = await logoClient.postVoucher(eAdisyonPath, adisyonPayload);
-
-                results.push({
-                  id: itemId,
-                  channel: 'LOGO_EADISYON',
-                  connector: 'HttpLogoRestApiClient',
-                  status: 'PUBLISHED',
-                  deliveryStatus: 'PUBLISHED',
-                  logoStatus: logoRes.status,
-                  docNumber: logoRes.docNumber,
-                  logicalRef: logoRes.logicalRef,
-                  wireTransmittedAtIso: nowIso,
-                  signatureType: 'OAUTH2_REST_TLS',
-                });
-                return { ok: true };
-              } else if (
-                env.topic === 'LOGO_GIDER_PUSULASI' ||
-                rawChannel === 'LOGO_GIDER_PUSULASI' ||
-                rawType === 'LOGO_GIDER_PUSULASI' ||
-                rawType === 'GIDER_PUSULASI'
-              ) {
-                if (!logoClient) {
-                  throw new Error(
-                    `CONNECTOR_ENDPOINT_NOT_CONFIGURED: LOGO_GIDER_PUSULASI dispatch requires ${missingLogo.join(', ')}`,
-                  );
-                }
-                const gpPath = process.env['PANOPTESH_LOGO_GIDER_PUSULASI_PATH']?.trim() || '';
-                if (!gpPath) {
-                  throw new Error(
-                    'LOGO_GIDER_PUSULASI_PATH_NOT_CONFIGURED: Set PANOPTESH_LOGO_GIDER_PUSULASI_PATH to dispatch LOGO_GIDER_PUSULASI via Logo ERP.',
-                  );
-                }
-                const gpPayload =
-                  item['logoPayload'] && typeof item['logoPayload'] === 'object'
-                    ? (item['logoPayload'] as Record<string, unknown>)
-                    : (item as Record<string, unknown>);
-                const logoRes = await logoClient.postVoucher(gpPath, gpPayload);
-
-                results.push({
-                  id: itemId,
-                  channel: 'LOGO_GIDER_PUSULASI',
-                  connector: 'HttpLogoRestApiClient',
-                  status: 'PUBLISHED',
-                  deliveryStatus: 'PUBLISHED',
-                  logoStatus: logoRes.status,
-                  docNumber: logoRes.docNumber,
-                  logicalRef: logoRes.logicalRef,
-                  wireTransmittedAtIso: nowIso,
-                  signatureType: 'OAUTH2_REST_TLS',
-                });
-                return { ok: true };
-              } else if (
-                env.topic === 'LOGO_ERP_GL_MAHSUP' ||
-                env.topic === 'LOGO_ERP' ||
-                rawType === 'GL_VOUCHER' ||
-                rawType === 'LOGO_ERP_GL_MAHSUP'
-              ) {
-                if (!logoClient) {
-                  throw new Error(
-                    `CONNECTOR_ENDPOINT_NOT_CONFIGURED: LOGO_ERP_GL_MAHSUP dispatch requires ${missingLogo.join(', ')}`,
-                  );
-                }
-                const rawLines = Array.isArray(item['lines'])
-                  ? (item['lines'] as Array<Record<string, unknown>>)
-                  : Array.isArray(item['glLines'])
-                    ? (item['glLines'] as Array<Record<string, unknown>>)
-                    : null;
-
-                let voucherLines: Array<{
-                  accountCode: string;
-                  sign: 0 | 1;
-                  lineMoney: Money;
-                  lineDescription: string;
-                }> = [];
-
-                if (rawLines && rawLines.length > 0) {
-                  let debitKurus = 0n;
-                  let creditKurus = 0n;
-                  for (const rawLine of rawLines) {
-                    const accountCode = String(
-                      rawLine['accountCode'] ?? rawLine['GL_ACCOUNT'] ?? '',
-                    ).trim();
-                    if (!accountCode) {
-                      throw new Error(
-                        'OUTBOX_LOGO_GL_ACCOUNT_REQUIRED: Every LOGO_ERP_GL_MAHSUP line requires an explicit accountCode.',
-                      );
-                    }
-                    const rawDir = String(rawLine['ENTRY_DIRECTION'] ?? '').trim().toUpperCase();
-                    const sign: 0 | 1 =
-                      rawLine['sign'] === 0 || rawDir === 'D'
-                        ? 0
-                        : rawLine['sign'] === 1 || rawDir === 'C'
-                          ? 1
-                          : (() => {
-                              throw new Error(
-                                'OUTBOX_LOGO_GL_SIGN_INVALID: Every LOGO_ERP_GL_MAHSUP line requires sign (0|1) or ENTRY_DIRECTION (D|C).',
-                              );
-                            })();
-                    const rawAmt =
-                      rawLine['amountTry'] ??
-                      rawLine['amount'] ??
-                      (sign === 0 ? rawLine['DEBIT'] : rawLine['CREDIT']);
-                    const amtStr =
-                      typeof rawAmt === 'string' && rawAmt.trim().length > 0
-                        ? rawAmt.trim()
-                        : typeof rawAmt === 'number'
-                          ? rawAmt.toFixed(2)
-                          : '';
-                    if (!amtStr) {
-                      throw new Error(
-                        'OUTBOX_LOGO_AMOUNT_REQUIRED: Every LOGO_ERP_GL_MAHSUP line requires an explicit positive amount.',
-                      );
-                    }
-                    const lm = Money.from(amtStr, 'TRY');
-                    if (lm.toKurus() <= 0n) {
-                      throw new Error(
-                        'OUTBOX_LOGO_AMOUNT_REQUIRED: Every LOGO_ERP_GL_MAHSUP line amount must be > 0.',
-                      );
-                    }
-                    if (sign === 0) debitKurus += lm.toKurus();
-                    else creditKurus += lm.toKurus();
-                    voucherLines.push({
-                      accountCode,
-                      sign,
-                      lineMoney: lm,
-                      lineDescription: String(
-                        rawLine['lineDescription'] ??
-                          rawLine['DESCRIPTION'] ??
-                          `GL Mahsup ${accountCode}`,
-                      ),
-                    });
-                  }
-                  if (debitKurus === 0n || debitKurus !== creditKurus) {
-                    throw new Error(
-                      `OUTBOX_LOGO_GL_UNBALANCED: LOGO_ERP_GL_MAHSUP lines are not balanced (debits=${debitKurus.toString()}, credits=${creditKurus.toString()}).`,
-                    );
-                  }
-                } else {
-                  const dynamicAmountStr =
-                    typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
-                      ? item['amountTry'].trim()
-                      : typeof item['amountTry'] === 'number'
-                        ? item['amountTry'].toFixed(2)
-                        : '';
-                  const debitAccountCode =
-                    typeof item['debitAccountCode'] === 'string'
-                      ? item['debitAccountCode'].trim()
-                      : '';
-                  const creditAccountCode =
-                    typeof item['creditAccountCode'] === 'string'
-                      ? item['creditAccountCode'].trim()
-                      : '';
-                  if (!dynamicAmountStr || !debitAccountCode || !creditAccountCode) {
-                    throw new Error(
-                      'OUTBOX_LOGO_GL_LINES_REQUIRED: LOGO_ERP_GL_MAHSUP outbox payload requires explicit balanced lines (or explicit debitAccountCode, creditAccountCode, and amountTry).',
-                    );
-                  }
-                  const lineMoney = Money.from(dynamicAmountStr, 'TRY');
-                  if (lineMoney.toKurus() <= 0n) {
-                    throw new Error(
-                      'OUTBOX_LOGO_AMOUNT_REQUIRED: LOGO_ERP_GL_MAHSUP amountTry must be > 0.',
-                    );
-                  }
-                  voucherLines = [
-                    {
-                      accountCode: debitAccountCode,
-                      sign: 0,
-                      lineMoney,
-                      lineDescription: String(item['debitDescription'] ?? `Debit ${debitAccountCode}`),
-                    },
-                    {
-                      accountCode: creditAccountCode,
-                      sign: 1,
-                      lineMoney,
-                      lineDescription: String(item['creditDescription'] ?? `Credit ${creditAccountCode}`),
-                    },
-                  ];
-                }
-
-                const totalDebitStr = (
-                  Number(
-                    voucherLines
-                      .filter((l) => l.sign === 0)
-                      .reduce((acc, l) => acc + l.lineMoney.toKurus(), 0n),
-                  ) / 100
-                ).toFixed(2);
-
-                const logoRes = await pushGlMahsupVoucher(
-                  {
-                    panopteshExtRefUid: itemId,
-                    voucherDate: itemDateObj,
-                    journalDescription: `USALI Departmental Mahsup Voucher (${itemId})`,
-                    departmentCode: String(item['departmentCode'] ?? 'ROOMS'),
-                    auxilCode: String(item['auxilCode'] ?? 'PANOPTESH'),
-                    lines: voucherLines,
-                  },
-                  logoClient,
-                );
-
-                results.push({
-                  id: itemId,
-                  channel: 'LOGO_REST_GL',
-                  connector: 'HttpLogoRestApiClient',
-                  status: 'PUBLISHED',
-                  deliveryStatus: 'PUBLISHED',
-                  voucherDateIso: itemDateObj.toISOString(),
-                  logoStatus: logoRes.status,
-                  docNumber: logoRes.docNumber,
-                  logicalRef: logoRes.logicalRef,
-                  amountTry: totalDebitStr,
-                  wireTransmittedAtIso: nowIso,
-                  signatureType: 'OAUTH2_REST_TLS',
-                });
-                return { ok: true };
-              } else if (
-                env.topic === 'OTA_ARI' ||
-                rawChannel.includes('OTA') ||
-                rawChannel.includes('SANTSG') ||
-                rawType.includes('SANTSG')
-              ) {
-                if (!otaClient) {
-                  throw new Error(
-                    `CONNECTOR_ENDPOINT_NOT_CONFIGURED: OTA_ARI dispatch requires ${missingOta.join(', ')}`,
-                  );
-                }
-                const hotelCode = typeof item['hotelCode'] === 'string' ? item['hotelCode'].trim() : '';
-                const unitCategoryCode =
-                  typeof item['unitCategoryCode'] === 'string' ? item['unitCategoryCode'].trim() : '';
-                const rateAmountTry =
-                  typeof item['rateAmountTry'] === 'string' && item['rateAmountTry'].trim().length > 0
-                    ? item['rateAmountTry'].trim()
-                    : typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
-                      ? item['amountTry'].trim()
-                      : '';
-                const contractCode = String(item['contractCode'] ?? item['referenceId'] ?? '').trim();
-                if (!hotelCode || !unitCategoryCode || !rateAmountTry || !contractCode) {
-                  throw new Error(
-                    'OUTBOX_OTA_PAYLOAD_INCOMPLETE: OTA_ARI outbox payload requires hotelCode, unitCategoryCode, rateAmountTry, and contractCode/referenceId.',
-                  );
-                }
-
-                const rangeStart = itemDateObj.toISOString().slice(0, 10);
-                const rangeEndDate = new Date(itemDateObj.getTime() + 10 * 86_400_000);
-                const rangeEnd = rangeEndDate.toISOString().slice(0, 10);
-                const otaXmlRes = await otaClient.pushInventoryAvailability({
-                  endpointUrl: `${otaBaseUrl.replace(/\/+$/, '')}/ota/avail`,
-                  hotelCode,
-                  unitCategoryCode,
-                  dateRange: (item['dateRange'] as { start: string; end: string } | undefined) ?? {
-                    start: rangeStart,
-                    end: rangeEnd,
-                  },
-                  bookingLimit: typeof item['bookingLimit'] === 'number' ? item['bookingLimit'] : 12,
-                  rateAmountTry,
-                  bearerToken: otaToken,
-                  fetchImpl: globalThis.fetch,
-                });
-                const santsgRes = await otaClient.pushRatePlanTariff({
-                  baseUrl: otaBaseUrl,
-                  agencyToken: otaToken,
-                  contractCode,
-                  allotmentRooms:
-                    typeof item['allotmentRooms'] === 'number' ? item['allotmentRooms'] : 30,
-                  releaseDays: typeof item['releaseDays'] === 'number' ? item['releaseDays'] : 7,
-                  fetchImpl: globalThis.fetch,
-                });
-
-                results.push({
-                  id: itemId,
-                  channel: 'OTA_ARI',
-                  connector: 'HttpSanTsgTourVisioAndOtaClient',
-                  status: 'PUBLISHED',
-                  deliveryStatus: 'PUBLISHED',
-                  otaStatusCode: otaXmlRes.statusCode,
-                  otaAcknowledged: otaXmlRes.acknowledged,
-                  santsgSyncId: santsgRes.syncId,
-                  wireTransmittedAtIso: nowIso,
-                  signatureType: 'OTA_TLS_TRANSPORT',
-                });
-                return { ok: true };
-              } else if (
-                env.topic === 'UETDS_SHUTTLE' ||
-                rawChannel.includes('UETDS') ||
-                rawType.includes('UETDS')
-              ) {
-                if (!uetdsClient) {
-                  throw new Error(
-                    `CONNECTOR_ENDPOINT_NOT_CONFIGURED: UETDS_SHUTTLE dispatch requires ${missingUetds.join(', ')}`,
-                  );
-                }
-                const licensePlate =
-                  typeof item['licensePlate'] === 'string' ? item['licensePlate'].trim() : '';
-                const yetkiBelgesiNo =
-                  typeof item['yetkiBelgesiNo'] === 'string' ? item['yetkiBelgesiNo'].trim() : '';
-                const driverTckn =
-                  typeof item['driverTckn'] === 'string' ? item['driverTckn'].trim() : '';
-                const departureLocation = item['departureLocation'] as
-                  | { name: string; latitude: string; longitude: string }
-                  | undefined;
-                const arrivalLocation = item['arrivalLocation'] as
-                  | { name: string; latitude: string; longitude: string }
-                  | undefined;
-                const passengers = Array.isArray(item['passengers'])
-                  ? (item['passengers'] as Array<{
-                      seatNumber: number;
-                      firstName: string;
-                      lastName: string;
-                      isTurkishCitizen: boolean;
-                      tckn?: string;
-                      passportNumber?: string;
-                      nationalityCode?: string;
-                    }>)
-                  : [];
-
-                if (
-                  !licensePlate ||
-                  !yetkiBelgesiNo ||
-                  !driverTckn ||
-                  !departureLocation?.name ||
-                  !arrivalLocation?.name ||
-                  passengers.length === 0
-                ) {
-                  throw new Error(
-                    'OUTBOX_UETDS_MANIFEST_INCOMPLETE: U-ETDS outbox payload requires licensePlate, yetkiBelgesiNo, driverTckn, departureLocation, arrivalLocation, and non-empty passengers.',
-                  );
-                }
-
-                const estArrivalObj = new Date(itemDateObj.getTime() + 150 * 60_000);
-                const manifest = buildUetdsShuttleManifest({
-                  manifestId: itemId,
-                  licensePlate,
-                  yetkiBelgesiNo,
-                  yetkiBelgesiTuru: 'D2',
-                  driverTckn,
-                  departureTimestampUtc: itemDateObj,
-                  estimatedArrivalTimestampUtc: estArrivalObj,
-                  departureLocation,
-                  arrivalLocation,
-                  passengers,
-                });
-
-                const uetdsRes = await uetdsClient.submitUetdsShuttleManifestSoap(manifest);
-
-                results.push({
-                  id: itemId,
-                  channel: 'UETDS_SHUTTLE_MANIFEST',
-                  connector: 'HttpUetdsAndIysClient',
-                  status: 'PUBLISHED',
-                  deliveryStatus: 'PUBLISHED',
-                  manifestId: uetdsRes.manifestId,
-                  uetdsRefNo: uetdsRes.uetdsRefNo,
-                  statusCode: uetdsRes.statusCode,
-                  wireTransmittedAtIso: nowIso,
-                  signatureType: 'UETDS_SOAP_SHA256',
-                });
-                return { ok: true };
-              } else if (
-                env.topic === 'IYS_CONSENT' ||
-                rawChannel.includes('IYS') ||
-                rawType.includes('IYS')
-              ) {
-                if (!iysClient) {
-                  throw new Error(
-                    `CONNECTOR_ENDPOINT_NOT_CONFIGURED: IYS_CONSENT dispatch requires ${missingIys.join(', ')}`,
-                  );
-                }
-                const recipient =
-                  typeof item['recipient'] === 'string' ? item['recipient'].trim() : '';
-                if (!recipient) {
-                  throw new Error('OUTBOX_IYS_RECIPIENT_REQUIRED: IYS_CONSENT requires explicit recipient.');
-                }
-                const iysRes = await iysClient.pushIysConsentMutation({
-                  recipient,
-                  type: 'MESAJ',
-                  source: 'HS_WEB',
-                  status: item['consentStatus'] === 'RET' ? 'RET' : 'ONAY',
-                  consentDate: itemDateObj.toISOString(),
-                  recipientType: 'BIREYSEL',
-                });
-
-                results.push({
-                  id: itemId,
-                  channel: 'IYS_CONSENT_SYNC',
-                  connector: 'HttpUetdsAndIysClient',
-                  status: 'PUBLISHED',
-                  deliveryStatus: 'PUBLISHED',
-                  transactionId: iysRes.transactionId,
-                  consentStatus: iysRes.status,
-                  wireTransmittedAtIso: nowIso,
-                  signatureType: 'IYS_BEARER_TLS',
-                });
-                return { ok: true };
-              } else if (
-                env.topic === 'LAW_5651_TSA' ||
-                rawChannel.includes('5651') ||
-                rawChannel.includes('TSA') ||
-                rawType.includes('5651') ||
-                rawType.includes('TSA')
-              ) {
-                if (!kamuSmTsaClient) {
-                  throw new Error(
-                    `CONNECTOR_ENDPOINT_NOT_CONFIGURED: LAW_5651_TSA dispatch requires ${missingKamuSm.join(', ')}`,
-                  );
-                }
-                const signedLog = buildAndSignLaw5651HotspotLog({
-                  sessionId: itemId,
-                  dhcpIp: String(item['dhcpIp'] ?? '10.20.1.45'),
-                  macAddress: String(item['macAddress'] ?? 'AA:BB:CC:DD:EE:FF'),
-                  publicWanIp: String(item['publicWanIp'] ?? '88.255.140.10'),
-                  natStartPort: 20000,
-                  natEndPort: 20999,
-                  guestIdentityReference: String(item['guestIdentityReference'] ?? ''),
-                  roomNumber: String(item['roomNumber'] ?? ''),
-                  action: 'CONNECT',
-                  timestampUtc: itemDateObj,
-                });
-
-                const tsaRes = await kamuSmTsaClient.timestampLaw5651Log(signedLog);
-                const tsaTokenVerified = verifyRfc3161TimestampTokenDer(
-                  tsaRes.rfc3161TokenBase64,
-                  signedLog.chainedHash,
-                  process.env['PANOPTESH_KAMUSM_TSA_ROOT_CERT_PEM'],
-                );
-
-                results.push({
-                  id: itemId,
-                  channel: 'LAW_5651_TIMESTAMP',
-                  connector: 'KamuSmTsaClient',
-                  status: 'PUBLISHED',
-                  deliveryStatus: 'PUBLISHED',
-                  logId: tsaRes.logId,
-                  chainedHash: tsaRes.chainedHash,
-                  tsaSerial: tsaRes.tsaSerial,
-                  wireDispatched: tsaRes.wireDispatched,
-                  rfc3161TokenVerified: tsaTokenVerified,
-                  wireTransmittedAtIso: nowIso,
-                  xadesSignatureValid: tsaTokenVerified,
-                  signatureAlgorithm: 'RSA-SHA256',
-                });
-                return { ok: true };
-              } else if (
-                rawChannel.includes('EADISYON') ||
-                rawChannel.includes('E_ADISYON') ||
-                rawType.includes('EADISYON') ||
-                rawChannel.includes('EIRSALIYE') ||
-                rawChannel.includes('E_IRSALIYE') ||
-                rawType.includes('EIRSALIYE')
-              ) {
-                const isIrsaliye = rawChannel.includes('IRSALIYE') || rawType.includes('IRSALIYE');
-                if (!isIrsaliye) {
-                  // W7-02.4 Step 8 (D7): Direct GİB e-Adisyon issuance is retired; Logo ERP is sole issuer.
-                  results.push({
-                    id: itemId,
-                    channel: 'GIB_EADISYON',
-                    status: 'FAILED_ATTEMPT',
-                    error: 'GIB_DIRECT_ISSUANCE_RETIRED',
-                  });
-                  return { ok: false, error: 'GIB_DIRECT_ISSUANCE_RETIRED' };
-                }
-                let docXml =
-                  typeof item['ublTrXml'] === 'string' && item['ublTrXml'].trim().length > 0
-                    ? item['ublTrXml']
-                    : '';
-                if (!docXml) {
-                  const supplierVkn = typeof item['supplierVkn'] === 'string' ? item['supplierVkn'].trim() : '';
-                  const supplierTitle = typeof item['supplierTitle'] === 'string' ? item['supplierTitle'].trim() : '';
-                  const customerVkn = typeof item['customerVkn'] === 'string' ? item['customerVkn'].trim() : '';
-                  const customerTitle = typeof item['customerTitle'] === 'string' ? item['customerTitle'].trim() : '';
-                  const vehiclePlate = typeof item['vehiclePlate'] === 'string' ? item['vehiclePlate'].trim() : '';
-                  const driverFullName = typeof item['driverFullName'] === 'string' ? item['driverFullName'].trim() : '';
-                  const driverTckn = typeof item['driverTckn'] === 'string' ? item['driverTckn'].trim() : '';
-                  const rawLines = Array.isArray(item['lines']) ? (item['lines'] as never[]) : [];
-                  if (!supplierVkn || !customerVkn || !vehiclePlate || !driverTckn || rawLines.length === 0) {
-                    throw new Error(
-                      'MISSING_STATUTORY_PAYLOAD: GIB_EIRSALIYE outbox item requires ublTrXml or supplierVkn, customerVkn, vehiclePlate, driverTckn, and non-empty lines.',
-                    );
-                  }
-                  docXml = buildGibEIrsaliyeDespatchAdviceXml({
-                    despatchId: String(item['despatchId'] ?? `IRS-${itemId.slice(0, 8)}`),
-                    issueDateIso: itemDateObj.toISOString().slice(0, 10),
-                    supplierVkn,
-                    supplierTitle: supplierTitle || 'Panoptesh Resort WMS',
-                    customerVkn,
-                    customerTitle: customerTitle || 'Receiving Party',
-                    vehiclePlate,
-                    driverFullName: driverFullName || 'Assigned Driver',
-                    driverTckn,
-                    lines: rawLines,
-                  }).xml;
-                }
-                const gibEndpoint = process.env['PANOPTESH_GIB_INTEGRATOR_URL']?.trim();
-                if (!gibEndpoint) {
-                  throw new Error(
-                    'GIB_INTEGRATOR_URL_NOT_CONFIGURED: Cannot dispatch GIB_EIRSALIYE without PANOPTESH_GIB_INTEGRATOR_URL.',
-                  );
-                }
-                const wireRes = await fetch(gibEndpoint, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/xml; charset=utf-8' },
-                  body: docXml,
-                });
-                if (!wireRes.ok) {
-                  throw new Error(`GİB e-İrsaliye HTTP ${wireRes.status}`);
-                }
-                results.push({
-                  id: itemId,
-                  channel: 'GIB_EIRSALIYE',
-                  connector: 'HttpGibSpecialIntegratorClient',
-                  status: 'PUBLISHED',
-                  deliveryStatus: 'PUBLISHED',
-                  ettnUuid: String(item['ettnUuid'] ?? itemId),
-                  wireTransmittedAtIso: nowIso,
-                });
-                return { ok: true };
-              } else {
-                // W7-02.4 Step 8 (D7): Direct GİB invoice issuance is retired; Logo ERP is sole issuer.
-                results.push({
-                  id: itemId,
-                  channel: rawChannel || 'GIB_UBL_TR',
-                  status: 'FAILED_ATTEMPT',
-                  error: 'GIB_DIRECT_ISSUANCE_RETIRED',
-                });
-                return { ok: false, error: 'GIB_DIRECT_ISSUANCE_RETIRED' };
-              }
-            } catch (itemErr: unknown) {
-              const errMsg = itemErr instanceof Error ? itemErr.message : String(itemErr);
-              if (errMsg.includes('KDVK_13L_INCOMPLETE_8_DOCS')) {
-                hasKdvk13lIncomplete = true;
-              }
-              if (
-                itemErr instanceof KbsIncompleteIdentityError ||
-                errMsg.includes('KBS_INCOMPLETE_IDENTITY_DATA') ||
-                errMsg.includes('KBS_1774_REQUIRED_FIELDS_MISSING')
-              ) {
-                hasKbsIncompleteIdentity = true;
-              }
-              if (errMsg.includes('GIB_SIGNATURE_VERIFICATION_FAILED')) {
-                hasGibSignatureFailure = true;
-              }
-              results.push({
-                id: itemId,
-                channel: rawChannel,
-                status: 'FAILED_ATTEMPT',
-                error: errMsg,
-              });
-              return { ok: false, error: errMsg };
-            }
-          },
-          {
-            tenantId: effectiveTenantId,
-            limit: 100,
-            ...(typeof body['nowMs'] === 'number' ? { nowMs: body['nowMs'] } : {}),
-            ...(typeof body['maxAttempts'] === 'number' ? { maxAttempts: body['maxAttempts'] } : {}),
-          },
-        );
-
-        if (hasGibSignatureFailure && batchResult.publishedIds.length === 0) {
-          return {
-            status: 422,
-            headers: { 'content-type': 'application/json' },
-            body: {
-              ok: false,
-              error: 'GIB_SIGNATURE_VERIFICATION_FAILED',
-              tenantId: effectiveTenantId,
-              dispatchedCount: 0,
-              processedCount: batchResult.processedCount,
-              xadesSignatureValid: false,
-              results,
-            },
-          };
-        }
-
-        if (hasKbsIncompleteIdentity && batchResult.publishedIds.length === 0) {
-          return {
-            status: 422,
-            headers: { 'content-type': 'application/json' },
-            body: {
-              ok: false,
-              error: 'KBS_INCOMPLETE_IDENTITY_DATA',
-              tenantId: effectiveTenantId,
-              dispatchedCount: 0,
-              processedCount: batchResult.processedCount,
-              results,
-            },
-          };
-        }
-
-        if (hasKdvk13lIncomplete && batchResult.publishedIds.length === 0) {
-          return {
-            status: 422,
-            headers: { 'content-type': 'application/json' },
-            body: {
-              ok: false,
-              error: 'KDVK_13L_INCOMPLETE_8_DOCS',
-              tenantId: effectiveTenantId,
-              dispatchedCount: 0,
-              processedCount: batchResult.processedCount,
-              results,
-            },
-          };
-        }
-
-        const publishedSet = new Set(batchResult.publishedIds);
-        const retriedSet = new Set(batchResult.retriedIds);
-        const dlqSet = new Set(batchResult.dlqIds);
-
-        for (const item of synchronizer.state.liveOutboxItems) {
-          const evId = String(item['eventId'] ?? item['id'] ?? '');
-          if (!evId) continue;
-          if (publishedSet.has(evId)) {
-            item['status'] = 'PUBLISHED';
-            item['deliveryStatus'] = 'PUBLISHED';
-            item['wireTransmittedAtIso'] = nowIso;
-          } else if (dlqSet.has(evId)) {
-            item['status'] = 'DEAD_LETTER_QUEUE';
-            item['deliveryStatus'] = 'DEAD_LETTER_QUEUE';
-          } else if (retriedSet.has(evId)) {
-            item['status'] = 'RETRY_SCHEDULED';
-            item['deliveryStatus'] = 'RETRY_SCHEDULED';
-          }
-          const syncedStatus = String(item['status'] ?? 'PENDING');
-          const syncedDelivery = String(item['deliveryStatus'] ?? syncedStatus);
-          const existingEv = resortDb.outboxEvents.find((e) => e.eventId === evId);
-          if (existingEv) {
-            (existingEv as unknown as Record<string, unknown>)['status'] = syncedStatus;
-            (existingEv as unknown as Record<string, unknown>)['deliveryStatus'] = syncedDelivery;
-          }
-        }
-
+        const hubRepo = new ExternalIntegrationHubRepository(this.poolDriver);
+        const targetSystems = Array.isArray(body['targetSystems'])
+          ? (body['targetSystems'] as unknown[]).map((s) => String(s)).filter(Boolean)
+          : undefined;
+        const limit = typeof body['limit'] === 'number' ? body['limit'] : 100;
+        const dispatchResult = await hubRepo.dispatchStatutoryOutboxBatch(effectiveTenantId, {
+          limit,
+          ...(targetSystems && targetSystems.length > 0 ? { targetSystems } : {}),
+        });
         synchronizer.state.liveStateRevision += 1;
         resortDb.revisionCounter += 1;
 
         const responsePayload = {
           ok: true,
           tenantId: effectiveTenantId,
-          dispatchedCount: batchResult.publishedIds.length,
-          processedCount: batchResult.processedCount,
-          publishedIds: batchResult.publishedIds,
-          retriedIds: batchResult.retriedIds,
-          dlqIds: batchResult.dlqIds,
-          xadesSignatureValid: overallXadesValid,
-          signatureAlgorithm: 'RSA-SHA256' as const,
+          dispatcher: 'ExternalIntegrationHubRepository',
+          dispatchedCount: dispatchResult.ackConfirmed,
+          processedCount: dispatchResult.claimedCount,
+          ackConfirmed: dispatchResult.ackConfirmed,
+          failedRetry: dispatchResult.failedRetry,
+          deadLettered: dispatchResult.deadLettered,
+          pendingExternalTransport: dispatchResult.pendingExternalTransport,
           wireTransmittedAtIso: nowIso,
           liveStateRevision: synchronizer.liveStateRevision,
-          results,
+          results: dispatchResult.items,
         };
 
         this.publishTenantSseEvent(effectiveTenantId, 'god-view-telemetry', 'OUTBOX_PENDING_DISPATCHED', responsePayload);

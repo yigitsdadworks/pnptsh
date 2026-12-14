@@ -27,6 +27,7 @@ import {
   RationalShare,
   isValidTckn,
   verifySignedSessionToken,
+  verifyStaffUserActiveInPostgresAsync,
   verifyActorSessionSignature,
   buildActorContextFromSessionPayload,
   getStaffDirectoryMember,
@@ -501,27 +502,29 @@ async function resolveAuthenticatedOwnerContractsTx(
 
   let resolvedProfileId: string | null = SUPERAPP_UUID_RE.test(cleanOwner) ? cleanOwner : null;
   if (!resolvedProfileId) {
+    const cleanBlindIndex = /^\d{11}$/.test(cleanOwner) ? computeIdentityDocBlindIndex(cleanOwner) : '';
     const credRes = await client.query<{
       profile_id: string | null;
-      tckn: string | null;
+      identity_doc_blind_index: string | null;
       email: string | null;
       phone_e164: string | null;
     }>(
-      `SELECT profile_id::text, tckn, email, phone_e164
+      `SELECT profile_id::text, identity_doc_blind_index, email, phone_e164
          FROM panoptesh_iam.owner_credential
-        WHERE tenant_id = $1
-          AND (LOWER(owner_id) = LOWER($2) OR LOWER(COALESCE(email, '')) = LOWER($2) OR COALESCE(tckn, '') = $2)
+        WHERE tenant_id = $1::uuid
+          AND (
+            LOWER(owner_id) = LOWER($2)
+            OR LOWER(COALESCE(email, '')) = LOWER($2)
+            OR ($3 <> '' AND COALESCE(identity_doc_blind_index, '') = $3)
+          )
         LIMIT 1`,
-      [tenantIdText, cleanOwner],
+      [tenantUuid, cleanOwner, cleanBlindIndex],
     );
     const credRow = credRes.rows[0];
     resolvedProfileId = credRow?.profile_id ?? null;
 
-    // Wave-5 Sprint 01 (W5-1.2): Fallback when owner_credential.profile_id IS NULL:
-    // resolve golden_profile bound to an active timeshare_deed_contract by TCKN, email, or phone_e164.
     if (!resolvedProfileId) {
-      const fallbackTckn = (credRow?.tckn ?? '').trim() || (/^\d{11}$/.test(cleanOwner) ? cleanOwner : '');
-      const fallbackBlindIndex = fallbackTckn ? computeIdentityDocBlindIndex(fallbackTckn) : '';
+      const fallbackBlindIndex = (credRow?.identity_doc_blind_index ?? '').trim() || cleanBlindIndex;
       const fallbackEmail = (credRow?.email ?? '').trim() || (cleanOwner.includes('@') ? cleanOwner : '');
       const fallbackPhone = (credRow?.phone_e164 ?? '').trim();
       if (fallbackBlindIndex || fallbackEmail || fallbackPhone) {
@@ -634,7 +637,7 @@ const OWNER_TEMP_PASSWORD_TTL_MINUTES = 30;
 const DUMMY_OWNER_SCRYPT_HASH =
   '0123456789abcdef0123456789abcdef:scrypt$16384$8$1$a3f1c2d4e5b6a7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2';
 
-let ownerCredentialSchemaReady = false;
+// Wave-15 Sprint 01 (N-P0-2): panoptesh_iam.owner_credential is schema-migrated via SQL 042 (no runtime DDL).
 
 export async function hashOwnerPasswordAsync(password: string): Promise<string> {
   const saltHex = randomBytes(16).toString('hex');
@@ -840,48 +843,6 @@ function validateNewPasswordStrength(
   return { valid: true };
 }
 
-export async function ensureOwnerCredentialSchemaAsync(pgDriver: PostgresPoolSqlDriver): Promise<void> {
-  if (ownerCredentialSchemaReady) return;
-  await pgDriver.query(`CREATE SCHEMA IF NOT EXISTS panoptesh_iam`);
-  await pgDriver.query(`
-    CREATE TABLE IF NOT EXISTS panoptesh_iam.owner_credential (
-      owner_id TEXT PRIMARY KEY,
-      tenant_id TEXT NOT NULL,
-      profile_id UUID,
-      full_name TEXT NOT NULL,
-      email TEXT,
-      tckn TEXT,
-      phone_e164 TEXT NOT NULL,
-      password_hash_scrypt TEXT NOT NULL,
-      must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
-      temp_password_expires_at TIMESTAMPTZ,
-      last_reset_requested_at TIMESTAMPTZ,
-      failed_attempts INTEGER NOT NULL DEFAULT 0,
-      locked_until TIMESTAMPTZ,
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `);
-  await pgDriver.query(
-    `ALTER TABLE panoptesh_iam.owner_credential ADD COLUMN IF NOT EXISTS last_reset_requested_at TIMESTAMPTZ`,
-  );
-  await pgDriver.query(
-    `CREATE INDEX IF NOT EXISTS idx_owner_credential_tenant_phone ON panoptesh_iam.owner_credential (tenant_id, phone_e164)`,
-  );
-  await pgDriver.query(
-    `CREATE INDEX IF NOT EXISTS idx_owner_credential_tenant_email ON panoptesh_iam.owner_credential (tenant_id, LOWER(email))`,
-  );
-  await pgDriver.query(`
-    DO $$
-    BEGIN
-      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
-        GRANT USAGE ON SCHEMA panoptesh_iam TO app_user;
-        GRANT SELECT ON TABLE panoptesh_iam.owner_credential TO app_user;
-      END IF;
-    END $$
-  `);
-  ownerCredentialSchemaReady = true;
-}
-
 export async function upsertOwnerCredentialAsync(
   pgDriver: PostgresPoolSqlDriver,
   params: {
@@ -890,46 +851,58 @@ export async function upsertOwnerCredentialAsync(
     readonly fullName: string;
     readonly email?: string | undefined;
     readonly tckn?: string | undefined;
+    readonly identityDocBlindIndex?: string | undefined;
     readonly phoneE164: string;
     readonly passwordPlaintext: string;
     readonly mustChangePassword?: boolean | undefined;
-    readonly profileId?: string | undefined;
+    readonly profileId: string;
   },
 ): Promise<void> {
-  await ensureOwnerCredentialSchemaAsync(pgDriver);
+  if (!params.profileId || !SUPERAPP_UUID_RE.test(params.profileId.trim())) {
+    throw new Error('OWNER_PROFILE_ID_REQUIRED: Valid profileId UUID is required for panoptesh_iam.owner_credential.');
+  }
+  const tenantUuid = requireSuperAppTenantUuid(params.tenantId);
   const hash = await hashOwnerPasswordAsync(params.passwordPlaintext);
   const normalizedPhone = normalizePhoneE164(params.phoneE164);
-  await pgDriver.query(
-    `INSERT INTO panoptesh_iam.owner_credential (
-       owner_id, tenant_id, profile_id, full_name, email, tckn, phone_e164,
-       password_hash_scrypt, must_change_password, temp_password_expires_at, failed_attempts, locked_until, updated_at
-     ) VALUES ($1, $2, $3::uuid, $4, $5, $6, $7, $8, $9, NULL, 0, NULL, NOW())
-     ON CONFLICT (owner_id) DO UPDATE SET
-       tenant_id = EXCLUDED.tenant_id,
-       profile_id = COALESCE(EXCLUDED.profile_id, panoptesh_iam.owner_credential.profile_id),
-       full_name = EXCLUDED.full_name,
-       email = EXCLUDED.email,
-       tckn = EXCLUDED.tckn,
-       phone_e164 = EXCLUDED.phone_e164,
-       password_hash_scrypt = EXCLUDED.password_hash_scrypt,
-       must_change_password = EXCLUDED.must_change_password,
-       temp_password_expires_at = NULL,
-       last_reset_requested_at = NULL,
-       failed_attempts = 0,
-       locked_until = NULL,
-       updated_at = NOW()`,
-    [
-      params.ownerId,
-      params.tenantId,
-      params.profileId ?? null,
-      params.fullName,
-      params.email ?? null,
-      params.tckn ?? null,
-      normalizedPhone,
-      hash,
-      Boolean(params.mustChangePassword),
-    ],
-  );
+  const blindIndex =
+    params.identityDocBlindIndex?.trim() ||
+    (params.tckn?.trim() ? computeIdentityDocBlindIndex(params.tckn.trim()) : null);
+
+  await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+    await client.query(
+      `INSERT INTO panoptesh_iam.owner_credential (
+         owner_id, tenant_id, profile_id, full_name, email, identity_doc_blind_index, phone_e164,
+         password_hash_scrypt, must_change_password, temp_password_expires_at, failed_attempts,
+         locked_until, password_updated_at, updated_at
+       ) VALUES ($1, $2::uuid, $3::uuid, $4, $5, $6, $7, $8, $9, NULL, 0, NULL, NOW(), NOW())
+       ON CONFLICT (owner_id) DO UPDATE SET
+         tenant_id = EXCLUDED.tenant_id,
+         profile_id = EXCLUDED.profile_id,
+         full_name = EXCLUDED.full_name,
+         email = EXCLUDED.email,
+         identity_doc_blind_index = COALESCE(EXCLUDED.identity_doc_blind_index, panoptesh_iam.owner_credential.identity_doc_blind_index),
+         phone_e164 = EXCLUDED.phone_e164,
+         password_hash_scrypt = EXCLUDED.password_hash_scrypt,
+         must_change_password = EXCLUDED.must_change_password,
+         temp_password_expires_at = NULL,
+         last_reset_requested_at = NULL,
+         failed_attempts = 0,
+         locked_until = NULL,
+         password_updated_at = NOW(),
+         updated_at = NOW()`,
+      [
+        params.ownerId,
+        tenantUuid,
+        params.profileId.trim().toLowerCase(),
+        params.fullName,
+        params.email ?? null,
+        blindIndex,
+        normalizedPhone,
+        hash,
+        Boolean(params.mustChangePassword),
+      ],
+    );
+  });
 }
 
 function resolveSuperAppSubjectHmacSecret(overrideSecret?: string): string {
@@ -947,61 +920,184 @@ export function mintGuestOrOwnerSubjectToken(
   subjectType: 'guest' | 'owner',
   subjectId: string,
   overrideSecret?: string,
-  tokenOptions?: { readonly mustChangePassword?: boolean | undefined; readonly expEpochSec?: number | undefined },
+  tokenOptions?: {
+    readonly mustChangePassword?: boolean | undefined;
+    readonly expEpochSec?: number | undefined;
+    readonly tenantUuid?: string | undefined;
+    readonly jti?: string | undefined;
+    readonly iatEpochSec?: number | undefined;
+  },
 ): string {
   const secret = resolveSuperAppSubjectHmacSecret(overrideSecret);
-  const payloadObj: Record<string, unknown> = { subjectType, subjectId };
+  const nowSec = typeof tokenOptions?.iatEpochSec === 'number' ? Math.floor(tokenOptions.iatEpochSec) : Math.floor(Date.now() / 1000);
+  const expSec =
+    typeof tokenOptions?.expEpochSec === 'number' && Number.isFinite(tokenOptions.expEpochSec)
+      ? Math.floor(tokenOptions.expEpochSec)
+      : nowSec + 12 * 3600;
+  const jti = tokenOptions?.jti?.trim() || randomUUID();
+  const payloadObj: Record<string, unknown> = {
+    subjectType,
+    subjectId,
+    jti,
+    iat: nowSec,
+    exp: expSec,
+  };
+  if (tokenOptions?.tenantUuid && SUPERAPP_UUID_RE.test(tokenOptions.tenantUuid.trim())) {
+    payloadObj['tenantUuid'] = tokenOptions.tenantUuid.trim().toLowerCase();
+  }
   if (tokenOptions?.mustChangePassword) {
     payloadObj['mustChangePassword'] = true;
-  }
-  if (typeof tokenOptions?.expEpochSec === 'number') {
-    payloadObj['exp'] = tokenOptions.expEpochSec;
   }
   const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
   const sigHex = createHmac('sha256', secret).update(payloadB64).digest('hex');
   return `${payloadB64}.${sigHex}`;
 }
 
-function verifyGuestOrOwnerSubjectToken(
+export interface VerifiedSubjectToken {
+  readonly valid: boolean;
+  readonly subjectId?: string;
+  readonly mustChangePassword?: boolean;
+  readonly jti?: string;
+  readonly tenantUuid?: string;
+  readonly iatEpochSec?: number;
+  readonly expEpochSec?: number;
+  readonly reason?: string;
+}
+
+export function verifyGuestOrOwnerSubjectToken(
   token: string,
   expectedType: 'guest' | 'owner',
   overrideSecret?: string,
-): { valid: boolean; subjectId?: string; mustChangePassword?: boolean } {
+  expectedTenantUuid?: string,
+): VerifiedSubjectToken {
   const parts = token.trim().split('.');
-  if (parts.length !== 2) return { valid: false };
+  if (parts.length !== 2) return { valid: false, reason: 'MALFORMED_SUBJECT_TOKEN' };
   const [payloadB64, sigHex] = parts;
-  if (!payloadB64 || !sigHex || !/^[0-9a-f]{64}$/i.test(sigHex)) return { valid: false };
+  if (!payloadB64 || !sigHex || !/^[0-9a-f]{64}$/i.test(sigHex)) {
+    return { valid: false, reason: 'INVALID_SUBJECT_TOKEN_SIGNATURE_FORMAT' };
+  }
   let secret: string;
   try {
     secret = resolveSuperAppSubjectHmacSecret(overrideSecret);
   } catch {
-    return { valid: false };
+    return { valid: false, reason: 'SUBJECT_HMAC_SECRET_NOT_CONFIGURED' };
   }
   const expectedSigHex = createHmac('sha256', secret).update(payloadB64).digest('hex');
   try {
     if (!timingSafeEqual(Buffer.from(sigHex, 'hex'), Buffer.from(expectedSigHex, 'hex'))) {
-      return { valid: false };
+      return { valid: false, reason: 'SUBJECT_TOKEN_SIGNATURE_MISMATCH' };
     }
     const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
       subjectType?: string;
       subjectId?: string;
       mustChangePassword?: boolean;
       exp?: number;
+      iat?: number;
+      jti?: string;
+      tenantUuid?: string;
     };
     if (parsed.subjectType !== expectedType || !parsed.subjectId) {
-      return { valid: false };
+      return { valid: false, reason: 'SUBJECT_TOKEN_TYPE_OR_ID_INVALID' };
     }
-    if (typeof parsed.exp === 'number' && Math.floor(Date.now() / 1000) > parsed.exp) {
-      return { valid: false };
+    if (typeof parsed.exp !== 'number' || !Number.isFinite(parsed.exp)) {
+      return { valid: false, reason: 'SUBJECT_TOKEN_MISSING_EXP' };
+    }
+    if (Math.floor(Date.now() / 1000) > parsed.exp) {
+      return { valid: false, reason: 'SUBJECT_TOKEN_EXPIRED' };
+    }
+    if (typeof parsed.jti !== 'string' || parsed.jti.trim().length === 0) {
+      return { valid: false, reason: 'SUBJECT_TOKEN_MISSING_JTI' };
+    }
+    const tokenTenantUuid =
+      typeof parsed.tenantUuid === 'string' && SUPERAPP_UUID_RE.test(parsed.tenantUuid.trim())
+        ? parsed.tenantUuid.trim().toLowerCase()
+        : undefined;
+    if (
+      expectedTenantUuid &&
+      SUPERAPP_UUID_RE.test(expectedTenantUuid.trim()) &&
+      tokenTenantUuid &&
+      tokenTenantUuid !== expectedTenantUuid.trim().toLowerCase()
+    ) {
+      return { valid: false, reason: 'SUBJECT_TOKEN_TENANT_MISMATCH' };
     }
     return {
       valid: true,
       subjectId: parsed.subjectId,
       mustChangePassword: parsed.mustChangePassword === true,
+      jti: parsed.jti.trim(),
+      ...(tokenTenantUuid ? { tenantUuid: tokenTenantUuid } : {}),
+      ...(typeof parsed.iat === 'number' && Number.isFinite(parsed.iat) ? { iatEpochSec: Math.floor(parsed.iat) } : {}),
+      expEpochSec: Math.floor(parsed.exp),
     };
   } catch {
-    return { valid: false };
+    return { valid: false, reason: 'CORRUPTED_SUBJECT_TOKEN_JSON' };
   }
+}
+
+export async function revokeSubjectTokenAsync(
+  pgDriver: PostgresPoolSqlDriver,
+  input: {
+    readonly tenantId: string;
+    readonly jti: string;
+    readonly subjectType: 'guest' | 'owner';
+    readonly subjectId: string;
+    readonly reason?: string | undefined;
+  },
+): Promise<void> {
+  const tenantUuid = requireSuperAppTenantUuid(input.tenantId);
+  await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+    await client.query(
+      `INSERT INTO public.subject_token_revocation (
+         jti, tenant_id, subject_type, subject_id, revoked_at, reason
+       ) VALUES ($1, $2::uuid, $3, $4, NOW(), $5)
+       ON CONFLICT (jti) DO NOTHING`,
+      [input.jti.trim(), tenantUuid, input.subjectType, input.subjectId, input.reason ?? 'REVOKED'],
+    );
+  });
+}
+
+export async function verifySubjectTokenRevocationAndFreshnessAsync(
+  pgDriver: PostgresPoolSqlDriver,
+  tenantId: string,
+  subjectType: 'guest' | 'owner',
+  tokenCheck: VerifiedSubjectToken,
+): Promise<VerifiedSubjectToken> {
+  if (!tokenCheck.valid || !tokenCheck.jti || !tokenCheck.subjectId) {
+    return tokenCheck;
+  }
+  const tenantUuid = requireSuperAppTenantUuid(tenantId);
+  if (tokenCheck.tenantUuid && tokenCheck.tenantUuid !== tenantUuid) {
+    return { valid: false, reason: 'SUBJECT_TOKEN_TENANT_MISMATCH' };
+  }
+  return pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+    const revRes = await client.query<{ jti: string }>(
+      `SELECT jti
+         FROM public.subject_token_revocation
+        WHERE tenant_id = $1::uuid AND jti = $2
+        LIMIT 1`,
+      [tenantUuid, tokenCheck.jti],
+    );
+    if (revRes.rows.length > 0) {
+      return { valid: false, reason: 'SUBJECT_TOKEN_REVOKED' };
+    }
+    if (subjectType === 'owner' && typeof tokenCheck.iatEpochSec === 'number') {
+      const pwRes = await client.query<{ password_updated_at: string | Date | null }>(
+        `SELECT password_updated_at
+           FROM panoptesh_iam.owner_credential
+          WHERE tenant_id = $1::uuid AND owner_id = $2
+          LIMIT 1`,
+        [tenantUuid, tokenCheck.subjectId],
+      );
+      const pwUpdated = pwRes.rows[0]?.password_updated_at;
+      if (pwUpdated) {
+        const pwUpdatedSec = Math.floor(new Date(pwUpdated).getTime() / 1000);
+        if (tokenCheck.iatEpochSec < pwUpdatedSec) {
+          return { valid: false, reason: 'OWNER_PASSWORD_UPDATED_TOKEN_INVALIDATED' };
+        }
+      }
+    }
+    return tokenCheck;
+  });
 }
 
 export type GuestOwnerSuperAppServer = http.Server;
@@ -2579,19 +2675,41 @@ export function createGuestOwnerSuperAppServer(
     await p;
   }
 
+  const BRIDGE_EVENT_PII_KEYS = new Set([
+    'bleKeyToken',
+    'pnrCode',
+    'guestName',
+    'roomNumber',
+    'voterName',
+    'rawSharesOwned',
+    'maskedPan',
+    'tckn',
+    'passportNo',
+  ]);
+  const MAX_BRIDGE_EVENTS_RING_BUFFER = 500;
+
   async function emitCrossAppBridgeEvent(
     eventType: string,
     payload: Record<string, unknown>,
     activeTenantId: string = defaultTenantId,
   ): Promise<void> {
+    const sanitizedPayload: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(payload)) {
+      if (!BRIDGE_EVENT_PII_KEYS.has(k)) {
+        sanitizedPayload[k] = v;
+      }
+    }
     const event: CrossAppMutationPayload = {
       eventId: `EVT-SUPERAPP-${Date.now().toString(36).toUpperCase()}-${bridgeEventsEmitted.length + 1}`,
       sourceApp: 'guest-owner-superapp',
       eventType,
       tenantId: activeTenantId,
       occurredAtIso: new Date().toISOString(),
-      payload,
+      payload: sanitizedPayload,
     };
+    if (bridgeEventsEmitted.length >= MAX_BRIDGE_EVENTS_RING_BUFFER) {
+      bridgeEventsEmitted.splice(0, bridgeEventsEmitted.length - (MAX_BRIDGE_EVENTS_RING_BUFFER - 1));
+    }
     bridgeEventsEmitted.push(event);
 
     if (options?.onCrossAppMutation) {
@@ -2710,8 +2828,21 @@ export function createGuestOwnerSuperAppServer(
           if (!revoked) {
             const actorId = String(staffAuth.payload['actorId'] ?? '');
             const member = actorId ? getStaffDirectoryMember(actorId) : undefined;
-            staffActor = buildActorContextFromSessionPayload(staffAuth.payload, member);
-            staffAuthValid = true;
+            const candidateActor = buildActorContextFromSessionPayload(staffAuth.payload, member);
+            let isStaffActive = true;
+            if (pgDriver) {
+              const activeRes = await verifyStaffUserActiveInPostgresAsync(
+                pgDriver,
+                candidateActor.tenantUuid,
+                candidateActor.id,
+                candidateActor.staffUserUuid,
+              );
+              isStaffActive = activeRes.active;
+            }
+            if (isStaffActive) {
+              staffActor = candidateActor;
+              staffAuthValid = true;
+            }
           }
         }
       }
@@ -2720,19 +2851,39 @@ export function createGuestOwnerSuperAppServer(
       const guestCookieMatch = rawCookieHeader.match(/(?:^|;\s*)panoptesh_guest_session=([^;\s]+)/);
       const ownerCookieMatch = rawCookieHeader.match(/(?:^|;\s*)panoptesh_owner_session=([^;\s]+)/);
 
+      const resolvedReqTenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
+        ? tenantId.trim().toLowerCase()
+        : undefined;
+
       const rawGuestToken =
         (typeof req.headers['x-guest-stay-token'] === 'string' && req.headers['x-guest-stay-token']) ||
         (guestCookieMatch ? decodeURIComponent(guestCookieMatch[1] ?? '') : '');
-      const guestTokenCheck = rawGuestToken
-        ? verifyGuestOrOwnerSubjectToken(rawGuestToken, 'guest', sessionSecret)
+      let guestTokenCheck: VerifiedSubjectToken = rawGuestToken
+        ? verifyGuestOrOwnerSubjectToken(rawGuestToken, 'guest', sessionSecret, resolvedReqTenantUuid)
         : { valid: false };
+      if (guestTokenCheck.valid && pgDriver && resolvedReqTenantUuid) {
+        guestTokenCheck = await verifySubjectTokenRevocationAndFreshnessAsync(
+          pgDriver,
+          resolvedReqTenantUuid,
+          'guest',
+          guestTokenCheck,
+        );
+      }
 
       const rawOwnerToken =
         (typeof req.headers['x-owner-deed-token'] === 'string' && req.headers['x-owner-deed-token']) ||
         (ownerCookieMatch ? decodeURIComponent(ownerCookieMatch[1] ?? '') : '');
-      const ownerTokenCheck = rawOwnerToken
-        ? verifyGuestOrOwnerSubjectToken(rawOwnerToken, 'owner', sessionSecret)
+      let ownerTokenCheck: VerifiedSubjectToken = rawOwnerToken
+        ? verifyGuestOrOwnerSubjectToken(rawOwnerToken, 'owner', sessionSecret, resolvedReqTenantUuid)
         : { valid: false };
+      if (ownerTokenCheck.valid && pgDriver && resolvedReqTenantUuid) {
+        ownerTokenCheck = await verifySubjectTokenRevocationAndFreshnessAsync(
+          pgDriver,
+          resolvedReqTenantUuid,
+          'owner',
+          ownerTokenCheck,
+        );
+      }
 
       const isPublicSuperAppAuthRoute =
         pathname === '/api/superapp/auth/guest-login' ||
@@ -2919,6 +3070,7 @@ export function createGuestOwnerSuperAppServer(
         const expEpochSec = Math.floor(Date.now() / 1000) + 12 * 3600;
         const guestToken = mintGuestOrOwnerSubjectToken('guest', matchedReservationId, sessionSecret, {
           expEpochSec,
+          ...(resolvedReqTenantUuid ? { tenantUuid: resolvedReqTenantUuid } : {}),
         });
         const secureCookieAttr =
           process.env['NODE_ENV'] === 'production' || process.env['VERCEL'] === '1'
@@ -2971,26 +3123,35 @@ export function createGuestOwnerSuperAppServer(
           return;
         }
 
-        await ensureOwnerCredentialSchemaAsync(pgDriver);
-        const lookupRes = await pgDriver.query<{
-          owner_id: string;
-          tenant_id: string;
-          full_name: string;
-          password_hash_scrypt: string;
-          must_change_password: boolean;
-          temp_password_expires_at: string | Date | null;
-          failed_attempts: number;
-          locked_until: string | Date | null;
-        }>(
-          `SELECT owner_id, tenant_id, full_name, password_hash_scrypt, must_change_password,
-                  temp_password_expires_at, failed_attempts, locked_until
-             FROM panoptesh_iam.owner_credential
-            WHERE tenant_id = $1
-              AND (LOWER(owner_id) = LOWER($2) OR LOWER(COALESCE(email, '')) = LOWER($2) OR COALESCE(tckn, '') = $2)
-            LIMIT 1`,
-          [tenantId, identifier],
-        );
-        const cred = lookupRes.rows[0];
+        const ownerTenantUuid = requireSuperAppTenantUuid(tenantId);
+        const identifierBlindIndex = /^\d{11}$/.test(identifier)
+          ? computeIdentityDocBlindIndex(identifier)
+          : '';
+        const cred = await pgDriver.withTenantTransaction(ownerTenantUuid, async (tx) => {
+          const lookupRes = await tx.query<{
+            owner_id: string;
+            tenant_id: string;
+            full_name: string;
+            password_hash_scrypt: string;
+            must_change_password: boolean;
+            temp_password_expires_at: string | Date | null;
+            failed_attempts: number;
+            locked_until: string | Date | null;
+          }>(
+            `SELECT owner_id, tenant_id::text, full_name, password_hash_scrypt, must_change_password,
+                    temp_password_expires_at, failed_attempts, locked_until
+               FROM panoptesh_iam.owner_credential
+              WHERE tenant_id = $1::uuid
+                AND (
+                  LOWER(owner_id) = LOWER($2)
+                  OR LOWER(COALESCE(email, '')) = LOWER($2)
+                  OR ($3 <> '' AND COALESCE(identity_doc_blind_index, '') = $3)
+                )
+              LIMIT 1`,
+            [ownerTenantUuid, identifier, identifierBlindIndex],
+          );
+          return lookupRes.rows[0];
+        });
         if (!cred) {
           // Constant-time dummy scrypt work to prevent account-existence timing side-channels
           await verifyOwnerPasswordAsync(password, DUMMY_OWNER_SCRYPT_HASH);
@@ -3024,14 +3185,16 @@ export function createGuestOwnerSuperAppServer(
             nextFailed >= OWNER_LOCKOUT_MAX_ATTEMPTS
               ? new Date(Date.now() + OWNER_LOCKOUT_DURATION_MS).toISOString()
               : null;
-          await pgDriver.query(
-            `UPDATE panoptesh_iam.owner_credential
-                SET failed_attempts = $2,
-                    locked_until = $3::timestamptz,
-                    updated_at = NOW()
-              WHERE owner_id = $1`,
-            [cred.owner_id, nextFailed, lockedUntilIso],
-          );
+          await pgDriver.withTenantTransaction(ownerTenantUuid, async (tx) => {
+            await tx.query(
+              `UPDATE panoptesh_iam.owner_credential
+                  SET failed_attempts = $2,
+                      locked_until = $3::timestamptz,
+                      updated_at = NOW()
+                WHERE tenant_id = $4::uuid AND owner_id = $1`,
+              [cred.owner_id, nextFailed, lockedUntilIso, ownerTenantUuid],
+            );
+          });
           res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
             JSON.stringify({
@@ -3059,18 +3222,21 @@ export function createGuestOwnerSuperAppServer(
           return;
         }
 
-        await pgDriver.query(
-          `UPDATE panoptesh_iam.owner_credential
-              SET failed_attempts = 0, locked_until = NULL, updated_at = NOW()
-            WHERE owner_id = $1`,
-          [cred.owner_id],
-        );
+        await pgDriver.withTenantTransaction(ownerTenantUuid, async (tx) => {
+          await tx.query(
+            `UPDATE panoptesh_iam.owner_credential
+                SET failed_attempts = 0, locked_until = NULL, updated_at = NOW()
+              WHERE tenant_id = $2::uuid AND owner_id = $1`,
+            [cred.owner_id, ownerTenantUuid],
+          );
+        });
 
         const mustChange = cred.must_change_password === true;
         const maxAgeSec = mustChange ? 1800 : 12 * 3600;
         const ownerToken = mintGuestOrOwnerSubjectToken('owner', cred.owner_id, sessionSecret, {
           mustChangePassword: mustChange,
           expEpochSec: Math.floor(Date.now() / 1000) + maxAgeSec,
+          tenantUuid: ownerTenantUuid,
         });
         const secureCookieAttr =
           process.env['NODE_ENV'] === 'production' || process.env['VERCEL'] === '1'
@@ -3149,20 +3315,22 @@ export function createGuestOwnerSuperAppServer(
         }
 
         if (pgDriver) {
-          await ensureOwnerCredentialSchemaAsync(pgDriver);
-          const ownerLookup = await pgDriver.query<{
-            owner_id: string;
-            full_name: string;
-            phone_e164: string;
-            last_reset_requested_at: string | Date | null;
-          }>(
-            `SELECT owner_id, full_name, phone_e164, last_reset_requested_at
-               FROM panoptesh_iam.owner_credential
-              WHERE tenant_id = $1 AND phone_e164 = $2
-              LIMIT 1`,
-            [tenantId, normalizedPhone],
-          );
-          const matchedOwner = ownerLookup.rows[0];
+          const resetTenantUuid = requireSuperAppTenantUuid(tenantId);
+          const matchedOwner = await pgDriver.withTenantTransaction(resetTenantUuid, async (tx) => {
+            const ownerLookup = await tx.query<{
+              owner_id: string;
+              full_name: string;
+              phone_e164: string;
+              last_reset_requested_at: string | Date | null;
+            }>(
+              `SELECT owner_id, full_name, phone_e164, last_reset_requested_at
+                 FROM panoptesh_iam.owner_credential
+                WHERE tenant_id = $1::uuid AND phone_e164 = $2
+                LIMIT 1`,
+              [resetTenantUuid, normalizedPhone],
+            );
+            return ownerLookup.rows[0];
+          });
           if (
             matchedOwner?.last_reset_requested_at &&
             nowResetMs - new Date(matchedOwner.last_reset_requested_at).getTime() < OWNER_RESET_COOLDOWN_MS
@@ -3199,21 +3367,22 @@ export function createGuestOwnerSuperAppServer(
             ).toISOString();
             const resetIdempotencyKey = `sms-pw-reset:${matchedOwner.owner_id}:${randomUUID()}`;
 
-            await pgDriver.query(
-              `UPDATE panoptesh_iam.owner_credential
-                  SET password_hash_scrypt = $2,
-                      must_change_password = TRUE,
-                      temp_password_expires_at = $3::timestamptz,
-                      last_reset_requested_at = NOW(),
-                      failed_attempts = 0,
-                      locked_until = NULL,
-                      updated_at = NOW()
-                WHERE owner_id = $1`,
-              [matchedOwner.owner_id, tempHash, expiresAtIso],
-            );
-
-            const tenantUuid = toDeterministicUuid('tenant', tenantId);
+            const tenantUuid = requireSuperAppTenantUuid(tenantId);
             await pgDriver.withTenantTransaction(tenantUuid, async (tx) => {
+              await tx.query(
+                `UPDATE panoptesh_iam.owner_credential
+                    SET password_hash_scrypt = $2,
+                        must_change_password = TRUE,
+                        temp_password_expires_at = $3::timestamptz,
+                        last_reset_requested_at = NOW(),
+                        failed_attempts = 0,
+                        locked_until = NULL,
+                        password_updated_at = NOW(),
+                        updated_at = NOW()
+                  WHERE tenant_id = $4::uuid AND owner_id = $1`,
+                [matchedOwner.owner_id, tempHash, expiresAtIso, tenantUuid],
+              );
+
               const tenantCtx = await resolveOperatorVknTx(tx, tenantUuid);
               await tx.query(
                 `INSERT INTO public.integration_transactional_outbox (
@@ -3307,25 +3476,26 @@ export function createGuestOwnerSuperAppServer(
           );
           return;
         }
-        await ensureOwnerCredentialSchemaAsync(pgDriver);
-        const credRes = await pgDriver.query<{
-          owner_id: string;
-          full_name: string;
-          email: string | null;
-          tckn: string | null;
-          phone_e164: string;
-          password_hash_scrypt: string;
-          must_change_password: boolean;
-          temp_password_expires_at: string | Date | null;
-        }>(
-          `SELECT owner_id, full_name, email, tckn, phone_e164, password_hash_scrypt,
-                  must_change_password, temp_password_expires_at
-             FROM panoptesh_iam.owner_credential
-            WHERE owner_id = $1 AND tenant_id = $2
-            LIMIT 1`,
-          [ownerTokenCheck.subjectId, tenantId],
-        );
-        const cred = credRes.rows[0];
+        const changePwTenantUuid = requireSuperAppTenantUuid(tenantId);
+        const cred = await pgDriver.withTenantTransaction(changePwTenantUuid, async (tx) => {
+          const credRes = await tx.query<{
+            owner_id: string;
+            full_name: string;
+            email: string | null;
+            phone_e164: string;
+            password_hash_scrypt: string;
+            must_change_password: boolean;
+            temp_password_expires_at: string | Date | null;
+          }>(
+            `SELECT owner_id, full_name, email, phone_e164, password_hash_scrypt,
+                    must_change_password, temp_password_expires_at
+               FROM panoptesh_iam.owner_credential
+              WHERE owner_id = $1 AND tenant_id = $2::uuid
+              LIMIT 1`,
+            [ownerTokenCheck.subjectId, changePwTenantUuid],
+          );
+          return credRes.rows[0];
+        });
         if (!cred) {
           res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
@@ -3342,7 +3512,6 @@ export function createGuestOwnerSuperAppServer(
           ownerId: cred.owner_id,
           fullName: cred.full_name,
           email: cred.email,
-          tckn: cred.tckn,
           phoneE164: cred.phone_e164,
         });
         if (!strength.valid) {
@@ -3387,21 +3556,25 @@ export function createGuestOwnerSuperAppServer(
         }
 
         const newHash = await hashOwnerPasswordAsync(newPassword);
-        await pgDriver.query(
-          `UPDATE panoptesh_iam.owner_credential
-              SET password_hash_scrypt = $2,
-                  must_change_password = FALSE,
-                  temp_password_expires_at = NULL,
-                  failed_attempts = 0,
-                  locked_until = NULL,
-                  updated_at = NOW()
-            WHERE owner_id = $1 AND tenant_id = $3`,
-          [cred.owner_id, newHash, tenantId],
-        );
+        await pgDriver.withTenantTransaction(changePwTenantUuid, async (tx) => {
+          await tx.query(
+            `UPDATE panoptesh_iam.owner_credential
+                SET password_hash_scrypt = $2,
+                    must_change_password = FALSE,
+                    temp_password_expires_at = NULL,
+                    failed_attempts = 0,
+                    locked_until = NULL,
+                    password_updated_at = NOW(),
+                    updated_at = NOW()
+              WHERE owner_id = $1 AND tenant_id = $3::uuid`,
+            [cred.owner_id, newHash, changePwTenantUuid],
+          );
+        });
 
         const fullOwnerToken = mintGuestOrOwnerSubjectToken('owner', cred.owner_id, sessionSecret, {
           mustChangePassword: false,
           expEpochSec: Math.floor(Date.now() / 1000) + 12 * 3600,
+          tenantUuid: changePwTenantUuid,
         });
         const secureCookieAttr =
           process.env['NODE_ENV'] === 'production' || process.env['VERCEL'] === '1'
@@ -3428,6 +3601,26 @@ export function createGuestOwnerSuperAppServer(
         (pathname === '/api/superapp/auth/logout' && req.method === 'POST') ||
         (pathname === '/logout' && req.method === 'GET')
       ) {
+        if (pgDriver && resolvedReqTenantUuid) {
+          if (guestTokenCheck.valid && guestTokenCheck.jti && guestTokenCheck.subjectId) {
+            await revokeSubjectTokenAsync(pgDriver, {
+              tenantId: resolvedReqTenantUuid,
+              jti: guestTokenCheck.jti,
+              subjectType: 'guest',
+              subjectId: guestTokenCheck.subjectId,
+              reason: 'USER_LOGOUT',
+            }).catch(() => undefined);
+          }
+          if (ownerTokenCheck.valid && ownerTokenCheck.jti && ownerTokenCheck.subjectId) {
+            await revokeSubjectTokenAsync(pgDriver, {
+              tenantId: resolvedReqTenantUuid,
+              jti: ownerTokenCheck.jti,
+              subjectType: 'owner',
+              subjectId: ownerTokenCheck.subjectId,
+              reason: 'USER_LOGOUT',
+            }).catch(() => undefined);
+          }
+        }
         const secureCookieAttr =
           process.env['NODE_ENV'] === 'production' || process.env['VERCEL'] === '1'
             ? '; Secure'
@@ -3502,8 +3695,35 @@ export function createGuestOwnerSuperAppServer(
         return;
       }
 
-      // 1b. Emitted Bridge Events Telemetry API
+      // 1b. Emitted Bridge Events Telemetry API (O-P0-4: Restricted to IT_ADMIN / SUPERADMIN staff)
       if (pathname === '/api/bridge/events' && req.method === 'GET') {
+        if (!staffAuthValid && !guestTokenCheck.valid && !ownerTokenCheck.valid) {
+          res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'UNAUTHORIZED',
+              message: 'Authenticated IT_ADMIN or SUPERADMIN staff session required.',
+            }),
+          );
+          return;
+        }
+        const isBridgeTelemetryAdmin =
+          staffAuthValid &&
+          staffActor !== null &&
+          staffActor.isActive &&
+          SUPERAPP_BRIDGE_IT_ADMIN_ROLES.has(String(staffActor.roleCode ?? '').toUpperCase());
+        if (!isBridgeTelemetryAdmin) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'BRIDGE_ADMIN_ROLE_REQUIRED',
+              message: 'Only authenticated IT_ADMIN or SUPERADMIN staff may read /api/bridge/events.',
+            }),
+          );
+          return;
+        }
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(
           safeJsonStringify({
@@ -3574,16 +3794,50 @@ export function createGuestOwnerSuperAppServer(
       if (pathname === '/api/superapp/pg-stay' && req.method === 'GET') {
         try {
           const requestedPnr = (parsedUrl.searchParams.get('pnr') ?? guestTokenCheck.subjectId ?? '').trim();
-          if (!staffAuthValid && guestTokenCheck.subjectId && requestedPnr.toUpperCase() !== guestTokenCheck.subjectId.toUpperCase()) {
+          const authorizedGuestMatch =
+            guestTokenCheck.valid === true &&
+            typeof guestTokenCheck.subjectId === 'string' &&
+            guestTokenCheck.subjectId.trim().length > 0 &&
+            requestedPnr.length > 0 &&
+            requestedPnr.toUpperCase() === guestTokenCheck.subjectId.trim().toUpperCase();
+          if (!staffAuthValid && !authorizedGuestMatch) {
             res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: 'SUBJECT_IDOR_FORBIDDEN' }));
             return;
           }
-          const driver = getSharedPostgresPoolDriver();
-          const resRepo = new ReservationLifecycleRepository(driver);
+          if (!requestedPnr) {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'PNR_REQUIRED' }));
+            return;
+          }
+          const driver = pgDriver ?? getSharedPostgresPoolDriver();
           const folioRepo = new CoreFolioAndNightAuditRepository(driver);
-          const allRes = await resRepo.listReservations(tenantId, 200);
-          const found = allRes.find((r) => r.pnr_code.toUpperCase() === requestedPnr.toUpperCase());
+          const stayTenantUuid = requireSuperAppTenantUuid(tenantId);
+          const found = await driver.withTenantTransaction(stayTenantUuid, async (client) => {
+            const resRow = await client.query<{
+              reservation_id: string;
+              tenant_id: string;
+              pnr_code: string;
+              status: string;
+              arrival_date: string;
+              departure_date: string;
+              unit_id: string | null;
+              guest_profile_id: string | null;
+            }>(
+              `SELECT reservation_id::text, tenant_id::text, pnr_code,
+                      reservation_status::text AS status,
+                      TO_CHAR(arrival_date, 'YYYY-MM-DD') AS arrival_date,
+                      TO_CHAR(departure_date, 'YYYY-MM-DD') AS departure_date,
+                      assigned_unit_id::text AS unit_id,
+                      primary_profile_id::text AS guest_profile_id
+                 FROM public.reservation_master
+                WHERE tenant_id = $1::uuid
+                  AND UPPER(pnr_code) = UPPER($2)
+                LIMIT 1`,
+              [stayTenantUuid, requestedPnr],
+            );
+            return resRow.rows[0] ?? null;
+          });
           if (!found) {
             res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: 'PNR_NOT_FOUND' }));
@@ -4382,28 +4636,102 @@ export function createGuestOwnerSuperAppServer(
         const hasFinanceAuditAbac =
           staffAuthValid && staffActor !== null && can(staffActor, 'FIN_AUDIT_VERIFY').allowed;
 
-        if (!sigMatches && !hasFinanceAuditAbac) {
-          if (staffAuthValid) {
-            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        if (!sigMatches) {
+          if (!hasFinanceAuditAbac) {
+            if (staffAuthValid) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'FIN_AUDIT_VERIFY_REQUIRED',
+                  message:
+                    'Staff-triggered payment webhook updates require FIN_AUDIT_VERIFY privilege or a valid x-payment-webhook-signature HMAC-SHA256 header.',
+                }),
+              );
+              return;
+            }
+            res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(
               JSON.stringify({
                 ok: false,
-                error: 'FIN_AUDIT_VERIFY_REQUIRED',
-                message:
-                  'Staff-triggered payment webhook updates require FIN_AUDIT_VERIFY privilege or a valid x-payment-webhook-signature HMAC-SHA256 header.',
+                error: 'INVALID_WEBHOOK_SIGNATURE',
+                message: 'Valid x-payment-webhook-signature HMAC-SHA256 header required.',
               }),
             );
             return;
           }
-          res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(
-            JSON.stringify({
-              ok: false,
-              error: 'INVALID_WEBHOOK_SIGNATURE',
-              message: 'Valid x-payment-webhook-signature HMAC-SHA256 header required.',
-            }),
-          );
-          return;
+
+          // Wave-15 Sprint 01 (O-P1-7): Manual CAPTURED/BANK_CONFIRMED without valid PSP HMAC
+          // requires dual-control Maker-Checker approval (distinct active approverActorId !== actorId).
+          if (nextStatus === 'CAPTURED' || nextStatus === 'BANK_CONFIRMED') {
+            const rawApproverToken =
+              typeof body['approverSessionToken'] === 'string' && body['approverSessionToken'].trim()
+                ? body['approverSessionToken'].trim()
+                : typeof req.headers['x-approver-session'] === 'string' && req.headers['x-approver-session'].trim()
+                  ? req.headers['x-approver-session'].trim()
+                  : '';
+            let approverActorId = '';
+            let approverStaffUuid: string | undefined;
+            if (rawApproverToken) {
+              const verifiedApprover = verifySignedSessionToken(rawApproverToken, sessionSecret);
+              if (!verifiedApprover.valid || !verifiedApprover.payload) {
+                res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: verifiedApprover.reason ?? 'INVALID_APPROVER_SESSION',
+                    message: 'Approver session token failed cryptographic verification.',
+                  }),
+                );
+                return;
+              }
+              approverActorId = String(verifiedApprover.payload['actorId'] ?? '').trim();
+              approverStaffUuid =
+                typeof verifiedApprover.payload['staffUserUuid'] === 'string'
+                  ? verifiedApprover.payload['staffUserUuid'].trim()
+                  : undefined;
+            } else if (typeof body['approverActorId'] === 'string') {
+              approverActorId = body['approverActorId'].trim();
+            } else if (typeof req.headers['x-approver-actor-id'] === 'string') {
+              approverActorId = req.headers['x-approver-actor-id'].trim();
+            }
+
+            if (
+              !approverActorId ||
+              approverActorId.toLowerCase() === staffActor!.id.trim().toLowerCase()
+            ) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: approverActorId ? 'MAKER_CHECKER_SELF_APPROVAL_FORBIDDEN' : 'MAKER_CHECKER_REQUIRED',
+                  message:
+                    'Manual payment CAPTURED without valid PSP webhook signature requires dual-control Maker-Checker approval (approverActorId !== actorId).',
+                }),
+              );
+              return;
+            }
+
+            if (pgDriver) {
+              const approverActive = await verifyStaffUserActiveInPostgresAsync(
+                pgDriver,
+                staffActor!.tenantUuid,
+                approverActorId,
+                approverStaffUuid,
+              );
+              if (!approverActive.active) {
+                res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: 'APPROVER_STAFF_DEACTIVATED',
+                    message: 'Approver staff account is deactivated in PostgreSQL IAM.',
+                  }),
+                );
+                return;
+              }
+            }
+          }
         }
         if (!SUPERAPP_UUID_RE.test(paymentIntentId)) {
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -5462,10 +5790,6 @@ export function createGuestOwnerSuperAppServer(
           'SUPERAPP_MOBILE_CHECKIN',
           {
             reservationId: preLookup.reservationId,
-            pnrCode: preLookup.pnrCode,
-            guestName: resolvedGuestName,
-            roomNumber: unitNumber,
-            bleKeyToken: checkIn.bleKeyTokenId,
             status: checkIn.status,
             preCheckInStatus: txOutcome.preCheckInStatus,
             roomReady: txOutcome.roomReady,
@@ -6878,9 +7202,7 @@ export function createGuestOwnerSuperAppServer(
           'SUPERAPP_ASSEMBLY_VOTE',
           {
             ballotId: finalBallotRecord.ballotId,
-            voterName: voterOwnerId,
             resolutionType: agendaType,
-            rawSharesOwned: finalArsaShare.toString(),
             effectiveVotesCounted: EffectiveVotesCount,
             status: boardIbraExcluded
               ? 'EXCLUDED_CONFLICT_OF_INTEREST'
@@ -8732,12 +9054,8 @@ export function createGuestOwnerSuperAppServer(
           {
             folioId,
             reservationId: resolvedRes.reservationId,
-            pnrCode: resolvedRes.pnrCode,
-            roomNumber,
-            guestName,
             paymentMethod,
             vposAuthCode,
-            ...(maskedPan ? { maskedPan } : {}),
             ...(cardBrand ? { cardBrand } : {}),
             requestEArsivInvoice,
             gibInvoiceNumber: null,
@@ -9929,19 +10247,22 @@ export function createGuestOwnerSuperAppServer(
           authenticatedSubjectId = ownerTokenCheck.subjectId;
           if (pgDriver) {
             try {
-              await ensureOwnerCredentialSchemaAsync(pgDriver);
+              const hydrateOwnerTenantUuid = requireSuperAppTenantUuid(tenantId);
               let resolvedOwnerProfileId: string | null = SUPERAPP_UUID_RE.test(ownerTokenCheck.subjectId)
                 ? ownerTokenCheck.subjectId
                 : null;
-              const oRes = await pgDriver.query<{ full_name: string; profile_id: string | null }>(
-                `SELECT full_name, profile_id::text
-                   FROM panoptesh_iam.owner_credential
-                  WHERE owner_id = $1 AND tenant_id = $2
-                  LIMIT 1`,
-                [ownerTokenCheck.subjectId, tenantId],
-              );
-              if (oRes.rows[0]?.full_name) authenticatedDisplayName = oRes.rows[0].full_name;
-              if (oRes.rows[0]?.profile_id) resolvedOwnerProfileId = oRes.rows[0].profile_id;
+              const oRow = await pgDriver.withTenantTransaction(hydrateOwnerTenantUuid, async (tx) => {
+                const oRes = await tx.query<{ full_name: string; profile_id: string | null }>(
+                  `SELECT full_name, profile_id::text
+                     FROM panoptesh_iam.owner_credential
+                    WHERE owner_id = $1 AND tenant_id = $2::uuid
+                    LIMIT 1`,
+                  [ownerTokenCheck.subjectId, hydrateOwnerTenantUuid],
+                );
+                return oRes.rows[0];
+              });
+              if (oRow?.full_name) authenticatedDisplayName = oRow.full_name;
+              if (oRow?.profile_id) resolvedOwnerProfileId = oRow.profile_id;
 
               // Wave-5 Sprint 01 (W5-1.2): Fallback when owner_credential.profile_id IS NULL
               if (!resolvedOwnerProfileId) {

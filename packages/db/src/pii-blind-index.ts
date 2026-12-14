@@ -76,25 +76,29 @@ export async function encryptProfileIdentityFieldsTx(
     tenantId: input.tenantId,
   });
 
-  const normalizedType = (input.identityDocType ?? '').trim().toUpperCase();
-  const isTckn =
-    normalizedType === 'TCKK' ||
-    normalizedType === 'TC_KIMLIK_KARTI' ||
-    (!normalizedType && /^\d{11}$/.test(trimmed));
+  try {
+    const normalizedType = (input.identityDocType ?? '').trim().toUpperCase();
+    const isTckn =
+      normalizedType === 'TCKK' ||
+      normalizedType === 'TC_KIMLIK_KARTI' ||
+      (!normalizedType && /^\d{11}$/.test(trimmed));
 
-  const tcknEncrypted = isTckn
-    ? encryptSubjectPiiFieldWithDek(trimmed, dekBuffer, keyVersion)
-    : null;
-  const passportEncrypted = !isTckn
-    ? encryptSubjectPiiFieldWithDek(trimmed, dekBuffer, keyVersion)
-    : null;
+    const tcknEncrypted = isTckn
+      ? encryptSubjectPiiFieldWithDek(trimmed, dekBuffer, keyVersion)
+      : null;
+    const passportEncrypted = !isTckn
+      ? encryptSubjectPiiFieldWithDek(trimmed, dekBuffer, keyVersion)
+      : null;
 
-  return {
-    tcknEncrypted,
-    passportEncrypted,
-    identityDocBlindIndex,
-    keyVersion,
-  };
+    return {
+      tcknEncrypted,
+      passportEncrypted,
+      identityDocBlindIndex,
+      keyVersion,
+    };
+  } finally {
+    dekBuffer.fill(0);
+  }
 }
 
 /**
@@ -119,20 +123,31 @@ export async function decryptProfileIdentityFieldTx(
     driver,
     kmsProvider: new EnvKvkkKmsProvider(),
   });
+  let dekBuffer: Buffer | null = null;
   try {
-    const { dekBuffer } = await keyRepo.ensureOrLoadSubjectDekTx(client, {
+    const loaded = await keyRepo.loadSubjectDekTx(client, {
       profileId: input.profileId,
       tenantId: input.tenantId,
     });
+    if (!loaded) {
+      return null;
+    }
+    dekBuffer = loaded.dekBuffer;
     return decryptSubjectPiiFieldWithDek(envelope, dekBuffer);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     if (
       msg.includes('SUBJECT_KEY_SHREDDED_UNRECOVERABLE') ||
-      msg.includes('INVALID_PII_CIPHER_ENVELOPE')
+      msg.includes('INVALID_PII_CIPHER_ENVELOPE') ||
+      msg.includes('Unsupported state or unable to authenticate data') ||
+      msg.includes('unable to authenticate data')
     ) {
       return null;
     }
     throw err;
+  } finally {
+    if (dekBuffer) {
+      dekBuffer.fill(0);
+    }
   }
 }
