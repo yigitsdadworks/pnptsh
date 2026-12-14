@@ -10389,11 +10389,13 @@ export class EdgeHttpRpcGateway {
               maker_user_id: string;
               maker_username: string | null;
               financial_impact_try: string;
+              proposed_after_jsonb: Record<string, unknown> | null;
               approval_status: string;
             }>(
               `SELECT m.approval_id::text, m.tenant_id::text, m.screen_code, m.action_code,
                       m.target_aggregate_type, m.target_aggregate_id::text, m.maker_user_id::text,
-                      u.username AS maker_username, m.financial_impact_try::text, m.approval_status
+                      u.username AS maker_username, m.financial_impact_try::text,
+                      m.proposed_after_jsonb, m.approval_status
                  FROM public.maker_checker_approval_request m
                  LEFT JOIN public.iam_staff_user u ON u.user_id = m.maker_user_id AND u.tenant_id = m.tenant_id
                 WHERE m.tenant_id = $1::uuid AND m.approval_id = $2::uuid
@@ -10431,18 +10433,299 @@ export class EdgeHttpRpcGateway {
             if (!canApprovePg.allowed) {
               return { kind: 'DENIED' as const, reason: canApprovePg.reason };
             }
+
+            // P0-05: Execute proposed_after_jsonb mutation atomically inside the SAME PG transaction.
+            // Fail closed with 422 UNSUPPORTED_MAKER_CHECKER_TARGET if aggregate/payload is unrecognized.
+            const targetType = String(reqRow.target_aggregate_type ?? '').trim().toUpperCase();
+            const targetId = reqRow.target_aggregate_id;
+            const proposed =
+              reqRow.proposed_after_jsonb && typeof reqRow.proposed_after_jsonb === 'object'
+                ? reqRow.proposed_after_jsonb
+                : {};
+            let executionSummary: Record<string, unknown> | null = null;
+
+            if (targetType === 'RESERVATION_MASTER' || targetType === 'RESERVATION') {
+              const setClauses: string[] = [];
+              const params: unknown[] = [workflowTenantId, targetId];
+              const agreedVal = proposed['agreed_total_try'] ?? proposed['agreedTotalTry'];
+              if (agreedVal !== undefined && agreedVal !== null && Number.isFinite(Number(agreedVal))) {
+                params.push(Number(agreedVal).toFixed(2));
+                setClauses.push(`agreed_total_try = $${params.length}::numeric(18,2)`);
+              }
+              const arrVal = proposed['arrival_date'] ?? proposed['arrivalDate'];
+              if (typeof arrVal === 'string' && /^\d{4}-\d{2}-\d{2}/.test(arrVal)) {
+                params.push(arrVal.slice(0, 10));
+                setClauses.push(`arrival_date = $${params.length}::date`);
+              }
+              const depVal = proposed['departure_date'] ?? proposed['departureDate'];
+              if (typeof depVal === 'string' && /^\d{4}-\d{2}-\d{2}/.test(depVal)) {
+                params.push(depVal.slice(0, 10));
+                setClauses.push(`departure_date = $${params.length}::date`);
+              }
+              const statusVal = proposed['reservation_status'] ?? proposed['reservationStatus'];
+              if (typeof statusVal === 'string' && statusVal.trim()) {
+                params.push(statusVal.trim().toUpperCase());
+                setClauses.push(`reservation_status = $${params.length}`);
+              }
+              const unitVal = proposed['assigned_unit_id'] ?? proposed['assignedUnitId'];
+              if (typeof unitVal === 'string' && /^[0-9a-f-]{36}$/i.test(unitVal)) {
+                params.push(unitVal);
+                setClauses.push(`assigned_unit_id = $${params.length}::uuid`);
+              }
+              if (setClauses.length === 0) {
+                return { kind: 'UNSUPPORTED_TARGET' as const, targetType, actionCode: reqRow.action_code };
+              }
+              const upd = await client.query<{ reservation_id: string }>(
+                `UPDATE public.reservation_master
+                    SET ${setClauses.join(', ')}
+                  WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
+                  RETURNING reservation_id::text`,
+                params,
+              );
+              if (upd.rowCount === 0) {
+                return { kind: 'TARGET_NOT_FOUND' as const, targetType, targetId };
+              }
+              executionSummary = { targetType, targetId, updatedColumns: setClauses.length };
+            } else if (targetType === 'FOLIO_WINDOW') {
+              const rawRebate =
+                proposed['rebateTry'] ??
+                proposed['rebate_try'] ??
+                proposed['adjustmentTry'] ??
+                proposed['creditAmountTry'];
+              const rawWinStatus = proposed['window_status'] ?? proposed['windowStatus'];
+              const winRes = await client.query<{
+                folio_window_id: string;
+                seller_vkn_id: string;
+                reservation_id: string | null;
+              }>(
+                `SELECT folio_window_id::text, seller_vkn_id::text, reservation_id::text
+                   FROM public.folio_window
+                  WHERE tenant_id = $1::uuid AND folio_window_id = $2::uuid
+                  FOR UPDATE`,
+                [workflowTenantId, targetId],
+              );
+              const winRow = winRes.rows[0];
+              if (!winRow) {
+                return { kind: 'TARGET_NOT_FOUND' as const, targetType, targetId };
+              }
+              if (rawRebate !== undefined && rawRebate !== null && Number(rawRebate) > 0) {
+                const amtStr = Number(rawRebate).toFixed(2);
+                const bizRes = await client.query<{ business_date: string }>(
+                  `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS business_date
+                     FROM public.resort_tenant_campus
+                    WHERE tenant_id = $1::uuid
+                    LIMIT 1`,
+                  [workflowTenantId],
+                );
+                const bizDate = bizRes.rows[0]?.business_date;
+                if (!bizDate) {
+                  throw new Error(`TENANT_BUSINESS_DATE_NOT_FOUND: ${workflowTenantId}`);
+                }
+                const batchId = randomUUID();
+                const debitId = randomUUID();
+                const creditId = randomUUID();
+                await client.query(
+                  `INSERT INTO public.folio_ledger_entry (
+                     entry_id, tenant_id, folio_window_id, seller_vkn_id, business_date,
+                     entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+                     net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+                     gross_amount_try, fx_currency_code, fx_amount, tcmb_fx_rate,
+                     transaction_group, is_revenue, is_operating_expense,
+                     debit_amount_try, credit_amount_try, amount_net_try,
+                     journal_batch_id, description, reference_no, posted_by_user_id
+                   ) VALUES
+                   (
+                     $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date,
+                     'D', 'MC_REBATE', 'ROOMS', '611.01.001',
+                     $6::numeric(18,2), 0.00, 0.00, 0.00, 0.00,
+                     $6::numeric(18,2), 'TRY', $6::numeric(18,2), 1.000000,
+                     'ADJUSTMENT', false, false,
+                     $6::numeric(18,2), 0.00, $6::numeric(18,2),
+                     $7::uuid, $8, $9, $10::uuid
+                   ),
+                   (
+                     $11::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date,
+                     'C', 'MC_REBATE', 'ROOMS', '120.01.001',
+                     $6::numeric(18,2), 0.00, 0.00, 0.00, 0.00,
+                     $6::numeric(18,2), 'TRY', $6::numeric(18,2), 1.000000,
+                     'RECEIVABLE', false, false,
+                     0.00, $6::numeric(18,2), $6::numeric(18,2),
+                     $7::uuid, $8, $9, $10::uuid
+                   )`,
+                  [
+                    debitId,
+                    workflowTenantId,
+                    winRow.folio_window_id,
+                    winRow.seller_vkn_id,
+                    bizDate,
+                    amtStr,
+                    batchId,
+                    `Maker-Checker Approved Rebate (${proposalId})`,
+                    proposalId.slice(0, 32),
+                    checkerUserId,
+                    creditId,
+                  ],
+                );
+                executionSummary = {
+                  targetType,
+                  targetId,
+                  journalBatchId: batchId,
+                  rebatePostedTry: amtStr,
+                };
+              } else if (typeof rawWinStatus === 'string' && rawWinStatus.trim()) {
+                await client.query(
+                  `UPDATE public.folio_window
+                      SET window_status = $3
+                    WHERE tenant_id = $1::uuid AND folio_window_id = $2::uuid`,
+                  [workflowTenantId, targetId, rawWinStatus.trim().toUpperCase()],
+                );
+                executionSummary = { targetType, targetId, windowStatus: rawWinStatus.trim().toUpperCase() };
+              } else {
+                return { kind: 'UNSUPPORTED_TARGET' as const, targetType, actionCode: reqRow.action_code };
+              }
+            } else if (targetType === 'PHYSICAL_UNIT') {
+              const setClauses: string[] = [];
+              const params: unknown[] = [workflowTenantId, targetId];
+              const hkVal = proposed['hk_condition_status'] ?? proposed['hkConditionStatus'];
+              if (typeof hkVal === 'string' && hkVal.trim()) {
+                params.push(hkVal.trim().toUpperCase());
+                setClauses.push(`hk_condition_status = $${params.length}`);
+              }
+              const foVal = proposed['fo_occupancy_status'] ?? proposed['foOccupancyStatus'];
+              if (typeof foVal === 'string' && foVal.trim()) {
+                params.push(foVal.trim().toUpperCase());
+                setClauses.push(`fo_occupancy_status = $${params.length}`);
+              }
+              if (setClauses.length === 0) {
+                return { kind: 'UNSUPPORTED_TARGET' as const, targetType, actionCode: reqRow.action_code };
+              }
+              const upd = await client.query<{ unit_id: string }>(
+                `UPDATE public.physical_unit
+                    SET ${setClauses.join(', ')}
+                  WHERE tenant_id = $1::uuid AND unit_id = $2::uuid
+                  RETURNING unit_id::text`,
+                params,
+              );
+              if (upd.rowCount === 0) {
+                return { kind: 'TARGET_NOT_FOUND' as const, targetType, targetId };
+              }
+              executionSummary = { targetType, targetId, updatedColumns: setClauses.length };
+            } else if (targetType === 'B2B_CARI_ACCOUNT') {
+              const setClauses: string[] = [];
+              const params: unknown[] = [workflowTenantId, targetId];
+              const limitVal = proposed['credit_limit_try'] ?? proposed['creditLimitTry'];
+              if (limitVal !== undefined && limitVal !== null && Number.isFinite(Number(limitVal))) {
+                params.push(Number(limitVal).toFixed(2));
+                setClauses.push(`credit_limit_try = $${params.length}::numeric(18,2)`);
+              }
+              const blockVal = proposed['is_credit_blocked'] ?? proposed['isCreditBlocked'];
+              if (typeof blockVal === 'boolean') {
+                params.push(blockVal);
+                setClauses.push(`is_credit_blocked = $${params.length}`);
+              }
+              if (setClauses.length === 0) {
+                return { kind: 'UNSUPPORTED_TARGET' as const, targetType, actionCode: reqRow.action_code };
+              }
+              const upd = await client.query<{ cari_id: string }>(
+                `UPDATE public.b2b_cari_account
+                    SET ${setClauses.join(', ')}
+                  WHERE tenant_id = $1::uuid AND cari_id = $2::uuid
+                  RETURNING cari_id::text`,
+                params,
+              );
+              if (upd.rowCount === 0) {
+                return { kind: 'TARGET_NOT_FOUND' as const, targetType, targetId };
+              }
+              executionSummary = { targetType, targetId, updatedColumns: setClauses.length };
+            } else if (targetType === 'RMS_DAILY_RATE_RESTRICTION_GRID') {
+              const categoryId = String(proposed['category_id'] ?? proposed['categoryId'] ?? '').trim();
+              const stayDate = String(proposed['stay_date'] ?? proposed['stayDate'] ?? '').trim().slice(0, 10);
+              if (!/^[0-9a-f-]{36}$/i.test(categoryId) || !/^\d{4}-\d{2}-\d{2}$/.test(stayDate)) {
+                return { kind: 'UNSUPPORTED_TARGET' as const, targetType, actionCode: reqRow.action_code };
+              }
+              const setClauses: string[] = [];
+              const params: unknown[] = [workflowTenantId, targetId, categoryId, stayDate];
+              const dblVal = proposed['double_rate'] ?? proposed['doubleRate'] ?? proposed['rate_double_try'] ?? proposed['rateDoubleTry'];
+              if (dblVal !== undefined && dblVal !== null && Number.isFinite(Number(dblVal))) {
+                params.push(Number(dblVal).toFixed(2));
+                setClauses.push(`double_rate = $${params.length}::numeric(18,2)`);
+              }
+              const sglVal = proposed['single_rate'] ?? proposed['singleRate'] ?? proposed['rate_single_try'] ?? proposed['rateSingleTry'];
+              if (sglVal !== undefined && sglVal !== null && Number.isFinite(Number(sglVal))) {
+                params.push(Number(sglVal).toFixed(2));
+                setClauses.push(`single_rate = $${params.length}::numeric(18,2)`);
+              }
+              const stopVal = proposed['stop_sell'] ?? proposed['stopSell'] ?? proposed['is_stop_sale'] ?? proposed['isStopSale'];
+              if (typeof stopVal === 'boolean') {
+                params.push(stopVal);
+                setClauses.push(`stop_sell = $${params.length}`);
+              }
+              if (setClauses.length === 0) {
+                return { kind: 'UNSUPPORTED_TARGET' as const, targetType, actionCode: reqRow.action_code };
+              }
+              const upd = await client.query<{ rate_plan_id: string }>(
+                `UPDATE public.rms_daily_rate_restriction_grid
+                    SET ${setClauses.join(', ')}, updated_at = NOW()
+                  WHERE tenant_id = $1::uuid
+                    AND rate_plan_id = $2::uuid
+                    AND category_id = $3::uuid
+                    AND stay_date = $4::date
+                  RETURNING rate_plan_id::text`,
+                params,
+              );
+              if (upd.rowCount === 0) {
+                return { kind: 'TARGET_NOT_FOUND' as const, targetType, targetId };
+              }
+              executionSummary = { targetType, targetId, categoryId, stayDate, updatedColumns: setClauses.length };
+            } else if (targetType === 'TIMESHARE_DEED_CONTRACT') {
+              const statusVal = proposed['contract_status'] ?? proposed['contractStatus'];
+              if (typeof statusVal !== 'string' || !statusVal.trim()) {
+                return { kind: 'UNSUPPORTED_TARGET' as const, targetType, actionCode: reqRow.action_code };
+              }
+              const upd = await client.query<{ ts_contract_id: string }>(
+                `UPDATE public.timeshare_deed_contract
+                    SET contract_status = $3
+                  WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
+                  RETURNING ts_contract_id::text`,
+                [workflowTenantId, targetId, statusVal.trim().toUpperCase()],
+              );
+              if (upd.rowCount === 0) {
+                return { kind: 'TARGET_NOT_FOUND' as const, targetType, targetId };
+              }
+              executionSummary = { targetType, targetId, contractStatus: statusVal.trim().toUpperCase() };
+            } else {
+              return { kind: 'UNSUPPORTED_TARGET' as const, targetType, actionCode: reqRow.action_code };
+            }
+
+            const persistedCheckerId = checkerUserId ?? approverActor.id;
             await client.query(
               `UPDATE public.maker_checker_approval_request
                   SET approval_status = 'APPROVED',
-                      decided_at = NOW()
-                WHERE tenant_id = $1::uuid AND approval_id = $2::uuid`,
-              [workflowTenantId, proposalId],
+                      decided_at = NOW(),
+                      proposed_after_jsonb = COALESCE(proposed_after_jsonb, '{}'::jsonb) || jsonb_build_object(
+                        'checker_user_id', $3::text,
+                        'checker_actor_id', $4::text,
+                        'executed_in_tx', true,
+                        'execution_summary', $5::jsonb
+                      )
+                WHERE tenant_id = $1::uuid
+                  AND approval_id = $2::uuid
+                  AND approval_status = 'PENDING'`,
+              [
+                workflowTenantId,
+                proposalId,
+                persistedCheckerId,
+                approverActor.id,
+                JSON.stringify(executionSummary),
+              ],
             );
             return {
               kind: 'APPROVED' as const,
+              checkerUserId: persistedCheckerId,
               checkerApprovedByActorId: approverActor.id,
               screenCode: reqRow.screen_code,
               actionCode: reqRow.action_code,
+              executionSummary,
             };
           });
           if (pgApproveRes.kind === 'NOT_FOUND') {
@@ -10454,9 +10737,15 @@ export class EdgeHttpRpcGateway {
           }
           if (pgApproveRes.kind === 'ALREADY_PROCESSED') {
             return {
-              status: 400,
+              status: 409,
               headers: { 'content-type': 'application/json' },
-              body: { error: 'PROPOSAL_ALREADY_PROCESSED', message: `Approval request '${proposalId}' is already ${pgApproveRes.status}` },
+              body: {
+                ok: false,
+                error: 'APPROVAL_NOT_PENDING',
+                status: 409,
+                currentStatus: pgApproveRes.status,
+                message: `Approval request '${proposalId}' is already ${pgApproveRes.status}`,
+              },
             };
           }
           if (pgApproveRes.kind === 'SELF_APPROVAL') {
@@ -10465,9 +10754,9 @@ export class EdgeHttpRpcGateway {
               headers: { 'content-type': 'application/json' },
               body: {
                 ok: false,
-                error: 'SELF_APPROVAL_FORBIDDEN',
+                error: 'MAKER_CHECKER_SAME_ACTOR',
                 status: 403,
-                message: 'Self-approval forbidden: requested_by_user_id cannot equal checker_user_id.',
+                message: 'Self-approval forbidden: maker_user_id cannot equal checker_user_id.',
               },
             };
           }
@@ -10478,6 +10767,34 @@ export class EdgeHttpRpcGateway {
               body: { error: pgApproveRes.reason, status: 403, message: `Denied by policy: ${pgApproveRes.reason}` },
             };
           }
+          if (pgApproveRes.kind === 'UNSUPPORTED_TARGET') {
+            return {
+              status: 422,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                ok: false,
+                error: 'UNSUPPORTED_MAKER_CHECKER_TARGET',
+                status: 422,
+                targetAggregateType: pgApproveRes.targetType,
+                actionCode: pgApproveRes.actionCode,
+                message: `Unsupported maker-checker target '${pgApproveRes.targetType}' or empty proposed_after_jsonb payload; approval left PENDING.`,
+              },
+            };
+          }
+          if (pgApproveRes.kind === 'TARGET_NOT_FOUND') {
+            return {
+              status: 404,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                ok: false,
+                error: 'MAKER_CHECKER_TARGET_NOT_FOUND',
+                status: 404,
+                targetAggregateType: pgApproveRes.targetType,
+                targetAggregateId: pgApproveRes.targetId,
+                message: `Target aggregate '${pgApproveRes.targetType}' (${pgApproveRes.targetId}) not found; approval left PENDING.`,
+              },
+            };
+          }
           return {
             status: 200,
             headers: { 'content-type': 'application/json' },
@@ -10486,8 +10803,11 @@ export class EdgeHttpRpcGateway {
               status: 'APPROVED',
               approvalId: proposalId,
               proposalId,
+              checkerUserId: pgApproveRes.checkerUserId,
               checkerApprovedByActorId: pgApproveRes.checkerApprovedByActorId,
               approvedBy: pgApproveRes.checkerApprovedByActorId,
+              executedInTransaction: true,
+              executionResult: pgApproveRes.executionSummary,
             },
           };
         }

@@ -3591,7 +3591,7 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
                     data-testid={`process-noshow-btn-${ns.reservationId}`}
                     data-action="night-audit-process-noshow"
                     data-target-id={ns.reservationId}
-                    data-resolution-choice="MARK_NO_SHOW_CHARGE_1N"
+                    data-resolution-choice="CHARGE_NOSHOW_1N"
                     className="btn btn-primary btn-xs font-mono"
                   >
                     Charge 1-Night No-Show &amp; Release

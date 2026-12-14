@@ -6263,7 +6263,6 @@ export const PROCEDURE_ALIASES: Partial<
   },
   b2bTourOperator: {
     getTourOperatorContracts: 'getAgencyAllotmentStatus',
-    verifyAgencyProformaFiyatKontrol: 'updateStopSaleRelease',
   },
   cityLedgerAr: {
     postBatchAgencyInvoice: 'generateBatchAgencyInvoice',
@@ -6278,7 +6277,6 @@ export const PROCEDURE_ALIASES: Partial<
   },
   timeshareTourCark: {
     getOpcTourFunnel: 'getCarkRotationStatus',
-    issueOpcTourGiftVoucher: 'assignTourToCarkRep',
   },
   devremulkContractCayma: {
     getDevremulkContractStatus: 'getCaymaDossierStatus',
@@ -6290,7 +6288,6 @@ export const PROCEDURE_ALIASES: Partial<
   },
   hoaAidatAndAssembly: {
     getHoaAidatLedger: 'getHoaBudgetTally',
-    castGeneralAssemblyArsaPayiVote: 'postMonthlyAidatAssessment',
   },
   rentalPoolMahsup: {
     getRentalPoolPayoutPreview: 'getRentalPoolPerformance',
@@ -6384,8 +6381,21 @@ export const NON_SHADOWED_ALIASES: Partial<
   },
 };
 
+// Snapshot direct (pre-alias) handler implementations so real procedures ALWAYS take precedence over aliases (P0-11).
+const DIRECT_IMPLEMENTED_PROCEDURES: Record<string, ReadonlySet<string>> = {};
+for (const [rKey, handlers] of Object.entries(DOMAIN_ROUTER_HANDLERS)) {
+  if (handlers && typeof handlers === 'object') {
+    DIRECT_IMPLEMENTED_PROCEDURES[rKey] = new Set(
+      Object.entries(handlers)
+        .filter(([, fn]) => typeof fn === 'function')
+        .map(([name]) => name),
+    );
+  }
+}
+
 /**
  * Resolves any procedure name (canonical or alias) to its canonical procedure name.
+ * Direct implemented procedures ALWAYS take precedence over PROCEDURE_ALIASES / NON_SHADOWED_ALIASES.
  */
 export function resolveCanonicalProcedureName(
   router: CanonicalDomainRouterKey | string,
@@ -6393,7 +6403,12 @@ export function resolveCanonicalProcedureName(
 ): string {
   const routerKey = (router === 'frontDeskGrid' ? 'frontDeskCheckIn' : router) as CanonicalDomainRouterKey;
 
-  // 1. Check router-specific aliases from PROCEDURE_ALIASES and NON_SHADOWED_ALIASES first
+  // 0. Direct implemented procedure on this router ALWAYS resolves to itself (never shadowed by aliases)
+  if (DIRECT_IMPLEMENTED_PROCEDURES[routerKey]?.has(procedureName)) {
+    return procedureName;
+  }
+
+  // 1. Check router-specific aliases from PROCEDURE_ALIASES and NON_SHADOWED_ALIASES
   const routerAliases = {
     ...(PROCEDURE_ALIASES[routerKey] ?? {}),
     ...(NON_SHADOWED_ALIASES[routerKey] ?? {}),
@@ -6402,14 +6417,19 @@ export function resolveCanonicalProcedureName(
   if (routerAliases[procedureName]) {
     let resolved = routerAliases[procedureName] as string;
     let depth = 0;
-    while (routerAliases[resolved] && routerAliases[resolved] !== resolved && depth < 10) {
+    while (
+      !DIRECT_IMPLEMENTED_PROCEDURES[routerKey]?.has(resolved) &&
+      routerAliases[resolved] &&
+      routerAliases[resolved] !== resolved &&
+      depth < 10
+    ) {
       resolved = routerAliases[resolved] as string;
       depth++;
     }
     return resolved;
   }
 
-  // 2. Fallback: search across all alias maps
+  // 2. Fallback: search across all alias maps (only when not a direct handler on routerKey)
   for (const map of [NON_SHADOWED_ALIASES, PROCEDURE_ALIASES]) {
     for (const subMap of Object.values(map)) {
       if (subMap && subMap[procedureName]) {

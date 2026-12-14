@@ -9088,27 +9088,308 @@ export function createPanopteshPortalServer(
             } else if (actionType === 'PROCESS_NO_SHOW') {
               const rawRes = String(body['reservationId'] ?? body['targetId'] ?? '').trim();
               if (rawRes) {
+                const resolutionChoice = String(body['resolutionChoice'] ?? '').trim().toUpperCase();
                 const resUuid = await resolveReservationUuid(rawRes);
-                const updated = await resRepo.transitionReservationStatus(tenantId, resUuid, 'NO_SHOW', {
-                  actorUserId: reqActor.id,
-                });
-                await refreshLivePgSnapshot(tenantId, true, 'core-pms');
-                gwRes = { status: 200, headers: {}, body: { ok: true, persistedToPostgres: true, reservation: updated } };
+                const addDaysIso = (isoDate: string, days: number): string => {
+                  const [y, m, d] = isoDate.slice(0, 10).split('-').map(Number);
+                  const dt = new Date(Date.UTC(y ?? 2026, (m ?? 1) - 1, (d ?? 1) + days));
+                  return dt.toISOString().slice(0, 10);
+                };
+
+                if (resolutionChoice === 'REINSTATE_ARRIVAL') {
+                  // P0-04: Keep/restore CONFIRMED for next business date — NEVER mark NO_SHOW!
+                  const resMeta = await getSharedPostgresPoolDriver().withTenantTransaction(pmsTenantUuid, async (client) => {
+                    const bizRes = await client.query<{ business_date: string }>(
+                      `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS business_date
+                         FROM public.resort_tenant_campus
+                        WHERE tenant_id = $1::uuid
+                        LIMIT 1`,
+                      [pmsTenantUuid],
+                    );
+                    const rowRes = await client.query<{
+                      arrival_date: string;
+                      departure_date: string;
+                      reservation_status: string;
+                    }>(
+                      `SELECT TO_CHAR(arrival_date, 'YYYY-MM-DD') AS arrival_date,
+                              TO_CHAR(departure_date, 'YYYY-MM-DD') AS departure_date,
+                              reservation_status
+                         FROM public.reservation_master
+                        WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid`,
+                      [pmsTenantUuid, resUuid],
+                    );
+                    if (!rowRes.rows[0]) throw new Error(`RESERVATION_NOT_FOUND: ${resUuid}`);
+                    return {
+                      businessDate: bizRes.rows[0]?.business_date ?? rowRes.rows[0].arrival_date,
+                      ...rowRes.rows[0],
+                    };
+                  });
+
+                  let updated: unknown;
+                  if (resMeta.reservation_status !== 'CONFIRMED') {
+                    updated = await resRepo.transitionReservationStatus(tenantId, resUuid, 'CONFIRMED', {
+                      actorUserId: reqActor.id,
+                    });
+                  }
+                  const nextBizDate = addDaysIso(resMeta.businessDate, 1);
+                  const nextArrival = resMeta.arrival_date <= resMeta.businessDate ? nextBizDate : resMeta.arrival_date;
+                  const nextDeparture =
+                    resMeta.departure_date > nextArrival ? resMeta.departure_date : addDaysIso(nextArrival, 1);
+
+                  if (nextArrival !== resMeta.arrival_date || nextDeparture !== resMeta.departure_date) {
+                    updated = await resRepo.modifyReservation(tenantId, resUuid, {
+                      arrivalDate: nextArrival,
+                      departureDate: nextDeparture,
+                      recalculateRate: true,
+                      reason: 'NIGHT_AUDIT_REINSTATE_ARRIVAL',
+                    });
+                  } else if (!updated) {
+                    updated = await resRepo.modifyReservation(tenantId, resUuid, {
+                      reason: 'NIGHT_AUDIT_REINSTATE_ARRIVAL',
+                    });
+                  }
+                  await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+                  gwRes = {
+                    status: 200,
+                    headers: {},
+                    body: {
+                      ok: true,
+                      persistedToPostgres: true,
+                      resolutionChoice: 'REINSTATE_ARRIVAL',
+                      reservation: updated,
+                    },
+                  };
+                } else if (
+                  resolutionChoice === 'CHARGE_NOSHOW_1N' ||
+                  resolutionChoice === 'MARK_NO_SHOW_CHARGE_1N'
+                ) {
+                  // P0-04 & P1-15: Post balanced 1-night no-show penalty BEFORE transitioning to NO_SHOW and releasing unit
+                  const pricingInfo = await getSharedPostgresPoolDriver().withTenantTransaction(
+                    pmsTenantUuid,
+                    async (client) => {
+                      const rRes = await client.query<{
+                        pnr_code: string;
+                        arrival_date: string;
+                        departure_date: string;
+                        rate_plan_id: string | null;
+                        booked_category_id: string | null;
+                        adult_count: number | null;
+                        agreed_total_try: string;
+                        reservation_status: string;
+                      }>(
+                        `SELECT pnr_code,
+                                TO_CHAR(arrival_date, 'YYYY-MM-DD') AS arrival_date,
+                                TO_CHAR(departure_date, 'YYYY-MM-DD') AS departure_date,
+                                rate_plan_id::text,
+                                booked_category_id::text,
+                                adult_count,
+                                COALESCE(agreed_total_try, 0)::numeric(18,2)::text AS agreed_total_try,
+                                reservation_status
+                           FROM public.reservation_master
+                          WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid`,
+                        [pmsTenantUuid, resUuid],
+                      );
+                      const row = rRes.rows[0];
+                      if (!row) throw new Error(`RESERVATION_NOT_FOUND: ${resUuid}`);
+
+                      let nightlyRateStr: string | null = null;
+                      if (row.rate_plan_id && row.booked_category_id) {
+                        const gridRes = await client.query<{
+                          single_rate: string | null;
+                          double_rate: string | null;
+                        }>(
+                          `SELECT single_rate::numeric(18,2)::text AS single_rate,
+                                  double_rate::numeric(18,2)::text AS double_rate
+                             FROM public.rms_daily_rate_restriction_grid
+                            WHERE tenant_id = $1::uuid
+                              AND rate_plan_id = $2::uuid
+                              AND category_id = $3::uuid
+                              AND stay_date = $4::date
+                            LIMIT 1`,
+                          [pmsTenantUuid, row.rate_plan_id, row.booked_category_id, row.arrival_date],
+                        );
+                        const g = gridRes.rows[0];
+                        if (g) {
+                          const candidate = (row.adult_count ?? 2) <= 1 ? (g.single_rate ?? g.double_rate) : (g.double_rate ?? g.single_rate);
+                          if (candidate && Number(candidate) > 0) {
+                            nightlyRateStr = candidate;
+                          }
+                        }
+                      }
+
+                      if (!nightlyRateStr) {
+                        const agreed = Number(row.agreed_total_try);
+                        if (Number.isFinite(agreed) && agreed > 0) {
+                          const nights = Math.max(
+                            1,
+                            Math.round((Date.parse(row.departure_date) - Date.parse(row.arrival_date)) / 86400000),
+                          );
+                          const perNight = agreed / nights;
+                          if (perNight > 0) {
+                            nightlyRateStr = perNight.toFixed(2);
+                          }
+                        }
+                      }
+
+                      return {
+                        pnrCode: row.pnr_code,
+                        nightlyRateStr,
+                      };
+                    },
+                  );
+
+                  if (!pricingInfo.nightlyRateStr || Number(pricingInfo.nightlyRateStr) <= 0) {
+                    gwRes = {
+                      status: 422,
+                      headers: {},
+                      body: {
+                        ok: false,
+                        error: 'NOSHOW_PENALTY_RATE_UNPRICED',
+                        message:
+                          'Cannot execute CHARGE_NOSHOW_1N: no positive nightly rate found in rms_daily_rate_restriction_grid or reservation.',
+                      },
+                    };
+                  } else {
+                    const penaltyEntry = await folioRepo.postFolioCharge(tenantId, {
+                      reservationId: resUuid,
+                      windowNumber: 1,
+                      trxCode: 'NO_SHOW_PENALTY',
+                      grossAmountTry: pricingInfo.nightlyRateStr,
+                      applyAccommodationTax: false,
+                      description: `Night Audit 1-Night No-Show Penalty (${pricingInfo.pnrCode})`,
+                      referenceNo: pricingInfo.pnrCode,
+                    });
+                    const updated = await resRepo.transitionReservationStatus(tenantId, resUuid, 'NO_SHOW', {
+                      cancellationReason: 'NIGHT_AUDIT_CHARGE_NOSHOW_1N',
+                      cancellationPenaltyTry: Number(pricingInfo.nightlyRateStr),
+                      actorUserId: reqActor.id,
+                    });
+                    await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+                    gwRes = {
+                      status: 200,
+                      headers: {},
+                      body: {
+                        ok: true,
+                        persistedToPostgres: true,
+                        resolutionChoice: 'CHARGE_NOSHOW_1N',
+                        penaltyPostedTry: pricingInfo.nightlyRateStr,
+                        penaltyEntry,
+                        reservation: updated,
+                      },
+                    };
+                  }
+                } else if (resolutionChoice === 'RELEASE_WITHOUT_PENALTY') {
+                  const updated = await resRepo.transitionReservationStatus(tenantId, resUuid, 'NO_SHOW', {
+                    cancellationReason: 'NIGHT_AUDIT_RELEASE_WITHOUT_PENALTY',
+                    cancellationPenaltyTry: 0,
+                    actorUserId: reqActor.id,
+                  });
+                  await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+                  gwRes = {
+                    status: 200,
+                    headers: {},
+                    body: {
+                      ok: true,
+                      persistedToPostgres: true,
+                      resolutionChoice: 'RELEASE_WITHOUT_PENALTY',
+                      reservation: updated,
+                    },
+                  };
+                } else {
+                  gwRes = {
+                    status: 422,
+                    headers: {},
+                    body: {
+                      ok: false,
+                      error: 'INVALID_NIGHT_AUDIT_RESOLUTION_CHOICE',
+                      actionType,
+                      resolutionChoice: resolutionChoice || null,
+                      allowedChoices: ['CHARGE_NOSHOW_1N', 'REINSTATE_ARRIVAL', 'RELEASE_WITHOUT_PENALTY'],
+                    },
+                  };
+                }
               } else {
-                const bizDate = String(body['businessDate'] ?? new Date().toISOString().slice(0, 10)).slice(0, 10);
+                const bizDate = typeof body['businessDate'] === 'string' && body['businessDate'].trim()
+                  ? body['businessDate'].trim().slice(0, 10)
+                  : undefined;
                 const batch = await resRepo.processNoShowBatch(tenantId, bizDate);
                 await refreshLivePgSnapshot(tenantId, true, 'core-pms');
                 gwRes = { status: 200, headers: {}, body: { ok: true, persistedToPostgres: true, ...batch } };
               }
             } else if (actionType === 'RESOLVE_DUE_OUT') {
               const rawRes = String(body['reservationId'] ?? body['targetId'] ?? '').trim();
+              const resolutionChoice = String(body['resolutionChoice'] ?? '').trim().toUpperCase();
               const resUuid = await resolveReservationUuid(rawRes);
-              const updated = await resRepo.transitionReservationStatus(tenantId, resUuid, 'CHECKED_OUT', {
-                allowOpenBalance: body['allowOpenBalance'] === true,
-                actorUserId: reqActor.id,
-              });
-              await refreshLivePgSnapshot(tenantId, true, 'core-pms');
-              gwRes = { status: 200, headers: {}, body: { ok: true, persistedToPostgres: true, reservation: updated } };
+              const addDaysIso = (isoDate: string, days: number): string => {
+                const [y, m, d] = isoDate.slice(0, 10).split('-').map(Number);
+                const dt = new Date(Date.UTC(y ?? 2026, (m ?? 1) - 1, (d ?? 1) + days));
+                return dt.toISOString().slice(0, 10);
+              };
+
+              if (resolutionChoice === 'EXTEND_STAY_1N') {
+                // P0-04: Extend departure_date by +1 night in PG (verifying no room conflict / GIST overlap) — NEVER mark CHECKED_OUT!
+                const curRow = await getSharedPostgresPoolDriver().withTenantTransaction(pmsTenantUuid, async (client) => {
+                  const r = await client.query<{
+                    departure_date: string;
+                    reservation_status: string;
+                  }>(
+                    `SELECT TO_CHAR(departure_date, 'YYYY-MM-DD') AS departure_date,
+                            reservation_status
+                       FROM public.reservation_master
+                      WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid`,
+                    [pmsTenantUuid, resUuid],
+                  );
+                  if (!r.rows[0]) throw new Error(`RESERVATION_NOT_FOUND: ${resUuid}`);
+                  return r.rows[0];
+                });
+                const extendedDepartureDate = addDaysIso(curRow.departure_date, 1);
+                const updated = await resRepo.modifyReservation(tenantId, resUuid, {
+                  departureDate: extendedDepartureDate,
+                  recalculateRate: true,
+                  reason: 'NIGHT_AUDIT_EXTEND_STAY_1N',
+                });
+                await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+                gwRes = {
+                  status: 200,
+                  headers: {},
+                  body: {
+                    ok: true,
+                    persistedToPostgres: true,
+                    resolutionChoice: 'EXTEND_STAY_1N',
+                    previousDepartureDate: curRow.departure_date,
+                    extendedDepartureDate,
+                    reservation: updated,
+                  },
+                };
+              } else if (resolutionChoice === 'CHECK_OUT' || resolutionChoice === 'EXPRESS_CHECKOUT') {
+                const updated = await resRepo.transitionReservationStatus(tenantId, resUuid, 'CHECKED_OUT', {
+                  allowOpenBalance: body['allowOpenBalance'] === true,
+                  actorUserId: reqActor.id,
+                });
+                await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+                gwRes = {
+                  status: 200,
+                  headers: {},
+                  body: {
+                    ok: true,
+                    persistedToPostgres: true,
+                    resolutionChoice,
+                    reservation: updated,
+                  },
+                };
+              } else {
+                gwRes = {
+                  status: 422,
+                  headers: {},
+                  body: {
+                    ok: false,
+                    error: 'INVALID_NIGHT_AUDIT_RESOLUTION_CHOICE',
+                    actionType,
+                    resolutionChoice: resolutionChoice || null,
+                    allowedChoices: ['EXTEND_STAY_1N', 'CHECK_OUT', 'EXPRESS_CHECKOUT'],
+                  },
+                };
+              }
             } else {
               gwRes = { status: 400, headers: {}, body: { ok: false, error: 'UNSUPPORTED_NIGHT_AUDIT_ACTION', actionType } };
             }
