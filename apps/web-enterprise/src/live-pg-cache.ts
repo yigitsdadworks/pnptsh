@@ -12,6 +12,7 @@ import {
   DynamicDomainTableRepository,
   OtaChannelManagerRepository,
   RmsRateCalendarRepository,
+  RmsPaceForecastRepository,
   ReservationLifecycleRepository,
   CoreFolioAndNightAuditRepository,
   CoreHkAndCmmsRepository,
@@ -35,6 +36,9 @@ import {
   type NightAuditPreCheckReport,
   type LiveManagementFlashReport,
   type CityLedgerAgingReport,
+  type RmsPaceReport,
+  type RmsBarThresholdRuleRow,
+  type RmsBarRecommendationRow,
   type B2bAllotmentBlockSummaryRow,
   type SpaWorkbenchSnapshot,
   type CoreHkCleaningTaskRow,
@@ -85,6 +89,9 @@ export interface LivePgTenantSnapshot {
   readonly outboundMessages: readonly OutboundMessageRow[];
   readonly spaWorkbenchSnapshot?: SpaWorkbenchSnapshot;
   readonly cityLedgerAging?: CityLedgerAgingReport | null;
+  readonly rmsPaceReport?: RmsPaceReport | null;
+  readonly rmsBarRules?: readonly RmsBarThresholdRuleRow[];
+  readonly rmsBarRecommendations?: readonly RmsBarRecommendationRow[];
   readonly b2bAllotments?: readonly B2bAllotmentBlockSummaryRow[];
   readonly viewUnits?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   readonly viewReservations?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
@@ -108,6 +115,7 @@ let cachedFacilityRepo: FacilityTopologyRepository | null = null;
 let cachedDynamicRepo: DynamicDomainTableRepository | null = null;
 let cachedOtaRepo: OtaChannelManagerRepository | null = null;
 let cachedRateRepo: RmsRateCalendarRepository | null = null;
+let cachedRmsPaceRepo: RmsPaceForecastRepository | null = null;
 let cachedResRepo: ReservationLifecycleRepository | null = null;
 let cachedFolioRepo: CoreFolioAndNightAuditRepository | null = null;
 let cachedHkCmmsRepo: CoreHkAndCmmsRepository | null = null;
@@ -142,6 +150,13 @@ export function getRmsRateCalendarRepo(): RmsRateCalendarRepository {
     cachedRateRepo = new RmsRateCalendarRepository(getSharedPostgresPoolDriver());
   }
   return cachedRateRepo;
+}
+
+export function getRmsPaceForecastRepo(): RmsPaceForecastRepository {
+  if (!cachedRmsPaceRepo) {
+    cachedRmsPaceRepo = new RmsPaceForecastRepository(getSharedPostgresPoolDriver());
+  }
+  return cachedRmsPaceRepo;
 }
 
 export function getReservationLifecycleRepo(): ReservationLifecycleRepository {
@@ -464,6 +479,7 @@ export async function refreshLivePgSnapshot(
       const dynamicRepo = getDynamicDomainTableRepo();
       const otaRepo = getOtaChannelManagerRepo();
       const rateRepo = getRmsRateCalendarRepo();
+      const rmsPaceRepo = getRmsPaceForecastRepo();
       const resRepo = getReservationLifecycleRepo();
       const folioRepo = getCoreFolioNightAuditRepo();
       const hkCmmsRepo = getCoreHkCmmsRepo();
@@ -494,6 +510,9 @@ export async function refreshLivePgSnapshot(
           folioInvoices,
           spaWorkbenchSnapshot,
           cityLedgerAging,
+          rmsPaceReport,
+          rmsBarRules,
+          rmsBarRecommendationsResult,
           b2bAllotments,
           revToken,
         ] = (await runWithBoundedConcurrency<unknown>([
@@ -511,6 +530,9 @@ export async function refreshLivePgSnapshot(
           () => opsRepo.listFolioInvoices(tenantId, 50),
           () => fnbSpaRepo.listSpaWorkbenchSnapshot(tenantId),
           () => folioRepo.getCityLedgerAging(tenantId),
+          () => rmsPaceRepo.getPaceReport(tenantId, { horizonDays: 30 }),
+          () => rmsPaceRepo.listBarRules(tenantId),
+          () => rmsPaceRepo.getBarRecommendations(tenantId, { horizonDays: 30 }),
           () => resRepo.listB2bAllotments(tenantId),
           () => dynamicRepo.queryTenantRevisionToken(tenantId),
         ])) as [
@@ -528,6 +550,9 @@ export async function refreshLivePgSnapshot(
           FolioInvoiceRow[],
           SpaWorkbenchSnapshot,
           CityLedgerAgingReport,
+          RmsPaceReport,
+          readonly RmsBarThresholdRuleRow[],
+          { readonly snapshotDate: string | null; readonly rows: readonly RmsBarRecommendationRow[] },
           B2bAllotmentBlockSummaryRow[],
           string,
         ];
@@ -568,6 +593,9 @@ export async function refreshLivePgSnapshot(
           folioInvoices,
           spaWorkbenchSnapshot,
           cityLedgerAging,
+          rmsPaceReport,
+          rmsBarRules,
+          rmsBarRecommendations: rmsBarRecommendationsResult.rows,
           b2bAllotments,
           snapshotError: null,
         };
@@ -608,13 +636,24 @@ export async function refreshLivePgSnapshot(
         };
         telemetry.scopedRefreshCount += 1;
       } else if (existingCached && effectiveScope === 'ota-rates') {
-        const [otaConnections, otaSkuMappings, dailyRates, revToken] =
+        const [otaConnections, otaSkuMappings, dailyRates, rmsPaceReport, rmsBarRules, rmsBarRecommendationsResult, revToken] =
           (await runWithBoundedConcurrency<unknown>([
             () => otaRepo.listConnections(tenantId),
             () => otaRepo.listSkuMappings(tenantId),
             () => rateRepo.listDailyRates(tenantId, { limit: 120 }),
+            () => rmsPaceRepo.getPaceReport(tenantId, { horizonDays: 30 }),
+            () => rmsPaceRepo.listBarRules(tenantId),
+            () => rmsPaceRepo.getBarRecommendations(tenantId, { horizonDays: 30 }),
             () => dynamicRepo.queryTenantRevisionToken(tenantId),
-          ])) as [OtaConnectionRow[], OtaSkuMappingRow[], DailyRateGridRow[], string];
+          ])) as [
+            OtaConnectionRow[],
+            OtaSkuMappingRow[],
+            DailyRateGridRow[],
+            RmsPaceReport,
+            readonly RmsBarThresholdRuleRow[],
+            { readonly snapshotDate: string | null; readonly rows: readonly RmsBarRecommendationRow[] },
+            string,
+          ];
 
         nextRevisionToken = revToken;
         snapshot = {
@@ -623,6 +662,9 @@ export async function refreshLivePgSnapshot(
           otaConnections,
           otaSkuMappings,
           dailyRates,
+          rmsPaceReport,
+          rmsBarRules,
+          rmsBarRecommendations: rmsBarRecommendationsResult.rows,
         };
         telemetry.scopedRefreshCount += 1;
       } else if (
@@ -670,6 +712,9 @@ export async function refreshLivePgSnapshot(
           outboundMessages,
           spaWorkbenchSnapshot,
           cityLedgerAging,
+          rmsPaceReport,
+          rmsBarRules,
+          rmsBarRecommendationsResult,
           b2bAllotments,
           revToken,
         ] = (await runWithBoundedConcurrency<unknown>([
@@ -698,6 +743,9 @@ export async function refreshLivePgSnapshot(
           () => opsRepo.listOutboundMessages(tenantId, 50),
           () => fnbSpaRepo.listSpaWorkbenchSnapshot(tenantId),
           () => folioRepo.getCityLedgerAging(tenantId),
+          () => rmsPaceRepo.getPaceReport(tenantId, { horizonDays: 30 }),
+          () => rmsPaceRepo.listBarRules(tenantId),
+          () => rmsPaceRepo.getBarRecommendations(tenantId, { horizonDays: 30 }),
           () => resRepo.listB2bAllotments(tenantId),
           () => dynamicRepo.queryTenantRevisionToken(tenantId),
         ])) as [
@@ -723,6 +771,9 @@ export async function refreshLivePgSnapshot(
           OutboundMessageRow[],
           SpaWorkbenchSnapshot,
           CityLedgerAgingReport,
+          RmsPaceReport,
+          readonly RmsBarThresholdRuleRow[],
+          { readonly snapshotDate: string | null; readonly rows: readonly RmsBarRecommendationRow[] },
           B2bAllotmentBlockSummaryRow[],
           string,
         ];
@@ -771,6 +822,9 @@ export async function refreshLivePgSnapshot(
           outboundMessages,
           spaWorkbenchSnapshot,
           cityLedgerAging,
+          rmsPaceReport,
+          rmsBarRules,
+          rmsBarRecommendations: rmsBarRecommendationsResult.rows,
           b2bAllotments,
           snapshotError: null,
         };

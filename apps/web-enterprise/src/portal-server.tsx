@@ -105,6 +105,7 @@ import {
   HkInterlockError,
   ReservationConflictError,
   RateRestrictionViolationError,
+  RmsPaceForecastError,
   NightAuditPrecheckError,
   NightAuditAuthorizationError,
   EnvKvkkKmsProvider,
@@ -236,6 +237,7 @@ import {
   getDynamicDomainTableRepo,
   getOtaChannelManagerRepo,
   getRmsRateCalendarRepo,
+  getRmsPaceForecastRepo,
   getReservationLifecycleRepo,
   getCoreFolioNightAuditRepo,
   getCoreHkCmmsRepo,
@@ -5665,6 +5667,23 @@ export function createPanopteshPortalServer(
 
         if (pathname === '/api/cron/sla-escalations') {
           const { totalEscalated, slaResults } = await runSlaSweep();
+          const rmsPaceRepo = getRmsPaceForecastRepo();
+          let rmsPaceOk = 0;
+          let rmsPaceFailed = 0;
+          let rmsPaceDeferred = 0;
+          for (let i = 0; i < tenantIds.length; i += 1) {
+            if (Date.now() > cronStartedAtMs + 20_000) {
+              rmsPaceDeferred = tenantIds.length - i;
+              break;
+            }
+            const tId = tenantIds[i]!;
+            try {
+              await rmsPaceRepo.captureLivePaceSnapshot(tId);
+              rmsPaceOk += 1;
+            } catch {
+              rmsPaceFailed += 1;
+            }
+          }
           const durationMs = Date.now() - cronStartedAtMs;
           res.writeHead(200, {
             'Content-Type': 'application/json; charset=utf-8',
@@ -5679,6 +5698,8 @@ export function createPanopteshPortalServer(
               acked: 0,
               failedRetry: 0,
               escalated: totalEscalated,
+              rmsPaceSnapshots: { ok: rmsPaceOk, failed: rmsPaceFailed },
+              rmsPaceDeferred,
               durationMs,
               results: slaResults,
               executedAtIso: new Date().toISOString(),
@@ -9251,6 +9272,19 @@ export function createPanopteshPortalServer(
             const safe = toClientSafeError(err, err.code);
             res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message, stayDate: err.stayDate }));
+            return;
+          }
+          if (err instanceof RmsPaceForecastError) {
+            const safe = toClientSafeError(err, err.code);
+            res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message }));
+            return;
+          }
+          const tenantCtxStatus = resolveTenantContextErrorHttpStatus(err);
+          if (tenantCtxStatus !== null) {
+            const safe = toClientSafeError(err, 'TENANT_CONTEXT_ERROR');
+            res.writeHead(tenantCtxStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
             return;
           }
           if (err instanceof NightAuditPrecheckError) {
@@ -13554,6 +13588,23 @@ export function createPanopteshPortalServer(
           if (subpath.startsWith('invoices/') && subpath.endsWith('/ubl-xml')) {
             return ['FIN_AUDIT_VERIFY', 'FO_FOLIO_POST'];
           }
+          if (
+            (req.method === 'GET' && subpath === 'rms/pace') ||
+            (req.method === 'GET' && subpath === 'rms/pace/segments') ||
+            (req.method === 'GET' && subpath === 'rms/bar-rules') ||
+            (req.method === 'GET' && subpath === 'rms/bar-recommendations')
+          ) {
+            return ['RMS_DOMAIN_READ'];
+          }
+          if (
+            (req.method === 'POST' && subpath === 'rms/pace/capture') ||
+            (req.method === 'POST' && subpath === 'rms/pace/reconstruct') ||
+            (req.method === 'POST' && subpath === 'rms/bar-rules') ||
+            (req.method === 'POST' && subpath.startsWith('rms/bar-rules/') && subpath.endsWith('/deactivate')) ||
+            (req.method === 'POST' && subpath === 'rms/bar-recommendations/apply')
+          ) {
+            return ['RMS_DOMAIN_WRITE'];
+          }
           if (req.method === 'GET') return ['FO_RESERVATION_READ', 'FIN_AUDIT_VERIFY'];
           return ['FO_CHECKIN_EXECUTE'];
         })();
@@ -13610,6 +13661,7 @@ export function createPanopteshPortalServer(
           const triggerAutoOtaAriPushSafe = async (
             startDate?: string | null,
             endDate?: string | null,
+            maxDays = 60,
           ): Promise<void> => {
             try {
               const start =
@@ -13619,7 +13671,7 @@ export function createPanopteshPortalServer(
                 const diffMs =
                   Date.parse(`${endDate.trim()}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`);
                 if (Number.isFinite(diffMs)) {
-                  days = Math.min(Math.max(1, Math.round(diffMs / 86_400_000) + 1), 60);
+                  days = Math.min(Math.max(1, Math.round(diffMs / 86_400_000) + 1), maxDays);
                 }
               }
               await getOtaChannelManagerRepo().pushAriToAllActiveChannels(tenantId, {
@@ -13631,6 +13683,182 @@ export function createPanopteshPortalServer(
               // durable PENDING/FAILED_RETRY rows remain in integration_transactional_outbox.
             }
           };
+
+          const rmsPaceRepo = getRmsPaceForecastRepo();
+          if (req.method === 'GET' && subpath === 'rms/pace') {
+            const rawHorizon = searchParams.get('horizonDays');
+            const horizonDays = rawHorizon !== null && rawHorizon !== '' ? Number(rawHorizon) : 30;
+            const report = await rmsPaceRepo.getPaceReport(tenantId, { horizonDays });
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...report }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'rms/pace/segments') {
+            const stayDate = (searchParams.get('stayDate') ?? '').trim();
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(stayDate)) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'RMS_STAY_DATE_REQUIRED',
+                  message: 'Query parameter stayDate is required in YYYY-MM-DD format.',
+                }),
+              );
+              return;
+            }
+            const segReport = await rmsPaceRepo.listPaceBySegment(tenantId, stayDate);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...segReport }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'rms/pace/capture') {
+            const result = await rmsPaceRepo.captureLivePaceSnapshot(tenantId);
+            await refreshLivePgSnapshot(tenantId, true, 'ota-rates');
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...result }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'rms/pace/reconstruct') {
+            const fromSnapshotDate = String(body['fromSnapshotDate'] ?? body['from_snapshot_date'] ?? '').trim();
+            const toSnapshotDate = String(body['toSnapshotDate'] ?? body['to_snapshot_date'] ?? '').trim();
+            const result = await rmsPaceRepo.reconstructHistoricalPace(tenantId, {
+              fromSnapshotDate,
+              toSnapshotDate,
+            });
+            await refreshLivePgSnapshot(tenantId, true, 'ota-rates');
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...result }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'rms/bar-rules') {
+            const rules = await rmsPaceRepo.listBarRules(tenantId);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, rows: rules }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'rms/bar-rules') {
+            const tenantUuidResolved = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
+              ? tenantId.toLowerCase()
+              : toDeterministicUuid('tenant', tenantId);
+            const actorStaffUserUuid = await getSharedPostgresPoolDriver().withTenantTransaction(
+              tenantUuidResolved,
+              async (client) => {
+                const writeCtx = await resolveTenantWriteContextTx(client, tenantUuidResolved, {
+                  staffUserUuid: proxyCtx.reqActor.staffUserUuid,
+                });
+                return writeCtx.actorStaffUserUuid;
+              },
+            );
+            const rule = await rmsPaceRepo.createBarRule(tenantId, {
+              categoryId: String(body['categoryId'] ?? body['category_id'] ?? '').trim(),
+              ratePlanId: String(body['ratePlanId'] ?? body['rate_plan_id'] ?? '').trim(),
+              occupancyFromPct: Number(body['occupancyFromPct'] ?? body['occupancy_from_pct']),
+              occupancyToPct: Number(body['occupancyToPct'] ?? body['occupancy_to_pct']),
+              singleRate: Number(body['singleRate'] ?? body['single_rate']),
+              doubleRate: Number(body['doubleRate'] ?? body['double_rate']),
+              createdByUserId: actorStaffUserUuid,
+            });
+            await refreshLivePgSnapshot(tenantId, true, 'ota-rates');
+            res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, rule }));
+            return;
+          }
+          if (
+            req.method === 'POST' &&
+            subpath.startsWith('rms/bar-rules/') &&
+            subpath.endsWith('/deactivate')
+          ) {
+            const ruleId = decodeURIComponent(
+              subpath.slice('rms/bar-rules/'.length, -'/deactivate'.length),
+            ).trim();
+            const result = await rmsPaceRepo.deactivateBarRule(
+              tenantId,
+              ruleId,
+              proxyCtx.reqActor.staffUserUuid ?? proxyCtx.reqActor.id,
+            );
+            await refreshLivePgSnapshot(tenantId, true, 'ota-rates');
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...result }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'rms/bar-recommendations') {
+            const rawHorizon = searchParams.get('horizonDays');
+            const horizonDays = rawHorizon !== null && rawHorizon !== '' ? Number(rawHorizon) : 30;
+            const rec = await rmsPaceRepo.getBarRecommendations(tenantId, { horizonDays });
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, ...rec }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'rms/bar-recommendations/apply') {
+            let parsedItems: { stayDate: string; categoryId: string; ratePlanId: string }[] = [];
+            if (Array.isArray(body['items'])) {
+              parsedItems = (body['items'] as Record<string, unknown>[]).map((it) => ({
+                stayDate: String(it['stayDate'] ?? it['stay_date'] ?? ''),
+                categoryId: String(it['categoryId'] ?? it['category_id'] ?? ''),
+                ratePlanId: String(it['ratePlanId'] ?? it['rate_plan_id'] ?? ''),
+              }));
+            } else {
+              const checkboxKeys = Object.keys(body).filter((k) => k.startsWith('recItem:'));
+              if (checkboxKeys.length > 0) {
+                for (const k of checkboxKeys) {
+                  const v = body[k];
+                  if (v === true || v === 'true' || v === 'on' || v === '1') {
+                    const [stayDate = '', categoryId = '', ratePlanId = ''] = k.slice('recItem:'.length).split('|');
+                    if (stayDate && categoryId && ratePlanId) {
+                      parsedItems.push({ stayDate, categoryId, ratePlanId });
+                    }
+                  }
+                }
+              } else if (typeof body['itemsJson'] === 'string' && body['itemsJson'].trim() !== '') {
+                let rawJson: unknown;
+                try {
+                  rawJson = JSON.parse(body['itemsJson']);
+                } catch {
+                  res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+                  res.end(
+                    JSON.stringify({
+                      ok: false,
+                      error: 'RMS_BAR_APPLY_INVALID_JSON',
+                      message: 'itemsJson must be valid JSON array.',
+                    }),
+                  );
+                  return;
+                }
+                if (Array.isArray(rawJson)) {
+                  parsedItems = (rawJson as Record<string, unknown>[]).map((it) => ({
+                    stayDate: String(it['stayDate'] ?? it['stay_date'] ?? ''),
+                    categoryId: String(it['categoryId'] ?? it['category_id'] ?? ''),
+                    ratePlanId: String(it['ratePlanId'] ?? it['rate_plan_id'] ?? ''),
+                  }));
+                }
+              }
+            }
+
+            const result = await rmsPaceRepo.applyBarRecommendations(
+              tenantId,
+              {
+                items: parsedItems,
+                actorUserId: proxyCtx.reqActor.staffUserUuid ?? proxyCtx.reqActor.id,
+              },
+              rateRepo,
+            );
+            if (result.appliedStayDates.length > 0) {
+              const sortedDates = [...result.appliedStayDates].sort();
+              const minStayDate = sortedDates[0]!;
+              const maxStayDate = sortedDates[sortedDates.length - 1]!;
+              await triggerAutoOtaAriPushSafe(minStayDate, maxStayDate, 90);
+            }
+            await refreshLivePgSnapshot(tenantId, true, 'ota-rates');
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: true,
+                appliedCount: result.appliedCount,
+                skipped: result.skipped,
+              }),
+            );
+            return;
+          }
 
           if (req.method === 'POST' && subpath === 'rates/bulk-upsert') {
             const bulkStartDate = String(body['startDate'] ?? body['start_date'] ?? '');
@@ -17294,6 +17522,19 @@ export function createPanopteshPortalServer(
             const safe = toClientSafeError(err, err.code);
             res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message, stayDate: err.stayDate }));
+            return;
+          }
+          if (err instanceof RmsPaceForecastError) {
+            const safe = toClientSafeError(err, err.code);
+            res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message }));
+            return;
+          }
+          const tenantCtxStatus = resolveTenantContextErrorHttpStatus(err);
+          if (tenantCtxStatus !== null) {
+            const safe = toClientSafeError(err, 'TENANT_CONTEXT_ERROR');
+            res.writeHead(tenantCtxStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
             return;
           }
           if (err instanceof NightAuditPrecheckError) {

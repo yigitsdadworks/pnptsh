@@ -37,6 +37,9 @@ import type {
   NightAuditPreCheckReport,
   LiveManagementFlashReport,
   CityLedgerAgingReport,
+  RmsPaceReport,
+  RmsBarThresholdRuleRow,
+  RmsBarRecommendationRow,
   B2bAllotmentBlockSummaryRow,
   SpaWorkbenchSnapshot,
   CoreHkCleaningTaskRow,
@@ -126,6 +129,9 @@ export interface LiveScreenStateSnapshot {
   readonly managementFlash?: LiveManagementFlashReport | null;
   readonly spaWorkbenchSnapshot?: SpaWorkbenchSnapshot | undefined;
   readonly cityLedgerAging?: CityLedgerAgingReport | null | undefined;
+  readonly rmsPaceReport?: RmsPaceReport | null | undefined;
+  readonly rmsBarRules?: readonly RmsBarThresholdRuleRow[] | undefined;
+  readonly rmsBarRecommendations?: readonly RmsBarRecommendationRow[] | undefined;
   readonly b2bAllotments?: readonly B2bAllotmentBlockSummaryRow[] | undefined;
   readonly hkTasks?: readonly CoreHkCleaningTaskRow[];
   readonly cmmsWorkOrders?: readonly CoreCmmsWorkOrderRow[];
@@ -1261,6 +1267,9 @@ export function queryLiveScreenStateSnapshot(
     managementFlash: pgSnapshot?.managementFlash ?? null,
     ...(pgSnapshot?.spaWorkbenchSnapshot ? { spaWorkbenchSnapshot: pgSnapshot.spaWorkbenchSnapshot } : {}),
     ...(pgSnapshot?.cityLedgerAging !== undefined ? { cityLedgerAging: pgSnapshot.cityLedgerAging } : {}),
+    ...(pgSnapshot?.rmsPaceReport !== undefined ? { rmsPaceReport: pgSnapshot.rmsPaceReport } : {}),
+    ...(pgSnapshot?.rmsBarRules !== undefined ? { rmsBarRules: pgSnapshot.rmsBarRules } : {}),
+    ...(pgSnapshot?.rmsBarRecommendations !== undefined ? { rmsBarRecommendations: pgSnapshot.rmsBarRecommendations } : {}),
     ...(pgSnapshot?.b2bAllotments ? { b2bAllotments: pgSnapshot.b2bAllotments } : {}),
     hkTasks: pgSnapshot?.hkTasks ?? [],
     cmmsWorkOrders: pgSnapshot?.cmmsWorkOrders ?? [],

@@ -3226,29 +3226,6 @@ export const Pms12FcDemandForecastScreen: FC = () => {
         targetRoles="Revenue Director, GM, CFO"
         operationalSummary="Unconstrained demand forecast vs physical capacity, 30/60/90-day pickup tracking, and STLY segment pacing comparison."
       />
-
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div className="p-4 bg-slate-800 rounded border border-slate-700">
-          <div className="text-xs text-slate-400 uppercase font-semibold">30-Day Pickup</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">0 Rooms</div>
-          <div className="text-xs text-slate-400 mt-1">No live pickup records in database</div>
-        </div>
-        <div className="p-4 bg-slate-800 rounded border border-slate-700">
-          <div className="text-xs text-slate-400 uppercase font-semibold">Unconstrained Demand</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">0.0%</div>
-          <div className="text-xs text-slate-400 mt-1">No live forecast records in database</div>
-        </div>
-        <div className="p-4 bg-slate-800 rounded border border-slate-700">
-          <div className="text-xs text-slate-400 uppercase font-semibold">Forecast Confidence</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">0.0%</div>
-          <div className="text-xs text-slate-400 mt-1">Awaiting live booking history</div>
-        </div>
-        <div className="p-4 bg-slate-800 rounded border border-slate-700">
-          <div className="text-xs text-slate-400 uppercase font-semibold">Projected ADR</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">0.00 TRY</div>
-          <div className="text-xs text-slate-400 mt-1">No live budget comparison</div>
-        </div>
-      </div>
       <CanonicalScreenFooter departmentNumber={2} screenCode="PMS-12-FC" />
     </div>
   );

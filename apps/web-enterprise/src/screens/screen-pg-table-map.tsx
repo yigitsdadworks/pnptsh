@@ -11,6 +11,7 @@ import type { LiveScreenStateSnapshot } from '../live-workbench-hydrator.js';
 import { LivePgDomainTable, type ExternalAppLauncher } from './LivePgDomainTable.js';
 import { LiveServiceTicketWorkbench } from './LiveServiceTicketWorkbench.js';
 import { LiveOtaChannelManagerPanel } from './LiveOtaChannelManagerPanel.js';
+import { LiveRmsPacePanel } from './LiveRmsPacePanel.js';
 import {
   LiveFin02EDocumentWorkbench,
   LiveWms02BlindReceivingWorkbench,
@@ -256,6 +257,9 @@ export function renderLivePgPanelForScreen(
   const norm = screenCode.trim().toUpperCase();
   if (norm === 'PMS-11') {
     return <LiveOtaChannelManagerPanel liveState={resolvedLiveState} />;
+  }
+  if (norm === 'PMS-12-FC') {
+    return <LiveRmsPacePanel liveState={resolvedLiveState} />;
   }
   if (norm === 'PMS-12' || norm === 'PMS-12-RTE' || norm === 'RMS-01' || norm === 'RMS-01A' || norm === 'RMS-02' || norm === 'RMS-03') {
     return <LiveRmsRateCalendarPanel liveState={resolvedLiveState} />;
