@@ -1534,9 +1534,110 @@ function renderStaffDocumentHtml(
 </html>`;
 }
 
+const STAFF_BRIDGE_IT_ADMIN_ROLES = new Set([
+  'SUPERADMIN',
+  'SUPER_ADMIN',
+  'SYSTEM_ADMIN',
+  'IT_ADMIN',
+  'PROPERTY_IT_MANAGER',
+  'GENERAL_MANAGER',
+  'D01_GENERAL_MANAGER',
+  'D01_PLATFORM_SYSTEM_ADMINISTRATOR',
+  'D20_PROPERTY_IT_MANAGER',
+]);
+
+function isMetadataOrPrivateBridgeHost(hostnameRaw: string): { isMetadata: boolean; isPrivateOrLocal: boolean } {
+  const host = hostnameRaw.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    host === '169.254.169.254' ||
+    host.startsWith('169.254.') ||
+    host === 'metadata.google.internal' ||
+    host === 'metadata' ||
+    host.endsWith('.metadata.internal')
+  ) {
+    return { isMetadata: true, isPrivateOrLocal: true };
+  }
+  const isLoopbackOrPrivate =
+    host === 'localhost' ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host === '::' ||
+    host.startsWith('127.') ||
+    host.startsWith('10.') ||
+    host.startsWith('192.168.') ||
+    host.startsWith('fc') ||
+    host.startsWith('fd') ||
+    host.startsWith('fe80:') ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    !host.includes('.');
+  return { isMetadata: false, isPrivateOrLocal: isLoopbackOrPrivate };
+}
+
+function validateAllowedBridgeUrl(
+  rawUrl: string,
+  initialBridgeUrl?: string,
+): { valid: true; normalizedUrl: string } | { valid: false; reason: string } {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { valid: false, reason: 'EMPTY_BRIDGE_URL' };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { valid: false, reason: 'MALFORMED_BRIDGE_URL' };
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return { valid: false, reason: 'UNSUPPORTED_BRIDGE_PROTOCOL' };
+  }
+  if (parsed.username || parsed.password) {
+    return { valid: false, reason: 'CREDENTIALS_NOT_ALLOWED_IN_BRIDGE_URL' };
+  }
+  const hostCheck = isMetadataOrPrivateBridgeHost(parsed.hostname);
+  if (hostCheck.isMetadata) {
+    return { valid: false, reason: 'SSRF_METADATA_IP_BLOCKED' };
+  }
+
+  const allowlistedOrigins = new Set<string>();
+  const explicitlyLocalTrustedOrigins = new Set<string>();
+  const addAllowedCandidate = (candidate: string | undefined, allowLocal: boolean): void => {
+    if (!candidate || !candidate.trim()) return;
+    const withScheme = /^https?:\/\//i.test(candidate.trim())
+      ? candidate.trim()
+      : `https://${candidate.trim()}`;
+    try {
+      const u = new URL(withScheme);
+      allowlistedOrigins.add(u.origin);
+      if (allowLocal) explicitlyLocalTrustedOrigins.add(u.origin);
+    } catch {
+      // Ignore malformed env origin entry
+    }
+  };
+  for (const entry of (process.env['PANOPTESH_BRIDGE_ALLOWLIST'] ?? '').split(',')) {
+    addAllowedCandidate(entry, true);
+  }
+  addAllowedCandidate(initialBridgeUrl, true);
+  addAllowedCandidate(process.env['PUBLIC_APP_URL'], false);
+  addAllowedCandidate(process.env['VERCEL_PROJECT_PRODUCTION_URL'], false);
+
+  if (hostCheck.isPrivateOrLocal && !explicitlyLocalTrustedOrigins.has(parsed.origin)) {
+    return { valid: false, reason: 'SSRF_PRIVATE_OR_LOCAL_IP_BLOCKED' };
+  }
+  if (!allowlistedOrigins.has(parsed.origin)) {
+    return { valid: false, reason: 'BRIDGE_URL_NOT_ALLOWLISTED' };
+  }
+  if (parsed.protocol !== 'https:' && !explicitlyLocalTrustedOrigins.has(parsed.origin)) {
+    return { valid: false, reason: 'BRIDGE_URL_REQUIRES_HTTPS' };
+  }
+  return { valid: true, normalizedUrl: parsed.toString().replace(/\/+$/, '') };
+}
+
 export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): StaffMobilePwaServer {
   const tenantId = options?.tenantId ?? 'default';
-  let currentPortalBridgeUrl: string | undefined = options?.portalBridgeUrl;
+  const initialPortalBridgeUrl: string | undefined = options?.portalBridgeUrl;
+  let currentPortalBridgeUrl: string | undefined = initialPortalBridgeUrl;
   const bridgeEventsEmitted: CrossAppMutationPayload[] = [];
   const pwaOutbox = new OfflinePwaMutationOutbox(true);
   const cmmsController = new CmmsAndLegionellaFieldController();
@@ -1877,6 +1978,13 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
     actor: ActorContext,
     pathname: string,
   ): { allowed: boolean; reason: string; actionKey: string } => {
+    if (pathname === '/api/bridge/configure') {
+      if (actor.isActive && STAFF_BRIDGE_IT_ADMIN_ROLES.has(actor.roleCode)) {
+        return { allowed: true, reason: 'ALLOWED', actionKey: 'EXEC_TOGGLE_MUTATE' };
+      }
+      const res = can(actor, 'EXEC_TOGGLE_MUTATE');
+      return { allowed: res.allowed, reason: res.reason, actionKey: 'EXEC_TOGGLE_MUTATE' };
+    }
     if (pathname === '/api/staff/tickets' || pathname.startsWith('/api/staff/tickets/')) {
       const actionKey = pathname.includes('/transition') ? 'SERVICE_TICKET_CLAIM_AND_WORK' : 'SERVICE_TICKET_READ';
       const res = can(actor, actionKey);
@@ -2052,15 +2160,29 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         }
       }
 
-      // 0a. Runtime Bridge Configuration API
+      // 0a. Runtime Bridge Configuration API (P0-09: Admin RBAC + SSRF Allowlist Guard)
       if (pathname === '/api/bridge/configure' && method === 'POST') {
         const body = await parseRequestBody(req);
         if (typeof body['portalBridgeUrl'] === 'string') {
-          currentPortalBridgeUrl = body['portalBridgeUrl'];
+          const urlValidation = validateAllowedBridgeUrl(body['portalBridgeUrl'], initialPortalBridgeUrl);
+          if (!urlValidation.valid) {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                configured: false,
+                error: urlValidation.reason,
+                message: 'portalBridgeUrl rejected by SSRF/allowlist validation.',
+              }),
+            );
+            return;
+          }
+          currentPortalBridgeUrl = urlValidation.normalizedUrl;
         }
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(
           JSON.stringify({
+            ok: true,
             configured: true,
             portalBridgeUrl: currentPortalBridgeUrl ?? null,
           }),

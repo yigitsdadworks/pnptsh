@@ -1751,6 +1751,17 @@ export function rolesForDepts(deptNos: number[]): number[] {
   return indices;
 }
 
+export function roleIndicesForCodes(roleCodes: readonly string[]): number[] {
+  const codeSet = new Set(roleCodes);
+  const indices: number[] = [];
+  for (const r of ROLE_CATALOGUE) {
+    if (codeSet.has(r.roleCode)) {
+      indices.push(r.roleIndex);
+    }
+  }
+  return indices;
+}
+
 export const ACTION_REGISTRY = new Map<string, ActionDefinition>([
   ['FO_ARRIVAL_READ', {
     actionKey: 'FO_ARRIVAL_READ',
@@ -2114,7 +2125,15 @@ export const ACTION_REGISTRY = new Map<string, ActionDefinition>([
     description: 'Night audit trial balance and hash chain verify',
     mode: 'READ_ONLY',
     departmentNo: 16,
-    allowedRoleBitmask: createRoleBitmask(rolesForDepts([1, 5, 16])),
+    allowedRoleBitmask: createRoleBitmask([
+      ...rolesForDepts([1, 16]),
+      ...roleIndicesForCodes([
+        'D05_FRONT_OFFICE_MANAGER',
+        'D05_ASSISTANT_FOM_DUTY_MANAGER',
+        'D05_NIGHT_MANAGER',
+        'D05_NIGHT_AUDITOR',
+      ]),
+    ]),
   }],
   ['FO_RESERVATION_READ', {
     actionKey: 'FO_RESERVATION_READ',
@@ -2246,16 +2265,16 @@ export const ACTION_REGISTRY = new Map<string, ActionDefinition>([
     name: 'hk_log_loan_item_custody',
     description: 'Log guest loan-item custody issue or return in housekeeping',
     mode: 'EXECUTE',
-    departmentNo: 6,
-    allowedRoleBitmask: createRoleBitmask(rolesForDepts([1, 4, 6])),
+    departmentNo: 7,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([1, 5, 6, 7])),
   }],
   ['CMMS_LEGIONELLA_LOG_RECORD', {
     actionKey: 'CMMS_LEGIONELLA_LOG_RECORD',
     name: 'cmms_record_legionella_log',
     description: 'Record Ministry of Health thermal loop Legionella temperature & energy log',
     mode: 'EXECUTE',
-    departmentNo: 7,
-    allowedRoleBitmask: createRoleBitmask(rolesForDepts([1, 7, 11])),
+    departmentNo: 8,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([1, 7, 8, 11])),
   }],
   ['SEC_SAFE_DEPOSIT_BOX_ASSIGN', {
     actionKey: 'SEC_SAFE_DEPOSIT_BOX_ASSIGN',
@@ -2263,7 +2282,7 @@ export const ACTION_REGISTRY = new Map<string, ActionDefinition>([
     description: 'Assign dual-custody hotel safe deposit box to active guest stay',
     mode: 'EXECUTE',
     departmentNo: 19,
-    allowedRoleBitmask: createRoleBitmask(rolesForDepts([1, 4, 19])),
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([1, 5, 19])),
   }],
   ['CLINIC_DOMAIN_READ', {
     actionKey: 'CLINIC_DOMAIN_READ',

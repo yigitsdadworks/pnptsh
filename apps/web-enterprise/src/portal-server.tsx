@@ -305,20 +305,29 @@ export const PORTAL_GUEST_READ_ONLY_ACTOR: ActorContext = {
   singleActorLimitTry: 0,
 };
 
-const PORTAL_POS_SUPERVISOR_ROLES = new Set([
+export const PORTAL_POS_SUPERVISOR_ROLES = new Set([
   'SUPERADMIN',
   'SUPER_ADMIN',
   'SYSTEM_ADMIN',
   'D01_PLATFORM_SYSTEM_ADMINISTRATOR',
   'GENERAL_MANAGER',
   'D01_GENERAL_MANAGER',
+  'D01_RESIDENT_MANAGER_HOTEL_MANAGER',
+  'D01_EXECUTIVE_ASSISTANT_MANAGER',
   'FB_OUTLET_CAPTAIN',
-  'D09_FB_DIRECTOR',
-  'D09_FB_CAPTAIN',
-  'FINANCIAL_CONTROLLER',
-  'D16_FINANCIAL_CONTROLLER',
+  'D09_FOOD_BEVERAGE_DIRECTOR',
+  'D09_ASSISTANT_F_B_MANAGER',
+  'D09_RESTAURANT_OUTLET_MANAGER',
+  'D09_BAR_BEVERAGE_MANAGER',
+  'D09_HEAD_WAITER_CAPTAIN',
+  'D05_FRONT_OFFICE_MANAGER',
+  'D05_ASSISTANT_FOM_DUTY_MANAGER',
+  'D05_NIGHT_MANAGER',
   'NIGHT_AUDITOR',
   'D05_NIGHT_AUDITOR',
+  'FINANCIAL_CONTROLLER',
+  'D16_FINANCIAL_CONTROLLER',
+  'D16_CHIEF_FINANCIAL_OFFICER',
 ]);
 
 async function verifyPortalPosSupervisorPinAsync(
@@ -5628,6 +5637,11 @@ export function createPanopteshPortalServer(
           const hub = getExternalIntegrationHubRepo();
           const sandboxMode =
             process.env['PANOPTES_INTEGRATION_SANDBOX_MODE']?.trim().toLowerCase() === 'true';
+          if (sandboxMode && process.env['NODE_ENV']?.trim().toLowerCase() === 'production') {
+            throw new Error(
+              'INTEGRATION_SANDBOX_FORBIDDEN_IN_PRODUCTION: PANOPTES_INTEGRATION_SANDBOX_MODE cannot be enabled when NODE_ENV=production.',
+            );
+          }
           const outboxResults: Array<{ tenantId: string; dispatch: unknown }> = [];
           let totalProcessed = 0;
           let totalAckConfirmed = 0;
@@ -6878,10 +6892,7 @@ export function createPanopteshPortalServer(
         } = rawPayload;
         if (actionType === 'MUTATION' && isDrawerPayload && isStrictDomainDrawer(screenCode)) {
           const validation = validateDrawerDomainPayload(screenCode, domainPayloadForValidation);
-          const hasExplicitPgDomainPayload = Object.keys(domainPayloadForValidation).some(
-            (k) => k !== 'tenantId' && (k.includes('_') || /^(assemblyDate|rawShareVotes|cappedEffectiveVotes|webtapuApplicationNo|blindDeclaredCash|openingFloatTry|settledFxAmount|invoiceDate|guestName|groupCode|beoNumber|agendaCode)$/i.test(k)),
-          );
-          if (!validation.valid && !hasExplicitPgDomainPayload) {
+          if (!validation.valid) {
             res.statusCode = 400;
             res.setHeader('Content-Type', 'application/json; charset=utf-8');
             res.end(
@@ -6893,14 +6904,12 @@ export function createPanopteshPortalServer(
             );
             return;
           }
-          payload = validation.valid
-            ? {
-                ...validation.sanitizedPayload,
-                ...(typeof rawPayload['buttonAction'] === 'string'
-                  ? { buttonAction: rawPayload['buttonAction'] }
-                  : {}),
-              }
-            : rawPayload;
+          payload = {
+            ...validation.sanitizedPayload,
+            ...(typeof rawPayload['buttonAction'] === 'string'
+              ? { buttonAction: rawPayload['buttonAction'] }
+              : {}),
+          };
         } else if (actionType === 'MUTATION' && isDrawerPayload) {
           const softValidation = validateDrawerDomainPayload(screenCode, domainPayloadForValidation);
           payload = softValidation.valid
@@ -6934,6 +6943,9 @@ export function createPanopteshPortalServer(
           }
           // Dedicated real RCI Spacebank deposit bridge when triggered via /api/screen-action
           if (registeredUiTarget?.endpoint === '/api/superapp/rci-deposit') {
+            if (!enforcePortalAbacAny(res, proxyCtx.reqActor, ['TS_CONTRACT_EXECUTE', 'TS_DOMAIN_WRITE'])) {
+              return;
+            }
             const rawDurationVal = payload['periodDurationDays'] ?? payload['periodDays'] ?? payload['days'];
             const rawDuration =
               rawDurationVal !== undefined ? parseInt(String(rawDurationVal), 10) : 15;
@@ -6959,67 +6971,89 @@ export function createPanopteshPortalServer(
             );
             if (!rciTenantId) return;
             const rciTenantUuid = rciTenantId;
-            const deedId = String(
-              payload['deedId'] ?? payload['contractId'] ?? `DEED-RCI-${Date.now()}`,
+            const rciUuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const deedRef = String(
+              payload['tsContractId'] ?? payload['contractId'] ?? payload['deedId'] ?? '',
             ).trim();
-            const ownerId = String(payload['ownerId'] ?? payload['ownerName'] ?? proxyCtx.reqActor.id).trim();
+            const ownerProfileIdRaw = String(
+              payload['ownerProfileId'] ?? payload['ownerId'] ?? '',
+            ).trim();
+            if (!ownerProfileIdRaw || !rciUuidRe.test(ownerProfileIdRaw)) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'EXPLICIT_OWNER_PROFILE_ID_REQUIRED',
+                  message: 'A valid ownerProfileId UUID is required for RCI Spacebank deposit (LIMIT 1 fallback forbidden).',
+                }),
+              );
+              return;
+            }
+            if (!deedRef) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'TIMESHARE_CONTRACT_REF_REQUIRED',
+                  message: 'An existing tsContractId or deedId/contractNo is required for RCI Spacebank deposit.',
+                }),
+              );
+              return;
+            }
+            const ownerId = ownerProfileIdRaw.toLowerCase();
             const unitNumber = String(payload['unitNumber'] ?? payload['unit'] ?? '').trim();
             const annualPeriodNumber = Math.max(
               1,
               parseInt(String(payload['annualPeriodNumber'] ?? payload['period'] ?? '10'), 10) || 10,
             );
             const pgDriver = getSharedPostgresPoolDriver();
-            await pgDriver.withTenantTransaction(rciTenantUuid, async (client) => {
-              const vknRes = await client.query<{ vkn_id: string }>(
-                'SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1',
-                [rciTenantUuid],
-              );
-              const unitRes = await client.query<{ unit_id: string }>(
-                'SELECT unit_id::text FROM public.physical_unit WHERE tenant_id = $1::uuid ORDER BY (unit_number = $2) DESC LIMIT 1',
-                [rciTenantUuid, unitNumber],
-              );
-              const profRes = await client.query<{ profile_id: string }>(
-                'SELECT profile_id::text FROM public.golden_profile WHERE tenant_id = $1::uuid LIMIT 1',
-                [rciTenantUuid],
-              );
-              if (vknRes.rows[0]?.vkn_id && unitRes.rows[0]?.unit_id && profRes.rows[0]?.profile_id) {
-                const contractNo = deedId.slice(0, 24);
-                const contractUuid = toDeterministicUuid(`ts_contract:${rciTenantUuid}`, deedId);
-                const tsRes = await client.query<{ ts_contract_id: string }>(
-                  `INSERT INTO public.timeshare_deed_contract (
-                     ts_contract_id, tenant_id, seller_vkn_id, contract_no, legal_regime, unit_id,
-                     annual_period_no, period_nights, buyer_profile_id, total_contract_price,
-                     signed_at, cooling_off_ends_at, contract_status
-                   ) VALUES (
-                     $1::uuid, $2::uuid, $3::uuid, $4, 'KMK_634_DEED_MIN_15D'::timeshare_legal_regime_enum,
-                     $5::uuid, $6, $7, $8::uuid, 0.00,
-                     NOW(), NOW() + interval '14 days', 'DEPOSITED_RCI'
-                   )
-                   ON CONFLICT (tenant_id, contract_no) DO UPDATE SET
-                     contract_status = 'DEPOSITED_RCI'
-                   RETURNING ts_contract_id::text`,
-                  [
-                    contractUuid,
-                    rciTenantUuid,
-                    vknRes.rows[0].vkn_id,
-                    contractNo,
-                    unitRes.rows[0].unit_id,
-                    annualPeriodNumber,
-                    rawDuration,
-                    profRes.rows[0].profile_id,
-                  ],
-                );
-                const resolvedContractUuid = tsRes.rows[0]?.ts_contract_id ?? contractUuid;
-                await client.query(
-                  `INSERT INTO public.ts_annual_usage_election (
-                     election_id, tenant_id, ts_contract_id, usage_year, election_path
-                   ) VALUES ($1::uuid, $2::uuid, $3::uuid, EXTRACT(YEAR FROM CURRENT_DATE)::int, 'RCI_SPACEBANK_DEPOSIT')
-                   ON CONFLICT (ts_contract_id, usage_year) DO UPDATE SET
-                     election_path = EXCLUDED.election_path`,
-                  [toDeterministicUuid(`ts_elec:${rciTenantUuid}`, deedId), rciTenantUuid, resolvedContractUuid],
-                );
+            const depositOutcome = await pgDriver.withTenantTransaction(rciTenantUuid, async (client) => {
+              const contractLookup = rciUuidRe.test(deedRef)
+                ? await client.query<{ ts_contract_id: string; contract_no: string; buyer_profile_id: string }>(
+                    `SELECT ts_contract_id::text, contract_no, buyer_profile_id::text
+                       FROM public.timeshare_deed_contract
+                      WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
+                      LIMIT 1
+                      FOR UPDATE`,
+                    [rciTenantUuid, deedRef.toLowerCase()],
+                  )
+                : await client.query<{ ts_contract_id: string; contract_no: string; buyer_profile_id: string }>(
+                    `SELECT ts_contract_id::text, contract_no, buyer_profile_id::text
+                       FROM public.timeshare_deed_contract
+                      WHERE tenant_id = $1::uuid AND UPPER(contract_no) = UPPER($2)
+                      LIMIT 1
+                      FOR UPDATE`,
+                    [rciTenantUuid, deedRef],
+                  );
+              const existingContract = contractLookup.rows[0];
+              if (!existingContract) {
+                return { status: 404 as const, error: 'TIMESHARE_CONTRACT_NOT_FOUND' };
               }
+              if (existingContract.buyer_profile_id.toLowerCase() !== ownerId) {
+                return { status: 403 as const, error: 'OWNER_CONTRACT_MISMATCH' };
+              }
+              await client.query(
+                `UPDATE public.timeshare_deed_contract
+                    SET contract_status = 'DEPOSITED_RCI'
+                  WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid`,
+                [rciTenantUuid, existingContract.ts_contract_id],
+              );
+              await client.query(
+                `INSERT INTO public.ts_annual_usage_election (
+                   election_id, tenant_id, ts_contract_id, usage_year, election_path
+                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, EXTRACT(YEAR FROM CURRENT_DATE)::int, 'RCI_SPACEBANK_DEPOSIT')
+                 ON CONFLICT (ts_contract_id, usage_year) DO UPDATE SET
+                   election_path = EXCLUDED.election_path`,
+                [toDeterministicUuid(`ts_elec:${rciTenantUuid}`, existingContract.ts_contract_id), rciTenantUuid, existingContract.ts_contract_id],
+              );
+              return { status: 200 as const, contractId: existingContract.ts_contract_id, contractNo: existingContract.contract_no };
             });
+            if (depositOutcome.status !== 200) {
+              res.writeHead(depositOutcome.status, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: depositOutcome.error }));
+              return;
+            }
+            const deedId = depositOutcome.contractNo;
             const rciSync = getRouterStateSynchronizer(rciTenantId);
             rciSync.state.liveDevremulkContracts.set(deedId, {
               contractId: deedId,
@@ -7298,6 +7332,75 @@ export function createPanopteshPortalServer(
                 payload['resolutionTitle'] !== undefined)
             ) {
               targetTableKey = 'hoa_assembly_agenda_item';
+            }
+
+            const SECONDARY_ERP_TABLE_WRITE_ABAC_MAP: Readonly<Record<string, readonly string[]>> = {
+              // Spa & Medical FTR
+              spa_appointment_booking: ['SPA_BOOKING_CREATE', 'SPA_DOMAIN_WRITE'],
+              ftr_clinical_cure_session: ['CLINIC_DOMAIN_WRITE', 'SPA_DOMAIN_WRITE'],
+              medical_insurance_gop_guarantee: ['CLINIC_DOMAIN_WRITE', 'FIN_DOMAIN_WRITE'],
+              spa_cabin_resource: ['SPA_DOMAIN_WRITE'],
+              spa_service_menu_item: ['SPA_DOMAIN_WRITE'],
+              hk_demirbas_and_loan_custody: ['HK_DOMAIN_WRITE', 'HK_LOAN_ITEM_CUSTODY_LOG'],
+              pool_thermal_water_quality_log: ['SPA_DOMAIN_WRITE', 'CMMS_LEGIONELLA_LOG_RECORD'],
+              spa_bath_slot_schedule: ['SPA_DOMAIN_WRITE'],
+              hr_shift_roster_assignment: ['HR_DOMAIN_WRITE'],
+              hr_variable_earning_export_line: ['HR_DOMAIN_WRITE', 'FIN_DOMAIN_WRITE'],
+              crm_loyalty_member_tier: ['CRM_DOMAIN_WRITE', 'FO_DOMAIN_WRITE'],
+              spa_health_intake_form: ['CLINIC_DOMAIN_READ', 'CLINIC_DOMAIN_WRITE', 'SPA_BOOKING_CREATE'],
+              infirmary_and_muster_log: ['CLINIC_DOMAIN_WRITE', 'SEC_DOMAIN_WRITE'],
+              // Group, MICE & Revenue
+              group_block_master: ['RMS_DOMAIN_WRITE', 'FO_RESERVATION_CREATE'],
+              rms_rate_plan: ['RMS_DOMAIN_WRITE', 'RMS_RATE_PUBLISH'],
+              rms_child_age_bracket: ['RMS_DOMAIN_WRITE'],
+              cancellation_deposit_policy: ['RMS_CANCELLATION_POLICY_UPSERT', 'RMS_DOMAIN_WRITE'],
+              rms_demand_calendar_day: ['RMS_DOMAIN_WRITE', 'RMS_RATE_PUBLISH'],
+              rms_pace_forecast_snapshot: ['RMS_DOMAIN_WRITE'],
+              package_wrapper: ['RMS_DOMAIN_WRITE'],
+              mice_function_space: ['RMS_DOMAIN_WRITE'],
+              banquet_event_order_beo: ['RMS_DOMAIN_WRITE', 'FNB_DOMAIN_WRITE'],
+              b2b_tour_operator_contract: ['RMS_DOMAIN_WRITE'],
+              b2b_allotment_daily_block: ['RMS_DOMAIN_WRITE'],
+              b2b_eb_advance_cash_pool: ['FIN_DOMAIN_WRITE', 'RMS_DOMAIN_WRITE'],
+              b2b_contract_spo_offer: ['RMS_DOMAIN_WRITE'],
+              corporate_rate_agreement: ['RMS_DOMAIN_WRITE'],
+              to_voucher_price_check_queue: ['RMS_DOMAIN_WRITE', 'FIN_DOMAIN_WRITE'],
+              // City Ledger AR & Cashier-Drop
+              bank_pos_valor_settlement: ['FIN_DOMAIN_WRITE'],
+              city_ledger_ar_settlement: ['FIN_DOMAIN_WRITE'],
+              cashier_shift_session: ['FIN_DOMAIN_WRITE', 'FIN_AUDIT_VERIFY'],
+              // Devremülk / Timeshare & HOA
+              ts_period_calendar_master: ['TS_DOMAIN_WRITE'],
+              ts_opc_lead_tour: ['TS_DOMAIN_WRITE'],
+              timeshare_deed_contract: ['TS_CONTRACT_EXECUTE', 'TS_DOMAIN_WRITE'],
+              promissory_senet_note: ['TS_CONTRACT_EXECUTE', 'FIN_DOMAIN_WRITE'],
+              ts_annual_usage_election: ['TS_DOMAIN_WRITE', 'TS_CONTRACT_EXECUTE'],
+              ts_club_points_ledger: ['TS_DOMAIN_WRITE', 'TS_CONTRACT_EXECUTE'],
+              hoa_annual_budget_project: ['TS_DOMAIN_WRITE', 'FIN_DOMAIN_WRITE'],
+              hoa_aidat_installment_accrual: ['TS_DOMAIN_WRITE', 'FIN_DOMAIN_WRITE'],
+              utility_sub_meter_reading: ['ENG_DOMAIN_WRITE', 'TS_DOMAIN_WRITE'],
+              rental_pool_consignment_payout: ['TS_DOMAIN_WRITE', 'FIN_DOMAIN_WRITE'],
+              ts_tapu_transfer_dossier: ['TS_CONTRACT_EXECUTE', 'TS_DOMAIN_WRITE'],
+              hoa_general_assembly_proxy_vote: ['TS_DOMAIN_WRITE', 'TS_CONTRACT_EXECUTE'],
+              hoa_assembly_agenda_item: ['TS_DOMAIN_WRITE', 'TS_CONTRACT_EXECUTE'],
+              ts_qa_and_commission_ledger: ['TS_DOMAIN_WRITE', 'FIN_DOMAIN_WRITE'],
+            };
+
+            const requiredTableActions = SECONDARY_ERP_TABLE_WRITE_ABAC_MAP[targetTableKey];
+            if (!requiredTableActions || requiredTableActions.length === 0) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'RBAC_TABLE_POLICY_UNCONFIGURED',
+                  tableKey: targetTableKey,
+                  message: `Write access to secondary ERP table '${targetTableKey}' is denied by default.`,
+                }),
+              );
+              return;
+            }
+            if (!enforcePortalAbacAny(res, proxyCtx.reqActor, requiredTableActions)) {
+              return;
             }
 
             const erpTenantId = resolvePortalSessionTenant(
@@ -9052,7 +9155,7 @@ export function createPanopteshPortalServer(
               };
             }
           } else if (req.method === 'POST' && pmsSubpath === 'night-audit-action') {
-            if (!enforcePortalAbacAny(res, reqActor, ['FIN_AUDIT_VERIFY', 'FO_FOLIO_POST'])) return;
+            if (!enforcePortalAbacAny(res, reqActor, ['FIN_AUDIT_VERIFY', 'FIN_REBATE_POST'])) return;
             const actionType = String(body['actionType'] ?? 'EXECUTE_EOD_ROLLOVER').toUpperCase();
             const folioRepo = getCoreFolioNightAuditRepo();
             if (actionType === 'EXECUTE_EOD_ROLLOVER') {
@@ -10027,6 +10130,9 @@ export function createPanopteshPortalServer(
           res.end(JSON.stringify(proxyCtx.errorBody));
           return;
         }
+        if (!enforcePortalAbacAny(res, proxyCtx.reqActor, ['TS_CONTRACT_EXECUTE', 'TS_DOMAIN_WRITE'])) {
+          return;
+        }
         const body = (await parseRequestBody(req)) as Record<string, unknown>;
         const rawDurationVal = body['periodDurationDays'] ?? body['periodDays'] ?? body['days'];
         const rawDuration =
@@ -10052,67 +10158,88 @@ export function createPanopteshPortalServer(
         );
         if (!tenantId) return;
         const tenantUuid = tenantId;
-        const deedId = String(body['deedId'] ?? body['contractId'] ?? `DEED-RCI-${Date.now()}`).trim();
-        const ownerId = String(body['ownerId'] ?? body['ownerName'] ?? proxyCtx.reqActor.id).trim();
+        const rciUuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const deedRef = String(body['tsContractId'] ?? body['contractId'] ?? body['deedId'] ?? '').trim();
+        const ownerProfileIdRaw = String(body['ownerProfileId'] ?? body['ownerId'] ?? '').trim();
+        if (!ownerProfileIdRaw || !rciUuidRe.test(ownerProfileIdRaw)) {
+          res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'EXPLICIT_OWNER_PROFILE_ID_REQUIRED',
+              message: 'A valid ownerProfileId UUID is required for RCI Spacebank deposit (LIMIT 1 fallback forbidden).',
+            }),
+          );
+          return;
+        }
+        if (!deedRef) {
+          res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'TIMESHARE_CONTRACT_REF_REQUIRED',
+              message: 'An existing tsContractId or deedId/contractNo is required for RCI Spacebank deposit.',
+            }),
+          );
+          return;
+        }
+        const ownerId = ownerProfileIdRaw.toLowerCase();
         const unitNumber = String(body['unitNumber'] ?? body['unit'] ?? '').trim();
         const annualPeriodNumber = Math.max(
           1,
           parseInt(String(body['annualPeriodNumber'] ?? body['period'] ?? '10'), 10) || 10,
         );
 
+        let deedId = deedRef;
         try {
           const pgDriver = getSharedPostgresPoolDriver();
-          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const vknRes = await client.query<{ vkn_id: string }>(
-              'SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1',
-              [tenantUuid],
-            );
-            const unitRes = await client.query<{ unit_id: string }>(
-              'SELECT unit_id::text FROM public.physical_unit WHERE tenant_id = $1::uuid ORDER BY (unit_number = $2) DESC LIMIT 1',
-              [tenantUuid, unitNumber],
-            );
-            const profRes = await client.query<{ profile_id: string }>(
-              'SELECT profile_id::text FROM public.golden_profile WHERE tenant_id = $1::uuid LIMIT 1',
-              [tenantUuid],
-            );
-            if (vknRes.rows[0]?.vkn_id && unitRes.rows[0]?.unit_id && profRes.rows[0]?.profile_id) {
-              const contractNo = deedId.slice(0, 24);
-              const contractUuid = toDeterministicUuid(`ts_contract:${tenantUuid}`, deedId);
-              const tsRes = await client.query<{ ts_contract_id: string }>(
-                `INSERT INTO public.timeshare_deed_contract (
-                   ts_contract_id, tenant_id, seller_vkn_id, contract_no, legal_regime, unit_id,
-                   annual_period_no, period_nights, buyer_profile_id, total_contract_price,
-                   signed_at, cooling_off_ends_at, contract_status
-                 ) VALUES (
-                   $1::uuid, $2::uuid, $3::uuid, $4, 'KMK_634_DEED_MIN_15D'::timeshare_legal_regime_enum,
-                   $5::uuid, $6, $7, $8::uuid, 0.00,
-                   NOW(), NOW() + interval '14 days', 'DEPOSITED_RCI'
-                 )
-                 ON CONFLICT (tenant_id, contract_no) DO UPDATE SET
-                   contract_status = 'DEPOSITED_RCI'
-                 RETURNING ts_contract_id::text`,
-                [
-                  contractUuid,
-                  tenantUuid,
-                  vknRes.rows[0].vkn_id,
-                  contractNo,
-                  unitRes.rows[0].unit_id,
-                  annualPeriodNumber,
-                  rawDuration,
-                  profRes.rows[0].profile_id,
-                ],
-              );
-              const resolvedContractUuid = tsRes.rows[0]?.ts_contract_id ?? contractUuid;
-              await client.query(
-                `INSERT INTO public.ts_annual_usage_election (
-                   election_id, tenant_id, ts_contract_id, usage_year, election_path
-                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, EXTRACT(YEAR FROM CURRENT_DATE)::int, 'RCI_SPACEBANK_DEPOSIT')
-                 ON CONFLICT (ts_contract_id, usage_year) DO UPDATE SET
-                   election_path = EXCLUDED.election_path`,
-                [toDeterministicUuid(`ts_elec:${tenantUuid}`, deedId), tenantUuid, resolvedContractUuid],
-              );
+          const depositOutcome = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const contractLookup = rciUuidRe.test(deedRef)
+              ? await client.query<{ ts_contract_id: string; contract_no: string; buyer_profile_id: string }>(
+                  `SELECT ts_contract_id::text, contract_no, buyer_profile_id::text
+                     FROM public.timeshare_deed_contract
+                    WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
+                    LIMIT 1
+                    FOR UPDATE`,
+                  [tenantUuid, deedRef.toLowerCase()],
+                )
+              : await client.query<{ ts_contract_id: string; contract_no: string; buyer_profile_id: string }>(
+                  `SELECT ts_contract_id::text, contract_no, buyer_profile_id::text
+                     FROM public.timeshare_deed_contract
+                    WHERE tenant_id = $1::uuid AND UPPER(contract_no) = UPPER($2)
+                    LIMIT 1
+                    FOR UPDATE`,
+                  [tenantUuid, deedRef],
+                );
+            const existingContract = contractLookup.rows[0];
+            if (!existingContract) {
+              return { status: 404 as const, error: 'TIMESHARE_CONTRACT_NOT_FOUND' };
             }
+            if (existingContract.buyer_profile_id.toLowerCase() !== ownerId) {
+              return { status: 403 as const, error: 'OWNER_CONTRACT_MISMATCH' };
+            }
+            await client.query(
+              `UPDATE public.timeshare_deed_contract
+                  SET contract_status = 'DEPOSITED_RCI'
+                WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid`,
+              [tenantUuid, existingContract.ts_contract_id],
+            );
+            await client.query(
+              `INSERT INTO public.ts_annual_usage_election (
+                 election_id, tenant_id, ts_contract_id, usage_year, election_path
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, EXTRACT(YEAR FROM CURRENT_DATE)::int, 'RCI_SPACEBANK_DEPOSIT')
+               ON CONFLICT (ts_contract_id, usage_year) DO UPDATE SET
+                 election_path = EXCLUDED.election_path`,
+              [toDeterministicUuid(`ts_elec:${tenantUuid}`, existingContract.ts_contract_id), tenantUuid, existingContract.ts_contract_id],
+            );
+            return { status: 200 as const, contractNo: existingContract.contract_no };
           });
+          if (depositOutcome.status !== 200) {
+            res.writeHead(depositOutcome.status, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: depositOutcome.error }));
+            return;
+          }
+          deedId = depositOutcome.contractNo;
         } catch (err) {
           const safe = toClientSafeError(err, 'RCI_DEPOSIT_PERSISTENCE_FAILED');
           if (safe.internal) console.error('[/api/superapp/rci-deposit]', err);
@@ -10226,6 +10353,24 @@ export function createPanopteshPortalServer(
           }
         }
 
+        if (pathname.startsWith('/api/superapp/')) {
+          const SUPERAPP_PORTAL_ABAC_MAP: Readonly<Record<string, readonly string[]>> = {
+            '/api/superapp/express-checkout': ['FO_CHECKIN_EXECUTE', 'FO_FOLIO_POST'],
+            '/api/superapp/mobile-checkin': ['FO_CHECKIN_EXECUTE'],
+            '/api/superapp/book-thermal-bath': ['SPA_BOOKING_CREATE', 'SPA_DOMAIN_WRITE'],
+            '/api/superapp/aidat-mahsup': ['TS_CONTRACT_EXECUTE', 'TS_DOMAIN_WRITE', 'FIN_AUDIT_VERIFY'],
+            '/api/superapp/assembly-vote': ['TS_CONTRACT_EXECUTE', 'TS_DOMAIN_WRITE'],
+          };
+          const requiredSuperAppActions = SUPERAPP_PORTAL_ABAC_MAP[pathname];
+          if (!requiredSuperAppActions || !enforcePortalAbacAny(res, proxyCtx.reqActor, requiredSuperAppActions)) {
+            if (!requiredSuperAppActions) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'RBAC_SUPERAPP_ROUTE_DENIED' }));
+            }
+            return;
+          }
+        }
+
         // Wave-3 Sprint 05 (W3-5.3): Full canonical PostgreSQL parity for embedded /api/superapp/* & /api/pos|kds/* routes
         // Zero Edge RAM proxy fallbacks!
         if (pathname === '/api/superapp/express-checkout') {
@@ -10262,12 +10407,9 @@ export function createPanopteshPortalServer(
               window_purpose: string | null;
               payer_cari_id: string | null;
             }): boolean => {
-              if (w.payer_cari_id !== null) return false;
-              const purpose = String(w.window_purpose ?? '').toUpperCase();
-              if (/(AGENCY|CORPORATE|GROUP_MASTER|CITY_LEDGER|B2B|TOUR_OPERATOR|COMPANY|CLINIC|MEDICAL|SGK)/.test(purpose)) {
-                return false;
-              }
-              return w.window_number === 1 || w.window_number === 2 || w.window_number === 4 || purpose.startsWith('GUEST');
+              // P0-08: Only windows explicitly routed to a valid City Ledger cari account (payer_cari_id IS NOT NULL)
+              // may remain open after checkout. Any window with payer_cari_id IS NULL (including Window 3) MUST settle.
+              return w.payer_cari_id === null;
             };
 
             const windowSnapshot = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
@@ -13820,7 +13962,7 @@ export function createPanopteshPortalServer(
             return ['ENG_WO_CLOSE', 'ENG_PROPOSE_WO'];
           }
           if (subpath === 'night-audit/rollover' || subpath === 'night-audit/set-business-date') {
-            return ['FO_FOLIO_POST', 'FIN_REBATE_POST'];
+            return ['FIN_AUDIT_VERIFY', 'FIN_REBATE_POST'];
           }
           if (subpath === 'night-audit/pre-check') return ['FIN_AUDIT_VERIFY', 'FO_FOLIO_POST'];
           if (subpath.startsWith('folio/entries/') && subpath.endsWith('/reverse')) {
@@ -17510,6 +17652,17 @@ export function createPanopteshPortalServer(
           if (req.method === 'POST' && subpath === 'integrations/outbox/dispatch') {
             const serverSandboxMode =
               process.env['PANOPTES_INTEGRATION_SANDBOX_MODE']?.trim().toLowerCase() === 'true';
+            if (serverSandboxMode && process.env['NODE_ENV']?.trim().toLowerCase() === 'production') {
+              res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'INTEGRATION_SANDBOX_FORBIDDEN_IN_PRODUCTION',
+                  message: 'PANOPTES_INTEGRATION_SANDBOX_MODE cannot be enabled when NODE_ENV=production.',
+                }),
+              );
+              return;
+            }
             const result = await getExternalIntegrationHubRepo().dispatchStatutoryOutboxBatch(
               tenantId,
               { sandboxMode: serverSandboxMode, deadlineAtMs: Date.now() + 20_000 },

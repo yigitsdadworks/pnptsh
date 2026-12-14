@@ -1303,9 +1303,15 @@ export class ExternalIntegrationHubRepository {
     const limit = Math.min(Math.max(1, options?.limit ?? 25), 100);
     const requestTimeoutMs = Math.min(Math.max(500, options?.requestTimeoutMs ?? 8000), 30000);
     const deadlineAtMs = options?.deadlineAtMs;
-    const sandboxFlag =
-      options?.sandboxMode ??
-      (process.env['PANOPTES_INTEGRATION_SANDBOX_MODE']?.trim().toLowerCase() === 'true');
+    const envSandboxEnabled =
+      process.env['PANOPTES_INTEGRATION_SANDBOX_MODE']?.trim().toLowerCase() === 'true';
+    const isProductionEnv = process.env['NODE_ENV']?.trim().toLowerCase() === 'production';
+    if (isProductionEnv && (envSandboxEnabled || options?.sandboxMode === true)) {
+      throw new Error(
+        'INTEGRATION_SANDBOX_FORBIDDEN_IN_PRODUCTION: PANOPTES_INTEGRATION_SANDBOX_MODE cannot be enabled when NODE_ENV=production.',
+      );
+    }
+    const sandboxFlag = options?.sandboxMode ?? envSandboxEnabled;
 
     const envEndpointForTarget = (targetSys: string): string | null => {
       const sys = targetSys.trim().toUpperCase();

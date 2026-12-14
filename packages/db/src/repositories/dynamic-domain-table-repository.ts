@@ -508,9 +508,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     fields: [
       { column: 'rate_date', label: 'Date', type: 'date', required: true },
       { column: 'currency_code', label: 'Currency', type: 'select', required: true, defaultValue: 'EUR', options: ['EUR', 'USD', 'GBP', 'CHF', 'SAR'] },
-      { column: 'buy_rate_try', label: 'Buy (TRY)', type: 'number', required: true, defaultValue: '36.50' },
-      { column: 'sell_rate_try', label: 'Sell (TRY)', type: 'number', required: true, defaultValue: '37.20' },
-      { column: 'source_code', label: 'Source', type: 'select', defaultValue: 'TCMB', options: ['TCMB', 'HOTEL_DESK', 'ECB'] },
+      { column: 'buy_rate_try', label: 'Buy (TRY)', type: 'number', required: true },
+      { column: 'sell_rate_try', label: 'Sell (TRY)', type: 'number', required: true },
+      { column: 'source_code', label: 'Source', type: 'select', required: true, options: ['TCMB', 'HOTEL_DESK', 'ECB'] },
     ],
   },
   rms_board_basis_supplement: {
@@ -1156,6 +1156,7 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'payment_intent_id',
     orderByColumn: 'expires_at',
     fkPreset: 'PAY_BY_LINK',
+    readOnly: true,
     hardDeleteForbidden: true,
     readPermission: 'FIN_AUDIT_VERIFY',
     writePermission: 'FIN_DOMAIN_WRITE',
@@ -1690,6 +1691,7 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'points_entry_id',
     orderByColumn: 'expires_on_date',
     fkPreset: 'OWNER_PROFILE',
+    readOnly: true,
     hardDeleteForbidden: true,
     readPermission: 'TS_INVENTORY_READ',
     writePermission: 'TS_DOMAIN_WRITE',
@@ -1728,6 +1730,7 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'transfer_id',
     orderByColumn: 'transfer_id',
     fkPreset: 'TS_TAPU_TRANSFER',
+    readOnly: true,
     hardDeleteForbidden: true,
     readPermission: 'TS_INVENTORY_READ',
     writePermission: 'TS_DOMAIN_WRITE',
@@ -1748,6 +1751,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'assembly_vote_id',
     orderByColumn: 'assembly_date',
     fkPreset: 'OWNER_PROFILE',
+    readOnly: true,
+    hardDeleteForbidden: true,
     readPermission: 'TS_INVENTORY_READ',
     writePermission: 'TS_DOMAIN_WRITE',
     fields: [
@@ -1931,6 +1936,7 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'folio_window_id',
     orderByColumn: 'window_number',
     fkPreset: 'SELLER_VKN',
+    readOnly: true,
     hardDeleteForbidden: true,
     readPermission: 'FIN_AUDIT_VERIFY',
     writePermission: 'FIN_DOMAIN_WRITE',
@@ -2003,8 +2009,8 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     ],
     fields: [
       { column: 'voucher_code_qr', label: 'Voucher Code', type: 'text', required: true },
-      { column: 'initial_amount_try', label: 'Initial Amount (TRY)', type: 'number', required: true, defaultValue: '5000' },
-      { column: 'remaining_balance_try', label: 'Balance (TRY)', type: 'number', defaultValue: '5000' },
+      { column: 'initial_amount_try', label: 'Initial Amount (TRY)', type: 'number', required: true },
+      { column: 'remaining_balance_try', label: 'Balance (TRY)', type: 'number' },
       { column: 'expires_on_date', label: 'Expires On', type: 'date', required: true },
     ],
   },
@@ -2094,128 +2100,242 @@ async function ensureTenantCampus(
   );
 }
 
-async function ensureDefaultVkn(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
+const DOMAIN_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function requireTenantVkn(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+  explicitVknId?: unknown,
+): Promise<string> {
+  const raw = typeof explicitVknId === 'string' ? explicitVknId.trim() : '';
+  if (raw) {
+    if (!DOMAIN_UUID_REGEX.test(raw)) {
+      throw new DomainCrudError('INVALID_SELLER_VKN_ID', 422, `Invalid seller_vkn_id UUID: ${raw}`);
+    }
+    const check = await client.query<{ vkn_id: string }>(
+      `SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid AND vkn_id = $2::uuid LIMIT 1`,
+      [tenantUuid, raw.toLowerCase()],
+    );
+    if (!check.rows[0]?.vkn_id) {
+      throw new DomainCrudError('TENANT_LEGAL_ENTITY_VKN_NOT_FOUND', 422, `Configured legal_entity_vkn ${raw} not found for tenant.`);
+    }
+    return check.rows[0].vkn_id;
+  }
   const existing = await client.query<{ vkn_id: string }>(
-    `SELECT vkn_id FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
+    `SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid ORDER BY created_at ASC LIMIT 1`,
     [tenantUuid],
   );
   if (existing.rows[0]?.vkn_id) return existing.rows[0].vkn_id;
-  const vknId = toDeterministicUuid('vkn', `${tenantUuid}:DEFAULT`);
-  const taxNo = String(Math.abs(parseInt(tenantUuid.slice(0, 8), 16)) % 8999999999 + 1000000000).slice(0, 10);
-  await client.query(
-    `INSERT INTO public.legal_entity_vkn (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
-     VALUES ($1::uuid, $2::uuid, $3, 'Panoptes Hospitality A.S.', 'Bolu VD', 'HOTEL_OPERATOR', 1, 1)
-     ON CONFLICT (vkn_id) DO NOTHING`,
-    [vknId, tenantUuid, taxNo],
+  throw new DomainCrudError(
+    'TENANT_LEGAL_ENTITY_VKN_NOT_CONFIGURED',
+    422,
+    'No legal_entity_vkn is configured for this tenant. Configure a real statutory legal entity VKN before creating records (D6).',
   );
-  return vknId;
 }
 
-async function ensureDefaultStaffUser(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
-  const existing = await client.query<{ user_id: string }>(
-    `SELECT user_id FROM public.iam_staff_user WHERE tenant_id = $1::uuid LIMIT 1`,
-    [tenantUuid],
-  );
-  if (existing.rows[0]?.user_id) return existing.rows[0].user_id;
-  const userId = toDeterministicUuid('staff', `${tenantUuid}:SYSTEM_ADMIN`);
-  await client.query(
-    `INSERT INTO public.iam_staff_user (user_id, tenant_id, username, full_name, role_code, department_no)
-     VALUES ($1::uuid, $2::uuid, 'admin_sys', 'System Administrator', 'GM_ADMIN', 1)
-     ON CONFLICT (user_id) DO NOTHING`,
-    [userId, tenantUuid],
-  );
-  return userId;
-}
-
-async function ensureDefaultProfile(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
-  const existing = await client.query<{ profile_id: string }>(
-    `SELECT profile_id FROM public.golden_profile WHERE tenant_id = $1::uuid LIMIT 1`,
-    [tenantUuid],
-  );
-  if (existing.rows[0]?.profile_id) return existing.rows[0].profile_id;
-  const profileId = toDeterministicUuid('profile', `${tenantUuid}:DEFAULT_GUEST`);
-  await client.query(
-    `INSERT INTO public.golden_profile (profile_id, tenant_id, citizenship_country, first_name, last_name)
-     VALUES ($1::uuid, $2::uuid, 'TR', 'General', 'Account')
-     ON CONFLICT (profile_id) DO NOTHING`,
-    [profileId, tenantUuid],
-  );
-  return profileId;
-}
-
-async function ensureDefaultCari(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
-  const existing = await client.query<{ cari_id: string }>(
-    `SELECT cari_id FROM public.b2b_cari_account WHERE tenant_id = $1::uuid LIMIT 1`,
-    [tenantUuid],
-  );
-  if (existing.rows[0]?.cari_id) return existing.rows[0].cari_id;
-  const cariId = toDeterministicUuid('cari', `${tenantUuid}:DEFAULT_INSURER`);
-  await client.query(
-    `INSERT INTO public.b2b_cari_account (cari_id, tenant_id, account_type, logo_arp_code, legal_title)
-     VALUES ($1::uuid, $2::uuid, 'INSURANCE', '120.01.001', 'Default Partner Account')
-     ON CONFLICT (cari_id) DO NOTHING`,
-    [cariId, tenantUuid],
-  );
-  return cariId;
-}
-
-async function ensureDefaultEmployee(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
-  const existing = await client.query<{ employee_id: string }>(
-    `SELECT employee_id FROM public.hr_employee_operational_card WHERE tenant_id = $1::uuid LIMIT 1`,
-    [tenantUuid],
-  );
-  if (existing.rows[0]?.employee_id) return existing.rows[0].employee_id;
-  const empId = crypto.randomUUID();
-  await client.query(
-    `INSERT INTO public.hr_employee_operational_card (
-       employee_id, tenant_id, tckn_no, full_name, sgk_ise_giris_bildirge,
-       birth_date, department_no, role_code, mifare_pdks_badge_uid
-     ) VALUES (
-       $1::uuid, $2::uuid, '10000000146', 'System Default Staff', 'SGK-INIT-001',
-       '1990-01-01', 1, 'STAFF', $3
-     )`,
-    [empId, tenantUuid, `BADGE-${empId.slice(0, 8)}`],
-  );
-  return empId;
-}
-
-async function ensureDefaultPackageAndPolicy(
+async function requireStaffUser(
   client: DatabaseQueryClient,
   tenantUuid: string,
-): Promise<{ packageId: string; cancelPolicyId: string }> {
-  const pkgRes = await client.query<{ package_id: string }>(
-    `SELECT package_id FROM public.package_wrapper WHERE tenant_id = $1::uuid LIMIT 1`,
-    [tenantUuid],
+  auditCtx?: DomainCrudMutationContext,
+  explicitUserId?: unknown,
+  fieldName = 'staff_user_id',
+): Promise<string> {
+  const raw = typeof explicitUserId === 'string' ? explicitUserId.trim() : '';
+  if (raw) {
+    if (!DOMAIN_UUID_REGEX.test(raw)) {
+      throw new DomainCrudError('INVALID_STAFF_USER_ID', 422, `Invalid ${fieldName} UUID: ${raw}`);
+    }
+    const uRes = await client.query<{ user_id: string }>(
+      `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid AND user_id = $2::uuid LIMIT 1`,
+      [tenantUuid, raw.toLowerCase()],
+    );
+    if (uRes.rows[0]?.user_id) return uRes.rows[0].user_id;
+    throw new DomainCrudError('STAFF_USER_NOT_FOUND', 422, `Staff user ${raw} (${fieldName}) not found for tenant.`);
+  }
+  if (auditCtx?.actorUserUuid && DOMAIN_UUID_REGEX.test(auditCtx.actorUserUuid)) {
+    const uRes = await client.query<{ user_id: string }>(
+      `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid AND user_id = $2::uuid LIMIT 1`,
+      [tenantUuid, auditCtx.actorUserUuid],
+    );
+    if (uRes.rows[0]?.user_id) return uRes.rows[0].user_id;
+  }
+  if (auditCtx?.actorId && auditCtx.actorId.trim()) {
+    const uRes = await client.query<{ user_id: string }>(
+      `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid AND LOWER(username) = LOWER($2) LIMIT 1`,
+      [tenantUuid, auditCtx.actorId.trim()],
+    );
+    if (uRes.rows[0]?.user_id) return uRes.rows[0].user_id;
+  }
+  throw new DomainCrudError(
+    'STAFF_USER_REQUIRED',
+    422,
+    `Explicit authenticated ${fieldName} is required; synthetic system-admin user fabrication is forbidden (D6).`,
   );
-  let packageId = pkgRes.rows[0]?.package_id;
-  if (!packageId) {
-    packageId = crypto.randomUUID();
-    await client.query(
-      `INSERT INTO public.package_wrapper (package_id, tenant_id, package_code, package_name_tr)
-       VALUES ($1::uuid, $2::uuid, 'BB-STD', 'Bed & Breakfast Standard')
-       ON CONFLICT DO NOTHING`,
-      [packageId, tenantUuid],
+}
+
+async function requireExplicitProfileId(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+  rawProfileId: unknown,
+  fieldName: string,
+): Promise<string> {
+  const raw = typeof rawProfileId === 'string' ? rawProfileId.trim() : '';
+  if (!raw || !DOMAIN_UUID_REGEX.test(raw)) {
+    throw new DomainCrudError(
+      'EXPLICIT_PROFILE_ID_REQUIRED',
+      422,
+      `Explicit valid UUID for '${fieldName}' is required; arbitrary LIMIT 1 guest/owner attachment is forbidden (D6).`,
     );
   }
-  const polRes = await client.query<{ policy_id: string }>(
-    `SELECT policy_id FROM public.cancellation_deposit_policy WHERE tenant_id = $1::uuid LIMIT 1`,
-    [tenantUuid],
+  const existing = await client.query<{ profile_id: string }>(
+    `SELECT profile_id::text FROM public.golden_profile WHERE tenant_id = $1::uuid AND profile_id = $2::uuid LIMIT 1`,
+    [tenantUuid, raw.toLowerCase()],
   );
-  let cancelPolicyId = polRes.rows[0]?.policy_id;
+  if (!existing.rows[0]?.profile_id) {
+    throw new DomainCrudError(
+      'PROFILE_NOT_FOUND',
+      422,
+      `Profile '${raw}' (${fieldName}) does not exist for tenant.`,
+    );
+  }
+  return existing.rows[0].profile_id;
+}
+
+async function requireExplicitCariId(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+  rawCariId: unknown,
+  fieldName: string,
+): Promise<string> {
+  const raw = typeof rawCariId === 'string' ? rawCariId.trim() : '';
+  if (!raw || !DOMAIN_UUID_REGEX.test(raw)) {
+    throw new DomainCrudError(
+      'EXPLICIT_CARI_ID_REQUIRED',
+      422,
+      `Explicit valid UUID for '${fieldName}' is required; synthetic B2B cari fabrication is forbidden (D6).`,
+    );
+  }
+  const existing = await client.query<{ cari_id: string }>(
+    `SELECT cari_id::text FROM public.b2b_cari_account WHERE tenant_id = $1::uuid AND cari_id = $2::uuid LIMIT 1`,
+    [tenantUuid, raw.toLowerCase()],
+  );
+  if (!existing.rows[0]?.cari_id) {
+    throw new DomainCrudError(
+      'CARI_ACCOUNT_NOT_FOUND',
+      422,
+      `B2B cari account '${raw}' (${fieldName}) does not exist for tenant.`,
+    );
+  }
+  return existing.rows[0].cari_id;
+}
+
+async function requireExplicitEmployeeId(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+  rawEmployeeId: unknown,
+  fieldName = 'employee_id',
+): Promise<string> {
+  const raw = typeof rawEmployeeId === 'string' ? rawEmployeeId.trim() : '';
+  if (!raw || !DOMAIN_UUID_REGEX.test(raw)) {
+    throw new DomainCrudError(
+      'EXPLICIT_EMPLOYEE_ID_REQUIRED',
+      422,
+      `Explicit valid UUID for '${fieldName}' is required; synthetic employee fabrication is forbidden (D6).`,
+    );
+  }
+  const existing = await client.query<{ employee_id: string }>(
+    `SELECT employee_id::text FROM public.hr_employee_operational_card WHERE tenant_id = $1::uuid AND employee_id = $2::uuid LIMIT 1`,
+    [tenantUuid, raw.toLowerCase()],
+  );
+  if (!existing.rows[0]?.employee_id) {
+    throw new DomainCrudError(
+      'EMPLOYEE_NOT_FOUND',
+      422,
+      `Employee '${raw}' (${fieldName}) does not exist for tenant.`,
+    );
+  }
+  return existing.rows[0].employee_id;
+}
+
+async function requireExplicitReservationId(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+  rawReservationId: unknown,
+  fieldName = 'reservation_id',
+): Promise<string> {
+  const raw = typeof rawReservationId === 'string' ? rawReservationId.trim() : '';
+  if (!raw || !DOMAIN_UUID_REGEX.test(raw)) {
+    throw new DomainCrudError(
+      'EXPLICIT_RESERVATION_ID_REQUIRED',
+      422,
+      `Explicit valid UUID for '${fieldName}' is required; arbitrary LIMIT 1 reservation attachment is forbidden (D6).`,
+    );
+  }
+  const existing = await client.query<{ reservation_id: string }>(
+    `SELECT reservation_id::text FROM public.reservation_master WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid LIMIT 1`,
+    [tenantUuid, raw.toLowerCase()],
+  );
+  if (!existing.rows[0]?.reservation_id) {
+    throw new DomainCrudError(
+      'RESERVATION_NOT_FOUND',
+      422,
+      `Reservation '${raw}' (${fieldName}) does not exist for tenant.`,
+    );
+  }
+  return existing.rows[0].reservation_id;
+}
+
+async function requireConfiguredPackageAndPolicy(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+  payload: Record<string, unknown>,
+): Promise<{ packageId: string; cancelPolicyId: string }> {
+  const rawPkg = typeof payload['package_id'] === 'string' ? payload['package_id'].trim() : '';
+  let packageId = '';
+  if (rawPkg && DOMAIN_UUID_REGEX.test(rawPkg)) {
+    const pkgRes = await client.query<{ package_id: string }>(
+      `SELECT package_id::text FROM public.package_wrapper WHERE tenant_id = $1::uuid AND package_id = $2::uuid LIMIT 1`,
+      [tenantUuid, rawPkg.toLowerCase()],
+    );
+    packageId = pkgRes.rows[0]?.package_id ?? '';
+  } else {
+    const pkgRes = await client.query<{ package_id: string }>(
+      `SELECT package_id::text FROM public.package_wrapper WHERE tenant_id = $1::uuid LIMIT 1`,
+      [tenantUuid],
+    );
+    packageId = pkgRes.rows[0]?.package_id ?? '';
+  }
+  if (!packageId) {
+    throw new DomainCrudError(
+      'PACKAGE_WRAPPER_NOT_CONFIGURED',
+      422,
+      'No package_wrapper is configured for this tenant. Configure a package_wrapper before creating rate plans (D6).',
+    );
+  }
+  const rawPol = typeof payload['cancel_policy_id'] === 'string' ? payload['cancel_policy_id'].trim() : '';
+  let cancelPolicyId = '';
+  if (rawPol && DOMAIN_UUID_REGEX.test(rawPol)) {
+    const polRes = await client.query<{ policy_id: string }>(
+      `SELECT policy_id::text FROM public.cancellation_deposit_policy WHERE tenant_id = $1::uuid AND policy_id = $2::uuid LIMIT 1`,
+      [tenantUuid, rawPol.toLowerCase()],
+    );
+    cancelPolicyId = polRes.rows[0]?.policy_id ?? '';
+  } else {
+    const polRes = await client.query<{ policy_id: string }>(
+      `SELECT policy_id::text FROM public.cancellation_deposit_policy WHERE tenant_id = $1::uuid LIMIT 1`,
+      [tenantUuid],
+    );
+    cancelPolicyId = polRes.rows[0]?.policy_id ?? '';
+  }
   if (!cancelPolicyId) {
-    cancelPolicyId = crypto.randomUUID();
-    await client.query(
-      `INSERT INTO public.cancellation_deposit_policy (
-         policy_id, tenant_id, policy_code, late_cancel_penalty_type
-       ) VALUES ($1::uuid, $2::uuid, 'FLEX-24H', 'FIRST_NIGHT')
-       ON CONFLICT DO NOTHING`,
-      [cancelPolicyId, tenantUuid],
+    throw new DomainCrudError(
+      'CANCELLATION_POLICY_NOT_CONFIGURED',
+      422,
+      'No cancellation_deposit_policy is configured for this tenant. Configure a cancellation policy before creating rate plans (D6).',
     );
   }
   return { packageId, cancelPolicyId };
 }
-
-const DOMAIN_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function resolveRowPkString(def: DomainTableDefinition, row: Record<string, unknown>, fallbackId?: string): string {
   if (def.compositePk && def.compositePk.length > 0) {
@@ -2231,21 +2351,7 @@ async function resolveAuditActorUuidTx(
   tenantUuid: string,
   auditCtx?: DomainCrudMutationContext,
 ): Promise<string> {
-  if (auditCtx?.actorUserUuid && DOMAIN_UUID_REGEX.test(auditCtx.actorUserUuid)) {
-    const uRes = await client.query<{ user_id: string }>(
-      `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid AND user_id = $2::uuid LIMIT 1`,
-      [tenantUuid, auditCtx.actorUserUuid],
-    );
-    if (uRes.rows[0]?.user_id) return uRes.rows[0].user_id;
-  }
-  if (auditCtx?.actorId && auditCtx.actorId.trim()) {
-    const uRes = await client.query<{ user_id: string }>(
-      `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid AND LOWER(username) = LOWER($2) LIMIT 1`,
-      [tenantUuid, auditCtx.actorId.trim()],
-    );
-    if (uRes.rows[0]?.user_id) return uRes.rows[0].user_id;
-  }
-  return ensureDefaultStaffUser(client, tenantUuid);
+  return requireStaffUser(client, tenantUuid, auditCtx, undefined, 'audit_actor_user_id');
 }
 
 async function appendDomainCrudAuditEventTx(
@@ -2261,7 +2367,7 @@ async function appendDomainCrudAuditEventTx(
 ): Promise<void> {
   await ensureTenantCampus(client, tenantUuid, tenantUuid);
   const [vknId, actorUserId] = await Promise.all([
-    ensureDefaultVkn(client, tenantUuid),
+    requireTenantVkn(client, tenantUuid),
     resolveAuditActorUuidTx(client, tenantUuid, input.auditCtx),
   ]);
   const campusRes = await client.query<{ current_business_date: string }>(
@@ -2405,7 +2511,7 @@ export class DynamicDomainTableRepository {
             cols.push(field.column);
             vals.push(field.type === 'number' ? Number(field.defaultValue) : field.defaultValue);
           } else if (field.required) {
-            throw new Error(`MISSING_REQUIRED_FIELD: ${field.column}`);
+            throw new DomainCrudError('MISSING_REQUIRED_FIELD', 422, `MISSING_REQUIRED_FIELD: ${field.column}`);
           }
           continue;
         }
@@ -2470,42 +2576,57 @@ export class DynamicDomainTableRepository {
         }
       }
 
-      // Satisfy required non-UI canonical FK / audit columns cleanly (never overwriting user-selected FKs)
+      // Satisfy required non-UI canonical FK / audit columns cleanly (never fabricating synthetic entities or LIMIT 1 people)
       if (def.tableName === 'hr_employee_operational_card') {
-        cols.push('sgk_ise_giris_bildirge', 'birth_date', 'mifare_pdks_badge_uid');
-        vals.push(`SGK-${Date.now().toString().slice(-6)}`, '1992-05-15', `MIFARE-${crypto.randomUUID().slice(0, 8)}`);
+        const rawBirthDate = typeof payload['birth_date'] === 'string' ? payload['birth_date'].trim() : '';
+        if (!rawBirthDate || !/^\d{4}-\d{2}-\d{2}$/.test(rawBirthDate)) {
+          throw new DomainCrudError(
+            'MISSING_REQUIRED_FIELD',
+            422,
+            'Explicit birth_date (YYYY-MM-DD) is required for hr_employee_operational_card (D6).',
+          );
+        }
+        const rawSgk = typeof payload['sgk_ise_giris_bildirge'] === 'string' ? payload['sgk_ise_giris_bildirge'].trim() : '';
+        if (!rawSgk) {
+          throw new DomainCrudError(
+            'MISSING_REQUIRED_FIELD',
+            422,
+            'Explicit sgk_ise_giris_bildirge reference is required for hr_employee_operational_card (D6).',
+          );
+        }
+        pushIfMissing('sgk_ise_giris_bildirge', rawSgk);
+        pushIfMissing('birth_date', rawBirthDate);
+        pushIfMissing('mifare_pdks_badge_uid', typeof payload['mifare_pdks_badge_uid'] === 'string' && payload['mifare_pdks_badge_uid'].trim()
+          ? payload['mifare_pdks_badge_uid'].trim()
+          : `MIFARE-${crypto.randomUUID().slice(0, 8)}`);
       } else if (def.fkPreset === 'EMPLOYEE') {
-        const empId = await ensureDefaultEmployee(client, tenantUuid);
-        cols.push('employee_id');
-        vals.push(empId);
+        const empId = await requireExplicitEmployeeId(client, tenantUuid, payload['employee_id']);
+        pushIfMissing('employee_id', empId);
         if (def.tableName === 'hr_shift_roster_assignment') {
           const shiftDate = String(payload['shift_date'] || todayIso);
-          cols.push('shift_start_ts', 'shift_end_ts');
-          vals.push(`${shiftDate}T08:00:00Z`, `${shiftDate}T16:00:00Z`);
+          pushIfMissing('shift_start_ts', `${shiftDate}T08:00:00Z`);
+          pushIfMissing('shift_end_ts', `${shiftDate}T16:00:00Z`);
         }
       } else if (def.fkPreset === 'GOP') {
         const [cariId, profileId] = await Promise.all([
-          ensureDefaultCari(client, tenantUuid),
-          ensureDefaultProfile(client, tenantUuid),
+          requireExplicitCariId(client, tenantUuid, payload['insurer_cari_id'], 'insurer_cari_id'),
+          requireExplicitProfileId(client, tenantUuid, payload['patient_profile_id'], 'patient_profile_id'),
         ]);
-        cols.push('insurer_cari_id', 'patient_profile_id');
-        vals.push(cariId, profileId);
+        pushIfMissing('insurer_cari_id', cariId);
+        pushIfMissing('patient_profile_id', profileId);
       } else if (def.fkPreset === 'GATE') {
         const purgeDate = new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10);
         cols.push('kvkk_purge_after_date');
         vals.push(purgeDate);
       } else if (def.fkPreset === 'WATER') {
-        const userId = await ensureDefaultStaffUser(client, tenantUuid);
-        cols.push('tested_by_user_id');
-        vals.push(userId);
+        const userId = await requireStaffUser(client, tenantUuid, auditCtx, payload['tested_by_user_id'], 'tested_by_user_id');
+        pushIfMissing('tested_by_user_id', userId);
       } else if (def.fkPreset === 'VOUCHER') {
-        const vknId = await ensureDefaultVkn(client, tenantUuid);
-        cols.push('seller_vkn_id');
-        vals.push(vknId);
+        const vknId = await requireTenantVkn(client, tenantUuid, payload['seller_vkn_id']);
+        pushIfMissing('seller_vkn_id', vknId);
       } else if (def.fkPreset === 'QUALITY') {
-        const userId = await ensureDefaultStaffUser(client, tenantUuid);
-        cols.push('owner_user_id');
-        vals.push(userId);
+        const userId = await requireStaffUser(client, tenantUuid, auditCtx, payload['owner_user_id'], 'owner_user_id');
+        pushIfMissing('owner_user_id', userId);
         if (!cols.includes('due_date')) {
           cols.push('due_date');
           vals.push(new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10));
@@ -2514,104 +2635,96 @@ export class DynamicDomainTableRepository {
         cols.push('scheduled_departure_ts');
         vals.push(new Date(Date.now() + 3600000).toISOString());
       } else if (def.fkPreset === 'RATE_PLAN') {
-        const { packageId, cancelPolicyId } = await ensureDefaultPackageAndPolicy(client, tenantUuid);
-        cols.push('package_id', 'cancel_policy_id');
-        vals.push(packageId, cancelPolicyId);
+        const { packageId, cancelPolicyId } = await requireConfiguredPackageAndPolicy(client, tenantUuid, payload);
+        pushIfMissing('package_id', packageId);
+        pushIfMissing('cancel_policy_id', cancelPolicyId);
       } else if (def.fkPreset === 'POS_PROFIT_CENTER' || def.fkPreset === 'CASHIER_SHIFT') {
-        const vknId = await ensureDefaultVkn(client, tenantUuid);
-        const pcRes = await client.query<{ profit_center_id: string }>(
-          `SELECT profit_center_id FROM public.profit_center_facility WHERE tenant_id = $1::uuid LIMIT 1`,
-          [tenantUuid],
-        );
-        let pcId = pcRes.rows[0]?.profit_center_id;
-        if (!pcId) {
-          pcId = crypto.randomUUID();
-          await client.query(
-            `INSERT INTO public.profit_center_facility
-               (profit_center_id, tenant_id, seller_vkn_id, facility_code, facility_name_tr, department_no, usali_schedule_code, logo_cost_center_code)
-             VALUES ($1::uuid, $2::uuid, $3::uuid, 'MAIN_REST', 'Main Restaurant', 2, 'SCH-2-FNB', 'CC-FNB-01')
-             ON CONFLICT (tenant_id, facility_code) DO NOTHING`,
-            [pcId, tenantUuid, vknId],
+        const explicitPc = typeof payload['profit_center_id'] === 'string' ? payload['profit_center_id'].trim() : '';
+        let pcId = '';
+        if (explicitPc && DOMAIN_UUID_REGEX.test(explicitPc)) {
+          const pcRes = await client.query<{ profit_center_id: string }>(
+            `SELECT profit_center_id::text FROM public.profit_center_facility WHERE tenant_id = $1::uuid AND profit_center_id = $2::uuid LIMIT 1`,
+            [tenantUuid, explicitPc.toLowerCase()],
           );
-          const refetch = await client.query<{ profit_center_id: string }>(
-            `SELECT profit_center_id FROM public.profit_center_facility WHERE tenant_id = $1::uuid LIMIT 1`,
+          pcId = pcRes.rows[0]?.profit_center_id ?? '';
+        } else {
+          const pcRes = await client.query<{ profit_center_id: string }>(
+            `SELECT profit_center_id::text FROM public.profit_center_facility WHERE tenant_id = $1::uuid LIMIT 1`,
             [tenantUuid],
           );
-          pcId = refetch.rows[0]?.profit_center_id ?? pcId;
+          pcId = pcRes.rows[0]?.profit_center_id ?? '';
         }
-        cols.push('profit_center_id');
-        vals.push(pcId);
+        if (!pcId) {
+          throw new DomainCrudError(
+            'PROFIT_CENTER_NOT_CONFIGURED',
+            422,
+            'No profit_center_facility is configured for this tenant. Configure a real profit center first (D6).',
+          );
+        }
+        pushIfMissing('profit_center_id', pcId);
         if (def.fkPreset === 'CASHIER_SHIFT') {
-          const staffId = await ensureDefaultStaffUser(client, tenantUuid);
-          cols.push('cashier_user_id');
-          vals.push(staffId);
+          const staffId = await requireStaffUser(client, tenantUuid, auditCtx, payload['cashier_user_id'], 'cashier_user_id');
+          pushIfMissing('cashier_user_id', staffId);
         }
         if (def.tableName === 'pos_menu_plu_item') {
-          cols.push('alcohol_regulatory_class', 'is_alcoholic_beverage', 'ai_package_included');
-          vals.push('NON_ALCOHOLIC', false, false);
+          pushIfMissing('alcohol_regulatory_class', 'NON_ALCOHOLIC');
+          pushIfMissing('is_alcoholic_beverage', false);
+          pushIfMissing('ai_package_included', false);
         }
       } else if (def.fkPreset === 'TS_PERIOD') {
         const blkRes = await client.query<{ block_id: string }>(
-          `SELECT block_id FROM public.campus_building_block WHERE tenant_id = $1::uuid LIMIT 1`,
+          `SELECT block_id::text FROM public.campus_building_block WHERE tenant_id = $1::uuid LIMIT 1`,
           [tenantUuid],
         );
-        let blockId = blkRes.rows[0]?.block_id;
+        const blockId = blkRes.rows[0]?.block_id;
         if (!blockId) {
-          blockId = crypto.randomUUID();
-          await client.query(
-            `INSERT INTO public.campus_building_block (block_id, tenant_id, block_code, block_name)
-             VALUES ($1::uuid, $2::uuid, 'BLK-MAIN', 'Main Block') ON CONFLICT DO NOTHING`,
-            [blockId, tenantUuid],
+          throw new DomainCrudError(
+            'BUILDING_BLOCK_NOT_CONFIGURED',
+            422,
+            'No campus_building_block is configured for this tenant (D6).',
           );
-          const rf = await client.query<{ block_id: string }>(`SELECT block_id FROM public.campus_building_block WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
-          blockId = rf.rows[0]?.block_id ?? blockId;
         }
-        cols.push('block_id');
-        vals.push(blockId);
+        pushIfMissing('block_id', blockId);
       } else if (def.fkPreset === 'OPC_TOUR') {
-        const profileId = await ensureDefaultProfile(client, tenantUuid);
-        const staffId = await ensureDefaultStaffUser(client, tenantUuid);
-        cols.push('prospect_profile_id', 'opc_agent_user_id');
-        vals.push(profileId, staffId);
+        const profileId = await requireExplicitProfileId(client, tenantUuid, payload['prospect_profile_id'], 'prospect_profile_id');
+        const staffId = await requireStaffUser(client, tenantUuid, auditCtx, payload['opc_agent_user_id'], 'opc_agent_user_id');
+        pushIfMissing('prospect_profile_id', profileId);
+        pushIfMissing('opc_agent_user_id', staffId);
       } else if (def.fkPreset === 'HOA_BUDGET') {
-        const vknId = await ensureDefaultVkn(client, tenantUuid);
-        cols.push('hoa_vkn_id');
-        vals.push(vknId);
+        const vknId = await requireTenantVkn(client, tenantUuid, payload['hoa_vkn_id']);
+        pushIfMissing('hoa_vkn_id', vknId);
       } else if (def.fkPreset === 'TS_CONTRACT' || def.fkPreset === 'HOA_AIDAT') {
         if (!cols.includes('ts_contract_id')) {
-          const cRes = await client.query<{ ts_contract_id: string }>(
-            `SELECT ts_contract_id FROM public.timeshare_deed_contract WHERE tenant_id = $1::uuid LIMIT 1`,
-            [tenantUuid],
+          throw new DomainCrudError(
+            'EXPLICIT_TIMESHARE_CONTRACT_REQUIRED',
+            422,
+            'Explicit ts_contract_id UUID is required (LIMIT 1 fallback forbidden).',
           );
-          const contractId = cRes.rows[0]?.ts_contract_id;
-          if (!contractId) throw new Error('NO_TIMESHARE_CONTRACT_CONFIGURED');
-          pushIfMissing('ts_contract_id', contractId);
         }
         if (def.fkPreset === 'HOA_AIDAT' && !cols.includes('budget_project_id')) {
-          const bRes = await client.query<{ budget_project_id: string }>(
-            `SELECT budget_project_id FROM public.hoa_annual_budget_project WHERE tenant_id = $1::uuid LIMIT 1`,
-            [tenantUuid],
+          throw new DomainCrudError(
+            'EXPLICIT_HOA_BUDGET_PROJECT_REQUIRED',
+            422,
+            'Explicit budget_project_id UUID is required (LIMIT 1 fallback forbidden).',
           );
-          const budgetId = bRes.rows[0]?.budget_project_id;
-          if (!budgetId) throw new Error('NO_HOA_BUDGET_PROJECT_CONFIGURED');
-          pushIfMissing('budget_project_id', budgetId);
         }
       } else if (def.fkPreset === 'RETAIL_LEASE') {
-        const cariId = await ensureDefaultCari(client, tenantUuid);
-        const uRes = await client.query<{ unit_id: string }>(`SELECT unit_id FROM public.physical_unit WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
-        const unitId = uRes.rows[0]?.unit_id;
-        if (!unitId) {
-          throw new Error('NO_PHYSICAL_UNIT_CONFIGURED_FOR_RETAIL_LEASE');
+        const cariId = await requireExplicitCariId(client, tenantUuid, payload['tenant_cari_id'], 'tenant_cari_id');
+        const rawUnitId = typeof payload['shop_unit_id'] === 'string' ? payload['shop_unit_id'].trim() : '';
+        if (!rawUnitId || !DOMAIN_UUID_REGEX.test(rawUnitId)) {
+          throw new DomainCrudError(
+            'EXPLICIT_UNIT_ID_REQUIRED',
+            422,
+            'Explicit shop_unit_id UUID is required for retail lease (LIMIT 1 fallback forbidden).',
+          );
         }
         pushIfMissing('tenant_cari_id', cariId);
-        pushIfMissing('shop_unit_id', unitId);
+        pushIfMissing('shop_unit_id', rawUnitId.toLowerCase());
       } else if (def.fkPreset === 'CREDENTIAL_PASS') {
-        if (!cols.includes('holder_profile_id')) {
-          const profileId = await ensureDefaultProfile(client, tenantUuid);
-          pushIfMissing('holder_profile_id', profileId);
-        }
+        const profileId = await requireExplicitProfileId(client, tenantUuid, payload['holder_profile_id'], 'holder_profile_id');
+        pushIfMissing('holder_profile_id', profileId);
       } else if (def.fkPreset === 'MAKER_CHECKER') {
-        const staffId = await ensureDefaultStaffUser(client, tenantUuid);
+        const staffId = await requireStaffUser(client, tenantUuid, auditCtx, payload['maker_user_id'], 'maker_user_id');
         pushIfMissing('target_aggregate_id', crypto.randomUUID());
         pushIfMissing('maker_user_id', staffId);
         pushIfMissing('before_state_jsonb', '{}');
@@ -2620,89 +2733,107 @@ export class DynamicDomainTableRepository {
         const thumbprint = crypto.createHash('sha256').update(`${tenantUuid}:${Date.now()}:${crypto.randomBytes(16).toString('hex')}`).digest('hex');
         pushIfMissing('mtls_cert_thumbprint', thumbprint);
       } else if (def.fkPreset === 'ADMIN_POLICY') {
-        const staffId = await ensureDefaultStaffUser(client, tenantUuid);
+        const staffId = await requireStaffUser(client, tenantUuid, auditCtx, payload['updated_by_user_id'], 'updated_by_user_id');
         pushIfMissing('updated_by_user_id', staffId);
         pushIfMissing('action_payload_jsonb', '{}');
       } else if (def.fkPreset === 'SHIFT_HANDOVER') {
-        const staffId = await ensureDefaultStaffUser(client, tenantUuid);
+        const staffId = await requireStaffUser(client, tenantUuid, auditCtx, payload['outgoing_user_id'], 'outgoing_user_id');
         pushIfMissing('outgoing_user_id', staffId);
       } else if (def.fkPreset === 'GROUP_BLOCK') {
-        const cariId = await ensureDefaultCari(client, tenantUuid);
+        const cariId = await requireExplicitCariId(client, tenantUuid, payload['organizer_cari_id'], 'organizer_cari_id');
         pushIfMissing('organizer_cari_id', cariId);
       } else if (def.fkPreset === 'PAY_BY_LINK') {
-        const rRes = await client.query<{ reservation_id: string }>(`SELECT reservation_id FROM public.reservation_master WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
-        const resId = rRes.rows[0]?.reservation_id;
-        if (!resId) throw new Error('NO_RESERVATION_CONFIGURED_FOR_PAY_BY_LINK');
+        const resId = await requireExplicitReservationId(client, tenantUuid, payload['reservation_id']);
         pushIfMissing('reservation_id', resId);
         pushIfMissing('hold_generation_token', crypto.randomUUID());
         pushIfMissing('expires_at', new Date(Date.now() + 86400000).toISOString());
       } else if (def.fkPreset === 'B2B_CONTRACT' || def.fkPreset === 'CORP_RATE') {
-        const cariId = await ensureDefaultCari(client, tenantUuid);
-        const rpRes = await client.query<{ rate_plan_id: string }>(`SELECT rate_plan_id FROM public.rms_rate_plan WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
-        const rpId = rpRes.rows[0]?.rate_plan_id;
-        if (!rpId) throw new Error('NO_RATE_PLAN_CONFIGURED_FOR_B2B_CONTRACT');
+        const cariId = await requireExplicitCariId(client, tenantUuid, payload['cari_id'], 'cari_id');
+        const rawRpId = typeof payload['rate_plan_id'] === 'string' ? payload['rate_plan_id'].trim() : '';
+        if (!rawRpId || !DOMAIN_UUID_REGEX.test(rawRpId)) {
+          throw new DomainCrudError(
+            'EXPLICIT_RATE_PLAN_ID_REQUIRED',
+            422,
+            'Explicit rate_plan_id UUID is required for B2B/corporate contract (LIMIT 1 fallback forbidden).',
+          );
+        }
         pushIfMissing('cari_id', cariId);
-        pushIfMissing('rate_plan_id', rpId);
+        pushIfMissing('rate_plan_id', rawRpId.toLowerCase());
         if (def.fkPreset === 'B2B_CONTRACT') {
           pushIfMissing('market_nationality_codes', ['TR']);
         }
       } else if (def.fkPreset === 'B2B_CONTRACT_CHILD' || def.fkPreset === 'B2B_ALLOTMENT') {
         if (!cols.includes('to_contract_id')) {
-          const cRes = await client.query<{ to_contract_id: string }>(`SELECT to_contract_id FROM public.b2b_tour_operator_contract WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
-          const contractId = cRes.rows[0]?.to_contract_id;
-          if (!contractId) throw new Error('NO_TOUR_OPERATOR_CONTRACT_CONFIGURED');
-          pushIfMissing('to_contract_id', contractId);
+          throw new DomainCrudError(
+            'EXPLICIT_TOUR_OPERATOR_CONTRACT_REQUIRED',
+            422,
+            'Explicit to_contract_id UUID is required (LIMIT 1 fallback forbidden).',
+          );
         }
         if (def.fkPreset === 'B2B_ALLOTMENT' && !cols.includes('category_id')) {
-          const catRes = await client.query<{ category_id: string }>(`SELECT category_id FROM public.unit_category WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
-          const catId = catRes.rows[0]?.category_id;
-          if (!catId) throw new Error('NO_UNIT_CATEGORY_CONFIGURED_FOR_ALLOTMENT');
-          pushIfMissing('category_id', catId);
+          throw new DomainCrudError(
+            'EXPLICIT_UNIT_CATEGORY_REQUIRED',
+            422,
+            'Explicit category_id UUID is required for allotment (LIMIT 1 fallback forbidden).',
+          );
         }
       } else if (def.fkPreset === 'BEO_EVENT') {
-        const spRes = await client.query<{ space_id: string }>(`SELECT space_id FROM public.mice_function_space WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
-        const spaceId = spRes.rows[0]?.space_id;
-        if (!spaceId) throw new Error('NO_MICE_FUNCTION_SPACE_CONFIGURED_FOR_BEO');
+        const rawSpaceId = typeof payload['space_id'] === 'string' ? payload['space_id'].trim() : '';
+        if (!rawSpaceId || !DOMAIN_UUID_REGEX.test(rawSpaceId)) {
+          throw new DomainCrudError(
+            'EXPLICIT_FUNCTION_SPACE_REQUIRED',
+            422,
+            'Explicit space_id UUID is required for BEO event (LIMIT 1 fallback forbidden).',
+          );
+        }
         const evDate = String(payload['event_date'] || todayIso).slice(0, 10);
         const evStart = Date.parse(`${evDate}T09:00:00.000Z`);
         const baseEvMs = Number.isFinite(evStart) ? evStart : Date.now();
-        pushIfMissing('space_id', spaceId);
+        pushIfMissing('space_id', rawSpaceId.toLowerCase());
         pushIfMissing('event_start_ts', new Date(baseEvMs).toISOString());
         pushIfMissing('event_end_ts', new Date(baseEvMs + 4 * 3600000).toISOString());
         pushIfMissing('setup_buffer_range', '30m/30m');
       } else if (def.fkPreset === 'E_DOC_INVOICE') {
-        throw new Error(
+        throw new DomainCrudError(
+          'E_DOCUMENT_INVOICE_READ_ONLY',
+          403,
           'E_DOCUMENT_INVOICE_READ_ONLY: Legal e-document invoices and GİB ETTN UUIDs are issued exclusively via Logo ERP (Decision D7).',
         );
       } else if (def.fkPreset === 'AR_SETTLEMENT') {
-        const cariId = await ensureDefaultCari(client, tenantUuid);
-        const invRes = await client.query<{ invoice_id: string }>(`SELECT invoice_id FROM public.e_document_invoice WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
-        const invId = invRes.rows[0]?.invoice_id;
-        if (!invId) throw new Error('NO_E_DOCUMENT_INVOICE_CONFIGURED_FOR_AR_SETTLEMENT');
+        const cariId = await requireExplicitCariId(client, tenantUuid, payload['cari_id'], 'cari_id');
+        const rawInvId = typeof payload['invoice_id'] === 'string' ? payload['invoice_id'].trim() : '';
+        if (!rawInvId || !DOMAIN_UUID_REGEX.test(rawInvId)) {
+          throw new DomainCrudError(
+            'EXPLICIT_INVOICE_ID_REQUIRED',
+            422,
+            'Explicit invoice_id UUID is required for AR settlement (LIMIT 1 fallback forbidden).',
+          );
+        }
         pushIfMissing('cari_id', cariId);
-        pushIfMissing('invoice_id', invId);
+        pushIfMissing('invoice_id', rawInvId.toLowerCase());
         cols.push('logo_bank_voucher_ref', 'pro_rata_kdv_01_try', 'pro_rata_kdv_10_try', 'pro_rata_kdv_20_try', 'exempt_00_try', 'konaklama_vergisi_excluded_try', 'kur_farki_settlement_mode');
         vals.push(1, 0, 0, 0, 0, 0, 'STANDARD');
       } else if (def.fkPreset === 'WMS_REQUISITION' || def.fkPreset === 'WMS_LOT') {
-        const dRes = await client.query<{ depot_id: string }>(`SELECT depot_id FROM public.wms_depot_location WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+        const dRes = await client.query<{ depot_id: string }>(`SELECT depot_id::text FROM public.wms_depot_location WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
         const depotId = dRes.rows[0]?.depot_id;
-        if (!depotId) throw new Error('NO_WMS_DEPOT_CONFIGURED');
+        if (!depotId) throw new DomainCrudError('NO_WMS_DEPOT_CONFIGURED', 422, 'No WMS depot location is configured for tenant.');
         if (def.fkPreset === 'WMS_REQUISITION') {
           pushIfMissing('target_depot_id', depotId);
         } else {
-          const sRes = await client.query<{ sku_id: string }>(`SELECT sku_id FROM public.wms_sku_master WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+          const sRes = await client.query<{ sku_id: string }>(`SELECT sku_id::text FROM public.wms_sku_master WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
           const skuId = sRes.rows[0]?.sku_id;
-          if (!skuId) throw new Error('NO_WMS_SKU_CONFIGURED_FOR_LOT');
+          if (!skuId) throw new DomainCrudError('NO_WMS_SKU_CONFIGURED_FOR_LOT', 422, 'No WMS SKU master is configured for tenant.');
           pushIfMissing('depot_id', depotId);
           pushIfMissing('sku_id', skuId);
           pushIfMissing('lot_allergen_mask', '00000000000000');
         }
       } else if (def.fkPreset === 'WMS_RFQ') {
-        const cariId = await ensureDefaultCari(client, tenantUuid);
-        const sRes = await client.query<{ sku_id: string }>(`SELECT sku_id FROM public.wms_sku_master WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
-        const skuId = sRes.rows[0]?.sku_id;
-        if (!skuId) throw new Error('NO_WMS_SKU_CONFIGURED_FOR_RFQ');
-        pushIfMissing('sku_id', skuId);
+        const cariId = await requireExplicitCariId(client, tenantUuid, payload['vendor_1_cari_id'] ?? payload['selected_vendor_cari_id'], 'vendor_1_cari_id');
+        const rawSkuId = typeof payload['sku_id'] === 'string' ? payload['sku_id'].trim() : '';
+        if (!rawSkuId || !DOMAIN_UUID_REGEX.test(rawSkuId)) {
+          throw new DomainCrudError('EXPLICIT_SKU_ID_REQUIRED', 422, 'Explicit sku_id UUID is required for WMS RFQ.');
+        }
+        pushIfMissing('sku_id', rawSkuId.toLowerCase());
         pushIfMissing('vendor_1_cari_id', cariId);
         pushIfMissing('selected_vendor_cari_id', cariId);
       } else if (def.fkPreset === 'WMS_RECEIVING' || def.fkPreset === 'WMS_THREE_WAY') {
@@ -2727,7 +2858,7 @@ export class DynamicDomainTableRepository {
             `PURCHASE_ORDER_NOT_FOUND: PO ${explicitPoId} not found for tenant.`,
           );
         }
-        const staffId = await ensureDefaultStaffUser(client, tenantUuid);
+        const staffId = await requireStaffUser(client, tenantUuid, auditCtx, payload['received_by_user_id'], 'received_by_user_id');
         if (def.fkPreset === 'WMS_RECEIVING') {
           const rawLines = payload['received_lines_jsonb'];
           const serializedLines =
@@ -2738,12 +2869,7 @@ export class DynamicDomainTableRepository {
                 : '[]';
           pushIfMissing('po_id', poId);
           pushIfMissing('received_lines_jsonb', serializedLines);
-          pushIfMissing(
-            'received_by_user_id',
-            typeof payload['received_by_user_id'] === 'string' && uuidPattern.test(payload['received_by_user_id'].trim())
-              ? payload['received_by_user_id'].trim().toLowerCase()
-              : staffId,
-          );
+          pushIfMissing('received_by_user_id', staffId);
         } else {
           const explicitReceivingId =
             typeof payload['receiving_id'] === 'string' ? payload['receiving_id'].trim() : '';
@@ -2787,21 +2913,21 @@ export class DynamicDomainTableRepository {
           pushIfMissing('logo_ext_ref_uid', crypto.randomUUID());
         }
       } else if (def.fkPreset === 'WMS_MOVEMENT') {
-        const lRes = await client.query<{ lot_id: string; sku_id: string }>(`SELECT lot_id, sku_id FROM public.wms_depot_physical_lot WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+        const lRes = await client.query<{ lot_id: string; sku_id: string }>(`SELECT lot_id::text, sku_id::text FROM public.wms_depot_physical_lot WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
         const lotId = lRes.rows[0]?.lot_id;
         const skuId = lRes.rows[0]?.sku_id;
         if (!lotId || !skuId) {
-          throw new Error('NO_PHYSICAL_LOT_CONFIGURED_FOR_STOCK_MOVEMENT');
+          throw new DomainCrudError('NO_PHYSICAL_LOT_CONFIGURED_FOR_STOCK_MOVEMENT', 422, 'No physical lot configured for stock movement.');
         }
         pushIfMissing('lot_id', lotId);
         pushIfMissing('sku_id', skuId);
       } else if (def.fkPreset === 'REST_RESERVATION' || def.fkPreset === 'BUFFET_PAN' || def.fkPreset === 'STEWARDING_OE') {
-        const pcRes = await client.query<{ profit_center_id: string }>(`SELECT profit_center_id FROM public.profit_center_facility WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+        const pcRes = await client.query<{ profit_center_id: string }>(`SELECT profit_center_id::text FROM public.profit_center_facility WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
         const pcId = pcRes.rows[0]?.profit_center_id;
-        if (!pcId) throw new Error('NO_PROFIT_CENTER_CONFIGURED');
+        if (!pcId) throw new DomainCrudError('NO_PROFIT_CENTER_CONFIGURED', 422, 'No profit center configured.');
         pushIfMissing('profit_center_id', pcId);
         if (def.fkPreset === 'REST_RESERVATION') {
-          const profileId = await ensureDefaultProfile(client, tenantUuid);
+          const profileId = await requireExplicitProfileId(client, tenantUuid, payload['guest_profile_id'], 'guest_profile_id');
           const seatDate = String(payload['business_date'] || todayIso).slice(0, 10);
           const seatStart = Date.parse(`${seatDate}T19:00:00.000Z`);
           const baseSeatMs = Number.isFinite(seatStart) ? seatStart : Date.now();
@@ -2809,100 +2935,79 @@ export class DynamicDomainTableRepository {
           pushIfMissing('seating_start_ts', new Date(baseSeatMs).toISOString());
           pushIfMissing('seating_end_ts', new Date(baseSeatMs + 2 * 3600000).toISOString());
         } else if (def.fkPreset === 'BUFFET_PAN') {
-          const rRes = await client.query<{ recipe_id: string }>(`SELECT recipe_id FROM public.culinary_recipe_bom_header WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+          const rRes = await client.query<{ recipe_id: string }>(`SELECT recipe_id::text FROM public.culinary_recipe_bom_header WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
           const recId = rRes.rows[0]?.recipe_id;
-          if (!recId) throw new Error('NO_CULINARY_RECIPE_CONFIGURED_FOR_BUFFET_PAN');
+          if (!recId) throw new DomainCrudError('NO_CULINARY_RECIPE_CONFIGURED_FOR_BUFFET_PAN', 422, 'No culinary recipe configured.');
           pushIfMissing('recipe_id', recId);
         } else if (def.fkPreset === 'STEWARDING_OE') {
-          const sRes = await client.query<{ sku_id: string }>(`SELECT sku_id FROM public.wms_sku_master WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
+          const sRes = await client.query<{ sku_id: string }>(`SELECT sku_id::text FROM public.wms_sku_master WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
           const skuId = sRes.rows[0]?.sku_id;
-          if (!skuId) throw new Error('NO_WMS_SKU_CONFIGURED_FOR_STEWARDING_OE');
-          const staffId = await ensureDefaultStaffUser(client, tenantUuid);
+          if (!skuId) throw new DomainCrudError('NO_WMS_SKU_CONFIGURED_FOR_STEWARDING_OE', 422, 'No WMS SKU configured.');
+          const staffId = await requireStaffUser(client, tenantUuid, auditCtx, payload['recorded_by_user_id'], 'recorded_by_user_id');
           pushIfMissing('sku_id', skuId);
           pushIfMissing('recorded_by_user_id', staffId);
         }
       } else if (def.fkPreset === 'HK_DEMIRBAS') {
-        const uRes = await client.query<{ unit_id: string }>(`SELECT unit_id FROM public.physical_unit WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
-        const unitId = uRes.rows[0]?.unit_id;
-        if (!unitId) throw new Error('NO_PHYSICAL_UNIT_CONFIGURED_FOR_DEMIRBAS');
-        pushIfMissing('unit_id', unitId);
+        const rawUnitId = typeof payload['unit_id'] === 'string' ? payload['unit_id'].trim() : '';
+        if (!rawUnitId || !DOMAIN_UUID_REGEX.test(rawUnitId)) {
+          throw new DomainCrudError('EXPLICIT_UNIT_ID_REQUIRED', 422, 'Explicit unit_id UUID is required for HK demirbas.');
+        }
+        pushIfMissing('unit_id', rawUnitId.toLowerCase());
       } else if (def.fkPreset === 'TS_DEED_CONTRACT') {
-        const profileId = await ensureDefaultProfile(client, tenantUuid);
-        const uRes = await client.query<{ unit_id: string }>(`SELECT unit_id FROM public.physical_unit WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);
-        const unitId = uRes.rows[0]?.unit_id;
-        if (!unitId) throw new Error('NO_PHYSICAL_UNIT_CONFIGURED_FOR_TIMESHARE_CONTRACT');
-        const nowIso = new Date().toISOString();
-        const coolingEndIso = new Date(Date.now() + 14 * 86400_000).toISOString();
-        pushIfMissing('unit_id', unitId);
-        pushIfMissing('buyer_profile_id', profileId);
-        pushIfMissing('signed_at', nowIso);
-        pushIfMissing('cooling_off_ends_at', coolingEndIso);
+        throw new DomainCrudError(
+          'USE_DOMAIN_WORKFLOW_ENDPOINT',
+          403,
+          'timeshare_deed_contract must be created via canonical timeshare contract workflow.',
+        );
       } else if (def.fkPreset === 'OWNER_PROFILE') {
-        const profileId = await ensureDefaultProfile(client, tenantUuid);
+        const profileId = await requireExplicitProfileId(client, tenantUuid, payload['owner_profile_id'], 'owner_profile_id');
         pushIfMissing('owner_profile_id', profileId);
       } else if (def.fkPreset === 'TS_CONTRACT_OWNER' || def.fkPreset === 'TS_TAPU_TRANSFER' || def.fkPreset === 'TS_CONTRACT_STAFF') {
         if (!cols.includes('ts_contract_id')) {
-          const cRes = await client.query<{ ts_contract_id: string }>(
-            `SELECT ts_contract_id FROM public.timeshare_deed_contract WHERE tenant_id = $1::uuid LIMIT 1`,
-            [tenantUuid],
+          throw new DomainCrudError(
+            'EXPLICIT_TIMESHARE_CONTRACT_REQUIRED',
+            422,
+            'Explicit ts_contract_id UUID is required (LIMIT 1 fallback forbidden).',
           );
-          const contractId = cRes.rows[0]?.ts_contract_id;
-          if (!contractId) throw new Error('NO_TIMESHARE_CONTRACT_CONFIGURED');
-          pushIfMissing('ts_contract_id', contractId);
         }
         if (def.fkPreset === 'TS_CONTRACT_OWNER') {
-          const profileId = await ensureDefaultProfile(client, tenantUuid);
+          const profileId = await requireExplicitProfileId(client, tenantUuid, payload['owner_profile_id'], 'owner_profile_id');
           pushIfMissing('owner_profile_id', profileId);
         } else if (def.fkPreset === 'TS_TAPU_TRANSFER') {
-          const pRes = await client.query<{ profile_id: string }>(
-            `SELECT profile_id FROM public.golden_profile WHERE tenant_id = $1::uuid ORDER BY profile_id ASC LIMIT 2`,
-            [tenantUuid],
-          );
-          const sellerIdx = cols.indexOf('seller_profile_id');
-          const buyerIdx = cols.indexOf('buyer_profile_id');
-          const sellerId = sellerIdx >= 0 ? String(vals[sellerIdx]) : pRes.rows[0]?.profile_id;
-          const buyerId = buyerIdx >= 0 ? String(vals[buyerIdx]) : pRes.rows[1]?.profile_id;
-          if (!sellerId || !buyerId || sellerId === buyerId) {
-            throw new Error('SELLER_AND_BUYER_MUST_BE_TWO_DISTINCT_PROFILES');
+          const sellerId = await requireExplicitProfileId(client, tenantUuid, payload['seller_profile_id'], 'seller_profile_id');
+          const buyerId = await requireExplicitProfileId(client, tenantUuid, payload['buyer_profile_id'], 'buyer_profile_id');
+          if (sellerId === buyerId) {
+            throw new DomainCrudError('SELLER_AND_BUYER_MUST_BE_TWO_DISTINCT_PROFILES', 422, 'Seller and buyer must be two distinct profiles.');
           }
           pushIfMissing('seller_profile_id', sellerId);
           pushIfMissing('buyer_profile_id', buyerId);
         } else if (def.fkPreset === 'TS_CONTRACT_STAFF') {
-          const staffId = await ensureDefaultStaffUser(client, tenantUuid);
+          const staffId = await requireStaffUser(client, tenantUuid, auditCtx, payload['recipient_user_id'], 'recipient_user_id');
           pushIfMissing('recipient_user_id', staffId);
         }
       } else if (def.fkPreset === 'CONCIERGE_SLA') {
         pushIfMissing('sla_due_at', new Date(Date.now() + 2 * 3600_000).toISOString());
       } else if (def.fkPreset === 'LOST_FOUND_STAFF') {
-        const staffId = await ensureDefaultStaffUser(client, tenantUuid);
+        const staffId = await requireStaffUser(client, tenantUuid, auditCtx, payload['found_by_user_id'], 'found_by_user_id');
         pushIfMissing('found_by_user_id', staffId);
       } else if (def.fkPreset === 'BELL_RESERVATION') {
-        const rRes = await client.query<{ reservation_id: string }>(
-          `SELECT reservation_id FROM public.reservation_master WHERE tenant_id = $1::uuid LIMIT 1`,
-          [tenantUuid],
-        );
-        const resId = rRes.rows[0]?.reservation_id;
-        if (!resId) throw new Error('NO_RESERVATION_CONFIGURED_FOR_BELL_LUGGAGE');
+        const resId = await requireExplicitReservationId(client, tenantUuid, payload['reservation_id']);
         pushIfMissing('reservation_id', resId);
       } else if (def.fkPreset === 'KIDS_CUSTODY') {
-        const pRes = await client.query<{ profile_id: string }>(
-          `SELECT profile_id FROM public.golden_profile WHERE tenant_id = $1::uuid ORDER BY profile_id ASC LIMIT 2`,
-          [tenantUuid],
-        );
-        const childIdx = cols.indexOf('child_profile_id');
-        const guardIdx = cols.indexOf('drop_off_guardian_id');
-        const childId = childIdx >= 0 ? String(vals[childIdx]) : pRes.rows[0]?.profile_id;
-        const guardianId = guardIdx >= 0 ? String(vals[guardIdx]) : pRes.rows[1]?.profile_id;
-        if (!childId || !guardianId || childId === guardianId) {
-          throw new Error('CHILD_AND_GUARDIAN_MUST_BE_TWO_DISTINCT_PROFILES');
+        const childId = await requireExplicitProfileId(client, tenantUuid, payload['child_profile_id'], 'child_profile_id');
+        const guardianId = await requireExplicitProfileId(client, tenantUuid, payload['drop_off_guardian_id'], 'drop_off_guardian_id');
+        if (childId === guardianId) {
+          throw new DomainCrudError(
+            'CHILD_AND_GUARDIAN_MUST_BE_TWO_DISTINCT_PROFILES',
+            422,
+            'child_profile_id and drop_off_guardian_id must be two distinct existing profiles.',
+          );
         }
         pushIfMissing('child_profile_id', childId);
         pushIfMissing('drop_off_guardian_id', guardianId);
       } else if (def.fkPreset === 'PARTICIPANT_PROFILE') {
-        if (!cols.includes('participant_profile_id')) {
-          const profileId = await ensureDefaultProfile(client, tenantUuid);
-          pushIfMissing('participant_profile_id', profileId);
-        }
+        const profileId = await requireExplicitProfileId(client, tenantUuid, payload['participant_profile_id'], 'participant_profile_id');
+        pushIfMissing('participant_profile_id', profileId);
       } else if (def.fkPreset === 'SPA_BOOKING') {
         throw new DomainCrudError(
           'SPA_BOOKING_CANONICAL_REQUIRED',
@@ -2910,51 +3015,28 @@ export class DynamicDomainTableRepository {
           'Direct dynamic table insert into spa_appointment_booking is disabled; bookings must execute through CanonicalFnbSpaRepository.bookSpaAppointmentAtomic (25m buffer, gender/fatigue, medical clearance & Folio W2).',
         );
       } else if (def.fkPreset === 'FTR_CLINICAL') {
-        if (!cols.includes('patient_profile_id')) {
-          const profileId = await ensureDefaultProfile(client, tenantUuid);
-          pushIfMissing('patient_profile_id', profileId);
-        }
-        const staffId = await ensureDefaultStaffUser(client, tenantUuid);
+        const profileId = await requireExplicitProfileId(client, tenantUuid, payload['patient_profile_id'], 'patient_profile_id');
+        pushIfMissing('patient_profile_id', profileId);
+        const staffId = await requireStaffUser(client, tenantUuid, auditCtx, payload['physician_user_id'], 'physician_user_id');
         pushIfMissing('physician_user_id', staffId);
-        if (!cols.includes('routed_folio_window_id')) {
-          const fwRes = await client.query<{ folio_window_id: string }>(
-            `SELECT folio_window_id FROM public.folio_window WHERE tenant_id = $1::uuid LIMIT 1`,
-            [tenantUuid],
+        const rawFwId = typeof payload['routed_folio_window_id'] === 'string' ? payload['routed_folio_window_id'].trim() : '';
+        if (!rawFwId || !DOMAIN_UUID_REGEX.test(rawFwId)) {
+          throw new DomainCrudError(
+            'EXPLICIT_FOLIO_WINDOW_REQUIRED',
+            422,
+            'Explicit routed_folio_window_id UUID is required for FTR clinical session (LIMIT 1 fallback forbidden).',
           );
-          const folioWindowId = fwRes.rows[0]?.folio_window_id;
-          if (!folioWindowId) throw new Error('NO_FOLIO_WINDOW_CONFIGURED_FOR_FTR_SESSION');
-          pushIfMissing('routed_folio_window_id', folioWindowId);
         }
+        pushIfMissing('routed_folio_window_id', rawFwId.toLowerCase());
       } else if (def.fkPreset === 'SELLER_VKN') {
-        const vknId = await ensureDefaultVkn(client, tenantUuid);
+        const vknId = await requireTenantVkn(client, tenantUuid, payload['seller_vkn_id']);
         pushIfMissing('seller_vkn_id', vknId);
       } else if (def.fkPreset === 'FOLIO_LEDGER') {
-        let fwId = cols.includes('folio_window_id') ? String(vals[cols.indexOf('folio_window_id')]) : undefined;
-        let vknId: string | undefined;
-        if (fwId) {
-          const fwRes = await client.query<{ seller_vkn_id: string }>(
-            `SELECT seller_vkn_id FROM public.folio_window WHERE tenant_id = $1::uuid AND folio_window_id = $2::uuid LIMIT 1`,
-            [tenantUuid, fwId],
-          );
-          vknId = fwRes.rows[0]?.seller_vkn_id;
-        } else {
-          const fwRes = await client.query<{ folio_window_id: string; seller_vkn_id: string }>(
-            `SELECT folio_window_id, seller_vkn_id FROM public.folio_window WHERE tenant_id = $1::uuid LIMIT 1`,
-            [tenantUuid],
-          );
-          fwId = fwRes.rows[0]?.folio_window_id;
-          vknId = fwRes.rows[0]?.seller_vkn_id;
-        }
-        if (!fwId || !vknId) throw new Error('NO_FOLIO_WINDOW_CONFIGURED_FOR_LEDGER_ENTRY');
-        pushIfMissing('folio_window_id', fwId);
-        pushIfMissing('seller_vkn_id', vknId);
-        pushIfMissing('journal_batch_id', crypto.randomUUID());
-        const dirVal = String(cols.includes('entry_direction') ? vals[cols.indexOf('entry_direction')] : 'D').trim().toUpperCase();
-        const grossVal = Number(cols.includes('gross_amount_try') ? vals[cols.indexOf('gross_amount_try')] : 0);
-        const netVal = Number(cols.includes('net_amount_try') ? vals[cols.indexOf('net_amount_try')] : 0);
-        pushIfMissing('debit_amount_try', dirVal === 'D' ? grossVal : 0);
-        pushIfMissing('credit_amount_try', dirVal === 'C' ? grossVal : 0);
-        pushIfMissing('amount_net_try', netVal);
+        throw new DomainCrudError(
+          'USE_DOMAIN_WORKFLOW_ENDPOINT',
+          403,
+          'folio_ledger_entry is read-only through generic CRUD; post charges/payments via canonical folio repository.',
+        );
       }
 
       const placeholders = vals.map((_, i) => `$${i + 1}`).join(', ');

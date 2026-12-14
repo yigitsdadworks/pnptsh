@@ -5331,6 +5331,30 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const pgTenantUuid = resolvePgTenantUuid(tenantId);
       const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+      // P0-18: Verify authenticated session actor role before evaluating KDV Art. 13/l exemption
+      const sessionActor = ctx.actor;
+      const actorRole = String(sessionActor?.roleCode ?? '').trim().toUpperCase();
+      const isAuthorizedKdvk13lRole =
+        Boolean(sessionActor?.isActive) &&
+        (actorRole.startsWith('D01_') ||
+          actorRole.startsWith('D12_') ||
+          actorRole.startsWith('D16_') ||
+          actorRole === 'GM_ADMIN' ||
+          actorRole === 'GENERAL_MANAGER' ||
+          actorRole === 'SUPERADMIN' ||
+          actorRole === 'SUPER_ADMIN' ||
+          actorRole === 'SYSTEM_ADMIN' ||
+          actorRole === 'CHIEF_PHYSICIAN' ||
+          actorRole === 'RESIDENT_PHYSICIAN' ||
+          actorRole === 'FINANCIAL_CONTROLLER' ||
+          actorRole === 'INCOME_AUDITOR' ||
+          actorRole === 'CHIEF_ACCOUNTANT');
+      if (!isAuthorizedKdvk13lRole) {
+        throw new Error(
+          `KDVK_13L_UNAUTHORIZED_ACTOR: Active executive, medical clinic (Dept 12), or finance auditor (Dept 16) session is required for KDV 13/l exemption approval (got role='${actorRole || 'NONE'}').`,
+        );
+      }
+
       const matrahMoney = safeMoney(input['invoiceGrossMatrah'] ?? '0.00');
       const parseBool = (val: unknown, fallback: boolean): boolean => {
         if (val === undefined || val === null) return fallback;
@@ -5433,13 +5457,18 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           input['daysInTurkeyLast12Months'] ?? existing?.days_in_tr_last_365d ?? 365,
         );
         const foreignPassportNumber = String(input['foreignPassportNumber'] ?? existing?.passport_no ?? '').trim();
-        const hasPassportBioScan = parseBool(input['hasPassportBioScan'], Boolean(foreignPassportNumber));
+        const hasPassportBioScan = Boolean(foreignPassportNumber) && parseBool(input['hasPassportBioScan'], true);
         const entryStampUri = String(input['entryStampScanUri'] ?? existing?.entry_stamp_scan_uri ?? '').trim();
-        const hasEntryStampOrETicket = parseBool(input['hasEntryStampOrETicket'], Boolean(entryStampUri));
-        const isMinistryLicensedPremises = parseBool(
-          input['hasMinistryLicensedClinicPlan'] ?? input['isMinistryLicensedPremises'],
-          existing?.licensed_clinic_premise ?? false,
-        );
+        const hasEntryStampOrETicket = Boolean(entryStampUri) && parseBool(input['hasEntryStampOrETicket'], true);
+        const accreditationRef = String(
+          input['clinicAccreditationNo'] ?? input['ministryLicenseNo'] ?? (existing?.licensed_clinic_premise ? 'DB_LICENSED_CLINIC' : ''),
+        ).trim();
+        const isMinistryLicensedPremises =
+          Boolean(accreditationRef) &&
+          parseBool(
+            input['hasMinistryLicensedClinicPlan'] ?? input['isMinistryLicensedPremises'],
+            existing?.licensed_clinic_premise ?? false,
+          );
         const sellerVknId = String(input['sellerVknId'] ?? existing?.seller_vkn_id ?? existing?.clinic_vkn_id ?? '').trim();
         const clinicVknId = String(input['clinicVknId'] ?? existing?.clinic_vkn_id ?? '').trim();
         const serviceClassification: 'MEDICAL_FTR_CURE' | 'AESTHETIC_WELLNESS' =
@@ -5449,15 +5478,38 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
             : 'AESTHETIC_WELLNESS';
         const physicianApprovedBy =
           typeof input['physicianApprovedBy'] === 'string' && UUID_RE.test(input['physicianApprovedBy'].trim())
-            ? input['physicianApprovedBy'].trim()
-            : existing?.physician_approved_by ?? null;
+            ? input['physicianApprovedBy'].trim().toLowerCase()
+            : existing?.physician_approved_by?.toLowerCase() ?? null;
         const auditorApprovedBy =
           typeof input['auditorApprovedBy'] === 'string' && UUID_RE.test(input['auditorApprovedBy'].trim())
-            ? input['auditorApprovedBy'].trim()
-            : existing?.auditor_approved_by ?? null;
+            ? input['auditorApprovedBy'].trim().toLowerCase()
+            : existing?.auditor_approved_by?.toLowerCase() ?? null;
 
-        const hasMedicalDirectorSignOff = parseBool(input['hasMedicalDirectorSignOff'], Boolean(physicianApprovedBy));
-        const hasIncomeAuditorSignOff = parseBool(input['hasIncomeAuditorSignOff'], Boolean(auditorApprovedBy));
+        // P0-18: Enforce dual-control separation of duties and verify both approvers in PG iam_staff_user
+        if (!physicianApprovedBy || !auditorApprovedBy || physicianApprovedBy === auditorApprovedBy) {
+          throw new Error(
+            'KDVK_13L_DUAL_CONTROL_VIOLATION: KDV 13/l exemption requires two distinct verified staff UUIDs (physicianApprovedBy !== auditorApprovedBy).',
+          );
+        }
+        const verifiedApproversRes = await client.query<{ user_id: string; role_code: string; department_no: number }>(
+          `SELECT user_id::text, role_code, department_no
+             FROM public.iam_staff_user
+            WHERE tenant_id = $1::uuid
+              AND user_id IN ($2::uuid, $3::uuid)
+              AND is_active = TRUE`,
+          [pgTenantUuid, physicianApprovedBy, auditorApprovedBy],
+        );
+        const verifiedApproverIds = new Set(verifiedApproversRes.rows.map((r) => r.user_id.toLowerCase()));
+        if (!verifiedApproverIds.has(physicianApprovedBy) || !verifiedApproverIds.has(auditorApprovedBy)) {
+          throw new Error(
+            'KDVK_13L_UNVERIFIED_APPROVER_UUID: Both physicianApprovedBy and auditorApprovedBy must be active staff users in iam_staff_user for this tenant.',
+          );
+        }
+
+        const hasMedicalDirectorSignOff =
+          verifiedApproverIds.has(physicianApprovedBy) && parseBool(input['hasMedicalDirectorSignOff'], true);
+        const hasIncomeAuditorSignOff =
+          verifiedApproverIds.has(auditorApprovedBy) && parseBool(input['hasIncomeAuditorSignOff'], true);
         const hasFxPaymentProof = parseBool(input['hasFxPaymentProof'], false);
         const hasAccommodationOrFnbItemsInWindow =
           hasMixedPgItems || parseBool(input['hasAccommodationOrFnbItemsInWindow'], false);
