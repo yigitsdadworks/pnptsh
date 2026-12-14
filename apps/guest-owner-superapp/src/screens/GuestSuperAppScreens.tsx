@@ -1082,7 +1082,10 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                   name="bookingDate"
                   type="date"
                   data-testid="thermal-bath-booking-date"
-                  value={defaultBookingDate ?? new Date().toISOString().slice(0, 10)}
+                  value={
+                    defaultBookingDate ??
+                    new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(new Date())
+                  }
                   style="padding:0.4rem 0.6rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-1);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
                 />
                 <span style="font-size:0.78rem;color:var(--text-muted);">
@@ -1256,12 +1259,21 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
             </div>
 
             <div class="card-body">
-              <div class="tax-compliance-strip">
-                <span class="tax-pill">✓ 2% Konaklama Vergisi Included</span>
+              <div class="tax-compliance-strip" data-testid="folio-tax-compliance-strip">
+                <span class="tax-pill">
+                  {effectiveFolioCharges.length > 0
+                    ? `${effectiveFolioCharges.length} Posted Line(s) · Line-Level KDV/KV Applied`
+                    : 'No Posted Folio Charges'}
+                </span>
                 {' · '}
-                <span class="tax-pill">✓ 10% KDV Verified</span>
-                {' · '}
-                <span class="tax-pill">✓ GİB UBL-TR 1.2.1 e-Arşiv Ready</span>
+                <span class="tax-pill" data-testid="folio-earsiv-status-badge">
+                  {(() => {
+                    const issuedOutbox = (store.outboxEvents ?? []).find((e) => Boolean(e.eArchiveDocNo || e.ettnUuid));
+                    return issuedOutbox
+                      ? `Issued (${issuedOutbox.eArchiveDocNo || issuedOutbox.ettnUuid})`
+                      : 'Pending Logo Issuance';
+                  })()}
+                </span>
               </div>
 
               <div class="folio-table-container">
@@ -1429,8 +1441,10 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                       {tapuSummary.arsaPayi}
                     </span>
                   </div>
-                  <div class="statutory-footnote">
-                    ✓ Verified Deeded Period (&gt;= 15 Days)
+                  <div class="statutory-footnote" data-testid="tapu-period-status-footnote">
+                    {ownerDeeds[0]
+                      ? `${ownerDeeds[0].periodNights >= 15 ? '✓' : '⚠'} Deeded Period: ${ownerDeeds[0].periodNights} Nights (${humanizeEnum(ownerDeeds[0].tapuStatus)})`
+                      : `Deed Status: ${humanizeEnum(tapuSummary.tapuStatus)}`}
                   </div>
                   {ownerDeeds.length > 0 && (
                     <div
@@ -1700,7 +1714,18 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                   <div class="telemetry-row">
                     <span class="label">4. VUK Art. 234 Gider Pusulası:</span>
                     {' '}
-                    <span class="val font-mono">Statutory Electronic Voucher Issued</span>
+                    <span class="val font-mono" data-testid="gider-pusulasi-status">
+                      {(() => {
+                        const latestStmt = store.aidatMahsupStatements[store.aidatMahsupStatements.length - 1];
+                        if (latestStmt?.giderPusulasiDocNo && !latestStmt.giderPusulasiDocNo.startsWith('PENDING')) {
+                          return `Issued (${latestStmt.giderPusulasiDocNo})`;
+                        }
+                        if (rentalPayout.settlementStatus === 'SETTLED') {
+                          return 'Issued (Settled)';
+                        }
+                        return 'Pending Logo Issuance';
+                      })()}
+                    </span>
                   </div>
                   <div class="telemetry-row">
                     <span class="label">5. Net Payout to Co-Owner:</span>

@@ -530,6 +530,31 @@ export class CoreHkAndCmmsRepository {
       if (!existingRow) throw new Error(`HK_TASK_NOT_FOUND: ${hkTaskId}`);
       const unitId = existingRow.unit_id;
 
+      // P1-10: Block CLEAN / INSPECTED transitions while an unresolved DND / SKIP / SLEEP_OUT discrepancy exists on the room
+      if (mappedTaskStatus === 'CLEAN_DONE' || mappedTaskStatus === 'INSPECTED') {
+        const unresolvedDiscRes = await client.query<{
+          hk_task_id: string;
+          sleep_skip_discrepancy: string;
+        }>(
+          `SELECT hk_task_id::text, sleep_skip_discrepancy
+             FROM public.hk_room_cleaning_task
+            WHERE tenant_id = $1::uuid
+              AND unit_id = $2::uuid
+              AND sleep_skip_discrepancy IN ('DND', 'SKIP', 'SLEEP_OUT')
+              AND discrepancy_resolved_at IS NULL
+            LIMIT 1`,
+          [tenantUuid, unitId],
+        );
+        const unresolvedDisc = unresolvedDiscRes.rows[0];
+        if (unresolvedDisc) {
+          throw new HkInterlockError(
+            'HK_UNRESOLVED_DISCREPANCY_BLOCK',
+            `HK_UNRESOLVED_DISCREPANCY_BLOCK: Cannot transition unit to ${mappedTaskStatus} while unresolved ${unresolvedDisc.sleep_skip_discrepancy} discrepancy exists on task ${unresolvedDisc.hk_task_id}. Resolve the discrepancy first.`,
+            409,
+          );
+        }
+      }
+
       // CMMS <-> HK OOO Interlock when promoting to INSPECTED
       if (mappedTaskStatus === 'INSPECTED') {
         const blockingWoRes = await client.query<{ wo_id: string; hold_classification: string }>(
@@ -1004,7 +1029,11 @@ export class CoreHkAndCmmsRepository {
   ): Promise<HkCleaningTaskRow> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
-      const upd = await client.query<{ hk_task_id: string }>(
+      const cleanResolutionNotes = resolutionNotes?.trim() || null;
+      const upd = await client.query<{
+        hk_task_id: string;
+        discrepancy_ticket_id: string | null;
+      }>(
         `UPDATE public.hk_room_cleaning_task
             SET sleep_skip_discrepancy = 'NONE',
                 discrepancy_resolved_at = NOW(),
@@ -1014,10 +1043,37 @@ export class CoreHkAndCmmsRepository {
                   ELSE discrepancy_notes
                 END
           WHERE tenant_id = $1::uuid AND hk_task_id = $2::uuid
-          RETURNING hk_task_id::text`,
-        [tenantUuid, hkTaskId, resolutionNotes?.trim() || null],
+          RETURNING hk_task_id::text, discrepancy_ticket_id::text`,
+        [tenantUuid, hkTaskId, cleanResolutionNotes],
       );
-      if (!upd.rows[0]) throw new Error(`HK_TASK_NOT_FOUND: ${hkTaskId}`);
+      const updatedRow = upd.rows[0];
+      if (!updatedRow) throw new Error(`HK_TASK_NOT_FOUND: ${hkTaskId}`);
+
+      // P1-10: Also resolve linked operational service_ticket row(s) inside the same transaction
+      await client.query(
+        `SELECT set_config('app.current_actor_kind', 'SYSTEM_SLA_WORKER', true),
+                set_config('app.current_privilege_tier', '99', true),
+                set_config('app.current_is_ymm_auditor', 'false', true)`,
+      );
+      await client.query(
+        `UPDATE public.service_ticket
+            SET ticket_status = 'RESOLVED',
+                resolved_at = COALESCE(resolved_at, NOW()),
+                resolution_summary = COALESCE(
+                  NULLIF($4::text, ''),
+                  resolution_summary,
+                  'Housekeeping discrepancy resolved'
+                ),
+                updated_at = NOW()
+          WHERE tenant_id = $1::uuid
+            AND ticket_status NOT IN ('RESOLVED', 'VERIFIED_CLOSED', 'CANCELLED')
+            AND (
+              ($2::uuid IS NOT NULL AND ticket_id = $2::uuid)
+              OR hk_task_id = $3::uuid
+            )`,
+        [tenantUuid, updatedRow.discrepancy_ticket_id, hkTaskId, cleanResolutionNotes],
+      );
+
       const res = await client.query<HkCleaningTaskRow>(
         `${HK_TASK_SELECT_SQL} WHERE t.hk_task_id = $1::uuid`,
         [hkTaskId],

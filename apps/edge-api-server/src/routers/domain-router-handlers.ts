@@ -2821,7 +2821,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         }
         const chainedEbDiscountPct = new Decimal(1).minus(retainedFactor).toFixed(4);
 
-        // Compute real live reservation vs contract grid variance for this agency
+        // Compute real live reservation vs contract grid variance for this agency (including extra_adult_rate & chained EB discount)
         const varRes = await client.query<{
           reservation_total: string;
           computed_grid_total: string;
@@ -2831,7 +2831,11 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
                   COALESCE(SUM(
                     COALESCE((
                       SELECT SUM(
-                        CASE WHEN rm.adult_count = 1 THEN g.single_rate ELSE g.double_rate END
+                        CASE
+                          WHEN rm.adult_count <= 1 THEN g.single_rate
+                          WHEN rm.adult_count = 2 THEN g.double_rate
+                          ELSE g.double_rate + ((rm.adult_count - 2) * g.extra_adult_rate)
+                        END
                       )
                       FROM public.rms_daily_rate_restriction_grid g
                       WHERE g.tenant_id = rm.tenant_id
@@ -2849,13 +2853,45 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           [tenantUuid, ctr.cari_id, ctr.rate_plan_id],
         );
         const bookedMoney = Money.from(varRes.rows[0]?.reservation_total ?? '0.00', 'TRY');
-        const gridMoney = Money.from(varRes.rows[0]?.computed_grid_total ?? '0.00', 'TRY');
+        const discountedGridDecimal = toDecimal(varRes.rows[0]?.computed_grid_total ?? '0.00')
+          .times(retainedFactor)
+          .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+        const gridMoney = Money.from(discountedGridDecimal, 'TRY');
         const varianceMoney = bookedMoney.subtract(gridMoney);
         const activePax = varRes.rows[0]?.active_pax ?? 0;
+
+        // P1-06: Enqueue OTA ARI stop-sale update in integration_transactional_outbox inside the same tenant tx
+        const otaAriOutboxId = randomUUID();
+        const otaIdempotencyKey = `OTA_ARI_STOP_SALE:${ctr.to_contract_id}:${stopSale ? 'STOP' : 'OPEN'}:${startDate ?? 'ALL'}:${endDate ?? 'ALL'}:${otaAriOutboxId.slice(0, 8)}`;
+        await client.query(
+          `INSERT INTO public.integration_transactional_outbox (
+             outbox_id, tenant_id, target_system, idempotency_key, payload_jsonb, delivery_status
+           ) VALUES (
+             $1::uuid, $2::uuid, 'OTA_ARI_STOP_SALE', $3, $4::jsonb, 'PENDING'
+           )
+           ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+          [
+            otaAriOutboxId,
+            tenantUuid,
+            otaIdempotencyKey,
+            JSON.stringify({
+              eventType: 'OTA_ARI_STOP_SALE',
+              toContractId: ctr.to_contract_id,
+              contractCode,
+              ratePlanId: ctr.rate_plan_id,
+              stopSale,
+              releaseDaysOverride,
+              startDate,
+              endDate,
+              updatedAllotmentBlocksCount: blkUpd.rowCount ?? 0,
+            }),
+          ],
+        );
 
         return {
           toContractId: ctr.to_contract_id,
           updatedBlocksCount: blkUpd.rowCount ?? 0,
+          otaAriOutboxId,
           chainedEbDiscountPct,
           varianceTry: varianceMoney.amount.toFixed(2),
           freePaxGroupRatio: ctr.free_pax_group_ratio,
@@ -2870,6 +2906,8 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         stopSaleActive: stopSale,
         releaseDaysOverride,
         updatedAllotmentBlocksCount: pgResult.updatedBlocksCount,
+        otaAriOutboxId: pgResult.otaAriOutboxId,
+        otaAriOutboxTargetSystem: 'OTA_ARI_STOP_SALE',
         proformaFiyatKontrolVarianceTry: pgResult.varianceTry,
         chainedEarlyBirdDiscountPct: pgResult.chainedEbDiscountPct,
         freePaxGroupRatio: pgResult.freePaxGroupRatio,
@@ -2881,6 +2919,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       return baseEnvelope(ctx, input, domainResult, {
         contractCode,
         stopSaleActive: stopSale,
+        otaAriOutboxId: pgResult.otaAriOutboxId,
         fiyatKontrolVarianceTry: pgResult.varianceTry,
         updatedAllotmentBlocksCount: pgResult.updatedBlocksCount,
       });
@@ -2891,6 +2930,19 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const tenantUuid = toDeterministicUuid('tenant', tenantId);
       const contractCode = String(input['contractCode'] ?? '').trim();
       const agencyVoucherNo = String(input['agencyVoucherNo'] ?? input['voucherNo'] ?? `VCH-${Date.now()}`).trim().slice(0, 64);
+      const rawReservationId = typeof input['reservationId'] === 'string' ? input['reservationId'].trim() : '';
+      const targetReservationId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawReservationId)
+        ? rawReservationId.toLowerCase()
+        : null;
+      const targetPnrCode = typeof input['pnrCode'] === 'string' && input['pnrCode'].trim() ? input['pnrCode'].trim() : null;
+      const startDate =
+        typeof input['startDate'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input['startDate'].trim())
+          ? input['startDate'].trim()
+          : null;
+      const endDate =
+        typeof input['endDate'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input['endDate'].trim())
+          ? input['endDate'].trim()
+          : null;
 
       if (!contractCode) {
         throw new Error('CONTRACT_CODE_REQUIRED');
@@ -2902,9 +2954,11 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           cari_id: string;
           cari_code: string;
           rate_plan_id: string;
+          season_year: number;
           free_pax_group_ratio: number;
         }>(
-          `SELECT c.to_contract_id::text, c.cari_id::text, ca.logo_arp_code AS cari_code, c.rate_plan_id::text, c.free_pax_group_ratio::int
+          `SELECT c.to_contract_id::text, c.cari_id::text, ca.logo_arp_code AS cari_code,
+                  c.rate_plan_id::text, c.season_year::int, c.free_pax_group_ratio::int
            FROM public.b2b_tour_operator_contract c
            INNER JOIN public.b2b_cari_account ca ON ca.cari_id = c.cari_id
            WHERE c.tenant_id = $1::uuid AND UPPER(c.contract_code) = UPPER($2)
@@ -2916,7 +2970,48 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           throw new Error(`B2B_CONTRACT_NOT_FOUND: ${contractCode}`);
         }
 
-        // Compute real Panoptes contract net from live reservations for this agency + contract rate plan
+        // P1-06: Compute real chained Early-Bird discount from public.b2b_contract_eb_tier using exact Decimal arithmetic
+        const ebRes = await client.query<{ discount_pct: string }>(
+          `SELECT discount_pct::text
+           FROM public.b2b_contract_eb_tier
+           WHERE tenant_id = $1::uuid AND to_contract_id = $2::uuid
+           ORDER BY tier_code ASC`,
+          [tenantUuid, ctr.to_contract_id],
+        );
+        let retainedFactor = new Decimal(1);
+        for (const t of ebRes.rows) {
+          retainedFactor = retainedFactor.times(new Decimal(1).minus(toDecimal(t.discount_pct).dividedBy(100)));
+        }
+        const chainedEbDiscountPct = new Decimal(1).minus(retainedFactor).toFixed(4);
+
+        // P1-06: Scope query to target reservationId / pnrCode / stay dates (or contract season_year) instead of all seasons
+        const filterParams: unknown[] = [tenantUuid, ctr.cari_id, ctr.rate_plan_id];
+        const filterConds: string[] = [
+          'rm.tenant_id = $1::uuid',
+          'rm.agency_cari_id = $2::uuid',
+          "rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')",
+        ];
+        if (targetReservationId) {
+          filterParams.push(targetReservationId);
+          filterConds.push(`rm.reservation_id = $${filterParams.length}::uuid`);
+        } else if (targetPnrCode) {
+          filterParams.push(targetPnrCode);
+          filterConds.push(`UPPER(rm.pnr_code) = UPPER($${filterParams.length})`);
+        } else if (startDate || endDate) {
+          if (startDate) {
+            filterParams.push(startDate);
+            filterConds.push(`rm.arrival_date >= $${filterParams.length}::date`);
+          }
+          if (endDate) {
+            filterParams.push(endDate);
+            filterConds.push(`rm.departure_date <= $${filterParams.length}::date`);
+          }
+        } else {
+          filterParams.push(ctr.season_year);
+          filterConds.push(`EXTRACT(YEAR FROM rm.arrival_date)::int = $${filterParams.length}::int`);
+        }
+
+        // Compute real Panoptes contract net from scoped live reservations including extra_adult_rate
         const resTotals = await client.query<{
           live_reservation_count: number;
           live_agreed_total: string;
@@ -2928,7 +3023,11 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
                   COALESCE(SUM(
                     COALESCE((
                       SELECT SUM(
-                        CASE WHEN rm.adult_count = 1 THEN g.single_rate ELSE g.double_rate END
+                        CASE
+                          WHEN rm.adult_count <= 1 THEN g.single_rate
+                          WHEN rm.adult_count = 2 THEN g.double_rate
+                          ELSE g.double_rate + ((rm.adult_count - 2) * g.extra_adult_rate)
+                        END
                       )
                       FROM public.rms_daily_rate_restriction_grid g
                       WHERE g.tenant_id = rm.tenant_id
@@ -2940,14 +3039,16 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
                   ), 0)::numeric(18,2)::text AS contract_grid_total,
                   (ARRAY_AGG(rm.reservation_id::text ORDER BY rm.created_at DESC))[1] AS first_reservation_id
            FROM public.reservation_master rm
-           WHERE rm.tenant_id = $1::uuid
-             AND rm.agency_cari_id = $2::uuid
-             AND rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')`,
-          [tenantUuid, ctr.cari_id, ctr.rate_plan_id],
+           WHERE ${filterConds.join(' AND ')}`,
+          filterParams,
         );
 
         const row = resTotals.rows[0];
-        const panopteshComputedMoney = Money.from(row?.contract_grid_total ?? '0.00', 'TRY');
+        const rawGridDecimal = toDecimal(row?.contract_grid_total ?? '0.00');
+        const discountedGridDecimal = rawGridDecimal
+          .times(retainedFactor)
+          .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+        const panopteshComputedMoney = Money.from(discountedGridDecimal, 'TRY');
         const voucherClaimedRaw =
           input['proformaGrossTry'] ??
           input['voucherClaimedNet'] ??
@@ -2989,6 +3090,8 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           toContractId: ctr.to_contract_id,
           agencyCode: ctr.cari_code,
           liveReservationCount: row?.live_reservation_count ?? 0,
+          chainedEbDiscountPct,
+          rawGridTariffTry: rawGridDecimal.toFixed(2),
           contractedTariffTry: panopteshComputedMoney.amount.toFixed(2),
           proformaGrossTry: voucherClaimedMoney.amount.toFixed(2),
           proformaFiyatKontrolVarianceTry: varianceMoney.amount.toFixed(2),
@@ -3004,6 +3107,8 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         agencyCode: pgCheck.agencyCode,
         agencyVoucherNo,
         liveReservationCount: pgCheck.liveReservationCount,
+        chainedEarlyBirdDiscountPct: pgCheck.chainedEbDiscountPct,
+        rawGridTariffTry: pgCheck.rawGridTariffTry,
         contractedTariffTry: pgCheck.contractedTariffTry,
         proformaGrossTry: pgCheck.proformaGrossTry,
         proformaFiyatKontrolVarianceTry: pgCheck.proformaFiyatKontrolVarianceTry,
@@ -3015,6 +3120,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       return baseEnvelope(ctx, input, domainResult, {
         contractCode,
         agencyCode: pgCheck.agencyCode,
+        chainedEarlyBirdDiscountPct: pgCheck.chainedEbDiscountPct,
         fiyatKontrolStatus: pgCheck.fiyatKontrolStatus,
         proformaFiyatKontrolVarianceTry: pgCheck.proformaFiyatKontrolVarianceTry,
         isZeroVariance: pgCheck.isZeroVariance,
@@ -3683,88 +3789,194 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       });
     },
 
-    castGeneralAssemblyArsaPayiVote: (input, ctx) => {
-      const resolutionId = (input['resolutionId'] as string) ?? 'RES-GA-2026-01';
-      const ownerId = (input['ownerId'] as string) ?? (input['voterOwnerId'] as string) ?? '';
-      const rawVote = ((input['vote'] as string) ?? (input['ballotChoice'] as string) ?? 'FOR').toUpperCase();
+    castGeneralAssemblyArsaPayiVote: async (input, ctx) => {
+      const resolutionId = String(input['resolutionId'] ?? 'RES-GA-2026-01').trim();
+      const assemblySessionId = String(input['assemblySessionId'] ?? resolutionId).trim().slice(0, 64);
+      const ownerId = String(input['ownerId'] ?? input['voterOwnerId'] ?? '').trim();
+      const proxyHolderRaw = String(input['proxyHolderProfileId'] ?? input['proxyRepresentativeId'] ?? '').trim();
+      const rawVote = String(input['vote'] ?? input['ballotChoice'] ?? 'FOR').toUpperCase();
       const normalizedVote: 'FOR' | 'AGAINST' | 'ABSTAIN' =
         rawVote === 'AGAINST' || rawVote === 'RET'
           ? 'AGAINST'
           : rawVote === 'ABSTAIN' || rawVote === 'CEKIMSER'
             ? 'ABSTAIN'
             : 'FOR';
-      const totalIndependentUnits = Math.max(
-        1,
-        Math.trunc(Number(input['totalIndependentUnits'] ?? input['totalAssemblyShares'] ?? 100)),
-      );
       const rawOwnerShares = Math.max(
         1,
         Math.trunc(Number(input['ownerShares'] ?? input['arsaPayiNumerator'] ?? 1)),
       );
-      const heldProxyCount = Math.max(
-        0,
-        Math.trunc(Number(input['heldProxyCount'] ?? (input['isProxyVote'] ? rawOwnerShares : 0))),
-      );
-      const isProxyVote = Boolean(input['isProxyVote'] ?? heldProxyCount > 0);
+      const isProxyVote = Boolean(input['isProxyVote'] ?? Boolean(proxyHolderRaw && proxyHolderRaw !== ownerId));
       const isBoardMemberOnIbraVote = Boolean(input['isBoardMemberOnIbraVote'] ?? false);
-      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'default-tenant';
+      const tenantId = resolveTenantId(ctx, input);
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-      // Canonical KMK Law 634 Art. 31 statutory caps:
-      // - Single-owner 1/3 cap (KMK Art. 31/1)
-      // - Proxy cap via canonical evaluateKmkArt31ProxyLimit (<=40 units: max 2; >40 units: max 5% / 1/20)
-      // - Board İbra conflict exclusion (KMK Art. 31/3)
-      const oneThirdCap = Math.max(1, Math.floor(totalIndependentUnits / 3));
-      const proxyEvaluation = isProxyVote
-        ? evaluateKmkArt31ProxyLimit(totalIndependentUnits, heldProxyCount)
-        : null;
-      const proxyCapExceeded = Boolean(proxyEvaluation && !proxyEvaluation.allowed);
+      // P1-07: Compute totalIndependentUnits & heldProxyCount strictly from PostgreSQL inside a tenant transaction —
+      // NEVER trust client-supplied totalIndependentUnits / totalResortOwners / heldProxyCount!
+      const pgVote = await getSharedPostgresPoolDriver().withTenantTransaction(tenantUuid, async (client) => {
+        const deedCountsRes = await client.query<{
+          unit_count: number;
+          owner_count: number;
+        }>(
+          `SELECT COUNT(DISTINCT unit_id)::int AS unit_count,
+                  COUNT(DISTINCT buyer_profile_id)::int AS owner_count
+             FROM public.timeshare_deed_contract
+            WHERE tenant_id = $1::uuid
+              AND contract_status NOT IN ('CANCELLED', 'CAYMA_RESCINDED')`,
+          [tenantUuid],
+        );
+        let totalIndependentUnits = Number(deedCountsRes.rows[0]?.unit_count ?? 0);
+        const totalResortOwners = Math.max(1, Number(deedCountsRes.rows[0]?.owner_count ?? 0));
+        if (totalIndependentUnits <= 0) {
+          const unitFallback = await client.query<{ cnt: number }>(
+            `SELECT COUNT(*)::int AS cnt FROM public.physical_unit WHERE tenant_id = $1::uuid`,
+            [tenantUuid],
+          );
+          totalIndependentUnits = Math.max(1, Number(unitFallback.rows[0]?.cnt ?? 0));
+        }
 
-      const effectiveVotingShares =
-        isBoardMemberOnIbraVote || proxyCapExceeded
-          ? 0
-          : isProxyVote && proxyEvaluation
-            ? Math.min(rawOwnerShares, oneThirdCap, proxyEvaluation.maxProxiesAllowed)
+        // Resolve owner profile UUID and proxy holder UUID if present in PG
+        const ownerProfileUuid = uuidRe.test(ownerId) ? ownerId.toLowerCase() : null;
+        const proxyHolderUuid = isProxyVote
+          ? uuidRe.test(proxyHolderRaw)
+            ? proxyHolderRaw.toLowerCase()
+            : proxyHolderRaw
+              ? toDeterministicUuid(`proxy_holder:${tenantUuid}`, proxyHolderRaw)
+              : ownerProfileUuid ?? toDeterministicUuid(`proxy_holder:${tenantUuid}`, ownerId || 'anonymous')
+          : null;
+
+        let existingHeldProxies = 0;
+        if (isProxyVote && proxyHolderUuid) {
+          const proxyCountRes = await client.query<{ held_cnt: number }>(
+            `SELECT COUNT(DISTINCT owner_profile_id)::int AS held_cnt
+               FROM public.hoa_general_assembly_proxy_vote
+              WHERE tenant_id = $1::uuid
+                AND assembly_session_id = $2
+                AND proxy_holder_profile_id = $3::uuid
+                AND ($4::uuid IS NULL OR owner_profile_id <> $4::uuid)`,
+            [tenantUuid, assemblySessionId, proxyHolderUuid, ownerProfileUuid],
+          );
+          existingHeldProxies = Number(proxyCountRes.rows[0]?.held_cnt ?? 0);
+        }
+
+        const heldProxyCount = isProxyVote ? existingHeldProxies + 1 : 0;
+
+        // Canonical KMK Law 634 Art. 31 statutory caps:
+        // - Single-owner 1/3 cap (KMK Art. 31/1) applies to own Arsa Payı shares
+        // - Proxy cap via canonical evaluateKmkArt31ProxyLimit (<=40 units: max 2; >40 units: max 5% / 1/20)
+        //   evaluates proxy count SEPARATELY without conflating rawOwnerShares with maxProxiesAllowed!
+        // - Board İbra conflict exclusion (KMK Art. 31/3)
+        const oneThirdCap = Math.max(1, Math.floor(totalIndependentUnits / 3));
+        const proxyEvaluation = isProxyVote
+          ? evaluateKmkArt31ProxyLimit(totalIndependentUnits, heldProxyCount)
+          : null;
+        const proxyCapExceeded = Boolean(proxyEvaluation && !proxyEvaluation.allowed);
+
+        const effectiveVotingShares =
+          isBoardMemberOnIbraVote || proxyCapExceeded
+            ? 0
             : Math.min(rawOwnerShares, oneThirdCap);
-      const kmkArt31CapApplied = proxyCapExceeded || effectiveVotingShares < rawOwnerShares;
-      const voteAccepted = !isBoardMemberOnIbraVote && !proxyCapExceeded;
+        const kmkArt31CapApplied = proxyCapExceeded || effectiveVotingShares < rawOwnerShares;
+        const voteAccepted = !isBoardMemberOnIbraVote && !proxyCapExceeded;
 
-      const synchronizer = getTenantRouterState(tenantId);
-      const syncState = synchronizer as unknown as Record<string, unknown>;
-      const ballots = (syncState['liveGeneralAssemblyBallots'] as Array<Record<string, unknown>> | undefined) ?? [];
+        // Persist accepted vote into public.hoa_general_assembly_proxy_vote when owner profile exists in PG
+        let persistedAssemblyVoteId: string | null = null;
+        if (voteAccepted && ownerProfileUuid) {
+          const profileExists = await client.query<{ profile_id: string }>(
+            `SELECT profile_id::text FROM public.golden_profile WHERE tenant_id = $1::uuid AND profile_id = $2::uuid LIMIT 1`,
+            [tenantUuid, ownerProfileUuid],
+          );
+          if (profileExists.rows[0]) {
+            const bdRes = await client.query<{ bd: string }>(
+              `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid`,
+              [tenantUuid],
+            );
+            const assemblyDate =
+              bdRes.rows[0]?.bd ??
+              new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(new Date());
+            const voteUuid = toDeterministicUuid(
+              `hoa_proxy:${tenantUuid}`,
+              `${assemblySessionId}:${ownerProfileUuid}`,
+            );
+            await client.query(
+              `INSERT INTO public.hoa_general_assembly_proxy_vote (
+                 assembly_vote_id, tenant_id, assembly_date, owner_profile_id,
+                 proxy_holder_profile_id, raw_share_votes, capped_effective_votes,
+                 ibra_conflict_excluded, assembly_session_id
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::date, $4::uuid,
+                 $5::uuid, $6::numeric, $7::numeric,
+                 $8, $9
+               )
+               ON CONFLICT (assembly_vote_id) DO UPDATE
+                 SET proxy_holder_profile_id = EXCLUDED.proxy_holder_profile_id,
+                     raw_share_votes = EXCLUDED.raw_share_votes,
+                     capped_effective_votes = EXCLUDED.capped_effective_votes,
+                     ibra_conflict_excluded = EXCLUDED.ibra_conflict_excluded,
+                     assembly_session_id = EXCLUDED.assembly_session_id`,
+              [
+                voteUuid,
+                tenantUuid,
+                assemblyDate,
+                ownerProfileUuid,
+                isProxyVote ? proxyHolderUuid : null,
+                rawOwnerShares.toFixed(4),
+                effectiveVotingShares.toFixed(4),
+                isBoardMemberOnIbraVote,
+                assemblySessionId,
+              ],
+            );
+            persistedAssemblyVoteId = voteUuid;
+          }
+        }
+
+        return {
+          totalIndependentUnits,
+          totalResortOwners,
+          heldProxyCount,
+          proxyEvaluation,
+          proxyCapExceeded,
+          effectiveVotingShares,
+          kmkArt31CapApplied,
+          voteAccepted,
+          persistedAssemblyVoteId,
+        };
+      });
+
       const ballotRecord = {
-        ballotId: `BAL-${resolutionId}-${ownerId}`,
+        ballotId: pgVote.persistedAssemblyVoteId ?? `BAL-${resolutionId}-${ownerId}`,
         resolutionId,
+        assemblySessionId,
         ownerId,
         vote: normalizedVote,
         rawOwnerShares,
-        effectiveVotingShares,
-        totalIndependentUnits,
-        totalAssemblyShares: totalIndependentUnits,
-        arsaPayiWeight: `${effectiveVotingShares}/${totalIndependentUnits}`,
+        effectiveVotingShares: pgVote.effectiveVotingShares,
+        totalIndependentUnits: pgVote.totalIndependentUnits,
+        totalResortOwners: pgVote.totalResortOwners,
+        totalAssemblyShares: pgVote.totalIndependentUnits,
+        arsaPayiWeight: `${pgVote.effectiveVotingShares}/${pgVote.totalIndependentUnits}`,
         isProxyVote,
-        heldProxyCount,
-        proxyLimitEvaluation: proxyEvaluation,
+        heldProxyCount: pgVote.heldProxyCount,
+        proxyLimitEvaluation: pgVote.proxyEvaluation,
         isBoardMemberOnIbraVote,
-        kmkArt31CapApplied,
-        voteAccepted,
-        ...(proxyCapExceeded ? { rejectionCode: 'KMK_ART_31_PROXY_CAP_EXCEEDED' } : {}),
+        kmkArt31CapApplied: pgVote.kmkArt31CapApplied,
+        voteAccepted: pgVote.voteAccepted,
+        ...(pgVote.proxyCapExceeded ? { rejectionCode: 'KMK_ART_31_PROXY_CAP_EXCEEDED' } : {}),
         castAt: new Date().toISOString(),
       };
-      if (voteAccepted) {
-        ballots.push(ballotRecord);
-        syncState['liveGeneralAssemblyBallots'] = ballots;
-      }
 
       return baseEnvelope(ctx, input, ballotRecord, {
         ballotId: ballotRecord.ballotId,
         resolutionId,
         ownerId,
         vote: normalizedVote,
-        effectiveVotingShares,
+        effectiveVotingShares: pgVote.effectiveVotingShares,
+        totalIndependentUnits: pgVote.totalIndependentUnits,
+        heldProxyCount: pgVote.heldProxyCount,
         arsaPayiWeight: ballotRecord.arsaPayiWeight,
-        kmkArt31CapApplied,
+        kmkArt31CapApplied: pgVote.kmkArt31CapApplied,
         voteAccepted: ballotRecord.voteAccepted,
-        ...(proxyEvaluation ? { maxProxiesAllowed: proxyEvaluation.maxProxiesAllowed } : {}),
+        ...(pgVote.proxyEvaluation ? { maxProxiesAllowed: pgVote.proxyEvaluation.maxProxiesAllowed } : {}),
       });
     },
   },

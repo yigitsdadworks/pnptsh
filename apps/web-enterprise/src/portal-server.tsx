@@ -10546,7 +10546,7 @@ export function createPanopteshPortalServer(
                   actorUserUuid: staffActorUuid,
                   actorRoleCode: proxyCtx.reqActor.roleCode || 'FRONT_DESK',
                   actorKind: 'STAFF',
-                  departmentNo: 1,
+                  departmentNo: 5,
                   privilegeTier: resolveRolePrivilegeTier(proxyCtx.reqActor.roleCode || 'FRONT_DESK'),
                 },
                 {
@@ -10554,7 +10554,8 @@ export function createPanopteshPortalServer(
                   categoryCode: 'BILLING_FINANCE_DISPUTE',
                   subject: `EFT/IBAN Express Checkout Verification — ${windowSnapshot.meta?.pnr_code ?? resolvedResId}`,
                   descriptionText: `Embedded Express Checkout EFT/IBAN verification required for ${guestPayableMoney.amount.toFixed(2)} TRY (ref: ${ibanRef || 'UNSPECIFIED'}). Stay remains CHECKED_IN until bank confirmation.`,
-                  targetDepartmentNo: 1,
+                  // P1-09: Route EFT bank-transfer verification tickets to Operational Finance & Accounting (Dept 16), never Dept 1 GM
+                  targetDepartmentNo: 16,
                   priorityCode: 'HIGH',
                   reservationId: resolvedResId,
                   ...(windowSnapshot.meta?.assigned_unit_id ? { unitId: windowSnapshot.meta.assigned_unit_id } : {}),
@@ -11195,14 +11196,13 @@ export function createPanopteshPortalServer(
               const ownerCountRes = await client.query<{ cnt: number }>(
                 `SELECT COUNT(DISTINCT buyer_profile_id)::int AS cnt
                    FROM public.timeshare_deed_contract
-                  WHERE tenant_id = $1::uuid`,
+                  WHERE tenant_id = $1::uuid
+                    AND contract_status NOT IN ('CANCELLED', 'CAYMA_RESCINDED')`,
                 [embedTenantUuid],
               );
               const dbTotalOwners = Number(ownerCountRes.rows[0]?.cnt ?? 1);
-              const totalOwners =
-                body['totalResortOwners'] !== undefined && Number.isFinite(Number(body['totalResortOwners']))
-                  ? Math.max(1, Math.trunc(Number(body['totalResortOwners'])))
-                  : Math.max(1, dbTotalOwners);
+              // P1-07: Compute totalOwners strictly from PostgreSQL (never trust client body.totalResortOwners)
+              const totalOwners = Math.max(1, dbTotalOwners);
 
               let resolvedProxyHolderProfileId: string | null = null;
               if (proxyRepId && proxyRepId !== voterOwnerId && proxyRepId !== resolvedOwnerProfileId) {
@@ -11239,12 +11239,8 @@ export function createPanopteshPortalServer(
                   [embedTenantUuid, assemblySessionId, resolvedProxyHolderProfileId, resolvedOwnerProfileId],
                 );
                 const pgHeldWithCurrent = Number(pgCountRes.rows[0]?.held_cnt ?? 0) + 1;
-                const explicitHeld =
-                  body['heldProxyCount'] !== undefined && Number.isFinite(Number(body['heldProxyCount']))
-                    ? Math.trunc(Number(body['heldProxyCount']))
-                    : 0;
-                const effectiveHeld = Math.max(pgHeldWithCurrent, explicitHeld);
-                const proxyEval = evaluateKmkArt31ProxyLimit(totalOwners, effectiveHeld);
+                // P1-07: Compute heldProxyCount strictly from PostgreSQL (never trust client body.heldProxyCount)
+                const proxyEval = evaluateKmkArt31ProxyLimit(totalOwners, pgHeldWithCurrent);
                 if (!proxyEval.allowed) {
                   return { proxyRejected: true as const, proxyEval };
                 }

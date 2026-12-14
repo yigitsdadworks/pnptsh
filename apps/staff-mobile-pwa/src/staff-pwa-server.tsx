@@ -1286,16 +1286,14 @@ function renderStaffDocumentHtml(
           var oooStartInput = form && form.querySelector('input[name="oooStartDate"]');
           var oooEndInput = form && form.querySelector('input[name="oooEndDate"]');
           var descInput = form && form.querySelector('input[name="description"]');
-          var staffInput = form && form.querySelector('input[name="reportedByStaffId"]');
 
           var unitIdVal = (unitInput && unitInput.value) || cmmsBtn.getAttribute('data-unit-id') || 'Unassigned';
-          var catVal = (catSelect && catSelect.value) || cmmsBtn.getAttribute('data-defect-category') || 'HVAC_GEOTHERMAL';
-          var sevVal = (sevSelect && sevSelect.value) || cmmsBtn.getAttribute('data-severity') || 'URGENT';
+          var catVal = (catSelect && catSelect.value) || 'GENERAL_MAINTENANCE';
+          var sevVal = (sevSelect && sevSelect.value) || 'ROUTINE';
           var holdVal = (holdSelect && holdSelect.value) || '';
           var oooStartVal = (oooStartInput && oooStartInput.value) || '';
           var oooEndVal = (oooEndInput && oooEndInput.value) || '';
           var descVal = (descInput && descInput.value) || '';
-          var staffVal = (staffInput && staffInput.value) || '';
 
           fetch('/api/staff/create-cmms-ticket', {
             method: 'POST',
@@ -1308,8 +1306,7 @@ function renderStaffDocumentHtml(
               holdClassification: holdVal || undefined,
               oooStartDate: oooStartVal || undefined,
               oooEndDate: oooEndVal || undefined,
-              description: descVal,
-              reportedByStaffId: staffVal
+              description: descVal
             })
           })
           .then(function(r) { return r.json(); })
@@ -3929,7 +3926,11 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
               phValue: Number(firstPool.ph_value ?? 0).toFixed(2),
               orpMv: String(firstPool.orp_mv ?? 0),
               tempCelsius: Number(firstPool.water_temp_celsius ?? 0).toFixed(1),
-              backwashInterlockActive: Number(firstPool.free_chlorine_ppm ?? 0) < 1.0 || Number(firstPool.free_chlorine_ppm ?? 0) > 3.0,
+              backwashInterlockActive:
+                Number(firstPool.free_chlorine_ppm ?? 0) < 1.0 ||
+                Number(firstPool.free_chlorine_ppm ?? 0) > 3.0 ||
+                Number(firstPool.ph_value ?? 7.4) < 7.2 ||
+                Number(firstPool.ph_value ?? 7.4) > 7.6,
             }
           : undefined;
         const livePoolCircuits = (pgStaffSnap?.poolLogs ?? []).map((p) => {

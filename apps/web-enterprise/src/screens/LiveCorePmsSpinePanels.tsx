@@ -21,7 +21,9 @@ export const LiveRmsRateCalendarPanel: FC<{ liveState?: LiveScreenStateSnapshot 
   const dailyRates = liveState?.dailyRates ?? [];
   const categories = liveState?.facilityTopology?.categories ?? [];
   const ratePlans = (liveState?.pgTables?.['rms_rate_plan'] ?? []) as Record<string, unknown>[];
-  const todayIso = liveState?.businessDate || new Date().toISOString().slice(0, 10);
+  const todayIso =
+    liveState?.businessDate ||
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(new Date());
   const todayMs = Date.parse(`${todayIso}T00:00:00.000Z`);
   const plus30Iso = new Date((Number.isFinite(todayMs) ? todayMs : Date.now()) + 30 * 86400000)
     .toISOString()

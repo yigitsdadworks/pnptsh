@@ -861,15 +861,15 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                     </select>
                   </div>
                   <div class="neon-field">
-                    <label for="cmms-defect-staff">Reported By</label>
-                    <input
+                    <label>Reported By (Authenticated Session)</label>
+                    <div
                       id="cmms-defect-staff"
-                      type="text"
-                      name="reportedByStaffId"
-                      data-testid="cmms-defect-staff-input"
-                      value={maidStaffId}
-                      placeholder="Staff ID or Name"
-                    />
+                      data-testid="cmms-defect-staff-readonly"
+                      class="font-mono text-xs px-3 py-2 rounded border"
+                      style="background:var(--surface-2);border-color:var(--border-hairline);color:var(--text-secondary);"
+                    >
+                      {maidStaffId || 'Authenticated Session Actor'}
+                    </div>
                   </div>
                 </div>
 
@@ -926,8 +926,6 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                   data-action="staff-create-cmms-ticket"
                   data-unit-id={roomNumber}
                   data-room-number={roomNumber}
-                  data-defect-category="HVAC_GEOTHERMAL"
-                  data-severity="URGENT"
                   class="btn btn-primary w-full"
                   style="min-height:44px;"
                 >
@@ -1313,8 +1311,8 @@ export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
 
       {isPoolFocus && (
         <section data-testid="ops-05-pool-telemetry" class="flex flex-col gap-4">
-          {/* Industrial Backwash Safety Interlock Alert — clears dynamically once a new compliant sample is logged */}
-          {(poolSensors.backwashInterlockActive && !(Array.isArray(liveStore?.poolReadings) && liveStore.poolReadings.length > 1 && liveStore.poolReadings[liveStore.poolReadings.length - 1]?.compliant === true)) && (
+          {/* Industrial Backwash Safety Interlock Alert — rendered strictly from server-provided PostgreSQL state */}
+          {poolSensors.backwashInterlockActive && (
             <div
               data-testid="backwash-safety-interlock"
               class="turnover-card"

@@ -3852,8 +3852,8 @@ export function createGuestOwnerSuperAppServer(
               tenantId,
               actorKind: staffAuthValid ? 'STAFF' : 'GUEST',
               actorUserUuid: staffAuthValid ? (staffActor?.userId ?? revokeResult.resolved.primaryProfileId) : revokeResult.resolved.primaryProfileId,
-              actorRoleCode: staffAuthValid ? (staffActor?.roleCode ?? 'D02_FO_AGENT') : 'GUEST',
-              departmentNo: 1,
+              actorRoleCode: staffAuthValid ? (staffActor?.roleCode ?? 'D05_FO_AGENT') : 'GUEST',
+              departmentNo: staffAuthValid ? 5 : 18,
               privilegeTier: staffAuthValid ? 20 : 0,
             },
             {
@@ -3862,7 +3862,8 @@ export function createGuestOwnerSuperAppServer(
               priorityCode: 'HIGH',
               subject: `Digital Key Revoked — Room ${revokeResult.resolved.unitNumber ?? 'Unassigned'} (${revokeResult.resolved.pnrCode})`,
               descriptionText: `Guest/Staff revoked ${revokeResult.revokedRows.length} digital key(s). Reason: ${revokeReason}. Please verify ID and reissue room keycard/BLE credential.`,
-              targetDepartmentNo: 1,
+              // P1-09: Route Lost Phone / Revoke Digital Key security tickets to Campus Security (Dept 19) or Front Office (Dept 5), never Dept 1 GM
+              targetDepartmentNo: /LOST|STOLEN|THEFT|SECURITY/i.test(revokeReason) ? 19 : 5,
               visibilityScope: 'DEPARTMENT_ALL',
               isGuestVisible: true,
               profileId: revokeResult.resolved.primaryProfileId,
@@ -5801,7 +5802,8 @@ export function createGuestOwnerSuperAppServer(
                   priorityCode: 'HIGH',
                   subject: `Aidat EFT/IBAN Bank Verification Required — ${resolved.contract.contractNo} (${paidMoney.amount.toFixed(2)} TRY)`,
                   descriptionText: `Owner submitted unverified EFT/IBAN reference "${ibanRef || 'UNSPECIFIED'}" for Aidat payment (${paidMoney.amount.toFixed(2)} TRY) on contract ${resolved.contract.contractNo}. Payment Intent ${pendingIntentId} is PENDING_VERIFICATION. Aidat debt remains open until Finance verifies bank receipt.`,
-                  targetDepartmentNo: 2,
+                  // P1-09: Route EFT bank-transfer verification tickets to Operational Finance & Accounting (Dept 16)
+                  targetDepartmentNo: 16,
                   visibilityScope: 'DEPARTMENT_ALL',
                   isGuestVisible: true,
                   unitId: resolved.contract.unitId,
@@ -6284,12 +6286,8 @@ export function createGuestOwnerSuperAppServer(
           });
         }
 
-        let totalOwners =
-          body.totalResortOwners !== undefined
-            ? typeof body.totalResortOwners === 'number'
-              ? Math.max(1, body.totalResortOwners)
-              : Math.max(1, parseInt(String(body.totalResortOwners), 10) || 1)
-            : Math.max(1, new Set(store.ownerTapuDeeds.map((d) => d.ownerId).filter(Boolean)).size);
+        // P1-07: NEVER trust client-supplied body.totalResortOwners; computed strictly from PostgreSQL below
+        let totalOwners = Math.max(1, new Set(store.ownerTapuDeeds.map((d) => d.ownerId).filter(Boolean)).size);
 
         // Wave-2 Sprint 03 (W2-3.3): Persist proxy_holder_profile_id + assembly_session_id in PostgreSQL
         // and enforce KMK Art. 31 5% (1/20) proxy cap purely from live PostgreSQL counts inside the transaction!
@@ -6327,16 +6325,16 @@ export function createGuestOwnerSuperAppServer(
               const resolvedOwnerProfileId = ownerContracts[0]!.buyerProfileId;
               const assemblySessionId = String(body.assemblySessionId || resolutionId || businessDate).slice(0, 64);
 
-              if (body.totalResortOwners === undefined) {
-                const ownerCountRes = await client.query<{ cnt: number }>(
-                  `SELECT COUNT(DISTINCT buyer_profile_id)::int AS cnt
-                   FROM public.timeshare_deed_contract
-                   WHERE tenant_id = $1::uuid`,
-                  [tenantCtx.tenantUuid],
-                );
-                const dbCount = Number(ownerCountRes.rows[0]?.cnt ?? 0);
-                totalOwners = dbCount > 0 ? dbCount : 1;
-              }
+              // P1-07: Always compute totalOwners strictly from PostgreSQL timeshare_deed_contract (ignore client totalResortOwners)
+              const ownerCountRes = await client.query<{ cnt: number }>(
+                `SELECT COUNT(DISTINCT buyer_profile_id)::int AS cnt
+                 FROM public.timeshare_deed_contract
+                 WHERE tenant_id = $1::uuid
+                   AND contract_status NOT IN ('CANCELLED', 'CAYMA_RESCINDED')`,
+                [tenantCtx.tenantUuid],
+              );
+              const dbCount = Number(ownerCountRes.rows[0]?.cnt ?? 0);
+              totalOwners = dbCount > 0 ? dbCount : 1;
 
               // Resolve proxy_holder_profile_id as a real golden_profile UUID when proxyRepresentativeId is provided
               let resolvedProxyHolderProfileId: string | null = null;
@@ -6380,12 +6378,7 @@ export function createGuestOwnerSuperAppServer(
                   [tenantCtx.tenantUuid, assemblySessionId, resolvedProxyHolderProfileId, resolvedOwnerProfileId],
                 );
                 const pgHeldWithCurrent = Number(pgCountRes.rows[0]?.held_cnt ?? 0) + 1;
-                const explicitHeld =
-                  body.heldProxyCount !== undefined && Number.isFinite(Number(body.heldProxyCount))
-                    ? Math.trunc(Number(body.heldProxyCount))
-                    : 0;
-                const effectiveHeldProxyCount = Math.max(pgHeldWithCurrent, explicitHeld);
-                const proxyEval = evaluateKmkArt31ProxyLimit(totalOwners, effectiveHeldProxyCount);
+                const proxyEval = evaluateKmkArt31ProxyLimit(totalOwners, pgHeldWithCurrent);
                 if (!proxyEval.allowed) {
                   return { rejected: true as const, proxyEval };
                 }
@@ -7026,7 +7019,7 @@ export function createGuestOwnerSuperAppServer(
         }
       }
 
-      // 8a-pdf. GET /api/superapp/documents/pdf (Official Binary PDF 1.4 Statement Downloads)
+      // 8a-pdf. GET /api/superapp/documents/pdf (P1-08: Official Binary PDF 1.4 Statements from Authoritative PostgreSQL)
       if (pathname === '/api/superapp/documents/pdf' && req.method === 'GET') {
         const docType = (parsedUrl.searchParams.get('type') || 'GUEST_FOLIO').toUpperCase();
         const isOwnerDoc =
@@ -7045,33 +7038,271 @@ export function createGuestOwnerSuperAppServer(
             return;
           }
         }
-        const pdfStoreView: LiveGuestOwnerSuperAppStore = staffAuthValid
-          ? store
-          : {
+
+        const requestedResRef = staffAuthValid
+          ? (parsedUrl.searchParams.get('reservationId') || guestTokenCheck.subjectId || null)
+          : (guestTokenCheck.subjectId || null);
+        const requestedOwnerRef = staffAuthValid
+          ? (parsedUrl.searchParams.get('ownerId') || parsedUrl.searchParams.get('contractId') || ownerTokenCheck.subjectId || null)
+          : (ownerTokenCheck.subjectId || null);
+
+        let pdfStoreView: LiveGuestOwnerSuperAppStore = {
+          ...store,
+          mobileCheckIns: [],
+          ownerTapuDeeds: [],
+          aidatMahsupStatements: [],
+          assemblyBallots: [],
+          bathBookings: [],
+          folioItems: [],
+          folioBalanceTry: '0.00',
+        };
+
+        if (pgDriver) {
+          const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
+            ? tenantId.trim()
+            : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+
+          pdfStoreView = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            // 1. Authoritative Guest Folio & Stay from public.folio_ledger_entry + reservation_master
+            const resMetaRes = await client.query<{
+              reservation_id: string;
+              pnr_code: string;
+              guest_name: string;
+              unit_number: string | null;
+            }>(
+              `SELECT rm.reservation_id::text,
+                      rm.pnr_code,
+                      TRIM(COALESCE(gp.first_name, '') || ' ' || COALESCE(gp.last_name, '')) AS guest_name,
+                      pu.unit_number
+                 FROM public.reservation_master rm
+                 LEFT JOIN public.golden_profile gp ON gp.profile_id = rm.primary_profile_id AND gp.tenant_id = rm.tenant_id
+                 LEFT JOIN public.physical_unit pu ON pu.unit_id = rm.assigned_unit_id AND pu.tenant_id = rm.tenant_id
+                WHERE rm.tenant_id = $1::uuid
+                  AND (
+                    $2::text IS NULL
+                    OR UPPER(rm.pnr_code) = UPPER($2)
+                    OR rm.reservation_id::text = $2
+                  )
+                ORDER BY rm.created_at DESC
+                LIMIT 1`,
+              [tenantUuid, requestedResRef],
+            );
+            const resMeta = resMetaRes.rows[0] ?? null;
+
+            const folioRowsRes = resMeta
+              ? await client.query<{
+                  entry_id: string;
+                  entry_date: string;
+                  trx_code: string;
+                  description: string;
+                  entry_direction: string;
+                  gross_amount_try: string;
+                  kdv_rate_pct: string;
+                  konaklama_tax_rate_pct: string;
+                }>(
+                  `SELECT le.entry_id::text,
+                          TO_CHAR(le.business_date, 'YYYY-MM-DD') AS entry_date,
+                          le.trx_code,
+                          COALESCE(le.description, le.trx_code) AS description,
+                          le.entry_direction,
+                          le.gross_amount_try::text AS gross_amount_try,
+                          COALESCE(le.kdv_rate_pct, 0)::text AS kdv_rate_pct,
+                          COALESCE(le.konaklama_tax_rate_pct, 0)::text AS konaklama_tax_rate_pct
+                     FROM public.folio_ledger_entry le
+                     INNER JOIN public.folio_window fw ON fw.folio_window_id = le.folio_window_id AND fw.tenant_id = le.tenant_id
+                    WHERE le.tenant_id = $1::uuid
+                      AND fw.reservation_id = $2::uuid
+                    ORDER BY le.occurred_at ASC, le.entry_id ASC
+                    LIMIT 200`,
+                  [tenantUuid, resMeta.reservation_id],
+                )
+              : { rows: [] };
+
+            let runningBalance = new Decimal(0);
+            const pgFolioItems = folioRowsRes.rows.map((r) => {
+              const amt = new Decimal(r.gross_amount_try || '0');
+              const isCredit =
+                r.entry_direction.toUpperCase() === 'C' || r.entry_direction.toUpperCase() === 'CREDIT';
+              runningBalance = isCredit ? runningBalance.minus(amt) : runningBalance.plus(amt);
+              return {
+                itemId: r.entry_id,
+                reservationId: resMeta?.pnr_code ?? resMeta?.reservation_id ?? '',
+                date: r.entry_date,
+                outlet: r.trx_code,
+                description: r.description,
+                netAmountTry: (isCredit ? amt.negated() : amt).toFixed(2),
+                taxNote: `${r.kdv_rate_pct}% KDV / ${r.konaklama_tax_rate_pct}% KV`,
+              };
+            });
+
+            // 2. Authoritative Tapu Deeds from public.timeshare_deed_contract
+            const deedsRes = await client.query<{
+              ts_contract_id: string;
+              contract_no: string;
+              annual_period_no: number;
+              period_nights: number;
+              period_co_owner_num: string;
+              period_co_owner_den: string;
+              tapu_unit_share_num: string;
+              tapu_unit_share_den: string;
+              contract_status: string;
+              buyer_profile_id: string;
+              unit_number: string | null;
+            }>(
+              `SELECT c.ts_contract_id::text,
+                      c.contract_no,
+                      c.annual_period_no::int,
+                      c.period_nights::int,
+                      c.period_co_owner_num::text,
+                      c.period_co_owner_den::text,
+                      c.tapu_unit_share_num::text,
+                      c.tapu_unit_share_den::text,
+                      c.contract_status,
+                      c.buyer_profile_id::text,
+                      pu.unit_number
+                 FROM public.timeshare_deed_contract c
+                 LEFT JOIN public.physical_unit pu ON pu.unit_id = c.unit_id AND pu.tenant_id = c.tenant_id
+                WHERE c.tenant_id = $1::uuid
+                  AND (
+                    $2::text IS NULL
+                    OR c.buyer_profile_id::text = $2
+                    OR c.ts_contract_id::text = $2
+                    OR UPPER(c.contract_no) = UPPER($2)
+                  )
+                ORDER BY c.signed_at DESC NULLS LAST, c.ts_contract_id ASC
+                LIMIT 50`,
+              [tenantUuid, requestedOwnerRef],
+            );
+
+            const pgOwnerTapuDeeds = deedsRes.rows.map((d) => ({
+              deedId: d.contract_no || d.ts_contract_id,
+              ownerId: d.buyer_profile_id,
+              unitNumber: d.unit_number ?? 'UNASSIGNED',
+              annualPeriodNumber: d.annual_period_no,
+              periodDurationDays: d.period_nights,
+              unitShare: `${d.period_co_owner_num}/${d.period_co_owner_den}`,
+              arsaPayi: `${d.tapu_unit_share_num}/${d.tapu_unit_share_den}`,
+              rciSpacebankStatus: d.contract_status as LiveGuestOwnerSuperAppStore['ownerTapuDeeds'][number]['rciSpacebankStatus'],
+            }));
+
+            // 3. Authoritative Gider Pusulası (Code 041) & Rental Pool Payouts from public.rental_pool_consignment_payout
+            const payoutsRes = await client.query<{
+              payout_id: string;
+              ts_contract_id: string;
+              owner_profile_id: string;
+              fiscal_year: number;
+              gross_room_revenue_try: string;
+              gvk_stopaj_amount_try: string;
+              aidat_mahsup_offset_try: string;
+              net_bank_payout_try: string;
+              logo_ext_ref_uid: string | null;
+              mahsup_settlement_status: string;
+            }>(
+              `SELECT p.payout_id::text,
+                      p.ts_contract_id::text,
+                      p.owner_profile_id::text,
+                      p.fiscal_year::int,
+                      p.gross_room_revenue_try::text,
+                      p.gvk_stopaj_amount_try::text,
+                      p.aidat_mahsup_offset_try::text,
+                      p.net_bank_payout_try::text,
+                      p.logo_ext_ref_uid,
+                      p.mahsup_settlement_status
+                 FROM public.rental_pool_consignment_payout p
+                WHERE p.tenant_id = $1::uuid
+                  AND (
+                    $2::text IS NULL
+                    OR p.owner_profile_id::text = $2
+                    OR p.ts_contract_id::text = $2
+                  )
+                ORDER BY p.fiscal_year DESC, p.payout_id DESC
+                LIMIT 25`,
+              [tenantUuid, requestedOwnerRef],
+            );
+
+            const pgAidatMahsupStatements = payoutsRes.rows.map((p) => ({
+              statementId: p.payout_id,
+              ownerId: p.owner_profile_id,
+              giderPusulasiDocNo: p.logo_ext_ref_uid ?? `PENDING-GP-${p.fiscal_year}`,
+              grossRentalShareTry: new Decimal(p.gross_room_revenue_try || '0').toFixed(2),
+              stopajWithholding20PctTry: new Decimal(p.gvk_stopaj_amount_try || '0').toFixed(2),
+              aidatOffsetTry: new Decimal(p.aidat_mahsup_offset_try || '0').toFixed(2),
+              netPayoutTry: new Decimal(p.net_bank_payout_try || '0').toFixed(2),
+              settledAt: p.mahsup_settlement_status,
+            }));
+
+            // 4. Authoritative KMK Art. 31 General Assembly Ballots from public.hoa_general_assembly_proxy_vote
+            const ballotsRes = await client.query<{
+              assembly_vote_id: string;
+              assembly_session_id: string | null;
+              owner_profile_id: string;
+              raw_share_votes: string;
+              capped_effective_votes: string;
+              ibra_conflict_excluded: boolean;
+              vote_choice: string | null;
+            }>(
+              `SELECT pv.assembly_vote_id::text,
+                      pv.assembly_session_id,
+                      pv.owner_profile_id::text,
+                      pv.raw_share_votes::text,
+                      pv.capped_effective_votes::text,
+                      pv.ibra_conflict_excluded,
+                      rv.vote_choice
+                 FROM public.hoa_general_assembly_proxy_vote pv
+                 LEFT JOIN public.hoa_assembly_resolution_vote rv
+                   ON rv.assembly_vote_id = pv.assembly_vote_id AND rv.tenant_id = pv.tenant_id
+                WHERE pv.tenant_id = $1::uuid
+                  AND ($2::text IS NULL OR pv.owner_profile_id::text = $2)
+                ORDER BY pv.assembly_date DESC, pv.assembly_vote_id DESC
+                LIMIT 50`,
+              [tenantUuid, requestedOwnerRef],
+            );
+
+            const pgAssemblyBallots = ballotsRes.rows.map((b) => {
+              const rawDec = new Decimal(b.raw_share_votes || '0');
+              const effDec = new Decimal(b.capped_effective_votes || '0');
+              return {
+                ballotId: b.assembly_vote_id,
+                resolutionId: b.assembly_session_id ?? 'GA-SESSION',
+                voterOwnerId: b.owner_profile_id,
+                vote: (b.vote_choice ?? 'KABUL') as 'KABUL' | 'RET' | 'CEKIMSER',
+                arsaPayi: rawDec.toFixed(4),
+                EffectiveVotesCount: effDec.toFixed(4),
+                cappedAtOneThird: effDec.lessThan(rawDec),
+                boardIbraExcluded: b.ibra_conflict_excluded,
+                castAt: new Date().toISOString(),
+              };
+            });
+
+            return {
               ...store,
-              mobileCheckIns: store.mobileCheckIns.filter(
-                (ci) => Boolean(guestTokenCheck.subjectId) && ci.reservationId === guestTokenCheck.subjectId,
-              ),
-              ownerTapuDeeds: store.ownerTapuDeeds.filter(
-                (d) => Boolean(ownerTokenCheck.subjectId) && d.ownerId === ownerTokenCheck.subjectId,
-              ),
-              aidatMahsupStatements: store.aidatMahsupStatements.filter(
-                (s) => Boolean(ownerTokenCheck.subjectId) && s.ownerId === ownerTokenCheck.subjectId,
-              ),
-              assemblyBallots: store.assemblyBallots.filter(
-                (b) => Boolean(ownerTokenCheck.subjectId) && b.voterOwnerId === ownerTokenCheck.subjectId,
-              ),
-              bathBookings: store.bathBookings.filter(
-                (b) => Boolean(guestTokenCheck.subjectId) && b.reservationId === guestTokenCheck.subjectId,
-              ),
-              folioItems: store.folioItems.filter(
-                (f) => Boolean(guestTokenCheck.subjectId) && f.reservationId === guestTokenCheck.subjectId,
-              ),
+              mobileCheckIns: resMeta
+                ? [
+                    {
+                      reservationId: resMeta.pnr_code,
+                      guestName: resMeta.guest_name || 'Guest',
+                      unitNumber: resMeta.unit_number ?? 'UNASSIGNED',
+                      bleKeyTokenId: null,
+                      status: 'CHECKED_IN_BLE_ISSUED' as const,
+                      checkInTimeIso: new Date().toISOString(),
+                    },
+                  ]
+                : [],
+              ownerTapuDeeds: pgOwnerTapuDeeds,
+              aidatMahsupStatements: pgAidatMahsupStatements,
+              assemblyBallots: pgAssemblyBallots,
+              bathBookings: [],
+              folioItems: pgFolioItems,
+              folioBalanceTry: runningBalance.toFixed(2),
             };
+          });
+        }
+
         const pdfBuffer = buildSuperAppStatementPdf14(docType, pdfStoreView);
         res.writeHead(200, {
           'Content-Type': 'application/pdf',
           'X-Panoptesh-Pdf-Encoding': 'WINANSI_TR_ISO8859_9_DIFFERENCES',
+          'X-Panoptesh-Pdf-Source': pgDriver ? 'POSTGRESQL' : 'UNAVAILABLE',
           'Content-Disposition': `attachment; filename="panoptesh-superapp-${docType.toLowerCase()}.pdf"`,
           'Content-Length': String(pdfBuffer.length),
         });
@@ -7444,7 +7675,8 @@ export function createGuestOwnerSuperAppServer(
                   priorityCode: 'HIGH',
                   subject: `EFT/IBAN Bank Verification Required — ${resolvedRes.pnrCode} (${settledAmountTry} TRY)`,
                   descriptionText: `Guest submitted unverified EFT/IBAN reference "${paymentToken}" for Express Checkout (${settledAmountTry} TRY). Payment Intent ${pendingIntentId} is PENDING_VERIFICATION. Verify bank dekont or HMAC webhook before completing checkout.`,
-                  targetDepartmentNo: 2,
+                  // P1-09: Route EFT bank-transfer verification tickets to Operational Finance & Accounting (Dept 16)
+                  targetDepartmentNo: 16,
                   visibilityScope: 'DEPARTMENT_ALL',
                   isGuestVisible: true,
                   unitId: resolvedRes.assignedUnitId,

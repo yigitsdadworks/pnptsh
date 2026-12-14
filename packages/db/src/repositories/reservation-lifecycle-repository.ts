@@ -3730,6 +3730,31 @@ export class ReservationLifecycleRepository {
   ): Promise<{ readonly unit_id: string; readonly unit_number: string; readonly hk_condition_status: string; readonly fo_occupancy_status: string }> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      // P1-10: Block CLEAN / INSPECTED room status while an unresolved DND / SKIP / SLEEP_OUT discrepancy exists
+      if (hkConditionStatus === 'CLEAN' || hkConditionStatus === 'INSPECTED') {
+        const unresolvedDiscRes = await client.query<{
+          hk_task_id: string;
+          sleep_skip_discrepancy: string;
+        }>(
+          `SELECT hk_task_id::text, sleep_skip_discrepancy
+             FROM public.hk_room_cleaning_task
+            WHERE tenant_id = $1::uuid
+              AND unit_id = $2::uuid
+              AND sleep_skip_discrepancy IN ('DND', 'SKIP', 'SLEEP_OUT')
+              AND discrepancy_resolved_at IS NULL
+            LIMIT 1`,
+          [tenantUuid, unitId],
+        );
+        const unresolvedDisc = unresolvedDiscRes.rows[0];
+        if (unresolvedDisc) {
+          const err = new Error(
+            `HK_UNRESOLVED_DISCREPANCY_BLOCK: Cannot mark unit ${hkConditionStatus} while unresolved ${unresolvedDisc.sleep_skip_discrepancy} discrepancy exists on task ${unresolvedDisc.hk_task_id}.`,
+          ) as Error & { statusCode: number; code: string };
+          err.statusCode = 409;
+          err.code = 'HK_UNRESOLVED_DISCREPANCY_BLOCK';
+          throw err;
+        }
+      }
       const res = await client.query<{
         unit_id: string;
         unit_number: string;
