@@ -38,6 +38,8 @@ export type StaffCmmsSeverity = 'ROUTINE' | 'URGENT' | 'OOO_BLOCKING';
 export interface LiveRoomTurnover {
   roomNumber: string;
   blockCode: string;
+  unitType?: string | null;
+  guestEta?: string | null;
   foStatus?: string;
   hkCondition: StaffHkCondition;
   assignedMaidId: string;
@@ -122,11 +124,11 @@ export interface LiveStaffMobileStore {
 export interface TurnoverRoomCard {
   readonly unitCode: string;
   readonly roomNumber: string;
-  readonly unitType: string;
+  readonly unitType: string | null;
   readonly blockCode: string;
   readonly hkCondition: StaffHkCondition;
   readonly foStatus: 'DUE_IN' | 'VACANT' | 'CHECKED_OUT' | 'OCCUPIED_STAYOVER';
-  readonly guestEta: string;
+  readonly guestEta: string | null;
   readonly vipTier?: string;
   readonly effortCredits: string;
   readonly isLockOffVilla?: boolean;
@@ -442,7 +444,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
           <div data-testid="turnover-grid" class="turnover-grid">
             {turnoverRooms.map((room) => {
               const cta = getRoomCtaMeta(room.hkCondition);
-              const showEta = room.guestEta && room.guestEta.trim() !== '' && room.guestEta.trim() !== '-';
+              const showEta = Boolean(room.guestEta && room.guestEta.trim() !== '' && room.guestEta.trim() !== '-' && room.guestEta.trim() !== '—');
               const statusToneStyle =
                 room.hkCondition === 'INSPECTED'
                   ? 'background:var(--status-ok-bg);color:var(--status-ok-text);'

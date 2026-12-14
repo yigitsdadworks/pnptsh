@@ -74,6 +74,7 @@ import {
   computeIdentityDocBlindIndex,
   decryptProfileIdentityFieldTx,
   encryptProfileIdentityFieldsTx,
+  kdvPercentForPluTaxTypeCode,
   type DatabaseQueryClient,
   type PostgresPoolSqlDriver,
 } from '@panoptesh/db';
@@ -2133,10 +2134,111 @@ function safeJsonStringify(data: unknown): string {
 // Server Factory
 // ============================================================================
 
+const SUPERAPP_BRIDGE_IT_ADMIN_ROLES = new Set([
+  'SUPERADMIN',
+  'SUPER_ADMIN',
+  'SYSTEM_ADMIN',
+  'IT_ADMIN',
+  'PROPERTY_IT_MANAGER',
+  'GENERAL_MANAGER',
+  'D01_GENERAL_MANAGER',
+  'D01_PLATFORM_SYSTEM_ADMINISTRATOR',
+  'D20_PROPERTY_IT_MANAGER',
+]);
+
+function isMetadataOrPrivateBridgeHost(hostnameRaw: string): { isMetadata: boolean; isPrivateOrLocal: boolean } {
+  const host = hostnameRaw.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    host === '169.254.169.254' ||
+    host.startsWith('169.254.') ||
+    host === 'metadata.google.internal' ||
+    host === 'metadata' ||
+    host.endsWith('.metadata.internal')
+  ) {
+    return { isMetadata: true, isPrivateOrLocal: true };
+  }
+  const isLoopbackOrPrivate =
+    host === 'localhost' ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host === '::' ||
+    host.startsWith('127.') ||
+    host.startsWith('10.') ||
+    host.startsWith('192.168.') ||
+    host.startsWith('fc') ||
+    host.startsWith('fd') ||
+    host.startsWith('fe80:') ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    !host.includes('.');
+  return { isMetadata: false, isPrivateOrLocal: isLoopbackOrPrivate };
+}
+
+function validateAllowedBridgeUrl(
+  rawUrl: string,
+  initialBridgeUrl?: string,
+): { valid: true; normalizedUrl: string } | { valid: false; reason: string } {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { valid: false, reason: 'EMPTY_BRIDGE_URL' };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { valid: false, reason: 'MALFORMED_BRIDGE_URL' };
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return { valid: false, reason: 'UNSUPPORTED_BRIDGE_PROTOCOL' };
+  }
+  if (parsed.username || parsed.password) {
+    return { valid: false, reason: 'CREDENTIALS_NOT_ALLOWED_IN_BRIDGE_URL' };
+  }
+  const hostCheck = isMetadataOrPrivateBridgeHost(parsed.hostname);
+  if (hostCheck.isMetadata) {
+    return { valid: false, reason: 'SSRF_METADATA_IP_BLOCKED' };
+  }
+
+  const allowlistedOrigins = new Set<string>();
+  const explicitlyLocalTrustedOrigins = new Set<string>();
+  const addAllowedCandidate = (candidate: string | undefined, allowLocal: boolean): void => {
+    if (!candidate || !candidate.trim()) return;
+    const withScheme = /^https?:\/\//i.test(candidate.trim())
+      ? candidate.trim()
+      : `https://${candidate.trim()}`;
+    try {
+      const u = new URL(withScheme);
+      allowlistedOrigins.add(u.origin);
+      if (allowLocal) explicitlyLocalTrustedOrigins.add(u.origin);
+    } catch {
+      // Ignore malformed env origin entry
+    }
+  };
+  for (const entry of (process.env['PANOPTESH_BRIDGE_ALLOWLIST'] ?? '').split(',')) {
+    addAllowedCandidate(entry, true);
+  }
+  addAllowedCandidate(initialBridgeUrl, true);
+  addAllowedCandidate(process.env['PUBLIC_APP_URL'], false);
+  addAllowedCandidate(process.env['VERCEL_PROJECT_PRODUCTION_URL'], false);
+
+  if (hostCheck.isPrivateOrLocal && !explicitlyLocalTrustedOrigins.has(parsed.origin)) {
+    return { valid: false, reason: 'SSRF_PRIVATE_OR_LOCAL_IP_BLOCKED' };
+  }
+  if (!allowlistedOrigins.has(parsed.origin)) {
+    return { valid: false, reason: 'BRIDGE_URL_NOT_ALLOWLISTED' };
+  }
+  if (parsed.protocol !== 'https:' && !explicitlyLocalTrustedOrigins.has(parsed.origin)) {
+    return { valid: false, reason: 'BRIDGE_URL_REQUIRES_HTTPS' };
+  }
+  return { valid: true, normalizedUrl: parsed.toString().replace(/\/+$/, '') };
+}
+
 export function createGuestOwnerSuperAppServer(
   options?: GuestOwnerSuperAppServerOptions,
 ): GuestOwnerSuperAppServer {
   const defaultTenantId = options?.tenantId ?? 'default-tenant';
+  const initialPortalBridgeUrl: string | undefined = options?.portalBridgeUrl;
   let currentPortalBridgeUrl: string | undefined = options?.portalBridgeUrl;
   const bridgeEventsEmitted: CrossAppMutationPayload[] = [];
 
@@ -2662,7 +2764,7 @@ export function createGuestOwnerSuperAppServer(
           );
           return;
         }
-        if (staffAuthValid && staffActor) {
+        if (staffAuthValid && staffActor && pathname !== '/api/bridge/configure') {
           const requiredStaffAction =
             pathname === '/api/superapp/tickets'
               ? req.method === 'POST'
@@ -3343,15 +3445,46 @@ export function createGuestOwnerSuperAppServer(
         return;
       }
 
-      // 1a. Runtime Bridge Configuration API
+      // 1a. Runtime Bridge Configuration API (P0-12: Executive/IT/Admin RBAC + SSRF Allowlist Guard)
       if (pathname === '/api/bridge/configure' && req.method === 'POST') {
+        const isBridgeAdmin =
+          staffAuthValid &&
+          staffActor !== null &&
+          staffActor.isActive &&
+          SUPERAPP_BRIDGE_IT_ADMIN_ROLES.has(String(staffActor.roleCode ?? '').toUpperCase());
+        if (!isBridgeAdmin) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              configured: false,
+              error: 'BRIDGE_ADMIN_ROLE_REQUIRED',
+              message: 'Executive, IT, or System Admin staff role is required to configure portalBridgeUrl.',
+            }),
+          );
+          return;
+        }
         const body = await parseRequestBody(req);
         if (typeof body['portalBridgeUrl'] === 'string') {
-          currentPortalBridgeUrl = body['portalBridgeUrl'];
+          const urlValidation = validateAllowedBridgeUrl(body['portalBridgeUrl'], initialPortalBridgeUrl);
+          if (!urlValidation.valid) {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                configured: false,
+                error: urlValidation.reason,
+                message: 'portalBridgeUrl rejected by SSRF/allowlist validation.',
+              }),
+            );
+            return;
+          }
+          currentPortalBridgeUrl = urlValidation.normalizedUrl;
         }
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(
           JSON.stringify({
+            ok: true,
             configured: true,
             portalBridgeUrl: currentPortalBridgeUrl ?? null,
           }),
@@ -3479,7 +3612,7 @@ export function createGuestOwnerSuperAppServer(
         };
         let resolvedGuestProfileId: string | undefined;
 
-        if (staffAuthValid && staffActor) {
+        if (staffAuthValid && staffActor && pathname !== '/api/bridge/configure') {
           const staffRow = await driver.withTenantTransaction(tenantUuid, async (client) => {
             const found = await client.query<{
               user_id: string;
@@ -4226,7 +4359,22 @@ export function createGuestOwnerSuperAppServer(
           providedBuf.length === expectedBuf.length &&
           timingSafeEqual(providedBuf, expectedBuf);
 
-        if (!staffAuthValid && !sigMatches) {
+        const hasFinanceAuditAbac =
+          staffAuthValid && staffActor !== null && can(staffActor, 'FIN_AUDIT_VERIFY').allowed;
+
+        if (!sigMatches && !hasFinanceAuditAbac) {
+          if (staffAuthValid) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'FIN_AUDIT_VERIFY_REQUIRED',
+                message:
+                  'Staff-triggered payment webhook updates require FIN_AUDIT_VERIFY privilege or a valid x-payment-webhook-signature HMAC-SHA256 header.',
+              }),
+            );
+            return;
+          }
           res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
             JSON.stringify({
@@ -4272,7 +4420,22 @@ export function createGuestOwnerSuperAppServer(
         const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
           ? tenantId.trim()
           : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
-        const updated = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+        const webhookResult = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+          const existingRes = await client.query<{ webhook_status: string | null }>(
+            `SELECT webhook_status
+               FROM public.pay_by_link_intent
+              WHERE tenant_id = $1::uuid
+                AND payment_intent_id = $2::uuid
+              FOR UPDATE`,
+            [tenantUuid, paymentIntentId],
+          );
+          const existingRow = existingRes.rows[0];
+          if (!existingRow) {
+            return { outcome: 'NOT_FOUND' as const };
+          }
+          if (String(existingRow.webhook_status ?? '').toUpperCase() === 'SETTLED') {
+            return { outcome: 'ALREADY_SETTLED' as const };
+          }
           const upd = await client.query<{
             payment_intent_id: string;
             reservation_id: string;
@@ -4289,20 +4452,32 @@ export function createGuestOwnerSuperAppServer(
                     updated_at = NOW()
               WHERE tenant_id = $1::uuid
                 AND payment_intent_id = $2::uuid
+                AND COALESCE(webhook_status, '') <> 'SETTLED'
               RETURNING payment_intent_id::text, reservation_id::text, webhook_status,
                         bank_rrn_auth_code, webhook_verified_at::text, captured_at::text`,
             [tenantUuid, paymentIntentId, nextStatus, bankRrnAuthCode],
           );
-          return upd.rows[0] ?? null;
+          return { outcome: 'UPDATED' as const, row: upd.rows[0] ?? null };
         });
 
-        if (!updated) {
+        if (webhookResult.outcome === 'NOT_FOUND' || (webhookResult.outcome === 'UPDATED' && !webhookResult.row)) {
           res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ ok: false, error: 'PAYMENT_INTENT_NOT_FOUND' }));
           return;
         }
+        if (webhookResult.outcome === 'ALREADY_SETTLED') {
+          res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'PAYMENT_INTENT_ALREADY_SETTLED',
+              message: 'Payment intent is already SETTLED and cannot be replayed.',
+            }),
+          );
+          return;
+        }
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: true, paymentIntent: updated }));
+        res.end(JSON.stringify({ ok: true, paymentIntent: webhookResult.row }));
         return;
       }
 
@@ -5724,16 +5899,16 @@ export function createGuestOwnerSuperAppServer(
                        FROM public.pay_by_link_intent
                       WHERE tenant_id = $1::uuid
                         AND payment_intent_id = $2::uuid
-                        AND (ts_contract_id = $3::uuid OR owner_profile_id = $4::uuid)
+                        AND ts_contract_id = $3::uuid
                         AND webhook_status IN ('VERIFIED', 'BANK_CONFIRMED', 'AUTHORIZED', 'CAPTURED')
                         AND bank_rrn_auth_code IS NOT NULL
                       LIMIT 1`
                   : `SELECT payment_intent_id::text, amount_requested::text, webhook_status, bank_rrn_auth_code
                        FROM public.pay_by_link_intent
                       WHERE tenant_id = $1::uuid
-                        AND (ts_contract_id = $2::uuid OR owner_profile_id = $3::uuid)
+                        AND ts_contract_id = $2::uuid
                         AND payment_method = 'EFT_IBAN_REF'
-                        AND payment_token_ref = $4
+                        AND payment_token_ref = $3
                         AND webhook_status IN ('VERIFIED', 'BANK_CONFIRMED', 'AUTHORIZED', 'CAPTURED')
                         AND bank_rrn_auth_code IS NOT NULL
                       ORDER BY updated_at DESC
@@ -5743,12 +5918,10 @@ export function createGuestOwnerSuperAppServer(
                       resolved.tenantUuid,
                       paymentIntentIdParam,
                       resolved.contract.tsContractId,
-                      resolved.contract.buyerProfileId,
                     ]
                   : [
                       resolved.tenantUuid,
                       resolved.contract.tsContractId,
-                      resolved.contract.buyerProfileId,
                       ibanRef.slice(0, 128),
                     ],
               );
@@ -5878,7 +6051,7 @@ export function createGuestOwnerSuperAppServer(
                      FROM public.pay_by_link_intent
                     WHERE tenant_id = $1::uuid
                       AND payment_intent_id = $2::uuid
-                      AND (ts_contract_id = $3::uuid OR owner_profile_id = $4::uuid)
+                      AND ts_contract_id = $3::uuid
                       AND webhook_status IN ('AUTHORIZED', 'VERIFIED', 'BANK_CONFIRMED', 'CAPTURED', 'PAID')
                       AND bank_rrn_auth_code IS NOT NULL
                     LIMIT 1`,
@@ -5886,7 +6059,6 @@ export function createGuestOwnerSuperAppServer(
                     resolved.tenantUuid,
                     paymentIntentIdParam,
                     resolved.contract.tsContractId,
-                    resolved.contract.buyerProfileId,
                   ],
                 );
                 return r.rows[0] ?? null;
@@ -7442,6 +7614,20 @@ export function createGuestOwnerSuperAppServer(
 
         const resolvedRes = preSnapshot.reservation;
 
+        // P0-11: Express checkout is strictly restricted to CHECKED_IN reservations (reject CANCELLED / CHECKED_OUT / CONFIRMED with 409)
+        if (resolvedRes.reservationStatus !== 'CHECKED_IN') {
+          res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'RESERVATION_NOT_CHECKED_IN',
+              reservationStatus: resolvedRes.reservationStatus,
+              message: `Express checkout requires CHECKED_IN status (current status: ${resolvedRes.reservationStatus}).`,
+            }),
+          );
+          return;
+        }
+
         // Wave-2 Sprint 03 (W2-3.1): Scope Express Checkout STRICTLY to guest-payable windows!
         // Never auto-settle AGENCY / CORPORATE / GROUP_MASTER / CITY_LEDGER / CLINIC or payer_cari_id != null windows.
         const isGuestPayableWindow = (w: {
@@ -7770,6 +7956,21 @@ export function createGuestOwnerSuperAppServer(
 
         try {
           checkoutTxSummary = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const lockedRes = await client.query<{ reservation_status: string }>(
+              `SELECT reservation_status
+                 FROM public.reservation_master
+                WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
+                FOR UPDATE`,
+              [tenantUuid, resolvedRes.reservationId],
+            );
+            const liveResStatus = lockedRes.rows[0]?.reservation_status ?? '';
+            if (liveResStatus !== 'CHECKED_IN') {
+              throw new FolioResolutionError(
+                409,
+                'RESERVATION_NOT_CHECKED_IN',
+                `Express checkout requires CHECKED_IN status (current status: ${liveResStatus || 'MISSING'}).`,
+              );
+            }
             const businessDate = await resolveBusinessDateTx(client, tenantUuid);
 
             // Resolve all folio windows & per-120.01.% AR sub-account balances for this reservation
@@ -8082,10 +8283,10 @@ export function createGuestOwnerSuperAppServer(
                   cashierUserId,
                   profitCenterId,
                   businessDate,
-                  hasPositiveBalance ? settledAmountTry : '0.00',
+                  hasPositiveBalance && !isEftMethod ? settledAmountTry : '0.00',
                 ],
               );
-            } else if (hasPositiveBalance) {
+            } else if (hasPositiveBalance && !isEftMethod) {
               await client.query(
                 `UPDATE public.cashier_shift_session
                     SET system_expected_card = COALESCE(system_expected_card, 0.00) + $3::numeric(18,2)
@@ -8094,6 +8295,36 @@ export function createGuestOwnerSuperAppServer(
                 [tenantUuid, cashierShiftSessionId, settledAmountTry],
               );
             }
+
+            // P0-11: Capture all active non-primary stay companions BEFORE marking occupants CHECKED_OUT so KBS_CIKIS is emitted for ALL occupants
+            const departingCompanionsRes = await client.query<{
+              stay_id: string;
+              profile_id: string;
+              first_name: string;
+              last_name: string;
+              citizenship_country: string;
+              tckn_encrypted: string | null;
+              passport_encrypted: string | null;
+              birth_date: string | null;
+              gender: string | null;
+            }>(
+              `SELECT o.stay_id::text,
+                      o.profile_id::text,
+                      p.first_name,
+                      p.last_name,
+                      TRIM(p.citizenship_country) AS citizenship_country,
+                      p.tckn_encrypted,
+                      p.passport_encrypted,
+                      TO_CHAR(p.birth_date, 'YYYY-MM-DD') AS birth_date,
+                      p.gender
+                 FROM public.reservation_stay_occupant o
+                 INNER JOIN public.golden_profile p ON p.profile_id = o.profile_id
+                WHERE o.tenant_id = $1::uuid
+                  AND o.reservation_id = $2::uuid
+                  AND o.profile_id <> $3::uuid
+                  AND o.occupant_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW', 'CHECKED_OUT')`,
+              [tenantUuid, resolvedRes.reservationId, resolvedRes.primaryProfileId],
+            );
 
             // 3c. Transition reservation_master & ALL reservation_stay_occupant rows to CHECKED_OUT
             await client.query(
@@ -8239,6 +8470,75 @@ export function createGuestOwnerSuperAppServer(
                 }),
               ],
             );
+
+            // P0-11: Emit KBS_CIKIS for every non-primary companion/sharer occupant in reservation_stay_occupant
+            const coJurisdiction = String(resolvedRes.kbsAuthorityType ?? '').toUpperCase().includes('JANDARMA')
+              ? 'JANDARMA'
+              : 'EGM_POLIS';
+            for (const comp of departingCompanionsRes.rows) {
+              const compIdentityNumber = (
+                (await decryptProfileIdentityFieldTx(pgDriver, client, {
+                  profileId: comp.profile_id,
+                  tenantId: tenantUuid,
+                  tcknEncrypted: comp.tckn_encrypted,
+                  passportEncrypted: comp.passport_encrypted,
+                })) ?? ''
+              ).trim();
+              const compNatIso3 = normalizeIsoCountryToIso3(comp.citizenship_country);
+              const compGender = normalizeKbsGender(comp.gender);
+              const compDocType =
+                compNatIso3 === 'TUR' && /^[1-9]\d{10}$/.test(compIdentityNumber)
+                  ? 'TC_KIMLIK_KARTI'
+                  : 'YABANCI_PASAPORT';
+              const compParsed = KbsNotificationPayloadSchema.safeParse({
+                eventType: 'CIKIS',
+                identityNumber: compIdentityNumber,
+                documentType: compDocType,
+                firstName: comp.first_name.trim(),
+                lastName: comp.last_name.trim(),
+                birthDate: comp.birth_date ?? '',
+                nationalityIso3: compNatIso3 ?? '',
+                gender: compGender ?? '',
+                roomNumber,
+                eventTimestampIso: nowIso,
+                facilityCode: resolvedRes.facilityCode ?? '',
+                jurisdiction: coJurisdiction,
+                reservationId: resolvedRes.reservationId,
+                pnrCode: resolvedRes.pnrCode,
+                arrivalDate: resolvedRes.arrivalDate,
+                departureDate: businessDate,
+                businessDate,
+              });
+              if (!compParsed.success) {
+                throw new KbsIncompleteIdentityError([
+                  `KBS_1774_COMPANION_REQUIRED_FIELDS_MISSING(${comp.profile_id})`,
+                  ...compParsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
+                ]);
+              }
+              await client.query(
+                `INSERT INTO public.integration_transactional_outbox (
+                   outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
+                   payload_jsonb, delivery_status
+                 ) VALUES (
+                   $1::uuid, $2::uuid, $3::uuid, 'KBS_CIKIS', $4, $5::jsonb, 'PENDING'
+                 )
+                 ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+                [
+                  randomUUID(),
+                  tenantUuid,
+                  sellerVknId,
+                  `KBS_CIKIS:${resolvedRes.reservationId}:${comp.profile_id}:${businessDate}`,
+                  JSON.stringify({
+                    ...compParsed.data,
+                    unitNumber: roomNumber,
+                    guestName: `${comp.first_name} ${comp.last_name}`.trim(),
+                    occupantProfileId: comp.profile_id,
+                    stayId: comp.stay_id,
+                    checkedOutAtIso: nowIso,
+                  }),
+                ],
+              );
+            }
 
             applyCheckoutMemory();
             return {
@@ -9032,6 +9332,7 @@ export function createGuestOwnerSuperAppServer(
               quantity: number;
               unitPriceTry: string;
               lineTotalDec: Decimal;
+              kdvRatePct: 1 | 10 | 20;
             }> = [];
             let orderTotalDec = new Decimal(0);
 
@@ -9050,17 +9351,19 @@ export function createGuestOwnerSuperAppServer(
                 kds_station_code: string;
                 sale_price_try: string;
                 remaining_86_portions: number | null;
+                tax_type_code: string;
+                is_alcoholic_beverage: boolean;
               }>(
                 SUPERAPP_UUID_RE.test(pluIdRaw)
                   ? `SELECT plu_id::text, plu_code, item_name_tr, profit_center_id::text,
                             kds_station_code, sale_price_try::numeric(18,2)::text AS sale_price_try,
-                            remaining_86_portions
+                            remaining_86_portions, tax_type_code, COALESCE(is_alcoholic_beverage, false) AS is_alcoholic_beverage
                        FROM public.pos_menu_plu_item
                       WHERE tenant_id = $1::uuid AND plu_id = $2::uuid
                       FOR UPDATE`
                   : `SELECT plu_id::text, plu_code, item_name_tr, profit_center_id::text,
                             kds_station_code, sale_price_try::numeric(18,2)::text AS sale_price_try,
-                            remaining_86_portions
+                            remaining_86_portions, tax_type_code, COALESCE(is_alcoholic_beverage, false) AS is_alcoholic_beverage
                        FROM public.pos_menu_plu_item
                       WHERE tenant_id = $1::uuid AND UPPER(plu_code) = UPPER($2)
                       FOR UPDATE`,
@@ -9081,6 +9384,9 @@ export function createGuestOwnerSuperAppServer(
                   [tenantUuid, plu.plu_id, qtyNum],
                 );
               }
+              const kdvRatePct: 1 | 10 | 20 = plu.is_alcoholic_beverage
+                ? 20
+                : kdvPercentForPluTaxTypeCode(plu.tax_type_code);
               const unitDec = new Decimal(plu.sale_price_try);
               const lineDec = unitDec.mul(qtyNum).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
               orderTotalDec = orderTotalDec.plus(lineDec);
@@ -9093,6 +9399,7 @@ export function createGuestOwnerSuperAppServer(
                 quantity: qtyNum,
                 unitPriceTry: unitDec.toFixed(2),
                 lineTotalDec: lineDec,
+                kdvRatePct,
               });
             }
 
@@ -9170,6 +9477,59 @@ export function createGuestOwnerSuperAppServer(
               );
             }
 
+            // P0-11: Post multi-KDV-bucket (1%/10%/20%) folio charges ATOMICALLY inside the SAME PG transaction
+            // so a locked/closed folio rolls back KDS firing and 86 inventory decrement (never cooks free food!).
+            const kdvBucketLines = new Map<1 | 10 | 20, typeof resolvedLines>();
+            for (const line of resolvedLines) {
+              const bucket = kdvBucketLines.get(line.kdvRatePct) ?? [];
+              bucket.push(line);
+              kdvBucketLines.set(line.kdvRatePct, bucket);
+            }
+
+            const folioRepo = new CoreFolioAndNightAuditRepository(pgDriver);
+            const postedEntries: Array<{
+              entryId: string;
+              kdvRatePct: 1 | 10 | 20;
+              grossAmountTry: string;
+              kdvAmountTry: string;
+              netAmountTry: string;
+              trxCode: string;
+            }> = [];
+
+            for (const rate of [1, 10, 20] as const) {
+              const linesForRate = kdvBucketLines.get(rate);
+              if (!linesForRate || linesForRate.length === 0) continue;
+              const bucketGrossDec = linesForRate.reduce(
+                (acc, l) => acc.plus(l.lineTotalDec),
+                new Decimal(0),
+              );
+              if (!bucketGrossDec.gt(0)) continue;
+              const bucketTrxCode =
+                rate === 1
+                  ? 'FNB_ROOM_SRV_01'
+                  : rate === 20
+                    ? 'FNB_ROOM_SRV_20'
+                    : 'FNB_ROOM_SERVICE';
+              const entry = await folioRepo.postFolioChargeWithClient(client, tenantUuid, {
+                reservationId: stayLookup.reservationId,
+                windowNumber: resolvedWin.windowNumber,
+                trxCode: bucketTrxCode,
+                grossAmountTry: bucketGrossDec.toFixed(2),
+                applyAccommodationTax: false,
+                explicitKdvRatePct: rate,
+                description: `In-Room Dining (${checkCode}, KDV ${rate}%): ${linesForRate.map((l) => `${l.quantity}x ${l.itemName}`).join(', ')}`,
+                referenceNo: checkCode,
+              });
+              postedEntries.push({
+                entryId: entry.entry_id,
+                kdvRatePct: rate,
+                grossAmountTry: entry.gross_amount_try,
+                kdvAmountTry: entry.kdv_amount_try,
+                netAmountTry: entry.net_amount_try,
+                trxCode: entry.trx_code,
+              });
+            }
+
             return {
               reservationId: stayLookup.reservationId,
               pnrCode: stayLookup.pnrCode,
@@ -9180,6 +9540,8 @@ export function createGuestOwnerSuperAppServer(
               checkCode,
               ticketCodes,
               totalAmountTry: orderTotalDec.toFixed(2),
+              folioEntryId: postedEntries[0]?.entryId ?? null,
+              postedEntries,
               lines: resolvedLines.map((l) => ({
                 pluId: l.pluId,
                 pluCode: l.pluCode,
@@ -9187,28 +9549,20 @@ export function createGuestOwnerSuperAppServer(
                 quantity: l.quantity,
                 unitPriceTry: l.unitPriceTry,
                 lineTotalTry: l.lineTotalDec.toFixed(2),
+                kdvRatePct: l.kdvRatePct,
                 kdsStationCode: l.kdsStationCode,
               })),
             };
           });
 
-          const folioRepo = new CoreFolioAndNightAuditRepository(pgDriver);
-          const postedEntry = await folioRepo.postFolioCharge(tenantId, {
-            reservationId: orderTx.reservationId,
-            windowNumber: orderTx.windowNumber,
-            trxCode: 'FNB_ROOM_SERVICE',
-            grossAmountTry: Number(orderTx.totalAmountTry),
-            applyAccommodationTax: false,
-            description: `In-Room Dining (${orderTx.checkCode}): ${orderTx.lines.map((l) => `${l.quantity}x ${l.itemName}`).join(', ')}`,
-            referenceNo: orderTx.checkCode,
-          });
-          const updatedBalanceTry = await folioRepo
+          const folioRepoAfter = new CoreFolioAndNightAuditRepository(pgDriver);
+          const updatedBalanceTry = await folioRepoAfter
             .getReservationBalanceTry(tenantId, orderTx.reservationId)
             .catch(() => orderTx.totalAmountTry);
 
           await emitCrossAppBridgeEvent(
             'SUPERAPP_IN_ROOM_ORDER',
-            { ...orderTx, folioEntryId: postedEntry.entry_id, updatedFolioBalanceTry: updatedBalanceTry },
+            { ...orderTx, updatedFolioBalanceTry: updatedBalanceTry },
             tenantId,
           );
 
@@ -9217,7 +9571,6 @@ export function createGuestOwnerSuperAppServer(
             JSON.stringify({
               ok: true,
               ...orderTx,
-              folioEntryId: postedEntry.entry_id,
               updatedFolioBalanceTry: updatedBalanceTry,
             }),
           );
@@ -9227,6 +9580,18 @@ export function createGuestOwnerSuperAppServer(
             const safe = toClientSafeError(err, err.code);
             res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message }));
+            return;
+          }
+          const errMsg = err instanceof Error ? err.message : String(err);
+          if (errMsg.includes('FOLIO_WINDOW_CLOSED') || errMsg.includes('ROOM_NOT_OCCUPIED_OR_NO_POST')) {
+            res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: errMsg.includes('FOLIO_WINDOW_CLOSED') ? 'FOLIO_WINDOW_CLOSED' : 'ROOM_NOT_OCCUPIED_OR_NO_POST',
+                message: 'Folio window is locked or closed; in-room order and KDS ticket were rolled back.',
+              }),
+            );
             return;
           }
           throw err;

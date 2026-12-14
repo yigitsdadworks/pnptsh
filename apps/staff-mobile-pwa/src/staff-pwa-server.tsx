@@ -85,6 +85,8 @@ import {
   type PwaMutation,
   type PwaMutationType,
   type PwaMutationInput,
+  type MutationSyncResult,
+  type SyncReport,
 } from './index.js';
 
 void Fragment;
@@ -368,6 +370,7 @@ export async function hydrateStaffRoomTurnoversFromPostgres(
       sleep_skip_discrepancy: string | null;
       vip_arrival_today: boolean;
       vip_loyalty_tier: string | null;
+      guest_eta: string | null;
     }>(
       `SELECT
          u.unit_id::text AS unit_id,
@@ -385,7 +388,8 @@ export async function hydrateStaffRoomTurnoversFromPostgres(
          t.effort_credits::numeric(5,2)::text AS task_effort_credits,
          COALESCE(t.sleep_skip_discrepancy, 'NONE') AS sleep_skip_discrepancy,
          (vip_arr.vip_loyalty_tier IS NOT NULL) AS vip_arrival_today,
-         vip_arr.vip_loyalty_tier AS vip_loyalty_tier
+         vip_arr.vip_loyalty_tier AS vip_loyalty_tier,
+         next_arr.guest_eta AS guest_eta
        FROM public.physical_unit u
        LEFT JOIN public.campus_building_block b ON b.block_id = u.block_id
        LEFT JOIN public.unit_category uc ON uc.category_id = u.category_id
@@ -411,6 +415,16 @@ export async function hydrateStaffRoomTurnoversFromPostgres(
          ORDER BY rm.reservation_id DESC
          LIMIT 1
        ) vip_arr ON true
+       LEFT JOIN LATERAL (
+         SELECT TO_CHAR(rm.arrival_date, 'YYYY-MM-DD') AS guest_eta
+         FROM public.reservation_master rm
+         WHERE rm.tenant_id = u.tenant_id
+           AND rm.assigned_unit_id = u.unit_id
+           AND rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN')
+           AND rm.departure_date >= $2::date
+         ORDER BY rm.arrival_date ASC
+         LIMIT 1
+       ) next_arr ON true
        WHERE u.tenant_id = $1::uuid
        ORDER BY COALESCE(b.block_name, ''), u.unit_number ASC`,
       [tenantUuid, businessDate],
@@ -438,6 +452,8 @@ export async function hydrateStaffRoomTurnoversFromPostgres(
         unitId: u.unit_id,
         roomNumber: `${u.block_name} · ${u.unit_number}`,
         blockCode: u.block_name || 'Main Wing',
+        unitType: u.category_name_tr || u.category_code || null,
+        guestEta: u.guest_eta ?? null,
         foStatus: u.fo_occupancy_status || 'VACANT',
         hkCondition: (u.hk_condition_status || 'INSPECTED') as StaffHkCondition,
         assignedMaidId: u.assigned_attendant_id || 'UNASSIGNED',
@@ -812,8 +828,8 @@ async function persistPreventiveMaintenanceTx(
   if (!cleanAssetCode) {
     throw new CmmsAssetNotFoundError('');
   }
-  const assetRes = await client.query<{ asset_id: string; asset_code: string }>(
-    `SELECT asset_id::text, asset_code
+  const assetRes = await client.query<{ asset_id: string; asset_code: string; unit_id: string | null }>(
+    `SELECT asset_id::text, asset_code, unit_id::text
        FROM public.cmms_equipment_asset
       WHERE tenant_id = $1::uuid
         AND is_active = true
@@ -836,22 +852,30 @@ async function persistPreventiveMaintenanceTx(
   );
   const vknUuid = vknRes.rows[0]?.vkn_id ?? null;
 
-  const businessDate = await resolveBusinessDateTx(client, tenantUuid);
-  const engUuid = toDeterministicUuid(`eng_log:${tenantUuid}`, pmLog.logId);
+  // P1-07: Route preventive maintenance into public.cmms_engineering_work_order (never engineering_legionella_and_energy_log)
+  const pmWoUuid = toDeterministicUuid(`cmms_pm_wo:${tenantUuid}`, pmLog.logId);
   await client.query(
-    `INSERT INTO public.engineering_legionella_and_energy_log (
-       eng_log_id, tenant_id, seller_vkn_id, business_date, loop_type, loop_code, recorded_at
-     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::date, $5, $6, now())
-     ON CONFLICT (eng_log_id) DO UPDATE SET
-       loop_type = EXCLUDED.loop_type,
-       loop_code = EXCLUDED.loop_code`,
+    `INSERT INTO public.cmms_engineering_work_order (
+       wo_id, tenant_id, seller_vkn_id, unit_id, asset_qr_code,
+       wo_priority, hold_classification, wo_status,
+       issue_description, resolution_notes, completed_at, verified_at
+     ) VALUES (
+       $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5,
+       'ROUTINE', 'NONE', 'VERIFIED_CLOSED',
+       $6, $7, NOW(), NOW()
+     )
+     ON CONFLICT (wo_id) DO UPDATE SET
+       resolution_notes = EXCLUDED.resolution_notes,
+       completed_at = NOW(),
+       verified_at = NOW()`,
     [
-      engUuid,
+      pmWoUuid,
       tenantUuid,
       vknUuid,
-      businessDate,
-      pmLog.taskType.slice(0, 32),
+      verifiedAsset.unit_id,
       verifiedAsset.asset_code.slice(0, 32),
+      `Preventive Maintenance (${pmLog.taskType}): ${verifiedAsset.asset_code}`,
+      (pmLog.notes || `PM task ${pmLog.taskType} completed on ${verifiedAsset.asset_code}`).slice(0, 500),
     ],
   );
 
@@ -2330,7 +2354,60 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         }
       }
 
-      // 3b. Offline Outbox Replay & Sync API
+      // Helper: resolve authoritative HK actor context (including DB privilege_tier & user_id)
+      const resolveActorHkContext = async (): Promise<HkActorContext> => {
+        const actorRole = authenticatedActor?.roleCode ?? null;
+        const actorPriv = (authenticatedActor as unknown as { privilegeTier?: number } | null)?.privilegeTier;
+        const actorDept = (authenticatedActor as unknown as { departmentNo?: number } | null)?.departmentNo;
+        const fallbackCtx: HkActorContext = {
+          userId: authenticatedActor?.id ?? null,
+          roleCode: actorRole,
+          privilegeTier: typeof actorPriv === 'number' ? actorPriv : null,
+          departmentNo: typeof actorDept === 'number' ? actorDept : 7,
+          supervisedDeptNos: authenticatedActor?.supervisedDeptNos,
+        };
+        if (!pgDriver || !authenticatedActor) return fallbackCtx;
+        const trimmedTenantId = tenantId.trim();
+        if (!trimmedTenantId) {
+          throw new Error('TENANT_ID_REQUIRED');
+        }
+        const tenantUuid = toDeterministicUuid('tenant', trimmedTenantId);
+        try {
+          const staffRow = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const found = await client.query<{
+              user_id: string;
+              role_code: string;
+              department_no: number;
+              privilege_tier: number;
+              supervised_dept_nos: number[] | null;
+            }>(
+              `SELECT user_id::text, role_code, department_no, privilege_tier, supervised_dept_nos
+                 FROM public.iam_staff_user
+                WHERE tenant_id = $1::uuid AND is_active = true
+                  AND (LOWER(username) = LOWER($2) OR user_id::text = $2)
+                LIMIT 1`,
+              [tenantUuid, authenticatedActor.id],
+            );
+            return found.rows[0] ?? null;
+          });
+          if (staffRow) {
+            return {
+              userId: staffRow.user_id,
+              roleCode: staffRow.role_code || actorRole,
+              privilegeTier: staffRow.privilege_tier,
+              departmentNo: staffRow.department_no || 7,
+              supervisedDeptNos: Array.isArray(staffRow.supervised_dept_nos)
+                ? staffRow.supervised_dept_nos
+                : authenticatedActor.supervisedDeptNos,
+            };
+          }
+        } catch {
+          // Fall back to verified session actor context
+        }
+        return fallbackCtx;
+      };
+
+      // 3b. Offline Outbox Replay & Sync API (P0-13: Post-commit drain + fresh DB HK privileges + MUSTER_CHECK_IN persistence)
       if (pathname === '/api/staff/offline-outbox-sync' && method === 'POST') {
         const body = await parseRequestBody(req);
         const store = getLiveStaffMobileStore(tenantId);
@@ -2350,6 +2427,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           res.end(JSON.stringify({ ok: false, error: 'UNAUTHORIZED' }));
           return;
         }
+        const freshHkActorCtx = await resolveActorHkContext();
         for (const item of rawMutations) {
           if (!item || typeof item !== 'object') continue;
           const mObj = item as Record<string, unknown>;
@@ -2461,10 +2539,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
 
             if (
               mappedCond === 'INSPECTED' &&
-              !isHkSupervisorActor({
-                roleCode: authenticatedActor?.roleCode,
-                privilegeTier: (authenticatedActor as unknown as { privilegeTier?: number } | null)?.privilegeTier ?? null,
-              })
+              !isHkSupervisorActor(freshHkActorCtx)
             ) {
               return {
                 success: false,
@@ -2663,9 +2738,53 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           }
 
           if (mType === 'MUSTER_CHECK_IN') {
+            const musterPoint = String(p['musterPoint'] ?? p['zone'] ?? '').trim();
+            if (!musterPoint) {
+              return {
+                success: false,
+                message: 'MUSTER_POINT_REQUIRED',
+              };
+            }
+            queuedPgOps.push(async (client, tenantCtx) => {
+              const medMusterId = toDeterministicUuid(
+                `muster:${tenantCtx.tenantUuid}`,
+                mutation.idempotencyKey || mutation.id,
+              );
+              const rawProfileId = typeof p['profileId'] === 'string' && UUID_PATTERN.test(p['profileId'].trim())
+                ? p['profileId'].trim()
+                : null;
+              const rawStaffId = typeof p['staffUserId'] === 'string' && UUID_PATTERN.test(p['staffUserId'].trim())
+                ? p['staffUserId'].trim()
+                : tenantCtx.staffUserId;
+              await client.query(
+                `INSERT INTO public.infirmary_and_muster_log (
+                   med_muster_id, tenant_id, record_category, profile_id, staff_user_id,
+                   vitals_bp_hr_spo2_jsonb, is_sgk_workplace_accident, acute_gi_or_legionella,
+                   muster_safe_verified_at, recorded_at
+                 ) VALUES (
+                   $1::uuid, $2::uuid, 'MUSTER_CHECK_IN', $3::uuid, $4::uuid,
+                   $5::jsonb, false, false,
+                   NOW(), NOW()
+                 )
+                 ON CONFLICT (med_muster_id) DO NOTHING`,
+                [
+                  medMusterId,
+                  tenantCtx.tenantUuid,
+                  rawProfileId,
+                  rawStaffId,
+                  JSON.stringify({
+                    eventType: 'MUSTER_CHECK_IN',
+                    musterPoint,
+                    actorId: mutation.actorId,
+                    clientTimestamp: mutation.clientTimestamp,
+                    payload: p,
+                  }),
+                ],
+              );
+            });
             queuedBridgeEvents.push({
               eventType: 'STAFF_EMERGENCY_MUSTER_CHECK_IN',
-              payload: { ...p, actorId: mutation.actorId },
+              payload: { ...p, musterPoint, actorId: mutation.actorId },
             });
             return { success: true };
           }
@@ -2676,13 +2795,62 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           };
         };
 
-        const syncReport = pwaOutbox.syncOutbox(applyOutboxMutationToStore);
-        store.offlineQueueCount = pwaOutbox.getPendingMutations().length;
-        store.revision += 1;
+        // P0-13: Stage pending mutations WITHOUT draining pwaOutbox before PG commits!
+        const stagedResults: MutationSyncResult[] = [];
+        const stageNowIso = new Date().toISOString();
+        if (pwaOutbox.getIsOnline()) {
+          const pendingMutations = pwaOutbox.getPendingMutations();
+          for (const item of pendingMutations) {
+            if (pwaOutbox.isDuplicateIdempotencyKey(item.idempotencyKey)) {
+              stagedResults.push({
+                mutationId: item.id,
+                idempotencyKey: item.idempotencyKey,
+                status: 'DUPLICATE',
+                isReconstructed: item.isReconstructed,
+                serverTimestamp: stageNowIso,
+                message: 'Mutation already applied via idempotency key deduplication cache',
+              });
+              continue;
+            }
+            const isReplayed = item.isReconstructed;
+            const reconstructedTimestamp = isReplayed ? (item.reconstructedAt ?? stageNowIso) : undefined;
+            let handlerRes: { success: boolean; message?: string };
+            try {
+              handlerRes = applyOutboxMutationToStore(item);
+            } catch (err: unknown) {
+              handlerRes = {
+                success: false,
+                message: toClientSafeError(err, 'OFFLINE_MUTATION_FAILED').message,
+              };
+            }
+            if (handlerRes.success) {
+              stagedResults.push({
+                mutationId: item.id,
+                idempotencyKey: item.idempotencyKey,
+                status: 'SUCCESS',
+                isReconstructed: isReplayed,
+                serverTimestamp: reconstructedTimestamp ?? stageNowIso,
+              });
+            } else {
+              stagedResults.push({
+                mutationId: item.id,
+                idempotencyKey: item.idempotencyKey,
+                status: 'FAILED',
+                isReconstructed: isReplayed,
+                serverTimestamp: stageNowIso,
+                message: handlerRes.message,
+              });
+            }
+          }
+        }
 
-        if (pgDriver) {
+        if (pgDriver && queuedPgOps.length > 0) {
           try {
-            const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+            const trimmedTenantId = tenantId.trim();
+            if (!trimmedTenantId) {
+              throw new Error('TENANT_ID_REQUIRED');
+            }
+            const tenantUuid = toDeterministicUuid('tenant', trimmedTenantId);
             await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
               const tenantCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
                 staffUserUuid: authenticatedActor?.staffUserUuid,
@@ -2696,6 +2864,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
               );
             });
           } catch (pgErr: unknown) {
+            // Roll back RAM snapshot; pwaOutbox was NEVER drained so all queued items remain PENDING!
             store.roomTurnovers = preSyncSnapshot.roomTurnovers;
             store.minibarPostings = preSyncSnapshot.minibarPostings;
             store.poolReadings = preSyncSnapshot.poolReadings;
@@ -2706,15 +2875,24 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             } else {
               delete store.completedEffortCredits;
             }
-            if (preSyncSnapshot.offlineQueueCount !== undefined) {
-              store.offlineQueueCount = preSyncSnapshot.offlineQueueCount;
-            } else {
-              delete store.offlineQueueCount;
-            }
+            store.offlineQueueCount = pwaOutbox.getPendingMutations().length;
             store.revision = preSyncSnapshot.revision;
             throw pgErr;
           }
         }
+
+        // P0-13: Drain ONLY acknowledged mutations AFTER PostgreSQL transaction commits!
+        const syncReport: SyncReport = pwaOutbox.getIsOnline()
+          ? pwaOutbox.commitSyncResults(stagedResults)
+          : {
+              totalProcessed: 0,
+              syncedCount: 0,
+              duplicateCount: 0,
+              failedCount: 0,
+              results: [],
+            };
+        store.offlineQueueCount = pwaOutbox.getPendingMutations().length;
+        store.revision += 1;
 
         for (const ev of queuedBridgeEvents) {
           await emitCrossAppBridgeEvent(ev.eventType, ev.payload);
@@ -2725,61 +2903,15 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           JSON.stringify({
             ok: true,
             syncReport,
+            ackedIds: syncReport.results
+              .filter((r) => r.status === 'SUCCESS' || r.status === 'DUPLICATE')
+              .map((r) => r.mutationId),
             offlineQueueCount: store.offlineQueueCount,
             revision: store.revision,
           }),
         );
         return;
       }
-
-      // Helper: resolve authoritative HK actor context (including DB privilege_tier & user_id)
-      const resolveActorHkContext = async (): Promise<HkActorContext> => {
-        const actorRole = authenticatedActor?.roleCode ?? null;
-        const actorPriv = (authenticatedActor as unknown as { privilegeTier?: number } | null)?.privilegeTier;
-        const actorDept = (authenticatedActor as unknown as { departmentNo?: number } | null)?.departmentNo;
-        const fallbackCtx: HkActorContext = {
-          userId: authenticatedActor?.id ?? null,
-          roleCode: actorRole,
-          privilegeTier: typeof actorPriv === 'number' ? actorPriv : null,
-          departmentNo: typeof actorDept === 'number' ? actorDept : 7,
-          supervisedDeptNos: authenticatedActor?.supervisedDeptNos,
-        };
-        if (!pgDriver || !authenticatedActor) return fallbackCtx;
-        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
-        try {
-          const staffRow = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const found = await client.query<{
-              user_id: string;
-              role_code: string;
-              department_no: number;
-              privilege_tier: number;
-              supervised_dept_nos: number[] | null;
-            }>(
-              `SELECT user_id::text, role_code, department_no, privilege_tier, supervised_dept_nos
-                 FROM public.iam_staff_user
-                WHERE tenant_id = $1::uuid AND is_active = true
-                  AND (LOWER(username) = LOWER($2) OR user_id::text = $2)
-                LIMIT 1`,
-              [tenantUuid, authenticatedActor.id],
-            );
-            return found.rows[0] ?? null;
-          });
-          if (staffRow) {
-            return {
-              userId: staffRow.user_id,
-              roleCode: staffRow.role_code || actorRole,
-              privilegeTier: staffRow.privilege_tier,
-              departmentNo: staffRow.department_no || 7,
-              supervisedDeptNos: Array.isArray(staffRow.supervised_dept_nos)
-                ? staffRow.supervised_dept_nos
-                : authenticatedActor.supervisedDeptNos,
-            };
-          }
-        } catch {
-          // Fall back to verified session actor context
-        }
-        return fallbackCtx;
-      };
 
       // 4. HK Room Status Update API (supports both /api/staff/hk-room-status and /api/staff/hk/stage)
       if (
@@ -4141,11 +4273,11 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           return {
             unitCode: parts[parts.length - 1] || r.roomNumber,
             roomNumber: r.roomNumber,
-            unitType: 'Suite',
+            unitType: r.unitType ?? null,
             blockCode: r.blockCode || (parts.length > 1 ? parts[0]! : 'Main Wing'),
             hkCondition: hkCond,
             foStatus: mappedFoStatus,
-            guestEta: '—',
+            guestEta: r.guestEta ?? null,
             effortCredits: String(r.effortCredits ?? 1.0),
             isLockOffVilla: Boolean(r.isLockOffVilla),
             nextCondition: nextCond,

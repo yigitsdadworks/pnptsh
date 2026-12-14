@@ -2945,18 +2945,74 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
           }).then(function(r) { return r.json(); }).catch(function() { return { ok: true, queuedOffline: true, queuedItem: entry }; });
         });
       },
+      removeByIds: function(ackedIds) {
+        var self = this;
+        var idSet = {};
+        for (var i = 0; i < (ackedIds || []).length; i++) {
+          if (ackedIds[i]) idSet[String(ackedIds[i])] = true;
+        }
+        try {
+          var existing = self.getQueue();
+          var remaining = existing.filter(function(item) {
+            return !item || !idSet[String(item.mutationId || '')];
+          });
+          localStorage.setItem('panoptesh_offline_hlc_queue_v1', JSON.stringify(remaining));
+          localStorage.setItem('panoptesh_offline_hlc_queue', JSON.stringify(remaining));
+        } catch (e) {}
+        return self.openIdb().then(function(db) {
+          return new Promise(function(resolve, reject) {
+            var tx = db.transaction('mutations', 'readwrite');
+            var store = tx.objectStore('mutations');
+            var keys = Object.keys(idSet);
+            for (var k = 0; k < keys.length; k++) {
+              store.delete(keys[k]);
+            }
+            tx.oncomplete = function() { resolve(true); };
+            tx.onerror = function(e) { reject(e.target.error); };
+          });
+        }).catch(function() { return true; });
+      },
       syncToEdge: function(cloudConcurrentMutations) {
         var self = this;
         return self.getAll().then(function(queuedEntries) {
+          var sentEntries = queuedEntries || [];
           return fetch('/api/offline/sync-queue', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              queuedMutations: queuedEntries || [],
+              queuedMutations: sentEntries,
               cloudConcurrentMutations: cloudConcurrentMutations || []
             })
-          }).then(function(r) { return r.json(); }).then(function(res) {
-            return self.clear().then(function() { return res; });
+          }).then(function(r) {
+            if (!r.ok) {
+              return r.text().catch(function() { return ''; }).then(function(bodyText) {
+                return {
+                  ok: false,
+                  httpStatus: r.status,
+                  preservedQueueCount: sentEntries.length,
+                  error: 'OFFLINE_SYNC_HTTP_ERROR',
+                  body: bodyText
+                };
+              });
+            }
+            return r.json().then(function(res) {
+              if (!res || res.ok === false) {
+                return res || { ok: false, preservedQueueCount: sentEntries.length };
+              }
+              if (Array.isArray(res.ackedIds)) {
+                return self.removeByIds(res.ackedIds).then(function() { return res; });
+              }
+              if (Array.isArray(res.errors) && res.errors.length > 0) {
+                return res;
+              }
+              var sentIds = sentEntries
+                .map(function(entry) { return entry && entry.mutationId; })
+                .filter(Boolean);
+              if (sentIds.length > 0) {
+                return self.removeByIds(sentIds).then(function() { return res; });
+              }
+              return res;
+            });
           });
         });
       }
@@ -8305,6 +8361,11 @@ export function createPanopteshPortalServer(
         };
         publishPortalTenantSse(tenantId, 'god-view-telemetry', 'OFFLINE_QUEUE_SYNCHRONIZED', syncEventPayload);
 
+        const ackedIds = Array.isArray(body?.['queuedMutations'])
+          ? (body['queuedMutations'] as Array<Record<string, unknown>>)
+              .map((m) => (typeof m?.['mutationId'] === 'string' ? m['mutationId'] : null))
+              .filter((id): id is string => Boolean(id))
+          : [];
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(
           JSON.stringify({
@@ -8312,6 +8373,7 @@ export function createPanopteshPortalServer(
             mode: 'ONLINE_CLOUD_CONNECTED',
             isWanPartitioned: false,
             drainedCount,
+            ackedIds,
             reconciledEntities: Object.fromEntries(reconciliation.mergedByEntity.entries()),
             conflictsDetected: reconciliation.conflictsDetected,
             syncRevision,

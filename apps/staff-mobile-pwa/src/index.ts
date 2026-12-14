@@ -126,6 +126,49 @@ export class OfflinePwaMutationOutbox {
     this.outboxQueue.push(...pendingOnly);
   }
 
+  isDuplicateIdempotencyKey(idempotencyKey: string): boolean {
+    return this.processedIdempotencyKeys.has(idempotencyKey);
+  }
+
+  /**
+   * P0-13: Post-commit drain — mark ONLY acknowledged (SUCCESS / DUPLICATE) mutations
+   * as drained AFTER the PostgreSQL transaction commits. Failed/unacknowledged mutations
+   * remain PENDING in the outbox so nothing is lost on PG rollback or transient error.
+   */
+  commitSyncResults(results: readonly MutationSyncResult[]): SyncReport {
+    let syncedCount = 0;
+    let duplicateCount = 0;
+    let failedCount = 0;
+    const byMutationId = new Map<string, MutationSyncResult>();
+    for (const r of results) {
+      byMutationId.set(r.mutationId, r);
+      if (r.status === 'SUCCESS') syncedCount += 1;
+      else if (r.status === 'DUPLICATE') duplicateCount += 1;
+      else failedCount += 1;
+      this.serverReplayLog.push(r);
+    }
+
+    for (const item of this.outboxQueue) {
+      const res = byMutationId.get(item.id);
+      if (!res) continue;
+      if (res.status === 'SUCCESS') {
+        item.syncStatus = 'SYNCED';
+        this.processedIdempotencyKeys.add(item.idempotencyKey);
+      } else if (res.status === 'DUPLICATE') {
+        item.syncStatus = 'DUPLICATE';
+      }
+      // FAILED items stay 'PENDING' so they can be retried after fixing the error/privilege
+    }
+
+    return {
+      totalProcessed: results.length,
+      syncedCount,
+      duplicateCount,
+      failedCount,
+      results,
+    };
+  }
+
   syncOutbox(
     customHandler?: (mutation: PwaMutation) => { success: boolean; message?: string },
   ): SyncReport {

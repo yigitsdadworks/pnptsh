@@ -961,6 +961,28 @@ export class CoreFolioAndNightAuditRepository {
       readonly grossAmountTry: number | string;
       readonly applyAccommodationTax?: boolean;
       readonly kdvTaxTypeCode?: string | null;
+      readonly explicitKdvRatePct?: 0 | 1 | 10 | 20;
+      readonly description?: string | null;
+      readonly referenceNo?: string | null;
+    },
+  ): Promise<FolioLedgerEntryRow> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, (client) =>
+      this.postFolioChargeWithClient(client, tenantUuid, input),
+    );
+  }
+
+  public async postFolioChargeWithClient(
+    client: DatabaseQueryClient,
+    tenantId: string,
+    input: {
+      readonly reservationId: string;
+      readonly windowNumber?: number;
+      readonly trxCode: string;
+      readonly grossAmountTry: number | string;
+      readonly applyAccommodationTax?: boolean;
+      readonly kdvTaxTypeCode?: string | null;
+      readonly explicitKdvRatePct?: 0 | 1 | 10 | 20;
       readonly description?: string | null;
       readonly referenceNo?: string | null;
     },
@@ -988,22 +1010,28 @@ export class CoreFolioAndNightAuditRepository {
               ? 'FNB_FOOD'
               : 'FNB';
 
-    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
-      const businessDate = await getTenantBusinessDate(client, tenantUuid);
+    const businessDate = await getTenantBusinessDate(client, tenantUuid);
 
-      // Read live statutory tax rates from public.statutory_tax_rate_schedule & compute exact integer-kurus breakdown
-      const { kdvPct, konaklamaPct } = await resolveStatutoryTaxRatesTx(
-        client,
-        tenantUuid,
-        businessDate,
-        isRoom,
-        taxCategoryHint,
-      );
-      const { netMoney, konaklamaMoney, kdvMoney } = computeGrossInclusiveTaxBreakdown(
-        grossMoney,
-        kdvPct,
-        konaklamaPct,
-      );
+    // Read live statutory tax rates from public.statutory_tax_rate_schedule & compute exact integer-kurus breakdown
+    const resolvedTax =
+      input.explicitKdvRatePct !== undefined && !isRoom
+        ? {
+            kdvPct: normalizeStatutoryKdvPct(input.explicitKdvRatePct),
+            konaklamaPct: 0 as const,
+          }
+        : await resolveStatutoryTaxRatesTx(
+            client,
+            tenantUuid,
+            businessDate,
+            isRoom,
+            taxCategoryHint,
+          );
+    const { kdvPct, konaklamaPct } = resolvedTax;
+    const { netMoney, konaklamaMoney, kdvMoney } = computeGrossInclusiveTaxBreakdown(
+      grossMoney,
+      kdvPct,
+      konaklamaPct,
+    );
 
       let folioWindowId: string;
       let sellerVknId: string;
@@ -1217,7 +1245,6 @@ export class CoreFolioAndNightAuditRepository {
         [entryId],
       );
       return res.rows[0]!;
-    });
   }
 
   public async postFolioPayment(
