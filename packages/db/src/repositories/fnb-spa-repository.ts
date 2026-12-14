@@ -5,7 +5,7 @@
  */
 
 import crypto from 'node:crypto';
-import { Decimal, Money } from '@panoptesh/kernel';
+import { Decimal, Money, toDecimal } from '@panoptesh/kernel';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
@@ -198,28 +198,67 @@ export async function resolvePosBomRecipeIngredientsTx(
  * `expiry_date_skt ASC` (`FOR UPDATE SKIP LOCKED`), filtered strictly by
  * `WHERE tenant_id = $1::uuid AND sku_id = $2::uuid`.
  */
+export interface DepleteFefoBySkuOptions {
+  readonly depotId: string;
+  readonly movementType?: string;
+  readonly businessDate?: string;
+  readonly sellerVknId?: string | null;
+  readonly requireFullStock?: boolean;
+  readonly actualConsumptionQty?: string | null;
+  readonly theoreticalRecipeQty?: string | null;
+}
+
 export async function depleteFefoBySkuAtomicTx(
   client: DatabaseQueryClient,
   tenantId: string,
   skuId: string,
   quantityToDeplete: string,
-  options?: {
-    readonly movementType?: string;
-    readonly businessDate?: string;
-    readonly sellerVknId?: string | null;
-    readonly requireFullStock?: boolean;
-  },
+  options: DepleteFefoBySkuOptions,
 ): Promise<FefoSkuDepletionResult> {
-  const requestedNum = Number(quantityToDeplete);
-  if (!Number.isFinite(requestedNum) || requestedNum <= 0) {
+  const requestedDec = toDecimal(quantityToDeplete).toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
+  if (!requestedDec.isFinite() || requestedDec.lte(0)) {
     throw new Error(`INVALID_DEPLETION_QUANTITY: quantityToDeplete must be > 0 (got ${quantityToDeplete})`);
   }
   if (!UUID_REGEX.test(skuId)) {
     throw new Error(`INVALID_SKU_ID: skuId must be a valid UUID (got ${skuId})`);
   }
+  const depotId = options?.depotId?.trim() ?? '';
+  if (!depotId || !UUID_REGEX.test(depotId)) {
+    throw new Error(`INVALID_DEPOT_ID: depotId is required and must be a valid UUID (got ${String(options?.depotId ?? '')})`);
+  }
 
   const movementType = (options?.movementType ?? 'POS_BOM_DEPLETION').slice(0, 32);
-  const businessDate = options?.businessDate ?? new Date().toISOString().slice(0, 10);
+  let businessDate = options?.businessDate?.trim() ?? '';
+  if (!businessDate) {
+    const bdRes = await client.query<{ bd: string | null }>(
+      `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
+         FROM public.resort_tenant_campus
+        WHERE tenant_id = $1::uuid
+        LIMIT 1`,
+      [tenantId],
+    );
+    businessDate = bdRes.rows[0]?.bd?.trim() ?? '';
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(businessDate)) {
+    throw new Error(
+      `MISSING_PROPERTY_BUSINESS_DATE: Property current_business_date is required for FEFO depletion (tenant ${tenantId}).`,
+    );
+  }
+
+  const totalActualDec =
+    options?.actualConsumptionQty !== undefined && options?.actualConsumptionQty !== null
+      ? toDecimal(options.actualConsumptionQty).toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+      : null;
+  const totalTheoreticalDec =
+    options?.theoreticalRecipeQty !== undefined && options?.theoreticalRecipeQty !== null
+      ? toDecimal(options.theoreticalRecipeQty).toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+      : null;
+  if (totalActualDec !== null && (!totalActualDec.isFinite() || totalActualDec.lt(0))) {
+    throw new Error(`INVALID_ACTUAL_CONSUMPTION_QTY: actualConsumptionQty must be >= 0 (got ${options.actualConsumptionQty})`);
+  }
+  if (totalTheoreticalDec !== null && (!totalTheoreticalDec.isFinite() || totalTheoreticalDec.lt(0))) {
+    throw new Error(`INVALID_THEORETICAL_RECIPE_QTY: theoreticalRecipeQty must be >= 0 (got ${options.theoreticalRecipeQty})`);
+  }
 
   const lotRes = await client.query<{
     lot_id: string;
@@ -235,14 +274,18 @@ export async function depleteFefoBySkuAtomicTx(
        FROM public.wms_depot_physical_lot
       WHERE tenant_id = $1::uuid
         AND sku_id = $2::uuid
+        AND expiry_date_skt >= $3::date
+        AND depot_id = $4::uuid
         AND qty_on_hand_stock_uom > 0
       ORDER BY expiry_date_skt ASC, received_date ASC, lot_id ASC
       FOR UPDATE SKIP LOCKED`,
-    [tenantId, skuId],
+    [tenantId, skuId, businessDate, depotId],
   );
 
-  // Integer scaled to 10_000 (4 decimal places matching numeric(18,4))
-  let remainingUnits = Math.round(requestedNum * 10000);
+  // Exact Decimal arithmetic (4 decimal places matching numeric(18,4) — zero float scaling)
+  let remainingDec = requestedDec;
+  let allocatedActualDec = new Decimal(0);
+  let allocatedTheoreticalDec = new Decimal(0);
   const depletedLots: Array<{
     lotId: string;
     skuId: string;
@@ -255,26 +298,44 @@ export async function depleteFefoBySkuAtomicTx(
   }> = [];
 
   for (const lot of lotRes.rows) {
-    if (remainingUnits <= 0) break;
-    const lotOnHandUnits = Math.round(Number(lot.qty_on_hand_stock_uom) * 10000);
-    if (lotOnHandUnits <= 0) continue;
+    if (remainingDec.lte(0)) break;
+    const lotOnHandDec = toDecimal(lot.qty_on_hand_stock_uom).toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
+    if (lotOnHandDec.lte(0)) continue;
 
-    const takeUnits = Math.min(remainingUnits, lotOnHandUnits);
-    const takeStr = (takeUnits / 10000).toFixed(4);
+    const takeDec = Decimal.min(remainingDec, lotOnHandDec);
+    const takeStr = takeDec.toFixed(4);
     const updatedRes = await client.query<{ qty_on_hand_stock_uom: string }>(
       `UPDATE public.wms_depot_physical_lot
           SET qty_on_hand_stock_uom = qty_on_hand_stock_uom - $3::numeric(18,4)
         WHERE tenant_id = $1::uuid
           AND lot_id = $2::uuid
           AND sku_id = $4::uuid
+          AND depot_id = $5::uuid
+          AND expiry_date_skt >= $6::date
           AND qty_on_hand_stock_uom >= $3::numeric(18,4)
         RETURNING qty_on_hand_stock_uom::text`,
-      [tenantId, lot.lot_id, takeStr, skuId],
+      [tenantId, lot.lot_id, takeStr, skuId, depotId, businessDate],
     );
     if (!updatedRes.rows[0]) continue;
 
+    const isCompletingRequest = remainingDec.equals(takeDec);
+    const actualForLotDec =
+      totalActualDec !== null
+        ? isCompletingRequest
+          ? Decimal.max(new Decimal(0), totalActualDec.minus(allocatedActualDec))
+          : totalActualDec.times(takeDec).dividedBy(requestedDec).toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+        : takeDec;
+    const theoreticalForLotDec =
+      totalTheoreticalDec !== null
+        ? isCompletingRequest
+          ? Decimal.max(new Decimal(0), totalTheoreticalDec.minus(allocatedTheoreticalDec))
+          : totalTheoreticalDec.times(takeDec).dividedBy(requestedDec).toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+        : takeDec;
+    allocatedActualDec = allocatedActualDec.plus(actualForLotDec);
+    allocatedTheoreticalDec = allocatedTheoreticalDec.plus(theoreticalForLotDec);
+
     const movementId = crypto.randomUUID();
-    const negQtyStr = (-takeUnits / 10000).toFixed(4);
+    const negQtyStr = takeDec.negated().toFixed(4);
     const effectiveVkn = lot.seller_vkn_id ?? options?.sellerVknId ?? null;
     await client.query(
       `INSERT INTO public.wms_stock_movement_ledger (
@@ -282,7 +343,7 @@ export async function depleteFefoBySkuAtomicTx(
          qty_delta_stock_uom, weighted_avg_unit_cost, actual_consumption_qty, theoretical_recipe_qty, business_date
        ) VALUES (
          $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6,
-         $7::numeric(18,4), $8::numeric(18,4), $9::numeric(18,4), $9::numeric(18,4), $10::date
+         $7::numeric(18,4), $8::numeric(18,4), $9::numeric(18,4), $10::numeric(18,4), $11::date
        )`,
       [
         movementId,
@@ -293,7 +354,8 @@ export async function depleteFefoBySkuAtomicTx(
         movementType,
         negQtyStr,
         lot.lot_purchase_unit_cost,
-        takeStr,
+        actualForLotDec.toFixed(4),
+        theoreticalForLotDec.toFixed(4),
         businessDate,
       ],
     );
@@ -304,27 +366,27 @@ export async function depleteFefoBySkuAtomicTx(
       depotId: lot.depot_id,
       expiryDateSkt: lot.expiry_date_skt,
       depletedQty: takeStr,
-      remainingQty: Number(updatedRes.rows[0].qty_on_hand_stock_uom).toFixed(4),
+      remainingQty: toDecimal(updatedRes.rows[0].qty_on_hand_stock_uom).toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
       unitCostTry: lot.lot_purchase_unit_cost,
       movementId,
     });
-    remainingUnits -= takeUnits;
+    remainingDec = remainingDec.minus(takeDec);
   }
 
-  if (options?.requireFullStock && remainingUnits > 0) {
+  if (options?.requireFullStock && remainingDec.gt(0)) {
     const err = new Error(
-      `INSUFFICIENT_FEFO_LOT_STOCK: SKU ${skuId} short by ${(remainingUnits / 10000).toFixed(4)}`,
+      `INSUFFICIENT_FEFO_LOT_STOCK: SKU ${skuId} in depot ${depotId} short by ${remainingDec.toFixed(4)}`,
     ) as Error & { code: string };
     err.code = 'INSUFFICIENT_FEFO_LOT_STOCK';
     throw err;
   }
 
-  const totalDepletedUnits = Math.round(requestedNum * 10000) - remainingUnits;
+  const totalDepletedDec = requestedDec.minus(remainingDec);
   return {
     skuId,
-    requestedQty: (Math.round(requestedNum * 10000) / 10000).toFixed(4),
-    totalDepletedQty: (totalDepletedUnits / 10000).toFixed(4),
-    shortfallQty: (remainingUnits / 10000).toFixed(4),
+    requestedQty: requestedDec.toFixed(4),
+    totalDepletedQty: totalDepletedDec.toFixed(4),
+    shortfallQty: remainingDec.toFixed(4),
     depletedLots,
   };
 }
@@ -411,12 +473,7 @@ export class CanonicalFnbSpaRepository {
     tenantId: string,
     skuId: string,
     quantityToDeplete: string,
-    options?: {
-      readonly movementType?: string;
-      readonly businessDate?: string;
-      readonly sellerVknId?: string | null;
-      readonly requireFullStock?: boolean;
-    },
+    options: DepleteFefoBySkuOptions,
   ): Promise<FefoSkuDepletionResult> {
     return this.driver.withTenantTransaction(tenantId, async (client) =>
       depleteFefoBySkuAtomicTx(client, tenantId, skuId, quantityToDeplete, options),
@@ -680,7 +737,13 @@ export class CanonicalFnbSpaRepository {
       const requiresThermalRefill = Boolean(
         input.requiresThermalRefill ?? serviceRow?.requires_thermal_refill ?? cabin.is_private_family_bath,
       );
-      const bufferMinutes = requiresThermalRefill ? 25 : 0;
+      const configuredTurnaroundMins =
+        serviceRow?.turnaround_buffer_mins !== null && serviceRow?.turnaround_buffer_mins !== undefined
+          ? Math.max(0, Number(serviceRow.turnaround_buffer_mins))
+          : 0;
+      const bufferMinutes = requiresThermalRefill
+        ? Math.max(25, configuredTurnaroundMins)
+        : configuredTurnaroundMins;
       const endTs = new Date(startTs.getTime() + durationMinutes * 60_000);
       const effectiveBlockEndTs = new Date(endTs.getTime() + bufferMinutes * 60_000);
       const appointmentDate = formatDateInPropertyTimezone(startTs, propertyTimeZone);
@@ -874,13 +937,13 @@ export class CanonicalFnbSpaRepository {
       const insertRes = await client.query<SpaAppointmentBookingRow>(
         `INSERT INTO public.spa_appointment_booking (
            spa_booking_id, tenant_id, therapist_user_id, guest_profile_id, service_id, cabin_id,
-           appointment_start_ts, appointment_end_ts, assigned_therapist_ids, mobile_equipment_ids,
+           appointment_start_ts, appointment_end_ts, effective_block_end_ts, assigned_therapist_ids, mobile_equipment_ids,
            treatment_range, turnaround_clean_range, requires_thermal_refill, refill_window_range,
            fatigue_points_score, health_intake_signed, booking_status, service_duration_minutes,
            appointment_date, reservation_id, requires_medical_clearance
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid,
-           $7::timestamptz, $8::timestamptz, $9::uuid[], $10::uuid[],
+           $7::timestamptz, $8::timestamptz, $21::timestamptz, $9::uuid[], $10::uuid[],
            $11, $12, $13, $14,
            $15::numeric(4,2), $16, 'BOOKED', $17,
            $18::date, $19::uuid, $20
@@ -915,6 +978,7 @@ export class CanonicalFnbSpaRepository {
           appointmentDate,
           resolvedReservationId,
           requiresMedicalClearance,
+          effectiveBlockEndTs.toISOString(),
         ],
       );
       let bookingRow = insertRes.rows[0];

@@ -292,8 +292,9 @@ describe('Sprint 06 — Live PostgreSQL 17.11 HK Supervisor Gate, Minibar FEFO, 
         },
       });
 
-      // Deplete 3.0000 units of MB-COLA via FEFO (strictly filtered by sku_id = skuColaId)
+      // Deplete 3.0000 units of MB-COLA via FEFO (strictly filtered by sku_id = skuColaId and depot_id = depotId)
       const depletion = await depleteFefoBySkuAtomicTx(client, tenantId, skuColaId, '3.0000', {
+        depotId,
         movementType: 'MINIBAR_ISSUE',
         businessDate,
         sellerVknId: vknId,

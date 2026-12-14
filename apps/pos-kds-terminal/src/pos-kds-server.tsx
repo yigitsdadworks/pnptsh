@@ -4936,8 +4936,18 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 ],
               );
 
-              // Step 5.3: Real PG BOM recipe resolution & FEFO lot depletion strictly filtered by WHERE tenant_id = $1 AND sku_id = $2
+              // Step 5.3: Real PG BOM recipe resolution & FEFO lot depletion strictly filtered by tenant, sku, non-expired, and outlet depot
+              const posOutletDepotRes = await client.query<{ depot_id: string }>(
+                `SELECT depot_id::text
+                   FROM public.wms_depot_location
+                  WHERE tenant_id = $1::uuid
+                  ORDER BY CASE WHEN profit_center_id = $2::uuid THEN 0 ELSE 1 END, depot_code ASC
+                  LIMIT 1`,
+                [tenantCtx.tenantUuid, pc.profitCenterUuid],
+              );
+              const posOutletDepotId = posOutletDepotRes.rows[0]?.depot_id ?? null;
               for (const item of itemsForBom) {
+                if (!posOutletDepotId) break;
                 const bomSpecs = await resolvePosBomRecipeIngredientsTx(client, tenantCtx.tenantUuid, {
                   ...(item.code ? { pluCode: item.code } : {}),
                   itemName: item.name,
@@ -4950,6 +4960,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                     spec.skuId,
                     totalQtyDec.toFixed(4),
                     {
+                      depotId: posOutletDepotId,
                       movementType: 'POS_BOM_DEPLETION',
                       businessDate,
                       sellerVknId: pc.vknUuid,
@@ -6979,10 +6990,21 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
             // Waste tracking / COGS movement if line was prepared and marked waste
             if (wasteTracked) {
-              const bomSpecs = await resolvePosBomRecipeIngredientsTx(client, tenantCtx.tenantUuid, {
-                pluId: pgLine.plu_id,
-                ...(pgLine.plu_code ? { pluCode: pgLine.plu_code } : {}),
-              });
+              const wasteDepotRes = await client.query<{ depot_id: string }>(
+                `SELECT depot_id::text
+                   FROM public.wms_depot_location
+                  WHERE tenant_id = $1::uuid
+                  ORDER BY depot_code ASC
+                  LIMIT 1`,
+                [tenantCtx.tenantUuid],
+              );
+              const wasteDepotId = wasteDepotRes.rows[0]?.depot_id ?? null;
+              const bomSpecs = wasteDepotId
+                ? await resolvePosBomRecipeIngredientsTx(client, tenantCtx.tenantUuid, {
+                    pluId: pgLine.plu_id,
+                    ...(pgLine.plu_code ? { pluCode: pgLine.plu_code } : {}),
+                  })
+                : [];
               for (const spec of bomSpecs) {
                 const wasteQty = toDecimal(spec.qtyPerPortion).times(voidQtyDec);
                 await depleteFefoBySkuAtomicTx(
@@ -6991,9 +7013,12 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   spec.skuId,
                   wasteQty.toFixed(4),
                   {
+                    depotId: wasteDepotId!,
                     movementType: 'VOID_WASTE',
                     businessDate,
                     sellerVknId: voidSellerVknUuid,
+                    actualConsumptionQty: wasteQty.toFixed(4),
+                    theoreticalRecipeQty: '0.0000',
                   },
                 );
               }

@@ -11,6 +11,7 @@
  */
 
 import crypto from 'node:crypto';
+import { ACTIVE_PRE_ARRIVAL_STATUSES } from '@panoptesh/contracts';
 import { Decimal, Money, computeGrossInclusiveTaxBreakdown, toDecimal } from '@panoptesh/kernel';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
@@ -683,7 +684,9 @@ export interface NightAuditPreCheckBlocker {
     | 'OPEN_CASHIER_SHIFTS'
     | 'OPEN_POS_CHECKS'
     | 'UNBATCHED_EFT_POS'
-    | 'UNRESOLVED_HK_DISCREPANCIES';
+    | 'UNRESOLVED_HK_DISCREPANCIES'
+    | 'KBS_DELIVERY_FAILURES'
+    | 'DEPARTED_OPEN_BALANCES';
   readonly count: number;
   readonly message: string;
 }
@@ -697,6 +700,14 @@ export interface NightAuditPreCheckReport {
   readonly openPosChecksCount: number;
   readonly unbatchedEftPosCount: number;
   readonly unresolvedHkDiscrepanciesCount: number;
+  readonly kbsDeliveryFailuresCount: number;
+  readonly departedOpenBalances: readonly {
+    readonly reservation_id: string;
+    readonly pnr_code: string;
+    readonly guest_name: string;
+    readonly unit_number: string | null;
+    readonly open_balance_try: string;
+  }[];
   readonly blockers: readonly NightAuditPreCheckBlocker[];
   readonly canRollover: boolean;
   readonly canRolloverCleanly: boolean;
@@ -847,13 +858,20 @@ async function ensureDefaultVknId(client: DatabaseQueryClient, tenantUuid: strin
 }
 
 async function getTenantBusinessDate(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
-  const res = await client.query<{ bd: string }>(
+  const res = await client.query<{ bd: string | null }>(
     `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
      FROM public.resort_tenant_campus
-     WHERE tenant_id = $1::uuid`,
+     WHERE tenant_id = $1::uuid
+     LIMIT 1`,
     [tenantUuid],
   );
-  return res.rows[0]?.bd ?? new Date().toISOString().slice(0, 10);
+  const bd = res.rows[0]?.bd?.trim();
+  if (!bd) {
+    throw new Error(
+      `MISSING_PROPERTY_BUSINESS_DATE: Property current_business_date is not configured for tenant ${tenantUuid}.`,
+    );
+  }
+  return bd;
 }
 
 async function ensureWindowTx(
@@ -1652,13 +1670,25 @@ export class CoreFolioAndNightAuditRepository {
       );
       const closedDate = nextOpenDateRes.rows[0]?.bd ?? (await getTenantBusinessDate(client, tenantUuid));
 
-      // Enforce Night Audit Pre-Check gate (due-ins, due-outs, unpriced stays, open cashier shifts, open POS checks, unbatched EFT-POS, unresolved HK discrepancies)
-      const [dueIns, dueOuts, missingRates, openShiftsRes, openPosChecksRes, unbatchedPosRes, hkDiscrepRes] = await Promise.all([
+      // Enforce Night Audit Pre-Check gate (due-ins, due-outs, unpriced stays, open cashier shifts, open POS checks, unbatched EFT-POS, unresolved HK discrepancies, KBS delivery failures, departed stays with open balances)
+      const [
+        dueIns,
+        dueOuts,
+        missingRates,
+        openShiftsRes,
+        openPosChecksRes,
+        unbatchedPosRes,
+        hkDiscrepRes,
+        kbsFailuresRes,
+        departedOpenBalRes,
+      ] = await Promise.all([
         client.query<{ reservation_id: string; pnr_code: string }>(
           `SELECT r.reservation_id, r.pnr_code
            FROM public.reservation_master r
-           WHERE r.tenant_id = $1::uuid AND r.reservation_status = 'CONFIRMED' AND r.arrival_date <= $2::date`,
-          [tenantUuid, closedDate],
+           WHERE r.tenant_id = $1::uuid
+             AND r.reservation_status = ANY($3::text[])
+             AND r.arrival_date <= $2::date`,
+          [tenantUuid, closedDate, [...ACTIVE_PRE_ARRIVAL_STATUSES]],
         ),
         client.query<{ reservation_id: string; pnr_code: string }>(
           `SELECT r.reservation_id, r.pnr_code
@@ -1713,12 +1743,45 @@ export class CoreFolioAndNightAuditRepository {
              AND discrepancy_resolved_at IS NULL`,
           [tenantUuid],
         ),
+        client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt
+           FROM public.integration_transactional_outbox
+           WHERE tenant_id = $1::uuid
+             AND UPPER(target_system) LIKE 'KBS%'
+             AND delivery_status IN ('DEAD_LETTER', 'UNCERTAIN_DELIVERY')`,
+          [tenantUuid],
+        ),
+        client.query<{ reservation_id: string; pnr_code: string; open_balance_try: string }>(
+          `SELECT r.reservation_id::text,
+                  r.pnr_code,
+                  COALESCE(SUM(
+                    CASE WHEN le.logo_gl_account_code LIKE '120.01.%'
+                         THEN COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0)
+                         ELSE 0 END
+                  ), 0)::numeric(18,2)::text AS open_balance_try
+           FROM public.reservation_master r
+           INNER JOIN public.folio_window fw
+             ON fw.reservation_id = r.reservation_id AND fw.tenant_id = r.tenant_id
+           INNER JOIN public.folio_ledger_entry le
+             ON le.folio_window_id = fw.folio_window_id AND le.tenant_id = r.tenant_id
+           WHERE r.tenant_id = $1::uuid
+             AND r.reservation_status = 'CHECKED_OUT'
+           GROUP BY r.reservation_id, r.pnr_code
+           HAVING ABS(COALESCE(SUM(
+                    CASE WHEN le.logo_gl_account_code LIKE '120.01.%'
+                         THEN COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0)
+                         ELSE 0 END
+                  ), 0)) >= 0.01
+           LIMIT 50`,
+          [tenantUuid],
+        ),
       ]);
 
       const openCashierShiftsCount = openShiftsRes.rows[0]?.cnt ?? 0;
       const openPosChecksCount = openPosChecksRes.rows[0]?.cnt ?? 0;
       const unbatchedEftPosCount = unbatchedPosRes.rows[0]?.cnt ?? 0;
       const unresolvedHkDiscrepanciesCount = hkDiscrepRes.rows[0]?.cnt ?? 0;
+      const kbsDeliveryFailuresCount = kbsFailuresRes.rows[0]?.cnt ?? 0;
 
       const reasons: string[] = [];
       if (dueIns.rows.length > 0) {
@@ -1741,6 +1804,16 @@ export class CoreFolioAndNightAuditRepository {
       }
       if (unresolvedHkDiscrepanciesCount > 0) {
         reasons.push(`unresolvedHkDiscrepanciesCount=${unresolvedHkDiscrepanciesCount}`);
+      }
+      if (kbsDeliveryFailuresCount > 0) {
+        reasons.push(`kbsDeliveryFailuresCount=${kbsDeliveryFailuresCount}`);
+      }
+      if (departedOpenBalRes.rows.length > 0) {
+        reasons.push(
+          `departedOpenBalances=${departedOpenBalRes.rows.length} (${departedOpenBalRes.rows
+            .map((r) => `${r.pnr_code}:${r.open_balance_try}`)
+            .join(', ')})`,
+        );
       }
 
       const canRolloverCleanly = reasons.length === 0;
@@ -2460,10 +2533,18 @@ export class CoreFolioAndNightAuditRepository {
         totalPostedMoney = totalPostedMoney.add(breakdown.grossMoney);
       }
 
-      if (unpricedStays.length > 0 && !options?.forceRollover) {
-        throw new Error(
-          `NIGHT_AUDIT_UNPRICED_STAYS (${closedDate}): Missing rate-grid rows for ${unpricedStays.map((s) => s.pnrCode).join(', ')}`,
-        );
+      if (unpricedStays.length > 0) {
+        if (!options?.forceRollover) {
+          throw new Error(
+            `NIGHT_AUDIT_UNPRICED_STAYS (${closedDate}): Missing rate-grid rows for ${unpricedStays.map((s) => s.pnrCode).join(', ')}`,
+          );
+        }
+        if (!(options?.overrideReason?.trim())) {
+          throw new NightAuditAuthorizationError(
+            'NIGHT_AUDIT_OVERRIDE_REASON_REQUIRED',
+            `NIGHT_AUDIT_OVERRIDE_REASON_REQUIRED: Skipping unpriced stays (${unpricedStays.map((s) => s.pnrCode).join(', ')}) with forceRollover requires a non-empty overrideReason.`,
+          );
+        }
       }
 
       // Compute real Guest Ledger (120.01.%), City Ledger (120.02.%), and Deposit Ledger (340.%) balances
@@ -2489,38 +2570,19 @@ export class CoreFolioAndNightAuditRepository {
       // verifies NEW.business_date_closed = resort_tenant_campus.current_business_date.
       const nextBusinessDate = addIsoDaysLocal(closedDate, 1);
 
-      // Auto-dirty all OCCUPIED / OCCUPIED_STAYOVER physical units and create idempotent morning STAYOVER_REFRESH HK tasks
+      // Wave-15 Sprint 05 (N-P1-1): Consolidated single idempotent STAYOVER_CLEAN pass
+      // Auto-dirty all OCCUPIED / OCCUPIED_STAYOVER and CHECKED_IN stayover rooms, and create
+      // exactly ONE idempotent STAYOVER_CLEAN HK task per stayover room (eliminating duplicate STAYOVER_REFRESH).
       const defaultVknId = await ensureDefaultVknId(client, tenantUuid);
       const dirtiedUnitsRes = await client.query<{ unit_id: string }>(
         `UPDATE public.physical_unit
          SET hk_condition_status = 'DIRTY'
          WHERE tenant_id = $1::uuid
            AND fo_occupancy_status IN ('OCCUPIED', 'OCCUPIED_STAYOVER')
-         RETURNING unit_id`,
+         RETURNING unit_id::text AS unit_id`,
         [tenantUuid],
       );
-      let stayoverTasksCreatedCount = 0;
-      for (let i = 0; i < dirtiedUnitsRes.rows.length; i += 1) {
-        const u = dirtiedUnitsRes.rows[i]!;
-        const insTask = await client.query<{ hk_task_id: string }>(
-          `INSERT INTO public.hk_room_cleaning_task (
-             hk_task_id, tenant_id, seller_vkn_id, unit_id, business_date,
-             task_type, effort_credits, queue_position_order, task_status, task_kind
-           ) VALUES (
-             $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date,
-             'STAYOVER_REFRESH', 1.00, $6, 'QUEUED', 'STAYOVER_REFRESH'
-           )
-           ON CONFLICT (tenant_id, unit_id, business_date, task_type)
-           WHERE task_type = 'STAYOVER_REFRESH'
-           DO NOTHING
-           RETURNING hk_task_id`,
-          [crypto.randomUUID(), tenantUuid, defaultVknId, u.unit_id, nextBusinessDate, i + 1],
-        );
-        if (insTask.rows.length > 0) stayoverTasksCreatedCount += 1;
-      }
 
-      // P1-08: Reset all CHECKED_IN stayover rooms (departure_date > nextBusinessDate)
-      // from CLEAN / INSPECTED to DIRTY and create idempotent STAYOVER_CLEAN HK tasks.
       const stayoverUnitsRes = await client.query<{ unit_id: string }>(
         `SELECT DISTINCT rm.assigned_unit_id::text AS unit_id
          FROM public.reservation_master rm
@@ -2570,6 +2632,7 @@ export class CoreFolioAndNightAuditRepository {
           }
         }
       }
+      const stayoverTasksCreatedCount = stayoverCleanTasksCreatedCount;
 
       // Aggregate real balanced GL voucher lines from folio_ledger_entry PER seller_vkn_id (O-P0-2, N-P0-1)
       const glLinesRes = await client.query<{
@@ -2853,11 +2916,11 @@ export class CoreFolioAndNightAuditRepository {
                 r.agreed_nightly_breakdown_jsonb
          FROM public.reservation_master r
          WHERE r.tenant_id = $1::uuid
-           AND r.reservation_status IN ('CONFIRMED', 'GUARANTEED')
+           AND r.reservation_status = ANY($3::text[])
            AND r.arrival_date <= $2::date
          ORDER BY r.arrival_date ASC, r.created_at ASC
          FOR UPDATE OF r`,
-        [tenantUuid, businessDate],
+        [tenantUuid, businessDate, [...ACTIVE_PRE_ARRIVAL_STATUSES]],
       );
 
       let totalPenaltyMoney = Money.zero('TRY');
@@ -3946,15 +4009,27 @@ export class CoreFolioAndNightAuditRepository {
     const tenantUuid = normalizeTenantUuid(tenantId);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const currentBusinessDate = await getTenantBusinessDate(client, tenantUuid);
-      const [dueIns, dueOuts, missingRates, openShiftsRes, openPosChecksRes, unbatchedPosRes, hkDiscrepRes] = await Promise.all([
+      const [
+        dueIns,
+        dueOuts,
+        missingRates,
+        openShiftsRes,
+        openPosChecksRes,
+        unbatchedPosRes,
+        hkDiscrepRes,
+        kbsFailuresRes,
+        departedOpenBalRes,
+      ] = await Promise.all([
         client.query<{ reservation_id: string; pnr_code: string; guest_name: string; unit_number: string | null }>(
           `SELECT r.reservation_id, r.pnr_code, (p.first_name || ' ' || p.last_name) AS guest_name, u.unit_number
            FROM public.reservation_master r
            INNER JOIN public.golden_profile p ON p.profile_id = r.primary_profile_id
            LEFT JOIN public.physical_unit u ON u.unit_id = r.assigned_unit_id
-           WHERE r.tenant_id = $1::uuid AND r.reservation_status = 'CONFIRMED' AND r.arrival_date <= $2::date
+           WHERE r.tenant_id = $1::uuid
+             AND r.reservation_status = ANY($3::text[])
+             AND r.arrival_date <= $2::date
            LIMIT 50`,
-          [tenantUuid, currentBusinessDate],
+          [tenantUuid, currentBusinessDate, [...ACTIVE_PRE_ARRIVAL_STATUSES]],
         ),
         client.query<{ reservation_id: string; pnr_code: string; guest_name: string; unit_number: string | null }>(
           `SELECT r.reservation_id, r.pnr_code, (p.first_name || ' ' || p.last_name) AS guest_name, u.unit_number
@@ -4015,12 +4090,56 @@ export class CoreFolioAndNightAuditRepository {
              AND discrepancy_resolved_at IS NULL`,
           [tenantUuid],
         ),
+        client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt
+           FROM public.integration_transactional_outbox
+           WHERE tenant_id = $1::uuid
+             AND UPPER(target_system) LIKE 'KBS%'
+             AND delivery_status IN ('DEAD_LETTER', 'UNCERTAIN_DELIVERY')`,
+          [tenantUuid],
+        ),
+        client.query<{
+          reservation_id: string;
+          pnr_code: string;
+          guest_name: string;
+          unit_number: string | null;
+          open_balance_try: string;
+        }>(
+          `SELECT r.reservation_id::text,
+                  r.pnr_code,
+                  (p.first_name || ' ' || p.last_name) AS guest_name,
+                  u.unit_number,
+                  COALESCE(SUM(
+                    CASE WHEN le.logo_gl_account_code LIKE '120.01.%'
+                         THEN COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0)
+                         ELSE 0 END
+                  ), 0)::numeric(18,2)::text AS open_balance_try
+           FROM public.reservation_master r
+           INNER JOIN public.golden_profile p ON p.profile_id = r.primary_profile_id
+           LEFT JOIN public.physical_unit u ON u.unit_id = r.assigned_unit_id
+           INNER JOIN public.folio_window fw
+             ON fw.reservation_id = r.reservation_id AND fw.tenant_id = r.tenant_id
+           INNER JOIN public.folio_ledger_entry le
+             ON le.folio_window_id = fw.folio_window_id AND le.tenant_id = r.tenant_id
+           WHERE r.tenant_id = $1::uuid
+             AND r.reservation_status = 'CHECKED_OUT'
+           GROUP BY r.reservation_id, r.pnr_code, p.first_name, p.last_name, u.unit_number
+           HAVING ABS(COALESCE(SUM(
+                    CASE WHEN le.logo_gl_account_code LIKE '120.01.%'
+                         THEN COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0)
+                         ELSE 0 END
+                  ), 0)) >= 0.01
+           LIMIT 50`,
+          [tenantUuid],
+        ),
       ]);
 
       const openCashierShiftsCount = openShiftsRes.rows[0]?.cnt ?? 0;
       const openPosChecksCount = openPosChecksRes.rows[0]?.cnt ?? 0;
       const unbatchedEftPosCount = unbatchedPosRes.rows[0]?.cnt ?? 0;
       const unresolvedHkDiscrepanciesCount = hkDiscrepRes.rows[0]?.cnt ?? 0;
+      const kbsDeliveryFailuresCount = kbsFailuresRes.rows[0]?.cnt ?? 0;
+      const departedOpenBalances = departedOpenBalRes.rows;
 
       const blockers: NightAuditPreCheckBlocker[] = [];
       if (dueIns.rows.length > 0) {
@@ -4072,6 +4191,20 @@ export class CoreFolioAndNightAuditRepository {
           message: `${unresolvedHkDiscrepanciesCount} unresolved Housekeeping room discrepancy(ies) (SLEEP_OUT/SKIP/DND) must be cleared.`,
         });
       }
+      if (kbsDeliveryFailuresCount > 0) {
+        blockers.push({
+          code: 'KBS_DELIVERY_FAILURES',
+          count: kbsDeliveryFailuresCount,
+          message: `${kbsDeliveryFailuresCount} statutory KBS police/jandarma notification(s) are in DEAD_LETTER or UNCERTAIN_DELIVERY status.`,
+        });
+      }
+      if (departedOpenBalances.length > 0) {
+        blockers.push({
+          code: 'DEPARTED_OPEN_BALANCES',
+          count: departedOpenBalances.length,
+          message: `${departedOpenBalances.length} departed (CHECKED_OUT) reservation(s) still carry an open guest ledger balance.`,
+        });
+      }
 
       const canRollover = blockers.length === 0;
       return {
@@ -4083,6 +4216,8 @@ export class CoreFolioAndNightAuditRepository {
         openPosChecksCount,
         unbatchedEftPosCount,
         unresolvedHkDiscrepanciesCount,
+        kbsDeliveryFailuresCount,
+        departedOpenBalances,
         blockers,
         canRollover,
         canRolloverCleanly: canRollover,

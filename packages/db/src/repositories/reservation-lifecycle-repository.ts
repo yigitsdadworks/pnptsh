@@ -11,6 +11,8 @@
 
 import crypto from 'node:crypto';
 import {
+  ACTIVE_PRE_ARRIVAL_STATUSES,
+  INVENTORY_HOLDING_STATUSES,
   KbsIncompleteIdentityError,
   KbsNotificationPayloadSchema,
   normalizeIsoCountryToIso3,
@@ -58,16 +60,30 @@ export class ReservationConflictError extends Error {
 }
 
 export const ALLOWED_RESERVATION_STATUS_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
-  OPTION: ['CONFIRMED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
-  RESERVED: ['CONFIRMED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
-  GUARANTEED: ['CONFIRMED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
-  ASSIGNED: ['CONFIRMED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
-  CONFIRMED: ['CONFIRMED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
+  INQUIRY: ['TENTATIVE_OPTION', 'CONFIRMED', 'CANCELLED', 'NO_SHOW'],
+  TENTATIVE_OPTION: ['CONFIRMED', 'QUEUE_ROOM_HELD', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
+  OPTION: ['CONFIRMED', 'QUEUE_ROOM_HELD', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
+  RESERVED: ['CONFIRMED', 'QUEUE_ROOM_HELD', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
+  GUARANTEED: ['CONFIRMED', 'QUEUE_ROOM_HELD', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
+  ASSIGNED: ['CONFIRMED', 'QUEUE_ROOM_HELD', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
+  CONFIRMED: ['CONFIRMED', 'QUEUE_ROOM_HELD', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
+  QUEUE_ROOM_HELD: ['CONFIRMED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
   CHECKED_IN: ['CHECKED_OUT', 'CANCELLED'],
-  CHECKED_OUT: [],
+  CHECKED_OUT: ['CHECKED_IN'],
   CANCELLED: ['CONFIRMED'],
   NO_SHOW: ['CONFIRMED', 'CANCELLED'],
 };
+
+const REINSTATE_CHECKOUT_SUPERVISOR_ROLES = new Set<string>([
+  'D01_GENERAL_MANAGER',
+  'D05_FRONT_OFFICE_MANAGER',
+  'D05_ASSISTANT_FOM_DUTY_MANAGER',
+  'D05_NIGHT_MANAGER',
+  'D16_FINANCIAL_CONTROLLER',
+  'D16_CFO',
+  'D16_CHIEF_FINANCIAL_OFFICER',
+  'D01_SYSTEM_ADMIN',
+]);
 
 export function assertValidReservationStatusTransition(
   currentStatus: string,
@@ -224,6 +240,8 @@ export interface TransitionReservationStatusOptions {
   readonly earlyDeparturePenaltyTry?: number | undefined;
   readonly applyEarlyDeparturePolicy?: boolean | undefined;
   readonly waiveEarlyDeparturePenalty?: boolean | undefined;
+  readonly reinstateCheckOut?: boolean | undefined;
+  readonly reinstateReason?: string | undefined;
 }
 
 export interface MoveRoomAtomicOptions {
@@ -363,14 +381,20 @@ async function ensureTenantCampus(
 }
 
 async function getTenantBusinessDateTx(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
-  const res = await client.query<{ bdate: string }>(
-    `SELECT TO_CHAR(COALESCE(current_business_date, CURRENT_DATE), 'YYYY-MM-DD') AS bdate
+  const res = await client.query<{ bdate: string | null }>(
+    `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bdate
      FROM public.resort_tenant_campus
      WHERE tenant_id = $1::uuid
      LIMIT 1`,
     [tenantUuid],
   );
-  return res.rows[0]?.bdate ?? new Date().toISOString().slice(0, 10);
+  const bd = res.rows[0]?.bdate?.trim();
+  if (!bd) {
+    throw new Error(
+      `MISSING_PROPERTY_BUSINESS_DATE: Property current_business_date is not configured for tenant ${tenantUuid}.`,
+    );
+  }
+  return bd;
 }
 
 async function ensureDefaultVknIdTx(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
@@ -1265,11 +1289,11 @@ export class ReservationLifecycleRepository {
         `SELECT pnr_code FROM public.reservation_master
          WHERE tenant_id = $1::uuid
            AND assigned_unit_id = $2::uuid
-           AND reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
+           AND reservation_status = ANY($5::text[])
            AND departure_date > $3::date
            AND arrival_date < $4::date
          LIMIT 1`,
-        [tenantUuid, resolvedUnitId, input.arrivalDate, input.departureDate],
+        [tenantUuid, resolvedUnitId, input.arrivalDate, input.departureDate, [...INVENTORY_HOLDING_STATUSES]],
       );
       if (overlap.rows[0]) {
         throw new ReservationConflictError(
@@ -1346,7 +1370,7 @@ export class ReservationLifecycleRepository {
               LEFT JOIN public.physical_unit pu ON pu.unit_id = r.assigned_unit_id AND pu.tenant_id = r.tenant_id
               WHERE r.tenant_id = $1::uuid
                 AND COALESCE(r.booked_category_id, pu.category_id) = $2::uuid
-                AND r.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
+                AND r.reservation_status = ANY($7::text[])
                 AND r.arrival_date <= d.stay_date
                 AND r.departure_date > d.stay_date)
              +
@@ -1359,7 +1383,7 @@ export class ReservationLifecycleRepository {
                          SELECT COUNT(*)::int FROM public.reservation_master rg
                          WHERE rg.tenant_id = $1::uuid
                            AND rg.group_id = g.group_id
-                           AND rg.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
+                           AND rg.reservation_status = ANY($7::text[])
                            AND rg.arrival_date <= d.stay_date
                            AND rg.departure_date > d.stay_date
                        ) - 1
@@ -1369,7 +1393,7 @@ export class ReservationLifecycleRepository {
                        SELECT COUNT(*)::int FROM public.reservation_master rg
                        WHERE rg.tenant_id = $1::uuid
                          AND rg.group_id = g.group_id
-                         AND rg.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
+                         AND rg.reservation_status = ANY($7::text[])
                          AND rg.arrival_date <= d.stay_date
                          AND rg.departure_date > d.stay_date
                      )
@@ -1397,7 +1421,7 @@ export class ReservationLifecycleRepository {
                         WHERE rb.tenant_id = $1::uuid
                           AND rb.agency_cari_id = c.cari_id
                           AND rb.booked_category_id = b.category_id
-                          AND rb.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
+                          AND rb.reservation_status = ANY($7::text[])
                           AND rb.arrival_date <= d.stay_date
                           AND rb.departure_date > d.stay_date)
                      )
@@ -1424,6 +1448,7 @@ export class ReservationLifecycleRepository {
           input.departureDate,
           input.groupId ?? null,
           input.agencyCariId ?? null,
+          [...INVENTORY_HOLDING_STATUSES],
         ],
       );
 
@@ -1719,11 +1744,11 @@ export class ReservationLifecycleRepository {
            WHERE tenant_id = $1::uuid
              AND assigned_unit_id = $2::uuid
              AND reservation_id <> $3::uuid
-             AND reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
+             AND reservation_status = ANY($6::text[])
              AND departure_date > $4::date
              AND arrival_date < $5::date
            LIMIT 1`,
-          [tenantUuid, nextUnit, reservationId, nextArr, nextDep],
+          [tenantUuid, nextUnit, reservationId, nextArr, nextDep, [...INVENTORY_HOLDING_STATUSES]],
         );
         if (overlap.rows[0]) {
           throw new Error(`UNIT_OVERLAP_CONFLICT: Overlaps with ${overlap.rows[0].pnr_code}`);
@@ -1959,11 +1984,11 @@ export class ReservationLifecycleRepository {
          WHERE tenant_id = $1::uuid
            AND assigned_unit_id = $2::uuid
            AND reservation_id <> $3::uuid
-           AND reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
+           AND reservation_status = ANY($6::text[])
            AND departure_date > $4::date
            AND arrival_date < $5::date
          LIMIT 1`,
-        [tenantUuid, resolvedTargetUnitId, reservationId, nextArrivalDate, nextDepartureDate],
+        [tenantUuid, resolvedTargetUnitId, reservationId, nextArrivalDate, nextDepartureDate, [...INVENTORY_HOLDING_STATUSES]],
       );
       if (overlapCheck.rows[0]) {
         throw new Error(`UNIT_OVERLAP_CONFLICT: Overlaps with ${overlapCheck.rows[0].pnr_code}`);
@@ -2480,6 +2505,8 @@ export class ReservationLifecycleRepository {
       // P0-18: Enforce explicit finite-state transition matrix
       assertValidReservationStatusTransition(cur.reservation_status, nextStatus);
       const wasInHouse = cur.reservation_status === 'CHECKED_IN';
+      const isReinstateCheckOut = cur.reservation_status === 'CHECKED_OUT' && nextStatus === 'CHECKED_IN';
+      const isUndoCheckIn = cur.reservation_status === 'CHECKED_IN' && nextStatus === 'CANCELLED';
       const isDepartingInHouse = wasInHouse && (nextStatus === 'CHECKED_OUT' || nextStatus === 'CANCELLED');
 
       const curDecryptedId = await decryptProfileIdentityFieldTx(this.driver, client, {
@@ -2491,6 +2518,96 @@ export class ReservationLifecycleRepository {
 
       const businessDate = await getTenantBusinessDateTx(client, tenantUuid);
       const sellerVknId = await ensureDefaultVknIdTx(client, tenantUuid);
+
+      // Wave-15 Sprint 05 (N-P1-9): Restrict CHECKED_IN -> CANCELLED to zero-posted-nights Undo Check-In
+      if (isUndoCheckIn) {
+        const postedNightsRes = await client.query<{ posted_nights: number }>(
+          `SELECT COUNT(*)::int AS posted_nights
+             FROM public.folio_ledger_entry le
+             INNER JOIN public.folio_window fw
+               ON fw.folio_window_id = le.folio_window_id
+              AND fw.tenant_id = le.tenant_id
+            WHERE le.tenant_id = $1::uuid
+              AND fw.reservation_id = $2::uuid
+              AND le.trx_code = 'ROOM_NIGHT_AUDIT'
+              AND TRIM(le.entry_direction) = 'D'
+              AND le.reverses_entry_id IS NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM public.folio_ledger_entry rev
+                 WHERE rev.tenant_id = le.tenant_id
+                   AND rev.reverses_entry_id = le.entry_id
+              )`,
+          [tenantUuid, reservationId],
+        );
+        const postedNights = Number(postedNightsRes.rows[0]?.posted_nights ?? 0);
+        if (postedNights > 0) {
+          throw new ReservationConflictError(
+            'INVALID_RESERVATION_STATUS_TRANSITION',
+            `UNDO_CHECKIN_FORBIDDEN_NIGHTS_POSTED: Cannot cancel CHECKED_IN reservation ${cur.pnr_code} after ${postedNights} room night(s) have been posted. Perform CHECKED_OUT instead.`,
+          );
+        }
+      }
+
+      // Wave-15 Sprint 05 (N-P1-9): Supervisor-gated same-day CHECKED_OUT -> CHECKED_IN (Reinstate Check-Out)
+      if (isReinstateCheckOut) {
+        if (!opts?.reinstateCheckOut) {
+          throw new ReservationConflictError(
+            'INVALID_RESERVATION_STATUS_TRANSITION',
+            `REINSTATE_CHECKOUT_SUPERVISOR_REQUIRED: Reinstating CHECKED_OUT reservation ${cur.pnr_code} requires reinstateCheckOut=true and supervisor authorization.`,
+          );
+        }
+        const rawActorId = opts.actorUserId?.trim() || null;
+        if (!rawActorId) {
+          throw new ReservationConflictError(
+            'INVALID_RESERVATION_STATUS_TRANSITION',
+            `REINSTATE_CHECKOUT_SUPERVISOR_REQUIRED: Reinstating CHECKED_OUT reservation ${cur.pnr_code} requires an authenticated supervisor actorUserId.`,
+          );
+        }
+        const staffRes = UUID_REGEX.test(rawActorId)
+          ? await client.query<{ user_id: string; role_code: string }>(
+              `SELECT user_id::text, role_code FROM public.iam_staff_user
+                WHERE tenant_id = $1::uuid AND user_id = $2::uuid AND is_active = true
+                LIMIT 1`,
+              [tenantUuid, rawActorId],
+            )
+          : await client.query<{ user_id: string; role_code: string }>(
+              `SELECT user_id::text, role_code FROM public.iam_staff_user
+                WHERE tenant_id = $1::uuid AND LOWER(username) = LOWER($2) AND is_active = true
+                LIMIT 1`,
+              [tenantUuid, rawActorId],
+            );
+        const staffRow = staffRes.rows[0] ?? null;
+        if (!staffRow || !REINSTATE_CHECKOUT_SUPERVISOR_ROLES.has(staffRow.role_code.trim().toUpperCase())) {
+          throw new ReservationConflictError(
+            'INVALID_RESERVATION_STATUS_TRANSITION',
+            `REINSTATE_CHECKOUT_INSUFFICIENT_ROLE: Staff actor '${rawActorId}' is not authorized to reinstate CHECKED_OUT reservation ${cur.pnr_code}.`,
+          );
+        }
+        if (businessDate > cur.departure_date) {
+          throw new ReservationConflictError(
+            'INVALID_RESERVATION_STATUS_TRANSITION',
+            `REINSTATE_CHECKOUT_SAME_DAY_ONLY: Cannot reinstate ${cur.pnr_code} after business date rolled past departure (${cur.departure_date} < ${businessDate}).`,
+          );
+        }
+        if (businessDate < cur.departure_date) {
+          const sameDayHkRes = cur.assigned_unit_id
+            ? await client.query<{ cnt: number }>(
+                `SELECT COUNT(*)::int AS cnt
+                   FROM public.hk_room_cleaning_task
+                  WHERE tenant_id = $1::uuid
+                    AND unit_id = $2::uuid
+                    AND business_date = $3::date`,
+                [tenantUuid, cur.assigned_unit_id, businessDate],
+              )
+            : { rows: [{ cnt: 0 }] };
+          if (Number(sameDayHkRes.rows[0]?.cnt ?? 0) === 0) {
+            throw new ReservationConflictError(
+              'INVALID_RESERVATION_STATUS_TRANSITION',
+              `REINSTATE_CHECKOUT_SAME_DAY_ONLY: Reservation ${cur.pnr_code} did not check out on current business date ${businessDate}.`,
+            );
+          }
+        }
+      }
 
       const campusRes = await client.query<{ campus_code: string }>(
         `SELECT campus_code FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid LIMIT 1`,
@@ -2524,7 +2641,30 @@ export class ReservationLifecycleRepository {
         if (unit.hk_condition_status === 'OUT_OF_ORDER') {
           throw new Error(`UNIT_OUT_OF_ORDER: Unit ${unit.unit_number} is OUT_OF_ORDER and cannot be checked in.`);
         }
-        if (unit.hk_condition_status !== 'INSPECTED' && !opts?.overrideDirtyCheckIn) {
+        if (isReinstateCheckOut) {
+          if (unit.fo_occupancy_status !== 'VACANT') {
+            throw new ReservationConflictError(
+              'UNIT_OVERLAP_CONFLICT',
+              `REINSTATE_CHECKOUT_ROOM_NOT_VACANT: Unit ${unit.unit_number} is ${unit.fo_occupancy_status} and cannot be reinstated.`,
+            );
+          }
+          const activeOtherRes = await client.query<{ pnr_code: string }>(
+            `SELECT pnr_code
+               FROM public.reservation_master
+              WHERE tenant_id = $1::uuid
+                AND assigned_unit_id = $2::uuid
+                AND reservation_id <> $3::uuid
+                AND reservation_status = 'CHECKED_IN'
+              LIMIT 1`,
+            [tenantUuid, cur.assigned_unit_id, reservationId],
+          );
+          if (activeOtherRes.rows[0]) {
+            throw new ReservationConflictError(
+              'UNIT_OVERLAP_CONFLICT',
+              `REINSTATE_CHECKOUT_ROOM_OCCUPIED: Unit ${unit.unit_number} is currently occupied by ${activeOtherRes.rows[0].pnr_code}.`,
+            );
+          }
+        } else if (unit.hk_condition_status !== 'INSPECTED' && !opts?.overrideDirtyCheckIn) {
           throw new Error(
             `ROOM_NOT_INSPECTED_FOR_CHECKIN: Unit ${unit.unit_number} is ${unit.hk_condition_status} (must be INSPECTED or supervisor overrideDirtyCheckIn=true).`,
           );
@@ -3155,6 +3295,21 @@ export class ReservationLifecycleRepository {
              WHERE tenant_id = $1::uuid AND unit_id = $2::uuid`,
             [tenantUuid, cur.assigned_unit_id],
           );
+          if (isReinstateCheckOut) {
+            await recordLifecycleAuditEventTx(client, tenantUuid, {
+              actorUserId: opts?.actorUserId,
+              actionType: 'REINSTATE_CHECKOUT',
+              aggregateId: reservationId,
+              reasonCode: opts?.reinstateReason?.trim() || 'SUPERVISOR_SAME_DAY_REINSTATE_CHECKOUT',
+              diffPayload: {
+                pnrCode: cur.pnr_code,
+                businessDate,
+                assignedUnitId: cur.assigned_unit_id,
+                fromStatus: 'CHECKED_OUT',
+                toStatus: 'CHECKED_IN',
+              },
+            });
+          }
         } else if (isDepartingInHouse) {
           // P0-18: ANY departure from CHECKED_IN/IN_HOUSE (CHECKED_OUT or CANCELLED) MUST mark room VACANT + DIRTY
           await client.query(
@@ -3574,10 +3729,10 @@ export class ReservationLifecycleRepository {
          LEFT JOIN public.cancellation_deposit_policy pol
            ON pol.policy_id = rp.cancel_policy_id AND pol.tenant_id = r.tenant_id
          WHERE r.tenant_id = $1::uuid
-           AND r.reservation_status = 'CONFIRMED'
+           AND r.reservation_status = ANY($3::text[])
            AND r.arrival_date <= $2::date
          FOR UPDATE OF r`,
-        [tenantUuid, businessDate],
+        [tenantUuid, businessDate, [...ACTIVE_PRE_ARRIVAL_STATUSES]],
       );
 
       let totalPenalty = 0;
@@ -4053,12 +4208,7 @@ export class ReservationLifecycleRepository {
   public async listB2bAllotments(tenantId: string): Promise<B2bAllotmentBlockSummaryRow[]> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
-      const bdRes = await client.query<{ bd: string }>(
-        `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
-           FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid LIMIT 1`,
-        [tenantUuid],
-      );
-      const businessDate = bdRes.rows[0]?.bd ?? new Date().toISOString().slice(0, 10);
+      const businessDate = await getTenantBusinessDateTx(client, tenantUuid);
       const res = await client.query<{
         to_contract_id: string;
         contract_code: string;
@@ -4091,7 +4241,7 @@ export class ReservationLifecycleRepository {
                    WHERE rm.tenant_id = b.tenant_id
                      AND rm.agency_cari_id = c.cari_id
                      AND rm.booked_category_id = b.category_id
-                     AND rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
+                     AND rm.reservation_status = ANY($3::text[])
                      AND rm.arrival_date <= b.stay_date
                      AND rm.departure_date > b.stay_date
                 ), 0)::int AS active_reservations_count,
@@ -4107,7 +4257,7 @@ export class ReservationLifecycleRepository {
              ON uc.category_id = b.category_id
           WHERE b.tenant_id = $1::uuid
           ORDER BY b.stay_date ASC, c.contract_code ASC`,
-        [tenantUuid, businessDate],
+        [tenantUuid, businessDate, [...INVENTORY_HOLDING_STATUSES]],
       );
       return res.rows.map((r) => {
         const consumed = Math.max(r.sold_rooms, r.active_reservations_count);
@@ -4131,12 +4281,7 @@ export class ReservationLifecycleRepository {
     const asOfDateOverride = input?.asOfDate?.trim() && /^\d{4}-\d{2}-\d{2}$/.test(input.asOfDate.trim()) ? input.asOfDate.trim() : null;
 
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
-      const bdRes = await client.query<{ bd: string }>(
-        `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
-           FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid LIMIT 1`,
-        [tenantUuid],
-      );
-      const businessDate = asOfDateOverride ?? bdRes.rows[0]?.bd ?? new Date().toISOString().slice(0, 10);
+      const businessDate = asOfDateOverride ?? (await getTenantBusinessDateTx(client, tenantUuid));
 
       const expiredRes = await client.query<{
         to_contract_id: string;
@@ -4159,7 +4304,7 @@ export class ReservationLifecycleRepository {
                    WHERE rm.tenant_id = b.tenant_id
                      AND rm.agency_cari_id = c.cari_id
                      AND rm.booked_category_id = b.category_id
-                     AND rm.reservation_status IN ('CONFIRMED', 'CHECKED_IN', 'OPTION')
+                     AND rm.reservation_status = ANY($4::text[])
                      AND rm.arrival_date <= b.stay_date
                      AND rm.departure_date > b.stay_date
                 ), 0)::int AS active_res_count
@@ -4172,7 +4317,7 @@ export class ReservationLifecycleRepository {
             AND (b.stay_date - $3::date) <= COALESCE(c.release_days_override, b.release_days_before)
             AND b.allocated_rooms > 0
           FOR UPDATE OF b`,
-        [tenantUuid, contractFilter, businessDate],
+        [tenantUuid, contractFilter, businessDate, [...INVENTORY_HOLDING_STATUSES]],
       );
 
       const releasedBlocks: Array<{

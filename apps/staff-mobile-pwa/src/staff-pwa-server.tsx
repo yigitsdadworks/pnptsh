@@ -299,6 +299,51 @@ export async function persistHkTurnoverTx(
       ? room.assignedMaidId.trim()
       : tenantCtx.actorStaffUserUuid;
 
+  // Wave-15 Sprint 05 (N-P1-2): Resolve existing active hk_room_cleaning_task by (tenant_id, unit_id, business_date)
+  // and update it in place rather than inserting an orphan CHECKOUT_TURNOVER row.
+  const existingTaskRes = await client.query<{ hk_task_id: string }>(
+    `SELECT hk_task_id::text
+       FROM public.hk_room_cleaning_task
+      WHERE tenant_id = $1::uuid
+        AND unit_id = $2::uuid
+        AND business_date = $3::date
+        AND COALESCE(task_status, '') NOT IN ('CANCELLED', 'VOIDED')
+      ORDER BY
+        CASE WHEN task_status IN ('QUEUED', 'IN_PROGRESS', 'DIRTY', 'CLEAN_DONE', 'INSPECTED') THEN 0 ELSE 1 END,
+        hk_task_id ASC
+      LIMIT 1
+      FOR UPDATE`,
+    [tenantCtx.tenantUuid, resolvedUnitId, businessDate],
+  );
+  const existingHkTaskId = existingTaskRes.rows[0]?.hk_task_id ?? null;
+
+  if (existingHkTaskId) {
+    await client.query(
+      `UPDATE public.hk_room_cleaning_task
+          SET assigned_attendant_id = COALESCE($3::uuid, assigned_attendant_id),
+              effort_credits = $4::numeric(5,2),
+              task_status = $5,
+              clean_started_at = COALESCE($6::timestamptz, clean_started_at),
+              clean_done_at = COALESCE($7::timestamptz, clean_done_at),
+              inspector_requested_at = COALESCE($8::timestamptz, inspector_requested_at),
+              inspected_at = COALESCE($9::timestamptz, inspected_at)
+        WHERE tenant_id = $1::uuid
+          AND hk_task_id = $2::uuid`,
+      [
+        tenantCtx.tenantUuid,
+        existingHkTaskId,
+        assignedAttendantUuid,
+        effortCredits.toFixed(2),
+        persistedTaskStatus,
+        room.cleanStartedAtIso ?? null,
+        room.cleanDoneAtIso ?? null,
+        isCleanDone ? room.cleanDoneAtIso ?? new Date().toISOString() : null,
+        room.inspectedAtIso ?? null,
+      ],
+    );
+    return existingHkTaskId;
+  }
+
   await client.query(
     `INSERT INTO public.hk_room_cleaning_task (
        hk_task_id, tenant_id, seller_vkn_id, unit_id, business_date, assigned_attendant_id,
@@ -607,18 +652,39 @@ async function persistMinibarPostTx(
   const matchedSkuId = skuLookupRes.rows[0]?.sku_id ?? null;
   let fefoDepletion: FefoSkuDepletionResult | null = null;
   if (matchedSkuId) {
-    fefoDepletion = await depleteFefoBySkuAtomicTx(
-      client,
-      tenantCtx.tenantUuid,
-      matchedSkuId,
-      safeQty.toFixed(4),
-      {
-        movementType: 'MINIBAR_ISSUE',
-        businessDate,
-        sellerVknId: resolvedFolio.sellerVknId,
-        requireFullStock: false,
-      },
+    const minibarDepotRes = await client.query<{ depot_id: string }>(
+      `SELECT d.depot_id::text
+         FROM public.wms_depot_location d
+         LEFT JOIN public.wms_depot_physical_lot l
+           ON l.depot_id = d.depot_id
+          AND l.tenant_id = d.tenant_id
+          AND l.sku_id = $2::uuid
+          AND l.qty_on_hand_stock_uom > 0
+          AND l.expiry_date_skt >= $3::date
+        WHERE d.tenant_id = $1::uuid
+        ORDER BY
+          CASE WHEN UPPER(d.depot_code) LIKE '%MINIBAR%' OR UPPER(d.depot_code) LIKE '%HK%' THEN 0 ELSE 1 END,
+          CASE WHEN l.lot_id IS NOT NULL THEN 0 ELSE 1 END,
+          d.depot_code ASC
+        LIMIT 1`,
+      [tenantCtx.tenantUuid, matchedSkuId, businessDate],
     );
+    const minibarDepotId = minibarDepotRes.rows[0]?.depot_id;
+    if (minibarDepotId) {
+      fefoDepletion = await depleteFefoBySkuAtomicTx(
+        client,
+        tenantCtx.tenantUuid,
+        matchedSkuId,
+        safeQty.toFixed(4),
+        {
+          depotId: minibarDepotId,
+          movementType: 'MINIBAR_ISSUE',
+          businessDate,
+          sellerVknId: resolvedFolio.sellerVknId,
+          requireFullStock: false,
+        },
+      );
+    }
   }
 
   return {
@@ -905,6 +971,29 @@ async function persistPreventiveMaintenanceTx(
       );
     }
     const qtyUsed = Math.max(1, Math.abs(pmLog.sparePartQtyUsed || 1));
+    const engDepotRes = await client.query<{ depot_id: string }>(
+      `SELECT d.depot_id::text
+         FROM public.wms_depot_location d
+         LEFT JOIN public.wms_depot_physical_lot l
+           ON l.depot_id = d.depot_id
+          AND l.tenant_id = d.tenant_id
+          AND l.sku_id = $2::uuid
+          AND l.qty_on_hand_stock_uom > 0
+          AND l.expiry_date_skt >= $3::date
+        WHERE d.tenant_id = $1::uuid
+        ORDER BY
+          CASE WHEN UPPER(d.depot_code) LIKE '%ENG%' OR UPPER(d.depot_code) LIKE '%CMMS%' OR UPPER(d.depot_code) LIKE '%TECH%' THEN 0 ELSE 1 END,
+          CASE WHEN l.lot_id IS NOT NULL THEN 0 ELSE 1 END,
+          d.depot_code ASC
+        LIMIT 1`,
+      [tenantUuid, matchedSkuId, businessDate],
+    );
+    const engDepotId = engDepotRes.rows[0]?.depot_id;
+    if (!engDepotId) {
+      throw new InsufficientSparePartStockError(
+        `INSUFFICIENT_SPARE_PART_STOCK: No depot configured for spare part SKU '${skuCode}'.`,
+      );
+    }
     try {
       const depletion = await depleteFefoBySkuAtomicTx(
         client,
@@ -912,6 +1001,7 @@ async function persistPreventiveMaintenanceTx(
         matchedSkuId,
         qtyUsed.toFixed(4),
         {
+          depotId: engDepotId,
           movementType: 'PM_SPARE_PART_ISSUE',
           businessDate,
           sellerVknId: vknUuid,

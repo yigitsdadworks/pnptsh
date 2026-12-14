@@ -4628,8 +4628,32 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
             ],
           };
         } else {
-          // Strict FEFO depletion across lots filtered by WHERE tenant_id = $1::uuid AND sku_id = $2::uuid
+          // Strict FEFO depletion across lots filtered by tenant_id, sku_id, expiry_date_skt >= businessDate, and depot_id
+          const requestedDepotId = typeof input['depotId'] === 'string' && uuidRe.test(input['depotId'].trim())
+            ? input['depotId'].trim()
+            : null;
+          let resolvedDepotId = requestedDepotId;
+          if (!resolvedDepotId) {
+            const depotLookup = await client.query<{ depot_id: string }>(
+              `SELECT depot_id::text
+                 FROM public.wms_depot_physical_lot
+                WHERE tenant_id = $1::uuid
+                  AND sku_id = $2::uuid
+                  AND expiry_date_skt >= $3::date
+                  AND qty_on_hand_stock_uom > 0
+                ORDER BY expiry_date_skt ASC, received_date ASC, lot_id ASC
+                LIMIT 1`,
+              [tenantUuid, resolvedSkuId, businessDate],
+            );
+            resolvedDepotId = depotLookup.rows[0]?.depot_id ?? null;
+          }
+          if (!resolvedDepotId) {
+            throw new Error(
+              `INSUFFICIENT_FEFO_LOT_STOCK: No available non-expired depot lots for SKU ${resolvedSkuCode} (${resolvedSkuId})`,
+            );
+          }
           const fefo = await depleteFefoBySkuAtomicTx(client, tenantUuid, resolvedSkuId, depleteQtyStr, {
+            depotId: resolvedDepotId,
             movementType: 'RECIPE_ISSUE',
             businessDate,
           });

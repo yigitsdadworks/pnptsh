@@ -155,13 +155,24 @@ export interface FastSwitchResult {
   };
   durationMs: number;
   reason?: string;
+  slaWarning?: string;
   timestampUtc: string;
+}
+
+export interface FastSwitchSlaWarningEvent {
+  readonly stationId: string;
+  readonly employeeId: string;
+  readonly durationMs: number;
+  readonly thresholdMs: number;
+  readonly timestampUtc: string;
 }
 
 export class StationSessionBinder {
   readonly stationId: string;
   private staffRegistry: Map<string, StaffOperator> = new Map();
   private currentState: WorkstationSessionState;
+  private slaWarningCount = 0;
+  private lastSlaWarning: FastSwitchSlaWarningEvent | null = null;
 
   constructor(stationId: string) {
     this.stationId = stationId;
@@ -292,8 +303,18 @@ export class StationSessionBinder {
     this.failedPinAttempts.delete(badgeUid);
 
     const durationMs = Date.now() - start;
+    let slaWarning: string | undefined;
     if (durationMs > 200) {
-      throw new Error(`Fast switch exceeded 200 ms SLA: took ${durationMs} ms`);
+      slaWarning = `FAST_SWITCH_SLA_WARNING: Station ${this.stationId} scrypt badge switch took ${durationMs} ms (> 200 ms target)`;
+      this.slaWarningCount += 1;
+      this.lastSlaWarning = {
+        stationId: this.stationId,
+        employeeId: staff.employeeId,
+        durationMs,
+        thresholdMs: 200,
+        timestampUtc: nowUtc,
+      };
+      console.warn(`[StationSessionBinder] ${slaWarning}`);
     }
 
     this.currentState = {
@@ -317,7 +338,18 @@ export class StationSessionBinder {
         roleCode: staff.roleCode,
       },
       durationMs,
+      ...(slaWarning ? { slaWarning } : {}),
       timestampUtc: nowUtc,
+    };
+  }
+
+  getSlaWarningTelemetry(): {
+    readonly warningCount: number;
+    readonly lastWarning: FastSwitchSlaWarningEvent | null;
+  } {
+    return {
+      warningCount: this.slaWarningCount,
+      lastWarning: this.lastSlaWarning,
     };
   }
 

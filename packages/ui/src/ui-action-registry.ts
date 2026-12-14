@@ -171,8 +171,8 @@ export const UI_ACTION_RPC_REGISTRY: Readonly<Record<string, UiActionRpcTarget>>
     blockedReason: 'Use the canonical Express Checkout workflow (/api/core-pms/checkout) for multi-VKN settlement and e-Arşiv staging.',
   },
   'dept-action-assign-walk-in-guest-kbs-check': { router: 'frontDeskCheckIn', procedure: 'executeFrontDeskCheckIn', actionType: 'MUTATION' },
-  'dept-action-encode-and-bind-wrist-tag': { router: 'wristbandWallet', procedure: 'topUpWristbandBalance', actionType: 'MUTATION' },
-  'dept-action-encode-day-pass-wristband-open-turnstile': { router: 'wristbandWallet', procedure: 'topUpWristbandBalance', actionType: 'MUTATION' },
+  'dept-action-encode-and-bind-wrist-tag': { router: 'wristbandWallet', procedure: 'encodeWristbandTag', actionType: 'MUTATION' },
+  'dept-action-encode-day-pass-wristband-open-turnstile': { router: 'wristbandWallet', procedure: 'encodeWristbandTag', actionType: 'MUTATION' },
   'dept-action-merge-into-golden-record': {
     router: 'reservationCrs',
     procedure: 'mergeGoldenProfileRecord',
@@ -253,9 +253,9 @@ export const UI_ACTION_RPC_REGISTRY: Readonly<Record<string, UiActionRpcTarget>>
   'dept-action-1-click-issue-po-to-supplier': { router: 'blindReceivingThreeWayMatch', procedure: 'getPendingPurchaseOrders', actionType: 'QUERY' },
   'dept-action-dispatch-batch-to-outlets': { router: 'wmsFefoAndButchery', procedure: 'depleteFefoLot', actionType: 'MUTATION' },
   'dept-action-dispatch-pull-requisitions-to-main-warehouse': { router: 'wmsFefoAndButchery', procedure: 'depleteFefoLot', actionType: 'MUTATION' },
-  'dept-action-sync-handheld-count': { router: 'wmsFefoAndButchery', procedure: 'recordButcheryYieldBreakdown', actionType: 'MUTATION' },
-  'dept-action-export-ap-voucher-to-logo-mikro': { router: 'cityLedgerAr', procedure: 'getCityLedgerAging', actionType: 'QUERY' },
-  'dept-action-claim-discrepancy-e-ade': { router: 'blindReceivingThreeWayMatch', procedure: 'confirmBlindReceivingGoods', actionType: 'MUTATION' },
+  'dept-action-sync-handheld-count': { router: 'wmsFefoAndButchery', procedure: 'syncHandheldInventoryCount', actionType: 'MUTATION' },
+  'dept-action-export-ap-voucher-to-logo-mikro': { router: 'logoAndGibOutbox', procedure: 'exportApVoucherToLogo', actionType: 'MUTATION' },
+  'dept-action-claim-discrepancy-e-ade': { router: 'blindReceivingThreeWayMatch', procedure: 'claimReceivingDiscrepancyEade', actionType: 'MUTATION' },
   'dept-action-close-and-post-avans-al-m': {
     router: 'folioBilling',
     procedure: 'closeAndPostAdvanceReceipt',

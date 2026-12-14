@@ -14,7 +14,15 @@
  */
 
 import crypto from 'node:crypto';
+import {
+  ACTIVE_PRE_ARRIVAL_STATUSES,
+  INVENTORY_HOLDING_STATUSES,
+} from '@panoptesh/contracts';
 import type { SqlQueryDriver } from './pg-pool-driver.js';
+
+const KVKK_ACTIVE_RESERVATION_STATUSES: readonly string[] = Array.from(
+  new Set<string>([...ACTIVE_PRE_ARRIVAL_STATUSES, ...INVENTORY_HOLDING_STATUSES]),
+);
 import type { DatabaseQueryClient } from './read-replica.js';
 import { toDeterministicUuid } from './live-postgres-write-through-adapter.js';
 
@@ -82,8 +90,8 @@ export async function checkSubjectFiscalRetentionTx(
          FROM public.reservation_master
         WHERE tenant_id = $1::uuid
           AND primary_profile_id = $2::uuid
-          AND reservation_status IN ('INQUIRY', 'TENTATIVE_OPTION', 'CONFIRMED', 'QUEUE_ROOM_HELD', 'CHECKED_IN')`,
-      [tenantId, profileId],
+          AND reservation_status = ANY($3::text[])`,
+      [tenantId, profileId, KVKK_ACTIVE_RESERVATION_STATUSES],
     ),
     client.query<{ cnt: number; latest_ts: string | null }>(
       `SELECT COUNT(*)::int AS cnt, MAX(le.occurred_at)::text AS latest_ts

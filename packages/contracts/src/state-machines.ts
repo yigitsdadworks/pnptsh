@@ -68,6 +68,40 @@ export const ReservationLifecycleStatusSchema = z.enum([
 ]);
 export type ReservationLifecycleStatus = z.infer<typeof ReservationLifecycleStatusSchema>;
 
+/**
+ * Canonical pre-arrival reservation statuses (Wave-15 Sprint 05 N-P0-4).
+ * Used uniformly across Night Audit pre-check due-ins, EOD No-Show sweeps,
+ * and KVKK active-stay retention checks.
+ */
+export const ACTIVE_PRE_ARRIVAL_STATUSES = [
+  'INQUIRY',
+  'TENTATIVE_OPTION',
+  'CONFIRMED',
+  'RESERVED',
+  'GUARANTEED',
+  'OPTION',
+  'ASSIGNED',
+  'QUEUE_ROOM_HELD',
+] as const;
+export type ActivePreArrivalStatus = (typeof ACTIVE_PRE_ARRIVAL_STATUSES)[number];
+
+/**
+ * Canonical inventory-holding reservation statuses (Wave-15 Sprint 05 N-P0-4).
+ * Used uniformly across physical unit overlap checks, category capacity /
+ * overbooking ceilings, group/allotment utilization, and KVKK retention checks.
+ */
+export const INVENTORY_HOLDING_STATUSES = [
+  'CONFIRMED',
+  'RESERVED',
+  'GUARANTEED',
+  'OPTION',
+  'ASSIGNED',
+  'QUEUE_ROOM_HELD',
+  'TENTATIVE_OPTION',
+  'CHECKED_IN',
+] as const;
+export type InventoryHoldingStatus = (typeof INVENTORY_HOLDING_STATUSES)[number];
+
 const VALID_RESERVATION_TRANSITIONS: Record<ReservationLifecycleStatus, readonly ReservationLifecycleStatus[]> = {
   INQUIRY: ['TENTATIVE_OPTION', 'CANCELLED'],
   TENTATIVE_OPTION: ['CONFIRMED', 'CANCELLED'],

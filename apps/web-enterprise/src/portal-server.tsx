@@ -13277,14 +13277,26 @@ export function createPanopteshPortalServer(
                   ],
                 );
 
-                for (const r of activeLinesRes.rows) {
-                  const bomSpecs = await resolvePosBomRecipeIngredientsTx(client, tenantCtx.tenantUuid, { pluCode: r.plu_code, itemName: r.item_name_tr });
-                  for (const spec of bomSpecs) {
-                    await depleteFefoBySkuAtomicTx(client, tenantCtx.tenantUuid, spec.skuId, new Decimal(spec.qtyPerPortion).times(Math.max(1, Number(r.rem_qty) || 1)).toFixed(4), {
-                      movementType: 'POS_BOM_DEPLETION',
-                      businessDate,
-                      sellerVknId: pc.vknUuid,
-                    });
+                const outletDepotRes = await client.query<{ depot_id: string }>(
+                  `SELECT depot_id::text
+                     FROM public.wms_depot_location
+                    WHERE tenant_id = $1::uuid
+                    ORDER BY CASE WHEN profit_center_id = $2::uuid THEN 0 ELSE 1 END, depot_code ASC
+                    LIMIT 1`,
+                  [tenantCtx.tenantUuid, pc.profitCenterUuid],
+                );
+                const outletDepotId = outletDepotRes.rows[0]?.depot_id ?? null;
+                if (outletDepotId) {
+                  for (const r of activeLinesRes.rows) {
+                    const bomSpecs = await resolvePosBomRecipeIngredientsTx(client, tenantCtx.tenantUuid, { pluCode: r.plu_code, itemName: r.item_name_tr });
+                    for (const spec of bomSpecs) {
+                      await depleteFefoBySkuAtomicTx(client, tenantCtx.tenantUuid, spec.skuId, new Decimal(spec.qtyPerPortion).times(Math.max(1, Number(r.rem_qty) || 1)).toFixed(4), {
+                        depotId: outletDepotId,
+                        movementType: 'POS_BOM_DEPLETION',
+                        businessDate,
+                        sellerVknId: pc.vknUuid,
+                      });
+                    }
                   }
                 }
               }
