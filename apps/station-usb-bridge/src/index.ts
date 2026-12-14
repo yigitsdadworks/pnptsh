@@ -1437,9 +1437,9 @@ export async function startStationUsbBridgeDaemon(
         }
         const parsed = MrzDocumentParser.parseMrz(lines);
         const refDate =
-          typeof body.referenceDateIso === 'string'
-            ? new Date(`${body.referenceDateIso}T00:00:00Z`)
-            : new Date('2026-11-16T00:00:00Z');
+          typeof body.referenceDateIso === 'string' && body.referenceDateIso.trim().length > 0
+            ? new Date(`${body.referenceDateIso.trim()}T00:00:00Z`)
+            : new Date();
 
         const mrzPayload = {
           success: true,

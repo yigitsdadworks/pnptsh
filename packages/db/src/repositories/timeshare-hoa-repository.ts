@@ -59,6 +59,7 @@ export interface CaymaReversalOptions {
   readonly supervisorApproved?: boolean | undefined;
   readonly supervisorUserId?: string | undefined;
   readonly penaltyAmountTry?: string | number | undefined;
+  readonly cashDownpaymentTry?: string | number | undefined;
   readonly noticeDispatchedAtIso?: string | undefined;
   readonly noticeEvidenceRef?: string | undefined;
   readonly checkerContext?: PolicyEvaluationContext | undefined;
@@ -67,17 +68,21 @@ export interface CaymaReversalOptions {
 export interface CanonicalCaymaRescissionResult {
   readonly refundPayableId: string;
   readonly journalBatchId: string | null;
+  readonly glOutboxId: string | null;
   readonly tsContractId: string;
   readonly contractNo: string;
   readonly signedAt: string;
   readonly noticeDate: string;
   readonly serverNowIso: string;
   readonly coolingOffEndsAt: string;
+  readonly statutoryRefundDeadlineDate: string;
   readonly daysSinceSigning: number;
   readonly withinStatutoryWindow: boolean;
   readonly terminationMode: CaymaTerminationMode;
   readonly penaltyFree: boolean;
   readonly refundAmountTry: string;
+  readonly cashDownpaymentRefundTry: string;
+  readonly paidSenetRefundTry: string;
   readonly penaltyAmountTry: string;
   readonly contractStatus: string;
   readonly voidSenetCount: number;
@@ -1644,23 +1649,27 @@ export class TimeshareHoaRepository {
   ): Promise<CanonicalCaymaRescissionResult> {
     const cRes = await client.query<{
       ts_contract_id: string;
+      seller_vkn_id: string | null;
       contract_no: string;
       buyer_profile_id: string;
       total_contract_price: string;
       signed_at: string;
       cooling_off_ends_at: string;
       server_notice_date: string;
+      statutory_refund_deadline_date: string;
       server_now_iso: string;
       days_since_signing: string;
       contract_status: string;
     }>(
       `SELECT ts_contract_id::text,
+              seller_vkn_id::text,
               contract_no,
               buyer_profile_id::text,
               total_contract_price::text,
               TO_CHAR(signed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS signed_at,
               TO_CHAR(cooling_off_ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS cooling_off_ends_at,
               TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS server_notice_date,
+              TO_CHAR((NOW() + INTERVAL '14 days') AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS statutory_refund_deadline_date,
               NOW()::text AS server_now_iso,
               GREATEST(0, EXTRACT(EPOCH FROM (NOW() - signed_at)) / 86400.0)::text AS days_since_signing,
               contract_status
@@ -1767,20 +1776,50 @@ export class TimeshareHoaRepository {
       );
       const existingPayable = existingPayableRes.rows[0];
       if (existingPayable) {
+        const existingOutboxRes = await client.query<{ outbox_id: string }>(
+          `SELECT outbox_id::text
+             FROM public.integration_transactional_outbox
+            WHERE tenant_id = $1::uuid
+              AND idempotency_key = $2
+            LIMIT 1`,
+          [tenantId, `CAYMA_GL_REVERSAL:${tenantId}:${tsContractId}`],
+        );
+        const existingPaidSenetRes = await client.query<{ paid_sum_try: string }>(
+          `SELECT COALESCE(SUM(amount_try), 0.00)::text AS paid_sum_try
+             FROM public.promissory_senet_note
+            WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid AND custody_status = 'PAID_SETTLED'`,
+          [tenantId, tsContractId],
+        );
+        const existingCashWireRes = await client.query<{ cash_wire_sum_try: string }>(
+          `SELECT COALESCE(SUM(paid_amount_try), 0.00)::text AS cash_wire_sum_try
+             FROM public.hoa_aidat_payment_journal
+            WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid`,
+          [tenantId, tsContractId],
+        );
+        const existingCashDec = new Decimal(existingCashWireRes.rows[0]?.cash_wire_sum_try ?? '0.00');
+        const existingPaidSenetDec = new Decimal(existingPaidSenetRes.rows[0]?.paid_sum_try ?? '0.00');
+        const existingNetRefundDec = new Decimal(existingPayable.refund_amount_try ?? '0.00');
+        const existingCashRefundDec = existingPayable.penalty_free
+          ? existingCashDec
+          : Decimal.min(existingCashDec, existingNetRefundDec);
         return {
           refundPayableId: existingPayable.refund_payable_id,
           journalBatchId: existingPayable.journal_batch_id,
+          glOutboxId: existingOutboxRes.rows[0]?.outbox_id ?? null,
           tsContractId: contract.ts_contract_id,
           contractNo: contract.contract_no,
           signedAt: contract.signed_at,
           noticeDate: contract.server_notice_date,
           serverNowIso: existingPayable.notice_received_server_at,
           coolingOffEndsAt: contract.cooling_off_ends_at,
+          statutoryRefundDeadlineDate: contract.statutory_refund_deadline_date,
           daysSinceSigning,
           withinStatutoryWindow: existingPayable.statutory_window_verified,
           terminationMode: existingPayable.termination_mode,
           penaltyFree: existingPayable.penalty_free,
           refundAmountTry: existingPayable.refund_amount_try,
+          cashDownpaymentRefundTry: existingCashRefundDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+          paidSenetRefundTry: existingPaidSenetDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
           penaltyAmountTry: existingPayable.penalty_amount_try,
           contractStatus: 'CAYMA_RESCINDED',
           voidSenetCount: existingPayable.voided_senet_count,
@@ -1862,9 +1901,40 @@ export class TimeshareHoaRepository {
           AND custody_status = 'PAID_SETTLED'`,
       [tenantId, tsContractId],
     );
-    const paidSenetDec = new Decimal(paidSenetRes.rows[0]?.paid_sum_try ?? '0.00');
+    const paidCashWireRes = await client.query<{ cash_wire_sum_try: string }>(
+      `SELECT COALESCE(SUM(paid_amount_try), 0.00)::text AS cash_wire_sum_try
+         FROM public.hoa_aidat_payment_journal
+        WHERE tenant_id = $1::uuid
+          AND ts_contract_id = $2::uuid`,
+      [tenantId, tsContractId],
+    );
+    const paidSenetDec = new Decimal(paidSenetRes.rows[0]?.paid_sum_try ?? '0.00').toDecimalPlaces(
+      2,
+      Decimal.ROUND_HALF_UP,
+    );
+    const paidCashWireDec = new Decimal(paidCashWireRes.rows[0]?.cash_wire_sum_try ?? '0.00').toDecimalPlaces(
+      2,
+      Decimal.ROUND_HALF_UP,
+    );
+    const explicitDownpaymentDec =
+      options.cashDownpaymentTry !== undefined && options.cashDownpaymentTry !== null
+        ? new Decimal(String(options.cashDownpaymentTry)).toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+        : new Decimal('0.00');
+    if (!explicitDownpaymentDec.isFinite() || explicitDownpaymentDec.lt(0)) {
+      throw new TimeshareConflictError(
+        'INVALID_CASH_DOWNPAYMENT_AMOUNT',
+        'cashDownpaymentTry must be a non-negative TRY amount.',
+        422,
+      );
+    }
+    const cashDownpaymentCollectedDec = paidCashWireDec
+      .plus(explicitDownpaymentDec)
+      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    const totalCollectedDec = paidSenetDec
+      .plus(cashDownpaymentCollectedDec)
+      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
     const contractPriceDec = new Decimal(contract.total_contract_price ?? '0.00');
-    const grossRefundBase = (paidSenetDec.greaterThan(0) ? paidSenetDec : contractPriceDec)
+    const grossRefundBase = (totalCollectedDec.greaterThan(0) ? totalCollectedDec : contractPriceDec)
       .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 
     let penaltyDec = new Decimal('0.00');
@@ -2050,20 +2120,99 @@ export class TimeshareHoaRepository {
       ],
     );
 
+    const cashDownpaymentRefundDec = penaltyFree
+      ? cashDownpaymentCollectedDec
+      : Decimal.min(cashDownpaymentCollectedDec, netRefundDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+
+    let glOutboxId: string | null = null;
+    if (netRefundDec.greaterThan(0)) {
+      const glOutboxLines: Array<{
+        readonly accountCode: string;
+        readonly direction: 'D' | 'C';
+        readonly debitTry: string;
+        readonly creditTry: string;
+        readonly description: string;
+      }> = [
+        {
+          accountCode: '610.01.001',
+          direction: 'D',
+          debitTry: grossRefundBase.toFixed(2),
+          creditTry: '0.00',
+          description: `TKHK 6502 Art. 50 Cayma Reversal - ${contract.contract_no}`,
+        },
+        {
+          accountCode: '326.02.001',
+          direction: 'C',
+          debitTry: '0.00',
+          creditTry: netRefundDec.toFixed(2),
+          description: `Timeshare Cayma Refund Payable (14d due ${contract.statutory_refund_deadline_date}) - ${contract.contract_no}`,
+        },
+      ];
+      if (penaltyDec.greaterThan(0)) {
+        glOutboxLines.push({
+          accountCode: '649.01.001',
+          direction: 'C',
+          debitTry: '0.00',
+          creditTry: penaltyDec.toFixed(2),
+          description: `Contractual Rescission Penalty Income - ${contract.contract_no}`,
+        });
+      }
+      const glOutboxPayload = {
+        eventType: 'TIMESHARE_CAYMA_GL_REVERSAL',
+        statutoryBasis: 'LAW_6502_ART_50_14D_RETURN',
+        tenantId,
+        tsContractId: contract.ts_contract_id,
+        contractNo: contract.contract_no,
+        refundPayableId: payableRes.rows[0]!.refund_payable_id,
+        journalBatchId,
+        businessDate: contract.server_notice_date,
+        statutoryRefundDeadlineDate: contract.statutory_refund_deadline_date,
+        terminationMode: requestedMode,
+        penaltyFree,
+        grossRefundBaseTry: grossRefundBase.toFixed(2),
+        refundAmountTry: netRefundDec.toFixed(2),
+        cashDownpaymentRefundTry: cashDownpaymentRefundDec.toFixed(2),
+        paidSenetRefundTry: paidSenetDec.toFixed(2),
+        penaltyAmountTry: penaltyDec.toFixed(2),
+        totalDebitTry: grossRefundBase.toFixed(2),
+        totalCreditTry: netRefundDec.plus(penaltyDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+        lines: glOutboxLines,
+      };
+      const outboxKey = `CAYMA_GL_REVERSAL:${tenantId}:${tsContractId}`;
+      const outboxRes = await client.query<{ outbox_id: string }>(
+        `INSERT INTO public.integration_transactional_outbox (
+           tenant_id, seller_vkn_id, target_system, idempotency_key,
+           payload_jsonb, delivery_status
+         ) VALUES (
+           $1::uuid, $2::uuid, 'LOGO_REST_GL', $3,
+           $4::jsonb, 'PENDING'
+         )
+         ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET
+           payload_jsonb = EXCLUDED.payload_jsonb
+         RETURNING outbox_id::text`,
+        [tenantId, contract.seller_vkn_id, outboxKey, JSON.stringify(glOutboxPayload)],
+      );
+      glOutboxId = outboxRes.rows[0]?.outbox_id ?? null;
+    }
+
     return {
       refundPayableId: payableRes.rows[0]!.refund_payable_id,
       journalBatchId,
+      glOutboxId,
       tsContractId: contract.ts_contract_id,
       contractNo: contract.contract_no,
       signedAt: contract.signed_at,
       noticeDate: contract.server_notice_date,
       serverNowIso: payableRes.rows[0]!.notice_received_server_at,
       coolingOffEndsAt: contract.cooling_off_ends_at,
+      statutoryRefundDeadlineDate: contract.statutory_refund_deadline_date,
       daysSinceSigning,
       withinStatutoryWindow,
       terminationMode: requestedMode,
       penaltyFree,
       refundAmountTry: netRefundDec.toFixed(2),
+      cashDownpaymentRefundTry: cashDownpaymentRefundDec.toFixed(2),
+      paidSenetRefundTry: paidSenetDec.toFixed(2),
       penaltyAmountTry: penaltyDec.toFixed(2),
       contractStatus: 'CAYMA_RESCINDED',
       voidSenetCount: voidRes.rows.length,
@@ -2101,6 +2250,7 @@ export class TimeshareHoaRepository {
       readonly supervisorApproved?: boolean | undefined;
       readonly supervisorUserId?: string | undefined;
       readonly penaltyAmountTry?: string | number | undefined;
+      readonly cashDownpaymentTry?: string | number | undefined;
     },
   ): Promise<CanonicalCaymaRescissionResult> {
     const tsContractId = input.tsContractId.trim();
@@ -2110,6 +2260,7 @@ export class TimeshareHoaRepository {
         supervisorApproved: input.supervisorApproved,
         supervisorUserId: input.supervisorUserId,
         penaltyAmountTry: input.penaltyAmountTry,
+        cashDownpaymentTry: input.cashDownpaymentTry,
         noticeDispatchedAtIso: input.noticeDispatchedAtIso,
         noticeEvidenceRef: input.noticeEvidenceRef,
         checkerContext: input.checkerContext,

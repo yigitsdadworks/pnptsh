@@ -506,15 +506,9 @@ async function ensureDefaultVknId(client: DatabaseQueryClient, tenantUuid: strin
     [tenantUuid],
   );
   if (existing.rows[0]?.vkn_id) return existing.rows[0].vkn_id;
-  const vknId = toDeterministicUuid('vkn', `${tenantUuid}:DEFAULT`);
-  const taxNo = String((Math.abs(parseInt(tenantUuid.slice(0, 8), 16)) % 8999999999) + 1000000000).slice(0, 10);
-  await client.query(
-    `INSERT INTO public.legal_entity_vkn (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
-     VALUES ($1::uuid, $2::uuid, $3, 'Panoptes Hospitality A.S.', 'Bolu VD', 'HOTEL_OPERATOR', 1, 1)
-     ON CONFLICT (vkn_id) DO NOTHING`,
-    [vknId, tenantUuid, taxNo],
+  throw new Error(
+    `CONFIG_MISSING: Legal entity VKN is not provisioned for tenant ${tenantUuid}. Provision public.legal_entity_vkn before posting folio or night audit entries.`,
   );
-  return vknId;
 }
 
 async function getTenantBusinessDate(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {

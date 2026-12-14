@@ -734,8 +734,17 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
               <h3 style="font-family:var(--font-sans);font-size:14.5px;font-weight:600;color:var(--text-primary);margin:0;">
                 Menu &amp; Courses
               </h3>
-              <div class="neon-scroll-chips" style="display:flex;gap:6px;max-width:100%;">
-                {['All', 'Mains', 'Grill', 'Thermal Café', 'Desserts'].map((cat, idx) => (
+              <div class="neon-scroll-chips" data-testid="pos-category-chips" style="display:flex;gap:6px;max-width:100%;">
+                {[
+                  'All',
+                  ...Array.from(
+                    new Set(
+                      menuItems
+                        .map((it) => (it.category || '').trim())
+                        .filter((c) => c.length > 0),
+                    ),
+                  ),
+                ].map((cat, idx) => (
                   <button
                     key={cat}
                     type="button"
@@ -795,42 +804,33 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
             <div style="padding:12px 14px;background:var(--surface-1);border:1px solid var(--border-hairline);border-radius:var(--radius-md);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">
               <span style="font-size:12.5px;font-weight:600;color:var(--text-secondary);">Kitchen Course Dispatch</span>
               <div style="display:flex;flex-wrap:wrap;gap:8px;">
-                <button
-                  type="button"
-                  class="btn btn-secondary"
-                  style="min-height:40px;"
-                  data-action="pos-fire-course"
-                  data-check-id={primaryCheckId}
-                  data-table-code={resolvedActiveTable}
-                  data-course="1"
-                  data-course-number="1"
-                >
-                  Fire Course 1
-                </button>
-                <button
-                  type="button"
-                  class="btn btn-secondary"
-                  style="min-height:40px;"
-                  data-action="pos-fire-course"
-                  data-check-id={primaryCheckId}
-                  data-table-code={resolvedActiveTable}
-                  data-course="2"
-                  data-course-number="2"
-                >
-                  Fire Course 2
-                </button>
-                <button
-                  type="button"
-                  class="btn btn-secondary"
-                  style="min-height:40px;"
-                  data-action="pos-fire-course"
-                  data-check-id={primaryCheckId}
-                  data-table-code={resolvedActiveTable}
-                  data-course="3"
-                  data-course-number="3"
-                >
-                  Fire Course 3
-                </button>
+                {Array.from(
+                  new Set([
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    ...menuItems.map((it) => Math.max(1, Math.floor(Number(it.courseNumber) || 1))),
+                  ]),
+                )
+                  .sort((a, b) => a - b)
+                  .map((courseNum) => (
+                    <button
+                      key={`fire-course-${courseNum}`}
+                      type="button"
+                      class="btn btn-secondary"
+                      style="min-height:40px;"
+                      data-testid={`pos-fire-course-${courseNum}-btn`}
+                      data-action="pos-fire-course"
+                      data-check-id={primaryCheckId}
+                      data-table-code={resolvedActiveTable}
+                      data-course={String(courseNum)}
+                      data-course-number={String(courseNum)}
+                    >
+                      Fire Course {courseNum}
+                    </button>
+                  ))}
                 <button
                   type="button"
                   data-testid="pos-send-order-btn"
@@ -857,10 +857,20 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                 <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12.5px;">
                   <label for="pos-seat-sel" style="color:var(--text-secondary);font-weight:500;">Seat:</label>
                   <select id="pos-seat-sel" data-testid="pos-seat-select">
-                    <option value="1" selected>Seat 1</option>
-                    <option value="2">Seat 2</option>
-                    <option value="3">Seat 3</option>
-                    <option value="4">Seat 4</option>
+                    {Array.from(
+                      {
+                        length: Math.max(
+                          12,
+                          resolvedCoverCount,
+                          ...activeLiveItems.map((it) => Math.max(1, Math.floor(Number(it.seatNumber ?? 1) || 1))),
+                        ),
+                      },
+                      (_, idx) => idx + 1,
+                    ).map((seatNum) => (
+                      <option key={`seat-${seatNum}`} value={String(seatNum)} selected={seatNum === 1}>
+                        Seat {seatNum}
+                      </option>
+                    ))}
                   </select>
                   {availableModifiers.map((mod) => (
                     <button
@@ -1243,9 +1253,14 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     class="px-2 py-1 rounded border text-xs"
                     style="background: var(--bg-surface); border-color: var(--border-subtle); color: var(--text-primary);"
                   >
-                    <option value="2" selected>2-Way Split (Seats 1–2)</option>
-                    <option value="3">3-Way Split (Seats 1–3)</option>
-                    <option value="4">4-Way Split (Seats 1–4)</option>
+                    {Array.from(
+                      { length: Math.max(11, Math.max(12, resolvedCoverCount) - 1) },
+                      (_, idx) => idx + 2,
+                    ).map((splitWay) => (
+                      <option key={`split-${splitWay}`} value={String(splitWay)} selected={splitWay === 2}>
+                        {splitWay}-Way Split (Seats 1–{splitWay})
+                      </option>
+                    ))}
                   </select>
                   <button
                     type="button"
@@ -1499,7 +1514,20 @@ export interface CoursePacedKdsScreenProps {
   readonly onBumpTicket?: (ticketId: string) => void;
   readonly liveState?: unknown;
   readonly tenantId?: string;
+  /** Authoritative server timestamp (ISO-8601) used for KDS SLA elapsed calculation instead of browser Date.now(). */
+  readonly serverNowIso?: string;
+  /** Optional custom ordered course labels (1-indexed). Defaults to 6 standard courses + dynamic COURSE_N. */
+  readonly courseLabels?: readonly string[];
 }
+
+const DEFAULT_KDS_COURSE_LABELS: readonly string[] = [
+  'STARTER',
+  'MAIN',
+  'DESSERT',
+  'APPETIZER',
+  'SOUP_SALAD',
+  'BEVERAGE',
+];
 
 export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
   stationCode = 'KDS-HOT-LINE',
@@ -1510,9 +1538,19 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
   onBumpTicket,
   liveState,
   tenantId,
+  serverNowIso,
+  courseLabels: customCourseLabels,
 }) => {
   const liveStore = (liveState as LivePosKdsStore | undefined) ?? getLivePosKdsStore(tenantId);
   const liveTickets = liveStore.kdsTickets ?? liveStore.tickets ?? [];
+  const resolvedServerNowIso =
+    serverNowIso ??
+    (liveStore as { readonly serverNowIso?: string }).serverNowIso;
+  const parsedServerNowMs = resolvedServerNowIso ? Date.parse(resolvedServerNowIso) : Number.NaN;
+  const effectiveCourseLabels =
+    customCourseLabels && customCourseLabels.length > 0
+      ? customCourseLabels
+      : DEFAULT_KDS_COURSE_LABELS;
 
   const liveTicketById = new Map<string, LiveKdsTicket>();
   for (const lt of liveTickets) {
@@ -1607,14 +1645,16 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
             <div class="kds-empty-placeholder">No pending tickets fired for this station.</div>
           ) : (
             effectiveTickets.map((ticket) => {
-              const courseLabels = ['STARTER', 'MAIN', 'DESSERT'];
               const createdMs =
                 ticket.createdAt instanceof Date
                   ? ticket.createdAt.getTime()
                   : new Date(ticket.createdAt).getTime();
-              const elapsedMinutes = Number.isFinite(createdMs)
-                ? Math.max(0, Math.floor((Date.now() - createdMs) / 60000))
-                : 0;
+              const referenceNowMs = Number.isFinite(parsedServerNowMs) ? parsedServerNowMs : createdMs;
+              const elapsedSec =
+                Number.isFinite(createdMs) && Number.isFinite(referenceNowMs)
+                  ? Math.max(0, Math.floor((referenceNowMs - createdMs) / 1000))
+                  : 0;
+              const elapsedMinutes = Math.floor(elapsedSec / 60);
               const slaStatus =
                 ticket.state === 'HOLD_COURSE' || elapsedMinutes >= 20
                   ? 'BREACHED'
@@ -1685,9 +1725,12 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
                       data-testid={`sla-badge-${ticket.ticketId}`}
                       class={`sla-countdown-badge badge font-mono ${slaBadgeClass}`}
                     >
-                      <span data-testid={`kds-sla-badge-${ticket.ticketId}`}>
+                      <span
+                        data-testid={`kds-sla-badge-${ticket.ticketId}`}
+                        data-clock-source={Number.isFinite(parsedServerNowMs) ? 'server' : 'ticket-origin'}
+                        data-server-now-iso={resolvedServerNowIso ?? ''}
+                      >
                         SLA: {(() => {
-                          const elapsedSec = Math.max(0, Math.floor((Date.now() - ticket.createdAt.getTime()) / 1000));
                           const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
                           const ss = String(elapsedSec % 60).padStart(2, '0');
                           return `${mm}:${ss}`;
@@ -1707,9 +1750,12 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
 
                   <div class="ticket-items-list space-y-1.5 mt-2">
                     {ticket.items.map((it, idx) => {
+                      const courseNum = Math.max(
+                        1,
+                        parseInt(new Decimal(it.courseIndex).toFixed(0), 10) || 1,
+                      );
                       const courseName =
-                        courseLabels[parseInt(new Decimal(it.courseIndex).minus(new Decimal(1)).toFixed(0), 10)] ??
-                        'MAIN';
+                        effectiveCourseLabels[courseNum - 1] ?? `COURSE_${courseNum}`;
                       return (
                         <div key={`item-${idx}`} class="ticket-item-row flex items-center justify-between p-2 rounded border" style="background: var(--surface-2); border-color: var(--border-hairline);">
                           <div class="flex items-center gap-2">

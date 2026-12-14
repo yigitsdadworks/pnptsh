@@ -423,7 +423,7 @@ export function resolveDedicatedScreenVNode(
           </a>
         </div>
         {isKds ? (
-          <CoursePacedKdsScreen {...({ liveState: liveSnapshot } as any)} />
+          <CoursePacedKdsScreen {...({ liveState: liveSnapshot, serverNowIso: new Date().toISOString() } as any)} />
         ) : (
           <TouchPosTerminalScreen {...({ liveState: liveSnapshot } as any)} />
         )}
@@ -600,7 +600,7 @@ export function resolveDedicatedScreenVNode(
       return <KidsClubAndRecreationScreen {...({ liveState: liveSnapshot } as any)} />;
 
     case 'FNB-04':
-      return <CoursePacedKdsScreen {...({ liveState: liveSnapshot } as any)} />;
+      return <CoursePacedKdsScreen {...({ liveState: liveSnapshot, serverNowIso: new Date().toISOString() } as any)} />;
 
     default:
       // If it's a report family code like RPT-01..32, show ReportCatalogueStudioScreen

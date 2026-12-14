@@ -145,9 +145,9 @@ export async function loadPosKdsCanonicalStateAsync(
               h.guest_cover_count,
               MAX(CASE WHEN jsonb_typeof(l.modifiers_jsonb) = 'object' THEN l.modifiers_jsonb->>'checkId' ELSE NULL END) AS check_code,
               MAX(CASE WHEN jsonb_typeof(l.modifiers_jsonb) = 'object' THEN l.modifiers_jsonb->>'tableCode' ELSE NULL END) AS table_code,
-              COALESCE(MAX(pc.facility_code), 'MAIN_RESTAURANT') AS outlet_code,
-              COALESCE(MAX(v.vkn_tax_number), '9990001111') AS seller_vkn,
-              COALESCE(MAX(u.full_name), 'System Operational Actor') AS waiter_name,
+              MAX(pc.facility_code) AS outlet_code,
+              MAX(v.vkn_tax_number) AS seller_vkn,
+              MAX(u.full_name) AS waiter_name,
               COALESCE(SUM(l.net_payable_try), 0)::numeric(18,2)::text AS total_try,
               COALESCE(
                 json_agg(
@@ -201,10 +201,10 @@ export async function loadPosKdsCanonicalStateAsync(
       openChecks: chkRes.rows.map((r) => ({
         posCheckId: r.pos_check_id,
         checkId: r.check_code ?? r.pos_check_id,
-        tableCode: r.table_code ?? 'TABLE-01',
-        outletCode: r.outlet_code ?? 'MAIN_RESTAURANT',
-        sellerVkn: r.seller_vkn ?? '9990001111',
-        waiterName: r.waiter_name ?? 'System Operational Actor',
+        tableCode: r.table_code ?? '',
+        outletCode: r.outlet_code ?? '',
+        sellerVkn: r.seller_vkn ?? '',
+        waiterName: r.waiter_name ?? '',
         settlementTender: r.settlement_tender ?? 'OPEN',
         totalTry: r.total_try ?? '0.00',
         guestCoverCount: Number(r.guest_cover_count ?? 1),
@@ -296,7 +296,7 @@ export async function loadSuperAppCanonicalStateAsync(
     }>(
       `SELECT COALESCE(NULLIF(rso.reg_card_signature_uri, ''), rm.pnr_code) AS pnr_code,
               COALESCE(NULLIF(TRIM(COALESCE(gp.first_name, '') || ' ' || COALESCE(gp.last_name, '')), ''), 'Guest') AS guest_name,
-              COALESCE(pu.unit_number, '101') AS unit_number,
+              COALESCE(pu.unit_number, '') AS unit_number,
               rso.occupant_status,
               rso.kbs_arrival_status
          FROM public.reservation_stay_occupant rso

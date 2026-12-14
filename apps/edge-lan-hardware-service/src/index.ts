@@ -2091,32 +2091,44 @@ export async function startEdgeLanHardwareDaemon(
         }
 
         const rawItems = Array.isArray(body.items) ? body.items : null;
-        const items: Gmp3ReceiptItem[] =
-          rawItems && rawItems.length > 0
-            ? rawItems.map((it: Record<string, unknown>) => ({
-                departmentCode: typeof it.departmentCode === 'number' ? it.departmentCode : 2,
-                name: typeof it.name === 'string' ? it.name : 'Konaklama Bedeli',
-                unitAmount: Money.from(
-                  typeof it.unitAmount === 'string' || typeof it.unitAmount === 'number'
-                    ? String(it.unitAmount)
-                    : '100.00',
-                  'TRY',
-                ),
-                unitQty: typeof it.unitQty === 'number' ? it.unitQty : 1,
-                kdvPercent: typeof it.kdvPercent === 'number' ? it.kdvPercent : 10,
-              }))
-            : [
-                {
-                  departmentCode: 2,
-                  name: 'Konaklama Bedeli',
-                  unitAmount: Money.from(
-                    typeof body.amountTry === 'string' ? body.amountTry : '1100.00',
-                    'TRY',
-                  ),
-                  unitQty: 1,
-                  kdvPercent: 10,
-                },
-              ];
+        let items: Gmp3ReceiptItem[];
+        if (rawItems && rawItems.length > 0) {
+          items = rawItems.map((it: Record<string, unknown>, idx: number) => {
+            if (typeof it.unitAmount !== 'string' && typeof it.unitAmount !== 'number') {
+              throw new Error(`RECEIPT_ITEM_AMOUNT_REQUIRED: items[${idx}].unitAmount is required.`);
+            }
+            if (typeof it.kdvPercent !== 'number') {
+              throw new Error(`RECEIPT_ITEM_KDV_REQUIRED: items[${idx}].kdvPercent is required.`);
+            }
+            return {
+              departmentCode: typeof it.departmentCode === 'number' ? it.departmentCode : 2,
+              name: typeof it.name === 'string' && it.name.trim() ? it.name.trim() : `Item ${idx + 1}`,
+              unitAmount: Money.from(String(it.unitAmount), 'TRY'),
+              unitQty: typeof it.unitQty === 'number' ? it.unitQty : 1,
+              kdvPercent: it.kdvPercent,
+            };
+          });
+        } else if (typeof body.amountTry === 'string' && body.amountTry.trim().length > 0) {
+          items = [
+            {
+              departmentCode: typeof body.departmentCode === 'number' ? body.departmentCode : 2,
+              name: typeof body.description === 'string' && body.description.trim() ? body.description.trim() : 'Konaklama Bedeli',
+              unitAmount: Money.from(body.amountTry.trim(), 'TRY'),
+              unitQty: 1,
+              kdvPercent: typeof body.kdvPercent === 'number' ? body.kdvPercent : 10,
+            },
+          ];
+        } else {
+          res.writeHead(400);
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'RECEIPT_ITEMS_OR_AMOUNT_REQUIRED',
+              message: 'Either non-empty items[] or explicit amountTry is required for GMP-3 fiscal receipt printing.',
+            }),
+          );
+          return;
+        }
 
         let totalMoney = Money.zero('TRY');
         for (const item of items) {
@@ -2322,11 +2334,22 @@ export async function startEdgeLanHardwareDaemon(
       if (method === 'POST' && urlPath === '/api/anpr/plate-read') {
         const body = await readJsonBody(req);
         const rawPlate =
-          typeof body.plate === 'string'
-            ? body.plate
-            : typeof body.rawPlate === 'string'
-              ? body.rawPlate
-              : '34ABC123';
+          typeof body.plate === 'string' && body.plate.trim().length > 0
+            ? body.plate.trim()
+            : typeof body.rawPlate === 'string' && body.rawPlate.trim().length > 0
+              ? body.rawPlate.trim()
+              : '';
+        if (!rawPlate) {
+          res.writeHead(400);
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'ANPR_PLATE_REQUIRED',
+              message: 'A non-empty plate or rawPlate is required for ANPR plate matching.',
+            }),
+          );
+          return;
+        }
         if (body.registerBlacklist && typeof body.registerBlacklist === 'object') {
           const bl = body.registerBlacklist as Record<string, unknown>;
           anprMatcher.registerBlacklist({

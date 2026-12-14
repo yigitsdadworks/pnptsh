@@ -7982,6 +7982,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           stationCode: 'KDS-HOT-LINE',
           tenantId,
           liveState: store,
+          serverNowIso: new Date().toISOString(),
         });
 
         const bumpFormsHtml = `

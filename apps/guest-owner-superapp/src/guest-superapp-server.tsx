@@ -681,6 +681,8 @@ export function normalizePhoneE164(raw: string): string {
 
 const OWNER_RESET_COOLDOWN_MS = 15 * 60 * 1000; // Strictly 1 SMS password reset request per 15 minutes
 const GUEST_LOGIN_MAX_ATTEMPTS = 5;
+const GUEST_LOGIN_IP_MAX_ATTEMPTS = 10;
+const GUEST_LOGIN_SURNAME_MAX_ATTEMPTS = 10;
 const GUEST_LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
 
 const UNAMBIGUOUS_BASE32 = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'; // 31 chars (no 0/O/1/I/L)
@@ -2193,13 +2195,16 @@ export function createGuestOwnerSuperAppServer(
 
   async function recordGuestLoginFailureAsync(
     activeTenantId: string,
-    keys: readonly string[],
+    entries: readonly (string | { readonly key: string; readonly maxAttempts: number })[],
     nowMs: number,
   ): Promise<void> {
+    const normalized = entries.map((e) =>
+      typeof e === 'string' ? { key: e, maxAttempts: GUEST_LOGIN_MAX_ATTEMPTS } : e,
+    );
     if (pgDriver) {
       const tenantUuid = toDeterministicUuid('tenant', activeTenantId.trim() || 'default-tenant');
       await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-        for (const rk of keys) {
+        for (const { key: rk, maxAttempts } of normalized) {
           const bucketKey = `GUEST_LOGIN:${rk}`;
           await client.query(
             `INSERT INTO public.superapp_rate_limit_bucket (
@@ -2233,18 +2238,18 @@ export function createGuestOwnerSuperAppServer(
                  ELSE NULL
                END,
                updated_at = NOW()`,
-            [bucketKey, tenantUuid, GUEST_LOGIN_MAX_ATTEMPTS, GUEST_LOGIN_LOCKOUT_MS],
+            [bucketKey, tenantUuid, maxAttempts, GUEST_LOGIN_LOCKOUT_MS],
           );
         }
       });
       return;
     }
-    for (const rk of keys) {
+    for (const { key: rk, maxAttempts } of normalized) {
       const prev = guestLoginAttempts.get(rk);
       const nextCount = prev && prev.lockedUntilMs <= nowMs ? prev.count + 1 : (prev?.count ?? 0) + 1;
       guestLoginAttempts.set(rk, {
         count: nextCount,
-        lockedUntilMs: nextCount >= GUEST_LOGIN_MAX_ATTEMPTS ? nowMs + GUEST_LOGIN_LOCKOUT_MS : 0,
+        lockedUntilMs: nextCount >= maxAttempts ? nowMs + GUEST_LOGIN_LOCKOUT_MS : 0,
       });
     }
   }
@@ -2710,12 +2715,16 @@ export function createGuestOwnerSuperAppServer(
         }
 
         const clientIp = resolveClientIp(req);
+        const normLastName = lastNameInput.toLocaleLowerCase('tr-TR');
         const guestRateKey = `${tenantId}:${clientIp}:${pnrInput.toUpperCase()}`;
         const guestPnrKey = `${tenantId}:PNR:${pnrInput.toUpperCase()}`;
+        const guestIpKey = `${tenantId}:IP:${clientIp}`;
+        const guestIpSurnameKey = `${tenantId}:IP_SURNAME:${clientIp}:${normLastName}`;
+        const guestSurnameKey = `${tenantId}:SURNAME:${normLastName}`;
         const nowMs = Date.now();
         const guestLockedRetryAfterSec = await checkGuestLoginLockoutSec(
           tenantId,
-          [guestRateKey, guestPnrKey],
+          [guestRateKey, guestPnrKey, guestIpKey, guestIpSurnameKey, guestSurnameKey],
           nowMs,
         );
         if (guestLockedRetryAfterSec !== null) {
@@ -2734,7 +2743,6 @@ export function createGuestOwnerSuperAppServer(
           return;
         }
 
-        const normLastName = lastNameInput.toLocaleLowerCase('tr-TR');
         let matchedReservationId: string | null = null;
         let matchedGuestName: string | null = null;
 
@@ -2772,7 +2780,17 @@ export function createGuestOwnerSuperAppServer(
         }
 
         if (!matchedReservationId) {
-          await recordGuestLoginFailureAsync(tenantId, [guestRateKey, guestPnrKey], nowMs);
+          await recordGuestLoginFailureAsync(
+            tenantId,
+            [
+              { key: guestRateKey, maxAttempts: GUEST_LOGIN_MAX_ATTEMPTS },
+              { key: guestPnrKey, maxAttempts: GUEST_LOGIN_MAX_ATTEMPTS },
+              { key: guestIpSurnameKey, maxAttempts: GUEST_LOGIN_MAX_ATTEMPTS },
+              { key: guestIpKey, maxAttempts: GUEST_LOGIN_IP_MAX_ATTEMPTS },
+              { key: guestSurnameKey, maxAttempts: GUEST_LOGIN_SURNAME_MAX_ATTEMPTS },
+            ],
+            nowMs,
+          );
           res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
             JSON.stringify({
@@ -2784,7 +2802,7 @@ export function createGuestOwnerSuperAppServer(
           return;
         }
 
-        await clearGuestLoginAttemptsAsync(tenantId, [guestRateKey, guestPnrKey]);
+        await clearGuestLoginAttemptsAsync(tenantId, [guestRateKey, guestPnrKey, guestIpSurnameKey]);
 
         const expEpochSec = Math.floor(Date.now() / 1000) + 12 * 3600;
         const guestToken = mintGuestOrOwnerSubjectToken('guest', matchedReservationId, sessionSecret, {
@@ -5307,7 +5325,18 @@ export function createGuestOwnerSuperAppServer(
         }
         const ownerId =
           (!staffAuthValid && ownerTokenCheck.subjectId) ||
-          String(body.ownerId || body.ownerName || 'OWNER-AYDIN-01');
+          String(body.ownerId || body.ownerName || '').trim();
+        if (!ownerId) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'OWNER_ID_REQUIRED',
+              message: 'A verified ownerId is required for RCI Spacebank deposit.',
+            }),
+          );
+          return;
+        }
         const unitNumber = String(body.unitNumber || '');
         const annualPeriodNumber =
           body.annualPeriodNumber !== undefined
@@ -5961,7 +5990,18 @@ export function createGuestOwnerSuperAppServer(
         const statementId = String(body.statementId || body.contractId || `MAHSUP-${Date.now()}`);
         const ownerId =
           (!staffAuthValid && ownerTokenCheck.subjectId) ||
-          String(body.ownerId || 'OWNER-AYDIN-01');
+          String(body.ownerId || '').trim();
+        if (!ownerId) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'OWNER_ID_REQUIRED',
+              message: 'A verified ownerId is required for rental pool mahsup statement.',
+            }),
+          );
+          return;
+        }
         const unitCode = String(body.unitCode || body.unitNumber || '');
 
         let grossOwnerShareMoney: Money;
@@ -6351,18 +6391,9 @@ export function createGuestOwnerSuperAppServer(
                   }
                 }
                 if (!resolvedProxyHolderProfileId) {
-                  const detProxyUuid = toDeterministicUuid(
-                    `proxy_holder:${tenantCtx.tenantUuid}`,
-                    proxyRepresentativeId,
+                  throw new Error(
+                    `PROXY_PROFILE_NOT_FOUND: Proxy representative profile '${proxyRepresentativeId}' does not exist in golden_profile.`,
                   );
-                  await client.query(
-                    `INSERT INTO public.golden_profile (
-                       profile_id, tenant_id, first_name, last_name, citizenship_country
-                     ) VALUES ($1::uuid, $2::uuid, 'Proxy', $3, 'TR')
-                     ON CONFLICT (profile_id) DO NOTHING`,
-                    [detProxyUuid, tenantCtx.tenantUuid, proxyRepresentativeId.slice(0, 64)],
-                  );
-                  resolvedProxyHolderProfileId = detProxyUuid;
                 }
               }
 
@@ -6818,17 +6849,9 @@ export function createGuestOwnerSuperAppServer(
               if (existingCab.rows[0]?.cabin_id) {
                 resolvedCabinId = existingCab.rows[0].cabin_id;
               } else {
-                const detCabinUuid = toDeterministicUuid(`cabin:${tenantCtx.tenantUuid}`, cabinCode);
-                const insCab = await client.query<{ cabin_id: string }>(
-                  `INSERT INTO public.spa_cabin_resource (
-                     cabin_id, tenant_id, seller_vkn_id, cabin_code, is_private_family_bath
-                   ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, true)
-                   ON CONFLICT (tenant_id, cabin_code) DO UPDATE SET
-                     is_private_family_bath = true
-                   RETURNING cabin_id::text`,
-                  [detCabinUuid, tenantCtx.tenantUuid, resolvedFolio.sellerVknId, cabinCode],
+                throw new Error(
+                  `SPA_CABIN_NOT_FOUND: Thermal bath cabin '${cabinCode}' is not provisioned in spa_cabin_resource.`,
                 );
-                resolvedCabinId = insCab.rows[0]?.cabin_id ?? detCabinUuid;
               }
             }
 
@@ -8022,19 +8045,10 @@ export function createGuestOwnerSuperAppServer(
                   ORDER BY privilege_tier DESC LIMIT 1`,
                 [tenantUuid],
               );
-              let cashierUserId = staffLookup.rows[0]?.user_id ?? null;
+              const cashierUserId = staffLookup.rows[0]?.user_id ?? null;
               if (!cashierUserId) {
-                cashierUserId = toDeterministicUuid(`superapp_cashier:${tenantUuid}`, 'online_cashier');
-                await client.query(
-                  `INSERT INTO public.iam_staff_user (
-                     user_id, tenant_id, username, full_name, role_code, department_no, privilege_tier, is_active
-                   ) VALUES (
-                     $1::uuid, $2::uuid, 'superapp_online_cashier', 'Guest SuperApp Online Cashier',
-                     'D02_FRONT_DESK_CASHIER', 2, 20, true
-                   )
-                   ON CONFLICT (tenant_id, username) DO UPDATE SET is_active = true
-                   RETURNING user_id::text`,
-                  [cashierUserId, tenantUuid],
+                throw new Error(
+                  `CONFIG_MISSING: Active IAM cashier user is not provisioned for tenant ${tenantUuid}.`,
                 );
               }
 
@@ -8044,20 +8058,10 @@ export function createGuestOwnerSuperAppServer(
                   ORDER BY department_no ASC LIMIT 1`,
                 [tenantUuid],
               );
-              let profitCenterId = pcLookup.rows[0]?.profit_center_id ?? null;
+              const profitCenterId = pcLookup.rows[0]?.profit_center_id ?? null;
               if (!profitCenterId) {
-                profitCenterId = toDeterministicUuid(`superapp_pc:${tenantUuid}`, 'SUPERAPP_ONLINE');
-                await client.query(
-                  `INSERT INTO public.profit_center_facility (
-                     profit_center_id, tenant_id, seller_vkn_id, facility_code, facility_name_tr,
-                     department_no, usali_schedule_code, logo_cost_center_code, is_active
-                   ) VALUES (
-                     $1::uuid, $2::uuid, $3::uuid, 'SUPERAPP_ONLINE', 'Guest SuperApp Self-Service Checkout',
-                     2, 'ROOMS', '02.01', true
-                   )
-                   ON CONFLICT (tenant_id, facility_code) DO UPDATE SET is_active = true
-                   RETURNING profit_center_id::text`,
-                  [profitCenterId, tenantUuid, sellerVknId],
+                throw new Error(
+                  `CONFIG_MISSING: Active profit_center_facility is not provisioned for tenant ${tenantUuid}.`,
                 );
               }
 

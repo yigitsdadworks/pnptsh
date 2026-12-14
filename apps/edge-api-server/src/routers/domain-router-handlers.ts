@@ -297,18 +297,6 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         }
       };
 
-      // Seed booking for UNIT-STD-102 (unless moved/vacated in liveState)
-      const liveUnit102 = liveState.liveUnits.get('UNIT-STD-102');
-      if (!liveUnit102 || liveUnit102.foOccupancyStatus !== 'VACANT') {
-        addBookingBlock({
-          unitId: 'UNIT-STD-102',
-          stayDate: new Date().toISOString().slice(0, 10),
-          isFree: false,
-          blockReason: 'DIRECT_RESERVATION',
-          reservationId: liveUnit102?.assignedReservationId ?? 'RES-INIT-001',
-        });
-      }
-
       // Merge live unit statuses (OOO, OCCUPIED, RESERVED, LOCKED_BY_PARENT, LOCKED_BY_CHILD)
       for (const u of liveState.liveUnits.values()) {
         if (!u.unitId) continue;
@@ -641,8 +629,8 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         departureDate: checkOutDate,
         checkOutDate,
         adultCount: (liveRes?.['adultCount'] as number) ?? 2,
-        childrenCount: 1,
-        evaluatedChildrenAgeMonths: [84], // 7 years = 84 months (<= 215m child tier)
+        childrenCount: (liveRes?.['childrenCount'] as number) ?? 0,
+        evaluatedChildrenAgeMonths: (liveRes?.['evaluatedChildrenAgeMonths'] as number[]) ?? [],
         guaranteeStatus: 'CREDIT_CARD_GUARANTEED',
         reservationStatus: status,
         status,
@@ -680,7 +668,9 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const arrivalDate = (input['arrivalDate'] as string) ?? (input['checkInDate'] as string) ?? new Date().toISOString().slice(0, 10);
       const departureDate = (input['departureDate'] as string) ?? (input['checkOutDate'] as string) ?? new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
       const adultCount = parseInt(String(input['adultCount'] ?? 2), 10) || 2;
-      const childBirthDates = (input['childBirthDates'] as string[]) ?? ['2018-06-15'];
+      const childBirthDates = Array.isArray(input['childBirthDates'])
+        ? (input['childBirthDates'] as string[])
+        : [];
 
       // Evaluate completed-month age
       const childrenEvaluated = childBirthDates.map((dob, idx) => {
@@ -1711,12 +1701,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
             balanceTry: safeMoney(fw.balanceTryString).amount.toFixed(2),
           }));
         } else {
-          windows = [
-            { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '8500.00' },
-            { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00' },
-            { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: 'TENANT_VKN_02', balanceTry: '0.00' },
-            { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: 'TENANT_VKN_03', balanceTry: '0.00' },
-          ];
+          windows = [];
         }
       }
 

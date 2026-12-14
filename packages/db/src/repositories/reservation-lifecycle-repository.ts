@@ -289,19 +289,33 @@ function normalizeTenantUuid(tenantId: string): string {
   return toDeterministicUuid('tenant', tenantId);
 }
 
+const PNR_UNAMBIGUOUS_BASE32 = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+function generateHighEntropyPnr(): string {
+  const bytes = crypto.randomBytes(10);
+  let p1 = '';
+  let p2 = '';
+  for (let i = 0; i < 5; i += 1) {
+    p1 += PNR_UNAMBIGUOUS_BASE32[bytes[i]! & 31]!;
+    p2 += PNR_UNAMBIGUOUS_BASE32[bytes[i + 5]! & 31]!;
+  }
+  return `PNR-${p1}-${p2}`;
+}
+
 async function ensureTenantCampus(
   client: DatabaseQueryClient,
   tenantUuid: string,
-  rawTenantId: string,
+  _rawTenantId: string,
 ): Promise<void> {
-  const campusCode = `CMP-${tenantUuid.replace(/-/g, '').slice(0, 16).toUpperCase()}`;
-  const todayIso = new Date().toISOString().slice(0, 10);
-  await client.query(
-    `INSERT INTO public.resort_tenant_campus (tenant_id, campus_code, campus_name, current_business_date)
-     VALUES ($1::uuid, $2, $3, $4::date)
-     ON CONFLICT (tenant_id) DO NOTHING`,
-    [tenantUuid, campusCode, `Panoptes Campus (${rawTenantId})`, todayIso],
+  const existing = await client.query<{ tenant_id: string }>(
+    `SELECT tenant_id FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid LIMIT 1`,
+    [tenantUuid],
   );
+  if (!existing.rows[0]?.tenant_id) {
+    throw new Error(
+      `TENANT_NOT_PROVISIONED: Resort tenant campus is not provisioned for tenant ${tenantUuid}.`,
+    );
+  }
 }
 
 async function getTenantBusinessDateTx(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
@@ -321,15 +335,9 @@ async function ensureDefaultVknIdTx(client: DatabaseQueryClient, tenantUuid: str
     [tenantUuid],
   );
   if (vknRes.rows[0]?.vkn_id) return vknRes.rows[0].vkn_id;
-  const vknId = toDeterministicUuid('vkn', `${tenantUuid}:DEFAULT`);
-  const taxNo = String((Math.abs(parseInt(tenantUuid.slice(0, 8), 16)) % 8999999999) + 1000000000).slice(0, 10);
-  await client.query(
-    `INSERT INTO public.legal_entity_vkn (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
-     VALUES ($1::uuid, $2::uuid, $3, 'Panoptes Hospitality A.S.', 'Bolu VD', 'HOTEL_OPERATOR', 1, 1)
-     ON CONFLICT (vkn_id) DO NOTHING`,
-    [vknId, tenantUuid, taxNo],
+  throw new Error(
+    `CONFIG_MISSING: Legal entity VKN is not provisioned for tenant ${tenantUuid}.`,
   );
-  return vknId;
 }
 
 async function ensureReservationWindow1Tx(
@@ -554,19 +562,9 @@ async function recordLifecycleAuditEventTx(
     actorUuid = anyUser.rows[0]?.user_id ?? null;
   }
   if (!actorUuid) {
-    actorUuid = toDeterministicUuid('system-fo-actor', tenantUuid);
-    await client.query(
-      `INSERT INTO public.iam_staff_user (
-         user_id, tenant_id, username, full_name, role_code, department_no, privilege_tier
-       ) VALUES ($1::uuid, $2::uuid, 'system.fo', 'Front Office System', 'FRONT_DESK_AGENT', 1, 20)
-       ON CONFLICT (tenant_id, username) DO NOTHING`,
-      [actorUuid, tenantUuid],
+    throw new Error(
+      `CONFIG_MISSING: Active IAM staff actor is not provisioned for tenant ${tenantUuid}.`,
     );
-    const recheck = await client.query<{ user_id: string }>(
-      `SELECT user_id FROM public.iam_staff_user WHERE tenant_id = $1::uuid AND username = 'system.fo' LIMIT 1`,
-      [tenantUuid],
-    );
-    actorUuid = recheck.rows[0]?.user_id ?? actorUuid;
   }
 
   const prevRes = await client.query<{ event_sha256: string; max_seq: string }>(
@@ -1171,7 +1169,7 @@ export class ReservationLifecycleRepository {
     }
 
     const resId = crypto.randomUUID();
-    const pnrCode = (input.pnrCode?.trim() || `PNR-${Date.now().toString(36).slice(-6).toUpperCase()}-${resId.slice(0, 3).toUpperCase()}`).slice(0, 16);
+    const pnrCode = (input.pnrCode?.trim() || generateHighEntropyPnr()).slice(0, 16);
 
     // Strict PNR uniqueness pre-check (never silently overwrite an existing PNR)
     const dupPnrRes = await client.query<{ reservation_id: string }>(

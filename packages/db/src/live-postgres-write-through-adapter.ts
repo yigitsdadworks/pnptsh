@@ -290,85 +290,67 @@ export class LivePostgresWriteThroughAdapter {
     client: DatabaseQueryClient,
     tenantUuid: string,
     vknUuid: string,
-    tenantCode: string,
-    businessDate: string,
-  ): Promise<{ blockId: string; categoryId: string; defaultProfileId: string }> {
-    let blockId = toDeterministicUuid('campus_block', `${tenantCode}:MAIN`);
-    let categoryId = toDeterministicUuid('unit_category', `${tenantCode}:STD`);
-    const defaultProfileId = toDeterministicUuid('golden_profile', `${tenantCode}:PRIMARY`);
-    const vknDigits = toDeterministicUuid('vkn_num', `${tenantCode}:${vknUuid}`)
-      .replace(/[^0-9]/g, '')
-      .padEnd(10, '7')
-      .slice(0, 10);
-
-    const safeCampusCode =
-      tenantCode.length <= 24
-        ? tenantCode
-        : `${tenantCode.slice(0, 15)}-${tenantUuid.slice(0, 8)}`;
-
-    await client.query(
-      `INSERT INTO public.resort_tenant_campus (
-         tenant_id, campus_code, campus_name, current_business_date,
-         night_audit_cutoff_time, default_currency, created_at
-       ) VALUES ($1::uuid, $2, $3, $4::date, '03:00:00', 'TRY', NOW())
-       ON CONFLICT (tenant_id) DO UPDATE SET
-         current_business_date = EXCLUDED.current_business_date`,
-      [tenantUuid, safeCampusCode, `Campus ${tenantCode}`, businessDate],
+    _tenantCode: string,
+    _businessDate: string,
+  ): Promise<{ vknId: string; blockId: string; categoryId: string; defaultProfileId: string }> {
+    const campusRes = await client.query<{ tenant_id: string }>(
+      `SELECT tenant_id FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid LIMIT 1`,
+      [tenantUuid],
     );
+    if (!campusRes.rows[0]?.tenant_id) {
+      throw new Error(
+        `TENANT_NOT_PROVISIONED: Resort tenant campus is not provisioned for tenant ${tenantUuid}.`,
+      );
+    }
 
-    await client.query(
-      `INSERT INTO public.legal_entity_vkn (
-         vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name,
-         entity_role, logo_company_nr, logo_period_nr, e_defter_locked_until, created_at
-       ) VALUES ($1::uuid, $2::uuid, $3, $4, 'Bolu VD', 'HOTEL_OPERATOR', 1, 1, '2026-10-31'::date, NOW())
-       ON CONFLICT (vkn_id) DO NOTHING`,
-      [vknUuid, tenantUuid, vknDigits, `Legal Entity ${tenantCode}`],
+    const vknRes = await client.query<{ vkn_id: string }>(
+      `SELECT vkn_id FROM public.legal_entity_vkn
+        WHERE tenant_id = $1::uuid
+        ORDER BY (vkn_id = $2::uuid) DESC, created_at ASC
+        LIMIT 1`,
+      [tenantUuid, vknUuid],
     );
+    const resolvedVknId = vknRes.rows[0]?.vkn_id;
+    if (!resolvedVknId) {
+      throw new Error(
+        `CONFIG_MISSING: Legal entity VKN is not provisioned for tenant ${tenantUuid}.`,
+      );
+    }
 
-    await client.query(
-      `INSERT INTO public.campus_building_block (
-         block_id, tenant_id, block_code, block_name, block_type, kbs_authority_type
-       ) VALUES ($1::uuid, $2::uuid, 'MAIN', 'Main Campus Block', 'HOTEL_TOWER', 'EGM_POLIS')
-       ON CONFLICT DO NOTHING`,
-      [blockId, tenantUuid],
-    );
     const existingBlk = await client.query<{ block_id: string }>(
       `SELECT block_id FROM public.campus_building_block WHERE tenant_id = $1::uuid ORDER BY block_code = 'MAIN' DESC LIMIT 1`,
       [tenantUuid],
     );
-    if (existingBlk.rows[0]?.block_id) blockId = existingBlk.rows[0].block_id;
+    const blockId = existingBlk.rows[0]?.block_id;
+    if (!blockId) {
+      throw new Error(
+        `CONFIG_MISSING: Campus building block is not provisioned for tenant ${tenantUuid}.`,
+      );
+    }
 
-    await client.query(
-      `INSERT INTO public.unit_category (
-         category_id, tenant_id, category_code, category_name_tr, is_composite_parent,
-         base_occupancy_adults, max_adults, max_children, max_infants,
-         hk_stayover_credits, hk_departure_credits, overbooking_buffer_qty, edge_offline_lease_pct
-       ) VALUES ($1::uuid, $2::uuid, 'STD', 'Standard Room', false, 2, 3, 2, 1, 1.0, 1.5, 0, 20.0)
-       ON CONFLICT DO NOTHING`,
-      [categoryId, tenantUuid],
-    );
     const existingCat = await client.query<{ category_id: string }>(
       `SELECT category_id FROM public.unit_category WHERE tenant_id = $1::uuid ORDER BY category_code = 'STD' DESC LIMIT 1`,
       [tenantUuid],
     );
-    if (existingCat.rows[0]?.category_id) categoryId = existingCat.rows[0].category_id;
+    const categoryId = existingCat.rows[0]?.category_id;
+    if (!categoryId) {
+      throw new Error(
+        `CONFIG_MISSING: Unit category is not provisioned for tenant ${tenantUuid}.`,
+      );
+    }
 
-    await client.query(
-      `INSERT INTO public.golden_profile (
-         profile_id, tenant_id, identity_doc_type, citizenship_country, holds_tr_ykn_residence,
-         first_name, last_name, dob_precision, vip_loyalty_tier, blacklist_status,
-         mobility_evac_assist, thermal_cardiac_flag, iys_sms_opt_in, iys_whatsapp_opt_in,
-         iys_email_opt_in, created_at
-       ) VALUES (
-         $1::uuid, $2::uuid, 'TCKK', 'TR', false,
-         'Registered', 'Guest', 'EXACT', 'STANDARD', 'CLEAR',
-         false, false, false, false, false, NOW()
-       )
-       ON CONFLICT (profile_id) DO NOTHING`,
-      [defaultProfileId, tenantUuid],
+    const existingProfile = await client.query<{ profile_id: string }>(
+      `SELECT profile_id FROM public.golden_profile WHERE tenant_id = $1::uuid ORDER BY created_at ASC LIMIT 1`,
+      [tenantUuid],
     );
+    const defaultProfileId = existingProfile.rows[0]?.profile_id;
+    if (!defaultProfileId) {
+      throw new Error(
+        `CONFIG_MISSING: Primary golden profile is not provisioned for tenant ${tenantUuid}.`,
+      );
+    }
 
-    return { blockId, categoryId, defaultProfileId };
+    return { vknId: resolvedVknId, blockId, categoryId, defaultProfileId };
   }
 
   public async persistTenantSnapshotToPostgresAsync(
@@ -388,13 +370,19 @@ export class LivePostgresWriteThroughAdapter {
 
     const execPromise = prevChain.then(async (): Promise<PersistTenantSnapshotResult> => {
       await this.poolDriver.withTenantTransaction(tenantUuid, async (client) => {
-        const { blockId, categoryId, defaultProfileId } = await this.ensureTenantCoreParents(
+        const {
+          vknId: resolvedVknUuid,
+          blockId,
+          categoryId,
+          defaultProfileId,
+        } = await this.ensureTenantCoreParents(
           client,
           tenantUuid,
           vknUuid,
           safeTenantId,
           businessDate,
         );
+        const activeVknUuid = resolvedVknUuid;
 
         // 1. Canonical public.physical_unit
         const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -517,6 +505,11 @@ export class LivePostgresWriteThroughAdapter {
             const batchId = toDeterministicUuid('folio_batch', `${safeTenantId}:${lineCode}`);
             const trxCode = (strField(ln, 'trxCode', 'code', 'category') ?? 'FOLIO_POST').slice(0, 24);
             const lineDate = isoDateOnly(strField(ln, 'businessDate', 'postedAt'), businessDate);
+            const kdvRatePct = Number(ln['kdvRatePct'] ?? ln['kdvPercent'] ?? 0) || 0;
+            const kdvAmtStr = (strField(ln, 'kdvAmountTry') ?? '0.00').replace(/[^0-9.]/g, '') || '0.00';
+            const kvRatePct = Number(ln['konaklamaTaxRatePct'] ?? ln['kvRatePct'] ?? 0) || 0;
+            const kvAmtStr = (strField(ln, 'konaklamaTaxAmtTry', 'kvAmountTry') ?? '0.00').replace(/[^0-9.]/g, '') || '0.00';
+            const netAmtStr = (strField(ln, 'netAmountTry') ?? cleanedAmt).replace(/[^0-9.]/g, '') || cleanedAmt;
             await client.query(
               `INSERT INTO public.folio_ledger_entry (
                  entry_id, tenant_id, folio_window_id, seller_vkn_id,
@@ -528,10 +521,25 @@ export class LivePostgresWriteThroughAdapter {
                  transaction_group, is_revenue, is_operating_expense,
                  debit_amount_try, credit_amount_try, amount_net_try, journal_batch_id
                ) VALUES
-               ($1::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, NOW(), 'D', $7, 'SCH-01', '120.01.001', false, $8::numeric, 0, 0, 0, 0, $8::numeric, 'TRY', $8::numeric, 1, 'FOLIO_AR', false, false, $8::numeric, 0, $8::numeric, $9::uuid),
-               ($2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, NOW(), 'C', $7, 'SCH-01', '600.01.001', false, $8::numeric, 0, 0, 0, 0, $8::numeric, 'TRY', $8::numeric, 1, 'FOLIO_REV', true, false, 0, $8::numeric, $8::numeric, $9::uuid)
+               ($1::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, NOW(), 'D', $7, 'SCH-01', '120.01.001', false, $10::numeric, $11::numeric, $12::numeric, $13::numeric, $14::numeric, $8::numeric, 'TRY', $8::numeric, 1, 'FOLIO_AR', false, false, $8::numeric, 0, $10::numeric, $9::uuid),
+               ($2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, NOW(), 'C', $7, 'SCH-01', '600.01.001', false, $10::numeric, $11::numeric, $12::numeric, $13::numeric, $14::numeric, $8::numeric, 'TRY', $8::numeric, 1, 'FOLIO_REV', true, false, 0, $8::numeric, $10::numeric, $9::uuid)
                ON CONFLICT (entry_id) DO NOTHING`,
-              [debitId, creditId, tenantUuid, folioUuid, vknUuid, lineDate, trxCode, cleanedAmt, batchId],
+              [
+                debitId,
+                creditId,
+                tenantUuid,
+                folioUuid,
+                activeVknUuid,
+                lineDate,
+                trxCode,
+                cleanedAmt,
+                batchId,
+                netAmtStr,
+                kdvRatePct,
+                kdvAmtStr,
+                kvRatePct,
+                kvAmtStr,
+              ],
             );
           }
         }
@@ -595,33 +603,38 @@ export class LivePostgresWriteThroughAdapter {
         }
 
         // 5c. Canonical public.pos_check_header
-        const defaultPcUuid = toDeterministicUuid('profit_center', `${safeTenantId}:POS_DEFAULT`);
+        let defaultPcUuid: string | null = null;
         if ((envelope.posChecks ?? []).length > 0 || (envelope.kdsTickets ?? []).length > 0) {
-          await client.query(
-            `INSERT INTO public.profit_center_facility (
-               profit_center_id, tenant_id, seller_vkn_id, facility_code, facility_name_tr,
-               department_no, usali_schedule_code, logo_cost_center_code, scheduling_engine_mode,
-               e_adisyon_obligated, is_active
-             ) VALUES (
-               $1::uuid, $2::uuid, $3::uuid, 'POS_MAIN', 'Main POS Outlet',
-               9, 'SCH_02_FB', 'CC-09-FB', 'TABLE_SEATING', true, true
-             )
-             ON CONFLICT (profit_center_id) DO NOTHING`,
-            [defaultPcUuid, tenantUuid, vknUuid],
+          const pcRes = await client.query<{ profit_center_id: string }>(
+            `SELECT profit_center_id FROM public.profit_center_facility
+              WHERE tenant_id = $1::uuid AND is_active = true
+              ORDER BY department_no ASC LIMIT 1`,
+            [tenantUuid],
           );
+          defaultPcUuid = pcRes.rows[0]?.profit_center_id ?? null;
+          if (!defaultPcUuid) {
+            throw new Error(
+              `CONFIG_MISSING: Profit center facility is not provisioned for tenant ${tenantUuid}.`,
+            );
+          }
         }
-        const defaultStaffUuid = toDeterministicUuid('staff_user', `${safeTenantId}:SYSTEM_WT`);
+        let defaultStaffUuid: string | null = null;
         if (
           (envelope.posChecks ?? []).length > 0 ||
           (envelope.spaAppointments ?? []).length > 0
         ) {
-          await client.query(
-            `INSERT INTO public.iam_staff_user (
-               user_id, tenant_id, username, full_name, role_code, department_no
-             ) VALUES ($1::uuid, $2::uuid, $3, 'System Write-Through Operator', 'FRONT_DESK_AGENT', 5)
-             ON CONFLICT (user_id) DO NOTHING`,
-            [defaultStaffUuid, tenantUuid, `sys_wt_${tenantUuid.slice(0, 8)}`],
+          const staffRes = await client.query<{ user_id: string }>(
+            `SELECT user_id FROM public.iam_staff_user
+              WHERE tenant_id = $1::uuid AND is_active = true
+              ORDER BY privilege_tier DESC LIMIT 1`,
+            [tenantUuid],
           );
+          defaultStaffUuid = staffRes.rows[0]?.user_id ?? null;
+          if (!defaultStaffUuid) {
+            throw new Error(
+              `CONFIG_MISSING: Active IAM staff user is not provisioned for tenant ${tenantUuid}.`,
+            );
+          }
         }
         for (const rawChk of envelope.posChecks ?? []) {
           const chk = (rawChk ?? {}) as Record<string, unknown>;
@@ -636,7 +649,7 @@ export class LivePostgresWriteThroughAdapter {
              ) VALUES ($1::uuid, $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, $7, $8)
              ON CONFLICT (pos_check_id) DO UPDATE SET
                settlement_tender = EXCLUDED.settlement_tender`,
-            [chkUuid, tenantUuid, defaultPcUuid, vknUuid, defaultStaffUuid, businessDate, covers, tender],
+            [chkUuid, tenantUuid, defaultPcUuid, activeVknUuid, defaultStaffUuid, businessDate, covers, tender],
           );
         }
 

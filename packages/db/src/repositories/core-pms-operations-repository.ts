@@ -86,15 +86,9 @@ async function ensureDefaultVknIdTx(client: DatabaseQueryClient, tenantUuid: str
     [tenantUuid],
   );
   if (existing.rows[0]?.vkn_id) return existing.rows[0].vkn_id;
-  const vknId = toDeterministicUuid('vkn', `${tenantUuid}:DEFAULT`);
-  const taxNo = String((Math.abs(parseInt(tenantUuid.slice(0, 8), 16)) % 8999999999) + 1000000000).slice(0, 10);
-  await client.query(
-    `INSERT INTO public.legal_entity_vkn (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
-     VALUES ($1::uuid, $2::uuid, $3, 'Panoptes Hospitality A.S.', 'Bolu VD', 'HOTEL_OPERATOR', 1, 1)
-     ON CONFLICT (vkn_id) DO NOTHING`,
-    [vknId, tenantUuid, taxNo],
+  throw new Error(
+    `CONFIG_MISSING: Legal entity VKN is not provisioned for tenant ${tenantUuid}. Provision public.legal_entity_vkn before executing PMS operations.`,
   );
-  return vknId;
 }
 
 export class CorePmsOperationsRepository {
@@ -478,6 +472,7 @@ export class CorePmsOperationsRepository {
       readonly arrivalDate: string;
       readonly departureDate: string;
       readonly routingTemplateCode?: string;
+      readonly organizerCariId?: string;
     },
   ): Promise<{ readonly group_id: string; readonly group_code: string; readonly group_name: string }> {
     const tenantUuid = normalizeTenantUuid(tenantId);
@@ -486,20 +481,21 @@ export class CorePmsOperationsRepository {
     const routing = (input.routingTemplateCode || 'ROOM_TAX_TO_MASTER').trim().toUpperCase().slice(0, 32);
 
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
-      let cariId = (
-        await client.query<{ cari_id: string }>(
-          `SELECT cari_id FROM public.crm_corporate_agency_cari WHERE tenant_id = $1::uuid LIMIT 1`,
-          [tenantUuid],
-        )
-      ).rows[0]?.cari_id;
+      const requestedCariId = input.organizerCariId?.trim();
+      const cariRes = requestedCariId
+        ? await client.query<{ cari_id: string }>(
+            `SELECT cari_id FROM public.b2b_cari_account
+              WHERE tenant_id = $1::uuid AND cari_id = $2::uuid LIMIT 1`,
+            [tenantUuid, requestedCariId],
+          )
+        : await client.query<{ cari_id: string }>(
+            `SELECT cari_id FROM public.b2b_cari_account WHERE tenant_id = $1::uuid LIMIT 1`,
+            [tenantUuid],
+          );
+      const cariId = cariRes.rows[0]?.cari_id;
       if (!cariId) {
-        cariId = crypto.randomUUID();
-        await client.query(
-          `INSERT INTO public.crm_corporate_agency_cari (
-             cari_id, tenant_id, cari_code, legal_name, cari_type, credit_limit_try, current_ar_balance_try
-           ) VALUES ($1::uuid, $2::uuid, 'GRP-DIRECT', 'Direct Group Organizer', 'CORPORATE', 500000.00, 0.00)
-           ON CONFLICT DO NOTHING`,
-          [cariId, tenantUuid],
+        throw new Error(
+          `CONFIG_MISSING: B2B corporate/agency cari account is not provisioned for tenant ${tenantUuid}. Provision public.b2b_cari_account before creating group blocks.`,
         );
       }
 
