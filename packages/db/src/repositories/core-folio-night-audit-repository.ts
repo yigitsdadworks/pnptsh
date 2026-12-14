@@ -22,6 +22,11 @@ import {
   resolveOutputKdvGlAccount,
   resolveStatutoryTaxRatesTx,
 } from './statutory-tax-rates.js';
+import {
+  defaultCanonicalWindowPurposeForNumber,
+  resolveHotelOperatorVknIdTx,
+  type CanonicalFolioWindowPurpose,
+} from '../tenant-context-resolver.js';
 
 export interface FolioSummaryRow {
   readonly folio_window_id: string;
@@ -83,6 +88,7 @@ export interface NightAuditRolloverResult {
   readonly stayoverTasksCreatedCount: number;
   readonly stayoverCleanTasksCreatedCount: number;
   readonly logoMahsupOutboxId: string;
+  readonly logoMahsupOutboxIds?: readonly string[];
   readonly unpricedStays: readonly { readonly reservationId: string; readonly pnrCode: string }[];
 }
 
@@ -211,6 +217,124 @@ export async function resolveTenderGlAccountTx(
     tenderKind: row.tender_kind,
     glAccountCode: row.logo_gl_account_code,
   };
+}
+
+export interface ResolvedRevenueGlAccount {
+  readonly mappingKey: string;
+  readonly glAccountCode: string;
+  readonly usaliScheduleCode: string;
+  readonly taxCategoryHint: string | null;
+  readonly applyAccommodationTax: boolean;
+}
+
+/**
+ * Resolve an active revenue transaction code to its Tekduzen GL account & USALI schedule
+ * from `public.folio_revenue_gl_account` (Wave-15 Sprint 02: O-P2-12).
+ * Fails closed with `FOLIO_REVENUE_GL_NOT_MAPPED` when unconfigured.
+ */
+export async function resolveRevenueGlAccountTx(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+  trxCode: string,
+): Promise<ResolvedRevenueGlAccount> {
+  const normalized = String(trxCode ?? '').trim().toUpperCase();
+  if (!normalized) {
+    throw new Error('FOLIO_REVENUE_GL_NOT_MAPPED: empty trxCode');
+  }
+  const res = await client.query<{
+    mapping_key: string;
+    logo_gl_account_code: string;
+    usali_schedule_code: string;
+    tax_category_hint: string | null;
+    apply_accommodation_tax: boolean;
+  }>(
+    `SELECT mapping_key, logo_gl_account_code, usali_schedule_code,
+            tax_category_hint, apply_accommodation_tax
+       FROM public.folio_revenue_gl_account
+      WHERE tenant_id = $1::uuid
+        AND mapping_scope = 'TRX_CODE'
+        AND mapping_key IN ($2, '*')
+        AND is_active = TRUE
+      ORDER BY CASE WHEN mapping_key = $2 THEN 0 ELSE 1 END
+      LIMIT 1`,
+    [tenantUuid, normalized],
+  );
+  const row = res.rows[0];
+  if (!row) {
+    throw new Error(`FOLIO_REVENUE_GL_NOT_MAPPED: ${normalized}`);
+  }
+  return {
+    mappingKey: row.mapping_key,
+    glAccountCode: row.logo_gl_account_code,
+    usaliScheduleCode: row.usali_schedule_code,
+    taxCategoryHint: row.tax_category_hint,
+    applyAccommodationTax: Boolean(row.apply_accommodation_tax),
+  };
+}
+
+/**
+ * Resolve an active POS outlet's revenue GL account from `public.folio_revenue_gl_account`
+ * (`mapping_scope = 'POS_OUTLET'`) or `public.profit_center_facility.revenue_gl_account_code`
+ * (Wave-15 Sprint 02: O-P2-12). Fails closed with `POS_OUTLET_REVENUE_GL_NOT_MAPPED`.
+ */
+export async function resolvePosOutletRevenueGlAccountTx(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+  profitCenterId: string,
+  facilityCode?: string | null,
+): Promise<{ readonly glAccountCode: string; readonly usaliScheduleCode: string }> {
+  const cleanPcId = String(profitCenterId ?? '').trim();
+  const cleanFacCode = typeof facilityCode === 'string' ? facilityCode.trim().toUpperCase() : '';
+  const keys = [cleanPcId, ...(cleanFacCode ? [cleanFacCode] : []), '*'].filter(Boolean);
+
+  const mapRes = await client.query<{
+    mapping_key: string;
+    logo_gl_account_code: string;
+    usali_schedule_code: string;
+  }>(
+    `SELECT mapping_key, logo_gl_account_code, usali_schedule_code
+       FROM public.folio_revenue_gl_account
+      WHERE tenant_id = $1::uuid
+        AND mapping_scope = 'POS_OUTLET'
+        AND mapping_key = ANY($2::text[])
+        AND is_active = TRUE
+      ORDER BY CASE
+        WHEN mapping_key = $3 THEN 0
+        WHEN $4 <> '' AND mapping_key = $4 THEN 1
+        ELSE 2
+      END
+      LIMIT 1`,
+    [tenantUuid, keys, cleanPcId, cleanFacCode],
+  );
+  if (mapRes.rows[0]) {
+    return {
+      glAccountCode: mapRes.rows[0].logo_gl_account_code,
+      usaliScheduleCode: mapRes.rows[0].usali_schedule_code,
+    };
+  }
+
+  if (UUID_REGEX.test(cleanPcId)) {
+    const pcRes = await client.query<{
+      revenue_gl_account_code: string | null;
+      usali_schedule_code: string | null;
+    }>(
+      `SELECT revenue_gl_account_code, usali_schedule_code
+         FROM public.profit_center_facility
+        WHERE tenant_id = $1::uuid
+          AND profit_center_id = $2::uuid
+        LIMIT 1`,
+      [tenantUuid, cleanPcId],
+    );
+    const gl = pcRes.rows[0]?.revenue_gl_account_code?.trim();
+    if (gl) {
+      return {
+        glAccountCode: gl,
+        usaliScheduleCode: pcRes.rows[0]?.usali_schedule_code?.trim() || 'SCH-02-FNB',
+      };
+    }
+  }
+
+  throw new Error(`POS_OUTLET_REVENUE_GL_NOT_MAPPED: ${cleanPcId || cleanFacCode || 'UNKNOWN'}`);
 }
 
 async function resolveCashShiftForPostingTx(
@@ -719,14 +843,7 @@ async function resolvePairedRevenueGlTx(
 }
 
 async function ensureDefaultVknId(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
-  const existing = await client.query<{ vkn_id: string }>(
-    `SELECT vkn_id FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
-    [tenantUuid],
-  );
-  if (existing.rows[0]?.vkn_id) return existing.rows[0].vkn_id;
-  throw new Error(
-    `CONFIG_MISSING: Legal entity VKN is not provisioned for tenant ${tenantUuid}. Provision public.legal_entity_vkn before posting folio or night audit entries.`,
-  );
+  return resolveHotelOperatorVknIdTx(client, tenantUuid);
 }
 
 async function getTenantBusinessDate(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
@@ -1041,20 +1158,17 @@ export class CoreFolioAndNightAuditRepository {
     const trx = input.trxCode.trim().toUpperCase().slice(0, 20);
     if (!trx) throw new Error('TRX_CODE_REQUIRED');
 
-    const isRoom = input.applyAccommodationTax ?? /ROOM|ACCOM/i.test(trx);
-    const usali = isRoom ? 'ROOMS' : /SPA|THERM|CLIN/i.test(trx) ? 'SPA_WELLNESS' : 'FNB';
-    const glCode = isRoom ? '600.01.001' : /SPA|THERM|CLIN/i.test(trx) ? '600.03.001' : '600.02.001';
+    const resolvedRevGl = await resolveRevenueGlAccountTx(client, tenantUuid, trx);
+    const isRoom = input.applyAccommodationTax ?? resolvedRevGl.applyAccommodationTax;
+    const usali = resolvedRevGl.usaliScheduleCode;
+    const glCode = resolvedRevGl.glAccountCode;
     const taxCategoryHint = input.kdvTaxTypeCode?.trim()
       ? input.kdvTaxTypeCode.trim().toUpperCase()
-      : isRoom
-        ? 'ROOM'
-        : /SPA|THERM|CLIN|MASSAGE|WELLNESS/i.test(trx)
-          ? 'SPA'
-          : /MINIBAR|ALCOHOL|SPIRIT|WINE|BEER|BAR_ALC/i.test(trx)
-            ? 'MINIBAR'
-            : /FOOD_01|BASIC_FOOD|KDV_01/i.test(trx)
-              ? 'FNB_FOOD'
-              : 'FNB';
+      : resolvedRevGl.taxCategoryHint?.trim()
+        ? resolvedRevGl.taxCategoryHint.trim().toUpperCase()
+        : isRoom
+          ? 'ROOM'
+          : 'FNB';
 
     const businessDate = await getTenantBusinessDate(client, tenantUuid);
 
@@ -1099,16 +1213,48 @@ export class CoreFolioAndNightAuditRepository {
         } catch (err) {
           if (err instanceof FolioResolutionError && err.code === 'ROOM_NOT_OCCUPIED_OR_NO_POST') {
             // Non-CHECKED_IN reservation (e.g. CONFIRMED pre-arrival or CANCELLED penalty):
-            // still evaluate folio_routing_rule and reservation_master.folio_routing_rules_jsonb
+            // still evaluate folio_routing_rule (deterministic priority + created_at) and reservation_master.folio_routing_rules_jsonb
             const routeRes = await client.query<{ target_folio_window_id: string }>(
               `SELECT target_folio_window_id::text FROM public.folio_routing_rule
                WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid
                  AND ($3 ILIKE trx_code_pattern OR $4 ILIKE trx_code_pattern OR trx_code_pattern = '*')
+               ORDER BY priority ASC, created_at ASC
                LIMIT 1`,
               [tenantUuid, input.reservationId, trx, usali],
             );
-            let targetWinNo = 1;
-            if (!routeRes.rows[0]?.target_folio_window_id) {
+            if (routeRes.rows[0]?.target_folio_window_id) {
+              const targetWinRes = await client.query<{
+                folio_window_id: string;
+                seller_vkn_id: string;
+                window_status: string;
+                window_number: number;
+              }>(
+                `SELECT folio_window_id::text, seller_vkn_id::text, window_status, window_number
+                   FROM public.folio_window
+                  WHERE tenant_id = $1::uuid AND folio_window_id = $2::uuid
+                  LIMIT 1`,
+                [tenantUuid, routeRes.rows[0].target_folio_window_id],
+              );
+              const targetWin = targetWinRes.rows[0];
+              if (!targetWin) {
+                throw new Error(`FOLIO_WINDOW_NOT_FOUND: Routed target window ${routeRes.rows[0].target_folio_window_id} not found`);
+              }
+              if (targetWin.window_status === 'CLOSED' || targetWin.window_status === 'LOCKED') {
+                throw new FolioResolutionError(
+                  422,
+                  'FOLIO_WINDOW_CLOSED',
+                  `Routed folio window W${targetWin.window_number} (${targetWin.folio_window_id}) is ${targetWin.window_status}.`,
+                );
+              }
+              const unitRes = await client.query<{ assigned_unit_id: string | null }>(
+                `SELECT assigned_unit_id::text FROM public.reservation_master WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid LIMIT 1`,
+                [tenantUuid, input.reservationId],
+              );
+              folioWindowId = targetWin.folio_window_id;
+              sellerVknId = targetWin.seller_vkn_id;
+              unitId = unitRes.rows[0]?.assigned_unit_id ?? null;
+            } else {
+              let targetWinNo = 1;
               const jsonbRes = await client.query<{ folio_routing_rules_jsonb: Record<string, unknown> | null }>(
                 `SELECT COALESCE(folio_routing_rules_jsonb, '{}'::jsonb) AS folio_routing_rules_jsonb
                    FROM public.reservation_master
@@ -1131,11 +1277,11 @@ export class CoreFolioAndNightAuditRepository {
                   }
                 }
               }
+              const winInfo = await ensureWindowTx(client, tenantUuid, input.reservationId, targetWinNo);
+              folioWindowId = winInfo.folioWindowId;
+              sellerVknId = winInfo.sellerVknId;
+              unitId = winInfo.unitId;
             }
-            const winInfo = await ensureWindowTx(client, tenantUuid, input.reservationId, targetWinNo);
-            folioWindowId = routeRes.rows[0]?.target_folio_window_id ?? winInfo.folioWindowId;
-            sellerVknId = winInfo.sellerVknId;
-            unitId = winInfo.unitId;
           } else {
             throw err;
           }
@@ -2175,82 +2321,149 @@ export class CoreFolioAndNightAuditRepository {
         }
       }
 
-      // Aggregate real balanced GL voucher lines from folio_ledger_entry for the closed business date
+      // Aggregate real balanced GL voucher lines from folio_ledger_entry PER seller_vkn_id (O-P0-2, N-P0-1)
       const glLinesRes = await client.query<{
+        seller_vkn_id: string;
         logo_gl_account_code: string;
         entry_direction: string;
         usali_schedule_code: string;
         sum_try: string;
       }>(
-        `SELECT COALESCE(NULLIF(TRIM(logo_gl_account_code), ''), '399.99.999') AS logo_gl_account_code,
+        `SELECT seller_vkn_id::text AS seller_vkn_id,
+                COALESCE(NULLIF(TRIM(logo_gl_account_code), ''), '399.99.999') AS logo_gl_account_code,
                 TRIM(entry_direction) AS entry_direction,
                 COALESCE(NULLIF(TRIM(usali_schedule_code), ''), 'SCH-GENERAL') AS usali_schedule_code,
                 SUM(gross_amount_try)::text AS sum_try
          FROM public.folio_ledger_entry
          WHERE tenant_id = $1::uuid AND business_date = $2::date
-         GROUP BY 1, 2, 3
-         ORDER BY 1 ASC, 2 ASC`,
+         GROUP BY 1, 2, 3, 4
+         ORDER BY 1 ASC, 2 ASC, 3 ASC`,
         [tenantUuid, closedDate],
       );
-      let mahsupDebitDec = new Decimal('0');
-      let mahsupCreditDec = new Decimal('0');
-      const mahsupLines = glLinesRes.rows.map((r) => {
+
+      // Load Logo company/period routing metadata per VKN for this tenant
+      const vknMetaRes = await client.query<{
+        vkn_id: string;
+        vkn_tax_number: string;
+        logo_company_nr: number;
+        logo_period_nr: number;
+      }>(
+        `SELECT vkn_id::text, vkn_tax_number, logo_company_nr, logo_period_nr
+           FROM public.legal_entity_vkn
+          WHERE tenant_id = $1::uuid`,
+        [tenantUuid],
+      );
+      const vknMetaById = new Map(vknMetaRes.rows.map((v) => [v.vkn_id, v]));
+
+      const linesByVkn = new Map<
+        string,
+        {
+          debitDec: Decimal;
+          creditDec: Decimal;
+          lines: Array<{
+            GL_ACCOUNT: string;
+            ENTRY_DIRECTION: string;
+            DEBIT: string;
+            CREDIT: string;
+            USALI_SCHEDULE: string;
+            DESCRIPTION: string;
+          }>;
+        }
+      >();
+      for (const r of glLinesRes.rows) {
+        let bucket = linesByVkn.get(r.seller_vkn_id);
+        if (!bucket) {
+          bucket = { debitDec: new Decimal('0'), creditDec: new Decimal('0'), lines: [] };
+          linesByVkn.set(r.seller_vkn_id, bucket);
+        }
         const amtDec = new Decimal(r.sum_try || '0').toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
         if (r.entry_direction === 'D') {
-          mahsupDebitDec = mahsupDebitDec.plus(amtDec);
+          bucket.debitDec = bucket.debitDec.plus(amtDec);
         } else {
-          mahsupCreditDec = mahsupCreditDec.plus(amtDec);
+          bucket.creditDec = bucket.creditDec.plus(amtDec);
         }
-        return {
+        bucket.lines.push({
           GL_ACCOUNT: r.logo_gl_account_code,
           ENTRY_DIRECTION: r.entry_direction,
           DEBIT: r.entry_direction === 'D' ? amtDec.toFixed(2) : '0.00',
           CREDIT: r.entry_direction === 'C' ? amtDec.toFixed(2) : '0.00',
           USALI_SCHEDULE: r.usali_schedule_code,
           DESCRIPTION: `Night Audit ${closedDate} ${r.logo_gl_account_code}`,
-        };
-      });
-
-      // Enqueue real PENDING LOGO_REST daily mahsup outbox row & derive logo_mahsup_pushed from real outbox ACK state
-      const mahsupIdempotencyKey = `logo_mahsup:${tenantUuid}:${closedDate}`;
-      const mahsupPayload = {
-        voucherType: 'DAILY_MAHSUP',
-        tenantId: tenantUuid,
-        businessDate: closedDate,
-        businessDateClosed: closedDate,
-        nextBusinessDate,
-        guestLedgerBalanceTry: guestLedgerBal,
-        cityLedgerBalanceTry: cityLedgerBal,
-        depositLedgerBalanceTry: depositLedgerBal,
-        roomChargesPostedCount: postedCount,
-        totalRoomRevenuePostedTry: totalPostedMoney.amount.toFixed(2),
-        totalDebitTry: mahsupDebitDec.toFixed(2),
-        totalCreditTry: mahsupCreditDec.toFixed(2),
-        lines: mahsupLines,
-      };
-      const outboxIns = await client.query<{ outbox_id: string; delivery_status: string }>(
-        `INSERT INTO public.integration_transactional_outbox (
-           outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
-           payload_jsonb, delivery_status
-         ) VALUES (
-           $1::uuid, $2::uuid, $3::uuid, 'LOGO_REST', $4, $5::jsonb, 'PENDING'
-         )
-         ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
-         RETURNING outbox_id, delivery_status`,
-        [crypto.randomUUID(), tenantUuid, defaultVknId, mahsupIdempotencyKey, JSON.stringify(mahsupPayload)],
-      );
-      let outboxRow = outboxIns.rows[0];
-      if (!outboxRow) {
-        const existingOutbox = await client.query<{ outbox_id: string; delivery_status: string }>(
-          `SELECT outbox_id::text, delivery_status
-             FROM public.integration_transactional_outbox
-            WHERE tenant_id = $1::uuid AND idempotency_key = $2
-            LIMIT 1`,
-          [tenantUuid, mahsupIdempotencyKey],
-        );
-        outboxRow = existingOutbox.rows[0]!;
+        });
       }
-      const logoMahsupPushed = String(outboxRow.delivery_status).toUpperCase() === 'ACK_CONFIRMED';
+
+      // If there were zero ledger entries on closedDate, still emit a balanced zero-line mahsup for the primary HOTEL_OPERATOR VKN
+      if (linesByVkn.size === 0) {
+        linesByVkn.set(defaultVknId, {
+          debitDec: new Decimal('0'),
+          creditDec: new Decimal('0'),
+          lines: [],
+        });
+      }
+
+      // Assert per-VKN double-entry balance (fail closed on any per-VKN imbalance) and enqueue one LOGO_REST outbox row per seller_vkn_id
+      const enqueuedOutboxRows: Array<{ outbox_id: string; delivery_status: string }> = [];
+      for (const [sellerVknId, bucket] of linesByVkn.entries()) {
+        if (!bucket.debitDec.equals(bucket.creditDec)) {
+          throw new Error(
+            `NIGHT_AUDIT_VKN_MAHSUP_UNBALANCED: seller_vkn_id=${sellerVknId} business_date=${closedDate} debit=${bucket.debitDec.toFixed(2)} credit=${bucket.creditDec.toFixed(2)}`,
+          );
+        }
+        const vknMeta = vknMetaById.get(sellerVknId);
+        if (!vknMeta) {
+          throw new Error(
+            `NIGHT_AUDIT_VKN_NOT_PROVISIONED: legal_entity_vkn missing for seller_vkn_id=${sellerVknId}`,
+          );
+        }
+        const logoCompanyNr = String(vknMeta.logo_company_nr).padStart(3, '0');
+        const logoPeriodNr = String(vknMeta.logo_period_nr).padStart(2, '0');
+        const mahsupIdempotencyKey = `logo_mahsup:${tenantUuid}:${sellerVknId}:${closedDate}`;
+        const mahsupPayload = {
+          voucherType: 'DAILY_MAHSUP',
+          tenantId: tenantUuid,
+          sellerVknId,
+          sellerVknTaxNumber: vknMeta.vkn_tax_number,
+          logoCompanyNr,
+          logoPeriodNr,
+          businessDate: closedDate,
+          businessDateClosed: closedDate,
+          nextBusinessDate,
+          guestLedgerBalanceTry: guestLedgerBal,
+          cityLedgerBalanceTry: cityLedgerBal,
+          depositLedgerBalanceTry: depositLedgerBal,
+          roomChargesPostedCount: postedCount,
+          totalRoomRevenuePostedTry: totalPostedMoney.amount.toFixed(2),
+          totalDebitTry: bucket.debitDec.toFixed(2),
+          totalCreditTry: bucket.creditDec.toFixed(2),
+          lines: bucket.lines,
+        };
+        const outboxIns = await client.query<{ outbox_id: string; delivery_status: string }>(
+          `INSERT INTO public.integration_transactional_outbox (
+             outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
+             payload_jsonb, delivery_status
+           ) VALUES (
+             $1::uuid, $2::uuid, $3::uuid, 'LOGO_REST', $4, $5::jsonb, 'PENDING'
+           )
+           ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
+           RETURNING outbox_id, delivery_status`,
+          [crypto.randomUUID(), tenantUuid, sellerVknId, mahsupIdempotencyKey, JSON.stringify(mahsupPayload)],
+        );
+        let outboxRow = outboxIns.rows[0];
+        if (!outboxRow) {
+          const existingOutbox = await client.query<{ outbox_id: string; delivery_status: string }>(
+            `SELECT outbox_id::text, delivery_status
+               FROM public.integration_transactional_outbox
+              WHERE tenant_id = $1::uuid AND idempotency_key = $2
+              LIMIT 1`,
+            [tenantUuid, mahsupIdempotencyKey],
+          );
+          outboxRow = existingOutbox.rows[0]!;
+        }
+        enqueuedOutboxRows.push(outboxRow);
+      }
+      const logoMahsupPushed =
+        enqueuedOutboxRows.length > 0 &&
+        enqueuedOutboxRows.every((r) => String(r.delivery_status).toUpperCase() === 'ACK_CONFIRMED');
 
       const auditId = crypto.randomUUID();
       const runIns = await client.query<NightAuditRunRow>(
@@ -2290,7 +2503,8 @@ export class CoreFolioAndNightAuditRepository {
         occupiedUnitsDirtiedCount: dirtiedUnitsRes.rows.length + extraStayoverDirtiedCount,
         stayoverTasksCreatedCount,
         stayoverCleanTasksCreatedCount,
-        logoMahsupOutboxId: outboxRow.outbox_id,
+        logoMahsupOutboxId: enqueuedOutboxRows[0]!.outbox_id,
+        logoMahsupOutboxIds: enqueuedOutboxRows.map((r) => r.outbox_id),
         unpricedStays,
       };
     });
@@ -2464,7 +2678,7 @@ export class CoreFolioAndNightAuditRepository {
                  window_purpose, seller_vkn_id, payer_profile_id, window_status
                ) VALUES (
                  $1::uuid, $2::uuid, $3::uuid, 1,
-                 'GUEST_PERSONAL', $4::uuid, $5::uuid, 'OPEN'
+                 'ACCOMMODATION', $4::uuid, $5::uuid, 'OPEN'
                )
                RETURNING folio_window_id::text AS folio_window_id, seller_vkn_id::text AS seller_vkn_id`,
               [
@@ -4777,7 +4991,7 @@ export class CoreFolioAndNightAuditRepository {
                AND le.transaction_group = 'RECEIVABLE'
                AND (
                  fw.payer_cari_id IS NOT NULL
-                 OR fw.window_purpose IN ('CITY_LEDGER', 'AGENCY_MASTER', 'CORPORATE_MASTER', 'AGENCY_CITY_LEDGER')
+                 OR fw.window_purpose IN ('CORPORATE', 'AGENCY')
                )
                AND NOT EXISTS (
                  SELECT 1 FROM public.folio_ledger_entry cl
@@ -5801,7 +6015,8 @@ export async function resolveActiveFolioWindowByRoomOrReservation(
     `SELECT trx_code_pattern, target_folio_window_id::text
        FROM public.folio_routing_rule
       WHERE tenant_id = $1::uuid
-        AND (reservation_id = $2::uuid OR ($3::uuid IS NOT NULL AND group_id = $3::uuid))`,
+        AND (reservation_id = $2::uuid OR ($3::uuid IS NOT NULL AND group_id = $3::uuid))
+      ORDER BY priority ASC, created_at ASC`,
     [tenantUuid, resRow.reservation_id, resRow.group_id],
   );
 
@@ -5929,22 +6144,20 @@ export async function resolveActiveFolioWindowByRoomOrReservation(
   // Create the reservation's real folio_window cleanly (never FOL-DEFAULT-W1)
   let resolvedSellerVknId = params.sellerVknId && UUID_REGEX.test(params.sellerVknId) ? params.sellerVknId : null;
   if (!resolvedSellerVknId) {
-    const vknRes = await tx.query<{ vkn_id: string }>(
-      `SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid ORDER BY created_at ASC LIMIT 1`,
-      [tenantUuid],
-    );
-    resolvedSellerVknId = vknRes.rows[0]?.vkn_id ?? null;
-  }
-  if (!resolvedSellerVknId) {
-    throw new FolioResolutionError(
-      422,
-      'SELLER_VKN_NOT_CONFIGURED',
-      `No legal_entity_vkn configured for tenant ${tenantUuid}; cannot create folio window.`,
-    );
+    try {
+      resolvedSellerVknId = await resolveHotelOperatorVknIdTx(tx, tenantUuid);
+    } catch {
+      throw new FolioResolutionError(
+        422,
+        'SELLER_VKN_NOT_CONFIGURED',
+        `No HOTEL_OPERATOR legal_entity_vkn configured for tenant ${tenantUuid}; cannot create folio window.`,
+      );
+    }
   }
 
   const windowPurpose =
-    CANONICAL_FOLIO_WINDOW_PURPOSES[targetWindowNumber] ?? `GUEST_W${targetWindowNumber}`;
+    CANONICAL_FOLIO_WINDOW_PURPOSES[targetWindowNumber] ??
+    defaultCanonicalWindowPurposeForNumber(targetWindowNumber);
   const createdWinRes = await tx.query<{
     folio_window_id: string;
     window_number: number;
@@ -6016,15 +6229,15 @@ export async function resolveStatutoryTaxRateTx(
   return fallbackRatePct;
 }
 
-export const CANONICAL_FOLIO_WINDOW_PURPOSES: Readonly<Record<number, string>> = {
-  1: 'GUEST_PRIMARY',
-  2: 'INCIDENTALS_FNB',
-  3: 'SPA_WELLNESS',
-  4: 'MINIBAR_RETAIL',
-  5: 'DEPOSIT_ADVANCE',
-  6: 'GROUP_MASTER',
-  7: 'CORPORATE_ACCOUNT',
-  8: 'AGENCY_CITY_LEDGER',
+export const CANONICAL_FOLIO_WINDOW_PURPOSES: Readonly<Record<number, CanonicalFolioWindowPurpose>> = {
+  1: 'ACCOMMODATION',
+  2: 'INCIDENTALS',
+  3: 'SPA_CLINIC',
+  4: 'HOA',
+  5: 'INCIDENTALS',
+  6: 'CORPORATE',
+  7: 'CORPORATE',
+  8: 'AGENCY',
 };
 
 /**

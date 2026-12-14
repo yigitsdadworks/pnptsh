@@ -25,6 +25,10 @@ import {
   encryptProfileIdentityFieldsTx,
   normalizeIdentityDocument,
 } from '../pii-blind-index.js';
+import {
+  defaultCanonicalWindowPurposeForNumber,
+  resolveHotelOperatorVknIdTx,
+} from '../tenant-context-resolver.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -364,14 +368,7 @@ async function getTenantBusinessDateTx(client: DatabaseQueryClient, tenantUuid: 
 }
 
 async function ensureDefaultVknIdTx(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
-  const vknRes = await client.query<{ vkn_id: string }>(
-    `SELECT vkn_id FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
-    [tenantUuid],
-  );
-  if (vknRes.rows[0]?.vkn_id) return vknRes.rows[0].vkn_id;
-  throw new Error(
-    `CONFIG_MISSING: Legal entity VKN is not provisioned for tenant ${tenantUuid}.`,
-  );
+  return resolveHotelOperatorVknIdTx(client, tenantUuid);
 }
 
 async function ensureReservationWindow1Tx(
@@ -398,7 +395,7 @@ async function ensureReservationWindow1Tx(
   await client.query(
     `INSERT INTO public.folio_window
        (folio_window_id, tenant_id, reservation_id, window_number, window_purpose, seller_vkn_id, payer_profile_id, window_status)
-     VALUES ($1::uuid, $2::uuid, $3::uuid, 1, 'W1_ACCOMMODATION', $4::uuid, $5::uuid, 'OPEN')`,
+     VALUES ($1::uuid, $2::uuid, $3::uuid, 1, 'ACCOMMODATION', $4::uuid, $5::uuid, 'OPEN')`,
     [folioWindowId, tenantUuid, reservationId, sellerVknId, profileId],
   );
   return { folioWindowId, sellerVknId };
@@ -2874,32 +2871,58 @@ export class ReservationLifecycleRepository {
           });
         }
 
-        const balRes = await client.query<{ balance_try: string }>(
-          `SELECT COALESCE(SUM(
+        // Wave-15 Sprint 02 (O-P1-5): Check open balance PER WINDOW / PER VKN and transfer city-ledger
+        // balances under each window's own folio_window_id and seller_vkn_id (never collapsing into Window 1).
+        const winBalRes = await client.query<{
+          folio_window_id: string;
+          window_number: number;
+          seller_vkn_id: string;
+          balance_try: string;
+        }>(
+          `SELECT fw.folio_window_id::text,
+                  fw.window_number,
+                  fw.seller_vkn_id::text,
+                  COALESCE(SUM(
                     CASE WHEN le.logo_gl_account_code LIKE '120.01.%'
                          THEN COALESCE(le.debit_amount_try, 0) - COALESCE(le.credit_amount_try, 0)
                          ELSE 0 END
                   ), 0)::numeric(18,2)::text AS balance_try
            FROM public.folio_window fw
            LEFT JOIN public.folio_ledger_entry le ON le.folio_window_id = fw.folio_window_id
-           WHERE fw.tenant_id = $1::uuid AND fw.reservation_id = $2::uuid`,
+           WHERE fw.tenant_id = $1::uuid AND fw.reservation_id = $2::uuid
+           GROUP BY fw.folio_window_id, fw.window_number, fw.seller_vkn_id
+           ORDER BY fw.window_number ASC`,
           [tenantUuid, reservationId],
         );
-        const openBal = Number(balRes.rows[0]?.balance_try ?? '0');
+        const openWindows = winBalRes.rows
+          .map((row) => ({
+            folioWindowId: row.folio_window_id,
+            windowNumber: Number(row.window_number),
+            sellerVknId: row.seller_vkn_id,
+            balanceTry: Number(row.balance_try ?? '0'),
+          }))
+          .filter((w) => w.balanceTry > 0.005);
 
-        if (openBal > 0.005) {
+        if (openWindows.length > 0) {
+          const totalOpenBal = openWindows.reduce((acc, w) => acc + w.balanceTry, 0);
           if (opts?.allowCityLedgerTransfer && opts?.targetCariId) {
-            const w1 = await ensureReservationWindow1Tx(client, tenantUuid, reservationId, cur.primary_profile_id);
-            await postCityLedgerTransferTx(client, tenantUuid, {
-              folioWindowId: w1.folioWindowId,
-              sellerVknId: w1.sellerVknId,
-              unitId: cur.assigned_unit_id,
-              businessDate,
-              amountTry: openBal,
-              targetCariId: opts.targetCariId,
-            });
+            for (const ow of openWindows) {
+              await postCityLedgerTransferTx(client, tenantUuid, {
+                folioWindowId: ow.folioWindowId,
+                sellerVknId: ow.sellerVknId,
+                unitId: cur.assigned_unit_id,
+                businessDate,
+                amountTry: ow.balanceTry,
+                targetCariId: opts.targetCariId,
+              });
+            }
           } else if (!opts?.allowOpenBalance) {
-            throw new Error(`FOLIO_BALANCE_OPEN: Unsettled balance of ${openBal.toFixed(2)} TRY must be paid before checkout.`);
+            const detail = openWindows
+              .map((w) => `W${w.windowNumber}=${w.balanceTry.toFixed(2)}`)
+              .join(', ');
+            throw new Error(
+              `FOLIO_BALANCE_OPEN: Unsettled balance of ${totalOpenBal.toFixed(2)} TRY (${detail}) must be paid before checkout.`,
+            );
           }
         }
       }
@@ -3500,7 +3523,7 @@ export class ReservationLifecycleRepository {
            folio_window_id, tenant_id, reservation_id, window_number, window_purpose,
            seller_vkn_id, payer_cari_id, window_status
          ) VALUES (
-           $1::uuid, $2::uuid, NULL, 1, 'W1_GROUP_MASTER', $3::uuid, $4::uuid, 'OPEN'
+           $1::uuid, $2::uuid, NULL, 1, 'CORPORATE', $3::uuid, $4::uuid, 'OPEN'
          )`,
         [masterFolioWindowId, tenantUuid, sellerVknId, input.organizerCariId],
       );
@@ -3680,7 +3703,7 @@ export class ReservationLifecycleRepository {
                   tenantUuid,
                   child.reservation_id,
                   winNo,
-                  `WINDOW_${winNo}`,
+                  defaultCanonicalWindowPurposeForNumber(winNo),
                   sellerVknId,
                   child.primary_profile_id,
                 ],

@@ -59,7 +59,7 @@ describe('Sprint 07 — Live PostgreSQL 17.11 Thermal Spa 25m Buffer GiST, Thera
         `INSERT INTO public.legal_entity_vkn
            (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
          VALUES
-           ($1::uuid, $3::uuid, $4, 'Sprint07 Resort Hotel AS', 'Bolu VD', 'OPERATOR_RESORT', 1, 1),
+           ($1::uuid, $3::uuid, $4, 'Sprint07 Resort Hotel AS', 'Bolu VD', 'HOTEL_OPERATOR', 1, 1),
            ($2::uuid, $3::uuid, $5, 'Sprint07 FTR Medical Clinic AS', 'Bolu VD', 'MEDICAL_CLINIC', 2, 1)`,
         [
           hotelVknId,
@@ -189,7 +189,7 @@ describe('Sprint 07 — Live PostgreSQL 17.11 Thermal Spa 25m Buffer GiST, Thera
         `INSERT INTO public.folio_window
            (folio_window_id, tenant_id, reservation_id, window_number, window_purpose, seller_vkn_id, payer_profile_id, window_status)
          VALUES
-           ($1::uuid, $2::uuid, $3::uuid, 3, 'MEDICAL_CLINIC_13L', $4::uuid, $5::uuid, 'OPEN')`,
+           ($1::uuid, $2::uuid, $3::uuid, 3, 'SPA_CLINIC', $4::uuid, $5::uuid, 'OPEN')`,
         [folioWindow3ForeignId, tenantId, resForeignId, clinicVknId, guestForeignId],
       );
 

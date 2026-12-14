@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
+import { resolveHotelOperatorVknIdTx } from '../tenant-context-resolver.js';
 
 export interface AuditEventRow {
   readonly event_uuid: string;
@@ -81,14 +82,7 @@ async function getTenantBusinessDateTx(client: DatabaseQueryClient, tenantUuid: 
 }
 
 async function ensureDefaultVknIdTx(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
-  const existing = await client.query<{ vkn_id: string }>(
-    `SELECT vkn_id FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
-    [tenantUuid],
-  );
-  if (existing.rows[0]?.vkn_id) return existing.rows[0].vkn_id;
-  throw new Error(
-    `CONFIG_MISSING: Legal entity VKN is not provisioned for tenant ${tenantUuid}. Provision public.legal_entity_vkn before executing PMS operations.`,
-  );
+  return resolveHotelOperatorVknIdTx(client, tenantUuid);
 }
 
 export class CorePmsOperationsRepository {

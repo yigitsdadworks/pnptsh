@@ -1345,6 +1345,9 @@ export class ExternalIntegrationHubRepository {
 
     interface ClaimedWorkItem {
       readonly outboxId: string;
+      readonly sellerVknId: string | null;
+      readonly logoCompanyNr?: string | undefined;
+      readonly logoPeriodNr?: string | undefined;
       readonly targetSystem: string;
       readonly idempotencyKey: string;
       readonly preClaimStatus: string;
@@ -1516,10 +1519,42 @@ export class ExternalIntegrationHubRepository {
       const pgFallbackFacilityCode =
         blockRes.rows[0]?.kbs_tesis_kodu?.trim() || campusRes.rows[0]?.campus_code?.trim() || undefined;
 
+      // Wave-15 Sprint 02 (O-P0-2, N-P0-1): Load per-VKN Logo company/period routing metadata
+      const vknMetaRes = await client.query<{
+        vkn_id: string;
+        entity_role: string;
+        logo_company_nr: number;
+        logo_period_nr: number;
+      }>(
+        `SELECT vkn_id::text, entity_role, logo_company_nr, logo_period_nr
+           FROM public.legal_entity_vkn
+          WHERE tenant_id = $1::uuid`,
+        [tenantUuid],
+      );
+      const vknMetaMap = new Map(vknMetaRes.rows.map((v) => [v.vkn_id, v]));
+
       const claimedItems: ClaimedWorkItem[] = [];
       for (const row of rowsRes.rows) {
         const sysKey = row.target_system.trim().toUpperCase();
         const enriched: Record<string, unknown> = { ...(row.payload_jsonb ?? {}) };
+        const rowVknMeta = row.seller_vkn_id ? vknMetaMap.get(row.seller_vkn_id) : undefined;
+        const resolvedLogoCompanyNr = rowVknMeta
+          ? String(rowVknMeta.logo_company_nr).padStart(3, '0')
+          : undefined;
+        const resolvedLogoPeriodNr = rowVknMeta
+          ? String(rowVknMeta.logo_period_nr).padStart(2, '0')
+          : undefined;
+        if (sysKey.startsWith('LOGO')) {
+          if (row.seller_vkn_id && !enriched['sellerVknId']) {
+            enriched['sellerVknId'] = row.seller_vkn_id;
+          }
+          if (resolvedLogoCompanyNr && !enriched['logoCompanyNr']) {
+            enriched['logoCompanyNr'] = resolvedLogoCompanyNr;
+          }
+          if (resolvedLogoPeriodNr && !enriched['logoPeriodNr']) {
+            enriched['logoPeriodNr'] = resolvedLogoPeriodNr;
+          }
+        }
         let invoiceIdToMarkSent: string | undefined;
         let logoSalesInvoiceId: string | undefined;
         let logoSalesInvoiceLoad:
@@ -1558,63 +1593,77 @@ export class ExternalIntegrationHubRepository {
           // Commercial e-Adisyon payload is already stored in payload_jsonb; sent via Logo REST in Phase 2.
         } else if (sysKey.startsWith('LOGO')) {
           const bDate = String(enriched['businessDate'] ?? enriched['businessDateClosed'] ?? '').trim();
-          if (bDate) businessDateToMarkLogoPushed = bDate;
+          const isHoaVoucher =
+            String(enriched['voucherType'] ?? '').toUpperCase().startsWith('HOA_') ||
+            row.idempotency_key.toUpperCase().startsWith('HOA_') ||
+            rowVknMeta?.entity_role === 'HOA' ||
+            rowVknMeta?.entity_role === 'TIMESHARE_HOA';
+          if (bDate && !isHoaVoucher) businessDateToMarkLogoPushed = bDate;
           if (!Array.isArray(enriched['lines']) || enriched['lines'].length === 0) {
             if (bDate) {
-              const combinedLines: Array<Record<string, unknown>> = [];
-              const folioAgg = await client.query<{
-                logo_gl_account_code: string;
-                entry_direction: string;
-                usali_schedule_code: string;
-                sum_try: string;
-              }>(
-                `SELECT COALESCE(NULLIF(TRIM(logo_gl_account_code), ''), '399.99.999') AS logo_gl_account_code,
-                        entry_direction,
-                        COALESCE(NULLIF(TRIM(usali_schedule_code), ''), 'SCH-GENERAL') AS usali_schedule_code,
-                        SUM(gross_amount_try)::text AS sum_try
-                 FROM public.folio_ledger_entry
-                 WHERE tenant_id = $1::uuid AND business_date = $2::date
-                 GROUP BY 1, 2, 3
-                 ORDER BY 1 ASC, 2 ASC`,
-                [tenantUuid, bDate],
-              );
-              for (const r of folioAgg.rows) {
-                combinedLines.push({
-                  GL_ACCOUNT: r.logo_gl_account_code,
-                  ENTRY_DIRECTION: r.entry_direction,
-                  DEBIT: r.entry_direction === 'D' ? new Decimal(r.sum_try).toFixed(2) : '0.00',
-                  CREDIT: r.entry_direction === 'C' ? new Decimal(r.sum_try).toFixed(2) : '0.00',
-                  USALI_SCHEDULE: r.usali_schedule_code,
-                  DESCRIPTION: `Folio GL ${r.logo_gl_account_code} (${bDate})`,
-                });
+              const isolatedLines: Array<Record<string, unknown>> = [];
+              if (isHoaVoucher) {
+                // HOA vouchers strictly aggregate HOA GL entries for this HOA entity (never hotel folio)
+                const hoaAgg = await client.query<{
+                  gl_account_code: string;
+                  entry_direction: string;
+                  sum_debit_try: string;
+                  sum_credit_try: string;
+                }>(
+                  `SELECT gl_account_code, entry_direction,
+                          SUM(debit_amount_try)::text AS sum_debit_try,
+                          SUM(credit_amount_try)::text AS sum_credit_try
+                   FROM public.hoa_gl_journal_entry
+                   WHERE tenant_id = $1::uuid
+                     AND business_date = $2::date
+                     AND ($3::uuid IS NULL OR seller_vkn_id = $3::uuid OR seller_vkn_id IS NULL)
+                   GROUP BY gl_account_code, entry_direction
+                   ORDER BY gl_account_code ASC, entry_direction ASC`,
+                  [tenantUuid, bDate, row.seller_vkn_id],
+                );
+                for (const r of hoaAgg.rows) {
+                  isolatedLines.push({
+                    GL_ACCOUNT: r.gl_account_code,
+                    ENTRY_DIRECTION: r.entry_direction,
+                    DEBIT: new Decimal(r.sum_debit_try).toFixed(2),
+                    CREDIT: new Decimal(r.sum_credit_try).toFixed(2),
+                    USALI_SCHEDULE: 'SCH-HOA-GL',
+                    DESCRIPTION: `HOA GL ${r.gl_account_code} (${bDate})`,
+                  });
+                }
+              } else {
+                // Hotel/Spa folio mahsup strictly aggregates folio_ledger_entry for row.seller_vkn_id only (never merges HOA GL)
+                const folioAgg = await client.query<{
+                  logo_gl_account_code: string;
+                  entry_direction: string;
+                  usali_schedule_code: string;
+                  sum_try: string;
+                }>(
+                  `SELECT COALESCE(NULLIF(TRIM(logo_gl_account_code), ''), '399.99.999') AS logo_gl_account_code,
+                          entry_direction,
+                          COALESCE(NULLIF(TRIM(usali_schedule_code), ''), 'SCH-GENERAL') AS usali_schedule_code,
+                          SUM(gross_amount_try)::text AS sum_try
+                   FROM public.folio_ledger_entry
+                   WHERE tenant_id = $1::uuid
+                     AND business_date = $2::date
+                     AND ($3::uuid IS NULL OR seller_vkn_id = $3::uuid)
+                   GROUP BY 1, 2, 3
+                   ORDER BY 1 ASC, 2 ASC`,
+                  [tenantUuid, bDate, row.seller_vkn_id],
+                );
+                for (const r of folioAgg.rows) {
+                  isolatedLines.push({
+                    GL_ACCOUNT: r.logo_gl_account_code,
+                    ENTRY_DIRECTION: r.entry_direction,
+                    DEBIT: r.entry_direction === 'D' ? new Decimal(r.sum_try).toFixed(2) : '0.00',
+                    CREDIT: r.entry_direction === 'C' ? new Decimal(r.sum_try).toFixed(2) : '0.00',
+                    USALI_SCHEDULE: r.usali_schedule_code,
+                    DESCRIPTION: `Folio GL ${r.logo_gl_account_code} (${bDate})`,
+                  });
+                }
               }
-              const hoaAgg = await client.query<{
-                gl_account_code: string;
-                entry_direction: string;
-                sum_debit_try: string;
-                sum_credit_try: string;
-              }>(
-                `SELECT gl_account_code, entry_direction,
-                        SUM(debit_amount_try)::text AS sum_debit_try,
-                        SUM(credit_amount_try)::text AS sum_credit_try
-                 FROM public.hoa_gl_journal_entry
-                 WHERE tenant_id = $1::uuid AND business_date = $2::date
-                 GROUP BY gl_account_code, entry_direction
-                 ORDER BY gl_account_code ASC, entry_direction ASC`,
-                [tenantUuid, bDate],
-              );
-              for (const r of hoaAgg.rows) {
-                combinedLines.push({
-                  GL_ACCOUNT: r.gl_account_code,
-                  ENTRY_DIRECTION: r.entry_direction,
-                  DEBIT: new Decimal(r.sum_debit_try).toFixed(2),
-                  CREDIT: new Decimal(r.sum_credit_try).toFixed(2),
-                  USALI_SCHEDULE: 'SCH-HOA-GL',
-                  DESCRIPTION: `HOA GL ${r.gl_account_code} (${bDate})`,
-                });
-              }
-              if (combinedLines.length > 0) {
-                enriched['lines'] = combinedLines;
+              if (isolatedLines.length > 0) {
+                enriched['lines'] = isolatedLines;
               }
             }
           }
@@ -1622,6 +1671,9 @@ export class ExternalIntegrationHubRepository {
 
         claimedItems.push({
           outboxId: row.outbox_id,
+          sellerVknId: row.seller_vkn_id,
+          logoCompanyNr: resolvedLogoCompanyNr,
+          logoPeriodNr: resolvedLogoPeriodNr,
           targetSystem: row.target_system,
           idempotencyKey: row.idempotency_key,
           preClaimStatus: row.delivery_status,
@@ -1819,7 +1871,8 @@ export class ExternalIntegrationHubRepository {
             baseUrl: logoBaseUrl ?? 'https://logo-injected.invalid',
             username: process.env['PANOPTESH_LOGO_USERNAME'] ?? cred?.accountOrMerchantId ?? undefined,
             password: process.env['PANOPTESH_LOGO_PASSWORD'] ?? cred?.secretPlaintext ?? undefined,
-            firmNr: process.env['PANOPTESH_LOGO_FIRM_NR']?.trim() || credFirmNr,
+            firmNr: item.logoCompanyNr || process.env['PANOPTESH_LOGO_FIRM_NR']?.trim() || credFirmNr,
+            periodNr: item.logoPeriodNr || process.env['PANOPTESH_LOGO_PERIOD_NR']?.trim() || undefined,
           };
           const logoClient = options?.logoClientFactory
             ? options.logoClientFactory(cfg)
@@ -1955,7 +2008,8 @@ export class ExternalIntegrationHubRepository {
             baseUrl: logoBaseUrl ?? 'https://logo-injected.invalid',
             username: process.env['PANOPTESH_LOGO_USERNAME'] ?? cred?.accountOrMerchantId ?? undefined,
             password: process.env['PANOPTESH_LOGO_PASSWORD'] ?? cred?.secretPlaintext ?? undefined,
-            firmNr: process.env['PANOPTESH_LOGO_FIRM_NR']?.trim() || credFirmNr,
+            firmNr: item.logoCompanyNr || process.env['PANOPTESH_LOGO_FIRM_NR']?.trim() || credFirmNr,
+            periodNr: item.logoPeriodNr || process.env['PANOPTESH_LOGO_PERIOD_NR']?.trim() || undefined,
           };
           const logoClient = options?.logoClientFactory
             ? options.logoClientFactory(cfg)
@@ -2718,9 +2772,11 @@ export class ExternalIntegrationHubRepository {
 
     const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const gibInvRe = /^[A-Z0-9]{3}20[0-9]{2}[0-9]{9}$/;
-    const actorUuid = uuidRe.test(input.actorId)
-      ? input.actorId
-      : toDeterministicUuid(`actor:${tenantUuid}`, input.actorId || 'system');
+    const rawActor = typeof input.actorId === 'string' ? input.actorId.trim() : '';
+    if (!uuidRe.test(rawActor)) {
+      throw makeErr('LOGO_STATUS_ACTOR_UUID_REQUIRED', 422);
+    }
+    const actorUuid = rawActor;
 
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const curRes = await client.query<{ invoice_id: string; logo_sync_status: string }>(
@@ -2804,6 +2860,232 @@ export class ExternalIntegrationHubRepository {
   }
 
   /**
+   * Wave-15 Sprint 02 (O-P2-10): Automated Logo REST document status polling & ETTN reconciliation.
+   * Polls `SENT_TO_LOGO` documents that have a `logo_logical_ref` against Logo REST using each
+   * document's own `seller_vkn_id` `logo_company_nr` / `logo_period_nr`, and persists ISSUED / REJECTED
+   * states via `recordLogoDocumentStatus` without relying solely on manual operator entry.
+   */
+  public async reconcilePendingLogoDocuments(
+    tenantId: string,
+    options: {
+      readonly actorId: string;
+      readonly limit?: number | undefined;
+      readonly logoClientFactory?: ((config: HttpLogoRestApiClientConfig) => LogoApiClient) | undefined;
+    },
+  ): Promise<{
+    readonly polledCount: number;
+    readonly issuedCount: number;
+    readonly rejectedCount: number;
+    readonly pendingCount: number;
+    readonly errorCount: number;
+    readonly results: ReadonlyArray<{
+      readonly invoiceId: string;
+      readonly logicalRef: number;
+      readonly logoCompanyNr: string;
+      readonly outcome: 'ISSUED' | 'REJECTED' | 'PENDING' | 'ERROR';
+      readonly gibInvoiceNumber?: string | null;
+      readonly gibEttnUuid?: string | null;
+      readonly error?: string | null;
+    }>;
+  }> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const rawActor = typeof options?.actorId === 'string' ? options.actorId.trim() : '';
+    if (!uuidRe.test(rawActor)) {
+      const e = new Error('LOGO_STATUS_ACTOR_UUID_REQUIRED') as Error & { code: string; statusCode: number };
+      e.code = 'LOGO_STATUS_ACTOR_UUID_REQUIRED';
+      e.statusCode = 422;
+      throw e;
+    }
+    const limit = Math.min(Math.max(1, Math.trunc(options.limit ?? 50)), 200);
+
+    const { docs, cred } = await this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const docRes = await client.query<{
+        invoice_id: string;
+        seller_vkn_id: string;
+        logo_logical_ref: number;
+        logo_company_nr: number;
+        logo_period_nr: number;
+      }>(
+        `SELECT i.invoice_id::text,
+                i.seller_vkn_id::text,
+                i.logo_logical_ref::int,
+                v.logo_company_nr::int,
+                v.logo_period_nr::int
+           FROM public.e_document_invoice i
+           INNER JOIN public.legal_entity_vkn v
+             ON v.tenant_id = i.tenant_id AND v.vkn_id = i.seller_vkn_id
+          WHERE i.tenant_id = $1::uuid
+            AND i.logo_sync_status = 'SENT_TO_LOGO'
+            AND i.logo_logical_ref IS NOT NULL
+          ORDER BY i.fiscal_document_ts ASC
+          LIMIT $2`,
+        [tenantUuid, limit],
+      );
+      const credRes = await client.query<{
+        endpoint_url: string | null;
+        account_or_merchant_id: string | null;
+        secret_encrypted: string | null;
+      }>(
+        `SELECT endpoint_url, account_or_merchant_id, secret_encrypted
+           FROM public.system_integration_credential
+          WHERE tenant_id = $1::uuid
+            AND UPPER(integration_code) IN ('LOGO_SALES_INVOICE', 'LOGO_REST')
+          ORDER BY CASE WHEN UPPER(integration_code) = 'LOGO_SALES_INVOICE' THEN 0 ELSE 1 END
+          LIMIT 1`,
+        [tenantUuid],
+      );
+      const c = credRes.rows[0];
+      let secretPlaintext: string | undefined;
+      if (c?.secret_encrypted) {
+        try {
+          secretPlaintext = c.secret_encrypted.startsWith('enc:v1:')
+            ? decryptIntegrationSecret(c.secret_encrypted)
+            : c.secret_encrypted;
+        } catch {
+          secretPlaintext = undefined;
+        }
+      }
+      return {
+        docs: docRes.rows,
+        cred: c
+          ? {
+              endpointUrl: isLiveHttpEndpointUrl(c.endpoint_url?.trim() || null)
+                ? c.endpoint_url!.trim()
+                : null,
+              username: c.account_or_merchant_id?.trim() || undefined,
+              password: secretPlaintext,
+            }
+          : null,
+      };
+    });
+
+    const logoBaseUrl =
+      (isLiveHttpEndpointUrl(process.env['PANOPTES_LOGO_REST_URL']?.trim() || null)
+        ? process.env['PANOPTES_LOGO_REST_URL']!.trim()
+        : null) ||
+      cred?.endpointUrl ||
+      null;
+
+    let issuedCount = 0;
+    let rejectedCount = 0;
+    let pendingCount = 0;
+    let errorCount = 0;
+    const results: Array<{
+      readonly invoiceId: string;
+      readonly logicalRef: number;
+      readonly logoCompanyNr: string;
+      readonly outcome: 'ISSUED' | 'REJECTED' | 'PENDING' | 'ERROR';
+      readonly gibInvoiceNumber?: string | null;
+      readonly gibEttnUuid?: string | null;
+      readonly error?: string | null;
+    }> = [];
+
+    for (const doc of docs) {
+      const firmNr = String(doc.logo_company_nr).padStart(3, '0');
+      const periodNr = String(doc.logo_period_nr).padStart(2, '0');
+      if (!logoBaseUrl && !options.logoClientFactory) {
+        pendingCount += 1;
+        results.push({
+          invoiceId: doc.invoice_id,
+          logicalRef: doc.logo_logical_ref,
+          logoCompanyNr: firmNr,
+          outcome: 'PENDING',
+          error: 'PANOPTES_LOGO_REST_URL not configured',
+        });
+        continue;
+      }
+
+      try {
+        const cfg: HttpLogoRestApiClientConfig = {
+          baseUrl: logoBaseUrl ?? 'https://logo-injected.invalid',
+          username: process.env['PANOPTESH_LOGO_USERNAME'] ?? cred?.username,
+          password: process.env['PANOPTESH_LOGO_PASSWORD'] ?? cred?.password,
+          firmNr,
+          periodNr,
+        };
+        const logoClient = options.logoClientFactory
+          ? options.logoClientFactory(cfg)
+          : new HttpLogoRestApiClient(cfg);
+
+        if (!logoClient.getSalesInvoiceStatusByLogicalRef) {
+          pendingCount += 1;
+          results.push({
+            invoiceId: doc.invoice_id,
+            logicalRef: doc.logo_logical_ref,
+            logoCompanyNr: firmNr,
+            outcome: 'PENDING',
+            error: 'LogoApiClient does not implement getSalesInvoiceStatusByLogicalRef',
+          });
+          continue;
+        }
+
+        const remote = await logoClient.getSalesInvoiceStatusByLogicalRef(doc.logo_logical_ref);
+        if (!remote || remote.status === 'PENDING') {
+          pendingCount += 1;
+          results.push({
+            invoiceId: doc.invoice_id,
+            logicalRef: doc.logo_logical_ref,
+            logoCompanyNr: firmNr,
+            outcome: 'PENDING',
+          });
+          continue;
+        }
+
+        if (remote.status === 'ISSUED') {
+          await this.recordLogoDocumentStatus(tenantUuid, doc.invoice_id, {
+            status: 'ISSUED',
+            gibInvoiceNumber: remote.gibInvoiceNumber ?? undefined,
+            gibEttnUuid: remote.gibEttnUuid ?? undefined,
+            evidenceRef: remote.evidenceRef || `LOGO_POLL:${doc.logo_logical_ref}`,
+            actorId: rawActor,
+          });
+          issuedCount += 1;
+          results.push({
+            invoiceId: doc.invoice_id,
+            logicalRef: doc.logo_logical_ref,
+            logoCompanyNr: firmNr,
+            outcome: 'ISSUED',
+            gibInvoiceNumber: remote.gibInvoiceNumber ?? null,
+            gibEttnUuid: remote.gibEttnUuid ?? null,
+          });
+        } else {
+          await this.recordLogoDocumentStatus(tenantUuid, doc.invoice_id, {
+            status: 'REJECTED',
+            evidenceRef: remote.rejectionReason || remote.evidenceRef || `LOGO_POLL_REJECTED:${doc.logo_logical_ref}`,
+            actorId: rawActor,
+          });
+          rejectedCount += 1;
+          results.push({
+            invoiceId: doc.invoice_id,
+            logicalRef: doc.logo_logical_ref,
+            logoCompanyNr: firmNr,
+            outcome: 'REJECTED',
+          });
+        }
+      } catch (err) {
+        errorCount += 1;
+        results.push({
+          invoiceId: doc.invoice_id,
+          logicalRef: doc.logo_logical_ref,
+          logoCompanyNr: firmNr,
+          outcome: 'ERROR',
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    return {
+      polledCount: docs.length,
+      issuedCount,
+      rejectedCount,
+      pendingCount,
+      errorCount,
+      results,
+    };
+  }
+
+  /**
    * W7-02.5: Requeue a REJECTED Logo document back to QUEUED and reset its LOGO_INV:<invoiceId> outbox row.
    */
   public async requeueLogoDocument(
@@ -2819,9 +3101,11 @@ export class ExternalIntegrationHubRepository {
       return e;
     };
     const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    const actorUuid = uuidRe.test(actorId)
-      ? actorId
-      : toDeterministicUuid(`actor:${tenantUuid}`, actorId || 'system');
+    const rawActor = typeof actorId === 'string' ? actorId.trim() : '';
+    if (!uuidRe.test(rawActor)) {
+      throw makeErr('LOGO_STATUS_ACTOR_UUID_REQUIRED', 422);
+    }
+    const actorUuid = rawActor;
 
     const { document, outboxId } = await this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const curRes = await client.query<{ invoice_id: string; logo_sync_status: string }>(

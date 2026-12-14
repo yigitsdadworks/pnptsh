@@ -45,8 +45,21 @@ describe('Sprint 01 — Live PostgreSQL 17.11 Folio Accounting, Night Audit, Cas
       await client.query(
         `INSERT INTO public.legal_entity_vkn
            (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
-         VALUES ($1::uuid, $2::uuid, $3, 'Sprint01 Hospitality AS', 'Bolu VD', 'OPERATOR_RESORT', 1, 1)`,
+         VALUES ($1::uuid, $2::uuid, $3, 'Sprint01 Hospitality AS', 'Bolu VD', 'HOTEL_OPERATOR', 1, 1)`,
         [vknId, tenantId, `88${String(Date.now()).slice(-8)}`],
+      );
+      await client.query(
+        `INSERT INTO public.folio_revenue_gl_account (
+           tenant_id, mapping_scope, mapping_key, usali_schedule_code,
+           logo_gl_account_code, tax_category_hint, apply_accommodation_tax, is_active
+         ) VALUES
+           ($1::uuid, 'TRX_CODE', 'ROOM_STD', 'ROOMS', '600.01.001', 'ROOM', TRUE, TRUE),
+           ($1::uuid, 'TRX_CODE', 'ROOM_CHARGE', 'ROOMS', '600.01.001', 'ROOM', TRUE, TRUE),
+           ($1::uuid, 'TRX_CODE', 'FNB_DINNER', 'FNB', '600.02.001', 'FNB', FALSE, TRUE),
+           ($1::uuid, 'TRX_CODE', 'SPA_THERMAL', 'SPA_WELLNESS', '600.03.001', 'SPA', FALSE, TRUE),
+           ($1::uuid, 'TRX_CODE', '*', 'FNB', '600.02.001', 'FNB', FALSE, TRUE)
+         ON CONFLICT (tenant_id, mapping_scope, mapping_key) DO NOTHING`,
+        [tenantId],
       );
       await client.query(
         `INSERT INTO public.campus_building_block (block_id, tenant_id, block_code, block_name, block_type)

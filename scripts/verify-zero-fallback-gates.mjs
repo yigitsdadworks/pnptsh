@@ -1387,7 +1387,7 @@ if (!skipDb) {
           `INSERT INTO public.folio_window (
              folio_window_id, tenant_id, reservation_id, window_number, window_purpose,
              seller_vkn_id, payer_profile_id, window_status
-           ) VALUES ($1::uuid, $2::uuid, $3::uuid, 1, 'W1_ACCOMMODATION', $4::uuid, $5::uuid, 'OPEN')`,
+           ) VALUES ($1::uuid, $2::uuid, $3::uuid, 1, 'ACCOMMODATION', $4::uuid, $5::uuid, 'OPEN')`,
           [bcResWindowId, baseA.tenantUuid, baseA.resUuid, baseA.vknUuid, baseA.profileUuid],
         );
         const bcChargeBatchId = crypto.randomUUID();

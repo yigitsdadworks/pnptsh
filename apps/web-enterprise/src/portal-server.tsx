@@ -13177,7 +13177,7 @@ export function createPanopteshPortalServer(
                   tipWin = toDeterministicUuid(`pos_tip_clearing_window:${tenantCtx.tenantUuid}`, tipVkn);
                   await client.query(
                     `INSERT INTO public.folio_window (folio_window_id, tenant_id, reservation_id, window_number, window_purpose, seller_vkn_id, window_status)
-                     VALUES ($1::uuid, $2::uuid, NULL, 8, 'POS_TIP_POOL_CLEARING', $3::uuid, 'OPEN') ON CONFLICT (folio_window_id) DO NOTHING`,
+                     VALUES ($1::uuid, $2::uuid, NULL, 8, 'INCIDENTALS', $3::uuid, 'OPEN') ON CONFLICT (folio_window_id) DO NOTHING`,
                     [tipWin, tenantCtx.tenantUuid, tipVkn],
                   );
                 }
@@ -15637,7 +15637,7 @@ export function createPanopteshPortalServer(
                     }
                     if (!sellerVknId) {
                       const vknQ = await client.query<{ vkn_id: string }>(
-                        `SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
+                        `SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid AND entity_role = 'HOTEL_OPERATOR' LIMIT 1`,
                         [profTenantUuid],
                       );
                       sellerVknId = vknQ.rows[0]?.vkn_id ?? null;
@@ -15661,7 +15661,7 @@ export function createPanopteshPortalServer(
                         await client.query(
                           `INSERT INTO public.folio_window
                              (folio_window_id, tenant_id, seller_vkn_id, reservation_id, window_number, window_purpose, window_status)
-                           VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 1, 'GUEST_PRIMARY', 'OPEN')`,
+                           VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 1, 'ACCOMMODATION', 'OPEN')`,
                           [newWinId, profTenantUuid, sellerVknId, resolvedResId],
                         );
                         targetWinId = newWinId;

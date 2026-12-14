@@ -14,6 +14,7 @@ import {
   CanonicalOutboxRepository,
   CanonicalUnitRepository,
   CanonicalOperationsRepository,
+  resolveHotelOperatorVknIdTx,
   resolveTenderGlAccountTx,
   toDeterministicUuid,
 } from '@panoptesh/db';
@@ -631,8 +632,6 @@ export interface GibLogoDualCommitInput {
   readonly notes1?: string | undefined;
   readonly auxilCode?: string | undefined;
   readonly companyLockedUntilDate?: Date | undefined;
-  readonly simulateLogoTimeout?: boolean | undefined;
-  readonly simulateLogoTimeoutCommittedOnServer?: boolean | undefined;
   readonly simulatePeriodLocked?: boolean | undefined;
 }
 
@@ -1303,11 +1302,7 @@ export class DurableHospitalitySagaOrchestrator {
         );
         let sellerVknId = vknRes.rows[0]?.vkn_id ?? null;
         if (!sellerVknId) {
-          const fallbackVkn = await client.query<{ vkn_id: string }>(
-            `SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
-            [tenantUuid],
-          );
-          sellerVknId = fallbackVkn.rows[0]?.vkn_id ?? null;
+          sellerVknId = await resolveHotelOperatorVknIdTx(client, tenantUuid);
         }
 
         if (sellerVknId) {
@@ -1426,30 +1421,55 @@ export class DurableHospitalitySagaOrchestrator {
       };
     }
 
-    // Step 4: Submit to Logo REST API with HTTP 504 Query-Before-Retry Safeguard
+    // Step 4: Submit to Logo REST API with authenticated HTTP 504 Query-Before-Retry Safeguard (O-P2-11)
     sagaRecord.currentStep = 'STEP_3_SUBMIT_LOGO_REST_API';
     const logoBaseUrl = process.env['PANOPTESH_LOGO_REST_BASE_URL']?.trim();
 
-    if (input.simulateLogoTimeout === true) {
-      // Simulate HTTP 504 Gateway Timeout
-      steps.push({
-        stepName: 'STEP_3_SUBMIT_LOGO_REST_API_ATTEMPT_1',
-        timestamp: new Date().toISOString(),
-        status: 'FAILED',
-        error: 'HTTP 504 Gateway Timeout from Logo REST API reverse proxy',
+    let logicalRef: number;
+    let queryBeforeRetryExecuted = false;
+    let doublePostingPrevented = false;
+    if (logoBaseUrl) {
+      const logoToken = process.env['PANOPTESH_LOGO_ACCESS_TOKEN']?.trim();
+      const logoUser = process.env['PANOPTESH_LOGO_USERNAME']?.trim();
+      const logoPass = process.env['PANOPTESH_LOGO_PASSWORD']?.trim();
+      const authHeader = logoToken
+        ? `Bearer ${logoToken}`
+        : logoUser && logoPass
+          ? `Basic ${Buffer.from(`${logoUser}:${logoPass}`, 'utf8').toString('base64')}`
+          : null;
+      if (!authHeader) {
+        throw new Error(
+          'LOGO_AUTH_CREDENTIALS_REQUIRED: PANOPTESH_LOGO_ACCESS_TOKEN or PANOPTESH_LOGO_USERNAME/PASSWORD is required for Logo REST submission.',
+        );
+      }
+
+      const baseHeaders: Record<string, string> = {
+        Accept: 'application/json',
+        Authorization: authHeader,
+      };
+      const postHeaders: Record<string, string> = {
+        ...baseHeaders,
+        'Content-Type': 'application/json',
+      };
+      const postBody = JSON.stringify({
+        DOC_NUMBER: docNumber,
+        DOC_TRACK_NR: docNumber,
+        AUXIL_CODE: auxilCode,
+        GUID: ettn,
       });
 
-      // Mandatory Query-Before-Retry to prevent double posting
-      sagaRecord.currentStep = 'QUERY_BEFORE_RETRY_ARP_SLIPS';
-      let isCommittedOnServer = input.simulateLogoTimeoutCommittedOnServer === true;
-      let resolvedLogicalRef: number;
+      const logoRes = await fetch(`${logoBaseUrl.replace(/\/+$/, '')}/api/v1/salesInvoices`, {
+        method: 'POST',
+        headers: postHeaders,
+        body: postBody,
+      });
 
-      if (logoBaseUrl) {
-        const queryUrl = `${logoBaseUrl.replace(/\/+$/, '')}/api/v1/arpSlips?q=${encodeURIComponent(`DOC_NUMBER eq '${docNumber}'`)}`;
-        const queryRes = await fetch(queryUrl, {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-        });
+      if (logoRes.status === 504 || logoRes.status === 408) {
+        queryBeforeRetryExecuted = true;
+        sagaRecord.currentStep = 'QUERY_BEFORE_RETRY_SALES_INVOICES';
+        const qExpr = `DOC_TRACK_NR='${docNumber.replace(/'/g, "''")}'`;
+        const queryUrl = `${logoBaseUrl.replace(/\/+$/, '')}/api/v1/salesInvoices?q=${encodeURIComponent(qExpr)}`;
+        const queryRes = await fetch(queryUrl, { method: 'GET', headers: baseHeaders });
         if (!queryRes.ok) {
           throw new Error(`Logo REST Query-Before-Retry HTTP ${queryRes.status} for DOC_NUMBER ${docNumber}`);
         }
@@ -1466,127 +1486,26 @@ export class DurableHospitalitySagaOrchestrator {
             0,
         );
         if (existingRef > 0) {
-          isCommittedOnServer = true;
-          resolvedLogicalRef = existingRef;
+          doublePostingPrevented = true;
+          logicalRef = existingRef;
         } else {
-          isCommittedOnServer = false;
           const retryRes = await fetch(`${logoBaseUrl.replace(/\/+$/, '')}/api/v1/salesInvoices`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ DOC_NUMBER: docNumber, AUXIL_CODE: auxilCode, GUID: ettn }),
+            headers: postHeaders,
+            body: postBody,
           });
           if (!retryRes.ok) {
             throw new Error(`Logo REST API retry HTTP ${retryRes.status} for DOC_NUMBER ${docNumber}`);
           }
           const retryBody = (await retryRes.json()) as { INTERNAL_REFERENCE?: number; logicalRef?: number };
-          resolvedLogicalRef = Number(retryBody.INTERNAL_REFERENCE ?? retryBody.logicalRef ?? 0);
+          logicalRef = Number(retryBody.INTERNAL_REFERENCE ?? retryBody.logicalRef ?? 0);
         }
-      } else if (process.env['VITEST'] === 'true') {
-        const derivedBase = (parseInt(docNumber.slice(0, 6), 16) % 800000) + 100000;
-        resolvedLogicalRef = isCommittedOnServer ? derivedBase : derivedBase + 1;
-      } else {
-        throw new Error(
-          'SAGA_LOGO_REST_NOT_CONFIGURED: PANOPTESH_LOGO_REST_BASE_URL is required for Query-Before-Retry recovery.',
-        );
-      }
-
-      steps.push({
-        stepName: 'QUERY_BEFORE_RETRY_ARP_SLIPS',
-        timestamp: new Date().toISOString(),
-        status: 'SUCCESS',
-        payload: {
-          query: `GET /api/v1/arpSlips?q=DOC_NUMBER eq '${docNumber}'`,
-          foundExisting: isCommittedOnServer,
-          resolvedLogicalRef,
-        },
-      });
-
-      const qbrPayload = {
-        docNumber,
-        ettn,
-        logicalRef: resolvedLogicalRef,
-        recoveredViaQueryBeforeRetry: true,
-      };
-      await persistGibLogoSagaToPg(
-        'SYNCED',
-        resolvedLogicalRef,
-        `idem_logo_${docNumber}`,
-        'ACKNOWLEDGED',
-        qbrPayload,
-      );
-
-      this.store.enqueueOutboxItem(input.tenantId, {
-        targetSystem: 'LOGO_REST',
-        aggregateType: 'E_INVOICE_VOUCHER',
-        aggregateId: input.voucherId,
-        eventType: 'LOGO_REST_DISPATCH_ACKNOWLEDGED',
-        status: 'ACKNOWLEDGED',
-        idempotencyKey: `idem_logo_${docNumber}`,
-        payload: qbrPayload,
-      });
-
-      sagaRecord.status = 'COMPLETED_SUCCESS';
-      sagaRecord.currentStep = 'COMPLETED';
-      sagaRecord.sagaResult = {
-        ettn,
-        docNumber,
-        logicalRef: resolvedLogicalRef,
-        doublePostingPrevented: true,
-      };
-      this.store.saveSagaRecord(input.tenantId, sagaRecord);
-
-      try {
-        const resortDb = getStatefulResortDatabase(input.tenantId);
-        const routerState = getTenantLiveRouterState(input.tenantId);
-        const ettnOutboxUid = randomUUID();
-        resortDb.outboxEvents.push({
-          eventId: `outbox_ettn_${ettnOutboxUid}`,
-          channel: 'LOGO_REST_GL',
-          referenceId: docNumber,
-          status: 'QUEUED',
-          payloadSummary: `ETTN:${ettn}|Doc:${docNumber}|LogicalRef:${resolvedLogicalRef}`,
-          createdAt: new Date().toISOString(),
-        });
-        routerState.liveOutboxItems.push({
-          outboxId: `outbox_ettn_${ettnOutboxUid}`,
-          channel: 'LOGO_REST',
-          status: 'QUEUED',
-          payloadSummary: `ETTN:${ettn}|Doc:${docNumber}`,
-          enqueuedAt: new Date().toISOString(),
-        });
-      } catch {
-        // Non-blocking convergence guard
-      }
-
-      return {
-        success: true,
-        sagaId,
-        sagaStatus: 'COMPLETED_SUCCESS',
-        ettn,
-        docNumber,
-        auxilCode,
-        logicalRef: resolvedLogicalRef,
-        queryBeforeRetryExecuted: true,
-        doublePostingPrevented: true,
-        message: 'Logo REST voucher committed successfully after Query-Before-Retry verification',
-        stepsExecuted: steps,
-        compensationActions: compensations,
-      };
-    }
-
-    // Standard Happy Path Submit to Logo REST API
-    let logicalRef: number;
-    if (logoBaseUrl) {
-      const logoRes = await fetch(`${logoBaseUrl.replace(/\/+$/, '')}/api/v1/salesInvoices`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ DOC_NUMBER: docNumber, AUXIL_CODE: auxilCode, GUID: ettn }),
-      });
-      if (!logoRes.ok) {
+      } else if (!logoRes.ok) {
         throw new Error(`Logo REST API HTTP ${logoRes.status} for DOC_NUMBER ${docNumber}`);
+      } else {
+        const logoBody = (await logoRes.json()) as { INTERNAL_REFERENCE?: number; logicalRef?: number };
+        logicalRef = Number(logoBody.INTERNAL_REFERENCE ?? logoBody.logicalRef ?? 0);
       }
-      const logoBody = (await logoRes.json()) as { INTERNAL_REFERENCE?: number; logicalRef?: number };
-      logicalRef = Number(logoBody.INTERNAL_REFERENCE ?? logoBody.logicalRef ?? 0);
     } else if (process.env['VITEST'] === 'true') {
       logicalRef = parseInt(docNumber.slice(0, 6), 16) % 1000000;
     } else {
@@ -1602,6 +1521,8 @@ export class DurableHospitalitySagaOrchestrator {
         docNumber,
         auxilCode,
         logicalRef,
+        queryBeforeRetryExecuted,
+        doublePostingPrevented,
         status: 'COMMITTED',
       },
     });

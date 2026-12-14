@@ -26,12 +26,23 @@ export interface LogoRestVoucherResponse {
   readonly errorMessage?: string | undefined;
 }
 
+export interface LogoDocumentReconciliationStatus {
+  readonly logicalRef: number;
+  readonly status: 'ISSUED' | 'REJECTED' | 'PENDING';
+  readonly gibInvoiceNumber?: string | null | undefined;
+  readonly gibEttnUuid?: string | null | undefined;
+  readonly rejectionReason?: string | null | undefined;
+  readonly evidenceRef?: string | null | undefined;
+}
+
 export interface LogoApiClient {
   getVoucherByDocNumber(docNumber: string): Promise<LogoRestVoucherResponse | null>;
   getSalesInvoiceByDocNumber?(docNumber: string): Promise<LogoRestVoucherResponse | null>;
+  getPurchaseInvoiceByDocNumber?(docNumber: string): Promise<LogoRestVoucherResponse | null>;
+  getSalesInvoiceStatusByLogicalRef?(logicalRef: number): Promise<LogoDocumentReconciliationStatus | null>;
   queryByDocTrackNr?(
     docTrackNr: string,
-    resource?: 'glVouchers' | 'salesInvoices',
+    resource?: 'glVouchers' | 'salesInvoices' | 'purchaseInvoices',
   ): Promise<LogoRestVoucherResponse | null>;
   postVoucher(endpoint: string, payload: Record<string, unknown>): Promise<LogoRestVoucherResponse>;
 }
@@ -304,6 +315,7 @@ export interface PushSalesInvoiceWithKonaklamaTaxInput {
   readonly statutoryKdvRateDecimal: Decimal;
   readonly invoiceDescription: string;
   readonly auxilCode?: string | undefined;
+  readonly konaklamaTaxGlCode?: string | undefined;
 }
 
 export interface PushSalesInvoiceResult {
@@ -589,7 +601,7 @@ export function pushSalesInvoiceWithKonaklamaTax(
           ADD_TAX_CODE: '0059_KONAKLAMA',
           ADD_TAX_RATE: Number(kvRate.times(100).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toString()),
           ADD_TAX_AMOUNT: kvMoney.amount.toFixed(2),
-          ADD_TAX_GL_CODE: '360.04.001', // Accommodation Tax Liability GL
+          ADD_TAX_GL_CODE: input.konaklamaTaxGlCode?.trim() || '360.02.001', // Accommodation Tax Liability GL (unified Tekduzen 360.02.001)
           DESCRIPTION: 'Konaklama Hizmet Bedeli',
         },
       ],
@@ -621,7 +633,11 @@ export async function pushSalesInvoiceWithKonaklamaTaxAsync(
   }
   const built = pushSalesInvoiceWithKonaklamaTax(input);
 
-  const existing = await client.getVoucherByDocNumber(built.docNumber);
+  const existing = client.getSalesInvoiceByDocNumber
+    ? await client.getSalesInvoiceByDocNumber(built.docNumber)
+    : client.queryByDocTrackNr
+      ? await client.queryByDocTrackNr(built.docNumber, 'salesInvoices')
+      : await client.getVoucherByDocNumber(built.docNumber);
   if (existing && existing.logicalRef > 0) {
     return {
       ...built,
@@ -723,7 +739,11 @@ export async function pushForeignOtaKdv2ReverseChargeAsync(
   }
   const built = pushForeignOtaKdv2ReverseCharge(input);
 
-  const existing = await client.getVoucherByDocNumber(built.docNumber);
+  const existing = client.getPurchaseInvoiceByDocNumber
+    ? await client.getPurchaseInvoiceByDocNumber(built.docNumber)
+    : client.queryByDocTrackNr
+      ? await client.queryByDocTrackNr(built.docNumber, 'purchaseInvoices')
+      : await client.getVoucherByDocNumber(built.docNumber);
   if (existing && existing.logicalRef > 0) {
     return {
       ...built,
@@ -898,6 +918,7 @@ export interface HttpLogoRestApiClientConfig {
   readonly username?: string | undefined;
   readonly password?: string | undefined;
   readonly firmNr?: string | undefined;
+  readonly periodNr?: string | undefined;
   readonly staticAccessToken?: string | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
 }
@@ -911,6 +932,7 @@ export class HttpLogoRestApiClient implements LogoApiClient {
   private readonly username: string;
   private readonly password: string;
   private readonly firmNr: string;
+  private readonly periodNr: string | undefined;
   private accessToken: string | undefined;
   private tokenExpiresAtMs = 0;
   private readonly fetchFn: typeof fetch;
@@ -924,6 +946,8 @@ export class HttpLogoRestApiClient implements LogoApiClient {
       throw new Error('LOGO_FIRM_NR_NOT_CONFIGURED');
     }
     this.firmNr = resolvedFirmNr;
+    const resolvedPeriodNr = (config.periodNr ?? process.env['PANOPTESH_LOGO_PERIOD_NR'] ?? '').trim();
+    this.periodNr = resolvedPeriodNr || undefined;
     this.accessToken = config.staticAccessToken;
     if (config.staticAccessToken) {
       this.tokenExpiresAtMs = Date.now() + 3600 * 1000;
@@ -942,12 +966,13 @@ export class HttpLogoRestApiClient implements LogoApiClient {
       );
     }
 
+    const periodParam = this.periodNr ? `&periodno=${encodeURIComponent(this.periodNr)}` : '';
     const response = await this.fetchFn(`${this.baseUrl}/api/v1/token`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
       },
-      body: `grant_type=password&username=${encodeURIComponent(this.username)}&password=${encodeURIComponent(this.password)}&firmno=${encodeURIComponent(this.firmNr)}`,
+      body: `grant_type=password&username=${encodeURIComponent(this.username)}&password=${encodeURIComponent(this.password)}&firmno=${encodeURIComponent(this.firmNr)}${periodParam}`,
     });
 
     if (!response.ok) {
@@ -966,7 +991,7 @@ export class HttpLogoRestApiClient implements LogoApiClient {
 
   async queryByDocTrackNr(
     docTrackNr: string,
-    resource: 'glVouchers' | 'salesInvoices' = 'glVouchers',
+    resource: 'glVouchers' | 'salesInvoices' | 'purchaseInvoices' = 'glVouchers',
   ): Promise<LogoRestVoucherResponse | null> {
     let token = await this.acquireOAuth2Token();
     const escaped = docTrackNr.replace(/'/g, "''");
@@ -1039,6 +1064,87 @@ export class HttpLogoRestApiClient implements LogoApiClient {
 
   async getSalesInvoiceByDocNumber(docNumber: string): Promise<LogoRestVoucherResponse | null> {
     return this.queryByDocTrackNr(docNumber, 'salesInvoices');
+  }
+
+  async getPurchaseInvoiceByDocNumber(docNumber: string): Promise<LogoRestVoucherResponse | null> {
+    return this.queryByDocTrackNr(docNumber, 'purchaseInvoices');
+  }
+
+  async getSalesInvoiceStatusByLogicalRef(
+    logicalRef: number,
+  ): Promise<LogoDocumentReconciliationStatus | null> {
+    if (!Number.isInteger(logicalRef) || logicalRef <= 0) {
+      return null;
+    }
+    let token = await this.acquireOAuth2Token();
+    const url = `${this.baseUrl}/api/v1/salesInvoices/${logicalRef}`;
+    let response = await this.fetchFn(url, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    if (response.status === 401) {
+      this.accessToken = undefined;
+      this.tokenExpiresAtMs = 0;
+      token = await this.acquireOAuth2Token();
+      response = await this.fetchFn(url, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+      });
+    }
+    if (response.status === 404) return null;
+    if (!response.ok) {
+      throw new Error(`Logo REST GET salesInvoices/${logicalRef} failed with HTTP ${response.status}`);
+    }
+    const body = (await response.json()) as Record<string, unknown>;
+    const rawStatus = String(
+      body['EDOC_STATUS'] ?? body['EINVOICE_STATUS'] ?? body['GIB_STATUS'] ?? body['status'] ?? '',
+    )
+      .trim()
+      .toUpperCase();
+    const gibInvoiceNumber =
+      typeof body['GIB_INVOICE_NUMBER'] === 'string'
+        ? body['GIB_INVOICE_NUMBER'].trim()
+        : typeof body['FICHENO'] === 'string' && /^[A-Z0-9]{3}20[0-9]{2}[0-9]{9}$/.test(body['FICHENO'].trim())
+          ? body['FICHENO'].trim()
+          : typeof body['gibInvoiceNumber'] === 'string'
+            ? body['gibInvoiceNumber'].trim()
+            : null;
+    const gibEttnUuid =
+      typeof body['GUID'] === 'string'
+        ? body['GUID'].trim()
+        : typeof body['ETTN'] === 'string'
+          ? body['ETTN'].trim()
+          : typeof body['gibEttnUuid'] === 'string'
+            ? body['gibEttnUuid'].trim()
+            : null;
+    const rejectionReason =
+      typeof body['REJECTION_REASON'] === 'string'
+        ? body['REJECTION_REASON'].trim()
+        : typeof body['rejectionReason'] === 'string'
+          ? body['rejectionReason'].trim()
+          : null;
+
+    const status: 'ISSUED' | 'REJECTED' | 'PENDING' =
+      rawStatus === 'REJECTED' || rawStatus === 'ERROR' || Boolean(rejectionReason)
+        ? 'REJECTED'
+        : rawStatus === 'ISSUED' || rawStatus === 'APPROVED' || (Boolean(gibInvoiceNumber) && Boolean(gibEttnUuid))
+          ? 'ISSUED'
+          : 'PENDING';
+
+    return {
+      logicalRef,
+      status,
+      gibInvoiceNumber,
+      gibEttnUuid,
+      rejectionReason,
+      evidenceRef: `LOGO_POLL:${logicalRef}`,
+    };
   }
 
   async postVoucher(

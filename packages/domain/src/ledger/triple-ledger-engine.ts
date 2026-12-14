@@ -29,6 +29,12 @@ export type KnownSellerVkn =
 // ============================================================================
 
 export type FolioWindowPurpose =
+  | 'ACCOMMODATION'
+  | 'INCIDENTALS'
+  | 'SPA_CLINIC'
+  | 'CORPORATE'
+  | 'AGENCY'
+  | 'HOA'
   | 'W1_ACCOMMODATION_AGENCY'
   | 'W2_GUEST_EXTRAS'
   | 'W3_MEDICAL_CLINIC_13L'
@@ -234,13 +240,13 @@ export class TripleLedgerFolioEngine {
       throw new Error(`Cannot allocate more than 8 folio windows for reservation ${reservationId}`);
     }
 
-    let defaultPurpose: FolioWindowPurpose = 'W2_GUEST_EXTRAS';
+    let defaultPurpose: FolioWindowPurpose = 'INCIDENTALS';
     if (sellerVknId === VKN_HOTEL && nextNum === 1) {
-      defaultPurpose = 'W1_ACCOMMODATION_AGENCY';
+      defaultPurpose = 'ACCOMMODATION';
     } else if (sellerVknId === VKN_MEDICAL_CLINIC) {
-      defaultPurpose = 'W3_MEDICAL_CLINIC_13L';
+      defaultPurpose = 'SPA_CLINIC';
     } else if (sellerVknId === VKN_HOA_KMK) {
-      defaultPurpose = 'W4_HOA_UTILITY';
+      defaultPurpose = 'HOA';
     }
 
     const newWindow: FolioWindow = {

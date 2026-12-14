@@ -481,7 +481,7 @@ export class LivePostgresWriteThroughAdapter {
             `INSERT INTO public.folio_window (
                folio_window_id, tenant_id, reservation_id, window_number,
                window_purpose, seller_vkn_id, payer_profile_id, window_status
-             ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'GUEST_PRIMARY', $5::uuid, $6::uuid, 'OPEN')
+             ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'ACCOMMODATION', $5::uuid, $6::uuid, 'OPEN')
              ON CONFLICT (folio_window_id) DO NOTHING`,
             [folioUuid, tenantUuid, resUuid, winNum, activeVknUuid, defaultProfileId],
           );
@@ -691,7 +691,7 @@ export class LivePostgresWriteThroughAdapter {
           await client.query(
             `INSERT INTO public.folio_window (
                folio_window_id, tenant_id, seller_vkn_id, window_number, window_purpose, window_status
-             ) VALUES ($1::uuid, $2::uuid, $3::uuid, 1, 'W1_ACCOMMODATION', 'OPEN')
+             ) VALUES ($1::uuid, $2::uuid, $3::uuid, 1, 'ACCOMMODATION', 'OPEN')
              ON CONFLICT (folio_window_id) DO NOTHING`,
             [fwUuid, tenantUuid, vknUuid],
           );

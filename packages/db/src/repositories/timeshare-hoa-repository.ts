@@ -16,11 +16,14 @@ import {
   RationalShare,
   SERVER_VERIFIED_CHECKER_SYMBOL,
   allocateKurusWaterfall,
+  computeGrossInclusiveTaxBreakdown,
   type PolicyEvaluationContext,
 } from '@panoptesh/kernel';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 import { computeIdentityDocBlindIndex } from '../pii-blind-index.js';
+import { resolveHoaEntityVknTx } from '../tenant-context-resolver.js';
+import { normalizeStatutoryKdvPct, resolveOutputKdvGlAccount } from './statutory-tax-rates.js';
 
 export class TimeshareConflictError extends Error {
   readonly code: string;
@@ -151,12 +154,17 @@ function isUuid(val: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
 }
 
+export type HoaKdvTreatment = 'EXEMPT_OWN_FUND' | 'TAXABLE_MANAGEMENT_FEE';
+
 export interface MonthlyAidatAccrualBatchInput {
   readonly billingYearMonth: string; // YYYY-MM
   readonly totalBudgetTry: string | number;
   readonly dueDate?: string; // YYYY-MM-DD, defaults to last day or 15th of billingYearMonth
   readonly budgetProjectId?: string;
   readonly hoaVknId?: string;
+  readonly kdvTreatment?: HoaKdvTreatment;
+  readonly kdvRatePct?: 0 | 1 | 10 | 20;
+  readonly hoaDuesGlAccountCode?: string;
 }
 
 export interface MonthlyAidatAllocationItem {
@@ -322,21 +330,14 @@ export class TimeshareHoaRepository {
     }
 
     return this.driver.withTenantTransaction(tenantId, async (client) => {
+      // Wave-15 Sprint 02 (O-P0-2): Require dedicated HOA legal_entity_vkn (entity_role IN ('HOA', 'TIMESHARE_HOA'))
+      const hoaEntity = await resolveHoaEntityVknTx(client, tenantId, input.hoaVknId);
+      const hoaVknId = hoaEntity.vknId;
+      const hoaLogoCompanyNr = String(hoaEntity.logoCompanyNr).padStart(3, '0');
+      const hoaLogoPeriodNr = String(hoaEntity.logoPeriodNr).padStart(2, '0');
+
       // Resolve or create HOA Annual Budget Project
       let budgetProjectId = input.budgetProjectId ?? null;
-      let hoaVknId = input.hoaVknId ?? null;
-
-      if (!hoaVknId) {
-        const vknRes = await client.query<{ vkn_id: string }>(
-          `SELECT vkn_id::text
-             FROM public.legal_entity_vkn
-            WHERE tenant_id = $1::uuid
-            ORDER BY CASE WHEN entity_role = 'HOA_ASSOCIATION' THEN 0 ELSE 1 END, vkn_id ASC
-            LIMIT 1`,
-          [tenantId],
-        );
-        hoaVknId = vknRes.rows[0]?.vkn_id ?? null;
-      }
 
       if (!budgetProjectId) {
         const bpRes = await client.query<{ budget_project_id: string }>(
@@ -350,13 +351,6 @@ export class TimeshareHoaRepository {
         if (bpRes.rows[0]) {
           budgetProjectId = bpRes.rows[0].budget_project_id;
         } else {
-          if (!hoaVknId) {
-            throw new TimeshareConflictError(
-              'HOA_VKN_NOT_CONFIGURED',
-              'Cannot create hoa_annual_budget_project without a legal_entity_vkn for tenant.',
-              400,
-            );
-          }
           const createdBp = await client.query<{ budget_project_id: string }>(
             `INSERT INTO public.hoa_annual_budget_project (
                tenant_id, hoa_vkn_id, fiscal_year, equal_share_pool_try,
@@ -449,7 +443,7 @@ export class TimeshareHoaRepository {
            RETURNING aidat_id::text`,
           [
             tenantId,
-            c.seller_vkn_id ?? hoaVknId,
+            hoaVknId,
             budgetProjectId,
             c.ts_contract_id,
             dueDate,
@@ -494,24 +488,88 @@ export class TimeshareHoaRepository {
         journalBatchId = crypto.randomUUID();
         const batchAmount = formatKurus(newlyInsertedKurus);
         const refNo = `AIDAT-BATCH-${ym}`;
-        await client.query(
-          `INSERT INTO public.hoa_gl_journal_entry (
-             tenant_id, journal_batch_id, business_date, gl_account_code,
-             entry_direction, debit_amount_try, credit_amount_try, description, reference_no
-           ) VALUES
-             ($1::uuid, $2::uuid, $3::date, '120.03.001', 'D', $4::numeric, 0.00, $5, $6),
-             ($1::uuid, $2::uuid, $3::date, '600.08.001', 'C', 0.00, $4::numeric, $5, $6)`,
-          [
-            tenantId,
-            journalBatchId,
-            dueDate,
-            batchAmount,
-            `Monthly HOA Aidat Accrual Batch ${ym} (${insertedCount} contracts)`,
-            refNo,
-          ],
-        );
+        const desc = `Monthly HOA Aidat Accrual Batch ${ym} (${insertedCount} contracts)`;
+
+        // Explicit KDV policy: KMK own-fund collection (exempt, 0% KDV) vs taxable management fee (with KDV output line)
+        const resolvedKdvTreatment: HoaKdvTreatment =
+          input.kdvTreatment ??
+          (hoaEntity.hoaFiscalMode?.trim().toUpperCase() === 'TAXABLE_MANAGEMENT_FEE'
+            ? 'TAXABLE_MANAGEMENT_FEE'
+            : 'EXEMPT_OWN_FUND');
+
+        const journalLines: Array<{
+          glAccountCode: string;
+          entryDirection: 'D' | 'C';
+          debitTry: string;
+          creditTry: string;
+        }> = [
+          { glAccountCode: '120.03.001', entryDirection: 'D', debitTry: batchAmount, creditTry: '0.00' },
+        ];
+
+        if (resolvedKdvTreatment === 'TAXABLE_MANAGEMENT_FEE') {
+          const kdvRatePct = normalizeStatutoryKdvPct(input.kdvRatePct ?? 20);
+          const { netMoney, kdvMoney } = computeGrossInclusiveTaxBreakdown(
+            Money.from(batchAmount, 'TRY'),
+            kdvRatePct,
+            0,
+          );
+          const mgmtFeeGl = input.hoaDuesGlAccountCode?.trim() || '600.08.001';
+          const kdvGl = resolveOutputKdvGlAccount(kdvRatePct);
+          journalLines.push({
+            glAccountCode: mgmtFeeGl,
+            entryDirection: 'C',
+            debitTry: '0.00',
+            creditTry: netMoney.amount.toFixed(2),
+          });
+          if (kdvMoney.toKurus() > 0n) {
+            journalLines.push({
+              glAccountCode: kdvGl,
+              entryDirection: 'C',
+              debitTry: '0.00',
+              creditTry: kdvMoney.amount.toFixed(2),
+            });
+          }
+        } else {
+          // KMK Law 634 own-fund collection: KDV-exempt, credited to HOA fund liability/collection account
+          const exemptFundGl = input.hoaDuesGlAccountCode?.trim() || '336.01.001';
+          journalLines.push({
+            glAccountCode: exemptFundGl,
+            entryDirection: 'C',
+            debitTry: '0.00',
+            creditTry: batchAmount,
+          });
+        }
+
+        for (const jl of journalLines) {
+          await client.query(
+            `INSERT INTO public.hoa_gl_journal_entry (
+               tenant_id, seller_vkn_id, journal_batch_id, business_date, gl_account_code,
+               entry_direction, debit_amount_try, credit_amount_try, description, reference_no
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, $4::date, $5,
+               $6, $7::numeric, $8::numeric, $9, $10
+             )`,
+            [
+              tenantId,
+              hoaVknId,
+              journalBatchId,
+              dueDate,
+              jl.glAccountCode,
+              jl.entryDirection,
+              jl.debitTry,
+              jl.creditTry,
+              desc,
+              refNo,
+            ],
+          );
+        }
+
         const accrualOutboxPayload = {
           voucherType: 'HOA_AIDAT_ACCRUAL_GL',
+          sellerVknId: hoaVknId,
+          logoCompanyNr: hoaLogoCompanyNr,
+          logoPeriodNr: hoaLogoPeriodNr,
+          kdvTreatment: resolvedKdvTreatment,
           journalBatchId,
           billingYearMonth: ym,
           businessDate: dueDate,
@@ -519,22 +577,20 @@ export class TimeshareHoaRepository {
           contractsCount: insertedCount,
           totalDebitTry: batchAmount,
           totalCreditTry: batchAmount,
-          lines: [
-            { glAccountCode: '120.03.001', entryDirection: 'D', debitTry: batchAmount, creditTry: '0.00' },
-            { glAccountCode: '600.08.001', entryDirection: 'C', debitTry: '0.00', creditTry: batchAmount },
-          ],
+          lines: journalLines,
         };
         await client.query(
           `INSERT INTO public.integration_transactional_outbox (
              tenant_id, seller_vkn_id, target_system, idempotency_key,
              payload_jsonb, delivery_status
            ) VALUES (
-             $1::uuid, NULL, 'LOGO_REST_GL', $2,
-             $3::jsonb, 'PENDING'
+             $1::uuid, $2::uuid, 'LOGO_REST_GL', $3,
+             $4::jsonb, 'PENDING'
            )
            ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET
+             seller_vkn_id = EXCLUDED.seller_vkn_id,
              payload_jsonb = EXCLUDED.payload_jsonb`,
-          [tenantId, `HOA_AIDAT_ACCRUAL:${tenantId}:${ym}`, JSON.stringify(accrualOutboxPayload)],
+          [tenantId, hoaVknId, `HOA_AIDAT_ACCRUAL:${tenantId}:${hoaVknId}:${ym}`, JSON.stringify(accrualOutboxPayload)],
         );
       }
 
@@ -875,19 +931,26 @@ export class TimeshareHoaRepository {
         });
       }
 
+      // Wave-15 Sprint 02 (O-P0-2): Require dedicated HOA legal_entity_vkn for Aidat payment GL & outbox
+      const hoaEntity = await resolveHoaEntityVknTx(client, tenantId);
+      const hoaVknId = hoaEntity.vknId;
+      const hoaLogoCompanyNr = String(hoaEntity.logoCompanyNr).padStart(3, '0');
+      const hoaLogoPeriodNr = String(hoaEntity.logoPeriodNr).padStart(2, '0');
+
       for (const line of glEntries) {
         await client.query(
           `INSERT INTO public.hoa_gl_journal_entry (
-             tenant_id, journal_batch_id, ts_contract_id, payment_id,
+             tenant_id, seller_vkn_id, journal_batch_id, ts_contract_id, payment_id,
              business_date, gl_account_code, entry_direction,
              debit_amount_try, credit_amount_try, description, reference_no
            ) VALUES (
-             $1::uuid, $2::uuid, $3::uuid, $4::uuid,
-             $5::date, $6, $7,
-             $8::numeric, $9::numeric, $10, $11
+             $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+             $6::date, $7, $8,
+             $9::numeric, $10::numeric, $11, $12
            )`,
           [
             tenantId,
+            hoaVknId,
             journalBatchId,
             input.tsContractId,
             paymentId,
@@ -904,6 +967,9 @@ export class TimeshareHoaRepository {
 
       const paymentOutboxPayload = {
         voucherType: 'HOA_AIDAT_PAYMENT_FIFO_GL',
+        sellerVknId: hoaVknId,
+        logoCompanyNr: hoaLogoCompanyNr,
+        logoPeriodNr: hoaLogoPeriodNr,
         journalBatchId,
         paymentId,
         tsContractId: input.tsContractId,
@@ -920,12 +986,13 @@ export class TimeshareHoaRepository {
            tenant_id, seller_vkn_id, target_system, idempotency_key,
            payload_jsonb, delivery_status
          ) VALUES (
-           $1::uuid, NULL, 'LOGO_REST_GL', $2,
-           $3::jsonb, 'PENDING'
+           $1::uuid, $2::uuid, 'LOGO_REST_GL', $3,
+           $4::jsonb, 'PENDING'
          )
          ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET
+           seller_vkn_id = EXCLUDED.seller_vkn_id,
            payload_jsonb = EXCLUDED.payload_jsonb`,
-        [tenantId, `HOA_AIDAT_PAYMENT:${tenantId}:${paymentId}`, JSON.stringify(paymentOutboxPayload)],
+        [tenantId, hoaVknId, `HOA_AIDAT_PAYMENT:${tenantId}:${hoaVknId}:${paymentId}`, JSON.stringify(paymentOutboxPayload)],
       );
 
       return {

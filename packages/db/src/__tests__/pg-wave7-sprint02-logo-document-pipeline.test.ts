@@ -111,7 +111,7 @@ async function seedTenantWithTwoReservations(driver: PostgresPoolSqlDriver): Pro
     await client.query(
       `INSERT INTO public.legal_entity_vkn
          (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
-       VALUES ($1::uuid, $2::uuid, $3, 'Wave7 Sprint02 Hospitality AS', 'Bolu VD', 'OPERATOR_RESORT', 1, 1)`,
+       VALUES ($1::uuid, $2::uuid, $3, 'Wave7 Sprint02 Hospitality AS', 'Bolu VD', 'HOTEL_OPERATOR', 1, 1)`,
       [vknId, tenantId, `72${String(crypto.randomInt(10_000_000, 99_999_999))}`],
     );
     await client.query(
@@ -198,14 +198,25 @@ async function seedTenantWithTwoReservations(driver: PostgresPoolSqlDriver): Pro
     await client.query(
       `INSERT INTO public.folio_window
          (folio_window_id, tenant_id, reservation_id, window_number, window_purpose, payer_profile_id, seller_vkn_id, window_status)
-       VALUES ($1::uuid, $3::uuid, $4::uuid, 1, 'GUEST_INCIDENTALS', $6::uuid, $8::uuid, 'OPEN'),
-              ($2::uuid, $3::uuid, $5::uuid, 1, 'GUEST_INCIDENTALS', $7::uuid, $8::uuid, 'OPEN')`,
+       VALUES ($1::uuid, $3::uuid, $4::uuid, 1, 'ACCOMMODATION', $6::uuid, $8::uuid, 'OPEN'),
+              ($2::uuid, $3::uuid, $5::uuid, 1, 'ACCOMMODATION', $7::uuid, $8::uuid, 'OPEN')`,
       [windowId1, windowId2, tenantId, reservationId1, reservationId2, profileId1, profileId2, vknId],
     );
     await client.query(
       `INSERT INTO public.logo_service_card_map (tenant_id, trx_code, logo_service_code, is_active)
        VALUES ($1::uuid, 'ROOM_CHARGE', 'SRV_ROOM_ACCOM', TRUE),
               ($1::uuid, 'ROOM_CHG', 'SRV_ROOM_ACCOM', TRUE)`,
+      [tenantId],
+    );
+    await client.query(
+      `INSERT INTO public.folio_revenue_gl_account (
+         tenant_id, mapping_scope, mapping_key, usali_schedule_code,
+         logo_gl_account_code, tax_category_hint, apply_accommodation_tax, is_active
+       ) VALUES
+         ($1::uuid, 'TRX_CODE', 'ROOM_CHARGE', 'ROOMS', '600.01.001', 'ROOM', TRUE, TRUE),
+         ($1::uuid, 'TRX_CODE', 'ROOM_CHG', 'ROOMS', '600.01.001', 'ROOM', TRUE, TRUE),
+         ($1::uuid, 'TRX_CODE', '*', 'FNB', '600.02.001', 'FNB', FALSE, TRUE)
+       ON CONFLICT (tenant_id, mapping_scope, mapping_key) DO NOTHING`,
       [tenantId],
     );
   });

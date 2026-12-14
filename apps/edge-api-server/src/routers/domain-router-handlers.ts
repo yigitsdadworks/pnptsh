@@ -66,6 +66,7 @@ import {
   isPgConnectivityError,
   checkSubjectFiscalRetentionTx,
   KvkkFiscalRetentionError,
+  resolveHotelOperatorVknIdTx,
   resolveStatutoryTaxRatesTx,
 } from '@panoptesh/db';
 import { queryLiveLegionellaTelemetry } from '../persistence/legionella-telemetry-query.js';
@@ -1389,11 +1390,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
             [pgTenantUuid, resolvedPgRes.reservation_id, resolvedPgUnit?.unit_id ?? null],
           );
         }
-        const vknRes = await client.query<{ vkn_id: string }>(
-          `SELECT vkn_id FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
-          [pgTenantUuid],
-        );
-        const sellerVknId = vknRes.rows[0]?.vkn_id ?? null;
+        const sellerVknId = await resolveHotelOperatorVknIdTx(client, pgTenantUuid);
         await client.query(
           `INSERT INTO public.integration_transactional_outbox (
              outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
@@ -1879,7 +1876,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         { glAccount: '120.01.001', sign: 0, amountTry: waterfall.step8GrossFolioTotal.format(), desc: 'Folio Guest Debit' },
         { glAccount: '600.01.001', sign: 1, amountTry: waterfall.step5NetAccommodationBase.format(), desc: 'Accommodation Revenue' },
         { glAccount: '391.01.010', sign: 1, amountTry: waterfall.step7Kdv.format(), desc: '10% KDV' },
-        { glAccount: '360.04.001', sign: 1, amountTry: waterfall.step6KonaklamaVergisi.format(), desc: 'Konaklama Vergisi' },
+        { glAccount: '360.02.001', sign: 1, amountTry: waterfall.step6KonaklamaVergisi.format(), desc: 'Konaklama Vergisi' },
       ];
 
       const domainResult = {
@@ -5005,18 +5002,15 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           [tenantUuid, poRow.po_id, matchStatus],
         );
 
-        const vknRes = await client.query<{ vkn_id: string }>(
-          `SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
-          [tenantUuid],
-        );
+        const operatorVknId = await resolveHotelOperatorVknIdTx(client, tenantUuid);
         const actorRes = await client.query<{ user_id: string }>(
           `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid LIMIT 1`,
           [tenantUuid],
         );
-        if (vknRes.rows[0]?.vkn_id && actorRes.rows[0]?.user_id) {
+        if (operatorVknId && actorRes.rows[0]?.user_id) {
           await recordAuditTrailEventTx(client, {
             tenantUuid,
-            vknUuid: vknRes.rows[0].vkn_id,
+            vknUuid: operatorVknId,
             actorUserUuid: actorRes.rows[0].user_id,
             departmentCode: 'WMS',
             screenCode: 'WMS-03',

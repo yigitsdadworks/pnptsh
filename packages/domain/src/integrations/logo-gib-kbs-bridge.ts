@@ -187,7 +187,7 @@ export function buildLogoRestPayloadAndDeduplicate(
       ADD_TAX_CODE: s.addTaxCode ?? '0059_KONAKLAMA',
       ADD_TAX_RATE: s.addTaxRatePercent ?? 1.0,
       ADD_TAX_AMOUNT: s.addTaxAmount ? s.addTaxAmount.amount.toFixed(2) : '0.00',
-      ADD_TAX_GL_CODE: s.addTaxGlCode ?? '360.04.001',
+      ADD_TAX_GL_CODE: s.addTaxGlCode ?? '360.02.001',
       DESCRIPTION: s.description,
     }));
 

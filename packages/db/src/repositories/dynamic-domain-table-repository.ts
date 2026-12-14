@@ -1942,7 +1942,7 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     writePermission: 'FIN_DOMAIN_WRITE',
     fields: [
       { column: 'window_number', label: 'Window # (1-8)', type: 'number', required: true, defaultValue: '2' },
-      { column: 'window_purpose', label: 'Window Purpose', type: 'select', required: true, defaultValue: 'GUEST_INCIDENTALS', options: ['GUEST_INCIDENTALS', 'AGENCY_ROOM_TAX', 'CORPORATE_MASTER', 'MEDICAL_FTR', 'TIMESHARE_AIDAT', 'PM_EVENT_MASTER'] },
+      { column: 'window_purpose', label: 'Window Purpose', type: 'select', required: true, defaultValue: 'ACCOMMODATION', options: ['ACCOMMODATION', 'INCIDENTALS', 'SPA_CLINIC', 'CORPORATE', 'AGENCY', 'HOA'] },
       { column: 'window_status', label: 'Status', type: 'select', defaultValue: 'OPEN', options: ['OPEN', 'SETTLED', 'LOCKED', 'VOID'] },
     ],
   },

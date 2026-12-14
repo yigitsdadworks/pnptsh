@@ -5321,7 +5321,7 @@ export function createGuestOwnerSuperAppServer(
             `INSERT INTO public.folio_window (
                folio_window_id, tenant_id, reservation_id, window_number, window_purpose,
                seller_vkn_id, payer_profile_id, window_status
-             ) VALUES ($1::uuid, $2::uuid, $3::uuid, 1, 'GUEST_PRIMARY', $4::uuid, $5::uuid, 'OPEN')
+             ) VALUES ($1::uuid, $2::uuid, $3::uuid, 1, 'ACCOMMODATION', $4::uuid, $5::uuid, 'OPEN')
              ON CONFLICT (reservation_id, window_number) DO UPDATE SET
                window_status = folio_window.window_status
              RETURNING folio_window_id::text`,

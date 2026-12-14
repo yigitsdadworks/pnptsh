@@ -113,8 +113,25 @@ describe('Wave-8 Sprint 01 — Statutory Tax Split (P0-01/P1-18/P1-05), Logo Inv
       await client.query(
         `INSERT INTO public.legal_entity_vkn
            (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
-         VALUES ($1::uuid, $2::uuid, $3, 'Wave8 Sprint01 Hospitality AS', 'Bolu VD', 'OPERATOR_RESORT', 1, 1)`,
+         VALUES ($1::uuid, $2::uuid, $3, 'Wave8 Sprint01 Hospitality AS', 'Bolu VD', 'HOTEL_OPERATOR', 1, 1)`,
         [vknId, tenantId, `81${String(crypto.randomInt(10_000_000, 99_999_999))}`],
+      );
+      await client.query(
+        `INSERT INTO public.folio_revenue_gl_account (
+           tenant_id, mapping_scope, mapping_key, usali_schedule_code,
+           logo_gl_account_code, tax_category_hint, apply_accommodation_tax, is_active
+         ) VALUES
+           ($1::uuid, 'TRX_CODE', 'ROOM_CHARGE', 'ROOMS', '600.01.001', 'ROOM', TRUE, TRUE),
+           ($1::uuid, 'TRX_CODE', 'ROOM_STD', 'ROOMS', '600.01.001', 'ROOM', TRUE, TRUE),
+           ($1::uuid, 'TRX_CODE', 'FNB_RESTAURANT', 'FNB', '600.02.001', 'FNB', FALSE, TRUE),
+           ($1::uuid, 'TRX_CODE', 'FNB_DINNER', 'FNB', '600.02.001', 'FNB', FALSE, TRUE),
+           ($1::uuid, 'TRX_CODE', 'MINIBAR', 'FNB', '600.02.001', 'MINIBAR', FALSE, TRUE),
+           ($1::uuid, 'TRX_CODE', 'MINIBAR_BAR', 'FNB', '600.02.001', 'MINIBAR', FALSE, TRUE),
+           ($1::uuid, 'TRX_CODE', 'MINIBAR_ALCOHOL', 'FNB', '600.02.001', 'MINIBAR', FALSE, TRUE),
+           ($1::uuid, 'TRX_CODE', 'SPA_THERMAL', 'SPA_WELLNESS', '600.03.001', 'SPA', FALSE, TRUE),
+           ($1::uuid, 'TRX_CODE', '*', 'FNB', '600.02.001', 'FNB', FALSE, TRUE)
+         ON CONFLICT (tenant_id, mapping_scope, mapping_key) DO NOTHING`,
+        [tenantId],
       );
       await client.query(
         `INSERT INTO public.campus_building_block (block_id, tenant_id, block_code, block_name, block_type)
@@ -228,9 +245,9 @@ describe('Wave-8 Sprint 01 — Statutory Tax Split (P0-01/P1-18/P1-05), Logo Inv
       await client.query(
         `INSERT INTO public.folio_window
            (folio_window_id, tenant_id, reservation_id, window_number, window_purpose, payer_profile_id, payer_cari_id, seller_vkn_id, window_status)
-         VALUES ($1::uuid, $4::uuid, $5::uuid, 1, 'GUEST_INCIDENTALS', $7::uuid, NULL, $8::uuid, 'OPEN'),
-                ($2::uuid, $4::uuid, $5::uuid, 2, 'CORPORATE_ROUTING', $7::uuid, NULL, $8::uuid, 'OPEN'),
-                ($3::uuid, $4::uuid, $6::uuid, 2, 'CITY_LEDGER', NULL, $9::uuid, $8::uuid, 'OPEN')`,
+         VALUES ($1::uuid, $4::uuid, $5::uuid, 1, 'ACCOMMODATION', $7::uuid, NULL, $8::uuid, 'OPEN'),
+                ($2::uuid, $4::uuid, $5::uuid, 2, 'CORPORATE', $7::uuid, NULL, $8::uuid, 'OPEN'),
+                ($3::uuid, $4::uuid, $6::uuid, 2, 'AGENCY', NULL, $9::uuid, $8::uuid, 'OPEN')`,
         [window1Id, window2Id, cityLedgerWindowId, tenantId, reservationId1, reservationId2, profileId, vknId, agencyCariId],
       );
       await client.query(

@@ -53,6 +53,7 @@ import {
   insertBalancedFolioDoubleEntryTx,
   resolveBusinessDateTx,
   resolveActiveFolioWindowByRoomOrReservation,
+  resolvePosOutletRevenueGlAccountTx,
   resolveTenderGlAccountTx,
   resolvePosBomRecipeIngredientsTx,
   depleteFefoBySkuAtomicTx,
@@ -5118,9 +5119,16 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 `INSERT INTO public.folio_window (
                    folio_window_id, tenant_id, reservation_id, window_number,
                    window_purpose, seller_vkn_id, window_status
-                 ) VALUES ($1::uuid, $2::uuid, NULL, 7, 'POS_DIRECT_OUTLET_CLEARING', $3::uuid, 'OPEN')
+                 ) VALUES ($1::uuid, $2::uuid, NULL, 7, 'INCIDENTALS', $3::uuid, 'OPEN')
                  ON CONFLICT (folio_window_id) DO NOTHING`,
                 [outletClearingWinUuid, tenantCtx.tenantUuid, pc.vknUuid],
+              );
+
+              // Wave-15 Sprint 02 (O-P2-12): Resolve POS outlet revenue GL account strictly from DB config
+              const resolvedOutletRevGl = await resolvePosOutletRevenueGlAccountTx(
+                client,
+                tenantCtx.tenantUuid,
+                pc.profitCenterUuid,
               );
 
               const directJournalBatchId = randomUUID();
@@ -5175,7 +5183,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   tenantCtx.actorStaffUserUuid,
                   cashierShiftSessionId,
                 ]);
-                // 2. Credit F&B Revenue (600.02.001) = Net
+                // 2. Credit DB-configured POS Outlet Revenue GL = Net
                 if (bNet.gt(0)) {
                   await client.query(directLegInsertSql, [
                     randomUUID(),
@@ -5185,8 +5193,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                     businessDate,
                     'C',
                     'FNB_POS_REV',
-                    'SCH-02-FNB',
-                    '600.02.001',
+                    resolvedOutletRevGl.usaliScheduleCode,
+                    resolvedOutletRevGl.glAccountCode,
                     bNet.toFixed(2),
                     b.kdvPercent.toFixed(2),
                     '0.00',
@@ -5247,7 +5255,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   `INSERT INTO public.folio_window (
                      folio_window_id, tenant_id, reservation_id, window_number,
                      window_purpose, seller_vkn_id, window_status
-                   ) VALUES ($1::uuid, $2::uuid, NULL, 8, 'POS_TIP_POOL_CLEARING', $3::uuid, 'OPEN')
+                   ) VALUES ($1::uuid, $2::uuid, NULL, 8, 'INCIDENTALS', $3::uuid, 'OPEN')
                    ON CONFLICT (folio_window_id) DO NOTHING`,
                   [outletTipWinUuid, tenantCtx.tenantUuid, tipSellerVknId],
                 );

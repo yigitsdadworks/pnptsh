@@ -9,6 +9,7 @@
 
 import crypto from 'node:crypto';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
+import { normalizeCanonicalWindowPurpose } from '../tenant-context-resolver.js';
 
 export interface FolioWindowRow {
   readonly folio_window_id: string;
@@ -108,7 +109,7 @@ export class CanonicalFolioLedgerRepository {
           tenantId,
           input.reservationId ?? null,
           input.windowNumber,
-          input.windowPurpose,
+          normalizeCanonicalWindowPurpose(input.windowPurpose, input.windowNumber),
           input.sellerVknId,
           input.payerProfileId ?? null,
           input.payerCariId ?? null,

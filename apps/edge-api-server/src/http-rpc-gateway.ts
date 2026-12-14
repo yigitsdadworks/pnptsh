@@ -170,6 +170,7 @@ import {
   RealtimeOutboxRepository,
   ActorHeaderJtiRepository,
   ExternalIntegrationHubRepository,
+  resolveHotelOperatorVknIdTx,
   buildTenantScopedSseTopic,
   type PostgresPoolSqlDriver,
   type PostgresErrorHttpMapping,
@@ -9015,8 +9016,6 @@ export class EdgeHttpRpcGateway {
                 ? rawInput.companyLockedUntilDate
                 : new Date(String(rawInput.companyLockedUntilDate))
               : undefined,
-            simulateLogoTimeout: rawInput.simulateLogoTimeout === true,
-            simulateLogoTimeoutCommittedOnServer: rawInput.simulateLogoTimeoutCommittedOnServer === true,
             simulatePeriodLocked: rawInput.simulatePeriodLocked === true,
           });
           break;
@@ -10428,11 +10427,7 @@ export class EdgeHttpRpcGateway {
                 [pgTenantUuid, resolvedPgUnit.unit_id],
               );
             }
-            const vknRes = await client.query<{ vkn_id: string }>(
-              `SELECT vkn_id FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
-              [pgTenantUuid],
-            );
-            const sellerVknId = vknRes.rows[0]?.vkn_id ?? null;
+            const sellerVknId = await resolveHotelOperatorVknIdTx(client, pgTenantUuid);
 
             await client.query(
               `INSERT INTO public.integration_transactional_outbox (

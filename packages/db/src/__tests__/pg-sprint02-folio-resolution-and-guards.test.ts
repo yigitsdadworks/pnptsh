@@ -50,7 +50,7 @@ describe('Sprint 02 — Live PostgreSQL 17.11 Canonical Folio Resolution & DB Gu
       await client.query(
         `INSERT INTO public.legal_entity_vkn
            (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
-         VALUES ($1::uuid, $2::uuid, $3, 'Sprint02 Resort AS', 'Bolu VD', 'OPERATOR_RESORT', 1, 1)`,
+         VALUES ($1::uuid, $2::uuid, $3, 'Sprint02 Resort AS', 'Bolu VD', 'HOTEL_OPERATOR', 1, 1)`,
         [vknId, tenantId, `77${String(Date.now()).slice(-8)}`],
       );
       await client.query(
@@ -143,7 +143,7 @@ describe('Sprint 02 — Live PostgreSQL 17.11 Canonical Folio Resolution & DB Gu
       await client.query(
         `INSERT INTO public.folio_window
            (folio_window_id, tenant_id, reservation_id, window_number, window_purpose, seller_vkn_id, payer_profile_id, window_status)
-         VALUES ($1::uuid, $2::uuid, $3::uuid, 3, 'GUEST_W3', $4::uuid, $5::uuid, 'CLOSED')`,
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 3, 'SPA_CLINIC', $4::uuid, $5::uuid, 'CLOSED')`,
         [closedWinId, tenantId, res101Id, vknId, profileId],
       );
     });
@@ -281,7 +281,7 @@ describe('Sprint 02 — Live PostgreSQL 17.11 Canonical Folio Resolution & DB Gu
       await tx.query(
         `INSERT INTO public.folio_window
            (folio_window_id, tenant_id, reservation_id, window_number, window_purpose, seller_vkn_id, payer_profile_id, window_status)
-         VALUES ($1::uuid, $2::uuid, $3::uuid, 1, 'GUEST_PRIMARY', $4::uuid, $5::uuid, 'OPEN')`,
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 1, 'ACCOMMODATION', $4::uuid, $5::uuid, 'OPEN')`,
         [res103WinId, tenantId, res103Id, vknId, profileId],
       );
     });

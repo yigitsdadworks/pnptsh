@@ -81,20 +81,12 @@ export async function seedSisterAppBaselineFixtureTx(
     `INSERT INTO public.legal_entity_vkn (
        vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr
      ) VALUES ($1::uuid, $2::uuid, $3, 'Narven Otelcilik A.S.', 'Bolu Vergi Dairesi', 'HOTEL_OPERATOR', 1, 1)
-     ON CONFLICT (tenant_id, vkn_tax_number) DO NOTHING`,
-    [u.vknUuid, u.tenantUuid, vknDigits],
-  );
-
-  await client.query(
-    `INSERT INTO public.legal_entity_vkn (
-       vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr
-     ) VALUES ($1::uuid, $2::uuid, $3, 'Narven Otelcilik A.S.', 'Bolu Vergi Dairesi', 'HOTEL_OPERATOR', 1, 1)
-     ON CONFLICT (vkn_id) DO NOTHING`,
+     ON CONFLICT DO NOTHING`,
     [u.vknUuid, u.tenantUuid, vknDigits],
   );
 
   const vknCheck = await client.query<{ vkn_id: string }>(
-    `SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
+    `SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid AND entity_role = 'HOTEL_OPERATOR' LIMIT 1`,
     [u.tenantUuid],
   );
   const resolvedVknUuid = vknCheck.rows[0]?.vkn_id ?? u.vknUuid;
@@ -243,7 +235,7 @@ export async function seedSisterAppBaselineFixtureTx(
   await client.query(
     `INSERT INTO public.folio_window (
        folio_window_id, tenant_id, window_number, window_purpose, seller_vkn_id, payer_profile_id, window_status
-     ) VALUES ($1::uuid, $2::uuid, 1, 'W1_ACCOMMODATION', $3::uuid, $4::uuid, 'OPEN')
+     ) VALUES ($1::uuid, $2::uuid, 1, 'ACCOMMODATION', $3::uuid, $4::uuid, 'OPEN')
      ON CONFLICT (folio_window_id) DO NOTHING`,
     [u.folioWindowUuid, u.tenantUuid, resolvedVknUuid, u.profileUuid],
   );
@@ -358,6 +350,25 @@ export async function seedSisterAppBaselineFixtureTx(
        ($1::uuid, 'BANK', 'BANK_TRANSFER', '102.01.001', TRUE)
      ON CONFLICT (tenant_id, tender_code) DO NOTHING`,
     [u.tenantUuid],
+  );
+
+  // Test-only Tekduzen revenue & POS outlet -> GL mappings (Wave-15 Sprint 02 O-P2-12)
+  await client.query(
+    `INSERT INTO public.folio_revenue_gl_account (
+       tenant_id, mapping_scope, mapping_key, usali_schedule_code,
+       logo_gl_account_code, tax_category_hint, apply_accommodation_tax, is_active
+     ) VALUES
+       ($1::uuid, 'TRX_CODE', 'ROOM_CHARGE', 'ROOMS', '600.01.001', 'ROOM', TRUE, TRUE),
+       ($1::uuid, 'TRX_CODE', 'ACCOMMODATION', 'ROOMS', '600.01.001', 'ROOM', TRUE, TRUE),
+       ($1::uuid, 'TRX_CODE', 'FNB_RESTAURANT', 'FNB', '600.02.001', 'FNB', FALSE, TRUE),
+       ($1::uuid, 'TRX_CODE', 'FNB_POS_REV', 'SCH-02-FNB', '600.02.001', 'FNB', FALSE, TRUE),
+       ($1::uuid, 'TRX_CODE', 'MINIBAR', 'FNB', '600.02.002', 'MINIBAR', FALSE, TRUE),
+       ($1::uuid, 'TRX_CODE', 'SPA_THERMAL', 'SPA_WELLNESS', '600.03.001', 'SPA', FALSE, TRUE),
+       ($1::uuid, 'TRX_CODE', '*', 'FNB', '600.02.001', 'FNB', FALSE, TRUE),
+       ($1::uuid, 'POS_OUTLET', $2, 'SCH-02-FNB', '600.02.001', 'FNB', FALSE, TRUE),
+       ($1::uuid, 'POS_OUTLET', '*', 'SCH-02-FNB', '600.02.001', 'FNB', FALSE, TRUE)
+     ON CONFLICT (tenant_id, mapping_scope, mapping_key) DO NOTHING`,
+    [u.tenantUuid, resolvedPcUuid],
   );
 
   return {

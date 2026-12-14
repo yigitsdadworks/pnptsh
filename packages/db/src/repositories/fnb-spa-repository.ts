@@ -18,6 +18,7 @@ import {
   resolveOutputKdvGlAccount,
   resolveStatutoryTaxRatesTx,
 } from './statutory-tax-rates.js';
+import { resolveHotelOperatorVknIdTx } from '../tenant-context-resolver.js';
 
 export interface PosCheckHeaderRow {
   readonly pos_check_id: string;
@@ -928,7 +929,7 @@ export class CanonicalFnbSpaRepository {
 
       if (input.postToFolio !== false && resolvedReservationId && chargeGrossMoney.toKurus() > 0n) {
         const ctx13l = input.healthTourism13lContext ?? null;
-        const targetWindowNumber =
+        let targetWindowNumber =
           input.folioWindowNumber ??
           ctx13l?.folioWindowNumber ??
           (ctx13l ? 3 : 1);
@@ -966,24 +967,29 @@ export class CanonicalFnbSpaRepository {
           sellerVknId = cabin.seller_vkn_id;
         }
         if (!sellerVknId) {
-          const vknRes = await client.query<{ vkn_id: string }>(
-            `SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid LIMIT 1`,
-            [tenantId],
-          );
-          sellerVknId = vknRes.rows[0]?.vkn_id ?? null;
+          try {
+            sellerVknId = await resolveHotelOperatorVknIdTx(client, tenantId);
+          } catch {
+            sellerVknId = null;
+          }
         }
         if (!sellerVknId) {
           throw createSpaDomainError(
             'SELLER_VKN_NOT_CONFIGURED',
-            `No legal_entity_vkn configured for tenant ${tenantId}`,
+            `No HOTEL_OPERATOR legal_entity_vkn configured for tenant ${tenantId}`,
             422,
           );
         }
 
-        // Ensure real public.folio_window exists for (reservation_id, targetWindowNumber)
+        // Wave-15 Sprint 02 (N-P0-5): Enforce strict Window VKN Isolation.
+        // Never overwrite Spa/Clinic sellerVknId onto a mismatched existing window (e.g. Window 1).
         let folioWindowId: string;
-        const winRes = await client.query<{ folio_window_id: string; seller_vkn_id: string }>(
-          `SELECT folio_window_id::text, seller_vkn_id::text
+        const winRes = await client.query<{
+          folio_window_id: string;
+          seller_vkn_id: string;
+          window_status: string;
+        }>(
+          `SELECT folio_window_id::text, seller_vkn_id::text, window_status
              FROM public.folio_window
             WHERE tenant_id = $1::uuid
               AND reservation_id = $2::uuid
@@ -991,17 +997,21 @@ export class CanonicalFnbSpaRepository {
             LIMIT 1`,
           [tenantId, resolvedReservationId, targetWindowNumber],
         );
-        if (winRes.rows[0]) {
-          folioWindowId = winRes.rows[0].folio_window_id;
-          sellerVknId = winRes.rows[0].seller_vkn_id;
-        } else {
+        const existingTargetWin = winRes.rows[0];
+        if (
+          existingTargetWin &&
+          existingTargetWin.seller_vkn_id === sellerVknId &&
+          existingTargetWin.window_status === 'OPEN'
+        ) {
+          folioWindowId = existingTargetWin.folio_window_id;
+        } else if (!existingTargetWin) {
           folioWindowId = crypto.randomUUID();
           const windowPurpose =
             targetWindowNumber === 3
-              ? 'MEDICAL_CLINIC_13L'
+              ? 'SPA_CLINIC'
               : targetWindowNumber === 2
-                ? 'SPA_AND_EXTRAS'
-                : 'GUEST_MAIN';
+                ? 'INCIDENTALS'
+                : 'ACCOMMODATION';
           await client.query(
             `INSERT INTO public.folio_window (
                folio_window_id, tenant_id, reservation_id, window_number,
@@ -1020,6 +1030,64 @@ export class CanonicalFnbSpaRepository {
               reservation.primary_profile_id,
             ],
           );
+        } else {
+          // Existing target window has a different seller_vkn_id (or is not OPEN):
+          // auto-route to an existing OPEN window matching sellerVknId, or allocate next free window 2..8.
+          const allWinsRes = await client.query<{
+            folio_window_id: string;
+            window_number: number;
+            seller_vkn_id: string;
+            window_status: string;
+          }>(
+            `SELECT folio_window_id::text, window_number, seller_vkn_id::text, window_status
+               FROM public.folio_window
+              WHERE tenant_id = $1::uuid
+                AND reservation_id = $2::uuid
+              ORDER BY window_number ASC`,
+            [tenantId, resolvedReservationId],
+          );
+          const matchingOpenWin = allWinsRes.rows.find(
+            (w) => w.seller_vkn_id === sellerVknId && w.window_status === 'OPEN',
+          );
+          if (matchingOpenWin) {
+            folioWindowId = matchingOpenWin.folio_window_id;
+            targetWindowNumber = matchingOpenWin.window_number;
+          } else {
+            const usedNumbers = new Set(allWinsRes.rows.map((w) => Number(w.window_number)));
+            let freeWinNo: number | null = null;
+            for (let wn = 2; wn <= 8; wn++) {
+              if (!usedNumbers.has(wn)) {
+                freeWinNo = wn;
+                break;
+              }
+            }
+            if (freeWinNo === null) {
+              throw createSpaDomainError(
+                'CROSS_VKN_WINDOW_MISMATCH',
+                `Window W${targetWindowNumber} belongs to seller VKN ${existingTargetWin.seller_vkn_id}, which mismatches Spa/Clinic seller VKN ${sellerVknId}, and no free window (2..8) is available on reservation ${resolvedReservationId}.`,
+                422,
+              );
+            }
+            folioWindowId = crypto.randomUUID();
+            targetWindowNumber = freeWinNo;
+            await client.query(
+              `INSERT INTO public.folio_window (
+                 folio_window_id, tenant_id, reservation_id, window_number,
+                 window_purpose, seller_vkn_id, payer_profile_id, window_status
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4,
+                 'SPA_CLINIC', $5::uuid, $6::uuid, 'OPEN'
+               )`,
+              [
+                folioWindowId,
+                tenantId,
+                resolvedReservationId,
+                freeWinNo,
+                sellerVknId,
+                reservation.primary_profile_id,
+              ],
+            );
+          }
         }
 
         // Verify live PG Window 3 unbundling (Point 7: zero hotel/F&B items in Window 3)
