@@ -1668,7 +1668,7 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
         : 0;
   const kbsStatusStr = String(kbsStatus ?? '');
   const kbsGateBadgeStatus =
-    kbsStatusStr === 'DISPATCHED_JANDARMA' || kbsStatusStr === 'DISPATCHED_EGM' || kbsStatusStr === 'ACK_ACCEPTED'
+    kbsStatusStr === 'ACK_CONFIRMED' || kbsStatusStr === 'ACK_ACCEPTED'
       ? 'DISPATCHED'
       : kbsElapsedSeconds > 0
         ? 'ARMED'

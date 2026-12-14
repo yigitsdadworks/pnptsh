@@ -1346,6 +1346,18 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         );
       });
 
+      // P0-4: Trigger inline KBS statutory outbox dispatch immediately when KBS credentials are configured
+      const kbsInlineDispatch = await new ExternalIntegrationHubRepository(
+        getSharedPostgresPoolDriver(),
+      ).dispatchCriticalStatutoryOutboxIfConfigured(pgTenantUuid, {
+        targetSystems: [kbsTargetSystem],
+        limit: 5,
+      });
+      const kbsDerivedStatus =
+        kbsInlineDispatch && kbsInlineDispatch.ackedCount > 0
+          ? 'ACK_ACCEPTED'
+          : 'PENDING_KBS_DISPATCH';
+
       const dualKbsEventId = `EV-DUAL-KBS-${reservationId}`;
       if (!syncState.liveOutboxItems.some((item) => item['id'] === dualKbsEventId)) {
         syncState.liveOutboxItems.push({
@@ -1362,7 +1374,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           ...(nationalityCode === 'TUR'
             ? { tckn: resolvedDocNumber }
             : { passportNumber: resolvedDocNumber, nationalityCode }),
-          status: 'PENDING',
+          status: kbsDerivedStatus === 'ACK_ACCEPTED' ? 'ACK_ACCEPTED' : 'PENDING',
           reservationId,
           roomNumber,
           date: new Date().toISOString(),
@@ -1378,9 +1390,10 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         lastName,
         occupancyStatus: 'OCCUPIED',
         keycardPayload,
+        kbsStatus: kbsDerivedStatus,
         kbsSubmission: {
           jurisdiction: kbsResult.jurisdiction,
-          outboxStatus: kbsResult.outboxStatus,
+          outboxStatus: kbsDerivedStatus,
           xmlPayload: kbsResult.xmlPayload,
         },
       };

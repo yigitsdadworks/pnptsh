@@ -575,10 +575,10 @@ const minCountGates = [
   },
   {
     id: 'R9.OLTP7',
-    desc: 'All 12 Canonical*Repository instances invoked with real write/mutation methods in apps/edge-api-server/src (>= 12)',
+    desc: 'All 11 non-nightAudit Canonical*Repository instances invoked with real write/mutation methods in apps/edge-api-server/src (nightAudit writes solely via CoreFolioAndNightAuditRepository, >= 11)',
     pattern: String.raw`this\.canonicalRepos\.[a-zA-Z0-9]+\.(update|assign|ensure|record|open|upsert|log|enqueue)[A-Za-z0-9]*\(`,
     roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src')],
-    min: 12,
+    min: 11,
   },
   {
     id: 'R10.AUTH1',
@@ -1782,7 +1782,16 @@ if (!skipDb) {
 
         // BC.17 (N18): Closed business date blocks INSERT (FOLIO_BUSINESS_DATE_CLOSED); UPDATE blocked (FOLIO_LEDGER_APPEND_ONLY)
         const bc17 = await runIsolatedCheck(tx, 'bc17', async () => {
-          const closedDate = '2026-12-10';
+          const bdRes = await tx.query(
+            `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
+               FROM public.resort_tenant_campus
+              WHERE tenant_id = $1::uuid`,
+            [baseA.tenantUuid],
+          );
+          const closedDate = String(bdRes.rows[0]?.bd ?? '');
+          if (!closedDate) {
+            throw new Error('BC17_MISSING_CAMPUS_BUSINESS_DATE');
+          }
           await tx.query(
             `INSERT INTO public.night_audit_run_log (
                tenant_id, business_date_closed, cutoff_partition_ts,

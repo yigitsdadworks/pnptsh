@@ -503,7 +503,7 @@ export class HardwareAndCutoverClusterController {
         unitId: input.primaryDoorAddr,
         guestName: resolvedGuestName,
         checkInAt: new Date().toISOString(),
-        kbsStatus: 'DISPATCHED_EGM',
+        kbsStatus: 'PENDING_KBS_DISPATCH',
         folioId: folioWindowId,
         wristbandUid: input.cardUid,
         keycardState: doorActivationState,

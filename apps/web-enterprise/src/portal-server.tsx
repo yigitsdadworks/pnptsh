@@ -4883,7 +4883,7 @@ export function createPanopteshPortalServer(
           unitId: unitNumber,
           guestName,
           checkInAt: occurredAtIso,
-          kbsStatus: 'DISPATCHED_JANDARMA',
+          kbsStatus: 'PENDING_KBS_DISPATCH',
           folioId: `FOLIO-${reservationId}`,
           wristbandUid: bleKeyTokenId,
           keycardState: 'ACTIVE',

@@ -386,7 +386,7 @@ function ensureHydratedResortDbView(tenantId: string): HydratedResortDbView {
         unitId: String(s['unitId'] ?? s['assignedUnitId'] ?? '101'),
         guestName: String(s['guestName'] ?? s['guestFullName'] ?? 'Guest'),
         checkInAt: String(s['checkInAt'] ?? new Date().toISOString()),
-        kbsStatus: ((s['kbsStatus'] ?? 'DISPATCHED_EGM') as any),
+        kbsStatus: ((s['kbsStatus'] ?? 'PENDING_KBS_DISPATCH') as any),
         folioId: String(s['folioId'] ?? `FOLIO-${stayId}`),
         wristbandUid: String(s['wristbandUid'] ?? `WB-${stayId}`),
         keycardState: ((s['keycardState'] ?? 'ACTIVE') as any),
@@ -1547,9 +1547,7 @@ export class EdgeHttpRpcGateway {
     this.autoWriteThroughPostgres =
       options?.autoWriteThroughPostgres !== undefined
         ? Boolean(options.autoWriteThroughPostgres)
-        : process.env['PANOPTESH_AUTO_PG_WRITE_THROUGH'] !== undefined
-          ? process.env['PANOPTESH_AUTO_PG_WRITE_THROUGH'] === 'true'
-          : true;
+        : process.env['PANOPTESH_AUTO_PG_WRITE_THROUGH'] === 'true';
 
     if (options?.wanHeartbeatLatencyMs !== undefined) {
       this.wanHeartbeatLatencyMs = options.wanHeartbeatLatencyMs;
@@ -2832,35 +2830,6 @@ export class EdgeHttpRpcGateway {
         return { repositoryInvoked: 'folioLedger', procedurePath };
       }
 
-      case 'nightAudit.executeNightAuditRollover':
-      case 'nightAudit.executeRollover': {
-        const existingRuns = await this.canonicalRepos.nightAudit.listNightAuditRuns(tenantUuid, 5);
-        const alreadyRecorded = existingRuns.some(
-          (r) => String(r.business_date_closed ?? '').slice(0, 10) === businessDate,
-        );
-        if (!alreadyRecorded) {
-          const balRes = await getSharedPostgresPoolDriver().withTenantTransaction(tenantUuid, async (client) =>
-            client.query<{ guest_bal: string; city_bal: string; deposit_bal: string }>(
-              `SELECT
-                 COALESCE(SUM(CASE WHEN logo_gl_account_code LIKE '120.01.%' THEN COALESCE(debit_amount_try, 0) - COALESCE(credit_amount_try, 0) ELSE 0 END), 0)::numeric(18,2)::text AS guest_bal,
-                 COALESCE(SUM(CASE WHEN logo_gl_account_code LIKE '120.02.%' THEN COALESCE(debit_amount_try, 0) - COALESCE(credit_amount_try, 0) ELSE 0 END), 0)::numeric(18,2)::text AS city_bal,
-                 COALESCE(SUM(CASE WHEN logo_gl_account_code LIKE '340.%' THEN COALESCE(credit_amount_try, 0) - COALESCE(debit_amount_try, 0) ELSE 0 END), 0)::numeric(18,2)::text AS deposit_bal
-               FROM public.folio_ledger_entry
-               WHERE tenant_id = $1::uuid`,
-              [tenantUuid],
-            ),
-          );
-          await this.canonicalRepos.nightAudit.recordNightAuditRollover(tenantUuid, {
-            businessDateClosed: businessDate,
-            guestLedgerBalance: balRes.rows[0]?.guest_bal ?? '0.00',
-            cityLedgerBalance: balRes.rows[0]?.city_bal ?? '0.00',
-            depositLedgerBalance: balRes.rows[0]?.deposit_bal ?? '0.00',
-            logoMahsupPushed: false,
-          });
-        }
-        return { repositoryInvoked: 'nightAudit', procedurePath };
-      }
-
       case 'posTouchTerminal.closeAdisyonCheckToFolio':
       case 'kitchenCourseKds.advanceCourseFiring':
       case 'fnbPosKds.openPosCheck': {
@@ -3253,7 +3222,7 @@ export class EdgeHttpRpcGateway {
         unitId: String(s['unitId'] ?? s['assignedUnitId'] ?? s['roomNumber'] ?? '101'),
         guestName: String(s['guestName'] ?? s['guestFullName'] ?? 'Guest'),
         checkInAt: String(s['checkInAt'] ?? s['checkedInAt'] ?? envelope.savedAtIso),
-        kbsStatus: ((s['kbsStatus'] ?? 'DISPATCHED_EGM') as any),
+        kbsStatus: ((s['kbsStatus'] ?? 'PENDING_KBS_DISPATCH') as any),
         folioId: String(s['folioId'] ?? `FOLIO-${stayId}`),
         wristbandUid: String(s['wristbandUid'] ?? `WB-${stayId}`),
         keycardState: ((s['keycardState'] ?? 'ACTIVE') as any),
@@ -5744,11 +5713,6 @@ export class EdgeHttpRpcGateway {
               }
             }
           }
-          await this.flushTenantWriteThroughSafelyAsync(
-            effectiveTenantId,
-            'TENANT_DEFAULT_VKN',
-            'pmsTapeChart.moveReservation',
-          );
         }
 
         return {
@@ -6347,13 +6311,6 @@ export class EdgeHttpRpcGateway {
           tapResult,
         };
         this.publishTenantSseEvent(effectiveTenantId, 'god-view-telemetry', 'HIL_KALE_ENCODE_AND_TAP', ssePayload);
-        if (this.autoWriteThroughPostgres) {
-          await this.flushTenantWriteThroughSafelyAsync(
-            effectiveTenantId,
-            'TENANT_DEFAULT_VKN',
-            'hardware.kaleEncodeAndTap',
-          );
-        }
 
         return {
           status: 200,
@@ -6436,13 +6393,6 @@ export class EdgeHttpRpcGateway {
         );
 
         this.publishTenantSseEvent(effectiveTenantId, 'god-view-telemetry', 'HIL_GMP3_CHECK_SETTLED', settlement);
-        if (this.autoWriteThroughPostgres) {
-          await this.flushTenantWriteThroughSafelyAsync(
-            effectiveTenantId,
-            'TENANT_DEFAULT_VKN',
-            'hardware.gmp3SettleCheck',
-          );
-        }
 
         return {
           status: 200,
@@ -6585,13 +6535,6 @@ export class EdgeHttpRpcGateway {
           decision: pipelineResult.runbookResult.decision,
           overallStatus: pipelineResult.runbookResult.overallStatus,
         });
-        if (this.autoWriteThroughPostgres) {
-          this.scheduleAsyncTenantWriteThrough(
-            effectiveTenantId,
-            'TENANT_DEFAULT_VKN',
-            'cutover.runElektraPipeline',
-          );
-        }
 
         return {
           status: 200,
@@ -6834,68 +6777,124 @@ export class EdgeHttpRpcGateway {
 
       case 'dispatch-pending':
       case 'dispatch-all': {
-        const requiredWanEnvVars = [
+        // P0-4: Gate each WAN connector strictly on its OWN credentials so missing
+        // IYS / U-ETDS / OTA / KamuSM env vars NEVER block KBS or Logo dispatch with 503.
+        const kbsEnvVars = [
           'PANOPTESH_KBS_WAN_ENDPOINT',
           'PANOPTESH_KBS_4G_ENDPOINT',
           'PANOPTESH_KBS_OPERATOR_TCKN',
           'PANOPTESH_KBS_OPERATOR_PASSWORD',
-          'PANOPTESH_GIB_INTEGRATOR_URL',
-          'PANOPTESH_GIB_BEARER_TOKEN',
+        ] as const;
+        const logoEnvVars = [
           'PANOPTESH_LOGO_REST_BASE_URL',
           'PANOPTESH_LOGO_USERNAME',
           'PANOPTESH_LOGO_PASSWORD',
+        ] as const;
+        const otaEnvVars = [
           'PANOPTESH_OTA_SANTSG_URL',
           'PANOPTESH_OTA_SANTSG_TOKEN',
-          'PANOPTESH_UETDS_SOAP_URL',
+        ] as const;
+        const uetdsEnvVars = ['PANOPTESH_UETDS_SOAP_URL'] as const;
+        const iysEnvVars = [
           'PANOPTESH_IYS_BASE_URL',
           'PANOPTESH_IYS_BEARER_TOKEN',
-          'PANOPTESH_KAMUSM_TSA_URL',
+        ] as const;
+        const kamuSmEnvVars = ['PANOPTESH_KAMUSM_TSA_URL'] as const;
+        const gibEnvVars = [
+          'PANOPTESH_GIB_INTEGRATOR_URL',
+          'PANOPTESH_GIB_BEARER_TOKEN',
         ] as const;
 
-        const missingEnvVars = requiredWanEnvVars.filter((k) => !process.env[k]?.trim());
-        if (missingEnvVars.length > 0) {
+        const missingKbs = kbsEnvVars.filter((k) => !process.env[k]?.trim());
+        const missingLogo = logoEnvVars.filter((k) => !process.env[k]?.trim());
+        const missingOta = otaEnvVars.filter((k) => !process.env[k]?.trim());
+        const missingUetds = uetdsEnvVars.filter((k) => !process.env[k]?.trim());
+        const missingIys = iysEnvVars.filter((k) => !process.env[k]?.trim());
+        const missingKamuSm = kamuSmEnvVars.filter((k) => !process.env[k]?.trim());
+        const missingGib = gibEnvVars.filter((k) => !process.env[k]?.trim());
+
+        const kbsConfigured = missingKbs.length === 0;
+        const logoConfigured = missingLogo.length === 0;
+        const otaConfigured = missingOta.length === 0;
+        const uetdsConfigured = missingUetds.length === 0;
+        const iysConfigured = missingIys.length === 0;
+        const kamuSmConfigured = missingKamuSm.length === 0;
+        const gibConfigured = missingGib.length === 0;
+
+        const anyConnectorConfigured =
+          kbsConfigured ||
+          logoConfigured ||
+          otaConfigured ||
+          uetdsConfigured ||
+          iysConfigured ||
+          kamuSmConfigured ||
+          gibConfigured;
+
+        if (!anyConnectorConfigured) {
+          const missingEnvVars = [
+            ...missingKbs,
+            ...missingGib,
+            ...missingLogo,
+            ...missingOta,
+            ...missingUetds,
+            ...missingIys,
+            ...missingKamuSm,
+          ];
           return {
             status: 503,
             headers: { 'content-type': 'application/json' },
             body: {
               ok: false,
               error: 'CONNECTOR_ENDPOINT_NOT_CONFIGURED',
-              message: `Outbox dispatch requires configured WAN connector endpoints and credentials: ${missingEnvVars.join(', ')}`,
+              message: `Outbox dispatch requires at least one configured WAN connector endpoint: ${missingEnvVars.join(', ')}`,
               missingEnvVars,
             },
           };
         }
 
         const nowIso = new Date().toISOString();
-        const kbsTransmitter = new HttpKbsSoapTransmitter({
-          primaryEndpointUrl: process.env['PANOPTESH_KBS_WAN_ENDPOINT']!.trim(),
-          cellular4gEndpointUrl: process.env['PANOPTESH_KBS_4G_ENDPOINT']!.trim(),
-          facilityCode: process.env['PANOPTESH_KBS_FACILITY_CODE']?.trim() || '',
-          operatorTckn: process.env['PANOPTESH_KBS_OPERATOR_TCKN']!.trim(),
-          operatorPassword: process.env['PANOPTESH_KBS_OPERATOR_PASSWORD']!.trim(),
-          fetchImpl: globalThis.fetch,
-        });
-        const logoClient = new HttpLogoRestApiClient({
-          baseUrl: process.env['PANOPTESH_LOGO_REST_BASE_URL']!.trim(),
-          username: process.env['PANOPTESH_LOGO_USERNAME']!.trim(),
-          password: process.env['PANOPTESH_LOGO_PASSWORD']!.trim(),
-          firmNr: process.env['PANOPTESH_LOGO_FIRM_NR']?.trim() || '001',
-          fetchImpl: globalThis.fetch,
-        });
-        const otaClient = new HttpSanTsgTourVisioAndOtaClient();
-        const otaBaseUrl = process.env['PANOPTESH_OTA_SANTSG_URL']!.trim();
-        const otaToken = process.env['PANOPTESH_OTA_SANTSG_TOKEN']!.trim();
-        const uetdsAndIysClient = new HttpUetdsAndIysClient({
-          uetdsSoapEndpointUrl: process.env['PANOPTESH_UETDS_SOAP_URL']!.trim(),
-          iysBaseUrl: process.env['PANOPTESH_IYS_BASE_URL']!.trim(),
-          bearerToken: process.env['PANOPTESH_IYS_BEARER_TOKEN']!.trim(),
-          fetchImpl: globalThis.fetch,
-        });
-        const kamuSmTsaClient = new KamuSmTsaClient({
-          tsaEndpointUrl: process.env['PANOPTESH_KAMUSM_TSA_URL']!.trim(),
-          trustedTsaRootCertPem: process.env['PANOPTESH_KAMUSM_TSA_ROOT_CERT_PEM'],
-          fetchImpl: globalThis.fetch,
-        });
+        const kbsTransmitter = kbsConfigured
+          ? new HttpKbsSoapTransmitter({
+              primaryEndpointUrl: process.env['PANOPTESH_KBS_WAN_ENDPOINT']!.trim(),
+              cellular4gEndpointUrl: process.env['PANOPTESH_KBS_4G_ENDPOINT']!.trim(),
+              facilityCode: process.env['PANOPTESH_KBS_FACILITY_CODE']?.trim() || '',
+              operatorTckn: process.env['PANOPTESH_KBS_OPERATOR_TCKN']!.trim(),
+              operatorPassword: process.env['PANOPTESH_KBS_OPERATOR_PASSWORD']!.trim(),
+              fetchImpl: globalThis.fetch,
+            })
+          : null;
+        const logoClient = logoConfigured
+          ? new HttpLogoRestApiClient({
+              baseUrl: process.env['PANOPTESH_LOGO_REST_BASE_URL']!.trim(),
+              username: process.env['PANOPTESH_LOGO_USERNAME']!.trim(),
+              password: process.env['PANOPTESH_LOGO_PASSWORD']!.trim(),
+              firmNr: process.env['PANOPTESH_LOGO_FIRM_NR']?.trim() || '001',
+              fetchImpl: globalThis.fetch,
+            })
+          : null;
+        const otaClient = otaConfigured ? new HttpSanTsgTourVisioAndOtaClient() : null;
+        const otaBaseUrl = otaConfigured ? process.env['PANOPTESH_OTA_SANTSG_URL']!.trim() : '';
+        const otaToken = otaConfigured ? process.env['PANOPTESH_OTA_SANTSG_TOKEN']!.trim() : '';
+        const uetdsClient = uetdsConfigured
+          ? new HttpUetdsAndIysClient({
+              uetdsSoapEndpointUrl: process.env['PANOPTESH_UETDS_SOAP_URL']!.trim(),
+              fetchImpl: globalThis.fetch,
+            })
+          : null;
+        const iysClient = iysConfigured
+          ? new HttpUetdsAndIysClient({
+              iysBaseUrl: process.env['PANOPTESH_IYS_BASE_URL']!.trim(),
+              bearerToken: process.env['PANOPTESH_IYS_BEARER_TOKEN']!.trim(),
+              fetchImpl: globalThis.fetch,
+            })
+          : null;
+        const kamuSmTsaClient = kamuSmConfigured
+          ? new KamuSmTsaClient({
+              tsaEndpointUrl: process.env['PANOPTESH_KAMUSM_TSA_URL']!.trim(),
+              trustedTsaRootCertPem: process.env['PANOPTESH_KAMUSM_TSA_ROOT_CERT_PEM'],
+              fetchImpl: globalThis.fetch,
+            })
+          : null;
 
         const results: Array<Record<string, unknown>> = [];
         const overallXadesValid = true;
@@ -6933,6 +6932,11 @@ export class EdgeHttpRpcGateway {
                 rawChannel.includes('KBS') ||
                 rawType.includes('KBS')
               ) {
+                if (!kbsTransmitter) {
+                  throw new Error(
+                    `CONNECTOR_ENDPOINT_NOT_CONFIGURED: KBS dispatch requires ${missingKbs.join(', ')}`,
+                  );
+                }
                 const validatedKbs = parseAndValidateKbsOutboxPayload(
                   item,
                   rawChannel || env.topic,
@@ -6989,6 +6993,11 @@ export class EdgeHttpRpcGateway {
                 rawType === 'LOGO_SALES_INVOICE' ||
                 rawType === 'SALES_INVOICE'
               ) {
+                if (!logoClient) {
+                  throw new Error(
+                    `CONNECTOR_ENDPOINT_NOT_CONFIGURED: LOGO_SALES_INVOICE dispatch requires ${missingLogo.join(', ')}`,
+                  );
+                }
                 const rawLogoInput =
                   item['logoSalesInvoice'] && typeof item['logoSalesInvoice'] === 'object'
                     ? (item['logoSalesInvoice'] as LogoSalesInvoiceInput)
@@ -7019,6 +7028,11 @@ export class EdgeHttpRpcGateway {
                 rawChannel === 'LOGO_EADISYON' ||
                 rawType === 'LOGO_EADISYON'
               ) {
+                if (!logoClient) {
+                  throw new Error(
+                    `CONNECTOR_ENDPOINT_NOT_CONFIGURED: LOGO_EADISYON dispatch requires ${missingLogo.join(', ')}`,
+                  );
+                }
                 const eAdisyonPath = process.env['PANOPTESH_LOGO_EADISYON_PATH']?.trim() || '';
                 if (!eAdisyonPath) {
                   throw new Error(
@@ -7051,6 +7065,11 @@ export class EdgeHttpRpcGateway {
                 rawType === 'LOGO_GIDER_PUSULASI' ||
                 rawType === 'GIDER_PUSULASI'
               ) {
+                if (!logoClient) {
+                  throw new Error(
+                    `CONNECTOR_ENDPOINT_NOT_CONFIGURED: LOGO_GIDER_PUSULASI dispatch requires ${missingLogo.join(', ')}`,
+                  );
+                }
                 const gpPath = process.env['PANOPTESH_LOGO_GIDER_PUSULASI_PATH']?.trim() || '';
                 if (!gpPath) {
                   throw new Error(
@@ -7082,6 +7101,11 @@ export class EdgeHttpRpcGateway {
                 rawType === 'GL_VOUCHER' ||
                 rawType === 'LOGO_ERP_GL_MAHSUP'
               ) {
+                if (!logoClient) {
+                  throw new Error(
+                    `CONNECTOR_ENDPOINT_NOT_CONFIGURED: LOGO_ERP_GL_MAHSUP dispatch requires ${missingLogo.join(', ')}`,
+                  );
+                }
                 const dynamicAmountStr =
                   typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
                     ? item['amountTry'].trim()
@@ -7141,6 +7165,11 @@ export class EdgeHttpRpcGateway {
                 rawChannel.includes('SANTSG') ||
                 rawType.includes('SANTSG')
               ) {
+                if (!otaClient) {
+                  throw new Error(
+                    `CONNECTOR_ENDPOINT_NOT_CONFIGURED: OTA_ARI dispatch requires ${missingOta.join(', ')}`,
+                  );
+                }
                 const hotelCode = typeof item['hotelCode'] === 'string' ? item['hotelCode'].trim() : '';
                 const unitCategoryCode =
                   typeof item['unitCategoryCode'] === 'string' ? item['unitCategoryCode'].trim() : '';
@@ -7201,6 +7230,11 @@ export class EdgeHttpRpcGateway {
                 rawChannel.includes('UETDS') ||
                 rawType.includes('UETDS')
               ) {
+                if (!uetdsClient) {
+                  throw new Error(
+                    `CONNECTOR_ENDPOINT_NOT_CONFIGURED: UETDS_SHUTTLE dispatch requires ${missingUetds.join(', ')}`,
+                  );
+                }
                 const licensePlate =
                   typeof item['licensePlate'] === 'string' ? item['licensePlate'].trim() : '';
                 const yetkiBelgesiNo =
@@ -7252,7 +7286,7 @@ export class EdgeHttpRpcGateway {
                   passengers,
                 });
 
-                const uetdsRes = await uetdsAndIysClient.submitUetdsShuttleManifestSoap(manifest);
+                const uetdsRes = await uetdsClient.submitUetdsShuttleManifestSoap(manifest);
 
                 results.push({
                   id: itemId,
@@ -7272,12 +7306,17 @@ export class EdgeHttpRpcGateway {
                 rawChannel.includes('IYS') ||
                 rawType.includes('IYS')
               ) {
+                if (!iysClient) {
+                  throw new Error(
+                    `CONNECTOR_ENDPOINT_NOT_CONFIGURED: IYS_CONSENT dispatch requires ${missingIys.join(', ')}`,
+                  );
+                }
                 const recipient =
                   typeof item['recipient'] === 'string' ? item['recipient'].trim() : '';
                 if (!recipient) {
                   throw new Error('OUTBOX_IYS_RECIPIENT_REQUIRED: IYS_CONSENT requires explicit recipient.');
                 }
-                const iysRes = await uetdsAndIysClient.pushIysConsentMutation({
+                const iysRes = await iysClient.pushIysConsentMutation({
                   recipient,
                   type: 'MESAJ',
                   source: 'HS_WEB',
@@ -7305,6 +7344,11 @@ export class EdgeHttpRpcGateway {
                 rawType.includes('5651') ||
                 rawType.includes('TSA')
               ) {
+                if (!kamuSmTsaClient) {
+                  throw new Error(
+                    `CONNECTOR_ENDPOINT_NOT_CONFIGURED: LAW_5651_TSA dispatch requires ${missingKamuSm.join(', ')}`,
+                  );
+                }
                 const signedLog = buildAndSignLaw5651HotspotLog({
                   sessionId: itemId,
                   dhcpIp: String(item['dhcpIp'] ?? '10.20.1.45'),
@@ -7821,14 +7865,6 @@ export class EdgeHttpRpcGateway {
               : {},
         } as Omit<OfflineHlcMutationItem, 'status' | 'mutationId'> & { mutationId?: string });
 
-        if (this.autoWriteThroughPostgres) {
-          await this.flushTenantWriteThroughSafelyAsync(
-            tenantId,
-            'TENANT_DEFAULT_VKN',
-            'offline.enqueue',
-          );
-        }
-
         return {
           status: 200,
           headers: { 'content-type': 'application/json' },
@@ -7843,14 +7879,6 @@ export class EdgeHttpRpcGateway {
         const result = controller.drainAndReconcileOfflineQueue(cloudConcurrentMutations);
         this.wanPartitionActive = false;
 
-        if (this.autoWriteThroughPostgres) {
-          await this.flushTenantWriteThroughSafelyAsync(
-            tenantId,
-            'TENANT_DEFAULT_VKN',
-            'offline.syncQueue',
-          );
-        }
-
         return {
           status: 200,
           headers: { 'content-type': 'application/json' },
@@ -7864,14 +7892,6 @@ export class EdgeHttpRpcGateway {
         const operatorId =
           typeof body['operatorActorId'] === 'string' ? body['operatorActorId'] : actor.id;
         const result = controller.resolveConflictManually(conflictId, operatorId);
-
-        if (this.autoWriteThroughPostgres) {
-          await this.flushTenantWriteThroughSafelyAsync(
-            tenantId,
-            'TENANT_DEFAULT_VKN',
-            'offline.resolveConflict',
-          );
-        }
 
         return {
           status: 200,
@@ -8417,11 +8437,6 @@ export class EdgeHttpRpcGateway {
             }
           }
         }
-        await this.flushTenantWriteThroughSafelyAsync(
-          effectiveRpcTenant,
-          effectiveVkn,
-          fullProcPath,
-        );
       }
     }
 
@@ -9709,15 +9724,6 @@ export class EdgeHttpRpcGateway {
         sagaResult,
       }, undefined, { alsoAllTopic: false });
 
-      const sagaTenantId = sagaSessionTenantId;
-      if (this.autoWriteThroughPostgres) {
-        await this.flushTenantWriteThroughSafelyAsync(
-          sagaTenantId,
-          targetVkn ?? 'TENANT_DEFAULT_VKN',
-          `sagas.${normalizedName}`,
-        );
-      }
-
       return {
         status: 200,
         headers: { 'content-type': 'application/json' },
@@ -9771,14 +9777,6 @@ export class EdgeHttpRpcGateway {
       workflowPermKey,
     );
     if (checkErr) return checkErr;
-
-    if (this.autoWriteThroughPostgres && req.method === 'POST') {
-      await this.flushTenantWriteThroughSafelyAsync(
-        workflowTenantId,
-        targetVkn ?? 'TENANT_DEFAULT_VKN',
-        `workflows.${workflowName}`,
-      );
-    }
 
     switch (workflowName) {
       // -----------------------------------------------------------------------

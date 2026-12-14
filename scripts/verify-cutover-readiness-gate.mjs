@@ -7,7 +7,7 @@
  * 1. Zero fallback/hardcode violations in production source (`FOL-DEFAULT-W1`,
  *    `"ALPHA MODULE — NOT YET BUILT"`, hardcoded outbox/queue stubs, `?? true` parity gates,
  *    hardcoded `panopteshChildPricing: '0.00'`).
- * 2. All SQL migrations 002..040 exist and are registered in `scripts/migrate-prod-db.mjs`.
+ * 2. All SQL migrations 002..041 exist and are registered in `scripts/migrate-prod-db.mjs`.
  * 3. Live PostgreSQL 17.11 schema & security verification:
  *    - Forced RLS (`relforcerowsecurity = true`) active on all critical tenant tables.
  *    - Broken sharer GiST constraint dropped; unit-overlap & Spa 25m-buffer GiST constraints active.
@@ -108,12 +108,12 @@ recordGate(
 );
 
 // ---------------------------------------------------------------------------
-// Gate 2: All SQL Migrations 002..040 Present & Registered
+// Gate 2: All SQL Migrations 002..041 Present & Registered
 // ---------------------------------------------------------------------------
 const sqlDir = path.join(REPO_ROOT, 'packages/db/sql');
 const sqlFiles = fs.readdirSync(sqlDir).filter((f) => f.endsWith('.sql')).sort();
 const expectedPrefixes = [];
-for (let i = 2; i <= 40; i++) {
+for (let i = 2; i <= 41; i++) {
   expectedPrefixes.push(String(i).padStart(3, '0') + '_');
 }
 const missingPrefixes = expectedPrefixes.filter(
@@ -122,9 +122,9 @@ const missingPrefixes = expectedPrefixes.filter(
 const migrationPlan = buildForwardOnlyMigrationPlan();
 recordGate(
   'CUTOVER-05',
-  missingPrefixes.length === 0 && sqlFiles.length >= 39 && migrationPlan.length >= 43,
-  missingPrefixes.length === 0 && sqlFiles.length >= 39 && migrationPlan.length >= 43
-    ? `All SQL migrations 002..040 present (${sqlFiles.length} files) and ${migrationPlan.length} steps registered in migrate-prod-db.mjs.`
+  missingPrefixes.length === 0 && sqlFiles.length >= 40 && migrationPlan.length >= 44,
+  missingPrefixes.length === 0 && sqlFiles.length >= 40 && migrationPlan.length >= 44
+    ? `All SQL migrations 002..041 present (${sqlFiles.length} files) and ${migrationPlan.length} steps registered in migrate-prod-db.mjs.`
     : `Missing SQL prefixes: [${missingPrefixes.join(', ')}], sqlFiles: ${sqlFiles.length}, plan length: ${migrationPlan.length}`,
 );
 

@@ -957,7 +957,7 @@ export class StatefulRouterSynchronizer {
             roomNumber,
             guestName,
             checkedInAt: checkedInAtIso,
-            kbsStatus: 'DISPATCHED_EGM',
+            kbsStatus: 'PENDING_KBS_DISPATCH',
             occupancyStatus: 'OCCUPIED',
           };
           const existingStayIdx = this.state.checkedInStays.findIndex(
@@ -1052,7 +1052,7 @@ export class StatefulRouterSynchronizer {
             unitId: resolvedUnitId,
             guestName,
             checkInAt: checkedInAtIso,
-            kbsStatus: 'DISPATCHED_EGM',
+            kbsStatus: 'PENDING_KBS_DISPATCH',
             folioId: `FOLIO-${resId}-W1`,
             wristbandUid: `WB-${resId}`,
             keycardState: 'ACTIVE',
@@ -2166,38 +2166,41 @@ export class StatefulRouterSynchronizer {
                 noShow.status = 'REINSTATED';
               } else {
                 noShow.status = 'NO_SHOW_CHARGED';
-                const penaltyMoney = parseMoneySafe(noShow.rateTry || '4200.00', 'TRY');
-                const nsFolioId = `FOL-${noShow.reservationId}`;
-                let nsFolio = this.state.liveFolios.get(nsFolioId) ?? this.state.liveFolios.get('FOL-001');
-                if (!nsFolio) {
-                  nsFolio = {
-                    folioId: nsFolioId,
-                    windows: [
-                      { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00' },
-                      { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00' },
-                      { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: 'TENANT_VKN_02', balanceTry: '0.00' },
-                      { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: 'TENANT_VKN_03', balanceTry: '0.00' },
-                    ],
-                    totalBalanceMoney: Money.zero('TRY'),
-                    lineItems: [],
+                // P0-2: Never fabricate a hardcoded no-show penalty rate; only reflect an explicit contracted rate if present.
+                const penaltyMoney = parseMoneySafe(noShow.rateTry ?? '', 'TRY');
+                if (!penaltyMoney.isZero() && !penaltyMoney.isNegative()) {
+                  const nsFolioId = `FOL-${noShow.reservationId}`;
+                  let nsFolio = this.state.liveFolios.get(nsFolioId);
+                  if (!nsFolio) {
+                    nsFolio = {
+                      folioId: nsFolioId,
+                      windows: [
+                        { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00' },
+                        { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00' },
+                        { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: 'TENANT_VKN_02', balanceTry: '0.00' },
+                        { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: 'TENANT_VKN_03', balanceTry: '0.00' },
+                      ],
+                      totalBalanceMoney: Money.zero('TRY'),
+                      lineItems: [],
+                    };
+                    this.state.liveFolios.set(nsFolioId, nsFolio);
+                  }
+                  const w1 = nsFolio.windows[0]!;
+                  w1.balanceTry = parseMoneySafe(w1.balanceTry).add(penaltyMoney).amount.toFixed(2);
+                  nsFolio.totalBalanceMoney = nsFolio.totalBalanceMoney.add(penaltyMoney);
+                  const penaltyLine = {
+                    lineItemId: `LINE-NOSHOW-${Date.now()}`,
+                    folioId: nsFolio.folioId,
+                    windowNumber: 1,
+                    departmentCode: 'NO-SHOW-1N',
+                    chargeTry: penaltyMoney.format(),
+                    amountTry: penaltyMoney.amount.toFixed(2),
+                    description: `1-Night No-Show Penalty Charge (${noShow.reservationId})`,
+                    postedAt: new Date().toISOString(),
                   };
-                  this.state.liveFolios.set(nsFolioId, nsFolio);
+                  nsFolio.lineItems.push(penaltyLine);
+                  this.state.livePostedLineItems.push(penaltyLine);
                 }
-                const w1 = nsFolio.windows[0]!;
-                w1.balanceTry = parseMoneySafe(w1.balanceTry).add(penaltyMoney).amount.toFixed(2);
-                nsFolio.totalBalanceMoney = nsFolio.totalBalanceMoney.add(penaltyMoney);
-                const penaltyLine = {
-                  lineItemId: `LINE-NOSHOW-${Date.now()}`,
-                  folioId: nsFolio.folioId,
-                  windowNumber: 1,
-                  departmentCode: 'NO-SHOW-1N',
-                  chargeTry: penaltyMoney.format(),
-                  amountTry: penaltyMoney.amount.toFixed(2),
-                  description: `1-Night No-Show Penalty Charge (${noShow.reservationId})`,
-                  postedAt: new Date().toISOString(),
-                };
-                nsFolio.lineItems.push(penaltyLine);
-                this.state.livePostedLineItems.push(penaltyLine);
               }
             }
           } else if (
@@ -2238,246 +2241,33 @@ export class StatefulRouterSynchronizer {
           rawProcedure === 'executeNightAuditClosure' ||
           actionType === 'EXECUTE_EOD_ROLLOVER'
         ) {
-          const nextDate = (input['nextBusinessDate'] as string) ?? this.state.businessDate;
-          const prevDate = this.state.businessDate;
-          this.state.businessDate = nextDate;
-          this.state.auditCompletedCount += 1;
-
-          // 1. Ensure every active checked-in stay/reservation has a live folio in this.state.liveFolios
-          const activeStayResMap = new Map<string, Record<string, unknown>>();
-          for (const stay of this.state.checkedInStays) {
-            const rId = String(stay['reservationId'] ?? stay['stayId'] ?? '');
-            if (rId) activeStayResMap.set(rId, stay);
-          }
-          for (const [rId, res] of this.state.liveReservations.entries()) {
-            const st = String(res['status'] ?? res['reservationStatus'] ?? '');
-            if (st === 'CHECKED_IN' || st === 'OCCUPIED_STAYOVER') {
-              const existingStay = activeStayResMap.get(rId) ?? {};
-              activeStayResMap.set(rId, { ...res, ...existingStay });
-            }
-          }
-
-          for (const [rId, stayOrRes] of activeStayResMap.entries()) {
-            if (rId === 'RES-INIT-001' && this.state.liveFolios.has('FOL-001')) {
-              continue;
-            }
-            const candidateIds = [
-              typeof stayOrRes['folioId'] === 'string' ? stayOrRes['folioId'] : undefined,
-              `FOL-${rId}`,
-              `FOLIO-${rId}`,
-            ].filter((x): x is string => Boolean(x));
-
-            const alreadyHasFolio = candidateIds.some((fid) => this.state.liveFolios.has(fid));
-            if (!alreadyHasFolio) {
-              const newFolioId = candidateIds[0] ?? `FOL-${rId}`;
-              this.state.liveFolios.set(newFolioId, {
-                folioId: newFolioId,
-                windows: [
-                  { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00' },
-                  { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00' },
-                  { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: 'TENANT_VKN_02', balanceTry: '0.00' },
-                  { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: 'TENANT_VKN_03', balanceTry: '0.00' },
-                ],
-                totalBalanceMoney: Money.zero('TRY'),
-                lineItems: [],
-              });
-            }
-          }
-
-          // 2. Iterate over EVERY folio in this.state.liveFolios.entries() and post itemized nightly room + package + Law 7194 2% KV + 10% KDV
-          let staysProcessedCount = 0;
-          let totalRoomRevenueMoney = Money.zero('TRY');
+          // P0-2: Night audit room/tax posting and GL mahsup generation are strictly Postgres-only
+          // (CoreFolioNightAuditRepository.executeNightAuditRollover). Never fabricate in-memory
+          // room charges, tax splits, or folio ledger lines in the shadow synchronizer.
+          const prevDate =
+            (typeof baseResponse['businessDateClosed'] === 'string' && baseResponse['businessDateClosed']) ||
+            (typeof baseResponse['closedBusinessDate'] === 'string' && baseResponse['closedBusinessDate']) ||
+            this.state.businessDate;
+          const nextDate =
+            (typeof baseResponse['nextBusinessDate'] === 'string' && baseResponse['nextBusinessDate']) ||
+            (typeof input['nextBusinessDate'] === 'string' && input['nextBusinessDate']) ||
+            this.state.businessDate;
+          const staysProcessedCount = Number(
+            baseResponse['inHouseStaysProcessed'] ?? baseResponse['staysProcessedCount'] ?? 0,
+          );
+          const totalRoomRevenuePostedTry =
+            typeof baseResponse['totalRoomRevenuePostedTry'] === 'string'
+              ? baseResponse['totalRoomRevenuePostedTry']
+              : '0.00';
           const postedAtIso = new Date().toISOString();
 
-          for (const [folioId, folio] of this.state.liveFolios.entries()) {
-            // Find matching stay/reservation rate if any
-            let linkedStayOrRes: Record<string, unknown> | undefined;
-            if (folioId === 'FOL-001') {
-              linkedStayOrRes = activeStayResMap.get('RES-INIT-001');
-            } else {
-              const strippedId = folioId.replace(/^FOLIO-/, '').replace(/^FOL-/, '');
-              linkedStayOrRes =
-                activeStayResMap.get(strippedId) ??
-                activeStayResMap.get(`RES-${strippedId}`) ??
-                this.state.liveReservations.get(strippedId) ??
-                this.state.liveReservations.get(`RES-${strippedId}`);
-              if (!linkedStayOrRes) {
-                for (const sr of activeStayResMap.values()) {
-                  if (sr['folioId'] === folioId) {
-                    linkedStayOrRes = sr;
-                    break;
-                  }
-                }
-              }
-            }
-
-            const folioRec = folio as unknown as Record<string, unknown>;
-            const rawRateCandidate =
-              folioId === 'FOL-001'
-                ? (folioRec['nightlyRateTry'] ?? folioRec['rateTry'] ?? '4500.00')
-                : (folioRec['nightlyRateTry'] ??
-                    folioRec['rateTry'] ??
-                    linkedStayOrRes?.['rateTry'] ??
-                    linkedStayOrRes?.['nightlyRateTry'] ??
-                    linkedStayOrRes?.['agreedNightlyRateTryString'] ??
-                    linkedStayOrRes?.['netAccommodationAmount'] ??
-                    '4500.00');
-
-            let nightlyRate = parseMoneySafe(rawRateCandidate, 'TRY');
-            if (nightlyRate.isZero() || nightlyRate.isNegative()) {
-              nightlyRate = Money.from('4500.00', 'TRY');
-            }
-
-            // Decompose gross nightlyRate into:
-            // - RM-NIGHTLY (75.00% of gross)
-            // - PKG-BOARD (14.29% of gross -> RM + PKG = 89.29% Net Matrah = 1 / 1.12)
-            // - TAX-KV-KDV (10.71% of gross = 2% Law 7194 Konaklama Vergisi + 10% KDV on Net Matrah)
-            const [rmLineMoney, pkgLineMoney, taxLineMoney] = allocateKurusWaterfall(
-              nightlyRate,
-              [7500, 1429, 1071],
-            );
-            const rmMoney = rmLineMoney ?? Money.zero('TRY');
-            const pkgMoney = pkgLineMoney ?? Money.zero('TRY');
-            const taxMoney = taxLineMoney ?? Money.zero('TRY');
-            const netMatrahMoney = rmMoney.add(pkgMoney);
-            const [kvShare, kdvShare] = allocateKurusWaterfall(taxMoney, [2, 10]);
-            const kvMoney = kvShare ?? Money.zero('TRY');
-            const kdvMoney = kdvShare ?? Money.zero('TRY');
-
-            if (folio.windows.length === 0) {
-              folio.windows.push({
-                windowNumber: 1,
-                purpose: 'W1_ACCOMMODATION_AGENCY',
-                sellerVkn: 'TENANT_DEFAULT_VKN',
-                balanceTry: '0.00',
-              });
-            }
-            const w1 = folio.windows[0]!;
-            const newW1Money = parseMoneySafe(w1.balanceTry).add(nightlyRate);
-            w1.balanceTry = folioId === 'FOL-001' ? newW1Money.format() : newW1Money.amount.toFixed(2);
-            folio.totalBalanceMoney = folio.totalBalanceMoney.add(nightlyRate);
-
-            const rmLine = {
-              lineItemId: `LINE-NA-RM-${folioId}-${Date.now()}`,
-              folioId,
-              windowNumber: 1,
-              departmentCode: 'RM-NIGHTLY',
-              chargeCode: 'RM-NIGHTLY',
-              chargeTry: rmMoney.format(),
-              amountTry: rmMoney.amount.toFixed(2),
-              netMatrahTry: netMatrahMoney.amount.toFixed(2),
-              grossNightlyRateTry: nightlyRate.amount.toFixed(2),
-              description: `Night Audit Automated Room Charge (RM-NIGHTLY - ${folioId})`,
-              postedAt: postedAtIso,
-            };
-            const pkgLine = {
-              lineItemId: `LINE-NA-PKG-${folioId}-${Date.now()}`,
-              folioId,
-              windowNumber: 1,
-              departmentCode: 'PKG-BOARD',
-              chargeCode: 'PKG-BOARD',
-              chargeTry: pkgMoney.format(),
-              amountTry: pkgMoney.amount.toFixed(2),
-              description: `Night Audit Thermal Cure & Board Package (PKG-BOARD - ${folioId})`,
-              postedAt: postedAtIso,
-            };
-            const taxLine = {
-              lineItemId: `LINE-NA-TAX-${folioId}-${Date.now()}`,
-              folioId,
-              windowNumber: 1,
-              departmentCode: 'TAX-KV-KDV',
-              chargeCode: 'TAX-KV-KDV',
-              chargeTry: taxMoney.format(),
-              amountTry: taxMoney.amount.toFixed(2),
-              konaklamaTaxTry: kvMoney.amount.toFixed(2),
-              kdvTaxTry: kdvMoney.amount.toFixed(2),
-              description: `Law 7194 2% Konaklama Vergisi + 10% KDV (TAX-KV-KDV - ${folioId})`,
-              postedAt: postedAtIso,
-            };
-
-            folio.lineItems.push(rmLine, pkgLine, taxLine);
-            this.state.livePostedLineItems.push(rmLine, pkgLine, taxLine);
-
-            // Mirror folio posting into resortDb
-            let dbFolio = resortDb.folioWindows.get(folioId);
-            if (!dbFolio) {
-              dbFolio = {
-                folioId,
-                windowNo: 1,
-                stayId: `STAY-${folioId}`,
-                vknOrTckn: w1.sellerVkn || 'TENANT_VKN_01',
-                payerName: 'In-House Stayover Folio',
-                balanceTryString: folio.totalBalanceMoney.amount.toFixed(2),
-                lineItems: [],
-                status: 'OPEN',
-              };
-              resortDb.folioWindows.set(folioId, dbFolio);
-            } else {
-              dbFolio.balanceTryString = folio.totalBalanceMoney.amount.toFixed(2);
-            }
-            dbFolio.lineItems.push(
-              {
-                lineId: rmLine.lineItemId,
-                postingDate: nextDate,
-                departmentCode: 'RM-NIGHTLY',
-                description: rmLine.description,
-                grossTryString: rmMoney.amount.toFixed(2),
-              },
-              {
-                lineId: pkgLine.lineItemId,
-                postingDate: nextDate,
-                departmentCode: 'PKG-BOARD',
-                description: pkgLine.description,
-                grossTryString: pkgMoney.amount.toFixed(2),
-              },
-              {
-                lineId: taxLine.lineItemId,
-                postingDate: nextDate,
-                departmentCode: 'TAX-KV-KDV',
-                description: taxLine.description,
-                grossTryString: taxMoney.amount.toFixed(2),
-              },
-            );
-
-            staysProcessedCount += 1;
-            totalRoomRevenueMoney = totalRoomRevenueMoney.add(nightlyRate);
-          }
-
-          const totalRoomRevenuePostedTry = totalRoomRevenueMoney.amount.toFixed(2);
-
-          // Mirror into resortDb
+          this.state.businessDate = nextDate;
           resortDb.businessDate = nextDate;
-          resortDb.nightAuditRuns.push({
-            auditRunId: (baseResponse['auditRunId'] as string) ?? `audit_${Date.now()}`,
-            businessDateBefore: prevDate,
-            businessDateAfter: nextDate,
-            staysProcessedCount,
-            totalRoomRevenuePostedTryString: totalRoomRevenuePostedTry,
-            executedAt: postedAtIso,
-            status: 'COMPLETED',
-          });
-          resortDb.outboxEvents.push({
-            eventId: `EV-GL-${Date.now()}`,
-            channel: 'LOGO_REST_GL',
-            referenceId: `AUDIT-${Date.now()}`,
-            status: 'QUEUED',
-            payloadSummary: `Night audit GL voucher rollover from ${prevDate} to ${nextDate} (${staysProcessedCount} stays, ${totalRoomRevenuePostedTry} TRY)`,
-            createdAt: postedAtIso,
-          });
-
-          // Queue daily GL journal voucher in logoAndGibOutbox
-          this.state.liveOutboxItems.push({
-            id: `OUTBOX-GL-${Date.now()}`,
-            voucherType: 'GL_VOUCHER',
-            auxilCode: 'NA_GL_CLOSE',
-            status: 'STAGED',
-            docNumber: `VUK-NA-${nextDate}`,
-            date: postedAtIso,
-          });
+          this.state.auditCompletedCount += 1;
 
           this.state.lastNightAuditClosure = {
             auditRunId: baseResponse['auditRunId'] ?? `audit_${Date.now()}`,
-            businessDateClosed: input['businessDateToClose'] ?? prevDate,
+            businessDateClosed: prevDate,
             nextBusinessDate: nextDate,
             staysProcessedCount,
             totalRoomRevenuePostedTry,

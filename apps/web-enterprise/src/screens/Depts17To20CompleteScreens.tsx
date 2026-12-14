@@ -2010,7 +2010,7 @@ export function renderLiveDept17To20OperationalSection(
         rowId,
         personOrVehicle: `${guestName}${plate}`,
         buildingBlockAndUnit: unitLabel ? `${blockLabel} — Unit ${unitLabel}` : blockLabel,
-        dualKbsStatus: String(res['kbsStatus'] ?? 'EGM_POLIS_AND_JANDARMA_KBS_SYNCED'),
+        dualKbsStatus: String(res['kbsStatus'] ?? 'PENDING_KBS_DISPATCH'),
         musterRollStatus: String(res['musterStatus'] ?? res['status'] ?? 'ACCOUNTED_SAFE'),
       });
     });

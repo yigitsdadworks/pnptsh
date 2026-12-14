@@ -2029,15 +2029,10 @@ export class CoreFolioAndNightAuditRepository {
       const cityLedgerBal = ledgerRollupRes.rows[0]?.city_bal ?? '0.00';
       const depositLedgerBal = ledgerRollupRes.rows[0]?.deposit_bal ?? '0.00';
 
-      // Advance tenant business_date to closedDate + 1 day
-      const nextDateRes = await client.query<{ next_bd: string }>(
-        `UPDATE public.resort_tenant_campus
-         SET current_business_date = ($2::date + INTERVAL '1 day')::date
-         WHERE tenant_id = $1::uuid
-         RETURNING TO_CHAR(current_business_date, 'YYYY-MM-DD') AS next_bd`,
-        [tenantUuid, closedDate],
-      );
-      const nextBusinessDate = nextDateRes.rows[0]?.next_bd ?? closedDate;
+      // Compute next business date (+1 day); resort_tenant_campus.current_business_date
+      // is advanced AFTER night_audit_run_log is recorded so trg_night_audit_run_log_date_match
+      // verifies NEW.business_date_closed = resort_tenant_campus.current_business_date.
+      const nextBusinessDate = addIsoDaysLocal(closedDate, 1);
 
       // Auto-dirty all OCCUPIED / OCCUPIED_STAYOVER physical units and create idempotent morning STAYOVER_REFRESH HK tasks
       const defaultVknId = await ensureDefaultVknId(client, tenantUuid);
@@ -2209,10 +2204,20 @@ export class CoreFolioAndNightAuditRepository {
         [auditId, tenantUuid, closedDate, guestLedgerBal, cityLedgerBal, depositLedgerBal, logoMahsupPushed],
       );
 
+      // Advance tenant business_date to closedDate + 1 day AFTER recording night_audit_run_log
+      const nextDateRes = await client.query<{ next_bd: string }>(
+        `UPDATE public.resort_tenant_campus
+         SET current_business_date = ($2::date + INTERVAL '1 day')::date
+         WHERE tenant_id = $1::uuid
+         RETURNING TO_CHAR(current_business_date, 'YYYY-MM-DD') AS next_bd`,
+        [tenantUuid, closedDate],
+      );
+      const committedNextBusinessDate = nextDateRes.rows[0]?.next_bd ?? nextBusinessDate;
+
       return {
         auditRun: runIns.rows[0]!,
         closedBusinessDate: closedDate,
-        nextBusinessDate,
+        nextBusinessDate: committedNextBusinessDate,
         inHouseStaysProcessed: inHouse.rows.length,
         roomChargesPostedCount: postedCount,
         totalRoomRevenuePostedTry: totalPostedMoney.amount.toFixed(2),

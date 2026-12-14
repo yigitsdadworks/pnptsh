@@ -81,8 +81,9 @@ export interface StatefulReservationRecord {
 
 export type KbsStatutoryStatus =
   | 'PENDING'
-  | 'DISPATCHED_EGM'
-  | 'DISPATCHED_JANDARMA';
+  | 'PENDING_KBS_DISPATCH'
+  | 'ACK_CONFIRMED'
+  | 'ACK_ACCEPTED';
 
 export type KeycardState = 'ACTIVE' | 'HELD_UNTIL_ROOM_READY' | 'REVOKED';
 
@@ -696,8 +697,7 @@ export class StatefulResortOperationalDatabase {
     unitRecord.currentGuestName = guestName;
     unitRecord.assignedReservationId = params.reservationId;
 
-    const kbsStatus: KbsStatutoryStatus =
-      params.jurisdiction === 'JANDARMA' ? 'DISPATCHED_JANDARMA' : 'DISPATCHED_EGM';
+    const kbsStatus: KbsStatutoryStatus = 'PENDING_KBS_DISPATCH';
 
     const stayRecord: StatefulStayRecord = {
       stayId,

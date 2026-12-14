@@ -261,6 +261,10 @@ export class LivePostgresWriteThroughAdapter {
 
       DO $$
       BEGIN
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
+          GRANT USAGE ON SCHEMA panoptesh_runtime TO app_user;
+          GRANT SELECT, INSERT ON panoptesh_runtime.mutation_journal TO app_user;
+        END IF;
         IF NOT EXISTS (
           SELECT 1 FROM pg_policies
           WHERE schemaname = 'panoptesh_runtime'
@@ -479,7 +483,7 @@ export class LivePostgresWriteThroughAdapter {
                window_purpose, seller_vkn_id, payer_profile_id, window_status
              ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'GUEST_PRIMARY', $5::uuid, $6::uuid, 'OPEN')
              ON CONFLICT (folio_window_id) DO NOTHING`,
-            [folioUuid, tenantUuid, resUuid, winNum, vknUuid, defaultProfileId],
+            [folioUuid, tenantUuid, resUuid, winNum, activeVknUuid, defaultProfileId],
           );
 
           const rawLines = Array.isArray(f['lines']) ? (f['lines'] as Array<Record<string, unknown>>) : [];
@@ -494,22 +498,24 @@ export class LivePostgresWriteThroughAdapter {
                 : moneyObj?.minorUnits !== undefined
                   ? (() => {
                       const mu = BigInt(String(moneyObj.minorUnits));
+                      const sign = mu < 0n ? '-' : '';
                       const abs = mu < 0n ? -mu : mu;
-                      return `${abs / 100n}.${String(abs % 100n).padStart(2, '0')}`;
+                      return `${sign}${abs / 100n}.${String(abs % 100n).padStart(2, '0')}`;
                     })()
                   : null);
-            const cleanedAmt = rawAmt ? rawAmt.replace(/[^0-9.]/g, '') : '';
-            if (!cleanedAmt || Number(cleanedAmt) <= 0) continue;
+            const cleanedAmt = rawAmt ? rawAmt.replace(/[^0-9.-]/g, '') : '';
+            const parsedAmt = Number(cleanedAmt);
+            if (!cleanedAmt || !Number.isFinite(parsedAmt) || parsedAmt <= 0) continue;
             const debitId = toDeterministicUuid('folio_entry_d', `${safeTenantId}:${lineCode}`);
             const creditId = toDeterministicUuid('folio_entry_c', `${safeTenantId}:${lineCode}`);
             const batchId = toDeterministicUuid('folio_batch', `${safeTenantId}:${lineCode}`);
             const trxCode = (strField(ln, 'trxCode', 'code', 'category') ?? 'FOLIO_POST').slice(0, 24);
             const lineDate = isoDateOnly(strField(ln, 'businessDate', 'postedAt'), businessDate);
             const kdvRatePct = Number(ln['kdvRatePct'] ?? ln['kdvPercent'] ?? 0) || 0;
-            const kdvAmtStr = (strField(ln, 'kdvAmountTry') ?? '0.00').replace(/[^0-9.]/g, '') || '0.00';
+            const kdvAmtStr = (strField(ln, 'kdvAmountTry') ?? '0.00').replace(/[^0-9.-]/g, '') || '0.00';
             const kvRatePct = Number(ln['konaklamaTaxRatePct'] ?? ln['kvRatePct'] ?? 0) || 0;
-            const kvAmtStr = (strField(ln, 'konaklamaTaxAmtTry', 'kvAmountTry') ?? '0.00').replace(/[^0-9.]/g, '') || '0.00';
-            const netAmtStr = (strField(ln, 'netAmountTry') ?? cleanedAmt).replace(/[^0-9.]/g, '') || cleanedAmt;
+            const kvAmtStr = (strField(ln, 'konaklamaTaxAmtTry', 'kvAmountTry') ?? '0.00').replace(/[^0-9.-]/g, '') || '0.00';
+            const netAmtStr = (strField(ln, 'netAmountTry') ?? cleanedAmt).replace(/[^0-9.-]/g, '') || cleanedAmt;
             await client.query(
               `INSERT INTO public.folio_ledger_entry (
                  entry_id, tenant_id, folio_window_id, seller_vkn_id,
@@ -582,7 +588,9 @@ export class LivePostgresWriteThroughAdapter {
           const contractNoRaw = strField(ts, 'contractNo') ?? tsCode;
           const safeContractNo = contractNoRaw.length <= 24 ? contractNoRaw : `${contractNoRaw.slice(0, 15)}-${tsUuid.slice(0, 8)}`;
           const nights = Math.max(15, Number(ts['periodNights'] ?? 15) || 15);
-          const priceStr = (strField(ts, 'totalContractPrice', 'priceTry') ?? '240000.00').replace(/[^0-9.]/g, '') || '240000.00';
+          const rawPrice = strField(ts, 'totalContractPrice', 'priceTry');
+          const priceStr = rawPrice ? rawPrice.replace(/[^0-9.-]/g, '') : '';
+          if (!priceStr || !Number.isFinite(Number(priceStr)) || Number(priceStr) <= 0) continue;
           const tsStatus = (strField(ts, 'contractStatus', 'status') ?? 'ACTIVE').slice(0, 24);
           await client.query(
             `INSERT INTO public.timeshare_deed_contract (
@@ -597,8 +605,9 @@ export class LivePostgresWriteThroughAdapter {
                'TRY', $8::numeric, NOW(), true, NOW() + interval '14 days', true, $9, $10::date
              )
              ON CONFLICT (tenant_id, contract_no) DO UPDATE SET
-               contract_status = EXCLUDED.contract_status`,
-            [tsUuid, tenantUuid, vknUuid, safeContractNo, unitUuid, nights, defaultProfileId, priceStr, tsStatus, businessDate],
+               contract_status = EXCLUDED.contract_status
+             WHERE public.timeshare_deed_contract.contract_status <> 'CAYMA_RESCINDED'`,
+            [tsUuid, tenantUuid, activeVknUuid, safeContractNo, unitUuid, nights, defaultProfileId, priceStr, tsStatus, businessDate],
           );
         }
 
