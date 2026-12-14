@@ -119,6 +119,8 @@ import {
   encryptProfileIdentityFieldsTx,
   ActorHeaderJtiRepository,
   kdvPercentForPluTaxTypeCode,
+  checkDatabaseSchemaParityAsync,
+  type DatabaseSchemaParityResult,
   type TicketActorContext,
   type TicketInboundChannel,
   type TicketCategoryCode,
@@ -196,6 +198,48 @@ import {
   buildDesfireEv3ApduSequence,
   computeIso14443Crc32,
 } from '@panoptesh/station-usb-bridge';
+import {
+  resolvePosPublicUrl,
+  resolveKdsPublicUrl,
+  resolveStaffPwaPublicUrl,
+  resolveGuestAppPublicUrl,
+} from './screens/sister-app-urls.js';
+
+let cachedPortalSchemaParity: DatabaseSchemaParityResult | null = null;
+let cachedPortalSchemaParityAtMs = 0;
+const PORTAL_SCHEMA_PARITY_TTL_MS = 30_000;
+
+export function getCachedPortalSchemaParity(): DatabaseSchemaParityResult | null {
+  return cachedPortalSchemaParity;
+}
+
+export function setPortalSchemaParityCache(result: DatabaseSchemaParityResult | null): void {
+  cachedPortalSchemaParity = result;
+  cachedPortalSchemaParityAtMs = result ? Date.now() : 0;
+}
+
+export async function refreshPortalSchemaParityAsync(options?: {
+  force?: boolean;
+  requiredStep?: number;
+}): Promise<DatabaseSchemaParityResult> {
+  const nowMs = Date.now();
+  if (
+    !options?.force &&
+    options?.requiredStep === undefined &&
+    cachedPortalSchemaParity &&
+    nowMs - cachedPortalSchemaParityAtMs < PORTAL_SCHEMA_PARITY_TTL_MS
+  ) {
+    return cachedPortalSchemaParity;
+  }
+  const pgDriver = getSharedPostgresPoolDriver();
+  const result = await checkDatabaseSchemaParityAsync(pgDriver, {
+    requiredStep: options?.requiredStep,
+  });
+  cachedPortalSchemaParity = result;
+  cachedPortalSchemaParityAtMs = nowMs;
+  return result;
+}
+
 export {
   LiveStatefulScreenWorkbench,
   queryLiveScreenStateSnapshot,
@@ -397,12 +441,10 @@ export function resolveDedicatedScreenVNode(
 
   const liveSnapshot = queryLiveScreenStateSnapshot(normId || 'PMS-01', actor, tenantId);
 
-  // 1. App Suite overrides (pass liveState + standalone Sister App port banner)
+  // 1. App Suite overrides (pass liveState + standalone Sister App launcher banner)
   if (suite === 'pos-kds') {
     const isKds = normId === 'FNB-02' || normId === 'FNB-04';
-    const targetUrl = process.env['VERCEL']
-      ? (isKds ? '/kds' : '/pos')
-      : (isKds ? 'http://127.0.0.1:4101/kds' : 'http://127.0.0.1:4101/');
+    const targetUrl = isKds ? resolveKdsPublicUrl() : resolvePosPublicUrl();
     return (
       <div class="space-y-3">
         <div
@@ -411,7 +453,7 @@ export function resolveDedicatedScreenVNode(
         >
           <div class="flex items-center gap-2">
             <span class="rounded bg-indigo-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-              STANDALONE POS &amp; KDS :4101
+              STANDALONE POS &amp; KDS
             </span>
             <span>Embedded preview — open the dedicated live Sister App terminal for full POS/KDS operations.</span>
           </div>
@@ -434,7 +476,7 @@ export function resolveDedicatedScreenVNode(
   }
 
   if (suite === 'staff-mobile') {
-    const targetUrl = process.env['VERCEL'] ? '/hk' : 'http://127.0.0.1:4102/';
+    const targetUrl = resolveStaffPwaPublicUrl();
     return (
       <div class="space-y-3">
         <div
@@ -443,7 +485,7 @@ export function resolveDedicatedScreenVNode(
         >
           <div class="flex items-center gap-2">
             <span class="rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-              STANDALONE STAFF MOBILE PWA :4102
+              STANDALONE STAFF MOBILE PWA
             </span>
             <span>Embedded preview — open the dedicated live Staff Mobile PWA for HK, Valet &amp; CMMS field execution.</span>
           </div>
@@ -466,7 +508,7 @@ export function resolveDedicatedScreenVNode(
   }
 
   if (suite === 'guest-superapp') {
-    const targetUrl = process.env['VERCEL'] ? '/guest' : 'http://127.0.0.1:4103/';
+    const targetUrl = resolveGuestAppPublicUrl();
     return (
       <div class="space-y-3">
         <div
@@ -475,7 +517,7 @@ export function resolveDedicatedScreenVNode(
         >
           <div class="flex items-center gap-2">
             <span class="rounded bg-amber-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-              STANDALONE GUEST &amp; OWNER SUPERAPP :4103
+              STANDALONE GUEST &amp; OWNER SUPERAPP
             </span>
             <span>Embedded preview — open the dedicated live Guest &amp; Co-Owner SuperApp portal.</span>
           </div>
@@ -803,6 +845,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
   const snapshotTelemetry = getLivePgCacheTelemetry(tenantId);
   const cachedPgSnap = getCachedLivePgSnapshot(tenantId);
   const snapshotError = snapshotTelemetry.lastRefreshError ?? cachedPgSnap?.snapshotError ?? null;
+  const schemaParity = getCachedPortalSchemaParity();
   const screenRpc = resolveScreenToRpc(activeScreenId || 'PMS-01', 'MUTATION');
   let drawerRpc = screenRpc;
   if (isDrawerScreen && effectiveDrawerCode) {
@@ -961,6 +1004,24 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
           </button>
         </div>
       </header>
+
+      {/* Schema Migration Required Banner (surfaces lagging DB deployments cleanly instead of raw SQL relation errors) */}
+      {schemaParity && schemaParity.status === 'SCHEMA_MIGRATION_REQUIRED' && (
+        <div
+          id="schema-migration-required-banner"
+          data-testid="schema-migration-required-banner"
+          role="alert"
+          style="padding:8px 16px;background:#78350f;color:#fef3c7;border-bottom:1px solid #f59e0b;font-size:12.5px;display:flex;align-items:center;justify-content:space-between;gap:12px;"
+        >
+          <span>
+            <strong>Database Migration Required:</strong>{' '}
+            {schemaParity.diagnosticMessage}
+          </span>
+          <span className="font-mono" style="font-size:11px;opacity:0.9;">
+            {schemaParity.checkedAtIso}
+          </span>
+        </div>
+      )}
 
       {/* Snapshot Degradation Error Banner (surfaces PostgreSQL refresh failures instead of silent stale state) */}
       {snapshotError && (
@@ -5659,11 +5720,11 @@ export function createPanopteshPortalServer(
         return;
       }
 
-      // 2. Health Check (/healthz or /api/healthz)
-      if (pathname === '/healthz' || pathname === '/api/healthz') {
+      // 2. Health Check (/healthz, /api/healthz, or /api/health)
+      if (pathname === '/healthz' || pathname === '/api/healthz' || pathname === '/api/health') {
         const gwRes = await gateway.handleRpcRequest({
           method: 'GET',
-          path: '/healthz',
+          path: pathname === '/api/health' ? '/api/health' : '/healthz',
           headers: req.headers as Record<string, string | undefined>,
         });
         res.writeHead(gwRes.status, {
@@ -19626,6 +19687,8 @@ export function createPanopteshPortalServer(
           effectiveWanPartition && wanPartitionStartedAtMs !== null
             ? Math.max(0, Math.floor((Date.now() - wanPartitionStartedAtMs) / 60000))
             : 0;
+
+        await refreshPortalSchemaParityAsync().catch(() => undefined);
 
         const html = renderPortalDocumentHtml({
           screenId: screenParam,

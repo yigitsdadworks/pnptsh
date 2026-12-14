@@ -30,7 +30,14 @@ try {
 } catch {
   dbModule = await import('../packages/db/dist/index.js');
 }
-const { PostgresPoolSqlDriver, buildCanonicalConstraintsSql } = dbModule;
+const {
+  PostgresPoolSqlDriver,
+  buildCanonicalConstraintsSql,
+  checkDatabaseSchemaParityAsync,
+  EXPECTED_MIGRATION_STEP,
+} = dbModule;
+
+export const REQUIRED_MIGRATION_STEP = EXPECTED_MIGRATION_STEP ?? 49;
 
 export function buildForwardOnlyMigrationPlan() {
   const migrations = [
@@ -480,6 +487,7 @@ export function buildForwardOnlyMigrationPlan() {
 export async function runProdMigration(options = {}) {
   const prodOnly = Boolean(options.prodOnly);
   const dryRun = Boolean(options.dryRun);
+  const checkOnly = Boolean(options.checkOnly);
   const connectionString = options.connectionString ?? process.env['DATABASE_URL'] ?? undefined;
   const externalDriver = options.driver;
   const driver =
@@ -488,7 +496,9 @@ export async function runProdMigration(options = {}) {
   const shouldCloseDriver = !externalDriver;
 
   try {
-    const plan = buildForwardOnlyMigrationPlan();
+    const plan = options.plan ?? buildForwardOnlyMigrationPlan();
+    const requiredStep = options.requiredStep ?? Math.max(REQUIRED_MIGRATION_STEP, plan.length);
+
     if (dryRun) {
       const dbHint = connectionString ? new URL(connectionString).pathname.replace(/^\//, '') : process.env['PGDATABASE'] ?? 'unknown';
       if (prodOnly && dbHint === 'panoptesh_test') {
@@ -506,6 +516,93 @@ export async function runProdMigration(options = {}) {
           sha256: p.sha256,
           statementCount: p.statements.length,
         })),
+      };
+    }
+
+    if (checkOnly) {
+      const dbRes = await driver.query('SELECT current_database() AS db_name');
+      const targetDb = String(dbRes.rows?.[0]?.db_name ?? '');
+      if (!targetDb) {
+        throw new Error('Failed to verify target current_database() in PostgreSQL connection.');
+      }
+      if (prodOnly && targetDb === 'panoptesh_test') {
+        throw new Error(
+          `SAFETY VIOLATION: --prod-only refuses to execute against test database 'panoptesh_test'.`,
+        );
+      }
+
+      const appliedById = new Map();
+      try {
+        const existingRows = await driver.query(
+          'SELECT migration_id, sha256 FROM public.panoptesh_schema_migrations',
+        );
+        for (const row of existingRows.rows ?? []) {
+          appliedById.set(String(row.migration_id), String(row.sha256));
+        }
+      } catch (err) {
+        if (err?.code !== '42P01') {
+          throw err;
+        }
+      }
+
+      const missingMigrations = [];
+      const checksumMismatches = [];
+      for (const step of plan) {
+        const storedHash = appliedById.get(step.migrationId);
+        if (!storedHash) {
+          missingMigrations.push(step.migrationId);
+        } else if (storedHash !== step.sha256) {
+          checksumMismatches.push({
+            migrationId: step.migrationId,
+            appliedSha256: storedHash,
+            expectedSha256: step.sha256,
+          });
+        }
+      }
+
+      const schemaParity =
+        typeof checkDatabaseSchemaParityAsync === 'function'
+          ? await checkDatabaseSchemaParityAsync(driver, { requiredStep })
+          : {
+              ok: appliedById.size >= requiredStep,
+              status: appliedById.size >= requiredStep ? 'OK' : 'SCHEMA_MIGRATION_REQUIRED',
+              appliedStep: appliedById.size,
+              requiredStep,
+              missingTables: [],
+              missingColumns: [],
+              diagnosticMessage: null,
+            };
+
+      const ok =
+        missingMigrations.length === 0 &&
+        checksumMismatches.length === 0 &&
+        schemaParity.ok;
+
+      let diagnosticMessage = schemaParity.diagnosticMessage;
+      if (!ok) {
+        if (checksumMismatches.length > 0) {
+          const first = checksumMismatches[0];
+          diagnosticMessage =
+            `MIGRATION_CHECKSUM_MISMATCH: '${first.migrationId}' applied=${first.appliedSha256} expected=${first.expectedSha256} ` +
+            `(totalMismatches=${checksumMismatches.length}).`;
+        } else if (!diagnosticMessage) {
+          diagnosticMessage =
+            `SCHEMA_MIGRATION_REQUIRED (appliedStep=${appliedById.size}, requiredStep=${requiredStep}, ` +
+            `missingMigrations=[${missingMigrations.join(', ')}] — run: node scripts/migrate-prod-db.mjs)`;
+        }
+      }
+
+      return {
+        targetDb,
+        checkOnly: true,
+        ok,
+        appliedStep: appliedById.size,
+        requiredStep,
+        missingMigrations,
+        checksumMismatches,
+        missingTables: schemaParity.missingTables,
+        missingColumns: schemaParity.missingColumns,
+        diagnosticMessage,
       };
     }
 
@@ -538,9 +635,15 @@ export async function runProdMigration(options = {}) {
           [step.migrationId],
         );
         const existingHash = existingRes.rows?.[0]?.sha256;
-        if (existingHash === step.sha256) {
-          skippedMigrations.push(step.migrationId);
-          continue;
+        if (existingHash) {
+          if (existingHash === step.sha256) {
+            skippedMigrations.push(step.migrationId);
+            continue;
+          }
+          throw new Error(
+            `MIGRATION_CHECKSUM_MISMATCH: Migration '${step.migrationId}' was already applied with SHA-256 '${existingHash}', ` +
+              `but current plan SHA-256 is '${step.sha256}'. Refusing to silently re-run a modified migration; create a new forward-only migration instead.`,
+          );
         }
 
         const CHUNK_SIZE = 50;
@@ -558,10 +661,7 @@ export async function runProdMigration(options = {}) {
 
         await txClient.query(
           `INSERT INTO public.panoptesh_schema_migrations (migration_id, sha256, applied_at)
-           VALUES ($1, $2, NOW())
-           ON CONFLICT (migration_id) DO UPDATE SET
-             sha256 = EXCLUDED.sha256,
-             applied_at = NOW()`,
+           VALUES ($1, $2, NOW())`,
           [step.migrationId, step.sha256],
         );
         appliedMigrations.push({
@@ -607,9 +707,23 @@ export async function runProdMigration(options = {}) {
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const prodOnly = process.argv.includes('--prod-only');
   const dryRun = process.argv.includes('--dry-run');
-  const result = await runProdMigration({ prodOnly, dryRun });
-  console.log(
-    `[migrate-prod-db] Target='${result.targetDb}' dryRun=${String(result.dryRun)} ` +
-      `applied=${result.appliedMigrations.length} skipped=${result.skippedMigrations.length}`,
-  );
+  const checkOnly = process.argv.includes('--check-only');
+  const result = await runProdMigration({ prodOnly, dryRun, checkOnly });
+  if (checkOnly) {
+    console.log(
+      `[migrate-prod-db] Target='${result.targetDb}' checkOnly=true ok=${String(result.ok)} ` +
+        `appliedStep=${result.appliedStep} requiredStep=${result.requiredStep} ` +
+        `missingMigrations=${result.missingMigrations.length} checksumMismatches=${result.checksumMismatches.length} ` +
+        `missingTables=${result.missingTables.length} missingColumns=${result.missingColumns.length}` +
+        (result.diagnosticMessage ? ` :: ${result.diagnosticMessage}` : ''),
+    );
+    if (!result.ok) {
+      process.exitCode = 1;
+    }
+  } else {
+    console.log(
+      `[migrate-prod-db] Target='${result.targetDb}' dryRun=${String(result.dryRun)} ` +
+        `applied=${result.appliedMigrations.length} skipped=${result.skippedMigrations.length}`,
+    );
+  }
 }

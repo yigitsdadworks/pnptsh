@@ -7,9 +7,20 @@ import { runElektraCutoverCliAsync } from '../index.js';
 
 describe('Wave-2 Sprint 06 — Elektra Cutover CLI --pg-source verify flag propagation (Live PostgreSQL 17.11)', () => {
   let legacyJsonPath = '';
+  let liveTenantId = '';
 
   beforeAll(async () => {
     const driver = getSharedPostgresPoolDriver();
+
+    const tenantRes = await driver.query<{ tenant_id: string }>(
+      `SELECT tenant_id::text AS tenant_id
+         FROM public.physical_unit
+        GROUP BY tenant_id
+        ORDER BY COUNT(*) DESC
+        LIMIT 1`,
+    );
+    expect(tenantRes.rows.length).toBeGreaterThan(0);
+    liveTenantId = tenantRes.rows[0]!.tenant_id;
 
     // Query real live PostgreSQL 17.11 ledger & child pricing totals to build an external ElektraWeb export file
     const ledgerRes = await driver.query<{
@@ -85,6 +96,8 @@ describe('Wave-2 Sprint 06 — Elektra Cutover CLI --pg-source verify flag propa
     const result = await runElektraCutoverCliAsync([
       '--pg-source',
       `--legacy-file=${legacyJsonPath}`,
+      `--tenant-id=${liveTenantId}`,
+      '--vkn-id=VKN-LIVE-TEST',
     ]);
 
     expect(result.exitCode).toBe(1);
@@ -96,6 +109,8 @@ describe('Wave-2 Sprint 06 — Elektra Cutover CLI --pg-source verify flag propa
     const missingOne = await runElektraCutoverCliAsync([
       '--pg-source',
       `--legacy-file=${legacyJsonPath}`,
+      `--tenant-id=${liveTenantId}`,
+      '--vkn-id=VKN-LIVE-TEST',
       '--verify-otb',
       '--verify-kale',
       '--verify-gmp3',
@@ -106,6 +121,8 @@ describe('Wave-2 Sprint 06 — Elektra Cutover CLI --pg-source verify flag propa
     const explicitFalse = await runElektraCutoverCliAsync([
       '--pg-source',
       `--legacy-file=${legacyJsonPath}`,
+      `--tenant-id=${liveTenantId}`,
+      '--vkn-id=VKN-LIVE-TEST',
       '--verify-otb',
       '--verify-kale',
       '--verify-gmp3=false',
@@ -119,6 +136,8 @@ describe('Wave-2 Sprint 06 — Elektra Cutover CLI --pg-source verify flag propa
     const result = await runElektraCutoverCliAsync([
       '--pg-source',
       `--legacy-file=${legacyJsonPath}`,
+      `--tenant-id=${liveTenantId}`,
+      '--vkn-id=VKN-LIVE-TEST',
       '--verify-otb',
       '--verify-kale',
       '--verify-gmp3',

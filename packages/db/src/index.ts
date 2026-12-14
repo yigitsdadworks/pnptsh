@@ -28,5 +28,6 @@ export * from './repositories/actor-header-jti-repository.js';
 export * from './repositories/pos-plu-tax-mapping.js';
 export * from './repositories/rms-pace-forecast-repository.js';
 export * from './owner-statement-html.js';
+export * from './schema-parity.js';
 
 

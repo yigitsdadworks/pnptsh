@@ -1533,6 +1533,8 @@ export * from './screens/Depts17To20CompleteScreens.js';
 export { type CanonicalHeaderProps, CanonicalScreenHeader } from './screens/Depts17To20CompleteScreens.js';
 export * from './drawer-overlay-engine.js';
 export * from './live-workbench-hydrator.js';
+export * from './screens/sister-app-urls.js';
+export { SCREEN_PG_TABLE_MAP, renderLivePgPanelForScreen } from './screens/screen-pg-table-map.js';
 export * from './portal-server.js';
 export * from './start-portal.js';
 

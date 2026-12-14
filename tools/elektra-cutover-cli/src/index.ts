@@ -950,6 +950,7 @@ export interface ElektraCutoverExternalInputFile {
   readonly logoAccounts?: readonly LegacyElektraLogoCrosswalk[] | undefined;
   readonly dailyComparisons?: readonly Record<string, unknown>[] | undefined;
   readonly openingBalanceTry?: string | undefined;
+  readonly panopteshOpeningBalanceTry?: string | undefined;
   readonly roomCountInHouseAndOtbParity?: boolean | undefined;
   readonly physicalKaleJoinCardTestPass?: boolean | undefined;
   readonly gmp3TestReceiptPass?: boolean | undefined;
@@ -1059,19 +1060,31 @@ function executeParsedCutoverPayload(
   }));
 
   const parity = runShadowReplayParityDiff(dailyComparisons);
-  const openingBalance = parsedExternal.openingBalanceTry
+  const elektraDebitTotal = dailyComparisons.reduce(
+    (acc, d) => acc.add(d.legacyLogoGlDebit),
+    Money.zero('TRY'),
+  );
+  const pgDebitTotal = dailyComparisons.reduce(
+    (acc, d) => acc.add(d.panopteshLogoGlDebit),
+    Money.zero('TRY'),
+  );
+  const pgCreditTotal = dailyComparisons.reduce(
+    (acc, d) => acc.add(d.panopteshLogoGlCredit),
+    Money.zero('TRY'),
+  );
+  const elektraWebClosingBalance = parsedExternal.openingBalanceTry
     ? Money.from(parsedExternal.openingBalanceTry, 'TRY')
-    : dailyComparisons.reduce((acc, d) => acc.add(d.legacyLogoGlDebit), Money.zero('TRY'));
-  const panopteshOpeningBalance = parity.isBetaCutoverUnlocked
-    ? openingBalance
-    : openingBalance.add(parity.totalUnexplainedVariance);
+    : elektraDebitTotal;
+  const panopteshOpeningBalance = parsedExternal.panopteshOpeningBalanceTry
+    ? Money.from(parsedExternal.panopteshOpeningBalanceTry, 'TRY')
+    : pgDebitTotal;
 
   const executor = new OvernightBetaCutoverRunbookExecutor();
   const runbook = executor.executeRunbook({
     trialBalanceProof: {
-      openingDebits: openingBalance,
-      openingCredits: openingBalance,
-      elektraWebClosingBalance: openingBalance,
+      openingDebits: pgDebitTotal,
+      openingCredits: pgCreditTotal,
+      elektraWebClosingBalance,
       panopteshOpeningBalance,
     },
     roomCountInHouseAndOtbParity: parsedExternal.roomCountInHouseAndOtbParity ?? false,
@@ -1080,8 +1093,11 @@ function executeParsedCutoverPayload(
     logoKbsHeartbeatPass: parsedExternal.logoKbsHeartbeatPass ?? false,
   });
 
-  const decision = runbook.goNoGoEvaluation.decision;
-  const exitCode = decision === 'NO_GO_ABORT' || !parity.isBetaCutoverUnlocked ? 1 : 0;
+  const decision =
+    !parity.isBetaCutoverUnlocked || runbook.goNoGoEvaluation.decision === 'NO_GO_ABORT'
+      ? 'NO_GO_ABORT'
+      : runbook.goNoGoEvaluation.decision;
+  const exitCode = decision === 'NO_GO_ABORT' ? 1 : 0;
 
   const summary: Record<string, unknown> = {
     inputSource,
@@ -1165,6 +1181,7 @@ export interface ElektraPgBulkIngestionInput {
   readonly guests?: readonly ParsedElektraGuestProfile[] | undefined;
   readonly reservations?: readonly ParsedElektraReservation[] | undefined;
   readonly dryRun?: boolean | undefined;
+  readonly fxRatesByCurrency?: Readonly<Record<string, string | number>> | undefined;
 }
 
 export interface ElektraPgBulkIngestionReport {
@@ -1410,8 +1427,46 @@ export async function ingestElektraExportsToPostgresAsync(
           }
 
           const nights = computeStayNights(res.checkInDate, res.checkOutDate);
+          const currencyCode = (res.currency ?? 'TRY').trim().toUpperCase();
+          let fxRateToTry = new Decimal(1);
+          if (currencyCode !== 'TRY') {
+            const explicitRaw = input.fxRatesByCurrency?.[currencyCode];
+            if (explicitRaw !== undefined && explicitRaw !== null && String(explicitRaw).trim() !== '') {
+              const parsedRate = new Decimal(explicitRaw);
+              if (!parsedRate.isFinite() || parsedRate.lte(0)) {
+                throw new Error(
+                  `ELEKTRA_INVALID_FX_RATE: Non-positive FX rate '${String(explicitRaw)}' for currency '${currencyCode}' on reservation '${res.pnrCode}'.`,
+                );
+              }
+              fxRateToTry = parsedRate;
+            } else {
+              const fxRowRes = await tx.query<{ sell_rate_try: string; buy_rate_try: string }>(
+                `SELECT sell_rate_try::text AS sell_rate_try, buy_rate_try::text AS buy_rate_try
+                   FROM public.fx_daily_exchange_rate
+                  WHERE tenant_id = $1::uuid
+                    AND UPPER(currency_code) = $2
+                  ORDER BY rate_date DESC
+                  LIMIT 1`,
+                [tenantUuid, currencyCode],
+              );
+              const dbRateRaw = fxRowRes.rows[0]?.sell_rate_try ?? fxRowRes.rows[0]?.buy_rate_try;
+              if (!dbRateRaw) {
+                throw new Error(
+                  `ELEKTRA_MISSING_FX_RATE: Reservation '${res.pnrCode}' uses non-TRY currency '${currencyCode}' with no FX rate provided in --fx-rates-json or public.fx_daily_exchange_rate.`,
+                );
+              }
+              const dbRate = new Decimal(dbRateRaw);
+              if (!dbRate.isFinite() || dbRate.lte(0)) {
+                throw new Error(
+                  `ELEKTRA_INVALID_FX_RATE: Invalid DB FX rate '${dbRateRaw}' for currency '${currencyCode}' on reservation '${res.pnrCode}'.`,
+                );
+              }
+              fxRateToTry = dbRate;
+            }
+          }
           const agreedTotalTry = new Decimal(res.rateAmount)
             .times(nights)
+            .times(fxRateToTry)
             .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
             .toFixed(2);
           const pnrCode = res.pnrCode.trim().slice(0, 16);
@@ -1477,7 +1532,7 @@ export async function ingestElektraExportsToPostgresAsync(
                window_purpose, seller_vkn_id, payer_profile_id, window_status
              ) VALUES (
                $1::uuid, $2::uuid, $3::uuid, 1,
-               'GUEST_PERSONAL', $4::uuid, $5::uuid, 'OPEN'
+               'ACCOMMODATION', $4::uuid, $5::uuid, 'OPEN'
              )
              ON CONFLICT (reservation_id, window_number) DO NOTHING
              RETURNING folio_window_id::text AS folio_window_id`,
@@ -1528,8 +1583,49 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
   const reservationsFile = extractCliFlagValue(argv, '--reservations-file');
   const folioBalancesFile = extractCliFlagValue(argv, '--folio-balances-file');
   const explicitFormat = extractCliFlagValue(argv, '--elektra-format');
+  const fxRatesJsonFlag = extractCliFlagValue(argv, '--fx-rates-json');
   const parseOnly = argv.includes('--parse-only');
   const dryRun = argv.includes('--dry-run');
+
+  let fxRatesByCurrency: Record<string, string | number> | undefined;
+  if (fxRatesJsonFlag) {
+    try {
+      const rawJsonText = fxRatesJsonFlag.trim().startsWith('{')
+        ? fxRatesJsonFlag.trim()
+        : fs.readFileSync(fxRatesJsonFlag, 'utf8');
+      const parsed = JSON.parse(rawJsonText) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return {
+          exitCode: 2,
+          summary: {
+            error: 'INVALID_FX_RATES_JSON',
+            message: '--fx-rates-json must be a JSON object mapping ISO currency codes to TRY rates (e.g. {"EUR":"38.50","USD":"35.20"}).',
+          },
+        };
+      }
+      fxRatesByCurrency = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof v !== 'string' && typeof v !== 'number') {
+          return {
+            exitCode: 2,
+            summary: {
+              error: 'INVALID_FX_RATES_JSON',
+              message: `FX rate for currency '${k}' must be a numeric value or decimal string.`,
+            },
+          };
+        }
+        fxRatesByCurrency[k.trim().toUpperCase()] = v;
+      }
+    } catch (err) {
+      return {
+        exitCode: 2,
+        summary: {
+          error: 'INVALID_FX_RATES_JSON',
+          message: err instanceof Error ? err.message : String(err),
+        },
+      };
+    }
+  }
 
   if (guestsFile || reservationsFile || folioBalancesFile) {
     const resolveFileFormat = (filePath: string): ElektraExportFormat => {
@@ -1598,17 +1694,27 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
         );
       }
 
-      const tenantId = extractCliFlagValue(argv, '--tenant-id') ?? 'narven-resort';
+      const tenantId = extractCliFlagValue(argv, '--tenant-id')?.trim();
+      if (!parseOnly && !tenantId) {
+        return {
+          exitCode: 2,
+          summary: {
+            error: 'MISSING_REQUIRED_CLI_FLAGS',
+            message: '--tenant-id is required for Elektra cutover database ingestion/parity.',
+          },
+        };
+      }
       const elektraSummary =
         folioBalances.length > 0 ? computeElektraFolioTrialBalanceSummary(folioBalances) : null;
 
       let ingestionReport: ElektraPgBulkIngestionReport | null = null;
       if ((guests.length > 0 || reservations.length > 0) && !parseOnly) {
         const driver = getSharedPostgresPoolDriver();
-        ingestionReport = await ingestElektraExportsToPostgresAsync(driver, tenantId, {
+        ingestionReport = await ingestElektraExportsToPostgresAsync(driver, tenantId!, {
           guests,
           reservations,
           dryRun,
+          fxRatesByCurrency,
         });
       }
 
@@ -1616,7 +1722,7 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
         const driver = getSharedPostgresPoolDriver();
         const parityReport = await verifyElektraFolioTrialBalanceParityAsync(
           driver,
-          tenantId,
+          tenantId!,
           folioBalances,
         );
         return {
@@ -1712,6 +1818,7 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
     contracts?: Record<string, unknown>[];
     timeshares?: Record<string, unknown>[];
     logoAccounts?: LegacyElektraLogoCrosswalk[];
+    openingBalanceTry?: string;
     nextCursor?: string | null;
     nextPageUrl?: string | null;
   };
@@ -1895,6 +2002,7 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
       logoAccounts: legacyRaw.logoAccounts ?? [],
     },
     dailyComparisons,
+    ...(legacyRaw.openingBalanceTry ? { openingBalanceTry: legacyRaw.openingBalanceTry } : {}),
     roomCountInHouseAndOtbParity: verifyOtb,
     physicalKaleJoinCardTestPass: verifyKale,
     gmp3TestReceiptPass: verifyGmp3,
@@ -1917,26 +2025,38 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
     legacyLogoGlCredit: coerceCutoverMoney(d.legacyLogoGlCredit ?? '0.00'),
     panopteshLogoGlCredit: coerceCutoverMoney(d.panopteshLogoGlCredit ?? '0.00'),
   }));
-  const parity = runShadowReplayParityDiff(parsedDaily);
-  const openingBalance = parsedDaily.reduce(
-    (acc, d) => acc.add(d.legacyLogoGlDebit),
+  const tenantId = extractCliFlagValue(argv, '--tenant-id')?.trim();
+  const vknId = extractCliFlagValue(argv, '--vkn-id')?.trim();
+  if (!tenantId || !vknId) {
+    return {
+      exitCode: 2,
+      summary: {
+        error: 'MISSING_REQUIRED_CLI_FLAGS',
+        message: 'Both --tenant-id and --vkn-id are required for --pg-source Elektra cutover verification.',
+      },
+    };
+  }
+  const elektraClosingBalance = legacyRaw.openingBalanceTry
+    ? coerceCutoverMoney(legacyRaw.openingBalanceTry, 'TRY')
+    : parsedDaily.reduce((acc, d) => acc.add(d.legacyLogoGlDebit), Money.zero('TRY'));
+  const pgDebitTotal = parsedDaily.reduce(
+    (acc, d) => acc.add(d.panopteshLogoGlDebit),
     Money.zero('TRY'),
   );
-  const panopteshOpeningBalance = parity.isBetaCutoverUnlocked
-    ? openingBalance
-    : openingBalance.add(parity.totalUnexplainedVariance);
-  const tenantId = extractCliFlagValue(argv, '--tenant-id') ?? 'narven-resort';
-  const vknId = extractCliFlagValue(argv, '--vkn-id') ?? 'VKN-NARVEN-AS';
+  const pgCreditTotal = parsedDaily.reduce(
+    (acc, d) => acc.add(d.panopteshLogoGlCredit),
+    Money.zero('TRY'),
+  );
   const liveRunbook = await new OvernightBetaCutoverRunbookExecutor().executeLivePostgresCutoverAsync(
     driver,
     {
       tenantId,
       vknId,
       trialBalanceProof: {
-        openingDebits: openingBalance,
-        openingCredits: openingBalance,
-        elektraWebClosingBalance: openingBalance,
-        panopteshOpeningBalance,
+        openingDebits: pgDebitTotal,
+        openingCredits: pgCreditTotal,
+        elektraWebClosingBalance: elektraClosingBalance,
+        panopteshOpeningBalance: pgDebitTotal,
       },
       roomCountInHouseAndOtbParity: verifyOtb,
       physicalKaleJoinCardTestPass: verifyKale,
@@ -1945,10 +2065,23 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
     },
   );
 
+  const finalDecision =
+    baseResult.exitCode !== 0 || liveRunbook.goNoGoEvaluation.decision === 'NO_GO_ABORT'
+      ? 'NO_GO_ABORT'
+      : liveRunbook.goNoGoEvaluation.decision;
+  const finalExitCode = finalDecision === 'NO_GO_ABORT' ? 1 : 0;
+
   return {
-    exitCode: baseResult.exitCode,
+    exitCode: finalExitCode,
     summary: {
       ...baseResult.summary,
+      decision: finalDecision,
+      overallStatus: liveRunbook.overallStatus,
+      trialBalanceVerification: {
+        elektraWebClosingBalance: elektraClosingBalance.format(),
+        panopteshMigratedDebitTotal: pgDebitTotal.format(),
+        panopteshMigratedCreditTotal: pgCreditTotal.format(),
+      },
       persistedAuditJournalId: liveRunbook.persistedAuditJournalId,
       livePgUnitCount: liveRunbook.livePgUnitCount,
       livePgReservationCount: liveRunbook.livePgReservationCount,

@@ -172,6 +172,8 @@ import {
   ExternalIntegrationHubRepository,
   resolveHotelOperatorVknIdTx,
   buildTenantScopedSseTopic,
+  checkDatabaseSchemaParityAsync,
+  type DatabaseSchemaParityResult,
   type PostgresPoolSqlDriver,
   type PostgresErrorHttpMapping,
   type RuntimeTenantSnapshotEnvelope,
@@ -3873,9 +3875,11 @@ export class EdgeHttpRpcGateway {
       : rawPathname;
 
     // -------------------------------------------------------------------------
-    // 1. /healthz Endpoint (minimal liveness public; telemetry restricted to admin/cron)
+    // 1. /healthz, /api/healthz, /api/health Endpoint
+    //    (minimal liveness public; telemetry restricted to admin/cron;
+    //     surfaces SCHEMA_MIGRATION_REQUIRED degraded status when DB lags)
     // -------------------------------------------------------------------------
-    if (path === '/healthz' || path === '/api/healthz') {
+    if (path === '/healthz' || path === '/api/healthz' || path === '/api/health') {
       let latency = this.wanHeartbeatLatencyMs;
       if (rawPath.includes('simulatedLatencyMs=')) {
         const match = rawPath.match(/simulatedLatencyMs=(\d+)/);
@@ -3885,7 +3889,6 @@ export class EdgeHttpRpcGateway {
       }
 
       const amberBadge = latency > 6000 || this.wanPartitionActive;
-      const overallStatus = amberBadge ? 'DEGRADED' : 'HEALTHY';
 
       let includeDetailedTelemetry = this.isAuthorizedCronRequest(req);
       if (!includeDetailedTelemetry) {
@@ -3908,6 +3911,7 @@ export class EdgeHttpRpcGateway {
 
       let pgReady = false;
       let pgDbName = 'unknown';
+      let schemaParity: DatabaseSchemaParityResult | null = null;
       const outboxCounts = { logoRest: 0, gibEFatura: 0, kbs: 0, total: 0 };
       try {
         const probeRes = await this.poolDriver.query<{ db_name: string }>(
@@ -3915,6 +3919,9 @@ export class EdgeHttpRpcGateway {
         );
         pgReady = Boolean(probeRes.rows[0]?.db_name);
         pgDbName = probeRes.rows[0]?.db_name ?? 'unknown';
+        if (pgReady) {
+          schemaParity = await checkDatabaseSchemaParityAsync(this.poolDriver);
+        }
         if (includeDetailedTelemetry) {
           const obRes = await this.poolDriver.query<{ target_system: string; cnt: number }>(
             `SELECT COALESCE(target_system, 'OTHER') AS target_system, COUNT(*)::int AS cnt
@@ -3935,14 +3942,33 @@ export class EdgeHttpRpcGateway {
         pgReady = false;
       }
 
-      const healthStatusCode = pgReady ? 200 : 503;
+      const schemaMigrationRequired =
+        schemaParity !== null && schemaParity.status === 'SCHEMA_MIGRATION_REQUIRED';
+      const overallStatus = !pgReady
+        ? 'DB_UNAVAILABLE'
+        : schemaMigrationRequired || amberBadge
+          ? 'DEGRADED'
+          : 'HEALTHY';
+      const healthStatusCode = !pgReady || schemaMigrationRequired ? 503 : 200;
+      const isOk = pgReady && !amberBadge && !schemaMigrationRequired;
+
       if (!includeDetailedTelemetry) {
         return {
           status: healthStatusCode,
           headers: { 'content-type': 'application/json' },
           body: {
-            ok: pgReady && !amberBadge,
-            status: !pgReady ? 'DB_UNAVAILABLE' : overallStatus,
+            ok: isOk,
+            status: overallStatus,
+            ...(schemaMigrationRequired && schemaParity
+              ? {
+                  errorCode: 'SCHEMA_MIGRATION_REQUIRED',
+                  schemaParity: {
+                    appliedStep: schemaParity.appliedStep,
+                    requiredStep: schemaParity.requiredStep,
+                    diagnosticMessage: schemaParity.diagnosticMessage,
+                  },
+                }
+              : {}),
             timestamp: new Date().toISOString(),
           },
         };
@@ -3951,8 +3977,14 @@ export class EdgeHttpRpcGateway {
         status: healthStatusCode,
         headers: { 'content-type': 'application/json' },
         body: {
-          ok: pgReady && !amberBadge,
-          status: !pgReady ? 'DB_UNAVAILABLE' : overallStatus,
+          ok: isOk,
+          status: overallStatus,
+          ...(schemaMigrationRequired && schemaParity
+            ? {
+                errorCode: 'SCHEMA_MIGRATION_REQUIRED',
+              }
+            : {}),
+          schemaParity,
           timestamp: new Date().toISOString(),
           edgeLease: {
             status: amberBadge ? 'AMBER_PARTITION_DEGRADED' : 'ACTIVE',
