@@ -2979,4 +2979,783 @@ export class TimeshareHoaRepository {
       };
     });
   }
+
+  /**
+   * Wave-7 Sprint 11 (W7-11.1): Resolve owner profile_id by contract number.
+   * Throws TimeshareConflictError('OWNER_CONTRACT_NOT_FOUND', ..., 404) if not found.
+   */
+  public async findOwnerProfileIdByContractNo(
+    tenantId: string,
+    contractNo: string,
+  ): Promise<string> {
+    const cleanContractNo = contractNo.trim();
+    if (!cleanContractNo) {
+      throw new TimeshareConflictError(
+        'OWNER_CONTRACT_NOT_FOUND',
+        'Contract number is required to resolve owner profile.',
+        404,
+      );
+    }
+    return this.driver.withTenantTransaction(tenantId, async (client) => {
+      const res = await client.query<{ buyer_profile_id: string }>(
+        `SELECT buyer_profile_id::text
+           FROM public.timeshare_deed_contract
+          WHERE tenant_id = $1::uuid
+            AND UPPER(contract_no) = UPPER($2)
+          LIMIT 1`,
+        [tenantId, cleanContractNo],
+      );
+      const row = res.rows[0];
+      if (!row) {
+        throw new TimeshareConflictError(
+          'OWNER_CONTRACT_NOT_FOUND',
+          `No timeshare contract found with contract number '${cleanContractNo}'.`,
+          404,
+        );
+      }
+      return row.buyer_profile_id;
+    });
+  }
+
+  /**
+   * Wave-7 Sprint 11 (W7-11.1): Dated Timeshare Owner Account Statement.
+   * Single tenant transaction, plain SELECTs only (no writes).
+   * Uses kernel Money for all arithmetic, returns 2-decimal strings, and never selects or emits TCKN/passport/phone.
+   */
+  public async getOwnerAccountStatement(
+    tenantId: string,
+    input: { readonly ownerProfileId: string; readonly fromDate: string; readonly toDate: string },
+  ): Promise<OwnerAccountStatement> {
+    const fromDate = String(input.fromDate ?? '').trim();
+    const toDate = String(input.toDate ?? '').trim();
+    const fromUtcMs = parseStrictIsoDateUtcMs(fromDate);
+    const toUtcMs = parseStrictIsoDateUtcMs(toDate);
+
+    if (fromUtcMs === null || toUtcMs === null || fromUtcMs > toUtcMs) {
+      throw new TimeshareConflictError(
+        'OWNER_STATEMENT_PERIOD_INVALID',
+        'fromDate and toDate must be valid YYYY-MM-DD dates with fromDate <= toDate.',
+        422,
+      );
+    }
+    const spanDays = Math.round((toUtcMs - fromUtcMs) / 86_400_000);
+    if (spanDays > 1096) {
+      throw new TimeshareConflictError(
+        'OWNER_STATEMENT_PERIOD_INVALID',
+        'Statement period span cannot exceed 1,096 days.',
+        422,
+      );
+    }
+
+    const ownerProfileId = String(input.ownerProfileId ?? '').trim();
+    if (!isUuid(ownerProfileId)) {
+      throw new TimeshareConflictError(
+        'OWNER_CONTRACT_NOT_FOUND',
+        'No timeshare contracts found for owner.',
+        404,
+      );
+    }
+
+    const fromYear = Number(fromDate.slice(0, 4));
+    const toYear = Number(toDate.slice(0, 4));
+
+    return this.driver.withTenantTransaction(tenantId, async (client) => {
+      // 1. Contracts owned by buyer_profile_id
+      const contractsRes = await client.query<{
+        ts_contract_id: string;
+        contract_no: string;
+        unit_id: string;
+        unit_number: string | null;
+        annual_period_no: number;
+        period_nights: number;
+        tapu_unit_share_num: number;
+        tapu_unit_share_den: number;
+        contract_currency: string;
+        total_contract_price: string;
+        contract_status: string;
+        signed_at: string;
+        cooling_off_ends_at: string;
+      }>(
+        `SELECT c.ts_contract_id::text,
+                c.contract_no,
+                c.unit_id::text,
+                u.unit_number,
+                c.annual_period_no::int,
+                c.period_nights::int,
+                c.tapu_unit_share_num::int,
+                c.tapu_unit_share_den::int,
+                TRIM(c.contract_currency) AS contract_currency,
+                c.total_contract_price::text,
+                c.contract_status,
+                c.signed_at::text,
+                c.cooling_off_ends_at::text
+           FROM public.timeshare_deed_contract c
+           LEFT JOIN public.physical_unit u
+             ON u.tenant_id = c.tenant_id AND u.unit_id = c.unit_id
+          WHERE c.tenant_id = $1::uuid
+            AND c.buyer_profile_id = $2::uuid
+          ORDER BY c.signed_at ASC, c.contract_no ASC`,
+        [tenantId, ownerProfileId],
+      );
+
+      if (contractsRes.rows.length === 0) {
+        throw new TimeshareConflictError(
+          'OWNER_CONTRACT_NOT_FOUND',
+          'No timeshare contracts found for owner.',
+          404,
+        );
+      }
+
+      const contractIds = contractsRes.rows.map((r) => r.ts_contract_id);
+      const contractNoById = new Map<string, string>();
+      for (const r of contractsRes.rows) {
+        contractNoById.set(r.ts_contract_id, r.contract_no);
+      }
+
+      // 2. Header: owner first/last name (NO TCKN/passport/phone) + campus name + business date
+      const ownerRes = await client.query<{ first_name: string; last_name: string }>(
+        `SELECT first_name, last_name
+           FROM public.golden_profile
+          WHERE tenant_id = $1::uuid
+            AND profile_id = $2::uuid
+          LIMIT 1`,
+        [tenantId, ownerProfileId],
+      );
+      const campusRes = await client.query<{
+        campus_name: string;
+        business_date: string;
+        generated_at: string;
+      }>(
+        `SELECT campus_name,
+                current_business_date::text AS business_date,
+                NOW()::text AS generated_at
+           FROM public.resort_tenant_campus
+          WHERE tenant_id = $1::uuid
+          LIMIT 1`,
+        [tenantId],
+      );
+      const campusRow = campusRes.rows[0];
+      const businessDate = campusRow?.business_date ?? toDate;
+      const generatedAt = campusRow?.generated_at ?? new Date().toISOString();
+      const campusName = campusRow?.campus_name ?? '';
+      const ownerFirstName = ownerRes.rows[0]?.first_name ?? '';
+      const ownerLastName = ownerRes.rows[0]?.last_name ?? '';
+
+      // 3. Aidat accruals (due_date <= toDate)
+      const accrualsRes = await client.query<{
+        aidat_id: string;
+        ts_contract_id: string;
+        due_date: string;
+        principal_amount_try: string;
+        paid_principal_try: string;
+        simple_delay_comp_try: string;
+      }>(
+        `SELECT a.aidat_id::text,
+                a.ts_contract_id::text,
+                a.due_date::text,
+                a.principal_amount_try::text,
+                a.paid_principal_try::text,
+                a.simple_delay_comp_try::text
+           FROM public.hoa_aidat_installment_accrual a
+          WHERE a.tenant_id = $1::uuid
+            AND a.ts_contract_id = ANY($2::uuid[])
+            AND a.due_date <= $3::date
+          ORDER BY a.due_date ASC, a.aidat_id ASC`,
+        [tenantId, contractIds, toDate],
+      );
+
+      // 4. Aidat payments (payment_date <= toDate)
+      const paymentsRes = await client.query<{
+        payment_id: string;
+        ts_contract_id: string;
+        payment_date: string;
+        payment_method: string;
+        payment_ref: string | null;
+        paid_amount_try: string;
+        allocated_principal_try: string;
+        allocated_delay_comp_try: string;
+        unallocated_credit_try: string;
+      }>(
+        `SELECT p.payment_id::text,
+                p.ts_contract_id::text,
+                p.payment_date::text,
+                p.payment_method,
+                p.payment_ref,
+                p.paid_amount_try::text,
+                p.allocated_principal_try::text,
+                p.allocated_delay_comp_try::text,
+                p.unallocated_credit_try::text
+           FROM public.hoa_aidat_payment_journal p
+          WHERE p.tenant_id = $1::uuid
+            AND p.ts_contract_id = ANY($2::uuid[])
+            AND p.payment_date <= $3::date
+          ORDER BY p.payment_date ASC, p.created_at ASC, p.payment_id ASC`,
+        [tenantId, contractIds, toDate],
+      );
+
+      // 5. Promissory notes (senet)
+      const senetsRes = await client.query<{
+        senet_id: string;
+        ts_contract_id: string;
+        installment_seq_no: number;
+        total_installments: number;
+        due_date: string;
+        amount_try: string;
+        custody_status: string;
+      }>(
+        `SELECT s.senet_id::text,
+                s.ts_contract_id::text,
+                s.installment_seq_no::int,
+                s.total_installments::int,
+                s.due_date::text,
+                s.amount_try::text,
+                s.custody_status
+           FROM public.promissory_senet_note s
+          WHERE s.tenant_id = $1::uuid
+            AND s.ts_contract_id = ANY($2::uuid[])
+          ORDER BY s.due_date ASC, s.installment_seq_no ASC, s.senet_id ASC`,
+        [tenantId, contractIds],
+      );
+
+      // 6. Rental pool payouts (de-duplicated by payout_id)
+      const rentalPoolRes = await client.query<{
+        payout_id: string;
+        ts_contract_id: string;
+        fiscal_year: number;
+        gross_room_revenue_try: string;
+        ota_agency_comm_try: string;
+        hk_turnover_fee_try: string;
+        operator_mgmt_share_try: string;
+        net_distributable_try: string;
+        aidat_mahsup_offset_try: string;
+        gvk_stopaj_amount_try: string;
+        kdv2_reverse_charge_try: string;
+        net_bank_payout_try: string;
+      }>(
+        `SELECT DISTINCT ON (r.payout_id)
+                r.payout_id::text,
+                r.ts_contract_id::text,
+                r.fiscal_year::int,
+                r.gross_room_revenue_try::text,
+                r.ota_agency_comm_try::text,
+                r.hk_turnover_fee_try::text,
+                r.operator_mgmt_share_try::text,
+                r.net_distributable_try::text,
+                r.aidat_mahsup_offset_try::text,
+                r.gvk_stopaj_amount_try::text,
+                r.kdv2_reverse_charge_try::text,
+                r.net_bank_payout_try::text
+           FROM public.rental_pool_consignment_payout r
+          WHERE r.tenant_id = $1::uuid
+            AND (r.ts_contract_id = ANY($2::uuid[]) OR r.owner_profile_id = $3::uuid)
+            AND r.fiscal_year BETWEEN $4::int AND $5::int
+          ORDER BY r.payout_id ASC`,
+        [tenantId, contractIds, ownerProfileId, fromYear, toYear],
+      );
+
+      // 7. Club points (as of business date)
+      const pointsRes = await client.query<{ current_points_balance: number }>(
+        `SELECT COALESCE(SUM(points_delta), 0)::int AS current_points_balance
+           FROM public.ts_club_points_ledger
+          WHERE tenant_id = $1::uuid
+            AND owner_profile_id = $2::uuid
+            AND (expires_on_date IS NULL OR expires_on_date >= $3::date)`,
+        [tenantId, ownerProfileId, businessDate],
+      );
+      const currentPointsBalance = pointsRes.rows[0]?.current_points_balance ?? 0;
+
+      // --- Compute Aidat Principal (per contract, then summed) using kernel Money ---
+      const perContractMap = new Map<
+        string,
+        {
+          openingCharges: Money;
+          openingPaid: Money;
+          periodCharges: Money;
+          periodPrincipalPaid: Money;
+        }
+      >();
+      for (const cid of contractIds) {
+        perContractMap.set(cid, {
+          openingCharges: Money.zero('TRY'),
+          openingPaid: Money.zero('TRY'),
+          periodCharges: Money.zero('TRY'),
+          periodPrincipalPaid: Money.zero('TRY'),
+        });
+      }
+
+      let delayCompAccruedCurrent = Money.zero('TRY');
+      let accrualRemainingTotal = Money.zero('TRY');
+
+      interface RawMovementLine {
+        readonly date: string;
+        readonly kind: 'CHARGE' | 'PAYMENT';
+        readonly sourceId: string;
+        readonly tsContractId: string;
+        readonly contractNo: string;
+        readonly reference: string | null;
+        readonly paymentMethod: string | null;
+        readonly charge: Money;
+        readonly principalPaid: Money;
+        readonly delayCompPaid: Money;
+        readonly totalPaid: Money;
+      }
+      const rawPeriodLines: RawMovementLine[] = [];
+
+      for (const a of accrualsRes.rows) {
+        const principal = Money.from(a.principal_amount_try, 'TRY');
+        const paidPrincipal = Money.from(a.paid_principal_try, 'TRY');
+        const delayComp = Money.from(a.simple_delay_comp_try, 'TRY');
+        delayCompAccruedCurrent = delayCompAccruedCurrent.add(delayComp);
+        accrualRemainingTotal = accrualRemainingTotal.add(principal.subtract(paidPrincipal));
+
+        const bucket = perContractMap.get(a.ts_contract_id);
+        if (bucket) {
+          if (a.due_date < fromDate) {
+            bucket.openingCharges = bucket.openingCharges.add(principal);
+          } else {
+            bucket.periodCharges = bucket.periodCharges.add(principal);
+            rawPeriodLines.push({
+              date: a.due_date,
+              kind: 'CHARGE',
+              sourceId: a.aidat_id,
+              tsContractId: a.ts_contract_id,
+              contractNo: contractNoById.get(a.ts_contract_id) ?? '',
+              reference: null,
+              paymentMethod: null,
+              charge: principal,
+              principalPaid: Money.zero('TRY'),
+              delayCompPaid: Money.zero('TRY'),
+              totalPaid: Money.zero('TRY'),
+            });
+          }
+        }
+      }
+
+      let delayCompPaidInPeriod = Money.zero('TRY');
+      let unallocatedCreditTotal = Money.zero('TRY');
+
+      for (const p of paymentsRes.rows) {
+        const allocPrincipal = Money.from(p.allocated_principal_try, 'TRY');
+        const allocDelayComp = Money.from(p.allocated_delay_comp_try, 'TRY');
+        const unallocCredit = Money.from(p.unallocated_credit_try, 'TRY');
+        const paidAmt = Money.from(p.paid_amount_try, 'TRY');
+
+        unallocatedCreditTotal = unallocatedCreditTotal.add(unallocCredit);
+
+        const bucket = perContractMap.get(p.ts_contract_id);
+        if (bucket) {
+          if (p.payment_date < fromDate) {
+            bucket.openingPaid = bucket.openingPaid.add(allocPrincipal);
+          } else {
+            bucket.periodPrincipalPaid = bucket.periodPrincipalPaid.add(allocPrincipal);
+            delayCompPaidInPeriod = delayCompPaidInPeriod.add(allocDelayComp);
+            rawPeriodLines.push({
+              date: p.payment_date,
+              kind: 'PAYMENT',
+              sourceId: p.payment_id,
+              tsContractId: p.ts_contract_id,
+              contractNo: contractNoById.get(p.ts_contract_id) ?? '',
+              reference: p.payment_ref,
+              paymentMethod: p.payment_method,
+              charge: Money.zero('TRY'),
+              principalPaid: allocPrincipal,
+              delayCompPaid: allocDelayComp,
+              totalPaid: paidAmt,
+            });
+          }
+        }
+      }
+
+      let totalOpeningPrincipal = Money.zero('TRY');
+      let totalPeriodCharges = Money.zero('TRY');
+      let totalPeriodPrincipalPaid = Money.zero('TRY');
+      let totalClosingPrincipal = Money.zero('TRY');
+
+      const perContractSummaries: OwnerStatementAidatContractSummary[] = contractsRes.rows.map(
+        (c) => {
+          const b = perContractMap.get(c.ts_contract_id)!;
+          const opening = b.openingCharges.subtract(b.openingPaid);
+          const closing = opening.add(b.periodCharges).subtract(b.periodPrincipalPaid);
+          totalOpeningPrincipal = totalOpeningPrincipal.add(opening);
+          totalPeriodCharges = totalPeriodCharges.add(b.periodCharges);
+          totalPeriodPrincipalPaid = totalPeriodPrincipalPaid.add(b.periodPrincipalPaid);
+          totalClosingPrincipal = totalClosingPrincipal.add(closing);
+          return {
+            tsContractId: c.ts_contract_id,
+            contractNo: c.contract_no,
+            openingPrincipalTry: opening.amount.toFixed(2),
+            periodChargesTry: b.periodCharges.amount.toFixed(2),
+            periodPrincipalPaidTry: b.periodPrincipalPaid.amount.toFixed(2),
+            closingPrincipalTry: closing.amount.toFixed(2),
+          };
+        },
+      );
+
+      // Sort period lines: date ASC, CHARGE before PAYMENT on same date, contractNo ASC, sourceId ASC
+      rawPeriodLines.sort((a, b) => {
+        if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+        if (a.kind !== b.kind) return a.kind === 'CHARGE' ? -1 : 1;
+        if (a.contractNo !== b.contractNo) return a.contractNo < b.contractNo ? -1 : 1;
+        return a.sourceId < b.sourceId ? -1 : a.sourceId > b.sourceId ? 1 : 0;
+      });
+
+      let runningPrincipal = totalOpeningPrincipal;
+      const aidatLines: OwnerStatementAidatLine[] = rawPeriodLines.map((line) => {
+        if (line.kind === 'CHARGE') {
+          runningPrincipal = runningPrincipal.add(line.charge);
+        } else {
+          runningPrincipal = runningPrincipal.subtract(line.principalPaid);
+        }
+        return {
+          date: line.date,
+          kind: line.kind,
+          sourceId: line.sourceId,
+          tsContractId: line.tsContractId,
+          contractNo: line.contractNo,
+          reference: line.reference,
+          paymentMethod: line.paymentMethod,
+          chargeTry: line.charge.amount.toFixed(2),
+          principalPaidTry: line.principalPaid.amount.toFixed(2),
+          delayCompPaidTry: line.delayCompPaid.amount.toFixed(2),
+          totalPaidTry: line.totalPaid.amount.toFixed(2),
+          runningPrincipalBalanceTry: runningPrincipal.amount.toFixed(2),
+        };
+      });
+
+      // --- Control check (applicable when toDate >= businessDate) ---
+      const controlApplicable = toDate >= businessDate;
+      const controlDifferenceTry = controlApplicable
+        ? totalClosingPrincipal.subtract(accrualRemainingTotal).amount.toFixed(2)
+        : null;
+
+      // --- Senet buckets & totals ---
+      let senetOpen = Money.zero('TRY');
+      let senetOpenPastDue = Money.zero('TRY');
+      let senetPaid = Money.zero('TRY');
+      let senetVoid = Money.zero('TRY');
+
+      const senetItems: OwnerStatementSenetItem[] = senetsRes.rows.map((s) => {
+        const amt = Money.from(s.amount_try, 'TRY');
+        let statusBucket: 'PAID' | 'VOID' | 'OPEN';
+        let statusLabel: string;
+        if (s.custody_status === 'PAID_SETTLED') {
+          statusBucket = 'PAID';
+          statusLabel = 'Paid';
+          senetPaid = senetPaid.add(amt);
+        } else if (
+          s.custody_status === 'CANCELLED_CAYMA' ||
+          s.custody_status === 'VOIDED_CAYMA' ||
+          s.custody_status === 'CANCELLED'
+        ) {
+          statusBucket = 'VOID';
+          statusLabel = 'Void';
+          senetVoid = senetVoid.add(amt);
+        } else {
+          statusBucket = 'OPEN';
+          if (s.custody_status === 'BANK_COLLECTION_TAHSIL') {
+            statusLabel = 'At bank for collection';
+          } else if (
+            s.custody_status === 'OVERDUE_DEFAULT' ||
+            s.custody_status === 'PROTESTED'
+          ) {
+            statusLabel = 'Overdue / protested';
+          } else {
+            statusLabel = 'Open';
+          }
+          senetOpen = senetOpen.add(amt);
+        }
+        const isPastDue = statusBucket === 'OPEN' && s.due_date < businessDate;
+        if (isPastDue) {
+          senetOpenPastDue = senetOpenPastDue.add(amt);
+        }
+        return {
+          senetId: s.senet_id,
+          tsContractId: s.ts_contract_id,
+          contractNo: contractNoById.get(s.ts_contract_id) ?? '',
+          installmentSeqNo: s.installment_seq_no,
+          totalInstallments: s.total_installments,
+          dueDate: s.due_date,
+          amountTry: amt.amount.toFixed(2),
+          custodyStatus: s.custody_status,
+          statusBucket,
+          statusLabel,
+          isPastDue,
+        };
+      });
+
+      // --- Rental pool rows & totals ---
+      const sortedRentalRows = [...rentalPoolRes.rows].sort((a, b) => {
+        if (a.fiscal_year !== b.fiscal_year) return a.fiscal_year - b.fiscal_year;
+        return a.payout_id < b.payout_id ? -1 : a.payout_id > b.payout_id ? 1 : 0;
+      });
+
+      let rpGross = Money.zero('TRY');
+      let rpOta = Money.zero('TRY');
+      let rpHk = Money.zero('TRY');
+      let rpMgmt = Money.zero('TRY');
+      let rpNetDist = Money.zero('TRY');
+      let rpMahsup = Money.zero('TRY');
+      let rpStopaj = Money.zero('TRY');
+      let rpKdv2 = Money.zero('TRY');
+      let rpNetBank = Money.zero('TRY');
+
+      const rentalPoolItems: OwnerStatementRentalPoolItem[] = sortedRentalRows.map((r) => {
+        const gross = Money.from(r.gross_room_revenue_try, 'TRY');
+        const ota = Money.from(r.ota_agency_comm_try, 'TRY');
+        const hk = Money.from(r.hk_turnover_fee_try, 'TRY');
+        const mgmt = Money.from(r.operator_mgmt_share_try, 'TRY');
+        const netDist = Money.from(r.net_distributable_try, 'TRY');
+        const mahsup = Money.from(r.aidat_mahsup_offset_try, 'TRY');
+        const stopaj = Money.from(r.gvk_stopaj_amount_try, 'TRY');
+        const kdv2 = Money.from(r.kdv2_reverse_charge_try, 'TRY');
+        const netBank = Money.from(r.net_bank_payout_try, 'TRY');
+
+        rpGross = rpGross.add(gross);
+        rpOta = rpOta.add(ota);
+        rpHk = rpHk.add(hk);
+        rpMgmt = rpMgmt.add(mgmt);
+        rpNetDist = rpNetDist.add(netDist);
+        rpMahsup = rpMahsup.add(mahsup);
+        rpStopaj = rpStopaj.add(stopaj);
+        rpKdv2 = rpKdv2.add(kdv2);
+        rpNetBank = rpNetBank.add(netBank);
+
+        return {
+          payoutId: r.payout_id,
+          tsContractId: r.ts_contract_id,
+          contractNo: contractNoById.get(r.ts_contract_id) ?? null,
+          fiscalYear: r.fiscal_year,
+          grossRoomRevenueTry: gross.amount.toFixed(2),
+          otaAgencyCommTry: ota.amount.toFixed(2),
+          hkTurnoverFeeTry: hk.amount.toFixed(2),
+          operatorMgmtShareTry: mgmt.amount.toFixed(2),
+          netDistributableTry: netDist.amount.toFixed(2),
+          aidatMahsupOffsetTry: mahsup.amount.toFixed(2),
+          gvkStopajAmountTry: stopaj.amount.toFixed(2),
+          kdv2ReverseChargeTry: kdv2.amount.toFixed(2),
+          netBankPayoutTry: netBank.amount.toFixed(2),
+        };
+      });
+
+      const contracts: OwnerStatementContractItem[] = contractsRes.rows.map((c) => ({
+        tsContractId: c.ts_contract_id,
+        contractNo: c.contract_no,
+        unitNumber: c.unit_number,
+        annualPeriodNo: c.annual_period_no,
+        periodNights: c.period_nights,
+        tapuUnitShareNum: c.tapu_unit_share_num,
+        tapuUnitShareDen: c.tapu_unit_share_den,
+        contractCurrency: c.contract_currency,
+        totalContractPrice: Money.from(c.total_contract_price, 'TRY').amount.toFixed(2),
+        contractStatus: c.contract_status,
+        signedAt: c.signed_at,
+        coolingOffEndsAt: c.cooling_off_ends_at,
+      }));
+
+      return {
+        header: {
+          campusName,
+          ownerProfileId,
+          ownerFirstName,
+          ownerLastName,
+          fromDate,
+          toDate,
+          businessDate,
+          generatedAt,
+        },
+        contracts,
+        aidatPrincipal: {
+          openingPrincipalTry: totalOpeningPrincipal.amount.toFixed(2),
+          periodChargesTry: totalPeriodCharges.amount.toFixed(2),
+          periodPrincipalPaidTry: totalPeriodPrincipalPaid.amount.toFixed(2),
+          closingPrincipalTry: totalClosingPrincipal.amount.toFixed(2),
+          perContract: perContractSummaries,
+          lines: aidatLines,
+        },
+        delayCompensation: {
+          delayCompAccruedCurrentTry: delayCompAccruedCurrent.amount.toFixed(2),
+          delayCompPaidInPeriodTry: delayCompPaidInPeriod.amount.toFixed(2),
+          accruedLabel: 'current accrued value (not dated)',
+        },
+        unallocatedCreditTry: unallocatedCreditTotal.amount.toFixed(2),
+        senet: {
+          items: senetItems,
+          totals: {
+            openTry: senetOpen.amount.toFixed(2),
+            openPastDueTry: senetOpenPastDue.amount.toFixed(2),
+            paidTry: senetPaid.amount.toFixed(2),
+            voidTry: senetVoid.amount.toFixed(2),
+          },
+        },
+        rentalPool: {
+          items: rentalPoolItems,
+          totals: {
+            grossRoomRevenueTry: rpGross.amount.toFixed(2),
+            otaAgencyCommTry: rpOta.amount.toFixed(2),
+            hkTurnoverFeeTry: rpHk.amount.toFixed(2),
+            operatorMgmtShareTry: rpMgmt.amount.toFixed(2),
+            netDistributableTry: rpNetDist.amount.toFixed(2),
+            aidatMahsupOffsetTry: rpMahsup.amount.toFixed(2),
+            gvkStopajAmountTry: rpStopaj.amount.toFixed(2),
+            kdv2ReverseChargeTry: rpKdv2.amount.toFixed(2),
+            netBankPayoutTry: rpNetBank.amount.toFixed(2),
+          },
+        },
+        points: {
+          currentPointsBalance,
+          label: 'current (as of generation)',
+        },
+        controlCheck: {
+          applicable: controlApplicable,
+          differenceTry: controlDifferenceTry,
+        },
+      };
+    });
+  }
+}
+
+function parseStrictIsoDateUtcMs(value: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(5, 7));
+  const day = Number(value.slice(8, 10));
+  const ms = Date.UTC(year, month - 1, day);
+  if (Number.isNaN(ms)) return null;
+  const check = new Date(ms);
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() + 1 !== month ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return ms;
+}
+
+export interface OwnerStatementContractItem {
+  readonly tsContractId: string;
+  readonly contractNo: string;
+  readonly unitNumber: string | null;
+  readonly annualPeriodNo: number;
+  readonly periodNights: number;
+  readonly tapuUnitShareNum: number;
+  readonly tapuUnitShareDen: number;
+  readonly contractCurrency: string;
+  readonly totalContractPrice: string;
+  readonly contractStatus: string;
+  readonly signedAt: string;
+  readonly coolingOffEndsAt: string;
+}
+
+export interface OwnerStatementAidatContractSummary {
+  readonly tsContractId: string;
+  readonly contractNo: string;
+  readonly openingPrincipalTry: string;
+  readonly periodChargesTry: string;
+  readonly periodPrincipalPaidTry: string;
+  readonly closingPrincipalTry: string;
+}
+
+export interface OwnerStatementAidatLine {
+  readonly date: string;
+  readonly kind: 'CHARGE' | 'PAYMENT';
+  readonly sourceId: string;
+  readonly tsContractId: string;
+  readonly contractNo: string;
+  readonly reference: string | null;
+  readonly paymentMethod: string | null;
+  readonly chargeTry: string;
+  readonly principalPaidTry: string;
+  readonly delayCompPaidTry: string;
+  readonly totalPaidTry: string;
+  readonly runningPrincipalBalanceTry: string;
+}
+
+export interface OwnerStatementSenetItem {
+  readonly senetId: string;
+  readonly tsContractId: string;
+  readonly contractNo: string;
+  readonly installmentSeqNo: number;
+  readonly totalInstallments: number;
+  readonly dueDate: string;
+  readonly amountTry: string;
+  readonly custodyStatus: string;
+  readonly statusBucket: 'PAID' | 'VOID' | 'OPEN';
+  readonly statusLabel: string;
+  readonly isPastDue: boolean;
+}
+
+export interface OwnerStatementRentalPoolItem {
+  readonly payoutId: string;
+  readonly tsContractId: string;
+  readonly contractNo: string | null;
+  readonly fiscalYear: number;
+  readonly grossRoomRevenueTry: string;
+  readonly otaAgencyCommTry: string;
+  readonly hkTurnoverFeeTry: string;
+  readonly operatorMgmtShareTry: string;
+  readonly netDistributableTry: string;
+  readonly aidatMahsupOffsetTry: string;
+  readonly gvkStopajAmountTry: string;
+  readonly kdv2ReverseChargeTry: string;
+  readonly netBankPayoutTry: string;
+}
+
+export interface OwnerAccountStatement {
+  readonly header: {
+    readonly campusName: string;
+    readonly ownerProfileId: string;
+    readonly ownerFirstName: string;
+    readonly ownerLastName: string;
+    readonly fromDate: string;
+    readonly toDate: string;
+    readonly businessDate: string;
+    readonly generatedAt: string;
+  };
+  readonly contracts: readonly OwnerStatementContractItem[];
+  readonly aidatPrincipal: {
+    readonly openingPrincipalTry: string;
+    readonly periodChargesTry: string;
+    readonly periodPrincipalPaidTry: string;
+    readonly closingPrincipalTry: string;
+    readonly perContract: readonly OwnerStatementAidatContractSummary[];
+    readonly lines: readonly OwnerStatementAidatLine[];
+  };
+  readonly delayCompensation: {
+    readonly delayCompAccruedCurrentTry: string;
+    readonly delayCompPaidInPeriodTry: string;
+    readonly accruedLabel: 'current accrued value (not dated)';
+  };
+  readonly unallocatedCreditTry: string;
+  readonly senet: {
+    readonly items: readonly OwnerStatementSenetItem[];
+    readonly totals: {
+      readonly openTry: string;
+      readonly openPastDueTry: string;
+      readonly paidTry: string;
+      readonly voidTry: string;
+    };
+  };
+  readonly rentalPool: {
+    readonly items: readonly OwnerStatementRentalPoolItem[];
+    readonly totals: {
+      readonly grossRoomRevenueTry: string;
+      readonly otaAgencyCommTry: string;
+      readonly hkTurnoverFeeTry: string;
+      readonly operatorMgmtShareTry: string;
+      readonly netDistributableTry: string;
+      readonly aidatMahsupOffsetTry: string;
+      readonly gvkStopajAmountTry: string;
+      readonly kdv2ReverseChargeTry: string;
+      readonly netBankPayoutTry: string;
+    };
+  };
+  readonly points: {
+    readonly currentPointsBalance: number;
+    readonly label: 'current (as of generation)';
+  };
+  readonly controlCheck: {
+    readonly applicable: boolean;
+    readonly differenceTry: string | null;
+  };
 }

@@ -1610,6 +1610,66 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                 </div>
               </div>
 
+              {/* Card 2b: Account Statement (Wave-7 Sprint 11 W7-11.4) */}
+              <div class="card card-full" data-testid="owner-account-statement-card">
+                <div class="card-header">
+                  <div>
+                    <div class="card-title">Account Statement</div>
+                    <div class="card-subtitle">
+                      Dated statement with opening balance, aidat movements, senet schedule, rental pool, and points
+                    </div>
+                  </div>
+                </div>
+                <form
+                  method="GET"
+                  action="/api/superapp/owner-statement"
+                  target="_blank"
+                  data-testid="owner-statement-form"
+                  class="owner-inline-form"
+                  style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:flex-end;margin-top:0.5rem;"
+                >
+                  <input type="hidden" name="format" value="html" />
+                  <label style="display:flex;flex-direction:column;gap:0.2rem;font-size:0.78rem;color:var(--text-secondary);">
+                    From
+                    <input
+                      type="date"
+                      name="from"
+                      required
+                      data-testid="owner-statement-from"
+                      style="padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
+                    />
+                  </label>
+                  <label style="display:flex;flex-direction:column;gap:0.2rem;font-size:0.78rem;color:var(--text-secondary);">
+                    To
+                    <input
+                      type="date"
+                      name="to"
+                      required
+                      data-testid="owner-statement-to"
+                      style="padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;font-family:var(--font-mono);"
+                    />
+                  </label>
+                  <label style="display:flex;flex-direction:column;gap:0.2rem;font-size:0.78rem;color:var(--text-secondary);">
+                    Language
+                    <select
+                      name="lang"
+                      data-testid="owner-statement-lang"
+                      style="padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border-subtle);background:var(--surface-2);color:var(--text-primary);font-size:0.85rem;"
+                    >
+                      <option value="tr">Türkçe (tr)</option>
+                      <option value="en">English (en)</option>
+                    </select>
+                  </label>
+                  <button
+                    type="submit"
+                    data-testid="owner-statement-submit"
+                    class="btn btn-owner-action"
+                  >
+                    Open Statement
+                  </button>
+                </form>
+              </div>
+
               {/* Card 3: RCI Spacebank & Internal Week Exchange Card (when not already promoted) */}
               {!isRciExchangeView && rciSpacebankPanelNode}
 

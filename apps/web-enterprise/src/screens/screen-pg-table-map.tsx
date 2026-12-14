@@ -26,6 +26,7 @@ import {
   LivePms08GroupMasterWorkbench,
   LivePms14BAllotmentWorkbench,
   LiveTsAidatBatchWorkbench,
+  LiveTsOwnerStatementLauncher,
 } from './LiveOperationalWorkbenches.js';
 import {
   LiveRmsRateCalendarPanel,
@@ -319,6 +320,11 @@ export function renderLivePgPanelForScreen(
       ) : norm === 'TS-05' ? (
         <div className="space-y-4">
           <LiveTs05CaymaSenetWorkbench />
+          <LiveTsAidatBatchWorkbench liveState={resolvedLiveState} />
+        </div>
+      ) : norm === 'TS-10' ? (
+        <div className="space-y-4">
+          <LiveTsOwnerStatementLauncher />
           <LiveTsAidatBatchWorkbench liveState={resolvedLiveState} />
         </div>
       ) : /^TS-(0[1-9]|1[0-4])$/.test(norm) ? (

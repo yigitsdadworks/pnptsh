@@ -59,6 +59,7 @@ import {
   CanonicalFnbSpaRepository,
   TimeshareHoaRepository,
   TimeshareConflictError,
+  renderOwnerStatementHtml,
   type AidatPaymentMethod,
   toDeterministicUuid,
   resolveOperatorVknTx,
@@ -2672,7 +2673,8 @@ export function createGuestOwnerSuperAppServer(
                   : pathname === '/api/superapp/rci-deposit' ||
                       pathname === '/api/superapp/pay-aidat' ||
                       pathname === '/api/superapp/aidat-mahsup' ||
-                      pathname === '/api/superapp/assembly-vote'
+                      pathname === '/api/superapp/assembly-vote' ||
+                      pathname === '/api/superapp/owner-statement'
                     ? 'TS_AIDAT_READ'
                     : 'FO_RESERVATION_READ';
           const abac = can(staffActor, requiredStaffAction);
@@ -5430,6 +5432,121 @@ export function createGuestOwnerSuperAppServer(
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, deed, election: lockedElection, revision: store.revision }));
         return;
+      }
+
+      // 6a. GET /api/superapp/owner-statement (Wave-7 Sprint 11 W7-11.4: Dated Timeshare Owner Account Statement)
+      if (pathname === '/api/superapp/owner-statement' && req.method === 'GET') {
+        const fromDate = (parsedUrl.searchParams.get('from') ?? '').trim();
+        const toDate = (parsedUrl.searchParams.get('to') ?? '').trim();
+        const format = (parsedUrl.searchParams.get('format') ?? 'json').trim().toLowerCase();
+        const lang = (parsedUrl.searchParams.get('lang') ?? 'tr').trim().toLowerCase() === 'en' ? 'en' : 'tr';
+
+        if (!staffAuthValid && (!ownerTokenCheck.valid || !ownerTokenCheck.subjectId)) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'OWNER_DEED_TOKEN_REQUIRED',
+              message: 'Owner account statement requires a verified x-owner-deed-token or staff session.',
+            }),
+          );
+          return;
+        }
+
+        if (!fromDate || !toDate) {
+          res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'OWNER_STATEMENT_PERIOD_INVALID',
+              message: 'Both from and to dates (YYYY-MM-DD) are required.',
+            }),
+          );
+          return;
+        }
+
+        if (!pgDriver) {
+          res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'POSTGRES_PERSISTENCE_UNAVAILABLE',
+              message: 'Database connection is not configured.',
+            }),
+          );
+          return;
+        }
+
+        const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
+          ? tenantId.trim()
+          : toDeterministicUuid('tenant', tenantId.trim());
+
+        try {
+          let resolvedOwnerProfileId: string;
+          if (staffAuthValid) {
+            const staffRequestedProfileId = (parsedUrl.searchParams.get('ownerProfileId') ?? '').trim();
+            if (!staffRequestedProfileId) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'OWNER_REFERENCE_REQUIRED',
+                  message: 'ownerProfileId query parameter is required on staff path.',
+                }),
+              );
+              return;
+            }
+            resolvedOwnerProfileId = staffRequestedProfileId;
+          } else {
+            // Owner path: ignore any ownerProfileId or contractNo query parameter; derive strictly from authenticated owner token
+            resolvedOwnerProfileId = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+              const ownerContracts = await resolveAuthenticatedOwnerContractsTx(
+                client,
+                tenantUuid,
+                tenantId,
+                ownerTokenCheck.subjectId!,
+              );
+              return ownerContracts[0]!.buyerProfileId;
+            });
+          }
+
+          const tsRepo = new TimeshareHoaRepository(pgDriver);
+          const statement = await tsRepo.getOwnerAccountStatement(tenantUuid, {
+            ownerProfileId: resolvedOwnerProfileId,
+            fromDate,
+            toDate,
+          });
+
+          if (format === 'html') {
+            const html = renderOwnerStatementHtml(statement, { lang });
+            res.writeHead(200, {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Cache-Control': 'no-store',
+            });
+            res.end(html);
+            return;
+          }
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+          });
+          res.end(JSON.stringify({ ok: true, statement }));
+          return;
+        } catch (err: unknown) {
+          if (err instanceof TimeshareConflictError) {
+            const safe = toClientSafeError(err, err.code);
+            res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message }));
+            return;
+          }
+          if (err instanceof FolioResolutionError) {
+            const safe = toClientSafeError(err, err.code);
+            res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message }));
+            return;
+          }
+          throw err;
+        }
       }
 
       // 6b. POST /api/superapp/pay-aidat (Direct Owner Aidat Card 3DS / EFT Payment -> FIFO Interest-First + Balanced GL)

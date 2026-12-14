@@ -84,6 +84,7 @@ import {
   ServiceTicketRepository,
   TimeshareHoaRepository,
   TimeshareConflictError,
+  renderOwnerStatementHtml,
   RealtimeOutboxRepository,
   buildTenantScopedSseTopic,
   DYNAMIC_DOMAIN_TABLE_REGISTRY,
@@ -13594,6 +13595,9 @@ export function createPanopteshPortalServer(
           if (subpath === 'timeshare/aidat-accrual-batch') {
             return ['FIN_AUDIT_VERIFY', 'TS_CONTRACT_EXECUTE', 'TS_DOMAIN_WRITE', 'FO_CHECKIN_EXECUTE'];
           }
+          if (req.method === 'GET' && subpath === 'timeshare/owner-statement') {
+            return ['TS_AIDAT_READ'];
+          }
           if (subpath === 'management/flash') return ['FIN_CASHFLOW_READ', 'FIN_AUDIT_VERIFY'];
           if (subpath === 'audit-events') return ['FIN_AUDIT_VERIFY'];
           if (subpath === 'messages/outbox') return ['FIN_OUTBOX_READ', 'FO_RESERVATION_READ'];
@@ -17483,6 +17487,64 @@ export function createPanopteshPortalServer(
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...caymaResult }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'timeshare/owner-statement') {
+            const rawOwnerProfileId = (searchParams.get('ownerProfileId') ?? '').trim();
+            const rawContractNo = (searchParams.get('contractNo') ?? '').trim();
+            if (!rawOwnerProfileId && !rawContractNo) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'OWNER_REFERENCE_REQUIRED',
+                  message: 'Either ownerProfileId or contractNo is required.',
+                }),
+              );
+              return;
+            }
+            const fromDate = (searchParams.get('from') ?? '').trim();
+            const toDate = (searchParams.get('to') ?? '').trim();
+            if (!fromDate || !toDate) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'OWNER_STATEMENT_PERIOD_INVALID',
+                  message: 'Both from and to dates (YYYY-MM-DD) are required.',
+                }),
+              );
+              return;
+            }
+            const format = (searchParams.get('format') ?? 'json').trim().toLowerCase();
+            const lang = (searchParams.get('lang') ?? 'tr').trim().toLowerCase() === 'en' ? 'en' : 'tr';
+            const tsTenantUuid =
+              /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
+                ? tenantId
+                : toDeterministicUuid('tenant', tenantId);
+            const tsRepo = new TimeshareHoaRepository(getSharedPostgresPoolDriver());
+            const resolvedOwnerProfileId = rawOwnerProfileId
+              ? rawOwnerProfileId
+              : await tsRepo.findOwnerProfileIdByContractNo(tsTenantUuid, rawContractNo);
+            const statement = await tsRepo.getOwnerAccountStatement(tsTenantUuid, {
+              ownerProfileId: resolvedOwnerProfileId,
+              fromDate,
+              toDate,
+            });
+            if (format === 'html') {
+              const html = renderOwnerStatementHtml(statement, { lang });
+              res.writeHead(200, {
+                'Content-Type': 'text/html; charset=utf-8',
+                'Cache-Control': 'no-store',
+              });
+              res.end(html);
+              return;
+            }
+            res.writeHead(200, {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Cache-Control': 'no-store',
+            });
+            res.end(JSON.stringify({ ok: true, statement }));
             return;
           }
           if (req.method === 'POST' && subpath === 'timeshare/aidat-accrual-batch') {

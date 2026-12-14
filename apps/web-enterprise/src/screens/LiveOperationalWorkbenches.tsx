@@ -1366,3 +1366,87 @@ export function LiveTsAidatBatchWorkbench(props: {
     </section>
   );
 }
+
+/**
+ * Wave-7 Sprint 11 (W7-11.3): Printable Timeshare Owner Account Statement Launcher (TS-10).
+ * Plain HTML GET form — no live state, no default dates.
+ */
+export function LiveTsOwnerStatementLauncher(): VNode {
+  return (
+    <section
+      data-testid="ts-owner-statement-launcher"
+      className="rounded-xl border border-cyan-500/30 bg-slate-900/90 p-5 space-y-4"
+    >
+      <div>
+        <h3 className="text-sm font-semibold text-cyan-300">
+          Owner Account Statement (Printable HTML)
+        </h3>
+        <p className="text-xs text-slate-400">
+          Generate a dated timeshare owner statement (opening balance, aidat movements, delay compensation, senet, rental pool, points, and ledger control check).
+        </p>
+      </div>
+
+      <form
+        method="GET"
+        action="/api/core-pms/timeshare/owner-statement"
+        target="_blank"
+        data-testid="ts-owner-statement-form"
+        className="grid grid-cols-1 md:grid-cols-5 gap-3 text-xs"
+      >
+        <input type="hidden" name="format" value="html" />
+        <div>
+          <label className="block text-slate-400 mb-1">Contract Number</label>
+          <input
+            type="text"
+            name="contractNo"
+            required
+            placeholder="TS-2026-0001"
+            data-testid="ts-owner-statement-contract-no"
+            className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-slate-100"
+          />
+        </div>
+        <div>
+          <label className="block text-slate-400 mb-1">From Date</label>
+          <input
+            type="date"
+            name="from"
+            required
+            data-testid="ts-owner-statement-from"
+            className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-slate-100"
+          />
+        </div>
+        <div>
+          <label className="block text-slate-400 mb-1">To Date</label>
+          <input
+            type="date"
+            name="to"
+            required
+            data-testid="ts-owner-statement-to"
+            className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-slate-100"
+          />
+        </div>
+        <div>
+          <label className="block text-slate-400 mb-1">Language</label>
+          <select
+            name="lang"
+            defaultValue="tr"
+            data-testid="ts-owner-statement-lang"
+            className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
+          >
+            <option value="tr">Türkçe (tr)</option>
+            <option value="en">English (en)</option>
+          </select>
+        </div>
+        <div className="flex items-end">
+          <button
+            type="submit"
+            data-testid="ts-owner-statement-submit"
+            className="w-full rounded-lg bg-cyan-600 px-3 py-1.5 font-semibold text-white hover:bg-cyan-500"
+          >
+            Open Statement
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
