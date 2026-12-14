@@ -162,7 +162,7 @@ export interface LivePosCheck {
   voidCompEntries?: LivePosVoidCompEntry[];
   lastSettlement?: {
     settlementMode: 'ONLINE_GMP3' | 'OFFLINE_ESCROW_FALLBACK';
-    fiscalSyncStatus?: 'SYNCED' | 'QUEUED_OFFLINE_RETRY' | 'NON_FISCAL_ROOM_TRANSFER';
+    fiscalSyncStatus?: 'SYNCED' | 'FISCAL_PENDING' | 'QUEUED_OFFLINE_RETRY' | 'NON_FISCAL_ROOM_TRANSFER';
     totalTaxableGrossTry: string;
     totalKdvTry: string;
     tipLiabilityTry: string;

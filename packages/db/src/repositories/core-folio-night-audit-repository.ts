@@ -1233,6 +1233,24 @@ export class CoreFolioAndNightAuditRepository {
     },
   ): Promise<FolioLedgerEntryRow> {
     const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, (client) =>
+      this.postFolioPaymentTx(client, tenantUuid, input),
+    );
+  }
+
+  public async postFolioPaymentTx(
+    client: DatabaseQueryClient,
+    tenantUuid: string,
+    input: {
+      readonly reservationId: string;
+      readonly windowNumber?: number;
+      readonly tenderCode: string;
+      readonly amountTry: number | string;
+      readonly postedByUserId: string | null;
+      readonly description?: string | null;
+      readonly referenceNo?: string | null;
+    },
+  ): Promise<FolioLedgerEntryRow> {
     const payMoney = Money.from(input.amountTry, 'TRY');
     if (payMoney.toKurus() <= 0n) {
       throw new Error('PAYMENT_AMOUNT_MUST_BE_POSITIVE');
@@ -1242,115 +1260,113 @@ export class CoreFolioAndNightAuditRepository {
       throw new Error('PAYMENT_TENDER_REQUIRED');
     }
 
-    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
-      const resolvedTender = await resolveTenderGlAccountTx(client, tenantUuid, rawTender);
-      const cashierShiftSessionId = await resolveCashShiftForPostingTx(
-        client,
+    const resolvedTender = await resolveTenderGlAccountTx(client, tenantUuid, rawTender);
+    const cashierShiftSessionId = await resolveCashShiftForPostingTx(
+      client,
+      tenantUuid,
+      input.postedByUserId,
+      resolvedTender,
+    );
+    const trx = `PAY_${resolvedTender.tenderCode}`.slice(0, 20);
+    const { folioWindowId, sellerVknId, unitId } = await ensureWindowTx(
+      client,
+      tenantUuid,
+      input.reservationId,
+      input.windowNumber ?? 1,
+    );
+    const businessDate = await getTenantBusinessDate(client, tenantUuid);
+    const entryId = crypto.randomUUID();
+    const bankDrId = crypto.randomUUID();
+    const batchId = crypto.randomUUID();
+    const amtStr = payMoney.amount.toFixed(2);
+    const descText = input.description?.trim() || null;
+    const refText = input.referenceNo?.trim().slice(0, 64) || null;
+
+    // Balanced Double-Entry Settlement Batch:
+    //   1. DEBIT  <resolvedTender.glAccountCode> (Tekduzen 100/102/108)
+    //   2. CREDIT 120.01.001 (Guest Ledger Receivable)
+    await client.query(
+      `INSERT INTO public.folio_ledger_entry (
+         entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+         business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+         net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+         gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+         amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no,
+         posted_by_user_id, cashier_shift_session_id
+       ) VALUES (
+         $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+         $6::date, 'D', $7, 'SETTLEMENT', $12,
+         $8, 0, 0.00, 0, 0.00,
+         $8, 'TRY', $8, $8, 0.00,
+         $8, false, 'PAYMENT', $9::uuid, $10, $11,
+         $13::uuid, $14::uuid
+       )`,
+      [
+        bankDrId,
         tenantUuid,
+        folioWindowId,
+        sellerVknId,
+        unitId,
+        businessDate,
+        `${trx}_DR`.slice(0, 24),
+        amtStr,
+        batchId,
+        descText,
+        refText,
+        resolvedTender.glAccountCode,
         input.postedByUserId,
-        resolvedTender,
-      );
-      const trx = `PAY_${resolvedTender.tenderCode}`.slice(0, 20);
-      const { folioWindowId, sellerVknId, unitId } = await ensureWindowTx(
-        client,
+        cashierShiftSessionId,
+      ],
+    );
+    await client.query(
+      `INSERT INTO public.folio_ledger_entry (
+         entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+         business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+         net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+         gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+         amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no,
+         posted_by_user_id, cashier_shift_session_id
+       ) VALUES (
+         $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+         $6::date, 'C', $7, 'SETTLEMENT', '120.01.001',
+         $8, 0, 0.00, 0, 0.00,
+         $8, 'TRY', $8, 0.00, $8,
+         $8, false, 'PAYMENT', $9::uuid, $10, $11,
+         $12::uuid, $13::uuid
+       )`,
+      [
+        entryId,
         tenantUuid,
-        input.reservationId,
-        input.windowNumber ?? 1,
-      );
-      const businessDate = await getTenantBusinessDate(client, tenantUuid);
-      const entryId = crypto.randomUUID();
-      const bankDrId = crypto.randomUUID();
-      const batchId = crypto.randomUUID();
-      const amtStr = payMoney.amount.toFixed(2);
-      const descText = input.description?.trim() || null;
-      const refText = input.referenceNo?.trim().slice(0, 64) || null;
+        folioWindowId,
+        sellerVknId,
+        unitId,
+        businessDate,
+        trx,
+        amtStr,
+        batchId,
+        descText,
+        refText,
+        input.postedByUserId,
+        cashierShiftSessionId,
+      ],
+    );
 
-      // Balanced Double-Entry Settlement Batch:
-      //   1. DEBIT  <resolvedTender.glAccountCode> (Tekduzen 100/102/108)
-      //   2. CREDIT 120.01.001 (Guest Ledger Receivable)
-      await client.query(
-        `INSERT INTO public.folio_ledger_entry (
-           entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
-           business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
-           net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
-           gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no,
-           posted_by_user_id, cashier_shift_session_id
-         ) VALUES (
-           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-           $6::date, 'D', $7, 'SETTLEMENT', $12,
-           $8, 0, 0.00, 0, 0.00,
-           $8, 'TRY', $8, $8, 0.00,
-           $8, false, 'PAYMENT', $9::uuid, $10, $11,
-           $13::uuid, $14::uuid
-         )`,
-        [
-          bankDrId,
-          tenantUuid,
-          folioWindowId,
-          sellerVknId,
-          unitId,
-          businessDate,
-          `${trx}_DR`.slice(0, 24),
-          amtStr,
-          batchId,
-          descText,
-          refText,
-          resolvedTender.glAccountCode,
-          input.postedByUserId,
-          cashierShiftSessionId,
-        ],
-      );
-      await client.query(
-        `INSERT INTO public.folio_ledger_entry (
-           entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
-           business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
-           net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
-           gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no,
-           posted_by_user_id, cashier_shift_session_id
-         ) VALUES (
-           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-           $6::date, 'C', $7, 'SETTLEMENT', '120.01.001',
-           $8, 0, 0.00, 0, 0.00,
-           $8, 'TRY', $8, 0.00, $8,
-           $8, false, 'PAYMENT', $9::uuid, $10, $11,
-           $12::uuid, $13::uuid
-         )`,
-        [
-          entryId,
-          tenantUuid,
-          folioWindowId,
-          sellerVknId,
-          unitId,
-          businessDate,
-          trx,
-          amtStr,
-          batchId,
-          descText,
-          refText,
-          input.postedByUserId,
-          cashierShiftSessionId,
-        ],
-      );
-
-      const res = await client.query<FolioLedgerEntryRow>(
-        `SELECT le.entry_id, le.folio_window_id, r.pnr_code, u.unit_number,
-                TO_CHAR(le.business_date, 'YYYY-MM-DD') AS business_date, le.occurred_at::text,
-                TRIM(le.entry_direction) AS entry_direction, le.trx_code, le.usali_schedule_code,
-                le.logo_gl_account_code, le.net_amount_try::text, le.kdv_rate_pct::text,
-                le.kdv_amount_try::text, le.konaklama_tax_rate_pct::text, le.konaklama_tax_amt_try::text,
-                le.gross_amount_try::text, le.debit_amount_try::text, le.credit_amount_try::text,
-                le.description, le.reference_no
-         FROM public.folio_ledger_entry le
-         INNER JOIN public.folio_window fw ON fw.folio_window_id = le.folio_window_id
-         LEFT JOIN public.reservation_master r ON r.reservation_id = fw.reservation_id
-         LEFT JOIN public.physical_unit u ON u.unit_id = le.unit_id
-         WHERE le.entry_id = $1::uuid`,
-        [entryId],
-      );
-      return res.rows[0]!;
-    });
+    const res = await client.query<FolioLedgerEntryRow>(
+      `SELECT le.entry_id, le.folio_window_id, r.pnr_code, u.unit_number,
+              TO_CHAR(le.business_date, 'YYYY-MM-DD') AS business_date, le.occurred_at::text,
+              TRIM(le.entry_direction) AS entry_direction, le.trx_code, le.usali_schedule_code,
+              le.logo_gl_account_code, le.net_amount_try::text, le.kdv_rate_pct::text,
+              le.kdv_amount_try::text, le.konaklama_tax_rate_pct::text, le.konaklama_tax_amt_try::text,
+              le.gross_amount_try::text, le.debit_amount_try::text, le.credit_amount_try::text,
+              le.description, le.reference_no
+       FROM public.folio_ledger_entry le
+       INNER JOIN public.folio_window fw ON fw.folio_window_id = le.folio_window_id
+       LEFT JOIN public.reservation_master r ON r.reservation_id = fw.reservation_id
+       LEFT JOIN public.physical_unit u ON u.unit_id = le.unit_id
+       WHERE le.entry_id = $1::uuid`,
+      [entryId],
+    );
+    return res.rows[0]!;
   }
 
   public async listNightAuditRuns(tenantId: string): Promise<{ currentBusinessDate: string; runs: readonly NightAuditRunRow[] }> {

@@ -99,6 +99,14 @@ export interface SignedOfflineEscrowPayload {
   readonly signatureHex: string;
 }
 
+export interface RoomChargeKdvSplitBucket {
+  readonly kdvPercent: 1 | 10 | 20;
+  readonly gross: Money;
+  readonly net: Money;
+  readonly kdv: Money;
+  readonly waterfall: HospitalityWaterfallResult;
+}
+
 export interface PosCheckSettlementRequest {
   readonly checkId: string;
   readonly waiterEmployeeId: string;
@@ -109,6 +117,7 @@ export interface PosCheckSettlementRequest {
   readonly tenders: readonly SplitTenderItem[];
   readonly isNetworkOnline?: boolean | undefined;
   readonly offlineEscrowPayload?: SignedOfflineEscrowPayload | undefined;
+  readonly receiptSequenceNumber?: number | undefined;
 }
 
 export interface PosCheckSettlementResult {
@@ -118,10 +127,11 @@ export interface PosCheckSettlementResult {
   readonly totalKdv: Money;
   readonly tipLiability: Money;
   readonly grandTotalPaid: Money;
-  readonly fiscalReceipt?: Gmp3ReceiptResponse | undefined;
+  readonly fiscalReceipt?: Gmp3ReceiptResponse | null | undefined;
   readonly roomChargeWaterfall?: HospitalityWaterfallResult | undefined;
+  readonly roomChargeKdvBreakdown?: readonly RoomChargeKdvSplitBucket[] | undefined;
   readonly settlementMode: 'ONLINE_GMP3' | 'OFFLINE_ESCROW_FALLBACK';
-  readonly fiscalSyncStatus?: 'SYNCED' | 'QUEUED_OFFLINE_RETRY' | 'NON_FISCAL_ROOM_TRANSFER' | undefined;
+  readonly fiscalSyncStatus?: 'SYNCED' | 'FISCAL_PENDING' | 'QUEUED_OFFLINE_RETRY' | 'NON_FISCAL_ROOM_TRANSFER' | undefined;
   readonly queuedGmp3Payload?: Gmp3ReceiptRequest | undefined;
   readonly fiscalOfflineError?: string | undefined;
   readonly settledAtUtc: string;
@@ -140,6 +150,7 @@ export class TouchPosTerminalController {
   private readonly explicitHmacSecret: string | undefined;
   private waiterRegistry: Map<string, { employeeId: string; name: string; pinHash: string; pinSalt: string }> = new Map();
   private activeWaiterSession: { employeeId: string; name: string; authenticatedAtUtc: string } | null = null;
+  private receiptSequenceCounter = 0;
 
   constructor(
     terminalId = 'POS-TER-FNB-01',
@@ -349,18 +360,23 @@ export class TouchPosTerminalController {
   }
 
   /**
-   * Settles a POS check with split tender, non-taxable TIP_LIABILITY separation,
-   * MIFARE DESFire EV3 wristband settlement (with 250 TRY offline escrow fallback),
-   * and multi-VKN room-charge folio routing.
+   * Pure pre-flight settlement validator (zero hardware dispatch, zero RAM mutation).
+   * Used before committing PostgreSQL settlement transactions so rejected settlements
+   * never dispatch fiscal receipts or mutate terminal state.
    */
-  async settleCheck(request: PosCheckSettlementRequest): Promise<PosCheckSettlementResult> {
-    const nowUtc = new Date().toISOString();
-
+  validateSettlementPreFlight(request: PosCheckSettlementRequest): {
+    totalTaxableGross: Money;
+    totalKdv: Money;
+    tipLiability: Money;
+    grandTotalPaid: Money;
+    isOnline: boolean;
+    roomChargeWaterfall?: HospitalityWaterfallResult | undefined;
+    roomChargeKdvBreakdown?: readonly RoomChargeKdvSplitBucket[] | undefined;
+  } {
     if (request.lines.length === 0) {
       throw new Error('Cannot settle an empty POS check: at least 1 line is required');
     }
 
-    // 1. Compute line totals and KDV strictly with Money
     let totalTaxableGross = Money.zero('TRY');
     let totalKdv = Money.zero('TRY');
 
@@ -369,11 +385,9 @@ export class TouchPosTerminalController {
       totalKdv = totalKdv.add(line.lineKdv);
     }
 
-    // 2. Non-taxable TIP_LIABILITY Separation: Tips are exempt from KDV
     const tipLiability = request.tipLiabilityAmount ?? Money.zero('TRY');
     const grandTotalPaid = totalTaxableGross.add(tipLiability);
 
-    // 3. Verify total tender match
     let totalTender = Money.zero('TRY');
     for (const t of request.tenders) {
       totalTender = totalTender.add(t.amount);
@@ -385,32 +399,155 @@ export class TouchPosTerminalController {
       );
     }
 
-    // 4. Handle Offline Escrow Fallback (250 TRY cap)
     const isOnline = request.isNetworkOnline ?? true;
     if (!isOnline) {
       const wristbandTender = request.tenders.find((t) => t.tenderType === 'WRISTBAND');
       if (!wristbandTender) {
         throw new Error('Offline terminal settlement only permits verified MIFARE DESFire EV3 WRISTBAND escrow tender');
       }
-
       if (!request.offlineEscrowPayload) {
         throw new Error('Missing signed offline escrow payload for offline wristband transaction');
       }
-
-      // Verify cryptographic signature
       const validSig = this.verifyOfflineEscrowSignature(request.offlineEscrowPayload);
       if (!validSig) {
         throw new Error('Offline Escrow Cryptographic Signature Invalid: forged or tampered offline wristband payload');
       }
-
-      // Verify 250 TRY offline floor escrow pocket cap rule
       const capAmount = Money.from(new Decimal(request.offlineEscrowPayload.offlinePocketCapKurus).dividedBy(100), 'TRY');
       if (grandTotalPaid.amount.greaterThan(capAmount.amount)) {
         throw new Error(
           `EXCEEDS_OFFLINE_ESCROW_CAP: Grand total (${grandTotalPaid.format()}) exceeds 250 TRY offline floor escrow cap (${capAmount.format()})`,
         );
       }
+      return { totalTaxableGross, totalKdv, tipLiability, grandTotalPaid, isOnline };
+    }
 
+    // Multi-VKN Room-Charge Folio Routing (1 Window = 1 Seller VKN Rule) + exact line-level 1%/10%/20% KDV splits
+    let roomChargeWaterfall: HospitalityWaterfallResult | undefined;
+    let roomChargeKdvBreakdown: RoomChargeKdvSplitBucket[] | undefined;
+    const roomChargeTender = request.tenders.find((t) => t.tenderType === 'ROOM_CHARGE');
+    if (roomChargeTender) {
+      if (!request.customer.stayId || request.customer.assignedFolioWindowId == null) {
+        throw new Error('ROOM_CHARGE tender requires verified guest stayId and assignedFolioWindowId');
+      }
+      if (request.customer.assignedSellerVkn && request.customer.assignedSellerVkn !== request.outlet.sellerVkn) {
+        throw new Error(
+          `1 WINDOW = 1 SELLER VKN RULE VIOLATION: Cannot route charge from seller VKN '${request.outlet.sellerVkn}' into folio window assigned to VKN '${request.customer.assignedSellerVkn}'`,
+        );
+      }
+
+      const bucketGrossMap = new Map<1 | 10 | 20, Decimal>();
+      for (const line of request.lines) {
+        const pct: 1 | 10 | 20 =
+          line.plu.kdvPercent === 1 ? 1 : line.plu.kdvPercent === 20 ? 20 : 10;
+        const prev = bucketGrossMap.get(pct) ?? new Decimal(0);
+        bucketGrossMap.set(pct, prev.plus(line.lineGross.amount));
+      }
+
+      const taxableRoomShare = Decimal.min(roomChargeTender.amount.amount, totalTaxableGross.amount);
+      const prorationRatio = totalTaxableGross.amount.gt(0)
+        ? taxableRoomShare.dividedBy(totalTaxableGross.amount)
+        : new Decimal(0);
+
+      const sortedEntries = Array.from(bucketGrossMap.entries()).sort((a, b) => a[0] - b[0]);
+      const buckets: RoomChargeKdvSplitBucket[] = [];
+      let allocatedGrossSum = new Decimal(0);
+      let aggNet = Money.zero('TRY');
+      let aggKdv = Money.zero('TRY');
+      let aggGross = Money.zero('TRY');
+
+      for (let i = 0; i < sortedEntries.length; i++) {
+        const [kdvPercent, rawBucketGross] = sortedEntries[i]!;
+        const isLast = i === sortedEntries.length - 1;
+        const scaledGrossDec = isLast
+          ? Decimal.max(new Decimal(0), taxableRoomShare.minus(allocatedGrossSum)).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+          : rawBucketGross.times(prorationRatio).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+        allocatedGrossSum = allocatedGrossSum.plus(scaledGrossDec);
+        if (!scaledGrossDec.gt(0)) continue;
+
+        const rateDecimal = new Decimal(kdvPercent).dividedBy(100);
+        const grossMoney = Money.from(scaledGrossDec, 'TRY');
+        const netDec = scaledGrossDec.dividedBy(new Decimal(1).plus(rateDecimal)).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+        const netMoney = Money.from(netDec, 'TRY');
+        const kdvMoney = grossMoney.subtract(netMoney);
+
+        const bucketWaterfall = computeEightStepHospitalityWaterfall({
+          baseContractRate: netMoney,
+          kdvRate: rateDecimal,
+          kvRateOverride: new Decimal('0.00'), // No Konaklama Vergisi on pure outlet F&B
+        });
+        const exactBucketWaterfall: HospitalityWaterfallResult = {
+          ...bucketWaterfall,
+          step5NetAccommodationBase: netMoney,
+          step7Kdv: kdvMoney,
+          step7KdvRate: rateDecimal,
+          step8GrossFolioTotal: grossMoney,
+        };
+
+        buckets.push({
+          kdvPercent,
+          gross: grossMoney,
+          net: netMoney,
+          kdv: kdvMoney,
+          waterfall: exactBucketWaterfall,
+        });
+
+        aggNet = aggNet.add(netMoney);
+        aggKdv = aggKdv.add(kdvMoney);
+        aggGross = aggGross.add(grossMoney);
+      }
+
+      roomChargeKdvBreakdown = buckets;
+      const effectiveRate =
+        buckets.length === 1
+          ? new Decimal(buckets[0]!.kdvPercent).dividedBy(100)
+          : aggNet.amount.gt(0)
+            ? aggKdv.amount.dividedBy(aggNet.amount).toDecimalPlaces(4, Decimal.ROUND_HALF_EVEN)
+            : new Decimal(0);
+
+      roomChargeWaterfall = {
+        step1BaseRate: aggNet,
+        step2EarlyBirdDiscount: Money.zero('TRY'),
+        step3CampaignDiscount: Money.zero('TRY'),
+        step4ChildSupplementsTotal: Money.zero('TRY'),
+        step5NetAccommodationBase: aggNet,
+        step6KonaklamaVergisi: Money.zero('TRY'),
+        step6KvRate: new Decimal('0.00'),
+        step7Kdv: aggKdv,
+        step7KdvRate: effectiveRate,
+        step8GrossFolioTotal: aggGross,
+      };
+    }
+
+    return {
+      totalTaxableGross,
+      totalKdv,
+      tipLiability,
+      grandTotalPaid,
+      isOnline,
+      roomChargeWaterfall,
+      roomChargeKdvBreakdown,
+    };
+  }
+
+  /**
+   * Settles a POS check with split tender, non-taxable TIP_LIABILITY separation,
+   * MIFARE DESFire EV3 wristband settlement (with 250 TRY offline escrow fallback),
+   * and multi-VKN room-charge folio routing.
+   */
+  async settleCheck(request: PosCheckSettlementRequest): Promise<PosCheckSettlementResult> {
+    const nowUtc = new Date().toISOString();
+    const preFlight = this.validateSettlementPreFlight(request);
+    const {
+      totalTaxableGross,
+      totalKdv,
+      tipLiability,
+      grandTotalPaid,
+      isOnline,
+      roomChargeWaterfall,
+      roomChargeKdvBreakdown,
+    } = preFlight;
+
+    if (!isOnline) {
       return {
         success: true,
         checkId: request.checkId,
@@ -421,29 +558,6 @@ export class TouchPosTerminalController {
         settlementMode: 'OFFLINE_ESCROW_FALLBACK',
         settledAtUtc: nowUtc,
       };
-    }
-
-    // 5. Multi-VKN Room-Charge Folio Routing (1 Window = 1 Seller VKN Rule)
-    let roomChargeWaterfall: HospitalityWaterfallResult | undefined;
-    const roomChargeTender = request.tenders.find((t) => t.tenderType === 'ROOM_CHARGE');
-    if (roomChargeTender) {
-      if (!request.customer.stayId || request.customer.assignedFolioWindowId == null) {
-        throw new Error('ROOM_CHARGE tender requires verified guest stayId and assignedFolioWindowId');
-      }
-
-      // Enforce 1 Window = 1 Seller VKN rule
-      if (request.customer.assignedSellerVkn && request.customer.assignedSellerVkn !== request.outlet.sellerVkn) {
-        throw new Error(
-          `1 WINDOW = 1 SELLER VKN RULE VIOLATION: Cannot route charge from seller VKN '${request.outlet.sellerVkn}' into folio window assigned to VKN '${request.customer.assignedSellerVkn}'`,
-        );
-      }
-
-      // Execute 8-Step Hospitality Waterfall
-      roomChargeWaterfall = computeEightStepHospitalityWaterfall({
-        baseContractRate: roomChargeTender.amount,
-        kdvRate: new Decimal('0.10'), // Standard dining rate
-        kvRateOverride: new Decimal('0.00'), // No Konaklama Vergisi on pure outlet F&B
-      });
     }
 
     // 6. Online GMP-3 Fiscal Receipt Dispatch
@@ -480,10 +594,11 @@ export class TouchPosTerminalController {
       return { tenderType: gmpType, amount: t.amount };
     });
 
+    const wireSeqNo = request.receiptSequenceNumber ?? ++this.receiptSequenceCounter;
     const gmp3Req: Gmp3ReceiptRequest = {
       terminalId: this.terminalId,
       cashierId: request.waiterEmployeeId,
-      receiptNumber: Math.floor(Math.random() * 900000) + 100000,
+      receiptNumber: wireSeqNo,
       ...(request.customer.stayId ? { stayId: request.customer.stayId } : {}),
       ...(request.customer.assignedFolioWindowId != null ? { folioWindowId: String(request.customer.assignedFolioWindowId) } : {}),
       items: receiptItems,
@@ -492,8 +607,8 @@ export class TouchPosTerminalController {
 
     const isPureRoomCharge =
       request.tenders.length > 0 && request.tenders.every((t) => t.tenderType === 'ROOM_CHARGE');
-    let fiscalReceipt: Awaited<ReturnType<Gmp3FiscalDispatcher['dispatchFiscalReceipt']>>;
-    let fiscalSyncStatus: 'SYNCED' | 'QUEUED_OFFLINE_RETRY' | 'NON_FISCAL_ROOM_TRANSFER' = 'SYNCED';
+    let fiscalReceipt: Gmp3ReceiptResponse | null = null;
+    let fiscalSyncStatus: 'SYNCED' | 'FISCAL_PENDING' | 'NON_FISCAL_ROOM_TRANSFER' = 'SYNCED';
     let queuedGmp3Payload: Gmp3ReceiptRequest | undefined;
     let fiscalOfflineError: string | undefined;
     try {
@@ -508,28 +623,15 @@ export class TouchPosTerminalController {
         msg.includes('EHOSTUNREACH') ||
         msg.includes('socket');
       if (isPureRoomCharge && isGmp3Unreachable) {
-        // S1-01: Room Folio transfer (Odaya At) is non-fiscal at POS; e-Fatura/e-Arşiv is issued at Front Desk checkout.
+        // D7: Room Folio transfer (Odaya At) is non-fiscal at POS; never synthesize fake receipt numbers.
         fiscalSyncStatus = 'NON_FISCAL_ROOM_TRANSFER';
-        fiscalReceipt = {
-          acknowledged: true,
-          fiscalZNo: 'NON-FISCAL-ROOM-TRANSFER',
-          receiptNumber: gmp3Req.receiptNumber,
-          printedAtIso: new Date().toISOString(),
-          rawAckHex: '06',
-        } as unknown as Awaited<ReturnType<Gmp3FiscalDispatcher['dispatchFiscalReceipt']>>;
+        fiscalReceipt = null;
       } else if (isGmp3Unreachable) {
-        // Sprint 05 Step 5.4: Do NOT block guest settlement with 503 when GMP-3 is unreachable;
-        // complete payment in PG and enqueue a PENDING GMP3_FISCAL_RECEIPT retry row in integration_transactional_outbox.
-        fiscalSyncStatus = 'QUEUED_OFFLINE_RETRY';
+        // D7: Mark FISCAL_PENDING and enqueue PENDING GMP3_FISCAL_RECEIPT outbox row; never fabricate receipt numbers.
+        fiscalSyncStatus = 'FISCAL_PENDING';
         queuedGmp3Payload = gmp3Req;
         fiscalOfflineError = msg;
-        fiscalReceipt = {
-          acknowledged: false,
-          fiscalZNo: 'QUEUED_OFFLINE_RETRY',
-          receiptNumber: gmp3Req.receiptNumber,
-          printedAtIso: new Date().toISOString(),
-          rawAckHex: '',
-        } as unknown as Awaited<ReturnType<Gmp3FiscalDispatcher['dispatchFiscalReceipt']>>;
+        fiscalReceipt = null;
       } else {
         throw gmpErr;
       }
@@ -544,6 +646,7 @@ export class TouchPosTerminalController {
       grandTotalPaid,
       fiscalReceipt,
       roomChargeWaterfall,
+      roomChargeKdvBreakdown,
       settlementMode: 'ONLINE_GMP3',
       fiscalSyncStatus,
       ...(queuedGmp3Payload ? { queuedGmp3Payload } : {}),
@@ -649,7 +752,7 @@ export class CoursePacedKitchenKdsController {
     isExperiment?: boolean | undefined;
     isReconstructed?: boolean | undefined;
   }): PosKdsTicket {
-    const ticketId = `kds_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+    const ticketId = `kds_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
     const now = new Date();
     const isAutoFire = params.autoFire ?? false;
 

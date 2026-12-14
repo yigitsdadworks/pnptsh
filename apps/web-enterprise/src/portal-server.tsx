@@ -10666,48 +10666,52 @@ export function createPanopteshPortalServer(
                 );
                 return;
               }
-              for (const w of guestPayableWindows) {
-                const wm = Money.from(w.balance_try ?? '0.00', 'TRY');
-                if (wm.toKurus() > 0n) {
-                  await folioRepo.postFolioPayment(embedTenantId, {
-                    reservationId: resolvedResId,
-                    windowNumber: w.window_number,
-                    tenderCode: paymentTender,
-                    amountTry: wm.amount.toFixed(2),
-                    postedByUserId: null,
-                    description: `Embedded SuperApp Express Checkout Settlement (W${w.window_number})`,
-                    referenceNo:
-                      settledAuthRef ??
-                      (body['referenceNo']
-                        ? String(body['referenceNo'])
-                        : body['paymentToken']
-                          ? String(body['paymentToken'])
-                          : null),
-                  });
-                  totalSettledMoney = totalSettledMoney.add(wm);
-                  settledWindowIds.push(w.folio_window_id);
-                }
-              }
+            }
 
-              if (settledIntentId) {
-                await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+            // P0-10: Execute payment settlement, e-Document invoice creation, and CHECKED_OUT transition
+            // atomically in ONE single PostgreSQL transaction so no partial failure can strand unpaid
+            // checked-out rooms or paid un-checked-out rooms.
+            const eDocumentInvoiceId = crypto.randomUUID();
+            const businessDate = windowSnapshot.meta?.business_date ?? new Date().toISOString().slice(0, 10);
+            const primaryGuestWindow = guestPayableWindows[0] ?? windowSnapshot.windows[0];
+            const paymentTenderAtomic = rawPaymentMethod || 'CREDIT_CARD';
+
+            const reservation = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+              if (guestPayableMoney.toKurus() > 0n) {
+                for (const w of guestPayableWindows) {
+                  const wm = Money.from(w.balance_try ?? '0.00', 'TRY');
+                  if (wm.toKurus() > 0n) {
+                    await folioRepo.postFolioPaymentTx(client, embedTenantUuid, {
+                      reservationId: resolvedResId,
+                      windowNumber: w.window_number,
+                      tenderCode: paymentTenderAtomic,
+                      amountTry: wm.amount.toFixed(2),
+                      postedByUserId: null,
+                      description: `Embedded SuperApp Express Checkout Settlement (W${w.window_number})`,
+                      referenceNo:
+                        settledAuthRef ??
+                        (body['referenceNo']
+                          ? String(body['referenceNo'])
+                          : body['paymentToken']
+                            ? String(body['paymentToken'])
+                            : null),
+                    });
+                    totalSettledMoney = totalSettledMoney.add(wm);
+                    settledWindowIds.push(w.folio_window_id);
+                  }
+                }
+
+                if (settledIntentId) {
                   await client.query(
                     `UPDATE public.pay_by_link_intent
                         SET webhook_status = 'SETTLED', captured_at = COALESCE(captured_at, NOW()), updated_at = NOW()
                       WHERE tenant_id = $1::uuid AND payment_intent_id = $2::uuid`,
                     [embedTenantUuid, settledIntentId],
                   );
-                });
+                }
               }
-            }
 
-            // Emit real public.e_document_invoice + LOGO_SALES_INVOICE outbox event (D7: Logo is sole legal issuer)
-            const eDocumentInvoiceId = crypto.randomUUID();
-            const businessDate = windowSnapshot.meta?.business_date ?? new Date().toISOString().slice(0, 10);
-            const primaryGuestWindow = guestPayableWindows[0] ?? windowSnapshot.windows[0];
-
-            if (primaryGuestWindow) {
-              await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+              if (primaryGuestWindow) {
                 await client.query(
                   `INSERT INTO public.e_document_invoice (
                      invoice_id, tenant_id, folio_window_id, seller_vkn_id, buyer_cari_id,
@@ -10747,20 +10751,21 @@ export function createPanopteshPortalServer(
                     JSON.stringify({ invoiceId: eDocumentInvoiceId }),
                   ],
                 );
-              });
-            }
+              }
 
-            const reservation = await resRepo.transitionReservationStatus(
-              embedTenantId,
-              resolvedResId,
-              'CHECKED_OUT',
-              {
-                actorUserId: proxyCtx.reqActor.id,
-                allowOpenBalance:
-                  untouchedNonGuestWindowIds.length > 0 &&
-                  guestPayableMoney.toKurus() === totalSettledMoney.toKurus(),
-              },
-            );
+              return resRepo.transitionReservationStatusTx(
+                client,
+                embedTenantUuid,
+                resolvedResId,
+                'CHECKED_OUT',
+                {
+                  actorUserId: proxyCtx.reqActor.id,
+                  allowOpenBalance:
+                    untouchedNonGuestWindowIds.length > 0 &&
+                    guestPayableMoney.toKurus() === totalSettledMoney.toKurus(),
+                },
+              );
+            });
             // W5-2.1 / W7-02.2: Inline critical statutory dispatch for Logo sales invoice & KBS 1774 departure
             await getExternalIntegrationHubRepo().dispatchCriticalStatutoryOutboxIfConfigured(embedTenantId, {
               targetSystems: [
@@ -12413,19 +12418,54 @@ export function createPanopteshPortalServer(
               return;
             }
             const subCheckId = typeof body['subCheckId'] === 'string' && body['subCheckId'].trim() ? body['subCheckId'].trim() : undefined;
-            const settlementType = String(body['paymentMethod'] || body['tenderType'] || body['settlementType'] || 'ROOM_CHARGE');
-            const tenderType = String(body['paymentMethod'] || body['tenderType'] || settlementType);
+            const rawPortalTender = body['paymentMethod'] ?? body['tenderType'] ?? body['settlementType'] ?? body['status'];
+            const parsePortalTender = (raw: unknown): 'CASH' | 'CREDIT_CARD' | 'WRISTBAND' | 'ROOM_CHARGE' | null => {
+              if (typeof raw !== 'string') return null;
+              const up = raw.trim().toUpperCase();
+              if (!up) return null;
+              if (up === 'CASH' || up === 'SETTLED_CASH' || up === 'NAKIT') return 'CASH';
+              if (up.includes('WRISTBAND')) return 'WRISTBAND';
+              if (
+                up === 'CREDIT_CARD' ||
+                up === 'CARD' ||
+                up === 'POS_CARD' ||
+                up === 'SETTLED_OKC_FISCAL' ||
+                up === 'SETTLED_OKC_CARD' ||
+                up === 'OKC_FISCAL' ||
+                up === 'OKC' ||
+                up === 'FISCAL'
+              ) {
+                return 'CREDIT_CARD';
+              }
+              if (
+                up === 'ROOM_CHARGE' ||
+                up === 'SETTLED_ROOM_CHARGE' ||
+                up === 'ROOM_FOLIO' ||
+                up === 'FOLIO' ||
+                up === 'ODAYA_AT'
+              ) {
+                return 'ROOM_CHARGE';
+              }
+              return null;
+            };
+            const parsedPortalTender = parsePortalTender(rawPortalTender);
+            if (!parsedPortalTender) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'POS_TENDER_TYPE_REQUIRED',
+                  message:
+                    'POS_TENDER_TYPE_REQUIRED: A recognized tenderType (CASH, CREDIT_CARD, WRISTBAND, ROOM_CHARGE, SETTLED_OKC_FISCAL, SETTLED_ROOM_CHARGE) is required.',
+                }),
+              );
+              return;
+            }
+            const settlementType = String(rawPortalTender).trim();
+            const tenderType = String(body['paymentMethod'] ?? body['tenderType'] ?? settlementType).trim();
             const roomNumber = String(body['roomNumber'] || '');
             const wristbandId = String(body['wristbandId'] || '');
-            const newStatus =
-              settlementType === 'SETTLED_OKC_FISCAL' ||
-              settlementType.toUpperCase().includes('OKC') ||
-              settlementType.toUpperCase().includes('FISCAL') ||
-              settlementType.toUpperCase().includes('WRISTBAND') ||
-              settlementType.toUpperCase().includes('CASH') ||
-              settlementType.toUpperCase().includes('CARD')
-                ? 'SETTLED_OKC_FISCAL'
-                : 'SETTLED_ROOM_CHARGE';
+            const newStatus = parsedPortalTender === 'ROOM_CHARGE' ? 'SETTLED_ROOM_CHARGE' : 'SETTLED_OKC_FISCAL';
             const tipMoney =
               body['tipAmountTry'] !== undefined || body['tipLiabilityTry'] !== undefined || body['tipTry'] !== undefined
                 ? parsePortalPosMoney(body['tipAmountTry'] ?? body['tipLiabilityTry'] ?? body['tipTry'], '0.00')
@@ -12462,6 +12502,39 @@ export function createPanopteshPortalServer(
                 throw err;
               }
 
+              // P0-10: When subCheckId is passed, lock and validate pos_check_subcheck so ONLY that subcheck's
+              // exact allocated_amount_try is settled (never the full parent check total!) and reject already-settled subchecks with 409.
+              let subCheckAllocatedTry: string | null = null;
+              if (subCheckId) {
+                const subRes = await client.query<{
+                  sub_check_id: string;
+                  allocated_amount_try: string;
+                  sub_check_status: string;
+                }>(
+                  `SELECT sub_check_id::text, allocated_amount_try::numeric(18,2)::text, sub_check_status
+                     FROM public.pos_check_subcheck
+                    WHERE tenant_id = $1::uuid
+                      AND pos_check_id = $2::uuid
+                      AND sub_check_code = $3
+                    FOR UPDATE`,
+                  [tenantCtx.tenantUuid, posCheckUuid, subCheckId],
+                );
+                const subRow = subRes.rows[0];
+                if (!subRow) {
+                  const err = new Error(`SUBCHECK_NOT_FOUND: Sub-check ${subCheckId} not found on check ${checkId}.`) as Error & { statusCode?: number; code?: string };
+                  err.statusCode = 404;
+                  err.code = 'SUBCHECK_NOT_FOUND';
+                  throw err;
+                }
+                if (String(subRow.sub_check_status || '').toUpperCase() === 'SETTLED') {
+                  const err = new Error(`SUBCHECK_ALREADY_SETTLED: Sub-check ${subCheckId} is already SETTLED.`) as Error & { statusCode?: number; code?: string };
+                  err.statusCode = 409;
+                  err.code = 'SUBCHECK_ALREADY_SETTLED';
+                  throw err;
+                }
+                subCheckAllocatedTry = subRow.allocated_amount_try;
+              }
+
               const activeLinesRes = await client.query<{
                 check_line_id: string;
                 line_code: string | null;
@@ -12476,9 +12549,9 @@ export function createPanopteshPortalServer(
               }>(
                 `SELECT l.check_line_id::text, l.line_code, p.plu_code, p.item_name_tr,
                         GREATEST(0, l.quantity - COALESCE(rev.rev_qty, 0))::numeric(10,3)::text AS rem_qty,
-                        CASE WHEN p.sale_price_try > 0 THEN p.sale_price_try ELSE l.unit_price_try END::numeric(18,2)::text AS effective_unit_price_try,
+                        CASE WHEN l.unit_price_try > 0 THEN l.unit_price_try ELSE p.sale_price_try END::numeric(18,2)::text AS effective_unit_price_try,
                         CASE
-                          WHEN p.sale_price_try > 0 THEN ROUND(GREATEST(0, l.quantity - COALESCE(rev.rev_qty, 0)) * p.sale_price_try, 2)
+                          WHEN l.unit_price_try > 0 THEN ROUND(GREATEST(0, l.quantity - COALESCE(rev.rev_qty, 0)) * l.unit_price_try, 2)
                           ELSE GREATEST(0, l.net_payable_try - COALESCE(rev.rev_pay, 0))
                         END::numeric(18,2)::text AS rem_pay,
                         p.tax_type_code, p.is_alcoholic_beverage AS is_alc, 2 AS department_no
@@ -12538,28 +12611,83 @@ export function createPanopteshPortalServer(
                 throw new Error('TENANT_NOT_PROVISIONED: seller legal_entity_vkn missing for profit center.');
               }
 
-              const posOrderLines: PosOrderLine[] = activeLinesRes.rows.map((row, idx) => {
-                const aLine = alloc.lines[idx]!;
-                const kdvPct: 1 | 10 | 20 = aLine.kdvRatePct === 1 ? 1 : aLine.kdvRatePct === 20 ? 20 : 10;
-                const taxCat: PosPluItem['taxCategory'] = kdvPct === 1 ? 'STAPLE_RETAIL_1' : kdvPct === 20 ? 'ALCOHOLIC_BEVERAGE_20' : 'FOOD_NON_ALCOHOLIC_10';
-                return {
-                  lineId: row.line_code ?? row.check_line_id,
-                  plu: {
-                    pluId: row.plu_code,
-                    code: row.plu_code,
-                    name: row.item_name_tr,
-                    unitPrice: Money.from(row.effective_unit_price_try, 'TRY'),
-                    taxCategory: taxCat,
-                    kdvPercent: kdvPct,
-                    isAlcoholic: kdvPct === 20,
-                    sellerVkn: supplierVkn,
-                    departmentCode: kdvPct === 20 ? 3 : 2,
-                  },
-                  quantity: Number(row.rem_qty) || 1,
-                  lineGross: Money.from(aLine.discountedGrossTry, 'TRY'),
-                  lineKdv: Money.from(aLine.discountedKdvTry, 'TRY'),
-                };
-              });
+              // Compute KDV buckets — prorated strictly to subCheckAllocatedTry when subCheckId is present!
+              const parentTotalDec = new Decimal(alloc.totalDiscountedGrossTry || '0');
+              const settleTargetDec = subCheckAllocatedTry !== null ? new Decimal(subCheckAllocatedTry) : parentTotalDec;
+              const rawBuckets = new Map<1 | 10 | 20, Decimal>();
+              for (const al of alloc.lines) {
+                const r: 1 | 10 | 20 = al.kdvRatePct === 1 ? 1 : al.kdvRatePct === 20 ? 20 : 10;
+                rawBuckets.set(r, (rawBuckets.get(r) ?? new Decimal(0)).plus(al.discountedGrossTry));
+              }
+              const kdvBuckets = new Map<1 | 10 | 20, { net: Decimal; kdv: Decimal; gross: Decimal }>();
+              const sortedBucketEntries = Array.from(rawBuckets.entries()).sort((a, b) => a[0] - b[0]);
+              const prorationFactor =
+                subCheckAllocatedTry !== null && parentTotalDec.gt(0)
+                  ? settleTargetDec.dividedBy(parentTotalDec)
+                  : new Decimal(1);
+              let bucketAllocSum = new Decimal(0);
+              for (let i = 0; i < sortedBucketEntries.length; i++) {
+                const [kPct, rawGross] = sortedBucketEntries[i]!;
+                const isLast = i === sortedBucketEntries.length - 1;
+                const bucketGross =
+                  subCheckAllocatedTry !== null
+                    ? isLast
+                      ? Decimal.max(new Decimal(0), settleTargetDec.minus(bucketAllocSum)).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+                      : rawGross.times(prorationFactor).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+                    : rawGross.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+                bucketAllocSum = bucketAllocSum.plus(bucketGross);
+                if (!bucketGross.gt(0)) continue;
+                const rateDec = new Decimal(kPct).dividedBy(100);
+                const bucketNet = bucketGross.dividedBy(new Decimal(1).plus(rateDec)).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+                const bucketKdv = Decimal.max(new Decimal(0), bucketGross.minus(bucketNet)).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+                kdvBuckets.set(kPct, { net: bucketNet, kdv: bucketKdv, gross: bucketGross });
+              }
+
+              const posOrderLines: PosOrderLine[] =
+                subCheckAllocatedTry !== null
+                  ? Array.from(kdvBuckets.entries()).map(([kPct, vals]) => {
+                      const taxCat: PosPluItem['taxCategory'] = kPct === 1 ? 'STAPLE_RETAIL_1' : kPct === 20 ? 'ALCOHOLIC_BEVERAGE_20' : 'FOOD_NON_ALCOHOLIC_10';
+                      const grossMoney = Money.from(vals.gross, 'TRY');
+                      return {
+                        lineId: `${subCheckId}-KDV${kPct}`,
+                        plu: {
+                          pluId: `${subCheckId}-KDV${kPct}`,
+                          code: `SUB-${kPct}`,
+                          name: `Sub-Check ${subCheckId} (${kPct}% KDV)`,
+                          unitPrice: grossMoney,
+                          taxCategory: taxCat,
+                          kdvPercent: kPct,
+                          isAlcoholic: kPct === 20,
+                          sellerVkn: supplierVkn,
+                          departmentCode: kPct === 20 ? 3 : 2,
+                        },
+                        quantity: 1,
+                        lineGross: grossMoney,
+                        lineKdv: Money.from(vals.kdv, 'TRY'),
+                      };
+                    })
+                  : activeLinesRes.rows.map((row, idx) => {
+                      const aLine = alloc.lines[idx]!;
+                      const kdvPct: 1 | 10 | 20 = aLine.kdvRatePct === 1 ? 1 : aLine.kdvRatePct === 20 ? 20 : 10;
+                      const taxCat: PosPluItem['taxCategory'] = kdvPct === 1 ? 'STAPLE_RETAIL_1' : kdvPct === 20 ? 'ALCOHOLIC_BEVERAGE_20' : 'FOOD_NON_ALCOHOLIC_10';
+                      return {
+                        lineId: row.line_code ?? row.check_line_id,
+                        plu: {
+                          pluId: row.plu_code,
+                          code: row.plu_code,
+                          name: row.item_name_tr,
+                          unitPrice: Money.from(row.effective_unit_price_try, 'TRY'),
+                          taxCategory: taxCat,
+                          kdvPercent: kdvPct,
+                          isAlcoholic: kdvPct === 20,
+                          sellerVkn: supplierVkn,
+                          departmentCode: kdvPct === 20 ? 3 : 2,
+                        },
+                        quantity: Number(row.rem_qty) || 1,
+                        lineGross: Money.from(aLine.discountedGrossTry, 'TRY'),
+                        lineKdv: Money.from(aLine.discountedKdvTry, 'TRY'),
+                      };
+                    });
 
               const resolvedFolio =
                 newStatus === 'SETTLED_ROOM_CHARGE'
@@ -12573,14 +12701,9 @@ export function createPanopteshPortalServer(
                     })
                   : null;
 
-              const totalGrossMoney = Money.from(alloc.totalDiscountedGrossTry, 'TRY');
+              const totalGrossMoney = Money.from(settleTargetDec.toFixed(2), 'TRY');
               const grandTotalMoney = totalGrossMoney.add(tipMoney);
-              const gmpTender =
-                newStatus === 'SETTLED_ROOM_CHARGE'
-                  ? 'ROOM_CHARGE'
-                  : tenderType.toUpperCase().includes('CASH')
-                    ? 'CASH'
-                    : 'CREDIT_CARD';
+              const gmpTender = parsedPortalTender;
               if (gmpTender === 'CASH') {
                 const shiftQ = await client.query<{ shift_session_id: string }>(
                   `SELECT shift_session_id::text
@@ -12598,47 +12721,104 @@ export function createPanopteshPortalServer(
                   throw err;
                 }
               }
-              const controller = new TouchPosTerminalController('PORTAL-POS-01', { hmacSecret: options.sessionHmacSecret });
-              const ctrlRes = await controller.settleCheck({
+
+              // Pre-flight validate BEFORE PG commit (zero ÖKC dispatch until PG commits!)
+              const portalSettlementRequest = {
                 checkId,
                 waiterEmployeeId: proxyCtx.reqActor.id,
                 outlet: { outletId: 'PORTAL_FNB', outletName: 'Portal F&B', sellerVkn: supplierVkn, sellerTitle: supplierTitle, isTapdkAlcoholLicensed: true, isProhibitedAlcoholZone: false },
-                customer: { customerType: 'HOTEL_GUEST', stayId: resolvedFolio?.stayId ?? 'stay_portal', roomNumber, wristbandUid: wristbandId, assignedFolioWindowId: 1, assignedSellerVkn: supplierVkn },
+                customer: { customerType: 'HOTEL_GUEST' as const, stayId: resolvedFolio?.stayId ?? 'stay_portal', roomNumber, wristbandUid: wristbandId, assignedFolioWindowId: 1, assignedSellerVkn: supplierVkn },
                 lines: posOrderLines,
                 ...(tipMoney.amount.gt(0) ? { tipLiabilityAmount: tipMoney } : {}),
                 tenders: [{ tenderType: gmpTender, amount: grandTotalMoney }],
                 isNetworkOnline: true,
-              });
+              };
+              const controller = new TouchPosTerminalController('PORTAL-POS-01', { hmacSecret: options.sessionHmacSecret });
+              const preFlight = controller.validateSettlementPreFlight(portalSettlementRequest);
+              const initialFiscalStatus = gmpTender === 'ROOM_CHARGE' ? 'NON_FISCAL_ROOM_TRANSFER' : 'FISCAL_PENDING';
 
-              await client.query(
-                `UPDATE public.pos_check_header
-                    SET closed_at = now(), check_status = $2, settlement_tender = $3,
-                        voluntary_tip_amt_try = COALESCE(voluntary_tip_amt_try, 0) + $4::numeric(18,2),
-                        e_adisyon_ettn_uuid = NULL,
-                        fiscal_sync_status = $5,
-                        stay_id = COALESCE($6::uuid, stay_id),
-                        folio_window_id = COALESCE($7::uuid, folio_window_id)
-                  WHERE tenant_id = $1::uuid AND pos_check_id = $8::uuid`,
-                [tenantCtx.tenantUuid, newStatus, tenderType.slice(0, 32), tipMoney.amount.toFixed(2), ctrlRes.fiscalSyncStatus ?? 'SYNCED', resolvedFolio?.stayId ?? null, resolvedFolio?.folioWindowId ?? null, posCheckUuid],
-              );
-              await client.query(
-                `UPDATE public.pos_dining_table t SET table_state = 'VACANT'
-                   FROM public.pos_check_header h
-                  WHERE h.pos_check_id = $1::uuid AND h.tenant_id = $2::uuid AND t.table_id = h.table_id AND t.tenant_id = h.tenant_id`,
-                [posCheckUuid, tenantCtx.tenantUuid],
-              );
+              let parentCheckClosed = !subCheckId;
+              let remainingBalanceTry = '0.00';
+              if (subCheckId) {
+                await client.query(
+                  `UPDATE public.pos_check_subcheck
+                      SET sub_check_status = 'SETTLED',
+                          settled_amount_try = $4::numeric(18,2),
+                          tip_amount_try = $5::numeric(18,2),
+                          settlement_tender = $6,
+                          settled_at = now()
+                    WHERE tenant_id = $1::uuid
+                      AND pos_check_id = $2::uuid
+                      AND sub_check_code = $3`,
+                  [
+                    tenantCtx.tenantUuid,
+                    posCheckUuid,
+                    subCheckId,
+                    preFlight.totalTaxableGross.amount.toFixed(2),
+                    preFlight.tipLiability.amount.toFixed(2),
+                    tenderType.slice(0, 32),
+                  ],
+                );
+                const remRes = await client.query<{ open_count: string; remaining_try: string }>(
+                  `SELECT COUNT(*) FILTER (WHERE sub_check_status <> 'SETTLED')::text AS open_count,
+                          COALESCE(SUM(allocated_amount_try) FILTER (WHERE sub_check_status <> 'SETTLED'), 0)::numeric(18,2)::text AS remaining_try
+                     FROM public.pos_check_subcheck
+                    WHERE tenant_id = $1::uuid
+                      AND pos_check_id = $2::uuid`,
+                  [tenantCtx.tenantUuid, posCheckUuid],
+                );
+                parentCheckClosed = Number(remRes.rows[0]?.open_count ?? 0) === 0;
+                remainingBalanceTry = remRes.rows[0]?.remaining_try ?? '0.00';
+              }
+
+              if (parentCheckClosed) {
+                await client.query(
+                  `UPDATE public.pos_check_header
+                      SET closed_at = now(), check_status = $2, settlement_tender = $3,
+                          voluntary_tip_amt_try = COALESCE(voluntary_tip_amt_try, 0) + $4::numeric(18,2),
+                          e_adisyon_ettn_uuid = NULL,
+                          fiscal_sync_status = $5,
+                          stay_id = COALESCE($6::uuid, stay_id),
+                          folio_window_id = COALESCE($7::uuid, folio_window_id)
+                    WHERE tenant_id = $1::uuid AND pos_check_id = $8::uuid`,
+                  [
+                    tenantCtx.tenantUuid,
+                    newStatus,
+                    (subCheckId ? 'SPLIT_SETTLED' : tenderType).slice(0, 32),
+                    tipMoney.amount.toFixed(2),
+                    initialFiscalStatus,
+                    resolvedFolio?.stayId ?? null,
+                    resolvedFolio?.folioWindowId ?? null,
+                    posCheckUuid,
+                  ],
+                );
+                await client.query(
+                  `UPDATE public.pos_dining_table t SET table_state = 'VACANT'
+                     FROM public.pos_check_header h
+                    WHERE h.pos_check_id = $1::uuid AND h.tenant_id = $2::uuid AND t.table_id = h.table_id AND t.tenant_id = h.tenant_id`,
+                  [posCheckUuid, tenantCtx.tenantUuid],
+                );
+              } else {
+                await client.query(
+                  `UPDATE public.pos_check_header
+                      SET check_status = 'PARTIALLY_SETTLED',
+                          voluntary_tip_amt_try = COALESCE(voluntary_tip_amt_try, 0) + $2::numeric(18,2),
+                          fiscal_sync_status = $3,
+                          stay_id = COALESCE($4::uuid, stay_id),
+                          folio_window_id = COALESCE($5::uuid, folio_window_id)
+                    WHERE tenant_id = $1::uuid AND pos_check_id = $6::uuid`,
+                  [
+                    tenantCtx.tenantUuid,
+                    tipMoney.amount.toFixed(2),
+                    initialFiscalStatus,
+                    resolvedFolio?.stayId ?? null,
+                    resolvedFolio?.folioWindowId ?? null,
+                    posCheckUuid,
+                  ],
+                );
+              }
 
               if (newStatus === 'SETTLED_ROOM_CHARGE' && resolvedFolio) {
-                const kdvBuckets = new Map<1 | 10 | 20, { net: Decimal; kdv: Decimal; gross: Decimal }>();
-                for (const al of alloc.lines) {
-                  const r: 1 | 10 | 20 = al.kdvRatePct === 1 ? 1 : al.kdvRatePct === 20 ? 20 : 10;
-                  const prev = kdvBuckets.get(r) ?? { net: new Decimal(0), kdv: new Decimal(0), gross: new Decimal(0) };
-                  kdvBuckets.set(r, {
-                    net: prev.net.plus(al.discountedNetTry),
-                    kdv: prev.kdv.plus(al.discountedKdvTry),
-                    gross: prev.gross.plus(al.discountedGrossTry),
-                  });
-                }
                 for (const [kPct, vals] of kdvBuckets.entries()) {
                   if (!vals.gross.gt(0)) continue;
                   const vatGl = kPct === 1 ? '391.01.001' : kPct === 20 ? '391.01.020' : '391.01.010';
@@ -12706,62 +12886,122 @@ export function createPanopteshPortalServer(
                 });
               }
 
-              await client.query(
-                `INSERT INTO public.integration_transactional_outbox (outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key, payload_jsonb, delivery_status)
-                 VALUES ($1::uuid, $2::uuid, $3::uuid, 'LOGO_EADISYON', $4, $5::jsonb, 'PENDING')
-                 ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
-                [
-                  crypto.randomUUID(),
-                  tenantCtx.tenantUuid,
-                  pc.vknUuid,
-                  `LOGO_ADS:${checkId}`,
-                  JSON.stringify({
-                    checkId,
-                    businessDate,
-                    tableNumber: hdr.table_number ?? null,
-                    lines: activeLinesRes.rows.map((r, idx) => ({
-                      itemName: r.item_name_tr,
-                      quantity: Number(r.rem_qty) || 1,
-                      unitPriceTry: r.effective_unit_price_try,
-                      kdvRatePct: alloc.lines[idx]!.kdvRatePct,
-                      netAmountTry: alloc.lines[idx]!.discountedNetTry,
-                      kdvAmountTry: alloc.lines[idx]!.discountedKdvTry,
-                    })),
-                  }),
-                ],
-              );
+              if (parentCheckClosed) {
+                await client.query(
+                  `INSERT INTO public.integration_transactional_outbox (outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key, payload_jsonb, delivery_status)
+                   VALUES ($1::uuid, $2::uuid, $3::uuid, 'LOGO_EADISYON', $4, $5::jsonb, 'PENDING')
+                   ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+                  [
+                    crypto.randomUUID(),
+                    tenantCtx.tenantUuid,
+                    pc.vknUuid,
+                    `LOGO_ADS:${checkId}`,
+                    JSON.stringify({
+                      checkId,
+                      businessDate,
+                      tableNumber: hdr.table_number ?? null,
+                      lines: activeLinesRes.rows.map((r, idx) => ({
+                        itemName: r.item_name_tr,
+                        quantity: Number(r.rem_qty) || 1,
+                        unitPriceTry: r.effective_unit_price_try,
+                        kdvRatePct: alloc.lines[idx]!.kdvRatePct,
+                        netAmountTry: alloc.lines[idx]!.discountedNetTry,
+                        kdvAmountTry: alloc.lines[idx]!.discountedKdvTry,
+                      })),
+                    }),
+                  ],
+                );
 
-              for (const r of activeLinesRes.rows) {
-                const bomSpecs = await resolvePosBomRecipeIngredientsTx(client, tenantCtx.tenantUuid, { pluCode: r.plu_code, itemName: r.item_name_tr });
-                for (const spec of bomSpecs) {
-                  await depleteFefoBySkuAtomicTx(client, tenantCtx.tenantUuid, spec.skuId, new Decimal(spec.qtyPerPortion).times(Math.max(1, Number(r.rem_qty) || 1)).toFixed(4), {
-                    movementType: 'POS_BOM_DEPLETION',
-                    businessDate,
-                    sellerVknId: pc.vknUuid,
-                  });
+                for (const r of activeLinesRes.rows) {
+                  const bomSpecs = await resolvePosBomRecipeIngredientsTx(client, tenantCtx.tenantUuid, { pluCode: r.plu_code, itemName: r.item_name_tr });
+                  for (const spec of bomSpecs) {
+                    await depleteFefoBySkuAtomicTx(client, tenantCtx.tenantUuid, spec.skuId, new Decimal(spec.qtyPerPortion).times(Math.max(1, Number(r.rem_qty) || 1)).toFixed(4), {
+                      movementType: 'POS_BOM_DEPLETION',
+                      businessDate,
+                      sellerVknId: pc.vknUuid,
+                    });
+                  }
                 }
               }
 
               return {
                 checkId,
-                status: newStatus,
-                totalTaxableGrossTry: ctrlRes.totalTaxableGross.amount.toFixed(2),
-                totalKdvTry: ctrlRes.totalKdv.amount.toFixed(2),
-                tipLiabilityTry: ctrlRes.tipLiability.amount.toFixed(2),
-                grandTotalPaidTry: ctrlRes.grandTotalPaid.amount.toFixed(2),
+                posCheckUuid,
+                vknUuid: pc.vknUuid,
+                status: parentCheckClosed ? newStatus : 'PARTIALLY_SETTLED',
+                parentCheckClosed,
+                remainingBalanceTry,
+                totalTaxableGrossTry: preFlight.totalTaxableGross.amount.toFixed(2),
+                totalKdvTry: preFlight.totalKdv.amount.toFixed(2),
+                tipLiabilityTry: preFlight.tipLiability.amount.toFixed(2),
+                grandTotalPaidTry: preFlight.grandTotalPaid.amount.toFixed(2),
                 folioWindowId: resolvedFolio?.folioWindowId ?? null,
                 reservationId: resolvedFolio?.reservationId ?? null,
+                controller,
+                portalSettlementRequest,
               };
             });
 
-            await new ExternalIntegrationHubRepository(pgDriver).dispatchCriticalStatutoryOutboxIfConfigured(embedTenantId, { targetSystems: ['LOGO_EADISYON'] });
+            // Dispatch ÖKC strictly AFTER PostgreSQL settlement transaction commits
+            const ctrlRes = await settleOut.controller.settleCheck(settleOut.portalSettlementRequest);
+            const postFiscalStatus = ctrlRes.fiscalSyncStatus ?? 'SYNCED';
+            const postReceiptNo = ctrlRes.fiscalReceipt?.fiscalSlipUid
+              ? String(ctrlRes.fiscalReceipt.fiscalSlipUid).slice(0, 32)
+              : null;
+            await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
+              await client.query(
+                `UPDATE public.pos_check_header
+                    SET gmp3_okc_receipt_no = COALESCE($2, gmp3_okc_receipt_no),
+                        fiscal_sync_status = $3
+                  WHERE tenant_id = $1::uuid AND pos_check_id = $4::uuid`,
+                [embedTenantUuid, postReceiptNo, postFiscalStatus, settleOut.posCheckUuid],
+              );
+              if (postFiscalStatus === 'FISCAL_PENDING' || postFiscalStatus === 'QUEUED_OFFLINE_RETRY') {
+                await client.query(
+                  `INSERT INTO public.integration_transactional_outbox (
+                     outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key, payload_jsonb, delivery_status, last_error_detail
+                   ) VALUES ($1::uuid, $2::uuid, $3::uuid, 'GMP3_FISCAL_RECEIPT', $4, $5::jsonb, 'PENDING', $6)
+                   ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+                  [
+                    toDeterministicUuid(`gmp3_fiscal_outbox:${embedTenantUuid}`, `${checkId}:${subCheckId ?? 'FULL'}`),
+                    embedTenantUuid,
+                    settleOut.vknUuid,
+                    `gmp3_receipt:${checkId}${subCheckId ? `:${subCheckId}` : ''}`,
+                    JSON.stringify({
+                      posCheckId: settleOut.posCheckUuid,
+                      checkId,
+                      ...(subCheckId ? { subCheckId } : {}),
+                      fiscalSyncStatus: postFiscalStatus,
+                      grandTotalPaidTry: settleOut.grandTotalPaidTry,
+                      gmp3Request: ctrlRes.queuedGmp3Payload ?? null,
+                    }),
+                    ctrlRes.fiscalOfflineError ?? 'GMP3_DEVICE_OFFLINE',
+                  ],
+                );
+              }
+            });
+
+            if (settleOut.parentCheckClosed) {
+              await new ExternalIntegrationHubRepository(pgDriver).dispatchCriticalStatutoryOutboxIfConfigured(embedTenantId, { targetSystems: ['LOGO_EADISYON'] });
+            }
             await refreshLivePgSnapshot(embedTenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(
               JSON.stringify({
                 ok: true,
                 check: { checkId, status: settleOut.status, totalTry: settleOut.totalTaxableGrossTry, totalTryFormatted: `${settleOut.totalTaxableGrossTry} TRY` },
-                settlement: settleOut,
+                ...(subCheckId ? { subCheckId, parentCheckClosed: settleOut.parentCheckClosed, remainingBalanceTry: settleOut.remainingBalanceTry } : {}),
+                fiscalSyncStatus: postFiscalStatus,
+                settlement: {
+                  checkId: settleOut.checkId,
+                  status: settleOut.status,
+                  totalTaxableGrossTry: settleOut.totalTaxableGrossTry,
+                  totalKdvTry: settleOut.totalKdvTry,
+                  tipLiabilityTry: settleOut.tipLiabilityTry,
+                  grandTotalPaidTry: settleOut.grandTotalPaidTry,
+                  folioWindowId: settleOut.folioWindowId,
+                  reservationId: settleOut.reservationId,
+                },
                 ...(settleOut.folioWindowId ? { folioWindowId: settleOut.folioWindowId } : {}),
                 ...(settleOut.reservationId ? { reservationId: settleOut.reservationId } : {}),
               }),
@@ -16529,19 +16769,8 @@ export function createPanopteshPortalServer(
               waiveEarlyDeparturePenalty:
                 body['waiveEarlyDeparturePenalty'] === true || body['waiveEarlyDeparturePenalty'] === 'true',
             });
-            if (nextStatus === 'CANCELLED' && !waivePenalty && (autoPenaltyTry ?? 0) > 0) {
-              await getCoreFolioNightAuditRepo()
-                .postFolioCharge(tenantId, {
-                  reservationId: reservation.reservation_id,
-                  windowNumber: 1,
-                  trxCode: 'CANCEL_PENALTY',
-                  grossAmountTry: autoPenaltyTry!,
-                  applyAccommodationTax: false,
-                  description: autoCancelReason || `Cancellation penalty (${reservation.pnr_code})`,
-                  referenceNo: reservation.pnr_code,
-                })
-                .catch(() => {});
-            }
+            // P0-10: CANCELLATION_PENALTY is posted atomically inside resRepo.transitionReservationStatus -> transitionReservationStatusTx
+            // (never fire a duplicate non-atomic postFolioCharge(...).catch(() => {}) outside the status transaction).
             const opsRepo = getCorePmsOpsRepo();
             await opsRepo.recordAuditEvent(tenantId, {
               actorId: proxyCtx.reqActor.id,

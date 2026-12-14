@@ -2832,6 +2832,18 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         let check: LivePosCheck;
         if (existingIdx >= 0) {
           const existingCheck = store.openChecks[existingIdx]!;
+          const existingMemStatus = String(existingCheck.status || '').toUpperCase();
+          if (existingMemStatus.startsWith('SETTLED') || existingMemStatus === 'MERGED_CLOSED') {
+            res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'POS_CHECK_ALREADY_CLOSED',
+                message: `POS_CHECK_ALREADY_CLOSED: Check ${checkId} is already ${existingMemStatus} and cannot accept new lines.`,
+              }),
+            );
+            return;
+          }
           const replaceItems = body['replaceItems'] === true || body['replaceItems'] === 'true';
           const mergedItems =
             items.length > 0
@@ -2881,13 +2893,35 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             const tableNumber = check.tableCode.slice(0, 16) || 'T-01';
             const posCheckUuid = toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, check.checkId);
 
-            const existingHdrRes = await client.query<{ profit_center_id: string }>(
-              `SELECT profit_center_id::text FROM public.pos_check_header
-                WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid LIMIT 1`,
+            const existingHdrRes = await client.query<{
+              profit_center_id: string;
+              check_status: string | null;
+              closed_at: Date | string | null;
+            }>(
+              `SELECT profit_center_id::text, check_status, closed_at
+                 FROM public.pos_check_header
+                WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid
+                FOR UPDATE`,
               [tenantCtx.tenantUuid, posCheckUuid],
             );
+            const existingHdr = existingHdrRes.rows[0];
+            if (existingHdr) {
+              const pgCheckStatus = String(existingHdr.check_status || 'OPEN').toUpperCase();
+              if (
+                pgCheckStatus.startsWith('SETTLED') ||
+                pgCheckStatus === 'MERGED_CLOSED' ||
+                existingHdr.closed_at !== null
+              ) {
+                const closedErr = new Error(
+                  `POS_CHECK_ALREADY_CLOSED: Check ${check.checkId} is already ${pgCheckStatus} and cannot accept new lines.`,
+                ) as Error & { statusCode?: number; code?: string };
+                closedErr.statusCode = 409;
+                closedErr.code = 'POS_CHECK_ALREADY_CLOSED';
+                throw closedErr;
+              }
+            }
             let targetPcUuid = String(
-              body['profitCenterId'] ?? body['profitCenterUuid'] ?? existingHdrRes.rows[0]?.profit_center_id ?? '',
+              body['profitCenterId'] ?? body['profitCenterUuid'] ?? existingHdr?.profit_center_id ?? '',
             ).trim();
             if (!targetPcUuid) {
               const explicitOutlet = typeof body['outletCode'] === 'string' ? body['outletCode'].trim() : '';
@@ -2907,6 +2941,106 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               throw new Error('PROFIT_CENTER_REQUIRED: profitCenterId is required to open a POS check.');
             }
             const pc = await resolveProfitCenterVknTx(client, tenantCtx.tenantUuid, targetPcUuid);
+
+            // P0-07: Resolve outlet TAPDK alcohol license & prohibited-zone status from DB (never hardcode true/false)
+            const facilityMetaRes = await client.query<{
+              facility_code: string;
+              facility_name_tr: string;
+              usali_schedule_code: string;
+            }>(
+              `SELECT facility_code, facility_name_tr, usali_schedule_code
+                 FROM public.profit_center_facility
+                WHERE tenant_id = $1::uuid AND profit_center_id = $2::uuid
+                LIMIT 1`,
+              [tenantCtx.tenantUuid, pc.profitCenterUuid],
+            );
+            const facilityMeta = facilityMetaRes.rows[0];
+            const facCodeUpper = String(facilityMeta?.facility_code ?? outletCode ?? '').toUpperCase();
+            const facNameUpper = String(facilityMeta?.facility_name_tr ?? '').toUpperCase();
+            const facSchedUpper = String(facilityMeta?.usali_schedule_code ?? '').toUpperCase();
+            const inherentAlcoholFreeZone =
+              /(^|[^A-Z])(SPA|KIDS|CHILD|FAMILY|MOSQUE|MESCIT|ALCOHOL_FREE|HAMAM|THERMAL|PLAYGROUND)([^A-Z]|$)/.test(
+                `${facCodeUpper} ${facNameUpper} ${facSchedUpper}`,
+              );
+
+            const tapdkPolicyRes = await client.query<{
+              policy_code: string;
+              enforcement_mode: string;
+              action_payload_jsonb: Record<string, unknown> | null;
+            }>(
+              `SELECT policy_code, enforcement_mode, action_payload_jsonb
+                 FROM public.admin_policy_toggles
+                WHERE tenant_id = $1::uuid
+                  AND policy_code IN ($2, $3, 'TAPDK_ALCOHOL_POLICY')`,
+              [
+                tenantCtx.tenantUuid,
+                `TAPDK_OUTLET_${facCodeUpper}`.slice(0, 64),
+                `TAPDK_OUTLET_${pc.profitCenterUuid}`.slice(0, 64),
+              ],
+            );
+            let dbTapdkLicensed = !inherentAlcoholFreeZone;
+            let dbProhibitedZone = inherentAlcoholFreeZone;
+            for (const pol of tapdkPolicyRes.rows) {
+              const payload = pol.action_payload_jsonb ?? {};
+              if (pol.policy_code === 'TAPDK_ALCOHOL_POLICY') {
+                const prohibitedCodes = Array.isArray(payload['prohibitedFacilityCodes'])
+                  ? (payload['prohibitedFacilityCodes'] as unknown[]).map((c) => String(c).toUpperCase())
+                  : [];
+                const unlicensedCodes = Array.isArray(payload['unlicensedFacilityCodes'])
+                  ? (payload['unlicensedFacilityCodes'] as unknown[]).map((c) => String(c).toUpperCase())
+                  : [];
+                if (prohibitedCodes.includes(facCodeUpper) || prohibitedCodes.includes(pc.profitCenterUuid.toUpperCase())) {
+                  dbProhibitedZone = true;
+                  dbTapdkLicensed = false;
+                }
+                if (unlicensedCodes.includes(facCodeUpper) || unlicensedCodes.includes(pc.profitCenterUuid.toUpperCase())) {
+                  dbTapdkLicensed = false;
+                }
+                if (payload['isProhibitedAlcoholZone'] === true) dbProhibitedZone = true;
+                if (payload['isTapdkAlcoholLicensed'] === false) dbTapdkLicensed = false;
+              } else {
+                if (typeof payload['isProhibitedAlcoholZone'] === 'boolean') {
+                  dbProhibitedZone = payload['isProhibitedAlcoholZone'];
+                }
+                if (typeof payload['isTapdkAlcoholLicensed'] === 'boolean') {
+                  dbTapdkLicensed = payload['isTapdkAlcoholLicensed'];
+                }
+                if (String(pol.enforcement_mode || '').toUpperCase() === 'BLOCK_ALCOHOL') {
+                  dbProhibitedZone = true;
+                  dbTapdkLicensed = false;
+                }
+              }
+            }
+            // Client body can only tighten (never weaken) DB-configured TAPDK restrictions
+            const bodyProhibited =
+              body['isAlcoholFreeZone'] === true ||
+              body['isAlcoholFreeZone'] === 'true' ||
+              body['isProhibitedAlcoholZone'] === true ||
+              body['isProhibitedAlcoholZone'] === 'true';
+            const bodyUnlicensed =
+              body['isTapdkAlcoholLicensed'] === false || body['isTapdkAlcoholLicensed'] === 'false';
+            const effectiveOutletCtx: PosOutletContext = {
+              outletId: facilityMeta?.facility_code || outletCode,
+              outletName: facilityMeta?.facility_name_tr || outletCode,
+              sellerVkn,
+              sellerTitle: 'Hotel Operator Entity',
+              isTapdkAlcoholLicensed: dbTapdkLicensed && !bodyUnlicensed && !bodyProhibited,
+              isProhibitedAlcoholZone: dbProhibitedZone || bodyProhibited,
+            };
+            const guestCompletedMonthsPg =
+              body['guestCompletedMonths'] !== undefined ? Number(body['guestCompletedMonths']) : undefined;
+            const guestAgeYearsPg =
+              body['guestAgeYears'] !== undefined ? Number(body['guestAgeYears']) : undefined;
+            const pgCustomerCtx: PosCustomerContext = {
+              customerType: 'HOTEL_GUEST',
+              ...(guestCompletedMonthsPg !== undefined && !isNaN(guestCompletedMonthsPg)
+                ? { guestCompletedMonths: guestCompletedMonthsPg }
+                : {}),
+              ...(guestAgeYearsPg !== undefined && !isNaN(guestAgeYearsPg)
+                ? { guestAgeYears: guestAgeYearsPg }
+                : {}),
+            };
+            const pgTapdkController = new TouchPosTerminalController('POS-TERM-01');
 
             await client.query(
               `INSERT INTO public.pos_dining_table (
@@ -2977,14 +3111,16 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   : 'HOT_LINE';
               const pluRes = await client.query<{
                 plu_id: string;
+                item_name_tr: string;
                 requires_modifier: boolean;
                 kds_station_code: string | null;
                 sale_price_try: string;
                 tax_type_code: string;
                 is_alcoholic_beverage: boolean;
+                alcohol_regulatory_class: string | null;
               }>(
-                `SELECT plu_id::text, requires_modifier, kds_station_code, sale_price_try::numeric(18,2)::text AS sale_price_try,
-                        tax_type_code, is_alcoholic_beverage
+                `SELECT plu_id::text, item_name_tr, requires_modifier, kds_station_code, sale_price_try::numeric(18,2)::text AS sale_price_try,
+                        tax_type_code, is_alcoholic_beverage, alcohol_regulatory_class
                    FROM public.pos_menu_plu_item
                   WHERE tenant_id = $1::uuid AND plu_code = $2`,
                 [tenantCtx.tenantUuid, pluCode],
@@ -3009,6 +3145,41 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 throw priceErr;
               }
               const authoritativeKdvPercent = kdvPercentForPluTaxTypeCode(pluRow.tax_type_code);
+              // P0-07: Enforce TAPDK alcohol compliance from server-side pos_menu_plu_item.is_alcoholic_beverage on EVERY line in items[]
+              const regClassUpper = String(pluRow.alcohol_regulatory_class ?? '').toUpperCase();
+              const lineIsAlcoholicFromDb =
+                pluRow.is_alcoholic_beverage === true ||
+                (regClassUpper !== '' && regClassUpper !== 'NONE' && regClassUpper !== 'NON_ALCOHOLIC') ||
+                String(pluRow.tax_type_code || '').toUpperCase() === 'KDV_ALCOHOL_GENERAL';
+              if (lineIsAlcoholicFromDb) {
+                const authoritativePluItem: PosPluItem = {
+                  pluId: resolvedPluId,
+                  code: pluCode,
+                  name: pluRow.item_name_tr || it.name,
+                  unitPrice: dbSalePriceMoney,
+                  taxCategory: 'ALCOHOLIC_BEVERAGE_20',
+                  kdvPercent: authoritativeKdvPercent,
+                  isAlcoholic: true,
+                  sellerVkn,
+                  departmentCode: 3,
+                };
+                try {
+                  pgTapdkController.validatePluOrderLine(
+                    authoritativePluItem,
+                    it.quantity || 1,
+                    pgCustomerCtx,
+                    effectiveOutletCtx,
+                  );
+                } catch (tapdkErr: unknown) {
+                  const errMessage = tapdkErr instanceof Error ? tapdkErr.message : String(tapdkErr);
+                  const guardedErr = new Error(errMessage) as Error & { statusCode?: number; code?: string };
+                  guardedErr.statusCode = 422;
+                  guardedErr.code = errMessage.includes('TAPDK')
+                    ? 'TAPDK_ALCOHOL_GUARD_REJECTED'
+                    : 'PLU_STATUTORY_KDV_VALIDATION_FAILED';
+                  throw guardedErr;
+                }
+              }
               const requiresMod = pluRow.requires_modifier === true || it.requiresModifier === true;
               const resolvedKdsStation = (
                 (typeof pluRow.kds_station_code === 'string' && pluRow.kds_station_code.trim()
@@ -3128,15 +3299,15 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               check.totalTryFormatted = authoritativeTotalMoney.format();
             }
 
-            if (existingIdx >= 0) {
-              store.openChecks[existingIdx] = check;
-            } else {
-              store.openChecks.push(check);
-            }
-            store.checks = store.openChecks;
-            store.revision = nextRevision;
-
           });
+          // Apply RAM state strictly AFTER PostgreSQL transaction commits
+          if (existingIdx >= 0) {
+            store.openChecks[existingIdx] = check;
+          } else {
+            store.openChecks.push(check);
+          }
+          store.checks = store.openChecks;
+          store.revision = nextRevision;
         } else {
           if (existingIdx >= 0) {
             store.openChecks[existingIdx] = check;
@@ -3599,14 +3770,80 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           typeof body['subCheckId'] === 'string' && body['subCheckId'].trim()
             ? body['subCheckId'].trim()
             : undefined;
-        const settlementType = String(
-          body['paymentMethod'] ||
-            body['tenderType'] ||
-            body['settlementType'] ||
-            body['status'] ||
-            'ROOM_CHARGE',
-        );
-        const tenderType = String(body['paymentMethod'] || body['tenderType'] || settlementType);
+        const parseStrictPosTenderType = (raw: unknown): PosTenderType | null => {
+          if (typeof raw !== 'string') return null;
+          const up = raw.trim().toUpperCase();
+          if (!up) return null;
+          if (up === 'WRISTBAND' || up === 'MIFARE_WRISTBAND' || up === 'NFC_WRISTBAND' || up.includes('WRISTBAND')) {
+            return 'WRISTBAND';
+          }
+          if (up === 'CASH' || up === 'SETTLED_CASH' || up === 'NAKIT') {
+            return 'CASH';
+          }
+          if (
+            up === 'CREDIT_CARD' ||
+            up === 'CARD' ||
+            up === 'POS_CARD' ||
+            up === 'SETTLED_OKC_FISCAL' ||
+            up === 'SETTLED_OKC_CARD' ||
+            up === 'OKC_FISCAL' ||
+            up === 'OKC' ||
+            up === 'FISCAL'
+          ) {
+            return 'CREDIT_CARD';
+          }
+          if (
+            up === 'ROOM_CHARGE' ||
+            up === 'SETTLED_ROOM_CHARGE' ||
+            up === 'ROOM_FOLIO' ||
+            up === 'FOLIO' ||
+            up === 'ODAYA_AT'
+          ) {
+            return 'ROOM_CHARGE';
+          }
+          return null;
+        };
+
+        const hasExplicitTendersArray = Array.isArray(body['tenders']) && body['tenders'].length > 0;
+        const rawSettlementInput =
+          body['paymentMethod'] ??
+          body['tenderType'] ??
+          body['settlementType'] ??
+          body['status'];
+        const parsedPrimaryTender = parseStrictPosTenderType(rawSettlementInput);
+        if (!hasExplicitTendersArray && !parsedPrimaryTender) {
+          res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'POS_TENDER_TYPE_REQUIRED',
+              message:
+                'POS_TENDER_TYPE_REQUIRED: A recognized tenderType (CASH, CREDIT_CARD, WRISTBAND, ROOM_CHARGE, SETTLED_OKC_FISCAL, SETTLED_ROOM_CHARGE) is required.',
+            }),
+          );
+          return;
+        }
+        if (hasExplicitTendersArray) {
+          for (const rawT of body['tenders'] as Array<Record<string, unknown>>) {
+            if (!parseStrictPosTenderType(rawT?.['tenderType'])) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'POS_TENDER_TYPE_REQUIRED',
+                  message: `POS_TENDER_TYPE_REQUIRED: Unrecognized or missing tenderType '${String(rawT?.['tenderType'] ?? '')}' in tenders[].`,
+                }),
+              );
+              return;
+            }
+          }
+        }
+        const firstArrayTender = hasExplicitTendersArray
+          ? parseStrictPosTenderType((body['tenders'] as Array<Record<string, unknown>>)[0]?.['tenderType'])
+          : null;
+        const effectivePrimaryTender: PosTenderType = parsedPrimaryTender ?? firstArrayTender ?? 'CREDIT_CARD';
+        const settlementType = String(rawSettlementInput ?? effectivePrimaryTender).trim();
+        const tenderType = String(body['paymentMethod'] ?? body['tenderType'] ?? settlementType).trim();
         const wristbandId = String(body['wristbandId'] || '');
         const roomNumber = String(body['roomNumber'] || '');
         const folioId = String(body['folioId'] || '');
@@ -3619,14 +3856,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const tableCode = String(body['tableCode'] || existingChk?.tableCode || '');
 
         const newStatus: PosCheckStatus =
-          settlementType === 'SETTLED_OKC_FISCAL' ||
-          settlementType.toUpperCase().includes('OKC') ||
-          settlementType.toUpperCase().includes('FISCAL') ||
-          settlementType.toUpperCase().includes('WRISTBAND') ||
-          settlementType.toUpperCase().includes('CASH') ||
-          settlementType.toUpperCase().includes('CARD')
-            ? 'SETTLED_OKC_FISCAL'
-            : 'SETTLED_ROOM_CHARGE';
+          effectivePrimaryTender === 'ROOM_CHARGE' ? 'SETTLED_ROOM_CHARGE' : 'SETTLED_OKC_FISCAL';
 
         // If subCheckId is specified, resolve its allocated amount from PG or store first
         let targetSubCheckAmountTry: string | undefined;
@@ -3753,9 +3983,9 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                       p.plu_code,
                       p.item_name_tr,
                       GREATEST(0, l.quantity - COALESCE(rev.reversed_qty, 0))::numeric(10,3)::text AS remaining_quantity,
-                      CASE WHEN p.sale_price_try > 0 THEN p.sale_price_try ELSE l.unit_price_try END::numeric(18,2)::text AS effective_unit_price_try,
+                      CASE WHEN l.unit_price_try > 0 THEN l.unit_price_try ELSE p.sale_price_try END::numeric(18,2)::text AS effective_unit_price_try,
                       CASE
-                        WHEN p.sale_price_try > 0 THEN ROUND(GREATEST(0, l.quantity - COALESCE(rev.reversed_qty, 0)) * p.sale_price_try, 2)
+                        WHEN l.unit_price_try > 0 THEN ROUND(GREATEST(0, l.quantity - COALESCE(rev.reversed_qty, 0)) * l.unit_price_try, 2)
                         ELSE GREATEST(0, l.net_payable_try - COALESCE(rev.reversed_payable_try, 0))
                       END::numeric(18,2)::text AS remaining_payable_try,
                       p.tax_type_code,
@@ -4088,20 +4318,10 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         }
         const computedGrandTotal = sumLinesGross.add(tipLiabilityAmount);
 
-        const resolvePosTenderType = (rawType: string): PosTenderType => {
-          const up = rawType.toUpperCase();
-          if (up.includes('WRISTBAND')) return 'WRISTBAND';
-          if (up.includes('CASH')) return 'CASH';
-          if (up.includes('OKC') || up.includes('FISCAL') || up.includes('CARD') || up.includes('CREDIT')) {
-            return 'CREDIT_CARD';
-          }
-          return 'ROOM_CHARGE';
-        };
-
         let splitTenders: SplitTenderItem[];
-        if (Array.isArray(body['tenders']) && body['tenders'].length > 0) {
+        if (hasExplicitTendersArray) {
           splitTenders = (body['tenders'] as Array<Record<string, unknown>>).map((t) => ({
-            tenderType: resolvePosTenderType(String(t['tenderType'] || 'CASH')),
+            tenderType: parseStrictPosTenderType(t['tenderType'])!,
             amount: parseCleanMoneyAmount(t['amountTry'] ?? t['amount'], '0.00'),
           }));
         } else {
@@ -4111,7 +4331,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               : computedGrandTotal;
           splitTenders = [
             {
-              tenderType: resolvePosTenderType(tenderType),
+              tenderType: effectivePrimaryTender,
               amount: singleAmount,
             },
           ];
@@ -4210,28 +4430,28 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           isProhibitedAlcoholZone: false,
         };
 
-        let settlementResult;
+        const settlementRequest = {
+          checkId,
+          waiterEmployeeId,
+          outlet: outletCtx,
+          customer: customerCtx,
+          lines: orderLines,
+          ...(tipLiabilityAmount.amount.greaterThan(0) ? { tipLiabilityAmount } : {}),
+          tenders: splitTenders,
+          isNetworkOnline,
+          ...(offlineEscrowPayload ? { offlineEscrowPayload } : {}),
+        };
+
+        // P0-08: Pure pre-flight validation BEFORE PG transaction (ZERO ÖKC hardware dispatch, ZERO RAM mutation)
+        let preFlightResult: ReturnType<TouchPosTerminalController['validateSettlementPreFlight']>;
         try {
-          settlementResult = await touchPosController.settleCheck({
-            checkId,
-            waiterEmployeeId,
-            outlet: outletCtx,
-            customer: customerCtx,
-            lines: orderLines,
-            ...(tipLiabilityAmount.amount.greaterThan(0) ? { tipLiabilityAmount } : {}),
-            tenders: splitTenders,
-            isNetworkOnline,
-            ...(offlineEscrowPayload ? { offlineEscrowPayload } : {}),
-          });
+          preFlightResult = touchPosController.validateSettlementPreFlight(settlementRequest);
         } catch (settleErr: unknown) {
           const msg = settleErr instanceof Error ? settleErr.message : String(settleErr);
-          const isHardwareOffline = msg.includes('GMP3_DEVICE_OFFLINE') || msg.includes('GMP3_NAK_REJECTED');
           const isTenderMismatch = msg.includes('Tender balance error');
-          const statusCode = isHardwareOffline ? 503 : isTenderMismatch ? 400 : 422;
-          const errorCode = isHardwareOffline
-            ? 'GMP3_DEVICE_OFFLINE'
-            : isTenderMismatch
-              ? 'TENDER_BALANCE_ERROR'
+          const statusCode = isTenderMismatch ? 400 : 422;
+          const errorCode = isTenderMismatch
+            ? 'TENDER_BALANCE_ERROR'
             : msg.includes('EXCEEDS_OFFLINE_ESCROW_CAP')
               ? 'EXCEEDS_OFFLINE_ESCROW_CAP'
               : msg.includes('Offline Escrow') || msg.includes('Offline terminal') || msg.includes('offline escrow')
@@ -4244,9 +4464,12 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           return;
         }
 
-        // Compute settlement metadata BEFORE applying to RAM so PG failure leaves RAM untouched
-        const settledTryFormatted = settlementResult.grandTotalPaid.format();
-        const fiscalSyncStatus = settlementResult.fiscalSyncStatus ?? 'SYNCED';
+        const isPureRoomCharge =
+          splitTenders.length > 0 && splitTenders.every((t) => t.tenderType === 'ROOM_CHARGE');
+        const settledAtUtc = new Date().toISOString();
+        const settledTryFormatted = preFlightResult.grandTotalPaid.format();
+        let fiscalSyncStatus: 'SYNCED' | 'FISCAL_PENDING' | 'QUEUED_OFFLINE_RETRY' | 'NON_FISCAL_ROOM_TRANSFER' =
+          isPureRoomCharge ? 'NON_FISCAL_ROOM_TRANSFER' : 'FISCAL_PENDING';
         const kdvBreakdownMap = new Map<1 | 10 | 20, { gross: Decimal; kdv: Decimal }>();
         for (const l of orderLines) {
           const r = l.plu.kdvPercent;
@@ -4271,18 +4494,25 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 kdvPercent === 1 ? '391.01.001' : kdvPercent === 20 ? '391.01.020' : '391.01.010',
             };
           });
-        const settlementSummary = {
-          settlementMode: settlementResult.settlementMode,
+        const settlementSummary: {
+          settlementMode: 'ONLINE_GMP3' | 'OFFLINE_ESCROW_FALLBACK';
+          fiscalSyncStatus: 'SYNCED' | 'FISCAL_PENDING' | 'QUEUED_OFFLINE_RETRY' | 'NON_FISCAL_ROOM_TRANSFER';
+          totalTaxableGrossTry: string;
+          totalKdvTry: string;
+          tipLiabilityTry: string;
+          grandTotalPaidTry: string;
+          kdvBreakdown: typeof kdvBreakdown;
+          fiscalReceiptNumber?: string;
+          settledAtUtc: string;
+        } = {
+          settlementMode: isNetworkOnline ? 'ONLINE_GMP3' : 'OFFLINE_ESCROW_FALLBACK',
           fiscalSyncStatus,
-          totalTaxableGrossTry: settlementResult.totalTaxableGross.amount.toFixed(2),
-          totalKdvTry: settlementResult.totalKdv.amount.toFixed(2),
-          tipLiabilityTry: settlementResult.tipLiability.amount.toFixed(2),
-          grandTotalPaidTry: settlementResult.grandTotalPaid.amount.toFixed(2),
+          totalTaxableGrossTry: preFlightResult.totalTaxableGross.amount.toFixed(2),
+          totalKdvTry: preFlightResult.totalKdv.amount.toFixed(2),
+          tipLiabilityTry: preFlightResult.tipLiability.amount.toFixed(2),
+          grandTotalPaidTry: preFlightResult.grandTotalPaid.amount.toFixed(2),
           kdvBreakdown,
-          ...(settlementResult.fiscalReceipt?.fiscalSlipUid
-            ? { fiscalReceiptNumber: String(settlementResult.fiscalReceipt.fiscalSlipUid).slice(0, 32) }
-            : {}),
-          settledAtUtc: settlementResult.settledAtUtc,
+          settledAtUtc,
         };
 
         const lotQuantityUpdates = new Map<string, string>();
@@ -4296,7 +4526,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
         const effectiveCheckTotalTry =
           pgTotalAfterDiscountTry ??
-          (!subCheckId ? settlementResult.totalTaxableGross.amount.toFixed(2) : existingChk?.totalTry ?? settlementResult.totalTaxableGross.amount.toFixed(2));
+          (!subCheckId ? preFlightResult.totalTaxableGross.amount.toFixed(2) : existingChk?.totalTry ?? preFlightResult.totalTaxableGross.amount.toFixed(2));
         const nextTotalTryFormatted =
           !pgHeaderFound && body['settledTryFormatted']
             ? String(body['settledTryFormatted'])
@@ -4346,7 +4576,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               if (sc.subCheckId === subCheckId) {
                 sc.status = 'SETTLED';
                 sc.settlementTender = tenderType;
-                sc.settledAtIso = settlementResult.settledAtUtc;
+                sc.settledAtIso = settlementSummary.settledAtUtc;
                 sc.tipAmountTry = settlementSummary.tipLiabilityTry;
               }
             }
@@ -4371,6 +4601,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         let resolvedRoomReservationId: string | null = null;
         let tipLedgerBatchPosted = false;
         let gmp3OutboxId: string | null = null;
+        let committedPosCheckUuid: string | null = null;
+        let committedVknUuid: string | null = null;
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           try {
@@ -4380,17 +4612,38 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             });
             const businessDate = await resolveBusinessDateTx(client, tenantCtx.tenantUuid);
             const posCheckUuid = toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, candidateChk.checkId);
-            const okcReceiptNo = settlementSummary.fiscalReceiptNumber
-              ? settlementSummary.fiscalReceiptNumber.slice(0, 32)
-              : null;
+            committedPosCheckUuid = posCheckUuid;
 
-            const existingHdrRes = await client.query<{ profit_center_id: string }>(
-              `SELECT profit_center_id::text FROM public.pos_check_header
-                WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid LIMIT 1`,
+            const existingHdrRes = await client.query<{
+              profit_center_id: string;
+              check_status: string | null;
+              closed_at: Date | string | null;
+            }>(
+              `SELECT profit_center_id::text, check_status, closed_at
+                 FROM public.pos_check_header
+                WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid
+                FOR UPDATE`,
               [tenantCtx.tenantUuid, posCheckUuid],
             );
+            const lockedHdr = existingHdrRes.rows[0];
+            if (lockedHdr && !subCheckId) {
+              const lockedStatus = String(lockedHdr.check_status || 'OPEN').toUpperCase();
+              if (
+                lockedHdr.closed_at !== null ||
+                lockedStatus.startsWith('SETTLED') ||
+                lockedStatus === 'MERGED_CLOSED' ||
+                lockedStatus === 'CLOSED'
+              ) {
+                const alreadyErr = new Error(
+                  `CHECK_ALREADY_SETTLED: Check ${candidateChk.checkId} is already ${lockedStatus}.`,
+                ) as Error & { statusCode?: number; code?: string };
+                alreadyErr.statusCode = 409;
+                alreadyErr.code = 'CHECK_ALREADY_SETTLED';
+                throw alreadyErr;
+              }
+            }
             let targetPcUuid = String(
-              body['profitCenterId'] ?? body['profitCenterUuid'] ?? existingHdrRes.rows[0]?.profit_center_id ?? '',
+              body['profitCenterId'] ?? body['profitCenterUuid'] ?? lockedHdr?.profit_center_id ?? '',
             ).trim();
             if (!targetPcUuid) {
               const explicitOutlet = typeof body['outletCode'] === 'string' ? body['outletCode'].trim() : '';
@@ -4410,6 +4663,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               throw new Error('PROFIT_CENTER_REQUIRED: profitCenterId is required to settle a POS check.');
             }
             const pc = await resolveProfitCenterVknTx(client, tenantCtx.tenantUuid, targetPcUuid);
+            committedVknUuid = pc.vknUuid;
 
             const resolvedFolio =
               newStatus === 'SETTLED_ROOM_CHARGE'
@@ -4498,16 +4752,14 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                      check_status = $2,
                      settlement_tender = $3,
                      voluntary_tip_amt_try = COALESCE(voluntary_tip_amt_try, 0) + $4::numeric(18,2),
-                     gmp3_okc_receipt_no = COALESCE($5, gmp3_okc_receipt_no),
                      e_adisyon_ettn_uuid = NULL,
-                     fiscal_sync_status = $6
+                     fiscal_sync_status = $5
                  WHERE pos_check_id = $1::uuid`,
                 [
                   posCheckUuid,
                   newStatus.slice(0, 32),
                   (subCheckId ? 'SPLIT_SETTLED' : tenderType || newStatus).slice(0, 32),
                   settlementSummary.tipLiabilityTry,
-                  okcReceiptNo,
                   fiscalSyncStatus,
                 ],
               );
@@ -4530,37 +4782,6 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                      fiscal_sync_status = $3
                  WHERE pos_check_id = $1::uuid`,
                 [posCheckUuid, settlementSummary.tipLiabilityTry, fiscalSyncStatus],
-              );
-            }
-
-            // Step 5.4: When GMP-3 fiscal device is unreachable, enqueue PENDING GMP3_FISCAL_RECEIPT outbox row
-            if (fiscalSyncStatus === 'QUEUED_OFFLINE_RETRY') {
-              const gmp3OutboxUuid = toDeterministicUuid(
-                `gmp3_fiscal_outbox:${tenantCtx.tenantUuid}`,
-                `${candidateChk.checkId}:${subCheckId ?? 'FULL'}`,
-              );
-              gmp3OutboxId = gmp3OutboxUuid;
-              await client.query(
-                `INSERT INTO public.integration_transactional_outbox (
-                   outbox_id, tenant_id, seller_vkn_id, target_system,
-                   idempotency_key, payload_jsonb, delivery_status, last_error_detail
-                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, 'GMP3_FISCAL_RECEIPT', $4, $5::jsonb, 'PENDING', $6)
-                 ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
-                [
-                  gmp3OutboxUuid,
-                  tenantCtx.tenantUuid,
-                  pc.vknUuid,
-                  `gmp3_receipt:${candidateChk.checkId}${subCheckId ? `:${subCheckId}` : ''}`,
-                  JSON.stringify({
-                    posCheckId: posCheckUuid,
-                    checkId: candidateChk.checkId,
-                    ...(subCheckId ? { subCheckId } : {}),
-                    fiscalSyncStatus: 'QUEUED_OFFLINE_RETRY',
-                    grandTotalPaidTry: settlementSummary.grandTotalPaidTry,
-                    gmp3Request: settlementResult.queuedGmp3Payload ?? null,
-                  }),
-                  settlementResult.fiscalOfflineError ?? 'GMP3_DEVICE_OFFLINE',
-                ],
               );
             }
 
@@ -4651,7 +4872,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                       depletedQty: Number(depleted.depletedQty).toFixed(3),
                       unit: spec.unit.toUpperCase(),
                       movingWeightedAverageCostTry: Number(depleted.unitCostTry).toFixed(2),
-                      recordedAtIso: settlementResult.settledAtUtc,
+                      recordedAtIso: settlementSummary.settledAtUtc,
                     });
                   }
                 }
@@ -4808,10 +5029,6 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               });
               tipLedgerBatchPosted = true;
             }
-
-            applySettleMemoryState();
-            store.revision = nextRevision;
-
           });
           } catch (txErr: unknown) {
             if (txErr instanceof FolioResolutionError) {
@@ -4827,10 +5044,65 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             }
             throw txErr;
           }
-        } else {
-          applySettleMemoryState();
-          store.revision = nextRevision;
         }
+
+        // P0-08: Dispatch ÖKC GMP-3 & mutate RAM state strictly AFTER PostgreSQL settlement transaction commits
+        const settlementResult = await touchPosController.settleCheck(settlementRequest);
+        fiscalSyncStatus = settlementResult.fiscalSyncStatus ?? 'SYNCED';
+        settlementSummary.settlementMode = settlementResult.settlementMode;
+        settlementSummary.fiscalSyncStatus = fiscalSyncStatus;
+        settlementSummary.settledAtUtc = settlementResult.settledAtUtc;
+        if (settlementResult.fiscalReceipt?.fiscalSlipUid) {
+          settlementSummary.fiscalReceiptNumber = String(settlementResult.fiscalReceipt.fiscalSlipUid).slice(0, 32);
+        }
+
+        if (pgDriver && committedPosCheckUuid && committedVknUuid) {
+          const tenantUuidPost = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const okcReceiptNoPost = settlementSummary.fiscalReceiptNumber
+            ? settlementSummary.fiscalReceiptNumber.slice(0, 32)
+            : null;
+          await pgDriver.withTenantTransaction(tenantUuidPost, async (client) => {
+            await client.query(
+              `UPDATE public.pos_check_header
+                  SET gmp3_okc_receipt_no = COALESCE($2, gmp3_okc_receipt_no),
+                      fiscal_sync_status = $3
+                WHERE tenant_id = $1::uuid AND pos_check_id = $4::uuid`,
+              [tenantUuidPost, okcReceiptNoPost, fiscalSyncStatus, committedPosCheckUuid],
+            );
+            if (fiscalSyncStatus === 'FISCAL_PENDING' || fiscalSyncStatus === 'QUEUED_OFFLINE_RETRY') {
+              const gmp3OutboxUuid = toDeterministicUuid(
+                `gmp3_fiscal_outbox:${tenantUuidPost}`,
+                `${candidateChk.checkId}:${subCheckId ?? 'FULL'}`,
+              );
+              gmp3OutboxId = gmp3OutboxUuid;
+              await client.query(
+                `INSERT INTO public.integration_transactional_outbox (
+                   outbox_id, tenant_id, seller_vkn_id, target_system,
+                   idempotency_key, payload_jsonb, delivery_status, last_error_detail
+                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, 'GMP3_FISCAL_RECEIPT', $4, $5::jsonb, 'PENDING', $6)
+                 ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+                [
+                  gmp3OutboxUuid,
+                  tenantUuidPost,
+                  committedVknUuid,
+                  `gmp3_receipt:${candidateChk.checkId}${subCheckId ? `:${subCheckId}` : ''}`,
+                  JSON.stringify({
+                    posCheckId: committedPosCheckUuid,
+                    checkId: candidateChk.checkId,
+                    ...(subCheckId ? { subCheckId } : {}),
+                    fiscalSyncStatus,
+                    grandTotalPaidTry: settlementSummary.grandTotalPaidTry,
+                    gmp3Request: settlementResult.queuedGmp3Payload ?? null,
+                  }),
+                  settlementResult.fiscalOfflineError ?? 'GMP3_DEVICE_OFFLINE',
+                ],
+              );
+            }
+          });
+        }
+
+        applySettleMemoryState();
+        store.revision = nextRevision;
 
         const chk = candidateChk;
         if (parentCheckClosed && pgDriver) {
@@ -5728,6 +6000,66 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             }
           }
 
+          // P0-09: Subtract already 'SETTLED' subchecks from remaining splittable balance so paid subchecks are never double-charged
+          let settledSubchecksTotalMoney = Money.zero('TRY');
+          let maxSettledShareIndex = 0;
+          const settledSubCheckCodes = new Set<string>();
+          if (pgDriver && checkId) {
+            const tenantUuidSettled = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+            const uuidReSettled = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const posCheckUuidSettled = uuidReSettled.test(checkId)
+              ? checkId.toLowerCase()
+              : toDeterministicUuid(`pos_check:${tenantUuidSettled}`, checkId);
+            const settledSubs = await pgDriver.withTenantTransaction(tenantUuidSettled, async (client) => {
+              const sRes = await client.query<{
+                sub_check_code: string;
+                share_index: number;
+                paid_try: string;
+              }>(
+                `SELECT sub_check_code, share_index,
+                        COALESCE(settled_amount_try, allocated_amount_try, 0)::numeric(18,2)::text AS paid_try
+                   FROM public.pos_check_subcheck
+                  WHERE tenant_id = $1::uuid
+                    AND pos_check_id = $2::uuid
+                    AND sub_check_status = 'SETTLED'`,
+                [tenantUuidSettled, posCheckUuidSettled],
+              );
+              return sRes.rows;
+            });
+            for (const ss of settledSubs) {
+              settledSubCheckCodes.add(ss.sub_check_code);
+              if (Number(ss.share_index) > maxSettledShareIndex) {
+                maxSettledShareIndex = Number(ss.share_index);
+              }
+              settledSubchecksTotalMoney = settledSubchecksTotalMoney.add(Money.from(ss.paid_try || '0.00', 'TRY'));
+            }
+          } else if (chk?.subChecks) {
+            for (const ss of chk.subChecks) {
+              if (ss.status === 'SETTLED') {
+                settledSubCheckCodes.add(ss.subCheckId);
+                if (ss.shareIndex > maxSettledShareIndex) {
+                  maxSettledShareIndex = ss.shareIndex;
+                }
+                settledSubchecksTotalMoney = settledSubchecksTotalMoney.add(Money.from(ss.amountTry || '0.00', 'TRY'));
+              }
+            }
+          }
+
+          if (settledSubchecksTotalMoney.toKurus() > 0n) {
+            if (originalMoney.toKurus() <= settledSubchecksTotalMoney.toKurus()) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'CHECK_BALANCE_ALREADY_SETTLED',
+                  message: `Check ${checkId} has no remaining unpaid balance after subtracting settled sub-checks (${settledSubchecksTotalMoney.format()}).`,
+                }),
+              );
+              return;
+            }
+            originalMoney = originalMoney.subtract(settledSubchecksTotalMoney);
+          }
+
           if (
             !originalMoney.amount.greaterThan(0) ||
             (chk && !hasExplicitTotal && activeCheckItems.length === 0 && !(pgAllocFallback && pgAllocFallback.lines.length > 0))
@@ -5779,20 +6111,30 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           }
           zeroResidualVerified = sumAllocated.equals(originalMoney);
 
-          subChecks = allocatedMoneyShares.map((share, idx) => ({
-            subCheckId: `${checkId}-S${idx + 1}`,
-            shareIndex: idx + 1,
-            seatLabel: `Seat ${idx + 1}`,
-            amountTry: share.amount.toFixed(2),
-            amountTryFormatted: share.format(),
-          }));
+          let nextShareIdx = maxSettledShareIndex;
+          subChecks = allocatedMoneyShares.map((share) => {
+            nextShareIdx += 1;
+            let candidateCode = `${checkId}-S${nextShareIdx}`;
+            while (settledSubCheckCodes.has(candidateCode)) {
+              nextShareIdx += 1;
+              candidateCode = `${checkId}-S${nextShareIdx}`;
+            }
+            return {
+              subCheckId: candidateCode,
+              shareIndex: nextShareIdx,
+              seatLabel: `Seat ${nextShareIdx}`,
+              amountTry: share.amount.toFixed(2),
+              amountTryFormatted: share.format(),
+            };
+          });
         }
 
         const nextRevision = store.revision + 1;
         const applySplitMemory = (): void => {
           if (chk) {
+            const preservedSettled = (chk.subChecks ?? []).filter((sc) => sc.status === 'SETTLED');
             chk.splitMode = splitMode;
-            chk.subChecks = subChecks;
+            chk.subChecks = [...preservedSettled, ...subChecks];
           } else {
             chk = {
               checkId,
@@ -5896,7 +6238,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                    subtotal_try = EXCLUDED.subtotal_try,
                    vat_try = EXCLUDED.vat_try,
                    assigned_line_ids_jsonb = EXCLUDED.assigned_line_ids_jsonb,
-                   split_mode = EXCLUDED.split_mode`,
+                   split_mode = EXCLUDED.split_mode
+                 WHERE public.pos_check_subcheck.sub_check_status <> 'SETTLED'`,
                 [
                   tenantCtx.tenantUuid,
                   posCheckUuid,
@@ -6403,6 +6746,63 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                     sellerVknId: voidSellerVknUuid,
                   },
                 );
+              }
+            }
+
+            // P0-09: Cascade ITEM-scoped pos_check_discount rows when an item is voided (full delete or partial rescale)
+            if (!isPartialVoid) {
+              await client.query(
+                `DELETE FROM public.pos_check_discount
+                  WHERE tenant_id = $1::uuid
+                    AND pos_check_id = $2::uuid
+                    AND UPPER(scope) = 'ITEM'
+                    AND check_line_id = $3::uuid`,
+                [tenantCtx.tenantUuid, posCheckUuid, pgLine.check_line_id],
+              );
+            } else {
+              const itemDiscRes = await client.query<{
+                discount_id: string;
+                discount_type: string;
+                discount_value: string;
+                discount_amount_try: string;
+                net_reduction_try: string;
+                vat_reduction_try: string;
+              }>(
+                `SELECT discount_id::text, discount_type, discount_value::text,
+                        discount_amount_try::numeric(18,2)::text AS discount_amount_try,
+                        net_reduction_try::numeric(18,2)::text AS net_reduction_try,
+                        vat_reduction_try::numeric(18,2)::text AS vat_reduction_try
+                   FROM public.pos_check_discount
+                  WHERE tenant_id = $1::uuid
+                    AND pos_check_id = $2::uuid
+                    AND UPPER(scope) = 'ITEM'
+                    AND check_line_id = $3::uuid`,
+                [tenantCtx.tenantUuid, posCheckUuid, pgLine.check_line_id],
+              );
+              for (const d of itemDiscRes.rows) {
+                const oldAmt = new Decimal(d.discount_amount_try || '0');
+                const newAmt =
+                  d.discount_type.toUpperCase() === 'PERCENT'
+                    ? newRemainingPayableDec.times(new Decimal(d.discount_value || '0')).div(100).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+                    : Decimal.min(oldAmt, newRemainingPayableDec).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+                if (newAmt.lte(0)) {
+                  await client.query(
+                    `DELETE FROM public.pos_check_discount WHERE tenant_id = $1::uuid AND discount_id = $2::uuid`,
+                    [tenantCtx.tenantUuid, d.discount_id],
+                  );
+                } else if (!newAmt.eq(oldAmt) && oldAmt.gt(0)) {
+                  const ratio = newAmt.div(oldAmt);
+                  const newNet = new Decimal(d.net_reduction_try || '0').times(ratio).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+                  const newVat = Decimal.max(new Decimal(0), newAmt.minus(newNet)).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+                  await client.query(
+                    `UPDATE public.pos_check_discount
+                        SET discount_amount_try = $3::numeric(18,2),
+                            net_reduction_try = $4::numeric(18,2),
+                            vat_reduction_try = $5::numeric(18,2)
+                      WHERE tenant_id = $1::uuid AND discount_id = $2::uuid`,
+                    [tenantCtx.tenantUuid, d.discount_id, newAmt.toFixed(2), newNet.toFixed(2), newVat.toFixed(2)],
+                  );
+                }
               }
             }
 
@@ -7232,11 +7632,98 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               ],
             );
 
+            // P0-09: Move or proportionally split ITEM-scoped pos_check_discount rows when an item is transferred
+            const remAfterMoveDec = remQtyDec.minus(moveQtyDec);
+            if (remAfterMoveDec.lte(0)) {
+              await client.query(
+                `UPDATE public.pos_check_discount
+                    SET pos_check_id = $3::uuid,
+                        check_line_id = $4::uuid
+                  WHERE tenant_id = $1::uuid
+                    AND pos_check_id = $2::uuid
+                    AND UPPER(scope) = 'ITEM'
+                    AND check_line_id = $5::uuid`,
+                [tenantCtx.tenantUuid, sourceUuid, targetUuid, newTargetLineUuid, srcLine.check_line_id],
+              );
+            } else {
+              const xferDiscRes = await client.query<{
+                discount_id: string;
+                discount_type: string;
+                discount_value: string;
+                discount_amount_try: string;
+                net_reduction_try: string;
+                vat_reduction_try: string;
+                reason: string | null;
+                authorized_by_actor: string | null;
+              }>(
+                `SELECT discount_id::text, discount_type, discount_value::text,
+                        discount_amount_try::numeric(18,2)::text AS discount_amount_try,
+                        net_reduction_try::numeric(18,2)::text AS net_reduction_try,
+                        vat_reduction_try::numeric(18,2)::text AS vat_reduction_try,
+                        reason, authorized_by_actor
+                   FROM public.pos_check_discount
+                  WHERE tenant_id = $1::uuid
+                    AND pos_check_id = $2::uuid
+                    AND UPPER(scope) = 'ITEM'
+                    AND check_line_id = $3::uuid`,
+                [tenantCtx.tenantUuid, sourceUuid, srcLine.check_line_id],
+              );
+              const moveRatio = moveQtyDec.div(remQtyDec);
+              for (const d of xferDiscRes.rows) {
+                const origAmt = new Decimal(d.discount_amount_try || '0');
+                const origNet = new Decimal(d.net_reduction_try || '0');
+                const movedAmt = origAmt.times(moveRatio).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+                const movedNet = origNet.times(moveRatio).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+                const movedVat = Decimal.max(new Decimal(0), movedAmt.minus(movedNet)).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+                const keptAmt = Decimal.max(new Decimal(0), origAmt.minus(movedAmt)).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+                const keptNet = Decimal.max(new Decimal(0), origNet.minus(movedNet)).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+                const keptVat = Decimal.max(new Decimal(0), keptAmt.minus(keptNet)).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+
+                await client.query(
+                  `UPDATE public.pos_check_discount
+                      SET discount_amount_try = $3::numeric(18,2),
+                          net_reduction_try = $4::numeric(18,2),
+                          vat_reduction_try = $5::numeric(18,2)
+                    WHERE tenant_id = $1::uuid AND discount_id = $2::uuid`,
+                  [tenantCtx.tenantUuid, d.discount_id, keptAmt.toFixed(2), keptNet.toFixed(2), keptVat.toFixed(2)],
+                );
+                if (movedAmt.gt(0)) {
+                  await client.query(
+                    `INSERT INTO public.pos_check_discount (
+                       discount_id, tenant_id, pos_check_id, check_line_id, scope,
+                       discount_type, discount_value, discount_amount_try,
+                       net_reduction_try, vat_reduction_try, reason, authorized_by_actor
+                     ) VALUES (
+                       $1::uuid, $2::uuid, $3::uuid, $4::uuid, 'ITEM',
+                       $5, $6::numeric(18,4), $7::numeric(18,2),
+                       $8::numeric(18,2), $9::numeric(18,2), $10, $11
+                     )`,
+                    [
+                      randomUUID(),
+                      tenantCtx.tenantUuid,
+                      targetUuid,
+                      newTargetLineUuid,
+                      d.discount_type,
+                      d.discount_value,
+                      movedAmt.toFixed(2),
+                      movedNet.toFixed(2),
+                      movedVat.toFixed(2),
+                      d.reason,
+                      d.authorized_by_actor,
+                    ],
+                  );
+                }
+              }
+            }
+
             const totalsRes = await client.query<{ pos_check_id: string; total_try: string }>(
-              `SELECT pos_check_id::text, COALESCE(SUM(net_payable_try), 0)::numeric(18,2)::text AS total_try
-                 FROM public.pos_check_line
-                WHERE tenant_id = $1::uuid AND pos_check_id = ANY($2::uuid[])
-                GROUP BY pos_check_id`,
+              `SELECT c.pos_check_id::text,
+                      GREATEST(
+                        0,
+                        COALESCE((SELECT SUM(l.net_payable_try) FROM public.pos_check_line l WHERE l.tenant_id = $1::uuid AND l.pos_check_id = c.pos_check_id), 0)
+                        - COALESCE((SELECT SUM(d.discount_amount_try) FROM public.pos_check_discount d WHERE d.tenant_id = $1::uuid AND d.pos_check_id = c.pos_check_id), 0)
+                      )::numeric(18,2)::text AS total_try
+                 FROM (SELECT unnest($2::uuid[]) AS pos_check_id) c`,
               [tenantCtx.tenantUuid, [sourceUuid, targetUuid]],
             );
             const srcTot = totalsRes.rows.find((r) => r.pos_check_id === sourceUuid)?.total_try ?? '0.00';
@@ -7493,13 +7980,15 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           });
           const shiftRes = await client.query<{
             shift_session_id: string;
+            cashier_user_id: string;
             profit_center_id: string;
             business_date: string;
             opening_float_try: string;
             shift_status: string;
+            opened_at: Date | string;
           }>(
-            `SELECT shift_session_id::text, profit_center_id::text, business_date::text,
-                    opening_float_try::numeric(18,2)::text, shift_status
+            `SELECT shift_session_id::text, cashier_user_id::text, profit_center_id::text, business_date::text,
+                    opening_float_try::numeric(18,2)::text, shift_status, opened_at
                FROM public.cashier_shift_session
               WHERE tenant_id = $1::uuid AND shift_session_id = $2::uuid
               FOR UPDATE`,
@@ -7520,7 +8009,31 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           }
           const pc = await resolveProfitCenterVknTx(client, tenantCtx.tenantUuid, shift.profit_center_id);
 
-          // Compute real PG settled cash & card totals for this shift's business_date & profit_center_id
+          // P0-09: Optional cashier_staff_id / shift_id scoping + discount deductions + tip amounts + SPLIT_SETTLED checks
+          const rawCashierFilter = String(body['cashierStaffId'] ?? body['cashierUserId'] ?? '').trim();
+          const scopeToShiftCashier = body['scopeToShiftCashier'] === true || body['scopeToShiftCashier'] === 'true';
+          let cashierFilterUuid: string | null = null;
+          if (rawCashierFilter) {
+            const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            if (uuidPattern.test(rawCashierFilter)) {
+              cashierFilterUuid = rawCashierFilter.toLowerCase();
+            } else {
+              const staffLookup = await client.query<{ user_id: string }>(
+                `SELECT user_id::text FROM public.iam_staff_user
+                  WHERE tenant_id = $1::uuid AND (employee_code = $2 OR email = $2)
+                  LIMIT 1`,
+                [tenantCtx.tenantUuid, rawCashierFilter],
+              );
+              cashierFilterUuid =
+                staffLookup.rows[0]?.user_id ?? toDeterministicUuid(`staff_user:${tenantCtx.tenantUuid}`, rawCashierFilter);
+            }
+          } else if (scopeToShiftCashier) {
+            cashierFilterUuid = shift.cashier_user_id;
+          }
+          const filterByShiftWindow = body['filterByShiftWindow'] === true || body['filterByShiftWindow'] === 'true';
+          const shiftOpenedAtParam = filterByShiftWindow ? shift.opened_at : null;
+
+          // Compute real PG settled cash & card totals net of pos_check_discount + tips + SPLIT_SETTLED checks
           const settledFull = await client.query<{
             expected_cash: string;
             expected_card: string;
@@ -7528,7 +8041,16 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             `WITH full_checks AS (
                SELECT h.pos_check_id,
                       UPPER(COALESCE(h.settlement_tender, '')) AS tender,
-                      COALESCE(SUM(l.net_payable_try), 0) AS check_total
+                      UPPER(COALESCE(h.check_status, '')) AS status,
+                      GREATEST(
+                        0,
+                        COALESCE(SUM(l.net_payable_try), 0)
+                        - COALESCE((
+                            SELECT SUM(d.discount_amount_try)
+                              FROM public.pos_check_discount d
+                             WHERE d.tenant_id = h.tenant_id AND d.pos_check_id = h.pos_check_id
+                          ), 0)
+                      ) + COALESCE(h.voluntary_tip_amt_try, 0) AS check_total
                  FROM public.pos_check_header h
                  LEFT JOIN public.pos_check_line l
                    ON l.pos_check_id = h.pos_check_id AND l.tenant_id = h.tenant_id
@@ -7536,13 +8058,23 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   AND h.profit_center_id = $2::uuid
                   AND h.business_date = $3::date
                   AND h.closed_at IS NOT NULL
-                  AND COALESCE(h.settlement_tender, '') <> 'SPLIT_SETTLED'
                   AND COALESCE(h.check_status, '') <> 'MERGED_CLOSED'
-                GROUP BY h.pos_check_id, h.settlement_tender
+                  AND ($4::uuid IS NULL OR h.waiter_user_id = $4::uuid)
+                  AND ($5::timestamptz IS NULL OR h.closed_at >= $5::timestamptz)
+                  AND (
+                    COALESCE(h.settlement_tender, '') <> 'SPLIT_SETTLED'
+                    OR NOT EXISTS (
+                      SELECT 1 FROM public.pos_check_subcheck sc0
+                       WHERE sc0.tenant_id = h.tenant_id
+                         AND sc0.pos_check_id = h.pos_check_id
+                         AND sc0.sub_check_status = 'SETTLED'
+                    )
+                  )
+                GROUP BY h.pos_check_id, h.settlement_tender, h.check_status, h.voluntary_tip_amt_try, h.tenant_id
              ),
              sub_checks AS (
                SELECT UPPER(COALESCE(sc.settlement_tender, '')) AS tender,
-                      COALESCE(sc.settled_amount_try, 0) AS amt
+                      COALESCE(sc.settled_amount_try, 0) + COALESCE(sc.tip_amount_try, 0) AS amt
                  FROM public.pos_check_subcheck sc
                  JOIN public.pos_check_header h
                    ON h.pos_check_id = sc.pos_check_id AND h.tenant_id = sc.tenant_id
@@ -7550,16 +8082,31 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   AND h.profit_center_id = $2::uuid
                   AND h.business_date = $3::date
                   AND sc.sub_check_status = 'SETTLED'
+                  AND ($4::uuid IS NULL OR h.waiter_user_id = $4::uuid)
+                  AND ($5::timestamptz IS NULL OR sc.settled_at >= $5::timestamptz)
              )
              SELECT (
                COALESCE((SELECT SUM(check_total) FROM full_checks WHERE tender LIKE '%CASH%'), 0)
                + COALESCE((SELECT SUM(amt) FROM sub_checks WHERE tender LIKE '%CASH%'), 0)
              )::numeric(18,2)::text AS expected_cash,
              (
-               COALESCE((SELECT SUM(check_total) FROM full_checks WHERE tender LIKE '%CARD%' OR tender LIKE '%OKC%' OR tender LIKE '%FISCAL%' OR tender LIKE '%WRISTBAND%'), 0)
-               + COALESCE((SELECT SUM(amt) FROM sub_checks WHERE tender LIKE '%CARD%' OR tender LIKE '%OKC%' OR tender LIKE '%FISCAL%' OR tender LIKE '%WRISTBAND%'), 0)
+               COALESCE((
+                 SELECT SUM(check_total) FROM full_checks
+                  WHERE tender LIKE '%CARD%'
+                     OR tender LIKE '%OKC%'
+                     OR tender LIKE '%FISCAL%'
+                     OR tender LIKE '%WRISTBAND%'
+                     OR (tender = 'SPLIT_SETTLED' AND status = 'SETTLED_OKC_FISCAL')
+               ), 0)
+               + COALESCE((
+                 SELECT SUM(amt) FROM sub_checks
+                  WHERE tender LIKE '%CARD%'
+                     OR tender LIKE '%OKC%'
+                     OR tender LIKE '%FISCAL%'
+                     OR tender LIKE '%WRISTBAND%'
+               ), 0)
              )::numeric(18,2)::text AS expected_card`,
-            [tenantCtx.tenantUuid, shift.profit_center_id, shift.business_date],
+            [tenantCtx.tenantUuid, shift.profit_center_id, shift.business_date, cashierFilterUuid, shiftOpenedAtParam],
           );
 
           const openingFloatDec = new Decimal(shift.opening_float_try || '0');
@@ -7643,28 +8190,187 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         return;
       }
 
-      // 6d. POS Fiscal Adisyon PDF Download API
+      // 6d. POS Fiscal Adisyon PDF Download API (P0-09: Hydrate from PostgreSQL when not in RAM store.openChecks)
       if (pathname === '/api/pos/adisyon-pdf' && method === 'GET') {
         const store = getLivePosKdsStore(tenantId);
-        const checkId = String(
-          parsedUrl.searchParams.get('checkId') || store.openChecks[0]?.checkId || '',
-        );
-        const chk = store.openChecks.find((c) => c.checkId === checkId) ?? store.openChecks[0];
-        const tableCode = chk?.tableCode ?? '';
-        const sellerVkn = chk?.sellerVkn ?? 'VKN_HOTEL_OPCO_01';
-        const totalFormatted = chk?.totalTryFormatted ?? '0.00 TRY';
+        const requestedCheckId = String(parsedUrl.searchParams.get('checkId') || '').trim();
+        const checkId = requestedCheckId || store.openChecks[0]?.checkId || '';
+        let chk = store.openChecks.find((c) => c.checkId === checkId);
+
+        if (!chk && checkId && pgDriver) {
+          const tenantUuidPdf = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const uuidRePdf = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+          const posCheckUuidPdf = uuidRePdf.test(checkId)
+            ? checkId.toLowerCase()
+            : toDeterministicUuid(`pos_check:${tenantUuidPdf}`, checkId);
+
+          chk = await pgDriver.withTenantTransaction(tenantUuidPdf, async (client) => {
+            const hdrRes = await client.query<{
+              pos_check_id: string;
+              check_code: string | null;
+              check_status: string | null;
+              guest_cover_count: number;
+              table_number: string | null;
+              facility_code: string | null;
+              vkn_tax_number: string | null;
+            }>(
+              `SELECT h.pos_check_id::text, h.check_code, h.check_status, h.guest_cover_count,
+                      dt.table_number, pc.facility_code, v.vkn_tax_number
+                 FROM public.pos_check_header h
+                 LEFT JOIN public.pos_dining_table dt
+                   ON dt.table_id = h.table_id AND dt.tenant_id = h.tenant_id
+                 LEFT JOIN public.profit_center_facility pc
+                   ON pc.profit_center_id = h.profit_center_id AND pc.tenant_id = h.tenant_id
+                 LEFT JOIN public.legal_entity_vkn v
+                   ON v.vkn_id = h.seller_vkn_id AND v.tenant_id = h.tenant_id
+                WHERE h.tenant_id = $1::uuid
+                  AND (h.pos_check_id = $2::uuid OR h.check_code = $3)
+                LIMIT 1`,
+              [tenantUuidPdf, posCheckUuidPdf, checkId],
+            );
+            const hdr = hdrRes.rows[0];
+            if (!hdr) return undefined;
+
+            const lineRes = await client.query<{
+              check_line_id: string;
+              line_code: string | null;
+              plu_code: string | null;
+              item_name_tr: string | null;
+              rem_qty: string;
+              unit_price_try: string;
+              rem_pay_try: string;
+              tax_type_code: string | null;
+              is_alcoholic_beverage: boolean | null;
+            }>(
+              `SELECT l.check_line_id::text, l.line_code, p.plu_code, p.item_name_tr,
+                      GREATEST(0, l.quantity - COALESCE(rev.rev_qty, 0))::numeric(10,3)::text AS rem_qty,
+                      l.unit_price_try::numeric(18,2)::text AS unit_price_try,
+                      GREATEST(0, l.net_payable_try - COALESCE(rev.rev_pay, 0))::numeric(18,2)::text AS rem_pay_try,
+                      p.tax_type_code, p.is_alcoholic_beverage
+                 FROM public.pos_check_line l
+                 LEFT JOIN public.pos_menu_plu_item p
+                   ON p.plu_id = l.plu_id AND p.tenant_id = l.tenant_id
+                 LEFT JOIN LATERAL (
+                   SELECT COALESCE(SUM(ABS(r.quantity)), 0) AS rev_qty,
+                          COALESCE(SUM(ABS(r.net_payable_try)), 0) AS rev_pay
+                     FROM public.pos_check_line r
+                    WHERE r.tenant_id = l.tenant_id AND r.reverses_check_line_id = l.check_line_id
+                 ) rev ON TRUE
+                WHERE l.tenant_id = $1::uuid
+                  AND l.pos_check_id = $2::uuid
+                  AND l.quantity > 0
+                  AND l.reverses_check_line_id IS NULL
+                  AND (l.quantity - COALESCE(rev.rev_qty, 0)) > 0
+                ORDER BY l.created_at ASC`,
+              [tenantUuidPdf, hdr.pos_check_id],
+            );
+
+            const discSumRes = await client.query<{ disc_sum: string }>(
+              `SELECT COALESCE(SUM(discount_amount_try), 0)::numeric(18,2)::text AS disc_sum
+                 FROM public.pos_check_discount
+                WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`,
+              [tenantUuidPdf, hdr.pos_check_id],
+            );
+
+            const subRes = await client.query<{
+              sub_check_code: string;
+              share_index: number;
+              seat_label: string | null;
+              allocated_amount_try: string;
+              sub_check_status: string;
+              settlement_tender: string | null;
+            }>(
+              `SELECT sub_check_code, share_index, seat_label,
+                      allocated_amount_try::numeric(18,2)::text AS allocated_amount_try,
+                      sub_check_status, settlement_tender
+                 FROM public.pos_check_subcheck
+                WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid
+                ORDER BY share_index ASC`,
+              [tenantUuidPdf, hdr.pos_check_id],
+            );
+
+            let grossSum = new Decimal(0);
+            const hydratedItems: LivePosCheckItem[] = lineRes.rows.map((r) => {
+              const payDec = new Decimal(r.rem_pay_try || '0.00');
+              grossSum = grossSum.plus(payDec);
+              const taxCode = String(r.tax_type_code || '').toUpperCase();
+              const kdvPct =
+                r.is_alcoholic_beverage === true || taxCode === 'KDV_20' || taxCode === 'KDV_ALCOHOL_GENERAL'
+                  ? 20
+                  : taxCode === 'KDV_1' || taxCode === 'KDV_STAPLE_1'
+                    ? 1
+                    : 10;
+              return {
+                lineId: r.line_code || r.check_line_id,
+                ...(r.plu_code ? { code: r.plu_code } : {}),
+                name: r.item_name_tr || r.line_code || 'POS Item',
+                quantity: Number(r.rem_qty) || 1,
+                unitPriceTry: r.unit_price_try || '0.00',
+                grossTry: `${payDec.toFixed(2)} TRY`,
+                kdvPercent: kdvPct,
+              };
+            });
+
+            const netTotalDec = Decimal.max(
+              new Decimal(0),
+              grossSum.minus(new Decimal(discSumRes.rows[0]?.disc_sum ?? '0.00')),
+            ).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+
+            const hydratedSubs: LivePosSubCheck[] | undefined =
+              subRes.rows.length > 0
+                ? subRes.rows.map((s) => ({
+                    subCheckId: s.sub_check_code,
+                    shareIndex: s.share_index,
+                    seatLabel: s.seat_label ?? `Seat ${s.share_index}`,
+                    amountTry: s.allocated_amount_try,
+                    amountTryFormatted: `${s.allocated_amount_try} TRY`,
+                    status: s.sub_check_status === 'SETTLED' ? 'SETTLED' : 'OPEN',
+                    ...(s.settlement_tender ? { settlementTender: s.settlement_tender } : {}),
+                  }))
+                : undefined;
+
+            return {
+              checkId: hdr.check_code || hdr.pos_check_id,
+              tableCode: hdr.table_number || '',
+              outletCode: hdr.facility_code || '',
+              sellerVkn: hdr.vkn_tax_number || '',
+              covers: hdr.guest_cover_count || 1,
+              status: (hdr.check_status || 'OPEN') as PosCheckStatus,
+              totalTry: netTotalDec.toFixed(2),
+              totalTryFormatted: `${netTotalDec.toFixed(2)} TRY`,
+              items: hydratedItems,
+              ...(hydratedSubs ? { subChecks: hydratedSubs } : {}),
+            };
+          });
+        }
+
+        if (!chk) {
+          res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'POS_CHECK_NOT_FOUND',
+              message: `POS check '${checkId || '(missing)'}' not found.`,
+            }),
+          );
+          return;
+        }
+
+        const tableCode = chk.tableCode;
+        const sellerVkn = chk.sellerVkn || 'VKN_HOTEL_OPCO_01';
+        const totalFormatted = chk.totalTryFormatted;
 
         const pdfBuffer = buildFiscalAdisyonPdfBuffer({
-          checkId,
+          checkId: chk.checkId,
           tableCode,
           sellerVkn,
           totalFormatted,
-          items: chk?.items ?? [],
-          subChecks: chk?.subChecks,
+          items: chk.items,
+          subChecks: chk.subChecks,
         });
         res.writeHead(200, {
           'Content-Type': 'application/pdf',
-          'Content-Disposition': `attachment; filename="adisyon-${checkId}.pdf"`,
+          'Content-Disposition': `attachment; filename="adisyon-${chk.checkId}.pdf"`,
           'X-Panoptesh-Pdf-Encoding': 'WINANSI_TR_ISO8859_9_DIFFERENCES',
           'Content-Length': String(pdfBuffer.length),
           'Cache-Control': 'no-cache',
