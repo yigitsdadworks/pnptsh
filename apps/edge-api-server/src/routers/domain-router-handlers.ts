@@ -3775,17 +3775,29 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     },
 
     castGeneralAssemblyArsaPayiVote: async (input, ctx) => {
-      const resolutionId = String(input['resolutionId'] ?? 'RES-GA-2026-01').trim();
+      const resolutionId = String(input['resolutionId'] ?? '').trim();
+      if (!resolutionId) {
+        throw new Error('GA_RESOLUTION_ID_REQUIRED: Explicit resolutionId is required.');
+      }
       const assemblySessionId = String(input['assemblySessionId'] ?? resolutionId).trim().slice(0, 64);
       const ownerId = String(input['ownerId'] ?? input['voterOwnerId'] ?? '').trim();
+      if (!ownerId) {
+        throw new Error('GA_OWNER_ID_REQUIRED: Explicit ownerId is required.');
+      }
       const proxyHolderRaw = String(input['proxyHolderProfileId'] ?? input['proxyRepresentativeId'] ?? '').trim();
-      const rawVote = String(input['vote'] ?? input['ballotChoice'] ?? 'FOR').toUpperCase();
-      const normalizedVote: 'FOR' | 'AGAINST' | 'ABSTAIN' =
-        rawVote === 'AGAINST' || rawVote === 'RET'
-          ? 'AGAINST'
-          : rawVote === 'ABSTAIN' || rawVote === 'CEKIMSER'
-            ? 'ABSTAIN'
-            : 'FOR';
+      const rawVote = String(input['vote'] ?? input['ballotChoice'] ?? '').trim().toUpperCase();
+      let normalizedVote: 'FOR' | 'AGAINST' | 'ABSTAIN';
+      if (rawVote === 'FOR' || rawVote === 'KABUL') {
+        normalizedVote = 'FOR';
+      } else if (rawVote === 'AGAINST' || rawVote === 'RET') {
+        normalizedVote = 'AGAINST';
+      } else if (rawVote === 'ABSTAIN' || rawVote === 'CEKIMSER') {
+        normalizedVote = 'ABSTAIN';
+      } else {
+        throw new Error(
+          'GA_VOTE_CHOICE_REQUIRED: Explicit vote choice (FOR/KABUL, AGAINST/RET, or ABSTAIN/CEKIMSER) is required.',
+        );
+      }
       const rawOwnerShares = Math.max(
         1,
         Math.trunc(Number(input['ownerShares'] ?? input['arsaPayiNumerator'] ?? 1)),
@@ -3827,7 +3839,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
             ? proxyHolderRaw.toLowerCase()
             : proxyHolderRaw
               ? toDeterministicUuid(`proxy_holder:${tenantUuid}`, proxyHolderRaw)
-              : ownerProfileUuid ?? toDeterministicUuid(`proxy_holder:${tenantUuid}`, ownerId || 'anonymous')
+              : ownerProfileUuid ?? toDeterministicUuid(`proxy_holder:${tenantUuid}`, ownerId)
           : null;
 
         let existingHeldProxies = 0;

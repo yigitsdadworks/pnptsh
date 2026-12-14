@@ -1318,7 +1318,12 @@ export class ExternalIntegrationHubRepository {
       let candidate: string | null = null;
       if (sys.startsWith('GIB')) candidate = process.env['PANOPTES_GIB_ENDPOINT_URL']?.trim() || null;
       else if (sys.startsWith('KBS')) candidate = process.env['PANOPTES_KBS_ENDPOINT_URL']?.trim() || null;
-      else if (sys.startsWith('LOGO')) candidate = process.env['PANOPTES_LOGO_REST_URL']?.trim() || null;
+      else if (sys.startsWith('LOGO')) {
+        candidate =
+          process.env['PANOPTESH_LOGO_REST_URL']?.trim() ||
+          process.env['PANOPTES_LOGO_REST_URL']?.trim() ||
+          null;
+      }
       else if (sys.startsWith('KALE')) candidate = process.env['PANOPTES_KALE_BRIDGE_URL']?.trim() || null;
       else if (sys.startsWith('GMP3')) candidate = process.env['PANOPTES_GMP3_ENDPOINT_URL']?.trim() || null;
       else if (sys.startsWith('OTA')) candidate = process.env['PANOPTES_OTA_ARI_ENDPOINT_URL']?.trim() || null;
@@ -1556,6 +1561,7 @@ export class ExternalIntegrationHubRepository {
           if (bDate) businessDateToMarkLogoPushed = bDate;
           if (!Array.isArray(enriched['lines']) || enriched['lines'].length === 0) {
             if (bDate) {
+              const combinedLines: Array<Record<string, unknown>> = [];
               const folioAgg = await client.query<{
                 logo_gl_account_code: string;
                 entry_direction: string;
@@ -1572,41 +1578,43 @@ export class ExternalIntegrationHubRepository {
                  ORDER BY 1 ASC, 2 ASC`,
                 [tenantUuid, bDate],
               );
-              if (folioAgg.rows.length > 0) {
-                enriched['lines'] = folioAgg.rows.map((r) => ({
+              for (const r of folioAgg.rows) {
+                combinedLines.push({
                   GL_ACCOUNT: r.logo_gl_account_code,
                   ENTRY_DIRECTION: r.entry_direction,
                   DEBIT: r.entry_direction === 'D' ? new Decimal(r.sum_try).toFixed(2) : '0.00',
                   CREDIT: r.entry_direction === 'C' ? new Decimal(r.sum_try).toFixed(2) : '0.00',
                   USALI_SCHEDULE: r.usali_schedule_code,
                   DESCRIPTION: `Folio GL ${r.logo_gl_account_code} (${bDate})`,
-                }));
-              } else {
-                const hoaAgg = await client.query<{
-                  gl_account_code: string;
-                  entry_direction: string;
-                  sum_debit_try: string;
-                  sum_credit_try: string;
-                }>(
-                  `SELECT gl_account_code, entry_direction,
-                          SUM(debit_amount_try)::text AS sum_debit_try,
-                          SUM(credit_amount_try)::text AS sum_credit_try
-                   FROM public.hoa_gl_journal_entry
-                   WHERE tenant_id = $1::uuid AND business_date = $2::date
-                   GROUP BY gl_account_code, entry_direction
-                   ORDER BY gl_account_code ASC, entry_direction ASC`,
-                  [tenantUuid, bDate],
-                );
-                if (hoaAgg.rows.length > 0) {
-                  enriched['lines'] = hoaAgg.rows.map((r) => ({
-                    GL_ACCOUNT: r.gl_account_code,
-                    ENTRY_DIRECTION: r.entry_direction,
-                    DEBIT: new Decimal(r.sum_debit_try).toFixed(2),
-                    CREDIT: new Decimal(r.sum_credit_try).toFixed(2),
-                    USALI_SCHEDULE: 'SCH-HOA-GL',
-                    DESCRIPTION: `HOA GL ${r.gl_account_code} (${bDate})`,
-                  }));
-                }
+                });
+              }
+              const hoaAgg = await client.query<{
+                gl_account_code: string;
+                entry_direction: string;
+                sum_debit_try: string;
+                sum_credit_try: string;
+              }>(
+                `SELECT gl_account_code, entry_direction,
+                        SUM(debit_amount_try)::text AS sum_debit_try,
+                        SUM(credit_amount_try)::text AS sum_credit_try
+                 FROM public.hoa_gl_journal_entry
+                 WHERE tenant_id = $1::uuid AND business_date = $2::date
+                 GROUP BY gl_account_code, entry_direction
+                 ORDER BY gl_account_code ASC, entry_direction ASC`,
+                [tenantUuid, bDate],
+              );
+              for (const r of hoaAgg.rows) {
+                combinedLines.push({
+                  GL_ACCOUNT: r.gl_account_code,
+                  ENTRY_DIRECTION: r.entry_direction,
+                  DEBIT: new Decimal(r.sum_debit_try).toFixed(2),
+                  CREDIT: new Decimal(r.sum_credit_try).toFixed(2),
+                  USALI_SCHEDULE: 'SCH-HOA-GL',
+                  DESCRIPTION: `HOA GL ${r.gl_account_code} (${bDate})`,
+                });
+              }
+              if (combinedLines.length > 0) {
+                enriched['lines'] = combinedLines;
               }
             }
           }
@@ -1800,11 +1808,18 @@ export class ExternalIntegrationHubRepository {
         }
 
         try {
+          const credFirmNr =
+            typeof cred?.metadataJsonb?.['firmNr'] === 'string' &&
+            cred.metadataJsonb['firmNr'].trim().length > 0
+              ? cred.metadataJsonb['firmNr'].trim()
+              : typeof cred?.metadataJsonb?.['firmNr'] === 'number'
+                ? String(cred.metadataJsonb['firmNr'])
+                : undefined;
           const cfg: HttpLogoRestApiClientConfig = {
             baseUrl: logoBaseUrl ?? 'https://logo-injected.invalid',
             username: process.env['PANOPTESH_LOGO_USERNAME'] ?? cred?.accountOrMerchantId ?? undefined,
             password: process.env['PANOPTESH_LOGO_PASSWORD'] ?? cred?.secretPlaintext ?? undefined,
-            firmNr: process.env['PANOPTESH_LOGO_FIRM_NR'] ?? undefined,
+            firmNr: process.env['PANOPTESH_LOGO_FIRM_NR']?.trim() || credFirmNr,
           };
           const logoClient = options?.logoClientFactory
             ? options.logoClientFactory(cfg)
@@ -1929,11 +1944,18 @@ export class ExternalIntegrationHubRepository {
         }
 
         try {
+          const credFirmNr =
+            typeof cred?.metadataJsonb?.['firmNr'] === 'string' &&
+            cred.metadataJsonb['firmNr'].trim().length > 0
+              ? cred.metadataJsonb['firmNr'].trim()
+              : typeof cred?.metadataJsonb?.['firmNr'] === 'number'
+                ? String(cred.metadataJsonb['firmNr'])
+                : undefined;
           const cfg: HttpLogoRestApiClientConfig = {
             baseUrl: logoBaseUrl ?? 'https://logo-injected.invalid',
             username: process.env['PANOPTESH_LOGO_USERNAME'] ?? cred?.accountOrMerchantId ?? undefined,
             password: process.env['PANOPTESH_LOGO_PASSWORD'] ?? cred?.secretPlaintext ?? undefined,
-            firmNr: process.env['PANOPTESH_LOGO_FIRM_NR'] ?? undefined,
+            firmNr: process.env['PANOPTESH_LOGO_FIRM_NR']?.trim() || credFirmNr,
           };
           const logoClient = options?.logoClientFactory
             ? options.logoClientFactory(cfg)
@@ -2361,7 +2383,14 @@ export class ExternalIntegrationHubRepository {
     for (const sys of normalizedTargets) {
       if (sys.startsWith('GIB') && isLiveHttpEndpointUrl(process.env['PANOPTES_GIB_ENDPOINT_URL'])) return true;
       if (sys.startsWith('KBS') && isLiveHttpEndpointUrl(process.env['PANOPTES_KBS_ENDPOINT_URL'])) return true;
-      if (sys.startsWith('LOGO') && isLiveHttpEndpointUrl(process.env['PANOPTES_LOGO_REST_URL'])) return true;
+      if (
+        sys.startsWith('LOGO') &&
+        isLiveHttpEndpointUrl(
+          process.env['PANOPTESH_LOGO_REST_URL'] ?? process.env['PANOPTES_LOGO_REST_URL'],
+        )
+      ) {
+        return true;
+      }
       if (sys.startsWith('KALE') && isLiveHttpEndpointUrl(process.env['PANOPTES_KALE_BRIDGE_URL'])) return true;
       if (sys.startsWith('GMP3') && isLiveHttpEndpointUrl(process.env['PANOPTES_GMP3_ENDPOINT_URL'])) return true;
       if (sys.startsWith('OTA') && isLiveHttpEndpointUrl(process.env['PANOPTES_OTA_ARI_ENDPOINT_URL'])) return true;
@@ -2707,7 +2736,7 @@ export class ExternalIntegrationHubRepository {
       }
 
       if (input.status === 'ISSUED') {
-        if (cur.logo_sync_status !== 'SENT_TO_LOGO') {
+        if (cur.logo_sync_status !== 'SENT_TO_LOGO' && cur.logo_sync_status !== 'QUEUED') {
           throw makeErr('LOGO_DOCUMENT_NOT_SENT', 409);
         }
         const gibNo = typeof input.gibInvoiceNumber === 'string' ? input.gibInvoiceNumber.trim() : '';
@@ -2748,7 +2777,7 @@ export class ExternalIntegrationHubRepository {
         }
       }
 
-      if (input.status === 'REJECTED') {
+      if (input.status === 'REJECTED' || input.status === 'FAILED') {
         if (cur.logo_sync_status !== 'QUEUED' && cur.logo_sync_status !== 'SENT_TO_LOGO') {
           throw makeErr('LOGO_DOCUMENT_NOT_REJECTABLE', 409);
         }
@@ -2871,7 +2900,7 @@ export class ExternalIntegrationHubRepository {
 }
 
 export interface RecordLogoDocumentStatusInput {
-  readonly status: 'ISSUED' | 'REJECTED';
+  readonly status: 'ISSUED' | 'REJECTED' | 'FAILED';
   readonly gibInvoiceNumber?: string | undefined;
   readonly gibEttnUuid?: string | undefined;
   readonly evidenceRef: string;

@@ -4111,10 +4111,11 @@ export function createPanopteshPortalServer(
   async function applyCrossAppMutationToPortal(
     incoming: CrossAppMutationPayload,
   ): Promise<CrossAppJournalEntry> {
-    const eventTenantId =
-      incoming.tenantId && incoming.tenantId.trim() !== '' && incoming.tenantId !== 'default'
-        ? incoming.tenantId.trim()
-        : 'default-tenant';
+    const trimmedTenant = incoming.tenantId?.trim() ?? '';
+    if (!trimmedTenant || trimmedTenant === 'default') {
+      throw new Error('CROSS_APP_TENANT_ID_REQUIRED: Explicit tenantId is required for cross-app mutations.');
+    }
+    const eventTenantId = trimmedTenant;
     const synchronizer = ensureSynchronizerPropertyAliases(eventTenantId);
     const resortDb = gateway.stateSync.getResortDb(eventTenantId);
     const payload = incoming.payload ?? {};
@@ -4167,16 +4168,12 @@ export function createPanopteshPortalServer(
             u.unit_number.toUpperCase() === roomDigits.toUpperCase(),
         );
         if (matchedPgUnit) {
-          try {
-            await getReservationLifecycleRepo().updateUnitHousekeepingStatus(
-              eventTenantId,
-              matchedPgUnit.unit_id,
-              hkNorm,
-            );
-            await refreshLivePgSnapshot(eventTenantId, true, 'hk-cmms');
-          } catch {
-            // Best-effort bridge write-back
-          }
+          await getReservationLifecycleRepo().updateUnitHousekeepingStatus(
+            eventTenantId,
+            matchedPgUnit.unit_id,
+            hkNorm,
+          );
+          await refreshLivePgSnapshot(eventTenantId, true, 'hk-cmms');
         }
 
         // Update any matching existing unit in synchronizer.state.units
@@ -4297,18 +4294,14 @@ export function createPanopteshPortalServer(
         const minibarAmtNum = Number(amountFormatted);
         if (minibarAmtNum > 0) {
           const cleanRoom = roomNumber.replace(/^UNIT-[A-Z0-9]+-/i, '').replace(/^ROOM\s*/i, '').split(/\s+/)[0] || roomNumber;
-          try {
-            await getCoreFolioNightAuditRepo().postPosRoomChargeByUnit(eventTenantId, {
-              unitNumber: cleanRoom,
-              trxCode: 'MINIBAR',
-              grossAmountTry: minibarAmtNum,
-              description: itemLabel,
-              referenceNo: postingId,
-            });
-            await refreshLivePgSnapshot(eventTenantId, true, 'core-pms');
-          } catch {
-            // Best-effort bridge write-back
-          }
+          await getCoreFolioNightAuditRepo().postPosRoomChargeByUnit(eventTenantId, {
+            unitNumber: cleanRoom,
+            trxCode: 'MINIBAR',
+            grossAmountTry: minibarAmtNum,
+            description: itemLabel,
+            referenceNo: postingId,
+          });
+          await refreshLivePgSnapshot(eventTenantId, true, 'core-pms');
         }
         const targetFolioId =
           String(payload['folioId'] ?? '') ||
@@ -4621,6 +4614,23 @@ export function createPanopteshPortalServer(
         const unitShort = rawUnit.replace(/^UNIT-[A-Z0-9]+-/i, '').replace(/^ROOM\s*/i, '').trim();
         const severity = String(payload['severity'] ?? 'URGENT').toUpperCase();
         const description = String(payload['description'] ?? 'Mobile CMMS work order');
+        const pgSnapCmms = getCachedLivePgSnapshot(eventTenantId);
+        const matchedCmmsUnit = pgSnapCmms?.facilityTopology.units.find(
+          (u) =>
+            u.unit_id === rawUnit ||
+            u.unit_number.toUpperCase() === unitShort.toUpperCase() ||
+            u.unit_number.toUpperCase() === rawUnit.toUpperCase(),
+        );
+        // Persist to PostgreSQL FIRST before updating RAM caches (P1-06: zero silent split-brain)
+        await getCoreHkCmmsRepo().createWorkOrder(eventTenantId, {
+          unitId: matchedCmmsUnit?.unit_id ?? null,
+          assetQrCode: String(payload['defectCategory'] ?? 'MOBILE_CMMS'),
+          woPriority: severity === 'OOO_BLOCKING' || severity === 'EMERGENCY' ? 'EMERGENCY' : 'HIGH',
+          holdClassification: severity === 'OOO_BLOCKING' ? 'OOO' : 'OOS',
+          issueDescription: description,
+        });
+        await refreshLivePgSnapshot(eventTenantId, true, 'hk-cmms');
+
         const woRecord = {
           workOrderId,
           unitId: unitShort || rawUnit,
@@ -4645,25 +4655,6 @@ export function createPanopteshPortalServer(
               u.hkConditionStatus = 'OUT_OF_ORDER';
             }
           }
-        }
-        const pgSnapCmms = getCachedLivePgSnapshot(eventTenantId);
-        const matchedCmmsUnit = pgSnapCmms?.facilityTopology.units.find(
-          (u) =>
-            u.unit_id === rawUnit ||
-            u.unit_number.toUpperCase() === unitShort.toUpperCase() ||
-            u.unit_number.toUpperCase() === rawUnit.toUpperCase(),
-        );
-        try {
-          await getCoreHkCmmsRepo().createWorkOrder(eventTenantId, {
-            unitId: matchedCmmsUnit?.unit_id ?? null,
-            assetQrCode: String(payload['defectCategory'] ?? 'MOBILE_CMMS'),
-            woPriority: severity === 'OOO_BLOCKING' || severity === 'EMERGENCY' ? 'EMERGENCY' : 'HIGH',
-            holdClassification: severity === 'OOO_BLOCKING' ? 'OOO' : 'OOS',
-            issueDescription: description,
-          });
-          await refreshLivePgSnapshot(eventTenantId, true, 'hk-cmms');
-        } catch {
-          // Best-effort bridge write-back
         }
         break;
       }
@@ -4741,6 +4732,22 @@ export function createPanopteshPortalServer(
         const dbStatus = settlementType.toUpperCase().includes('ROOM')
           ? 'POSTED_TO_FOLIO'
           : 'SETTLED';
+        if (dbStatus === 'POSTED_TO_FOLIO') {
+          const posRoomRaw = String(payload['roomNumber'] ?? checkObj['roomNumber'] ?? '').trim();
+          const posAmtNum = Number(grossFormatted);
+          if (posRoomRaw && posAmtNum > 0) {
+            const cleanPosUnit = posRoomRaw.replace(/^UNIT-[A-Z0-9]+-/i, '').replace(/^ROOM\s*/i, '').split(/\s+/)[0] || posRoomRaw;
+            // Persist to PostgreSQL FIRST before updating RAM caches (P1-06: zero silent split-brain)
+            await getCoreFolioNightAuditRepo().postPosRoomChargeByUnit(eventTenantId, {
+              unitNumber: cleanPosUnit,
+              trxCode: 'FNB_POS',
+              grossAmountTry: posAmtNum,
+              description: `POS Room Charge (${checkId})`,
+              referenceNo: checkId,
+            });
+            await refreshLivePgSnapshot(eventTenantId, true, 'core-pms');
+          }
+        }
         resortDb.posChecks.set(checkId, {
           checkId,
           outletId: existingDbCheck?.outletId ?? '',
@@ -4759,23 +4766,6 @@ export function createPanopteshPortalServer(
           settledAtIso: occurredAtIso,
         });
         if (dbStatus === 'POSTED_TO_FOLIO') {
-          const posRoomRaw = String(payload['roomNumber'] ?? checkObj['roomNumber'] ?? '').trim();
-          const posAmtNum = Number(grossFormatted);
-          if (posRoomRaw && posAmtNum > 0) {
-            const cleanPosUnit = posRoomRaw.replace(/^UNIT-[A-Z0-9]+-/i, '').replace(/^ROOM\s*/i, '').split(/\s+/)[0] || posRoomRaw;
-            try {
-              await getCoreFolioNightAuditRepo().postPosRoomChargeByUnit(eventTenantId, {
-                unitNumber: cleanPosUnit,
-                trxCode: 'FNB_POS',
-                grossAmountTry: posAmtNum,
-                description: `POS Room Charge (${checkId})`,
-                referenceNo: checkId,
-              });
-              await refreshLivePgSnapshot(eventTenantId, true, 'core-pms');
-            } catch {
-              // Best-effort bridge write-back
-            }
-          }
           const targetFolioId = String(payload['folioId'] ?? '');
           const targetFolio =
             synchronizer.state.liveFolios.get(targetFolioId) ??
@@ -6075,23 +6065,49 @@ export function createPanopteshPortalServer(
         const eventId = String(
           body?.['eventId'] || `evt_bridge_${Date.now()}_${crossAppEventJournal.length + 1}`,
         );
-        const tenantId = String(
-          body?.['tenantId'] || searchParams.get('tenantId') || 'default-tenant',
-        );
+        const tenantId = String(body?.['tenantId'] || searchParams.get('tenantId') || '').trim();
+        if (!tenantId) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              accepted: false,
+              ok: false,
+              error: 'CROSS_APP_TENANT_ID_REQUIRED',
+              message: 'Explicit tenantId is required on /api/bridge/events.',
+            }),
+          );
+          return;
+        }
         const occurredAtIso = String(body?.['occurredAtIso'] || new Date().toISOString());
         const payload =
           typeof body?.['payload'] === 'object' && body['payload'] !== null
             ? (body['payload'] as Record<string, unknown>)
             : body ?? {};
 
-        const journalEntry = await applyCrossAppMutationToPortal({
-          eventId,
-          sourceApp,
-          eventType,
-          tenantId,
-          occurredAtIso,
-          payload,
-        });
+        let journalEntry: CrossAppJournalEntry;
+        try {
+          journalEntry = await applyCrossAppMutationToPortal({
+            eventId,
+            sourceApp,
+            eventType,
+            tenantId,
+            occurredAtIso,
+            payload,
+          });
+        } catch (bridgeErr) {
+          const safe = toClientSafeError(bridgeErr, 'CROSS_APP_PG_PERSISTENCE_FAILED');
+          console.error('[/api/bridge/events]', bridgeErr);
+          res.writeHead(safe.internal ? 502 : 400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              accepted: false,
+              ok: false,
+              error: safe.code,
+              message: safe.message,
+            }),
+          );
+          return;
+        }
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(
@@ -9883,9 +9899,13 @@ export function createPanopteshPortalServer(
 
         // If PDF format requested, delegate to statutory binary PDF generator
         if (format === 'PDF') {
+          const pdfDocType =
+            reportType.includes('FOLIO') || screenIdParam.includes('FOLIO')
+              ? 'FOLIO_INVOICE'
+              : 'NIGHT_AUDIT_PACK';
           const gwRes = await gateway.handleRpcRequest({
             method: 'GET',
-            path: `/documents/folio-invoice?type=NIGHT_AUDIT_PACK&tenantId=${encodeURIComponent(reportTenantId)}&code=${encodeURIComponent(reportCode)}`,
+            path: `/documents/pdf-download?type=${encodeURIComponent(pdfDocType)}&tenantId=${encodeURIComponent(reportTenantId)}&code=${encodeURIComponent(reportCode)}`,
             headers: proxyCtx.headers,
           });
           if (Buffer.isBuffer(gwRes.body) || gwRes.body instanceof Uint8Array) {

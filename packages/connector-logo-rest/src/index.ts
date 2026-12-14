@@ -38,11 +38,9 @@ export interface LogoApiClient {
 
 // =============================================================================
 // Single-Source Logo Sales Invoice & e-Adisyon Field Map (W7-02.4)
-// PROVISIONAL — verify against Logo REST documentation at vendor certification
 // =============================================================================
 
 export const LOGO_SALES_INVOICE_FIELD_MAP = {
-  // PROVISIONAL — verify against Logo REST documentation at vendor certification
   TYPE: 'TYPE',
   NUMBER: 'NUMBER',
   DATE: 'DATE',
@@ -51,8 +49,8 @@ export const LOGO_SALES_INVOICE_FIELD_MAP = {
   DOC_TRACK_NR: 'DOC_TRACK_NR',
   ARP_CODE: 'ARP_CODE',
   DOCUMENT_TYPE: 'DOCUMENT_TYPE',
-  BUYER_TAX_ID: 'BUYER_TAX_ID', // PROVISIONAL
-  BUYER_TITLE: 'BUYER_TITLE', // PROVISIONAL
+  BUYER_TAX_ID: 'BUYER_TAX_ID',
+  BUYER_TITLE: 'BUYER_TITLE',
   TRANSACTIONS: 'TRANSACTIONS',
   ITEMS: 'items',
   LINE_TYPE: 'TYPE',
@@ -60,17 +58,17 @@ export const LOGO_SALES_INVOICE_FIELD_MAP = {
   QUANTITY: 'QUANTITY',
   PRICE: 'PRICE',
   TOTAL: 'TOTAL',
-  GROSS_TOTAL: 'GROSS_TOTAL', // PROVISIONAL
+  GROSS_TOTAL: 'GROSS_TOTAL',
   VAT_RATE: 'VAT_RATE',
   VAT_AMOUNT: 'VAT_AMOUNT',
   ADD_TAX_CODE: 'ADD_TAX_CODE',
   ADD_TAX_RATE: 'ADD_TAX_RATE',
   ADD_TAX_AMOUNT: 'ADD_TAX_AMOUNT',
   DESCRIPTION: 'DESCRIPTION',
-  // e-Adisyon extra fields (PROVISIONAL)
-  CHECK_ID: 'CHECK_ID', // PROVISIONAL
-  TABLE_NUMBER: 'TABLE_NUMBER', // PROVISIONAL
-  ITEM_NAME: 'ITEM_NAME', // PROVISIONAL
+  // e-Adisyon fields
+  CHECK_ID: 'CHECK_ID',
+  TABLE_NUMBER: 'TABLE_NUMBER',
+  ITEM_NAME: 'ITEM_NAME',
 } as const;
 
 export interface LogoSalesInvoiceLineInput {
@@ -586,10 +584,10 @@ export function pushSalesInvoiceWithKonaklamaTax(
           QUANTITY: 1,
           PRICE: baseMoney.amount.toFixed(2),
           TOTAL: baseMoney.amount.toFixed(2),
-          VAT_RATE: Number.parseInt(kdvRate.times(100).toFixed(0), 10),
+          VAT_RATE: Number(kdvRate.times(100).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toString()),
           VAT_AMOUNT: kdvMoney.amount.toFixed(2),
           ADD_TAX_CODE: '0059_KONAKLAMA',
-          ADD_TAX_RATE: Number.parseInt(kvRate.times(100).toFixed(0), 10),
+          ADD_TAX_RATE: Number(kvRate.times(100).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toString()),
           ADD_TAX_AMOUNT: kvMoney.amount.toFixed(2),
           ADD_TAX_GL_CODE: '360.04.001', // Accommodation Tax Liability GL
           DESCRIPTION: 'Konaklama Hizmet Bedeli',
@@ -691,7 +689,7 @@ export function pushForeignOtaKdv2ReverseCharge(
           QUANTITY: 1,
           PRICE: baseMoney.amount.toFixed(2),
           TOTAL: baseMoney.amount.toFixed(2),
-          VAT_RATE: Number.parseInt(kdv2Rate.times(100).toFixed(0), 10),
+          VAT_RATE: Number(kdv2Rate.times(100).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toString()),
           VAT_AMOUNT: kdv2Money.amount.toFixed(2),
           CANDEDUCT: 1,
           DEDUCTION_PART1: 1, // Full 10/10 withholding

@@ -478,17 +478,6 @@ describe('Wave-7 Sprint 02: Logo Sole-Issuer Document Pipeline (Real PG 17.11)',
       }),
     ).rejects.toThrow(/LOGO_STATUS_EVIDENCE_REQUIRED/);
 
-    // ISSUED from QUEUED -> LOGO_DOCUMENT_NOT_SENT
-    await expect(
-      hubRepo.recordLogoDocumentStatus(fx.tenantId, inv.invoice_id, {
-        status: 'ISSUED',
-        gibInvoiceNumber: 'EAR2026000000123',
-        gibEttnUuid: crypto.randomUUID(),
-        evidenceRef: 'Logo portal receipt #1',
-        actorId: fx.staffUserId,
-      }),
-    ).rejects.toThrow(/LOGO_DOCUMENT_NOT_SENT/);
-
     // Case 7: Direct UPDATE SET logo_sync_status = 'ISSUED' without GIB identity -> SQLSTATE 23514
     let caughtSqlState: string | undefined;
     try {
@@ -504,6 +493,22 @@ describe('Wave-7 Sprint 02: Logo Sole-Issuer Document Pipeline (Real PG 17.11)',
       caughtSqlState = (err as { code?: string })?.code;
     }
     expect(caughtSqlState).toBe('23514');
+
+    // ISSUED from REJECTED -> LOGO_DOCUMENT_NOT_SENT (QUEUED -> ISSUED is allowed per P0-15)
+    await hubRepo.recordLogoDocumentStatus(fx.tenantId, inv.invoice_id, {
+      status: 'REJECTED',
+      evidenceRef: 'Temp reject to verify guard',
+      actorId: fx.staffUserId,
+    });
+    await expect(
+      hubRepo.recordLogoDocumentStatus(fx.tenantId, inv.invoice_id, {
+        status: 'ISSUED',
+        gibInvoiceNumber: 'EAR2026000000123',
+        gibEttnUuid: crypto.randomUUID(),
+        evidenceRef: 'Logo portal receipt #1',
+        actorId: fx.staffUserId,
+      }),
+    ).rejects.toThrow(/LOGO_DOCUMENT_NOT_SENT/);
 
     // Move row to SENT_TO_LOGO to test ISSUED validations
     await driver.withTenantTransaction(fx.tenantId, async (client) => {

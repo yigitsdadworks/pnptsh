@@ -2113,28 +2113,8 @@ export const Gx13VipAmenityDrawer: FC = () => {
         <h3 className="text-xs font-semibold text-slate-300 uppercase">
           Regional Excursion Manifest
         </h3>
-        <div className="space-y-2 text-xs">
-          <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
-            <div>
-              <span className="font-bold text-slate-200">Regional Nature Park Tour</span>
-              <div className="text-slate-400">Depart: 09:30 | 8 Guests Registered | Assigned Concierge Guide</div>
-            </div>
-            <span className="font-mono text-emerald-400 font-bold">Configured Rate / pax</span>
-          </div>
-          <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
-            <div>
-              <span className="font-bold text-slate-200">Seasonal Nature Excursion</span>
-              <div className="text-slate-400">Depart: 10:00 | Configured Transfer Vehicle</div>
-            </div>
-            <span className="font-mono text-emerald-400 font-bold">Configured Rate / pax</span>
-          </div>
-          <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
-            <div>
-              <span className="font-bold text-slate-200">Kartalkaya Ski Shuttle &amp; Pass</span>
-              <div className="text-slate-400">Scheduled Departure | Ski Storage Loaded</div>
-            </div>
-            <span className="font-mono text-emerald-400 font-bold">Configured Rate / pax</span>
-          </div>
+        <div className="text-xs text-slate-400 py-2">
+          No active regional excursion manifests logged in database.
         </div>
       </div>
       <CanonicalScreenFooter departmentNumber={6} screenCode="GX-13" />
@@ -2176,19 +2156,8 @@ export const Ops03ABellDeskScreen: FC = () => {
           <h3 className="text-sm font-semibold text-slate-200 mb-3 uppercase">
             buggy GPS/zone queue
           </h3>
-          <div className="space-y-2 text-xs">
-            <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
-              <span className="text-slate-300">Buggy Alpha (Driver: Selim)</span>
-              <span className="text-emerald-400 font-bold">Zone 1 Main Court</span>
-            </div>
-            <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
-              <span className="text-slate-300">Buggy Beta (Driver: Onur)</span>
-              <span className="text-slate-100 font-bold">Zone 3 Forest Villas</span>
-            </div>
-            <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
-              <span className="text-slate-300">Buggy Gamma (Charging)</span>
-              <span className="text-slate-400 font-bold">Bay #EV-04 (100% SOH)</span>
-            </div>
+          <div className="text-xs text-slate-400 py-2">
+            No active buggy GPS/zone dispatches logged in database.
           </div>
         </div>
       </div>
@@ -2727,18 +2696,18 @@ export const Ops05GrdGroundsForestDrawer: FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Pine-Bark Trail Roster</span>
-            <div className="font-bold text-slate-200 mt-1">4.2 KM TRAIL CLEARED</div>
-            <div className="text-[10px] text-slate-400 mt-0.5">Pine-needle mulch layer replenished</div>
+            <div className="font-bold text-slate-300 mt-1">No active trail logs</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">Pending grounds inspection record</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Smart Drip Irrigation</span>
-            <div className="font-bold text-emerald-400 mt-1">ZONE 1-8 AUTOMATED</div>
-            <div className="text-[10px] text-slate-400 mt-0.5">Weather-responsive moisture sensors</div>
+            <div className="font-bold text-slate-300 mt-1">Pending telemetry</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">No live moisture zone records</div>
           </div>
           <div className="p-3 bg-slate-900 rounded border border-slate-700">
             <span className="text-slate-400">Pest-Control (İlaçlama) Map</span>
-            <div className="font-bold text-amber-400 mt-1">48 BAIT STATIONS AUDITED</div>
-            <div className="text-[10px] text-slate-400 mt-0.5">MSDS biological compliance verified</div>
+            <div className="font-bold text-slate-300 mt-1">No active audit records</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">Pending MSDS bait-station audit</div>
           </div>
         </div>
       </div>
@@ -2771,25 +2740,8 @@ export const Ts09UtilitySubMeterScreen: FC = () => {
           <h3 className="text-sm font-semibold text-slate-200 uppercase">
             53rd week block-by-block renovation sign-off
           </h3>
-          <div className="space-y-2 text-xs">
-            <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between">
-              <div>
-                <span className="font-bold text-slate-200">Thermal Villa Block A (Units 1..10)</span>
-                <div className="text-slate-400">Deep-cleaning, parquet buffing, thermal tap replace</div>
-              </div>
-              <span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300 font-semibold">
-                SIGNED OFF
-              </span>
-            </div>
-            <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between">
-              <div>
-                <span className="font-bold text-slate-200">Thermal Villa Block B (Units 11..20)</span>
-                <div className="text-slate-400">Painting, mattress ozone cycle, curtain laundry</div>
-              </div>
-              <span className="px-2 py-0.5 rounded bg-slate-900 text-amber-300 font-semibold">
-                IN PROGRESS (DAY 4/7)
-              </span>
-            </div>
+          <div className="text-xs text-slate-400 py-2">
+            No active 53rd-week block renovation sign-offs recorded in database.
           </div>
         </div>
 

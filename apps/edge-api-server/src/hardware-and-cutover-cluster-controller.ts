@@ -167,20 +167,29 @@ export interface TapTurnstileAndDoorLockResult {
   readonly revision: number;
 }
 
+export interface SettleGmp3FiscalCheckLineItem {
+  readonly skuCode?: string | undefined;
+  readonly name: string;
+  readonly departmentCode?: number | undefined;
+  readonly unitAmount: string;
+  readonly unitQty: number;
+  readonly kdvPercent: 1 | 10 | 20;
+}
+
 export interface SettleGmp3FiscalCheckInput {
   readonly tenantId: string;
   readonly checkId: string;
-  readonly tableOrOutletId?: string | undefined;
-  readonly terminalId?: string | undefined;
-  readonly itemGrossTry?: string | undefined;
-  readonly kdvRatePercent?: 1 | 10 | 20 | undefined;
+  readonly tableOrOutletId: string;
+  readonly terminalId: string;
+  readonly cashierId?: string | undefined;
+  readonly receiptNumber?: number | undefined;
+  readonly items: readonly SettleGmp3FiscalCheckLineItem[];
   readonly voluntaryTipTry?: string | undefined;
-  readonly tenderType?:
+  readonly tenderType:
     | 'CASH'
     | 'CREDIT_CARD'
     | 'PREPAID_WRISTBAND_WALLET'
-    | 'ROOM_FOLIO_CHARGE'
-    | undefined;
+    | 'ROOM_FOLIO_CHARGE';
   readonly paymentToken?: string | undefined;
 }
 
@@ -188,10 +197,11 @@ export interface SettleGmp3FiscalCheckResult {
   readonly checkId: string;
   readonly tableOrOutletId: string;
   readonly tenderType: 'CASH' | 'CREDIT_CARD' | 'PREPAID_WRISTBAND_WALLET' | 'ROOM_FOLIO_CHARGE';
-  readonly fiscalReceiptNo: string;
-  readonly zNo: string;
-  readonly priorOkcReceiptRef: string;
-  readonly gibReceiptEttn: string;
+  readonly fiscalReceiptNo: string | null;
+  readonly zNo: string | null;
+  readonly priorOkcReceiptRef: string | null;
+  readonly gibReceiptEttn: null;
+  readonly fiscalSyncStatus: 'QUEUED_FOR_LOGO_ERP';
   readonly grossTotalTry: string;
   readonly tipLiabilityTry: string;
   readonly taxableMatrahTry: string;
@@ -681,14 +691,74 @@ export class HardwareAndCutoverClusterController {
     const edgeLanHttpUrl = daemons.edgeLanHttpUrl ?? process.env['PANOPTESH_EDGE_LAN_HTTP_URL'];
     const hwToken = daemons.hardwareServiceToken ?? process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN'];
 
-    const itemGross = Money.from(input.itemGrossTry ?? '1100.00', 'TRY');
+    const tableOrOutletId = input.tableOrOutletId?.trim();
+    const terminalId = input.terminalId?.trim();
+    const tenderType = input.tenderType;
+    if (!tableOrOutletId) {
+      throw new Error('GMP3_OUTLET_ID_REQUIRED: Explicit tableOrOutletId is required.');
+    }
+    if (!terminalId) {
+      throw new Error('GMP3_TERMINAL_ID_REQUIRED: Explicit terminalId is required.');
+    }
+    if (!tenderType) {
+      throw new Error('GMP3_TENDER_TYPE_REQUIRED: Explicit tenderType is required.');
+    }
+    if (!Array.isArray(input.items) || input.items.length === 0) {
+      throw new Error(
+        'GMP3_CHECK_ITEMS_REQUIRED: Explicit POS check items are required; synthetic line fabrication is forbidden (D7).',
+      );
+    }
+
+    let itemGrossDec = new Decimal(0);
+    let taxableMatrahDec = new Decimal(0);
+    let totalKdvDec = new Decimal(0);
+    const itemsPayload: Array<Record<string, unknown>> = [];
+    const normalizedCheckItems: Array<{
+      skuCode: string;
+      name: string;
+      courseNo: number;
+      priceTryString: string;
+    }> = [];
+
+    for (let idx = 0; idx < input.items.length; idx += 1) {
+      const line = input.items[idx]!;
+      const lineName = line.name?.trim();
+      if (!lineName) {
+        throw new Error(`GMP3_CHECK_ITEM_NAME_REQUIRED: Item at index ${idx} is missing a description.`);
+      }
+      const unitAmt = Money.from(line.unitAmount, 'TRY');
+      const qty = Number(line.unitQty);
+      if (!Number.isFinite(qty) || qty <= 0) {
+        throw new Error(`GMP3_CHECK_ITEM_QTY_INVALID: Item "${lineName}" must have a positive quantity.`);
+      }
+      const lineGrossDec = unitAmt.amount.times(qty);
+      const kdvRateDec = new Decimal(line.kdvPercent).dividedBy(100);
+      const lineMatrahDec = lineGrossDec.dividedBy(new Decimal(1).plus(kdvRateDec));
+      const lineKdvDec = lineGrossDec.minus(lineMatrahDec);
+      const taxDepartment =
+        line.departmentCode ?? (line.kdvPercent === 1 ? 1 : line.kdvPercent === 20 ? 3 : 2);
+
+      itemGrossDec = itemGrossDec.plus(lineGrossDec);
+      taxableMatrahDec = taxableMatrahDec.plus(lineMatrahDec);
+      totalKdvDec = totalKdvDec.plus(lineKdvDec);
+
+      itemsPayload.push({
+        departmentCode: taxDepartment,
+        name: lineName,
+        unitAmount: unitAmt.amount.toFixed(2),
+        unitQty: qty,
+        kdvPercent: line.kdvPercent,
+      });
+      normalizedCheckItems.push({
+        skuCode: line.skuCode?.trim() || `LINE-${idx + 1}`,
+        name: lineName,
+        courseNo: 1,
+        priceTryString: lineGrossDec.toFixed(2),
+      });
+    }
+
     const voluntaryTip = Money.from(input.voluntaryTipTry ?? '0.00', 'TRY');
-    const totalTenderAmount = itemGross.add(voluntaryTip);
-    const kdvRate: 1 | 10 | 20 = input.kdvRatePercent ?? 10;
-    const taxDepartment: 1 | 2 | 3 = kdvRate === 1 ? 1 : kdvRate === 20 ? 3 : 2;
-    const tenderType = input.tenderType ?? 'CREDIT_CARD';
-    const tableOrOutletId = input.tableOrOutletId ?? 'OUT-THERMAL-REST-01';
-    const terminalId = input.terminalId ?? 'OKC_FRONT_DESK_01';
+    const totalTenderAmount = Money.from(itemGrossDec.toFixed(2), 'TRY').add(voluntaryTip);
 
     const vposAuthCode: string | undefined = undefined;
 
@@ -701,15 +771,6 @@ export class HardwareAndCutoverClusterController {
             ? 'WRISTBAND'
             : 'CREDIT_CARD';
 
-    const itemsPayload: Array<Record<string, unknown>> = [
-      {
-        departmentCode: taxDepartment,
-        name: 'Thermal Dining & Service Line',
-        unitAmount: itemGross.amount.toFixed(2),
-        unitQty: 1,
-        kdvPercent: kdvRate,
-      },
-    ];
     if (voluntaryTip.amount.greaterThan(0)) {
       itemsPayload.push({
         departmentCode: 0,
@@ -726,8 +787,10 @@ export class HardwareAndCutoverClusterController {
       '/api/gmp3/pair-and-print',
       {
         terminalId,
-        cashierId: '',
-        receiptNumber: Date.now() % 100000,
+        cashierId: input.cashierId?.trim() ?? '',
+        ...(typeof input.receiptNumber === 'number' && Number.isInteger(input.receiptNumber) && input.receiptNumber > 0
+          ? { receiptNumber: input.receiptNumber }
+          : {}),
         items: itemsPayload,
         tenders: [
           {
@@ -743,21 +806,32 @@ export class HardwareAndCutoverClusterController {
       hwToken,
     );
 
-    const kdvRateDec = new Decimal(kdvRate).dividedBy(100);
-    const taxableMatrahDec = itemGross.amount.dividedBy(new Decimal(1).plus(kdvRateDec));
-    const totalKdvDec = itemGross.amount.minus(taxableMatrahDec);
-
     const grossTotalTry = totalTenderAmount.amount.toFixed(2);
     const tipLiabilityTry = voluntaryTip.amount.toFixed(2);
     const taxableMatrahTry = taxableMatrahDec.toFixed(2);
     const totalKdvTry = totalKdvDec.toFixed(2);
 
-    const receiptNum = Number(daemonResp['receiptNumber'] ?? 1);
-    const zNum = Number(daemonResp['zReportNumber'] ?? 1);
-    const fiscalReceiptNo = `ÖKC-${String(receiptNum).padStart(5, '0')}`;
-    const zNo = `Z-${String(zNum).padStart(4, '0')}`;
-    const priorOkcReceiptRef = String(daemonResp['fiscalSlipUid'] ?? `${fiscalReceiptNo}/${zNo}`);
-    const gibReceiptEttn = `fbc0${receiptNum.toString(16).padStart(8, '0')}-0000-4000-8000-000000000000`;
+    const rawReceiptNum = daemonResp['receiptNumber'];
+    const rawZNum = daemonResp['zReportNumber'];
+    const receiptNum =
+      typeof rawReceiptNum === 'number' && Number.isInteger(rawReceiptNum) && rawReceiptNum > 0
+        ? rawReceiptNum
+        : null;
+    const zNum =
+      typeof rawZNum === 'number' && Number.isInteger(rawZNum) && rawZNum > 0
+        ? rawZNum
+        : null;
+    const fiscalReceiptNo = receiptNum !== null ? `ÖKC-${String(receiptNum).padStart(5, '0')}` : null;
+    const zNo = zNum !== null ? `Z-${String(zNum).padStart(4, '0')}` : null;
+    const rawFiscalSlipUid =
+      typeof daemonResp['fiscalSlipUid'] === 'string' && daemonResp['fiscalSlipUid'].trim().length > 0
+        ? daemonResp['fiscalSlipUid'].trim()
+        : null;
+    const priorOkcReceiptRef =
+      rawFiscalSlipUid ?? (fiscalReceiptNo && zNo ? `${fiscalReceiptNo}/${zNo}` : null);
+    // Owner Decision D7: Logo ERP is the sole legal issuer of GİB ETTNs. Never fabricate ETTNs locally.
+    const gibReceiptEttn: null = null;
+    const fiscalSyncStatus = 'QUEUED_FOR_LOGO_ERP' as const;
     const tlvBinaryFrameHex = String(daemonResp['tlvBinaryFrameHex'] ?? '');
     const crc16CcittHex = String(daemonResp['crc16CcittHex'] ?? '');
     const hardwareAckHex = String(daemonResp['hardwareAckHex'] ?? '');
@@ -768,21 +842,14 @@ export class HardwareAndCutoverClusterController {
       tableNo: tableOrOutletId,
       status: tenderType === 'ROOM_FOLIO_CHARGE' ? 'POSTED_TO_FOLIO' : 'SETTLED',
       grossTotalTryString: grossTotalTry,
-      items: [
-        {
-          skuCode: 'PLU-THERMAL-01',
-          name: 'Thermal Dining & Service Line',
-          courseNo: 1,
-          priceTryString: itemGross.amount.toFixed(2),
-        },
-      ],
+      items: normalizedCheckItems,
     });
 
     synchronizer.state.livePosChecks.set(input.checkId, {
       checkId: input.checkId,
       tableNumber: tableOrOutletId,
       outletId: tableOrOutletId,
-      subtotalTry: itemGross.amount.toFixed(2),
+      subtotalTry: itemGrossDec.toFixed(2),
       grossTotalTry,
       tipLiabilityTry,
       taxableMatrahTry,
@@ -792,16 +859,17 @@ export class HardwareAndCutoverClusterController {
       zNo,
       priorOkcReceiptRef,
       gibReceiptEttn,
+      fiscalSyncStatus,
       tenderType,
     });
 
-    const outboxEventId = `EV-GMP3-${input.checkId}-${fiscalReceiptNo}`;
+    const outboxEventId = `EV-GMP3-${input.checkId}-${fiscalReceiptNo ?? 'UNASSIGNED'}`;
     resortDb.outboxEvents.push({
       eventId: outboxEventId,
       channel: 'GIB_EFATURA',
-      referenceId: priorOkcReceiptRef,
-      status: 'ACKED',
-      payloadSummary: `GMP-3 YN ÖKC Receipt ${priorOkcReceiptRef} (${grossTotalTry} TRY, ACK ${hardwareAckHex})`,
+      referenceId: priorOkcReceiptRef ?? input.checkId,
+      status: 'QUEUED_FOR_LOGO_ERP',
+      payloadSummary: `GMP-3 YN ÖKC Receipt ${priorOkcReceiptRef ?? 'PENDING_OKC_REF'} (${grossTotalTry} TRY, queued for Logo ERP e-Belge issuance)`,
       createdAt: new Date().toISOString(),
     });
     synchronizer.state.liveOutboxItems.push({
@@ -809,7 +877,7 @@ export class HardwareAndCutoverClusterController {
       eventId: outboxEventId,
       type: 'GMP3_OKC_RECEIPT',
       channel: 'GIB_EFATURA',
-      status: 'ACKED',
+      status: 'QUEUED_FOR_LOGO_ERP',
       docNumber: priorOkcReceiptRef,
       gibReceiptEttn,
     });
@@ -824,6 +892,7 @@ export class HardwareAndCutoverClusterController {
       zNo,
       priorOkcReceiptRef,
       gibReceiptEttn,
+      fiscalSyncStatus,
       grossTotalTry,
       tipLiabilityTry,
       taxableMatrahTry,

@@ -362,6 +362,7 @@ export interface CrossAppMutationPayload {
 
 export interface PosKdsServerOptions {
   tenantId?: string;
+  terminalId?: string | undefined;
   portalBridgeUrl?: string | undefined;
   requireAuth?: boolean | undefined;
   sessionHmacSecret?: string | undefined;
@@ -1384,12 +1385,33 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
   const initialPortalBridgeUrl: string | undefined = options?.portalBridgeUrl;
   let currentPortalBridgeUrl: string | undefined = initialPortalBridgeUrl;
   const bridgeEventsEmitted: CrossAppMutationPayload[] = [];
-  const touchPosController = new TouchPosTerminalController('POS-TERM-01', {
-    hmacSecret: options?.escrowHmacSecret,
-    gmp3Host: options?.gmp3Host,
-    gmp3Port: options?.gmp3Port,
-    gmp3Transport: options?.gmp3Transport,
-  });
+  const configuredTerminalId =
+    options?.terminalId?.trim() || process.env['PANOPTESH_POS_TERMINAL_ID']?.trim() || '';
+  const touchPosControllers = new Map<string, TouchPosTerminalController>();
+  const resolveTouchPosController = (
+    requestedTerminalId?: unknown,
+    fallbackOutletCode?: unknown,
+  ): TouchPosTerminalController => {
+    const reqId = typeof requestedTerminalId === 'string' ? requestedTerminalId.trim() : '';
+    const outletId = typeof fallbackOutletCode === 'string' ? fallbackOutletCode.trim() : '';
+    const effectiveTerminalId = reqId || configuredTerminalId || outletId;
+    if (!effectiveTerminalId) {
+      throw new Error(
+        'POS_TERMINAL_ID_REQUIRED: Explicit terminalId, outletCode, or PANOPTESH_POS_TERMINAL_ID must be configured.',
+      );
+    }
+    let controller = touchPosControllers.get(effectiveTerminalId);
+    if (!controller) {
+      controller = new TouchPosTerminalController(effectiveTerminalId, {
+        hmacSecret: options?.escrowHmacSecret,
+        gmp3Host: options?.gmp3Host,
+        gmp3Port: options?.gmp3Port,
+        gmp3Transport: options?.gmp3Transport,
+      });
+      touchPosControllers.set(effectiveTerminalId, controller);
+    }
+    return controller;
+  };
   const pgPersistenceEnabled = options?.enablePostgresWriteThrough !== false;
   const pgDriver: PostgresPoolSqlDriver | undefined = pgPersistenceEnabled
     ? (options?.pgDriver ?? getSharedPostgresPoolDriver())
@@ -2619,7 +2641,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           body['taxCategory'] !== undefined;
 
         if (shouldValidatePlu) {
-          const posController = new TouchPosTerminalController('POS-TERM-01');
+          const posController = resolveTouchPosController(body['terminalId'], body['outletCode']);
           const cleanPriceForPlu =
             String(body['unitPriceTry'] || '0.00')
               .replace(/[^0-9.-]/g, '')
@@ -3040,7 +3062,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 ? { guestAgeYears: guestAgeYearsPg }
                 : {}),
             };
-            const pgTapdkController = new TouchPosTerminalController('POS-TERM-01');
+            const pgTapdkController = resolveTouchPosController(body['terminalId'], body['outletCode']);
 
             await client.query(
               `INSERT INTO public.pos_dining_table (
@@ -4443,9 +4465,11 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         };
 
         // P0-08: Pure pre-flight validation BEFORE PG transaction (ZERO ÖKC hardware dispatch, ZERO RAM mutation)
+        let activeTouchPosController: TouchPosTerminalController;
         let preFlightResult: ReturnType<TouchPosTerminalController['validateSettlementPreFlight']>;
         try {
-          preFlightResult = touchPosController.validateSettlementPreFlight(settlementRequest);
+          activeTouchPosController = resolveTouchPosController(body['terminalId'], outletCtx.outletId);
+          preFlightResult = activeTouchPosController.validateSettlementPreFlight(settlementRequest);
         } catch (settleErr: unknown) {
           const msg = settleErr instanceof Error ? settleErr.message : String(settleErr);
           const isTenderMismatch = msg.includes('Tender balance error');
@@ -5047,7 +5071,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         }
 
         // P0-08: Dispatch ÖKC GMP-3 & mutate RAM state strictly AFTER PostgreSQL settlement transaction commits
-        const settlementResult = await touchPosController.settleCheck(settlementRequest);
+        const settlementResult = await activeTouchPosController.settleCheck(settlementRequest);
         fiscalSyncStatus = settlementResult.fiscalSyncStatus ?? 'SYNCED';
         settlementSummary.settlementMode = settlementResult.settlementMode;
         settlementSummary.fiscalSyncStatus = fiscalSyncStatus;
@@ -8763,7 +8787,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             ]
           : store.openChecks;
         const posVNode = h(TouchPosTerminalScreen, {
-          terminalId: 'POS-TERM-01',
+          terminalId: configuredTerminalId || parsedUrl.searchParams.get('terminalId')?.trim() || '',
           tenantId,
           liveState: { ...store, openChecks: orderedChecks, checks: orderedChecks },
           menuItems: liveMenuTiles,

@@ -4258,42 +4258,42 @@ export const Spa04HealthTourismKdvDrawer: FC = () => {
           <h3 className="text-sm font-semibold text-slate-200">
             8-Point Statutory Checklist (KDVK Art. 13/l, GİB Code 325)
           </h3>
-          <span className="px-2 py-0.5 rounded text-xs bg-slate-900 text-emerald-300 font-bold">
-            8 OF 8 DOCUMENTS VERIFIED
+          <span className="px-2 py-0.5 rounded text-xs bg-slate-900 text-slate-300 font-bold">
+            PENDING VERIFICATION
           </span>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
           <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
-            <span>1. Foreign Passport MRZ & Non-Resident Status</span>
-            <span className="text-emerald-400 font-bold">VERIFIED</span>
+            <span>1. Foreign Passport MRZ &amp; Non-Resident Status</span>
+            <span className="text-slate-400 font-bold">PENDING</span>
           </div>
           <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
             <span>2. Turkey Border Entry Stamp (&lt; 180 Days)</span>
-            <span className="text-emerald-400 font-bold">VERIFIED</span>
+            <span className="text-slate-400 font-bold">PENDING</span>
           </div>
           <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
             <span>3. Ministry of Health Authorization Code #325</span>
-            <span className="text-emerald-400 font-bold">CODE 325 ACTIVE</span>
+            <span className="text-slate-400 font-bold">PENDING</span>
           </div>
           <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
-            <span>4. Specialist Doctor FTR Prescription & Epicrisis</span>
-            <span className="text-emerald-400 font-bold">SIGNED</span>
+            <span>4. Specialist Doctor FTR Prescription &amp; Epicrisis</span>
+            <span className="text-slate-400 font-bold">PENDING</span>
           </div>
           <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
             <span>5. Foreign Currency Bank Wire / Slip (EUR/USD)</span>
-            <span className="text-emerald-400 font-bold">MATCHED</span>
+            <span className="text-slate-400 font-bold">PENDING</span>
           </div>
           <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
             <span>6. Clinic Accreditation Certificate Seal</span>
-            <span className="text-emerald-400 font-bold">VALID</span>
+            <span className="text-slate-400 font-bold">PENDING</span>
           </div>
           <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
             <span>7. Strict Unbundling Gate (0% Medical vs 10% Hotel)</span>
-            <span className="text-emerald-400 font-bold">LOCKED</span>
+            <span className="text-slate-400 font-bold">PENDING</span>
           </div>
           <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
             <span>8. Sworn CPA (YMM) Certified Export Gate</span>
-            <span className="text-emerald-400 font-bold">APPROVED</span>
+            <span className="text-slate-400 font-bold">PENDING</span>
           </div>
         </div>
       </div>

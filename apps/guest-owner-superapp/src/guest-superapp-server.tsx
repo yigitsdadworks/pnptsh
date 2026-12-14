@@ -153,6 +153,16 @@ function toShortSuperAppKey(raw: string, maxLen: number): string {
 
 const SUPERAPP_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+function requireSuperAppTenantUuid(rawTenantId: string | undefined | null): string {
+  const trimmed = typeof rawTenantId === 'string' ? rawTenantId.trim() : '';
+  if (!trimmed) {
+    throw new Error('SUPERAPP_TENANT_ID_REQUIRED: Explicit tenantId is required.');
+  }
+  return SUPERAPP_UUID_RE.test(trimmed)
+    ? trimmed.toLowerCase()
+    : toDeterministicUuid('tenant', trimmed);
+}
+
 interface SuperAppResolvedReservation {
   readonly reservationId: string;
   readonly pnrCode: string;
@@ -305,7 +315,7 @@ async function loadGuestLiveFolioFromPg(
   tenantId: string,
   reservationRef: string,
 ): Promise<LiveGuestFolioSnapshot> {
-  const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+  const tenantUuid = requireSuperAppTenantUuid(tenantId);
   return pgDriver.withTenantTransaction(tenantUuid, async (client) => {
     const reservation = await resolveReservationForSuperAppTx(client, tenantUuid, reservationRef);
     if (!reservation) {
@@ -2059,7 +2069,7 @@ export function buildSuperAppStatementPdf14(
     lines.push(`LAW 634 KMK ART. 31 GENERAL ASSEMBLY BALLOTS (${store.assemblyBallots.length}):`);
     for (const ballot of store.assemblyBallots) {
       lines.push(
-        `  * ${ballot.ballotId} | Resolution: ${ballot.resolutionId} | Voter: ${ballot.voterOwnerId} | Vote: ${ballot.vote ?? 'KABUL'} | EffectiveVotes: ${ballot.EffectiveVotesCount} | 1/3 Capped: ${ballot.cappedAtOneThird} | Board İbra Excluded: ${ballot.boardIbraExcluded}`,
+        `  * ${ballot.ballotId} | Resolution: ${ballot.resolutionId} | Voter: ${ballot.voterOwnerId} | Vote: ${ballot.vote} | EffectiveVotes: ${ballot.EffectiveVotesCount} | 1/3 Capped: ${ballot.cappedAtOneThird} | Board İbra Excluded: ${ballot.boardIbraExcluded}`,
       );
     }
   }
@@ -2264,7 +2274,7 @@ export function createGuestOwnerSuperAppServer(
     nowMs: number,
   ): Promise<number | null> {
     if (pgDriver) {
-      const tenantUuid = toDeterministicUuid('tenant', activeTenantId.trim() || 'default-tenant');
+      const tenantUuid = requireSuperAppTenantUuid(activeTenantId);
       const prefixedKeys = keys.map((k) => `GUEST_LOGIN:${k}`);
       const res = await pgDriver.withTenantTransaction(tenantUuid, async (client) =>
         client.query<{ locked_until_ms: string }>(
@@ -2304,7 +2314,7 @@ export function createGuestOwnerSuperAppServer(
       typeof e === 'string' ? { key: e, maxAttempts: GUEST_LOGIN_MAX_ATTEMPTS } : e,
     );
     if (pgDriver) {
-      const tenantUuid = toDeterministicUuid('tenant', activeTenantId.trim() || 'default-tenant');
+      const tenantUuid = requireSuperAppTenantUuid(activeTenantId);
       await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
         for (const { key: rk, maxAttempts } of normalized) {
           const bucketKey = `GUEST_LOGIN:${rk}`;
@@ -2364,7 +2374,7 @@ export function createGuestOwnerSuperAppServer(
       guestLoginAttempts.delete(rk);
     }
     if (pgDriver) {
-      const tenantUuid = toDeterministicUuid('tenant', activeTenantId.trim() || 'default-tenant');
+      const tenantUuid = requireSuperAppTenantUuid(activeTenantId);
       const prefixedKeys = keys.map((k) => `GUEST_LOGIN:${k}`);
       await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
         await client.query(
@@ -2385,7 +2395,7 @@ export function createGuestOwnerSuperAppServer(
     nowResetMs: number,
   ): Promise<{ allowed: true } | { allowed: false; retryAfterSec: number; reason: 'PHONE' | 'IP' }> {
     if (pgDriver) {
-      const tenantUuid = toDeterministicUuid('tenant', activeTenantId.trim() || 'default-tenant');
+      const tenantUuid = requireSuperAppTenantUuid(activeTenantId);
       const phoneBucketKey = `OWNER_RESET_PHONE:${phoneCooldownKey}`;
       const ipBucketKey = `OWNER_RESET_IP:${activeTenantId}:${resetClientIp}`;
       return pgDriver.withTenantTransaction(tenantUuid, async (client) => {
@@ -3598,7 +3608,7 @@ export function createGuestOwnerSuperAppServer(
         const ticketRepo = new ServiceTicketRepository(driver);
         const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
           ? tenantId.trim()
-          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          : requireSuperAppTenantUuid(tenantId);
 
         let ticketActor: {
           tenantId: string;
@@ -3955,7 +3965,7 @@ export function createGuestOwnerSuperAppServer(
           : `GUEST:${guestTokenCheck.subjectId}`;
         const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
           ? tenantId.trim()
-          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          : requireSuperAppTenantUuid(tenantId);
 
         const revokeResult = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
           const resolved = await resolveReservationForSuperAppTx(client, tenantUuid, targetResRef);
@@ -3998,12 +4008,17 @@ export function createGuestOwnerSuperAppServer(
         let ticketId: string | null = null;
         try {
           const ticketRepo = new ServiceTicketRepository(pgDriver);
+          if (staffAuthValid && !staffActor?.roleCode?.trim()) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'STAFF_ROLE_CODE_REQUIRED' }));
+            return;
+          }
           const ticket = await ticketRepo.createTicket(
             {
               tenantId,
               actorKind: staffAuthValid ? 'STAFF' : 'GUEST',
               actorUserUuid: staffAuthValid ? (staffActor?.userId ?? revokeResult.resolved.primaryProfileId) : revokeResult.resolved.primaryProfileId,
-              actorRoleCode: staffAuthValid ? (staffActor?.roleCode ?? 'D05_FO_AGENT') : 'GUEST',
+              actorRoleCode: staffAuthValid ? staffActor!.roleCode!.trim() : 'GUEST',
               departmentNo: staffAuthValid ? 5 : 18,
               privilegeTier: staffAuthValid ? 20 : 0,
             },
@@ -4110,7 +4125,7 @@ export function createGuestOwnerSuperAppServer(
 
         const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
           ? tenantId.trim()
-          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          : requireSuperAppTenantUuid(tenantId);
         const folioRepo = new CoreFolioAndNightAuditRepository(pgDriver);
 
         const created = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
@@ -4289,7 +4304,7 @@ export function createGuestOwnerSuperAppServer(
         const targetResRef = (!staffAuthValid && guestTokenCheck.subjectId) || queryResRef;
         const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
           ? tenantId.trim()
-          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          : requireSuperAppTenantUuid(tenantId);
         const rows = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
           const resolved = targetResRef
             ? await resolveReservationForSuperAppTx(client, tenantUuid, targetResRef)
@@ -4419,7 +4434,7 @@ export function createGuestOwnerSuperAppServer(
 
         const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
           ? tenantId.trim()
-          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          : requireSuperAppTenantUuid(tenantId);
         const webhookResult = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
           const existingRes = await client.query<{ webhook_status: string | null }>(
             `SELECT webhook_status
@@ -4599,7 +4614,7 @@ export function createGuestOwnerSuperAppServer(
 
         const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
           ? tenantId.trim()
-          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          : requireSuperAppTenantUuid(tenantId);
         const nowIso = new Date().toISOString();
 
         // First look up real reservation + profile + assigned physical_unit + live tenant business_date + monotonic DB key seq
@@ -5572,7 +5587,7 @@ export function createGuestOwnerSuperAppServer(
         if (pgDriver) {
           const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
           ? tenantId.trim()
-          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          : requireSuperAppTenantUuid(tenantId);
           try {
             const targetContract = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
               const tenantCtx = await resolveOperatorVknTx(client, tenantUuid);
@@ -5867,7 +5882,7 @@ export function createGuestOwnerSuperAppServer(
 
         const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
           ? tenantId.trim()
-          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          : requireSuperAppTenantUuid(tenantId);
         try {
           const resolved = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const tenantCtx = await resolveOperatorVknTx(client, tenantUuid);
@@ -6255,7 +6270,7 @@ export function createGuestOwnerSuperAppServer(
         if (pgDriver) {
           const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
           ? tenantId.trim()
-          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          : requireSuperAppTenantUuid(tenantId);
           try {
             const resolvedContract = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
               const tenantCtx = await resolveOperatorVknTx(client, tenantUuid);
@@ -6512,7 +6527,7 @@ export function createGuestOwnerSuperAppServer(
         if (pgDriver) {
           const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
           ? tenantId.trim()
-          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          : requireSuperAppTenantUuid(tenantId);
           try {
             const pgVoteResult = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
               const tenantCtx = await resolveOperatorVknTx(client, tenantUuid);
@@ -6857,7 +6872,7 @@ export function createGuestOwnerSuperAppServer(
 
         const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
           ? tenantId.trim()
-          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          : requireSuperAppTenantUuid(tenantId);
 
         try {
           const resolvedContext = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
@@ -7255,7 +7270,7 @@ export function createGuestOwnerSuperAppServer(
         if (pgDriver) {
           const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
             ? tenantId.trim()
-            : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+            : requireSuperAppTenantUuid(tenantId);
 
           pdfStoreView = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             // 1. Authoritative Guest Folio & Stay from public.folio_ledger_entry + reservation_master
@@ -7456,11 +7471,18 @@ export function createGuestOwnerSuperAppServer(
             const pgAssemblyBallots = ballotsRes.rows.map((b) => {
               const rawDec = new Decimal(b.raw_share_votes || '0');
               const effDec = new Decimal(b.capped_effective_votes || '0');
+              const sessionId = b.assembly_session_id?.trim() ?? '';
+              const voteChoice = b.vote_choice?.trim() ?? '';
+              if (!sessionId || (voteChoice !== 'KABUL' && voteChoice !== 'RET' && voteChoice !== 'CEKIMSER')) {
+                throw new Error(
+                  `GA_BALLOT_RECORD_INCOMPLETE: Ballot ${b.assembly_vote_id} is missing assembly_session_id or valid vote_choice.`,
+                );
+              }
               return {
                 ballotId: b.assembly_vote_id,
-                resolutionId: b.assembly_session_id ?? 'GA-SESSION',
+                resolutionId: sessionId,
                 voterOwnerId: b.owner_profile_id,
-                vote: (b.vote_choice ?? 'KABUL') as 'KABUL' | 'RET' | 'CEKIMSER',
+                vote: voteChoice,
                 arsaPayi: rawDec.toFixed(4),
                 EffectiveVotesCount: effDec.toFixed(4),
                 cappedAtOneThird: effDec.lessThan(rawDec),
@@ -7596,7 +7618,7 @@ export function createGuestOwnerSuperAppServer(
 
         const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
           ? tenantId.trim()
-          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          : requireSuperAppTenantUuid(tenantId);
 
         // 1. Resolve real reservation & true 120.01.% Guest Ledger AR balance from PostgreSQL (NEVER global RAM!)
         const preSnapshot = await loadGuestLiveFolioFromPg(pgDriver, tenantId, reservationRef);
@@ -9178,7 +9200,7 @@ export function createGuestOwnerSuperAppServer(
         }
         const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
           ? tenantId.trim()
-          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          : requireSuperAppTenantUuid(tenantId);
         const menuItems = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
           const r = await client.query<{
             plu_id: string;
@@ -9265,7 +9287,7 @@ export function createGuestOwnerSuperAppServer(
 
         const tenantUuid = SUPERAPP_UUID_RE.test(tenantId.trim())
           ? tenantId.trim()
-          : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          : requireSuperAppTenantUuid(tenantId);
         const requestedWindow = Number(body.windowNumber ?? 1) === 2 ? 2 : 1;
         const allergyNotes =
           typeof body.notes === 'string' && body.notes.trim().length > 0
@@ -9744,11 +9766,11 @@ export function createGuestOwnerSuperAppServer(
                         : 'PRE_CHECKED_IN_AWAITING_ROOM';
                 const ssrKeyToken = activeKey
                   ? await pgDriver
-                      .withTenantTransaction(toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant'), async (client) => {
+                      .withTenantTransaction(requireSuperAppTenantUuid(tenantId), async (client) => {
                         const kRes = await client.query<{ key_token_hmac: string | null }>(
                           `SELECT key_token_hmac FROM public.credential_media_pass
                             WHERE tenant_id = $1::uuid AND credential_id = $2::uuid LIMIT 1`,
-                          [toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant'), activeKey.credentialId],
+                          [requireSuperAppTenantUuid(tenantId), activeKey.credentialId],
                         );
                         return kRes.rows[0]?.key_token_hmac ?? activeKey.mifareUidHex;
                       })
@@ -9801,7 +9823,7 @@ export function createGuestOwnerSuperAppServer(
 
               // Wave-5 Sprint 01 (W5-1.2): Fallback when owner_credential.profile_id IS NULL
               if (!resolvedOwnerProfileId) {
-                const ownerTenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+                const ownerTenantUuid = requireSuperAppTenantUuid(tenantId);
                 const fallbackContracts = await pgDriver
                   .withTenantTransaction(ownerTenantUuid, async (client) =>
                     resolveAuthenticatedOwnerContractsTx(
@@ -9849,7 +9871,7 @@ export function createGuestOwnerSuperAppServer(
         } else if (sessionRole === 'staff' && pgDriver) {
           // Staff SSR hydrates operational thermal bath bookings directly from PG (never leaking mutated guest globals)
           try {
-            const staffTenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+            const staffTenantUuid = requireSuperAppTenantUuid(tenantId);
             const pgStaffData = await pgDriver.withTenantTransaction(staffTenantUuid, async (client) => {
               const spaRows = await client.query<{
                 spa_booking_id: string;
@@ -9915,7 +9937,7 @@ export function createGuestOwnerSuperAppServer(
         }> = [];
         if (pgDriver) {
           try {
-            const menuTenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+            const menuTenantUuid = requireSuperAppTenantUuid(tenantId);
             inRoomMenuItems = await pgDriver.withTenantTransaction(menuTenantUuid, async (client) => {
               const r = await client.query<{
                 plu_id: string;

@@ -3720,7 +3720,7 @@ export class EdgeHttpRpcGateway {
         synchronizer.state.liveSenetNotes.set(sId, { ...s, noteId: sId, senetId: sId });
         resortDb.senetNotes.set(sId, {
           senetId: sId,
-          contractId: String(s['contractId'] ?? 'DVR-2026-081'),
+          contractId: String(s['contractId'] ?? ''),
           maturityDate: String(s['maturityDate'] ?? new Date().toISOString().slice(0, 10)),
           nominalAmountTryString: String(s['nominalAmountTryString'] ?? s['noteAmountTry'] ?? '10000.00'),
           status: ((s['status'] ?? 'IN_VAULT') as any),
@@ -6281,10 +6281,11 @@ export class EdgeHttpRpcGateway {
         const checkId =
           typeof body['checkId'] === 'string' && body['checkId'].trim().length > 0
             ? body['checkId'].trim()
-            : `CHK-GMP3-${Date.now()}`;
-        const kdvRaw = body['kdvRatePercent'];
-        const kdvRatePercent: 1 | 10 | 20 | undefined =
-          kdvRaw === 1 || kdvRaw === 10 || kdvRaw === 20 ? kdvRaw : undefined;
+            : '';
+        const tableOrOutletId =
+          typeof body['tableOrOutletId'] === 'string' ? body['tableOrOutletId'].trim() : '';
+        const terminalId =
+          typeof body['terminalId'] === 'string' ? body['terminalId'].trim() : '';
         const tenderRaw = body['tenderType'];
         const tenderType =
           tenderRaw === 'CASH' ||
@@ -6293,25 +6294,48 @@ export class EdgeHttpRpcGateway {
           tenderRaw === 'ROOM_FOLIO_CHARGE'
             ? tenderRaw
             : undefined;
+        const rawItems = Array.isArray(body['items']) ? body['items'] : [];
+        const items = rawItems
+          .filter((entry): entry is Record<string, unknown> => typeof entry === 'object' && entry !== null)
+          .map((entry) => {
+            const kdvVal = Number(entry['kdvPercent']);
+            const kdvPercent: 1 | 10 | 20 = kdvVal === 1 ? 1 : kdvVal === 20 ? 20 : 10;
+            return {
+              ...(typeof entry['skuCode'] === 'string' ? { skuCode: entry['skuCode'] } : {}),
+              name: typeof entry['name'] === 'string' ? entry['name'] : '',
+              ...(typeof entry['departmentCode'] === 'number' ? { departmentCode: entry['departmentCode'] } : {}),
+              unitAmount: typeof entry['unitAmount'] === 'string' ? entry['unitAmount'] : String(entry['unitAmount'] ?? ''),
+              unitQty: Number(entry['unitQty']),
+              kdvPercent,
+            };
+          });
+
+        if (!checkId || !tableOrOutletId || !terminalId || !tenderType || items.length === 0) {
+          return {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'GMP3_CHECK_PAYLOAD_INCOMPLETE',
+              message:
+                'checkId, tableOrOutletId, terminalId, tenderType, and non-empty items[] are required (D7 zero-fabrication policy).',
+            },
+          };
+        }
 
         const settlement = await this.hardwareCutoverController.settleGmp3FiscalCheck(
           {
             tenantId: effectiveTenantId,
             checkId,
-            ...(typeof body['tableOrOutletId'] === 'string'
-              ? { tableOrOutletId: body['tableOrOutletId'] }
-              : {}),
-            ...(typeof body['terminalId'] === 'string'
-              ? { terminalId: body['terminalId'] }
-              : {}),
-            ...(typeof body['itemGrossTry'] === 'string'
-              ? { itemGrossTry: body['itemGrossTry'] }
-              : {}),
-            ...(kdvRatePercent ? { kdvRatePercent } : {}),
+            tableOrOutletId,
+            terminalId,
+            tenderType,
+            items,
+            ...(typeof body['cashierId'] === 'string' ? { cashierId: body['cashierId'] } : {}),
+            ...(typeof body['receiptNumber'] === 'number' ? { receiptNumber: body['receiptNumber'] } : {}),
             ...(typeof body['voluntaryTipTry'] === 'string'
               ? { voluntaryTipTry: body['voluntaryTipTry'] }
               : {}),
-            ...(tenderType ? { tenderType } : {}),
             ...(typeof body['paymentToken'] === 'string'
               ? { paymentToken: body['paymentToken'] }
               : {}),
@@ -8509,7 +8533,7 @@ export class EdgeHttpRpcGateway {
     };
   }
 
-  private generateLiveStatutoryPdfFromTenantState(params: {
+  private async generateLiveStatutoryPdfFromPgAsync(params: {
     documentType: EnterpriseStatutoryPdfDocumentType;
     tenantId: string;
     windowNumber: number;
@@ -8518,145 +8542,347 @@ export class EdgeHttpRpcGateway {
     requestedGuestName?: string | undefined;
     customLines?: ReadonlyArray<EnterpriseStatutoryPdfLineItem> | undefined;
     customTotalGrossTry?: string | undefined;
-  }): EnterpriseStatutoryPdfDocumentResult {
-    const state = getTenantRouterState(params.tenantId);
+  }): Promise<
+    | { readonly ok: true; readonly pdfDoc: EnterpriseStatutoryPdfDocumentResult }
+    | { readonly ok: false; readonly status: 404; readonly error: string; readonly message: string }
+  > {
+    const tenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(params.tenantId)
+      ? params.tenantId.toLowerCase()
+      : toDeterministicUuid('tenant', params.tenantId);
     const windowNumber =
-      params.windowNumber >= 1 && params.windowNumber <= 4 ? params.windowNumber : 1;
+      params.windowNumber >= 1 && params.windowNumber <= 8 ? params.windowNumber : 1;
+    const isUuid = (val: string | undefined): val is string =>
+      Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val.trim()));
 
-    const folio =
-      (params.requestedEntityId ? state.liveFolios.get(params.requestedEntityId) : undefined) ??
-      state.liveFolios.get('') ??
-      Array.from(state.liveFolios.values())[0];
+    const pgData = await this.poolDriver.withTenantTransaction(tenantUuid, async (client) => {
+      const vknRes = await client.query<{ vkn_tax_number: string }>(
+        `SELECT vkn_tax_number
+         FROM public.legal_entity_vkn
+         WHERE tenant_id = $1::uuid
+         ORDER BY created_at ASC
+         LIMIT 1`,
+        [tenantUuid],
+      );
+      const defaultTenantVkn = vknRes.rows[0]?.vkn_tax_number?.trim() ?? '';
 
-    const win =
-      folio?.windows.find((w) => w.windowNumber === windowNumber) ?? folio?.windows[0];
+      let sellerVkn = params.requestedVkn?.trim() || defaultTenantVkn;
+      let guestName = params.requestedGuestName?.trim() || '';
+      let resolvedEntityId = params.requestedEntityId?.trim() || '';
+      const lines: EnterpriseStatutoryPdfLineItem[] = [];
+      let totalGrossTry: string | undefined = params.customTotalGrossTry;
 
-    const defaultVkn =
-      windowNumber === 2
-        ? 'TENANT_VKN_02'
-        : windowNumber === 3
-          ? 'TENANT_VKN_03'
-          : windowNumber === 4
-            ? 'TENANT_VKN_04'
-            : 'TENANT_DEFAULT_VKN';
-    const sellerVkn =
-      params.requestedVkn?.trim() || win?.sellerVkn || defaultVkn;
-
-    const firstRes =
-      (params.requestedEntityId
-        ? state.liveReservations.get(params.requestedEntityId)
-        : undefined) ??
-      state.liveReservations.get('RES-901') ??
-      Array.from(state.liveReservations.values())[0];
-    const resGuest =
-      typeof firstRes?.['guestName'] === 'string' && firstRes['guestName'].trim()
-        ? firstRes['guestName'].trim()
-        : typeof firstRes?.['guestFullName'] === 'string' && firstRes['guestFullName'].trim()
-          ? firstRes['guestFullName'].trim()
-          : '';
-    const guestName = params.requestedGuestName?.trim()
-      ? params.requestedGuestName.trim()
-      : (resGuest || 'Guest');
-
-    const lines: EnterpriseStatutoryPdfLineItem[] = [];
-    if (params.customLines && params.customLines.length > 0) {
-      lines.push(...params.customLines);
-    } else if (
-      params.documentType === 'FOLIO_INVOICE' ||
-      params.documentType === 'UBL_EFATURA'
-    ) {
-      const winBal = win?.balanceTry ?? '0.00';
-      lines.push({
-        code: `WIN-${windowNumber}-${win?.purpose ?? 'ACCOMMODATION'}`,
-        description: `Window W${windowNumber} (${win?.purpose ?? 'W1_ACCOMMODATION_AGENCY'}) Live Balance`,
-        netTry: winBal,
-        taxTry: '0.00',
-        totalTry: winBal,
-      });
-
-      const allLiveItems = [
-        ...(folio?.lineItems ?? []),
-        ...state.livePostedLineItems,
-      ];
-      const seenLineKeys = new Set<string>();
-      for (let i = 0; i < allLiveItems.length; i++) {
-        const li = allLiveItems[i]!;
-        const key = String(
-          li['lineId'] ??
-            li['lineItemId'] ??
-            `${li['actionType'] ?? 'CHARGE'}-${li['description'] ?? i}-${li['amountTry'] ?? li['transferredAmountTry'] ?? ''}`,
+      if (params.customLines && params.customLines.length > 0) {
+        lines.push(...params.customLines);
+      } else if (
+        params.documentType === 'FOLIO_INVOICE' ||
+        params.documentType === 'UBL_EFATURA'
+      ) {
+        const entityIdParam = params.requestedEntityId?.trim() || null;
+        const winRes = await client.query<{
+          folio_window_id: string;
+          window_number: number;
+          window_purpose: string;
+          vkn_tax_number: string | null;
+          guest_full_name: string | null;
+        }>(
+          entityIdParam && isUuid(entityIdParam)
+            ? `SELECT fw.folio_window_id::text,
+                      fw.window_number,
+                      fw.window_purpose,
+                      vkn.vkn_tax_number,
+                      NULLIF(TRIM(CONCAT(COALESCE(gp.first_name, ''), ' ', COALESCE(gp.last_name, ''))), '') AS guest_full_name
+               FROM public.folio_window fw
+               LEFT JOIN public.legal_entity_vkn vkn ON vkn.vkn_id = fw.seller_vkn_id
+               LEFT JOIN public.reservation_master rm ON rm.reservation_id = fw.reservation_id
+               LEFT JOIN public.golden_profile gp ON gp.profile_id = COALESCE(fw.payer_profile_id, rm.primary_profile_id)
+               WHERE fw.tenant_id = $1::uuid
+                 AND (fw.folio_window_id = $2::uuid OR fw.reservation_id = $2::uuid)
+               ORDER BY (fw.window_number = $3) DESC, fw.window_number ASC
+               LIMIT 1`
+            : `SELECT fw.folio_window_id::text,
+                      fw.window_number,
+                      fw.window_purpose,
+                      vkn.vkn_tax_number,
+                      NULLIF(TRIM(CONCAT(COALESCE(gp.first_name, ''), ' ', COALESCE(gp.last_name, ''))), '') AS guest_full_name
+               FROM public.folio_window fw
+               LEFT JOIN public.legal_entity_vkn vkn ON vkn.vkn_id = fw.seller_vkn_id
+               LEFT JOIN public.reservation_master rm ON rm.reservation_id = fw.reservation_id
+               LEFT JOIN public.golden_profile gp ON gp.profile_id = COALESCE(fw.payer_profile_id, rm.primary_profile_id)
+               WHERE fw.tenant_id = $1::uuid
+               ORDER BY (fw.window_number = $2) DESC, fw.folio_window_id DESC
+               LIMIT 1`,
+          entityIdParam && isUuid(entityIdParam)
+            ? [tenantUuid, entityIdParam, windowNumber]
+            : [tenantUuid, windowNumber],
         );
-        if (seenLineKeys.has(key)) continue;
-        seenLineKeys.add(key);
+        const win = winRes.rows[0];
+        if (!win) {
+          return {
+            ok: false as const,
+            error: 'FOLIO_RECORD_NOT_FOUND',
+            message: `No live PostgreSQL folio window found for tenant ${tenantUuid}.`,
+          };
+        }
 
-        const amtStr = String(
-          li['transferredAmountTry'] ??
-            li['amountTry'] ??
-            li['grossAmountTry'] ??
-            li['grossTryString'] ??
-            li['chargeTry'] ??
-            winBal,
+        resolvedEntityId = resolvedEntityId || win.folio_window_id;
+        if (!sellerVkn && win.vkn_tax_number) {
+          sellerVkn = win.vkn_tax_number.trim();
+        }
+        if (!guestName && win.guest_full_name) {
+          guestName = win.guest_full_name.trim();
+        }
+
+        const ledgerRes = await client.query<{
+          trx_code: string;
+          description: string | null;
+          net_amount_try: string | null;
+          kdv_amount_try: string | null;
+          gross_amount_try: string | null;
+          debit_amount_try: string | null;
+          credit_amount_try: string | null;
+        }>(
+          `SELECT trx_code,
+                  description,
+                  net_amount_try::text,
+                  kdv_amount_try::text,
+                  gross_amount_try::text,
+                  debit_amount_try::text,
+                  credit_amount_try::text
+           FROM public.folio_ledger_entry
+           WHERE tenant_id = $1::uuid AND folio_window_id = $2::uuid
+           ORDER BY occurred_at ASC, entry_id ASC`,
+          [tenantUuid, win.folio_window_id],
         );
-        const descStr = String(
-          li['description'] ?? li['actionType'] ?? 'Folio Posting Line Item',
+
+        let runningBalance = new Decimal(0);
+        for (const entry of ledgerRes.rows) {
+          const netVal = new Decimal(entry.net_amount_try ?? '0').toFixed(2);
+          const taxVal = new Decimal(entry.kdv_amount_try ?? '0').toFixed(2);
+          const grossVal = new Decimal(entry.gross_amount_try ?? '0').toFixed(2);
+          const debitDec = new Decimal(entry.debit_amount_try ?? '0');
+          const creditDec = new Decimal(entry.credit_amount_try ?? '0');
+          runningBalance = runningBalance.plus(debitDec).minus(creditDec);
+          lines.push({
+            code: entry.trx_code,
+            description: entry.description?.trim() || entry.trx_code,
+            netTry: netVal,
+            taxTry: taxVal,
+            totalTry: grossVal,
+          });
+        }
+        if (lines.length === 0) {
+          lines.push({
+            code: `WIN-${win.window_number}-${win.window_purpose}`,
+            description: `Window W${win.window_number} (${win.window_purpose}) — Zero Posted Lines`,
+            netTry: '0.00',
+            taxTry: '0.00',
+            totalTry: '0.00',
+          });
+        }
+        if (!totalGrossTry) {
+          totalGrossTry = runningBalance.toFixed(2);
+        }
+      } else if (
+        params.documentType === 'GIDER_PUSULASI_041' ||
+        params.documentType === 'CAYMA_FORM'
+      ) {
+        const entityIdParam = params.requestedEntityId?.trim() || null;
+        const contractRes = await client.query<{
+          ts_contract_id: string;
+          contract_no: string;
+          contract_status: string;
+          total_contract_price: string;
+          vkn_tax_number: string | null;
+          buyer_full_name: string | null;
+        }>(
+          entityIdParam
+            ? `SELECT tdc.ts_contract_id::text,
+                      tdc.contract_no,
+                      tdc.contract_status,
+                      tdc.total_contract_price::text,
+                      vkn.vkn_tax_number,
+                      NULLIF(TRIM(CONCAT(COALESCE(gp.first_name, ''), ' ', COALESCE(gp.last_name, ''))), '') AS buyer_full_name
+               FROM public.timeshare_deed_contract tdc
+               LEFT JOIN public.legal_entity_vkn vkn ON vkn.vkn_id = tdc.seller_vkn_id
+               LEFT JOIN public.golden_profile gp ON gp.profile_id = tdc.buyer_profile_id
+               WHERE tdc.tenant_id = $1::uuid
+                 AND (tdc.contract_no = $2 OR ($3::boolean AND tdc.ts_contract_id = $4::uuid))
+               ORDER BY tdc.signed_at DESC
+               LIMIT 1`
+            : `SELECT tdc.ts_contract_id::text,
+                      tdc.contract_no,
+                      tdc.contract_status,
+                      tdc.total_contract_price::text,
+                      vkn.vkn_tax_number,
+                      NULLIF(TRIM(CONCAT(COALESCE(gp.first_name, ''), ' ', COALESCE(gp.last_name, ''))), '') AS buyer_full_name
+               FROM public.timeshare_deed_contract tdc
+               LEFT JOIN public.legal_entity_vkn vkn ON vkn.vkn_id = tdc.seller_vkn_id
+               LEFT JOIN public.golden_profile gp ON gp.profile_id = tdc.buyer_profile_id
+               WHERE tdc.tenant_id = $1::uuid
+               ORDER BY tdc.signed_at DESC
+               LIMIT 1`,
+          entityIdParam
+            ? [
+                tenantUuid,
+                entityIdParam,
+                isUuid(entityIdParam),
+                isUuid(entityIdParam) ? entityIdParam : '00000000-0000-0000-0000-000000000000',
+              ]
+            : [tenantUuid],
         );
+        const contract = contractRes.rows[0];
+        if (!contract) {
+          return {
+            ok: false as const,
+            error: 'DEVREMULK_CONTRACT_NOT_FOUND',
+            message: `No live PostgreSQL timeshare contract found for tenant ${tenantUuid}.`,
+          };
+        }
+        resolvedEntityId = resolvedEntityId || contract.contract_no;
+        if (!sellerVkn && contract.vkn_tax_number) {
+          sellerVkn = contract.vkn_tax_number.trim();
+        }
+        if (!guestName && contract.buyer_full_name) {
+          guestName = contract.buyer_full_name.trim();
+        }
+        const contractPrice = new Decimal(contract.total_contract_price).toFixed(2);
         lines.push({
-          code: String(li['departmentCode'] ?? li['actionType'] ?? `LINE-${i + 1}`),
-          description: descStr,
-          netTry: String(li['netTryString'] ?? amtStr),
-          taxTry: String(li['kdvTryString'] ?? '0.00'),
-          totalTry: amtStr,
+          code: params.documentType === 'GIDER_PUSULASI_041' ? 'VUK-234-GP041' : 'TKHK-50-CAYMA',
+          description:
+            params.documentType === 'GIDER_PUSULASI_041'
+              ? `213 s. VUK Md. 234 Gider Pusulası İadesi (${contract.contract_no} - ${contract.contract_status})`
+              : `634 KMK Md. 59 & 6502 TKHK Md. 50 14 Günlük Cayma Belgesi (${contract.contract_no} - ${contract.contract_status})`,
+          netTry: contractPrice,
+          taxTry: '0.00',
+          totalTry: contractPrice,
         });
+        if (!totalGrossTry) {
+          totalGrossTry = contractPrice;
+        }
+      } else if (params.documentType === 'NIGHT_AUDIT_PACK') {
+        const naRes = await client.query<{
+          audit_run_id: string;
+          business_date_closed: string;
+          guest_ledger_balance: string;
+          city_ledger_balance: string;
+          deposit_ledger_balance: string;
+          logo_mahsup_pushed: boolean;
+        }>(
+          `SELECT audit_run_id::text,
+                  TO_CHAR(business_date_closed, 'YYYY-MM-DD') AS business_date_closed,
+                  guest_ledger_balance::text,
+                  city_ledger_balance::text,
+                  deposit_ledger_balance::text,
+                  logo_mahsup_pushed
+           FROM public.night_audit_run_log
+           WHERE tenant_id = $1::uuid
+           ORDER BY business_date_closed DESC, cutoff_partition_ts DESC
+           LIMIT 1`,
+          [tenantUuid],
+        );
+        const naRow = naRes.rows[0];
+        if (!naRow) {
+          const fleFallbackRes = await client.query<{
+            latest_date: string | null;
+            net_sum: string | null;
+            entry_count: string;
+          }>(
+            `SELECT TO_CHAR(MAX(business_date), 'YYYY-MM-DD') AS latest_date,
+                    COALESCE(SUM(debit_amount_try - credit_amount_try), 0)::text AS net_sum,
+                    COUNT(*)::text AS entry_count
+             FROM public.folio_ledger_entry
+             WHERE tenant_id = $1::uuid`,
+            [tenantUuid],
+          );
+          const fleRow = fleFallbackRes.rows[0];
+          if (!fleRow || Number(fleRow.entry_count) === 0 || !fleRow.latest_date) {
+            return {
+              ok: false as const,
+              error: 'NIGHT_AUDIT_RECORD_NOT_FOUND',
+              message: `No live PostgreSQL night audit run or folio ledger entries found for tenant ${tenantUuid}.`,
+            };
+          }
+          const folioSum = new Decimal(fleRow.net_sum ?? '0').toFixed(2);
+          resolvedEntityId = resolvedEntityId || `EOD-${fleRow.latest_date}`;
+          lines.push({
+            code: `EOD-${fleRow.latest_date}`,
+            description: `Gece Denetimi (Night Audit) Canlı Defter Özeti | Tarih: ${fleRow.latest_date} | Kayıt: ${fleRow.entry_count}`,
+            netTry: folioSum,
+            taxTry: '0.00',
+            totalTry: folioSum,
+          });
+          if (!totalGrossTry) totalGrossTry = folioSum;
+        } else {
+          const guestBal = new Decimal(naRow.guest_ledger_balance);
+          const cityBal = new Decimal(naRow.city_ledger_balance);
+          const depBal = new Decimal(naRow.deposit_ledger_balance);
+          const combined = guestBal.plus(cityBal).plus(depBal).toFixed(2);
+          resolvedEntityId = resolvedEntityId || naRow.audit_run_id;
+          lines.push(
+            {
+              code: `EOD-${naRow.business_date_closed}-GUEST`,
+              description: `Night Audit Guest Ledger Balance (${naRow.business_date_closed})`,
+              netTry: guestBal.toFixed(2),
+              taxTry: '0.00',
+              totalTry: guestBal.toFixed(2),
+            },
+            {
+              code: `EOD-${naRow.business_date_closed}-CITY`,
+              description: `Night Audit City Ledger Balance (${naRow.business_date_closed})`,
+              netTry: cityBal.toFixed(2),
+              taxTry: '0.00',
+              totalTry: cityBal.toFixed(2),
+            },
+            {
+              code: `EOD-${naRow.business_date_closed}-DEPOSIT`,
+              description: `Night Audit Deposit Ledger Balance (${naRow.business_date_closed})`,
+              netTry: depBal.toFixed(2),
+              taxTry: '0.00',
+              totalTry: depBal.toFixed(2),
+            },
+          );
+          if (!totalGrossTry) totalGrossTry = combined;
+        }
       }
-    } else if (
-      params.documentType === 'GIDER_PUSULASI_041' ||
-      params.documentType === 'CAYMA_FORM'
-    ) {
-      const contract =
-        (params.requestedEntityId
-          ? state.liveDevremulkContracts.get(params.requestedEntityId)
-          : undefined) ??
-        state.liveDevremulkContracts.get('DVR-2026-081') ??
-        Array.from(state.liveDevremulkContracts.values())[0];
-      const contractNo = String(contract?.['contractNumber'] ?? contract?.['contractId'] ?? 'DVR-2026-081');
-      const contractStatus = String(contract?.['contractStatus'] ?? 'SIGNED_14D_COOLING_OFF_LOCKED');
-      lines.push({
-        code: params.documentType === 'GIDER_PUSULASI_041' ? 'VUK-234-GP041' : 'TKHK-50-CAYMA',
-        description:
-          params.documentType === 'GIDER_PUSULASI_041'
-            ? `213 s. VUK Md. 234 Gider Pusulası İadesi (${contractNo} - ${contractStatus})`
-            : `634 KMK Md. 59 & 6502 TKHK Md. 50 14 Günlük Cayma Belgesi (${contractNo} - ${contractStatus})`,
-        netTry: '25000.00',
-        taxTry: '0.00',
-        totalTry: '25000.00',
-      });
-    } else if (params.documentType === 'NIGHT_AUDIT_PACK') {
-      const folioTotal = folio?.totalBalanceMoney.amount.toFixed(2) ?? '9140.00';
-      lines.push({
-        code: `EOD-${state.businessDate}`,
-        description: `Gece Denetimi (Night Audit) Mizan Özeti | Tarih: ${state.businessDate} | Tur: ${state.auditCompletedCount}`,
-        netTry: folioTotal,
-        taxTry: '0.00',
-        totalTry: folioTotal,
-      });
+
+      if (!sellerVkn) {
+        return {
+          ok: false as const,
+          error: 'SELLER_VKN_NOT_FOUND',
+          message: `No legal_entity_vkn record configured in PostgreSQL for tenant ${tenantUuid}.`,
+        };
+      }
+
+      return {
+        ok: true as const,
+        sellerVkn,
+        guestName: guestName || 'Registered Party',
+        resolvedEntityId,
+        lines,
+        totalGrossTry,
+      };
+    });
+
+    if (!pgData.ok) {
+      return {
+        ok: false,
+        status: 404,
+        error: pgData.error,
+        message: pgData.message,
+      };
     }
 
-    const totalGrossTry =
-      params.customTotalGrossTry ??
-      (params.documentType === 'FOLIO_INVOICE' || params.documentType === 'UBL_EFATURA'
-        ? win?.balanceTry ?? folio?.totalBalanceMoney.amount.toFixed(2) ?? '8500.00'
-        : undefined);
-
-    return generateEnterpriseStatutoryPdfDocument({
+    const pdfDoc = generateEnterpriseStatutoryPdfDocument({
       documentType: params.documentType,
-      tenantId: params.tenantId,
-      entityId: params.requestedEntityId ?? folio?.folioId ?? '',
+      tenantId: tenantUuid,
+      entityId: pgData.resolvedEntityId,
       windowNumber,
-      sellerVkn,
-      guestName,
-      lines,
-      ...(totalGrossTry ? { totalGrossTry } : {}),
+      sellerVkn: pgData.sellerVkn,
+      guestName: pgData.guestName,
+      lines: pgData.lines,
+      ...(pgData.totalGrossTry ? { totalGrossTry: pgData.totalGrossTry } : {}),
     });
+    return { ok: true, pdfDoc };
   }
 
   private async handleDocument(
@@ -8765,7 +8991,7 @@ export class EdgeHttpRpcGateway {
 
       const specMeta = specializedPdfMeta[rawType];
       if (specMeta) {
-        const baseDoc = this.generateLiveStatutoryPdfFromTenantState({
+        const baseRes = await this.generateLiveStatutoryPdfFromPgAsync({
           documentType: specMeta.baseType,
           tenantId: effectiveTenantId,
           windowNumber,
@@ -8773,10 +8999,17 @@ export class EdgeHttpRpcGateway {
           requestedEntityId,
           requestedGuestName: requestedGuestName ?? specMeta.title,
         });
+        if (!baseRes.ok) {
+          return {
+            status: baseRes.status,
+            headers: { 'content-type': 'application/json; charset=utf-8' },
+            body: { ok: false, error: baseRes.error, message: baseRes.message },
+          };
+        }
         const customFilename = `panoptesh-${specMeta.filenameSlug}-${requestedEntityId ? requestedEntityId.toLowerCase().replace(/[^a-z0-9-_]/g, '') : 'live'}.pdf`;
         return this.buildBinaryPdfGatewayResponse(
           {
-            ...baseDoc,
+            ...baseRes.pdfDoc,
             fileName: customFilename,
           },
           req,
@@ -8818,7 +9051,7 @@ export class EdgeHttpRpcGateway {
         };
       }
 
-      const pdfDoc = this.generateLiveStatutoryPdfFromTenantState({
+      const pdfRes = await this.generateLiveStatutoryPdfFromPgAsync({
         documentType: resolvedDocType,
         tenantId: effectiveTenantId,
         windowNumber,
@@ -8826,8 +9059,15 @@ export class EdgeHttpRpcGateway {
         requestedEntityId,
         requestedGuestName,
       });
+      if (!pdfRes.ok) {
+        return {
+          status: pdfRes.status,
+          headers: { 'content-type': 'application/json; charset=utf-8' },
+          body: { ok: false, error: pdfRes.error, message: pdfRes.message },
+        };
+      }
 
-      return this.buildBinaryPdfGatewayResponse(pdfDoc, req);
+      return this.buildBinaryPdfGatewayResponse(pdfRes.pdfDoc, req);
     }
 
     try {
@@ -8835,7 +9075,7 @@ export class EdgeHttpRpcGateway {
 
       switch (docType) {
         case 'gider-pusulasi-041': {
-          const pdfDoc = this.generateLiveStatutoryPdfFromTenantState({
+          const pdfRes = await this.generateLiveStatutoryPdfFromPgAsync({
             documentType: 'GIDER_PUSULASI_041',
             tenantId: effectiveTenantId,
             windowNumber,
@@ -8843,11 +9083,18 @@ export class EdgeHttpRpcGateway {
             requestedEntityId,
             requestedGuestName,
           });
+          if (!pdfRes.ok) {
+            return {
+              status: pdfRes.status,
+              headers: { 'content-type': 'application/json; charset=utf-8' },
+              body: { ok: false, error: pdfRes.error, message: pdfRes.message },
+            };
+          }
           if (requestedFormat === 'pdf') {
-            return this.buildBinaryPdfGatewayResponse(pdfDoc, req);
+            return this.buildBinaryPdfGatewayResponse(pdfRes.pdfDoc, req);
           }
           document = {
-            ...pdfDoc,
+            ...pdfRes.pdfDoc,
             trcode: '041',
             statutoryBasis: '213_VUK_ART_234_6502_TKHK_ART_50',
           };
@@ -8855,7 +9102,7 @@ export class EdgeHttpRpcGateway {
         }
 
         case 'devremulk-cayma-pack': {
-          const pdfDoc = this.generateLiveStatutoryPdfFromTenantState({
+          const pdfRes = await this.generateLiveStatutoryPdfFromPgAsync({
             documentType: 'CAYMA_FORM',
             tenantId: effectiveTenantId,
             windowNumber,
@@ -8863,11 +9110,18 @@ export class EdgeHttpRpcGateway {
             requestedEntityId,
             requestedGuestName,
           });
+          if (!pdfRes.ok) {
+            return {
+              status: pdfRes.status,
+              headers: { 'content-type': 'application/json; charset=utf-8' },
+              body: { ok: false, error: pdfRes.error, message: pdfRes.message },
+            };
+          }
           if (requestedFormat === 'pdf') {
-            return this.buildBinaryPdfGatewayResponse(pdfDoc, req);
+            return this.buildBinaryPdfGatewayResponse(pdfRes.pdfDoc, req);
           }
           document = {
-            ...pdfDoc,
+            ...pdfRes.pdfDoc,
             statutoryBasis: '634_KMK_ART_59_6502_TKHK_ART_50',
           };
           break;

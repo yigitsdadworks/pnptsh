@@ -973,28 +973,54 @@ export class DurableHospitalitySagaOrchestrator {
             );
           }
 
-          await client.query(
-            `INSERT INTO public.integration_transactional_outbox (
-               outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key, payload_jsonb, delivery_status
-             ) VALUES (
-               $1::uuid, $2::uuid, $3::uuid, 'LOGO_REST', $4, $5::jsonb, 'PENDING'
-             )
-             ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
-            [
-              randomUUID(),
-              tenantUuid,
-              resolvedWin?.seller_vkn_id ?? null,
-              outboxIdemKey,
-              JSON.stringify({
-                sagaId,
-                folioId: input.folioId,
-                fiscalSlipUid: slipUid,
-                zReportNumber: zNumber,
-                receiptNumber,
-                settledTotalTry: totalStr,
-              }),
-            ],
-          );
+          const logoGlLines =
+            resolvedWin && Number(totalStr) > 0
+              ? [
+                  {
+                    GL_ACCOUNT: '102.01.001',
+                    ENTRY_DIRECTION: 'D',
+                    DEBIT: totalStr,
+                    CREDIT: '0.00',
+                    USALI_SCHEDULE: 'SETTLEMENT',
+                    DESCRIPTION: `${desc} [${batchId}]`,
+                  },
+                  {
+                    GL_ACCOUNT: '120.01.001',
+                    ENTRY_DIRECTION: 'C',
+                    DEBIT: '0.00',
+                    CREDIT: totalStr,
+                    USALI_SCHEDULE: 'SETTLEMENT',
+                    DESCRIPTION: `${desc} [${batchId}]`,
+                  },
+                ]
+              : [];
+
+          if (resolvedWin && logoGlLines.length > 0) {
+            await client.query(
+              `INSERT INTO public.integration_transactional_outbox (
+                 outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key, payload_jsonb, delivery_status
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, 'LOGO_REST', $4, $5::jsonb, 'PENDING'
+               )
+               ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+              [
+                randomUUID(),
+                tenantUuid,
+                resolvedWin.seller_vkn_id,
+                outboxIdemKey,
+                JSON.stringify({
+                  sagaId,
+                  businessDate,
+                  folioId: input.folioId,
+                  fiscalSlipUid: slipUid,
+                  zReportNumber: zNumber,
+                  receiptNumber,
+                  settledTotalTry: totalStr,
+                  lines: logoGlLines,
+                }),
+              ],
+            );
+          }
         });
       }
 
