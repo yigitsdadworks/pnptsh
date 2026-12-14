@@ -9,7 +9,6 @@ import {
   CoreHkAndCmmsRepository,
   HkInterlockError,
   PostgresPoolSqlDriver,
-  ensureSisterAppBaselineTx,
   toDeterministicUuid,
 } from '../index.js';
 import {
@@ -65,7 +64,7 @@ describe('Wave-3 Sprint 04 — Live PostgreSQL 17.11 HK Hydration/History, Occup
       await client.query(
         `INSERT INTO public.legal_entity_vkn
            (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
-         VALUES ($1::uuid, $2::uuid, $3, 'Wave3 Sprint04 Resort AS', 'Bolu VD', 'OPERATOR_RESORT', 1, 1)`,
+         VALUES ($1::uuid, $2::uuid, $3, 'Wave3 Sprint04 Resort AS', 'Bolu VD', 'HOTEL_OPERATOR', 1, 1)`,
         [vknId, tenantId, `84${String(Date.now()).slice(-8)}`],
       );
       await client.query(
@@ -167,6 +166,7 @@ describe('Wave-3 Sprint 04 — Live PostgreSQL 17.11 HK Hydration/History, Occup
     staffAuthToken = StaffIamAuthenticator.mintSignedSessionToken(
       {
         actorId: supervisorUserId,
+        staffUserUuid: supervisorUserId,
         displayName: 'Kemal Supervisor',
         roleCode: 'GENERAL_MANAGER',
         tenantUuid: toDeterministicUuid('tenant', tenantKey),
@@ -269,10 +269,14 @@ describe('Wave-3 Sprint 04 — Live PostgreSQL 17.11 HK Hydration/History, Occup
         `DELETE FROM public.hk_room_cleaning_task WHERE tenant_id = $1::uuid AND unit_id = $2::uuid`,
         [tenantId, unitOccupiedId],
       );
-      const baseline = await ensureSisterAppBaselineTx(client, tenantKey, day1);
+      const tenantCtx = {
+        tenantUuid: tenantId,
+        operatorVknUuid: vknId,
+        actorStaffUserUuid: supervisorUserId,
+      };
       await persistHkTurnoverTx(
         client,
-        baseline,
+        tenantCtx,
         {
           roomNumber: '201',
           blockCode: 'Thermal Villa Wing',
@@ -292,7 +296,7 @@ describe('Wave-3 Sprint 04 — Live PostgreSQL 17.11 HK Hydration/History, Occup
 
       await persistHkTurnoverTx(
         client,
-        baseline,
+        tenantCtx,
         {
           roomNumber: '201',
           blockCode: 'Thermal Villa Wing',

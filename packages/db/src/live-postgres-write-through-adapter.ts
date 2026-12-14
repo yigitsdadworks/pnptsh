@@ -756,19 +756,22 @@ export class LivePostgresWriteThroughAdapter {
             const parentChkCode = strField(kds, 'checkId', 'posCheckId') ?? kdsCode;
             const parentChkUuid = toDeterministicUuid('pos_check', `${safeTenantId}:${parentChkCode}`);
             const pluCode = (strField(kds, 'pluCode', 'itemCode') ?? `PLU-${kdsCode.slice(-8).toUpperCase()}`).slice(0, 24);
-            const itemName = (strField(kds, 'itemName', 'itemNameTr') ?? `Kitchen Ticket ${kdsCode}`).slice(0, 80);
             const unitPriceNum = Number(kds['unitPriceTry'] ?? kds['priceTry'] ?? kds['totalTry'] ?? 0);
             const unitPriceStr = Number.isFinite(unitPriceNum) && unitPriceNum > 0 ? unitPriceNum.toFixed(2) : '0.00';
-            const pluUuid = toDeterministicUuid('pos_plu', `${safeTenantId}:${pluCode}`);
             const station = (strField(kds, 'kdsStationCode', 'station') ?? 'HOT_LINE').slice(0, 24);
             const status = (strField(kds, 'kdsStatus', 'status') ?? 'FIRED').slice(0, 24);
-            await client.query(
-              `INSERT INTO public.pos_menu_plu_item (
-                 plu_id, tenant_id, profit_center_id, plu_code, item_name_tr, kds_station_code, sale_price_try
-               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7::numeric(18,2))
-               ON CONFLICT (plu_id) DO NOTHING`,
-              [pluUuid, tenantUuid, defaultPcUuid, pluCode, itemName, station, unitPriceStr],
+            const pluRes = await client.query<{ plu_id: string }>(
+              `SELECT plu_id::text
+                 FROM public.pos_menu_plu_item
+                WHERE tenant_id = $1::uuid
+                  AND plu_code = $2
+                LIMIT 1`,
+              [tenantUuid, pluCode],
             );
+            const pluUuid = pluRes.rows[0]?.plu_id;
+            if (!pluUuid) {
+              throw new Error(`WRITE_THROUGH_PLU_NOT_FOUND: PLU ${pluCode} not found for tenant ${safeTenantId}`);
+            }
             await client.query(
               `INSERT INTO public.pos_check_header (
                  pos_check_id, check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id,

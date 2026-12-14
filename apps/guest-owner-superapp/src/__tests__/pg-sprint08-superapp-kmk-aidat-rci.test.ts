@@ -75,7 +75,7 @@ describe('Sprint 08 — Live HTTP + PG17.11 KMK Art. 31 5% Proxy Cap Parity, Dir
       await client.query(
         `INSERT INTO public.legal_entity_vkn
            (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
-         VALUES ($1::uuid, $2::uuid, $3, 'Sprint08 HOA AS', 'Bolu VD', 'HOA_ASSOCIATION', 1, 1)`,
+         VALUES ($1::uuid, $2::uuid, $3, 'Sprint08 HOA AS', 'Bolu VD', 'HOTEL_OPERATOR', 1, 1)`,
         [vknId, tenantUuid, `88${String(Date.now()).slice(-8)}`],
       );
 

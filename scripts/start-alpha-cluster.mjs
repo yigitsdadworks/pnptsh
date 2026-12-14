@@ -7,8 +7,7 @@
  *   3. App 3 (staff-mobile-pwa):     createStaffMobilePwaServer()      (default port 4102)
  *   4. App 4 (guest-owner-superapp): createGuestOwnerSuperAppServer()  (default port 4103)
  *
- * When autoSeedNarven !== false, automatically seeds all 4 servers with
- * rich Narven Thermal Town operational data across all 4 corporate VKNs.
+ * Provisioning is performed once per deployment via `scripts/provision-tenant.mjs`.
  */
 
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -201,12 +200,10 @@ function closeServer(server) {
 }
 
 /**
- * Starts all 4 Panoptesh Alpha HTTP/PWA servers simultaneously and optionally seeds
- * the Narven Thermal Town dataset across all 4 servers.
+ * Starts all 4 Panoptesh Alpha HTTP/PWA servers simultaneously.
  *
  * @param {{
  *   useEphemeralPorts?: boolean;
- *   autoSeedNarven?: boolean;
  *   host?: string;
  *   silent?: boolean;
  *   tenantId?: string;
@@ -220,7 +217,6 @@ function closeServer(server) {
  */
 export async function startPanopteshAlphaCluster(options = {}) {
   const useEphemeralPorts = Boolean(options.useEphemeralPorts);
-  const autoSeedNarven = options.autoSeedNarven === true;
   const host = options.host ?? '127.0.0.1';
   const silent = options.silent ?? useEphemeralPorts;
   const tenantId = options.tenantId ?? 'default-tenant';
@@ -379,17 +375,17 @@ export async function startPanopteshAlphaCluster(options = {}) {
   let adminSessionCookie = null;
   if (sessionHmacSecret && String(sessionHmacSecret).trim().length >= 16) {
     const gmRole = getRoleByCode('GENERAL_MANAGER');
-    const seedActorId = options.seedActorId ?? 'ACTOR-GM-PORTAL-01';
+    const bootstrapActorId = options.bootstrapActorId ?? 'ACTOR-GM-PORTAL-01';
     const nowMs = Date.now();
-    const rawSeedToken = mintSignedSessionToken(
+    const rawBootstrapToken = mintSignedSessionToken(
       {
-        actorId: seedActorId,
+        actorId: bootstrapActorId,
         tenantUuid: resolveTenantUuidFromIdentifier(tenantId),
         tenantId,
         roleCode: 'GENERAL_MANAGER',
         roleIndex: gmRole?.roleIndex ?? 2,
-        allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'],
-        allowedOutletIds: ['OUTLET-NRV-REST-01', 'OUTLET-MAIN-REST', 'OUTLET-SPA-01', 'OUTLET-BAR-01'],
+        allowedVknIds: ['VKN-HOTEL-01'],
+        allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-SPA-01', 'OUTLET-BAR-01'],
         sgkVerified: true,
         stationId: options.stationId ?? 'CLUSTER-BOOTSTRAP-01',
         jti: randomUUID(),
@@ -400,16 +396,16 @@ export async function startPanopteshAlphaCluster(options = {}) {
       },
       sessionHmacSecret,
     );
-    adminSessionCookie = rawSeedToken.startsWith('panoptesh_session=')
-      ? rawSeedToken
-      : `panoptesh_session=${rawSeedToken}`;
+    adminSessionCookie = rawBootstrapToken.startsWith('panoptesh_session=')
+      ? rawBootstrapToken
+      : `panoptesh_session=${rawBootstrapToken}`;
   }
 
   const authHeaders = adminSessionCookie
     ? { 'Content-Type': 'application/json', Cookie: adminSessionCookie }
     : { 'Content-Type': 'application/json' };
 
-  // Ensure all 3 sister apps have portalBridgeUrl configured prior to seeding
+  // Ensure all 3 sister apps have portalBridgeUrl configured
   if (adminSessionCookie) {
     await Promise.all(
       [urls.posKds, urls.staffPwa, urls.guestSuperApp].map((sisterUrl) =>
@@ -428,112 +424,6 @@ export async function startPanopteshAlphaCluster(options = {}) {
     staffPwa: staffPwaServer,
     guestSuperApp: guestSuperAppServer,
   };
-
-  /** @type {Record<string, unknown>} */
-  const seedSummary = {};
-
-  if (autoSeedNarven) {
-    if (!adminSessionCookie) {
-      throw new Error(
-        'CLUSTER_SESSION_HMAC_SECRET_REQUIRED: autoSeedNarven requires PANOPTESH_SESSION_HMAC_SECRET (min 16 chars) or options.sessionHmacSecret to sign bootstrap sessions.',
-      );
-    }
-    // 1. Seed Enterprise Portal Server (4 Narven VKNs, Lock-Off units, FIT/B2B/Devremülk reservations, folios)
-    const portalSeedRes = await fetch(`${urls.portal}/api/simulation/seed-narven-resort`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({ tenantId }),
-    });
-    seedSummary.portal = await portalSeedRes.json();
-
-    // 2. Seed POS & KDS Terminal Server with baseline Narven check and fired course
-    const posOpenRes = await fetch(`${urls.posKds}/api/pos/open-check`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        checkId: 'CHK-NRV-CLUSTER-01',
-        tableCode: 'Table 14 (Pine Terrace)',
-        outletCode: 'OUTLET-NRV-REST-01',
-        sellerVkn: '9990002222',
-        covers: 4,
-        itemName: 'Bolu Keşli Cevizli Erişte & Kuzu İncik',
-        quantity: 2,
-        unitPriceTry: '425.00',
-        totalTryFormatted: '850.00 TRY',
-      }),
-    });
-    const posFireRes = await fetch(`${urls.posKds}/api/pos/fire-course`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        checkId: 'CHK-NRV-CLUSTER-01',
-        ticketId: 'TKT-NRV-CLUSTER-01',
-        tableCode: 'Table 14 (Pine Terrace)',
-        courseNumber: 1,
-        station: 'KDS-HOT-LINE',
-        itemName: 'Bolu Keşli Cevizli Erişte & Kuzu İncik',
-        quantity: 2,
-      }),
-    });
-    seedSummary.posKds = {
-      openCheck: await posOpenRes.json(),
-      fireCourse: await posFireRes.json(),
-    };
-
-    // 3. Seed Staff Mobile PWA Server with baseline housekeeping room turnover & pool telemetry
-    const staffHkRes = await fetch(`${urls.staffPwa}/api/staff/hk-room-status`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        roomNumber: 'Room 304 (Deluxe Thermal)',
-        blockCode: 'BLOCK-B2',
-        hkCondition: 'CLEANING_IN_PROGRESS',
-        assignedMaidId: 'HK-MAID-NRV-12',
-        linenKitScanned: true,
-      }),
-    });
-    const staffPoolRes = await fetch(`${urls.staffPwa}/api/staff/pool-telemetry`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        poolId: 'POOL-THERMAL-MAIN',
-        freeChlorinePpm: '1.80',
-        phLevel: '7.35',
-        tempCelsius: '38.8',
-      }),
-    });
-    seedSummary.staffPwa = {
-      hkTurnover: await staffHkRes.json(),
-      poolTelemetry: await staffPoolRes.json(),
-    };
-
-    // 4. Seed Guest & Devremülk Co-Owner SuperApp Server with mobile check-in & KMK Art. 59 deed
-    const guestCheckInRes = await fetch(`${urls.guestSuperApp}/api/superapp/mobile-checkin`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        reservationId: 'RES-NRV-ARRIVAL-01',
-        guestName: 'Prof. Dr. İrem Çelik',
-        tckn: '24681357994',
-        unitNumber: 'Thermal Suite 402',
-      }),
-    });
-    const guestDeedRes = await fetch(`${urls.guestSuperApp}/api/superapp/rci-deposit`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        deedId: 'DEED-KMK-NRV-301-P10',
-        ownerId: 'OWNER-NRV-301',
-        unitNumber: 'VILLA-301',
-        annualPeriodNumber: 10,
-        periodDurationDays: 15,
-      }),
-    });
-    seedSummary.guestSuperApp = {
-      mobileCheckIn: await guestCheckInRes.json(),
-      rciDeedDeposit: await guestDeedRes.json(),
-    };
-  }
 
   const hardwareDaemons = {
     statusEndpoint: `${urls.portal}/api/hardware/daemon-status`,
@@ -583,13 +473,11 @@ export async function startPanopteshAlphaCluster(options = {}) {
   const cluster = {
     host,
     tenantId,
-    seeded: autoSeedNarven,
     adminSessionCookie,
     ports,
     urls,
     servers,
     hardwareDaemons,
-    seedSummary,
     _viteLoader: viteLoader,
     async stop() {
       await stopPanopteshAlphaCluster(cluster);
@@ -602,14 +490,12 @@ export async function startPanopteshAlphaCluster(options = {}) {
   if (!silent) {
     const banner = [
       '================================================================================',
-      '        PANOPTESH ALPHA 4-APP UNIFIED CLUSTER — NARVEN THERMAL TOWN             ',
+      '               PANOPTES ALPHA 4-APP UNIFIED HOSPITALITY CLUSTER                 ',
       '================================================================================',
       `  [1] Enterprise ERP & 192-Screen Command Wall : ${urls.portal}/?screen=PMS-01`,
       `  [2] Touch POS & Course-Paced KDS Terminal    : ${urls.posKds}/pos`,
       `  [3] Staff Mobile PWA (HK, Valet, Pool Plant) : ${urls.staffPwa}/hk`,
       `  [4] Guest & Devremülk Co-Owner SuperApp      : ${urls.guestSuperApp}/`,
-      '--------------------------------------------------------------------------------',
-      `  Auto-Seeded Narven Thermal Town Dataset      : ${autoSeedNarven ? 'YES (4 VKNs Live)' : 'NO'}`,
       '================================================================================',
     ].join('\n');
     console.log(banner);
@@ -657,12 +543,10 @@ const invokedFilePath = process.argv[1] ? path.resolve(process.argv[1]) : '';
 
 if (invokedFilePath && currentFilePath === invokedFilePath) {
   const useEphemeral = process.argv.includes('--ephemeral');
-  const noSeed = process.argv.includes('--no-seed');
   const smokeExit = process.argv.includes('--smoke-exit');
 
   startPanopteshAlphaCluster({
     useEphemeralPorts: useEphemeral,
-    autoSeedNarven: process.argv.includes('--seed-demo'),
     silent: false,
   })
     .then(async (cluster) => {

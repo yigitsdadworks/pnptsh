@@ -31,8 +31,8 @@ import {
   PostgresPoolSqlDriver,
   DynamicDomainTableRepository,
   toDeterministicUuid,
-  ensureSisterAppBaselineTx,
 } from '@panoptesh/db';
+import { seedSisterAppBaselineFixtureTx } from '@panoptesh/db/testing';
 import { DOMAIN_ROUTER_HANDLERS } from '@panoptesh/edge-api-server';
 import { TouchPosTerminalController } from '../index.js';
 import { createPosKdsTerminalServer } from '../pos-kds-server.js';
@@ -42,19 +42,25 @@ const DATABASE_URL =
   process.env['DATABASE_URL'] ?? 'postgres://postgres:postgres@127.0.0.1:5432/panoptesh_test';
 const SESSION_HMAC_SECRET = 'wave6-sprint03-session-hmac-secret-32b';
 
+let fixtureProfitCenterUuid = '';
+
 async function postJson(
   baseUrl: string,
   reqPath: string,
   body: Record<string, unknown>,
   token: string,
 ): Promise<{ status: number; json: Record<string, unknown> }> {
+  const payload =
+    fixtureProfitCenterUuid && !('profitCenterId' in body) && !('outletCode' in body)
+      ? { profitCenterId: fixtureProfitCenterUuid, ...body }
+      : body;
   const res = await fetch(`${baseUrl}${reqPath}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify(payload),
   });
   const json = (await res.json()) as Record<string, unknown>;
   return { status: res.status, json };
@@ -107,8 +113,11 @@ describe('Wave-6 Sprint 03 — POS Discount Settle/Split, KDS Multi-Station, Sec
       });
     });
 
+    let fixtureStaffUserUuid = '';
     await driver.withTenantTransaction(tenantUuid, async (client) => {
-      const baseline = await ensureSisterAppBaselineTx(client, tenantId, today);
+      const baseline = await seedSisterAppBaselineFixtureTx(client, tenantId, today);
+      fixtureStaffUserUuid = baseline.staffUserUuid;
+      fixtureProfitCenterUuid = baseline.profitCenterUuid;
       await client.query(
         `INSERT INTO public.statutory_tax_rate_schedule (tenant_id, tax_type_code, rate_percent, effective_from)
          VALUES ($1::uuid, 'KDV_ACCOMMODATION', 10.0000, '2020-01-01'),
@@ -282,6 +291,7 @@ describe('Wave-6 Sprint 03 — POS Discount Settle/Split, KDS Multi-Station, Sec
     captainToken = StaffIamAuthenticator.mintSignedSessionToken(
       {
         actorId: captainActorId,
+        staffUserUuid: fixtureStaffUserUuid,
         displayName: 'Wave6 Captain',
         roleCode: 'GENERAL_MANAGER',
         tenantUuid,
@@ -298,6 +308,7 @@ describe('Wave-6 Sprint 03 — POS Discount Settle/Split, KDS Multi-Station, Sec
     cashierToken = StaffIamAuthenticator.mintSignedSessionToken(
       {
         actorId: cashierActorId,
+        staffUserUuid: fixtureStaffUserUuid,
         displayName: 'Wave6 Cashier',
         roleCode: 'FNB_CASHIER',
         tenantUuid,
@@ -314,6 +325,7 @@ describe('Wave-6 Sprint 03 — POS Discount Settle/Split, KDS Multi-Station, Sec
     itAdminToken = StaffIamAuthenticator.mintSignedSessionToken(
       {
         actorId: itAdminActorId,
+        staffUserUuid: fixtureStaffUserUuid,
         displayName: 'Wave6 Property IT Manager',
         roleCode: 'D20_PROPERTY_IT_MANAGER',
         tenantUuid,
@@ -857,7 +869,7 @@ describe('Wave-6 Sprint 03 — POS Discount Settle/Split, KDS Multi-Station, Sec
     const grnVarId = randomUUID();
 
     await driver.withTenantTransaction(tenantUuid, async (client) => {
-      const baseline = await ensureSisterAppBaselineTx(client, tenantId, new Date().toISOString().slice(0, 10));
+      const baseline = await seedSisterAppBaselineFixtureTx(client, tenantId, new Date().toISOString().slice(0, 10));
       await client.query(
         `INSERT INTO public.b2b_cari_account (cari_id, tenant_id, account_type, logo_arp_code, legal_title, contract_currency)
          VALUES ($1::uuid, $2::uuid, 'VENDOR', $3, 'Anatolia Prime Meats A.Ş.', 'TRY')`,

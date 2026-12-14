@@ -86,7 +86,9 @@ import {
   buildTenantScopedSseTopic,
   DYNAMIC_DOMAIN_TABLE_REGISTRY,
   DomainCrudError,
-  ensureSisterAppBaselineTx,
+  resolveTenantWriteContextTx,
+  resolveProfitCenterVknTx,
+  resolveTenantContextErrorHttpStatus,
   insertBalancedFolioDoubleEntryTx,
   resolveActiveFolioWindowByRoomOrReservation,
   resolveStatutoryTaxRatesTx,
@@ -824,7 +826,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
 
           <a href="/?app=web-enterprise&screen=PMS-01" class="neon-brand-mark" style="text-decoration:none;">
             <span class="neon-brand-dot" />
-            <span>Narven Resort</span>
+            <span>Panoptes</span>
           </a>
 
           <nav data-testid="portal-suite-switcher" class="neon-app-switcher" aria-label="App Switcher">
@@ -1296,7 +1298,7 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
   <script>(function(){try{var t=localStorage.getItem('panoptes_theme');if(t==='travertine'||t==='dusk'){document.documentElement.setAttribute('data-theme',t);}}catch(e){}})();</script>
   <link rel="manifest" href="/manifest.webmanifest" />
   ${renderHospitalityAssetHeadLinks()}
-  <title>Narven Resort — ${currentScreen || currentSuite.toUpperCase()}</title>
+  <title>Panoptes — ${currentScreen || currentSuite.toUpperCase()}</title>
   <style>
 
     /* Reset & Base — Neon Obsidian Precision Surface Hierarchy */
@@ -8164,59 +8166,6 @@ export function createPanopteshPortalServer(
         return;
       }
 
-      // 8C. Narven Thermal Town Seeder & 24h Operational Day Simulation (/api/simulation/* or /simulation/*)
-      if (pathname.startsWith('/api/simulation/') || pathname.startsWith('/simulation/')) {
-        const proxyCtx = await buildPortalGatewayProxyContextAsync(req);
-        if (proxyCtx.errorStatus) {
-          res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify(proxyCtx.errorBody));
-          return;
-        }
-        const reqActor = proxyCtx.reqActor;
-        const simSubpath = pathname.startsWith('/api/simulation/')
-          ? pathname.slice('/api/simulation/'.length)
-          : pathname.slice('/simulation/'.length);
-
-        const body = await parseRequestBody(req);
-        const sessionTenantUuid = resolvePortalSessionTenant(
-          res,
-          reqActor,
-          req.headers['x-tenant-id'],
-          (body as Record<string, unknown> | undefined)?.['tenantId'],
-          searchParams.get('tenantId'),
-        );
-        if (!sessionTenantUuid) return;
-        const gwRes = await gateway.handleRpcRequest({
-          method: (req.method as 'GET' | 'POST') ?? 'POST',
-          path: `/simulation/${simSubpath}${parsedUrl.search ? parsedUrl.search : ''}`,
-          headers: proxyCtx.headers,
-          body,
-        });
-
-        const seqId = wsSeqCounter++;
-        const eventType =
-          simSubpath === 'run-24h-operational-day'
-            ? 'SIMULATION_24H_CYCLE_COMPLETED'
-            : 'DEMO_RESORT_SEEDED';
-        const simTenantUuid = sessionTenantUuid;
-        if (simTenantUuid) {
-          publishPortalTenantSse(simTenantUuid, 'god-view-telemetry', eventType, {
-            ws_seq_id: seqId,
-            simulationRoute: simSubpath,
-            actorId: reqActor.id,
-            result: gwRes.body,
-            timestamp: new Date().toISOString(),
-          }, undefined, false);
-        }
-
-        res.writeHead(gwRes.status, {
-          'Content-Type': 'application/json; charset=utf-8',
-          ...gwRes.headers,
-        });
-        res.end(JSON.stringify(gwRes.body));
-        return;
-      }
-
       // 8D. Live PostgreSQL 17.11 Write-Through Persistence (/api/persistence/*, /api/v1/persistence/*, /persistence/*)
       if (
         pathname.startsWith('/api/persistence/') ||
@@ -10004,12 +9953,10 @@ export function createPanopteshPortalServer(
             if (isEftMethod && guestPayableMoney.toKurus() > 0n) {
               const ibanRef = String(body['ibanReference'] ?? body['referenceNo'] ?? body['paymentToken'] ?? '').trim();
               const staffActorUuid = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
-                const baseline = await ensureSisterAppBaselineTx(
-                  client,
-                  embedTenantId,
-                  windowSnapshot.meta?.business_date ?? new Date().toISOString().slice(0, 10),
-                );
-                return baseline.staffUserUuid;
+                const tenantCtx = await resolveTenantWriteContextTx(client, embedTenantUuid, {
+                  staffUserUuid: proxyCtx.reqActor.staffUserUuid,
+                });
+                return tenantCtx.actorStaffUserUuid;
               });
               const ticketRepo = new ServiceTicketRepository(pgDriver);
               const verifyTicket = await ticketRepo.createTicket(
@@ -10929,10 +10876,25 @@ export function createPanopteshPortalServer(
             const ticketCode = String(body['ticketId'] ?? body['ticketCode'] ?? `TKT-${Date.now().toString(36).toUpperCase()}`).trim().slice(0, 64);
 
             const firedResult = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
+              const tenantCtx = await resolveTenantWriteContextTx(client, embedTenantUuid, {
+                staffUserUuid: proxyCtx.reqActor.staffUserUuid,
+              });
               const posCheckUuid = uuidRe.test(checkId)
                 ? checkId.toLowerCase()
-                : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
+                : toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, checkId);
+
+              const existingHdrRes = await client.query<{ profit_center_id: string }>(
+                `SELECT profit_center_id::text FROM public.pos_check_header
+                  WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid LIMIT 1`,
+                [tenantCtx.tenantUuid, posCheckUuid],
+              );
+              const requestedPcUuid = String(
+                body['profitCenterId'] ?? body['profitCenterUuid'] ?? existingHdrRes.rows[0]?.profit_center_id ?? '',
+              ).trim();
+              if (!requestedPcUuid) {
+                throw new Error('PROFIT_CENTER_REQUIRED: profitCenterId is required to fire a POS course.');
+              }
+              const pc = await resolveProfitCenterVknTx(client, tenantCtx.tenantUuid, requestedPcUuid);
 
               await client.query(
                 `INSERT INTO public.pos_check_header (
@@ -10941,10 +10903,10 @@ export function createPanopteshPortalServer(
                  ON CONFLICT (pos_check_id) DO NOTHING`,
                 [
                   posCheckUuid,
-                  baseline.tenantUuid,
-                  baseline.profitCenterUuid,
-                  baseline.vknUuid,
-                  baseline.staffUserUuid,
+                  tenantCtx.tenantUuid,
+                  pc.profitCenterUuid,
+                  pc.vknUuid,
+                  tenantCtx.actorStaffUserUuid,
                   new Date().toISOString().slice(0, 10),
                   checkId.slice(0, 64),
                 ],
@@ -10973,7 +10935,7 @@ export function createPanopteshPortalServer(
                        WHERE rev.tenant_id = l.tenant_id
                          AND rev.reverses_check_line_id = l.check_line_id
                     )`,
-                [baseline.tenantUuid, posCheckUuid, courseNumber],
+                [tenantCtx.tenantUuid, posCheckUuid, courseNumber],
               );
 
               const targetLines: Array<{ checkLineId: string; stationCode: string }> = pgLines.rows.map((r) => ({
@@ -10986,28 +10948,7 @@ export function createPanopteshPortalServer(
                 ).slice(0, 24),
               }));
               if (targetLines.length === 0) {
-                const kdsLineUuid = toDeterministicUuid(`kds_line:${baseline.tenantUuid}`, `${ticketCode}:${courseNumber}`);
-                await client.query(
-                  `INSERT INTO public.pos_check_line (
-                     check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no,
-                     quantity, unit_price_try, net_payable_try, fire_status
-                   ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 1, $6, 1.000, 0.00, 0.00, 'FIRED')
-                   ON CONFLICT (check_line_id) DO NOTHING`,
-                  [kdsLineUuid, baseline.tenantUuid, baseline.vknUuid, posCheckUuid, baseline.pluUuid, courseNumber],
-                );
-                const fallbackPluRes = await client.query<{ kds_station_code: string | null }>(
-                  `SELECT kds_station_code FROM public.pos_menu_plu_item
-                    WHERE tenant_id = $1::uuid AND plu_id = $2::uuid LIMIT 1`,
-                  [baseline.tenantUuid, baseline.pluUuid],
-                );
-                targetLines.push({
-                  checkLineId: kdsLineUuid,
-                  stationCode: (
-                    explicitStationCode ||
-                    fallbackPluRes.rows[0]?.kds_station_code?.trim() ||
-                    'HOT_LINE'
-                  ).slice(0, 24),
-                });
+                throw new Error('POS_PLU_NOT_FOUND: no active check lines found for course fire.');
               }
 
               const uniqueStations = new Set(targetLines.map((l) => l.stationCode));
@@ -11029,7 +10970,7 @@ export function createPanopteshPortalServer(
                      ticket_code = EXCLUDED.ticket_code,
                      course_number = EXCLUDED.course_number,
                      fired_at = COALESCE(public.pos_kds_ticket_state.fired_at, NOW())`,
-                  [line.checkLineId, baseline.tenantUuid, baseline.vknUuid, line.stationCode, stTicketCode, courseNumber],
+                  [line.checkLineId, tenantCtx.tenantUuid, pc.vknUuid, line.stationCode, stTicketCode, courseNumber],
                 );
               }
 
@@ -11056,9 +10997,11 @@ export function createPanopteshPortalServer(
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, status: 'FIRED', ...firedResult }));
           } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: msg }));
+            const safe = toClientSafeError(err, 'POS_FIRE_COURSE_ERROR');
+            if (safe.internal) console.error('[/api/pos/fire-course]', err);
+            const status = resolveTenantContextErrorHttpStatus(err) ?? 422;
+            res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;
         }
@@ -11336,15 +11279,20 @@ export function createPanopteshPortalServer(
             }
             const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
             const voidRes = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
-              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
-              const candidateLineUuid = uuidRe.test(lineId) ? lineId.toLowerCase() : toDeterministicUuid(`pos_line:${baseline.tenantUuid}`, `${checkId}:${lineId}`);
-              await client.query(
-                `SELECT pos_check_id FROM public.pos_check_header
+              const tenantCtx = await resolveTenantWriteContextTx(client, embedTenantUuid, {
+                staffUserUuid: proxyCtx.reqActor.staffUserUuid,
+              });
+              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, checkId);
+              const candidateLineUuid = uuidRe.test(lineId) ? lineId.toLowerCase() : toDeterministicUuid(`pos_line:${tenantCtx.tenantUuid}`, `${checkId}:${lineId}`);
+              const hdrPcRes = await client.query<{ pos_check_id: string; profit_center_id: string }>(
+                `SELECT pos_check_id::text, profit_center_id::text FROM public.pos_check_header
                   WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid
                   FOR UPDATE`,
-                [baseline.tenantUuid, posCheckUuid],
+                [tenantCtx.tenantUuid, posCheckUuid],
               );
+              const sellerVknUuid = hdrPcRes.rows[0]?.profit_center_id
+                ? (await resolveProfitCenterVknTx(client, tenantCtx.tenantUuid, hdrPcRes.rows[0].profit_center_id)).vknUuid
+                : tenantCtx.operatorVknUuid;
               const pgLineRes = await client.query<{
                 check_line_id: string;
                 plu_id: string;
@@ -11372,7 +11320,7 @@ export function createPanopteshPortalServer(
                     AND l.quantity > 0 AND l.reverses_check_line_id IS NULL
                   LIMIT 1
                   FOR UPDATE OF l`,
-                [baseline.tenantUuid, posCheckUuid, lineId, candidateLineUuid],
+                [tenantCtx.tenantUuid, posCheckUuid, lineId, candidateLineUuid],
               );
               const pgLine = pgLineRes.rows[0];
               if (!pgLine) {
@@ -11386,7 +11334,7 @@ export function createPanopteshPortalServer(
                         COALESCE(SUM(ABS(net_payable_try)), 0)::numeric(18,2)::text AS reversed_payable
                    FROM public.pos_check_line
                   WHERE tenant_id = $1::uuid AND reverses_check_line_id = $2::uuid`,
-                [baseline.tenantUuid, pgLine.check_line_id],
+                [tenantCtx.tenantUuid, pgLine.check_line_id],
               );
               const remQtyBefore = new Decimal(pgLine.quantity).minus(new Decimal(revAgg.rows[0]?.reversed_qty ?? '0'));
               if (remQtyBefore.lte(0)) {
@@ -11416,10 +11364,10 @@ export function createPanopteshPortalServer(
                    fire_status, line_code, void_waste_tracked
                  ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::numeric(10,3), $9::numeric(18,2), $10::numeric(18,2), '[]'::jsonb, $11::uuid, $12, $13, $14::uuid, 'VOIDED', $15, false)`,
                 [
-                  revUuid, baseline.tenantUuid, baseline.vknUuid, posCheckUuid, pgLine.plu_id,
+                  revUuid, tenantCtx.tenantUuid, sellerVknUuid, posCheckUuid, pgLine.plu_id,
                   pgLine.seat_no, pgLine.course_no, voidQtyDec.negated().toFixed(3), pgLine.unit_price_try,
                   deductedDec.negated().toFixed(2), pgLine.check_line_id, operation.slice(0, 24),
-                  reasonCode.slice(0, 32), baseline.staffUserUuid,
+                  reasonCode.slice(0, 32), tenantCtx.actorStaffUserUuid,
                   (revSeq > 0 ? `${lineId}:VOID:${revSeq + 1}` : `${lineId}:VOID`).slice(0, 64),
                 ],
               );
@@ -11431,12 +11379,12 @@ export function createPanopteshPortalServer(
                 await client.query(
                   `INSERT INTO public.pos_kds_ticket_state (check_line_id, tenant_id, seller_vkn_id, kds_station_code, kds_status, ticket_code, course_number, ticket_type, fired_at)
                    VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'VOID_ALERT', $5, $6, 'VOID_ALERT', now())`,
-                  [revUuid, baseline.tenantUuid, baseline.vknUuid, st, voidTicketId, pgLine.course_no],
+                  [revUuid, tenantCtx.tenantUuid, sellerVknUuid, st, voidTicketId, pgLine.course_no],
                 );
                 if (!isPartial) {
                   await client.query(
                     `UPDATE public.pos_kds_ticket_state SET kds_status = 'VOIDED' WHERE tenant_id = $1::uuid AND check_line_id = $2::uuid`,
-                    [baseline.tenantUuid, pgLine.check_line_id],
+                    [tenantCtx.tenantUuid, pgLine.check_line_id],
                   );
                 }
               }
@@ -11445,7 +11393,7 @@ export function createPanopteshPortalServer(
                    COALESCE((SELECT SUM(net_payable_try) FROM public.pos_check_line WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid), 0)
                    - COALESCE((SELECT SUM(discount_amount_try) FROM public.pos_check_discount WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid), 0)
                  )::numeric(18,2)::text AS net_total`,
-                [baseline.tenantUuid, posCheckUuid],
+                [tenantCtx.tenantUuid, posCheckUuid],
               );
               return {
                 checkId,
@@ -11465,7 +11413,7 @@ export function createPanopteshPortalServer(
             const e = err as Error & { statusCode?: number };
             const safe = toClientSafeError(err, 'POS_VOID_ITEM_ERROR');
             if (safe.internal) console.error('[/api/pos/void-item]', err);
-            res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.writeHead(resolveTenantContextErrorHttpStatus(err) ?? e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;
@@ -11515,8 +11463,10 @@ export function createPanopteshPortalServer(
             const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
             const discountId = crypto.randomUUID();
             const discOut = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
-              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
+              const tenantCtx = await resolveTenantWriteContextTx(client, embedTenantUuid, {
+                staffUserUuid: proxyCtx.reqActor.staffUserUuid,
+              });
+              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, checkId);
               const linesRes = await client.query<{ check_line_id: string; line_code: string | null; rem_pay: string; tax_type_code: string | null; is_alc: boolean | null }>(
                 `SELECT l.check_line_id::text, l.line_code,
                         GREATEST(0, l.net_payable_try - COALESCE(rev.rev_pay, 0))::numeric(18,2)::text AS rem_pay,
@@ -11529,7 +11479,7 @@ export function createPanopteshPortalServer(
                    ) rev ON TRUE
                   WHERE l.tenant_id = $1::uuid AND l.pos_check_id = $2::uuid AND l.quantity > 0 AND l.reverses_check_line_id IS NULL
                     AND (l.quantity - COALESCE(rev.rev_qty, 0)) > 0`,
-                [baseline.tenantUuid, posCheckUuid],
+                [tenantCtx.tenantUuid, posCheckUuid],
               );
               if (linesRes.rows.length === 0) throw new Error('EMPTY_CHECK_NO_ACTIVE_LINES');
               const lines = linesRes.rows.map((r) => ({
@@ -11570,7 +11520,7 @@ export function createPanopteshPortalServer(
               await client.query(
                 `INSERT INTO public.pos_check_discount (discount_id, tenant_id, pos_check_id, check_line_id, scope, discount_type, discount_value, discount_amount_try, net_reduction_try, vat_reduction_try, reason, authorized_by_actor)
                  VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7::numeric(18,4), $8::numeric(18,2), $9::numeric(18,2), $10::numeric(18,2), $11, $12)`,
-                [discountId, baseline.tenantUuid, posCheckUuid, targetLn ? targetLn.id : null, targetLn ? 'ITEM' : 'CHECK', discountType, discountValueDec.toFixed(4), discAmt.toFixed(2), netRed.toFixed(2), vatRed.toFixed(2), reason, authorizedBy],
+                [discountId, tenantCtx.tenantUuid, posCheckUuid, targetLn ? targetLn.id : null, targetLn ? 'ITEM' : 'CHECK', discountType, discountValueDec.toFixed(4), discAmt.toFixed(2), netRed.toFixed(2), vatRed.toFixed(2), reason, authorizedBy],
               );
               return { discountId, checkId, discountType, discountAmountTry: discAmt.toFixed(2), netReductionTry: netRed.toFixed(2), vatReductionTry: vatRed.toFixed(2), newNetTry: newNet.toFixed(2), newVatTry: newVat.toFixed(2), newTotalTry: newTotal.toFixed(2) };
             });
@@ -11578,9 +11528,10 @@ export function createPanopteshPortalServer(
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...discOut }));
           } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: msg }));
+            const safe = toClientSafeError(err, 'POS_DISCOUNT_ERROR');
+            if (safe.internal) console.error('[/api/pos/apply-discount]', err);
+            res.writeHead(resolveTenantContextErrorHttpStatus(err) ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;
         }
@@ -11599,8 +11550,10 @@ export function createPanopteshPortalServer(
             const pgDriver = getSharedPostgresPoolDriver();
             const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
             const splitOut = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
-              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
+              const tenantCtx = await resolveTenantWriteContextTx(client, embedTenantUuid, {
+                staffUserUuid: proxyCtx.reqActor.staffUserUuid,
+              });
+              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, checkId);
               const linesRes = await client.query<{
                 check_line_id: string;
                 line_code: string | null;
@@ -11623,7 +11576,7 @@ export function createPanopteshPortalServer(
                   WHERE l.tenant_id = $1::uuid AND l.pos_check_id = $2::uuid AND l.quantity > 0 AND l.reverses_check_line_id IS NULL
                     AND (l.quantity - COALESCE(rev.rev_qty, 0)) > 0
                   ORDER BY l.created_at ASC`,
-                [baseline.tenantUuid, posCheckUuid],
+                [tenantCtx.tenantUuid, posCheckUuid],
               );
               const discRes = await client.query<{
                 check_line_id: string | null;
@@ -11637,7 +11590,7 @@ export function createPanopteshPortalServer(
                    FROM public.pos_check_discount
                   WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid
                   ORDER BY created_at ASC, discount_id ASC`,
-                [baseline.tenantUuid, posCheckUuid],
+                [tenantCtx.tenantUuid, posCheckUuid],
               );
               const discInputs: DiscountablePosLineInput[] = linesRes.rows.map((r) => {
                 const taxUpper = String(r.tax_type_code || '').toUpperCase();
@@ -11730,7 +11683,7 @@ export function createPanopteshPortalServer(
                      seat_label = EXCLUDED.seat_label, allocated_amount_try = EXCLUDED.allocated_amount_try,
                      subtotal_try = EXCLUDED.subtotal_try, vat_try = EXCLUDED.vat_try,
                      assigned_line_ids_jsonb = EXCLUDED.assigned_line_ids_jsonb, split_mode = EXCLUDED.split_mode`,
-                  [baseline.tenantUuid, posCheckUuid, sub.subCheckId, sub.shareIndex, sub.seatLabel, splitMode, sub.amountTry, sub.subtotalTry, sub.vatTry, JSON.stringify(sub.assignedLineIds)],
+                  [tenantCtx.tenantUuid, posCheckUuid, sub.subCheckId, sub.shareIndex, sub.seatLabel, splitMode, sub.amountTry, sub.subtotalTry, sub.vatTry, JSON.stringify(sub.assignedLineIds)],
                 );
               }
               return { checkId, splitMode, originalTotalTry: totalDec.toFixed(2), subChecks, zeroResidualVerified: true };
@@ -11739,9 +11692,10 @@ export function createPanopteshPortalServer(
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...splitOut }));
           } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: msg }));
+            const safe = toClientSafeError(err, 'POS_SPLIT_CHECK_ERROR');
+            if (safe.internal) console.error('[/api/pos/split-check]', err);
+            res.writeHead(resolveTenantContextErrorHttpStatus(err) ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;
         }
@@ -11795,29 +11749,44 @@ export function createPanopteshPortalServer(
                   : [];
 
             const opened = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
-              const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
-              const tableUuid = toDeterministicUuid(`pos_table:${baseline.tenantUuid}`, tableCode);
-              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
+              const tenantCtx = await resolveTenantWriteContextTx(client, embedTenantUuid, {
+                staffUserUuid: proxyCtx.reqActor.staffUserUuid,
+              });
+              const businessDate = await resolveBusinessDateTx(client, tenantCtx.tenantUuid);
+              const tableUuid = toDeterministicUuid(`pos_table:${tenantCtx.tenantUuid}`, tableCode);
+              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, checkId);
+
+              const existingHdrRes = await client.query<{ profit_center_id: string }>(
+                `SELECT profit_center_id::text FROM public.pos_check_header
+                  WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid LIMIT 1`,
+                [tenantCtx.tenantUuid, posCheckUuid],
+              );
+              const requestedPcUuid = String(
+                body['profitCenterId'] ?? body['profitCenterUuid'] ?? existingHdrRes.rows[0]?.profit_center_id ?? '',
+              ).trim();
+              if (!requestedPcUuid) {
+                throw new Error('PROFIT_CENTER_REQUIRED: profitCenterId is required to open a POS check.');
+              }
+              const pc = await resolveProfitCenterVknTx(client, tenantCtx.tenantUuid, requestedPcUuid);
 
               await client.query(
                 `INSERT INTO public.pos_dining_table (table_id, tenant_id, profit_center_id, table_number, max_seats, table_state)
                  VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, 'OCCUPIED')
                  ON CONFLICT (table_id) DO UPDATE SET table_state = 'OCCUPIED'`,
-                [tableUuid, baseline.tenantUuid, baseline.profitCenterUuid, tableCode.slice(0, 16), Math.max(1, covers)],
+                [tableUuid, tenantCtx.tenantUuid, pc.profitCenterUuid, tableCode.slice(0, 16), Math.max(1, covers)],
               );
               await client.query(
                 `INSERT INTO public.pos_check_header (
                    pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id, table_id, business_date, guest_cover_count, check_code, check_status
                  ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7::date, $8, $9, 'OPEN')
                  ON CONFLICT (pos_check_id) DO UPDATE SET table_id = EXCLUDED.table_id, guest_cover_count = EXCLUDED.guest_cover_count`,
-                [posCheckUuid, baseline.tenantUuid, baseline.profitCenterUuid, baseline.vknUuid, baseline.staffUserUuid, tableUuid, businessDate, covers, checkId.slice(0, 64)],
+                [posCheckUuid, tenantCtx.tenantUuid, pc.profitCenterUuid, pc.vknUuid, tenantCtx.actorStaffUserUuid, tableUuid, businessDate, covers, checkId.slice(0, 64)],
               );
 
               for (let idx = 0; idx < normalizedItems.length; idx++) {
                 const it = normalizedItems[idx]!;
                 const pluCode = String(it.code || `PLU-${it.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 12).toUpperCase() || idx + 1}`).slice(0, 24);
-                const pluUuid = toDeterministicUuid(`plu:${baseline.tenantUuid}`, pluCode);
+                const pluUuid = toDeterministicUuid(`plu:${tenantCtx.tenantUuid}`, pluCode);
                 const reqStation = (it.kdsStationCode || 'HOT_LINE').trim().slice(0, 24);
                 const pluTax = it.kdvPercent === 1 ? 'KDV_STAPLE_1' : it.kdvPercent === 20 ? 'KDV_ALCOHOL_GENERAL' : 'KDV_ROOM_FNB';
                 const pluRes = await client.query<{ plu_id: string; requires_modifier: boolean; kds_station_code: string; sale_price_try: string }>(
@@ -11825,7 +11794,7 @@ export function createPanopteshPortalServer(
                    VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $9, $6::numeric(18,2), $7, $8, $10)
                    ON CONFLICT (tenant_id, plu_code) DO UPDATE SET item_name_tr = EXCLUDED.item_name_tr
                    RETURNING plu_id::text, requires_modifier, kds_station_code, sale_price_try::numeric(18,2)::text AS sale_price_try`,
-                  [pluUuid, baseline.tenantUuid, baseline.profitCenterUuid, pluCode, it.name, parsePortalPosMoney(it.unitPriceTry).amount.toFixed(2), pluTax, it.kdvPercent === 20, reqStation, it.requiresModifier === true],
+                  [pluUuid, tenantCtx.tenantUuid, pc.profitCenterUuid, pluCode, it.name, parsePortalPosMoney(it.unitPriceTry).amount.toFixed(2), pluTax, it.kdvPercent === 20, reqStation, it.requiresModifier === true],
                 );
                 const rowPlu = pluRes.rows[0]!;
                 const dbSale = new Decimal(rowPlu.sale_price_try || '0');
@@ -11838,7 +11807,7 @@ export function createPanopteshPortalServer(
                   modErr.statusCode = 422;
                   throw modErr;
                 }
-                const lineUuid = toDeterministicUuid(`pos_line:${baseline.tenantUuid}`, `${checkId}:${it.lineId}`);
+                const lineUuid = toDeterministicUuid(`pos_line:${tenantCtx.tenantUuid}`, `${checkId}:${it.lineId}`);
                 await client.query(
                   `INSERT INTO public.pos_check_line (
                      check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no,
@@ -11846,7 +11815,7 @@ export function createPanopteshPortalServer(
                    ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::numeric(10,3), $9::numeric(18,2), $10::numeric(18,2), $11::jsonb, $12, $13, $14, $15)
                    ON CONFLICT (check_line_id) DO NOTHING`,
                   [
-                    lineUuid, baseline.tenantUuid, baseline.vknUuid, posCheckUuid, rowPlu.plu_id,
+                    lineUuid, tenantCtx.tenantUuid, pc.vknUuid, posCheckUuid, rowPlu.plu_id,
                     Math.max(1, it.seatNumber ?? 1), it.courseNumber ?? 1, qtyDec.toFixed(3),
                     unitPriceDec.toFixed(2), lineGrossDec.toFixed(2),
                     JSON.stringify({ checkId, tableCode, lineId: it.lineId, modifiers: mods }),
@@ -11857,13 +11826,13 @@ export function createPanopteshPortalServer(
                   `INSERT INTO public.pos_kds_ticket_state (check_line_id, tenant_id, seller_vkn_id, kds_station_code, kds_status, course_number, ticket_type, allergy_notes, modifiers_jsonb, fired_at)
                    VALUES ($1::uuid, $2::uuid, $3::uuid, $4::varchar, $5::varchar, $6, 'ORDER', $7, $8::jsonb, CASE WHEN $5::varchar = 'FIRED' THEN now() ELSE NULL END)
                    ON CONFLICT (check_line_id) DO NOTHING`,
-                  [lineUuid, baseline.tenantUuid, baseline.vknUuid, rowPlu.kds_station_code || reqStation, it.fireStatus ?? 'HELD', it.courseNumber ?? 1, it.allergyNotes ?? null, JSON.stringify(mods)],
+                  [lineUuid, tenantCtx.tenantUuid, pc.vknUuid, rowPlu.kds_station_code || reqStation, it.fireStatus ?? 'HELD', it.courseNumber ?? 1, it.allergyNotes ?? null, JSON.stringify(mods)],
                 );
               }
               const totRes = await client.query<{ total_try: string }>(
                 `SELECT COALESCE(SUM(net_payable_try), 0)::numeric(18,2)::text AS total_try
                    FROM public.pos_check_line WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`,
-                [baseline.tenantUuid, posCheckUuid],
+                [tenantCtx.tenantUuid, posCheckUuid],
               );
               return { checkId, tableCode, totalTry: totRes.rows[0]?.total_try ?? '0.00', totalTryFormatted: `${totRes.rows[0]?.total_try ?? '0.00'} TRY`, status: 'OPEN' };
             });
@@ -11875,7 +11844,7 @@ export function createPanopteshPortalServer(
             const e = err as Error & { statusCode?: number };
             const safe = toClientSafeError(err, 'POS_OPEN_CHECK_ERROR');
             if (safe.internal) console.error('[/api/pos/open-check]', err);
-            res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.writeHead(resolveTenantContextErrorHttpStatus(err) ?? e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;
@@ -11911,17 +11880,19 @@ export function createPanopteshPortalServer(
                 : Money.zero('TRY');
 
             const settleOut = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
-              const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
-              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
+              const tenantCtx = await resolveTenantWriteContextTx(client, embedTenantUuid, {
+                staffUserUuid: proxyCtx.reqActor.staffUserUuid,
+              });
+              const businessDate = await resolveBusinessDateTx(client, tenantCtx.tenantUuid);
+              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, checkId);
 
-              const hdrRes = await client.query<{ pos_check_id: string; check_status: string; closed_at: Date | string | null; guest_cover_count: number; table_number: string | null }>(
-                `SELECT h.pos_check_id::text, h.check_status, h.closed_at, h.guest_cover_count, dt.table_number
+              const hdrRes = await client.query<{ pos_check_id: string; profit_center_id: string; check_status: string; closed_at: Date | string | null; guest_cover_count: number; table_number: string | null }>(
+                `SELECT h.pos_check_id::text, h.profit_center_id::text, h.check_status, h.closed_at, h.guest_cover_count, dt.table_number
                    FROM public.pos_check_header h
                    LEFT JOIN public.pos_dining_table dt ON dt.table_id = h.table_id AND dt.tenant_id = h.tenant_id
                   WHERE h.tenant_id = $1::uuid AND h.pos_check_id = $2::uuid
                   FOR UPDATE OF h`,
-                [baseline.tenantUuid, posCheckUuid],
+                [tenantCtx.tenantUuid, posCheckUuid],
               );
               const hdr = hdrRes.rows[0];
               if (!hdr) {
@@ -11930,6 +11901,7 @@ export function createPanopteshPortalServer(
                 err.code = 'CHECK_NOT_FOUND';
                 throw err;
               }
+              const pc = await resolveProfitCenterVknTx(client, tenantCtx.tenantUuid, hdr.profit_center_id);
               const hdrSt = String(hdr.check_status || 'OPEN').toUpperCase();
               if (!subCheckId && (hdr.closed_at !== null || hdrSt === 'SETTLED_ROOM_CHARGE' || hdrSt === 'SETTLED_OKC_FISCAL' || hdrSt === 'SETTLED_OKC_CARD' || hdrSt === 'CLOSED' || hdrSt === 'MERGED_CLOSED')) {
                 const err = new Error(`CHECK_ALREADY_SETTLED: Check ${checkId} is already ${hdrSt}.`) as Error & { statusCode?: number; code?: string };
@@ -11967,7 +11939,7 @@ export function createPanopteshPortalServer(
                   WHERE l.tenant_id = $1::uuid AND l.pos_check_id = $2::uuid AND l.quantity > 0 AND l.reverses_check_line_id IS NULL
                     AND (l.quantity - COALESCE(rev.rev_qty, 0)) > 0
                   ORDER BY l.created_at ASC`,
-                [baseline.tenantUuid, posCheckUuid],
+                [tenantCtx.tenantUuid, posCheckUuid],
               );
               if (activeLinesRes.rows.length === 0) {
                 const err = new Error(`EMPTY_CHECK_CANNOT_SETTLE: Check ${checkId} has no active billable lines.`) as Error & { statusCode?: number; code?: string };
@@ -11980,7 +11952,7 @@ export function createPanopteshPortalServer(
                    FROM public.pos_check_discount
                   WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid
                   ORDER BY created_at ASC, discount_id ASC`,
-                [baseline.tenantUuid, posCheckUuid],
+                [tenantCtx.tenantUuid, posCheckUuid],
               );
 
               const discInputs: DiscountablePosLineInput[] = activeLinesRes.rows.map((r) => {
@@ -12006,10 +11978,13 @@ export function createPanopteshPortalServer(
 
               const vknRow = await client.query<{ vkn_tax_number: string; legal_title: string }>(
                 `SELECT vkn_tax_number, legal_title FROM public.legal_entity_vkn WHERE vkn_id = $1::uuid AND tenant_id = $2::uuid LIMIT 1`,
-                [baseline.vknUuid, baseline.tenantUuid],
+                [pc.vknUuid, tenantCtx.tenantUuid],
               );
-              const supplierVkn = vknRow.rows[0]?.vkn_tax_number?.trim() || '9990001111';
-              const supplierTitle = vknRow.rows[0]?.legal_title?.trim() || 'Panoptesh Resort F&B Outlet';
+              const supplierVkn = vknRow.rows[0]?.vkn_tax_number?.trim();
+              const supplierTitle = vknRow.rows[0]?.legal_title?.trim();
+              if (!supplierVkn || !supplierTitle) {
+                throw new Error('TENANT_NOT_PROVISIONED: seller legal_entity_vkn missing for profit center.');
+              }
 
               const posOrderLines: PosOrderLine[] = activeLinesRes.rows.map((row, idx) => {
                 const aLine = alloc.lines[idx]!;
@@ -12036,13 +12011,13 @@ export function createPanopteshPortalServer(
 
               const resolvedFolio =
                 newStatus === 'SETTLED_ROOM_CHARGE'
-                  ? await resolveActiveFolioWindowByRoomOrReservation(client, baseline.tenantUuid, {
+                  ? await resolveActiveFolioWindowByRoomOrReservation(client, tenantCtx.tenantUuid, {
                       unitNumber: roomNumber.trim() && roomNumber.trim().toUpperCase() !== 'UNASSIGNED' ? roomNumber.trim() : undefined,
                       wristbandUid: wristbandId.trim() || undefined,
                       reservationId: typeof body['reservationId'] === 'string' && body['reservationId'].trim() ? body['reservationId'].trim() : undefined,
                       departmentCode: 'FNB',
                       trxCode: 'POS_ROOM_CHARGE',
-                      sellerVknId: baseline.vknUuid,
+                      sellerVknId: pc.vknUuid,
                     })
                   : null;
 
@@ -12075,13 +12050,13 @@ export function createPanopteshPortalServer(
                         stay_id = COALESCE($6::uuid, stay_id),
                         folio_window_id = COALESCE($7::uuid, folio_window_id)
                   WHERE tenant_id = $1::uuid AND pos_check_id = $8::uuid`,
-                [baseline.tenantUuid, newStatus, tenderType.slice(0, 32), tipMoney.amount.toFixed(2), ctrlRes.fiscalSyncStatus ?? 'SYNCED', resolvedFolio?.stayId ?? null, resolvedFolio?.folioWindowId ?? null, posCheckUuid],
+                [tenantCtx.tenantUuid, newStatus, tenderType.slice(0, 32), tipMoney.amount.toFixed(2), ctrlRes.fiscalSyncStatus ?? 'SYNCED', resolvedFolio?.stayId ?? null, resolvedFolio?.folioWindowId ?? null, posCheckUuid],
               );
               await client.query(
                 `UPDATE public.pos_dining_table t SET table_state = 'VACANT'
                    FROM public.pos_check_header h
                   WHERE h.pos_check_id = $1::uuid AND h.tenant_id = $2::uuid AND t.table_id = h.table_id AND t.tenant_id = h.tenant_id`,
-                [posCheckUuid, baseline.tenantUuid],
+                [posCheckUuid, tenantCtx.tenantUuid],
               );
 
               if (newStatus === 'SETTLED_ROOM_CHARGE' && resolvedFolio) {
@@ -12112,14 +12087,14 @@ export function createPanopteshPortalServer(
                     $16, $17::boolean, false, $18::numeric(18,2), $19::numeric(18,2), $11::numeric(18,2)
                   )`;
                   await client.query(legSql, [
-                    crypto.randomUUID(), baseline.tenantUuid, resolvedFolio.folioWindowId, resolvedFolio.sellerVknId, resolvedFolio.stayId ?? null,
+                    crypto.randomUUID(), tenantCtx.tenantUuid, resolvedFolio.folioWindowId, resolvedFolio.sellerVknId, resolvedFolio.stayId ?? null,
                     businessDate, 'D', 'POS_ROOM_CHARGE', 'SCH-AR-GUEST', '120.01.001',
                     vals.net.toFixed(2), kPct.toFixed(2), vals.kdv.toFixed(2), vals.gross.toFixed(2), resolvedFolio.unitId ?? null,
                     'RECEIVABLE', false, vals.gross.toFixed(2), '0.00',
                   ]);
                   if (vals.net.gt(0)) {
                     await client.query(legSql, [
-                      crypto.randomUUID(), baseline.tenantUuid, resolvedFolio.folioWindowId, resolvedFolio.sellerVknId, resolvedFolio.stayId ?? null,
+                      crypto.randomUUID(), tenantCtx.tenantUuid, resolvedFolio.folioWindowId, resolvedFolio.sellerVknId, resolvedFolio.stayId ?? null,
                       businessDate, 'C', 'FNB_POS_REV', 'SCH-02-FNB', '600.02.001',
                       vals.net.toFixed(2), kPct.toFixed(2), '0.00', vals.net.toFixed(2), resolvedFolio.unitId ?? null,
                       'FNB_REVENUE', true, '0.00', vals.net.toFixed(2),
@@ -12127,7 +12102,7 @@ export function createPanopteshPortalServer(
                   }
                   if (vals.kdv.gt(0)) {
                     await client.query(legSql, [
-                      crypto.randomUUID(), baseline.tenantUuid, resolvedFolio.folioWindowId, resolvedFolio.sellerVknId, resolvedFolio.stayId ?? null,
+                      crypto.randomUUID(), tenantCtx.tenantUuid, resolvedFolio.folioWindowId, resolvedFolio.sellerVknId, resolvedFolio.stayId ?? null,
                       businessDate, 'C', `POS_KDV_${kPct}`, 'SCH-TAX-KDV', vatGl,
                       '0.00', kPct.toFixed(2), vals.kdv.toFixed(2), vals.kdv.toFixed(2), resolvedFolio.unitId ?? null,
                       'TAX_LIABILITY', false, '0.00', vals.kdv.toFixed(2),
@@ -12138,16 +12113,16 @@ export function createPanopteshPortalServer(
 
               if (tipMoney.amount.gt(0)) {
                 let tipWin = resolvedFolio?.folioWindowId ?? null;
-                const tipVkn = resolvedFolio?.sellerVknId ?? baseline.vknUuid;
+                const tipVkn = resolvedFolio?.sellerVknId ?? pc.vknUuid;
                 if (!tipWin) {
-                  tipWin = toDeterministicUuid(`pos_tip_clearing_window:${baseline.tenantUuid}`, tipVkn);
+                  tipWin = toDeterministicUuid(`pos_tip_clearing_window:${tenantCtx.tenantUuid}`, tipVkn);
                   await client.query(
                     `INSERT INTO public.folio_window (folio_window_id, tenant_id, reservation_id, window_number, window_purpose, seller_vkn_id, window_status)
                      VALUES ($1::uuid, $2::uuid, NULL, 8, 'POS_TIP_POOL_CLEARING', $3::uuid, 'OPEN') ON CONFLICT (folio_window_id) DO NOTHING`,
-                    [tipWin, baseline.tenantUuid, tipVkn],
+                    [tipWin, tenantCtx.tenantUuid, tipVkn],
                   );
                 }
-                await insertBalancedFolioDoubleEntryTx(client, baseline, {
+                await insertBalancedFolioDoubleEntryTx(client, { tenantUuid: tenantCtx.tenantUuid, operatorVknUuid: pc.vknUuid }, {
                   folioWindowId: tipWin,
                   sellerVknId: tipVkn,
                   stayId: resolvedFolio?.stayId ?? null,
@@ -12168,8 +12143,8 @@ export function createPanopteshPortalServer(
                  ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
                 [
                   crypto.randomUUID(),
-                  baseline.tenantUuid,
-                  baseline.vknUuid,
+                  tenantCtx.tenantUuid,
+                  pc.vknUuid,
                   `LOGO_ADS:${checkId}`,
                   JSON.stringify({
                     checkId,
@@ -12188,12 +12163,12 @@ export function createPanopteshPortalServer(
               );
 
               for (const r of activeLinesRes.rows) {
-                const bomSpecs = await resolvePosBomRecipeIngredientsTx(client, baseline.tenantUuid, { pluCode: r.plu_code, itemName: r.item_name_tr });
+                const bomSpecs = await resolvePosBomRecipeIngredientsTx(client, tenantCtx.tenantUuid, { pluCode: r.plu_code, itemName: r.item_name_tr });
                 for (const spec of bomSpecs) {
-                  await depleteFefoBySkuAtomicTx(client, baseline.tenantUuid, spec.skuId, new Decimal(spec.qtyPerPortion).times(Math.max(1, Number(r.rem_qty) || 1)).toFixed(4), {
+                  await depleteFefoBySkuAtomicTx(client, tenantCtx.tenantUuid, spec.skuId, new Decimal(spec.qtyPerPortion).times(Math.max(1, Number(r.rem_qty) || 1)).toFixed(4), {
                     movementType: 'POS_BOM_DEPLETION',
                     businessDate,
-                    sellerVknId: baseline.vknUuid,
+                    sellerVknId: pc.vknUuid,
                   });
                 }
               }
@@ -12232,7 +12207,7 @@ export function createPanopteshPortalServer(
             const e = err as Error & { statusCode?: number; code?: string };
             const safe = toClientSafeError(err, 'POS_SETTLE_CHECK_ERROR');
             if (safe.internal) console.error('[/api/pos/settle-check]', err);
-            res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.writeHead(resolveTenantContextErrorHttpStatus(err) ?? e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;
@@ -12250,12 +12225,14 @@ export function createPanopteshPortalServer(
               return;
             }
             await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
-              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
-              const hdrRes = await client.query<{ pos_check_id: string; table_id: string | null; check_status: string; guest_cover_count: number }>(
-                `SELECT pos_check_id::text, table_id::text, check_status, guest_cover_count
+              const tenantCtx = await resolveTenantWriteContextTx(client, embedTenantUuid, {
+                staffUserUuid: proxyCtx.reqActor.staffUserUuid,
+              });
+              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, checkId);
+              const hdrRes = await client.query<{ pos_check_id: string; profit_center_id: string; table_id: string | null; check_status: string; guest_cover_count: number }>(
+                `SELECT pos_check_id::text, profit_center_id::text, table_id::text, check_status, guest_cover_count
                    FROM public.pos_check_header WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid FOR UPDATE`,
-                [baseline.tenantUuid, posCheckUuid],
+                [tenantCtx.tenantUuid, posCheckUuid],
               );
               const hdr = hdrRes.rows[0];
               if (!hdr) {
@@ -12268,12 +12245,13 @@ export function createPanopteshPortalServer(
                 err.statusCode = 409;
                 throw err;
               }
-              const targetTableUuid = toDeterministicUuid(`pos_table:${baseline.tenantUuid}`, targetTableCode);
+              const pc = await resolveProfitCenterVknTx(client, tenantCtx.tenantUuid, hdr.profit_center_id);
+              const targetTableUuid = toDeterministicUuid(`pos_table:${tenantCtx.tenantUuid}`, targetTableCode);
               const occ = await client.query<{ pos_check_id: string }>(
                 `SELECT pos_check_id::text FROM public.pos_check_header
                   WHERE tenant_id = $1::uuid AND table_id = $2::uuid AND pos_check_id <> $3::uuid
                     AND closed_at IS NULL AND check_status NOT IN ('SETTLED_ROOM_CHARGE', 'SETTLED_OKC_FISCAL', 'MERGED_CLOSED') LIMIT 1`,
-                [baseline.tenantUuid, targetTableUuid, posCheckUuid],
+                [tenantCtx.tenantUuid, targetTableUuid, posCheckUuid],
               );
               if (occ.rows[0]) {
                 const err = new Error('TARGET_TABLE_OCCUPIED') as Error & { statusCode?: number };
@@ -12284,13 +12262,13 @@ export function createPanopteshPortalServer(
                 `INSERT INTO public.pos_dining_table (table_id, tenant_id, profit_center_id, table_number, max_seats, table_state)
                  VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, 'OCCUPIED')
                  ON CONFLICT (table_id) DO UPDATE SET table_state = 'OCCUPIED'`,
-                [targetTableUuid, baseline.tenantUuid, baseline.profitCenterUuid, targetTableCode.slice(0, 16), Math.max(2, hdr.guest_cover_count)],
+                [targetTableUuid, tenantCtx.tenantUuid, pc.profitCenterUuid, targetTableCode.slice(0, 16), Math.max(2, hdr.guest_cover_count)],
               );
               if (hdr.table_id && hdr.table_id !== targetTableUuid) {
-                await client.query(`UPDATE public.pos_dining_table SET table_state = 'VACANT' WHERE tenant_id = $1::uuid AND table_id = $2::uuid`, [baseline.tenantUuid, hdr.table_id]);
+                await client.query(`UPDATE public.pos_dining_table SET table_state = 'VACANT' WHERE tenant_id = $1::uuid AND table_id = $2::uuid`, [tenantCtx.tenantUuid, hdr.table_id]);
               }
-              await client.query(`UPDATE public.pos_check_header SET table_id = $3::uuid WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`, [baseline.tenantUuid, posCheckUuid, targetTableUuid]);
-              await recordAuditTrailEventTx(client, { tenantUuid: baseline.tenantUuid, vknUuid: baseline.vknUuid, actorUserUuid: baseline.staffUserUuid, departmentCode: 'FNB', screenCode: 'FNB-01', actionType: 'POS_TABLE_TRANSFER', aggregateType: 'POS_CHECK', aggregateUuid: posCheckUuid, payload: { checkId, targetTableCode }, reasonCode: 'TABLE_TRANSFER' });
+              await client.query(`UPDATE public.pos_check_header SET table_id = $3::uuid WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`, [tenantCtx.tenantUuid, posCheckUuid, targetTableUuid]);
+              await recordAuditTrailEventTx(client, { tenantUuid: tenantCtx.tenantUuid, vknUuid: pc.vknUuid, actorUserUuid: tenantCtx.actorStaffUserUuid, departmentCode: 'FNB', screenCode: 'FNB-01', actionType: 'POS_TABLE_TRANSFER', aggregateType: 'POS_CHECK', aggregateUuid: posCheckUuid, payload: { checkId, targetTableCode }, reasonCode: 'TABLE_TRANSFER' });
             });
             await refreshLivePgSnapshot(embedTenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -12299,7 +12277,7 @@ export function createPanopteshPortalServer(
             const e = err as Error & { statusCode?: number };
             const safe = toClientSafeError(err, 'POS_TRANSFER_TABLE_ERROR');
             if (safe.internal) console.error('[/api/pos/transfer-table]', err);
-            res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.writeHead(resolveTenantContextErrorHttpStatus(err) ?? e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;
@@ -12317,13 +12295,15 @@ export function createPanopteshPortalServer(
               return;
             }
             const mergeOut = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
-              const sourceUuid = uuidRe.test(sourceCheckId) ? sourceCheckId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, sourceCheckId);
-              const targetUuid = uuidRe.test(targetCheckId) ? targetCheckId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, targetCheckId);
-              const hdrRes = await client.query<{ pos_check_id: string; check_status: string; table_id: string | null; guest_cover_count: number }>(
-                `SELECT pos_check_id::text, check_status, table_id::text, guest_cover_count
+              const tenantCtx = await resolveTenantWriteContextTx(client, embedTenantUuid, {
+                staffUserUuid: proxyCtx.reqActor.staffUserUuid,
+              });
+              const sourceUuid = uuidRe.test(sourceCheckId) ? sourceCheckId.toLowerCase() : toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, sourceCheckId);
+              const targetUuid = uuidRe.test(targetCheckId) ? targetCheckId.toLowerCase() : toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, targetCheckId);
+              const hdrRes = await client.query<{ pos_check_id: string; profit_center_id: string; check_status: string; table_id: string | null; guest_cover_count: number }>(
+                `SELECT pos_check_id::text, profit_center_id::text, check_status, table_id::text, guest_cover_count
                    FROM public.pos_check_header WHERE tenant_id = $1::uuid AND pos_check_id = ANY($2::uuid[]) ORDER BY pos_check_id ASC FOR UPDATE`,
-                [baseline.tenantUuid, [sourceUuid, targetUuid].sort()],
+                [tenantCtx.tenantUuid, [sourceUuid, targetUuid].sort()],
               );
               const srcHdr = hdrRes.rows.find((r) => r.pos_check_id === sourceUuid);
               const tgtHdr = hdrRes.rows.find((r) => r.pos_check_id === targetUuid);
@@ -12337,34 +12317,35 @@ export function createPanopteshPortalServer(
                 err.statusCode = 409;
                 throw err;
               }
+              const pc = await resolveProfitCenterVknTx(client, tenantCtx.tenantUuid, tgtHdr.profit_center_id);
               const srcLines = await client.query<{ check_line_id: string; plu_id: string; seat_no: number; course_no: number; quantity: string; unit_price_try: string; net_payable_try: string; modifiers_jsonb: unknown; allergy_notes: string | null; fire_status: string; line_code: string | null }>(
                 `SELECT check_line_id::text, plu_id::text, seat_no, course_no, quantity::text, unit_price_try::numeric(18,2)::text, net_payable_try::numeric(18,2)::text, modifiers_jsonb, allergy_notes, fire_status, line_code
                    FROM public.pos_check_line WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid AND quantity > 0 AND reverses_check_line_id IS NULL
                     AND NOT EXISTS (SELECT 1 FROM public.pos_check_line rev WHERE rev.tenant_id = public.pos_check_line.tenant_id AND rev.reverses_check_line_id = public.pos_check_line.check_line_id)`,
-                [baseline.tenantUuid, sourceUuid],
+                [tenantCtx.tenantUuid, sourceUuid],
               );
               let mergedLinesCount = 0;
               for (const ln of srcLines.rows) {
                 await client.query(
                   `INSERT INTO public.pos_check_line (check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no, quantity, unit_price_try, net_payable_try, modifiers_jsonb, reverses_check_line_id, void_classification, void_reason_code, void_authorizer_id, fire_status, line_code, void_waste_tracked)
                    VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::numeric(10,3), $9::numeric(18,2), $10::numeric(18,2), '[]'::jsonb, $11::uuid, 'TABLE_MERGE_OUT', 'TABLE_MERGE', $12::uuid, 'VOIDED', $13, FALSE)`,
-                  [crypto.randomUUID(), baseline.tenantUuid, baseline.vknUuid, sourceUuid, ln.plu_id, ln.seat_no, ln.course_no, new Decimal(ln.quantity).negated().toFixed(3), ln.unit_price_try, new Decimal(ln.net_payable_try).negated().toFixed(2), ln.check_line_id, baseline.staffUserUuid, `${ln.line_code || 'L'}:MOUT`.slice(0, 64)],
+                  [crypto.randomUUID(), tenantCtx.tenantUuid, pc.vknUuid, sourceUuid, ln.plu_id, ln.seat_no, ln.course_no, new Decimal(ln.quantity).negated().toFixed(3), ln.unit_price_try, new Decimal(ln.net_payable_try).negated().toFixed(2), ln.check_line_id, tenantCtx.actorStaffUserUuid, `${ln.line_code || 'L'}:MOUT`.slice(0, 64)],
                 );
                 await client.query(
                   `INSERT INTO public.pos_check_line (check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no, quantity, unit_price_try, net_payable_try, modifiers_jsonb, allergy_notes, fire_status, line_code)
                    VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::numeric(10,3), $9::numeric(18,2), $10::numeric(18,2), $11::jsonb, $12, $13, $14)`,
-                  [crypto.randomUUID(), baseline.tenantUuid, baseline.vknUuid, targetUuid, ln.plu_id, ln.seat_no, ln.course_no, ln.quantity, ln.unit_price_try, ln.net_payable_try, JSON.stringify(ln.modifiers_jsonb ?? []), ln.allergy_notes, ln.fire_status, `${ln.line_code || 'L'}-M`.slice(0, 64)],
+                  [crypto.randomUUID(), tenantCtx.tenantUuid, pc.vknUuid, targetUuid, ln.plu_id, ln.seat_no, ln.course_no, ln.quantity, ln.unit_price_try, ln.net_payable_try, JSON.stringify(ln.modifiers_jsonb ?? []), ln.allergy_notes, ln.fire_status, `${ln.line_code || 'L'}-M`.slice(0, 64)],
                 );
                 mergedLinesCount += 1;
               }
-              await client.query(`UPDATE public.pos_check_header SET check_status = 'MERGED_CLOSED', closed_at = now(), settlement_tender = 'MERGED_CLOSED' WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`, [baseline.tenantUuid, sourceUuid]);
-              await client.query(`UPDATE public.pos_check_header SET guest_cover_count = guest_cover_count + $3 WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`, [baseline.tenantUuid, targetUuid, srcHdr.guest_cover_count]);
+              await client.query(`UPDATE public.pos_check_header SET check_status = 'MERGED_CLOSED', closed_at = now(), settlement_tender = 'MERGED_CLOSED' WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`, [tenantCtx.tenantUuid, sourceUuid]);
+              await client.query(`UPDATE public.pos_check_header SET guest_cover_count = guest_cover_count + $3 WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`, [tenantCtx.tenantUuid, targetUuid, srcHdr.guest_cover_count]);
               if (srcHdr.table_id && srcHdr.table_id !== tgtHdr.table_id) {
-                await client.query(`UPDATE public.pos_dining_table SET table_state = 'VACANT' WHERE tenant_id = $1::uuid AND table_id = $2::uuid`, [baseline.tenantUuid, srcHdr.table_id]);
+                await client.query(`UPDATE public.pos_dining_table SET table_state = 'VACANT' WHERE tenant_id = $1::uuid AND table_id = $2::uuid`, [tenantCtx.tenantUuid, srcHdr.table_id]);
               }
               const totRes = await client.query<{ net_total: string }>(
                 `SELECT COALESCE(SUM(net_payable_try), 0)::numeric(18,2)::text AS net_total FROM public.pos_check_line WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`,
-                [baseline.tenantUuid, targetUuid],
+                [tenantCtx.tenantUuid, targetUuid],
               );
               return { sourceCheckId, targetCheckId, sourceStatus: 'MERGED_CLOSED', mergedLinesCount, targetTotalTry: Decimal.max(new Decimal(0), new Decimal(totRes.rows[0]?.net_total ?? '0.00')).toFixed(2) };
             });
@@ -12375,7 +12356,7 @@ export function createPanopteshPortalServer(
             const e = err as Error & { statusCode?: number };
             const safe = toClientSafeError(err, 'POS_MERGE_TABLES_ERROR');
             if (safe.internal) console.error('[/api/pos/merge-tables]', err);
-            res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.writeHead(resolveTenantContextErrorHttpStatus(err) ?? e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;
@@ -12394,23 +12375,27 @@ export function createPanopteshPortalServer(
               return;
             }
             const xferOut = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
-              const sourceUuid = uuidRe.test(sourceCheckId) ? sourceCheckId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, sourceCheckId);
-              const targetUuid = uuidRe.test(targetCheckId) ? targetCheckId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, targetCheckId);
-              const hdrRes = await client.query<{ pos_check_id: string; check_status: string }>(
-                `SELECT pos_check_id::text, check_status FROM public.pos_check_header WHERE tenant_id = $1::uuid AND pos_check_id = ANY($2::uuid[]) ORDER BY pos_check_id ASC FOR UPDATE`,
-                [baseline.tenantUuid, [sourceUuid, targetUuid].sort()],
+              const tenantCtx = await resolveTenantWriteContextTx(client, embedTenantUuid, {
+                staffUserUuid: proxyCtx.reqActor.staffUserUuid,
+              });
+              const sourceUuid = uuidRe.test(sourceCheckId) ? sourceCheckId.toLowerCase() : toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, sourceCheckId);
+              const targetUuid = uuidRe.test(targetCheckId) ? targetCheckId.toLowerCase() : toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, targetCheckId);
+              const hdrRes = await client.query<{ pos_check_id: string; profit_center_id: string; check_status: string }>(
+                `SELECT pos_check_id::text, profit_center_id::text, check_status FROM public.pos_check_header WHERE tenant_id = $1::uuid AND pos_check_id = ANY($2::uuid[]) ORDER BY pos_check_id ASC FOR UPDATE`,
+                [tenantCtx.tenantUuid, [sourceUuid, targetUuid].sort()],
               );
               if (hdrRes.rows.length < 2) {
                 const err = new Error('CHECK_NOT_FOUND') as Error & { statusCode?: number };
                 err.statusCode = 404;
                 throw err;
               }
-              const candLineUuid = uuidRe.test(lineId) ? lineId.toLowerCase() : toDeterministicUuid(`pos_line:${baseline.tenantUuid}`, `${sourceCheckId}:${lineId}`);
+              const srcHdr = hdrRes.rows.find((r) => r.pos_check_id === sourceUuid)!;
+              const pc = await resolveProfitCenterVknTx(client, tenantCtx.tenantUuid, srcHdr.profit_center_id);
+              const candLineUuid = uuidRe.test(lineId) ? lineId.toLowerCase() : toDeterministicUuid(`pos_line:${tenantCtx.tenantUuid}`, `${sourceCheckId}:${lineId}`);
               const lineRes = await client.query<{ check_line_id: string; plu_id: string; seat_no: number; course_no: number; quantity: string; unit_price_try: string; net_payable_try: string; modifiers_jsonb: unknown; allergy_notes: string | null; fire_status: string; line_code: string | null }>(
                 `SELECT check_line_id::text, plu_id::text, seat_no, course_no, quantity::text, unit_price_try::numeric(18,2)::text, net_payable_try::numeric(18,2)::text, modifiers_jsonb, allergy_notes, fire_status, line_code
                    FROM public.pos_check_line WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid AND (line_code = $3 OR check_line_id = $4::uuid) AND quantity > 0 AND reverses_check_line_id IS NULL LIMIT 1 FOR UPDATE`,
-                [baseline.tenantUuid, sourceUuid, lineId, candLineUuid],
+                [tenantCtx.tenantUuid, sourceUuid, lineId, candLineUuid],
               );
               const srcLine = lineRes.rows[0];
               if (!srcLine) {
@@ -12421,7 +12406,7 @@ export function createPanopteshPortalServer(
               const revAgg = await client.query<{ reversed_qty: string; reversed_payable: string }>(
                 `SELECT COALESCE(SUM(ABS(quantity)), 0)::numeric(10,3)::text AS reversed_qty, COALESCE(SUM(ABS(net_payable_try)), 0)::numeric(18,2)::text AS reversed_payable
                    FROM public.pos_check_line WHERE tenant_id = $1::uuid AND reverses_check_line_id = $2::uuid`,
-                [baseline.tenantUuid, srcLine.check_line_id],
+                [tenantCtx.tenantUuid, srcLine.check_line_id],
               );
               const remQty = new Decimal(srcLine.quantity).abs().minus(new Decimal(revAgg.rows[0]?.reversed_qty ?? '0'));
               const remPay = Decimal.max(new Decimal(0), new Decimal(srcLine.net_payable_try).abs().minus(new Decimal(revAgg.rows[0]?.reversed_payable ?? '0')));
@@ -12433,13 +12418,13 @@ export function createPanopteshPortalServer(
               await client.query(
                 `INSERT INTO public.pos_check_line (check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no, quantity, unit_price_try, net_payable_try, modifiers_jsonb, reverses_check_line_id, void_classification, void_reason_code, void_authorizer_id, fire_status, line_code, void_waste_tracked)
                  VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::numeric(10,3), $9::numeric(18,2), $10::numeric(18,2), '[]'::jsonb, $11::uuid, 'ITEM_TRANSFER_OUT', 'ITEM_TRANSFER', $12::uuid, 'VOIDED', $13, FALSE)`,
-                [crypto.randomUUID(), baseline.tenantUuid, baseline.vknUuid, sourceUuid, srcLine.plu_id, srcLine.seat_no, srcLine.course_no, remQty.negated().toFixed(3), srcLine.unit_price_try, remPay.negated().toFixed(2), srcLine.check_line_id, baseline.staffUserUuid, `${lineId}:XOUT`.slice(0, 64)],
+                [crypto.randomUUID(), tenantCtx.tenantUuid, pc.vknUuid, sourceUuid, srcLine.plu_id, srcLine.seat_no, srcLine.course_no, remQty.negated().toFixed(3), srcLine.unit_price_try, remPay.negated().toFixed(2), srcLine.check_line_id, tenantCtx.actorStaffUserUuid, `${lineId}:XOUT`.slice(0, 64)],
               );
               const movedLineId = `${(srcLine.line_code || lineId).slice(0, 44)}-X${Date.now().toString(36).slice(-4)}`;
               await client.query(
                 `INSERT INTO public.pos_check_line (check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no, quantity, unit_price_try, net_payable_try, modifiers_jsonb, allergy_notes, fire_status, line_code)
                  VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::numeric(10,3), $9::numeric(18,2), $10::numeric(18,2), $11::jsonb, $12, $13, $14)`,
-                [crypto.randomUUID(), baseline.tenantUuid, baseline.vknUuid, targetUuid, srcLine.plu_id, srcLine.seat_no, srcLine.course_no, remQty.toFixed(3), srcLine.unit_price_try, remPay.toFixed(2), JSON.stringify(srcLine.modifiers_jsonb ?? []), srcLine.allergy_notes, srcLine.fire_status, movedLineId],
+                [crypto.randomUUID(), tenantCtx.tenantUuid, pc.vknUuid, targetUuid, srcLine.plu_id, srcLine.seat_no, srcLine.course_no, remQty.toFixed(3), srcLine.unit_price_try, remPay.toFixed(2), JSON.stringify(srcLine.modifiers_jsonb ?? []), srcLine.allergy_notes, srcLine.fire_status, movedLineId],
               );
               return { sourceCheckId, targetCheckId, originalLineId: lineId, movedLineId, quantity: remQty.toNumber(), transferredAmountTry: remPay.toFixed(2) };
             });
@@ -12450,7 +12435,7 @@ export function createPanopteshPortalServer(
             const e = err as Error & { statusCode?: number };
             const safe = toClientSafeError(err, 'POS_TRANSFER_ITEM_ERROR');
             if (safe.internal) console.error('[/api/pos/transfer-item]', err);
-            res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.writeHead(resolveTenantContextErrorHttpStatus(err) ?? e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;
@@ -12469,11 +12454,13 @@ export function createPanopteshPortalServer(
             }
             await loadStaffDirectoryFromPostgres(pgDriver, embedTenantUuid).catch(() => {});
             const rsOut = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, embedTenantId, new Date().toISOString().slice(0, 10));
-              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
+              const tenantCtx = await resolveTenantWriteContextTx(client, embedTenantUuid, {
+                staffUserUuid: proxyCtx.reqActor.staffUserUuid,
+              });
+              const posCheckUuid = uuidRe.test(checkId) ? checkId.toLowerCase() : toDeterministicUuid(`pos_check:${tenantCtx.tenantUuid}`, checkId);
               const hdrRes = await client.query<{ pos_check_id: string }>(
                 `SELECT pos_check_id::text FROM public.pos_check_header WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid FOR UPDATE`,
-                [baseline.tenantUuid, posCheckUuid],
+                [tenantCtx.tenantUuid, posCheckUuid],
               );
               if (!hdrRes.rows[0]) {
                 const err = new Error('CHECK_NOT_FOUND') as Error & { statusCode?: number };
@@ -12483,17 +12470,17 @@ export function createPanopteshPortalServer(
               const stRes = await client.query<{ user_id: string; full_name: string; username: string }>(
                 `SELECT user_id::text, full_name, username FROM public.iam_staff_user
                   WHERE tenant_id = $1::uuid AND is_active = TRUE AND (user_id::text = $2 OR UPPER(username) = UPPER($2) OR UPPER(full_name) = UPPER($2)) LIMIT 1`,
-                [baseline.tenantUuid, waiterCandidate],
+                [tenantCtx.tenantUuid, waiterCandidate],
               );
               let tgtUser = stRes.rows[0];
               if (!tgtUser) {
                 const mem = getStaffDirectoryMember(waiterCandidate);
                 if (mem && mem.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED') {
-                  const stUuid = uuidRe.test(mem.actorId) ? mem.actorId.toLowerCase() : toDeterministicUuid(`staff:${baseline.tenantUuid}`, mem.actorId);
+                  const stUuid = uuidRe.test(mem.actorId) ? mem.actorId.toLowerCase() : toDeterministicUuid(`staff:${tenantCtx.tenantUuid}`, mem.actorId);
                   await client.query(
                     `INSERT INTO public.iam_staff_user (user_id, tenant_id, username, full_name, role_code, department_no, is_active)
                      VALUES ($1::uuid, $2::uuid, $3, $4, $5, 9, TRUE) ON CONFLICT (user_id) DO UPDATE SET full_name = EXCLUDED.full_name`,
-                    [stUuid, baseline.tenantUuid, mem.actorId.slice(0, 64), mem.displayName, mem.roleCode.slice(0, 48)],
+                    [stUuid, tenantCtx.tenantUuid, mem.actorId.slice(0, 64), mem.displayName, mem.roleCode.slice(0, 48)],
                   );
                   tgtUser = { user_id: stUuid, full_name: mem.displayName, username: mem.actorId };
                 }
@@ -12503,7 +12490,7 @@ export function createPanopteshPortalServer(
                 err.statusCode = 404;
                 throw err;
               }
-              await client.query(`UPDATE public.pos_check_header SET waiter_user_id = $3::uuid WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`, [baseline.tenantUuid, posCheckUuid, tgtUser.user_id]);
+              await client.query(`UPDATE public.pos_check_header SET waiter_user_id = $3::uuid WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`, [tenantCtx.tenantUuid, posCheckUuid, tgtUser.user_id]);
               return { checkId, waiterUserId: tgtUser.user_id, serverName: tgtUser.full_name || tgtUser.username };
             });
             await refreshLivePgSnapshot(embedTenantId, true);
@@ -12513,7 +12500,7 @@ export function createPanopteshPortalServer(
             const e = err as Error & { statusCode?: number };
             const safe = toClientSafeError(err, 'POS_REASSIGN_SERVER_ERROR');
             if (safe.internal) console.error('[/api/pos/reassign-server]', err);
-            res.writeHead(e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.writeHead(resolveTenantContextErrorHttpStatus(err) ?? e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;

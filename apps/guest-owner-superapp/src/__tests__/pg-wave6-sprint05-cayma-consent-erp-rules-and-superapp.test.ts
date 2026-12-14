@@ -47,9 +47,9 @@ import {
   PostgresSubjectEncryptionKeyRepository,
   TimeshareConflictError,
   TimeshareHoaRepository,
-  ensureSisterAppBaselineTx,
   toDeterministicUuid,
 } from '@panoptesh/db';
+import { seedSisterAppBaselineFixtureTx } from '@panoptesh/db/testing';
 import {
   PostgresSubjectEncryptionKeyVault,
   getDefaultSubjectEncryptionKeyRepository,
@@ -226,7 +226,7 @@ describe('Wave-6 Sprint 05 — Cayma 14d, Explicit KVKK/Medical Consent, PII Enc
     vposPort = (vposServer.address() as AddressInfo).port;
 
     await driver.withTenantTransaction(tenantUuid, async (client) => {
-      const baseline = await ensureSisterAppBaselineTx(client, tenantSlug, businessDate);
+      const baseline = await seedSisterAppBaselineFixtureTx(client, tenantSlug, businessDate);
 
       await client.query(
         `UPDATE public.resort_tenant_campus

@@ -43,10 +43,12 @@ describe('Sprint 02 — Cross-App Live HTTP + PostgreSQL 17.11 Folio Integrity E
   const tsContractNo = `DVR-${suf.toUpperCase()}`;
   const hoaBudgetId = crypto.randomUUID();
 
+  const staffActorUuid = crypto.randomUUID();
   const testHmacSecret = `sprint02-hmac-secret-${suf}`;
   const staffCookie = mintSignedSessionToken(
     {
-      actorId: crypto.randomUUID(),
+      actorId: staffActorUuid,
+      staffUserUuid: staffActorUuid,
       tenantUuid,
       tenantId: tenantKey,
       roleCode: 'D01_GENERAL_MANAGER',
@@ -86,8 +88,14 @@ describe('Sprint 02 — Cross-App Live HTTP + PostgreSQL 17.11 Folio Integrity E
       await client.query(
         `INSERT INTO public.legal_entity_vkn
            (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
-         VALUES ($1::uuid, $2::uuid, $3, 'Sprint02 E2E AS', 'Bolu VD', 'OPERATOR_RESORT', 1, 1)`,
+         VALUES ($1::uuid, $2::uuid, $3, 'Sprint02 E2E AS', 'Bolu VD', 'HOTEL_OPERATOR', 1, 1)`,
         [vknId, tenantUuid, `66${String(Date.now()).slice(-8)}`],
+      );
+      await client.query(
+        `INSERT INTO public.iam_staff_user (user_id, tenant_id, username, full_name, role_code, department_no)
+         VALUES ($1::uuid, $2::uuid, $3, 'Sprint02 GM', 'GENERAL_MANAGER', 1)
+         ON CONFLICT (tenant_id, username) DO NOTHING`,
+        [staffActorUuid, tenantUuid, `s02_gm_${suf}`],
       );
       await client.query(
         `INSERT INTO public.profit_center_facility
@@ -255,6 +263,7 @@ describe('Sprint 02 — Cross-App Live HTTP + PostgreSQL 17.11 Folio Integrity E
       headers: { 'content-type': 'application/json', cookie: staffCookie },
       body: JSON.stringify({
         checkId: `CHK-101-${suf}`,
+        profitCenterId,
         tenderType: 'ROOM_CHARGE',
         roomNumber: '101',
         amountTry: '450.00',
@@ -277,6 +286,7 @@ describe('Sprint 02 — Cross-App Live HTTP + PostgreSQL 17.11 Folio Integrity E
       headers: { 'content-type': 'application/json', cookie: staffCookie },
       body: JSON.stringify({
         checkId: `CHK-102-${suf}`,
+        profitCenterId,
         tenderType: 'ROOM_CHARGE',
         roomNumber: '102',
         amountTry: '200.00',
@@ -292,6 +302,7 @@ describe('Sprint 02 — Cross-App Live HTTP + PostgreSQL 17.11 Folio Integrity E
       headers: { 'content-type': 'application/json', cookie: staffCookie },
       body: JSON.stringify({
         checkId: `CHK-103-${suf}`,
+        profitCenterId,
         tenderType: 'ROOM_CHARGE',
         roomNumber: '103',
         amountTry: '200.00',

@@ -41,7 +41,8 @@ import {
   type FefoSkuDepletionResult,
   type HkActorContext,
   type TicketStatus,
-  ensureSisterAppBaselineTx,
+  resolveTenantWriteContextTx,
+  resolveTenantContextErrorHttpStatus,
   loadStaffPwaCanonicalStateAsync,
   insertBalancedFolioDoubleEntryTx,
   resolveActiveFolioWindowByRoomOrReservation,
@@ -50,7 +51,7 @@ import {
   isPgConnectivityError,
   type DatabaseQueryClient,
   type PostgresPoolSqlDriver,
-  type SisterAppBaselineUuids,
+  type ResolvedTenantWriteContext,
 } from '@panoptesh/db';
 import {
   h,
@@ -267,13 +268,13 @@ async function queryLiveEarnedEffortCreditsTx(
 
 export async function persistHkTurnoverTx(
   client: DatabaseQueryClient,
-  baseline: SisterAppBaselineUuids,
+  tenantCtx: ResolvedTenantWriteContext,
   room: LiveRoomTurnover,
   queueOrder = 1,
 ): Promise<string> {
   const resolvedUnit = await resolveExistingPhysicalUnitTx(
     client,
-    baseline.tenantUuid,
+    tenantCtx.tenantUuid,
     {
       unitId: (room as LiveRoomTurnover & { unitId?: string }).unitId ?? null,
       roomLabel: room.roomNumber,
@@ -281,9 +282,9 @@ export async function persistHkTurnoverTx(
     room.hkCondition,
   );
   const resolvedUnitId = resolvedUnit.unitId;
-  const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
+  const businessDate = await resolveBusinessDateTx(client, tenantCtx.tenantUuid);
   // W3-4.1: Include businessDate in hkTaskUuid so consecutive days preserve full historical HK audit rows
-  const hkTaskUuid = toDeterministicUuid('hk-task', `${baseline.tenantUuid}:${resolvedUnit.unitNumber}:${businessDate}`);
+  const hkTaskUuid = toDeterministicUuid('hk-task', `${tenantCtx.tenantUuid}:${resolvedUnit.unitNumber}:${businessDate}`);
   const isSuite = room.isLockOffVilla === true || /suite|villa|thermal|lock-off|deluxe/i.test(room.roomNumber);
   const effortCredits = typeof room.effortCredits === 'number' ? room.effortCredits : isSuite ? 2.5 : 1.0;
   const persistedTaskStatus =
@@ -294,7 +295,7 @@ export async function persistHkTurnoverTx(
   const assignedAttendantUuid =
     room.assignedMaidId && UUID_PATTERN.test(room.assignedMaidId.trim())
       ? room.assignedMaidId.trim()
-      : baseline.staffUserUuid;
+      : tenantCtx.actorStaffUserUuid;
 
   await client.query(
     `INSERT INTO public.hk_room_cleaning_task (
@@ -317,8 +318,8 @@ export async function persistHkTurnoverTx(
        inspected_at = COALESCE(EXCLUDED.inspected_at, public.hk_room_cleaning_task.inspected_at)`,
     [
       hkTaskUuid,
-      baseline.tenantUuid,
-      baseline.vknUuid,
+      tenantCtx.tenantUuid,
+      tenantCtx.operatorVknUuid,
       resolvedUnitId,
       businessDate,
       assignedAttendantUuid,
@@ -455,7 +456,7 @@ export async function hydrateStaffRoomTurnoversFromPostgres(
 
 async function persistMinibarPostTx(
   client: DatabaseQueryClient,
-  baseline: SisterAppBaselineUuids,
+  tenantCtx: ResolvedTenantWriteContext,
   posting: LiveMinibarPosting,
   quantity = 1,
 ): Promise<{
@@ -464,14 +465,14 @@ async function persistMinibarPostTx(
   readonly grossAmountTry: string;
   readonly fefoDepletion: FefoSkuDepletionResult | null;
 }> {
-  const resolvedFolio = await resolveActiveFolioWindowByRoomOrReservation(client, baseline.tenantUuid, {
+  const resolvedFolio = await resolveActiveFolioWindowByRoomOrReservation(client, tenantCtx.tenantUuid, {
     unitNumber: posting.roomNumber,
     departmentCode: 'MINIBAR',
     trxCode: 'MINIBAR_AR',
-    sellerVknId: baseline.vknUuid,
+    sellerVknId: tenantCtx.operatorVknUuid,
   });
 
-  const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
+  const businessDate = await resolveBusinessDateTx(client, tenantCtx.tenantUuid);
   const safeQty = Math.max(1, Math.abs(quantity));
   const lookupKey = String(posting.itemCode ?? '').trim();
   if (!lookupKey) {
@@ -491,7 +492,7 @@ async function persistMinibarPostTx(
         AND (UPPER(plu_code) = UPPER($2) OR LOWER(item_name_tr) = LOWER($2))
       ORDER BY is_minibar_sku DESC
       LIMIT 1`,
-    [baseline.tenantUuid, lookupKey],
+    [tenantCtx.tenantUuid, lookupKey],
   );
 
   let unitPriceDec: Decimal | null = null;
@@ -515,7 +516,7 @@ async function persistMinibarPostTx(
         WHERE tenant_id = $1::uuid
           AND (UPPER(sku_code) = UPPER($2) OR LOWER(sku_name_tr) = LOWER($2))
         LIMIT 1`,
-      [baseline.tenantUuid, lookupKey],
+      [tenantCtx.tenantUuid, lookupKey],
     );
     const wmsRow = wmsSkuLookup.rows[0];
     if (wmsRow) {
@@ -538,7 +539,7 @@ async function persistMinibarPostTx(
   const cleanGrossDec = unitPriceDec.times(safeQty).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
   const kdvRatePct = await resolveStatutoryTaxRateTx(
     client,
-    baseline.tenantUuid,
+    tenantCtx.tenantUuid,
     taxTypeCode,
     businessDate,
     fallbackKdvPct,
@@ -547,7 +548,7 @@ async function persistMinibarPostTx(
   const netDec = Decimal.max(new Decimal(0), cleanGrossDec.div(kdvDivisor).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN));
   const kdvDec = Decimal.max(new Decimal(0), cleanGrossDec.minus(netDec).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN));
 
-  await insertBalancedFolioDoubleEntryTx(client, baseline, {
+  await insertBalancedFolioDoubleEntryTx(client, tenantCtx, {
     folioWindowId: resolvedFolio.folioWindowId,
     sellerVknId: resolvedFolio.sellerVknId,
     stayId: resolvedFolio.stayId,
@@ -585,14 +586,14 @@ async function persistMinibarPostTx(
           OR sku_id::text = $3
         )
       LIMIT 1`,
-    [baseline.tenantUuid, canonicalSkuCode, lookupKey],
+    [tenantCtx.tenantUuid, canonicalSkuCode, lookupKey],
   );
   const matchedSkuId = skuLookupRes.rows[0]?.sku_id ?? null;
   let fefoDepletion: FefoSkuDepletionResult | null = null;
   if (matchedSkuId) {
     fefoDepletion = await depleteFefoBySkuAtomicTx(
       client,
-      baseline.tenantUuid,
+      tenantCtx.tenantUuid,
       matchedSkuId,
       safeQty.toFixed(4),
       {
@@ -614,13 +615,13 @@ async function persistMinibarPostTx(
 
 async function persistCmmsWorkOrderTx(
   client: DatabaseQueryClient,
-  baseline: SisterAppBaselineUuids,
+  tenantCtx: ResolvedTenantWriteContext,
   wo: LiveCmmsWorkOrder,
   options?: { readonly allowNullUnit?: boolean; readonly workOrderType?: string },
 ): Promise<void> {
   let resolvedUnit: { unitId: string; unitNumber: string; hkConditionStatus: string } | null = null;
   try {
-    resolvedUnit = await resolveExistingPhysicalUnitTx(client, baseline.tenantUuid, {
+    resolvedUnit = await resolveExistingPhysicalUnitTx(client, tenantCtx.tenantUuid, {
       unitId: wo.unitId,
       roomLabel: wo.roomNumber || wo.unitId,
     });
@@ -632,7 +633,7 @@ async function persistCmmsWorkOrderTx(
     }
   }
 
-  const woUuid = toDeterministicUuid(`cmms_wo:${baseline.tenantUuid}`, wo.workOrderId);
+  const woUuid = toDeterministicUuid(`cmms_wo:${tenantCtx.tenantUuid}`, wo.workOrderId);
   const woTypeUpper = String(options?.workOrderType ?? '').trim().toUpperCase();
   const isOoo = wo.severity === 'OOO_BLOCKING' || woTypeUpper === 'OOO';
   const isOos = woTypeUpper === 'OOS' || String(wo.severity).toUpperCase() === 'OOS';
@@ -653,13 +654,13 @@ async function persistCmmsWorkOrderTx(
        hold_classification = EXCLUDED.hold_classification`,
     [
       woUuid,
-      baseline.tenantUuid,
-      baseline.vknUuid,
+      tenantCtx.tenantUuid,
+      tenantCtx.operatorVknUuid,
       resolvedUnit?.unitId ?? null,
       wo.workOrderId.slice(0, 32),
       priority,
       holdClass,
-      baseline.staffUserUuid,
+      tenantCtx.actorStaffUserUuid,
       statusStr,
       wo.description || null,
       resolvedUnit?.hkConditionStatus ?? null,
@@ -673,7 +674,7 @@ async function persistCmmsWorkOrderTx(
           SET hk_condition_status = 'OUT_OF_ORDER'
         WHERE tenant_id = $1::uuid
           AND unit_id = $2::uuid`,
-      [baseline.tenantUuid, resolvedUnit.unitId],
+      [tenantCtx.tenantUuid, resolvedUnit.unitId],
     );
   } else if (resolvedUnit && isOos) {
     await client.query(
@@ -682,14 +683,14 @@ async function persistCmmsWorkOrderTx(
         WHERE tenant_id = $1::uuid
           AND unit_id = $2::uuid
           AND hk_condition_status <> 'OUT_OF_ORDER'`,
-      [baseline.tenantUuid, resolvedUnit.unitId],
+      [tenantCtx.tenantUuid, resolvedUnit.unitId],
     );
   }
 }
 
 async function persistPoolTelemetryTx(
   client: DatabaseQueryClient,
-  baseline: SisterAppBaselineUuids,
+  tenantCtx: ResolvedTenantWriteContext,
   reading: LivePoolReading,
   legionellaChecked: boolean,
   legionellaWorkOrder?: LiveCmmsWorkOrder,
@@ -707,8 +708,8 @@ async function persistPoolTelemetryTx(
      ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6::numeric(5,2), $7::numeric(4,2), $8::numeric(5,2), $9::numeric(5,2), $10::integer, $11::uuid)`,
     [
       randomUUID(),
-      baseline.tenantUuid,
-      baseline.vknUuid,
+      tenantCtx.tenantUuid,
+      tenantCtx.operatorVknUuid,
       reading.poolId.slice(0, 24),
       legionellaChecked ? 'HOT_WATER_LOOP' : 'THERMAL_POOL',
       tempNum.toFixed(2),
@@ -716,21 +717,52 @@ async function persistPoolTelemetryTx(
       clNum.toFixed(2),
       combinedClNum.toFixed(2),
       orpMv,
-      baseline.staffUserUuid,
+      tenantCtx.actorStaffUserUuid,
     ],
   );
 
   if (legionellaWorkOrder) {
-    await persistCmmsWorkOrderTx(client, baseline, legionellaWorkOrder, { allowNullUnit: true });
+    await persistCmmsWorkOrderTx(client, tenantCtx, legionellaWorkOrder, { allowNullUnit: true });
   }
 }
 
 async function persistValetDispatchTx(
   client: DatabaseQueryClient,
-  baseline: SisterAppBaselineUuids,
+  tenantCtx: ResolvedTenantWriteContext,
   ticket: LiveValetTicket,
+  reservationRef?: { readonly reservationId?: string | undefined; readonly roomNumber?: string | undefined },
 ): Promise<void> {
-  const valetUuid = toDeterministicUuid(`valet:${baseline.tenantUuid}`, ticket.ticketId);
+  const valetUuid = toDeterministicUuid(`valet:${tenantCtx.tenantUuid}`, ticket.ticketId);
+  let resolvedReservationId: string | null = null;
+  const rawResRef = reservationRef?.reservationId?.trim();
+  if (rawResRef) {
+    const resCheck = await client.query<{ reservation_id: string }>(
+      `SELECT reservation_id::text
+         FROM public.reservation_master
+        WHERE tenant_id = $1::uuid
+          AND (reservation_id::text = $2 OR pnr_code = $2)
+        LIMIT 1`,
+      [tenantCtx.tenantUuid, rawResRef],
+    );
+    resolvedReservationId = resCheck.rows[0]?.reservation_id ?? null;
+  } else if (reservationRef?.roomNumber?.trim()) {
+    const roomResCheck = await client.query<{ reservation_id: string }>(
+      `SELECT rm.reservation_id::text
+         FROM public.reservation_master rm
+         JOIN public.physical_unit pu
+           ON pu.unit_id = rm.assigned_unit_id AND pu.tenant_id = rm.tenant_id
+        WHERE rm.tenant_id = $1::uuid
+          AND pu.unit_number = $2
+          AND rm.reservation_status IN ('CHECKED_IN', 'CONFIRMED')
+        ORDER BY rm.arrival_date DESC
+        LIMIT 1`,
+      [tenantCtx.tenantUuid, reservationRef.roomNumber.trim()],
+    );
+    resolvedReservationId = roomResCheck.rows[0]?.reservation_id ?? null;
+  }
+  if (!resolvedReservationId) {
+    throw new Error('RESERVATION_NOT_FOUND: a valid reservationId or occupied roomNumber is required for valet custody.');
+  }
   await client.query(
     `INSERT INTO public.valet_vehicle_custody (
        valet_ticket_id, tenant_id, reservation_id, license_plate,
@@ -741,8 +773,8 @@ async function persistValetDispatchTx(
        valet_status = EXCLUDED.valet_status`,
     [
       valetUuid,
-      baseline.tenantUuid,
-      baseline.resUuid,
+      tenantCtx.tenantUuid,
+      resolvedReservationId,
       ticket.plateNumber.slice(0, 20) || '',
       ticket.status.slice(0, 24),
     ],
@@ -1174,7 +1206,7 @@ function renderStaffDocumentHtml(
   <header class="top-nav">
     <div class="brand">
       <span class="neon-brand-dot"></span>
-      <span class="editorial-serif" style="font-size:18px;">Narven Staff</span>
+      <span class="editorial-serif" style="font-size:18px;">Panoptes Staff</span>
       <span style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:500;color:var(--status-ready-text);background:var(--status-ready-bg);padding:2px 9px;border-radius:999px;margin-left:4px;">
         <span class="neon-sync-dot"></span>
         <span>Synced</span>
@@ -2270,7 +2302,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
 
         const queuedBridgeEvents: Array<{ eventType: string; payload: Record<string, unknown> }> = [];
         const queuedPgOps: Array<
-          (client: DatabaseQueryClient, baseline: SisterAppBaselineUuids) => Promise<void>
+          (client: DatabaseQueryClient, tenantCtx: ResolvedTenantWriteContext) => Promise<void>
         > = [];
         const preSyncSnapshot = structuredClone({
           roomTurnovers: store.roomTurnovers,
@@ -2498,7 +2530,12 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             } else {
               store.valetTickets.push(ticket);
             }
-            queuedPgOps.push((client, baseline) => persistValetDispatchTx(client, baseline, ticket));
+            queuedPgOps.push((client, tenantCtx) =>
+              persistValetDispatchTx(client, tenantCtx, ticket, {
+                reservationId: typeof p['reservationId'] === 'string' ? p['reservationId'] : undefined,
+                roomNumber: typeof p['roomNumber'] === 'string' ? p['roomNumber'] : undefined,
+              }),
+            );
             queuedBridgeEvents.push({
               eventType: 'STAFF_VALET_DISPATCHED',
               payload: { ...ticket },
@@ -2528,13 +2565,15 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           try {
             const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
             await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
+              const tenantCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
+                staffUserUuid: authenticatedActor?.staffUserUuid,
+              });
               for (const op of queuedPgOps) {
-                await op(client, baseline);
+                await op(client, tenantCtx);
               }
               store.completedEffortCredits = await queryLiveEarnedEffortCreditsTx(
                 client,
-                baseline.tenantUuid,
+                tenantCtx.tenantUuid,
               );
             });
           } catch (pgErr: unknown) {
@@ -2862,12 +2901,14 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           try {
             await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
-              await persistHkTurnoverTx(client, baseline, room, queueOrder);
-              const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
+              const tenantCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
+                staffUserUuid: authenticatedActor?.staffUserUuid,
+              });
+              await persistHkTurnoverTx(client, tenantCtx, room, queueOrder);
+              const businessDate = await resolveBusinessDateTx(client, tenantCtx.tenantUuid);
               const earnedFromSql = await queryLiveEarnedEffortCreditsTx(
                 client,
-                baseline.tenantUuid,
+                tenantCtx.tenantUuid,
                 businessDate,
               );
               applyHkMemoryState(earnedFromSql);
@@ -3127,8 +3168,10 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           try {
             await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
-              const posted = await persistMinibarPostTx(client, baseline, posting, quantity);
+              const tenantCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
+                staffUserUuid: authenticatedActor?.staffUserUuid,
+              });
+              const posted = await persistMinibarPostTx(client, tenantCtx, posting, quantity);
               resolvedMinibarFolioWindowId = posted.folioWindowId;
               resolvedMinibarReservationId = posted.reservationId;
               resolvedFefoDepletion = posted.fefoDepletion;
@@ -3206,10 +3249,12 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           try {
             const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
             await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
+              const tenantCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
+                staffUserUuid: authenticatedActor?.staffUserUuid,
+              });
               await persistPoolTelemetryTx(
                 client,
-                baseline,
+                tenantCtx,
                 evalRes.reading,
                 evalRes.legionellaChecked,
                 evalRes.legionellaWorkOrder,
@@ -3305,8 +3350,13 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         if (pgDriver) {
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
-            await persistValetDispatchTx(client, baseline, ticket);
+            const tenantCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
+              staffUserUuid: authenticatedActor?.staffUserUuid,
+            });
+            await persistValetDispatchTx(client, tenantCtx, ticket, {
+              reservationId: typeof body['reservationId'] === 'string' ? body['reservationId'] : undefined,
+              roomNumber: roomNumber || undefined,
+            });
             if (existingIdx >= 0) {
               store.valetTickets[existingIdx] = ticket;
             } else {
@@ -3400,7 +3450,9 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           try {
             const resolvedUnit = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-              await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
+              await resolveTenantWriteContextTx(client, tenantUuid, {
+                staffUserUuid: authenticatedActor?.staffUserUuid,
+              });
               return resolveExistingPhysicalUnitTx(client, tenantUuid, {
                 unitId: body['unitId'] ? String(body['unitId']) : null,
                 roomLabel: roomNumber,
@@ -4079,6 +4131,13 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
       res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ error: 'Not Found', pathname }));
     } catch (err: unknown) {
+      const ctxStatus = resolveTenantContextErrorHttpStatus(err);
+      if (ctxStatus !== null) {
+        const safe = toClientSafeError(err, 'TENANT_CONTEXT_ERROR');
+        res.writeHead(ctxStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
+        return;
+      }
       const message = err instanceof Error ? err.message : String(err);
       if (isPgConnectivityError(err)) {
         res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });

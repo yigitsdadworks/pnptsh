@@ -23,8 +23,8 @@ import { StaffIamAuthenticator } from '@panoptesh/kernel';
 import {
   PostgresPoolSqlDriver,
   toDeterministicUuid,
-  ensureSisterAppBaselineTx,
 } from '@panoptesh/db';
+import { seedSisterAppBaselineFixtureTx } from '@panoptesh/db/testing';
 import { createPosKdsTerminalServer } from '../pos-kds-server.js';
 import { resetLivePosKdsStore } from '../screens/PosAndKdsScreens.js';
 
@@ -33,19 +33,25 @@ const DATABASE_URL =
 
 const SESSION_HMAC_SECRET = 'wave3-sprint03-session-hmac-secret-32bytes';
 
+let fixtureProfitCenterUuid = '';
+
 async function postJson(
   baseUrl: string,
   path: string,
   body: Record<string, unknown>,
   token: string,
 ): Promise<{ status: number; json: Record<string, unknown> }> {
+  const payload =
+    fixtureProfitCenterUuid && !('profitCenterId' in body) && !('outletCode' in body)
+      ? { profitCenterId: fixtureProfitCenterUuid, ...body }
+      : body;
   const res = await fetch(`${baseUrl}${path}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify(payload),
   });
   const json = (await res.json()) as Record<string, unknown>;
   return { status: res.status, json };
@@ -70,8 +76,11 @@ describe('Wave-3 Sprint 03 — :4101 POS Floor Plan, NFC Room Charge, Sub-Check 
     const today = new Date().toISOString().slice(0, 10);
     const tomorrow = new Date(Date.now() + 86400 * 1000).toISOString().slice(0, 10);
 
+    let fixtureStaffUserUuid = '';
     await driver.withTenantTransaction(tenantUuid, async (client) => {
-      const baseline = await ensureSisterAppBaselineTx(client, tenantId, today);
+      const baseline = await seedSisterAppBaselineFixtureTx(client, tenantId, today);
+      fixtureStaffUserUuid = baseline.staffUserUuid;
+      fixtureProfitCenterUuid = baseline.profitCenterUuid;
 
       // 1. Seed 3 vacant dining tables in public.pos_dining_table
       for (const [tableNo, seats] of [
@@ -205,6 +214,7 @@ describe('Wave-3 Sprint 03 — :4101 POS Floor Plan, NFC Room Charge, Sub-Check 
     authToken = StaffIamAuthenticator.mintSignedSessionToken(
       {
         actorId,
+        staffUserUuid: fixtureStaffUserUuid,
         displayName: 'Wave3 Sprint 03 Captain',
         roleCode: 'GENERAL_MANAGER',
         tenantUuid: toDeterministicUuid('tenant', tenantId),

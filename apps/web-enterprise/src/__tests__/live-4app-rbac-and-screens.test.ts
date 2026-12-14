@@ -105,7 +105,16 @@ describe('Live 4-App Cluster: 192/192 ERP Screens, RBAC & Cross-App Ticket APIs'
       }
     }
 
-    // 2. Seed temporary test staff accounts in PostgreSQL public.iam_staff_user (scrypt PINs)
+    // 2. Ensure default-tenant campus row exists and seed temporary test staff accounts in PostgreSQL public.iam_staff_user (scrypt PINs)
+    await driver.withTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO public.resort_tenant_campus (tenant_id, campus_code, campus_name, current_business_date)
+         VALUES ($1::uuid, 'DEFAULT_TEST', 'Default Test Campus', CURRENT_DATE)
+         ON CONFLICT (tenant_id) DO NOTHING`,
+        [defaultTenantUuid],
+      );
+    });
+
     const adminUser = await iamRepo.upsertStaffUser('default-tenant', {
       username: adminUsername,
       fullName: 'Sprint 8 SuperAdmin Verifier',

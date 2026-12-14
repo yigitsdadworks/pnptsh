@@ -1176,7 +1176,11 @@ export function queryLiveScreenStateSnapshot(
           actor: actualActor,
         };
         const queryRes = queryHandler({ tenantId: actualTenantId, screenCode: resolvedScreenCode }, ctx);
-        if (queryRes && typeof queryRes === 'object') {
+        if (queryRes && typeof (queryRes as Promise<unknown>).then === 'function') {
+          void (queryRes as Promise<unknown>).catch(() => {
+            // Async query handlers cannot resolve synchronously inside SSR snapshot hydration
+          });
+        } else if (queryRes && typeof queryRes === 'object') {
           liveRouterData = { ...(queryRes as Record<string, unknown>) };
         }
       } catch {

@@ -14,7 +14,8 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { StaffIamAuthenticator } from '@panoptesh/kernel';
-import { PostgresPoolSqlDriver, toDeterministicUuid, ensureSisterAppBaselineTx } from '@panoptesh/db';
+import { PostgresPoolSqlDriver, toDeterministicUuid } from '@panoptesh/db';
+import { seedSisterAppBaselineFixtureTx } from '@panoptesh/db/testing';
 import { createPanopteshPortalServer, type PanopteshPortalServer } from '../portal-server.js';
 
 const DATABASE_URL =
@@ -53,6 +54,8 @@ describe('Wave-6 Sprint 03 — Standalone :4100 Portal Embedded POS & KDS Parity
   let portalBaseUrl = '';
   let captainToken = '';
   let cashierToken = '';
+  let fixtureStaffUserUuid = '';
+  let fixtureProfitCenterUuid = '';
 
   beforeAll(async () => {
     driver = new PostgresPoolSqlDriver({ connectionString: DATABASE_URL });
@@ -60,7 +63,9 @@ describe('Wave-6 Sprint 03 — Standalone :4100 Portal Embedded POS & KDS Parity
     const tomorrow = new Date(Date.now() + 86400_000).toISOString().slice(0, 10);
 
     await driver.withTenantTransaction(tenantUuid, async (client) => {
-      const baseline = await ensureSisterAppBaselineTx(client, tenantId, today);
+      const baseline = await seedSisterAppBaselineFixtureTx(client, tenantId, today);
+      fixtureStaffUserUuid = baseline.staffUserUuid;
+      fixtureProfitCenterUuid = baseline.profitCenterUuid;
       const unitId = randomUUID();
       await client.query(
         `INSERT INTO public.physical_unit (
@@ -131,6 +136,7 @@ describe('Wave-6 Sprint 03 — Standalone :4100 Portal Embedded POS & KDS Parity
     captainToken = StaffIamAuthenticator.mintSignedSessionToken(
       {
         actorId: captainActorId,
+        staffUserUuid: fixtureStaffUserUuid,
         displayName: 'Portal Captain',
         roleCode: 'GENERAL_MANAGER',
         tenantUuid,
@@ -147,6 +153,7 @@ describe('Wave-6 Sprint 03 — Standalone :4100 Portal Embedded POS & KDS Parity
     cashierToken = StaffIamAuthenticator.mintSignedSessionToken(
       {
         actorId: cashierActorId,
+        staffUserUuid: fixtureStaffUserUuid,
         displayName: 'Portal Cashier',
         roleCode: 'FNB_CASHIER',
         tenantUuid,
@@ -185,6 +192,7 @@ describe('Wave-6 Sprint 03 — Standalone :4100 Portal Embedded POS & KDS Parity
       '/api/pos/open-check',
       {
         tenantId,
+        profitCenterId: fixtureProfitCenterUuid,
         checkId: chkId,
         tableCode: 'PT-01',
         items: [
@@ -290,13 +298,13 @@ describe('Wave-6 Sprint 03 — Standalone :4100 Portal Embedded POS & KDS Parity
     await portalPost(
       portalBaseUrl,
       '/api/pos/open-check',
-      { tenantId, checkId: mSrc, tableCode: 'PT-10', items: [{ lineId: 'LM1', code: 'PLU-P-FOOD', name: 'Truffle Pasta', quantity: 1, unitPriceTry: '600.00', kdvPercent: 10 }] },
+      { tenantId, profitCenterId: fixtureProfitCenterUuid, checkId: mSrc, tableCode: 'PT-10', items: [{ lineId: 'LM1', code: 'PLU-P-FOOD', name: 'Truffle Pasta', quantity: 1, unitPriceTry: '600.00', kdvPercent: 10 }] },
       captainToken,
     );
     await portalPost(
       portalBaseUrl,
       '/api/pos/open-check',
-      { tenantId, checkId: mTgt, tableCode: 'PT-11', items: [{ lineId: 'LM2', code: 'PLU-P-BAR', name: 'Single Malt', quantity: 1, unitPriceTry: '400.00', kdvPercent: 20 }] },
+      { tenantId, profitCenterId: fixtureProfitCenterUuid, checkId: mTgt, tableCode: 'PT-11', items: [{ lineId: 'LM2', code: 'PLU-P-BAR', name: 'Single Malt', quantity: 1, unitPriceTry: '400.00', kdvPercent: 20 }] },
       captainToken,
     );
     const mergeRes = await portalPost(

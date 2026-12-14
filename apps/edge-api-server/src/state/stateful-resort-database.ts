@@ -516,8 +516,6 @@ export class StatefulResortOperationalDatabase {
     this.securityGateLogs = [];
     this.hrEmployees = new Map();
     this.makerCheckerProposals = new Map();
-
-    this.seedDefaultState();
   }
 
   // Helper for unique entity identifiers avoiding monetary/quantity tokens
@@ -530,13 +528,6 @@ export class StatefulResortOperationalDatabase {
   private bumpOperationalRevision(): number {
     this.revisionCounter += 1;
     return this.revisionCounter;
-  }
-
-  /**
-   * Seeds realistic, coherent operational records across all 20 resort departments.
-   */
-  private seedDefaultState(): void {
-    // Intentionally empty: all operational state is hydrated exclusively from live PostgreSQL.
   }
 
   // ===========================================================================

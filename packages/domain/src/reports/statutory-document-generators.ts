@@ -2682,7 +2682,7 @@ export function generateEnterpriseStatutoryPdfDocument(
 
   const pdfLines: string[] = [
     `Document Type: ${input.documentType} | Tenant: ${tenantId} | Entity ID: ${entityId}`,
-    `Window: W${windowNumber} | Seller VKN: ${sellerVkn} (Şifa Termal A.Ş. / Narven Termal Turizm A.Ş.)`,
+    `Window: W${windowNumber} | Seller VKN: ${sellerVkn}`,
     `Guest / Counterparty: ${guestName}`,
     `Turkish Glyph Table: ISO-8859-9 / WinAnsiEncoding /Differences (Ğ ğ İ ı Ş ş Ç ç Ö ö Ü ü ₺)`,
     '--------------------------------------------------------------------------------',

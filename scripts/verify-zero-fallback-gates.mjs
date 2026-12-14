@@ -717,7 +717,14 @@ if (!skipDb) {
   } catch {
     dbModule = await import('../packages/db/dist/index.js');
   }
-  const { PostgresPoolSqlDriver, ensureSisterAppBaselineTx } = dbModule;
+  let dbTestingModule;
+  try {
+    dbTestingModule = await import('@panoptesh/db/testing');
+  } catch {
+    dbTestingModule = await import('../packages/db/dist/testing/index.js');
+  }
+  const { PostgresPoolSqlDriver } = dbModule;
+  const { seedSisterAppBaselineFixtureTx } = dbTestingModule;
   const driver = new PostgresPoolSqlDriver({ connectionString: dbUrl, max: 3 });
 
   class BehavioralRollbackSentinel extends Error {
@@ -751,8 +758,8 @@ if (!skipDb) {
         const suffix = crypto.randomUUID().slice(0, 8);
         const tenantSlugA = `zfg_a_${suffix}`;
         const tenantSlugB = `zfg_b_${suffix}`;
-        const baseA = await ensureSisterAppBaselineTx(tx, tenantSlugA, '2026-12-13');
-        const baseB = await ensureSisterAppBaselineTx(tx, tenantSlugB, '2026-12-13');
+        const baseA = await seedSisterAppBaselineFixtureTx(tx, tenantSlugA, '2026-12-13');
+        const baseB = await seedSisterAppBaselineFixtureTx(tx, tenantSlugB, '2026-12-13');
 
         // BC.1: Live DB Triggers Active & Append-Only Enforcement
         const trgRes = await tx.query(

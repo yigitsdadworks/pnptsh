@@ -56,7 +56,7 @@ describe('Wave-4 Sprint 04 — Live PG 17.11 HK OCCUPIED->OCCUPIED_STAYOVER, Bar
       await client.query(
         `INSERT INTO public.legal_entity_vkn
            (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
-         VALUES ($1::uuid, $2::uuid, $3, 'Wave4 Sprint04 Resort AS', 'Bolu VD', 'OPERATOR_RESORT', 1, 1)`,
+         VALUES ($1::uuid, $2::uuid, $3, 'Wave4 Sprint04 Resort AS', 'Bolu VD', 'HOTEL_OPERATOR', 1, 1)`,
         [vknId, tenantId, `85${String(Date.now()).slice(-8)}`],
       );
       await client.query(
@@ -160,6 +160,7 @@ describe('Wave-4 Sprint 04 — Live PG 17.11 HK OCCUPIED->OCCUPIED_STAYOVER, Bar
     staffAuthToken = StaffIamAuthenticator.mintSignedSessionToken(
       {
         actorId: supervisorUserId,
+        staffUserUuid: supervisorUserId,
         displayName: 'Derya Supervisor',
         roleCode: 'GENERAL_MANAGER',
         tenantUuid: toDeterministicUuid('tenant', tenantKey),

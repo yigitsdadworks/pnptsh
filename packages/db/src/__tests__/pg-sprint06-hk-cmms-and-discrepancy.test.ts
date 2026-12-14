@@ -8,12 +8,12 @@ import {
   HkInterlockError,
   PostgresPoolSqlDriver,
   depleteFefoBySkuAtomicTx,
-  ensureSisterAppBaselineTx,
   insertBalancedFolioDoubleEntryTx,
   resolveActiveFolioWindowByRoomOrReservation,
   toDeterministicUuid,
   type HkActorContext,
 } from '../index.js';
+import { seedSisterAppBaselineFixtureTx } from '../testing/index.js';
 
 const DB_URL =
   process.env['DATABASE_URL'] ||
@@ -253,7 +253,7 @@ describe('Sprint 06 — Live PostgreSQL 17.11 HK Supervisor Gate, Minibar FEFO, 
 
   it('2. Posts Minibar explicitly to Room 102 folio (not Room 101) AND depletes ONLY MB-COLA via FEFO (WHERE sku_id = $2)', async () => {
     await driver.withTenantTransaction(tenantId, async (client) => {
-      const baseline = await ensureSisterAppBaselineTx(client, tenantKey, businessDate);
+      const baseline = await seedSisterAppBaselineFixtureTx(client, tenantKey, businessDate);
 
       // Resolve Room 102's active folio window (even though Room 101 exists first)
       const resolvedFolio = await resolveActiveFolioWindowByRoomOrReservation(client, tenantId, {

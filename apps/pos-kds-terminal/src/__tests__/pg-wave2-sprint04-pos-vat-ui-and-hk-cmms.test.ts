@@ -24,8 +24,8 @@ import { StaffIamAuthenticator } from '@panoptesh/kernel';
 import {
   PostgresPoolSqlDriver,
   toDeterministicUuid,
-  ensureSisterAppBaselineTx,
 } from '@panoptesh/db';
+import { seedSisterAppBaselineFixtureTx } from '@panoptesh/db/testing';
 import { createPosKdsTerminalServer } from '../pos-kds-server.js';
 import { resetLivePosKdsStore } from '../screens/PosAndKdsScreens.js';
 import { createStaffMobilePwaServer } from '../../../staff-mobile-pwa/src/staff-pwa-server.js';
@@ -36,19 +36,25 @@ const DATABASE_URL =
 
 const SESSION_HMAC_SECRET = 'wave2-sprint04-session-hmac-secret-32bytes';
 
+let fixtureProfitCenterUuid = '';
+
 async function postJson(
   baseUrl: string,
   path: string,
   body: Record<string, unknown>,
   token: string,
 ): Promise<{ status: number; json: Record<string, unknown> }> {
+  const payload =
+    fixtureProfitCenterUuid && !('profitCenterId' in body) && !('outletCode' in body)
+      ? { profitCenterId: fixtureProfitCenterUuid, ...body }
+      : body;
   const res = await fetch(`${baseUrl}${path}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify(payload),
   });
   const json = (await res.json()) as Record<string, unknown>;
   return { status: res.status, json };
@@ -72,8 +78,11 @@ describe('Wave-2 Sprint 04 — :4101 POS Sub-Check VAT & UI + :4102 Phantom Unit
     resetLiveStaffMobileStore(tenantId);
     driver = new PostgresPoolSqlDriver({ connectionString: DATABASE_URL });
 
+    let fixtureStaffUserUuid = '';
     await driver.withTenantTransaction(tenantUuid, async (client) => {
-      await ensureSisterAppBaselineTx(client, tenantId, new Date().toISOString().slice(0, 10));
+      const baseline = await seedSisterAppBaselineFixtureTx(client, tenantId, new Date().toISOString().slice(0, 10));
+      fixtureStaffUserUuid = baseline.staffUserUuid;
+      fixtureProfitCenterUuid = baseline.profitCenterUuid;
     });
 
     StaffIamAuthenticator.registerStaffDirectoryMember({
@@ -94,6 +103,7 @@ describe('Wave-2 Sprint 04 — :4101 POS Sub-Check VAT & UI + :4102 Phantom Unit
     authToken = StaffIamAuthenticator.mintSignedSessionToken(
       {
         actorId: supervisorActorId,
+        staffUserUuid: fixtureStaffUserUuid,
         displayName: 'Wave2 Sprint 04 Captain',
         roleCode: 'GENERAL_MANAGER',
         tenantUuid,
@@ -145,7 +155,7 @@ describe('Wave-2 Sprint 04 — :4101 POS Sub-Check VAT & UI + :4102 Phantom Unit
     const unitId = randomUUID();
 
     await driver.withTenantTransaction(tenantUuid, async (client) => {
-      const baseline = await ensureSisterAppBaselineTx(client, tenantId, new Date().toISOString().slice(0, 10));
+      const baseline = await seedSisterAppBaselineFixtureTx(client, tenantId, new Date().toISOString().slice(0, 10));
       const unitInfo = await client.query<{ block_id: string; category_id: string }>(
         `SELECT block_id::text, category_id::text FROM public.physical_unit WHERE tenant_id = $1::uuid LIMIT 1`,
         [tenantUuid],
@@ -438,7 +448,7 @@ describe('Wave-2 Sprint 04 — :4101 POS Sub-Check VAT & UI + :4102 Phantom Unit
     const realRoomNo = '408';
 
     await driver.withTenantTransaction(tenantUuid, async (client) => {
-      const baseline = await ensureSisterAppBaselineTx(client, tenantId, new Date().toISOString().slice(0, 10));
+      const baseline = await seedSisterAppBaselineFixtureTx(client, tenantId, new Date().toISOString().slice(0, 10));
       const unitInfo = await client.query<{ block_id: string; category_id: string }>(
         `SELECT block_id::text, category_id::text FROM public.physical_unit WHERE tenant_id = $1::uuid LIMIT 1`,
         [tenantUuid],

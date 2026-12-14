@@ -124,7 +124,7 @@ describe('Wave-2 Sprint 03 — SuperApp EFT Fraud Closure, Multi-Window Checkout
       await client.query(
         `INSERT INTO public.legal_entity_vkn
            (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
-         VALUES ($1::uuid, $2::uuid, $3, 'Wave2 Sprint03 Thermal AS', 'Bolu VD', 'OPERATOR_RESORT', 1, 1)`,
+         VALUES ($1::uuid, $2::uuid, $3, 'Wave2 Sprint03 Thermal AS', 'Bolu VD', 'HOTEL_OPERATOR', 1, 1)`,
         [vknId, tenantUuid, `73${String(Date.now()).slice(-8)}`],
       );
       await client.query(

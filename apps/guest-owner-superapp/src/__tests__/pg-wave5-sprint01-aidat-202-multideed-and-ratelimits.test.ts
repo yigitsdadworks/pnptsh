@@ -20,9 +20,9 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   PostgresPoolSqlDriver,
-  ensureSisterAppBaselineTx,
   toDeterministicUuid,
 } from '@panoptesh/db';
+import { seedSisterAppBaselineFixtureTx } from '@panoptesh/db/testing';
 import { getHospitalityInteractiveClientScript } from '@panoptesh/ui';
 import {
   createGuestOwnerSuperAppServer,
@@ -112,7 +112,7 @@ describe('Wave-5 Sprint 01 — EFT Aidat 202 UX, Multi-Deed Owner Portal, PG Rat
 
   beforeAll(async () => {
     await driver.withTenantTransaction(tenantUuid, async (client) => {
-      const baseline = await ensureSisterAppBaselineTx(client, tenantSlug, businessDate);
+      const baseline = await seedSisterAppBaselineFixtureTx(client, tenantSlug, businessDate);
 
       for (const [uid, num] of [
         [ownerAUnit1Id, `V1${suf.slice(0, 2)}`],

@@ -5,8 +5,8 @@ import type { AddressInfo } from 'node:net';
 import {
   PostgresPoolSqlDriver,
   toDeterministicUuid,
-  ensureSisterAppBaselineTx,
 } from '@panoptesh/db';
+import { seedSisterAppBaselineFixtureTx } from '@panoptesh/db/testing';
 import {
   createGuestOwnerSuperAppServer,
   mintGuestOrOwnerSubjectToken,
@@ -101,9 +101,13 @@ describe('Wave-3 Sprint 05: SuperApp Thermal Spa/Owner Parity, :4100 Embedded Un
 
     driver = new PostgresPoolSqlDriver({ connectionString: DATABASE_URL, max: 6 });
 
+    let fixtureStaffUserUuid = '';
+    let fixtureProfitCenterUuid = '';
     await driver.withTenantTransaction(tenantUuid, async (client) => {
-      const baseline = await ensureSisterAppBaselineTx(client, tenantSlug, businessDate);
+      const baseline = await seedSisterAppBaselineFixtureTx(client, tenantSlug, businessDate);
       vknId = baseline.vknUuid;
+      fixtureStaffUserUuid = baseline.staffUserUuid;
+      fixtureProfitCenterUuid = baseline.profitCenterUuid;
 
       await client.query(
         `UPDATE public.resort_tenant_campus
@@ -300,12 +304,14 @@ describe('Wave-3 Sprint 05: SuperApp Thermal Spa/Owner Parity, :4100 Embedded Un
     const signedStaffTok = mintSignedTestStaffSession(
       {
         roleCode: 'GENERAL_MANAGER',
+        staffUserUuid: fixtureStaffUserUuid,
         tenantId: tenantSlug,
         tenantUuid: toDeterministicUuid('tenant', tenantSlug),
       },
       SESSION_SECRET,
     ).replace(/^panoptesh_session=/, '');
     staffCookie = `panoptesh_session=${signedStaffTok}; panoptesh_staff_session=${signedStaffTok}`;
+    (globalThis as Record<string, unknown>)['__w3s5PcUuid'] = fixtureProfitCenterUuid;
   });
 
   afterAll(async () => {
@@ -557,14 +563,27 @@ describe('Wave-3 Sprint 05: SuperApp Thermal Spa/Owner Parity, :4100 Embedded Un
     expect(capRes.status).toBe(409);
     expect(capRes.json?.['error']).toBe('KMK_ART_31_PROXY_CAP_EXCEEDED');
 
-    // 5. Embedded /api/pos/fire-course & /api/kds/bump-ticket -> persist directly to PG pos_check_line & pos_kds_ticket_state
+    // 5. Embedded /api/pos/open-check -> /api/pos/fire-course & /api/kds/bump-ticket -> persist directly to PG pos_check_line & pos_kds_ticket_state
     const tktCode = `TKT-W3S5-${Date.now().toString(36).toUpperCase()}`;
+    const chkCode = `CHK-W3S5-${Date.now()}`;
+    const openPosRes = await httpRequest(portalUrl, '/api/pos/open-check', {
+      method: 'POST',
+      headers: portalHeaders,
+      body: {
+        tenantId: tenantSlug,
+        profitCenterId: String((globalThis as Record<string, unknown>)['__w3s5PcUuid'] ?? ''),
+        checkId: chkCode,
+        tableCode: 'T-W3S5',
+        items: [{ lineId: 'L1', code: 'PLU-FNB-001', name: 'Course 1 Dish', quantity: 1, unitPriceTry: '250.00', kdvPercent: 10, courseNumber: 1, kdsStationCode: 'HOT_LINE' }],
+      },
+    });
+    expect(openPosRes.status, `openPosRes: ${openPosRes.text}`).toBe(200);
     const fireRes = await httpRequest(portalUrl, '/api/pos/fire-course', {
       method: 'POST',
       headers: portalHeaders,
       body: {
         tenantId: tenantSlug,
-        checkId: `CHK-W3S5-${Date.now()}`,
+        checkId: chkCode,
         courseNumber: 1,
         station: 'HOT_LINE',
         ticketId: tktCode,

@@ -24,8 +24,8 @@ import { StaffIamAuthenticator } from '@panoptesh/kernel';
 import {
   PostgresPoolSqlDriver,
   toDeterministicUuid,
-  ensureSisterAppBaselineTx,
 } from '@panoptesh/db';
+import { seedSisterAppBaselineFixtureTx } from '@panoptesh/db/testing';
 import { createPosKdsTerminalServer } from '../pos-kds-server.js';
 import { resetLivePosKdsStore } from '../screens/PosAndKdsScreens.js';
 
@@ -34,19 +34,25 @@ const DATABASE_URL =
 
 const SESSION_HMAC_SECRET = 'wave4-sprint03-session-hmac-secret-32bytes';
 
+let fixtureProfitCenterUuid = '';
+
 async function postJson(
   baseUrl: string,
   reqPath: string,
   body: Record<string, unknown>,
   token: string,
 ): Promise<{ status: number; json: Record<string, unknown> }> {
+  const payload =
+    fixtureProfitCenterUuid && !('profitCenterId' in body) && !('outletCode' in body)
+      ? { profitCenterId: fixtureProfitCenterUuid, ...body }
+      : body;
   const res = await fetch(`${baseUrl}${reqPath}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify(payload),
   });
   const json = (await res.json()) as Record<string, unknown>;
   return { status: res.status, json };
@@ -69,8 +75,11 @@ describe('Wave-4 Sprint 03 — POS KDS Station Preservation, Vacant Table Multi-
 
     const today = new Date().toISOString().slice(0, 10);
 
+    let fixtureStaffUserUuid = '';
     await driver.withTenantTransaction(tenantUuid, async (client) => {
-      const baseline = await ensureSisterAppBaselineTx(client, tenantId, today);
+      const baseline = await seedSisterAppBaselineFixtureTx(client, tenantId, today);
+      fixtureStaffUserUuid = baseline.staffUserUuid;
+      fixtureProfitCenterUuid = baseline.profitCenterUuid;
 
       // Seed dining tables
       for (const [tableNo, seats] of [
@@ -161,6 +170,7 @@ describe('Wave-4 Sprint 03 — POS KDS Station Preservation, Vacant Table Multi-
     authToken = StaffIamAuthenticator.mintSignedSessionToken(
       {
         actorId,
+        staffUserUuid: fixtureStaffUserUuid,
         displayName: 'Wave4 Sprint03 Captain',
         roleCode: 'GENERAL_MANAGER',
         tenantUuid,
@@ -180,7 +190,6 @@ describe('Wave-4 Sprint 03 — POS KDS Station Preservation, Vacant Table Multi-
       pgDriver: driver,
       enablePostgresWriteThrough: true,
       sessionHmacSecret: SESSION_HMAC_SECRET,
-      requireAuthForWrites: true,
     });
     await new Promise<void>((resolve) => posServer.listen(0, '127.0.0.1', () => resolve()));
     const addr = posServer.address() as AddressInfo;

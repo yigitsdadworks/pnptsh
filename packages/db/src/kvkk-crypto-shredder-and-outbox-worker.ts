@@ -919,29 +919,32 @@ export class TransactionalOutboxWorker {
     if (!this.driver) return;
     const tenantUuid = toOutboxUuid('tenant', env.tenantId);
     const outboxUuid = toOutboxUuid(`outbox:${tenantUuid}`, env.outboxId);
-    const vknTax = (this.defaultSellerVknId ?? '9990001111').replace(/[^0-9A-Za-z]/g, '').slice(0, 11) || '9990001111';
-    const sellerVknUuid = this.defaultSellerVknId
-      ? toOutboxUuid(`vkn:${tenantUuid}`, vknTax)
+    const requestedVknTax = this.defaultSellerVknId
+      ? this.defaultSellerVknId.replace(/[^0-9A-Za-z]/g, '').slice(0, 11)
       : null;
-    const campusCode = `CMP-${tenantUuid.replace(/-/g, '').slice(0, 16).toUpperCase()}`;
 
     await this.driver.withTenantTransaction(tenantUuid, async (client) => {
-      await client.query(
-        `INSERT INTO public.resort_tenant_campus (
-           tenant_id, campus_code, campus_name, current_business_date, default_currency
-         ) VALUES ($1::uuid, $2, $3, CURRENT_DATE, 'TRY')
-         ON CONFLICT DO NOTHING`,
-        [tenantUuid, campusCode, `Panoptes Campus (${env.tenantId})`],
-      );
-
-      if (sellerVknUuid) {
-        await client.query(
-          `INSERT INTO public.legal_entity_vkn (
-             vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr
-           ) VALUES ($1::uuid, $2::uuid, $3, 'Narven Otelcilik A.S.', 'Bolu Vergi Dairesi', 'HOTEL_OPERATOR', 1, 1)
-           ON CONFLICT DO NOTHING`,
-          [sellerVknUuid, tenantUuid, vknTax],
+      let sellerVknUuid: string | null = null;
+      if (requestedVknTax) {
+        const vknRes = await client.query<{ vkn_id: string }>(
+          `SELECT vkn_id::text FROM public.legal_entity_vkn
+            WHERE tenant_id = $1::uuid AND vkn_tax_number = $2
+            LIMIT 1`,
+          [tenantUuid, requestedVknTax],
         );
+        sellerVknUuid = vknRes.rows[0]?.vkn_id ?? null;
+      }
+      if (!sellerVknUuid) {
+        const opRes = await client.query<{ vkn_id: string }>(
+          `SELECT vkn_id::text FROM public.legal_entity_vkn
+            WHERE tenant_id = $1::uuid AND entity_role = 'HOTEL_OPERATOR'
+            LIMIT 1`,
+          [tenantUuid],
+        );
+        sellerVknUuid = opRes.rows[0]?.vkn_id ?? null;
+      }
+      if (!sellerVknUuid) {
+        throw new Error('TENANT_NOT_PROVISIONED: legal_entity_vkn HOTEL_OPERATOR missing for outbox enqueue');
       }
 
       await client.query(

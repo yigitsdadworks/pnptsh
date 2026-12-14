@@ -4,11 +4,11 @@ import {
   CoreFolioAndNightAuditRepository,
   FolioResolutionError,
   PostgresPoolSqlDriver,
-  ensureSisterAppBaselineTx,
   insertBalancedFolioDoubleEntryTx,
   resolveActiveFolioWindowByRoomOrReservation,
   toDeterministicUuid,
 } from '../index.js';
+import { seedSisterAppBaselineFixtureTx } from '../testing/index.js';
 
 const DB_URL =
   process.env['DATABASE_URL'] ||
@@ -218,7 +218,7 @@ describe('Sprint 02 — Live PostgreSQL 17.11 Canonical Folio Resolution & DB Gu
   it('enforces DB trigger trg_folio_ledger_open_window_guard & blocks FOL-DEFAULT-W1 in insertBalancedFolioDoubleEntryTx', async () => {
     // 1. Runtime guard rejects baseline.folioWindowUuid (FOL-DEFAULT-W1)
     await driver.withTenantTransaction(tenantId, async (tx) => {
-      const baseline = await ensureSisterAppBaselineTx(tx, tenantKey, businessDate);
+      const baseline = await seedSisterAppBaselineFixtureTx(tx, tenantKey, businessDate);
       await expect(
         insertBalancedFolioDoubleEntryTx(tx, baseline, {
           folioWindowId: baseline.folioWindowUuid,
@@ -248,7 +248,7 @@ describe('Sprint 02 — Live PostgreSQL 17.11 Canonical Folio Resolution & DB Gu
     // 2. DB trigger rejects direct SQL insert onto CLOSED folio window
     await expect(
       driver.withTenantTransaction(tenantId, async (tx) => {
-        const baseline = await ensureSisterAppBaselineTx(tx, tenantKey, businessDate);
+        const baseline = await seedSisterAppBaselineFixtureTx(tx, tenantKey, businessDate);
         await insertBalancedFolioDoubleEntryTx(tx, baseline, {
           folioWindowId: closedWinId,
           sellerVknId: vknId,
@@ -287,7 +287,7 @@ describe('Sprint 02 — Live PostgreSQL 17.11 Canonical Folio Resolution & DB Gu
     });
     await expect(
       driver.withTenantTransaction(tenantId, async (tx) => {
-        const baseline = await ensureSisterAppBaselineTx(tx, tenantKey, businessDate);
+        const baseline = await seedSisterAppBaselineFixtureTx(tx, tenantKey, businessDate);
         await insertBalancedFolioDoubleEntryTx(tx, baseline, {
           folioWindowId: res103WinId,
           sellerVknId: vknId,

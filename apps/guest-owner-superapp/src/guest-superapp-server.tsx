@@ -61,7 +61,8 @@ import {
   TimeshareConflictError,
   type AidatPaymentMethod,
   toDeterministicUuid,
-  ensureSisterAppBaselineTx,
+  resolveOperatorVknTx,
+  resolveTenantContextErrorHttpStatus,
   loadSuperAppCanonicalStateAsync,
   resolveActiveFolioWindowByRoomOrReservation,
   FolioResolutionError,
@@ -1603,7 +1604,7 @@ export function renderGuestSuperAppDocumentHtml(options: {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Narven Thermal Resort · Guest &amp; Co-Owner Concierge</title>
+  <title>Panoptes · Guest &amp; Co-Owner Concierge</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="theme-color" content="#F7F5F0" />
   <script>(function(){try{var t=localStorage.getItem('panoptes_theme');if(t==='travertine'||t==='dusk'){document.documentElement.setAttribute('data-theme',t);}}catch(e){}})();</script>
@@ -3087,14 +3088,14 @@ export function createGuestOwnerSuperAppServer(
 
             const tenantUuid = toDeterministicUuid('tenant', tenantId);
             await pgDriver.withTenantTransaction(tenantUuid, async (tx) => {
-              const baseline = await ensureSisterAppBaselineTx(tx, tenantId);
+              const tenantCtx = await resolveOperatorVknTx(tx, tenantUuid);
               await tx.query(
                 `INSERT INTO public.integration_transactional_outbox (
                    tenant_id, seller_vkn_id, target_system, idempotency_key, payload_jsonb, delivery_status
                  ) VALUES ($1::uuid, $2::uuid, 'SMS_PASSWORD_RESET', $3, $4::jsonb, 'PENDING')`,
                 [
-                  baseline.tenantUuid,
-                  baseline.vknUuid,
+                  tenantCtx.tenantUuid,
+                  tenantCtx.operatorVknUuid,
                   resetIdempotencyKey,
                   JSON.stringify({
                     channel: 'SMS',
@@ -5365,15 +5366,15 @@ export function createGuestOwnerSuperAppServer(
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           try {
             const targetContract = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
+              const tenantCtx = await resolveOperatorVknTx(client, tenantUuid);
               const ownerContracts = await resolveAuthenticatedOwnerContractsTx(
                 client,
-                baseline.tenantUuid,
+                tenantCtx.tenantUuid,
                 tenantId,
                 deed.ownerId || String(body.ownerId || ''),
                 contractId || undefined,
               );
-              return { tenantUuid: baseline.tenantUuid, contract: ownerContracts[0]! };
+              return { tenantUuid: tenantCtx.tenantUuid, contract: ownerContracts[0]! };
             });
 
             const tsHoaRepo = new TimeshareHoaRepository(pgDriver);
@@ -5543,15 +5544,15 @@ export function createGuestOwnerSuperAppServer(
         const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
         try {
           const resolved = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
+            const tenantCtx = await resolveOperatorVknTx(client, tenantUuid);
             const ownerContracts = await resolveAuthenticatedOwnerContractsTx(
               client,
-              baseline.tenantUuid,
+              tenantCtx.tenantUuid,
               tenantId,
               ownerId,
               contractId,
             );
-            return { tenantUuid: baseline.tenantUuid, contract: ownerContracts[0]! };
+            return { tenantUuid: tenantCtx.tenantUuid, contract: ownerContracts[0]! };
           });
 
           let verifiedPaymentRef: string | undefined = isCashMethod ? (ibanRef || paymentTokenRef || 'CASH_DESK') : undefined;
@@ -6043,18 +6044,18 @@ export function createGuestOwnerSuperAppServer(
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           try {
             const resolvedContract = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
-              const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
+              const tenantCtx = await resolveOperatorVknTx(client, tenantUuid);
+              const businessDate = await resolveBusinessDateTx(client, tenantCtx.tenantUuid);
               const requestedMahsupContractId = body.contractId ?? body.tsContractId ?? body.deedId;
               const ownerContracts = await resolveAuthenticatedOwnerContractsTx(
                 client,
-                baseline.tenantUuid,
+                tenantCtx.tenantUuid,
                 tenantId,
                 ownerId,
                 requestedMahsupContractId ? String(requestedMahsupContractId).trim() : undefined,
               );
               return {
-                tenantUuid: baseline.tenantUuid,
+                tenantUuid: tenantCtx.tenantUuid,
                 businessDate,
                 targetContract: ownerContracts[0]!,
               };
@@ -6302,11 +6303,11 @@ export function createGuestOwnerSuperAppServer(
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           try {
             const pgVoteResult = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-              const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
-              const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
+              const tenantCtx = await resolveOperatorVknTx(client, tenantUuid);
+              const businessDate = await resolveBusinessDateTx(client, tenantCtx.tenantUuid);
               const ownerContracts = await resolveAuthenticatedOwnerContractsTx(
                 client,
-                baseline.tenantUuid,
+                tenantCtx.tenantUuid,
                 tenantId,
                 voterOwnerId,
                 body.contractId ? String(body.contractId) : undefined,
@@ -6329,7 +6330,7 @@ export function createGuestOwnerSuperAppServer(
                   `SELECT COUNT(DISTINCT buyer_profile_id)::int AS cnt
                    FROM public.timeshare_deed_contract
                    WHERE tenant_id = $1::uuid`,
-                  [baseline.tenantUuid],
+                  [tenantCtx.tenantUuid],
                 );
                 const dbCount = Number(ownerCountRes.rows[0]?.cnt ?? 0);
                 totalOwners = dbCount > 0 ? dbCount : 1;
@@ -6343,7 +6344,7 @@ export function createGuestOwnerSuperAppServer(
                     `SELECT profile_id::text FROM public.golden_profile
                       WHERE tenant_id = $1::uuid AND profile_id = $2::uuid
                       LIMIT 1`,
-                    [baseline.tenantUuid, proxyRepresentativeId],
+                    [tenantCtx.tenantUuid, proxyRepresentativeId],
                   );
                   if (foundProxy.rows[0]?.profile_id) {
                     resolvedProxyHolderProfileId = foundProxy.rows[0].profile_id;
@@ -6351,7 +6352,7 @@ export function createGuestOwnerSuperAppServer(
                 }
                 if (!resolvedProxyHolderProfileId) {
                   const detProxyUuid = toDeterministicUuid(
-                    `proxy_holder:${baseline.tenantUuid}`,
+                    `proxy_holder:${tenantCtx.tenantUuid}`,
                     proxyRepresentativeId,
                   );
                   await client.query(
@@ -6359,7 +6360,7 @@ export function createGuestOwnerSuperAppServer(
                        profile_id, tenant_id, first_name, last_name, citizenship_country
                      ) VALUES ($1::uuid, $2::uuid, 'Proxy', $3, 'TR')
                      ON CONFLICT (profile_id) DO NOTHING`,
-                    [detProxyUuid, baseline.tenantUuid, proxyRepresentativeId.slice(0, 64)],
+                    [detProxyUuid, tenantCtx.tenantUuid, proxyRepresentativeId.slice(0, 64)],
                   );
                   resolvedProxyHolderProfileId = detProxyUuid;
                 }
@@ -6374,7 +6375,7 @@ export function createGuestOwnerSuperAppServer(
                       AND assembly_session_id = $2
                       AND proxy_holder_profile_id = $3::uuid
                       AND owner_profile_id <> $4::uuid`,
-                  [baseline.tenantUuid, assemblySessionId, resolvedProxyHolderProfileId, resolvedOwnerProfileId],
+                  [tenantCtx.tenantUuid, assemblySessionId, resolvedProxyHolderProfileId, resolvedOwnerProfileId],
                 );
                 const pgHeldWithCurrent = Number(pgCountRes.rows[0]?.held_cnt ?? 0) + 1;
                 const explicitHeld =
@@ -6400,12 +6401,12 @@ export function createGuestOwnerSuperAppServer(
               }
 
               const assemblyVoteUuid = toDeterministicUuid(
-                `hoa_proxy:${baseline.tenantUuid}`,
+                `hoa_proxy:${tenantCtx.tenantUuid}`,
                 `${assemblySessionId}:${resolvedOwnerProfileId}`,
               );
               const resolutionNo =
                 (Math.abs(createHash('sha256').update(resolutionId).digest().readInt16BE(0)) % 30000) + 1;
-              const ballotUuid = toDeterministicUuid(`hoa_ballot:${baseline.tenantUuid}`, ballotId);
+              const ballotUuid = toDeterministicUuid(`hoa_ballot:${tenantCtx.tenantUuid}`, ballotId);
               const rawShareStr = dbArsaShare.toDecimal().toFixed(4);
 
               await client.query(
@@ -6422,7 +6423,7 @@ export function createGuestOwnerSuperAppServer(
                    ibra_conflict_excluded = EXCLUDED.ibra_conflict_excluded`,
                 [
                   assemblyVoteUuid,
-                  baseline.tenantUuid,
+                  tenantCtx.tenantUuid,
                   businessDate,
                   assemblySessionId,
                   resolvedOwnerProfileId,
@@ -6443,7 +6444,7 @@ export function createGuestOwnerSuperAppServer(
                    counted_votes = EXCLUDED.counted_votes`,
                 [
                   ballotUuid,
-                  baseline.tenantUuid,
+                  tenantCtx.tenantUuid,
                   assemblyVoteUuid,
                   resolutionNo,
                   resolutionId,
@@ -6660,9 +6661,9 @@ export function createGuestOwnerSuperAppServer(
 
         try {
           const resolvedContext = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const baseline = await ensureSisterAppBaselineTx(client, tenantId, getCurrentBusinessDate());
-            const businessDate = await resolveBusinessDateTx(client, baseline.tenantUuid);
-            const resolvedFolio = await resolveActiveFolioWindowByRoomOrReservation(client, baseline.tenantUuid, {
+            const tenantCtx = await resolveOperatorVknTx(client, tenantUuid);
+            const businessDate = await resolveBusinessDateTx(client, tenantCtx.tenantUuid);
+            const resolvedFolio = await resolveActiveFolioWindowByRoomOrReservation(client, tenantCtx.tenantUuid, {
               reservationId: scopedReservationId,
               unitNumber:
                 !scopedReservationId && roomNumber && roomNumber.toUpperCase() !== 'UNASSIGNED'
@@ -6671,7 +6672,7 @@ export function createGuestOwnerSuperAppServer(
               departmentCode: 'SPA',
               trxCode: 'THERMAL_BATH_WINDOW2',
               defaultWindowNumber: 2,
-              sellerVknId: baseline.vknUuid,
+              sellerVknId: tenantCtx.operatorVknUuid,
             });
 
             const resDates = await client.query<{
@@ -6684,7 +6685,7 @@ export function createGuestOwnerSuperAppServer(
                 WHERE tenant_id = $1::uuid
                   AND reservation_id = $2::uuid
                 LIMIT 1`,
-              [baseline.tenantUuid, resolvedFolio.reservationId],
+              [tenantCtx.tenantUuid, resolvedFolio.reservationId],
             );
             const stayRow = resDates.rows[0];
             if (!stayRow) {
@@ -6791,8 +6792,8 @@ export function createGuestOwnerSuperAppServer(
                     ORDER BY (UPPER(service_code) = UPPER($2)) DESC
                     LIMIT 1`,
               SUPERAPP_UUID_RE.test(requestedServiceRef)
-                ? [baseline.tenantUuid, requestedServiceRef]
-                : [baseline.tenantUuid, requestedServiceRef, suiteName || requestedServiceRef],
+                ? [tenantCtx.tenantUuid, requestedServiceRef]
+                : [tenantCtx.tenantUuid, requestedServiceRef, suiteName || requestedServiceRef],
             );
             const serviceRow = serviceRes.rows[0] ?? null;
             if (!explicitDuration && !parsedSlot && serviceRow?.duration_minutes) {
@@ -6805,7 +6806,7 @@ export function createGuestOwnerSuperAppServer(
               const cabRes = await client.query<{ cabin_id: string }>(
                 `SELECT cabin_id::text FROM public.spa_cabin_resource
                   WHERE tenant_id = $1::uuid AND cabin_id = $2::uuid LIMIT 1`,
-                [baseline.tenantUuid, bathSuiteId],
+                [tenantCtx.tenantUuid, bathSuiteId],
               );
               resolvedCabinId = cabRes.rows[0]?.cabin_id ?? '';
             }
@@ -6815,12 +6816,12 @@ export function createGuestOwnerSuperAppServer(
                 `SELECT cabin_id::text FROM public.spa_cabin_resource
                   WHERE tenant_id = $1::uuid AND UPPER(cabin_code) = UPPER($2)
                   LIMIT 1`,
-                [baseline.tenantUuid, cabinCode],
+                [tenantCtx.tenantUuid, cabinCode],
               );
               if (existingCab.rows[0]?.cabin_id) {
                 resolvedCabinId = existingCab.rows[0].cabin_id;
               } else {
-                const detCabinUuid = toDeterministicUuid(`cabin:${baseline.tenantUuid}`, cabinCode);
+                const detCabinUuid = toDeterministicUuid(`cabin:${tenantCtx.tenantUuid}`, cabinCode);
                 const insCab = await client.query<{ cabin_id: string }>(
                   `INSERT INTO public.spa_cabin_resource (
                      cabin_id, tenant_id, seller_vkn_id, cabin_code, is_private_family_bath
@@ -6828,7 +6829,7 @@ export function createGuestOwnerSuperAppServer(
                    ON CONFLICT (tenant_id, cabin_code) DO UPDATE SET
                      is_private_family_bath = true
                    RETURNING cabin_id::text`,
-                  [detCabinUuid, baseline.tenantUuid, resolvedFolio.sellerVknId, cabinCode],
+                  [detCabinUuid, tenantCtx.tenantUuid, resolvedFolio.sellerVknId, cabinCode],
                 );
                 resolvedCabinId = insCab.rows[0]?.cabin_id ?? detCabinUuid;
               }
@@ -6841,7 +6842,7 @@ export function createGuestOwnerSuperAppServer(
             const normalizedSlotWindow = slotWindow || `${startHH}:${startMM} - ${endHH}:${endMM}`;
 
             return {
-              tenantUuid: baseline.tenantUuid,
+              tenantUuid: tenantCtx.tenantUuid,
               bookingDate: targetDate,
               appointmentStartIso,
               durationMinutes,
@@ -9523,6 +9524,21 @@ export function createGuestOwnerSuperAppServer(
             error: err.code,
             message: safe.message,
             issues: err.issues,
+          }),
+        );
+        return;
+      }
+      const ctxStatus = resolveTenantContextErrorHttpStatus(err);
+      if (ctxStatus !== null) {
+        const safe = toClientSafeError(err, 'TENANT_CONTEXT_ERROR');
+        if (!res.headersSent) {
+          res.writeHead(ctxStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+        }
+        res.end(
+          safeJsonStringify({
+            ok: false,
+            error: safe.code,
+            message: safe.message,
           }),
         );
         return;

@@ -1,0 +1,56 @@
+{
+  "tenantSlug": "<COMPANY-TENANT-SLUG>",
+  "campus": {
+    "code": "<CAMPUS-CODE>",
+    "name": "<PROPERTY-LEGAL-OR-BRAND-NAME>"
+  },
+  "operatorLegalEntity": {
+    "vkn": "<VKN-10-DIGITS>",
+    "title": "<LEGAL-ENTITY-TITLE>",
+    "taxOffice": "<TAX-OFFICE-NAME>"
+  },
+  "profitCenters": [
+    {
+      "code": "<PROFIT-CENTER-CODE>",
+      "name": "<PROFIT-CENTER-NAME>",
+      "departmentNo": 2,
+      "scheduleCode": "<USALI-SCHEDULE-CODE>",
+      "costCenterCode": "<LOGO-COST-CENTER-CODE>"
+    }
+  ],
+  "blocks": [
+    {
+      "code": "<BLOCK-CODE>",
+      "name": "<BLOCK-NAME>",
+      "blockType": "<BLOCK-TYPE>"
+    }
+  ],
+  "unitCategories": [
+    {
+      "code": "<CATEGORY-CODE>",
+      "name": "<CATEGORY-NAME>",
+      "maxAdults": 2,
+      "maxChildren": 1
+    }
+  ],
+  "units": [
+    {
+      "blockCode": "<BLOCK-CODE>",
+      "categoryCode": "<CATEGORY-CODE>",
+      "unitNumber": "<UNIT-NUMBER>",
+      "floorNo": 1,
+      "sectionCode": "<HK-SECTION-CODE>"
+    }
+  ],
+  "adminUser": {
+    "username": "<ADMIN-USERNAME>",
+    "displayName": "<ADMIN-FULL-NAME>",
+    "roleCode": "<ROLE-CODE>"
+  },
+  "logoServiceCards": [
+    {
+      "trxCode": "<PMS-TRX-CODE>",
+      "logoServiceCode": "<LOGO-SERVICE-CARD-CODE>"
+    }
+  ]
+}

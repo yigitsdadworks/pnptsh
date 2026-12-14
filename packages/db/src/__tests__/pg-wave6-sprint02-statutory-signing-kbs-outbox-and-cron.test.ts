@@ -328,6 +328,13 @@ describe('Wave-6 Sprint 02 — Statutory Signing, KBS 1774 Zod Contract, Two-Pha
         [vknId, tenantId],
       );
       await client.query(
+        `INSERT INTO public.profit_center_facility
+           (profit_center_id, tenant_id, seller_vkn_id, facility_code, facility_name_tr, department_no, usali_schedule_code, logo_cost_center_code)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 'MAIN_REST', 'Main Restaurant', 2, 'SCH-02-FNB', 'CC-FNB-01')
+         ON CONFLICT (tenant_id, facility_code) DO NOTHING`,
+        [profitCenterId, tenantId, vknId],
+      );
+      await client.query(
         `INSERT INTO public.campus_building_block (block_id, tenant_id, block_code, block_name, block_type, kbs_authority_type, kbs_tesis_kodu)
          VALUES ($1::uuid, $2::uuid, $3, 'Main Wing', 'HOTEL_WING', 'EGM_POLIS', 'TESIS-W602')`,
         [blockId, tenantId, `BW6_${suf}`],
@@ -392,6 +399,7 @@ describe('Wave-6 Sprint 02 — Statutory Signing, KBS 1774 Zod Contract, Two-Pha
     gmToken = StaffIamAuthenticator.mintSignedSessionToken(
       {
         actorId: gmUserId,
+        staffUserUuid: gmUserId,
         displayName: 'Kemal GM W6',
         roleCode: 'GENERAL_MANAGER',
         tenantUuid: tenantId,

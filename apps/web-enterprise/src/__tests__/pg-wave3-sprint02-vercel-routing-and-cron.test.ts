@@ -140,6 +140,16 @@ describe('Wave-3 Sprint 02 — Vercel Single-Domain Routing, Serverless Lifecycl
       );
     });
 
+    const defaultTenantUuid = toDeterministicUuid('tenant', 'default-tenant');
+    await driver.withTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO public.resort_tenant_campus (tenant_id, campus_code, campus_name, current_business_date)
+         VALUES ($1::uuid, 'DEFAULT_TEST', 'Default Test Campus', CURRENT_DATE)
+         ON CONFLICT (tenant_id) DO NOTHING`,
+        [defaultTenantUuid],
+      );
+    });
+
     await iamRepo.upsertStaffUser('default-tenant', {
       username: adminUsername,
       fullName: 'Wave3 Sprint02 GM',

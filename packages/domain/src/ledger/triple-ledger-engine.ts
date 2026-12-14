@@ -12,10 +12,10 @@ import { createHash, randomUUID } from 'crypto';
 // Canonical Seller VKNs (Statutory Legal Entities)
 // ============================================================================
 
-export const VKN_HOTEL = '9990001111'; // Narven Otelcilik A.Ş. (Hotel OpCo)
-export const VKN_MEDICAL_CLINIC = '9990002222'; // Narven Sağlık ve Termal Tedavi Ltd. (Clinic)
-export const VKN_HOA_KMK = '9990003333'; // Narven Toplu Yapı Site Yönetimi (634 KMK Site Mgmt)
-export const VKN_TIMESHARE_DEV = '9990004444'; // Narven Gayrimenkul Yatırım A.Ş. (Timeshare Dev)
+export const VKN_HOTEL = '9990001111'; // Hotel OpCo
+export const VKN_MEDICAL_CLINIC = '9990002222'; // Medical Clinic
+export const VKN_HOA_KMK = '9990003333'; // 634 KMK Site Mgmt
+export const VKN_TIMESHARE_DEV = '9990004444'; // Timeshare Dev
 
 export type KnownSellerVkn =
   | typeof VKN_HOTEL
