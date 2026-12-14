@@ -2628,9 +2628,9 @@ export function generateEnterpriseStatutoryPdfDocument(
   const formattedTotalGrossTry = totalGrossMoney.amount.toFixed(2);
 
   const titleByType: Record<EnterpriseStatutoryPdfDocumentType, string> = {
-    FOLIO_INVOICE: `PANOPTESH STATUTORY FOLIO INVOICE / FOLYO FATURASI (WIN ${windowNumber}) - ${entityId}`,
-    UBL_EFATURA: `PANOPTESH GIB UBL-TR 1.2.1 E-FATURA / E-ARSIV VISUAL INVOICE - ${entityId}`,
-    GIDER_PUSULASI_041: `PANOPTESH VUK 234 GIDER PUSULASI (LOGO TRCODE 041) - ${entityId}`,
+    FOLIO_INVOICE: `Folio Statement (Mali belge değildir) (WIN ${windowNumber}) - ${entityId}`,
+    UBL_EFATURA: `Folio Statement (Mali belge değildir) - Logo ERP E-Document Reference (WIN ${windowNumber}) - ${entityId}`,
+    GIDER_PUSULASI_041: `PANOPTESH VUK 234 GIDER PUSULASI TASLAK / LOGO ERP REF (TRCODE 041) - ${entityId}`,
     CAYMA_FORM: `PANOPTESH 634 KMK & 6502 TKHK MD. 50 DEVREMULK CAYMA BELGESI - ${entityId}`,
     NIGHT_AUDIT_PACK: `PANOPTESH EOD NIGHT AUDIT STATUTORY PACK / GECE DENETIMI PAKETI - ${entityId}`,
   };
@@ -2665,7 +2665,7 @@ export function generateEnterpriseStatutoryPdfDocument(
     );
   } else if (input.documentType === 'UBL_EFATURA') {
     pdfLines.push(
-      'Statutory Clause: GİB UBL-TR 1.2.1 Tekil ETTN Kilidi (Single E-Document Issuer Rule) Doğrulandı',
+      'Folio Statement (Mali belge değildir) - Yasal e-Fatura / e-Arşiv belgesi yalnızca Logo ERP tarafından düzenlenir.',
     );
   } else if (input.documentType === 'NIGHT_AUDIT_PACK') {
     pdfLines.push(
@@ -2673,7 +2673,7 @@ export function generateEnterpriseStatutoryPdfDocument(
     );
   } else {
     pdfLines.push(
-      `Statutory Clause: 4-Pencereli VKN İzolasyonlu Folyo Hesap Özeti (Pencere W${windowNumber} - VKN ${sellerVkn})`,
+      `Folio Statement (Mali belge değildir) - 4-Pencereli VKN İzolasyonlu Folyo Hesap Özeti (Pencere W${windowNumber} - VKN ${sellerVkn}). Yasal fatura Logo ERP tarafından düzenlenir.`,
     );
   }
 

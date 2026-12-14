@@ -13259,7 +13259,32 @@ export function createPanopteshPortalServer(
                 throw err;
               }
               const pc = await resolveProfitCenterVknTx(client, tenantCtx.tenantUuid, hdr.profit_center_id);
-              const targetTableUuid = toDeterministicUuid(`pos_table:${tenantCtx.tenantUuid}`, targetTableCode);
+              const targetTableRes = uuidRe.test(targetTableCode)
+                ? await client.query<{ table_id: string; table_number: string; profit_center_id: string; table_state: string }>(
+                    `SELECT table_id::text, table_number, profit_center_id::text, table_state
+                       FROM public.pos_dining_table
+                      WHERE tenant_id = $1::uuid AND table_id = $2::uuid
+                      FOR UPDATE`,
+                    [tenantCtx.tenantUuid, targetTableCode.toLowerCase()],
+                  )
+                : await client.query<{ table_id: string; table_number: string; profit_center_id: string; table_state: string }>(
+                    `SELECT table_id::text, table_number, profit_center_id::text, table_state
+                       FROM public.pos_dining_table
+                      WHERE tenant_id = $1::uuid
+                        AND UPPER(TRIM(table_number)) = UPPER(TRIM($2))
+                      ORDER BY (profit_center_id = $3::uuid) DESC, table_id ASC
+                      LIMIT 1
+                      FOR UPDATE`,
+                    [tenantCtx.tenantUuid, targetTableCode.slice(0, 16), pc.profitCenterUuid],
+                  );
+              const targetTable = targetTableRes.rows[0];
+              if (!targetTable) {
+                const err = new Error('POS_TARGET_TABLE_NOT_FOUND') as Error & { statusCode?: number; code?: string };
+                err.statusCode = 404;
+                err.code = 'POS_TARGET_TABLE_NOT_FOUND';
+                throw err;
+              }
+              const targetTableUuid = targetTable.table_id;
               const occ = await client.query<{ pos_check_id: string }>(
                 `SELECT pos_check_id::text FROM public.pos_check_header
                   WHERE tenant_id = $1::uuid AND table_id = $2::uuid AND pos_check_id <> $3::uuid
@@ -13267,31 +13292,32 @@ export function createPanopteshPortalServer(
                 [tenantCtx.tenantUuid, targetTableUuid, posCheckUuid],
               );
               if (occ.rows[0]) {
-                const err = new Error('TARGET_TABLE_OCCUPIED') as Error & { statusCode?: number };
+                const err = new Error('TARGET_TABLE_OCCUPIED') as Error & { statusCode?: number; code?: string };
                 err.statusCode = 409;
+                err.code = 'TARGET_TABLE_OCCUPIED';
                 throw err;
               }
               await client.query(
-                `INSERT INTO public.pos_dining_table (table_id, tenant_id, profit_center_id, table_number, max_seats, table_state)
-                 VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, 'OCCUPIED')
-                 ON CONFLICT (table_id) DO UPDATE SET table_state = 'OCCUPIED'`,
-                [targetTableUuid, tenantCtx.tenantUuid, pc.profitCenterUuid, targetTableCode.slice(0, 16), Math.max(2, hdr.guest_cover_count)],
+                `UPDATE public.pos_dining_table
+                    SET table_state = 'OCCUPIED'
+                  WHERE tenant_id = $1::uuid AND table_id = $2::uuid`,
+                [tenantCtx.tenantUuid, targetTableUuid],
               );
               if (hdr.table_id && hdr.table_id !== targetTableUuid) {
                 await client.query(`UPDATE public.pos_dining_table SET table_state = 'VACANT' WHERE tenant_id = $1::uuid AND table_id = $2::uuid`, [tenantCtx.tenantUuid, hdr.table_id]);
               }
               await client.query(`UPDATE public.pos_check_header SET table_id = $3::uuid WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`, [tenantCtx.tenantUuid, posCheckUuid, targetTableUuid]);
-              await recordAuditTrailEventTx(client, { tenantUuid: tenantCtx.tenantUuid, vknUuid: pc.vknUuid, actorUserUuid: tenantCtx.actorStaffUserUuid, departmentCode: 'FNB', screenCode: 'FNB-01', actionType: 'POS_TABLE_TRANSFER', aggregateType: 'POS_CHECK', aggregateUuid: posCheckUuid, payload: { checkId, targetTableCode }, reasonCode: 'TABLE_TRANSFER' });
+              await recordAuditTrailEventTx(client, { tenantUuid: tenantCtx.tenantUuid, vknUuid: pc.vknUuid, actorUserUuid: tenantCtx.actorStaffUserUuid, departmentCode: 'FNB', screenCode: 'FNB-01', actionType: 'POS_TABLE_TRANSFER', aggregateType: 'POS_CHECK', aggregateUuid: posCheckUuid, payload: { checkId, targetTableCode: targetTable.table_number, targetTableId: targetTableUuid }, reasonCode: 'TABLE_TRANSFER' });
             });
             await refreshLivePgSnapshot(embedTenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, checkId, targetTableCode }));
           } catch (err) {
-            const e = err as Error & { statusCode?: number };
+            const e = err as Error & { statusCode?: number; code?: string };
             const safe = toClientSafeError(err, 'POS_TRANSFER_TABLE_ERROR');
             if (safe.internal) console.error('[/api/pos/transfer-table]', err);
             res.writeHead(resolveTenantContextErrorHttpStatus(err) ?? e.statusCode ?? 422, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
+            res.end(JSON.stringify({ ok: false, error: e.code ?? safe.code, message: safe.message }));
           }
           return;
         }

@@ -14,6 +14,7 @@ import {
   CanonicalOutboxRepository,
   CanonicalUnitRepository,
   CanonicalOperationsRepository,
+  resolveTenderGlAccountTx,
   toDeterministicUuid,
 } from '@panoptesh/db';
 import {
@@ -934,27 +935,80 @@ export class DurableHospitalitySagaOrchestrator {
             : { rows: [] as { folio_window_id: string; seller_vkn_id: string }[] };
 
           const resolvedWin = winRes.rows[0];
+          const logoGlLines: Array<{
+            GL_ACCOUNT: string;
+            ENTRY_DIRECTION: 'D' | 'C';
+            DEBIT: string;
+            CREDIT: string;
+            USALI_SCHEDULE: string;
+            DESCRIPTION: string;
+          }> = [];
+
           if (resolvedWin) {
+            if (!Array.isArray(input.tenders) || input.tenders.length === 0) {
+              throw new Error(
+                'GMP3_SPLIT_TENDERS_REQUIRED: Split-tender settlement requires explicit tenders mapped in folio_tender_gl_account.',
+              );
+            }
             const batchId = randomUUID();
             const desc = `GMP-3 Split-Tender Settlement (${slipUid})`;
             const refNo = slipUid.slice(0, 64);
-            // Double-entry settlement: DR 102.01.001 (VPOS/OKC Clearing), CR 120.01.001 (Guest Ledger)
-            await client.query(
-              `INSERT INTO public.folio_ledger_entry (
-                 entry_id, tenant_id, folio_window_id, seller_vkn_id,
-                 business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
-                 net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
-                 gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-                 amount_net_try, is_revenue, transaction_group, prior_okc_receipt_ref, description, reference_no
-               ) VALUES (
-                 $1::uuid, $2::uuid, $3::uuid, $4::uuid,
-                 $5::date, 'D', 'PAY_GMP3_SPLIT_DR', 'SETTLEMENT', '102.01.001',
-                 $6, 0, 0.00, 0, 0.00,
-                 $6, 'TRY', $6, $6, 0.00,
-                 $6, false, 'PAYMENT', $7, $8, $9
-               )`,
-              [randomUUID(), tenantUuid, resolvedWin.folio_window_id, resolvedWin.seller_vkn_id, businessDate, totalStr, refNo, `${desc} [${batchId}]`, refNo],
-            );
+
+            let totalTenderKurus = 0n;
+            for (const tender of input.tenders) {
+              const rawCode = String(tender.tenderType ?? '').trim().toUpperCase();
+              let resolvedTender;
+              try {
+                resolvedTender = await resolveTenderGlAccountTx(client, tenantUuid, rawCode);
+              } catch (lookupErr) {
+                if (/^CARD[_-]?\d+$/i.test(rawCode) || rawCode === 'CREDIT_CARD') {
+                  resolvedTender = await resolveTenderGlAccountTx(client, tenantUuid, 'CARD');
+                } else {
+                  throw lookupErr;
+                }
+              }
+              const tenderAmtStr = tender.amount.amount.toFixed(2);
+              totalTenderKurus += tender.amount.toKurus();
+              // D8: Per-tender debit leg strictly from public.folio_tender_gl_account (100/108/102)
+              await client.query(
+                `INSERT INTO public.folio_ledger_entry (
+                   entry_id, tenant_id, folio_window_id, seller_vkn_id,
+                   business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+                   net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+                   gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+                   amount_net_try, is_revenue, transaction_group, prior_okc_receipt_ref, description, reference_no
+                 ) VALUES (
+                   $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+                   $5::date, 'D', $6, 'SETTLEMENT', $7,
+                   $8, 0, 0.00, 0, 0.00,
+                   $8, 'TRY', $8, $8, 0.00,
+                   $8, false, 'PAYMENT', $9, $10, $11
+                 )`,
+                [
+                  randomUUID(),
+                  tenantUuid,
+                  resolvedWin.folio_window_id,
+                  resolvedWin.seller_vkn_id,
+                  businessDate,
+                  `PAY_${resolvedTender.tenderCode.slice(0, 20)}_DR`,
+                  resolvedTender.glAccountCode,
+                  tenderAmtStr,
+                  refNo,
+                  `${desc} (${resolvedTender.tenderCode}) [${batchId}]`,
+                  refNo,
+                ],
+              );
+              logoGlLines.push({
+                GL_ACCOUNT: resolvedTender.glAccountCode,
+                ENTRY_DIRECTION: 'D',
+                DEBIT: tenderAmtStr,
+                CREDIT: '0.00',
+                USALI_SCHEDULE: 'SETTLEMENT',
+                DESCRIPTION: `${desc} (${resolvedTender.tenderCode}) [${batchId}]`,
+              });
+            }
+
+            const totalCreditStr = (Number(totalTenderKurus) / 100).toFixed(2);
             await client.query(
               `INSERT INTO public.folio_ledger_entry (
                  entry_id, tenant_id, folio_window_id, seller_vkn_id,
@@ -969,31 +1023,17 @@ export class DurableHospitalitySagaOrchestrator {
                  $6, 'TRY', $6, 0.00, $6,
                  $6, false, 'PAYMENT', $7, $8, $9
                )`,
-              [randomUUID(), tenantUuid, resolvedWin.folio_window_id, resolvedWin.seller_vkn_id, businessDate, totalStr, refNo, `${desc} [${batchId}]`, refNo],
+              [randomUUID(), tenantUuid, resolvedWin.folio_window_id, resolvedWin.seller_vkn_id, businessDate, totalCreditStr, refNo, `${desc} [${batchId}]`, refNo],
             );
+            logoGlLines.push({
+              GL_ACCOUNT: '120.01.001',
+              ENTRY_DIRECTION: 'C',
+              DEBIT: '0.00',
+              CREDIT: totalCreditStr,
+              USALI_SCHEDULE: 'SETTLEMENT',
+              DESCRIPTION: `${desc} [${batchId}]`,
+            });
           }
-
-          const logoGlLines =
-            resolvedWin && Number(totalStr) > 0
-              ? [
-                  {
-                    GL_ACCOUNT: '102.01.001',
-                    ENTRY_DIRECTION: 'D',
-                    DEBIT: totalStr,
-                    CREDIT: '0.00',
-                    USALI_SCHEDULE: 'SETTLEMENT',
-                    DESCRIPTION: `${desc} [${batchId}]`,
-                  },
-                  {
-                    GL_ACCOUNT: '120.01.001',
-                    ENTRY_DIRECTION: 'C',
-                    DEBIT: '0.00',
-                    CREDIT: totalStr,
-                    USALI_SCHEDULE: 'SETTLEMENT',
-                    DESCRIPTION: `${desc} [${batchId}]`,
-                  },
-                ]
-              : [];
 
           if (resolvedWin && logoGlLines.length > 0) {
             await client.query(

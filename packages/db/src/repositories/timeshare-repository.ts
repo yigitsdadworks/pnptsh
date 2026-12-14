@@ -52,14 +52,44 @@ export class CanonicalTimeshareRepository {
     tsContractId: string,
     contractStatus: string,
   ): Promise<TimeshareContractRow | null> {
+    const nextStatus = String(contractStatus ?? '').trim();
+    if (!nextStatus) {
+      const err = new Error(
+        'TIMESHARE_CONTRACT_STATUS_REQUIRED: contractStatus must be provided explicitly.',
+      ) as Error & { code?: string; statusCode?: number };
+      err.code = 'TIMESHARE_CONTRACT_STATUS_REQUIRED';
+      err.statusCode = 422;
+      throw err;
+    }
     return this.driver.withTenantTransaction(tenantId, async (client) => {
+      const currentRes = await client.query<{ contract_status: string }>(
+        `SELECT contract_status
+         FROM public.timeshare_deed_contract
+         WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
+         FOR UPDATE`,
+        [tenantId, tsContractId],
+      );
+      const current = currentRes.rows[0];
+      if (!current) {
+        return null;
+      }
+      if (current.contract_status === 'CAYMA_RESCINDED' && nextStatus !== 'CAYMA_RESCINDED') {
+        const err = new Error(
+          `TKHK6502_CONTRACT_RESCINDED_IMMUTABLE: rescinded contract cannot leave CAYMA_RESCINDED (contract_id=${tsContractId}, attempted_status=${nextStatus})`,
+        ) as Error & { code?: string; statusCode?: number };
+        err.code = 'TKHK6502_CONTRACT_RESCINDED_IMMUTABLE';
+        err.statusCode = 409;
+        throw err;
+      }
       const res = await client.query<TimeshareContractRow>(
         `UPDATE public.timeshare_deed_contract
          SET contract_status = $3
-         WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
+         WHERE tenant_id = $1::uuid
+           AND ts_contract_id = $2::uuid
+           AND (contract_status <> 'CAYMA_RESCINDED' OR $3 = 'CAYMA_RESCINDED')
          RETURNING ts_contract_id, tenant_id, contract_no, unit_id, buyer_profile_id,
                    total_contract_price::text, cooling_off_ends_at::text, contract_status`,
-        [tenantId, tsContractId, contractStatus],
+        [tenantId, tsContractId, nextStatus],
       );
       return res.rows[0] ?? null;
     });

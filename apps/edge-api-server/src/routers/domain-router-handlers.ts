@@ -66,6 +66,7 @@ import {
   isPgConnectivityError,
   checkSubjectFiscalRetentionTx,
   KvkkFiscalRetentionError,
+  resolveStatutoryTaxRatesTx,
 } from '@panoptesh/db';
 import { queryLiveLegionellaTelemetry } from '../persistence/legionella-telemetry-query.js';
 
@@ -408,29 +409,78 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       });
     },
 
-    assignRoomAllocation: (input, ctx) => {
-      const reservationId = (input['reservationId'] as string) ?? '';
-      const targetUnitId = (input['targetUnitId'] as string) ?? 'UNIT-STD-101';
-      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
+    assignRoomAllocation: async (input, ctx) => {
+      const reservationId = String(input['reservationId'] ?? '').trim();
+      const targetUnitId = String(input['targetUnitId'] ?? input['unitId'] ?? '').trim();
+      if (!targetUnitId) {
+        const err = new Error('TARGET_UNIT_ID_REQUIRED: targetUnitId is required for room assignment.') as Error & {
+          code?: string;
+          statusCode?: number;
+        };
+        err.code = 'TARGET_UNIT_ID_REQUIRED';
+        err.statusCode = 422;
+        throw err;
+      }
+      const tenantId = resolveTenantId(ctx, input);
+      const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const tenantUuid = uuidRe.test(tenantId) ? tenantId.toLowerCase() : toDeterministicUuid('tenant', tenantId);
+      const candidateUnitUuid = uuidRe.test(targetUnitId)
+        ? targetUnitId.toLowerCase()
+        : toDeterministicUuid('unit', `${tenantId}:${targetUnitId}`);
 
-      const db = getStatefulResortDatabase(tenantId);
-      const existingUnit = db.physicalUnits.get(targetUnitId);
-      const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? (input['foOccupancyStatus'] as string) ?? existingUnit?.foOccupancyStatus ?? 'VACANT';
+      const pgUnit = await getSharedPostgresPoolDriver().withTenantTransaction(tenantUuid, async (client) => {
+        const res = await client.query<{
+          unit_id: string;
+          unit_number: string;
+          fo_occupancy_status: string;
+          hk_condition_status: string;
+        }>(
+          `SELECT unit_id::text, unit_number, fo_occupancy_status, hk_condition_status
+           FROM public.physical_unit
+           WHERE tenant_id = $1::uuid
+             AND (unit_id = $2::uuid OR unit_number = $3)
+           LIMIT 1`,
+          [tenantUuid, candidateUnitUuid, targetUnitId],
+        );
+        return res.rows[0] ?? null;
+      });
+
+      if (!pgUnit) {
+        const err = new Error(`UNIT_NOT_FOUND: physical_unit '${targetUnitId}' does not exist in PostgreSQL.`) as Error & {
+          code?: string;
+          statusCode?: number;
+        };
+        err.code = 'UNIT_NOT_FOUND';
+        err.statusCode = 404;
+        throw err;
+      }
+
+      if (pgUnit.hk_condition_status !== 'INSPECTED') {
+        const err = new Error(
+          `HK_INSPECTED_REQUIRED: Room ${pgUnit.unit_number} cannot be assigned while hk_condition_status is '${pgUnit.hk_condition_status}' (INSPECTED required).`,
+        ) as Error & { code?: string; statusCode?: number };
+        err.code = 'HK_INSPECTED_REQUIRED';
+        err.statusCode = 422;
+        throw err;
+      }
+
+      const fromState = pgUnit.fo_occupancy_status;
       const toState = (input['targetStatus'] as string) ?? 'OCCUPIED';
-      const hkCondition = (input['hkConditionStatus'] as HousekeepingConditionStatus) ?? 'INSPECTED';
+      const hkCondition = pgUnit.hk_condition_status as HousekeepingConditionStatus;
 
       assertValidTransition('physical_unit_occupancy', fromState, toState, {
         hkConditionStatus: hkCondition,
       });
 
-      const allocationId = `alloc_${createHash('sha256').update(`${reservationId}:${targetUnitId}:${Date.now()}`).digest('hex').slice(0, 12)}`;
+      const allocationId = `alloc_${createHash('sha256').update(`${reservationId}:${pgUnit.unit_id}:${Date.now()}`).digest('hex').slice(0, 12)}`;
 
       const domainResult = {
         allocationId,
         reservationId,
-        assignedUnitId: targetUnitId,
+        assignedUnitId: pgUnit.unit_id,
+        unitNumber: pgUnit.unit_number,
         lockOffRole: 'STANDALONE_UNIT',
-        foOccupancyStatus: toState,
+        foOccupancyStatus: pgUnit.fo_occupancy_status,
         hkConditionStatus: hkCondition,
         lockOffValidationPassed: true,
         verified: true,
@@ -438,8 +488,10 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
 
       return baseEnvelope(ctx, input, domainResult, {
         allocationId,
-        assignedUnitId: targetUnitId,
-        foOccupancyStatus: 'OCCUPIED',
+        assignedUnitId: pgUnit.unit_id,
+        unitNumber: pgUnit.unit_number,
+        foOccupancyStatus: pgUnit.fo_occupancy_status,
+        hkConditionStatus: hkCondition,
         verified: true,
       });
     },
@@ -613,6 +665,12 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           '0.00',
       );
 
+      const guaranteeStatus = String(
+        liveRes?.['guaranteeStatus'] ??
+          liveRes?.['guaranteeMode'] ??
+          'UNVERIFIED_PENDING',
+      );
+
       const domainResult: Record<string, unknown> = {
         pnr,
         reservationId,
@@ -633,7 +691,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         adultCount: (liveRes?.['adultCount'] as number) ?? 2,
         childrenCount: (liveRes?.['childrenCount'] as number) ?? 0,
         evaluatedChildrenAgeMonths: (liveRes?.['evaluatedChildrenAgeMonths'] as number[]) ?? [],
-        guaranteeStatus: 'CREDIT_CARD_GUARANTEED',
+        guaranteeStatus,
         reservationStatus: status,
         status,
         ratePlanCode: (liveRes?.['ratePlanCode'] as string) ?? 'BAR_DIRECT',
@@ -658,13 +716,13 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         roomCategoryCode,
         categoryCode: roomCategoryCode,
         netAccommodationAmount,
-        guaranteeStatus: 'CREDIT_CARD_GUARANTEED',
+        guaranteeStatus,
         reservationStatus: status,
         status,
       });
     },
 
-    createReservationBooking: (input, ctx) => {
+    createReservationBooking: async (input, ctx) => {
       const pnr = `PNR-${randomUUID().slice(0, 8).toUpperCase()}`;
       const reservationId = (input['reservationId'] as string) ?? `RES-${Date.now().toString().slice(-6)}`;
       const arrivalDate = (input['arrivalDate'] as string) ?? (input['checkInDate'] as string) ?? new Date().toISOString().slice(0, 10);
@@ -686,21 +744,37 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       });
 
       const baseMoney = safeMoney(input['baseContractRate'] ?? input['baseRateTry'] ?? '0.00');
-      const ebPct = toDecimal((input['earlyBirdDiscountPercent'] as string | number) ?? '0.10');
+      const ebPct = toDecimal((input['earlyBirdDiscountPercent'] as string | number) ?? '0.00');
+
+      const tenantId = resolveTenantId(ctx, input);
+      const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const tenantUuid = uuidRe.test(tenantId) ? tenantId.toLowerCase() : toDeterministicUuid('tenant', tenantId);
+      const { kdvPct, konaklamaPct } = await getSharedPostgresPoolDriver().withTenantTransaction(
+        tenantUuid,
+        async (client) => resolveStatutoryTaxRatesTx(client, tenantUuid, arrivalDate, true, 'ROOM'),
+      );
 
       const waterfall = computeEightStepHospitalityWaterfall({
         baseContractRate: baseMoney,
         earlyBirdDiscountPercent: ebPct,
         stayDate: arrivalDate,
+        kdvRate: new Decimal(kdvPct).div(100),
+        kvRateOverride: new Decimal(konaklamaPct).div(100),
       });
 
-      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
       const db = getStatefulResortDatabase(tenantId);
       const existingRes = db.reservations.get(reservationId);
-      const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? existingRes?.status ?? 'TENTATIVE_OPTION';
+      const fromState = existingRes?.status ?? 'TENTATIVE_OPTION';
       const toState = (input['targetStatus'] as string) ?? 'CONFIRMED';
 
       assertValidTransition('reservation_lifecycle', fromState, toState);
+
+      const explicitGuarantee =
+        typeof input['guaranteeStatus'] === 'string' && input['guaranteeStatus'].trim().length > 0
+          ? input['guaranteeStatus'].trim().toUpperCase()
+          : typeof input['guaranteeMode'] === 'string' && input['guaranteeMode'].trim().length > 0
+            ? input['guaranteeMode'].trim().toUpperCase()
+            : 'UNVERIFIED_PENDING';
 
       const domainResult = {
         pnr,
@@ -709,6 +783,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         departureDate,
         adultCount,
         childrenEvaluated,
+        statutoryRatesApplied: { kdvPct, konaklamaPct },
         waterfall: {
           step1BaseRate: waterfall.step1BaseRate.format(),
           step2EarlyBirdDiscount: waterfall.step2EarlyBirdDiscount.format(),
@@ -717,15 +792,15 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           step7Kdv: waterfall.step7Kdv.format(),
           step8GrossFolioTotal: waterfall.step8GrossFolioTotal.format(),
         },
-        guaranteeStatus: 'CREDIT_CARD_GUARANTEED',
-        reservationStatus: 'CONFIRMED',
+        guaranteeStatus: explicitGuarantee,
+        reservationStatus: toState,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
         pnr,
         reservationId,
-        reservationStatus: 'CONFIRMED',
-        guaranteeStatus: 'CREDIT_CARD_GUARANTEED',
+        reservationStatus: toState,
+        guaranteeStatus: explicitGuarantee,
         grossFolioTotal: waterfall.step8GrossFolioTotal.format(),
       });
     },

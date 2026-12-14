@@ -2775,21 +2775,67 @@ export class EdgeHttpRpcGateway {
     if (!payload || Object.keys(payload).length === 0) {
       throw new Error(`CANONICAL_REPO_EMPTY_PAYLOAD_FORBIDDEN:${procedurePath}`);
     }
-    const tenantUuid = toDeterministicUuid('tenant', tenantId);
-    const vknUuid = toDeterministicUuid('vkn', `${tenantId}:${vknId}`);
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const tenantUuid = uuidRe.test(tenantId) ? tenantId.toLowerCase() : toDeterministicUuid('tenant', tenantId);
+    const vknUuid = uuidRe.test(vknId) ? vknId.toLowerCase() : toDeterministicUuid('vkn', `${tenantId}:${vknId}`);
     const businessDate = String(payload['businessDate'] ?? new Date().toISOString().slice(0, 10)).slice(0, 10);
 
     switch (procedurePath) {
       case 'pmsTapeChart.moveReservation':
       case 'pmsTapeChart.assignRoomAllocation':
       case 'pmsTapeChart.moveOrResizeTapeChartReservation': {
-        const unitKey = String(payload['targetUnitId'] ?? payload['unitId'] ?? payload['unitNumber'] ?? '');
+        const unitKey = String(payload['targetUnitId'] ?? payload['unitId'] ?? payload['unitNumber'] ?? '').trim();
         if (!unitKey) return { repositoryInvoked: 'noop', procedurePath };
-        const unitUuid = toDeterministicUuid('unit', `${tenantId}:${unitKey}`);
-        await this.canonicalRepos.units.updateUnitStatus(tenantUuid, unitUuid, {
-          ...(payload['foOccupancyStatus'] ? { foOccupancyStatus: String(payload['foOccupancyStatus']) } : {}),
-          ...(payload['hkConditionStatus'] ? { hkConditionStatus: String(payload['hkConditionStatus']) } : {}),
+        const candidateUnitUuid = uuidRe.test(unitKey)
+          ? unitKey.toLowerCase()
+          : toDeterministicUuid('unit', `${tenantId}:${unitKey}`);
+        const pgUnit = await this.poolDriver.withTenantTransaction(tenantUuid, async (client) => {
+          const res = await client.query<{
+            unit_id: string;
+            unit_number: string;
+            fo_occupancy_status: string;
+            hk_condition_status: string;
+          }>(
+            `SELECT unit_id::text, unit_number, fo_occupancy_status, hk_condition_status
+             FROM public.physical_unit
+             WHERE tenant_id = $1::uuid
+               AND (unit_id = $2::uuid OR unit_number = $3)
+             LIMIT 1`,
+            [tenantUuid, candidateUnitUuid, unitKey],
+          );
+          return res.rows[0] ?? null;
         });
+        if (!pgUnit) {
+          const err = new Error(
+            `UNIT_NOT_FOUND: physical_unit '${unitKey}' does not exist in PostgreSQL.`,
+          ) as Error & { code?: string; statusCode?: number };
+          err.code = 'UNIT_NOT_FOUND';
+          err.statusCode = 404;
+          throw err;
+        }
+        if (pgUnit.hk_condition_status !== 'INSPECTED') {
+          const err = new Error(
+            `HK_INSPECTED_REQUIRED: Room ${pgUnit.unit_number} cannot be assigned while hk_condition_status is '${pgUnit.hk_condition_status}' (INSPECTED required).`,
+          ) as Error & { code?: string; statusCode?: number };
+          err.code = 'HK_INSPECTED_REQUIRED';
+          err.statusCode = 422;
+          throw err;
+        }
+        if (
+          pgUnit.fo_occupancy_status === 'OOO' ||
+          pgUnit.fo_occupancy_status === 'OOS' ||
+          pgUnit.fo_occupancy_status === 'OUT_OF_ORDER' ||
+          pgUnit.fo_occupancy_status === 'OUT_OF_SERVICE'
+        ) {
+          const err = new Error(
+            `UNIT_OUT_OF_ORDER: Room ${pgUnit.unit_number} is currently '${pgUnit.fo_occupancy_status}'.`,
+          ) as Error & { code?: string; statusCode?: number };
+          err.code = 'UNIT_OUT_OF_ORDER';
+          err.statusCode = 409;
+          throw err;
+        }
+        // Never overwrite hk_condition_status or fo_occupancy_status from client payload on room assignment.
+        await this.canonicalRepos.units.updateUnitStatus(tenantUuid, pgUnit.unit_id, {});
         return { repositoryInvoked: 'units', procedurePath };
       }
 
@@ -2847,17 +2893,37 @@ export class EdgeHttpRpcGateway {
       }
 
       case 'devremulkContractCayma.processContractCaymaNotice':
-      case 'senetVault.registerSenetCollection':
-      case 'hoaAidatAndAssembly.postMonthlyAidatAssessment':
       case 'devremulkCayma.updateContractStatus': {
-        const contractKey = String(payload['contractId'] ?? payload['contractNo'] ?? '');
+        const contractKey = String(payload['contractId'] ?? payload['contractNo'] ?? '').trim();
         if (!contractKey) return { repositoryInvoked: 'noop', procedurePath };
+        const explicitStatus =
+          typeof payload['contractStatus'] === 'string' ? payload['contractStatus'].trim() : '';
+        if (!explicitStatus) {
+          if (procedurePath === 'devremulkCayma.updateContractStatus') {
+            const err = new Error(
+              'TIMESHARE_CONTRACT_STATUS_REQUIRED: contractStatus must be provided explicitly.',
+            ) as Error & { code?: string; statusCode?: number };
+            err.code = 'TIMESHARE_CONTRACT_STATUS_REQUIRED';
+            err.statusCode = 422;
+            throw err;
+          }
+          return { repositoryInvoked: 'noop', procedurePath };
+        }
+        const contractUuid = uuidRe.test(contractKey)
+          ? contractKey.toLowerCase()
+          : toDeterministicUuid('ts_contract', `${tenantId}:${contractKey}`);
         await this.canonicalRepos.timeshare.updateContractStatus(
           tenantUuid,
-          toDeterministicUuid('ts_contract', `${tenantId}:${contractKey}`),
-          String(payload['contractStatus'] ?? 'ACTIVE'),
+          contractUuid,
+          explicitStatus,
         );
         return { repositoryInvoked: 'timeshare', procedurePath };
+      }
+
+      case 'senetVault.registerSenetCollection':
+      case 'hoaAidatAndAssembly.postMonthlyAidatAssessment': {
+        // Never overwrite timeshare_deed_contract.contract_status on senet/aidat operations.
+        return { repositoryInvoked: 'noop', procedurePath };
       }
 
       case 'rmsRateGrid.upsertCancellationPolicy':
@@ -7106,18 +7172,130 @@ export class EdgeHttpRpcGateway {
                     `CONNECTOR_ENDPOINT_NOT_CONFIGURED: LOGO_ERP_GL_MAHSUP dispatch requires ${missingLogo.join(', ')}`,
                   );
                 }
-                const dynamicAmountStr =
-                  typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
-                    ? item['amountTry'].trim()
-                    : typeof item['amountTry'] === 'number'
-                      ? item['amountTry'].toFixed(2)
+                const rawLines = Array.isArray(item['lines'])
+                  ? (item['lines'] as Array<Record<string, unknown>>)
+                  : Array.isArray(item['glLines'])
+                    ? (item['glLines'] as Array<Record<string, unknown>>)
+                    : null;
+
+                let voucherLines: Array<{
+                  accountCode: string;
+                  sign: 0 | 1;
+                  lineMoney: Money;
+                  lineDescription: string;
+                }> = [];
+
+                if (rawLines && rawLines.length > 0) {
+                  let debitKurus = 0n;
+                  let creditKurus = 0n;
+                  for (const rawLine of rawLines) {
+                    const accountCode = String(
+                      rawLine['accountCode'] ?? rawLine['GL_ACCOUNT'] ?? '',
+                    ).trim();
+                    if (!accountCode) {
+                      throw new Error(
+                        'OUTBOX_LOGO_GL_ACCOUNT_REQUIRED: Every LOGO_ERP_GL_MAHSUP line requires an explicit accountCode.',
+                      );
+                    }
+                    const rawDir = String(rawLine['ENTRY_DIRECTION'] ?? '').trim().toUpperCase();
+                    const sign: 0 | 1 =
+                      rawLine['sign'] === 0 || rawDir === 'D'
+                        ? 0
+                        : rawLine['sign'] === 1 || rawDir === 'C'
+                          ? 1
+                          : (() => {
+                              throw new Error(
+                                'OUTBOX_LOGO_GL_SIGN_INVALID: Every LOGO_ERP_GL_MAHSUP line requires sign (0|1) or ENTRY_DIRECTION (D|C).',
+                              );
+                            })();
+                    const rawAmt =
+                      rawLine['amountTry'] ??
+                      rawLine['amount'] ??
+                      (sign === 0 ? rawLine['DEBIT'] : rawLine['CREDIT']);
+                    const amtStr =
+                      typeof rawAmt === 'string' && rawAmt.trim().length > 0
+                        ? rawAmt.trim()
+                        : typeof rawAmt === 'number'
+                          ? rawAmt.toFixed(2)
+                          : '';
+                    if (!amtStr) {
+                      throw new Error(
+                        'OUTBOX_LOGO_AMOUNT_REQUIRED: Every LOGO_ERP_GL_MAHSUP line requires an explicit positive amount.',
+                      );
+                    }
+                    const lm = Money.from(amtStr, 'TRY');
+                    if (lm.toKurus() <= 0n) {
+                      throw new Error(
+                        'OUTBOX_LOGO_AMOUNT_REQUIRED: Every LOGO_ERP_GL_MAHSUP line amount must be > 0.',
+                      );
+                    }
+                    if (sign === 0) debitKurus += lm.toKurus();
+                    else creditKurus += lm.toKurus();
+                    voucherLines.push({
+                      accountCode,
+                      sign,
+                      lineMoney: lm,
+                      lineDescription: String(
+                        rawLine['lineDescription'] ??
+                          rawLine['DESCRIPTION'] ??
+                          `GL Mahsup ${accountCode}`,
+                      ),
+                    });
+                  }
+                  if (debitKurus === 0n || debitKurus !== creditKurus) {
+                    throw new Error(
+                      `OUTBOX_LOGO_GL_UNBALANCED: LOGO_ERP_GL_MAHSUP lines are not balanced (debits=${debitKurus.toString()}, credits=${creditKurus.toString()}).`,
+                    );
+                  }
+                } else {
+                  const dynamicAmountStr =
+                    typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
+                      ? item['amountTry'].trim()
+                      : typeof item['amountTry'] === 'number'
+                        ? item['amountTry'].toFixed(2)
+                        : '';
+                  const debitAccountCode =
+                    typeof item['debitAccountCode'] === 'string'
+                      ? item['debitAccountCode'].trim()
                       : '';
-                if (!dynamicAmountStr) {
-                  throw new Error('OUTBOX_LOGO_AMOUNT_REQUIRED: LOGO_ERP outbox payload requires explicit amountTry.');
+                  const creditAccountCode =
+                    typeof item['creditAccountCode'] === 'string'
+                      ? item['creditAccountCode'].trim()
+                      : '';
+                  if (!dynamicAmountStr || !debitAccountCode || !creditAccountCode) {
+                    throw new Error(
+                      'OUTBOX_LOGO_GL_LINES_REQUIRED: LOGO_ERP_GL_MAHSUP outbox payload requires explicit balanced lines (or explicit debitAccountCode, creditAccountCode, and amountTry).',
+                    );
+                  }
+                  const lineMoney = Money.from(dynamicAmountStr, 'TRY');
+                  if (lineMoney.toKurus() <= 0n) {
+                    throw new Error(
+                      'OUTBOX_LOGO_AMOUNT_REQUIRED: LOGO_ERP_GL_MAHSUP amountTry must be > 0.',
+                    );
+                  }
+                  voucherLines = [
+                    {
+                      accountCode: debitAccountCode,
+                      sign: 0,
+                      lineMoney,
+                      lineDescription: String(item['debitDescription'] ?? `Debit ${debitAccountCode}`),
+                    },
+                    {
+                      accountCode: creditAccountCode,
+                      sign: 1,
+                      lineMoney,
+                      lineDescription: String(item['creditDescription'] ?? `Credit ${creditAccountCode}`),
+                    },
+                  ];
                 }
-                const debitAccountCode = String(item['debitAccountCode'] ?? '108.01.001');
-                const creditAccountCode = String(item['creditAccountCode'] ?? '600.01.001');
-                const lineMoney = Money.from(dynamicAmountStr, 'TRY');
+
+                const totalDebitStr = (
+                  Number(
+                    voucherLines
+                      .filter((l) => l.sign === 0)
+                      .reduce((acc, l) => acc + l.lineMoney.toKurus(), 0n),
+                  ) / 100
+                ).toFixed(2);
 
                 const logoRes = await pushGlMahsupVoucher(
                   {
@@ -7126,20 +7304,7 @@ export class EdgeHttpRpcGateway {
                     journalDescription: `USALI Departmental Mahsup Voucher (${itemId})`,
                     departmentCode: String(item['departmentCode'] ?? 'ROOMS'),
                     auxilCode: String(item['auxilCode'] ?? 'PANOPTESH'),
-                    lines: [
-                      {
-                        accountCode: debitAccountCode,
-                        sign: 0,
-                        lineMoney,
-                        lineDescription: 'Guest Folio & POS Receivables Debit',
-                      },
-                      {
-                        accountCode: creditAccountCode,
-                        sign: 1,
-                        lineMoney,
-                        lineDescription: 'Accommodation & Thermal Revenue Credit',
-                      },
-                    ],
+                    lines: voucherLines,
                   },
                   logoClient,
                 );
@@ -7154,7 +7319,7 @@ export class EdgeHttpRpcGateway {
                   logoStatus: logoRes.status,
                   docNumber: logoRes.docNumber,
                   logicalRef: logoRes.logicalRef,
-                  amountTry: dynamicAmountStr,
+                  amountTry: totalDebitStr,
                   wireTransmittedAtIso: nowIso,
                   signatureType: 'OAUTH2_REST_TLS',
                 });
@@ -8419,7 +8584,23 @@ export class EdgeHttpRpcGateway {
               canonicalPayload,
             );
           } catch (canonicalErr: unknown) {
-            const pgCode = (canonicalErr as { code?: string } | null)?.code;
+            const typedErr = canonicalErr as { code?: string; statusCode?: number; message?: string } | null;
+            if (
+              typeof typedErr?.statusCode === 'number' &&
+              typedErr.statusCode >= 400 &&
+              typedErr.statusCode < 500
+            ) {
+              return {
+                status: typedErr.statusCode,
+                headers: { 'content-type': 'application/json' },
+                body: {
+                  error: typedErr.code ?? 'CANONICAL_DOMAIN_GUARD_REJECTED',
+                  status: typedErr.statusCode,
+                  message: typedErr.message ?? 'Canonical domain guard rejected mutation.',
+                },
+              };
+            }
+            const pgCode = typedErr?.code;
             const isProd = process.env['NODE_ENV'] === 'production';
             // In production, all PG constraint/FK errors propagate as HTTP 409/422.
             // In isolated non-production unit tests, tolerate unseeded FK parent (23503) or offline PG.
@@ -8651,7 +8832,7 @@ export class EdgeHttpRpcGateway {
     customTotalGrossTry?: string | undefined;
   }): Promise<
     | { readonly ok: true; readonly pdfDoc: EnterpriseStatutoryPdfDocumentResult }
-    | { readonly ok: false; readonly status: 404; readonly error: string; readonly message: string }
+    | { readonly ok: false; readonly status: 404 | 422; readonly error: string; readonly message: string }
   > {
     const tenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(params.tenantId)
       ? params.tenantId.toLowerCase()
@@ -8685,6 +8866,15 @@ export class EdgeHttpRpcGateway {
         params.documentType === 'UBL_EFATURA'
       ) {
         const entityIdParam = params.requestedEntityId?.trim() || null;
+        if (!entityIdParam || !isUuid(entityIdParam)) {
+          return {
+            ok: false as const,
+            status: 422 as const,
+            error: 'DOCUMENT_ENTITY_ID_REQUIRED',
+            message:
+              'Explicit reservationId or folioWindowId UUID is required for Folio Statement PDF generation.',
+          };
+        }
         const winRes = await client.query<{
           folio_window_id: string;
           window_number: number;
@@ -8692,40 +8882,26 @@ export class EdgeHttpRpcGateway {
           vkn_tax_number: string | null;
           guest_full_name: string | null;
         }>(
-          entityIdParam && isUuid(entityIdParam)
-            ? `SELECT fw.folio_window_id::text,
-                      fw.window_number,
-                      fw.window_purpose,
-                      vkn.vkn_tax_number,
-                      NULLIF(TRIM(CONCAT(COALESCE(gp.first_name, ''), ' ', COALESCE(gp.last_name, ''))), '') AS guest_full_name
-               FROM public.folio_window fw
-               LEFT JOIN public.legal_entity_vkn vkn ON vkn.vkn_id = fw.seller_vkn_id
-               LEFT JOIN public.reservation_master rm ON rm.reservation_id = fw.reservation_id
-               LEFT JOIN public.golden_profile gp ON gp.profile_id = COALESCE(fw.payer_profile_id, rm.primary_profile_id)
-               WHERE fw.tenant_id = $1::uuid
-                 AND (fw.folio_window_id = $2::uuid OR fw.reservation_id = $2::uuid)
-               ORDER BY (fw.window_number = $3) DESC, fw.window_number ASC
-               LIMIT 1`
-            : `SELECT fw.folio_window_id::text,
-                      fw.window_number,
-                      fw.window_purpose,
-                      vkn.vkn_tax_number,
-                      NULLIF(TRIM(CONCAT(COALESCE(gp.first_name, ''), ' ', COALESCE(gp.last_name, ''))), '') AS guest_full_name
-               FROM public.folio_window fw
-               LEFT JOIN public.legal_entity_vkn vkn ON vkn.vkn_id = fw.seller_vkn_id
-               LEFT JOIN public.reservation_master rm ON rm.reservation_id = fw.reservation_id
-               LEFT JOIN public.golden_profile gp ON gp.profile_id = COALESCE(fw.payer_profile_id, rm.primary_profile_id)
-               WHERE fw.tenant_id = $1::uuid
-               ORDER BY (fw.window_number = $2) DESC, fw.folio_window_id DESC
-               LIMIT 1`,
-          entityIdParam && isUuid(entityIdParam)
-            ? [tenantUuid, entityIdParam, windowNumber]
-            : [tenantUuid, windowNumber],
+          `SELECT fw.folio_window_id::text,
+                  fw.window_number,
+                  fw.window_purpose,
+                  vkn.vkn_tax_number,
+                  NULLIF(TRIM(CONCAT(COALESCE(gp.first_name, ''), ' ', COALESCE(gp.last_name, ''))), '') AS guest_full_name
+           FROM public.folio_window fw
+           LEFT JOIN public.legal_entity_vkn vkn ON vkn.vkn_id = fw.seller_vkn_id
+           LEFT JOIN public.reservation_master rm ON rm.reservation_id = fw.reservation_id
+           LEFT JOIN public.golden_profile gp ON gp.profile_id = COALESCE(fw.payer_profile_id, rm.primary_profile_id)
+           WHERE fw.tenant_id = $1::uuid
+             AND (fw.folio_window_id = $2::uuid OR fw.reservation_id = $2::uuid)
+           ORDER BY (fw.window_number = $3) DESC, fw.window_number ASC
+           LIMIT 1`,
+          [tenantUuid, entityIdParam, windowNumber],
         );
         const win = winRes.rows[0];
         if (!win) {
           return {
             ok: false as const,
+            status: 404 as const,
             error: 'FOLIO_RECORD_NOT_FOUND',
             message: `No live PostgreSQL folio window found for tenant ${tenantUuid}.`,
           };
@@ -8739,24 +8915,34 @@ export class EdgeHttpRpcGateway {
           guestName = win.guest_full_name.trim();
         }
 
+        // Deduplicate double-entry journal legs: select only receivable/deposit control-side legs (120.* / 340.*)
         const ledgerRes = await client.query<{
           trx_code: string;
           description: string | null;
+          entry_direction: string;
           net_amount_try: string | null;
           kdv_amount_try: string | null;
+          konaklama_tax_amt_try: string | null;
           gross_amount_try: string | null;
           debit_amount_try: string | null;
           credit_amount_try: string | null;
         }>(
           `SELECT trx_code,
                   description,
+                  entry_direction,
                   net_amount_try::text,
                   kdv_amount_try::text,
+                  konaklama_tax_amt_try::text,
                   gross_amount_try::text,
                   debit_amount_try::text,
                   credit_amount_try::text
            FROM public.folio_ledger_entry
-           WHERE tenant_id = $1::uuid AND folio_window_id = $2::uuid
+           WHERE tenant_id = $1::uuid
+             AND folio_window_id = $2::uuid
+             AND (
+               logo_gl_account_code LIKE '120.%'
+               OR logo_gl_account_code LIKE '340.%'
+             )
            ORDER BY occurred_at ASC, entry_id ASC`,
           [tenantUuid, win.folio_window_id],
         );
@@ -8764,17 +8950,22 @@ export class EdgeHttpRpcGateway {
         let runningBalance = new Decimal(0);
         for (const entry of ledgerRes.rows) {
           const netVal = new Decimal(entry.net_amount_try ?? '0').toFixed(2);
-          const taxVal = new Decimal(entry.kdv_amount_try ?? '0').toFixed(2);
-          const grossVal = new Decimal(entry.gross_amount_try ?? '0').toFixed(2);
+          const taxVal = new Decimal(entry.kdv_amount_try ?? '0')
+            .plus(new Decimal(entry.konaklama_tax_amt_try ?? '0'))
+            .toFixed(2);
           const debitDec = new Decimal(entry.debit_amount_try ?? '0');
           const creditDec = new Decimal(entry.credit_amount_try ?? '0');
           runningBalance = runningBalance.plus(debitDec).minus(creditDec);
+          const signedTotal =
+            entry.entry_direction === 'C' && debitDec.isZero() && creditDec.greaterThan(0)
+              ? creditDec.negated().toFixed(2)
+              : new Decimal(entry.gross_amount_try ?? '0').toFixed(2);
           lines.push({
             code: entry.trx_code,
             description: entry.description?.trim() || entry.trx_code,
             netTry: netVal,
             taxTry: taxVal,
-            totalTry: grossVal,
+            totalTry: signedTotal,
           });
         }
         if (lines.length === 0) {
@@ -8794,6 +8985,15 @@ export class EdgeHttpRpcGateway {
         params.documentType === 'CAYMA_FORM'
       ) {
         const entityIdParam = params.requestedEntityId?.trim() || null;
+        if (!entityIdParam) {
+          return {
+            ok: false as const,
+            status: 422 as const,
+            error: 'DOCUMENT_ENTITY_ID_REQUIRED',
+            message:
+              'Explicit contractId or contractNo is required for Timeshare / Cayma document generation.',
+          };
+        }
         const contractRes = await client.query<{
           ts_contract_id: string;
           contract_no: string;
@@ -8802,45 +9002,31 @@ export class EdgeHttpRpcGateway {
           vkn_tax_number: string | null;
           buyer_full_name: string | null;
         }>(
-          entityIdParam
-            ? `SELECT tdc.ts_contract_id::text,
-                      tdc.contract_no,
-                      tdc.contract_status,
-                      tdc.total_contract_price::text,
-                      vkn.vkn_tax_number,
-                      NULLIF(TRIM(CONCAT(COALESCE(gp.first_name, ''), ' ', COALESCE(gp.last_name, ''))), '') AS buyer_full_name
-               FROM public.timeshare_deed_contract tdc
-               LEFT JOIN public.legal_entity_vkn vkn ON vkn.vkn_id = tdc.seller_vkn_id
-               LEFT JOIN public.golden_profile gp ON gp.profile_id = tdc.buyer_profile_id
-               WHERE tdc.tenant_id = $1::uuid
-                 AND (tdc.contract_no = $2 OR ($3::boolean AND tdc.ts_contract_id = $4::uuid))
-               ORDER BY tdc.signed_at DESC
-               LIMIT 1`
-            : `SELECT tdc.ts_contract_id::text,
-                      tdc.contract_no,
-                      tdc.contract_status,
-                      tdc.total_contract_price::text,
-                      vkn.vkn_tax_number,
-                      NULLIF(TRIM(CONCAT(COALESCE(gp.first_name, ''), ' ', COALESCE(gp.last_name, ''))), '') AS buyer_full_name
-               FROM public.timeshare_deed_contract tdc
-               LEFT JOIN public.legal_entity_vkn vkn ON vkn.vkn_id = tdc.seller_vkn_id
-               LEFT JOIN public.golden_profile gp ON gp.profile_id = tdc.buyer_profile_id
-               WHERE tdc.tenant_id = $1::uuid
-               ORDER BY tdc.signed_at DESC
-               LIMIT 1`,
-          entityIdParam
-            ? [
-                tenantUuid,
-                entityIdParam,
-                isUuid(entityIdParam),
-                isUuid(entityIdParam) ? entityIdParam : '00000000-0000-0000-0000-000000000000',
-              ]
-            : [tenantUuid],
+          `SELECT tdc.ts_contract_id::text,
+                  tdc.contract_no,
+                  tdc.contract_status,
+                  tdc.total_contract_price::text,
+                  vkn.vkn_tax_number,
+                  NULLIF(TRIM(CONCAT(COALESCE(gp.first_name, ''), ' ', COALESCE(gp.last_name, ''))), '') AS buyer_full_name
+           FROM public.timeshare_deed_contract tdc
+           LEFT JOIN public.legal_entity_vkn vkn ON vkn.vkn_id = tdc.seller_vkn_id
+           LEFT JOIN public.golden_profile gp ON gp.profile_id = tdc.buyer_profile_id
+           WHERE tdc.tenant_id = $1::uuid
+             AND (tdc.contract_no = $2 OR ($3::boolean AND tdc.ts_contract_id = $4::uuid))
+           ORDER BY tdc.signed_at DESC
+           LIMIT 1`,
+          [
+            tenantUuid,
+            entityIdParam,
+            isUuid(entityIdParam),
+            isUuid(entityIdParam) ? entityIdParam : '00000000-0000-0000-0000-000000000000',
+          ],
         );
         const contract = contractRes.rows[0];
         if (!contract) {
           return {
             ok: false as const,
+            status: 404 as const,
             error: 'DEVREMULK_CONTRACT_NOT_FOUND',
             message: `No live PostgreSQL timeshare contract found for tenant ${tenantUuid}.`,
           };
@@ -8973,7 +9159,7 @@ export class EdgeHttpRpcGateway {
     if (!pgData.ok) {
       return {
         ok: false,
-        status: 404,
+        status: 'status' in pgData && pgData.status ? pgData.status : 404,
         error: pgData.error,
         message: pgData.message,
       };
@@ -9051,9 +9237,15 @@ export class EdgeHttpRpcGateway {
     const requestedEntityId =
       queryParams.get('id') ??
       queryParams.get('entityId') ??
+      queryParams.get('folioWindowId') ??
+      queryParams.get('reservationId') ??
+      queryParams.get('contractId') ??
       queryParams.get('folioId') ??
       (typeof rawInput.id === 'string' ? rawInput.id : undefined) ??
       (typeof rawInput.entityId === 'string' ? rawInput.entityId : undefined) ??
+      (typeof rawInput.folioWindowId === 'string' ? rawInput.folioWindowId : undefined) ??
+      (typeof rawInput.reservationId === 'string' ? rawInput.reservationId : undefined) ??
+      (typeof rawInput.contractId === 'string' ? rawInput.contractId : undefined) ??
       (typeof rawInput.folioId === 'string' ? rawInput.folioId : undefined);
     const requestedGuestName =
       queryParams.get('guestName') ??
@@ -9668,6 +9860,53 @@ export class EdgeHttpRpcGateway {
         case 'devremulk-cayma-after-unlock':
         case 'devremulk-cayma-after-unlock-saga':
         case 'cayma-after-unlock': {
+          const requireNonEmptyString = (val: unknown): string | null =>
+            typeof val === 'string' && val.trim().length > 0 ? val.trim() : null;
+          const requireValidDate = (val: unknown): Date | null => {
+            if (val instanceof Date && !Number.isNaN(val.getTime())) return val;
+            if (typeof val === 'string' && val.trim().length > 0) {
+              const parsed = new Date(val.trim());
+              if (!Number.isNaN(parsed.getTime())) return parsed;
+            }
+            return null;
+          };
+
+          const caymaContractId = requireNonEmptyString(rawInput.contractId);
+          const caymaContractNumber = requireNonEmptyString(rawInput.contractNumber);
+          const caymaSalesAgentId = requireNonEmptyString(rawInput.salesAgentId);
+          const caymaMemberGuestId = requireNonEmptyString(rawInput.memberGuestId);
+          const caymaInventoryWeekId = requireNonEmptyString(rawInput.inventoryWeekId);
+          const caymaSellerVkn = requireNonEmptyString(rawInput.sellerVkn);
+          const caymaSignDate = requireValidDate(rawInput.signDate);
+          const caymaDocumentsDeliveredDate = requireValidDate(rawInput.documentsDeliveredDate);
+          const caymaRescissionPostmarkDate = requireValidDate(rawInput.rescissionPostmarkDate);
+          const caymaRescissionArrivalDate = requireValidDate(rawInput.rescissionArrivalDate);
+
+          const missingCaymaFields: string[] = [];
+          if (!caymaContractId) missingCaymaFields.push('contractId');
+          if (!caymaContractNumber) missingCaymaFields.push('contractNumber');
+          if (!caymaSalesAgentId) missingCaymaFields.push('salesAgentId');
+          if (!caymaMemberGuestId) missingCaymaFields.push('memberGuestId');
+          if (!caymaInventoryWeekId) missingCaymaFields.push('inventoryWeekId');
+          if (!caymaSellerVkn) missingCaymaFields.push('sellerVkn');
+          if (!caymaSignDate) missingCaymaFields.push('signDate');
+          if (!caymaDocumentsDeliveredDate) missingCaymaFields.push('documentsDeliveredDate');
+          if (!caymaRescissionPostmarkDate) missingCaymaFields.push('rescissionPostmarkDate');
+          if (!caymaRescissionArrivalDate) missingCaymaFields.push('rescissionArrivalDate');
+
+          if (missingCaymaFields.length > 0) {
+            return {
+              status: 422,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                ok: false,
+                error: 'CAYMA_LEGAL_FIELDS_REQUIRED',
+                missingFields: missingCaymaFields,
+                message: `TKHK 6502 Art. 50 Cayma rescission requires explicit legal fields: ${missingCaymaFields.join(', ')}.`,
+              },
+            };
+          }
+
           const contractTotalAmount = parseMoneyInput(rawInput.contractTotalAmount);
           const paidDownPaymentAmount = parseMoneyInput(rawInput.paidDownPaymentAmount);
           const commissionAmount = parseMoneyInput(rawInput.commissionAmount);
@@ -9683,22 +9922,16 @@ export class EdgeHttpRpcGateway {
           sagaResult = await this.sagaOrchestrator.executeDevremulkCaymaAfterUnlockSaga({
             tenantId: sagaSessionTenantId,
             actor,
-            contractId: String(rawInput.contractId ?? `CT-${Date.now()}`),
-            contractNumber: String(rawInput.contractNumber ?? 'DV-2026-001'),
-            salesAgentId: String(rawInput.salesAgentId ?? 'AGENT-01'),
-            memberGuestId: String(rawInput.memberGuestId ?? 'GUEST-01'),
-            inventoryWeekId: String(rawInput.inventoryWeekId ?? 'WEEK-2026-42'),
-            sellerVkn: String(rawInput.sellerVkn ?? 'TENANT_DEFAULT_VKN'),
-            signDate: rawInput.signDate instanceof Date ? rawInput.signDate : new Date(String(rawInput.signDate ?? new Date().toISOString().slice(0, 10))),
-            documentsDeliveredDate: rawInput.documentsDeliveredDate instanceof Date
-              ? rawInput.documentsDeliveredDate
-              : new Date(String(rawInput.documentsDeliveredDate ?? new Date().toISOString().slice(0, 10))),
-            rescissionPostmarkDate: rawInput.rescissionPostmarkDate instanceof Date
-              ? rawInput.rescissionPostmarkDate
-              : new Date(String(rawInput.rescissionPostmarkDate ?? '2026-10-10')),
-            rescissionArrivalDate: rawInput.rescissionArrivalDate instanceof Date
-              ? rawInput.rescissionArrivalDate
-              : new Date(String(rawInput.rescissionArrivalDate ?? '2026-10-12')),
+            contractId: caymaContractId!,
+            contractNumber: caymaContractNumber!,
+            salesAgentId: caymaSalesAgentId!,
+            memberGuestId: caymaMemberGuestId!,
+            inventoryWeekId: caymaInventoryWeekId!,
+            sellerVkn: caymaSellerVkn!,
+            signDate: caymaSignDate!,
+            documentsDeliveredDate: caymaDocumentsDeliveredDate!,
+            rescissionPostmarkDate: caymaRescissionPostmarkDate!,
+            rescissionArrivalDate: caymaRescissionArrivalDate!,
             contractTotalAmount,
             paidDownPaymentAmount,
             commissionAmount,
