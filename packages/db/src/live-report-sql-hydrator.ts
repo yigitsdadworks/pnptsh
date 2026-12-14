@@ -160,12 +160,12 @@ export class LiveReportSqlHydrator {
           `/* hydrate:folio_summary */
            SELECT
              COALESCE(SUM(net_amount_try) FILTER (
-               WHERE (is_revenue = TRUE OR (entry_direction = 'C' AND is_operating_expense = FALSE))
+               WHERE is_revenue = TRUE
                  AND reverses_entry_id IS NULL
-                 AND (usali_schedule_code IN ('SCH-01-ROOMS', 'USALI_01_ROOMS') OR logo_gl_account_code LIKE '600.01%')
+                 AND (usali_schedule_code IN ('SCH-01-ROOMS', 'USALI_01_ROOMS', 'ROOMS') OR logo_gl_account_code LIKE '600.01%')
              ), 0)::text AS net_room_rev,
              COALESCE(SUM(net_amount_try) FILTER (
-               WHERE (is_revenue = TRUE OR (entry_direction = 'C' AND is_operating_expense = FALSE))
+               WHERE is_revenue = TRUE
                  AND reverses_entry_id IS NULL
                  AND is_non_fiscal_passthrough = FALSE
              ), 0)::text AS total_net_rev,
@@ -196,10 +196,20 @@ export class LiveReportSqlHydrator {
         }>(
           `/* hydrate:stays */
            SELECT
-             COUNT(*) FILTER (
-               WHERE occupant_status IN ('IN_HOUSE', 'CHECKED_IN')
-                 AND arrival_date <= $2::date
-                 AND departure_date > $2::date
+             COALESCE(
+               NULLIF((
+                 SELECT COUNT(DISTINCT rm.reservation_id)
+                   FROM public.reservation_master rm
+                  WHERE rm.tenant_id = $1::uuid
+                    AND rm.reservation_status IN ('CHECKED_IN', 'CHECKED_OUT')
+                    AND rm.arrival_date <= $2::date
+                    AND rm.departure_date > $2::date
+               ), 0),
+               COUNT(DISTINCT COALESCE(reservation_id, unit_id, stay_id)) FILTER (
+                 WHERE occupant_status IN ('IN_HOUSE', 'CHECKED_IN')
+                   AND arrival_date <= $2::date
+                   AND departure_date > $2::date
+               )
              )::text AS sold_nights,
              COUNT(*) FILTER (WHERE kbs_arrival_status = 'PENDING')::text AS kbs_pending,
              COUNT(*) FILTER (WHERE kbs_arrival_status IN ('SUBMITTED', 'ACKNOWLEDGED', 'CONFIRMED'))::text AS kbs_submitted
@@ -241,7 +251,7 @@ export class LiveReportSqlHydrator {
            FROM public.spa_appointment_booking b
            LEFT JOIN public.spa_service_menu_item m ON m.service_id = b.service_id
            WHERE b.tenant_id = $1::uuid
-             AND b.booking_status <> 'CANCELLED'
+             AND b.booking_status NOT IN ('CANCELLED', 'NO_SHOW', 'VOIDED')
              AND (b.appointment_date = $2::date OR b.appointment_date IS NULL)`,
           [tenantUuid, businessDate],
         ),
@@ -260,7 +270,7 @@ export class LiveReportSqlHydrator {
            FROM public.promissory_senet_note
            WHERE tenant_id = $1::uuid
              AND due_date < $2::date
-             AND custody_status NOT IN ('PAID', 'SETTLED', 'CANCELLED')`,
+             AND custody_status NOT IN ('PAID_SETTLED', 'CANCELLED_CAYMA', 'VOIDED_CAYMA')`,
           [tenantUuid, businessDate],
         ),
         client.query<{ open_wo: string }>(
@@ -336,22 +346,37 @@ export class LiveReportSqlHydrator {
            SELECT
              TO_CHAR(d.dt, 'YYYY-MM-DD') AS date_iso,
              (SELECT COUNT(*) FROM public.physical_unit pu WHERE pu.tenant_id = $1::uuid AND UPPER(pu.fo_occupancy_status) NOT IN ('OOO', 'OUT_OF_ORDER'))::int AS available_rooms,
-             (SELECT COUNT(*) FROM public.reservation_stay_occupant rso WHERE rso.tenant_id = $1::uuid AND rso.arrival_date <= d.dt AND rso.departure_date > d.dt AND rso.occupant_status IN ('IN_HOUSE', 'CHECKED_IN', 'CHECKED_OUT'))::int AS sold_rooms,
+             COALESCE(
+               NULLIF((
+                 SELECT COUNT(DISTINCT rm.reservation_id)
+                   FROM public.reservation_master rm
+                  WHERE rm.tenant_id = $1::uuid
+                    AND rm.reservation_status IN ('CHECKED_IN', 'CHECKED_OUT')
+                    AND rm.arrival_date <= d.dt
+                    AND rm.departure_date > d.dt
+               ), 0),
+               (SELECT COUNT(DISTINCT COALESCE(rso.reservation_id, rso.unit_id, rso.stay_id))
+                  FROM public.reservation_stay_occupant rso
+                 WHERE rso.tenant_id = $1::uuid
+                   AND rso.arrival_date <= d.dt
+                   AND rso.departure_date > d.dt
+                   AND rso.occupant_status IN ('IN_HOUSE', 'CHECKED_IN', 'CHECKED_OUT'))
+             )::int AS sold_rooms,
              COALESCE((
                SELECT SUM(fle.net_amount_try)
                FROM public.folio_ledger_entry fle
                WHERE fle.tenant_id = $1::uuid
                  AND fle.business_date = d.dt
-                 AND (fle.is_revenue = TRUE OR (fle.entry_direction = 'C' AND fle.is_operating_expense = FALSE))
+                 AND fle.is_revenue = TRUE
                  AND fle.reverses_entry_id IS NULL
-                 AND (fle.usali_schedule_code IN ('SCH-01-ROOMS', 'USALI_01_ROOMS') OR fle.logo_gl_account_code LIKE '600.01%')
+                 AND (fle.usali_schedule_code IN ('SCH-01-ROOMS', 'USALI_01_ROOMS', 'ROOMS') OR fle.logo_gl_account_code LIKE '600.01%')
              ), 0)::numeric(18,2)::text AS net_room_rev,
              COALESCE((
                SELECT SUM(fle.net_amount_try)
                FROM public.folio_ledger_entry fle
                WHERE fle.tenant_id = $1::uuid
                  AND fle.business_date = d.dt
-                 AND (fle.is_revenue = TRUE OR (fle.entry_direction = 'C' AND fle.is_operating_expense = FALSE))
+                 AND fle.is_revenue = TRUE
                  AND fle.reverses_entry_id IS NULL
                  AND fle.is_non_fiscal_passthrough = FALSE
              ), 0)::numeric(18,2)::text AS total_net_rev
@@ -368,19 +393,29 @@ export class LiveReportSqlHydrator {
         }>(
           `/* hydrate:stly_summary */
            SELECT
-             (SELECT COUNT(*)
-              FROM public.reservation_stay_occupant rso
-              WHERE rso.tenant_id = $1::uuid
-                AND rso.arrival_date <= ($2::date - INTERVAL '1 year')::date
-                AND rso.departure_date > ($2::date - INTERVAL '1 year')::date
-                AND rso.occupant_status IN ('IN_HOUSE', 'CHECKED_IN', 'CHECKED_OUT'))::text AS stly_sold_rooms,
+             COALESCE(
+               NULLIF((
+                 SELECT COUNT(DISTINCT rm.reservation_id)
+                   FROM public.reservation_master rm
+                  WHERE rm.tenant_id = $1::uuid
+                    AND rm.reservation_status IN ('CHECKED_IN', 'CHECKED_OUT')
+                    AND rm.arrival_date <= ($2::date - INTERVAL '1 year')::date
+                    AND rm.departure_date > ($2::date - INTERVAL '1 year')::date
+               ), 0),
+               (SELECT COUNT(DISTINCT COALESCE(rso.reservation_id, rso.unit_id, rso.stay_id))
+                  FROM public.reservation_stay_occupant rso
+                 WHERE rso.tenant_id = $1::uuid
+                   AND rso.arrival_date <= ($2::date - INTERVAL '1 year')::date
+                   AND rso.departure_date > ($2::date - INTERVAL '1 year')::date
+                   AND rso.occupant_status IN ('IN_HOUSE', 'CHECKED_IN', 'CHECKED_OUT'))
+             )::text AS stly_sold_rooms,
              COALESCE(SUM(net_amount_try) FILTER (
-               WHERE (is_revenue = TRUE OR (entry_direction = 'C' AND is_operating_expense = FALSE))
+               WHERE is_revenue = TRUE
                  AND reverses_entry_id IS NULL
-                 AND (usali_schedule_code IN ('SCH-01-ROOMS', 'USALI_01_ROOMS') OR logo_gl_account_code LIKE '600.01%')
+                 AND (usali_schedule_code IN ('SCH-01-ROOMS', 'USALI_01_ROOMS', 'ROOMS') OR logo_gl_account_code LIKE '600.01%')
              ), 0)::text AS stly_net_room_rev,
              COALESCE(SUM(net_amount_try) FILTER (
-               WHERE (is_revenue = TRUE OR (entry_direction = 'C' AND is_operating_expense = FALSE))
+               WHERE is_revenue = TRUE
                  AND reverses_entry_id IS NULL
                  AND is_non_fiscal_passthrough = FALSE
              ), 0)::text AS stly_total_net_rev,
@@ -474,7 +509,7 @@ export class LiveReportSqlHydrator {
              ON fle.stay_id = rso.stay_id
             AND fle.tenant_id = rm.tenant_id
             AND fle.business_date = $2::date
-            AND (fle.is_revenue = TRUE OR (fle.entry_direction = 'C' AND fle.is_operating_expense = FALSE))
+            AND fle.is_revenue = TRUE
             AND fle.reverses_entry_id IS NULL
            WHERE rm.tenant_id = $1::uuid
              AND rm.reservation_status NOT IN ('CANCELLED', 'NO_SHOW')
@@ -673,6 +708,7 @@ export class LiveReportSqlHydrator {
              LEFT JOIN public.spa_service_menu_item s ON s.service_id = b.service_id AND s.tenant_id = b.tenant_id
              LEFT JOIN public.spa_therapist_roster tr ON tr.therapist_user_id = b.therapist_user_id AND tr.tenant_id = b.tenant_id
             WHERE b.tenant_id = $1::uuid
+              AND b.booking_status NOT IN ('CANCELLED', 'NO_SHOW', 'VOIDED')
             GROUP BY COALESCE(c.cabin_code, b.cabin_id::text, 'CABIN-DEFAULT')
             LIMIT 50`,
           [tenantUuid],

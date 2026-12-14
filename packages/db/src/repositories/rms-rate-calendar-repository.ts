@@ -10,10 +10,11 @@
  *   - Min-LOS / Max-LOS (`min_los_nights`, `max_los_nights`)
  */
 
-import { Decimal, Money, toDecimal } from '@panoptesh/kernel';
+import { Decimal, Money, computeGrossInclusiveTaxBreakdown, toDecimal } from '@panoptesh/kernel';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
+import { resolveStatutoryTaxRatesTx } from './statutory-tax-rates.js';
 
 export type RateRestrictionViolationType = 'CTA' | 'CTD' | 'MIN_LOS' | 'MAX_LOS' | 'STOP_SELL';
 
@@ -52,6 +53,10 @@ export interface StayNightlyBreakdownItem {
   readonly adultRoomTry: string;
   readonly childSupplementTry: string;
   readonly boardSupplementTry: string;
+  readonly taxMode?: 'GROSS_INCLUSIVE';
+  readonly netTry?: string;
+  readonly kdvTry?: string;
+  readonly konaklamaTaxTry?: string;
   readonly derivedFromParentRatePlanId?: string | null;
 }
 
@@ -67,8 +72,12 @@ export interface StayPricingQuoteResult {
   readonly adultCount: number;
   readonly childAgesMonths: readonly number[];
   readonly boardBasisCode: string;
+  readonly taxMode?: 'GROSS_INCLUSIVE';
   readonly agreedNightlyBreakdownJsonb: readonly StayNightlyBreakdownItem[];
   readonly agreedTotalTry: string;
+  readonly netTotalTry?: string;
+  readonly kdvTotalTry?: string;
+  readonly konaklamaTaxTotalTry?: string;
   readonly averageNightlyTry: string;
   readonly overriddenViolations: readonly string[];
 }
@@ -615,8 +624,11 @@ export async function quoteAndValidateStayPricing(
     rp.child_ordering_rule === 'YOUNGEST_FIRST' ? a - b : b - a,
   );
 
-  // 7. Compute exact integer kuruş totals night-by-night
+  // 7. Compute exact integer kuruş totals night-by-night (GROSS-inclusive matching Night Audit D1)
   let totalMoney = Money.zero('TRY');
+  let totalNetMoney = Money.zero('TRY');
+  let totalKdvMoney = Money.zero('TRY');
+  let totalKonaklamaMoney = Money.zero('TRY');
   const breakdown: StayNightlyBreakdownItem[] = [];
 
   for (const d of stayNights) {
@@ -685,7 +697,18 @@ export async function quoteAndValidateStayPricing(
     );
 
     const nightTotal = adultRoomMoney.add(childSupplementMoney).add(boardSupplementMoney);
+    const { kdvPct, konaklamaPct } = await resolveStatutoryTaxRatesTx(
+      client,
+      tenantUuid,
+      d,
+      true,
+      'ROOM',
+    );
+    const nightTax = computeGrossInclusiveTaxBreakdown(nightTotal, kdvPct, konaklamaPct);
     totalMoney = totalMoney.add(nightTotal);
+    totalNetMoney = totalNetMoney.add(nightTax.netMoney);
+    totalKdvMoney = totalKdvMoney.add(nightTax.kdvMoney);
+    totalKonaklamaMoney = totalKonaklamaMoney.add(nightTax.konaklamaMoney);
 
     breakdown.push({
       stayDate: d,
@@ -693,6 +716,10 @@ export async function quoteAndValidateStayPricing(
       adultRoomTry: adultRoomMoney.amount.toFixed(2),
       childSupplementTry: childSupplementMoney.amount.toFixed(2),
       boardSupplementTry: boardSupplementMoney.amount.toFixed(2),
+      taxMode: 'GROSS_INCLUSIVE',
+      netTry: nightTax.netMoney.amount.toFixed(2),
+      kdvTry: nightTax.kdvMoney.amount.toFixed(2),
+      konaklamaTaxTry: nightTax.konaklamaMoney.amount.toFixed(2),
       derivedFromParentRatePlanId: entry.derivedFromParent,
     });
   }
@@ -709,8 +736,12 @@ export async function quoteAndValidateStayPricing(
     adultCount,
     childAgesMonths,
     boardBasisCode,
+    taxMode: 'GROSS_INCLUSIVE',
     agreedNightlyBreakdownJsonb: breakdown,
     agreedTotalTry: totalMoney.amount.toFixed(2),
+    netTotalTry: totalNetMoney.amount.toFixed(2),
+    kdvTotalTry: totalKdvMoney.amount.toFixed(2),
+    konaklamaTaxTotalTry: totalKonaklamaMoney.amount.toFixed(2),
     averageNightlyTry: avgNightly.amount.toFixed(2),
     overriddenViolations,
   };

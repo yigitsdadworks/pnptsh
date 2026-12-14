@@ -8,6 +8,7 @@ import {
   PolicyEvaluationContext,
   canonicalizeJson,
   computeEightStepHospitalityWaterfall,
+  computeGrossInclusiveTaxBreakdown,
   HospitalityWaterfallInput,
   HospitalityWaterfallResult,
   verifySignedSessionToken,
@@ -159,6 +160,7 @@ import {
   ReservationLifecycleRepository,
   CorePmsOperationsRepository,
   resolveStatutoryTaxRatesTx,
+  resolveOutputKdvGlAccount,
   TimeshareConflictError,
   WebTapuGateError,
   DomainCrudError,
@@ -9689,7 +9691,8 @@ export class EdgeHttpRpcGateway {
                 return { kind: 'TARGET_NOT_FOUND' as const, targetType, targetId };
               }
               if (rawRebate !== undefined && rawRebate !== null && Number(rawRebate) > 0) {
-                const amtStr = Number(rawRebate).toFixed(2);
+                const rebateGrossMoney = Money.from(Number(rawRebate), 'TRY');
+                const amtStr = rebateGrossMoney.amount.toFixed(2);
                 const bizRes = await client.query<{ business_date: string }>(
                   `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS business_date
                      FROM public.resort_tenant_campus
@@ -9701,9 +9704,152 @@ export class EdgeHttpRpcGateway {
                 if (!bizDate) {
                   throw new Error(`TENANT_BUSINESS_DATE_NOT_FOUND: ${workflowTenantId}`);
                 }
+                const rawSchedule = String(
+                  proposed['usali_schedule_code'] ?? proposed['usaliScheduleCode'] ?? 'ROOMS',
+                )
+                  .trim()
+                  .toUpperCase()
+                  .slice(0, 16);
+                const scheduleCode = rawSchedule || 'ROOMS';
+                const rawApplyAccom =
+                  proposed['apply_accommodation_tax'] ?? proposed['applyAccommodationTax'];
+                const isRoomRebate =
+                  typeof rawApplyAccom === 'boolean'
+                    ? rawApplyAccom
+                    : scheduleCode === 'ROOMS' || /ROOM|ACCOM/i.test(scheduleCode);
+                const rawTaxCat = String(
+                  proposed['tax_category'] ?? proposed['taxCategory'] ?? (isRoomRebate ? 'ROOM' : scheduleCode),
+                )
+                  .trim()
+                  .toUpperCase();
+                const { kdvPct, konaklamaPct } = await resolveStatutoryTaxRatesTx(
+                  client,
+                  workflowTenantId,
+                  bizDate,
+                  isRoomRebate,
+                  rawTaxCat || (isRoomRebate ? 'ROOM' : 'FNB'),
+                );
+                const { netMoney, kdvMoney, konaklamaMoney } = computeGrossInclusiveTaxBreakdown(
+                  rebateGrossMoney,
+                  kdvPct,
+                  konaklamaPct,
+                );
+                const netStr = netMoney.amount.toFixed(2);
+                const kdvStr = kdvMoney.amount.toFixed(2);
+                const konakStr = konaklamaMoney.amount.toFixed(2);
+                const kdvGlCode = resolveOutputKdvGlAccount(kdvPct);
+
                 const batchId = randomUUID();
-                const debitId = randomUUID();
-                const creditId = randomUUID();
+                const descText = `Maker-Checker Approved Rebate (${proposalId})`;
+                const refText = proposalId.slice(0, 32);
+
+                // Balanced double-entry Maker-Checker Rebate (D1 statutory tax reversal):
+                //   DR 611.01.001 (Net Rebate) + DR 391.01.xxx (KDV) + DR 360.02.001 (KV if room) = CR 120.01.001 (Gross)
+                if (netMoney.toKurus() > 0n) {
+                  await client.query(
+                    `INSERT INTO public.folio_ledger_entry (
+                       entry_id, tenant_id, folio_window_id, seller_vkn_id, business_date,
+                       entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+                       net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+                       gross_amount_try, fx_currency_code, fx_amount, tcmb_fx_rate,
+                       transaction_group, is_revenue, is_operating_expense,
+                       debit_amount_try, credit_amount_try, amount_net_try,
+                       journal_batch_id, description, reference_no, posted_by_user_id
+                     ) VALUES (
+                       $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date,
+                       'D', 'MC_REBATE', $6, '611.01.001',
+                       $7::numeric(18,2), $8::numeric(5,2), 0.00, $9::numeric(5,2), 0.00,
+                       $7::numeric(18,2), 'TRY', $7::numeric(18,2), 1.000000,
+                       'ADJUSTMENT', false, false,
+                       $7::numeric(18,2), 0.00, $7::numeric(18,2),
+                       $10::uuid, $11, $12, $13::uuid
+                     )`,
+                    [
+                      randomUUID(),
+                      workflowTenantId,
+                      winRow.folio_window_id,
+                      winRow.seller_vkn_id,
+                      bizDate,
+                      scheduleCode,
+                      netStr,
+                      kdvPct,
+                      konaklamaPct,
+                      batchId,
+                      descText,
+                      refText,
+                      checkerUserId,
+                    ],
+                  );
+                }
+                if (kdvMoney.toKurus() > 0n) {
+                  await client.query(
+                    `INSERT INTO public.folio_ledger_entry (
+                       entry_id, tenant_id, folio_window_id, seller_vkn_id, business_date,
+                       entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+                       net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+                       gross_amount_try, fx_currency_code, fx_amount, tcmb_fx_rate,
+                       transaction_group, is_revenue, is_operating_expense,
+                       debit_amount_try, credit_amount_try, amount_net_try,
+                       journal_batch_id, description, reference_no, posted_by_user_id
+                     ) VALUES (
+                       $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date,
+                       'D', 'MC_REBATE_KDV', 'SCH-TAX-KDV', $6,
+                       0.00, $7::numeric(5,2), $8::numeric(18,2), 0.00, 0.00,
+                       $8::numeric(18,2), 'TRY', $8::numeric(18,2), 1.000000,
+                       'TAX_LIABILITY', false, false,
+                       $8::numeric(18,2), 0.00, 0.00,
+                       $9::uuid, $10, $11, $12::uuid
+                     )`,
+                    [
+                      randomUUID(),
+                      workflowTenantId,
+                      winRow.folio_window_id,
+                      winRow.seller_vkn_id,
+                      bizDate,
+                      kdvGlCode,
+                      kdvPct,
+                      kdvStr,
+                      batchId,
+                      descText,
+                      refText,
+                      checkerUserId,
+                    ],
+                  );
+                }
+                if (konaklamaMoney.toKurus() > 0n) {
+                  await client.query(
+                    `INSERT INTO public.folio_ledger_entry (
+                       entry_id, tenant_id, folio_window_id, seller_vkn_id, business_date,
+                       entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+                       net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+                       gross_amount_try, fx_currency_code, fx_amount, tcmb_fx_rate,
+                       transaction_group, is_revenue, is_operating_expense,
+                       debit_amount_try, credit_amount_try, amount_net_try,
+                       journal_batch_id, description, reference_no, posted_by_user_id
+                     ) VALUES (
+                       $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date,
+                       'D', 'MC_REBATE_KONAK', 'SCH-TAX-KONAK', '360.02.001',
+                       0.00, 0.00, 0.00, $6::numeric(5,2), $7::numeric(18,2),
+                       $7::numeric(18,2), 'TRY', $7::numeric(18,2), 1.000000,
+                       'TAX_LIABILITY', false, false,
+                       $7::numeric(18,2), 0.00, 0.00,
+                       $8::uuid, $9, $10, $11::uuid
+                     )`,
+                    [
+                      randomUUID(),
+                      workflowTenantId,
+                      winRow.folio_window_id,
+                      winRow.seller_vkn_id,
+                      bizDate,
+                      konaklamaPct,
+                      konakStr,
+                      batchId,
+                      descText,
+                      refText,
+                      checkerUserId,
+                    ],
+                  );
+                }
                 await client.query(
                   `INSERT INTO public.folio_ledger_entry (
                      entry_id, tenant_id, folio_window_id, seller_vkn_id, business_date,
@@ -9713,37 +9859,32 @@ export class EdgeHttpRpcGateway {
                      transaction_group, is_revenue, is_operating_expense,
                      debit_amount_try, credit_amount_try, amount_net_try,
                      journal_batch_id, description, reference_no, posted_by_user_id
-                   ) VALUES
-                   (
+                   ) VALUES (
                      $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date,
-                     'D', 'MC_REBATE', 'ROOMS', '611.01.001',
-                     $6::numeric(18,2), 0.00, 0.00, 0.00, 0.00,
-                     $6::numeric(18,2), 'TRY', $6::numeric(18,2), 1.000000,
-                     'ADJUSTMENT', false, false,
-                     $6::numeric(18,2), 0.00, $6::numeric(18,2),
-                     $7::uuid, $8, $9, $10::uuid
-                   ),
-                   (
-                     $11::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date,
-                     'C', 'MC_REBATE', 'ROOMS', '120.01.001',
-                     $6::numeric(18,2), 0.00, 0.00, 0.00, 0.00,
-                     $6::numeric(18,2), 'TRY', $6::numeric(18,2), 1.000000,
+                     'C', 'MC_REBATE', $6, '120.01.001',
+                     $7::numeric(18,2), $8::numeric(5,2), $9::numeric(18,2), $10::numeric(5,2), $11::numeric(18,2),
+                     $12::numeric(18,2), 'TRY', $12::numeric(18,2), 1.000000,
                      'RECEIVABLE', false, false,
-                     0.00, $6::numeric(18,2), $6::numeric(18,2),
-                     $7::uuid, $8, $9, $10::uuid
+                     0.00, $12::numeric(18,2), $7::numeric(18,2),
+                     $13::uuid, $14, $15, $16::uuid
                    )`,
                   [
-                    debitId,
+                    randomUUID(),
                     workflowTenantId,
                     winRow.folio_window_id,
                     winRow.seller_vkn_id,
                     bizDate,
+                    scheduleCode,
+                    netStr,
+                    kdvPct,
+                    kdvStr,
+                    konaklamaPct,
+                    konakStr,
                     amtStr,
                     batchId,
-                    `Maker-Checker Approved Rebate (${proposalId})`,
-                    proposalId.slice(0, 32),
+                    descText,
+                    refText,
                     checkerUserId,
-                    creditId,
                   ],
                 );
                 executionSummary = {
@@ -9751,6 +9892,9 @@ export class EdgeHttpRpcGateway {
                   targetId,
                   journalBatchId: batchId,
                   rebatePostedTry: amtStr,
+                  rebateNetTry: netStr,
+                  rebateKdvTry: kdvStr,
+                  rebateKonaklamaTry: konakStr,
                 };
               } else if (typeof rawWinStatus === 'string' && rawWinStatus.trim()) {
                 await client.query(

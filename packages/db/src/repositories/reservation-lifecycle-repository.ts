@@ -18,6 +18,7 @@ import {
 } from '@panoptesh/contracts';
 import { Decimal, Money, computeGrossInclusiveTaxBreakdown, toDecimal } from '@panoptesh/kernel';
 import { resolveStatutoryTaxRatesTx } from './statutory-tax-rates.js';
+import { aggregateWindowTaxBreakdownTx } from './core-folio-night-audit-repository.js';
 import {
   computeIdentityDocBlindIndex,
   decryptProfileIdentityFieldTx,
@@ -477,9 +478,19 @@ async function postCityLedgerTransferTx(
     readonly targetCariId: string;
   },
 ): Promise<void> {
-  const amtKurus = Math.round(Number(opts.amountTry) * 100);
-  if (!Number.isFinite(amtKurus) || amtKurus <= 0) return;
-  const amtStr = (amtKurus / 100).toFixed(2);
+  const amtMoney = Money.from(opts.amountTry, 'TRY');
+  if (amtMoney.toKurus() <= 0n) return;
+  const amtStr = amtMoney.amount.toFixed(2);
+  const aggTax = await aggregateWindowTaxBreakdownTx(
+    client,
+    tenantUuid,
+    opts.folioWindowId,
+    amtMoney,
+    opts.businessDate,
+  );
+  const netStr = aggTax.netMoney.amount.toFixed(2);
+  const kdvStr = aggTax.kdvMoney.amount.toFixed(2);
+  const konakStr = aggTax.konaklamaMoney.amount.toFixed(2);
   const batchId = crypto.randomUUID();
 
   const insertSql = `INSERT INTO public.folio_ledger_entry (
@@ -491,20 +502,22 @@ async function postCityLedgerTransferTx(
    ) VALUES (
      $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date, $6::char(1),
      'CITY_LEDGER_XFER', 'AR_CITY_LEDGER', $7, true,
-     $8::numeric(18,2), 0, 0.00, 0, 0.00,
-     $8::numeric(18,2), 'TRY', $8::numeric(18,2), 1.000000, $9, $10::uuid,
-     'PAYMENT', false, false, $11::numeric(18,2), $12::numeric(18,2), $8::numeric(18,2), $13::uuid
+     $8::numeric(18,2), $9::numeric(5,2), $10::numeric(18,2), $11::numeric(5,2), $12::numeric(18,2),
+     $13::numeric(18,2), 'TRY', $13::numeric(18,2), 1.000000, $14, $15::uuid,
+     'CITY_LEDGER', false, false, $16::numeric(18,2), $17::numeric(18,2), $8::numeric(18,2), $18::uuid
    )`;
 
-  // Debit 120.02.001 City Ledger AR
+  // Debit 120.02.001 City Ledger AR (preserving aggregated underlying window tax totals)
   await client.query(insertSql, [
     crypto.randomUUID(), tenantUuid, opts.folioWindowId, opts.sellerVknId, opts.businessDate, 'D',
-    '120.02.001', amtStr, `CARI:${opts.targetCariId}`, opts.unitId ?? null, amtStr, '0.00', batchId,
+    '120.02.001', netStr, aggTax.dominantKdvPct, kdvStr, aggTax.dominantKonaklamaPct, konakStr,
+    amtStr, `CARI:${opts.targetCariId}`, opts.unitId ?? null, amtStr, '0.00', batchId,
   ]);
   // Credit 120.01.001 Guest Ledger AR (clears guest folio balance to 0.00)
   await client.query(insertSql, [
     crypto.randomUUID(), tenantUuid, opts.folioWindowId, opts.sellerVknId, opts.businessDate, 'C',
-    '120.01.001', amtStr, `CARI:${opts.targetCariId}`, opts.unitId ?? null, '0.00', amtStr, batchId,
+    '120.01.001', netStr, aggTax.dominantKdvPct, kdvStr, aggTax.dominantKonaklamaPct, konakStr,
+    amtStr, `CARI:${opts.targetCariId}`, opts.unitId ?? null, '0.00', amtStr, batchId,
   ]);
 }
 
