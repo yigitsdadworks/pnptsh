@@ -421,6 +421,40 @@ const zeroMatchGates = [
     pattern: String.raw`procDef\?\.defaultPermissionKey \?\? routerDef\.defaultPermissionKey`,
     roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src/http-rpc-gateway.ts')],
   },
+
+  // Wave-7 Static Gates (SG.1 .. SG.3, SG.6, SG.11)
+  {
+    id: 'SG.1',
+    desc: 'Zero resolveSseTenantUuid hits under apps/ and packages/ (N1)',
+    pattern: String.raw`resolveSseTenantUuid`,
+    roots: [path.join(REPO_ROOT, 'apps'), path.join(REPO_ROOT, 'packages')],
+  },
+  {
+    id: 'SG.2',
+    desc: 'Zero ensureSisterAppBaselineTx hits in apps/*/src, packages/*/src and api/ (N11)',
+    pattern: String.raw`ensureSisterAppBaselineTx`,
+    roots: [...ALL_PROD_SRC, path.join(REPO_ROOT, 'api')],
+    excludeTestHelpersDir: true,
+  },
+  {
+    id: 'SG.3',
+    desc: 'Zero INSERT INTO public.pos_menu_plu_item hits in apps/*/src (N4)',
+    pattern: String.raw`INSERT INTO public\.pos_menu_plu_item`,
+    roots: ALL_APP_SRC,
+  },
+  {
+    id: 'SG.6',
+    desc: 'Zero equal-branch numeric ternary in packages/db/src/pg-pool-driver.ts (P2-3)',
+    pattern: String.raw`\?\s*([0-9]+)\s*:\s*\1\b`,
+    roots: [path.join(REPO_ROOT, 'packages/db/src/pg-pool-driver.ts')],
+  },
+  {
+    id: 'SG.11',
+    desc: "Zero DECREE_11263, resolveStatutoryKonaklamaTaxRate, or new Decimal('0.02') in prod src (N19)",
+    pattern: String.raw`DECREE_11263|resolveStatutoryKonaklamaTaxRate|new Decimal\('0\.02'\)`,
+    roots: ALL_PROD_SRC,
+    excludeTestHelpersDir: true,
+  },
 ];
 
 const minCountGates = [
@@ -668,6 +702,273 @@ for (const gate of minCountGates) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Wave-7 Custom Static Gates (SG.4, SG.5, SG.7, SG.8, SG.9, SG.10)
+// ---------------------------------------------------------------------------
+
+// SG.4 (P2-2): Raw error leakage grep count <= Sprint 01 report accepted count (0)
+{
+  // Accepted count from llm-notes/alpharemed-wave7/reports/wave7-sprint-01-report.md §3.2
+  const SG4_ACCEPTED_MAX_COUNT = 0;
+  const sg4Files = [];
+  for (const appSrc of ALL_APP_SRC) {
+    for (const entry of fs.readdirSync(appSrc, { withFileTypes: true })) {
+      if (entry.isFile() && (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx'))) {
+        sg4Files.push(path.join(appSrc, entry.name));
+      }
+    }
+  }
+  const sg4Pattern = String.raw`(message|error|detail): *(\(?(err|e|error|cause)( as Error)?\)?\.message|String\((err|e|error|cause)\)|(err|e|error|cause) instanceof Error \? (err|e|error|cause)\.message)`;
+  const { matches: sg4Matches } = runGrep(sg4Pattern, sg4Files);
+  if (sg4Matches.length > SG4_ACCEPTED_MAX_COUNT) {
+    failed = true;
+    console.error(
+      `[FAIL] SG.4: Raw error leakage in apps/*/src/*.{ts,tsx} (${sg4Matches.length} > accepted ${SG4_ACCEPTED_MAX_COUNT})`,
+    );
+    for (const m of sg4Matches.slice(0, 20)) console.error(`       ${m}`);
+  } else {
+    console.log(
+      `[PASS] SG.4: Raw error leakage in apps/*/src/*.{ts,tsx} (count=${sg4Matches.length} <= accepted ${SG4_ACCEPTED_MAX_COUNT})`,
+    );
+  }
+}
+
+// SG.5 (Test integrity): Wave-7 test manifest exists and has 0 skip/only/todo/fails markers
+{
+  // Note: Sprint 10a test file is named pg-wave7-sprint10-cashier-shift-tender-gl-and-closed-period.test.ts
+  const WAVE7_TEST_MANIFEST = [
+    'packages/connector-logo-rest/src/__tests__/logo-sales-invoice-payload.test.ts',
+    'apps/web-enterprise/src/__tests__/pg-wave7-sprint01-tenant-realtime-and-error-opacity.test.ts',
+    'packages/db/src/__tests__/pg-wave7-sprint02-logo-document-pipeline.test.ts',
+    'packages/db/src/__tests__/pg-wave7-sprint03-tax-base-and-rate-schedule.test.ts',
+    'packages/db/src/__tests__/pg-wave7-sprint04-no-runtime-fabrication.test.ts',
+    'apps/pos-kds-terminal/src/__tests__/pg-wave7-sprint05-plu-master-integrity.test.ts',
+    'apps/web-enterprise/src/__tests__/pg-wave7-sprint05-crud-workflow-owned.test.ts',
+    'packages/db/src/__tests__/pg-wave7-sprint06-outbox-lease-and-revision-log.test.ts',
+    'packages/db/src/__tests__/pg-wave7-sprint07-pii-and-cayma.test.ts',
+    'apps/guest-owner-superapp/src/__tests__/pg-wave7-sprint08-no-card-data.test.ts',
+    'packages/db/src/__tests__/pg-wave7-sprint08-card-storage-dropped.test.ts',
+    'packages/db/src/__tests__/pg-wave7-sprint09-rms-pace-forecast-and-bar.test.ts',
+    'apps/web-enterprise/src/__tests__/pg-wave7-sprint09-rms-routes.test.ts',
+    'packages/db/src/__tests__/pg-wave7-sprint10-cashier-shift-tender-gl-and-closed-period.test.ts',
+    'apps/web-enterprise/src/__tests__/pg-wave7-sprint10-cashier-and-deposit-routes.test.ts',
+    'packages/db/src/__tests__/pg-wave7-sprint11-owner-statement.test.ts',
+    'apps/guest-owner-superapp/src/__tests__/pg-wave7-sprint11-owner-statement-route.test.ts',
+    'apps/web-enterprise/src/__tests__/pg-wave7-sprint11-owner-statement-portal-route.test.ts',
+  ];
+  const forbiddenTestMarkerRe = /\.skip\(|\.only\(|\.todo\(|skipIf\(|runIf\(|test\.fails/;
+  const sg5Violations = [];
+  for (const relFile of WAVE7_TEST_MANIFEST) {
+    const absFile = path.join(REPO_ROOT, relFile);
+    if (!fs.existsSync(absFile)) {
+      sg5Violations.push(`MISSING: ${relFile}`);
+      continue;
+    }
+    const lines = fs.readFileSync(absFile, 'utf8').split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      if (forbiddenTestMarkerRe.test(lines[i])) {
+        sg5Violations.push(`${relFile}:${i + 1}: ${lines[i].trim()}`);
+      }
+    }
+  }
+  if (sg5Violations.length > 0) {
+    failed = true;
+    console.error(`[FAIL] SG.5: Wave-7 test manifest integrity failed (${sg5Violations.length} issue(s))`);
+    for (const v of sg5Violations.slice(0, 20)) console.error(`       ${v}`);
+  } else {
+    console.log(`[PASS] SG.5: All ${WAVE7_TEST_MANIFEST.length} Wave-7 manifest test files exist with 0 skip/only/todo/fails markers.`);
+  }
+}
+
+// SG.7 (N11, N15, owner rule "no fake data"): W7-04.8 sweep allow-list + forbidden literals
+{
+  const sg7Roots = [...ALL_PROD_SRC, path.join(REPO_ROOT, 'api'), path.join(REPO_ROOT, 'scripts')];
+  const { matches: forbiddenFakeMatches } = runGrep(
+    String.raw`simulation/|seedNarven|demo-fixtures|buildDemoCutoverFixture`,
+    sg7Roots,
+    { excludeTestHelpersDir: true },
+  );
+  // Explicit allow-list derived from llm-notes/alpharemed-wave7/reports/wave7-sprint-04-report.md (W7-04.8 Class C/D)
+  // plus Sprint 09 statistical sampleCount/samples in rms-pace-forecast-repository.ts
+  const SG7_CLASS_C_ALLOWLIST = [
+    { file: 'apps/edge-api-server/src/godview/godview-flight-recorder.ts', pattern: /witness sample/ },
+    { file: 'apps/edge-api-server/src/hardware-and-cutover-cluster-controller.ts', pattern: /Zero built-in demo fixture arrays are allowed/ },
+    { file: 'apps/edge-api-server/src/http-rpc-gateway.ts', pattern: /sampleGmp3Frame|sampleFrameHex|gmp3SampleFrameHex|unseeded FK parent/ },
+    { file: 'apps/edge-api-server/src/routers/domain-router-handlers.ts', pattern: /zero static seed units/ },
+    { file: 'apps/edge-api-server/src/solvers/hospitality-models-m01-to-m20.ts', pattern: /sampleSize|without seeded PostgreSQL campus/ },
+    { file: 'apps/guest-owner-superapp/src/guest-superapp-server.tsx', pattern: /dummy scrypt/ },
+    { file: 'apps/pos-kds-terminal/src/index.ts', pattern: /DUMMY_SCRYPT_SALT|touch_pos_constant_time_dummy_salt|DUMMY_SCRYPT_HASH|dummyBuf/ },
+    { file: 'apps/staff-mobile-pwa/src/screens/StaffMobileScreens.tsx', pattern: /compliant sample is logged/ },
+    { file: 'apps/station-usb-bridge/src/index.ts', pattern: /DUMMY_SCRYPT_SALT|station_binder_constant_time_dummy_salt/ },
+    { file: 'apps/web-enterprise/src/index.ts', pattern: /DUMMY_BADGE_SALT|enterprise_portal_constant_time_dummy_salt/ },
+    { file: 'apps/web-enterprise/src/screens/CommercialAndCrmScreens.tsx', pattern: /samplePriceFormatted/ },
+    { file: 'apps/web-enterprise/src/screens/Depts09To12CompleteScreens.tsx', pattern: /HACCP witness sample/ },
+    { file: 'apps/web-enterprise/src/screens/Depts13To16CompleteScreens.tsx', pattern: /Target Demographic/ },
+    { file: 'apps/web-enterprise/src/screens/LivePgDomainTable.tsx', pattern: /Replaces static mock tables/ },
+    { file: 'apps/web-enterprise/src/screens/PMSScreens.tsx', pattern: /sample 8-step tax quote|seedLines|liveWindowSeedLinesByWin/ },
+    { file: 'packages/contracts/src/report-catalogue.ts', pattern: /haccp_witness_sample_72h/ },
+    { file: 'packages/contracts/src/structural-allowlist.ts', pattern: /dimensionless demographic ratio/ },
+    { file: 'packages/db/src/canonical-table-registry.ts', pattern: /haccp_witness_sample_72h/ },
+    { file: 'packages/db/src/live-report-sql-hydrator.ts', pattern: /sample_qr_code|haccp_witness_sample_72h/ },
+    { file: 'packages/db/src/repositories/reservation-repository.ts', pattern: /without application-level mocks/ },
+    { file: 'packages/db/src/repositories/rms-pace-forecast-repository.ts', pattern: /samples|sampleCount|sample_count/ },
+    { file: 'packages/db/src/repositories/timeshare-hoa-repository.ts', pattern: /Zero mocks, zero fallbacks/ },
+    { file: 'packages/domain/src/identity/golden-profile-engine.ts', pattern: /sampleCipher/ },
+    { file: 'packages/domain/src/reports/complete-32-report-families-engine.ts', pattern: /HACCP 72-hour witness samples/ },
+    { file: 'packages/kernel/src/policy/staff-auth-verifier.ts', pattern: /dummy scrypt|CONSTANT_TIME_DUMMY_SCRYPT_SALT|constant_time_dummy/ },
+    { file: 'packages/ui/src/hospitality-client-runtime.ts', pattern: /minimal mock row/ },
+  ];
+  const { matches: sweepMatches } = runGrep(
+    String.raw`Narven|demo|Demo|mock|dummy|seed|sample`,
+    sg7Roots,
+    { excludeTestHelpersDir: true },
+  );
+  const unallowedSweep = [];
+  for (const line of sweepMatches) {
+    const firstColon = line.indexOf(':');
+    const secondColon = line.indexOf(':', firstColon + 1);
+    const relFile = line.slice(0, firstColon);
+    const text = line.slice(secondColon + 1);
+    const allowed = SG7_CLASS_C_ALLOWLIST.some(
+      (entry) => entry.file === relFile && entry.pattern.test(text),
+    );
+    if (!allowed) {
+      unallowedSweep.push(line);
+    }
+  }
+  const sg7Violations = [...forbiddenFakeMatches, ...unallowedSweep];
+  if (sg7Violations.length > 0) {
+    failed = true;
+    console.error(`[FAIL] SG.7: Fake-data sweep found ${sg7Violations.length} unallowed hit(s)`);
+    for (const v of sg7Violations.slice(0, 20)) console.error(`       ${v}`);
+  } else {
+    console.log(
+      `[PASS] SG.7: Fake-data sweep clean (0 forbidden literals; all ${sweepMatches.length} sweep hits match Sprint 04/09 allow-list).`,
+    );
+  }
+}
+
+// SG.8 (D3, P1-3): Zero card data / PCI vault references in prod src & apps/pci-tokenization-vault/ removed
+{
+  const sg8Roots = [...ALL_PROD_SRC, path.join(REPO_ROOT, 'api')];
+  const pciDirExists = fs.existsSync(path.join(REPO_ROOT, 'apps/pci-tokenization-vault'));
+  const { matches: sg8ExactMatches } = runGrep(
+    String.raw`pciVaultUrl|PCI_VAULT_URL|vcc_vault_token|savedCardTokens|payments/tokenize|PostgresPciVaultStore|\bcardPan\b|card-pan|[cC][vV][vV]`,
+    sg8Roots,
+    { excludeTestHelpersDir: true },
+  );
+  if (pciDirExists || sg8ExactMatches.length > 0) {
+    failed = true;
+    console.error(
+      `[FAIL] SG.8: Card/PCI vault gate failed (pciDirExists=${pciDirExists}, matches=${sg8ExactMatches.length})`,
+    );
+    for (const m of sg8ExactMatches.slice(0, 20)) console.error(`       ${m}`);
+  } else {
+    console.log('[PASS] SG.8: Zero card/PCI vault references in prod src and apps/pci-tokenization-vault/ does not exist.');
+  }
+}
+
+// SG.9 (N13, N14): W7-08.7 step 3 literal-fallback regex has 0 hits in prod src, api and scripts
+{
+  const sg9Roots = [...ALL_PROD_SRC, path.join(REPO_ROOT, 'api'), path.join(REPO_ROOT, 'scripts')];
+  const { matches: sg9Matches } = runGrep(
+    String.raw`(SECRET|TOKEN|KEY|KEK|PASSWORD)[A-Z_]*'\]\s*(\?\?|\|\|)\s*'`,
+    sg9Roots,
+    { excludeTestHelpersDir: true },
+  );
+  if (sg9Matches.length > 0) {
+    failed = true;
+    console.error(
+      `[FAIL] SG.9: W7-08.7 literal-fallback regex found ${sg9Matches.length} hit(s) in prod src/api/scripts`,
+    );
+    for (const m of sg9Matches.slice(0, 20)) console.error(`       ${m}`);
+  } else {
+    console.log('[PASS] SG.9: Zero secret/token/key/KEK/password literal fallbacks in prod src, api and scripts.');
+  }
+}
+
+// SG.10 (D7, N17): Logo sole issuer (a) no GIB outbox inserts, (b) frozen UBL signers unused,
+// (c) Logo field names confined to LOGO_SALES_INVOICE_FIELD_MAP & pre-existing Logo builders, (d) no Math.random in db repos
+{
+  const sg10Violations = [];
+
+  // (a) No INSERT INTO public.integration_transactional_outbox naming GIB_EFATURA|GIB_EARSIV|GIB_UBL_TR|GIB_EADISYON within 6 lines
+  const gibTargetRe = /'GIB_(EFATURA|EARSIV|UBL_TR|EADISYON)'/;
+  const walkProdFiles = (dir, out) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === '__tests__' || entry.name === 'testing' || entry.name === 'dist' || entry.name === 'node_modules') {
+        continue;
+      }
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walkProdFiles(full, out);
+      } else if (entry.isFile() && /\.(ts|tsx|js|mjs)$/.test(entry.name)) {
+        out.push(full);
+      }
+    }
+  };
+  const prodFiles = [];
+  for (const r of ALL_PROD_SRC) walkProdFiles(r, prodFiles);
+  for (const absFile of prodFiles) {
+    const lines = fs.readFileSync(absFile, 'utf8').split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      if (/INSERT\s+INTO\s+public\.integration_transactional_outbox/i.test(lines[i])) {
+        const windowEnd = Math.min(lines.length - 1, i + 6);
+        for (let j = i; j <= windowEnd; j++) {
+          if (gibTargetRe.test(lines[j])) {
+            sg10Violations.push(`(a) ${path.relative(REPO_ROOT, absFile)}:${j + 1}: ${lines[j].trim()}`);
+          }
+        }
+      }
+    }
+  }
+
+  // (b) Frozen UBL signers have 0 call sites outside packages/contracts/src, packages/connector-tr-statutory/src and tests
+  const { matches: sg10bMatches } = runGrep(
+    String.raw`buildSignedGibInvoiceXml|buildSharedGibEAdisyonUblXml|signGibEAdisyonTicketXml|buildFinalCheckoutInvoice`,
+    ALL_PROD_SRC,
+    { excludeTestHelpersDir: true },
+  );
+  for (const m of sg10bMatches) {
+    if (
+      !m.startsWith('packages/contracts/src/') &&
+      !m.startsWith('packages/connector-tr-statutory/src/')
+    ) {
+      sg10Violations.push(`(b) ${m}`);
+    }
+  }
+
+  // (c) "ARP_CODE", "MASTER_CODE", "ADD_TAX_CODE" confined to connector-logo-rest/src/index.ts
+  const { matches: sg10cMatches } = runGrep(
+    String.raw`"ARP_CODE"|"MASTER_CODE"|"ADD_TAX_CODE"`,
+    ALL_PROD_SRC,
+    { excludeTestHelpersDir: true },
+  );
+  for (const m of sg10cMatches) {
+    if (!m.startsWith('packages/connector-logo-rest/src/index.ts:')) {
+      sg10Violations.push(`(c) ${m}`);
+    }
+  }
+
+  // (d) Math.random has 0 hits in packages/db/src/repositories
+  const { matches: sg10dMatches } = runGrep(
+    String.raw`Math\.random`,
+    [path.join(REPO_ROOT, 'packages/db/src/repositories')],
+    { excludeTestHelpersDir: true },
+  );
+  for (const m of sg10dMatches) {
+    sg10Violations.push(`(d) ${m}`);
+  }
+
+  if (sg10Violations.length > 0) {
+    failed = true;
+    console.error(`[FAIL] SG.10: Logo sole-issuer / N17 static gate failed (${sg10Violations.length} violation(s))`);
+    for (const v of sg10Violations.slice(0, 20)) console.error(`       ${v}`);
+  } else {
+    console.log('[PASS] SG.10: Zero GIB outbox inserts, frozen UBL signers unused, Logo fields confined, 0 Math.random in db repos.');
+  }
+}
+
 if (!skipDb) {
   const dbUrl = process.env['DATABASE_URL'] || 'postgres://postgres:postgres@127.0.0.1:5432/panoptesh_test';
   const psqlBin = resolvePsqlBinary();
@@ -709,8 +1010,14 @@ if (!skipDb) {
   }
 
   // ---------------------------------------------------------------------------
-  // Live Behavioral Contract Checks (BC.1 .. BC.5) inside Rolled-Back Tx
+  // Live Behavioral Contract Checks (BC.1 .. BC.17) inside Rolled-Back Tx
   // ---------------------------------------------------------------------------
+  let kernelModule;
+  try {
+    kernelModule = await import('@panoptesh/kernel');
+  } catch {
+    kernelModule = await import('../packages/kernel/dist/index.js');
+  }
   let dbModule;
   try {
     dbModule = await import('@panoptesh/db');
@@ -723,9 +1030,69 @@ if (!skipDb) {
   } catch {
     dbTestingModule = await import('../packages/db/dist/testing/index.js');
   }
-  const { PostgresPoolSqlDriver } = dbModule;
+  const { Money, computeGrossInclusiveTaxBreakdown } = kernelModule;
+  const {
+    PostgresPoolSqlDriver,
+    CorePmsOperationsRepository,
+    CoreFolioAndNightAuditRepository,
+    ReservationLifecycleRepository,
+    resolveTenantWriteContextTx,
+    computeIdentityDocBlindIndex,
+    computeAdditivePickupForecast,
+  } = dbModule;
   const { seedSisterAppBaselineFixtureTx } = dbTestingModule;
   const driver = new PostgresPoolSqlDriver({ connectionString: dbUrl, max: 3 });
+
+  // Pure Behavioral Checks (BC.8, BC.15)
+  try {
+    const b1 = computeGrossInclusiveTaxBreakdown(Money.from('11100.00', 'TRY'), 10, 1);
+    const b2 = computeGrossInclusiveTaxBreakdown(Money.from('11200.00', 'TRY'), 10, 2);
+    const ok1 =
+      b1.netMoney.amount.toFixed(2) === '10000.00' &&
+      b1.konaklamaMoney.amount.toFixed(2) === '100.00' &&
+      b1.kdvMoney.amount.toFixed(2) === '1000.00';
+    const ok2 =
+      b2.netMoney.amount.toFixed(2) === '10000.00' &&
+      b2.konaklamaMoney.amount.toFixed(2) === '200.00' &&
+      b2.kdvMoney.amount.toFixed(2) === '1000.00';
+    if (!ok1 || !ok2) {
+      failed = true;
+      console.error(
+        `[FAIL] BC.8: computeGrossInclusiveTaxBreakdown D1 lock failed (11100@10/1=${b1.netMoney.amount.toFixed(2)}/${b1.konaklamaMoney.amount.toFixed(2)}/${b1.kdvMoney.amount.toFixed(2)}, 11200@10/2=${b2.netMoney.amount.toFixed(2)}/${b2.konaklamaMoney.amount.toFixed(2)}/${b2.kdvMoney.amount.toFixed(2)})`,
+      );
+    } else {
+      console.log(
+        '[PASS] BC.8: computeGrossInclusiveTaxBreakdown locked D1 rule (11100@10%/1% -> 10000/100/1000; 11200@10%/2% -> 10000/200/1000).',
+      );
+    }
+  } catch (err) {
+    failed = true;
+    console.error(`[FAIL] BC.8: Pure check threw: ${err?.message ?? String(err)}`);
+  }
+
+  try {
+    const f1 = computeAdditivePickupForecast(10, [2, 4, 6, 8]);
+    const f2 = computeAdditivePickupForecast(5, [1, 2, 3]);
+    const ok1 =
+      f1.forecastRooms === 15 &&
+      f1.method === 'ADDITIVE_PICKUP_MEDIAN_DOW8W' &&
+      f1.sampleCount === 4;
+    const ok2 =
+      f2.forecastRooms === 5 &&
+      f2.method === 'OTB_ONLY_INSUFFICIENT_HISTORY' &&
+      f2.sampleCount === 3;
+    if (!ok1 || !ok2) {
+      failed = true;
+      console.error(`[FAIL] BC.15: computeAdditivePickupForecast mismatch: ${JSON.stringify({ f1, f2 })}`);
+    } else {
+      console.log(
+        '[PASS] BC.15: computeAdditivePickupForecast verified (10+[2,4,6,8]->15 ADDITIVE_PICKUP_MEDIAN_DOW8W; 5+[1,2,3]->5 OTB_ONLY_INSUFFICIENT_HISTORY).',
+      );
+    }
+  } catch (err) {
+    failed = true;
+    console.error(`[FAIL] BC.15: Pure check threw: ${err?.message ?? String(err)}`);
+  }
 
   class BehavioralRollbackSentinel extends Error {
     constructor(report) {
@@ -739,15 +1106,35 @@ if (!skipDb) {
     try {
       await fn();
       await tx.query(`RELEASE SAVEPOINT ${spName}`);
-      return { rejected: false, code: null };
+      return { rejected: false, code: null, message: '' };
     } catch (err) {
       await tx.query(`ROLLBACK TO SAVEPOINT ${spName}`);
       await tx.query(`RELEASE SAVEPOINT ${spName}`);
       const code = String(err?.code ?? '');
+      const message = err?.message ?? String(err);
       if (expectedSqlStates && !expectedSqlStates.includes(code)) {
-        return { rejected: false, code, message: err?.message ?? String(err) };
+        return { rejected: false, code, message };
       }
-      return { rejected: true, code };
+      return { rejected: true, code, message };
+    }
+  }
+
+  async function runIsolatedCheck(tx, name, fn) {
+    const sp = `sp_chk_${name.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+    await tx.query(`SAVEPOINT ${sp}`);
+    try {
+      const result = await fn();
+      await tx.query(`RELEASE SAVEPOINT ${sp}`);
+      return { ok: true, result };
+    } catch (err) {
+      try {
+        await tx.query('RESET ROLE');
+      } catch {
+        // ignore if already reset or tx aborted before rollback
+      }
+      await tx.query(`ROLLBACK TO SAVEPOINT ${sp}`);
+      await tx.query(`RELEASE SAVEPOINT ${sp}`);
+      return { ok: false, error: err?.message ?? String(err) };
     }
   }
 
@@ -807,7 +1194,12 @@ if (!skipDb) {
             ]),
         );
 
-        // BC.2: tenant_revision_event statement-level trigger log (W7-06)
+        // BC.2: tenant_revision_event statement-level trigger log (W7-06) + resort_tenant_campus xmin invariance (BC.14)
+        const campusXminBeforeRes = await tx.query(
+          `SELECT xmin::text AS xmin FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid`,
+          [baseA.tenantUuid],
+        );
+        const campusXminBefore = String(campusXminBeforeRes.rows[0]?.xmin ?? '');
         const revBeforeRes = await tx.query(
           `SELECT COALESCE(MAX(rev_id), 0)::text AS rev FROM public.tenant_revision_event WHERE tenant_id = $1::uuid`,
           [baseA.tenantUuid],
@@ -834,6 +1226,11 @@ if (!skipDb) {
           [baseA.tenantUuid],
         );
         const revAfterUpdate = BigInt(revAfterUpdRes.rows[0]?.rev ?? '0');
+        const campusXminAfterRes = await tx.query(
+          `SELECT xmin::text AS xmin FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid`,
+          [baseA.tenantUuid],
+        );
+        const campusXminAfter = String(campusXminAfterRes.rows[0]?.xmin ?? '');
 
         // BC.3: pos_check_discount CHECK Constraint Bounds
         const posCheckId = crypto.randomUUID();
@@ -938,6 +1335,514 @@ if (!skipDb) {
         );
         await tx.query(`RESET ROLE`);
 
+        // Savepoint-backed SqlQueryDriver bound to this rolled-back transaction so
+        // real production repositories run inside the gate's transaction under Forced RLS.
+        let spDrvSeq = 0;
+        const txBoundDriver = {
+          query: (text, params) => tx.query(text, params),
+          withTransaction: async (fn) => {
+            const sp = `sp_drv_${++spDrvSeq}`;
+            await tx.query(`SAVEPOINT ${sp}`);
+            try {
+              const res = await fn(tx);
+              await tx.query(`RELEASE SAVEPOINT ${sp}`);
+              return res;
+            } catch (err) {
+              await tx.query(`ROLLBACK TO SAVEPOINT ${sp}`);
+              await tx.query(`RELEASE SAVEPOINT ${sp}`);
+              throw err;
+            }
+          },
+          withTenantTransaction: async (tenantUuid, fn, allowedVknIds) => {
+            const sp = `sp_drv_${++spDrvSeq}`;
+            await tx.query(`SAVEPOINT ${sp}`);
+            try {
+              await tx.query('SET LOCAL ROLE app_user');
+              await tx.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantUuid]);
+              if (allowedVknIds !== undefined) {
+                await tx.query("SELECT set_config('app.allowed_vkn_ids', $1, true)", [
+                  allowedVknIds.join(','),
+                ]);
+              }
+              const res = await fn(tx);
+              await tx.query('RESET ROLE');
+              await tx.query(`RELEASE SAVEPOINT ${sp}`);
+              return res;
+            } catch (err) {
+              try {
+                await tx.query('RESET ROLE');
+              } catch {
+                // ignore before savepoint rollback
+              }
+              await tx.query(`ROLLBACK TO SAVEPOINT ${sp}`);
+              await tx.query(`RELEASE SAVEPOINT ${sp}`);
+              throw err;
+            }
+          },
+        };
+
+        // Shared dedicated folio window (linked to baseA.resUuid) + 1 balanced charge for BC.6, BC.16, BC.17
+        const bcResWindowId = crypto.randomUUID();
+        await tx.query(
+          `INSERT INTO public.folio_window (
+             folio_window_id, tenant_id, reservation_id, window_number, window_purpose,
+             seller_vkn_id, payer_profile_id, window_status
+           ) VALUES ($1::uuid, $2::uuid, $3::uuid, 1, 'W1_ACCOMMODATION', $4::uuid, $5::uuid, 'OPEN')`,
+          [bcResWindowId, baseA.tenantUuid, baseA.resUuid, baseA.vknUuid, baseA.profileUuid],
+        );
+        const bcChargeBatchId = crypto.randomUUID();
+        const bcChargeDebitId = crypto.randomUUID();
+        const bcChargeCreditId = crypto.randomUUID();
+        await tx.query(
+          `INSERT INTO public.folio_ledger_entry (
+             entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+             business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+             net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+             gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+             amount_net_try, is_revenue, transaction_group, journal_batch_id, description
+           ) VALUES
+             ($1::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, '2026-12-13'::date, 'D', 'ROOM_CHG', 'SCH-01-ROOMS', '120.01.001',
+              1000.00, 10, 100.00, 1, 10.00, 1110.00, 'TRY', 1110.00, 1110.00, 0.00, 1000.00, false, 'CHARGE', $7::uuid, 'BC6 Room Charge Dr'),
+             ($2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, '2026-12-13'::date, 'C', 'ROOM_CHG', 'SCH-01-ROOMS', '600.01.001',
+              1000.00, 10, 100.00, 1, 10.00, 1110.00, 'TRY', 1110.00, 0.00, 1110.00, 1000.00, true, 'CHARGE', $7::uuid, 'BC6 Room Charge Cr')`,
+          [
+            bcChargeDebitId,
+            bcChargeCreditId,
+            baseA.tenantUuid,
+            bcResWindowId,
+            baseA.vknUuid,
+            baseA.unitUuid,
+            bcChargeBatchId,
+          ],
+        );
+
+        // BC.6 (N17, D7): issueFolioInvoice queues LOGO_SALES_INVOICE with NULL gib_invoice_number/gib_ettn_uuid and 0 GIB% outbox rows
+        let bc6InvoiceId = null;
+        const bc6 = await runIsolatedCheck(tx, 'bc6', async () => {
+          const opsRepo = new CorePmsOperationsRepository(txBoundDriver);
+          const inv = await opsRepo.issueFolioInvoice(baseA.tenantUuid, {
+            reservationId: baseA.resUuid,
+            windowNumber: 1,
+            documentType: 'E_ARSIV',
+          });
+          bc6InvoiceId = inv.invoice_id;
+          const invRowRes = await tx.query(
+            `SELECT gib_invoice_number, gib_ettn_uuid, logo_sync_status, already_sent_to_gib
+               FROM public.e_document_invoice
+              WHERE invoice_id = $1::uuid`,
+            [inv.invoice_id],
+          );
+          const invRow = invRowRes.rows[0];
+          const logoOutboxRes = await tx.query(
+            `SELECT COUNT(*)::int AS cnt
+               FROM public.integration_transactional_outbox
+              WHERE tenant_id = $1::uuid
+                AND target_system = 'LOGO_SALES_INVOICE'
+                AND idempotency_key = $2`,
+            [baseA.tenantUuid, `LOGO_INV:${inv.invoice_id}`],
+          );
+          const gibOutboxRes = await tx.query(
+            `SELECT COUNT(*)::int AS cnt
+               FROM public.integration_transactional_outbox
+              WHERE tenant_id = $1::uuid
+                AND target_system LIKE 'GIB%'`,
+            [baseA.tenantUuid],
+          );
+          return {
+            invoiceId: inv.invoice_id,
+            gibInvoiceNumberIsNull: invRow?.gib_invoice_number === null,
+            gibEttnUuidIsNull: invRow?.gib_ettn_uuid === null,
+            logoSyncStatus: invRow?.logo_sync_status,
+            alreadySentToGib: invRow?.already_sent_to_gib,
+            logoOutboxCount: Number(logoOutboxRes.rows[0]?.cnt ?? 0),
+            gibOutboxCount: Number(gibOutboxRes.rows[0]?.cnt ?? 0),
+          };
+        });
+
+        // BC.7 (D7): CHECK constraints reject ISSUED without gib_invoice_number and reject BOGUS status (23514)
+        const bc7 = await runIsolatedCheck(tx, 'bc7', async () => {
+          if (!bc6InvoiceId) {
+            throw new Error('BC6_INVOICE_NOT_CREATED');
+          }
+          const issuedWithoutGib = await expectPgErrorInSavepoint(
+            tx,
+            'sp_bc7_issued',
+            () =>
+              tx.query(
+                `UPDATE public.e_document_invoice SET logo_sync_status = 'ISSUED' WHERE invoice_id = $1::uuid`,
+                [bc6InvoiceId],
+              ),
+            ['23514'],
+          );
+          const bogusStatus = await expectPgErrorInSavepoint(
+            tx,
+            'sp_bc7_bogus',
+            () =>
+              tx.query(
+                `UPDATE public.e_document_invoice SET logo_sync_status = 'BOGUS' WHERE invoice_id = $1::uuid`,
+                [bc6InvoiceId],
+              ),
+            ['23514'],
+          );
+          return {
+            issuedWithoutGibRejected: issuedWithoutGib.rejected && issuedWithoutGib.code === '23514',
+            bogusStatusRejected: bogusStatus.rejected && bogusStatus.code === '23514',
+          };
+        });
+
+        // BC.9 (N11): Unprovisioned tenant throws TENANT_NOT_PROVISIONED and inserts 0 rows
+        const bc9 = await runIsolatedCheck(tx, 'bc9', async () => {
+          const randomTenant = crypto.randomUUID();
+          const randomActor = crypto.randomUUID();
+          let errMsg = '';
+          await tx.query('SAVEPOINT sp_bc9_resolve');
+          try {
+            await resolveTenantWriteContextTx(tx, randomTenant, { staffUserUuid: randomActor });
+            await tx.query('RELEASE SAVEPOINT sp_bc9_resolve');
+          } catch (err) {
+            errMsg = err?.message ?? String(err);
+            await tx.query('ROLLBACK TO SAVEPOINT sp_bc9_resolve');
+            await tx.query('RELEASE SAVEPOINT sp_bc9_resolve');
+          }
+          const countsRes = await tx.query(
+            `SELECT
+               (SELECT COUNT(*)::int FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid) AS vkn_cnt,
+               (SELECT COUNT(*)::int FROM public.pos_menu_plu_item WHERE tenant_id = $1::uuid) AS plu_cnt,
+               (SELECT COUNT(*)::int FROM public.reservation_master WHERE tenant_id = $1::uuid) AS res_cnt,
+               (SELECT COUNT(*)::int FROM public.timeshare_deed_contract WHERE tenant_id = $1::uuid) AS ts_cnt`,
+            [randomTenant],
+          );
+          const c = countsRes.rows[0];
+          return {
+            threwTenantNotProvisioned: errMsg.startsWith('TENANT_NOT_PROVISIONED'),
+            errorMessage: errMsg,
+            allZero:
+              Number(c?.vkn_cnt ?? -1) === 0 &&
+              Number(c?.plu_cnt ?? -1) === 0 &&
+              Number(c?.res_cnt ?? -1) === 0 &&
+              Number(c?.ts_cnt ?? -1) === 0,
+          };
+        });
+
+        // BC.10 (N7): Production writer ReservationLifecycleRepository.upsertProfile encrypts TCKN + stores blind index
+        const bc10 = await runIsolatedCheck(tx, 'bc10', async () => {
+          const prevKvkkKek = process.env['PANOPTESH_KVKK_MASTER_KEK_HEX'];
+          if (!prevKvkkKek) {
+            // Ephemeral rolled-back test KEK strictly for this gate check
+            process.env['PANOPTESH_KVKK_MASTER_KEK_HEX'] = '0123456789abcdef'.repeat(4);
+          }
+          try {
+            const resRepo = new ReservationLifecycleRepository(txBoundDriver);
+            const testDoc = '12345678950';
+            const created = await resRepo.upsertProfile(baseA.tenantUuid, {
+              firstName: 'Gate',
+              lastName: 'BlindIndex',
+              citizenshipCountry: 'TR',
+              tcknOrPassport: testDoc,
+            });
+            const rowRes = await tx.query(
+              `SELECT tckn_or_passport, identity_doc_blind_index
+                 FROM public.golden_profile
+                WHERE profile_id = $1::uuid`,
+              [created.profile_id],
+            );
+            const row = rowRes.rows[0];
+            const expectedBlind = computeIdentityDocBlindIndex(testDoc);
+            return {
+              blindIndexMatches: row?.identity_doc_blind_index === expectedBlind,
+              plaintextNotStored: row?.tckn_or_passport !== testDoc,
+              storedPlaintext: row?.tckn_or_passport,
+            };
+          } finally {
+            if (prevKvkkKek === undefined) {
+              delete process.env['PANOPTESH_KVKK_MASTER_KEK_HEX'];
+            } else {
+              process.env['PANOPTESH_KVKK_MASTER_KEK_HEX'] = prevKvkkKek;
+            }
+          }
+        });
+
+        // BC.11 (N9, D5): Cooling-off senet INSERT rejected with P0001 TKHK6502_COOLING_OFF_NO_DEBT
+        const bc11 = await runIsolatedCheck(tx, 'bc11', async () => {
+          const coolingContractId = crypto.randomUUID();
+          await tx.query(
+            `INSERT INTO public.timeshare_deed_contract (
+               ts_contract_id, tenant_id, seller_vkn_id, contract_no, legal_regime, unit_id,
+               annual_period_no, period_nights, buyer_profile_id, total_contract_price,
+               signed_at, cooling_off_ends_at, contract_status
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, $4, 'KMK_634_DEED_MIN_15D'::timeshare_legal_regime_enum,
+               $5::uuid, 2, 15, $6::uuid, 240000.00, NOW(), NOW() + INTERVAL '7 days', 'ACTIVE'
+             )`,
+            [
+              coolingContractId,
+              baseA.tenantUuid,
+              baseA.vknUuid,
+              `DVR-COOL-${suffix}`,
+              baseA.unitUuid,
+              baseA.profileUuid,
+            ],
+          );
+          const senetRej = await expectPgErrorInSavepoint(
+            tx,
+            'sp_bc11_senet',
+            () =>
+              tx.query(
+                `INSERT INTO public.promissory_senet_note (
+                   tenant_id, seller_vkn_id, ts_contract_id, installment_seq_no,
+                   total_installments, due_date, amount_try
+                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, 1, 12, '2027-02-01'::date, 20000.00)`,
+                [baseA.tenantUuid, baseA.vknUuid, coolingContractId],
+              ),
+            ['P0001'],
+          );
+          return {
+            rejectedP0001: senetRej.rejected && senetRej.code === 'P0001',
+            messageMatches: senetRej.message.startsWith('TKHK6502_COOLING_OFF_NO_DEBT'),
+            code: senetRej.code,
+            message: senetRej.message,
+          };
+        });
+
+        // BC.12 (N12): Second OPEN cashier_shift_session rejected 23505 + folio_ledger_entry.cashier_shift_session_id exists
+        const bc12 = await runIsolatedCheck(tx, 'bc12', async () => {
+          await tx.query(
+            `INSERT INTO public.cashier_shift_session (
+               tenant_id, cashier_user_id, profit_center_id, business_date, opening_float_try, shift_status
+             ) VALUES ($1::uuid, $2::uuid, $3::uuid, '2026-12-13'::date, 500.00, 'OPEN')`,
+            [baseA.tenantUuid, baseA.staffUserUuid, baseA.profitCenterUuid],
+          );
+          const dupOpen = await expectPgErrorInSavepoint(
+            tx,
+            'sp_bc12_dup_shift',
+            () =>
+              tx.query(
+                `INSERT INTO public.cashier_shift_session (
+                   tenant_id, cashier_user_id, profit_center_id, business_date, opening_float_try, shift_status
+                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, '2026-12-13'::date, 500.00, 'OPEN')`,
+                [baseA.tenantUuid, baseA.staffUserUuid, baseA.profitCenterUuid],
+              ),
+            ['23505'],
+          );
+          const colRes = await tx.query(
+            `SELECT COUNT(*)::int AS cnt
+               FROM information_schema.columns
+              WHERE table_schema = 'public'
+                AND table_name = 'folio_ledger_entry'
+                AND column_name = 'cashier_shift_session_id'`,
+          );
+          return {
+            duplicateOpenRejected23505: dupOpen.rejected && dupOpen.code === '23505',
+            hasShiftSessionIdCol: Number(colRes.rows[0]?.cnt ?? 0) === 1,
+          };
+        });
+
+        // BC.13 (Wave-7 tables Forced RLS): relrowsecurity & relforcerowsecurity + Tenant B invisible under Tenant A
+        const bc13 = await runIsolatedCheck(tx, 'bc13', async () => {
+          const w7Tables = [
+            'tenant_revision_event',
+            'rms_bar_threshold_rule',
+            'rms_pace_forecast_snapshot',
+            'logo_service_card_map',
+            'folio_tender_gl_account',
+          ];
+          const rlsMetaRes = await tx.query(
+            `SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
+               FROM pg_class c
+               JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = 'public'
+                AND c.relname = ANY($1::text[])`,
+            [w7Tables],
+          );
+          const missingForcedRls = w7Tables.filter((t) => {
+            const r = rlsMetaRes.rows.find((row) => row.relname === t);
+            return !r || !r.relrowsecurity || !r.relforcerowsecurity;
+          });
+
+          // Ensure Tenant B has at least one row in each of the 5 tables
+          const rpBRes = await tx.query(
+            `SELECT rate_plan_id::text FROM public.rms_rate_plan WHERE tenant_id = $1::uuid LIMIT 1`,
+            [baseB.tenantUuid],
+          );
+          const rpB = rpBRes.rows[0]?.rate_plan_id;
+          await tx.query(
+            `INSERT INTO public.rms_bar_threshold_rule (
+               tenant_id, category_id, rate_plan_id, occupancy_from_pct, occupancy_to_pct, single_rate, double_rate
+             ) VALUES ($1::uuid, $2::uuid, $3::uuid, 0, 50, 3000.00, 4200.00)`,
+            [baseB.tenantUuid, baseB.categoryUuid, rpB],
+          );
+          await tx.query(
+            `INSERT INTO public.rms_pace_forecast_snapshot (
+               tenant_id, snapshot_date, target_stay_date, segment_code, otb_rooms, otb_room_revenue_try, forecast_final_rooms
+             ) VALUES ($1::uuid, '2026-12-13'::date, '2026-12-14'::date, 'ALL', 5, 15000.00, 5)`,
+            [baseB.tenantUuid],
+          );
+          await tx.query(
+            `INSERT INTO public.logo_service_card_map (tenant_id, trx_code, logo_service_code)
+             VALUES ($1::uuid, 'ROOM_CHG', 'SRV-ROOM-B')
+             ON CONFLICT (tenant_id, trx_code) DO NOTHING`,
+            [baseB.tenantUuid],
+          );
+
+          await tx.query(`SET LOCAL ROLE app_user`);
+          await tx.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [baseA.tenantUuid]);
+          const leakedTables = [];
+          for (const tbl of w7Tables) {
+            const leakRes = await tx.query(
+              `SELECT COUNT(*)::int AS cnt FROM public.${tbl} WHERE tenant_id = $1::uuid`,
+              [baseB.tenantUuid],
+            );
+            if (Number(leakRes.rows[0]?.cnt ?? 0) > 0) {
+              leakedTables.push(tbl);
+            }
+          }
+          await tx.query(`RESET ROLE`);
+          return {
+            missingForcedRls,
+            leakedTables,
+            allIsolated: missingForcedRls.length === 0 && leakedTables.length === 0,
+          };
+        });
+
+        // BC.14 (N6): Legacy bump_tenant_revision trigger & function completely removed (BC.2 checks rev_id + campus xmin)
+        const bc14 = await runIsolatedCheck(tx, 'bc14', async () => {
+          const oldTrgRes = await tx.query(
+            `SELECT COUNT(*)::int AS cnt
+               FROM pg_trigger t
+               JOIN pg_proc p ON p.oid = t.tgfoid
+              WHERE p.proname = 'bump_tenant_revision'`,
+          );
+          const regProcRes = await tx.query(
+            `SELECT (to_regprocedure('public.bump_tenant_revision()') IS NULL) AS is_null`,
+          );
+          return {
+            legacyTriggerCount: Number(oldTrgRes.rows[0]?.cnt ?? -1),
+            legacyProcDropped: Boolean(regProcRes.rows[0]?.is_null),
+          };
+        });
+
+        // BC.16 (N16): Unmapped tender fails closed FOLIO_TENDER_GL_NOT_MAPPED with unchanged ledger count;
+        // mapped CASH tender posts debit leg to 100.01.001 (not 102.01.001)
+        const bc16 = await runIsolatedCheck(tx, 'bc16', async () => {
+          const folioRepo = new CoreFolioAndNightAuditRepository(txBoundDriver);
+          const beforeCntRes = await tx.query(
+            `SELECT COUNT(*)::int AS cnt FROM public.folio_ledger_entry WHERE tenant_id = $1::uuid`,
+            [baseA.tenantUuid],
+          );
+          const countBefore = Number(beforeCntRes.rows[0]?.cnt ?? 0);
+          let unmappedErr = '';
+          try {
+            await folioRepo.postFolioPayment(baseA.tenantUuid, {
+              reservationId: baseA.resUuid,
+              windowNumber: 1,
+              tenderCode: 'UNMAPPED_CRYPTO_BC16',
+              amountTry: '100.00',
+              postedByUserId: baseA.staffUserUuid,
+            });
+          } catch (err) {
+            unmappedErr = err?.message ?? String(err);
+          }
+          const afterFailCntRes = await tx.query(
+            `SELECT COUNT(*)::int AS cnt FROM public.folio_ledger_entry WHERE tenant_id = $1::uuid`,
+            [baseA.tenantUuid],
+          );
+          const countAfterFail = Number(afterFailCntRes.rows[0]?.cnt ?? 0);
+
+          const cashEntry = await folioRepo.postFolioPayment(baseA.tenantUuid, {
+            reservationId: baseA.resUuid,
+            windowNumber: 1,
+            tenderCode: 'CASH',
+            amountTry: '100.00',
+            postedByUserId: baseA.staffUserUuid,
+            description: 'BC16 Cash Payment',
+          });
+          const debitLegRes = await tx.query(
+            `SELECT logo_gl_account_code
+               FROM public.folio_ledger_entry
+              WHERE tenant_id = $1::uuid
+                AND journal_batch_id = (
+                  SELECT journal_batch_id
+                    FROM public.folio_ledger_entry
+                   WHERE entry_id = $2::uuid
+                   LIMIT 1
+                )
+                AND entry_direction = 'D'
+              LIMIT 1`,
+            [baseA.tenantUuid, cashEntry.entry_id],
+          );
+          const debitGlCode = String(debitLegRes.rows[0]?.logo_gl_account_code ?? '');
+          return {
+            unmappedRejected: unmappedErr.startsWith('FOLIO_TENDER_GL_NOT_MAPPED'),
+            unmappedErr,
+            ledgerCountUnchangedOnFail: countBefore === countAfterFail,
+            debitGlCode,
+            cashMappedCorrectly: debitGlCode === '100.01.001' && debitGlCode !== '102.01.001',
+          };
+        });
+
+        // BC.17 (N18): Closed business date blocks INSERT (FOLIO_BUSINESS_DATE_CLOSED); UPDATE blocked (FOLIO_LEDGER_APPEND_ONLY)
+        const bc17 = await runIsolatedCheck(tx, 'bc17', async () => {
+          const closedDate = '2026-12-10';
+          await tx.query(
+            `INSERT INTO public.night_audit_run_log (
+               tenant_id, business_date_closed, cutoff_partition_ts,
+               guest_ledger_balance, city_ledger_balance, deposit_ledger_balance
+             ) VALUES ($1::uuid, $2::date, NOW(), 0.00, 0.00, 0.00)`,
+            [baseA.tenantUuid, closedDate],
+          );
+          const closedInsertRej = await expectPgErrorInSavepoint(
+            tx,
+            'sp_bc17_closed_ins',
+            () =>
+              tx.query(
+                `INSERT INTO public.folio_ledger_entry (
+                   entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+                   business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+                   net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+                   gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+                   amount_net_try, is_revenue, transaction_group, journal_batch_id
+                 ) VALUES (
+                   $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+                   $6::date, 'D', 'ROOM_CHG', 'SCH-01-ROOMS', '120.01.001',
+                   100.00, 10, 10.00, 1, 1.00, 111.00, 'TRY', 111.00, 111.00, 0.00,
+                   100.00, false, 'CHARGE', $7::uuid
+                 )`,
+                [
+                  crypto.randomUUID(),
+                  baseA.tenantUuid,
+                  bcResWindowId,
+                  baseA.vknUuid,
+                  baseA.unitUuid,
+                  closedDate,
+                  crypto.randomUUID(),
+                ],
+              ),
+            ['P0001'],
+          );
+          const appendOnlyRej = await expectPgErrorInSavepoint(
+            tx,
+            'sp_bc17_append_upd',
+            () =>
+              tx.query(
+                `UPDATE public.folio_ledger_entry SET description = 'TAMPERED' WHERE entry_id = $1::uuid`,
+                [bcChargeDebitId],
+              ),
+            ['P0001'],
+          );
+          return {
+            closedDateRejected:
+              closedInsertRej.rejected &&
+              closedInsertRej.code === 'P0001' &&
+              closedInsertRej.message.startsWith('FOLIO_BUSINESS_DATE_CLOSED'),
+            closedDateMsg: closedInsertRej.message,
+            appendOnlyRejected:
+              appendOnlyRej.rejected &&
+              appendOnlyRej.code === 'P0001' &&
+              appendOnlyRej.message.startsWith('FOLIO_LEDGER_APPEND_ONLY'),
+            appendOnlyMsg: appendOnlyRej.message,
+          };
+        });
+
         throw new BehavioralRollbackSentinel({
           bc1: {
             triggersActive:
@@ -954,7 +1859,14 @@ if (!skipDb) {
             revBefore: revBefore.toString(),
             revAfterInsert: revAfterInsert.toString(),
             revAfterUpdate: revAfterUpdate.toString(),
-            bumpedStrictly: revAfterInsert > revBefore && revAfterUpdate > revAfterInsert,
+            campusXminBefore,
+            campusXminAfter,
+            campusXminUnchanged: campusXminBefore.length > 0 && campusXminBefore === campusXminAfter,
+            bumpedStrictly:
+              revAfterInsert > revBefore &&
+              revAfterUpdate > revAfterInsert &&
+              campusXminBefore.length > 0 &&
+              campusXminBefore === campusXminAfter,
           },
           bc3: {
             rejectedZeroPct: rejPctZero.rejected,
@@ -974,6 +1886,16 @@ if (!skipDb) {
             crossTenantInsertRejected: crossTenantInsertRej.rejected,
             crossTenantUpdateCount: crossTenantUpdRes.rowCount,
           },
+          bc6,
+          bc7,
+          bc9,
+          bc10,
+          bc11,
+          bc12,
+          bc13,
+          bc14,
+          bc16,
+          bc17,
         });
       });
     } catch (err) {
@@ -995,10 +1917,10 @@ if (!skipDb) {
 
     if (!bcReport.bc2.bumpedStrictly) {
       failed = true;
-      console.error(`[FAIL] BC.2: tenant_revision trigger bump failed: ${JSON.stringify(bcReport.bc2)}`);
+      console.error(`[FAIL] BC.2: tenant_revision trigger bump / campus xmin check failed: ${JSON.stringify(bcReport.bc2)}`);
     } else {
       console.log(
-        `[PASS] BC.2: O(1) tenant_revision trigger bumped cleanly (${bcReport.bc2.revBefore} -> ${bcReport.bc2.revAfterInsert} -> ${bcReport.bc2.revAfterUpdate}).`,
+        `[PASS] BC.2: O(1) tenant_revision_event bumped cleanly (${bcReport.bc2.revBefore} -> ${bcReport.bc2.revAfterInsert} -> ${bcReport.bc2.revAfterUpdate}; resort_tenant_campus xmin unchanged=${bcReport.bc2.campusXminBefore}).`,
       );
     }
 
@@ -1034,6 +1956,147 @@ if (!skipDb) {
     } else {
       console.log(
         '[PASS] BC.5: Forced RLS under app_user strictly isolated Tenant A from Tenant B (0 leaked rows, cross-tenant INSERT rejected 42501, UPDATE=0).',
+      );
+    }
+
+    // BC.6
+    if (
+      !bcReport.bc6.ok ||
+      !bcReport.bc6.result.gibInvoiceNumberIsNull ||
+      !bcReport.bc6.result.gibEttnUuidIsNull ||
+      bcReport.bc6.result.logoSyncStatus !== 'QUEUED' ||
+      bcReport.bc6.result.alreadySentToGib !== false ||
+      bcReport.bc6.result.logoOutboxCount !== 1 ||
+      bcReport.bc6.result.gibOutboxCount !== 0
+    ) {
+      failed = true;
+      console.error(`[FAIL] BC.6: Logo sole-issuer invoice pipeline failed: ${JSON.stringify(bcReport.bc6)}`);
+    } else {
+      console.log(
+        '[PASS] BC.6: issueFolioInvoice(E_ARSIV) created QUEUED invoice with NULL gib_invoice_number/gib_ettn_uuid, already_sent_to_gib=false, 1 LOGO_SALES_INVOICE outbox row, 0 GIB% rows.',
+      );
+    }
+
+    // BC.7
+    if (
+      !bcReport.bc7.ok ||
+      !bcReport.bc7.result.issuedWithoutGibRejected ||
+      !bcReport.bc7.result.bogusStatusRejected
+    ) {
+      failed = true;
+      console.error(`[FAIL] BC.7: e_document_invoice logo_sync_status CHECK constraints failed: ${JSON.stringify(bcReport.bc7)}`);
+    } else {
+      console.log(
+        "[PASS] BC.7: e_document_invoice CHECK rejected logo_sync_status='ISSUED' without gib_invoice_number (23514) and 'BOGUS' (23514).",
+      );
+    }
+
+    // BC.9
+    if (
+      !bcReport.bc9.ok ||
+      !bcReport.bc9.result.threwTenantNotProvisioned ||
+      !bcReport.bc9.result.allZero
+    ) {
+      failed = true;
+      console.error(`[FAIL] BC.9: Unprovisioned tenant resolver check failed: ${JSON.stringify(bcReport.bc9)}`);
+    } else {
+      console.log(
+        '[PASS] BC.9: resolveTenantWriteContextTx threw TENANT_NOT_PROVISIONED on unknown UUID and inserted 0 rows across VKN/PLU/reservation/timeshare.',
+      );
+    }
+
+    // BC.10
+    if (
+      !bcReport.bc10.ok ||
+      !bcReport.bc10.result.blindIndexMatches ||
+      !bcReport.bc10.result.plaintextNotStored
+    ) {
+      failed = true;
+      console.error(`[FAIL] BC.10: Golden profile PII encryption / blind index failed: ${JSON.stringify(bcReport.bc10)}`);
+    } else {
+      console.log(
+        '[PASS] BC.10: ReservationLifecycleRepository.upsertProfile stored matching identity_doc_blind_index and suppressed plaintext tckn_or_passport.',
+      );
+    }
+
+    // BC.11
+    if (
+      !bcReport.bc11.ok ||
+      !bcReport.bc11.result.rejectedP0001 ||
+      !bcReport.bc11.result.messageMatches
+    ) {
+      failed = true;
+      console.error(`[FAIL] BC.11: TKHK 6502 cooling-off senet guard failed: ${JSON.stringify(bcReport.bc11)}`);
+    } else {
+      console.log(
+        '[PASS] BC.11: Cooling-off promissory_senet_note INSERT rejected with P0001 TKHK6502_COOLING_OFF_NO_DEBT.',
+      );
+    }
+
+    // BC.12
+    if (
+      !bcReport.bc12.ok ||
+      !bcReport.bc12.result.duplicateOpenRejected23505 ||
+      !bcReport.bc12.result.hasShiftSessionIdCol
+    ) {
+      failed = true;
+      console.error(`[FAIL] BC.12: Cashier shift attribution / uniqueness check failed: ${JSON.stringify(bcReport.bc12)}`);
+    } else {
+      console.log(
+        '[PASS] BC.12: Second OPEN cashier_shift_session rejected with 23505 and folio_ledger_entry.cashier_shift_session_id exists.',
+      );
+    }
+
+    // BC.13
+    if (!bcReport.bc13.ok || !bcReport.bc13.result.allIsolated) {
+      failed = true;
+      console.error(`[FAIL] BC.13: Wave-7 tables Forced RLS isolation failed: ${JSON.stringify(bcReport.bc13)}`);
+    } else {
+      console.log(
+        '[PASS] BC.13: Forced RLS verified active and Tenant B invisible under Tenant A across all 5 Wave-7 tables.',
+      );
+    }
+
+    // BC.14
+    if (
+      !bcReport.bc14.ok ||
+      bcReport.bc14.result.legacyTriggerCount !== 0 ||
+      !bcReport.bc14.result.legacyProcDropped
+    ) {
+      failed = true;
+      console.error(`[FAIL] BC.14: Legacy bump_tenant_revision removal check failed: ${JSON.stringify(bcReport.bc14)}`);
+    } else {
+      console.log(
+        '[PASS] BC.14: Zero pg_trigger rows call bump_tenant_revision and public.bump_tenant_revision() is dropped (BC.2 verified rev_id bump & campus xmin invariance).',
+      );
+    }
+
+    // BC.16
+    if (
+      !bcReport.bc16.ok ||
+      !bcReport.bc16.result.unmappedRejected ||
+      !bcReport.bc16.result.ledgerCountUnchangedOnFail ||
+      !bcReport.bc16.result.cashMappedCorrectly
+    ) {
+      failed = true;
+      console.error(`[FAIL] BC.16: Tender GL account mapping check failed: ${JSON.stringify(bcReport.bc16)}`);
+    } else {
+      console.log(
+        `[PASS] BC.16: Unmapped tender rejected FOLIO_TENDER_GL_NOT_MAPPED with unchanged ledger count; CASH debit leg mapped to ${bcReport.bc16.result.debitGlCode} (not 102.01.001).`,
+      );
+    }
+
+    // BC.17
+    if (
+      !bcReport.bc17.ok ||
+      !bcReport.bc17.result.closedDateRejected ||
+      !bcReport.bc17.result.appendOnlyRejected
+    ) {
+      failed = true;
+      console.error(`[FAIL] BC.17: Closed-period lock & ledger append-only check failed: ${JSON.stringify(bcReport.bc17)}`);
+    } else {
+      console.log(
+        '[PASS] BC.17: Closed business_date INSERT rejected P0001 FOLIO_BUSINESS_DATE_CLOSED and ledger UPDATE rejected P0001 FOLIO_LEDGER_APPEND_ONLY.',
       );
     }
   } finally {
