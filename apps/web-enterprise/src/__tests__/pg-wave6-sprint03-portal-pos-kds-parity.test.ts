@@ -104,6 +104,26 @@ describe('Wave-6 Sprint 03 — Standalone :4100 Portal Embedded POS & KDS Parity
          ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date, $6::date, $7::uuid, $8::uuid, $5::date, $6::date, 360, $9::uuid, 'IN_HOUSE', $5::date)`,
         [randomUUID(), baseline.tenantUuid, baseline.vknUuid, unitId, today, tomorrow, resId, profId, w2Id],
       );
+
+      // Seed PLU master items explicitly (W7-05.1: order entry never creates PLUs)
+      await client.query(
+        `INSERT INTO public.pos_menu_plu_item (
+           plu_id, tenant_id, profit_center_id, plu_code, item_name_tr, kds_station_code,
+           sale_price_try, tax_type_code, is_alcoholic_beverage, requires_modifier
+         ) VALUES
+           ($1::uuid, $2::uuid, $3::uuid, 'PLU-P-FOOD', 'Truffle Pasta', 'HOT_LINE', 600.00, 'KDV_ROOM_FNB', false, false),
+           ($4::uuid, $2::uuid, $3::uuid, 'PLU-P-BAR', 'Single Malt', 'COLD_BAR', 400.00, 'KDV_ALCOHOL_GENERAL', true, false)
+         ON CONFLICT (tenant_id, plu_code) DO UPDATE SET
+           sale_price_try = EXCLUDED.sale_price_try,
+           tax_type_code = EXCLUDED.tax_type_code,
+           kds_station_code = EXCLUDED.kds_station_code`,
+        [
+          toDeterministicUuid(`plu:${baseline.tenantUuid}`, 'PLU-P-FOOD'),
+          baseline.tenantUuid,
+          baseline.profitCenterUuid,
+          toDeterministicUuid(`plu:${baseline.tenantUuid}`, 'PLU-P-BAR'),
+        ],
+      );
     });
 
     StaffIamAuthenticator.registerStaffDirectoryMember({

@@ -109,6 +109,7 @@ import {
   PostgresSubjectEncryptionKeyRepository,
   encryptSubjectPiiFieldWithDek,
   ActorHeaderJtiRepository,
+  kdvPercentForPluTaxTypeCode,
   type TicketActorContext,
   type TicketInboundChannel,
   type TicketCategoryCode,
@@ -11785,26 +11786,64 @@ export function createPanopteshPortalServer(
 
               for (let idx = 0; idx < normalizedItems.length; idx++) {
                 const it = normalizedItems[idx]!;
-                const pluCode = String(it.code || `PLU-${it.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 12).toUpperCase() || idx + 1}`).slice(0, 24);
-                const pluUuid = toDeterministicUuid(`plu:${tenantCtx.tenantUuid}`, pluCode);
+                const rawPluCode = typeof it.code === 'string' ? it.code.trim() : '';
+                if (!rawPluCode) {
+                  const codeErr = new Error(
+                    `POS_PLU_CODE_REQUIRED: Line '${it.lineId || idx + 1}' requires a non-empty PLU code.`,
+                  ) as Error & { statusCode?: number; code?: string };
+                  codeErr.statusCode = 422;
+                  codeErr.code = 'POS_PLU_CODE_REQUIRED';
+                  throw codeErr;
+                }
+                const pluCode = rawPluCode.slice(0, 24);
                 const reqStation = (it.kdsStationCode || 'HOT_LINE').trim().slice(0, 24);
-                const pluTax = it.kdvPercent === 1 ? 'KDV_STAPLE_1' : it.kdvPercent === 20 ? 'KDV_ALCOHOL_GENERAL' : 'KDV_ROOM_FNB';
-                const pluRes = await client.query<{ plu_id: string; requires_modifier: boolean; kds_station_code: string; sale_price_try: string }>(
-                  `INSERT INTO public.pos_menu_plu_item (plu_id, tenant_id, profit_center_id, plu_code, item_name_tr, kds_station_code, sale_price_try, tax_type_code, is_alcoholic_beverage, requires_modifier)
-                   VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $9, $6::numeric(18,2), $7, $8, $10)
-                   ON CONFLICT (tenant_id, plu_code) DO UPDATE SET item_name_tr = EXCLUDED.item_name_tr
-                   RETURNING plu_id::text, requires_modifier, kds_station_code, sale_price_try::numeric(18,2)::text AS sale_price_try`,
-                  [pluUuid, tenantCtx.tenantUuid, pc.profitCenterUuid, pluCode, it.name, parsePortalPosMoney(it.unitPriceTry).amount.toFixed(2), pluTax, it.kdvPercent === 20, reqStation, it.requiresModifier === true],
+                const pluRes = await client.query<{
+                  plu_id: string;
+                  requires_modifier: boolean;
+                  kds_station_code: string | null;
+                  sale_price_try: string;
+                  tax_type_code: string;
+                  is_alcoholic_beverage: boolean;
+                }>(
+                  `SELECT plu_id::text, requires_modifier, kds_station_code, sale_price_try::numeric(18,2)::text AS sale_price_try,
+                          tax_type_code, is_alcoholic_beverage
+                     FROM public.pos_menu_plu_item
+                    WHERE tenant_id = $1::uuid AND plu_code = $2`,
+                  [tenantCtx.tenantUuid, pluCode],
                 );
-                const rowPlu = pluRes.rows[0]!;
+                const rowPlu = pluRes.rows[0];
+                if (!rowPlu) {
+                  const notFoundErr = new Error(
+                    `POS_PLU_NOT_FOUND: PLU '${pluCode}' is not registered in pos_menu_plu_item.`,
+                  ) as Error & { statusCode?: number; code?: string };
+                  notFoundErr.statusCode = 422;
+                  notFoundErr.code = 'POS_PLU_NOT_FOUND';
+                  throw notFoundErr;
+                }
                 const dbSale = new Decimal(rowPlu.sale_price_try || '0');
-                const unitPriceDec = dbSale.gt(0) ? dbSale : parsePortalPosMoney(it.unitPriceTry).amount;
+                if (!dbSale.gt(0)) {
+                  const priceErr = new Error(
+                    `POS_PLU_PRICE_NOT_CONFIGURED: PLU '${pluCode}' has no positive sale_price_try configured.`,
+                  ) as Error & { statusCode?: number; code?: string };
+                  priceErr.statusCode = 422;
+                  priceErr.code = 'POS_PLU_PRICE_NOT_CONFIGURED';
+                  throw priceErr;
+                }
+                const authoritativeKdvPercent = kdvPercentForPluTaxTypeCode(rowPlu.tax_type_code);
+                const unitPriceDec = dbSale;
                 const qtyDec = new Decimal(it.quantity || 1);
                 const lineGrossDec = unitPriceDec.times(qtyDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+                const requiresMod = rowPlu.requires_modifier === true || it.requiresModifier === true;
+                const resolvedStation = (
+                  (typeof rowPlu.kds_station_code === 'string' && rowPlu.kds_station_code.trim()
+                    ? rowPlu.kds_station_code.trim()
+                    : reqStation) || 'HOT_LINE'
+                ).slice(0, 24);
                 const mods = it.modifiers ?? [];
-                if ((it.fireStatus === 'FIRED') && rowPlu.requires_modifier && mods.length === 0) {
-                  const modErr = new Error(`REQUIRED_MODIFIER_MISSING: ${it.name} requires modifiers.`) as Error & { statusCode?: number };
+                if ((it.fireStatus === 'FIRED') && requiresMod && mods.length === 0) {
+                  const modErr = new Error(`REQUIRED_MODIFIER_MISSING: ${it.name} requires modifiers.`) as Error & { statusCode?: number; code?: string };
                   modErr.statusCode = 422;
+                  modErr.code = 'REQUIRED_MODIFIER_MISSING';
                   throw modErr;
                 }
                 const lineUuid = toDeterministicUuid(`pos_line:${tenantCtx.tenantUuid}`, `${checkId}:${it.lineId}`);
@@ -11818,7 +11857,7 @@ export function createPanopteshPortalServer(
                     lineUuid, tenantCtx.tenantUuid, pc.vknUuid, posCheckUuid, rowPlu.plu_id,
                     Math.max(1, it.seatNumber ?? 1), it.courseNumber ?? 1, qtyDec.toFixed(3),
                     unitPriceDec.toFixed(2), lineGrossDec.toFixed(2),
-                    JSON.stringify({ checkId, tableCode, lineId: it.lineId, modifiers: mods }),
+                    JSON.stringify({ checkId, tableCode, lineId: it.lineId, modifiers: mods, kdvPercent: authoritativeKdvPercent }),
                     Boolean(it.allergyNotes), it.allergyNotes ?? null, it.fireStatus ?? 'HELD', it.lineId.slice(0, 64),
                   ],
                 );
@@ -11826,7 +11865,7 @@ export function createPanopteshPortalServer(
                   `INSERT INTO public.pos_kds_ticket_state (check_line_id, tenant_id, seller_vkn_id, kds_station_code, kds_status, course_number, ticket_type, allergy_notes, modifiers_jsonb, fired_at)
                    VALUES ($1::uuid, $2::uuid, $3::uuid, $4::varchar, $5::varchar, $6, 'ORDER', $7, $8::jsonb, CASE WHEN $5::varchar = 'FIRED' THEN now() ELSE NULL END)
                    ON CONFLICT (check_line_id) DO NOTHING`,
-                  [lineUuid, tenantCtx.tenantUuid, pc.vknUuid, rowPlu.kds_station_code || reqStation, it.fireStatus ?? 'HELD', it.courseNumber ?? 1, it.allergyNotes ?? null, JSON.stringify(mods)],
+                  [lineUuid, tenantCtx.tenantUuid, pc.vknUuid, resolvedStation, it.fireStatus ?? 'HELD', it.courseNumber ?? 1, it.allergyNotes ?? null, JSON.stringify(mods)],
                 );
               }
               const totRes = await client.query<{ total_try: string }>(

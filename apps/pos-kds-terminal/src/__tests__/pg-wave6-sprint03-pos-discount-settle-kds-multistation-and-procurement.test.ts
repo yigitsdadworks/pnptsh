@@ -1001,9 +1001,10 @@ describe('Wave-6 Sprint 03 — POS Discount Settle/Split, KDS Multi-Station, Sec
       dynRepo.insertRow(tenantId, 'wms_blind_receiving_slip', { truck_temp_celsius: 3.5 }),
     ).rejects.toThrow(/EXPLICIT_PO_ID_REQUIRED/i);
 
+    // W7-05.3: wms_three_way_match_voucher is read-only through generic CRUD (owned by procurement workflow)
     await expect(
       dynRepo.insertRow(tenantId, 'wms_three_way_match_voucher', { po_id: poMatchId, match_status: 'MATCHED' }),
-    ).rejects.toThrow(/EXPLICIT_RECEIVING_ID_REQUIRED/i);
+    ).rejects.toThrow(/USE_DOMAIN_WORKFLOW_ENDPOINT/i);
 
     await expect(
       dynRepo.insertRow(tenantId, 'wms_three_way_match_voucher', {
@@ -1011,6 +1012,6 @@ describe('Wave-6 Sprint 03 — POS Discount Settle/Split, KDS Multi-Station, Sec
         receiving_id: grnMatchId,
         match_status: 'MATCHED',
       }),
-    ).rejects.toThrow(/SUPPLIER_EFATURA_ETTN_REQUIRED/i);
+    ).rejects.toThrow(/USE_DOMAIN_WORKFLOW_ENDPOINT/i);
   });
 });

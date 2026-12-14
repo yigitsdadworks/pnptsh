@@ -190,6 +190,30 @@ describe('Wave-2 Sprint 04 — :4101 POS Sub-Check VAT & UI + :4102 Phantom Unit
          ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, CURRENT_DATE, CURRENT_DATE + 3, CURRENT_DATE, CURRENT_DATE + 3, 360, $7::uuid, 'IN_HOUSE')`,
         [stayId, tenantUuid, baseline.vknUuid, reservationId, baseline.profileUuid, unitId, folioWindowId],
       );
+
+      // Seed PLU master items explicitly (W7-05.1: order entry never creates PLUs)
+      await client.query(
+        `INSERT INTO public.pos_menu_plu_item (
+           plu_id, tenant_id, profit_center_id, plu_code, item_name_tr, kds_station_code,
+           sale_price_try, tax_type_code, is_alcoholic_beverage, requires_modifier
+         ) VALUES
+           ($1::uuid, $2::uuid, $3::uuid, 'PLU-COCKTAIL-20', 'Signature Martini Cocktail', 'BAR', 600.00, 'KDV_ALCOHOL_GENERAL', true, false),
+           ($4::uuid, $2::uuid, $3::uuid, 'PLU-FOOD-10', 'Termal Levrek Izgara', 'HOT_LINE', 440.00, 'KDV_ROOM_FNB', false, false),
+           ($5::uuid, $2::uuid, $3::uuid, 'PLU-STEAK', 'Izgara Bonfile', 'GRILL', 750.00, 'KDV_ROOM_FNB', false, false),
+           ($6::uuid, $2::uuid, $3::uuid, 'PLU-SOUP', 'Ezogelin Corba', 'HOT_LINE', 150.00, 'KDV_ROOM_FNB', false, false)
+         ON CONFLICT (tenant_id, plu_code) DO UPDATE SET
+           sale_price_try = EXCLUDED.sale_price_try,
+           tax_type_code = EXCLUDED.tax_type_code,
+           kds_station_code = EXCLUDED.kds_station_code`,
+        [
+          toDeterministicUuid(`plu:${tenantUuid}`, 'PLU-COCKTAIL-20'),
+          tenantUuid,
+          baseline.profitCenterUuid,
+          toDeterministicUuid(`plu:${tenantUuid}`, 'PLU-FOOD-10'),
+          toDeterministicUuid(`plu:${tenantUuid}`, 'PLU-STEAK'),
+          toDeterministicUuid(`plu:${tenantUuid}`, 'PLU-SOUP'),
+        ],
+      );
     });
 
     const checkId = `CHK-VAT-${randomUUID().slice(0, 6)}`;

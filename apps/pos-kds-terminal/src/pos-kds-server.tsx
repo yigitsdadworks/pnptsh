@@ -58,6 +58,7 @@ import {
   FolioResolutionError,
   recordAuditTrailEventTx,
   isPgConnectivityError,
+  kdvPercentForPluTaxTypeCode,
   type PostgresPoolSqlDriver,
 } from '@panoptesh/db';
 import {
@@ -2951,28 +2952,21 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
             const resolvedPersistedItems = new Map<
               string,
-              { unitPriceTry: string; grossTry: string; kdsStationCode: string }
+              { unitPriceTry: string; grossTry: string; kdsStationCode: string; kdvPercent: 1 | 10 | 20 }
             >();
 
             for (let idx = 0; idx < itemsToPersist.length; idx++) {
               const it = itemsToPersist[idx]!;
-              const pluCode = String(
-                it.code ||
-                  `PLU-${String(it.name || 'ITEM')
-                    .replace(/[^A-Za-z0-9]/g, '')
-                    .slice(0, 12)
-                    .toUpperCase() || idx + 1}`,
-              ).slice(0, 24);
-              const pluUuid = toDeterministicUuid(`plu:${tenantCtx.tenantUuid}`, pluCode);
-              const clientUnitPriceMoney = parseCleanMoneyAmount(it.unitPriceTry, '0.00');
-              const initialPluPriceDec = clientUnitPriceMoney.amount.toFixed(2);
-
-              const pluTaxTypeCode =
-                it.kdvPercent === 1
-                  ? 'KDV_STAPLE_1'
-                  : it.kdvPercent === 20
-                    ? 'KDV_ALCOHOL_GENERAL'
-                    : 'KDV_ROOM_FNB';
+              const rawPluCode = typeof it.code === 'string' ? it.code.trim() : '';
+              if (!rawPluCode) {
+                const codeErr = new Error(
+                  `POS_PLU_CODE_REQUIRED: Line '${it.lineId || idx + 1}' requires a non-empty PLU code.`,
+                ) as Error & { statusCode?: number; code?: string };
+                codeErr.statusCode = 422;
+                codeErr.code = 'POS_PLU_CODE_REQUIRED';
+                throw codeErr;
+              }
+              const pluCode = rawPluCode.slice(0, 24);
               const requestedItemStation =
                 typeof it.kdsStationCode === 'string' && it.kdsStationCode.trim()
                   ? it.kdsStationCode.trim().slice(0, 24)
@@ -2980,50 +2974,44 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               const pluRes = await client.query<{
                 plu_id: string;
                 requires_modifier: boolean;
-                kds_station_code: string;
+                kds_station_code: string | null;
                 sale_price_try: string;
+                tax_type_code: string;
+                is_alcoholic_beverage: boolean;
               }>(
-                `INSERT INTO public.pos_menu_plu_item (
-                   plu_id, tenant_id, profit_center_id, plu_code, item_name_tr, kds_station_code,
-                   sale_price_try, tax_type_code, is_alcoholic_beverage, requires_modifier
-                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $10, $6::numeric(18,2), $7, $8, $9)
-                 ON CONFLICT (tenant_id, plu_code) DO UPDATE SET
-                   item_name_tr = EXCLUDED.item_name_tr,
-                   tax_type_code = EXCLUDED.tax_type_code,
-                   is_alcoholic_beverage = EXCLUDED.is_alcoholic_beverage,
-                   requires_modifier = (public.pos_menu_plu_item.requires_modifier OR EXCLUDED.requires_modifier)
-                 RETURNING plu_id::text, requires_modifier, kds_station_code, sale_price_try::numeric(18,2)::text AS sale_price_try`,
-                [
-                  pluUuid,
-                  tenantCtx.tenantUuid,
-                  pc.profitCenterUuid,
-                  pluCode,
-                  it.name,
-                  initialPluPriceDec,
-                  pluTaxTypeCode,
-                  it.kdvPercent === 20,
-                  it.requiresModifier === true,
-                  requestedItemStation,
-                ],
+                `SELECT plu_id::text, requires_modifier, kds_station_code, sale_price_try::numeric(18,2)::text AS sale_price_try,
+                        tax_type_code, is_alcoholic_beverage
+                   FROM public.pos_menu_plu_item
+                  WHERE tenant_id = $1::uuid AND plu_code = $2`,
+                [tenantCtx.tenantUuid, pluCode],
               );
-              const resolvedPluId = pluRes.rows[0]?.plu_id;
-              if (!resolvedPluId) {
-                throw new Error(`POS_PLU_NOT_FOUND: PLU ${pluCode} not found.`);
+              const pluRow = pluRes.rows[0];
+              if (!pluRow) {
+                const notFoundErr = new Error(
+                  `POS_PLU_NOT_FOUND: PLU '${pluCode}' is not registered in pos_menu_plu_item.`,
+                ) as Error & { statusCode?: number; code?: string };
+                notFoundErr.statusCode = 422;
+                notFoundErr.code = 'POS_PLU_NOT_FOUND';
+                throw notFoundErr;
               }
-              const requiresMod = pluRes.rows[0]?.requires_modifier === true || it.requiresModifier === true;
+              const resolvedPluId = pluRow.plu_id;
+              const dbSalePriceMoney = parseCleanMoneyAmount(pluRow.sale_price_try, '0.00');
+              if (dbSalePriceMoney.toKurus() <= 0n) {
+                const priceErr = new Error(
+                  `POS_PLU_PRICE_NOT_CONFIGURED: PLU '${pluCode}' has no positive sale_price_try configured.`,
+                ) as Error & { statusCode?: number; code?: string };
+                priceErr.statusCode = 422;
+                priceErr.code = 'POS_PLU_PRICE_NOT_CONFIGURED';
+                throw priceErr;
+              }
+              const authoritativeKdvPercent = kdvPercentForPluTaxTypeCode(pluRow.tax_type_code);
+              const requiresMod = pluRow.requires_modifier === true || it.requiresModifier === true;
               const resolvedKdsStation = (
-                pluRes.rows[0]?.kds_station_code ||
-                requestedItemStation ||
-                'HOT_LINE'
+                (typeof pluRow.kds_station_code === 'string' && pluRow.kds_station_code.trim()
+                  ? pluRow.kds_station_code.trim()
+                  : requestedItemStation) || 'HOT_LINE'
               ).slice(0, 24);
-              // W4-3.2: Always resolve authoritative unit price strictly from PG pos_menu_plu_item.sale_price_try when > 0
-              const dbSalePriceMoney = pluRes.rows[0]?.sale_price_try
-                ? parseCleanMoneyAmount(pluRes.rows[0].sale_price_try, '0.00')
-                : Money.zero('TRY');
-              const authoritativeUnitMoney =
-                dbSalePriceMoney.toKurus() > 0n
-                  ? dbSalePriceMoney
-                  : parseCleanMoneyAmount(it.unitPriceTry, '0.00');
+              const authoritativeUnitMoney = dbSalePriceMoney;
               const lineQtyDec = new Decimal(it.quantity || 1);
               const authoritativeGrossMoney = Money.from(
                 authoritativeUnitMoney.amount.times(lineQtyDec).toFixed(2),
@@ -3035,6 +3023,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 unitPriceTry: unitPriceDec,
                 grossTry: authoritativeGrossMoney.format(),
                 kdsStationCode: resolvedKdsStation,
+                kdvPercent: authoritativeKdvPercent,
               });
               const itemCourse = it.courseNumber ?? defaultCourseNumber;
               const itemFireStatus = it.fireStatus ?? defaultFireStatus;
@@ -3122,6 +3111,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                       unitPriceTry: resolved.unitPriceTry,
                       grossTry: resolved.grossTry,
                       kdsStationCode: resolved.kdsStationCode,
+                      kdvPercent: resolved.kdvPercent,
                     }
                   : ci;
               });
@@ -3899,48 +3889,15 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         }
 
         if (!pgHeaderFound) {
-          const rawFallbackItems =
-            existingChk && existingChk.items.length > 0
-              ? existingChk.items.filter((it) => !it.voided && it.fireStatus !== 'VOIDED' && Number(it.quantity ?? 1) > 0)
-              : Array.isArray(body['items'])
-                ? (body['items'] as LivePosCheckItem[]).filter((it) => !it.voided && it.fireStatus !== 'VOIDED' && Number(it.quantity ?? 1) > 0)
-                : [];
-          if (pgDriver && rawFallbackItems.length > 0) {
-            const tenantUuidPlu = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
-            const pluCodes = rawFallbackItems
-              .map((it) => (typeof it.code === 'string' && it.code.trim() ? it.code.trim() : ''))
-              .filter(Boolean);
-            const pluPriceMap = new Map<string, string>();
-            if (pluCodes.length > 0) {
-              const pluRows = await pgDriver.withTenantTransaction(tenantUuidPlu, async (client) => {
-                const r = await client.query<{ plu_code: string; sale_price_try: string }>(
-                  `SELECT plu_code, sale_price_try::numeric(18,2)::text AS sale_price_try
-                     FROM public.pos_menu_plu_item
-                    WHERE tenant_id = $1::uuid AND plu_code = ANY($2::text[])`,
-                  [tenantUuidPlu, pluCodes],
-                );
-                return r.rows;
-              });
-              for (const pr of pluRows) {
-                if (new Decimal(pr.sale_price_try || '0').gt(0)) {
-                  pluPriceMap.set(pr.plu_code, pr.sale_price_try);
-                }
-              }
-            }
-            candidateItems = rawFallbackItems.map((it) => {
-              const authUnit = it.code ? pluPriceMap.get(it.code) : undefined;
-              if (!authUnit) return { ...it };
-              const qtyD = Decimal.max(new Decimal(1), new Decimal(String(it.quantity ?? 1)));
-              const authGross = new Decimal(authUnit).times(qtyD).toFixed(2);
-              return {
-                ...it,
-                unitPriceTry: authUnit,
-                grossTry: `${authGross} TRY`,
-              };
-            });
-          } else {
-            candidateItems = rawFallbackItems.map((it) => ({ ...it }));
-          }
+          res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'POS_CHECK_NOT_FOUND',
+              message: `Check ${checkId || '(empty)'} was not found in PostgreSQL.`,
+            }),
+          );
+          return;
         }
 
         const orderLines: PosOrderLine[] = [];

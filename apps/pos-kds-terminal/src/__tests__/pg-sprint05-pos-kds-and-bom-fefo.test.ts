@@ -79,6 +79,32 @@ describe('Sprint 05 — F&B Touch POS, KDS & WMS BOM/FEFO Live PostgreSQL 17.11 
       const baseline = await seedSisterAppBaselineFixtureTx(client, tenantId, new Date().toISOString().slice(0, 10));
       fixtureStaffUserUuid = baseline.staffUserUuid;
       fixtureProfitCenterUuid = baseline.profitCenterUuid;
+
+      // Seed PLU master items explicitly (W7-05.1: order entry never creates PLUs)
+      const pluSeeds: Array<[string, string, string, string, boolean]> = [
+        ['PLU-A', 'Mercimek Corbasi', 'HOT_LINE', '150.00', false],
+        ['PLU-B', 'Izgara Antrikot', 'HOT_LINE', '600.00', false],
+        ['PLU-C', 'Kunefe', 'HOT_LINE', '250.00', false],
+        ['PLU-SP1', 'Termal Izgara', 'HOT_LINE', '500.00', false],
+        ['PLU-T14', 'Kuzu Tandir', 'HOT_LINE', '450.00', false],
+        ['PLU-T16', 'Somon Izgara', 'HOT_LINE', '550.00', false],
+        ['PLU-OFF1', 'Turk Kahvesi', 'HOT_LINE', '125.00', false],
+        ['PLU-STEAK-MOD', 'Bonfile Steak', 'KDS-GRILL', '800.00', true],
+        ['PLU-SOUP', 'Corba', 'HOT_LINE', '150.00', false],
+        ['PLU-DESSERT', 'Baklava', 'HOT_LINE', '200.00', false],
+      ];
+      for (const [code, name, station, price, reqMod] of pluSeeds) {
+        await client.query(
+          `INSERT INTO public.pos_menu_plu_item (
+             plu_id, tenant_id, profit_center_id, plu_code, item_name_tr, kds_station_code,
+             sale_price_try, tax_type_code, is_alcoholic_beverage, requires_modifier
+           ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7::numeric(18,2), 'KDV_ROOM_FNB', false, $8)
+           ON CONFLICT (tenant_id, plu_code) DO UPDATE SET
+             sale_price_try = EXCLUDED.sale_price_try,
+             requires_modifier = EXCLUDED.requires_modifier`,
+          [toDeterministicUuid(`plu:${tenantUuid}`, code), tenantUuid, baseline.profitCenterUuid, code, name, station, price, reqMod],
+        );
+      }
     });
 
     // Register a real F&B Captain supervisor in StaffIamAuthenticator for PIN checks

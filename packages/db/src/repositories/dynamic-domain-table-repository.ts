@@ -35,6 +35,14 @@ export interface DomainTableDefinition {
   readonly appendOnly?: boolean;
   readonly readOnly?: boolean;
   readonly hardDeleteForbidden?: boolean;
+  readonly workflowOwnedColumns?: readonly {
+    readonly column: string;
+    readonly onInsert:
+      | { readonly kind: 'COPY_FROM'; readonly fromColumn: string }
+      | { readonly kind: 'FIELD_DEFAULT' }
+      | { readonly kind: 'ZERO' };
+    readonly onUpdate: 'IMMUTABLE' | 'MAKER_CHECKER_TRANSITION';
+  }[];
   readonly readPermission: string;
   readonly writePermission: string;
   readonly orderByColumn: string;
@@ -152,6 +160,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     orderByColumn: 'enrolled_at',
     readPermission: 'CRM_DOMAIN_READ',
     writePermission: 'CRM_DOMAIN_WRITE',
+    workflowOwnedColumns: [
+      { column: 'points_balance', onInsert: { kind: 'ZERO' }, onUpdate: 'IMMUTABLE' },
+    ],
     fields: [
       { column: 'member_code', label: 'Member Code', type: 'text', required: true },
       { column: 'guest_name', label: 'Guest Name', type: 'text', required: true },
@@ -291,6 +302,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     fkPreset: 'EMPLOYEE',
     readPermission: 'HR_DOMAIN_READ',
     writePermission: 'HR_DOMAIN_WRITE',
+    workflowOwnedColumns: [
+      { column: 'approval_status', onInsert: { kind: 'FIELD_DEFAULT' }, onUpdate: 'MAKER_CHECKER_TRANSITION' },
+    ],
     fields: [
       { column: 'leave_type', label: 'Leave Type', type: 'select', required: true, defaultValue: 'ANNUAL', options: ['ANNUAL', 'SICK_RAPOR', 'UNPAID', 'MATERNITY'] },
       { column: 'leave_start_date', label: 'Start Date', type: 'date', required: true },
@@ -549,6 +563,7 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     tableName: 'payment_card_preauth',
     pkColumn: 'preauth_id',
     orderByColumn: 'created_at',
+    readOnly: true,
     hardDeleteForbidden: true,
     readPermission: 'FIN_AUDIT_VERIFY',
     writePermission: 'FIN_DOMAIN_WRITE',
@@ -802,6 +817,7 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'senet_id',
     orderByColumn: 'due_date',
     fkPreset: 'TS_CONTRACT',
+    readOnly: true,
     hardDeleteForbidden: true,
     readPermission: 'TS_INVENTORY_READ',
     writePermission: 'TS_DOMAIN_WRITE',
@@ -837,6 +853,7 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'aidat_id',
     orderByColumn: 'due_date',
     fkPreset: 'HOA_AIDAT',
+    readOnly: true,
     hardDeleteForbidden: true,
     readPermission: 'TS_INVENTORY_READ',
     writePermission: 'TS_DOMAIN_WRITE',
@@ -1341,6 +1358,7 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'settlement_id',
     orderByColumn: 'invoice_date',
     fkPreset: 'AR_SETTLEMENT',
+    readOnly: true,
     hardDeleteForbidden: true,
     readPermission: 'FIN_AUDIT_VERIFY',
     writePermission: 'FIN_DOMAIN_WRITE',
@@ -1361,6 +1379,9 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     hardDeleteForbidden: true,
     readPermission: 'FIN_AUDIT_VERIFY',
     writePermission: 'FIN_DOMAIN_WRITE',
+    workflowOwnedColumns: [
+      { column: 'approval_status', onInsert: { kind: 'FIELD_DEFAULT' }, onUpdate: 'MAKER_CHECKER_TRANSITION' },
+    ],
     fields: [
       { column: 'voucher_no', label: 'Voucher No', type: 'text', required: true },
       { column: 'custodian_name', label: 'Custodian', type: 'text', required: true },
@@ -1456,6 +1477,7 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'match_id',
     orderByColumn: 'match_id',
     fkPreset: 'WMS_THREE_WAY',
+    readOnly: true,
     hardDeleteForbidden: true,
     readPermission: 'WMS_FEFO_READ',
     writePermission: 'WMS_PO_RECEIVE',
@@ -1487,6 +1509,7 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'movement_id',
     orderByColumn: 'occurred_at',
     fkPreset: 'WMS_MOVEMENT',
+    readOnly: true,
     hardDeleteForbidden: true,
     readPermission: 'WMS_FEFO_READ',
     writePermission: 'WMS_PO_RECEIVE',
@@ -1682,6 +1705,7 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'payout_id',
     orderByColumn: 'fiscal_year',
     fkPreset: 'TS_CONTRACT_OWNER',
+    readOnly: true,
     hardDeleteForbidden: true,
     readPermission: 'TS_INVENTORY_READ',
     writePermission: 'TS_DOMAIN_WRITE',
@@ -1739,6 +1763,7 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     pkColumn: 'comm_ledger_id',
     orderByColumn: 'comm_ledger_id',
     fkPreset: 'TS_CONTRACT_STAFF',
+    readOnly: true,
     hardDeleteForbidden: true,
     readPermission: 'TS_INVENTORY_READ',
     writePermission: 'TS_DOMAIN_WRITE',
@@ -1972,6 +1997,10 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     hardDeleteForbidden: true,
     readPermission: 'FIN_AUDIT_VERIFY',
     writePermission: 'FIN_DOMAIN_WRITE',
+    workflowOwnedColumns: [
+      { column: 'remaining_balance_try', onInsert: { kind: 'COPY_FROM', fromColumn: 'initial_amount_try' }, onUpdate: 'IMMUTABLE' },
+      { column: 'initial_amount_try', onInsert: { kind: 'COPY_FROM', fromColumn: 'initial_amount_try' }, onUpdate: 'IMMUTABLE' },
+    ],
     fields: [
       { column: 'voucher_code_qr', label: 'Voucher Code', type: 'text', required: true },
       { column: 'initial_amount_try', label: 'Initial Amount (TRY)', type: 'number', required: true, defaultValue: '5000' },
@@ -2396,6 +2425,50 @@ export class DynamicDomainTableRepository {
           vals.push(val);
         }
       };
+
+      // W7-05.4: Enforce workflow-owned columns on INSERT (overwrite client input)
+      if (def.workflowOwnedColumns && def.workflowOwnedColumns.length > 0) {
+        const setOrPushCol = (col: string, val: unknown): void => {
+          const existingIdx = cols.indexOf(col);
+          if (existingIdx >= 0) {
+            vals[existingIdx] = val;
+          } else {
+            cols.push(col);
+            vals.push(val);
+          }
+        };
+        for (const rule of def.workflowOwnedColumns) {
+          if (rule.onInsert.kind === 'ZERO') {
+            setOrPushCol(rule.column, 0);
+          } else if (rule.onInsert.kind === 'FIELD_DEFAULT') {
+            const fieldSpec = def.fields.find((f) => f.column === rule.column);
+            if (!fieldSpec || fieldSpec.defaultValue === undefined) {
+              throw new DomainCrudError(
+                'WORKFLOW_OWNED_DEFAULT_MISSING',
+                500,
+                `Workflow-owned column '${rule.column}' on '${def.tableName}' has no defaultValue configured.`,
+              );
+            }
+            const defaultVal =
+              fieldSpec.type === 'number'
+                ? Number(fieldSpec.defaultValue)
+                : fieldSpec.type === 'boolean'
+                  ? fieldSpec.defaultValue === 'true' || fieldSpec.defaultValue === '1'
+                  : fieldSpec.defaultValue;
+            setOrPushCol(rule.column, defaultVal);
+          } else if (rule.onInsert.kind === 'COPY_FROM') {
+            const fromIdx = cols.indexOf(rule.onInsert.fromColumn);
+            if (fromIdx < 0) {
+              throw new DomainCrudError(
+                'MISSING_REQUIRED_FIELD',
+                400,
+                `Missing required source column '${rule.onInsert.fromColumn}' for '${rule.column}'.`,
+              );
+            }
+            setOrPushCol(rule.column, vals[fromIdx]);
+          }
+        }
+      }
 
       // Satisfy required non-UI canonical FK / audit columns cleanly (never overwriting user-selected FKs)
       if (def.tableName === 'hr_employee_operational_card') {
@@ -3075,6 +3148,108 @@ export class DynamicDomainTableRepository {
       const existingRow = existingRes.rows[0];
       if (!existingRow) {
         return null;
+      }
+
+      // W7-05.4: Enforce workflow-owned columns on UPDATE (IMMUTABLE / MAKER_CHECKER_TRANSITION)
+      if (def.workflowOwnedColumns && def.workflowOwnedColumns.length > 0) {
+        for (const rule of def.workflowOwnedColumns) {
+          if (!Object.prototype.hasOwnProperty.call(patch, rule.column)) continue;
+          const rawIncoming = patch[rule.column];
+          if (rawIncoming === undefined) continue;
+          const fieldSpec = def.fields.find((f) => f.column === rule.column);
+          let incomingVal: unknown;
+          if (rawIncoming === null || rawIncoming === '') {
+            incomingVal = null;
+          } else if (fieldSpec?.type === 'number') {
+            incomingVal = Number(rawIncoming);
+          } else if (fieldSpec?.type === 'boolean') {
+            incomingVal = rawIncoming === true || rawIncoming === 'true' || rawIncoming === '1';
+          } else if (fieldSpec?.type === 'date') {
+            incomingVal = String(rawIncoming).trim().slice(0, 10);
+          } else {
+            incomingVal = String(rawIncoming).trim();
+          }
+
+          const storedVal = existingRow[rule.column];
+          const isUnchanged =
+            fieldSpec?.type === 'number'
+              ? storedVal !== null &&
+                storedVal !== undefined &&
+                incomingVal !== null &&
+                Number(storedVal) === Number(incomingVal)
+              : String(storedVal ?? '') === String(incomingVal ?? '');
+
+          if (isUnchanged) continue;
+
+          if (rule.onUpdate === 'IMMUTABLE') {
+            throw new DomainCrudError(
+              'WORKFLOW_OWNED_COLUMN',
+              403,
+              `Column '${rule.column}' on '${def.tableName}' is workflow-owned and immutable via generic CRUD.`,
+              { tableKey: def.key, column: rule.column },
+            );
+          }
+
+          if (rule.onUpdate === 'MAKER_CHECKER_TRANSITION') {
+            const defaultVal = fieldSpec?.defaultValue;
+            if (defaultVal === undefined || String(storedVal ?? '') !== String(defaultVal)) {
+              throw new DomainCrudError(
+                'RECORD_FINALIZED',
+                409,
+                `Record on '${def.tableName}' has already transitioned from '${String(defaultVal ?? '')}' to '${String(storedVal ?? '')}'.`,
+                { tableKey: def.key, column: rule.column, currentValue: storedVal },
+              );
+            }
+            const allowedOptions = fieldSpec?.options ?? [];
+            const incomingStr = String(incomingVal ?? '');
+            if (!allowedOptions.includes(incomingStr) || incomingStr === String(defaultVal)) {
+              throw new DomainCrudError(
+                'INVALID_WORKFLOW_TRANSITION',
+                422,
+                `Invalid transition value '${incomingStr}' for '${rule.column}' on '${def.tableName}'.`,
+                { tableKey: def.key, column: rule.column, allowedOptions },
+              );
+            }
+
+            const recordPk = resolveRowPkString(def, existingRow, id);
+            const aggregateUuid = DOMAIN_UUID_REGEX.test(recordPk)
+              ? recordPk.toLowerCase()
+              : toDeterministicUuid(`domain_row:${def.tableName}`, recordPk);
+            const aggregateType = def.tableName.slice(0, 32);
+
+            const makerRes = await client.query<{ actor_user_id: string | null }>(
+              `SELECT actor_user_id::text
+                 FROM public.audit_trail_events
+                WHERE tenant_id = $1::uuid
+                  AND aggregate_type = $2
+                  AND aggregate_id = $3::uuid
+                  AND action_type = 'DOMAIN_CRUD_INSERT'
+                ORDER BY occurred_at ASC, shard_seq_no ASC
+                LIMIT 1`,
+              [tenantUuid, aggregateType, aggregateUuid],
+            );
+            const makerUserUuid = makerRes.rows[0]?.actor_user_id;
+            if (!makerUserUuid) {
+              throw new DomainCrudError(
+                'MAKER_UNKNOWN',
+                409,
+                `No creation audit event found for '${def.tableName}' record '${recordPk}'; maker-checker approval cannot be verified.`,
+                { tableKey: def.key, recordPk },
+              );
+            }
+            const actingUserUuid = auditCtx?.actorUserUuid
+              ? auditCtx.actorUserUuid.toLowerCase()
+              : (await resolveAuditActorUuidTx(client, tenantUuid, auditCtx)).toLowerCase();
+            if (!actingUserUuid || actingUserUuid === makerUserUuid.toLowerCase()) {
+              throw new DomainCrudError(
+                'MAKER_CHECKER_SAME_ACTOR',
+                403,
+                `Maker-checker violation on '${def.tableName}': creator cannot approve or transition their own record.`,
+                { tableKey: def.key, recordPk },
+              );
+            }
+          }
+        }
       }
 
       // Optimistic concurrency checks (expectedUpdatedAt / expectedVersion)

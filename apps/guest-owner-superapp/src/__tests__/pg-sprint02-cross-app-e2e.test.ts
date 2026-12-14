@@ -167,11 +167,14 @@ describe('Sprint 02 — Cross-App Live HTTP + PostgreSQL 17.11 Folio Integrity E
         [res103Id, tenantUuid, `NP103${suf.toUpperCase()}`, guestProfileId, categoryId, unit103Id, businessDate],
       );
 
-      // Minibar catalog SKU in pos_menu_plu_item: 185.00 TRY
+      // Minibar catalog SKU + POS menu PLUs in pos_menu_plu_item (W7-05.1: order entry never creates PLUs)
       await client.query(
         `INSERT INTO public.pos_menu_plu_item
            (tenant_id, profit_center_id, plu_code, item_name_tr, kds_station_code, sale_price_try, tax_type_code, is_alcoholic_beverage, is_minibar_sku)
-         VALUES ($1::uuid, $2::uuid, $3, 'Antep Fistigi 50g', 'BAR', 185.00, 'KDV_ROOM_FNB', FALSE, TRUE)`,
+         VALUES
+           ($1::uuid, $2::uuid, $3, 'Antep Fistigi 50g', 'BAR', 185.00, 'KDV_ROOM_FNB', FALSE, TRUE),
+           ($1::uuid, $2::uuid, 'PLU-SALMON', 'Izgara Somon', 'HOT_LINE', 450.00, 'KDV_ROOM_FNB', FALSE, FALSE),
+           ($1::uuid, $2::uuid, 'PLU-SNACK', 'Termal Atistirmalik', 'HOT_LINE', 200.00, 'KDV_ROOM_FNB', FALSE, FALSE)`,
         [tenantUuid, profitCenterId, minibarPluCode],
       );
 
@@ -257,7 +260,24 @@ describe('Sprint 02 — Cross-App Live HTTP + PostgreSQL 17.11 Folio Integrity E
     const beforeBal = await folioRepo.getReservationBalanceTry(tenantUuid, res101Id);
     expect(beforeBal).toBe('0.00');
 
+    // Open & persist checks in PostgreSQL before settling (W7-05.2: settle-check requires persisted check)
+    const openCheckForTest = async (chkId: string, tableCode: string, pluCode: string, itemName: string) => {
+      const openRes = await fetch(`${posBaseUrl}/api/pos/open-check`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie: staffCookie },
+        body: JSON.stringify({
+          checkId: chkId,
+          profitCenterId,
+          tableCode,
+          covers: 1,
+          items: [{ lineId: `L-${chkId}`, code: pluCode, name: itemName, quantity: 1 }],
+        }),
+      });
+      expect(openRes.status).toBe(200);
+    };
+
     // Valid room charge to CHECKED_IN Room 101 (450.00 TRY)
+    await openCheckForTest(`CHK-101-${suf}`, 'T-101', 'PLU-SALMON', 'Izgara Somon');
     const posRes = await fetch(`${posBaseUrl}/api/pos/settle-check`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: staffCookie },
@@ -281,6 +301,7 @@ describe('Sprint 02 — Cross-App Live HTTP + PostgreSQL 17.11 Folio Integrity E
     expect(afterPosBal).toBe('450.00');
 
     // VACANT Room 102 -> HTTP 422
+    await openCheckForTest(`CHK-102-${suf}`, 'T-102', 'PLU-SNACK', 'Termal Atistirmalik');
     const vacantRes = await fetch(`${posBaseUrl}/api/pos/settle-check`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: staffCookie },
@@ -297,6 +318,7 @@ describe('Sprint 02 — Cross-App Live HTTP + PostgreSQL 17.11 Folio Integrity E
     expect(vacantJson['error']).toBe('ROOM_NOT_OCCUPIED_OR_NO_POST');
 
     // NO_POST Room 103 -> HTTP 422
+    await openCheckForTest(`CHK-103-${suf}`, 'T-103', 'PLU-SNACK', 'Termal Atistirmalik');
     const noPostRes = await fetch(`${posBaseUrl}/api/pos/settle-check`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: staffCookie },

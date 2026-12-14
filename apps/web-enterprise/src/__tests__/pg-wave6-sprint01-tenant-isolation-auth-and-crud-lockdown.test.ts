@@ -623,20 +623,28 @@ describe('Wave-6 Sprint 01 — Tenant Session Binding, Domain CRUD Lockdown, Ser
       expect(res.status, `ROOM_ATTENDANT GET ${restrictedKey} must fail 403`).toBe(403);
     }
 
-    // 3. Direct POST, PATCH, and DELETE on ALL 11 readOnly tables fail closed with 403 USE_DOMAIN_WORKFLOW_ENDPOINT / AUDIT_TRAIL_APPEND_ONLY_FORBIDDEN
+    // 3. Direct POST, PATCH, and DELETE on ALL 19 readOnly tables fail closed with 403 USE_DOMAIN_WORKFLOW_ENDPOINT / AUDIT_TRAIL_APPEND_ONLY_FORBIDDEN
     const readOnlyTables = Object.values(DYNAMIC_DOMAIN_TABLE_REGISTRY).filter((t) => t.readOnly);
     expect(readOnlyTables.map((t) => t.key).sort()).toEqual([
       'audit_trail_events',
+      'city_ledger_ar_settlement',
       'e_document_invoice',
       'folio_ledger_entry',
       'ftr_clinical_cure_session',
       'hk_room_cleaning_task',
+      'hoa_aidat_installment_accrual',
       'infirmary_and_muster_log',
       'maker_checker_approval_request',
       'medical_insurance_gop_guarantee',
+      'payment_card_preauth',
+      'promissory_senet_note',
+      'rental_pool_consignment_payout',
       'spa_health_intake_form',
       'system_integration_credential',
       'timeshare_deed_contract',
+      'ts_qa_and_commission_ledger',
+      'wms_stock_movement_ledger',
+      'wms_three_way_match_voucher',
     ]);
 
     for (const def of readOnlyTables) {
@@ -736,9 +744,9 @@ describe('Wave-6 Sprint 01 — Tenant Session Binding, Domain CRUD Lockdown, Ser
     expect(dbTemplateCheck.rows.length).toBe(1);
     expect(dbTemplateCheck.rows[0]!.is_active).toBe(false);
 
-    // 5. Financial table with hardDeleteForbidden rejects DELETE with 403 HARD_DELETE_FORBIDDEN
+    // 5. Financial table with hardDeleteForbidden (and not readOnly) rejects DELETE with 403 HARD_DELETE_FORBIDDEN
     const hardDelForbiddenRes = await fetch(
-      `${portalBaseUrl}/api/domain/records/city_ledger_ar_settlement/${settlementId}`,
+      `${portalBaseUrl}/api/domain/records/finance_petty_cash_voucher/${settlementId}`,
       {
         method: 'DELETE',
         headers: { Cookie: gmACookie },

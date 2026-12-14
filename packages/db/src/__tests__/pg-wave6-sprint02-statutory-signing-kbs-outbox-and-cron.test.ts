@@ -1049,20 +1049,30 @@ describe('Wave-6 Sprint 02 — Statutory Signing, KBS 1774 Zod Contract, Two-Pha
     expect(walkInKbs?.delivery_status).toBe('ACK_CONFIRMED');
     expect(walkInKbs?.generated_payload_text).toContain('<soap12:Envelope');
 
-    // 3. POS Settle Check dispatches signed GİB e-Adisyon inline
-    const store = getLivePosKdsStore(tenantKey);
+    // 3. POS Settle Check dispatches signed GİB e-Adisyon inline (seed PLU & persist check via open-check per W7-05.1/W7-05.2)
     const chkId = `CHK-W6-${suf}`;
-    store.openChecks.push({
-      checkId: chkId,
-      tableCode: 'T-09',
-      outletCode: 'MAIN_REST',
-      sellerVkn: '9100000099',
-      covers: 2,
-      status: 'OPEN',
-      totalTry: '440.00',
-      totalTryFormatted: '440.00 TRY',
-      items: [{ itemId: 'IT1', name: 'Thermal Soup', quantity: 2, unitPriceTry: '200.00', kdvPercent: 10 }],
+    await driver.withTenantTransaction(tenantId, async (client) => {
+      await client.query(
+        `INSERT INTO public.pos_menu_plu_item (
+           plu_id, tenant_id, profit_center_id, plu_code, item_name_tr, kds_station_code,
+           sale_price_try, tax_type_code, is_alcoholic_beverage, requires_modifier
+         ) VALUES ($1::uuid, $2::uuid, $3::uuid, 'PLU-W6-SOUP', 'Thermal Soup', 'HOT_LINE', 220.00, 'KDV_ROOM_FNB', false, false)
+         ON CONFLICT (tenant_id, plu_code) DO UPDATE SET sale_price_try = EXCLUDED.sale_price_try`,
+        [toDeterministicUuid(`plu:${tenantId}`, 'PLU-W6-SOUP'), tenantId, profitCenterId],
+      );
     });
+    const openPosRes = await fetch(`${posBaseUrl}/api/pos/open-check`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${gmToken}` },
+      body: JSON.stringify({
+        checkId: chkId,
+        profitCenterId,
+        tableCode: 'T-09',
+        covers: 2,
+        items: [{ lineId: 'IT1', code: 'PLU-W6-SOUP', name: 'Thermal Soup', quantity: 2 }],
+      }),
+    });
+    expect(openPosRes.status).toBe(200);
     const posRes = await fetch(`${posBaseUrl}/api/pos/settle-check`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${gmToken}` },
@@ -1071,7 +1081,6 @@ describe('Wave-6 Sprint 02 — Statutory Signing, KBS 1774 Zod Contract, Two-Pha
         tableCode: 'T-09',
         outletCode: 'MAIN_REST',
         tenderType: 'CREDIT_CARD_EFT_POS',
-        items: [{ name: 'Thermal Soup', quantity: 2, unitPriceTry: '200.00', kdvPercent: 10 }],
       }),
     });
     expect(posRes.status).toBe(200);
