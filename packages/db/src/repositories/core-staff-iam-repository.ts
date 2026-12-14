@@ -191,15 +191,18 @@ export class CoreStaffIamRepository {
 
   /**
    * Resolves and authenticates a staff account directly against PostgreSQL `public.iam_staff_user`.
-   * - When `explicitTenantId` is supplied, queries inside that exact tenant scope via RLS.
-   * - When `explicitTenantId` is omitted (e.g. badge tap without tenant slug), looks up matching
-   *   active rows by username/badge UID and authenticates only if a unique tenant matches.
+   * - When `explicitTenantId` is supplied, queries inside that exact tenant scope via `withTenantTransaction` (RLS).
+   * - When `explicitTenantId` is omitted and `requireTenantContext` is true, fails closed without bypassing RLS.
+   * - When `explicitTenantId` is omitted (e.g. badge tap without tenant slug), discovers candidate tenant UUIDs
+   *   only and executes every credential & scrypt PIN verification strictly inside `withTenantTransaction`
+   *   so `app.current_tenant_id` RLS is enforced on every `iam_staff_user` credential read.
    */
   public async authenticateStaffAndResolveTenant(input: {
     readonly explicitTenantId?: string | undefined;
     readonly username?: string | undefined;
     readonly badgeUidHex?: string | undefined;
     readonly pinCode: string;
+    readonly requireTenantContext?: boolean | undefined;
   }): Promise<StaffTenantAuthResult> {
     const pin = input.pinCode.trim();
     const cleanUsername = input.username?.trim() || null;
@@ -221,40 +224,40 @@ export class CoreStaffIamRepository {
       return { status: 'OK', user };
     }
 
-    const res = await this.driver.query<
-      StaffIamUserRow & { readonly terminal_quick_pin_hash: string | null }
-    >(
-      `SELECT user_id, tenant_id, username, full_name, role_code, department_no,
-              mifare_badge_uid_hex, supervisor_override_cap::text, is_active,
-              terminal_quick_pin_hash
-       FROM public.iam_staff_user
-       WHERE is_active = true
-         AND ($1::text IS NOT NULL OR $2::text IS NOT NULL)
-         AND ($1::text IS NULL OR LOWER(username) = LOWER($1::text))
-         AND ($2::text IS NULL OR UPPER(mifare_badge_uid_hex) = UPPER($2::text))
-       LIMIT 10`,
-      [cleanUsername, cleanBadge],
-    );
-    if (res.rows.length === 0) {
+    if (input.requireTenantContext === true) {
       verifyPinScrypt(pin, null);
       return { status: 'INVALID_CREDENTIALS' };
     }
+
+    // Discover candidate tenant UUIDs only (never read PIN hashes or staff PII outside withTenantTransaction)
+    const candidateRes = await this.driver.query<{ tenant_id: string }>(
+      `SELECT DISTINCT tenant_id::text
+         FROM public.iam_staff_user
+        WHERE is_active = true
+          AND ($1::text IS NOT NULL OR $2::text IS NOT NULL)
+          AND ($1::text IS NULL OR LOWER(username) = LOWER($1::text))
+          AND ($2::text IS NULL OR UPPER(mifare_badge_uid_hex) = UPPER($2::text))
+        LIMIT 10`,
+      [cleanUsername, cleanBadge],
+    );
+    if (candidateRes.rows.length === 0) {
+      verifyPinScrypt(pin, null);
+      return { status: 'INVALID_CREDENTIALS' };
+    }
+
     const verifiedMatches: Array<StaffIamUserRow> = [];
-    for (const row of res.rows) {
-      if (verifyPinScrypt(pin, row.terminal_quick_pin_hash)) {
-        verifiedMatches.push({
-          user_id: row.user_id,
-          tenant_id: row.tenant_id,
-          username: row.username,
-          full_name: row.full_name,
-          role_code: row.role_code,
-          department_no: row.department_no,
-          mifare_badge_uid_hex: row.mifare_badge_uid_hex,
-          supervisor_override_cap: row.supervisor_override_cap,
-          is_active: row.is_active,
-        });
+    for (const candidate of candidateRes.rows) {
+      const candidateTenantUuid = normalizeTenantUuid(candidate.tenant_id);
+      const user = await this.authenticateStaff(candidateTenantUuid, {
+        ...(cleanUsername ? { username: cleanUsername } : {}),
+        ...(cleanBadge ? { badgeUidHex: cleanBadge } : {}),
+        pinCode: pin,
+      });
+      if (user) {
+        verifiedMatches.push(user);
       }
     }
+
     if (verifiedMatches.length > 1) {
       return { status: 'AMBIGUOUS_STAFF_TENANT', matchedCount: verifiedMatches.length };
     }
@@ -262,7 +265,9 @@ export class CoreStaffIamRepository {
       return { status: 'OK', user: verifiedMatches[0]! };
     }
     const singleTenantHint =
-      res.rows.length === 1 && res.rows[0]?.tenant_id ? res.rows[0].tenant_id : undefined;
+      candidateRes.rows.length === 1 && candidateRes.rows[0]?.tenant_id
+        ? candidateRes.rows[0].tenant_id
+        : undefined;
     return {
       status: 'INVALID_CREDENTIALS',
       ...(singleTenantHint ? { hintTenantUuid: singleTenantHint } : {}),
@@ -274,12 +279,28 @@ export class CoreStaffIamRepository {
    * state or evaluating login rate-limit buckets without falling back to a default tenant.
    */
   public async lookupStaffCandidateTenant(input: {
+    readonly explicitTenantId?: string | undefined;
     readonly username?: string | undefined;
     readonly badgeUidHex?: string | undefined;
   }): Promise<string | null> {
     const cleanUsername = input.username?.trim() || null;
     const cleanBadge = input.badgeUidHex?.trim() || null;
     if (!cleanUsername && !cleanBadge) return null;
+    if (input.explicitTenantId && input.explicitTenantId.trim().length > 0) {
+      const tenantUuid = normalizeTenantUuid(input.explicitTenantId.trim());
+      return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+        const res = await client.query<{ tenant_id: string }>(
+          `SELECT DISTINCT tenant_id::text
+             FROM public.iam_staff_user
+            WHERE tenant_id = $1::uuid
+              AND ($2::text IS NULL OR LOWER(username) = LOWER($2::text))
+              AND ($3::text IS NULL OR UPPER(mifare_badge_uid_hex) = UPPER($3::text))
+            LIMIT 1`,
+          [tenantUuid, cleanUsername, cleanBadge],
+        );
+        return res.rows[0]?.tenant_id ? res.rows[0].tenant_id.toLowerCase() : null;
+      });
+    }
     const res = await this.driver.query<{ tenant_id: string }>(
       `SELECT DISTINCT tenant_id::text
          FROM public.iam_staff_user

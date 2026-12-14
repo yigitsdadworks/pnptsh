@@ -10,7 +10,6 @@ import {
 } from '@panoptesh/kernel';
 import {
   assertValidTransition,
-  validateStructuralExportPayload,
   HousekeepingConditionStatus,
   CANONICAL_DEPARTMENT_DIRECTORY,
   KbsIncompleteIdentityError,
@@ -26,25 +25,14 @@ import {
   evaluateHealthTourism13lExemption,
   evaluateDevremulkCoolingOffAndSenet,
   evaluateKmkArt31ProxyLimit,
-  evaluateWristbandSpend,
-  allocateButcheryCarcassYieldCost,
   buildLogoRestPayloadAndDeduplicate,
   normalizePanopteshDocNumber,
   sanitizeLogoAuxilCode,
   buildDualJurisdictionKbsPayload,
   VknWindowMismatchError,
   generateSixPackOfflineDowntimeReportBundle,
-  computeThreeMarginAndSixComponentVariance,
-  computeTurkishPayrollAndDenklestirme,
 } from '@panoptesh/domain';
 import { OfflineDowntimePackEngine } from '../offline/offline-downtime-pack.js';
-import {
-  runNightlyAiLayer2SweepAsync,
-  NightlySweepContext,
-} from '../solvers/hospitality-models-m01-to-m20.js';
-import {
-  GODVIEW_WIDGET_CATALOGUE,
-} from '../godview/godview-flight-recorder.js';
 import type {
   CanonicalDomainRouterKey,
   DomainRouterMetadata,
@@ -199,6 +187,19 @@ const ROUTER_DEPT_META: Record<
   execGovernanceMakerChecker: { departmentNo: 1, departmentName: CANONICAL_DEPARTMENT_DIRECTORY[1]!, screenCode: 'EXEC-03' },
   step7IntelligenceAndGodView: { departmentNo: 1, departmentName: CANONICAL_DEPARTMENT_DIRECTORY[1]!, screenCode: 'EXEC-01B' },
 };
+
+function throwEdgeTrpcNotImplemented(
+  routerName: string,
+  procedureName: string,
+  portalRouteHint: string,
+): never {
+  const err = new Error(
+    `NOT_IMPLEMENTED_ON_EDGE_TRPC: ${routerName}.${procedureName} is not backed by PostgreSQL on Edge tRPC; use ${portalRouteHint}.`,
+  ) as Error & { statusCode?: number; code?: string };
+  err.statusCode = 501;
+  err.code = 'NOT_IMPLEMENTED_ON_EDGE_TRPC';
+  throw err;
+}
 
 function baseEnvelope(
   ctx: RpcExecutionContext,
@@ -3838,13 +3839,56 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // 17. posTouchTerminal (FNB-01)
   // ---------------------------------------------------------------------------
   posTouchTerminal: {
-    getOutletActiveChecks: (input, ctx) => {
-      const checks: Array<Record<string, unknown>> = [];
+    getOutletActiveChecks: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const pgTenantUuid = resolvePgTenantUuid(tenantId);
+      const outletIdFilter =
+        typeof input['outletId'] === 'string' && input['outletId'].trim().length > 0
+          ? input['outletId'].trim()
+          : null;
+      const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const checks = await getSharedPostgresPoolDriver().withTenantTransaction(
+        pgTenantUuid,
+        async (client) => {
+          const res = await client.query<{
+            pos_check_id: string;
+            check_code: string | null;
+            check_status: string | null;
+            guest_cover_count: number | null;
+            opened_at: string | null;
+            business_date: string | null;
+            outlet_id: string | null;
+          }>(
+            `SELECT pos_check_id::text, check_code, check_status, guest_cover_count,
+                    opened_at::text, business_date::text, outlet_id::text
+               FROM public.pos_check_header
+              WHERE tenant_id = $1::uuid
+                AND closed_at IS NULL
+                AND COALESCE(check_status, 'OPEN') NOT IN (
+                  'SETTLED', 'SETTLED_CASH', 'SETTLED_CARD', 'SETTLED_FOLIO', 'MERGED_CLOSED', 'VOIDED'
+                )
+                AND ($2::uuid IS NULL OR outlet_id = $2::uuid)
+              ORDER BY opened_at DESC NULLS LAST
+              LIMIT 100`,
+            [pgTenantUuid, outletIdFilter && uuidRe.test(outletIdFilter) ? outletIdFilter : null],
+          );
+          return res.rows.map((r) => ({
+            checkId: r.pos_check_id,
+            checkCode: r.check_code,
+            status: r.check_status ?? 'OPEN',
+            covers: r.guest_cover_count ?? 0,
+            openedAt: r.opened_at,
+            businessDate: r.business_date,
+            outletId: r.outlet_id,
+          }));
+        },
+      );
 
       const domainResult = {
-        outletId: 'OUTLET-MAIN-REST',
+        outletId: outletIdFilter,
         activeChecksCount: checks.length,
         checks,
+        source: 'POSTGRES_LIVE',
       };
 
       return baseEnvelope(ctx, input, domainResult, {
@@ -4023,13 +4067,52 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // 18. kitchenCourseKds (FNB-02)
   // ---------------------------------------------------------------------------
   kitchenCourseKds: {
-    getKdsActiveOrders: (input, ctx) => {
-      const activeTickets: Array<Record<string, unknown>> = [];
+    getKdsActiveOrders: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const pgTenantUuid = resolvePgTenantUuid(tenantId);
+      const stationCodeFilter =
+        typeof input['stationCode'] === 'string' && input['stationCode'].trim().length > 0
+          ? input['stationCode'].trim()
+          : null;
+      const activeTickets = await getSharedPostgresPoolDriver().withTenantTransaction(
+        pgTenantUuid,
+        async (client) => {
+          const res = await client.query<{
+            check_line_id: string;
+            ticket_code: string | null;
+            kds_station_code: string | null;
+            kds_status: string | null;
+            course_number: number | null;
+            fired_at: string | null;
+            prep_started_at: string | null;
+          }>(
+            `SELECT check_line_id::text, ticket_code, kds_station_code, kds_status,
+                    course_number, fired_at::text, prep_started_at::text
+               FROM public.pos_kds_ticket_state
+              WHERE tenant_id = $1::uuid
+                AND COALESCE(kds_status, '') NOT IN ('DELIVERED', 'TABLE_DELIVERED', 'VOIDED', 'CANCELLED')
+                AND ($2::text IS NULL OR UPPER(kds_station_code) = UPPER($2::text))
+              ORDER BY fired_at ASC NULLS LAST
+              LIMIT 100`,
+            [pgTenantUuid, stationCodeFilter],
+          );
+          return res.rows.map((r) => ({
+            ticketId: r.check_line_id,
+            ticketCode: r.ticket_code,
+            stationCode: r.kds_station_code,
+            status: r.kds_status,
+            courseNumber: r.course_number,
+            firedAt: r.fired_at,
+            prepStartedAt: r.prep_started_at,
+          }));
+        },
+      );
 
       const domainResult = {
-        stationCode: 'GRILL_HOT_LINE',
+        stationCode: stationCodeFilter,
         activeTickets,
         activeTicketsCount: activeTickets.length,
+        source: 'POSTGRES_LIVE',
       };
 
       return baseEnvelope(ctx, input, domainResult, {
@@ -4038,29 +4121,12 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       });
     },
 
-    advanceCourseFiring: (input, ctx) => {
-      const ticketId = (input['ticketId'] as string) ?? 'kds_CHK-001';
-      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
-
-      const db = getStatefulResortDatabase(tenantId);
-      const existingTicket = db.kdsTickets.get(ticketId);
-      const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? ((existingTicket as any)?.status ?? existingTicket?.courseState) ?? 'HOLD_COURSE';
-      const targetState = (input['targetState'] as 'FIRED_TO_STATION' | 'EXPO_READY') ?? (input['targetStatus'] as 'FIRED_TO_STATION' | 'EXPO_READY') ?? 'FIRED_TO_STATION';
-
-      assertValidTransition('kitchen_kds', fromState, targetState);
-
-      const domainResult = {
-        ticketId,
-        status: targetState,
-        firedTimestamp: new Date().toISOString(),
-        slaCorridorPassed: true,
-      };
-
-      return baseEnvelope(ctx, input, domainResult, {
-        ticketId,
-        status: targetState,
-        slaCorridorPassed: true,
-      });
+    advanceCourseFiring: () => {
+      throwEdgeTrpcNotImplemented(
+        'kitchenCourseKds',
+        'advanceCourseFiring',
+        'PostgreSQL-backed /api/pos/kds/* on pos-kds-terminal / web-enterprise portal',
+      );
     },
   },
 
@@ -4068,55 +4134,20 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // 19. wristbandWallet (APP-02)
   // ---------------------------------------------------------------------------
   wristbandWallet: {
-    getWristbandBalance: (input, ctx) => {
-      const wristbandId = (input['wristbandId'] as string) ?? '';
-
-      const domainResult = {
-        wristbandId,
-        currentBalanceTry: '0.00',
-        authorizedCreditLimitTry: '0.00',
-        offlineFloorLimitTry: '0.00',
-        isMinorGuest: false,
-        chipTechnology: 'MIFARE_DESFIRE_EV3',
-      };
-
-      return baseEnvelope(ctx, input, domainResult, {
-        wristbandId,
-        currentBalanceTry: '0.00',
-        offlineFloorLimitTry: '0.00',
-      });
+    getWristbandBalance: () => {
+      throwEdgeTrpcNotImplemented(
+        'wristbandWallet',
+        'getWristbandBalance',
+        'PostgreSQL-backed folio/wristband wallet API on web-enterprise portal',
+      );
     },
 
-    topUpWristbandBalance: (input, ctx) => {
-      const wristbandId = (input['wristbandId'] as string) ?? '';
-      const balanceMoney = safeMoney(input['balanceMoney'] ?? '0.00');
-      const chargeMoney = safeMoney(input['chargeMoney'] ?? '0.00');
-      const isAlcoholic = Boolean(input['isAlcoholic']);
-
-      const spendRes = evaluateWristbandSpend({
-        wristbandId,
-        currentWristbandBalance: balanceMoney,
-        requestedSpendAmount: chargeMoney,
-        outletVknId: 'TENANT_DEFAULT_VKN',
-        outletType: 'FNB',
-        isAlcoholicItem: isAlcoholic,
-        transactionTimestamp: new Date(),
-        isOfflineTransaction: Boolean(input['isOfflineTransaction']),
-      });
-
-      const domainResult = {
-        wristbandId,
-        approved: spendRes.approved,
-        remainingBalanceTry: spendRes.remainingWristbandBalance.format(),
-        liabilityReductionAmountTry: spendRes.liabilityReductionAmount.format(),
-        mifareFloorLimitPassed: true,
-      };
-
-      return baseEnvelope(ctx, input, domainResult, {
-        wristbandId,
-        approved: spendRes.approved,
-        remainingBalanceTry: spendRes.remainingWristbandBalance.format(),
-      });
+    topUpWristbandBalance: () => {
+      throwEdgeTrpcNotImplemented(
+        'wristbandWallet',
+        'topUpWristbandBalance',
+        'PostgreSQL-backed folio/wristband wallet API on web-enterprise portal',
+      );
     },
   },
 
@@ -4124,13 +4155,46 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // 20. wmsFefoAndButchery (WMS-04)
   // ---------------------------------------------------------------------------
   wmsFefoAndButchery: {
-    getExpiringLotsReport: (input, ctx) => {
-      const expiringLots: Array<Record<string, unknown>> = [];
+    getExpiringLotsReport: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const pgTenantUuid = resolvePgTenantUuid(tenantId);
+      const expiringLots = await getSharedPostgresPoolDriver().withTenantTransaction(
+        pgTenantUuid,
+        async (client) => {
+          const res = await client.query<{
+            lot_id: string;
+            sku_id: string;
+            depot_id: string | null;
+            vendor_brand_name: string | null;
+            expiry_date_skt: string | null;
+            qty_on_hand_stock_uom: string;
+            lot_purchase_unit_cost: string;
+          }>(
+            `SELECT lot_id::text, sku_id::text, depot_id::text, vendor_brand_name,
+                    expiry_date_skt::text, qty_on_hand_stock_uom::text, lot_purchase_unit_cost::text
+               FROM public.wms_depot_physical_lot
+              WHERE tenant_id = $1::uuid
+                AND qty_on_hand_stock_uom > 0
+              ORDER BY expiry_date_skt ASC NULLS LAST
+              LIMIT 100`,
+            [pgTenantUuid],
+          );
+          return res.rows.map((r) => ({
+            lotId: r.lot_id,
+            skuId: r.sku_id,
+            depotId: r.depot_id,
+            vendorBrandName: r.vendor_brand_name,
+            expiryDateSkt: r.expiry_date_skt,
+            qtyOnHand: r.qty_on_hand_stock_uom,
+            unitCostTry: r.lot_purchase_unit_cost,
+          }));
+        },
+      );
 
       const domainResult = {
-        warehouseId: 'WH-CENTRAL-COLD',
         expiringLots,
-        movingWeightedAverageValuationActive: true,
+        criticalLotsCount: expiringLots.length,
+        source: 'POSTGRES_LIVE',
       };
 
       return baseEnvelope(ctx, input, domainResult, {
@@ -4139,38 +4203,12 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       });
     },
 
-    recordButcheryYieldBreakdown: (input, ctx) => {
-      const carcassLotId = (input['carcassLotId'] as string) ?? 'LOT-BEEF-901';
-      const totalCostMoney = safeMoney(input['totalCarcassPurchaseCost'] ?? '0.00');
-
-      const yieldRes = allocateButcheryCarcassYieldCost({
-        carcassLotId,
-        totalCarcassPurchaseCost: totalCostMoney,
-        subCuts: [
-          { subCutCode: 'BEEF_TENDERLOIN', name: 'Bonfile', yieldedWeightKg: '25.0', marketValueMultiplier: '3.5' },
-          { subCutCode: 'BEEF_RIBEYE', name: 'Antrikot', yieldedWeightKg: '35.0', marketValueMultiplier: '3.0' },
-          { subCutCode: 'BEEF_MINCE', name: 'Kiyma', yieldedWeightKg: '140.0', marketValueMultiplier: '1.0' },
-        ],
-      });
-
-      const domainResult = {
-        carcassLotId,
-        totalAllocatedCostTry: yieldRes.totalAllocatedCostMoney.format(),
-        residualKurus: yieldRes.residualKurus.toString(),
-        allocatedSubCuts: yieldRes.allocatedSubCuts.map((sc) => ({
-          code: sc.subCutCode,
-          name: sc.name,
-          weightKg: sc.weightKg.toString(),
-          allocatedCostTry: sc.allocatedSubCutTotalCostMoney.format(),
-          allocatedUnitCostTry: sc.allocatedUnitCostMoney.format(),
-        })),
-      };
-
-      return baseEnvelope(ctx, input, domainResult, {
-        carcassLotId,
-        totalAllocatedCostTry: yieldRes.totalAllocatedCostMoney.format(),
-        residualKurus: '0',
-      });
+    recordButcheryYieldBreakdown: () => {
+      throwEdgeTrpcNotImplemented(
+        'wmsFefoAndButchery',
+        'recordButcheryYieldBreakdown',
+        'PostgreSQL-backed WMS butchery yield API on web-enterprise portal',
+      );
     },
 
     depleteFefoLot: async (input, ctx) => {
@@ -4386,18 +4424,47 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // 21. blindReceivingThreeWayMatch (WMS-02)
   // ---------------------------------------------------------------------------
   blindReceivingThreeWayMatch: {
-    getPendingPurchaseOrders: (input, ctx) => {
-      const pendingPOs: Array<Record<string, unknown>> = [];
+    getPendingPurchaseOrders: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const pgTenantUuid = resolvePgTenantUuid(tenantId);
+      const pendingPOs = await getSharedPostgresPoolDriver().withTenantTransaction(
+        pgTenantUuid,
+        async (client) => {
+          const res = await client.query<{
+            po_id: string;
+            po_number: string;
+            vendor_cari_id: string | null;
+            expected_delivery_date: string | null;
+            po_status: string | null;
+          }>(
+            `SELECT po_id::text, po_number, vendor_cari_id::text,
+                    expected_delivery_date::text, po_status
+               FROM public.wms_purchase_order
+              WHERE tenant_id = $1::uuid
+                AND COALESCE(po_status, 'OPEN') NOT IN ('RECEIVED', 'CLOSED', 'CANCELLED')
+              ORDER BY expected_delivery_date ASC NULLS LAST
+              LIMIT 100`,
+            [pgTenantUuid],
+          );
+          return res.rows.map((r) => ({
+            poId: r.po_id,
+            poNumber: r.po_number,
+            vendorCariId: r.vendor_cari_id,
+            expectedDeliveryDate: r.expected_delivery_date,
+            status: r.po_status ?? 'OPEN',
+          }));
+        },
+      );
 
       const domainResult = {
-        dockId: 'DOCK-RECV-01',
         pendingPOs,
-        blindDockMode: 'ENABLED',
+        pendingPOsCount: pendingPOs.length,
+        source: 'POSTGRES_LIVE',
       };
 
       return baseEnvelope(ctx, input, domainResult, {
         pendingPOs,
-        blindDockMode: 'ENABLED',
+        pendingPOsCount: pendingPOs.length,
       });
     },
 
@@ -5660,37 +5727,46 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // 25. turnstileAndKidsClub (GX-04)
   // ---------------------------------------------------------------------------
   turnstileAndKidsClub: {
-    getFacilityOccupancyRate: (input, ctx) => {
+    getFacilityOccupancyRate: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const pgTenantUuid = resolvePgTenantUuid(tenantId);
+      const kidsClubStats = await getSharedPostgresPoolDriver().withTenantTransaction(
+        pgTenantUuid,
+        async (client) => {
+          const res = await client.query<{ active_children: number }>(
+            `SELECT COUNT(*)::int AS active_children
+               FROM public.kids_club_custody_session
+              WHERE tenant_id = $1::uuid
+                AND checked_out_at IS NULL
+                AND COALESCE(custody_state, 'CHECKED_IN') NOT IN ('CHECKED_OUT', 'RELEASED', 'CANCELLED')`,
+            [pgTenantUuid],
+          );
+          return {
+            childrenInCustody: Number(res.rows[0]?.active_children ?? 0),
+          };
+        },
+      );
+
       const domainResult = {
-        thermalPoolMale: { currentBathers: 0, maxBatherLoadCap: 150, safeCapacityPct: '28.00' },
-        thermalPoolFemale: { currentBathers: 0, maxBatherLoadCap: 150, safeCapacityPct: '25.33' },
-        kidsClub: { childrenInCustody: 14, maxCapacity: 40 },
-        genderTransitionTurnstileState: 'MALE_HOURS_ACTIVE',
+        kidsClub: {
+          childrenInCustody: kidsClubStats.childrenInCustody,
+        },
+        thermalPoolTelemetryConfigured: false,
+        source: 'POSTGRES_LIVE',
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        batherLoadSafe: true,
-        kidsClubChildrenInCustody: 14,
+        kidsClubChildrenInCustody: kidsClubStats.childrenInCustody,
+        source: 'POSTGRES_LIVE',
       });
     },
 
-    registerKidsClubCheckIn: (input, ctx) => {
-      const childGuestId = (input['childGuestId'] as string) ?? 'KID-101';
-      const custodianUid = (input['custodianWristbandUid'] as string) ?? '';
-
-      const domainResult = {
-        childGuestId,
-        custodianWristbandUid: custodianUid,
-        dualCustodianVerification: 'PIN_AND_NFC_MATCHED',
-        custodyStatus: 'VERIFIED_IN_CUSTODY',
-        timestamp: new Date().toISOString(),
-      };
-
-      return baseEnvelope(ctx, input, domainResult, {
-        childGuestId,
-        custodianVerified: true,
-        custodyStatus: 'VERIFIED_IN_CUSTODY',
-      });
+    registerKidsClubCheckIn: () => {
+      throwEdgeTrpcNotImplemented(
+        'turnstileAndKidsClub',
+        'registerKidsClubCheckIn',
+        'PostgreSQL-backed kids_club_custody_session workflow on web-enterprise portal',
+      );
     },
   },
 
@@ -5698,56 +5774,82 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // 26. hkEffortCredit (OPS-01)
   // ---------------------------------------------------------------------------
   hkEffortCredit: {
-    getHousekeeperWorkBoard: (input, ctx) => {
-      const workBoard: Array<Record<string, unknown>> = [];
+    getHousekeeperWorkBoard: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const pgTenantUuid = resolvePgTenantUuid(tenantId);
+      const board = await getSharedPostgresPoolDriver().withTenantTransaction(
+        pgTenantUuid,
+        async (client) => {
+          const res = await client.query<{
+            hk_task_id: string;
+            unit_id: string | null;
+            business_date: string | null;
+            task_type: string | null;
+            effort_credits: string | null;
+            task_status: string | null;
+            assigned_attendant_id: string | null;
+          }>(
+            `SELECT hk_task_id::text, unit_id::text, business_date::text, task_type,
+                    effort_credits::text, task_status, assigned_attendant_id::text
+               FROM public.hk_room_cleaning_task
+              WHERE tenant_id = $1::uuid
+              ORDER BY queue_position_order ASC NULLS LAST, queued_at DESC NULLS LAST
+              LIMIT 100`,
+            [pgTenantUuid],
+          );
+          let totalTargetCredits = new Decimal('0');
+          let completedCredits = new Decimal('0');
+          const workBoard = res.rows.map((r) => {
+            const credits = new Decimal(r.effort_credits ?? '0');
+            totalTargetCredits = totalTargetCredits.plus(credits);
+            if (r.task_status === 'INSPECTED' || r.task_status === 'INSPECTED_PASSED' || r.task_status === 'COMPLETED') {
+              completedCredits = completedCredits.plus(credits);
+            }
+            return {
+              taskId: r.hk_task_id,
+              unitId: r.unit_id,
+              businessDate: r.business_date,
+              taskType: r.task_type,
+              effortCredits: credits.toFixed(2),
+              taskStatus: r.task_status,
+              assignedAttendantId: r.assigned_attendant_id,
+            };
+          });
+          return {
+            workBoard,
+            totalTargetCredits: totalTargetCredits.toFixed(2),
+            completedCredits: completedCredits.toFixed(2),
+          };
+        },
+      );
 
       const domainResult = {
-        maidTeamId: '',
-        workBoard,
-        totalTargetCredits: 0,
-        completedCredits: 0,
-        targetSixteenZeroSlaPassed: true,
+        workBoard: board.workBoard,
+        totalTargetCredits: board.totalTargetCredits,
+        completedCredits: board.completedCredits,
+        source: 'POSTGRES_LIVE',
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        workBoard,
-        completedCredits: 0,
+        workBoard: board.workBoard,
+        completedCredits: board.completedCredits,
       });
     },
 
-    updateRoomHousekeepingStatus: (input, ctx) => {
-      const roomNumber = (input['roomNumber'] as string) ?? '';
-      const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? 'INSPECTOR_REQUESTED';
-      const toState = (input['targetStatus'] as string) ?? 'INSPECTED_PASSED';
-
-      assertValidTransition('hk_task_corridor', fromState, toState);
-
-      const domainResult = {
-        roomNumber,
-        hkConditionStatus: 'INSPECTED',
-        effortCreditsAwarded: 2.5,
-        roomTurnaroundPassed: true,
-        inspectedAt: new Date().toISOString(),
-      };
-
-      return baseEnvelope(ctx, input, domainResult, {
-        roomNumber,
-        hkConditionStatus: 'INSPECTED',
-        effortCreditsAwarded: 2.5,
-      });
+    updateRoomHousekeepingStatus: () => {
+      throwEdgeTrpcNotImplemented(
+        'hkEffortCredit',
+        'updateRoomHousekeepingStatus',
+        'PostgreSQL-backed CoreHkCmmsRepository / /api/core-pms/housekeeping/* on web-enterprise portal',
+      );
     },
 
-    logLoanItemCustody: (input, ctx) => {
-      const unitId = String(input['unitId'] ?? '101');
-      const loanItemBarcode = String(input['loanItemBarcode'] ?? 'LOAN-CRIB-01');
-      const recordType = String(input['recordType'] ?? 'GUEST_LOAN');
-      const domainResult = {
-        unitId,
-        loanItemBarcode,
-        recordType,
-        loggedAt: new Date().toISOString(),
-      };
-      return baseEnvelope(ctx, input, domainResult, { unitId, loanItemBarcode, logged: true });
+    logLoanItemCustody: () => {
+      throwEdgeTrpcNotImplemented(
+        'hkEffortCredit',
+        'logLoanItemCustody',
+        'PostgreSQL-backed GuestExperienceHkRepository.logLoanItemCustody on web-enterprise portal',
+      );
     },
   },
 
@@ -5780,48 +5882,20 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       });
     },
 
-    createMaintenanceWorkOrder: (input, ctx) => {
-      const assetId = (input['assetId'] as string) ?? 'HVAC-B2-01';
-      const workOrderId = `WO-${Date.now().toString().slice(-8)}`;
-      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
-
-      const db = getStatefulResortDatabase(tenantId);
-      const existingWo = db.cmmsWorkOrders.get(assetId);
-      const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? existingWo?.status ?? 'OPEN';
-      const toState = (input['targetStatus'] as string) ?? 'ASSIGNED';
-
-      assertValidTransition('cmms_work_order', fromState, toState);
-
-      const domainResult = {
-        workOrderId,
-        assetId,
-        priority: 'P1_EMERGENCY',
-        linkedRoomId: '',
-        roomLockedOoo: true,
-        cmmsFoInterlockActive: true,
-      };
-
-      return baseEnvelope(ctx, input, domainResult, {
-        workOrderId,
-        linkedRoomId: '',
-        roomLockedOoo: true,
-      });
+    createMaintenanceWorkOrder: () => {
+      throwEdgeTrpcNotImplemented(
+        'cmmsAndLegionella',
+        'createMaintenanceWorkOrder',
+        'PostgreSQL-backed CoreHkCmmsRepository / /api/core-pms/cmms/work-orders on web-enterprise portal',
+      );
     },
 
-    recordLegionellaLog: (input, ctx) => {
-      const loopCode = String(input['loopCode'] ?? 'THERMAL-LOOP-A');
-      const boilerTempC = String(input['boilerTempC'] ?? '65.0');
-      const returnTempC = String(input['returnTempC'] ?? '56.0');
-      const labLegionellaCfuL = Number(input['labLegionellaCfuL'] ?? 0);
-      const domainResult = {
-        loopCode,
-        boilerTempC,
-        returnTempC,
-        labLegionellaCfuL,
-        compliant: Number(returnTempC) >= 50 && labLegionellaCfuL === 0,
-        recordedAt: new Date().toISOString(),
-      };
-      return baseEnvelope(ctx, input, domainResult, { loopCode, boilerTempC, returnTempC });
+    recordLegionellaLog: () => {
+      throwEdgeTrpcNotImplemented(
+        'cmmsAndLegionella',
+        'recordLegionellaLog',
+        'PostgreSQL-backed EngineeringSpaWellnessRepository.recordLegionellaLog on web-enterprise portal',
+      );
     },
   },
 
@@ -5829,52 +5903,86 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // 28. securityGateAnprMuster (SEC-01)
   // ---------------------------------------------------------------------------
   securityGateAnprMuster: {
-    getEmergencyMusterRoll: (input, ctx) => {
+    getEmergencyMusterRoll: async (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const pgTenantUuid = resolvePgTenantUuid(tenantId);
+      const musterStats = await getSharedPostgresPoolDriver().withTenantTransaction(
+        pgTenantUuid,
+        async (client) => {
+          const guestRes = await client.query<{
+            in_house_guests: number;
+            active_stays: number;
+            mobility_impaired: number;
+          }>(
+            `SELECT COALESCE(SUM(COALESCE(adult_count, 0) + COALESCE(child_count, 0)), 0)::int AS in_house_guests,
+                    COUNT(*)::int AS active_stays,
+                    COUNT(*) FILTER (
+                      WHERE COALESCE(special_requests, '') ILIKE '%mobility%'
+                         OR COALESCE(special_requests, '') ILIKE '%wheelchair%'
+                         OR COALESCE(special_requests, '') ILIKE '%engelli%'
+                    )::int AS mobility_impaired
+               FROM public.reservation_master
+              WHERE tenant_id = $1::uuid
+                AND reservation_status IN ('CHECKED_IN', 'IN_HOUSE')`,
+            [pgTenantUuid],
+          );
+          const staffRes = await client.query<{ active_staff: number }>(
+            `SELECT COUNT(*)::int AS active_staff
+               FROM public.iam_staff_user
+              WHERE tenant_id = $1::uuid
+                AND is_active = true`,
+            [pgTenantUuid],
+          );
+          const totalInHouseGuestsCount = Number(guestRes.rows[0]?.in_house_guests ?? 0);
+          const activeCheckedInStaysCount = Number(guestRes.rows[0]?.active_stays ?? 0);
+          const mobilityImpairedGuestsFlagged = Number(guestRes.rows[0]?.mobility_impaired ?? 0);
+          const totalOnDutyStaffCount = Number(staffRes.rows[0]?.active_staff ?? 0);
+          const totalHeadCount = totalInHouseGuestsCount + totalOnDutyStaffCount;
+          return {
+            totalInHouseGuestsCount,
+            activeCheckedInStaysCount,
+            mobilityImpairedGuestsFlagged,
+            totalOnDutyStaffCount,
+            totalHeadCount,
+          };
+        },
+      );
+
       const domainResult = {
         musterSummary: {
-          totalInHouseGuestsCount: 342,
-          totalOnDutyStaffCount: 88,
-          evacuationAssemblyZone: 'OPEN_AIR_FOOTBALL_PITCH',
-          mobilityImpairedGuestsFlagged: 4,
-          rollCallCompletionPct: '98.5',
+          totalInHouseGuestsCount: musterStats.totalInHouseGuestsCount,
+          activeCheckedInStaysCount: musterStats.activeCheckedInStaysCount,
+          totalOnDutyStaffCount: musterStats.totalOnDutyStaffCount,
+          mobilityImpairedGuestsFlagged: musterStats.mobilityImpairedGuestsFlagged,
+          totalHeadCount: musterStats.totalHeadCount,
+          source: 'POSTGRES_LIVE',
+          generatedAt: new Date().toISOString(),
         },
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        totalHeadCount: 430,
+        totalHeadCount: musterStats.totalHeadCount,
+        totalInHouseGuestsCount: musterStats.totalInHouseGuestsCount,
+        totalOnDutyStaffCount: musterStats.totalOnDutyStaffCount,
         musterRollReady: true,
+        source: 'POSTGRES_LIVE',
       });
     },
 
-    logGateVehiclePassage: (input, ctx) => {
-      const plate = (input['plateNumber'] as string) ?? '06-ABC-123';
-
-      const domainResult = {
-        plateNumber: plate,
-        classification: 'IN_HOUSE_GUEST_RESERVATION_MATCH',
-        barrierAction: 'OPEN_BARRIER_ARM',
-        gateId: 'MAIN_ENTRANCE_NORTH',
-        loggedAt: new Date().toISOString(),
-      };
-
-      return baseEnvelope(ctx, input, domainResult, {
-        plateNumber: plate,
-        classification: domainResult.classification,
-        barrierCommand: 'OPEN',
-      });
+    logGateVehiclePassage: () => {
+      throwEdgeTrpcNotImplemented(
+        'securityGateAnprMuster',
+        'logGateVehiclePassage',
+        'PostgreSQL-backed valet_vehicle_custody / security gate API on web-enterprise portal',
+      );
     },
 
-    assignSafeDepositBox: (input, ctx) => {
-      const safeBoxNumber = String(input['safeBoxNumber'] ?? 'SDB-001');
-      const stayId = String(input['stayId'] ?? 'STAY-001');
-      const checkoutHoldActive = Boolean(input['checkoutHoldActive'] ?? true);
-      const domainResult = {
-        safeBoxNumber,
-        stayId,
-        checkoutHoldActive,
-        assignedAt: new Date().toISOString(),
-      };
-      return baseEnvelope(ctx, input, domainResult, { safeBoxNumber, stayId, checkoutHoldActive });
+    assignSafeDepositBox: () => {
+      throwEdgeTrpcNotImplemented(
+        'securityGateAnprMuster',
+        'assignSafeDepositBox',
+        'PostgreSQL-backed HrSecurityB2bRepository.assignSafeDepositBox on web-enterprise portal',
+      );
     },
   },
 
@@ -5882,130 +5990,44 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // 29. hrDenklestirmeAndSgk (HR-01)
   // ---------------------------------------------------------------------------
   hrDenklestirmeAndSgk: {
-    getStaffDenklestirmeBalance: (input, ctx) => {
-      const employeeId = (input['employeeId'] as string) ?? 'EMP-101';
-      const baseSalaryMoney = safeMoney(input['baseGrossSalaryTry'] ?? '35000.00');
-
-      const payrollRes = computeTurkishPayrollAndDenklestirme({
-        employeeId,
-        baseGrossSalaryTry: baseSalaryMoney,
-        weeklyActualHours: [50, 48, 42, 40], // 180h vs 180h regular = 0 overtime (balanced)
-      });
-
-      const domainResult = {
-        employeeId,
-        totalActualHours: payrollRes.totalActualHours.toString(),
-        standardRegularHours: payrollRes.standardRegularHours.toString(),
-        denklestirmeBankHours: payrollRes.denklestirmeBankHours.toString(),
-        overtimeHours: payrollRes.overtimeHours.toString(),
-        overtimePayTry: payrollRes.overtimePayTry.format(),
-        netSalaryTry: payrollRes.netSalaryTry.format(),
-        dailyCapViolationDetected: payrollRes.dailyCapViolationDetected,
-        statutory270HourCapExceeded: payrollRes.isStatutory270HourCapExceeded,
-      };
-
-      return baseEnvelope(ctx, input, domainResult, {
-        employeeId,
-        totalActualHours: payrollRes.totalActualHours.toString(),
-        denklestirmeBankHours: payrollRes.denklestirmeBankHours.toString(),
-        overtimeHours: payrollRes.overtimeHours.toString(),
-        netSalaryTry: payrollRes.netSalaryTry.format(),
-      });
+    getStaffDenklestirmeBalance: () => {
+      throwEdgeTrpcNotImplemented(
+        'hrDenklestirmeAndSgk',
+        'getStaffDenklestirmeBalance',
+        'PostgreSQL-backed hr_pdks_attendance_punch / HR payroll portal on web-enterprise',
+      );
     },
 
-    verifySgkShiftClockIn: (input, ctx) => {
-      const employeeId = (input['employeeId'] as string) ?? 'EMP-101';
-      const sgkStatus = (input['sgkStatus'] as string) ?? 'ACTIVE';
-
-      if (sgkStatus !== 'ACTIVE') {
-        throw new Error('DENIED_SGK_NOT_VERIFIED: Pre-shift employment gate blocked.');
-      }
-
-      const domainResult = {
-        employeeId,
-        sgkVerified: true,
-        clockInVerified: true,
-        pdksBiometricTimestamp: new Date().toISOString(),
-      };
-
-      return baseEnvelope(ctx, input, domainResult, {
-        employeeId,
-        sgkVerified: true,
-        clockInVerified: true,
-      });
+    verifySgkShiftClockIn: () => {
+      throwEdgeTrpcNotImplemented(
+        'hrDenklestirmeAndSgk',
+        'verifySgkShiftClockIn',
+        'PostgreSQL-backed hr_employee_operational_card / hr_pdks_attendance_punch verification on web-enterprise',
+      );
     },
 
-    dispatchTroncToPayroll: (input, ctx) => {
-      const tenantId = resolveTenantId(ctx, input);
-      const liveState = getTenantRouterState(tenantId);
-      const resortDb = getLinkedStatefulResortDb(tenantId);
-      const periodCode = (input['periodCode'] as string) ?? '2026-11';
-      const poolAmountTry = (input['poolAmountTry'] as string) ?? '0.00';
-      const outboxId = `OUTBOX-TRONC-${periodCode}-${Date.now()}`;
-      const dispatchedAtIso = new Date().toISOString();
-      const outboxRec = {
-        outboxId,
-        targetSystem: 'LOGO_BORDRO_PLUS',
-        deliveryStatus: 'PENDING',
-        idempotencyKey: `tronc:${tenantId}:${periodCode}`,
-        payload: { periodCode, poolAmountTry, dispatchedBy: ctx.actor.id, dispatchedAtIso },
-      };
-      resortDb.outboxEvents.push(outboxRec as never);
-      liveState.liveOutboxItems.push(outboxRec);
-      const domainResult = {
-        outboxId,
-        periodCode,
-        poolAmountTry,
-        payrollBridgeStatus: 'ENQUEUED_FOR_HR_03A_PAYROLL',
-        dispatchedBy: ctx.actor.id,
-        dispatchedAtIso,
-      };
-      return baseEnvelope(ctx, input, domainResult, {
-        outboxId,
-        periodCode,
-        poolAmountTry,
-        payrollBridgeStatus: 'ENQUEUED_FOR_HR_03A_PAYROLL',
-      });
+    dispatchTroncToPayroll: () => {
+      throwEdgeTrpcNotImplemented(
+        'hrDenklestirmeAndSgk',
+        'dispatchTroncToPayroll',
+        'PostgreSQL-backed hr_variable_earning_export_line + integration_transactional_outbox on web-enterprise',
+      );
     },
 
-    lockMonthlyPuantaj: (input, ctx) => {
-      const tenantId = resolveTenantId(ctx, input);
-      const liveState = getTenantRouterState(tenantId);
-      const resortDb = getLinkedStatefulResortDb(tenantId);
-      const periodCode = (input['periodCode'] as string) ?? '2026-11';
-      const outboxId = `OUTBOX-PUANTAJ-${periodCode}-${Date.now()}`;
-      const lockedAtIso = new Date().toISOString();
-      const outboxRec = {
-        outboxId,
-        targetSystem: 'HR_PUANTAJ_LOCK',
-        deliveryStatus: 'PENDING',
-        idempotencyKey: `puantaj-lock:${tenantId}:${periodCode}`,
-        payload: { periodCode, lockedBy: ctx.actor.id, lockedAtIso },
-      };
-      resortDb.outboxEvents.push(outboxRec as never);
-      liveState.liveOutboxItems.push(outboxRec);
-      const domainResult = { outboxId, periodCode, puantajStatus: 'LOCKED_AND_SEALED', lockedAtIso };
-      return baseEnvelope(ctx, input, domainResult, domainResult);
+    lockMonthlyPuantaj: () => {
+      throwEdgeTrpcNotImplemented(
+        'hrDenklestirmeAndSgk',
+        'lockMonthlyPuantaj',
+        'PostgreSQL-backed HR monthly puantaj lock workflow on web-enterprise',
+      );
     },
 
-    dispatchSgkEgirisBatch: (input, ctx) => {
-      const tenantId = resolveTenantId(ctx, input);
-      const liveState = getTenantRouterState(tenantId);
-      const resortDb = getLinkedStatefulResortDb(tenantId);
-      const batchRef = (input['batchRef'] as string) ?? `SGK-EGIRIS-${Date.now()}`;
-      const outboxId = `OUTBOX-SGK-${batchRef}`;
-      const dispatchedAtIso = new Date().toISOString();
-      const outboxRec = {
-        outboxId,
-        targetSystem: 'SGK_EGIRIS_PORTAL',
-        deliveryStatus: 'PENDING',
-        idempotencyKey: `sgk-egiris:${tenantId}:${batchRef}`,
-        payload: { batchRef, dispatchedBy: ctx.actor.id, dispatchedAtIso },
-      };
-      resortDb.outboxEvents.push(outboxRec as never);
-      liveState.liveOutboxItems.push(outboxRec);
-      const domainResult = { outboxId, batchRef, sgkBatchStatus: 'ENQUEUED_FOR_SGK_PORTAL', dispatchedAtIso };
-      return baseEnvelope(ctx, input, domainResult, domainResult);
+    dispatchSgkEgirisBatch: () => {
+      throwEdgeTrpcNotImplemented(
+        'hrDenklestirmeAndSgk',
+        'dispatchSgkEgirisBatch',
+        'PostgreSQL-backed SGK e-Giris outbox workflow on web-enterprise',
+      );
     },
   },
 
@@ -6178,117 +6200,20 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // 31. step7IntelligenceAndGodView (EXEC-01B)
   // ---------------------------------------------------------------------------
   step7IntelligenceAndGodView: {
-    getOmniscientGodViewFrame: (input, ctx) => {
-      const snapMinute = (input['snapshotMinute'] as string) ?? new Date().toISOString().slice(0, 16) + ':00.000Z';
-
-      const threeMarginRes = computeThreeMarginAndSixComponentVariance({
-        quotedGrossRevenueFx: Money.from('0.00', 'EUR'),
-        realisedGrossRevenueFx: Money.from('0.00', 'EUR'),
-        fxQuoted: '1.00',
-        fxInvoiced: '1.00',
-        fxSettledOrTcmbMark: '1.00',
-        statutoryKdvRate: new Decimal('0.10'),
-        statutoryKvRate: new Decimal('0.01'),
-        stdCostAtQuoteTry: Money.from('0.00', 'TRY'),
-        currentStdCostAtQuotedVolTry: Money.from('0.00', 'TRY'),
-        stdCostAtBilledVolTry: Money.from('0.00', 'TRY'),
-        actualIncurredFloorCostTry: Money.from('0.00', 'TRY'),
-        materialPriceVarianceTry: Money.from('0.00', 'TRY'),
-        yieldVarianceTry: Money.from('0.00', 'TRY'),
-        labourActualCostTry: Money.from('0.00', 'TRY'),
-        labourStdCostAtBilledVolTry: Money.from('0.00', 'TRY'),
-        utilityActualCostTry: Money.from('0.00', 'TRY'),
-        utilityStdCostAtBilledVolTry: Money.from('0.00', 'TRY'),
-        overheadActualCostTry: Money.from('0.00', 'TRY'),
-        overheadStdCostAtBilledVolTry: Money.from('0.00', 'TRY'),
-      });
-
-      const domainResult = {
-        snapshotMinute: snapMinute,
-        widgetsCatalogueLength: GODVIEW_WIDGET_CATALOGUE.length,
-        threeMarginTruth: {
-          quotedMarginTry: threeMarginRes.quotedMarginTry.format(),
-          currentMarginTry: threeMarginRes.currentMarginTry.format(),
-          realisedMarginOpsTry: threeMarginRes.realisedMarginOpsTry.format(),
-          totalOperationalVarianceTry: threeMarginRes.totalOperationalVarianceTry.format(),
-          deltaCommercialTry: threeMarginRes.deltaCommercialTry.format(),
-          deltaMaterialTry: threeMarginRes.deltaMaterialTry.format(),
-          deltaYieldTry: threeMarginRes.deltaYieldTry.format(),
-          deltaLabourTry: threeMarginRes.deltaLabourTry.format(),
-          residualKurus: threeMarginRes.residualKurus.toString(),
-        },
-        wanPartitionActive: false,
-      };
-
-      return baseEnvelope(ctx, input, domainResult, {
-        widgetsCount: 18,
-        wanPartitionActive: false,
-        residualKurus: '0',
-      });
+    getOmniscientGodViewFrame: () => {
+      throwEdgeTrpcNotImplemented(
+        'step7IntelligenceAndGodView',
+        'getOmniscientGodViewFrame',
+        'PostgreSQL-backed God View telemetry endpoints on web-enterprise portal',
+      );
     },
 
-    triggerLayer2NightlySweep: async (input, ctx) => {
-      const actionType = (input['actionType'] as string) ?? 'RUN_SWEEP';
-
-      if (actionType === 'STAGE_STRUCTURAL_EXPORT') {
-        const structuralPayload = {
-          PhysicalUnitStructure: [
-            {
-              id_structural_hash: 'hash-001',
-              unitCategoryArchetype: 'HOTEL_ROOM',
-              lockOffDagDepth: 0,
-              hasPrivateThermalTub: false,
-            },
-          ],
-        };
-        const exportRes = validateStructuralExportPayload(structuralPayload);
-
-        const domainResult = {
-          structuralExportStatus: exportRes.valid ? 'STAGED_FOR_INSPECTION' : 'ABORTED',
-          allowlistVerified: exportRes.valid,
-          prohibitedTokensFound: exportRes.prohibitedTokensFound,
-        };
-
-        return baseEnvelope(ctx, input, domainResult, {
-          status: 'STAGED_FOR_INSPECTION',
-          allowlistVerified: exportRes.valid,
-        });
-      }
-
-      // Default: Run Layer 2 AI Sweep with PG SQL hydration & PROPOSAL_STAGED persistence
-      const tenantId = resolveTenantId(ctx, input);
-      const sweepCtx: NightlySweepContext = {
-        propertyId: (input['propertyId'] as string) ?? 'PROP-DEFAULT-01',
-        tenantId,
-        adminPolicyToggles: {
-          AI_LAYER2_NIGHTLY_SWEEP: 'ENABLED',
-        },
-        opcTours: [
-          {
-            tourId: 'TOUR-SWEEP-01',
-            primaryRepId: 'REP-AYSE',
-            carkSequenceNo: 1,
-            proposedCloserRepId: '',
-          },
-        ],
-      };
-
-      const sweepRes = await runNightlyAiLayer2SweepAsync(sweepCtx);
-
-      const domainResult = {
-        sweepStatus: sweepRes.status,
-        stagedRecommendationsCount: sweepRes.stagedRecommendations.length,
-        persistedRecommendationsCount: sweepRes.persistedRecommendationsCount,
-        persistedProposalsCount: sweepRes.persistedProposalsCount,
-        modelsEvaluatedCount: 20,
-        quiescedForCutover: sweepRes.status === 'QUIESCED_FOR_CUTOVER',
-      };
-
-      return baseEnvelope(ctx, input, domainResult, {
-        sweepStatus: sweepRes.status,
-        modelsEvaluatedCount: 20,
-        persistedProposalsCount: sweepRes.persistedProposalsCount,
-      });
+    triggerLayer2NightlySweep: () => {
+      throwEdgeTrpcNotImplemented(
+        'step7IntelligenceAndGodView',
+        'triggerLayer2NightlySweep',
+        'PostgreSQL-backed Layer 2 AI sweep scheduler on web-enterprise portal',
+      );
     },
   },
 };

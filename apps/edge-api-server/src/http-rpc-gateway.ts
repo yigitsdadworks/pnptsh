@@ -158,10 +158,7 @@ import {
   RmsRateCalendarRepository,
   ReservationLifecycleRepository,
   CorePmsOperationsRepository,
-  CoreFolioAndNightAuditRepository,
   resolveStatutoryTaxRatesTx,
-  NightAuditPrecheckError,
-  NightAuditAuthorizationError,
   TimeshareConflictError,
   WebTapuGateError,
   DomainCrudError,
@@ -1414,6 +1411,25 @@ export function signActorSessionHeader(actor: ActorContext | string, secret: str
 }
 
 export { verifyActorSessionSignature };
+
+/**
+ * Unified station USB bridge URL resolver (P1-12).
+ * Consistently checks explicit daemon config, then `PANOPTESH_STATION_USB_BRIDGE_URL`,
+ * then legacy `PANOPTESH_USB_BRIDGE_URL` across all bridge handlers.
+ */
+export function resolveStationUsbBridgeUrl(explicitConfigUrl?: string): string | undefined {
+  const candidates = [
+    explicitConfigUrl,
+    process.env['PANOPTESH_STATION_USB_BRIDGE_URL'],
+    process.env['PANOPTESH_USB_BRIDGE_URL'],
+  ];
+  for (const raw of candidates) {
+    if (typeof raw === 'string' && raw.trim().length > 0) {
+      return raw.trim();
+    }
+  }
+  return undefined;
+}
 
 export class EdgeHttpRpcGateway {
   readonly edgeApiServer: EdgeApiServer;
@@ -4416,224 +4432,14 @@ export class EdgeHttpRpcGateway {
     switch (pmsRoute) {
       case 'tape-chart-window':
       case 'tape-chart-grid': {
-        const rawStartDate =
-          queryParams.get('startDate') ??
-          (typeof body['startDate'] === 'string' ? body['startDate'] : undefined) ??
-          (synchronizer.state.businessDate || new Date().toISOString().slice(0, 10));
-        const startDate = /^\d{4}-\d{2}-\d{2}$/.test(rawStartDate.trim())
-          ? rawStartDate.trim()
-          : (synchronizer.state.businessDate || new Date().toISOString().slice(0, 10));
-        const rawDays =
-          queryParams.get('days') ??
-          (body['days'] !== undefined ? String(body['days']) : undefined) ??
-          '10';
-        const parsedDays = parseInt(rawDays, 10);
-        const days = parsedDays > 0 && parsedDays <= 31 ? parsedDays : 10;
-        const endDate = addDaysIsoHelper(startDate, days);
-
-        const monthNames = [
-          'Jan',
-          'Feb',
-          'Mar',
-          'Apr',
-          'May',
-          'Jun',
-          'Jul',
-          'Aug',
-          'Sep',
-          'Oct',
-          'Nov',
-          'Dec',
-        ];
-        const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-        const dateColumns: Array<{ date: string; label: string; occPct: string }> = [];
-        for (let i = 0; i < days; i += 1) {
-          const colDate = addDaysIsoHelper(startDate, i);
-          const dObj = new Date(`${colDate}T00:00:00Z`);
-          const mLabel = monthNames[dObj.getUTCMonth()] ?? 'Jul';
-          const dayNum = String(dObj.getUTCDate()).padStart(2, '0');
-          const dName = dayNames[dObj.getUTCDay()] ?? 'Tue';
-          dateColumns.push({
-            date: colDate,
-            label: `${mLabel} ${dayNum} ${dName}`,
-            occPct: '0%',
-          });
-        }
-
-        // Live unit definitions strictly hydrated from PostgreSQL / synchronizer state
-        const unitDefs: Array<{
-          unitCode: string;
-          unitType: string;
-          buildingBlock: string;
-          foStatus: string;
-          hkCondition: string;
-        }> = [];
-
-        const seenUnitCodes = new Set<string>();
-        for (const u of synchronizer.state.units.values()) {
-          const code = normalizeUnitCodeShort(u.unitNumber || u.unitId);
-          if (code && !seenUnitCodes.has(code)) {
-            seenUnitCodes.add(code);
-            unitDefs.push({
-              unitCode: code,
-              unitType: u.categoryCode || 'Standard Resort Unit',
-              buildingBlock: 'Block A1',
-              foStatus: u.foOccupancyStatus || 'VACANT',
-              hkCondition: u.hkConditionStatus || 'INSPECTED',
-            });
-          }
-        }
-
-        // Live resort reservations hydrated from PostgreSQL / synchronizer state
-        const allReservations = new Map<
-          string,
-          {
-            resId: string;
-            unitCode: string;
-            guestName: string;
-            checkInDate: string;
-            checkOutDate: string;
-            statusClass: string;
-            barLabel: string;
-            metaLabel: string;
-          }
-        >();
-
-        // Overlay live reservations from synchronizer.state.liveReservations
-        for (const [resId, r] of synchronizer.state.liveReservations.entries()) {
-          const rawUnit = String(
-            r['unitNumber'] ?? r['roomNumber'] ?? r['assignedUnitId'] ?? r['unitId'] ?? '',
-          ).trim();
-          const normUnit = normalizeUnitCodeShort(rawUnit);
-          if (!normUnit) continue;
-          const guestName = String(
-            r['guestName'] ?? r['guestFullName'] ?? allReservations.get(resId)?.guestName ?? 'Guest',
-          );
-          const ci = String(
-            r['checkInDate'] ??
-              r['arrivalDate'] ??
-              allReservations.get(resId)?.checkInDate ??
-              new Date().toISOString().slice(0, 10),
-          );
-          const co = String(
-            r['checkOutDate'] ??
-              r['departureDate'] ??
-              allReservations.get(resId)?.checkOutDate ??
-              new Date(Date.now() + 4 * 86400000).toISOString().slice(0, 10),
-          );
-          const statusRaw = String(r['status'] ?? r['reservationStatus'] ?? 'CONFIRMED');
-          const statusClass =
-            statusRaw === 'CHECKED_IN' || statusRaw === 'OCCUPIED_STAYOVER'
-              ? 'status-checked-in'
-              : 'status-confirmed';
-          const rateLabel = String(
-            r['rateTry'] ?? r['agreedNightlyRateTryString'] ?? r['netAccommodationAmount'] ?? '0.00',
-          );
-
-          allReservations.set(resId, {
-            resId,
-            unitCode: normUnit,
-            guestName,
-            checkInDate: ci,
-            checkOutDate: co,
-            statusClass,
-            barLabel: `${guestName} · ${resId}`,
-            metaLabel: `${String(r['adultCount'] ?? 2)}A · ${String(r['groupCode'] ?? 'Live CRS')} · ${rateLabel} TRY`,
-          });
-
-          if (!seenUnitCodes.has(normUnit)) {
-            seenUnitCodes.add(normUnit);
-            unitDefs.push({
-              unitCode: normUnit,
-              unitType: String(r['roomCategory'] ?? r['categoryCode'] ?? 'Live Reserved Suite'),
-              buildingBlock: 'Block A1',
-              foStatus: 'DUE_IN',
-              hkCondition: 'INSPECTED',
-            });
-          }
-        }
-
-        const sellableUnitDefs = unitDefs.filter(
-          (u) => u.foStatus !== 'OUT_OF_ORDER' && u.hkCondition !== 'OUT_OF_ORDER',
-        );
-        const totalSellableCount = Math.max(1, sellableUnitDefs.length);
-        const allResValues = Array.from(allReservations.values());
-        for (const col of dateColumns) {
-          const occupiedOnDate = sellableUnitDefs.filter((u) =>
-            allResValues.some(
-              (b) =>
-                b.unitCode === u.unitCode &&
-                b.checkInDate <= col.date &&
-                b.checkOutDate > col.date,
-            ),
-          ).length;
-          col.occPct = `${Math.min(100, Math.round((occupiedOnDate / totalSellableCount) * 100))}%`;
-        }
-
-        const rows = unitDefs.map((u) => {
-          const bookings: Array<{
-            resId: string;
-            guestName: string;
-            checkInDate: string;
-            checkOutDate: string;
-            startCol: number;
-            spanCols: number;
-            statusClass: string;
-            barLabel: string;
-            metaLabel: string;
-          }> = [];
-
-          for (const res of allReservations.values()) {
-            if (res.unitCode !== u.unitCode) continue;
-            // Overlap check: [res.checkInDate, res.checkOutDate) overlaps [startDate, endDate)
-            if (res.checkOutDate <= startDate || res.checkInDate >= endDate) {
-              continue;
-            }
-            const rawStart = diffDaysIsoHelper(startDate, res.checkInDate);
-            const rawEnd = diffDaysIsoHelper(startDate, res.checkOutDate);
-            const startCol = rawStart < 0 ? 0 : rawStart;
-            const endCol = rawEnd > days ? days : rawEnd;
-            const spanCols = endCol - startCol;
-            if (spanCols > 0 && startCol < days) {
-              bookings.push({
-                resId: res.resId,
-                guestName: res.guestName,
-                checkInDate: res.checkInDate,
-                checkOutDate: res.checkOutDate,
-                startCol,
-                spanCols,
-                statusClass: res.statusClass,
-                barLabel: res.barLabel,
-                metaLabel: res.metaLabel,
-              });
-            }
-          }
-
-          bookings.sort((a, b) => a.startCol - b.startCol);
-
-          return {
-            unitCode: u.unitCode,
-            unitType: u.unitType,
-            buildingBlock: u.buildingBlock,
-            foStatus: u.foStatus,
-            hkCondition: u.hkCondition,
-            bookings,
-          };
-        });
-
         return {
-          status: 200,
+          status: 410,
           headers: { 'content-type': 'application/json' },
           body: {
-            ok: true,
-            tenantId: effectiveTenantId,
-            startDate,
-            endDate,
-            days,
-            dateColumns,
-            rows,
-            liveStateRevision: synchronizer.liveStateRevision,
+            ok: false,
+            error: 'LEGACY_EDGE_RAM_ROUTE_RETIRED',
+            route: `/api/pms/${pmsRoute}`,
+            message: 'Use PostgreSQL-backed /api/core-pms/* on web-enterprise portal.',
           },
         };
       }
@@ -5868,673 +5674,32 @@ export class EdgeHttpRpcGateway {
         };
       }
 
-      case 'folio-split-transfer': {
-        const rawFolioId = String(body['folioId'] ?? '');
-        const folioId = rawFolioId === '' ? '' : rawFolioId;
-        const sourceWindowNumber =
-          parseInt(
-            String(body['sourceWindowNumber'] ?? body['sourceWindow'] ?? body['fromWindow'] ?? 1),
-            10,
-          ) || 1;
-        const targetWindowNumber =
-          parseInt(
-            String(body['targetWindowNumber'] ?? body['targetWindow'] ?? body['toWindow'] ?? 2),
-            10,
-          ) || 2;
-        const rawSplitPct = body['splitPercent'] ?? body['splitRatioPercent'];
-        const splitPercent =
-          rawSplitPct !== undefined ? parseInt(String(rawSplitPct), 10) || 50 : undefined;
-
-        // S0-06: Strict 1-Window = 1-Seller-VKN Isolation Guard (Turkish Tax Law VUK)
-        // Windows 1 & 2 = Hotel OpCo (9990001111); Window 3 = Medical FTR Clinic (9990002222); Window 4 = Devremülk HOA (9990003333)
-        const preFolio =
-          synchronizer.state.liveFolios.get(folioId) ??
-          synchronizer.state.liveFolios.get('');
-        const preSourceWin = preFolio?.windows.find((w) => w.windowNumber === sourceWindowNumber);
-        const preTargetWin = preFolio?.windows.find((w) => w.windowNumber === targetWindowNumber);
-        const resolveWindowVkn = (winNum: number, winObj?: { sellerVkn?: string; vknId?: string }): string => {
-          const explicit = (winObj?.sellerVkn ?? winObj?.vknId ?? '').trim();
-          if (explicit) return explicit;
-          if (winNum === 3) return 'TENANT_VKN_02';
-          if (winNum === 4) return 'TENANT_VKN_03';
-          return 'TENANT_DEFAULT_VKN';
-        };
-        const sourceVkn = resolveWindowVkn(sourceWindowNumber, preSourceWin as { sellerVkn?: string; vknId?: string } | undefined);
-        const targetVkn = resolveWindowVkn(targetWindowNumber, preTargetWin as { sellerVkn?: string; vknId?: string } | undefined);
-        if (sourceVkn !== targetVkn) {
-          return {
-            status: 403,
-            headers: { 'content-type': 'application/json' },
-            body: {
-              ok: false,
-              error: 'CROSS_VKN_TRANSFER_FORBIDDEN',
-              status: 403,
-              sourceWindowNumber,
-              targetWindowNumber,
-              sourceVkn,
-              targetVkn,
-              message: `Cross-VKN folio transfer strictly prohibited: Window ${sourceWindowNumber} (VKN ${sourceVkn}) cannot transfer charges to Window ${targetWindowNumber} (VKN ${targetVkn}).`,
-            },
-          };
-        }
-        const requestedTransferAmount = Number(body['amountTry'] ?? body['transferAmountTry'] ?? 0);
-        const sourceWinBal = Number(preSourceWin?.balanceTry ?? 0);
-        if (
-          Number.isFinite(requestedTransferAmount) &&
-          requestedTransferAmount > 0 &&
-          preSourceWin &&
-          requestedTransferAmount > sourceWinBal + 0.005
-        ) {
-          return {
-            status: 400,
-            headers: { 'content-type': 'application/json' },
-            body: {
-              ok: false,
-              error: 'INSUFFICIENT_SOURCE_WINDOW_BALANCE',
-              status: 400,
-              sourceWindowBalanceTry: sourceWinBal.toFixed(2),
-              requestedTransferAmountTry: requestedTransferAmount.toFixed(2),
-              message: `Transfer amount (${requestedTransferAmount.toFixed(2)} TRY) exceeds Window ${sourceWindowNumber} balance (${sourceWinBal.toFixed(2)} TRY).`,
-            },
-          };
-        }
-
-        const syncOut = synchronizeRouterExecutionWithLiveState(
-          effectiveTenantId,
-          'folioBilling',
-          'splitTransferFolioLine',
-          {
-            ...body,
-            tenantId: effectiveTenantId,
-            folioId,
-            actionType: 'SPLIT_TRANSFER',
-            sourceWindowNumber,
-            targetWindowNumber,
-            ...(splitPercent !== undefined ? { splitPercent } : {}),
-          },
-          {},
-        );
-
-        ensureHydratedResortDbView(effectiveTenantId);
-        const folio =
-          synchronizer.state.liveFolios.get(folioId) ??
-          synchronizer.state.liveFolios.get('');
-        if (folio && rawFolioId === '') {
-          synchronizer.state.liveFolios.set('', folio);
-        }
-        const sourceWin = folio?.windows.find((w) => w.windowNumber === sourceWindowNumber);
-        const targetWin = folio?.windows.find((w) => w.windowNumber === targetWindowNumber);
-        const entryIdStr = String(
-          syncOut['entryId'] ?? body['entryId'] ?? body['lineId'] ?? 'RM-101',
-        );
-        const remainingSourceLine = sourceWin?.lineItems?.find(
-          (li) => li.entryId === entryIdStr || li.code === entryIdStr,
-        );
-
-        const ssePayload = {
-          ok: true,
-          tenantId: effectiveTenantId,
-          folioId,
-          sourceWindowNumber,
-          targetWindowNumber,
-          ...(syncOut['entryId'] ? { entryId: syncOut['entryId'] } : {}),
-          splitRatioPercent: syncOut['splitRatioPercent'] ?? splitPercent ?? 100,
-          transferredAmountTry: syncOut['transferredAmountTry'],
-          remainingSourceAmountTry:
-            remainingSourceLine?.amountTry ?? syncOut['remainingSourceAmountTry'] ?? '0.00',
-          sourceWindowBalanceTry:
-            sourceWin?.balanceTry ?? syncOut['sourceWindowBalanceTry'] ?? '0.00',
-          targetBalanceTry:
-            targetWin?.balanceTry ?? syncOut['targetWindowBalanceTry'] ?? '0.00',
-          totalFolioBalanceTry:
-            folio?.totalBalanceMoney.format() ?? syncOut['totalFolioBalanceTry'],
-          totalBalanceMinorUnits: folio ? String(folio.totalBalanceMoney.toKurus()) : '0',
-          windows: folio
-            ? folio.windows.map((w) => ({
-                ...w,
-                ...(w.lineItems ? { lineItems: w.lineItems.map((li) => ({ ...li })) } : {}),
-              }))
-            : syncOut['windows'],
-          lineItems: folio ? [...folio.lineItems] : [],
-          livePostedLineItems: [...synchronizer.state.livePostedLineItems],
-          liveStateRevision: synchronizer.liveStateRevision,
-        };
-
-        this.broadcastSseEvent('PMS_FOLIO_SPLIT_TRANSFERRED', ssePayload, 'god-view-telemetry', effectiveTenantId);
-        if (this.autoWriteThroughPostgres) {
-          if (body && Object.keys(body).length > 0) {
-            try {
-              await this.persistDomainMutationViaCanonicalReposAsync(
-                effectiveTenantId,
-                'TENANT_DEFAULT_VKN',
-                'folioBilling.splitTransferFolioLine',
-                body,
-              );
-            } catch (canonicalErr: unknown) {
-              const pgCode = (canonicalErr as { code?: string } | null)?.code;
-              const isProd = process.env['NODE_ENV'] === 'production';
-              if (pgCode && (isProd || pgCode !== '23503') && !isPgConnectivityError(canonicalErr)) {
-                const mapped = mapPostgresErrorToHttpStatus(canonicalErr);
-                return {
-                  status: mapped.status,
-                  headers: { 'content-type': 'application/json' },
-                  body: { error: mapped.code, status: mapped.status, message: mapped.message },
-                };
-              }
-            }
-          }
-          await this.flushTenantWriteThroughSafelyAsync(
-            effectiveTenantId,
-            'TENANT_DEFAULT_VKN',
-            'folioBilling.splitTransferFolioLine',
-          );
-        }
-
-        return {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-          body: ssePayload,
-        };
-      }
-
-      case 'folio-settle-payment': {
-        const rawFolioId = String(body['folioId'] ?? '');
-        const folioId = rawFolioId === '' ? '' : rawFolioId;
-        const windowNumber =
-          parseInt(String(body['windowNumber'] ?? body['window'] ?? 1), 10) || 1;
-        const tenderType = String(body['tenderType'] ?? 'CASH_TRY');
-        const requestedPayAmount = Number(body['amountTry'] ?? body['paymentAmountTry'] ?? body['paidAmountTry'] ?? 0);
-        if (
-          tenderType.toUpperCase().includes('CASH') &&
-          Number.isFinite(requestedPayAmount) &&
-          requestedPayAmount > 30000
-        ) {
-          return {
-            status: 422,
-            headers: { 'content-type': 'application/json' },
-            body: {
-              ok: false,
-              error: 'VUK_CASH_TEVSIK_LIMIT_EXCEEDED',
-              status: 422,
-              limitTry: '30000.00',
-              requestedAmountTry: requestedPayAmount.toFixed(2),
-              message:
-                'VUK Tebliğ 575 Cash Tevsik Limit: Cash payments above 30,000.00 TRY are strictly prohibited. Use EFT-POS, Bank Wire, or Cari.',
-            },
-          };
-        }
-
-        const syncOut = synchronizeRouterExecutionWithLiveState(
-          effectiveTenantId,
-          'folioBilling',
-          'settleFolioPayment',
-          {
-            ...body,
-            tenantId: effectiveTenantId,
-            folioId,
-            actionType: 'SETTLE_PAYMENT',
-            windowNumber,
-            tenderType,
-          },
-          {},
-        );
-
-        ensureHydratedResortDbView(effectiveTenantId);
-        const folio =
-          synchronizer.state.liveFolios.get(folioId) ??
-          synchronizer.state.liveFolios.get('');
-        if (folio && rawFolioId === '') {
-          synchronizer.state.liveFolios.set('', folio);
-        }
-        const targetWin = folio?.windows.find((w) => w.windowNumber === windowNumber);
-
-        const ssePayload = {
-          ok: true,
-          tenantId: effectiveTenantId,
-          folioId,
-          windowNumber,
-          tenderType,
-          paidAmountTry: syncOut['paidAmountTry'],
-          windowBalanceTry: targetWin?.balanceTry ?? syncOut['windowBalanceTry'] ?? '0.00',
-          updatedWindowBalanceTry:
-            targetWin?.balanceTry ?? syncOut['windowBalanceTry'] ?? '0.00',
-          status: targetWin?.status ?? syncOut['windowStatus'] ?? 'OPEN',
-          windowStatus: targetWin?.status ?? syncOut['windowStatus'] ?? 'OPEN',
-          window: targetWin
-            ? {
-                ...targetWin,
-                ...(targetWin.lineItems
-                  ? { lineItems: targetWin.lineItems.map((li) => ({ ...li })) }
-                  : {}),
-              }
-            : undefined,
-          totalFolioBalanceTry:
-            folio?.totalBalanceMoney.format() ?? syncOut['totalFolioBalanceTry'],
-          totalBalanceMinorUnits: folio ? String(folio.totalBalanceMoney.toKurus()) : '0',
-          windows: folio
-            ? folio.windows.map((w) => ({
-                ...w,
-                ...(w.lineItems ? { lineItems: w.lineItems.map((li) => ({ ...li })) } : {}),
-              }))
-            : syncOut['windows'],
-          lineItems: folio ? [...folio.lineItems] : [],
-          livePostedLineItems: [...synchronizer.state.livePostedLineItems],
-          liveArInvoices: [...synchronizer.state.liveArInvoices],
-          liveStateRevision: synchronizer.liveStateRevision,
-        };
-
-        this.broadcastSseEvent('PMS_FOLIO_PAYMENT_SETTLED', ssePayload, 'god-view-telemetry', effectiveTenantId);
-        if (this.autoWriteThroughPostgres) {
-          await this.flushTenantStateToPostgresAsync(
-            effectiveTenantId,
-            'TENANT_DEFAULT_VKN',
-            'pms.folioSettlePayment',
-          );
-        }
-
-        return {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-          body: ssePayload,
-        };
-      }
-
-      case 'folio-void-rebate': {
-        const rawReasonCode =
-          typeof body['reasonCode'] === 'string' ? body['reasonCode'].trim() : '';
-        if (!rawReasonCode) {
-          return {
-            status: 400,
-            headers: { 'content-type': 'application/json' },
-            body: {
-              ok: false,
-              error: 'AUDIT_REASON_CODE_REQUIRED',
-              message:
-                'Mandatory audit reasonCode is required for folio line void or partial rebate.',
-            },
-          };
-        }
-
-        const rawFolioId = String(body['folioId'] ?? '');
-        const folioId = rawFolioId === '' ? '' : rawFolioId;
-        const windowNumber =
-          parseInt(String(body['windowNumber'] ?? body['window'] ?? 1), 10) || 1;
-        const entryId = String(
-          body['entryId'] ?? body['lineId'] ?? body['code'] ?? 'RM-101',
-        );
-        const operation =
-          body['operation'] === 'PARTIAL_REBATE' ? 'PARTIAL_REBATE' : 'VOID_LINE';
-
-        const syncOut = synchronizeRouterExecutionWithLiveState(
-          effectiveTenantId,
-          'folioBilling',
-          'voidOrRebateFolioLine',
-          {
-            ...body,
-            tenantId: effectiveTenantId,
-            folioId,
-            actionType: 'VOID_REBATE',
-            windowNumber,
-            entryId,
-            operation,
-            reasonCode: rawReasonCode,
-          },
-          {},
-        );
-
-        ensureHydratedResortDbView(effectiveTenantId);
-        const folio =
-          synchronizer.state.liveFolios.get(folioId) ??
-          synchronizer.state.liveFolios.get('');
-        if (folio && rawFolioId === '') {
-          synchronizer.state.liveFolios.set('', folio);
-        }
-        const targetWin = folio?.windows.find((w) => w.windowNumber === windowNumber);
-
-        const ssePayload = {
-          ok: true,
-          tenantId: effectiveTenantId,
-          folioId,
-          windowNumber,
-          entryId,
-          operation,
-          reasonCode: rawReasonCode,
-          authorizedByActorId: String(body['authorizedByActorId'] ?? 'FOM-AUTH-01'),
-          voidedAmountTry: syncOut['voidedAmountTry'],
-          windowBalanceTry: targetWin?.balanceTry ?? syncOut['windowBalanceTry'] ?? '0.00',
-          updatedWindowBalanceTry:
-            targetWin?.balanceTry ?? syncOut['windowBalanceTry'] ?? '0.00',
-          status: targetWin?.status ?? syncOut['windowStatus'] ?? 'OPEN',
-          windowStatus: targetWin?.status ?? syncOut['windowStatus'] ?? 'OPEN',
-          window: targetWin
-            ? {
-                ...targetWin,
-                ...(targetWin.lineItems
-                  ? { lineItems: targetWin.lineItems.map((li) => ({ ...li })) }
-                  : {}),
-              }
-            : undefined,
-          totalFolioBalanceTry:
-            folio?.totalBalanceMoney.format() ?? syncOut['totalFolioBalanceTry'],
-          totalBalanceMinorUnits: folio ? String(folio.totalBalanceMoney.toKurus()) : '0',
-          windows: folio
-            ? folio.windows.map((w) => ({
-                ...w,
-                ...(w.lineItems ? { lineItems: w.lineItems.map((li) => ({ ...li })) } : {}),
-              }))
-            : syncOut['windows'],
-          lineItems: folio ? [...folio.lineItems] : [],
-          livePostedLineItems: [...synchronizer.state.livePostedLineItems],
-          liveStateRevision: synchronizer.liveStateRevision,
-        };
-
-        this.broadcastSseEvent('PMS_FOLIO_VOID_REBATE_POSTED', ssePayload, 'god-view-telemetry', effectiveTenantId);
-        if (this.autoWriteThroughPostgres) {
-          await this.flushTenantStateToPostgresAsync(
-            effectiveTenantId,
-            'TENANT_DEFAULT_VKN',
-            'pms.folioVoidRebate',
-          );
-        }
-
-        return {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-          body: ssePayload,
-        };
-      }
-
+      case 'folio-split-transfer':
+      case 'folio-settle-payment':
+      case 'folio-void-rebate':
       case 'guest-profile-update': {
-        const reservationId = String(body['reservationId'] ?? '');
-        const syncOut = synchronizeRouterExecutionWithLiveState(
-          effectiveTenantId,
-          'reservationCrs',
-          'updateGuestProfile',
-          {
-            ...body,
-            tenantId: effectiveTenantId,
-            actionType: 'GUEST_PROFILE_UPDATE',
-            reservationId,
-          },
-          {},
-        );
-
-        ensureHydratedResortDbView(effectiveTenantId);
-        const updatedRes = synchronizer.state.liveReservations.get(reservationId);
-        const updatedArrival = synchronizer.state.arrivals.find(
-          (a) => a['reservationId'] === reservationId,
-        );
-
-        const ssePayload = {
-          ok: true,
-          tenantId: effectiveTenantId,
-          reservationId,
-          reservation: updatedRes ? { ...updatedRes } : syncOut['updatedReservation'],
-          arrival: updatedArrival ? { ...updatedArrival } : undefined,
-          arrivals: [...synchronizer.state.arrivals],
-          liveStateRevision: synchronizer.liveStateRevision,
-        };
-
-        this.broadcastSseEvent('PMS_GUEST_PROFILE_UPDATED', ssePayload, 'god-view-telemetry', effectiveTenantId);
-        if (this.autoWriteThroughPostgres) {
-          await this.flushTenantStateToPostgresAsync(
-            effectiveTenantId,
-            'TENANT_DEFAULT_VKN',
-            'pms.guestProfileUpdate',
-          );
-        }
-
         return {
-          status: 200,
+          status: 410,
           headers: { 'content-type': 'application/json' },
-          body: ssePayload,
+          body: {
+            ok: false,
+            error: 'LEGACY_EDGE_RAM_ROUTE_RETIRED',
+            route: `/api/pms/${pmsRoute}`,
+            message: 'Use PostgreSQL-backed /api/core-pms/* on web-enterprise portal.',
+          },
         };
       }
 
       case 'night-audit-action': {
-        const actionType = String(body['actionType'] ?? 'RESOLVE_DISCREPANCY') as
-          | 'RESOLVE_DISCREPANCY'
-          | 'PROCESS_NO_SHOW'
-          | 'RESOLVE_DUE_OUT'
-          | 'EXECUTE_EOD_ROLLOVER';
-        const targetId =
-          typeof body['targetId'] === 'string' && body['targetId'].trim().length > 0
-            ? body['targetId'].trim()
-            : typeof body['discrepancyId'] === 'string' && body['discrepancyId'].trim().length > 0
-              ? body['discrepancyId'].trim()
-              : typeof body['reservationId'] === 'string' && body['reservationId'].trim().length > 0
-                ? body['reservationId'].trim()
-                : undefined;
-        const resolutionChoice =
-          typeof body['resolutionChoice'] === 'string' && body['resolutionChoice'].trim().length > 0
-            ? body['resolutionChoice'].trim()
-            : undefined;
-
-        const { discrepancies, dueInNoShows, dueOuts } = this.ensureNightAuditPreFlightArrays(
-          synchronizer.state as unknown as Record<string, unknown>,
-        );
-
-        if (actionType === 'RESOLVE_DISCREPANCY') {
-          const normalizedUnitTarget = targetId?.replace(/^DISC-(?:NA-)?/, '');
-          const disc =
-            discrepancies.find(
-              (d) =>
-                d.discrepancyId === targetId ||
-                d.unitNumber === targetId ||
-                (normalizedUnitTarget && d.unitNumber === normalizedUnitTarget),
-            ) ?? discrepancies.find((d) => d.status === 'OPEN_EXCEPTION') ?? discrepancies[0];
-          if (disc) {
-            disc.status = 'RESOLVED';
-            disc.resolutionNote = resolutionChoice ?? 'CONFIRM_HK_SLEEP_SKIP';
-            disc.hkStatus = 'INSPECTED';
-            const unit = resolveUnitHelper(disc.unitNumber);
-            if (unit) {
-              unit.hkConditionStatus = 'INSPECTED';
-            }
-          }
-          for (const d of discrepancies) {
-            if (d.status === 'OPEN_EXCEPTION') {
-              d.status = 'RESOLVED';
-              d.resolutionNote =
-                d.discrepancyType === 'RATE_VARIANCE_EXCEPTION'
-                  ? 'APPROVED_CORP_OVERRIDE'
-                  : (resolutionChoice ?? 'CONFIRM_HK_SLEEP_SKIP');
-              d.hkStatus = 'INSPECTED';
-            }
-          }
-          synchronizer.state.liveStateRevision += 1;
-        } else if (actionType === 'PROCESS_NO_SHOW') {
-          const ns =
-            dueInNoShows.find(
-              (n) => n.reservationId === targetId || n.unitNumber === targetId,
-            ) ?? dueInNoShows[0];
-          if (ns) {
-            if (resolutionChoice === 'REINSTATE_ARRIVAL') {
-              ns.status = 'REINSTATED';
-            } else {
-              ns.status = 'NO_SHOW_CHARGED';
-              const penaltyMoney = Money.from(ns.rateTry || '6200.00', 'TRY');
-              synchronizer.state.livePostedLineItems.push({
-                lineItemId: `LINE-NOSHOW-${ns.reservationId}`,
-                folioId: '',
-                windowNumber: 1,
-                chargeTry: penaltyMoney.format(),
-                amountTry: penaltyMoney.amount.toFixed(2),
-                description: `1-Night No-Show Penalty (${ns.reservationId})`,
-                postedAt: new Date().toISOString(),
-              });
-            }
-          }
-          for (const item of dueInNoShows) {
-            if (item.status === 'PENDING_ARRIVAL') {
-              item.status = resolutionChoice === 'REINSTATE_ARRIVAL' ? 'REINSTATED' : 'NO_SHOW_CHARGED';
-            }
-          }
-          synchronizer.state.liveStateRevision += 1;
-        } else if (actionType === 'RESOLVE_DUE_OUT') {
-          const dueOut =
-            dueOuts.find(
-              (o) => o.reservationId === targetId || o.unitNumber === targetId,
-            ) ?? dueOuts[0];
-          if (dueOut) {
-            if (resolutionChoice === 'EXTEND_STAY_1N') {
-              dueOut.status = 'EXTENDED_STAYOVER';
-            } else {
-              dueOut.status = 'CHECKED_OUT_ZERO_BAL';
-              dueOut.balanceTry = '0.00';
-            }
-          }
-          synchronizer.state.liveStateRevision += 1;
-        } else if (actionType === 'EXECUTE_EOD_ROLLOVER') {
-          const coreFolioRepo = new CoreFolioAndNightAuditRepository(getSharedPostgresPoolDriver());
-          const forceOverride =
-            body['forceOverride'] === true ||
-            body['forceRollover'] === true ||
-            body['forceOverrideBlockers'] === true;
-
-          let rollover: Awaited<ReturnType<CoreFolioAndNightAuditRepository['executeNightAuditRollover']>>;
-          try {
-            rollover = await coreFolioRepo.executeNightAuditRollover(effectiveTenantId, {
-              forceRollover: forceOverride,
-              forceOverrideBlockers: forceOverride,
-              actorUserId: actor.id ?? null,
-            });
-          } catch (naErr) {
-            if (naErr instanceof NightAuditPrecheckError) {
-              return {
-                status: 409,
-                headers: { 'content-type': 'application/json' },
-                body: {
-                  ok: false,
-                  error: 'NIGHT_AUDIT_PREFLIGHT_BLOCKED',
-                  message: naErr.message,
-                  preCheck: naErr.preCheck,
-                },
-              };
-            }
-            if (naErr instanceof NightAuditAuthorizationError) {
-              return {
-                status: 403,
-                headers: { 'content-type': 'application/json' },
-                body: {
-                  ok: false,
-                  error: naErr.code,
-                  message: naErr.message,
-                },
-              };
-            }
-            const errMsg = (naErr as Error).message || 'NIGHT_AUDIT_ROLLOVER_FAILED';
-            if (
-              errMsg.includes('NIGHT_AUDIT_PRECHECK_FAILED') ||
-              errMsg.includes('NIGHT_AUDIT_UNPRICED_STAYS') ||
-              errMsg.includes('DOUBLE_ENTRY_IMBALANCE') ||
-              errMsg.includes('TRIAL_BALANCE_IMBALANCE')
-            ) {
-              return {
-                status: 409,
-                headers: { 'content-type': 'application/json' },
-                body: { ok: false, error: 'NIGHT_AUDIT_ROLLOVER_BLOCKED', message: errMsg },
-              };
-            }
-            throw naErr;
-          }
-
-          synchronizer.state.businessDate = rollover.nextBusinessDate;
-          synchronizer.state.auditCompletedCount += 1;
-          synchronizer.state.lastNightAuditClosure = {
-            auditRunId: rollover.auditRun.audit_run_id,
-            businessDateClosed: rollover.closedBusinessDate,
-            nextBusinessDate: rollover.nextBusinessDate,
-            staysProcessedCount: rollover.roomChargesPostedCount,
-            totalRoomRevenuePostedTry: rollover.totalRoomRevenuePostedTry,
-            completedAt: new Date().toISOString(),
-          };
-          synchronizer.state.liveStateRevision += 1;
-
-          const ssePayload = {
-            ok: true,
-            tenantId: effectiveTenantId,
-            actionType,
-            businessDate: rollover.nextBusinessDate,
-            businessDateClosed: rollover.closedBusinessDate,
-            auditCompletedCount: synchronizer.state.auditCompletedCount,
-            staysProcessedCount: rollover.roomChargesPostedCount,
-            totalPostedRevenueTry: rollover.totalRoomRevenuePostedTry,
-            guestLedgerBalance: rollover.auditRun.guest_ledger_balance,
-            cityLedgerBalance: rollover.auditRun.city_ledger_balance,
-            depositLedgerBalance: rollover.auditRun.deposit_ledger_balance,
-            auditRun: rollover.auditRun,
-            lastNightAuditClosure: synchronizer.state.lastNightAuditClosure,
-            liveStateRevision: synchronizer.state.liveStateRevision,
-          };
-
-          ensureHydratedResortDbView(effectiveTenantId);
-          this.broadcastSseEvent('NIGHT_AUDIT_UPDATED', ssePayload, 'god-view-telemetry', effectiveTenantId);
-          return {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-            body: ssePayload,
-          };
-        } else {
-          return {
-            status: 400,
-            headers: { 'content-type': 'application/json' },
-            body: {
-              ok: false,
-              error: 'UNKNOWN_NIGHT_AUDIT_ACTION',
-              message: `Unsupported Night Audit actionType '${actionType}'. Expected RESOLVE_DISCREPANCY, PROCESS_NO_SHOW, RESOLVE_DUE_OUT, or EXECUTE_EOD_ROLLOVER.`,
-            },
-          };
-        }
-
-        ensureHydratedResortDbView(effectiveTenantId);
-        const lastClosure = (synchronizer.state.lastNightAuditClosure ?? {}) as Record<
-          string,
-          unknown
-        >;
-        const totalPostedRevenueTry = String(
-          lastClosure['totalRoomRevenuePostedTry'] ??
-            lastClosure['totalRoomRevenuePostedTryString'] ??
-            '0.00',
-        );
-        const staysProcessedCount =
-          typeof lastClosure['staysProcessedCount'] === 'number'
-            ? lastClosure['staysProcessedCount']
-            : Math.max(1, synchronizer.state.checkedInStays.length);
-
-        const ssePayload = {
-          ok: true,
-          tenantId: effectiveTenantId,
-          actionType,
-          targetId,
-          resolutionChoice,
-          businessDate: synchronizer.state.businessDate,
-          auditCompletedCount: synchronizer.state.auditCompletedCount,
-          discrepancies: [...discrepancies],
-          dueInNoShows: [...dueInNoShows],
-          dueOuts: [...dueOuts],
-          nightAuditDiscrepancies: [...discrepancies],
-          nightAuditDueInNoShows: [...dueInNoShows],
-          nightAuditDueOuts: [...dueOuts],
-          totalPostedRevenueTry,
-          staysProcessedCount,
-          lastNightAuditClosure: synchronizer.state.lastNightAuditClosure,
-          liveStateRevision: synchronizer.liveStateRevision,
-        };
-
-        this.broadcastSseEvent('NIGHT_AUDIT_UPDATED', ssePayload, 'god-view-telemetry', effectiveTenantId);
-        if (this.autoWriteThroughPostgres) {
-          await this.flushTenantStateToPostgresAsync(
-            effectiveTenantId,
-            'TENANT_DEFAULT_VKN',
-            'pms.nightAuditAction',
-          );
-        }
-
         return {
-          status: 200,
+          status: 410,
           headers: { 'content-type': 'application/json' },
-          body: ssePayload,
+          body: {
+            ok: false,
+            error: 'LEGACY_EDGE_RAM_ROUTE_RETIRED',
+            route: `/api/pms/${pmsRoute}`,
+            message: 'Use PostgreSQL-backed /api/core-pms/* on web-enterprise portal.',
+          },
         };
       }
 
@@ -6886,10 +6051,7 @@ export class EdgeHttpRpcGateway {
           (process.env['PANOPTESH_EDGE_LAN_TCP_PORT']
             ? Number.parseInt(process.env['PANOPTESH_EDGE_LAN_TCP_PORT'], 10)
             : undefined);
-        const usbBridgeUrl =
-          daemonsCfg.usbBridgeUrl ??
-          process.env['PANOPTESH_USB_BRIDGE_URL'] ??
-          undefined;
+        const usbBridgeUrl = resolveStationUsbBridgeUrl(daemonsCfg.usbBridgeUrl);
         const usbBridgeWsUrl =
           daemonsCfg.usbBridgeWsUrl ??
           process.env['PANOPTESH_USB_BRIDGE_WS_URL'] ??
@@ -6958,7 +6120,7 @@ export class EdgeHttpRpcGateway {
       }
 
       case 'mrz-scan': {
-        const usbBridgeUrl = process.env['PANOPTESH_STATION_USB_BRIDGE_URL']?.trim();
+        const usbBridgeUrl = resolveStationUsbBridgeUrl(this.hardwareDaemonsConfig?.usbBridgeUrl);
         if (!usbBridgeUrl) {
           return {
             status: 503,
@@ -6967,7 +6129,7 @@ export class EdgeHttpRpcGateway {
               ok: false,
               error: 'OPTICAL_SCANNER_NOT_PRESENT',
               message:
-                'PANOPTESH_STATION_USB_BRIDGE_URL is not configured; attach workstation USB-HID optical MRZ scanner daemon.',
+                'PANOPTESH_STATION_USB_BRIDGE_URL / PANOPTESH_USB_BRIDGE_URL is not configured; attach workstation USB-HID optical MRZ scanner daemon.',
             },
           };
         }
@@ -8882,11 +8044,14 @@ export class EdgeHttpRpcGateway {
       ),
     );
 
+    const resolvedUsbBridgeUrlForRpc = resolveStationUsbBridgeUrl(
+      this.hardwareDaemonsConfig?.usbBridgeUrl,
+    );
     const rpcEffectiveInput: Record<string, unknown> =
       router === 'frontDeskCheckIn' &&
-      this.hardwareDaemonsConfig?.usbBridgeUrl &&
+      resolvedUsbBridgeUrlForRpc &&
       inputData['usbBridgeUrl'] === undefined
-        ? { ...inputData, usbBridgeUrl: this.hardwareDaemonsConfig.usbBridgeUrl }
+        ? { ...inputData, usbBridgeUrl: resolvedUsbBridgeUrlForRpc }
         : inputData;
 
     let rpcRes: EdgeRpcResponse<unknown>;
@@ -8950,6 +8115,21 @@ export class EdgeHttpRpcGateway {
             status: rpcErr.statusCode,
             message: rpcErr.message,
             details: rpcErr.details,
+          },
+        };
+      }
+      if (
+        msg.includes('NOT_IMPLEMENTED_ON_EDGE_TRPC') ||
+        (rpcErr as { code?: string })?.code === 'NOT_IMPLEMENTED_ON_EDGE_TRPC'
+      ) {
+        return {
+          status: 501,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: false,
+            error: 'NOT_IMPLEMENTED_ON_EDGE_TRPC',
+            status: 501,
+            message: msg,
           },
         };
       }

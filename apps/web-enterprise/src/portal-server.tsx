@@ -9090,69 +9090,118 @@ export function createPanopteshPortalServer(
               const arrivalDate = String(body['arrivalDate'] ?? rawRows[0]?.['checkInDate'] ?? rawRows[0]?.['arrivalDate'] ?? '').slice(0, 10);
               const departureDate = String(body['departureDate'] ?? rawRows[0]?.['checkOutDate'] ?? rawRows[0]?.['departureDate'] ?? '').slice(0, 10);
               if (!uuidRe.test(groupId)) {
-                const foundOrCreated = await getSharedPostgresPoolDriver().withTenantTransaction(pmsTenantUuid, async (client) => {
-                  const existing = await client.query<{ group_id: string }>(
-                    `SELECT group_id::text FROM public.group_block_master WHERE tenant_id = $1::uuid AND UPPER(group_code) = UPPER($2) LIMIT 1`,
-                    [pmsTenantUuid, groupCode],
-                  );
-                  if (existing.rows[0]?.group_id) return { groupId: existing.rows[0].group_id, cariId: '' };
-                  const cariRes = await client.query<{ cari_id: string }>(
-                    `SELECT cari_id::text FROM public.b2b_cari_account WHERE tenant_id = $1::uuid LIMIT 1`,
-                    [pmsTenantUuid],
-                  );
-                  let cariId = cariRes.rows[0]?.cari_id ?? '';
-                  if (!cariId) {
-                    cariId = crypto.randomUUID();
-                    await client.query(
-                      `INSERT INTO public.b2b_cari_account (cari_id, tenant_id, account_type, logo_arp_code, legal_title, vkn_tax_number)
-                       VALUES ($1::uuid, $2::uuid, 'CORPORATE', $3, $4, '9990001111')`,
-                      [cariId, pmsTenantUuid, `CARI-${groupCode.slice(0, 10)}`, String(body['agencyName'] ?? 'Corporate MICE Agency')],
+                const requestedOrganizerCariId =
+                  typeof body['organizerCariId'] === 'string' ? body['organizerCariId'].trim() : '';
+                const requestedAgencyCode =
+                  typeof body['agencyCode'] === 'string' && body['agencyCode'].trim()
+                    ? body['agencyCode'].trim()
+                    : typeof body['logoArpCode'] === 'string' && body['logoArpCode'].trim()
+                      ? body['logoArpCode'].trim()
+                      : '';
+                const requestedAgencyName =
+                  typeof body['agencyName'] === 'string' ? body['agencyName'].trim() : '';
+
+                const resolvedGroup = await getSharedPostgresPoolDriver().withTenantTransaction(
+                  pmsTenantUuid,
+                  async (client) => {
+                    const existing = await client.query<{ group_id: string }>(
+                      `SELECT group_id::text FROM public.group_block_master WHERE tenant_id = $1::uuid AND UPPER(group_code) = UPPER($2) LIMIT 1`,
+                      [pmsTenantUuid, groupCode],
                     );
-                  }
-                  return { groupId: '', cariId };
-                });
-                if (foundOrCreated.groupId) {
-                  groupId = foundOrCreated.groupId;
+                    if (existing.rows[0]?.group_id) {
+                      return { groupId: existing.rows[0].group_id, cariId: '', missingCari: false };
+                    }
+
+                    let cariId = '';
+                    if (requestedOrganizerCariId) {
+                      if (uuidRe.test(requestedOrganizerCariId)) {
+                        const byId = await client.query<{ cari_id: string }>(
+                          `SELECT cari_id::text FROM public.b2b_cari_account WHERE tenant_id = $1::uuid AND cari_id = $2::uuid LIMIT 1`,
+                          [pmsTenantUuid, requestedOrganizerCariId],
+                        );
+                        cariId = byId.rows[0]?.cari_id ?? '';
+                      }
+                    } else if (requestedAgencyCode || requestedAgencyName) {
+                      const lookupKey = requestedAgencyCode || requestedAgencyName;
+                      const byCodeOrName = await client.query<{ cari_id: string }>(
+                        `SELECT cari_id::text
+                           FROM public.b2b_cari_account
+                          WHERE tenant_id = $1::uuid
+                            AND (UPPER(logo_arp_code) = UPPER($2) OR UPPER(legal_title) = UPPER($2))
+                          LIMIT 1`,
+                        [pmsTenantUuid, lookupKey],
+                      );
+                      cariId = byCodeOrName.rows[0]?.cari_id ?? '';
+                    } else {
+                      const anyCari = await client.query<{ cari_id: string }>(
+                        `SELECT cari_id::text FROM public.b2b_cari_account WHERE tenant_id = $1::uuid LIMIT 1`,
+                        [pmsTenantUuid],
+                      );
+                      cariId = anyCari.rows[0]?.cari_id ?? '';
+                    }
+
+                    if (!cariId) {
+                      return { groupId: '', cariId: '', missingCari: true };
+                    }
+                    return { groupId: '', cariId, missingCari: false };
+                  },
+                );
+
+                if (resolvedGroup.missingCari) {
+                  gwRes = {
+                    status: 422,
+                    headers: {},
+                    body: {
+                      ok: false,
+                      error: 'B2B_CARI_ACCOUNT_NOT_FOUND',
+                      message:
+                        'Referenced B2B agency / cari account does not exist in PostgreSQL. Configure the agency in b2b_cari_account before importing a group rooming list.',
+                    },
+                  };
+                } else if (resolvedGroup.groupId) {
+                  groupId = resolvedGroup.groupId;
                 } else {
                   const grp = await resRepo.createGroupBlockWithMasterFolio(tenantId, {
                     groupCode,
                     groupName: String(body['groupName'] ?? body['agencyName'] ?? groupCode),
-                    organizerCariId: String(body['organizerCariId'] ?? foundOrCreated.cariId),
+                    organizerCariId: resolvedGroup.cariId,
                     arrivalDate,
                     departureDate,
                   });
                   groupId = grp.group_id;
                 }
               }
-              const entries = rawRows.map((row) => {
-                const fullName = String(row['guestName'] ?? 'Group Guest').trim();
-                const firstName = String(row['guestFirstName'] ?? (fullName.split(' ')[0] || 'Group')).trim();
-                const lastName = String(row['guestLastName'] ?? (fullName.split(' ').slice(1).join(' ') || 'Guest')).trim();
-                const arrVal = row['checkInDate'] ? String(row['checkInDate']) : row['arrivalDate'] ? String(row['arrivalDate']) : undefined;
-                const depVal = row['checkOutDate'] ? String(row['checkOutDate']) : row['departureDate'] ? String(row['departureDate']) : undefined;
-                const totalVal = row['agreedTotalTry'] !== undefined ? Number(row['agreedTotalTry']) : row['rateTry'] !== undefined ? Number(row['rateTry']) : undefined;
-                return {
-                  guest: {
-                    firstName,
-                    lastName,
-                    citizenshipCountry: row['citizenshipCountry'] ? String(row['citizenshipCountry']) : 'TR',
-                    tcknOrPassport: row['tcknOrPassport'] ? String(row['tcknOrPassport']) : null,
-                  },
-                  unitId: row['unitId'] ? String(row['unitId']) : null,
-                  unitNumber: row['unitNumber'] ? String(row['unitNumber']) : null,
-                  ...(arrVal !== undefined ? { arrivalDate: arrVal } : {}),
-                  ...(depVal !== undefined ? { departureDate: depVal } : {}),
-                  boardBasisCode: row['boardBasisCode'] ? String(row['boardBasisCode']) : row['boardCode'] ? String(row['boardCode']) : 'BB',
-                  ...(totalVal !== undefined ? { agreedTotalTry: totalVal } : {}),
+              if (!gwRes) {
+                const entries = rawRows.map((row) => {
+                  const fullName = String(row['guestName'] ?? 'Group Guest').trim();
+                  const firstName = String(row['guestFirstName'] ?? (fullName.split(' ')[0] || 'Group')).trim();
+                  const lastName = String(row['guestLastName'] ?? (fullName.split(' ').slice(1).join(' ') || 'Guest')).trim();
+                  const arrVal = row['checkInDate'] ? String(row['checkInDate']) : row['arrivalDate'] ? String(row['arrivalDate']) : undefined;
+                  const depVal = row['checkOutDate'] ? String(row['checkOutDate']) : row['departureDate'] ? String(row['departureDate']) : undefined;
+                  const totalVal = row['agreedTotalTry'] !== undefined ? Number(row['agreedTotalTry']) : row['rateTry'] !== undefined ? Number(row['rateTry']) : undefined;
+                  return {
+                    guest: {
+                      firstName,
+                      lastName,
+                      citizenshipCountry: row['citizenshipCountry'] ? String(row['citizenshipCountry']) : 'TR',
+                      tcknOrPassport: row['tcknOrPassport'] ? String(row['tcknOrPassport']) : null,
+                    },
+                    unitId: row['unitId'] ? String(row['unitId']) : null,
+                    unitNumber: row['unitNumber'] ? String(row['unitNumber']) : null,
+                    ...(arrVal !== undefined ? { arrivalDate: arrVal } : {}),
+                    ...(depVal !== undefined ? { departureDate: depVal } : {}),
+                    boardBasisCode: row['boardBasisCode'] ? String(row['boardBasisCode']) : row['boardCode'] ? String(row['boardCode']) : 'BB',
+                    ...(totalVal !== undefined ? { agreedTotalTry: totalVal } : {}),
+                  };
+                });
+                const imported = await resRepo.importGroupRoomingList(tenantId, groupId, entries);
+                await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+                gwRes = {
+                  status: 201,
+                  headers: {},
+                  body: { ok: true, persistedToPostgres: true, ...imported },
                 };
-              });
-              const imported = await resRepo.importGroupRoomingList(tenantId, groupId, entries);
-              await refreshLivePgSnapshot(tenantId, true, 'core-pms');
-              gwRes = {
-                status: 201,
-                headers: {},
-                body: { ok: true, persistedToPostgres: true, ...imported },
-              };
+              }
             }
           } else if (req.method === 'POST' && pmsSubpath === 'night-audit-action') {
             if (!enforcePortalAbacAny(res, reqActor, ['FIN_AUDIT_VERIFY', 'FIN_REBATE_POST'])) return;
