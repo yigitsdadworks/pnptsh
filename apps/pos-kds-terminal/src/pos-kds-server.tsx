@@ -6070,7 +6070,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
         let actualDeductedTry = deductedTry;
         let isPartialVoid = false;
-        let voidedQuantityNum = requestedVoidQty ? requestedVoidQty.toNumber() : (targetMemLine?.quantity ?? 1);
+        let voidedQuantityNum = requestedVoidQty ? Number(requestedVoidQty.toFixed(3)) : (targetMemLine?.quantity ?? 1);
         let remainingQuantityNum = 0;
         let remainingLineTotalTry = '0.00';
 
@@ -6216,8 +6216,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               remainingPayableBeforeDec.minus(exactLineDeducted),
             );
             actualDeductedTry = exactLineDeducted.toFixed(2);
-            voidedQuantityNum = voidQtyDec.toNumber();
-            remainingQuantityNum = newRemainingQtyDec.toNumber();
+            voidedQuantityNum = Number(voidQtyDec.toFixed(3));
+            remainingQuantityNum = Number(newRemainingQtyDec.toFixed(3));
             remainingLineTotalTry = newRemainingPayableDec.toFixed(2);
 
             const negPayable = exactLineDeducted.negated().toFixed(2);
@@ -6310,7 +6310,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   {
                     itemId: lineId,
                     name: `${isPartialVoid ? `PARTIAL VOID (${voidQtyDec.toString()}×): ` : 'VOID: '}${pgLine.item_name_tr ?? itemName} (${reasonCode})`,
-                    quantity: voidQtyDec.toNumber(),
+                    quantity: Number(voidQtyDec.toFixed(3)),
                     courseIndex: pgLine.course_no,
                   },
                 ],
@@ -6376,8 +6376,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 reversalLineUuid,
                 itemCode: itemCode ?? pgLine.plu_code ?? null,
                 itemName: pgLine.item_name_tr ?? itemName,
-                voidQuantity: voidQtyDec.toNumber(),
-                remainingQuantity: newRemainingQtyDec.toNumber(),
+                voidQuantity: Number(voidQtyDec.toFixed(3)),
+                remainingQuantity: Number(newRemainingQtyDec.toFixed(3)),
                 isPartialVoid,
                 deductedTry: exactLineDeducted.toFixed(2),
                 newCheckTotalTry,
@@ -6393,7 +6393,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
             if (existingChk && targetMemLine) {
               if (isPartialVoid) {
-                targetMemLine.quantity = newRemainingQtyDec.toNumber();
+                targetMemLine.quantity = Number(newRemainingQtyDec.toFixed(3));
                 targetMemLine.grossTry = `${newRemainingPayableDec.toFixed(2)} TRY`;
                 targetMemLine.voided = false;
               } else {
@@ -7162,7 +7162,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
             return {
               newTargetLineCode,
-              movedQty: moveQtyDec.toNumber(),
+              movedQty: Number(moveQtyDec.toFixed(3)),
               movedAmountTry: movePayDec.toFixed(2),
               srcTot,
               tgtTot,

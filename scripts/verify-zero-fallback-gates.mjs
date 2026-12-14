@@ -545,13 +545,12 @@ const minCountGates = [
   },
   {
     id: 'R7.STAT2',
-    desc: 'Unified buildGibEAdisyonUblXml used in both POS KDS terminal and Edge API gateway (>= 2)',
-    pattern: String.raw`buildGibEAdisyonUblXml`,
+    desc: 'Decision D7: Direct GİB e-Adisyon/UBL-TR issuance retired (410 GIB_DIRECT_ISSUANCE_RETIRED) on Edge API gateway (>= 3)',
+    pattern: String.raw`GIB_DIRECT_ISSUANCE_RETIRED`,
     roots: [
-      path.join(REPO_ROOT, 'apps/pos-kds-terminal/src/pos-kds-server.tsx'),
       path.join(REPO_ROOT, 'apps/edge-api-server/src/http-rpc-gateway.ts'),
     ],
-    min: 2,
+    min: 3,
   },
   {
     id: 'R7.BUG3',

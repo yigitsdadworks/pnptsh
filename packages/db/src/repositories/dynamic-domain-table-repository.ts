@@ -2671,11 +2671,9 @@ export class DynamicDomainTableRepository {
         pushIfMissing('event_end_ts', new Date(baseEvMs + 4 * 3600000).toISOString());
         pushIfMissing('setup_buffer_range', '30m/30m');
       } else if (def.fkPreset === 'E_DOC_INVOICE') {
-        const vknId = await ensureDefaultVkn(client, tenantUuid);
-        pushIfMissing('seller_vkn_id', vknId);
-        pushIfMissing('gib_ettn_uuid', crypto.randomUUID());
-        pushIfMissing('fiscal_document_ts', new Date().toISOString());
-        pushIfMissing('panoptesh_ext_ref_uid', crypto.randomUUID());
+        throw new Error(
+          'E_DOCUMENT_INVOICE_READ_ONLY: Legal e-document invoices and GİB ETTN UUIDs are issued exclusively via Logo ERP (Decision D7).',
+        );
       } else if (def.fkPreset === 'AR_SETTLEMENT') {
         const cariId = await ensureDefaultCari(client, tenantUuid);
         const invRes = await client.query<{ invoice_id: string }>(`SELECT invoice_id FROM public.e_document_invoice WHERE tenant_id = $1::uuid LIMIT 1`, [tenantUuid]);

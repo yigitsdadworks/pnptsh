@@ -19,6 +19,7 @@ import { decryptProfileIdentityFieldTx } from '../pii-blind-index.js';
 import {
   normalizeStatutoryKdvPct,
   normalizeStatutoryKonaklamaPct,
+  resolveOutputKdvGlAccount,
   resolveStatutoryTaxRatesTx,
 } from './statutory-tax-rates.js';
 
@@ -793,6 +794,7 @@ export class CoreFolioAndNightAuditRepository {
       readonly trxCode: string;
       readonly grossAmountTry: number | string;
       readonly applyAccommodationTax?: boolean;
+      readonly kdvTaxTypeCode?: string | null;
       readonly description?: string | null;
       readonly referenceNo?: string | null;
     },
@@ -808,12 +810,29 @@ export class CoreFolioAndNightAuditRepository {
     const isRoom = input.applyAccommodationTax ?? /ROOM|ACCOM/i.test(trx);
     const usali = isRoom ? 'ROOMS' : /SPA|THERM|CLIN/i.test(trx) ? 'SPA_WELLNESS' : 'FNB';
     const glCode = isRoom ? '600.01.001' : /SPA|THERM|CLIN/i.test(trx) ? '600.03.001' : '600.02.001';
+    const taxCategoryHint = input.kdvTaxTypeCode?.trim()
+      ? input.kdvTaxTypeCode.trim().toUpperCase()
+      : isRoom
+        ? 'ROOM'
+        : /SPA|THERM|CLIN|MASSAGE|WELLNESS/i.test(trx)
+          ? 'SPA'
+          : /MINIBAR|ALCOHOL|SPIRIT|WINE|BEER|BAR_ALC/i.test(trx)
+            ? 'MINIBAR'
+            : /FOOD_01|BASIC_FOOD|KDV_01/i.test(trx)
+              ? 'FNB_FOOD'
+              : 'FNB';
 
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const businessDate = await getTenantBusinessDate(client, tenantUuid);
 
       // Read live statutory tax rates from public.statutory_tax_rate_schedule & compute exact integer-kurus breakdown
-      const { kdvPct, konaklamaPct } = await resolveStatutoryTaxRatesTx(client, tenantUuid, businessDate, isRoom);
+      const { kdvPct, konaklamaPct } = await resolveStatutoryTaxRatesTx(
+        client,
+        tenantUuid,
+        businessDate,
+        isRoom,
+        taxCategoryHint,
+      );
       const { netMoney, konaklamaMoney, kdvMoney } = computeGrossInclusiveTaxBreakdown(
         grossMoney,
         kdvPct,
@@ -905,8 +924,9 @@ export class CoreFolioAndNightAuditRepository {
 
       // Balanced Double-Entry Journal Batch:
       //   1. DEBIT  120.01.001 (Guest Ledger Receivable - Gross)
-      //   2. CREDIT 600.xx.001 (Room Revenue splits into 600.01 Net + 391.01.010 KDV + 360.02.001 Accommodation Tax)
-      const isRoomGlSplit = glCode.startsWith('600.01.') && (kdvMoney.toKurus() > 0n || konaklamaMoney.toKurus() > 0n);
+      //   2. CREDIT 600.xx.001 (Net Revenue) + 391.01.xxx (Output KDV) + 360.02.001 (Accommodation Tax, rooms only)
+      const hasTaxSplit = kdvMoney.toKurus() > 0n || konaklamaMoney.toKurus() > 0n;
+      const kdvGlAccountCode = resolveOutputKdvGlAccount(kdvPct);
       await client.query(
         `INSERT INTO public.folio_ledger_entry (
            entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
@@ -928,7 +948,7 @@ export class CoreFolioAndNightAuditRepository {
           grossStr, batchId, descText, refText,
         ],
       );
-      if (isRoomGlSplit) {
+      if (hasTaxSplit) {
         await client.query(
           `INSERT INTO public.folio_ledger_entry (
              entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
@@ -959,14 +979,14 @@ export class CoreFolioAndNightAuditRepository {
                amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no
              ) VALUES (
                $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-               $6::date, 'C', $7, 'SCH-TAX-KDV', '391.01.010',
-               0.00, $8, $9, 0.00, 0.00,
-               $9, 'TRY', $9, 0.00, $9,
-               0.00, false, 'TAX_LIABILITY', $10::uuid, $11, $12
+               $6::date, 'C', $7, 'SCH-TAX-KDV', $8,
+               0.00, $9, $10, 0.00, 0.00,
+               $10, 'TRY', $10, 0.00, $10,
+               0.00, false, 'TAX_LIABILITY', $11::uuid, $12, $13
              )`,
             [
               crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId,
-              businessDate, `${trx}_KDV`.slice(0, 24), kdvPct, kdvStr, batchId, descText, refText,
+              businessDate, `${trx}_KDV`.slice(0, 24), kdvGlAccountCode, kdvPct, kdvStr, batchId, descText, refText,
             ],
           );
         }
@@ -1959,6 +1979,7 @@ export class CoreFolioAndNightAuditRepository {
           ],
         );
         if (Money.from(kdvStr, 'TRY').toKurus() > 0n) {
+          const revKdvGlCode = resolveOutputKdvGlAccount(normalizeStatutoryKdvPct(kdvPct));
           await client.query(
             `INSERT INTO public.folio_ledger_entry (
                entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
@@ -1969,15 +1990,15 @@ export class CoreFolioAndNightAuditRepository {
                description, reference_no
              ) VALUES (
                $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-               $6::date, 'D', $7, 'SCH-TAX-KDV', '391.01.010',
-               0.00, $8, $9, 0.00, 0.00,
-               $9, 'TRY', $9, $9, 0.00,
-               0.00, false, 'REVERSAL', $10::uuid, $11::uuid,
-               $12, $13
+               $6::date, 'D', $7, 'SCH-TAX-KDV', $8,
+               0.00, $9, $10, 0.00, 0.00,
+               $10, 'TRY', $10, $10, 0.00,
+               0.00, false, 'REVERSAL', $11::uuid, $12::uuid,
+               $13, $14
              )`,
             [
               crypto.randomUUID(), tenantUuid, orig.folio_window_id, orig.seller_vkn_id, orig.unit_id,
-              businessDate, `${revTrx}_KDV`.slice(0, 24), kdvPct, kdvStr, entryId, batchId, descText, orig.reference_no,
+              businessDate, `${revTrx}_KDV`.slice(0, 24), revKdvGlCode, kdvPct, kdvStr, entryId, batchId, descText, orig.reference_no,
             ],
           );
         }
@@ -2237,7 +2258,7 @@ export class CoreFolioAndNightAuditRepository {
         ],
       );
 
-      // 2. Atomic Re-posting (full or partial) onto target window (preserving original receivable & revenue GLs)
+      // 2. Atomic Re-posting (full or partial) onto target window (preserving canonical RECEIVABLE transaction_group & GLs)
       const targetWin = await ensureWindowTx(client, tenantUuid, orig.reservation_id, targetWindowNumber);
       const repostBatchId = crypto.randomUUID();
       await client.query(
@@ -2253,7 +2274,7 @@ export class CoreFolioAndNightAuditRepository {
            $6::date, 'D', $7, $8, $9,
            $10, $11, $12, $13, $14,
            $15, 'TRY', $15, $15, 0.00,
-           $10, true, $8, $16::uuid,
+           $10, false, 'RECEIVABLE', $16::uuid,
            $17, $18
          )`,
         [
@@ -2277,7 +2298,7 @@ export class CoreFolioAndNightAuditRepository {
            $6::date, 'C', $7, $8, $9,
            $10, $11, $12, $13, $14,
            $15, 'TRY', $15, 0.00, $15,
-           $10, false, $8, $16::uuid,
+           $10, true, $8, $16::uuid,
            $17, $18
          )`,
         [
@@ -3704,16 +3725,47 @@ export class CoreFolioAndNightAuditRepository {
         `SELECT le.folio_window_id::text,
                 fw.reservation_id::text,
                 TO_CHAR(r.departure_date, 'YYYY-MM-DD') AS departure_date,
-                le.net_amount_try::text,
-                le.kdv_amount_try::text,
-                le.konaklama_tax_amt_try::text,
-                le.gross_amount_try::text
+                (COALESCE(le.net_amount_try, le.amount_net_try, 0) - COALESCE(rev.rev_net, 0))::numeric(18,2)::text AS net_amount_try,
+                (COALESCE(le.kdv_amount_try, 0) - COALESCE(rev.rev_kdv, 0))::numeric(18,2)::text AS kdv_amount_try,
+                (COALESCE(le.konaklama_tax_amt_try, 0) - COALESCE(rev.rev_kv, 0))::numeric(18,2)::text AS konaklama_tax_amt_try,
+                (COALESCE(le.gross_amount_try, 0) - COALESCE(rev.rev_gross, 0))::numeric(18,2)::text AS gross_amount_try
          FROM public.folio_ledger_entry le
          INNER JOIN public.folio_window fw ON fw.folio_window_id = le.folio_window_id
          LEFT JOIN public.reservation_master r ON r.reservation_id = fw.reservation_id
+         LEFT JOIN (
+           SELECT rev_row.reverses_entry_id,
+                  COALESCE(SUM(COALESCE(rev_row.net_amount_try, rev_row.amount_net_try, 0)), 0) AS rev_net,
+                  COALESCE(SUM(COALESCE(rev_row.kdv_amount_try, 0)), 0) AS rev_kdv,
+                  COALESCE(SUM(COALESCE(rev_row.konaklama_tax_amt_try, 0)), 0) AS rev_kv,
+                  COALESCE(SUM(COALESCE(rev_row.gross_amount_try, 0)), 0) AS rev_gross
+           FROM public.folio_ledger_entry rev_row
+           WHERE rev_row.tenant_id = $1::uuid
+             AND TRIM(rev_row.entry_direction) = 'C'
+             AND rev_row.reverses_entry_id IS NOT NULL
+           GROUP BY rev_row.reverses_entry_id
+         ) rev ON rev.reverses_entry_id = le.entry_id
          WHERE le.tenant_id = $1::uuid
-           AND le.logo_gl_account_code LIKE '120.02.%'
            AND TRIM(le.entry_direction) = 'D'
+           AND le.reverses_entry_id IS NULL
+           AND (COALESCE(le.gross_amount_try, 0) - COALESCE(rev.rev_gross, 0)) > 0
+           AND (
+             le.logo_gl_account_code LIKE '120.02.%'
+             OR (
+               le.logo_gl_account_code LIKE '120.01.%'
+               AND le.transaction_group = 'RECEIVABLE'
+               AND (
+                 fw.payer_cari_id IS NOT NULL
+                 OR fw.window_purpose IN ('CITY_LEDGER', 'AGENCY_MASTER', 'CORPORATE_MASTER', 'AGENCY_CITY_LEDGER')
+               )
+               AND NOT EXISTS (
+                 SELECT 1 FROM public.folio_ledger_entry cl
+                 WHERE cl.tenant_id = le.tenant_id
+                   AND cl.folio_window_id = le.folio_window_id
+                   AND cl.logo_gl_account_code LIKE '120.02.%'
+                   AND TRIM(cl.entry_direction) = 'D'
+               )
+             )
+           )
            AND ($2::uuid IS NULL OR COALESCE(fw.payer_cari_id, r.agency_cari_id) = $2::uuid)
            AND fw.e_document_invoice_id IS NULL
            AND NOT EXISTS (

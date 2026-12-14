@@ -371,14 +371,14 @@ async function postBalancedFolioChargeTx(
     readonly unitId?: string | null;
     readonly businessDate: string;
     readonly trxCode: string;
-    readonly grossAmountTry: number;
+    readonly grossAmountTry: number | string;
     readonly applyAccommodationTax: boolean;
     readonly revenueGlCode?: string;
     readonly referenceNo?: string | null;
   },
 ): Promise<void> {
   const grossDec = toDecimal(opts.grossAmountTry).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-  const grossKurus = Math.round(grossDec.times(100).toNumber());
+  const grossKurus = Number.parseInt(grossDec.times(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toFixed(0), 10);
   if (!Number.isFinite(grossKurus) || grossKurus <= 0) return;
 
   const { kdvPct, konaklamaPct } = await resolveStatutoryTaxRatesTx(
@@ -2548,7 +2548,7 @@ export class ReservationLifecycleRepository {
               unitId: cur.assigned_unit_id,
               businessDate,
               trxCode: 'EARLY_DEPARTURE_FEE',
-              grossAmountTry: penaltyDec.toNumber(),
+              grossAmountTry: penaltyDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
               applyAccommodationTax: false,
               referenceNo: cur.pnr_code,
             });

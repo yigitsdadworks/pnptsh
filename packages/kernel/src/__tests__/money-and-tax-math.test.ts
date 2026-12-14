@@ -213,16 +213,26 @@ describe('@panoptesh/kernel — Money, Decimal/Kuruş Math, Waterfall Allocation
     expect(wf.step7Kdv.format()).toBe('900.00 TRY');
     expect(wf.step8GrossFolioTotal.format()).toBe('10080.00 TRY');
 
-    // Historical 2023 KDV lock with explicit 1% KV
+    // Historical 2023 KDV lock with explicit 1% KV and 10% base KDV (-> 8% under 2023 lock)
     const wfDecree = computeEightStepHospitalityWaterfall({
       baseContractRate: Money.from('1000.00', 'TRY'),
       stayDate: '2026-07-01',
       kvRateOverride: new Decimal('0.01'),
+      kdvRate: new Decimal('0.10'),
       isHistorical2023RateLock: true, // 8% KDV
     });
     expect(wfDecree.step6KonaklamaVergisi.format()).toBe('10.00 TRY');
     expect(wfDecree.step7Kdv.format()).toBe('80.00 TRY');
     expect(wfDecree.step8GrossFolioTotal.format()).toBe('1090.00 TRY');
+
+    // Omitting kdvRate on positive base must fail closed (P1-05)
+    expect(() =>
+      computeEightStepHospitalityWaterfall({
+        baseContractRate: Money.from('1000.00', 'TRY'),
+        stayDate: '2026-07-01',
+        kvRateOverride: new Decimal('0.01'),
+      }),
+    ).toThrow(/KDV_RATE_REQUIRED/);
 
     // 3-date FX split: favorable current year -> 601, prior year -> 646, loss -> 656
     const fxGainCurrent = computeThreeDateFxSplit({

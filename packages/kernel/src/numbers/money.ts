@@ -405,10 +405,16 @@ export function computeEightStepHospitalityWaterfall(
     step6KvRate = toDecimal(input.kvRateOverride);
   }
 
-  // Step 7: Statutory KDV (VAT)
-  // Default accommodation KDV is 10%. If historical 2023 lock is active, historical rate was 8%.
-  let step7KdvRate = new Decimal('0.10');
-  if (input.kdvRate != null) {
+  // Step 7: Statutory KDV (VAT) — must be supplied explicitly from statutory_tax_rate_schedule
+  let step7KdvRate = new Decimal('0');
+  if (step5NetAccommodationBase.isPositive()) {
+    if (input.kdvRate == null) {
+      throw new Error(
+        'KDV_RATE_REQUIRED: computeEightStepHospitalityWaterfall needs explicit kdvRate from statutory_tax_rate_schedule',
+      );
+    }
+    step7KdvRate = toDecimal(input.kdvRate);
+  } else if (input.kdvRate != null) {
     step7KdvRate = toDecimal(input.kdvRate);
   }
 

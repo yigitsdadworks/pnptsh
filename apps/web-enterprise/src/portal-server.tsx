@@ -11424,8 +11424,8 @@ export function createPanopteshPortalServer(
                 checkId,
                 lineId,
                 deductedTry: deductedDec.toFixed(2),
-                voidQuantity: voidQtyDec.toNumber(),
-                remainingQuantity: newRemQty.toNumber(),
+                voidQuantity: Number(voidQtyDec.toFixed(3)),
+                remainingQuantity: Number(newRemQty.toFixed(3)),
                 isPartialVoid: isPartial,
                 newCheckTotalTry: Decimal.max(new Decimal(0), new Decimal(totRes.rows[0]?.net_total ?? '0.00')).toFixed(2),
                 ...(voidTicketId ? { voidAlertTicketId: voidTicketId } : {}),
@@ -12489,7 +12489,7 @@ export function createPanopteshPortalServer(
                  VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::numeric(10,3), $9::numeric(18,2), $10::numeric(18,2), $11::jsonb, $12, $13, $14)`,
                 [crypto.randomUUID(), tenantCtx.tenantUuid, pc.vknUuid, targetUuid, srcLine.plu_id, srcLine.seat_no, srcLine.course_no, remQty.toFixed(3), srcLine.unit_price_try, remPay.toFixed(2), JSON.stringify(srcLine.modifiers_jsonb ?? []), srcLine.allergy_notes, srcLine.fire_status, movedLineId],
               );
-              return { sourceCheckId, targetCheckId, originalLineId: lineId, movedLineId, quantity: remQty.toNumber(), transferredAmountTry: remPay.toFixed(2) };
+              return { sourceCheckId, targetCheckId, originalLineId: lineId, movedLineId, quantity: Number(remQty.toFixed(3)), transferredAmountTry: remPay.toFixed(2) };
             });
             await refreshLivePgSnapshot(embedTenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });

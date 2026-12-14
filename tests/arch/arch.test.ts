@@ -714,22 +714,19 @@ describe('Milestone 1 Part D: Static AST & Architecture Gate', () => {
       ).toEqual([]);
     });
 
-    it('enforces Zero Unsalted SHA-256 PAN Hashing Gate in connector-ota-santsg', () => {
+    it('enforces Decision D3 Zero Card Vault / Zero PAN Persistence Gate in connector-ota-santsg', () => {
       const otaIndexPath = path.join(ROOT_DIR, 'packages/connector-ota-santsg/src/index.ts');
       expect(fs.existsSync(otaIndexPath)).toBe(true);
 
       const content = fs.readFileSync(otaIndexPath, 'utf-8');
 
-      // 1. Must use aes-256-gcm and createCipheriv
-      expect(content).toContain('aes-256-gcm');
-      expect(content).toContain('createCipheriv');
-
-      // 2. Must use fill(0) DEK zeroization
-      expect(content).toContain('fill(0)');
-
-      // 3. Must NOT use createHash('sha256').update(input.rawPan
+      // Decision D3: zero payment-card data stored, tokenized, or encrypted on disk/in-memory
+      expect(content).not.toContain('aes-256-gcm');
+      expect(content).not.toContain('createCipheriv');
       expect(content).not.toContain("createHash('sha256').update(input.rawPan");
       expect(content).not.toContain('createHash("sha256").update(input.rawPan');
+      expect(content).not.toContain('encryptedPan');
+      expect(content).not.toContain('cardVault');
     });
 
     it('enforces 31 Masked AI Views Gate and zero SELECT * views', () => {

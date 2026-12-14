@@ -76,6 +76,7 @@ export const LOGO_SALES_INVOICE_FIELD_MAP = {
 export interface LogoSalesInvoiceLineInput {
   readonly logoServiceCode: string;
   readonly description: string;
+  readonly quantity?: string | number | undefined;
   readonly netTry: string | number;
   readonly kdvRatePct: string | number;
   readonly kdvTry: string | number;
@@ -134,6 +135,11 @@ function parseStrictNumericField(value: unknown, fieldName: string): Decimal {
   return dec;
 }
 
+function decimalToExactJsonNumber(dec: Decimal): number {
+  const normalized = dec.toDecimalPlaces(4, Decimal.ROUND_HALF_EVEN).toFixed();
+  return Number(normalized);
+}
+
 /**
  * Multi-line Logo REST sales invoice payload builder (D7 / W7-02.4).
  * Never invents default tax rates or amounts; every numeric field is validated strictly.
@@ -163,7 +169,15 @@ export function buildLogoSalesInvoicePayload(input: LogoSalesInvoiceInput): Reco
     if (!serviceCode) {
       throw new Error(`LOGO_INVOICE_LINE_INVALID: Line ${idx} missing logoServiceCode.`);
     }
+    const qtyDec =
+      line.quantity !== undefined
+        ? parseStrictNumericField(line.quantity, `lines[${idx}].quantity`)
+        : new Decimal('1');
+    if (qtyDec.lte(0)) {
+      throw new Error(`LOGO_INVOICE_LINE_INVALID: Line ${idx} quantity must be positive.`);
+    }
     const netDec = parseStrictNumericField(line.netTry, `lines[${idx}].netTry`);
+    const unitPriceDec = qtyDec.equals(1) ? netDec : netDec.dividedBy(qtyDec);
     const kdvRateDec = parseStrictNumericField(line.kdvRatePct, `lines[${idx}].kdvRatePct`);
     const kdvDec = parseStrictNumericField(line.kdvTry, `lines[${idx}].kdvTry`);
     const kvRateDec = parseStrictNumericField(line.kvRatePct, `lines[${idx}].kvRatePct`);
@@ -173,13 +187,13 @@ export function buildLogoSalesInvoicePayload(input: LogoSalesInvoiceInput): Reco
     const row: Record<string, unknown> = {
       [F.LINE_TYPE]: 4,
       [F.MASTER_CODE]: serviceCode,
-      [F.QUANTITY]: 1,
-      [F.PRICE]: netDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
+      [F.QUANTITY]: decimalToExactJsonNumber(qtyDec),
+      [F.PRICE]: unitPriceDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
       [F.TOTAL]: netDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
       [F.GROSS_TOTAL]: grossDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
-      [F.VAT_RATE]: kdvRateDec.toNumber(),
+      [F.VAT_RATE]: decimalToExactJsonNumber(kdvRateDec),
       [F.VAT_AMOUNT]: kdvDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
-      [F.ADD_TAX_RATE]: kvRateDec.toNumber(),
+      [F.ADD_TAX_RATE]: decimalToExactJsonNumber(kvRateDec),
       [F.ADD_TAX_AMOUNT]: kvDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
       [F.DESCRIPTION]: (line.description || serviceCode).trim(),
     };
@@ -234,10 +248,10 @@ export function buildLogoEAdisyonPayload(input: LogoEAdisyonInput): Record<strin
     const kdvDec = parseStrictNumericField(line.kdvAmountTry, `lines[${idx}].kdvAmountTry`);
     return {
       [F.ITEM_NAME]: line.itemName,
-      [F.QUANTITY]: qtyDec.toNumber(),
+      [F.QUANTITY]: decimalToExactJsonNumber(qtyDec),
       [F.PRICE]: unitDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
       [F.TOTAL]: netDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
-      [F.VAT_RATE]: kdvRateDec.toNumber(),
+      [F.VAT_RATE]: decimalToExactJsonNumber(kdvRateDec),
       [F.VAT_AMOUNT]: kdvDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
     };
   });
@@ -311,7 +325,7 @@ export interface PushForeignOtaKdv2ReverseChargeInput {
   readonly invoiceDate: Date;
   readonly otaPartner: 'BOOKING_COM' | 'EXPEDIA' | 'HOTELBEDS_FOREIGN';
   readonly commissionBaseMoney: Money;
-  readonly statutoryKdv2RateDecimal?: Decimal | undefined; // default 0.20 (20%)
+  readonly statutoryKdv2RateDecimal: Decimal;
   readonly auxilCode?: string | undefined;
 }
 
@@ -639,7 +653,12 @@ export function pushForeignOtaKdv2ReverseCharge(
 ): PushForeignOtaKdv2Result {
   const docNumber = normalizePanopteshDocNumber(input.commissionReference);
   const auxilCode = sanitizeLogoAuxilCode(input.auxilCode ?? 'OTA_KDV2');
-  const kdv2Rate = input.statutoryKdv2RateDecimal ?? new Decimal('0.20');
+  if (input.statutoryKdv2RateDecimal == null) {
+    throw new Error(
+      'LOGO_KDV2_RATE_REQUIRED: statutoryKdv2RateDecimal must be provided from statutory_tax_rate_schedule.',
+    );
+  }
+  const kdv2Rate = input.statutoryKdv2RateDecimal;
 
   const arpCodeMap: Record<PushForeignOtaKdv2ReverseChargeInput['otaPartner'], string> = {
     BOOKING_COM: '320.09.BKG_BV',

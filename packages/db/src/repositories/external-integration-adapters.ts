@@ -1114,20 +1114,32 @@ export class ExternalIntegrationHubRepository {
       gross_amount_try: string;
     }>(
       `SELECT e.entry_id::text, e.trx_code, e.description,
-              e.net_amount_try::text, e.amount_net_try::text,
-              e.kdv_rate_pct::text, e.kdv_amount_try::text,
-              e.konaklama_tax_rate_pct::text, e.konaklama_tax_amt_try::text,
-              e.gross_amount_try::text
+              (COALESCE(e.net_amount_try, e.amount_net_try, 0) - COALESCE(rev.rev_net, 0))::numeric(18,2)::text AS net_amount_try,
+              (COALESCE(e.amount_net_try, e.net_amount_try, 0) - COALESCE(rev.rev_net, 0))::numeric(18,2)::text AS amount_net_try,
+              e.kdv_rate_pct::text,
+              (COALESCE(e.kdv_amount_try, 0) - COALESCE(rev.rev_kdv, 0))::numeric(18,2)::text AS kdv_amount_try,
+              e.konaklama_tax_rate_pct::text,
+              (COALESCE(e.konaklama_tax_amt_try, 0) - COALESCE(rev.rev_kv, 0))::numeric(18,2)::text AS konaklama_tax_amt_try,
+              (COALESCE(e.gross_amount_try, 0) - COALESCE(rev.rev_gross, 0))::numeric(18,2)::text AS gross_amount_try
        FROM public.folio_ledger_entry e
+       LEFT JOIN (
+         SELECT r.reverses_entry_id,
+                COALESCE(SUM(COALESCE(r.net_amount_try, r.amount_net_try, 0)), 0) AS rev_net,
+                COALESCE(SUM(COALESCE(r.kdv_amount_try, 0)), 0) AS rev_kdv,
+                COALESCE(SUM(COALESCE(r.konaklama_tax_amt_try, 0)), 0) AS rev_kv,
+                COALESCE(SUM(COALESCE(r.gross_amount_try, 0)), 0) AS rev_gross
+         FROM public.folio_ledger_entry r
+         WHERE r.tenant_id = $1::uuid
+           AND TRIM(r.entry_direction) = 'C'
+           AND r.reverses_entry_id IS NOT NULL
+         GROUP BY r.reverses_entry_id
+       ) rev ON rev.reverses_entry_id = e.entry_id
        WHERE e.tenant_id = $1::uuid
          AND e.folio_window_id = ANY($2::uuid[])
-         AND e.entry_direction = 'D'
+         AND TRIM(e.entry_direction) = 'D'
          AND e.transaction_group = 'RECEIVABLE'
          AND e.reverses_entry_id IS NULL
-         AND NOT EXISTS (
-           SELECT 1 FROM public.folio_ledger_entry r
-           WHERE r.tenant_id = e.tenant_id AND r.reverses_entry_id = e.entry_id
-         )
+         AND (COALESCE(e.gross_amount_try, 0) - COALESCE(rev.rev_gross, 0)) > 0
        ORDER BY e.occurred_at ASC`,
       [tenantUuid, windowIds],
     );

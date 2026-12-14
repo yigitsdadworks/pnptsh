@@ -189,12 +189,15 @@ import {
   buildUetdsShuttleManifest,
   buildAndSignLaw5651HotspotLog,
   verifyRfc3161TimestampTokenDer,
-  buildGibEAdisyonUblXml,
   buildGibEIrsaliyeDespatchAdviceXml,
 } from '@panoptesh/connector-tr-statutory';
 import {
   HttpLogoRestApiClient,
+  buildLogoEAdisyonPayload,
+  buildLogoSalesInvoicePayload,
   pushGlMahsupVoucher,
+  type LogoEAdisyonInput,
+  type LogoSalesInvoiceInput,
 } from '@panoptesh/connector-logo-rest';
 import {
   HttpSanTsgTourVisioAndOtaClient,
@@ -7699,10 +7702,103 @@ export class EdgeHttpRpcGateway {
                 });
                 return { ok: true };
               } else if (
+                env.topic === 'LOGO_SALES_INVOICE' ||
+                rawChannel === 'LOGO_SALES_INVOICE' ||
+                rawType === 'LOGO_SALES_INVOICE' ||
+                rawType === 'SALES_INVOICE'
+              ) {
+                const rawLogoInput =
+                  item['logoSalesInvoice'] && typeof item['logoSalesInvoice'] === 'object'
+                    ? (item['logoSalesInvoice'] as LogoSalesInvoiceInput)
+                    : (item as unknown as LogoSalesInvoiceInput);
+                const salesPayload = buildLogoSalesInvoicePayload(rawLogoInput);
+                const docTrackNr = String(salesPayload['DOC_TRACK_NR'] ?? salesPayload['DOC_NUMBER'] ?? itemId);
+                const existing = await logoClient.getSalesInvoiceByDocNumber(docTrackNr);
+                const logoRes =
+                  existing && existing.logicalRef > 0
+                    ? existing
+                    : await logoClient.postVoucher('/api/v1/salesInvoices', salesPayload);
+
+                results.push({
+                  id: itemId,
+                  channel: 'LOGO_SALES_INVOICE',
+                  connector: 'HttpLogoRestApiClient',
+                  status: 'PUBLISHED',
+                  deliveryStatus: 'PUBLISHED',
+                  logoStatus: logoRes.status,
+                  docNumber: logoRes.docNumber,
+                  logicalRef: logoRes.logicalRef,
+                  wireTransmittedAtIso: nowIso,
+                  signatureType: 'OAUTH2_REST_TLS',
+                });
+                return { ok: true };
+              } else if (
+                env.topic === 'LOGO_EADISYON' ||
+                rawChannel === 'LOGO_EADISYON' ||
+                rawType === 'LOGO_EADISYON'
+              ) {
+                const eAdisyonPath = process.env['PANOPTESH_LOGO_EADISYON_PATH']?.trim() || '';
+                if (!eAdisyonPath) {
+                  throw new Error(
+                    'LOGO_EADISYON_PATH_NOT_CONFIGURED: Set PANOPTESH_LOGO_EADISYON_PATH to dispatch LOGO_EADISYON via Logo ERP.',
+                  );
+                }
+                const rawAdisyonInput =
+                  item['logoEAdisyon'] && typeof item['logoEAdisyon'] === 'object'
+                    ? (item['logoEAdisyon'] as LogoEAdisyonInput)
+                    : (item as unknown as LogoEAdisyonInput);
+                const adisyonPayload = buildLogoEAdisyonPayload(rawAdisyonInput);
+                const logoRes = await logoClient.postVoucher(eAdisyonPath, adisyonPayload);
+
+                results.push({
+                  id: itemId,
+                  channel: 'LOGO_EADISYON',
+                  connector: 'HttpLogoRestApiClient',
+                  status: 'PUBLISHED',
+                  deliveryStatus: 'PUBLISHED',
+                  logoStatus: logoRes.status,
+                  docNumber: logoRes.docNumber,
+                  logicalRef: logoRes.logicalRef,
+                  wireTransmittedAtIso: nowIso,
+                  signatureType: 'OAUTH2_REST_TLS',
+                });
+                return { ok: true };
+              } else if (
+                env.topic === 'LOGO_GIDER_PUSULASI' ||
+                rawChannel === 'LOGO_GIDER_PUSULASI' ||
+                rawType === 'LOGO_GIDER_PUSULASI' ||
+                rawType === 'GIDER_PUSULASI'
+              ) {
+                const gpPath = process.env['PANOPTESH_LOGO_GIDER_PUSULASI_PATH']?.trim() || '';
+                if (!gpPath) {
+                  throw new Error(
+                    'LOGO_GIDER_PUSULASI_PATH_NOT_CONFIGURED: Set PANOPTESH_LOGO_GIDER_PUSULASI_PATH to dispatch LOGO_GIDER_PUSULASI via Logo ERP.',
+                  );
+                }
+                const gpPayload =
+                  item['logoPayload'] && typeof item['logoPayload'] === 'object'
+                    ? (item['logoPayload'] as Record<string, unknown>)
+                    : (item as Record<string, unknown>);
+                const logoRes = await logoClient.postVoucher(gpPath, gpPayload);
+
+                results.push({
+                  id: itemId,
+                  channel: 'LOGO_GIDER_PUSULASI',
+                  connector: 'HttpLogoRestApiClient',
+                  status: 'PUBLISHED',
+                  deliveryStatus: 'PUBLISHED',
+                  logoStatus: logoRes.status,
+                  docNumber: logoRes.docNumber,
+                  logicalRef: logoRes.logicalRef,
+                  wireTransmittedAtIso: nowIso,
+                  signatureType: 'OAUTH2_REST_TLS',
+                });
+                return { ok: true };
+              } else if (
+                env.topic === 'LOGO_ERP_GL_MAHSUP' ||
                 env.topic === 'LOGO_ERP' ||
-                rawChannel.includes('LOGO') ||
-                rawType.includes('GL_VOUCHER') ||
-                rawType.includes('LOGO')
+                rawType === 'GL_VOUCHER' ||
+                rawType === 'LOGO_ERP_GL_MAHSUP'
               ) {
                 const dynamicAmountStr =
                   typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
@@ -9459,141 +9555,15 @@ export class EdgeHttpRpcGateway {
         .toUpperCase();
 
       if (rawType === 'E_ADISYON' || rawType === 'E-ADISYON' || rawType === 'EADISYON') {
-        const nowIso = new Date().toISOString();
-        const tenantUuid = toDeterministicUuid('tenant', effectiveTenantId);
-        // Hydrate persisted e-Adisyon XML from PostgreSQL integration_transactional_outbox / pos_check_header when available
-        let storedXml: string | null = null;
-        let storedEttn: string | null = null;
-        let storedAdisyonNo: string | null = null;
-        try {
-          const obRes = await this.poolDriver.withTenantTransaction(tenantUuid, async (client) => {
-            return client.query<{ payload_jsonb: Record<string, unknown> }>(
-              `SELECT payload_jsonb
-                 FROM public.integration_transactional_outbox
-                WHERE tenant_id = $1::uuid
-                  AND target_system = 'GIB_EADISYON'
-                  AND ($2::text IS NULL OR payload_jsonb->>'checkId' = $2 OR payload_jsonb->>'ettnUuid' = $2)
-                ORDER BY created_at DESC
-                LIMIT 1`,
-              [tenantUuid, requestedEntityId ?? null],
-            );
-          });
-          const p = obRes.rows[0]?.payload_jsonb;
-          if (p && typeof p['ublTrXml'] === 'string') {
-            storedXml = p['ublTrXml'];
-            storedEttn = typeof p['ettnUuid'] === 'string' ? p['ettnUuid'] : null;
-            storedAdisyonNo = typeof p['adisyonNumber'] === 'string' ? p['adisyonNumber'] : null;
-          }
-        } catch {
-          storedXml = null;
-        }
-        if (storedXml) {
-          const sha = createHash('sha256').update(storedXml, 'utf8').digest('hex');
-          return {
-            status: 200,
-            headers: {
-              'content-type': 'application/xml; charset=utf-8',
-              'content-disposition': `attachment; filename="${storedAdisyonNo ?? 'E_ADISYON'}.xml"`,
-              ...(storedEttn ? { 'x-gib-ettn-uuid': storedEttn } : {}),
-              'x-gib-sha256': sha,
-            },
-            body: storedXml,
-          };
-        }
-        // Fallback 2: hydrate directly from live PostgreSQL pos_check_header + pos_check_line + legal_entity_vkn
-        try {
-          const checkHydrated = await this.poolDriver.withTenantTransaction(tenantUuid, async (client) => {
-            const hdrRes = await client.query<{
-              pos_check_id: string;
-              e_adisyon_ettn_uuid: string | null;
-              opened_at: string;
-              table_number: string;
-              vkn_tax_number: string;
-              legal_title: string;
-            }>(
-              `SELECT h.pos_check_id::text,
-                      h.e_adisyon_ettn_uuid::text,
-                      h.opened_at::text,
-                      COALESCE(t.table_number, h.table_id::text, 'POS') AS table_number,
-                      v.vkn_tax_number,
-                      v.legal_title
-                 FROM public.pos_check_header h
-                 JOIN public.legal_entity_vkn v ON v.vkn_id = h.seller_vkn_id AND v.tenant_id = h.tenant_id
-                 LEFT JOIN public.pos_dining_table t ON t.table_id = h.table_id AND t.tenant_id = h.tenant_id
-                WHERE h.tenant_id = $1::uuid
-                  AND ($2::text IS NULL OR h.pos_check_id::text = $2 OR h.e_adisyon_ettn_uuid::text = $2)
-                ORDER BY h.opened_at DESC
-                LIMIT 1`,
-              [tenantUuid, requestedEntityId ?? null],
-            );
-            const hdr = hdrRes.rows[0];
-            if (!hdr) return null;
-            const lineRes = await client.query<{
-              item_name: string;
-              quantity: string;
-              unit_price_try: string;
-              tax_type_code: string;
-            }>(
-              `SELECT COALESCE(p.item_name_tr, l.plu_id::text) AS item_name,
-                      COALESCE(l.quantity, 1)::numeric(12,3)::text AS quantity,
-                      COALESCE(l.unit_price_try, 0)::numeric(18,2)::text AS unit_price_try,
-                      COALESCE(p.tax_type_code, 'KDV_10') AS tax_type_code
-                 FROM public.pos_check_line l
-                 LEFT JOIN public.pos_menu_plu_item p ON p.plu_id = l.plu_id AND p.tenant_id = l.tenant_id
-                WHERE l.pos_check_id = $1::uuid AND l.tenant_id = $2::uuid
-                ORDER BY l.created_at ASC`,
-              [hdr.pos_check_id, tenantUuid],
-            );
-            return { hdr, lines: lineRes.rows };
-          });
-          if (checkHydrated) {
-            const openedDate = new Date(checkHydrated.hdr.opened_at);
-            const issueIso = Number.isNaN(openedDate.getTime()) ? nowIso : openedDate.toISOString();
-            const mapTaxTypeToKdvPct = (code: string): number => {
-              const upper = code.trim().toUpperCase();
-              if (upper.includes('EXEMPT') || upper.includes('325') || upper === 'KDV_0') return 0;
-              if (upper === 'KDV_1' || upper.includes('01')) return 1;
-              if (upper === 'KDV_20' || upper.includes('ALCOHOL') || upper.includes('20')) return 20;
-              return 10;
-            };
-            const adisyonXml = buildGibEAdisyonUblXml({
-              adisyonNumber: `ADS${issueIso.slice(0, 10).replace(/-/g, '')}${checkHydrated.hdr.pos_check_id.replace(/[^A-Za-z0-9]/g, '').slice(0, 6).toUpperCase()}`,
-              ...(checkHydrated.hdr.e_adisyon_ettn_uuid ? { ettnUuid: checkHydrated.hdr.e_adisyon_ettn_uuid } : {}),
-              issueDateIso: issueIso.slice(0, 10),
-              issueTimeIso: issueIso.slice(11, 19),
-              supplierVkn: checkHydrated.hdr.vkn_tax_number,
-              supplierTitle: checkHydrated.hdr.legal_title,
-              tableCode: checkHydrated.hdr.table_number,
-              checkId: checkHydrated.hdr.pos_check_id,
-              lines: checkHydrated.lines.map((l, idx) => ({
-                lineId: String(idx + 1),
-                itemName: l.item_name,
-                quantity: Number(l.quantity) || 1,
-                unitPriceTry: l.unit_price_try,
-                kdvRatePct: mapTaxTypeToKdvPct(l.tax_type_code),
-              })),
-            });
-            return {
-              status: 200,
-              headers: {
-                'content-type': 'application/xml; charset=utf-8',
-                'content-disposition': `attachment; filename="${adisyonXml.adisyonNumber}.xml"`,
-                'x-gib-ettn-uuid': adisyonXml.ettnUuid,
-                'x-gib-sha256': adisyonXml.sha256Digest,
-              },
-              body: adisyonXml.xml,
-            };
-          }
-        } catch {
-          // Fall through to fail-closed 404
-        }
         return {
-          status: 404,
+          status: 410,
           headers: { 'content-type': 'application/json; charset=utf-8' },
-          body: JSON.stringify({
-            error: 'E_ADISYON_NOT_FOUND',
-            message: 'No persisted GİB e-Adisyon or PostgreSQL POS check found for tenant.',
-          }),
+          body: {
+            ok: false,
+            error: 'GIB_DIRECT_ISSUANCE_RETIRED',
+            message:
+              'Direct GİB e-Adisyon XML issuance/download is retired per Decision D7. Legal e-Adisyon documents are issued exclusively via Logo ERP (LOGO_EADISYON).',
+          },
         };
       }
 
@@ -9778,110 +9748,16 @@ export class EdgeHttpRpcGateway {
         }
 
         case 'ubl-tr-invoice': {
-          if (requestedFormat === 'pdf' && rawInput.ettnUuid === undefined) {
-            const pdfDoc = this.generateLiveStatutoryPdfFromTenantState({
-              documentType: 'UBL_EFATURA',
-              tenantId: effectiveTenantId,
-              windowNumber,
-              requestedVkn: targetVkn,
-              requestedEntityId,
-              requestedGuestName,
-            });
-            return this.buildBinaryPdfGatewayResponse(pdfDoc, req);
-          }
-
-          const currency = String(rawInput.currency ?? 'TRY');
-          const lines = Array.isArray(rawInput.lines)
-            ? rawInput.lines.map((l: any, idx: number) => ({
-                ...l,
-                lineId: l.lineId ?? String(idx + 1),
-                name: String(l.name ?? 'Item'),
-                lineQuantity: l.lineQuantity ?? l.quantity ?? 1,
-                unitPriceAmount: parseMoneyInput(l.unitPriceAmount ?? l.unitPrice, currency),
-                kdvRatePercent: l.kdvRatePercent ?? l.vatRatePercent ?? 10,
-                ...(l.kvRatePercent !== undefined || l.konaklamaRatePercent !== undefined
-                  ? { kvRatePercent: l.kvRatePercent ?? l.konaklamaRatePercent }
-                  : {}),
-                isKonaklamaVergisiSubject:
-                  l.isKonaklamaVergisiSubject ?? Boolean(l.kvRatePercent ?? l.konaklamaRatePercent),
-              }))
-            : [];
-
-          const priorOkcReceiptRefs = Array.isArray(rawInput.priorOkcReceiptRefs)
-            ? rawInput.priorOkcReceiptRefs.map((r: any) => ({
-                ...r,
-                receiptNumber: String(r.receiptNumber ?? r.receiptNo ?? '1001'),
-                zNumber: String(r.zNumber ?? r.zReportNo ?? '1'),
-                fiscalDate: r.fiscalDate ?? r.receiptDate ?? new Date().toISOString().slice(0, 10),
-                amount: parseMoneyInput(r.amount ?? r.totalAmount, currency),
-              }))
-            : undefined;
-
-          const rawSupplier = (rawInput.supplier as Record<string, unknown>) ?? {};
-          const supplierAddress = typeof rawSupplier.address === 'string'
-            ? { cityName: rawSupplier.address, countryCode: 'TR' }
-            : ((rawSupplier.address as Record<string, unknown>) ?? { cityName: '', countryCode: 'TR' });
-
-          const supplier: UblSupplierParty = {
-            vkn: String(rawSupplier.vkn ?? 'TENANT_DEFAULT_VKN'),
-            title: String(rawSupplier.title ?? 'Panoptesh Thermal Resort A.Ş.'),
-            taxOffice: String(rawSupplier.taxOffice ?? 'Property Tax Office'),
-            address: {
-              cityName: String(supplierAddress.cityName ?? ''),
-              countryCode: String(supplierAddress.countryCode ?? 'TR'),
-              ...(supplierAddress.countryName ? { countryName: String(supplierAddress.countryName) } : {}),
+          return {
+            status: 410,
+            headers: { 'content-type': 'application/json; charset=utf-8' },
+            body: {
+              ok: false,
+              error: 'GIB_DIRECT_ISSUANCE_RETIRED',
+              message:
+                'Direct GİB UBL-TR invoice generation is retired per Decision D7. Legal invoices are issued exclusively via Logo ERP (LOGO_SALES_INVOICE).',
             },
           };
-
-          const rawCustomer = (rawInput.customer as Record<string, unknown>) ?? {};
-          const customerAddress = typeof rawCustomer.address === 'string'
-            ? { cityName: rawCustomer.address, countryCode: 'TR' }
-            : ((rawCustomer.address as Record<string, unknown>) ?? { cityName: 'Istanbul', countryCode: 'TR' });
-
-          const customer: UblCustomerParty = {
-            identifierType: (rawCustomer.identifierType as any) ?? 'VKN',
-            identifier: String(rawCustomer.identifier ?? rawCustomer.identifierValue ?? ''),
-            titleOrName: String(rawCustomer.titleOrName ?? rawCustomer.title ?? 'Customer'),
-            address: {
-              cityName: String(customerAddress.cityName ?? 'Istanbul'),
-              countryCode: String(customerAddress.countryCode ?? 'TR'),
-              ...(customerAddress.countryName ? { countryName: String(customerAddress.countryName) } : {}),
-            },
-          };
-
-          const docInput: UblTr12InvoiceInput = {
-            ...rawInput as any,
-            currency,
-            supplier,
-            customer,
-            lines,
-            ...(priorOkcReceiptRefs ? { priorOkcReceiptRefs } : {}),
-          };
-          const ublResult = generateUblTr12InvoiceAndVisualPreview(docInput);
-          if (requestedFormat === 'pdf') {
-            const pdfLines: EnterpriseStatutoryPdfLineItem[] = ublResult.calculatedLines.map(
-              (cl) => ({
-                code: `UBL-LINE-${cl.lineId}`,
-                description: cl.name,
-                netTry: cl.lineExtensionAmount.amount.toFixed(2),
-                taxTry: cl.kdvAmount.add(cl.konaklamaVergisiAmount).amount.toFixed(2),
-                totalTry: cl.lineTotalAmount.amount.toFixed(2),
-              }),
-            );
-            const pdfDoc = generateEnterpriseStatutoryPdfDocument({
-              documentType: 'UBL_EFATURA',
-              tenantId: effectiveTenantId,
-              entityId: ublResult.invoiceNumber,
-              windowNumber,
-              sellerVkn: supplier.vkn,
-              guestName: customer.titleOrName,
-              lines: pdfLines,
-              totalGrossTry: ublResult.payableAmountMoney.amount.toFixed(2),
-            });
-            return this.buildBinaryPdfGatewayResponse(pdfDoc, req);
-          }
-          document = ublResult;
-          break;
         }
 
         case 'exec08-excel-workbook': {
@@ -9977,41 +9853,16 @@ export class EdgeHttpRpcGateway {
         }
 
         case 'e-adisyon': {
-          const nowIso = new Date().toISOString();
-          const rawLines = Array.isArray(rawInput.lines)
-            ? (rawInput.lines as Array<Record<string, unknown>>).map((l, idx) => ({
-                lineId: String(l['lineId'] ?? idx + 1),
-                itemName: String(l['itemName'] ?? 'Outlet Item'),
-                quantity: Number(l['quantity'] ?? 1),
-                unitPriceTry: String(l['unitPriceTry'] ?? '0.00'),
-                kdvRatePct: Number(l['kdvRatePct'] ?? 10),
-              }))
-            : [];
-          const adisyonSupplierVkn = typeof rawInput.supplierVkn === 'string' ? rawInput.supplierVkn.trim() : '';
-          const adisyonTableCode = typeof rawInput.tableCode === 'string' ? rawInput.tableCode.trim() : '';
-          const adisyonCheckId = typeof rawInput.checkId === 'string' ? rawInput.checkId.trim() : '';
-          if (!adisyonSupplierVkn || !adisyonTableCode || !adisyonCheckId) {
-            return {
-              status: 400,
-              headers: { 'content-type': 'application/json' },
-              body: {
-                ok: false,
-                error: 'MISSING_STATUTORY_FIELDS',
-                message: 'e-Adisyon generation requires supplierVkn, tableCode, and checkId.',
-              },
-            };
-          }
-          document = buildGibEAdisyonUblXml({
-            adisyonNumber: String(rawInput.adisyonNumber ?? `ADS-${Date.now()}`),
-            issueDateIso: String(rawInput.issueDateIso ?? nowIso.slice(0, 10)),
-            issueTimeIso: String(rawInput.issueTimeIso ?? nowIso.slice(11, 19)),
-            supplierVkn: adisyonSupplierVkn,
-            supplierTitle: String(rawInput.supplierTitle ?? 'Panoptesh Resort F&B Outlet'),
-            tableCode: adisyonTableCode,
-            checkId: adisyonCheckId,
-            lines: rawLines,
-          });
-          break;
+          return {
+            status: 410,
+            headers: { 'content-type': 'application/json; charset=utf-8' },
+            body: {
+              ok: false,
+              error: 'GIB_DIRECT_ISSUANCE_RETIRED',
+              message:
+                'Direct GİB e-Adisyon XML issuance is retired per Decision D7. Legal e-Adisyon documents are issued exclusively via Logo ERP (LOGO_EADISYON).',
+            },
+          };
         }
 
         case 'e-irsaliye': {

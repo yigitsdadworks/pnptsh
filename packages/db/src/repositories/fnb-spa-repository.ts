@@ -13,6 +13,11 @@ import {
   PostgresSubjectEncryptionKeyRepository,
   encryptSubjectPiiFieldWithDek,
 } from '../kvkk-crypto-shredder-and-outbox-worker.js';
+import {
+  normalizeStatutoryKdvPct,
+  resolveOutputKdvGlAccount,
+  resolveStatutoryTaxRatesTx,
+} from './statutory-tax-rates.js';
 
 export interface PosCheckHeaderRow {
   readonly pos_check_id: string;
@@ -642,6 +647,7 @@ export class CanonicalFnbSpaRepository {
         service_classification: string;
         fatigue_points_score: string;
         sale_price_try: string;
+        tax_type_code: string | null;
       }
       let serviceRow: SpaServiceMenuQueryRow | null = null;
 
@@ -650,7 +656,7 @@ export class CanonicalFnbSpaRepository {
           `SELECT service_id::text, service_code, service_name_tr, duration_minutes,
                   turnaround_buffer_mins, required_modality_tag, requires_thermal_refill,
                   requires_medical_clearance, service_classification,
-                  fatigue_points_score::text, sale_price_try::text
+                  fatigue_points_score::text, sale_price_try::text, tax_type_code
              FROM public.spa_service_menu_item
             WHERE tenant_id = $1::uuid AND service_id = $2::uuid
             LIMIT 1`,
@@ -1064,9 +1070,22 @@ export class CanonicalFnbSpaRepository {
           dossierRow = dRes.rows[0] ?? null;
         }
 
+        // Resolve tenant business_date first (never CURRENT_DATE — P1-18)
+        const bdRes = await client.query<{ business_date: string }>(
+          `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS business_date
+             FROM public.resort_tenant_campus
+            WHERE tenant_id = $1::uuid
+            LIMIT 1`,
+          [tenantId],
+        );
+        const businessDate = bdRes.rows[0]?.business_date;
+        if (!businessDate) {
+          throw new Error(`TENANT_BUSINESS_DATE_NOT_CONFIGURED: tenant ${tenantId} has no current_business_date`);
+        }
+
         // Evaluate KDVK Art. 13/l (Code 325)
         let isCode325Exempt = false;
-        let kdvRatePct = 20;
+        let kdvRatePct: 0 | 1 | 10 | 20 = 20;
         let kdvExemptionCode: string | null = null;
         let missing13lRequirements: string[] = [];
 
@@ -1116,25 +1135,21 @@ export class CanonicalFnbSpaRepository {
               hasIncomeAuditorSignOff: ctx13l.hasIncomeAuditorSignOff ?? Boolean(dossierRow?.auditor_approved_by),
             });
             isCode325Exempt = evalRes.isExempt;
-            kdvRatePct = evalRes.kdvRatePct;
+            kdvRatePct = normalizeStatutoryKdvPct(evalRes.kdvRatePct);
             kdvExemptionCode = evalRes.kdvExemptionCode;
             missing13lRequirements = evalRes.missingRequirements;
           }
         } else {
-          // Standard non-13/l spa treatment: resolve statutory KDV rate (default 20% or 10% from schedule)
-          const taxRes = await client.query<{ rate_percent: string }>(
-            `SELECT rate_percent::text
-               FROM public.statutory_tax_rate_schedule
-              WHERE tenant_id = $1::uuid
-                AND tax_type_code IN ('SPA_WELLNESS', 'THERMAL_SPA', 'KDV_GENERAL_20', 'KDV_20', 'GENERAL_SERVICES')
-                AND effective_from <= CURRENT_DATE
-                AND (effective_to IS NULL OR effective_to >= CURRENT_DATE)
-              ORDER BY effective_from DESC
-              LIMIT 1`,
-            [tenantId],
+          // Standard non-13/l spa treatment: resolve statutory KDV rate on hotel business_date (fail-closed, zero CURRENT_DATE / ?? 20 fallback)
+          const spaTaxHint = serviceRow?.tax_type_code?.trim() || 'SPA';
+          const { kdvPct } = await resolveStatutoryTaxRatesTx(
+            client,
+            tenantId,
+            businessDate,
+            false,
+            spaTaxHint,
           );
-          const schedRate = Number(taxRes.rows[0]?.rate_percent ?? 20);
-          kdvRatePct = [0, 1, 10, 20].includes(schedRate) ? schedRate : 20;
+          kdvRatePct = kdvPct;
         }
 
         // Exact integer-kurus tax breakdown using @panoptesh/kernel Decimal & Money
@@ -1143,16 +1158,6 @@ export class CanonicalFnbSpaRepository {
           ? chargeGrossMoney
           : Money.from(chargeGrossMoney.amount.dividedBy(divisor), 'TRY');
         const kdvMoney = chargeGrossMoney.subtract(netMoney);
-
-        // Tenant business date
-        const bdRes = await client.query<{ business_date: string }>(
-          `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS business_date
-             FROM public.resort_tenant_campus
-            WHERE tenant_id = $1::uuid
-            LIMIT 1`,
-          [tenantId],
-        );
-        const businessDate = bdRes.rows[0]?.business_date ?? appointmentDate;
 
         const entryId = crypto.randomUUID();
         const offsetId = crypto.randomUUID();
@@ -1166,8 +1171,9 @@ export class CanonicalFnbSpaRepository {
         const grossStr = chargeGrossMoney.amount.toFixed(2);
         const netStr = netMoney.amount.toFixed(2);
         const kdvStr = kdvMoney.amount.toFixed(2);
+        const kdvGlAccountCode = resolveOutputKdvGlAccount(kdvRatePct);
 
-        // Balanced Double-Entry Journal Batch on canonical 120.01.001 / 600.03.001:
+        // Balanced Double-Entry Journal Batch on canonical 120.01.001 / 600.03.001 + 391.01.xxx Output KDV:
         await client.query(
           `INSERT INTO public.folio_ledger_entry (
              entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
@@ -1181,7 +1187,7 @@ export class CanonicalFnbSpaRepository {
              $6::date, 'D', $7, 'SPA_WELLNESS', '120.01.001',
              $8, $9, $10, 0.00, 0.00,
              $11, 'TRY', $11, $11, 0.00,
-             $8, true, 'SPA_WELLNESS', $12::uuid, $13, $14,
+             $8, false, 'RECEIVABLE', $12::uuid, $13, $14,
              $15
            )`,
           [
@@ -1193,30 +1199,79 @@ export class CanonicalFnbSpaRepository {
           ],
         );
 
-        await client.query(
-          `INSERT INTO public.folio_ledger_entry (
-             entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
-             business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
-             net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
-             gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-             amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no,
-             kdv_exemption_code
-           ) VALUES (
-             $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-             $6::date, 'C', $7, 'SPA_WELLNESS', '600.03.001',
-             $8, $9, $10, 0.00, 0.00,
-             $11, 'TRY', $11, 0.00, $11,
-             $8, false, 'SPA_WELLNESS', $12::uuid, $13, $14,
-             $15
-           )`,
-          [
-            offsetId, tenantId, folioWindowId, sellerVknId, reservation.assigned_unit_id,
-            businessDate, `${trxCode}_REV`.slice(0, 24),
-            netStr, kdvRatePct, kdvStr,
-            grossStr, batchId, descText, refText,
-            kdvExemptionCode,
-          ],
-        );
+        if (kdvMoney.toKurus() > 0n) {
+          await client.query(
+            `INSERT INTO public.folio_ledger_entry (
+               entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+               business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+               net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+               gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+               amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no,
+               kdv_exemption_code
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+               $6::date, 'C', $7, 'SPA_WELLNESS', '600.03.001',
+               $8, $9, 0.00, 0.00, 0.00,
+               $8, 'TRY', $8, 0.00, $8,
+               $8, true, 'SPA_WELLNESS', $10::uuid, $11, $12,
+               $13
+             )`,
+            [
+              offsetId, tenantId, folioWindowId, sellerVknId, reservation.assigned_unit_id,
+              businessDate, `${trxCode}_REV`.slice(0, 24),
+              netStr, kdvRatePct, batchId, descText, refText,
+              kdvExemptionCode,
+            ],
+          );
+          await client.query(
+            `INSERT INTO public.folio_ledger_entry (
+               entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+               business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+               net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+               gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+               amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no,
+               kdv_exemption_code
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+               $6::date, 'C', $7, 'SCH-TAX-KDV', $8,
+               0.00, $9, $10, 0.00, 0.00,
+               $10, 'TRY', $10, 0.00, $10,
+               0.00, false, 'TAX_LIABILITY', $11::uuid, $12, $13,
+               $14
+             )`,
+            [
+              crypto.randomUUID(), tenantId, folioWindowId, sellerVknId, reservation.assigned_unit_id,
+              businessDate, `${trxCode}_KDV`.slice(0, 24),
+              kdvGlAccountCode, kdvRatePct, kdvStr, batchId, descText, refText,
+              kdvExemptionCode,
+            ],
+          );
+        } else {
+          await client.query(
+            `INSERT INTO public.folio_ledger_entry (
+               entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+               business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+               net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+               gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+               amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no,
+               kdv_exemption_code
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+               $6::date, 'C', $7, 'SPA_WELLNESS', '600.03.001',
+               $8, $9, 0.00, 0.00, 0.00,
+               $10, 'TRY', $10, 0.00, $10,
+               $8, true, 'SPA_WELLNESS', $11::uuid, $12, $13,
+               $14
+             )`,
+            [
+              offsetId, tenantId, folioWindowId, sellerVknId, reservation.assigned_unit_id,
+              businessDate, `${trxCode}_REV`.slice(0, 24),
+              netStr, kdvRatePct,
+              grossStr, batchId, descText, refText,
+              kdvExemptionCode,
+            ],
+          );
+        }
 
         // Link folio entry & Code 325 metadata back to spa_appointment_booking
         const linkedRes = await client.query<SpaAppointmentBookingRow>(
