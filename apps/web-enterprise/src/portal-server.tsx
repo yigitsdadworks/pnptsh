@@ -4352,7 +4352,7 @@ export function createPanopteshPortalServer(
               {
                 windowNumber: 2,
                 purpose: 'W2_PERSONAL_EXTRAS',
-                sellerVkn: 'TENANT_DEFAULT_VKN',
+                sellerVkn: '',
                 balanceTry: amountFormatted,
                 lineItems: [
                   {
@@ -8526,11 +8526,9 @@ export function createPanopteshPortalServer(
 
         const seqId = wsSeqCounter++;
         const eventType =
-          persistSubpath === 'flush-to-postgres'
-            ? 'POSTGRES_STATE_FLUSHED'
-            : persistSubpath === 'restore-from-postgres'
-              ? 'POSTGRES_STATE_RESTORED'
-              : 'POSTGRES_PERSISTENCE_STATUS_CHECKED';
+          persistSubpath === 'restore-from-postgres'
+            ? 'POSTGRES_STATE_RESTORED'
+            : 'POSTGRES_PERSISTENCE_STATUS_CHECKED';
         const persistTenantUuid = sessionTenantUuid;
         if (persistTenantUuid) {
           publishPortalTenantSse(persistTenantUuid, 'god-view-telemetry', eventType, {

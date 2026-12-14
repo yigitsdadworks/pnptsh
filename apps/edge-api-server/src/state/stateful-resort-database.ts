@@ -73,7 +73,7 @@ export interface StatefulReservationRecord {
   assignedUnitId?: string | undefined;
   status: ReservationStatus;
   ratePlanCode: string;
-  agreedNightlyRateTryString: string;
+  agreedNightlyRateTryString?: string | undefined;
   childAges: readonly number[];
   vipTier: string;
   createdAt?: string | undefined;
@@ -90,7 +90,7 @@ export type KeycardState = 'ACTIVE' | 'HELD_UNTIL_ROOM_READY' | 'REVOKED';
 export interface StatefulStayRecord {
   readonly stayId: string;
   readonly reservationId: string;
-  unitId: string;
+  unitId?: string | undefined;
   guestName: string;
   checkInAt: string;
   kbsStatus: KbsStatutoryStatus;
@@ -338,8 +338,8 @@ export interface StatefulCmmsWorkOrder {
 export interface StatefulDevremulkContract {
   readonly contractId: string;
   readonly buyerName: string;
-  readonly unitId: string;
-  readonly weekNo: number;
+  readonly unitId?: string | undefined;
+  readonly weekNo?: number | undefined;
   tapuStatus: 'PRE_CONTRACT' | 'WEBTAPU_REGISTERED' | 'CAYMA_EXERCISED';
   contractStatus: 'ACTIVE' | 'COOLING_OFF_CANCELLED';
 }

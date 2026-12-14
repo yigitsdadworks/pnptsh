@@ -4993,22 +4993,53 @@ export function createGuestOwnerSuperAppServer(
           : requireSuperAppTenantUuid(tenantId);
         const nowIso = new Date().toISOString();
 
-        // First look up real reservation + profile + assigned physical_unit + live tenant business_date + monotonic DB key seq
+        // First look up real reservation + profile + assigned physical_unit + building block + open folio window + live tenant business_date + monotonic DB key seq
         const preLookupResult = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
           const resolved = await resolveReservationForSuperAppTx(client, tenantUuid, reservationRef);
           const liveBusinessDate = await resolveBusinessDateTx(client, tenantUuid);
           const seqRes = await client.query<{ seq_no: number }>(
             `SELECT nextval('public.credential_media_pass_kale_seq')::int AS seq_no`,
           );
+          let resolvedBuildingBlock: string | null = null;
+          let resolvedFolioWindowId: string | null = null;
+          if (resolved?.assignedUnitId) {
+            const blkRes = await client.query<{ block_code: string | null }>(
+              `SELECT COALESCE(b.block_code, u.block_id::text) AS block_code
+                 FROM public.physical_unit u
+                 LEFT JOIN public.campus_building_block b
+                   ON b.tenant_id = u.tenant_id AND b.block_id = u.block_id
+                WHERE u.tenant_id = $1::uuid AND u.unit_id = $2::uuid
+                LIMIT 1`,
+              [tenantUuid, resolved.assignedUnitId],
+            );
+            resolvedBuildingBlock = blkRes.rows[0]?.block_code?.trim() || null;
+          }
+          if (resolved?.reservationId) {
+            const fwRes = await client.query<{ folio_window_id: string | null }>(
+              `SELECT folio_window_id::text AS folio_window_id
+                 FROM public.folio_window
+                WHERE tenant_id = $1::uuid
+                  AND reservation_id = $2::uuid
+                  AND window_status = 'OPEN'
+                ORDER BY window_number ASC
+                LIMIT 1`,
+              [tenantUuid, resolved.reservationId],
+            );
+            resolvedFolioWindowId = fwRes.rows[0]?.folio_window_id?.trim() || null;
+          }
           return {
             resolved,
             liveBusinessDate,
             nextSequenceCounter: Number(seqRes.rows[0]?.seq_no ?? 1000),
+            resolvedBuildingBlock,
+            resolvedFolioWindowId,
           };
         });
         const preLookup = preLookupResult.resolved;
         const preBusinessDate = preLookupResult.liveBusinessDate;
         const nextSequenceCounter = preLookupResult.nextSequenceCounter;
+        const resolvedBuildingBlock = preLookupResult.resolvedBuildingBlock;
+        const resolvedFolioWindowId = preLookupResult.resolvedFolioWindowId;
 
         if (!preLookup) {
           res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -5182,9 +5213,10 @@ export function createGuestOwnerSuperAppServer(
             ? 'OFFLINE_PENDING_ENCODER'
             : 'AWAITING_ROOM_READY';
 
-        // Only call Kale BLE encoder if the assigned room is actually INSPECTED and ready!
-        // P0-09: Only populate bleKeyTokenId & mark CHECKED_IN_BLE_ISSUED when keycard encoding succeeds.
-        if (roomIsReadyForCheckIn && usbBridgeUrl) {
+        // Only call Kale BLE encoder if the assigned room is actually INSPECTED and ready,
+        // and both buildingBlock and folioWindowId were resolved from PostgreSQL!
+        // P0-09 & O-P2-5: Require DB-resolved building block and open folio window.
+        if (roomIsReadyForCheckIn && usbBridgeUrl && resolvedBuildingBlock && resolvedFolioWindowId) {
           try {
             const validUntilIso = `${preLookup.departureDate}T12:00:00.000Z`;
             const hwToken =
@@ -5202,8 +5234,8 @@ export function createGuestOwnerSuperAppServer(
                 body: JSON.stringify({
                   encoderStationId: 'SUPERAPP_BLE_PROVISIONER',
                   stayId: preLookup.reservationId,
-                  folioWindowId: 'FOLIO_W1',
-                  buildingBlock: 'THERMAL_MAIN',
+                  folioWindowId: resolvedFolioWindowId,
+                  buildingBlock: resolvedBuildingBlock,
                   primaryDoorAddr: preLookup.unitNumber ?? 'Unassigned',
                   validFromIso: nowIso,
                   validUntilIso,

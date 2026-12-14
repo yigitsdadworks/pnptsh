@@ -429,6 +429,15 @@ export function buildForwardOnlyMigrationPlan() {
         ),
       ],
     },
+    {
+      migrationId: '047_wave15_sprint03_drop_card_preauth_masked_pan_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/044_wave15_sprint03_drop_card_preauth_masked_pan.sql'),
+          'utf8',
+        ),
+      ],
+    },
   ];
 
   return migrations.map((step) => {

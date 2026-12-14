@@ -101,6 +101,14 @@ import {
 
 void Fragment;
 
+function requirePosTenantUuid(tenantId: string): string {
+  const trimmed = tenantId.trim();
+  if (!trimmed) {
+    throw new Error('TENANT_ID_REQUIRED');
+  }
+  return toDeterministicUuid('tenant', trimmed);
+}
+
 export const WINANSI_TR_ISO8859_9_DIFFERENCES =
   '/Differences [ 208 /Gbreve 221 /Idotaccent 222 /Scedilla 240 /gbreve 253 /dotlessi 254 /scedilla 199 /Ccedilla 231 /ccedilla 214 /Odieresis 246 /odieresis 220 /Udieresis 252 /udieresis ]';
 
@@ -1429,7 +1437,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
     if (!pgHydratePromise) {
       pgHydratePromise = (async () => {
         const store = getLivePosKdsStore(tenantId);
-        const tenantUuidHydrate = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const tenantUuidHydrate = requirePosTenantUuid(tenantId);
         const normalizeCourse = (raw: unknown): 1 | 2 | 3 => {
           const n = Number(raw);
           return n === 2 ? 2 : n === 3 ? 3 : 1;
@@ -2422,7 +2430,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         }
 
         const driver = pgDriver ?? getSharedPostgresPoolDriver();
-        const tenantUuidLookup = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const tenantUuidLookup = requirePosTenantUuid(tenantId);
 
         const lookupResult = await driver.withTenantTransaction(tenantUuidLookup, async (client) => {
           const r = await client.query<{
@@ -2566,7 +2574,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const body = (await parseRequestBody(req)) as Record<string, unknown>;
         const driver = pgDriver ?? getSharedPostgresPoolDriver();
         const ticketRepo = new ServiceTicketRepository(driver);
-        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const tenantUuid = requirePosTenantUuid(tenantId);
         if (!authenticatedActor) {
           res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ ok: false, error: 'UNAUTHORIZED' }));
@@ -2963,7 +2971,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const nextRevision = store.revision + 1;
 
         if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuid = requirePosTenantUuid(tenantId);
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const tenantCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
               staffUserUuid: authenticatedActor?.staffUserUuid,
@@ -3566,7 +3574,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const firedTicketsByStation: LiveKdsTicket[] = [];
         const nextRevision = store.revision + 1;
         if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuid = requirePosTenantUuid(tenantId);
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const tenantCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
               staffUserUuid: authenticatedActor?.staffUserUuid,
@@ -3960,7 +3968,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             }
             targetSubCheckAmountTry = memSub.amountTry;
           } else if (pgDriver) {
-            const tenantUuidLookup = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+            const tenantUuidLookup = requirePosTenantUuid(tenantId);
             const pgSub = await pgDriver.withTenantTransaction(tenantUuidLookup, async (client) => {
               const posCheckUuidLookup = toDeterministicUuid(`pos_check:${tenantUuidLookup}`, checkId);
               const subRes = await client.query<{
@@ -4025,7 +4033,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         let pgTotalDiscountTry: string | undefined;
 
         if (pgDriver && checkId) {
-          const tenantUuidLines = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuidLines = requirePosTenantUuid(tenantId);
           const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
           const posCheckUuidLookup = uuidRe.test(checkId)
             ? checkId.toLowerCase()
@@ -4424,7 +4432,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         // P1-03: Enforce an OPEN cashier_shift_session for the authenticated cashier on CASH tender
         const hasCashTender = splitTenders.some((t) => t.tenderType === 'CASH');
         if (hasCashTender && pgDriver) {
-          const tenantUuidShift = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuidShift = requirePosTenantUuid(tenantId);
           const hasOpenShift = await pgDriver.withTenantTransaction(tenantUuidShift, async (client) => {
             const shiftTenantCtx = await resolveTenantWriteContextTx(client, tenantUuidShift, {
               staffUserUuid: authenticatedActor?.staffUserUuid,
@@ -4690,7 +4698,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         let committedPosCheckUuid: string | null = null;
         let committedVknUuid: string | null = null;
         if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuid = requirePosTenantUuid(tenantId);
           try {
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const tenantCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
@@ -5320,7 +5328,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         }
 
         if (pgDriver && committedPosCheckUuid && committedVknUuid) {
-          const tenantUuidPost = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuidPost = requirePosTenantUuid(tenantId);
           const okcReceiptNoPost = settlementSummary.fiscalReceiptNumber
             ? settlementSummary.fiscalReceiptNumber.slice(0, 32)
             : null;
@@ -5373,27 +5381,6 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             tenantId,
             { targetSystems: ['LOGO_EADISYON'] },
           );
-        }
-        if (options?.pgAdapter && pgWriteThrough) {
-          await pgWriteThrough.persistTenantSnapshotToPostgresAsync({
-            tenantId,
-            vknId: sellerVkn,
-            revision: store.revision,
-            lastMutationProcedure: 'posTouchTerminal.settlePosCheck',
-            savedAtIso: settlementResult.settledAtUtc,
-            rooms: [],
-            reservations: [],
-            stays: [],
-            folios: [],
-            posChecks: store.openChecks,
-            kdsTickets: store.kdsTickets,
-            hkTasks: [],
-            spaAppointments: [],
-            devremulkContracts: [],
-            outboxEvents: [],
-            nightAuditRuns: [],
-            wmsStockLots: store.fefoLots,
-          });
         }
 
         await emitCrossAppBridgeEvent('POS_CHECK_SETTLED', {
@@ -5509,7 +5496,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const nowIso = new Date().toISOString();
 
         const driver = pgDriver ?? getSharedPostgresPoolDriver();
-        const tenantUuidDisc = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const tenantUuidDisc = requirePosTenantUuid(tenantId);
 
         try {
           const discResult = await driver.withTenantTransaction(tenantUuidDisc, async (client) => {
@@ -5929,7 +5916,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           }
           let resolvedLines: SplitLineRow[] = [];
           if (pgDriver) {
-            const tenantUuidSplit = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+            const tenantUuidSplit = requirePosTenantUuid(tenantId);
             resolvedLines = await pgDriver.withTenantTransaction(tenantUuidSplit, async (client) => {
               const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
               const posCheckUuid = uuidRe.test(checkId)
@@ -6175,7 +6162,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         } else {
           let pgAllocFallback: ReturnType<typeof allocateDiscountsAcrossPosLines> | null = null;
           if (!hasExplicitTotal && pgDriver && checkId) {
-            const tenantUuidSplit = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+            const tenantUuidSplit = requirePosTenantUuid(tenantId);
             pgAllocFallback = await pgDriver.withTenantTransaction(tenantUuidSplit, async (client) => {
               const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
               const posCheckUuid = uuidRe.test(checkId)
@@ -6268,7 +6255,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           let maxSettledShareIndex = 0;
           const settledSubCheckCodes = new Set<string>();
           if (pgDriver && checkId) {
-            const tenantUuidSettled = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+            const tenantUuidSettled = requirePosTenantUuid(tenantId);
             const uuidReSettled = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
             const posCheckUuidSettled = uuidReSettled.test(checkId)
               ? checkId.toLowerCase()
@@ -6425,7 +6412,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         };
 
         if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuid = requirePosTenantUuid(tenantId);
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const tenantCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
               staffUserUuid: authenticatedActor?.staffUserUuid,
@@ -6731,7 +6718,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const voidAlertHolder: { ticket: LiveKdsTicket | null } = { ticket: null };
         const nextRevision = store.revision + 1;
         if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuid = requirePosTenantUuid(tenantId);
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const tenantCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
               staffUserUuid: authenticatedActor?.staffUserUuid,
@@ -7224,7 +7211,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const previousTableCode = existingChk?.tableCode ?? '';
 
         if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuid = requirePosTenantUuid(tenantId);
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const tenantCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
               staffUserUuid: authenticatedActor?.staffUserUuid,
@@ -7381,7 +7368,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         let newTargetTotalTry = '0.00';
 
         if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuid = requirePosTenantUuid(tenantId);
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const tenantCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
               staffUserUuid: authenticatedActor?.staffUserUuid,
@@ -7694,7 +7681,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         let newTargetTotalTry = '0.00';
 
         if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuid = requirePosTenantUuid(tenantId);
           const xferRes = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const tenantCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
               staffUserUuid: authenticatedActor?.staffUserUuid,
@@ -8071,7 +8058,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         let assignedServerName = waiterCandidate;
 
         if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuid = requirePosTenantUuid(tenantId);
           try {
             await StaffIamAuthenticator.loadStaffDirectoryFromPostgres(pgDriver, tenantUuid);
           } catch {
@@ -8236,7 +8223,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           return;
         }
 
-        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const tenantUuid = requirePosTenantUuid(tenantId);
         const report = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
           const tenantCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
             staffUserUuid: authenticatedActor?.staffUserUuid,
@@ -8461,7 +8448,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         let chk = store.openChecks.find((c) => c.checkId === checkId);
 
         if (!chk && checkId && pgDriver) {
-          const tenantUuidPdf = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuidPdf = requirePosTenantUuid(tenantId);
           const uuidRePdf = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
           const posCheckUuidPdf = uuidRePdf.test(checkId)
             ? checkId.toLowerCase()
@@ -8693,7 +8680,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         } | null = null;
 
         if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuid = requirePosTenantUuid(tenantId);
           bumpedTicketFromPg = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const kdsLineUuid = toDeterministicUuid(`kds_line:${tenantUuid}`, ticketId);
             const updByCode = await client.query<{
@@ -8852,7 +8839,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const nowIso = new Date().toISOString();
         let recalledCount = 1;
         if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuid = requirePosTenantUuid(tenantId);
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const kdsLineUuid = toDeterministicUuid(`kds_line:${tenantUuid}`, ticketId);
             const recRes = await client.query<{ recall_count: number }>(

@@ -1820,8 +1820,8 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const targetWindowNumber =
         parseInt(String(input['windowNumber'] ?? input['window'] ?? parsedWinNumMatch?.[1] ?? '1'), 10) || 1;
       const windowId = (input['windowId'] as string) ?? `WIN-${targetWindowNumber}`;
-      const explicitSellerVkn = typeof input['sellerVkn'] === 'string' ? input['sellerVkn'].trim() : undefined;
-      const sellerVkn = explicitSellerVkn ?? 'TENANT_DEFAULT_VKN';
+      const explicitSellerVkn = typeof input['sellerVkn'] === 'string' && input['sellerVkn'].trim().length > 0 ? input['sellerVkn'].trim() : undefined;
+      const sellerVkn = explicitSellerVkn ?? '';
       const tenantId = resolveTenantId(ctx, input);
 
       const db = getStatefulResortDatabase(tenantId);
@@ -1833,27 +1833,11 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       assertValidTransition('folio_lifecycle', fromState, toState);
 
       // Enforce 1 Window = 1 Seller VKN isolation
-      const normalizeVknCode = (raw: string): string => {
-        const aliases: Record<string, string> = {
-          VKN_HOTEL_OPCO_01: 'TENANT_DEFAULT_VKN',
-          'VKN-HOTEL-01': 'TENANT_DEFAULT_VKN',
-          VKN_HOA_DEVREMULK_02: 'TENANT_VKN_02',
-          VKN_CLINIC_HEALTH_03: 'TENANT_VKN_03',
-          VKN_RETAIL_OUTLETS_04: 'TENANT_VKN_04',
-        };
-        return aliases[raw] ?? raw;
-      };
-      const defaultWindowVknMap: Record<number, string> = {
-        1: 'TENANT_DEFAULT_VKN',
-        2: 'TENANT_DEFAULT_VKN',
-        3: 'TENANT_VKN_02',
-        4: 'TENANT_VKN_03',
-      };
       const existingLiveFolio = syncState.liveFolios.get(folioId);
       const targetWin = existingLiveFolio?.windows.find((w) => w.windowNumber === targetWindowNumber);
-      const expectedWindowVkn = targetWin?.sellerVkn ?? defaultWindowVknMap[targetWindowNumber];
-      if (expectedWindowVkn && (input['strictVknWindowMatch'] === true || explicitSellerVkn !== undefined)) {
-        if (normalizeVknCode(expectedWindowVkn) !== normalizeVknCode(sellerVkn)) {
+      const expectedWindowVkn = targetWin?.sellerVkn?.trim() || undefined;
+      if (expectedWindowVkn && sellerVkn && (input['strictVknWindowMatch'] === true || explicitSellerVkn !== undefined)) {
+        if (expectedWindowVkn !== sellerVkn) {
           throw new VknWindowMismatchError(windowId, expectedWindowVkn, sellerVkn);
         }
       }

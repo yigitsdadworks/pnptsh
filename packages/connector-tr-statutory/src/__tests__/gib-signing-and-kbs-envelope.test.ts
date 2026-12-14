@@ -10,7 +10,6 @@ import {
   KbsNotificationPayloadSchema,
   PemMaliMuhurSigner,
   buildFinalCheckoutInvoice,
-  buildGibEAdisyonUblXml,
   buildKbsSoap12EnvelopeXml,
   canonicalizeXmlC14n,
   canonicalizeXmlExcC14n,
@@ -202,23 +201,6 @@ describe('@panoptesh/connector-tr-statutory — GİB Exclusive C14N XMLDSig & KB
     const strippedC14n = canonicalizeXmlExcC14n(parseXmlDocument(strippedExtensionsXml)!);
     const strippedDigestB64 = crypto.createHash('sha256').update(strippedC14n, 'utf8').digest('base64');
     expect(strippedDigestB64).not.toBe(expectedDigestB64);
-
-    // 3. Signed e-Adisyon ticket also verifies cleanly
-    const adisyon = buildGibEAdisyonUblXml({
-      adisyonNumber: 'ADS-UNIT-01',
-      issueDateIso: '2026-10-20',
-      issueTimeIso: '14:30:00',
-      supplierVkn: '9990001111',
-      supplierTitle: 'Panoptesh Resort A.S.',
-      tableCode: 'T-12',
-      checkId: 'CHK-UNIT-01',
-      lines: [
-        { lineId: '1', itemName: 'Thermal Spa Buffet', quantity: 2, unitPriceTry: '500.00', kdvRatePct: 10 },
-      ],
-      signer,
-      requireSignature: true,
-    });
-    expect(verifyUblTrXadesBesSignature(adisyon.xml).valid).toBe(true);
   });
 
   it('rejects tampered payloads, altered signatures, stripped UBLExtensions, and mismatched public keys', () => {

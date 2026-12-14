@@ -102,12 +102,14 @@ export interface TapeChartScreenProps {
 export const DEFAULT_TAPE_CHART_ROOMS: readonly TapeChartUnitRow[] = [];
 
 export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
-  const tenantId = props.tenantId ?? 'default-tenant';
+  const tenantId = props.tenantId?.trim() ?? '';
   let synchronizer: any = null;
   let resortDb: any = null;
   try {
-    synchronizer = getRouterStateSynchronizer(tenantId);
-    resortDb = getDefaultStatefulResortDb(tenantId);
+    if (tenantId) {
+      synchronizer = getRouterStateSynchronizer(tenantId);
+      resortDb = getDefaultStatefulResortDb(tenantId);
+    }
   } catch {
     // Edge server fallback
   }
@@ -1363,12 +1365,14 @@ export interface ExpressCheckInScreenProps {
 }
 
 export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
-  const tenantId = props.tenantId ?? 'default-tenant';
+  const tenantId = props.tenantId?.trim() ?? '';
   let synchronizer: any = null;
   let resortDb: any = null;
   try {
-    synchronizer = getRouterStateSynchronizer(tenantId);
-    resortDb = getDefaultStatefulResortDb(tenantId);
+    if (tenantId) {
+      synchronizer = getRouterStateSynchronizer(tenantId);
+      resortDb = getDefaultStatefulResortDb(tenantId);
+    }
   } catch {
     // Edge server fallback
   }
@@ -2085,12 +2089,14 @@ export interface NWindowFolioScreenProps {
 }
 
 export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
-  const tenantId = props.tenantId ?? 'default-tenant';
+  const tenantId = props.tenantId?.trim() ?? '';
   let synchronizer: any = null;
   let resortDb: any = null;
   try {
-    synchronizer = getRouterStateSynchronizer(tenantId);
-    resortDb = getDefaultStatefulResortDb(tenantId);
+    if (tenantId) {
+      synchronizer = getRouterStateSynchronizer(tenantId);
+      resortDb = getDefaultStatefulResortDb(tenantId);
+    }
   } catch {
     // Edge server fallback
   }
@@ -3181,12 +3187,14 @@ export const CANONICAL_NIGHT_AUDIT_STAGES: readonly NightAuditStageRowData[] = [
 export const DEFAULT_AUDIT_STAGES = CANONICAL_NIGHT_AUDIT_STAGES;
 
 export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
-  const tenantId = props.tenantId ?? 'default-tenant';
+  const tenantId = props.tenantId?.trim() ?? '';
   let synchronizer: any = null;
   let resortDb: any = null;
   try {
-    synchronizer = getRouterStateSynchronizer(tenantId);
-    resortDb = getDefaultStatefulResortDb(tenantId);
+    if (tenantId) {
+      synchronizer = getRouterStateSynchronizer(tenantId);
+      resortDb = getDefaultStatefulResortDb(tenantId);
+    }
   } catch {
     // Edge server fallback
   }

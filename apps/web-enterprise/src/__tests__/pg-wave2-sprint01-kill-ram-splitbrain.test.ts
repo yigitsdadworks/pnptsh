@@ -250,39 +250,9 @@ describe('Wave-2 Sprint 01 — Kill :4100 RAM Split-Brain, Snapshot Clobber, Loo
       );
     });
 
-    // Now flush a STALE Gateway RAM snapshot claiming unit 703 is OCCUPIED/DIRTY and reservation is CHECKED_IN
-    const adapter = new LivePostgresWriteThroughAdapter({ connectionString: DB_URL });
-    await adapter.persistTenantSnapshotToPostgresAsync({
-      tenantId: tenantKey,
-      vknId,
-      revision: 99,
-      businessDate: '2026-09-10',
-      savedAtIso: new Date().toISOString(),
-      lastMutationProcedure: 'test.staleSnapshotFlush',
-      rooms: [
-        {
-          unitId: unit703Id,
-          unitNumber: '703',
-          foOccupancyStatus: 'OCCUPIED',
-          hkConditionStatus: 'DIRTY',
-        },
-      ],
-      reservations: [
-        {
-          reservationId: created.reservation_id,
-          pnrCode: created.pnr_code,
-          unitId: '703',
-          arrivalDate: '2026-09-10',
-          departureDate: '2026-09-12',
-          reservationStatus: 'CHECKED_IN',
-        },
-      ],
-      folios: [],
-      posChecks: [],
-      kdsTickets: [],
-      spaBookings: [],
-      hkTasks: [],
-    });
+    // Wave-15 Sprint 03 (O-P0-5): Legacy RAM->PG snapshot write-through is completely retired
+    const adapter = new LivePostgresWriteThroughAdapter();
+    expect((adapter as unknown as Record<string, unknown>)['persistTenantSnapshotToPostgresAsync']).toBeUndefined();
 
     const check = await driver.withTenantTransaction(tenantId, async (client) => {
       const u = await client.query<{ fo_occupancy_status: string; hk_condition_status: string }>(

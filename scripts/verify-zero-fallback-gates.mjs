@@ -455,6 +455,50 @@ const zeroMatchGates = [
     roots: ALL_PROD_SRC,
     excludeTestHelpersDir: true,
   },
+  // Wave-15 Sprint 03 — D6/D7/D3 Purge & Legacy Snapshot Write-Through Retirement Gates
+  {
+    id: 'W15.S3.1',
+    desc: "Zero legacy RAM->PG snapshot write-through (flushTenantStateToPostgresAsync / persistTenantSnapshotToPostgresAsync / case 'flush-to-postgres') in prod src (O-P0-5)",
+    pattern: String.raw`flushTenantStateToPostgresAsync|persistTenantSnapshotToPostgresAsync|case 'flush-to-postgres'`,
+    roots: ALL_PROD_SRC,
+    excludeTestHelpersDir: true,
+  },
+  {
+    id: 'W15.S3.2',
+    desc: "Zero self-ETTN generators or e-Irsaliye hardcoded fallbacks ('Panoptesh Resort WMS' / 'Receiving Party' / 'Assigned Driver') in prod src (O-P0-6)",
+    pattern: String.raw`ettnUuid\s*\?\?\s*crypto\.randomUUID\(\)|buildGibEAdisyonUblXml|buildGibEIrsaliyeDespatchAdviceXml|buildSharedGibEAdisyonUblXml|Panoptesh Resort WMS|Receiving Party|Assigned Driver`,
+    roots: ALL_PROD_SRC,
+    excludeTestHelpersDir: true,
+  },
+  {
+    id: 'W15.S3.3',
+    desc: "Zero TENANT_DEFAULT_VKN or '4543-****-****-1234' masked PAN defaults in prod src (O-P2-3, O-P2-6)",
+    pattern: String.raw`TENANT_DEFAULT_VKN|4543-\*\*\*\*-\*\*\*\*-\d{4}`,
+    roots: ALL_PROD_SRC,
+    excludeTestHelpersDir: true,
+  },
+  {
+    id: 'W15.S3.4',
+    desc: "Zero 'default-tenant' fallbacks in POS KDS server, Finance/PMS screens, router-state-synchronizer, or edge gateway (O-P2-3)",
+    pattern: String.raw`'default-tenant'`,
+    roots: [
+      path.join(REPO_ROOT, 'apps/pos-kds-terminal/src/pos-kds-server.tsx'),
+      path.join(REPO_ROOT, 'apps/web-enterprise/src/screens/FinanceAndStatutoryScreens.tsx'),
+      path.join(REPO_ROOT, 'apps/web-enterprise/src/screens/PMSScreens.tsx'),
+      path.join(REPO_ROOT, 'apps/edge-api-server/src/state/router-state-synchronizer.ts'),
+      path.join(REPO_ROOT, 'apps/edge-api-server/src/http-rpc-gateway.ts'),
+    ],
+  },
+  {
+    id: 'W15.S3.5',
+    desc: "Zero '4200.00' gateway fallback, 'THERMAL_MAIN'/'FOLIO_W1' superapp hardcodes, or silent 'TR'/'BB' reservation fallbacks (N-P1-5, O-P2-4, O-P2-5)",
+    pattern: String.raw`'4200\.00'|'THERMAL_MAIN'|'FOLIO_W1'|citizenshipCountry \|\| 'TR'|board_basis_code \|\| 'BB'`,
+    roots: [
+      path.join(REPO_ROOT, 'apps/edge-api-server/src/http-rpc-gateway.ts'),
+      path.join(REPO_ROOT, 'apps/guest-owner-superapp/src/guest-superapp-server.tsx'),
+      path.join(REPO_ROOT, 'packages/db/src/repositories/reservation-lifecycle-repository.ts'),
+    ],
+  },
 ];
 
 const minCountGates = [

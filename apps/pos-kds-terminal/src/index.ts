@@ -974,7 +974,6 @@ export class CoursePacedKitchenKdsController {
   }
 }
 
-export { buildGibEAdisyonUblXml } from '@panoptesh/connector-tr-statutory';
 export * from './pos-discount-pricing.js';
 export * from './screens/PosAndKdsScreens.js';
 export * from './pos-kds-server.js';

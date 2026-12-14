@@ -255,17 +255,10 @@ describe('Wave-8 Sprint 07 — P0-17 D6 Cleanup, P1-19/20 POS/KDS, P1-21 Cayma R
       expect(vRes.rows[0]?.cnt).toBe(0);
     });
 
-    // 2. LivePostgresWriteThroughAdapter must fail closed on unprovisioned tenant (no 'Campus ...' / 'Bolu VD')
-    await expect(
-      writeThrough.persistTenantSnapshotToPostgresAsync({
-        tenantId: unknownTenantId,
-        vknId: 'VKN-UNKNOWN',
-        businessDate: '2026-12-14',
-        revision: 1,
-        savedAtIso: new Date().toISOString(),
-        rooms: [],
-      }),
-    ).rejects.toThrow(/TENANT_NOT_PROVISIONED/);
+    // 2. LivePostgresWriteThroughAdapter legacy write-through is retired (Wave-15 Sprint 03, O-P0-5)
+    // and read-only loadTenantSnapshotFromPostgresAsync returns null for unprovisioned tenant
+    expect((writeThrough as unknown as Record<string, unknown>)['persistTenantSnapshotToPostgresAsync']).toBeUndefined();
+    expect(await writeThrough.loadTenantSnapshotFromPostgresAsync(unknownTenantId)).toBeNull();
 
     // 3. Provision a tenant WITHOUT legal_entity_vkn and WITHOUT crm_corporate_agency_cari
     const noVknTenant = await provisionCleanTenant({

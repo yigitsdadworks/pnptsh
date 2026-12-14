@@ -156,6 +156,7 @@ export interface UpsertGuestProfileInput {
   readonly firstName: string;
   readonly lastName: string;
   readonly citizenshipCountry?: string;
+  readonly identityDocType?: string | null;
   readonly tcknOrPassport?: string | null;
   readonly fatherName?: string | null;
   readonly motherName?: string | null;
@@ -819,8 +820,18 @@ export class ReservationLifecycleRepository {
     if (!firstName || !lastName) {
       throw new Error('GUEST_FIRST_AND_LAST_NAME_REQUIRED');
     }
-    const country = (input.citizenshipCountry || 'TR').trim().toUpperCase().slice(0, 2);
-    const docType = country === 'TR' ? 'TCKK' : 'PASSPORT';
+    const rawCountry = input.citizenshipCountry?.trim().toUpperCase() ?? '';
+    if (!rawCountry || !/^[A-Z]{2,3}$/.test(rawCountry)) {
+      throw new Error('GUEST_CITIZENSHIP_COUNTRY_REQUIRED');
+    }
+    const country = rawCountry.slice(0, 2);
+    const rawDocType = input.identityDocType?.trim().toUpperCase() ?? '';
+    const docType: 'TCKK' | 'PASSPORT' =
+      rawDocType === 'TCKK' || rawDocType === 'PASSPORT'
+        ? rawDocType
+        : country === 'TR'
+          ? 'TCKK'
+          : 'PASSPORT';
     const tckn = input.tcknOrPassport?.trim() || null;
     const fatherName = input.fatherName?.trim().slice(0, 100) || null;
     const motherName = input.motherName?.trim().slice(0, 100) || null;
@@ -3317,6 +3328,11 @@ export class ReservationLifecycleRepository {
       const uidHex = (opts?.mifareUidHex?.trim() || `04${crypto.randomBytes(6).toString('hex').toUpperCase()}`).slice(0, 32);
       const mediaType = (opts?.mediaType?.trim() || 'MIFARE_DESFIRE_EV3').slice(0, 24);
 
+      const boardBasisCode = r.board_basis_code?.trim();
+      if (!boardBasisCode) {
+        throw new Error(`RESERVATION_BOARD_BASIS_REQUIRED: ${reservationId}`);
+      }
+
       await client.query(
         `INSERT INTO public.credential_media_pass (
            credential_id, tenant_id, stay_id, holder_profile_id, target_folio_window_id,
@@ -3328,7 +3344,7 @@ export class ReservationLifecycleRepository {
          )`,
         [
           newCredentialId, tenantUuid, occ.stay_id, r.primary_profile_id, occ.target_folio_window_id,
-          mediaType, uidHex, nextSeq, (r.board_basis_code || 'BB').slice(0, 16),
+          mediaType, uidHex, nextSeq, boardBasisCode.slice(0, 16),
         ],
       );
 

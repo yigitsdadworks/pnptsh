@@ -728,6 +728,7 @@ let actionCounter = 0;
  */
 export function executeGodViewEntityAction(
   request: GodViewEntityActionRequest,
+  tenantId?: string,
 ): GodViewEntityActionResult {
   const timestamp = new Date().toISOString();
   const recordId = `act_${Date.now()}_${++actionCounter}`;
@@ -767,12 +768,14 @@ export function executeGodViewEntityAction(
         dispatchedBy: p.dispatchedBy,
         status: 'DISPATCHED',
       };
-      getRouterStateSynchronizer().state.liveCmmsTickets.push({
-        ...workOrderDetails,
-        assetId: p.entityId,
-        linkedRoomId: p.roomNumber ?? 'UNSPECIFIED',
-        roomLockedOoo: false,
-      });
+      if (tenantId && tenantId.trim().length > 0) {
+        getRouterStateSynchronizer(tenantId.trim()).state.liveCmmsTickets.push({
+          ...workOrderDetails,
+          assetId: p.entityId,
+          linkedRoomId: p.roomNumber ?? 'UNSPECIFIED',
+          roomLockedOoo: false,
+        });
+      }
       return {
         success: true,
         actionType: 'WORK_ORDER_DISPATCH',

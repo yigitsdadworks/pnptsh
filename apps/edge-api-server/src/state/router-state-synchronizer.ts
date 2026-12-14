@@ -20,7 +20,7 @@ export function registerStatefulResortDbResolver(resolver: StatefulResortDbResol
 }
 
 export function getLinkedStatefulResortDb(
-  tenantId = 'default-tenant',
+  tenantId: string,
 ): StatefulResortOperationalDatabase {
   return globalDbResolver
     ? (globalDbResolver(tenantId) as StatefulResortOperationalDatabase)
@@ -988,8 +988,8 @@ export class StatefulRouterSynchronizer {
             this.state.liveFolios.set(folioKey, {
               folioId: folioKey,
               windows: [
-                { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00' },
-                { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00' },
+                { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: '', balanceTry: '0.00' },
+                { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: '', balanceTry: '0.00' },
                 { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: 'TENANT_VKN_02', balanceTry: '0.00' },
                 { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: 'TENANT_VKN_03', balanceTry: '0.00' },
               ],
@@ -1176,7 +1176,7 @@ export class StatefulRouterSynchronizer {
                   windowNumber: 1,
                   purpose: 'W1_ACCOMMODATION_AGENCY',
                   payerRoutingRole: 'AGENCY_OR_COMPANY_CARI',
-                  sellerVkn: 'TENANT_DEFAULT_VKN',
+                  sellerVkn: '',
                   balanceTry: '0.00',
                   settledTry: '0.00',
                   status: 'OPEN',
@@ -1186,7 +1186,7 @@ export class StatefulRouterSynchronizer {
                   windowNumber: 2,
                   purpose: 'W2_GUEST_EXTRAS',
                   payerRoutingRole: 'GUEST_PERSONAL_EXTRAS',
-                  sellerVkn: 'TENANT_DEFAULT_VKN',
+                  sellerVkn: '',
                   balanceTry: '640.00',
                   settledTry: '0.00',
                   status: 'OPEN',
@@ -1409,7 +1409,7 @@ export class StatefulRouterSynchronizer {
                   windowNumber: 1,
                   purpose: 'W1_ACCOMMODATION_AGENCY',
                   payerRoutingRole: 'AGENCY_OR_COMPANY_CARI',
-                  sellerVkn: 'TENANT_DEFAULT_VKN',
+                  sellerVkn: '',
                   balanceTry: '0.00',
                   settledTry: '0.00',
                   status: 'OPEN',
@@ -1419,7 +1419,7 @@ export class StatefulRouterSynchronizer {
                   windowNumber: 2,
                   purpose: 'W2_GUEST_EXTRAS',
                   payerRoutingRole: 'GUEST_PERSONAL_EXTRAS',
-                  sellerVkn: 'TENANT_DEFAULT_VKN',
+                  sellerVkn: '',
                   balanceTry: '640.00',
                   settledTry: '0.00',
                   status: 'OPEN',
@@ -1617,7 +1617,7 @@ export class StatefulRouterSynchronizer {
                   windowNumber: 1,
                   purpose: 'W1_ACCOMMODATION_AGENCY',
                   payerRoutingRole: 'AGENCY_OR_COMPANY_CARI',
-                  sellerVkn: 'TENANT_DEFAULT_VKN',
+                  sellerVkn: '',
                   balanceTry: '0.00',
                   settledTry: '0.00',
                   status: 'OPEN',
@@ -1627,7 +1627,7 @@ export class StatefulRouterSynchronizer {
                   windowNumber: 2,
                   purpose: 'W2_GUEST_EXTRAS',
                   payerRoutingRole: 'GUEST_PERSONAL_EXTRAS',
-                  sellerVkn: 'TENANT_DEFAULT_VKN',
+                  sellerVkn: '',
                   balanceTry: '640.00',
                   settledTry: '0.00',
                   status: 'OPEN',
@@ -1666,7 +1666,7 @@ export class StatefulRouterSynchronizer {
               windowNumber: 1,
               purpose: 'W1_ACCOMMODATION_AGENCY',
               payerRoutingRole: 'AGENCY_OR_COMPANY_CARI' as FolioPayerRoutingRole,
-              sellerVkn: 'TENANT_DEFAULT_VKN',
+              sellerVkn: '',
               balanceTry: '0.00',
               settledTry: '0.00',
               status: 'OPEN' as const,
@@ -1675,7 +1675,7 @@ export class StatefulRouterSynchronizer {
               windowNumber: 2,
               purpose: 'W2_GUEST_EXTRAS',
               payerRoutingRole: 'GUEST_PERSONAL_EXTRAS' as FolioPayerRoutingRole,
-              sellerVkn: 'TENANT_DEFAULT_VKN',
+              sellerVkn: '',
               balanceTry: '0.00',
               settledTry: '0.00',
               status: 'OPEN' as const,
@@ -2008,8 +2008,8 @@ export class StatefulRouterSynchronizer {
             folio = {
               folioId,
               windows: [
-                { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00', status: 'OPEN', lineItems: [] },
-                { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00', status: 'OPEN', lineItems: [] },
+                { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: '', balanceTry: '0.00', status: 'OPEN', lineItems: [] },
+                { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: '', balanceTry: '0.00', status: 'OPEN', lineItems: [] },
                 { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: 'TENANT_VKN_02', balanceTry: '0.00', status: 'OPEN', lineItems: [] },
                 { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: 'TENANT_VKN_03', balanceTry: '0.00', status: 'OPEN', lineItems: [] },
               ],
@@ -2175,8 +2175,8 @@ export class StatefulRouterSynchronizer {
                     nsFolio = {
                       folioId: nsFolioId,
                       windows: [
-                        { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00' },
-                        { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: 'TENANT_DEFAULT_VKN', balanceTry: '0.00' },
+                        { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: '', balanceTry: '0.00' },
+                        { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: '', balanceTry: '0.00' },
                         { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: 'TENANT_VKN_02', balanceTry: '0.00' },
                         { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: 'TENANT_VKN_03', balanceTry: '0.00' },
                       ],
@@ -3732,11 +3732,15 @@ export class StatefulRouterSynchronizer {
 
 const TENANT_SYNCHRONIZERS = new Map<string, StatefulRouterSynchronizer>();
 
-export function getRouterStateSynchronizer(tenantId = 'default-tenant'): StatefulRouterSynchronizer {
-  let synchronizer = TENANT_SYNCHRONIZERS.get(tenantId);
+export function getRouterStateSynchronizer(tenantId: string): StatefulRouterSynchronizer {
+  const safeTenantId = tenantId.trim();
+  if (!safeTenantId) {
+    throw new Error('TENANT_ID_REQUIRED');
+  }
+  let synchronizer = TENANT_SYNCHRONIZERS.get(safeTenantId);
   if (!synchronizer) {
-    synchronizer = new StatefulRouterSynchronizer(tenantId);
-    TENANT_SYNCHRONIZERS.set(tenantId, synchronizer);
+    synchronizer = new StatefulRouterSynchronizer(safeTenantId);
+    TENANT_SYNCHRONIZERS.set(safeTenantId, synchronizer);
   }
   return synchronizer;
 }
@@ -3758,9 +3762,10 @@ export function resolveTenantId(ctx: RpcExecutionContext, input?: Record<string,
     return (ctxRec['tenantId'] as string).trim();
   }
   if (ctx.scopeContext && typeof (ctx.scopeContext as Record<string, unknown>)['tenantId'] === 'string') {
-    return (ctx.scopeContext as Record<string, unknown>)['tenantId'] as string;
+    const t = ((ctx.scopeContext as Record<string, unknown>)['tenantId'] as string).trim();
+    if (t.length > 0) return t;
   }
-  return 'default-tenant';
+  throw new Error('TENANT_ID_REQUIRED');
 }
 
 export function synchronizeRouterProcedureExecution(
@@ -3777,7 +3782,7 @@ export function synchronizeRouterProcedureExecution(
  * Retrieves the live in-memory router state for a specific tenant.
  */
 export function getTenantLiveRouterState(
-  tenantId = 'default-tenant',
+  tenantId: string,
 ): TenantLiveRouterState {
   return getRouterStateSynchronizer(tenantId).state;
 }
@@ -3790,7 +3795,7 @@ let syncRpcCounter = 0;
  * Direct execution helper for stateful multi-tenant procedures.
  */
 export function synchronizeStatefulRouterProcedure(
-  tenantId = 'default-tenant',
+  tenantId: string,
   router: CanonicalDomainRouterKey | string,
   procedure: string,
   input: Record<string, unknown> = {},

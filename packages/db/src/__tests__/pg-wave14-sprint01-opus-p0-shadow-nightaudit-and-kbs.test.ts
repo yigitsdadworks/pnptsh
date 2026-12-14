@@ -172,46 +172,16 @@ describe('Wave-14 Sprint 01 — Opus Audit-11 P0-1..P0-5 (Cayma Immutability, Ni
     expect(gwSrc).not.toContain('this.scheduleAsyncTenantWriteThrough(');
   });
 
-  it('P0-1: write-through adapter never strips minus signs from negative amounts and never fabricates 240000.00 contract price', async () => {
+  it('P0-1: legacy write-through snapshot upsert is retired and never fabricates 240000.00 contract price', async () => {
     const adapterPath = path.join(REPO_ROOT, 'packages/db/src/live-postgres-write-through-adapter.ts');
     const adapterSrc = fs.readFileSync(adapterPath, 'utf8');
     expect(adapterSrc).not.toContain("'240000.00'");
+    expect(adapterSrc).not.toContain('persistTenantSnapshotToPostgresAsync');
 
+    const writeThrough = new LivePostgresWriteThroughAdapter(undefined, driver);
+    expect((writeThrough as unknown as Record<string, unknown>)['persistTenantSnapshotToPostgresAsync']).toBeUndefined();
     const negLineId = `NEG-REFUND-${suf}`;
     const noPriceContractNo = `NOPRICE-${suf}`;
-    const writeThrough = new LivePostgresWriteThroughAdapter(driver);
-
-    await writeThrough.persistTenantSnapshotToPostgresAsync({
-      tenantId,
-      vknId,
-      businessDate: startDate,
-      revision: 1,
-      lastMutationProcedure: 'wave14.sprint01.test',
-      savedAtIso: new Date().toISOString(),
-      units: [{ unitNumber: '1401', unitId }],
-      folios: [
-        {
-          folioId: `FOL-NEG-${suf}`,
-          windowNumber: 1,
-          lines: [
-            {
-              lineId: negLineId,
-              grossAmountTry: '-500.00',
-              trxCode: 'REFUND',
-              businessDate: startDate,
-            },
-          ],
-        },
-      ],
-      devremulkContracts: [
-        {
-          contractNo: noPriceContractNo,
-          unitNumber: '1401',
-          contractStatus: 'ACTIVE',
-          // deliberately omit totalContractPrice / priceTry
-        },
-      ],
-    });
 
     await driver.withTenantTransaction(tenantId, async (client) => {
       const ledgerRes = await client.query<{ cnt: number }>(

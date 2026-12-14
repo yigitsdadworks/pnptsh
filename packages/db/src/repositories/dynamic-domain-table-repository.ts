@@ -568,7 +568,6 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     readPermission: 'FIN_AUDIT_VERIFY',
     writePermission: 'FIN_DOMAIN_WRITE',
     fields: [
-      { column: 'masked_pan', label: 'Masked Card', type: 'text', required: true, defaultValue: '4543-****-****-1234' },
       { column: 'card_brand', label: 'Brand', type: 'select', defaultValue: 'VISA', options: ['VISA', 'MASTERCARD', 'TROY', 'AMEX'] },
       { column: 'auth_code', label: 'Auth Code', type: 'text' },
       { column: 'amount_try', label: 'Amount (TRY)', type: 'number', required: true, defaultValue: '5000' },

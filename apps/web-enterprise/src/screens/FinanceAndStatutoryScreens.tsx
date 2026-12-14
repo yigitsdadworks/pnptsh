@@ -93,12 +93,14 @@ export const DEFAULT_INTERCOMPANY_ELIMINATIONS: readonly IntercompanyElimination
 export const DEFAULT_GIB_QUEUE_DOCUMENTS: readonly GibQueueDocument[]  = [];
 
 export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> = (props) => {
-  const tenantId = props.tenantId ?? 'default-tenant';
+  const tenantId = props.tenantId?.trim() ?? '';
   let synchronizer: any = null;
   let resortDb: any = null;
   try {
-    synchronizer = getRouterStateSynchronizer(tenantId);
-    resortDb = getDefaultStatefulResortDb(tenantId);
+    if (tenantId) {
+      synchronizer = getRouterStateSynchronizer(tenantId);
+      resortDb = getDefaultStatefulResortDb(tenantId);
+    }
   } catch {
     // Edge fallback
   }
@@ -562,12 +564,14 @@ export const DEFAULT_BANK_POS_BATCHES: readonly BankPosBatch[]  = [];
 export const DEFAULT_LOGO_VOUCHER_LINES: readonly LogoVoucherLine[]  = [];
 
 export const BankPosAndLogoSyncScreen: FC<BankPosAndLogoSyncScreenProps> = (props) => {
-  const tenantId = props.tenantId ?? 'default-tenant';
+  const tenantId = props.tenantId?.trim() ?? '';
   let synchronizer: any = null;
   let resortDb: any = null;
   try {
-    synchronizer = getRouterStateSynchronizer(tenantId);
-    resortDb = getDefaultStatefulResortDb(tenantId);
+    if (tenantId) {
+      synchronizer = getRouterStateSynchronizer(tenantId);
+      resortDb = getDefaultStatefulResortDb(tenantId);
+    }
   } catch {
     // Edge fallback
   }
@@ -1131,12 +1135,14 @@ export interface ReportCatalogueStudioScreenProps {
 }
 
 export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> = (props) => {
-  const tenantId = props.tenantId ?? 'default-tenant';
+  const tenantId = props.tenantId?.trim() ?? '';
   let synchronizer: any = null;
   let resortDb: any = null;
   try {
-    synchronizer = getRouterStateSynchronizer(tenantId);
-    resortDb = getDefaultStatefulResortDb(tenantId);
+    if (tenantId) {
+      synchronizer = getRouterStateSynchronizer(tenantId);
+      resortDb = getDefaultStatefulResortDb(tenantId);
+    }
   } catch {
     // Edge fallback
   }

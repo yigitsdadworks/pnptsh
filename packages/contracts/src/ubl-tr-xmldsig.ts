@@ -1167,91 +1167,9 @@ export function signGibEAdisyonTicketXml(params: {
   });
 }
 
-export function buildSharedGibEAdisyonUblXml(input: SharedEAdisyonInput): SharedEAdisyonXmlResult {
-  const ettnUuid = input.ettnUuid ?? crypto.randomUUID();
-  let totalNet = new Decimal('0');
-  let totalKdv = new Decimal('0');
-
-  const lineXmlBlocks = input.lines.map((line, idx) => {
-    const qty = new Decimal(String(line.quantity));
-    const unitPrice = new Decimal(line.unitPriceTry);
-    const lineNet = qty.times(unitPrice);
-    const kdvRate = new Decimal(String(line.kdvRatePct));
-    const lineKdv = lineNet.times(kdvRate).dividedBy(new Decimal('100'));
-    totalNet = totalNet.plus(lineNet);
-    totalKdv = totalKdv.plus(lineKdv);
-    return `  <cac:TicketLine>
-    <cbc:ID>${escapeXmlText(line.lineId || String(idx + 1))}</cbc:ID>
-    <cbc:InvoicedQuantity unitCode="C62">${qty.toFixed(2)}</cbc:InvoicedQuantity>
-    <cbc:LineExtensionAmount currencyID="TRY">${lineNet.toFixed(2)}</cbc:LineExtensionAmount>
-    <cac:TaxTotal>
-      <cbc:TaxAmount currencyID="TRY">${lineKdv.toFixed(2)}</cbc:TaxAmount>
-      <cac:TaxSubtotal>
-        <cbc:TaxableAmount currencyID="TRY">${lineNet.toFixed(2)}</cbc:TaxableAmount>
-        <cbc:TaxAmount currencyID="TRY">${lineKdv.toFixed(2)}</cbc:TaxAmount>
-        <cbc:Percent>${kdvRate.toFixed(2)}</cbc:Percent>
-        <cac:TaxCategory><cac:TaxScheme><cbc:Name>KDV</cbc:Name><cbc:TaxTypeCode>0015</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory>
-      </cac:TaxSubtotal>
-    </cac:TaxTotal>
-    <cac:Item><cbc:Name>${escapeXmlText(line.itemName)}</cbc:Name></cac:Item>
-    <cac:Price><cbc:PriceAmount currencyID="TRY">${unitPrice.toFixed(2)}</cbc:PriceAmount></cac:Price>
-  </cac:TicketLine>`;
-  });
-
-  const totalGross = totalNet.plus(totalKdv);
-  const rawTicketXml = `<?xml version="1.0" encoding="UTF-8"?>
-<Ticket xmlns="urn:oasis:names:specification:ubl:schema:xsd:Ticket-2"
-        xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
-        xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
-  <cbc:UBLVersionID>2.1</cbc:UBLVersionID>
-  <cbc:CustomizationID>TR1.2</cbc:CustomizationID>
-  <cbc:ProfileID>EADISYON</cbc:ProfileID>
-  <cbc:ID>${escapeXmlText(input.adisyonNumber)}</cbc:ID>
-  <cbc:UUID>${escapeXmlText(ettnUuid)}</cbc:UUID>
-  <cbc:IssueDate>${escapeXmlText(input.issueDateIso)}</cbc:IssueDate>
-  <cbc:IssueTime>${escapeXmlText(input.issueTimeIso)}</cbc:IssueTime>
-  <cbc:TicketTypeCode>ADISYON</cbc:TicketTypeCode>
-  <cbc:Note>TABLE:${escapeXmlText(input.tableCode)}|CHECK:${escapeXmlText(input.checkId)}</cbc:Note>
-  <cbc:DocumentCurrencyCode>TRY</cbc:DocumentCurrencyCode>
-  <cac:AccountingSupplierParty>
-    <cac:Party>
-      <cac:PartyIdentification><cbc:ID schemeID="VKN">${escapeXmlText(input.supplierVkn)}</cbc:ID></cac:PartyIdentification>
-      <cac:PartyName><cbc:Name>${escapeXmlText(input.supplierTitle)}</cbc:Name></cac:PartyName>
-    </cac:Party>
-  </cac:AccountingSupplierParty>
-  <cac:TaxTotal>
-    <cbc:TaxAmount currencyID="TRY">${totalKdv.toFixed(2)}</cbc:TaxAmount>
-  </cac:TaxTotal>
-  <cac:LegalMonetaryTotal>
-    <cbc:LineExtensionAmount currencyID="TRY">${totalNet.toFixed(2)}</cbc:LineExtensionAmount>
-    <cbc:TaxExclusiveAmount currencyID="TRY">${totalNet.toFixed(2)}</cbc:TaxExclusiveAmount>
-    <cbc:TaxInclusiveAmount currencyID="TRY">${totalGross.toFixed(2)}</cbc:TaxInclusiveAmount>
-    <cbc:PayableAmount currencyID="TRY">${totalGross.toFixed(2)}</cbc:PayableAmount>
-  </cac:LegalMonetaryTotal>
-${lineXmlBlocks.join('\n')}
-</Ticket>`;
-
-  const xml =
-    input.signer || input.requireSignature
-      ? signGibEAdisyonTicketXml({
-          rawTicketXml,
-          adisyonNumber: input.adisyonNumber,
-          signingTimeIso: input.signingTimeIso ?? `${input.issueDateIso}T${input.issueTimeIso}Z`,
-          signer: input.signer,
-        })
-      : rawTicketXml;
-
-  const sha256Digest = crypto.createHash('sha256').update(xml, 'utf8').digest('hex');
-  return {
-    ettnUuid,
-    adisyonNumber: input.adisyonNumber,
-    xml,
-    sha256Digest,
-    totalNetTry: totalNet.toFixed(2),
-    totalKdvTry: totalKdv.toFixed(2),
-    totalGrossTry: totalGross.toFixed(2),
-  };
-}
+// Decision D7 (Wave-15 Sprint 03, O-P0-6):
+// Direct GİB self-ETTN e-Adisyon XML builders have been deleted.
+// Legal e-Adisyon documents are issued exclusively by Logo ERP (LOGO_EADISYON).
 
 // =============================================================================
 // 5. Protocol-Level ACK Validators (GİB 1200/1300 & Logo LOGICALREF)
