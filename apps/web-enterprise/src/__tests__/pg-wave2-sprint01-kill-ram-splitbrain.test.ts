@@ -68,6 +68,14 @@ describe('Wave-2 Sprint 01 — Kill :4100 RAM Split-Brain, Snapshot Clobber, Loo
         [tenantId, `W2S01_${suf}`, `Wave2 Sprint01 Resort ${suf}`],
       );
       await client.query(
+        `INSERT INTO public.folio_tender_gl_account (tenant_id, tender_code, tender_kind, logo_gl_account_code, is_active)
+         VALUES ($1::uuid, 'CASH', 'CASH', '100.01.001', TRUE),
+                ($1::uuid, 'CREDIT_CARD', 'CARD', '108.01.001', TRUE),
+                ($1::uuid, 'BANK', 'BANK_TRANSFER', '102.01.001', TRUE)
+         ON CONFLICT (tenant_id, tender_code) DO NOTHING`,
+        [tenantId],
+      );
+      await client.query(
         `INSERT INTO public.statutory_tax_rate_schedule (tenant_id, tax_type_code, rate_percent, effective_from)
          VALUES ($1::uuid, 'KDV_ACCOMMODATION', 10.0000, '2020-01-01'),
                 ($1::uuid, 'KONAKLAMA_VERGISI', 1.0000, '2020-01-01')`,

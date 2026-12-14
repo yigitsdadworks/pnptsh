@@ -375,6 +375,15 @@ export function buildForwardOnlyMigrationPlan() {
         ),
       ],
     },
+    {
+      migrationId: '041_wave7_sprint10_cashier_shift_attribution_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/038_wave7_sprint10_cashier_shift_attribution.sql'),
+          'utf8',
+        ),
+      ],
+    },
   ];
 
   return migrations.map((step) => {

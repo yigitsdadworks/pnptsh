@@ -71,6 +71,7 @@ import {
   TimeshareHoaRepository,
   depleteFefoBySkuAtomicTx,
   resolveActiveFolioWindowByRoomOrReservation,
+  resolveTenantWriteContextTx,
   recordAuditTrailEventTx,
   getSharedPostgresPoolDriver,
   toDeterministicUuid,
@@ -1921,11 +1922,25 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       if (!reservationId) {
         throw new Error('RESERVATION_ID_REQUIRED');
       }
+      const tenderCode = typeof input['tenderCode'] === 'string' ? input['tenderCode'].trim() : '';
+      if (!tenderCode) {
+        throw new Error('DEPOSIT_TENDER_REQUIRED');
+      }
+      const tenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
+        ? tenantId.toLowerCase()
+        : toDeterministicUuid('tenant', tenantId);
+      const actorStaffUserUuid = await getSharedPostgresPoolDriver().withTenantTransaction(tenantUuid, async (client) => {
+        const writeCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
+          staffUserUuid: ctx.actor?.id,
+        });
+        return writeCtx.actorStaffUserUuid;
+      });
       const res = await getCoreFolioRepo().postAdvanceDeposit(tenantId, {
         reservationId,
         windowNumber: input['windowNumber'] !== undefined ? Number(input['windowNumber']) : 1,
         amountTry: (input['amountTry'] as number | string) ?? '0.00',
-        tenderCode: typeof input['tenderCode'] === 'string' ? input['tenderCode'] : 'BANK',
+        tenderCode,
+        postedByUserId: actorStaffUserUuid,
         description: typeof input['description'] === 'string' ? input['description'] : null,
         referenceNo: typeof input['referenceNo'] === 'string' ? input['referenceNo'] : null,
       });
@@ -1943,15 +1958,26 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       if (!reservationId) {
         throw new Error('RESERVATION_ID_REQUIRED');
       }
+      const tenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
+        ? tenantId.toLowerCase()
+        : toDeterministicUuid('tenant', tenantId);
+      const actorStaffUserUuid = await getSharedPostgresPoolDriver().withTenantTransaction(tenantUuid, async (client) => {
+        const writeCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
+          staffUserUuid: ctx.actor?.id,
+        });
+        return writeCtx.actorStaffUserUuid;
+      });
       const applyPayload: {
         readonly reservationId: string;
         readonly windowNumber?: number;
         readonly amountTry?: number | string;
+        readonly postedByUserId: string | null;
         readonly description?: string | null;
         readonly referenceNo?: string | null;
       } = {
         reservationId,
         windowNumber: input['windowNumber'] !== undefined ? Number(input['windowNumber']) : 1,
+        postedByUserId: actorStaffUserUuid,
         description: typeof input['description'] === 'string' ? input['description'] : null,
         referenceNo: typeof input['referenceNo'] === 'string' ? input['referenceNo'] : null,
         ...(input['amountTry'] !== undefined ? { amountTry: input['amountTry'] as number | string } : {}),
@@ -1971,11 +1997,25 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       if (!reservationId) {
         throw new Error('RESERVATION_ID_REQUIRED');
       }
+      const tenderCode = typeof input['tenderCode'] === 'string' ? input['tenderCode'].trim() : '';
+      if (!tenderCode) {
+        throw new Error('DEPOSIT_TENDER_REQUIRED');
+      }
+      const tenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
+        ? tenantId.toLowerCase()
+        : toDeterministicUuid('tenant', tenantId);
+      const actorStaffUserUuid = await getSharedPostgresPoolDriver().withTenantTransaction(tenantUuid, async (client) => {
+        const writeCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
+          staffUserUuid: ctx.actor?.id,
+        });
+        return writeCtx.actorStaffUserUuid;
+      });
       const res = await getCoreFolioRepo().refundAdvanceDeposit(tenantId, {
         reservationId,
         windowNumber: input['windowNumber'] !== undefined ? Number(input['windowNumber']) : 1,
         amountTry: (input['amountTry'] as number | string) ?? '0.00',
-        tenderCode: typeof input['tenderCode'] === 'string' ? input['tenderCode'] : 'BANK',
+        tenderCode,
+        postedByUserId: actorStaffUserUuid,
         reasonCode: typeof input['reasonCode'] === 'string' ? input['reasonCode'] : null,
         description: typeof input['description'] === 'string' ? input['description'] : null,
         referenceNo: typeof input['referenceNo'] === 'string' ? input['referenceNo'] : null,

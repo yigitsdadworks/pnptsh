@@ -115,6 +115,14 @@ async function seedTenantWithTwoReservations(driver: PostgresPoolSqlDriver): Pro
       [vknId, tenantId, `72${String(crypto.randomInt(10_000_000, 99_999_999))}`],
     );
     await client.query(
+      `INSERT INTO public.folio_tender_gl_account (tenant_id, tender_code, tender_kind, logo_gl_account_code, is_active)
+       VALUES ($1::uuid, 'CASH', 'CASH', '100.01.001', TRUE),
+              ($1::uuid, 'CREDIT_CARD', 'CARD', '108.01.001', TRUE),
+              ($1::uuid, 'BANK', 'BANK_TRANSFER', '102.01.001', TRUE)
+       ON CONFLICT (tenant_id, tender_code) DO NOTHING`,
+      [tenantId],
+    );
+    await client.query(
       `INSERT INTO public.campus_building_block (block_id, tenant_id, block_code, block_name, block_type)
        VALUES ($1::uuid, $2::uuid, $3, 'Sprint02 Wing', 'HOTEL_WING')`,
       [blockId, tenantId, `B72_${suf}`],
@@ -334,13 +342,14 @@ describe('Wave-7 Sprint 02: Logo Sole-Issuer Document Pipeline (Real PG 17.11)',
       grossAmountTry: '11100.00',
       description: 'Thermal Suite 1 Night',
     });
-    // Post a cash payment on the same window — MUST NOT appear as an invoice line
+    // Post a payment on the same window — MUST NOT appear as an invoice line
     await folioRepo.postFolioPayment(fx.tenantId, {
       reservationId: fx.reservationId1,
       windowNumber: 1,
-      tenderCode: 'CASH',
+      tenderCode: 'CREDIT_CARD',
       amountTry: '11100.00',
-      description: 'Cash Checkout Settlement',
+      postedByUserId: fx.staffUserId,
+      description: 'Card Checkout Settlement',
     });
 
     const inv = await opsRepo.issueFolioInvoice(fx.tenantId, {

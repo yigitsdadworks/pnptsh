@@ -116,6 +116,15 @@ describe('Sprint 10 — Full Zero-Mock PostgreSQL 17.11 Day-1 Shift E2E Certific
       );
 
       await client.query(
+        `INSERT INTO public.folio_tender_gl_account (tenant_id, tender_code, tender_kind, logo_gl_account_code, is_active)
+         VALUES ($1::uuid, 'CASH', 'CASH', '100.01.001', TRUE),
+                ($1::uuid, 'CREDIT_CARD', 'CARD', '108.01.001', TRUE),
+                ($1::uuid, 'BANK', 'BANK_TRANSFER', '102.01.001', TRUE)
+         ON CONFLICT (tenant_id, tender_code) DO NOTHING`,
+        [tenantId],
+      );
+
+      await client.query(
         `INSERT INTO public.statutory_tax_rate_schedule
            (tax_schedule_id, tenant_id, tax_type_code, rate_percent, effective_from)
          VALUES
@@ -484,9 +493,10 @@ describe('Sprint 10 — Full Zero-Mock PostgreSQL 17.11 Day-1 Shift E2E Certific
     );
     await folioRepo.postFolioPayment(tenantId, {
       reservationId,
-      folioWindowId: w1.folioWindowId,
-      tenderCode: 'CREDIT_CARD_EFT_POS',
+      windowNumber: 1,
+      tenderCode: 'CREDIT_CARD',
       amountTry: balanceBefore,
+      postedByUserId: supervisorUserId,
       referenceNo: '3DS-DAY1-CHECKOUT',
     });
 

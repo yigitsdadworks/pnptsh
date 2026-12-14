@@ -117,6 +117,14 @@ describe('Sprint 01 — Live PostgreSQL 17.11 Folio Accounting, Night Audit, Cas
 
       // Stay A: agreed_nightly_breakdown_jsonb (Priority a) -> 2240.00 gross for 2026-12-03
       await client.query(
+        `INSERT INTO public.folio_tender_gl_account (tenant_id, tender_code, tender_kind, logo_gl_account_code, is_active)
+         VALUES ($1::uuid, 'CASH', 'CASH', '100.01.001', TRUE),
+                ($1::uuid, 'CREDIT_CARD', 'CARD', '108.01.001', TRUE),
+                ($1::uuid, 'BANK', 'BANK_TRANSFER', '102.01.001', TRUE)
+         ON CONFLICT (tenant_id, tender_code) DO NOTHING`,
+        [tenantId],
+      );
+      await client.query(
         `INSERT INTO public.reservation_master
            (reservation_id, tenant_id, pnr_code, primary_profile_id, booked_category_id, assigned_unit_id,
             rate_plan_id, agency_cari_id, channel_source_code, arrival_date, departure_date, reservation_status,
@@ -128,6 +136,14 @@ describe('Sprint 01 — Live PostgreSQL 17.11 Folio Accounting, Night Audit, Cas
       );
 
       // Stay B: agreed_total_try (Priority b) -> 6720.00 / 3 nights = 2240.00 gross/night
+      await client.query(
+        `INSERT INTO public.folio_tender_gl_account (tenant_id, tender_code, tender_kind, logo_gl_account_code, is_active)
+         VALUES ($1::uuid, 'CASH', 'CASH', '100.01.001', TRUE),
+                ($1::uuid, 'CREDIT_CARD', 'CARD', '108.01.001', TRUE),
+                ($1::uuid, 'BANK', 'BANK_TRANSFER', '102.01.001', TRUE)
+         ON CONFLICT (tenant_id, tender_code) DO NOTHING`,
+        [tenantId],
+      );
       await client.query(
         `INSERT INTO public.reservation_master
            (reservation_id, tenant_id, pnr_code, primary_profile_id, booked_category_id, assigned_unit_id,
@@ -153,6 +169,14 @@ describe('Sprint 01 — Live PostgreSQL 17.11 Folio Accounting, Night Audit, Cas
          VALUES ($1::uuid, $2::uuid, $3, 0, 23, 100.00, true),
                 ($1::uuid, $2::uuid, $4, 24, 143, 50.00, false)`,
         [tenantId, ratePlanId, `INF_${suf}`, `CHD_${suf}`],
+      );
+      await client.query(
+        `INSERT INTO public.folio_tender_gl_account (tenant_id, tender_code, tender_kind, logo_gl_account_code, is_active)
+         VALUES ($1::uuid, 'CASH', 'CASH', '100.01.001', TRUE),
+                ($1::uuid, 'CREDIT_CARD', 'CARD', '108.01.001', TRUE),
+                ($1::uuid, 'BANK', 'BANK_TRANSFER', '102.01.001', TRUE)
+         ON CONFLICT (tenant_id, tender_code) DO NOTHING`,
+        [tenantId],
       );
       await client.query(
         `INSERT INTO public.reservation_master
@@ -201,6 +225,8 @@ describe('Sprint 01 — Live PostgreSQL 17.11 Folio Accounting, Night Audit, Cas
     }
   });
 
+  let activeShiftId = '';
+
   it('1.1 & 1.2: computes exact 120.01.001 receivable balance, preserves original F&B/Spa GL on reversal & partial allowance', async () => {
     // 1. Post 1,120.00 TRY gross room charge (1,000.00 net + 20.00 KV + 100.00 KDV)
     const roomCharge = await folioRepo.postFolioCharge(tenantId, {
@@ -217,12 +243,23 @@ describe('Sprint 01 — Live PostgreSQL 17.11 Folio Accounting, Night Audit, Cas
     expect(roomCharge.kdv_amount_try).toBe('100.00');
     expect(await folioRepo.getReservationBalanceTry(tenantId, resAId)).toBe('1120.00');
 
+    // Open cashier shift before posting CASH payment (Wave-7 Sprint 10 shift attribution)
+    const openedShift = await folioRepo.openCashierShift(tenantId, {
+      cashierUserId: staffUserId,
+      profitCenterId,
+      openingFloatTry: '1000.00',
+    });
+    expect(openedShift.shift_status).toBe('OPEN');
+    expect(openedShift.closed_at).toBeNull();
+    activeShiftId = openedShift.shift_session_id;
+
     // 2. Post 500.00 TRY payment -> balance must be 620.00
     await folioRepo.postFolioPayment(tenantId, {
       reservationId: resAId,
       windowNumber: 1,
       tenderCode: 'CASH',
       amountTry: 500.0,
+      postedByUserId: staffUserId,
       description: 'Cash Partial Settlement',
       referenceNo: 'PAY-S01-01',
     });
@@ -283,6 +320,7 @@ describe('Sprint 01 — Live PostgreSQL 17.11 Folio Accounting, Night Audit, Cas
       windowNumber: 1,
       amountTry: '2000.00',
       tenderCode: 'BANK',
+      postedByUserId: staffUserId,
       referenceNo: 'DEP-S01-01',
     });
     expect(dep.remainingDepositBalanceTry).toBe('2000.00');
@@ -295,6 +333,7 @@ describe('Sprint 01 — Live PostgreSQL 17.11 Folio Accounting, Night Audit, Cas
       reservationId: resAId,
       windowNumber: 1,
       amountTry: '1200.00',
+      postedByUserId: staffUserId,
       referenceNo: 'DEP-APP-01',
     });
     expect(applied.remainingDepositBalanceTry).toBe('800.00');
@@ -306,6 +345,7 @@ describe('Sprint 01 — Live PostgreSQL 17.11 Folio Accounting, Night Audit, Cas
       windowNumber: 1,
       amountTry: '300.00',
       tenderCode: 'BANK',
+      postedByUserId: staffUserId,
       reasonCode: 'PARTIAL_CANCEL_REFUND',
     });
     expect(refunded.remainingDepositBalanceTry).toBe('500.00');
@@ -316,25 +356,19 @@ describe('Sprint 01 — Live PostgreSQL 17.11 Folio Accounting, Night Audit, Cas
       folioRepo.refundAdvanceDeposit(tenantId, {
         reservationId: resAId,
         amountTry: '500.01',
+        tenderCode: 'BANK',
+        postedByUserId: staffUserId,
       }),
     ).rejects.toThrow(/INSUFFICIENT_ADVANCE_DEPOSIT_BALANCE/);
   });
 
   it('1.4 (Cashier Shift): open shift blocks readiness, blind close computes exact variance and clears blocker', async () => {
-    const shift = await folioRepo.openCashierShift(tenantId, {
-      cashierUserId: staffUserId,
-      profitCenterId,
-      openingFloatTry: '1000.00',
-    });
-    expect(shift.shift_status).toBe('OPEN');
-    expect(shift.closed_at).toBeNull();
-
     const readinessOpen = await folioRepo.getNightAuditOperationalReadiness(tenantId, initialBusinessDate);
     expect(readinessOpen.openCashierShiftsCount).toBe(1);
 
-    // Earlier in test 1 we posted a 500.00 CASH payment on 2026-12-03, so expected cash = 1000.00 + 500.00 = 1500.00
+    // Earlier in test 1 we posted a 500.00 CASH payment attributed to this shift, so expected cash = 1000.00 + 500.00 = 1500.00
     const closed = await folioRepo.closeCashierShiftBlind(tenantId, {
-      shiftSessionId: shift.shift_session_id,
+      shiftSessionId: activeShiftId,
       blindDeclaredCashTry: '1480.00',
       closedByUserId: staffUserId,
     });

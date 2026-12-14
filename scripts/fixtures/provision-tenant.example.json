@@ -52,5 +52,12 @@
       "trxCode": "<PMS-TRX-CODE>",
       "logoServiceCode": "<LOGO-SERVICE-CARD-CODE>"
     }
+  ],
+  "tenderGlAccounts": [
+    {
+      "tenderCode": "<TENDER-CODE-CASH>",
+      "tenderKind": "<CASH|CARD|BANK_TRANSFER|OTHER>",
+      "logoGlAccountCode": "<TEKDUZEN-GL-100-108-102>"
+    }
   ]
 }

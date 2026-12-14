@@ -108,6 +108,127 @@ export interface CashierShiftSessionRow {
   readonly closed_at: string | null;
 }
 
+export type FolioTenderKind = 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'OTHER';
+
+export interface ResolvedTenderGlAccount {
+  readonly tenderCode: string;
+  readonly tenderKind: FolioTenderKind;
+  readonly glAccountCode: string;
+}
+
+export interface CashierShiftListRow {
+  readonly shift_session_id: string;
+  readonly tenant_id: string;
+  readonly cashier_user_id: string;
+  readonly cashier_full_name: string | null;
+  readonly profit_center_id: string;
+  readonly facility_name_tr: string | null;
+  readonly business_date: string;
+  readonly opening_float_try: string;
+  readonly system_expected_cash: string | null;
+  readonly blind_declared_cash: string | null;
+  readonly over_short_variance_try: string | null;
+  readonly variance_reason_code: string | null;
+  readonly shift_status: string;
+  readonly opened_at: string;
+  readonly closed_at: string | null;
+}
+
+export interface ProfitCenterOption {
+  readonly profit_center_id: string;
+  readonly facility_code: string;
+  readonly facility_name_tr: string;
+}
+
+export interface AdvanceDepositBalanceRow {
+  readonly reservation_id: string;
+  readonly pnr_code: string;
+  readonly arrival_date: string;
+  readonly departure_date: string;
+  readonly reservation_status: string;
+  readonly deposit_balance_try: string;
+}
+
+/**
+ * Resolve an active tender code to its Tekduzen GL account from public.folio_tender_gl_account.
+ * Fails closed with FOLIO_TENDER_GL_NOT_MAPPED when unconfigured or inactive.
+ */
+export async function resolveTenderGlAccountTx(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+  tenderCode: string,
+): Promise<ResolvedTenderGlAccount> {
+  const normalized = String(tenderCode ?? '').trim().toUpperCase();
+  if (!normalized) {
+    throw new Error('FOLIO_TENDER_GL_NOT_MAPPED: ');
+  }
+  const res = await client.query<{
+    tender_code: string;
+    tender_kind: FolioTenderKind;
+    logo_gl_account_code: string;
+  }>(
+    `SELECT tender_code, tender_kind, logo_gl_account_code
+       FROM public.folio_tender_gl_account
+      WHERE tenant_id = $1::uuid
+        AND tender_code = $2
+        AND is_active = TRUE
+      LIMIT 1`,
+    [tenantUuid, normalized],
+  );
+  const row = res.rows[0];
+  if (!row) {
+    throw new Error(`FOLIO_TENDER_GL_NOT_MAPPED: ${normalized}`);
+  }
+  return {
+    tenderCode: row.tender_code,
+    tenderKind: row.tender_kind,
+    glAccountCode: row.logo_gl_account_code,
+  };
+}
+
+async function resolveCashShiftForPostingTx(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+  postedByUserId: string | null,
+  resolvedTender: ResolvedTenderGlAccount,
+): Promise<string | null> {
+  if (resolvedTender.tenderKind === 'CASH') {
+    if (!postedByUserId) {
+      throw new Error('CASH_TENDER_REQUIRES_STAFF_ACTOR: cash postings require an authenticated staff actor');
+    }
+    const shiftRes = await client.query<{ shift_session_id: string }>(
+      `SELECT shift_session_id::text
+         FROM public.cashier_shift_session
+        WHERE tenant_id = $1::uuid
+          AND cashier_user_id = $2::uuid
+          AND shift_status = 'OPEN'
+        FOR SHARE`,
+      [tenantUuid, postedByUserId],
+    );
+    const shiftId = shiftRes.rows[0]?.shift_session_id;
+    if (!shiftId) {
+      throw new Error(
+        `CASHIER_SHIFT_NOT_OPEN: staff user ${postedByUserId} has no OPEN cashier shift for cash tender ${resolvedTender.tenderCode}`,
+      );
+    }
+    return shiftId;
+  }
+
+  if (!postedByUserId) {
+    return null;
+  }
+  const shiftRes = await client.query<{ shift_session_id: string }>(
+    `SELECT shift_session_id::text
+       FROM public.cashier_shift_session
+      WHERE tenant_id = $1::uuid
+        AND cashier_user_id = $2::uuid
+        AND shift_status = 'OPEN'
+      LIMIT 1`,
+    [tenantUuid, postedByUserId],
+  );
+  return shiftRes.rows[0]?.shift_session_id ?? null;
+}
+
 export interface CityLedgerAgingAgencyBucket {
   readonly cariId: string | null;
   readonly agencyCode: string;
@@ -920,6 +1041,7 @@ export class CoreFolioAndNightAuditRepository {
       readonly windowNumber?: number;
       readonly tenderCode: string;
       readonly amountTry: number | string;
+      readonly postedByUserId: string | null;
       readonly description?: string | null;
       readonly referenceNo?: string | null;
     },
@@ -929,9 +1051,20 @@ export class CoreFolioAndNightAuditRepository {
     if (payMoney.toKurus() <= 0n) {
       throw new Error('PAYMENT_AMOUNT_MUST_BE_POSITIVE');
     }
-    const trx = `PAY_${input.tenderCode.trim().toUpperCase()}`.slice(0, 20);
+    const rawTender = typeof input.tenderCode === 'string' ? input.tenderCode.trim() : '';
+    if (!rawTender) {
+      throw new Error('PAYMENT_TENDER_REQUIRED');
+    }
 
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const resolvedTender = await resolveTenderGlAccountTx(client, tenantUuid, rawTender);
+      const cashierShiftSessionId = await resolveCashShiftForPostingTx(
+        client,
+        tenantUuid,
+        input.postedByUserId,
+        resolvedTender,
+      );
+      const trx = `PAY_${resolvedTender.tenderCode}`.slice(0, 20);
       const { folioWindowId, sellerVknId, unitId } = await ensureWindowTx(
         client,
         tenantUuid,
@@ -947,7 +1080,7 @@ export class CoreFolioAndNightAuditRepository {
       const refText = input.referenceNo?.trim().slice(0, 64) || null;
 
       // Balanced Double-Entry Settlement Batch:
-      //   1. DEBIT  102.01.001 (Cash / VPOS Clearing)
+      //   1. DEBIT  <resolvedTender.glAccountCode> (Tekduzen 100/102/108)
       //   2. CREDIT 120.01.001 (Guest Ledger Receivable)
       await client.query(
         `INSERT INTO public.folio_ledger_entry (
@@ -955,15 +1088,32 @@ export class CoreFolioAndNightAuditRepository {
            business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
            net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
            gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no
+           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no,
+           posted_by_user_id, cashier_shift_session_id
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-           $6::date, 'D', $7, 'SETTLEMENT', '102.01.001',
+           $6::date, 'D', $7, 'SETTLEMENT', $12,
            $8, 0, 0.00, 0, 0.00,
            $8, 'TRY', $8, $8, 0.00,
-           $8, false, 'PAYMENT', $9::uuid, $10, $11
+           $8, false, 'PAYMENT', $9::uuid, $10, $11,
+           $13::uuid, $14::uuid
          )`,
-        [bankDrId, tenantUuid, folioWindowId, sellerVknId, unitId, businessDate, `${trx}_DR`.slice(0, 24), amtStr, batchId, descText, refText],
+        [
+          bankDrId,
+          tenantUuid,
+          folioWindowId,
+          sellerVknId,
+          unitId,
+          businessDate,
+          `${trx}_DR`.slice(0, 24),
+          amtStr,
+          batchId,
+          descText,
+          refText,
+          resolvedTender.glAccountCode,
+          input.postedByUserId,
+          cashierShiftSessionId,
+        ],
       );
       await client.query(
         `INSERT INTO public.folio_ledger_entry (
@@ -971,15 +1121,31 @@ export class CoreFolioAndNightAuditRepository {
            business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
            net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
            gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no
+           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no,
+           posted_by_user_id, cashier_shift_session_id
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
            $6::date, 'C', $7, 'SETTLEMENT', '120.01.001',
            $8, 0, 0.00, 0, 0.00,
            $8, 'TRY', $8, 0.00, $8,
-           $8, false, 'PAYMENT', $9::uuid, $10, $11
+           $8, false, 'PAYMENT', $9::uuid, $10, $11,
+           $12::uuid, $13::uuid
          )`,
-        [entryId, tenantUuid, folioWindowId, sellerVknId, unitId, businessDate, trx, amtStr, batchId, descText, refText],
+        [
+          entryId,
+          tenantUuid,
+          folioWindowId,
+          sellerVknId,
+          unitId,
+          businessDate,
+          trx,
+          amtStr,
+          batchId,
+          descText,
+          refText,
+          input.postedByUserId,
+          cashierShiftSessionId,
+        ],
       );
 
       const res = await client.query<FolioLedgerEntryRow>(
@@ -2596,7 +2762,8 @@ export class CoreFolioAndNightAuditRepository {
       readonly reservationId: string;
       readonly windowNumber?: number;
       readonly amountTry: number | string;
-      readonly tenderCode?: string;
+      readonly tenderCode: string;
+      readonly postedByUserId: string | null;
       readonly description?: string | null;
       readonly referenceNo?: string | null;
     },
@@ -2606,10 +2773,20 @@ export class CoreFolioAndNightAuditRepository {
     if (depMoney.toKurus() <= 0n) {
       throw new Error('ADVANCE_DEPOSIT_AMOUNT_MUST_BE_POSITIVE');
     }
-    const tender = (input.tenderCode || 'BANK').trim().toUpperCase().slice(0, 10);
-    const trx = `DEP_ADV_${tender}`.slice(0, 20);
+    const rawTender = typeof input.tenderCode === 'string' ? input.tenderCode.trim() : '';
+    if (!rawTender) {
+      throw new Error('DEPOSIT_TENDER_REQUIRED');
+    }
 
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const resolvedTender = await resolveTenderGlAccountTx(client, tenantUuid, rawTender);
+      const cashierShiftSessionId = await resolveCashShiftForPostingTx(
+        client,
+        tenantUuid,
+        input.postedByUserId,
+        resolvedTender,
+      );
+      const trx = `DEP_ADV_${resolvedTender.tenderCode.slice(0, 10)}`.slice(0, 20);
       const { folioWindowId, sellerVknId, unitId } = await ensureWindowTx(
         client,
         tenantUuid,
@@ -2625,7 +2802,7 @@ export class CoreFolioAndNightAuditRepository {
       const refText = input.referenceNo?.trim().slice(0, 64) || null;
 
       // Balanced Double-Entry Advance Deposit:
-      //   1. DEBIT  102.01.001 (Cash / Bank Clearing)
+      //   1. DEBIT  <resolvedTender.glAccountCode> (Tekduzen 100/102/108)
       //   2. CREDIT 340.01.001 (Alinan Siparis Avanslari — Advance Deposits)
       await client.query(
         `INSERT INTO public.folio_ledger_entry (
@@ -2633,15 +2810,32 @@ export class CoreFolioAndNightAuditRepository {
            business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
            net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
            gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no
+           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no,
+           posted_by_user_id, cashier_shift_session_id
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-           $6::date, 'D', $7, 'DEPOSIT', '102.01.001',
+           $6::date, 'D', $7, 'DEPOSIT', $12,
            $8, 0, 0.00, 0, 0.00,
            $8, 'TRY', $8, $8, 0.00,
-           $8, false, 'ADVANCE_DEPOSIT', $9::uuid, $10, $11
+           $8, false, 'ADVANCE_DEPOSIT', $9::uuid, $10, $11,
+           $13::uuid, $14::uuid
          )`,
-        [bankDrId, tenantUuid, folioWindowId, sellerVknId, unitId, businessDate, `${trx}_DR`.slice(0, 24), amtStr, batchId, descText, refText],
+        [
+          bankDrId,
+          tenantUuid,
+          folioWindowId,
+          sellerVknId,
+          unitId,
+          businessDate,
+          `${trx}_DR`.slice(0, 24),
+          amtStr,
+          batchId,
+          descText,
+          refText,
+          resolvedTender.glAccountCode,
+          input.postedByUserId,
+          cashierShiftSessionId,
+        ],
       );
       await client.query(
         `INSERT INTO public.folio_ledger_entry (
@@ -2649,15 +2843,31 @@ export class CoreFolioAndNightAuditRepository {
            business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
            net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
            gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no
+           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no,
+           posted_by_user_id, cashier_shift_session_id
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
            $6::date, 'C', $7, 'DEPOSIT', '340.01.001',
            $8, 0, 0.00, 0, 0.00,
            $8, 'TRY', $8, 0.00, $8,
-           $8, false, 'ADVANCE_DEPOSIT', $9::uuid, $10, $11
+           $8, false, 'ADVANCE_DEPOSIT', $9::uuid, $10, $11,
+           $12::uuid, $13::uuid
          )`,
-        [depCrId, tenantUuid, folioWindowId, sellerVknId, unitId, businessDate, trx, amtStr, batchId, descText, refText],
+        [
+          depCrId,
+          tenantUuid,
+          folioWindowId,
+          sellerVknId,
+          unitId,
+          businessDate,
+          trx,
+          amtStr,
+          batchId,
+          descText,
+          refText,
+          input.postedByUserId,
+          cashierShiftSessionId,
+        ],
       );
 
       const balRes = await client.query<{ bal: string }>(
@@ -2688,6 +2898,7 @@ export class CoreFolioAndNightAuditRepository {
       readonly reservationId: string;
       readonly windowNumber?: number;
       readonly amountTry?: number | string;
+      readonly postedByUserId: string | null;
       readonly description?: string | null;
       readonly referenceNo?: string | null;
     },
@@ -2744,15 +2955,17 @@ export class CoreFolioAndNightAuditRepository {
            business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
            net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
            gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no
+           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no,
+           posted_by_user_id, cashier_shift_session_id
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
            $6::date, 'D', 'DEP_APPLY_DR', 'SETTLEMENT', '340.01.001',
            $7, 0, 0.00, 0, 0.00,
            $7, 'TRY', $7, $7, 0.00,
-           $7, false, 'DEPOSIT_APPLICATION', $8::uuid, $9, $10
+           $7, false, 'DEPOSIT_APPLICATION', $8::uuid, $9, $10,
+           $11::uuid, NULL
          )`,
-        [depDrId, tenantUuid, folioWindowId, sellerVknId, unitId, businessDate, amtStr, batchId, descText, refText],
+        [depDrId, tenantUuid, folioWindowId, sellerVknId, unitId, businessDate, amtStr, batchId, descText, refText, input.postedByUserId],
       );
       await client.query(
         `INSERT INTO public.folio_ledger_entry (
@@ -2760,15 +2973,17 @@ export class CoreFolioAndNightAuditRepository {
            business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
            net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
            gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no
+           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no,
+           posted_by_user_id, cashier_shift_session_id
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
            $6::date, 'C', 'DEP_APPLY', 'SETTLEMENT', '120.01.001',
            $7, 0, 0.00, 0, 0.00,
            $7, 'TRY', $7, 0.00, $7,
-           $7, false, 'DEPOSIT_APPLICATION', $8::uuid, $9, $10
+           $7, false, 'DEPOSIT_APPLICATION', $8::uuid, $9, $10,
+           $11::uuid, NULL
          )`,
-        [arCrId, tenantUuid, folioWindowId, sellerVknId, unitId, businessDate, amtStr, batchId, descText, refText],
+        [arCrId, tenantUuid, folioWindowId, sellerVknId, unitId, businessDate, amtStr, batchId, descText, refText, input.postedByUserId],
       );
 
       const remaining = availMoney.subtract(applyMoney).amount.toFixed(2);
@@ -2788,7 +3003,8 @@ export class CoreFolioAndNightAuditRepository {
       readonly reservationId: string;
       readonly windowNumber?: number;
       readonly amountTry: number | string;
-      readonly tenderCode?: string;
+      readonly tenderCode: string;
+      readonly postedByUserId: string | null;
       readonly reasonCode?: string | null;
       readonly description?: string | null;
       readonly referenceNo?: string | null;
@@ -2799,10 +3015,20 @@ export class CoreFolioAndNightAuditRepository {
     if (refundMoney.toKurus() <= 0n) {
       throw new Error('DEPOSIT_REFUND_AMOUNT_MUST_BE_POSITIVE');
     }
-    const tender = (input.tenderCode || 'BANK').trim().toUpperCase().slice(0, 10);
-    const trx = `DEP_REF_${tender}`.slice(0, 20);
+    const rawTender = typeof input.tenderCode === 'string' ? input.tenderCode.trim() : '';
+    if (!rawTender) {
+      throw new Error('DEPOSIT_TENDER_REQUIRED');
+    }
 
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const resolvedTender = await resolveTenderGlAccountTx(client, tenantUuid, rawTender);
+      const cashierShiftSessionId = await resolveCashShiftForPostingTx(
+        client,
+        tenantUuid,
+        input.postedByUserId,
+        resolvedTender,
+      );
+      const trx = `DEP_REF_${resolvedTender.tenderCode.slice(0, 10)}`.slice(0, 20);
       const availRes = await client.query<{ bal: string }>(
         `SELECT COALESCE(SUM(
                   CASE WHEN le.logo_gl_account_code LIKE '340.%'
@@ -2839,22 +3065,38 @@ export class CoreFolioAndNightAuditRepository {
 
       // Balanced Double-Entry Advance Deposit Refund:
       //   1. DEBIT  340.01.001 (Reduce Advance Deposit Liability)
-      //   2. CREDIT 102.01.001 (Cash / Bank Outflow)
+      //   2. CREDIT <resolvedTender.glAccountCode> (Tekduzen 100/102/108 Outflow)
       await client.query(
         `INSERT INTO public.folio_ledger_entry (
            entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
            business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
            net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
            gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no
+           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no,
+           posted_by_user_id, cashier_shift_session_id
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
            $6::date, 'D', $7, 'DEPOSIT', '340.01.001',
            $8, 0, 0.00, 0, 0.00,
            $8, 'TRY', $8, $8, 0.00,
-           $8, false, 'DEPOSIT_REFUND', $9::uuid, $10, $11
+           $8, false, 'DEPOSIT_REFUND', $9::uuid, $10, $11,
+           $12::uuid, $13::uuid
          )`,
-        [depDrId, tenantUuid, folioWindowId, sellerVknId, unitId, businessDate, trx, amtStr, batchId, descText, refText],
+        [
+          depDrId,
+          tenantUuid,
+          folioWindowId,
+          sellerVknId,
+          unitId,
+          businessDate,
+          trx,
+          amtStr,
+          batchId,
+          descText,
+          refText,
+          input.postedByUserId,
+          cashierShiftSessionId,
+        ],
       );
       await client.query(
         `INSERT INTO public.folio_ledger_entry (
@@ -2862,15 +3104,32 @@ export class CoreFolioAndNightAuditRepository {
            business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
            net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
            gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no
+           amount_net_try, is_revenue, transaction_group, journal_batch_id, description, reference_no,
+           posted_by_user_id, cashier_shift_session_id
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-           $6::date, 'C', $7, 'DEPOSIT', '102.01.001',
+           $6::date, 'C', $7, 'DEPOSIT', $12,
            $8, 0, 0.00, 0, 0.00,
            $8, 'TRY', $8, 0.00, $8,
-           $8, false, 'DEPOSIT_REFUND', $9::uuid, $10, $11
+           $8, false, 'DEPOSIT_REFUND', $9::uuid, $10, $11,
+           $13::uuid, $14::uuid
          )`,
-        [bankCrId, tenantUuid, folioWindowId, sellerVknId, unitId, businessDate, `${trx}_CR`.slice(0, 24), amtStr, batchId, descText, refText],
+        [
+          bankCrId,
+          tenantUuid,
+          folioWindowId,
+          sellerVknId,
+          unitId,
+          businessDate,
+          `${trx}_CR`.slice(0, 24),
+          amtStr,
+          batchId,
+          descText,
+          refText,
+          resolvedTender.glAccountCode,
+          input.postedByUserId,
+          cashierShiftSessionId,
+        ],
       );
 
       const remaining = availMoney.subtract(refundMoney).amount.toFixed(2);
@@ -2957,15 +3216,20 @@ export class CoreFolioAndNightAuditRepository {
       if (!cur) throw new Error(`CASHIER_SHIFT_NOT_FOUND: ${input.shiftSessionId}`);
       if (cur.shift_status === 'CLOSED') throw new Error(`CASHIER_SHIFT_ALREADY_CLOSED: ${input.shiftSessionId}`);
 
-      // Compute real cash net movement on business_date from folio_ledger_entry (102.01.001 PAY_CASH / DEP_ADV_CASH / DEP_REF_CASH)
+      // Compute shift-attributed cash net movement from folio_ledger_entry
       const cashRes = await client.query<{ net_cash: string }>(
         `SELECT COALESCE(SUM(COALESCE(debit_amount_try, 0) - COALESCE(credit_amount_try, 0)), 0)::numeric(18,2)::text AS net_cash
          FROM public.folio_ledger_entry
          WHERE tenant_id = $1::uuid
-           AND business_date = $2::date
-           AND logo_gl_account_code = '102.01.001'
+           AND cashier_shift_session_id = $2::uuid
+           AND logo_gl_account_code IN (
+             SELECT logo_gl_account_code
+               FROM public.folio_tender_gl_account
+              WHERE tenant_id = $1::uuid
+                AND tender_kind = 'CASH'
+           )
            AND (trx_code LIKE 'PAY_CASH%' OR trx_code LIKE 'DEP_ADV_CASH%' OR trx_code LIKE 'DEP_REF_CASH%')`,
-        [tenantUuid, cur.business_date],
+        [tenantUuid, input.shiftSessionId],
       );
       const openingFloat = Money.from(cur.opening_float_try, 'TRY');
       const netCashCollected = Money.from(cashRes.rows[0]?.net_cash ?? '0.00', 'TRY');
@@ -3004,6 +3268,137 @@ export class CoreFolioAndNightAuditRepository {
     });
   }
 
+  public async listCashierShifts(
+    tenantId: string,
+    options?: {
+      readonly status?: 'OPEN' | 'CLOSED';
+      readonly businessDate?: string;
+      readonly limit?: number;
+    },
+  ): Promise<readonly CashierShiftListRow[]> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const limit = Math.max(1, Math.min(200, Math.floor(options?.limit ?? 50)));
+    const statusFilter = options?.status ? options.status.trim().toUpperCase() : null;
+    const dateFilter = options?.businessDate?.trim() || null;
+
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const conds: string[] = ['cs.tenant_id = $1::uuid'];
+      const params: unknown[] = [tenantUuid];
+      if (statusFilter === 'OPEN' || statusFilter === 'CLOSED') {
+        params.push(statusFilter);
+        conds.push(`cs.shift_status = $${params.length}`);
+      }
+      if (dateFilter) {
+        params.push(dateFilter);
+        conds.push(`cs.business_date = $${params.length}::date`);
+      }
+      params.push(limit);
+      const res = await client.query<CashierShiftListRow>(
+        `SELECT cs.shift_session_id::text,
+                cs.tenant_id::text,
+                cs.cashier_user_id::text,
+                su.full_name AS cashier_full_name,
+                cs.profit_center_id::text,
+                pc.facility_name_tr,
+                TO_CHAR(cs.business_date, 'YYYY-MM-DD') AS business_date,
+                cs.opening_float_try::text,
+                CASE WHEN cs.shift_status = 'OPEN' THEN NULL ELSE cs.system_expected_cash::text END AS system_expected_cash,
+                cs.blind_declared_cash::text,
+                cs.over_short_variance_try::text,
+                cs.variance_reason_code,
+                cs.shift_status,
+                cs.opened_at::text,
+                cs.closed_at::text
+           FROM public.cashier_shift_session cs
+           LEFT JOIN public.iam_staff_user su
+             ON su.tenant_id = cs.tenant_id AND su.user_id = cs.cashier_user_id
+           LEFT JOIN public.profit_center_facility pc
+             ON pc.tenant_id = cs.tenant_id AND pc.profit_center_id = cs.profit_center_id
+          WHERE ${conds.join(' AND ')}
+          ORDER BY cs.opened_at DESC
+          LIMIT $${params.length}`,
+        params,
+      );
+      return res.rows;
+    });
+  }
+
+  public async listActiveProfitCenters(tenantId: string): Promise<readonly ProfitCenterOption[]> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const res = await client.query<ProfitCenterOption>(
+        `SELECT profit_center_id::text, facility_code, facility_name_tr
+           FROM public.profit_center_facility
+          WHERE tenant_id = $1::uuid
+            AND is_active = TRUE
+          ORDER BY facility_code ASC`,
+        [tenantUuid],
+      );
+      return res.rows;
+    });
+  }
+
+  public async listActiveTenders(tenantId: string): Promise<readonly ResolvedTenderGlAccount[]> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const res = await client.query<{
+        tender_code: string;
+        tender_kind: FolioTenderKind;
+        logo_gl_account_code: string;
+      }>(
+        `SELECT tender_code, tender_kind, logo_gl_account_code
+           FROM public.folio_tender_gl_account
+          WHERE tenant_id = $1::uuid
+            AND is_active = TRUE
+          ORDER BY tender_code ASC`,
+        [tenantUuid],
+      );
+      return res.rows.map((r) => ({
+        tenderCode: r.tender_code,
+        tenderKind: r.tender_kind,
+        glAccountCode: r.logo_gl_account_code,
+      }));
+    });
+  }
+
+  public async listAdvanceDepositBalances(
+    tenantId: string,
+    options?: { readonly limit?: number },
+  ): Promise<readonly AdvanceDepositBalanceRow[]> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const limit = Math.max(1, Math.min(500, Math.floor(options?.limit ?? 100)));
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const res = await client.query<AdvanceDepositBalanceRow>(
+        `SELECT r.reservation_id::text,
+                r.pnr_code,
+                TO_CHAR(r.arrival_date, 'YYYY-MM-DD') AS arrival_date,
+                TO_CHAR(r.departure_date, 'YYYY-MM-DD') AS departure_date,
+                r.reservation_status,
+                COALESCE(SUM(
+                  CASE WHEN le.logo_gl_account_code LIKE '340.%'
+                       THEN COALESCE(le.credit_amount_try, 0) - COALESCE(le.debit_amount_try, 0)
+                       ELSE 0 END
+                ), 0)::numeric(18,2)::text AS deposit_balance_try
+           FROM public.reservation_master r
+           INNER JOIN public.folio_window fw
+             ON fw.tenant_id = r.tenant_id AND fw.reservation_id = r.reservation_id
+           LEFT JOIN public.folio_ledger_entry le
+             ON le.folio_window_id = fw.folio_window_id
+          WHERE r.tenant_id = $1::uuid
+          GROUP BY r.reservation_id, r.pnr_code, r.arrival_date, r.departure_date, r.reservation_status
+         HAVING COALESCE(SUM(
+                  CASE WHEN le.logo_gl_account_code LIKE '340.%'
+                       THEN COALESCE(le.credit_amount_try, 0) - COALESCE(le.debit_amount_try, 0)
+                       ELSE 0 END
+                ), 0) <> 0
+          ORDER BY r.arrival_date ASC, r.pnr_code ASC
+          LIMIT $2`,
+        [tenantUuid, limit],
+      );
+      return res.rows;
+    });
+  }
+
   public async getNightAuditOperationalReadiness(
     tenantId: string,
     businessDateOverride?: string,
@@ -3030,7 +3425,12 @@ export class CoreFolioAndNightAuditRepository {
               FROM public.folio_ledger_entry le
               WHERE le.tenant_id = $1::uuid
                 AND le.business_date = $2::date
-                AND le.logo_gl_account_code = '102.01.001'
+                AND le.logo_gl_account_code IN (
+                  SELECT logo_gl_account_code
+                    FROM public.folio_tender_gl_account
+                   WHERE tenant_id = le.tenant_id
+                     AND tender_kind = 'CARD'
+                )
                 AND (le.trx_code LIKE 'PAY_CARD%' OR le.trx_code LIKE 'PAY_POS%' OR le.trx_code LIKE 'PAY_CC%')
                 AND NOT EXISTS (
                   SELECT 1 FROM public.bank_pos_valor_settlement bp
@@ -3643,7 +4043,12 @@ export class CoreFolioAndNightAuditRepository {
                 TO_CHAR(le.business_date, 'YYYY-MM-DD') AS business_date
            FROM public.folio_ledger_entry le
           WHERE le.tenant_id = $1::uuid
-            AND le.logo_gl_account_code = '102.01.001'
+            AND le.logo_gl_account_code IN (
+              SELECT logo_gl_account_code
+                FROM public.folio_tender_gl_account
+               WHERE tenant_id = le.tenant_id
+                 AND tender_kind = 'CARD'
+            )
             AND (le.trx_code LIKE 'PAY_CARD%' OR le.trx_code LIKE 'PAY_POS%' OR le.trx_code LIKE 'PAY_CC%')
             AND NOT EXISTS (
               SELECT 1 FROM public.bank_pos_valor_settlement bp

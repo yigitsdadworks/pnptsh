@@ -10181,6 +10181,17 @@ export function createPanopteshPortalServer(
               }
 
               const paymentTender = rawPaymentMethod || 'CREDIT_CARD';
+              if (paymentTender.trim().toUpperCase() === 'CASH') {
+                res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: 'CASH_TENDER_REQUIRES_STAFF_ACTOR',
+                    message: 'Cash payments cannot be posted via guest express checkout.',
+                  }),
+                );
+                return;
+              }
               for (const w of guestPayableWindows) {
                 const wm = Money.from(w.balance_try ?? '0.00', 'TRY');
                 if (wm.toKurus() > 0n) {
@@ -10189,6 +10200,7 @@ export function createPanopteshPortalServer(
                     windowNumber: w.window_number,
                     tenderCode: paymentTender,
                     amountTry: wm.amount.toFixed(2),
+                    postedByUserId: null,
                     description: `Embedded SuperApp Express Checkout Settlement (W${w.window_number})`,
                     referenceNo:
                       settledAuthRef ??
@@ -10306,11 +10318,17 @@ export function createPanopteshPortalServer(
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
             const status =
-              msg.includes('OPEN_FOLIO') || msg.includes('CHECKOUT_BLOCKED') || msg.includes('BALANCE')
+              msg.includes('OPEN_FOLIO') ||
+              msg.includes('CHECKOUT_BLOCKED') ||
+              msg.includes('BALANCE') ||
+              msg.includes('FOLIO_BUSINESS_DATE_CLOSED') ||
+              msg.includes('FOLIO_LEDGER_APPEND_ONLY') ||
+              msg.includes('CASHIER_SHIFT_NOT_OPEN')
                 ? 409
                 : 422;
+            const safe = toClientSafeError(err, 'EXPRESS_CHECKOUT_ERROR');
             res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: msg }));
+            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
           }
           return;
         }
@@ -16100,11 +16118,32 @@ export function createPanopteshPortalServer(
           if (req.method === 'POST' && (subpath === 'folio/payment' || subpath === 'folio/payments')) {
             const folioRepo = getCoreFolioNightAuditRepo();
             const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const pTenantUuid = uuidRe.test(tenantId) ? tenantId.toLowerCase() : toDeterministicUuid('tenant', tenantId);
+            const rawTender = String(body['tenderCode'] ?? body['tender_code'] ?? body['tenderType'] ?? '').trim();
+            if (!rawTender) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'PAYMENT_TENDER_REQUIRED',
+                  message: 'A valid payment tenderCode is required.',
+                }),
+              );
+              return;
+            }
+            const actorStaffUserUuid = await getSharedPostgresPoolDriver().withTenantTransaction(
+              pTenantUuid,
+              async (client) => {
+                const writeCtx = await resolveTenantWriteContextTx(client, pTenantUuid, {
+                  staffUserUuid: proxyCtx.reqActor.staffUserUuid,
+                });
+                return writeCtx.actorStaffUserUuid;
+              },
+            );
             let resolvedResId = String(body['reservationId'] ?? body['reservation_id'] ?? '').trim();
             const rawFolioId = String(body['folioId'] ?? body['folioWindowId'] ?? '').trim();
             if (!resolvedResId && rawFolioId) {
               if (uuidRe.test(rawFolioId)) {
-                const pTenantUuid = uuidRe.test(tenantId) ? tenantId.toLowerCase() : toDeterministicUuid('tenant', tenantId);
                 const fwRes = await getSharedPostgresPoolDriver().withTenantTransaction(pTenantUuid, async (client) =>
                   client.query<{ reservation_id: string | null }>(
                     `SELECT reservation_id::text FROM public.folio_window WHERE tenant_id = $1::uuid AND folio_window_id = $2::uuid LIMIT 1`,
@@ -16119,8 +16158,9 @@ export function createPanopteshPortalServer(
             const entry = await folioRepo.postFolioPayment(tenantId, {
               reservationId: resolvedResId,
               windowNumber: Number(body['windowNumber'] ?? 1),
-              tenderCode: String(body['tenderCode'] ?? body['tender_code'] ?? body['tenderType'] ?? 'CREDIT_CARD'),
+              tenderCode: rawTender,
               amountTry: Number(body['amountTry'] ?? body['amount_try'] ?? 0),
+              postedByUserId: actorStaffUserUuid,
               description: body['description'] ? String(body['description']) : null,
               referenceNo: body['referenceNo']
                 ? String(body['referenceNo'])
@@ -17560,6 +17600,28 @@ export function createPanopteshPortalServer(
             if (safe.internal) console.error('[/api/core-pms/*:conflict]', err);
             res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: 'RESERVATION_CONFLICT', message: safe.message }));
+            return;
+          }
+          const rawErrMsg = err instanceof Error ? err.message : String(err);
+          if (
+            rawErrMsg.includes('FOLIO_BUSINESS_DATE_CLOSED') ||
+            rawErrMsg.includes('FOLIO_LEDGER_APPEND_ONLY') ||
+            rawErrMsg.includes('CASHIER_SHIFT_NOT_OPEN')
+          ) {
+            const safe = toClientSafeError(err, 'FOLIO_CONFLICT');
+            res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
+            return;
+          }
+          if (
+            rawErrMsg.includes('FOLIO_TENDER_GL_NOT_MAPPED') ||
+            rawErrMsg.includes('CASH_TENDER_REQUIRES_STAFF_ACTOR') ||
+            rawErrMsg.includes('PAYMENT_TENDER_REQUIRED') ||
+            rawErrMsg.includes('DEPOSIT_TENDER_REQUIRED')
+          ) {
+            const safe = toClientSafeError(err, 'FOLIO_VALIDATION_ERROR');
+            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: safe.code, message: safe.message }));
             return;
           }
           const safe = toClientSafeError(err, 'CORE_PMS_ERROR');

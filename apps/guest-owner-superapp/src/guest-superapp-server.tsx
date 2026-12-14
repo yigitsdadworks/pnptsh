@@ -65,6 +65,7 @@ import {
   resolveTenantContextErrorHttpStatus,
   loadSuperAppCanonicalStateAsync,
   resolveActiveFolioWindowByRoomOrReservation,
+  resolveTenderGlAccountTx,
   FolioResolutionError,
   isPgConnectivityError,
   PostgresSubjectEncryptionKeyRepository,
@@ -7468,6 +7469,7 @@ export function createGuestOwnerSuperAppServer(
                 ? 'APPLE_PAY'
                 : 'CARD_3DS';
             if (hasPositiveBalance) {
+              const resolvedTender = await resolveTenderGlAccountTx(client, tenantUuid, tenderCode);
               for (const w of guestPayableRows) {
                 const wMoney = Money.from(w.balance_try ?? '0.00', 'TRY');
                 if (wMoney.toKurus() <= 0n) continue;
@@ -7489,7 +7491,7 @@ export function createGuestOwnerSuperAppServer(
                      transaction_group, journal_batch_id, description, reference_no
                    ) VALUES (
                      $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid,
-                     $7::date, 'D', $8, 'SETTLEMENT', '102.01.001',
+                     $7::date, 'D', $8, 'SETTLEMENT', $13,
                      true, $9::numeric(18,2), 0, 0.00,
                      0, 0.00, $9::numeric(18,2),
                      'TRY', $9::numeric(18,2), 1.000000, $10,
@@ -7509,6 +7511,7 @@ export function createGuestOwnerSuperAppServer(
                     refText,
                     payBatchId,
                     settlementDescription,
+                    resolvedTender.glAccountCode,
                   ],
                 );
                 await client.query(

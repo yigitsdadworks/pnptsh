@@ -52,6 +52,14 @@ describe('Sprint 03 — Live PostgreSQL 17.11 Front Office Lifecycle, Sharers, L
         [tenantId, `S03_${suf}`, `Sprint03 Thermal Resort ${suf}`, businessDate],
       );
       await client.query(
+        `INSERT INTO public.folio_tender_gl_account (tenant_id, tender_code, tender_kind, logo_gl_account_code, is_active)
+         VALUES ($1::uuid, 'CASH', 'CASH', '100.01.001', TRUE),
+                ($1::uuid, 'CREDIT_CARD', 'CARD', '108.01.001', TRUE),
+                ($1::uuid, 'BANK', 'BANK_TRANSFER', '102.01.001', TRUE)
+         ON CONFLICT (tenant_id, tender_code) DO NOTHING`,
+        [tenantId],
+      );
+      await client.query(
         `INSERT INTO public.statutory_tax_rate_schedule (tenant_id, tax_type_code, rate_percent, effective_from)
          VALUES ($1::uuid, 'KDV_ACCOMMODATION', 10.0000, '2020-01-01'),
                 ($1::uuid, 'KONAKLAMA_VERGISI', 1.0000, '2020-01-01')`,
@@ -373,6 +381,7 @@ describe('Sprint 03 — Live PostgreSQL 17.11 Front Office Lifecycle, Sharers, L
       windowNumber: 1,
       tenderCode: 'CREDIT_CARD',
       amountTry: 750,
+      postedByUserId: null,
     });
 
     // Check-out now succeeds

@@ -122,6 +122,17 @@ describe('Wave-2 Sprint 03 — SuperApp EFT Fraud Closure, Multi-Window Checkout
         [tenantUuid, `W23_${suf}`, `Wave2 Sprint03 Resort ${suf}`, businessDate],
       );
       await client.query(
+        `INSERT INTO public.folio_tender_gl_account (tenant_id, tender_code, tender_kind, logo_gl_account_code, is_active)
+         VALUES ($1::uuid, 'CASH', 'CASH', '100.01.001', TRUE),
+                ($1::uuid, 'CREDIT_CARD', 'CARD', '108.01.001', TRUE),
+                ($1::uuid, 'CARD_3DS', 'CARD', '108.01.001', TRUE),
+                ($1::uuid, 'APPLE_PAY', 'CARD', '108.01.001', TRUE),
+                ($1::uuid, 'BANK', 'BANK_TRANSFER', '102.01.001', TRUE),
+                ($1::uuid, 'EFT_IBAN', 'BANK_TRANSFER', '102.01.001', TRUE)
+         ON CONFLICT (tenant_id, tender_code) DO NOTHING`,
+        [tenantUuid],
+      );
+      await client.query(
         `INSERT INTO public.legal_entity_vkn
            (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
          VALUES ($1::uuid, $2::uuid, $3, 'Wave2 Sprint03 Thermal AS', 'Bolu VD', 'HOTEL_OPERATOR', 1, 1)`,

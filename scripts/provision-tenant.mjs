@@ -24,6 +24,7 @@ const TOP_LEVEL_KEYS = new Set([
   'units',
   'adminUser',
   'logoServiceCards',
+  'tenderGlAccounts',
 ]);
 
 const CAMPUS_KEYS = new Set(['code', 'name']);
@@ -34,6 +35,10 @@ const UNIT_CATEGORY_KEYS = new Set(['code', 'name', 'maxAdults', 'maxChildren'])
 const UNIT_KEYS = new Set(['blockCode', 'categoryCode', 'unitNumber', 'floorNo', 'sectionCode']);
 const ADMIN_USER_KEYS = new Set(['username', 'displayName', 'roleCode']);
 const LOGO_CARD_KEYS = new Set(['trxCode', 'logoServiceCode']);
+const TENDER_GL_KEYS = new Set(['tenderCode', 'tenderKind', 'logoGlAccountCode']);
+const VALID_TENDER_KINDS = new Set(['CASH', 'CARD', 'BANK_TRANSFER', 'OTHER']);
+const TENDER_CODE_RE = /^[A-Z][A-Z0-9_]{1,15}$/;
+const LOGO_GL_CODE_RE = /^\d{3}(\.\d{2,3}){0,3}$/;
 
 function isPlaceholder(val) {
   return typeof val === 'string' && /^<[^>]+>$/.test(val.trim());
@@ -210,6 +215,50 @@ function validateInput(raw, isValidVkn) {
     });
   }
 
+  // tenderGlAccounts (Wave-7 Sprint 10 W7-10.8)
+  if (!Array.isArray(raw.tenderGlAccounts) || raw.tenderGlAccounts.length === 0) {
+    missing.push('tenderGlAccounts');
+  } else {
+    let hasCashTender = false;
+    raw.tenderGlAccounts.forEach((t, idx) => {
+      const p = `tenderGlAccounts[${idx}]`;
+      if (!t || typeof t !== 'object' || Array.isArray(t)) {
+        missing.push(p);
+        return;
+      }
+      checkUnknownKeys(t, TENDER_GL_KEYS, p, unknown);
+      if (!isNonEmptyString(t.tenderCode)) {
+        missing.push(`${p}.tenderCode`);
+      } else {
+        const tc = t.tenderCode.trim().toUpperCase();
+        if (!TENDER_CODE_RE.test(tc)) {
+          invalid.push(`${p}.tenderCode (${t.tenderCode} must match ^[A-Z][A-Z0-9_]{1,15}$)`);
+        }
+      }
+      if (!isNonEmptyString(t.tenderKind)) {
+        missing.push(`${p}.tenderKind`);
+      } else {
+        const tk = t.tenderKind.trim().toUpperCase();
+        if (!VALID_TENDER_KINDS.has(tk)) {
+          invalid.push(`${p}.tenderKind (${t.tenderKind} must be one of CASH, CARD, BANK_TRANSFER, OTHER)`);
+        } else if (tk === 'CASH') {
+          hasCashTender = true;
+        }
+      }
+      if (!isNonEmptyString(t.logoGlAccountCode)) {
+        missing.push(`${p}.logoGlAccountCode`);
+      } else {
+        const gl = t.logoGlAccountCode.trim();
+        if (!LOGO_GL_CODE_RE.test(gl)) {
+          invalid.push(`${p}.logoGlAccountCode (${t.logoGlAccountCode} must match ^\\d{3}(\\.\\d{2,3}){0,3}$)`);
+        }
+      }
+    });
+    if (!hasCashTender) {
+      invalid.push('tenderGlAccounts (at least one row with tenderKind: CASH is required)');
+    }
+  }
+
   return { missing, invalid, unknown };
 }
 
@@ -344,6 +393,11 @@ async function main() {
       trxCode: c.trxCode.trim(),
       logoServiceCode: c.logoServiceCode.trim(),
     })),
+    tenderGlAccounts: parsed.tenderGlAccounts.map((t) => ({
+      tenderCode: t.tenderCode.trim().toUpperCase(),
+      tenderKind: t.tenderKind.trim().toUpperCase(),
+      logoGlAccountCode: t.logoGlAccountCode.trim(),
+    })),
   };
 
   class DryRunRollbackSentinel extends Error {
@@ -472,6 +526,16 @@ async function main() {
            ) VALUES ($1::uuid, $2, $3)
            ON CONFLICT (tenant_id, trx_code) DO NOTHING`,
           [tenantUuid, card.trxCode, card.logoServiceCode],
+        );
+      }
+
+      for (const tender of planned.tenderGlAccounts) {
+        await client.query(
+          `INSERT INTO public.folio_tender_gl_account (
+             tenant_id, tender_code, tender_kind, logo_gl_account_code, is_active
+           ) VALUES ($1::uuid, $2, $3, $4, TRUE)
+           ON CONFLICT (tenant_id, tender_code) DO NOTHING`,
+          [tenantUuid, tender.tenderCode, tender.tenderKind, tender.logoGlAccountCode],
         );
       }
 

@@ -349,6 +349,17 @@ export async function seedSisterAppBaselineFixtureTx(
   );
   const resolvedCabinUuid = cabinCheck.rows[0]?.cabin_id ?? u.cabinUuid;
 
+  // Test-only Tekduzen tender -> GL mappings (Wave-7 Sprint 10 W7-10.8)
+  await client.query(
+    `INSERT INTO public.folio_tender_gl_account (tenant_id, tender_code, tender_kind, logo_gl_account_code, is_active)
+     VALUES
+       ($1::uuid, 'CASH', 'CASH', '100.01.001', TRUE),
+       ($1::uuid, 'CREDIT_CARD', 'CARD', '108.01.001', TRUE),
+       ($1::uuid, 'BANK', 'BANK_TRANSFER', '102.01.001', TRUE)
+     ON CONFLICT (tenant_id, tender_code) DO NOTHING`,
+    [u.tenantUuid],
+  );
+
   return {
     ...u,
     vknUuid: resolvedVknUuid,

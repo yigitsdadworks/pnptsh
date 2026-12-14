@@ -118,6 +118,7 @@ describe('Wave-5 Sprint 03 — Scoped Live PG Cache, Cross-Lambda Revision Check
     DynamicDomainTableRepository.clearSchemaInvalidTableKeys();
     await driver
       .withTransaction(async (client) => {
+        await client.query(`SET LOCAL session_replication_role = 'replica'`);
         await client.query(`DROP TABLE IF EXISTS public.w5_s3_broken_probe`);
         await client.query(`DELETE FROM public.cms_iptv_content_item WHERE tenant_id = $1::uuid`, [tenantId]);
         await client.query(`DELETE FROM public.folio_ledger_entry WHERE tenant_id = $1::uuid`, [tenantId]);
