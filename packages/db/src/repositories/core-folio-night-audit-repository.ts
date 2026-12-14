@@ -81,8 +81,33 @@ export interface NightAuditRolloverResult {
   readonly totalRoomRevenuePostedTry: string;
   readonly occupiedUnitsDirtiedCount: number;
   readonly stayoverTasksCreatedCount: number;
+  readonly stayoverCleanTasksCreatedCount: number;
   readonly logoMahsupOutboxId: string;
   readonly unpricedStays: readonly { readonly reservationId: string; readonly pnrCode: string }[];
+}
+
+export interface EodNoShowSweepInput {
+  readonly actorStaffUserUuid: string;
+  readonly applyOneNightPenalty?: boolean | undefined;
+  readonly businessDate?: string | undefined;
+}
+
+export interface EodNoShowSweptReservation {
+  readonly reservationId: string;
+  readonly pnrCode: string;
+  readonly previousStatus: string;
+  readonly newStatus: 'NO_SHOW';
+  readonly releasedUnitId: string | null;
+  readonly penaltyPostedTry: string;
+  readonly journalBatchId: string | null;
+}
+
+export interface EodNoShowSweepResult {
+  readonly tenantId: string;
+  readonly businessDate: string;
+  readonly sweptCount: number;
+  readonly totalPenaltyPostedTry: string;
+  readonly reservations: readonly EodNoShowSweptReservation[];
 }
 
 export interface NightAuditOperationalReadiness {
@@ -2016,6 +2041,58 @@ export class CoreFolioAndNightAuditRepository {
         if (insTask.rows.length > 0) stayoverTasksCreatedCount += 1;
       }
 
+      // P1-08: Reset all CHECKED_IN / IN_HOUSE stayover rooms (departure_date > nextBusinessDate)
+      // from CLEAN / INSPECTED to DIRTY and create idempotent STAYOVER_CLEAN HK tasks.
+      const stayoverUnitsRes = await client.query<{ unit_id: string }>(
+        `SELECT DISTINCT rm.assigned_unit_id::text AS unit_id
+         FROM public.reservation_master rm
+         WHERE rm.tenant_id = $1::uuid
+           AND rm.reservation_status IN ('CHECKED_IN', 'IN_HOUSE')
+           AND rm.assigned_unit_id IS NOT NULL
+           AND rm.departure_date > $2::date
+         ORDER BY rm.assigned_unit_id::text ASC`,
+        [tenantUuid, nextBusinessDate],
+      );
+      const stayoverUnitIds = stayoverUnitsRes.rows.map((r) => r.unit_id);
+      let extraStayoverDirtiedCount = 0;
+      let stayoverCleanTasksCreatedCount = 0;
+      if (stayoverUnitIds.length > 0) {
+        const stayoverDirtiedRes = await client.query<{ unit_id: string }>(
+          `UPDATE public.physical_unit
+           SET hk_condition_status = 'DIRTY'
+           WHERE tenant_id = $1::uuid
+             AND unit_id = ANY($2::uuid[])
+             AND hk_condition_status IN ('CLEAN', 'INSPECTED')
+           RETURNING unit_id::text AS unit_id`,
+          [tenantUuid, stayoverUnitIds],
+        );
+        extraStayoverDirtiedCount = stayoverDirtiedRes.rows.length;
+        for (let i = 0; i < stayoverUnitIds.length; i += 1) {
+          const stayoverUnitId = stayoverUnitIds[i]!;
+          const insStayoverClean = await client.query<{ hk_task_id: string }>(
+            `INSERT INTO public.hk_room_cleaning_task (
+               hk_task_id, tenant_id, seller_vkn_id, unit_id, business_date,
+               task_type, effort_credits, queue_position_order, task_status, task_kind
+             )
+             SELECT $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date,
+                    'STAYOVER_CLEAN', 1.00, $6, 'QUEUED', 'STAYOVER_CLEAN'
+             WHERE NOT EXISTS (
+               SELECT 1
+               FROM public.hk_room_cleaning_task t
+               WHERE t.tenant_id = $2::uuid
+                 AND t.unit_id = $4::uuid
+                 AND t.business_date = $5::date
+                 AND t.task_type = 'STAYOVER_CLEAN'
+             )
+             RETURNING hk_task_id`,
+            [crypto.randomUUID(), tenantUuid, defaultVknId, stayoverUnitId, nextBusinessDate, i + 1],
+          );
+          if (insStayoverClean.rows.length > 0) {
+            stayoverCleanTasksCreatedCount += 1;
+          }
+        }
+      }
+
       // Aggregate real balanced GL voucher lines from folio_ledger_entry for the closed business date
       const glLinesRes = await client.query<{
         logo_gl_account_code: string;
@@ -2111,10 +2188,401 @@ export class CoreFolioAndNightAuditRepository {
         inHouseStaysProcessed: inHouse.rows.length,
         roomChargesPostedCount: postedCount,
         totalRoomRevenuePostedTry: totalPostedMoney.amount.toFixed(2),
-        occupiedUnitsDirtiedCount: dirtiedUnitsRes.rows.length,
+        occupiedUnitsDirtiedCount: dirtiedUnitsRes.rows.length + extraStayoverDirtiedCount,
         stayoverTasksCreatedCount,
+        stayoverCleanTasksCreatedCount,
         logoMahsupOutboxId: outboxRow.outbox_id,
         unpricedStays,
+      };
+    });
+  }
+
+  /**
+   * P1-08: Automated EOD No-Show Batch Sweep.
+   * Finds all CONFIRMED / GUARANTEED arrivals with arrival_date <= business_date
+   * that did not check in, posts a balanced 1-night no-show penalty if enabled
+   * and a rate exists, transitions them to NO_SHOW, and releases assigned unit
+   * inventory atomically inside a single tenant transaction.
+   */
+  public async executeEodNoShowSweep(
+    tenantId: string,
+    input: EodNoShowSweepInput,
+  ): Promise<EodNoShowSweepResult> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const actorStaffUserUuid = input.actorStaffUserUuid?.trim();
+    if (!actorStaffUserUuid) {
+      throw new Error('NO_SHOW_SWEEP_ACTOR_REQUIRED: actorStaffUserUuid is required.');
+    }
+    const applyOneNightPenalty = input.applyOneNightPenalty !== false;
+
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      await client.query(
+        `SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext('eod_no_show_sweep'))`,
+        [tenantUuid],
+      );
+
+      const businessDate =
+        input.businessDate?.trim() || (await getTenantBusinessDate(client, tenantUuid));
+      const { kdvPct, konaklamaPct } = await resolveStatutoryTaxRatesTx(
+        client,
+        tenantUuid,
+        businessDate,
+        true,
+      );
+      const kdvGlCode = resolveOutputKdvGlAccount(kdvPct);
+      const defaultVknId = await ensureDefaultVknId(client, tenantUuid);
+
+      const candidatesRes = await client.query<{
+        reservation_id: string;
+        pnr_code: string;
+        reservation_status: string;
+        primary_profile_id: string;
+        assigned_unit_id: string | null;
+        booked_category_id: string | null;
+        rate_plan_id: string | null;
+        arrival_date: string;
+        departure_date: string;
+        agreed_total_try: string;
+        agreed_nightly_breakdown_jsonb: unknown;
+      }>(
+        `SELECT r.reservation_id::text AS reservation_id,
+                r.pnr_code,
+                r.reservation_status,
+                r.primary_profile_id::text AS primary_profile_id,
+                r.assigned_unit_id::text AS assigned_unit_id,
+                r.booked_category_id::text AS booked_category_id,
+                r.rate_plan_id::text AS rate_plan_id,
+                TO_CHAR(r.arrival_date, 'YYYY-MM-DD') AS arrival_date,
+                TO_CHAR(r.departure_date, 'YYYY-MM-DD') AS departure_date,
+                COALESCE(r.agreed_total_try, 0)::numeric(18,2)::text AS agreed_total_try,
+                r.agreed_nightly_breakdown_jsonb
+         FROM public.reservation_master r
+         WHERE r.tenant_id = $1::uuid
+           AND r.reservation_status IN ('CONFIRMED', 'GUARANTEED')
+           AND r.arrival_date <= $2::date
+         ORDER BY r.arrival_date ASC, r.created_at ASC
+         FOR UPDATE OF r`,
+        [tenantUuid, businessDate],
+      );
+
+      let totalPenaltyMoney = Money.zero('TRY');
+      const swept: EodNoShowSweptReservation[] = [];
+
+      for (const r of candidatesRes.rows) {
+        let oneNightGrossMoney: Money | null = null;
+        if (applyOneNightPenalty) {
+          // Priority 1: agreed_nightly_breakdown_jsonb first night / arrival date entry
+          const nightly = r.agreed_nightly_breakdown_jsonb;
+          if (Array.isArray(nightly) && nightly.length > 0) {
+            const firstEntry = nightly[0] as Record<string, unknown> | undefined;
+            const rawAmt =
+              firstEntry?.['grossTry'] ??
+              firstEntry?.['gross_try'] ??
+              firstEntry?.['rateTry'] ??
+              firstEntry?.['amountTry'] ??
+              firstEntry?.['rate'];
+            if (rawAmt !== undefined && rawAmt !== null) {
+              const dec = new Decimal(String(rawAmt));
+              if (dec.gt(0)) {
+                oneNightGrossMoney = Money.from(
+                  dec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
+                  'TRY',
+                );
+              }
+            }
+          } else if (nightly && typeof nightly === 'object') {
+            const map = nightly as Record<string, unknown>;
+            const rawAmt = map[r.arrival_date] ?? Object.values(map)[0];
+            if (rawAmt !== undefined && rawAmt !== null && (typeof rawAmt === 'string' || typeof rawAmt === 'number')) {
+              const dec = new Decimal(String(rawAmt));
+              if (dec.gt(0)) {
+                oneNightGrossMoney = Money.from(
+                  dec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
+                  'TRY',
+                );
+              }
+            }
+          }
+
+          // Priority 2: agreed_total_try / stay nights
+          if (!oneNightGrossMoney) {
+            const agreedDec = new Decimal(r.agreed_total_try || '0');
+            if (agreedDec.gt(0)) {
+              const stayMs =
+                Date.parse(`${r.departure_date}T00:00:00Z`) -
+                Date.parse(`${r.arrival_date}T00:00:00Z`);
+              const totalNights = Math.max(1, Math.round(stayMs / 86_400_000));
+              const perNight = agreedDec
+                .dividedBy(totalNights)
+                .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+              if (perNight.gt(0)) {
+                oneNightGrossMoney = Money.from(perNight.toFixed(2), 'TRY');
+              }
+            }
+          }
+
+          // Priority 3: RMS daily rate grid for arrival_date
+          if (!oneNightGrossMoney && (r.rate_plan_id || r.booked_category_id)) {
+            const gridRes = await client.query<{ rate_try: string }>(
+              `SELECT COALESCE(NULLIF(double_rate, 0), single_rate, 0)::numeric(18,2)::text AS rate_try
+               FROM public.rms_daily_rate_restriction_grid
+               WHERE tenant_id = $1::uuid
+                 AND stay_date = $2::date
+                 AND ($3::uuid IS NULL OR rate_plan_id = $3::uuid)
+                 AND ($4::uuid IS NULL OR category_id = $4::uuid)
+               ORDER BY COALESCE(NULLIF(double_rate, 0), single_rate, 0) DESC
+               LIMIT 1`,
+              [tenantUuid, r.arrival_date, r.rate_plan_id, r.booked_category_id],
+            );
+            const gridDec = new Decimal(gridRes.rows[0]?.rate_try || '0');
+            if (gridDec.gt(0)) {
+              oneNightGrossMoney = Money.from(
+                gridDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
+                'TRY',
+              );
+            }
+          }
+        }
+
+        let penaltyPostedTry = '0.00';
+        let journalBatchId: string | null = null;
+
+        if (oneNightGrossMoney && oneNightGrossMoney.toKurus() > 0n) {
+          // Ensure Window 1 exists for the reservation
+          let fwRes = await client.query<{ folio_window_id: string; seller_vkn_id: string }>(
+            `SELECT folio_window_id::text AS folio_window_id, seller_vkn_id::text AS seller_vkn_id
+             FROM public.folio_window
+             WHERE tenant_id = $1::uuid
+               AND reservation_id = $2::uuid
+               AND window_number = 1
+             LIMIT 1`,
+            [tenantUuid, r.reservation_id],
+          );
+          if (fwRes.rows.length === 0) {
+            fwRes = await client.query<{ folio_window_id: string; seller_vkn_id: string }>(
+              `INSERT INTO public.folio_window (
+                 folio_window_id, tenant_id, reservation_id, window_number,
+                 window_purpose, seller_vkn_id, payer_profile_id, window_status
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, 1,
+                 'GUEST_PERSONAL', $4::uuid, $5::uuid, 'OPEN'
+               )
+               RETURNING folio_window_id::text AS folio_window_id, seller_vkn_id::text AS seller_vkn_id`,
+              [
+                crypto.randomUUID(),
+                tenantUuid,
+                r.reservation_id,
+                defaultVknId,
+                r.primary_profile_id,
+              ],
+            );
+          }
+          const folioWindowId = fwRes.rows[0]!.folio_window_id;
+          const sellerVknId = fwRes.rows[0]!.seller_vkn_id;
+
+          const breakdown = computeGrossInclusiveTaxBreakdown(
+            oneNightGrossMoney,
+            kdvPct,
+            konaklamaPct,
+          );
+          const batchId = crypto.randomUUID();
+          const netStr = breakdown.netMoney.amount.toFixed(2);
+          const kdvStr = breakdown.kdvMoney.amount.toFixed(2);
+          const konakStr = breakdown.konaklamaMoney.amount.toFixed(2);
+          const grossStr = breakdown.grossMoney.amount.toFixed(2);
+          const refNo = `NOSHOW:${r.reservation_id}:${businessDate}`;
+          const desc = `EOD No-Show 1-Night Penalty (${r.pnr_code} / ${businessDate})`;
+
+          // Balanced 4-Leg Double-Entry Journal Batch (DR 120.01.001 = CR 600 + CR 391 + CR 360)
+          await client.query(
+            `INSERT INTO public.folio_ledger_entry (
+               entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+               business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+               net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+               gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+               amount_net_try, is_revenue, transaction_group, journal_batch_id,
+               description, reference_no
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+               $6::date, 'D', 'NO_SHOW_PENALTY', 'ROOMS', '120.01.001',
+               $7, $8, $9, $10, $11,
+               $12, 'TRY', $12, $12, 0.00,
+               $7, false, 'RECEIVABLE', $13::uuid,
+               $14, $15
+             )`,
+            [
+              crypto.randomUUID(),
+              tenantUuid,
+              folioWindowId,
+              sellerVknId,
+              r.assigned_unit_id,
+              businessDate,
+              netStr,
+              kdvPct,
+              kdvStr,
+              konaklamaPct,
+              konakStr,
+              grossStr,
+              batchId,
+              desc,
+              refNo,
+            ],
+          );
+          await client.query(
+            `INSERT INTO public.folio_ledger_entry (
+               entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+               business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+               net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+               gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+               amount_net_try, is_revenue, transaction_group, journal_batch_id,
+               description, reference_no
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+               $6::date, 'C', 'NO_SHOW_PENALTY_REV', 'ROOMS', '600.01.001',
+               $7, $8, 0.00, $9, 0.00,
+               $7, 'TRY', $7, 0.00, $7,
+               $7, true, 'ROOMS', $10::uuid,
+               $11, $12
+             )`,
+            [
+              crypto.randomUUID(),
+              tenantUuid,
+              folioWindowId,
+              sellerVknId,
+              r.assigned_unit_id,
+              businessDate,
+              netStr,
+              kdvPct,
+              konaklamaPct,
+              batchId,
+              desc,
+              refNo,
+            ],
+          );
+          if (breakdown.kdvMoney.toKurus() > 0n) {
+            await client.query(
+              `INSERT INTO public.folio_ledger_entry (
+                 entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+                 business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+                 net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+                 gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+                 amount_net_try, is_revenue, transaction_group, journal_batch_id,
+                 description, reference_no
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+                 $6::date, 'C', 'NO_SHOW_PENALTY_KDV', 'SCH-TAX-KDV', $7,
+                 0.00, $8, $9, 0.00, 0.00,
+                 $9, 'TRY', $9, 0.00, $9,
+                 0.00, false, 'TAX_LIABILITY', $10::uuid,
+                 $11, $12
+               )`,
+              [
+                crypto.randomUUID(),
+                tenantUuid,
+                folioWindowId,
+                sellerVknId,
+                r.assigned_unit_id,
+                businessDate,
+                kdvGlCode,
+                kdvPct,
+                kdvStr,
+                batchId,
+                desc,
+                refNo,
+              ],
+            );
+          }
+          if (breakdown.konaklamaMoney.toKurus() > 0n) {
+            await client.query(
+              `INSERT INTO public.folio_ledger_entry (
+                 entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+                 business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+                 net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+                 gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+                 amount_net_try, is_revenue, transaction_group, journal_batch_id,
+                 description, reference_no
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+                 $6::date, 'C', 'NO_SHOW_PENALTY_KONAK', 'SCH-TAX-KONAK', '360.02.001',
+                 0.00, 0.00, 0.00, $7, $8,
+                 $8, 'TRY', $8, 0.00, $8,
+                 0.00, false, 'TAX_LIABILITY', $9::uuid,
+                 $10, $11
+               )`,
+              [
+                crypto.randomUUID(),
+                tenantUuid,
+                folioWindowId,
+                sellerVknId,
+                r.assigned_unit_id,
+                businessDate,
+                konaklamaPct,
+                konakStr,
+                batchId,
+                desc,
+                refNo,
+              ],
+            );
+          }
+
+          penaltyPostedTry = grossStr;
+          journalBatchId = batchId;
+          totalPenaltyMoney = totalPenaltyMoney.add(breakdown.grossMoney);
+        }
+
+        // Transition reservation to NO_SHOW and release assigned unit inventory atomically
+        await client.query(
+          `UPDATE public.reservation_master
+              SET reservation_status = 'NO_SHOW',
+                  assigned_unit_id = NULL,
+                  cancellation_penalty_try = $3::numeric(18,2),
+                  cancellation_reason = 'EOD_NO_SHOW_SWEEP',
+                  cancelled_at = NOW()
+            WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid`,
+          [tenantUuid, r.reservation_id, penaltyPostedTry],
+        );
+
+        await client.query(
+          `DELETE FROM public.unit_inventory_day_lock
+            WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid`,
+          [tenantUuid, r.reservation_id],
+        );
+
+        if (r.assigned_unit_id) {
+          await client.query(
+            `UPDATE public.physical_unit
+                SET fo_occupancy_status = 'VACANT'
+              WHERE tenant_id = $1::uuid
+                AND unit_id = $2::uuid
+                AND fo_occupancy_status IN ('ASSIGNED', 'RESERVED')
+                AND NOT EXISTS (
+                  SELECT 1
+                    FROM public.reservation_master active_rm
+                   WHERE active_rm.tenant_id = $1::uuid
+                     AND active_rm.assigned_unit_id = $2::uuid
+                     AND active_rm.reservation_status IN ('CHECKED_IN', 'IN_HOUSE')
+                )`,
+            [tenantUuid, r.assigned_unit_id],
+          );
+        }
+
+        swept.push({
+          reservationId: r.reservation_id,
+          pnrCode: r.pnr_code,
+          previousStatus: r.reservation_status,
+          newStatus: 'NO_SHOW',
+          releasedUnitId: r.assigned_unit_id,
+          penaltyPostedTry,
+          journalBatchId,
+        });
+      }
+
+      return {
+        tenantId: tenantUuid,
+        businessDate,
+        sweptCount: swept.length,
+        totalPenaltyPostedTry: totalPenaltyMoney.amount.toFixed(2),
+        reservations: swept,
       };
     });
   }

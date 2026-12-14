@@ -11,7 +11,12 @@ import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { Money, Decimal } from '@panoptesh/kernel';
-import { getSharedPostgresPoolDriver, toDeterministicUuid } from '@panoptesh/db';
+import {
+  computeIdentityDocBlindIndex,
+  encryptProfileIdentityFieldsTx,
+  getSharedPostgresPoolDriver,
+  toDeterministicUuid,
+} from '@panoptesh/db';
 import {
   ElektraExportValidationError,
   computeElektraFolioTrialBalanceSummary,
@@ -1124,6 +1129,395 @@ export function runElektraCutoverCli(argv: readonly string[] = []): {
   return executeParsedCutoverPayload(parsedExternal, inputPath!);
 }
 
+const ISO3_TO_ISO2_NATIONALITY: Readonly<Record<string, string>> = {
+  TUR: 'TR',
+  DEU: 'DE',
+  GBR: 'GB',
+  USA: 'US',
+  RUS: 'RU',
+  NLD: 'NL',
+  FRA: 'FR',
+  ITA: 'IT',
+  ESP: 'ES',
+  AZE: 'AZ',
+  KAZ: 'KZ',
+  UKR: 'UA',
+  POL: 'PL',
+  BEL: 'BE',
+  CHE: 'CH',
+  AUT: 'AT',
+  SAU: 'SA',
+  ARE: 'AE',
+};
+
+function normalizeCitizenshipIso2(rawNationality: string): string {
+  const upper = rawNationality.trim().toUpperCase();
+  if (upper.length === 2) return upper;
+  return ISO3_TO_ISO2_NATIONALITY[upper] ?? upper.slice(0, 2);
+}
+
+function computeStayNights(checkInDate: string, checkOutDate: string): number {
+  const ms = Date.parse(`${checkOutDate}T00:00:00Z`) - Date.parse(`${checkInDate}T00:00:00Z`);
+  return Math.max(1, Math.round(ms / 86_400_000));
+}
+
+export interface ElektraPgBulkIngestionInput {
+  readonly guests?: readonly ParsedElektraGuestProfile[] | undefined;
+  readonly reservations?: readonly ParsedElektraReservation[] | undefined;
+  readonly dryRun?: boolean | undefined;
+}
+
+export interface ElektraPgBulkIngestionReport {
+  readonly tenantUuid: string;
+  readonly dryRun: boolean;
+  readonly rolledBack: boolean;
+  readonly guestsInserted: number;
+  readonly guestsUpdated: number;
+  readonly reservationsInserted: number;
+  readonly reservationsUpdated: number;
+  readonly folioWindowsCreated: number;
+}
+
+class ElektraDryRunRollbackSentinel extends Error {
+  public readonly report: ElektraPgBulkIngestionReport;
+  public constructor(report: ElektraPgBulkIngestionReport) {
+    super('ELEKTRA_DRY_RUN_ROLLBACK');
+    this.name = 'ElektraDryRunRollbackSentinel';
+    this.report = report;
+  }
+}
+
+export async function ingestElektraExportsToPostgresAsync(
+  driver: ReturnType<typeof getSharedPostgresPoolDriver>,
+  tenantId: string,
+  input: ElektraPgBulkIngestionInput,
+): Promise<ElektraPgBulkIngestionReport> {
+  const guests = input.guests ?? [];
+  const reservations = input.reservations ?? [];
+  const dryRun = input.dryRun === true;
+  const tenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+    tenantId,
+  )
+    ? tenantId
+    : toDeterministicUuid('tenant', tenantId);
+
+  try {
+    return await driver.withTenantTransaction(tenantUuid, async (tx) => {
+      let guestsInserted = 0;
+      let guestsUpdated = 0;
+      let reservationsInserted = 0;
+      let reservationsUpdated = 0;
+      let folioWindowsCreated = 0;
+
+      const guestProfileIdByKey = new Map<string, string>();
+
+      for (const guest of guests) {
+        const rawDoc = guest.tcknOrPassport.trim();
+        const blindIndex = computeIdentityDocBlindIndex(rawDoc);
+        const iso2 = normalizeCitizenshipIso2(guest.nationality);
+        const identityDocType =
+          iso2 === 'TR' && /^[1-9]\d{10}$/.test(rawDoc) ? 'TCKK' : 'PASSPORT';
+
+        const existingRes = await tx.query<{
+          profile_id: string;
+          tckn_encrypted: string | null;
+          passport_encrypted: string | null;
+        }>(
+          `SELECT profile_id::text AS profile_id, tckn_encrypted, passport_encrypted
+             FROM public.golden_profile
+            WHERE tenant_id = $1::uuid
+              AND identity_doc_blind_index = $2
+            LIMIT 1`,
+          [tenantUuid, blindIndex],
+        );
+
+        let profileId: string;
+        const existing = existingRes.rows[0];
+        if (existing) {
+          profileId = existing.profile_id;
+          const needsEncrypt = !existing.tckn_encrypted && !existing.passport_encrypted;
+          const encrypted = needsEncrypt
+            ? await encryptProfileIdentityFieldsTx(driver, tx, {
+                profileId,
+                tenantId: tenantUuid,
+                rawDocument: rawDoc,
+                identityDocType,
+              })
+            : null;
+          await tx.query(
+            `UPDATE public.golden_profile
+                SET identity_doc_type = $3,
+                    tckn_or_passport = NULL,
+                    citizenship_country = $4,
+                    first_name = $5,
+                    last_name = $6,
+                    birth_date = $7::date,
+                    gender = COALESCE($8, gender),
+                    mobile_phone_e164 = COALESCE($9, mobile_phone_e164),
+                    email_address = COALESCE($10, email_address),
+                    tckn_encrypted = COALESCE($11, tckn_encrypted),
+                    passport_encrypted = COALESCE($12, passport_encrypted),
+                    key_version = COALESCE($13, key_version)
+              WHERE tenant_id = $1::uuid AND profile_id = $2::uuid`,
+            [
+              tenantUuid,
+              profileId,
+              identityDocType,
+              iso2,
+              guest.firstName,
+              guest.lastName,
+              guest.birthDate,
+              guest.gender ?? null,
+              guest.phone?.slice(0, 20) ?? null,
+              guest.email ?? null,
+              encrypted?.tcknEncrypted ?? null,
+              encrypted?.passportEncrypted ?? null,
+              encrypted?.keyVersion ?? null,
+            ],
+          );
+          guestsUpdated += 1;
+        } else {
+          profileId = toDeterministicUuid(
+            `elektra_guest:${tenantUuid}`,
+            guest.guestExternalId ? `ext:${guest.guestExternalId}` : `doc:${blindIndex}`,
+          );
+          await tx.query(
+            `INSERT INTO public.golden_profile (
+               profile_id, tenant_id, identity_doc_type, tckn_or_passport,
+               citizenship_country, first_name, last_name, birth_date,
+               gender, mobile_phone_e164, email_address, identity_doc_blind_index
+             ) VALUES (
+               $1::uuid, $2::uuid, $3, NULL,
+               $4, $5, $6, $7::date,
+               $8, $9, $10, $11
+             )
+             ON CONFLICT (profile_id) DO UPDATE
+               SET tckn_or_passport = NULL,
+                   first_name = EXCLUDED.first_name,
+                   last_name = EXCLUDED.last_name,
+                   identity_doc_blind_index = EXCLUDED.identity_doc_blind_index`,
+            [
+              profileId,
+              tenantUuid,
+              identityDocType,
+              iso2,
+              guest.firstName,
+              guest.lastName,
+              guest.birthDate,
+              guest.gender ?? null,
+              guest.phone?.slice(0, 20) ?? null,
+              guest.email ?? null,
+              blindIndex,
+            ],
+          );
+          const encrypted = await encryptProfileIdentityFieldsTx(driver, tx, {
+            profileId,
+            tenantId: tenantUuid,
+            rawDocument: rawDoc,
+            identityDocType,
+          });
+          await tx.query(
+            `UPDATE public.golden_profile
+                SET tckn_or_passport = NULL,
+                    tckn_encrypted = $3,
+                    passport_encrypted = $4,
+                    identity_doc_blind_index = $5,
+                    key_version = $6
+              WHERE tenant_id = $1::uuid AND profile_id = $2::uuid`,
+            [
+              tenantUuid,
+              profileId,
+              encrypted.tcknEncrypted,
+              encrypted.passportEncrypted,
+              encrypted.identityDocBlindIndex,
+              encrypted.keyVersion,
+            ],
+          );
+          guestsInserted += 1;
+        }
+
+        guestProfileIdByKey.set(rawDoc, profileId);
+        guestProfileIdByKey.set(rawDoc.toUpperCase(), profileId);
+        guestProfileIdByKey.set(blindIndex, profileId);
+        if (guest.guestExternalId) {
+          guestProfileIdByKey.set(guest.guestExternalId.trim(), profileId);
+        }
+      }
+
+      if (reservations.length > 0) {
+        const vknRes = await tx.query<{ vkn_id: string }>(
+          `SELECT vkn_id::text AS vkn_id
+             FROM public.legal_entity_vkn
+            WHERE tenant_id = $1::uuid
+            ORDER BY created_at ASC
+            LIMIT 1`,
+          [tenantUuid],
+        );
+        const defaultVknId = vknRes.rows[0]?.vkn_id;
+        if (!defaultVknId) {
+          throw new Error(
+            `ELEKTRA_CUTOVER_NO_LEGAL_ENTITY_VKN: Tenant ${tenantUuid} has no legal_entity_vkn row for folio_window W1 creation.`,
+          );
+        }
+
+        for (const res of reservations) {
+          const identityKey = res.guestIdentity.trim();
+          let primaryProfileId =
+            guestProfileIdByKey.get(identityKey) ??
+            guestProfileIdByKey.get(identityKey.toUpperCase());
+          if (!primaryProfileId) {
+            const lookupBlind = computeIdentityDocBlindIndex(identityKey);
+            primaryProfileId = guestProfileIdByKey.get(lookupBlind);
+            if (!primaryProfileId) {
+              const dbProfRes = await tx.query<{ profile_id: string }>(
+                `SELECT profile_id::text AS profile_id
+                   FROM public.golden_profile
+                  WHERE tenant_id = $1::uuid
+                    AND identity_doc_blind_index = $2
+                  LIMIT 1`,
+                [tenantUuid, lookupBlind],
+              );
+              primaryProfileId = dbProfRes.rows[0]?.profile_id;
+            }
+          }
+          if (!primaryProfileId) {
+            throw new Error(
+              `ELEKTRA_RESERVATION_GUEST_NOT_FOUND: Reservation '${res.pnrCode}' references guestIdentity '${identityKey}' with no matching golden_profile.`,
+            );
+          }
+
+          const catRes = await tx.query<{ category_id: string }>(
+            `SELECT category_id::text AS category_id
+               FROM public.unit_category
+              WHERE tenant_id = $1::uuid
+                AND UPPER(category_code) = UPPER($2)
+              LIMIT 1`,
+            [tenantUuid, res.roomTypeCode],
+          );
+          const bookedCategoryId = catRes.rows[0]?.category_id ?? null;
+
+          let assignedUnitId: string | null = null;
+          if (res.roomNumber) {
+            const unitRes = await tx.query<{ unit_id: string }>(
+              `SELECT unit_id::text AS unit_id
+                 FROM public.physical_unit
+                WHERE tenant_id = $1::uuid
+                  AND UPPER(unit_number) = UPPER($2)
+                LIMIT 1`,
+              [tenantUuid, res.roomNumber],
+            );
+            assignedUnitId = unitRes.rows[0]?.unit_id ?? null;
+          }
+
+          const nights = computeStayNights(res.checkInDate, res.checkOutDate);
+          const agreedTotalTry = new Decimal(res.rateAmount)
+            .times(nights)
+            .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+            .toFixed(2);
+          const pnrCode = res.pnrCode.trim().slice(0, 16);
+          const externalRef = res.pnrCode.trim().slice(0, 64);
+          const channelCode = res.agencyCode.trim().slice(0, 24);
+          const boardCode = res.boardCode.trim().slice(0, 8);
+          const reservationIdSeed = toDeterministicUuid(
+            `elektra_res:${tenantUuid}`,
+            pnrCode,
+          );
+
+          const resUpsert = await tx.query<{ reservation_id: string; inserted: boolean }>(
+            `INSERT INTO public.reservation_master (
+               reservation_id, tenant_id, pnr_code, primary_profile_id,
+               booked_category_id, assigned_unit_id, channel_source_code,
+               arrival_date, departure_date, reservation_status,
+               board_basis_code, agreed_total_try, ota_booking_ref
+             ) VALUES (
+               $1::uuid, $2::uuid, $3, $4::uuid,
+               $5::uuid, $6::uuid, $7,
+               $8::date, $9::date, $10,
+               $11, $12::numeric(18,2), $13
+             )
+             ON CONFLICT (tenant_id, pnr_code) DO UPDATE
+               SET primary_profile_id = EXCLUDED.primary_profile_id,
+                   booked_category_id = COALESCE(EXCLUDED.booked_category_id, public.reservation_master.booked_category_id),
+                   assigned_unit_id = COALESCE(EXCLUDED.assigned_unit_id, public.reservation_master.assigned_unit_id),
+                   channel_source_code = EXCLUDED.channel_source_code,
+                   arrival_date = EXCLUDED.arrival_date,
+                   departure_date = EXCLUDED.departure_date,
+                   reservation_status = EXCLUDED.reservation_status,
+                   board_basis_code = EXCLUDED.board_basis_code,
+                   agreed_total_try = EXCLUDED.agreed_total_try,
+                   ota_booking_ref = EXCLUDED.ota_booking_ref
+             RETURNING reservation_id::text AS reservation_id, (xmax = 0) AS inserted`,
+            [
+              reservationIdSeed,
+              tenantUuid,
+              pnrCode,
+              primaryProfileId,
+              bookedCategoryId,
+              assignedUnitId,
+              channelCode,
+              res.checkInDate,
+              res.checkOutDate,
+              res.status,
+              boardCode,
+              agreedTotalTry,
+              externalRef,
+            ],
+          );
+
+          const persistedResRow = resUpsert.rows[0]!;
+          if (persistedResRow.inserted) {
+            reservationsInserted += 1;
+          } else {
+            reservationsUpdated += 1;
+          }
+
+          const fwRes = await tx.query<{ folio_window_id: string }>(
+            `INSERT INTO public.folio_window (
+               folio_window_id, tenant_id, reservation_id, window_number,
+               window_purpose, seller_vkn_id, payer_profile_id, window_status
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, 1,
+               'GUEST_PERSONAL', $4::uuid, $5::uuid, 'OPEN'
+             )
+             ON CONFLICT (reservation_id, window_number) DO NOTHING
+             RETURNING folio_window_id::text AS folio_window_id`,
+            [
+              toDeterministicUuid(`elektra_fw1:${tenantUuid}`, persistedResRow.reservation_id),
+              tenantUuid,
+              persistedResRow.reservation_id,
+              defaultVknId,
+              primaryProfileId,
+            ],
+          );
+          if (fwRes.rows.length > 0) {
+            folioWindowsCreated += 1;
+          }
+        }
+      }
+
+      const report: ElektraPgBulkIngestionReport = {
+        tenantUuid,
+        dryRun,
+        rolledBack: dryRun,
+        guestsInserted,
+        guestsUpdated,
+        reservationsInserted,
+        reservationsUpdated,
+        folioWindowsCreated,
+      };
+      if (dryRun) {
+        throw new ElektraDryRunRollbackSentinel(report);
+      }
+      return report;
+    });
+  } catch (err) {
+    if (err instanceof ElektraDryRunRollbackSentinel) {
+      return err.report;
+    }
+    throw err;
+  }
+}
+
 export async function runElektraCutoverCliAsync(argv: readonly string[] = []): Promise<{
   exitCode: number;
   summary: Record<string, unknown>;
@@ -1135,6 +1529,7 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
   const folioBalancesFile = extractCliFlagValue(argv, '--folio-balances-file');
   const explicitFormat = extractCliFlagValue(argv, '--elektra-format');
   const parseOnly = argv.includes('--parse-only');
+  const dryRun = argv.includes('--dry-run');
 
   if (guestsFile || reservationsFile || folioBalancesFile) {
     const resolveFileFormat = (filePath: string): ElektraExportFormat => {
@@ -1207,6 +1602,16 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
       const elektraSummary =
         folioBalances.length > 0 ? computeElektraFolioTrialBalanceSummary(folioBalances) : null;
 
+      let ingestionReport: ElektraPgBulkIngestionReport | null = null;
+      if ((guests.length > 0 || reservations.length > 0) && !parseOnly) {
+        const driver = getSharedPostgresPoolDriver();
+        ingestionReport = await ingestElektraExportsToPostgresAsync(driver, tenantId, {
+          guests,
+          reservations,
+          dryRun,
+        });
+      }
+
       if (folioBalances.length > 0 && !parseOnly) {
         const driver = getSharedPostgresPoolDriver();
         const parityReport = await verifyElektraFolioTrialBalanceParityAsync(
@@ -1222,7 +1627,22 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
             parsedReservationsCount: reservations.length,
             parsedFolioBalancesCount: folioBalances.length,
             elektraSummary,
+            ...(ingestionReport ? { ingestionReport } : {}),
             parityReport,
+          },
+        };
+      }
+
+      if (ingestionReport) {
+        return {
+          exitCode: 0,
+          summary: {
+            mode: dryRun ? 'ELEKTRAWEB_EXPORT_PG_DRY_RUN' : 'ELEKTRAWEB_EXPORT_PG_INGESTED',
+            parsedGuestsCount: guests.length,
+            parsedReservationsCount: reservations.length,
+            parsedFolioBalancesCount: folioBalances.length,
+            elektraSummary,
+            ingestionReport,
           },
         };
       }

@@ -1476,6 +1476,15 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           }
           return [];
         };
+        const extractDietaryFlags = (rawJson: unknown): string[] => {
+          if (rawJson && typeof rawJson === 'object' && !Array.isArray(rawJson)) {
+            const obj = rawJson as Record<string, unknown>;
+            if (Array.isArray(obj['dietaryFlags'])) {
+              return (obj['dietaryFlags'] as unknown[]).map((f) => String(f).trim()).filter(Boolean);
+            }
+          }
+          return [];
+        };
 
         const [liveHydrated, topo, posCatalog, checkedInRoomsPg] = await Promise.all([
           pgDriver
@@ -1842,6 +1851,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 fallbackTableCode = modMeta['tableCode'].trim();
               }
               const lineMods = extractModifiers(ln.modifiers_jsonb);
+              const lineDietaryFlags = extractDietaryFlags(ln.modifiers_jsonb);
               const lineAllergy =
                 (ln.allergy_notes && ln.allergy_notes.trim()) ||
                 (modMeta && typeof modMeta['allergyNotes'] === 'string' && modMeta['allergyNotes'].trim()) ||
@@ -1887,6 +1897,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 fireStatus: ln.is_voided ? 'VOIDED' : normalizeLineFireStatus(ln.ticket_kds_status || ln.fire_status),
                 ...(lineMods.length > 0 ? { modifiers: lineMods } : {}),
                 ...(lineAllergy ? { allergyNotes: lineAllergy } : {}),
+                ...(lineDietaryFlags.length > 0 ? { dietaryFlags: lineDietaryFlags } : {}),
                 ...(resolvedLineStation ? { kdsStationCode: resolvedLineStation } : {}),
                 ...(ln.requires_modifier === true ? { requiresModifier: true } : {}),
                 ...(ln.is_voided ? { voided: true } : {}),
@@ -2018,6 +2029,10 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               extractModifiers(kr.modifiers_jsonb).length > 0
                 ? extractModifiers(kr.modifiers_jsonb)
                 : extractModifiers(kr.line_modifiers_jsonb);
+            const itemDietaryFlags =
+              extractDietaryFlags(kr.modifiers_jsonb).length > 0
+                ? extractDietaryFlags(kr.modifiers_jsonb)
+                : extractDietaryFlags(kr.line_modifiers_jsonb);
             const itemAllergy =
               (kr.allergy_notes && kr.allergy_notes.trim()) ||
               (kr.line_allergy_notes && kr.line_allergy_notes.trim()) ||
@@ -2037,6 +2052,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               courseIndex: courseNum,
               ...(itemMods.length > 0 ? { modifiers: itemMods } : {}),
               ...(itemAllergy ? { allergyNotes: itemAllergy } : {}),
+              ...(itemDietaryFlags.length > 0 ? { dietaryFlags: itemDietaryFlags } : {}),
             };
 
             const existingGroup = ticketGroups.get(groupKey);
@@ -2046,6 +2062,10 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 existingGroup.allergyNotes = existingGroup.allergyNotes
                   ? `${existingGroup.allergyNotes} | ${itemAllergy}`
                   : itemAllergy;
+              }
+              if (itemDietaryFlags.length > 0) {
+                const mergedFlags = new Set([...(existingGroup.dietaryFlags ?? []), ...itemDietaryFlags]);
+                existingGroup.dietaryFlags = Array.from(mergedFlags);
               }
             } else {
               const hasSameCodeDifferentStation = Array.from(ticketGroups.values()).some(
@@ -2063,6 +2083,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 status: normalizeKdsStatus(kr.kds_status),
                 ticketType,
                 ...(itemAllergy ? { allergyNotes: itemAllergy } : {}),
+                ...(itemDietaryFlags.length > 0 ? { dietaryFlags: [...itemDietaryFlags] } : {}),
                 ...(kr.fired_at ? { firedAtIso: new Date(kr.fired_at).toISOString() } : {}),
                 ...(kr.recalled_at ? { recalledAtIso: new Date(kr.recalled_at).toISOString() } : {}),
                 ...(kr.recall_count && kr.recall_count > 0 ? { recallCount: kr.recall_count } : {}),
@@ -2240,6 +2261,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             : pathname === '/api/pos/report-dissatisfaction'
               ? 'SERVICE_TICKET_CREATE'
               : pathname === '/api/pos/live-state' ||
+                  pathname === '/api/kds/tickets' ||
                   pathname === '/api/pos/adisyon-pdf' ||
                   pathname === '/api/pos/resolve-wristband' ||
                   pathname === '/api/pos/wristband-lookup' ||
@@ -2351,6 +2373,22 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           'Cache-Control': 'no-cache',
         });
         res.end(JSON.stringify(store));
+        return;
+      }
+
+      if (pathname === '/api/kds/tickets' && method === 'GET') {
+        const store = getLivePosKdsStore(tenantId);
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-cache',
+        });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            tickets: store.kdsTickets,
+            kdsTickets: store.kdsTickets,
+          }),
+        );
         return;
       }
 
@@ -2723,6 +2761,19 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           typeof body['allergyNotes'] === 'string' && body['allergyNotes'].trim()
             ? body['allergyNotes'].trim()
             : undefined;
+        const parseStringList = (raw: unknown): string[] => {
+          if (Array.isArray(raw)) {
+            return raw.map((v) => String(v).trim()).filter(Boolean);
+          }
+          if (typeof raw === 'string' && raw.trim()) {
+            return raw
+              .split(',')
+              .map((v) => v.trim())
+              .filter(Boolean);
+          }
+          return [];
+        };
+        const defaultDietaryFlags = parseStringList(body['dietaryFlags']);
         const defaultFireStatus: 'HELD' | 'FIRED' =
           String(body['fireStatus'] ?? 'HELD').toUpperCase() === 'FIRED' ? 'FIRED' : 'HELD';
         const defaultRequiresModifier =
@@ -2735,13 +2786,15 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               const rawGross = rawIt['grossTry']
                 ? String(rawIt['grossTry'])
                 : Money.from(rawUnit, 'TRY').multiply(rawQty).format();
-              const rawMods = Array.isArray(rawIt['modifiers'])
-                ? (rawIt['modifiers'] as unknown[]).map((m) => String(m)).filter(Boolean)
-                : [];
+              const rawMods = parseStringList(rawIt['modifiers']);
+              const rawDietaryFlags =
+                rawIt['dietaryFlags'] !== undefined
+                  ? parseStringList(rawIt['dietaryFlags'])
+                  : defaultDietaryFlags;
               const rawAllergy =
                 typeof rawIt['allergyNotes'] === 'string' && rawIt['allergyNotes'].trim()
                   ? rawIt['allergyNotes'].trim()
-                  : undefined;
+                  : defaultAllergyNotes;
               const rawFire = String(rawIt['fireStatus'] ?? defaultFireStatus).toUpperCase();
               const fireStatus: 'HELD' | 'FIRED' = rawFire === 'FIRED' ? 'FIRED' : 'HELD';
               const rawStation =
@@ -2763,6 +2816,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 fireStatus,
                 ...(rawMods.length > 0 ? { modifiers: rawMods } : {}),
                 ...(rawAllergy ? { allergyNotes: rawAllergy } : {}),
+                ...(rawDietaryFlags.length > 0 ? { dietaryFlags: rawDietaryFlags } : {}),
                 ...(rawStation ? { kdsStationCode: rawStation } : {}),
                 ...(rawIt['requiresModifier'] === true || rawIt['requiresModifier'] === 'true'
                   ? { requiresModifier: true }
@@ -2790,7 +2844,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           items = [
             {
               lineId: String(
-                body['lineId'] || `L-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+                body['lineId'] || `L-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 6)}`,
               ),
               ...(body['itemCode'] ? { code: String(body['itemCode']) } : {}),
               name: String(body['itemName']),
@@ -2803,6 +2857,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               fireStatus: defaultFireStatus,
               ...(modifiers && modifiers.length > 0 ? { modifiers } : {}),
               ...(defaultAllergyNotes ? { allergyNotes: defaultAllergyNotes } : {}),
+              ...(defaultDietaryFlags.length > 0 ? { dietaryFlags: defaultDietaryFlags } : {}),
               ...(singleItemStation ? { kdsStationCode: singleItemStation } : {}),
               ...(defaultRequiresModifier ? { requiresModifier: true } : {}),
             },
@@ -3225,6 +3280,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               const itemCourse = it.courseNumber ?? defaultCourseNumber;
               const itemFireStatus = it.fireStatus ?? defaultFireStatus;
               const itemMods = it.modifiers ?? [];
+              const itemDietaryFlags = it.dietaryFlags ?? [];
               const itemAllergy = it.allergyNotes ?? null;
 
               if (itemFireStatus === 'FIRED' && requiresMod && itemMods.length === 0) {
@@ -3268,9 +3324,10 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                     tableCode: check.tableCode,
                     lineId: it.lineId,
                     modifiers: itemMods,
+                    ...(itemDietaryFlags.length > 0 ? { dietaryFlags: itemDietaryFlags } : {}),
                     ...(itemAllergy ? { allergyNotes: itemAllergy } : {}),
                   }),
-                  Boolean(itemAllergy),
+                  Boolean(itemAllergy || itemDietaryFlags.length > 0),
                   itemAllergy,
                   itemFireStatus,
                   (it.lineId || `L-${idx}`).slice(0, 64),
@@ -3293,7 +3350,10 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   itemFireStatus,
                   itemCourse,
                   itemAllergy,
-                  JSON.stringify(itemMods),
+                  JSON.stringify({
+                    modifiers: itemMods,
+                    ...(itemDietaryFlags.length > 0 ? { dietaryFlags: itemDietaryFlags } : {}),
+                  }),
                   resolvedKdsStation,
                 ],
               );

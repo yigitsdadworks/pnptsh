@@ -67,6 +67,7 @@ export interface LivePosCheckItem {
   fireStatus?: PosLineFireStatus;
   readonly modifiers?: readonly string[];
   readonly allergyNotes?: string;
+  readonly dietaryFlags?: readonly string[];
   readonly kdsStationCode?: string;
   readonly requiresModifier?: boolean;
   discountTry?: string;
@@ -180,6 +181,7 @@ export interface LiveKdsTicketItem {
   readonly courseIndex?: number;
   readonly modifiers?: readonly string[];
   readonly allergyNotes?: string;
+  readonly dietaryFlags?: readonly string[];
 }
 
 export interface LiveKdsTicket {
@@ -191,6 +193,7 @@ export interface LiveKdsTicket {
   status: KdsTicketStatus;
   ticketType?: 'ORDER' | 'VOID_ALERT';
   allergyNotes?: string;
+  dietaryFlags?: string[];
   items: LiveKdsTicketItem[];
   firedAtIso?: string;
   prepStartedAtIso?: string;

@@ -12,8 +12,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
+import { createRequire } from 'node:module';
 import net from 'node:net';
+import path from 'node:path';
 import type tls from 'node:tls';
+import { fileURLToPath } from 'node:url';
 import { Money, Decimal, isInsecureDevBypassAllowed, toClientSafeError } from '@panoptesh/kernel';
 
 // ============================================================================
@@ -790,6 +793,7 @@ export function buildDesfireEv3ApduSequence(
 
 export interface KaleCardEncodeRequest {
   encoderStationId: string;
+  tenantId?: string | undefined;
   stayId: string;
   folioWindowId: string;
   buildingBlock: string;
@@ -798,7 +802,7 @@ export interface KaleCardEncodeRequest {
   lockOffConnectingDoors?: string[];
   validFromIso: string;
   validUntilIso: string;
-  keySequenceCounter: number;
+  keySequenceCounter?: number | undefined;
   overridePreviousGuestKeys: boolean;
   doorActivationState: DoorActivationState;
 }
@@ -818,9 +822,281 @@ export interface KaleEncodedSectorData {
   swStatus: string;
 }
 
+export interface KalePgQueryResult<T = Record<string, unknown>> {
+  readonly rows: readonly T[];
+}
+
+export type KalePgQueryFn = <T = Record<string, unknown>>(
+  sql: string,
+  params?: readonly unknown[],
+) => Promise<KalePgQueryResult<T>>;
+
+export interface KalePgDriverLike {
+  query: KalePgQueryFn;
+  withTenantTransaction?<T>(
+    tenantId: string,
+    fn: (client: { query: KalePgQueryFn }) => Promise<T>,
+  ): Promise<T>;
+  transaction?<T>(fn: (client: { query: KalePgQueryFn }) => Promise<T>): Promise<T>;
+}
+
+export interface KaleKeySequenceAllocationContext {
+  readonly tenantId?: string | undefined;
+  readonly stayId: string;
+  readonly primaryDoorAddr: string;
+  readonly requestedCounter?: number | undefined;
+  readonly cardUidHex?: string | undefined;
+  readonly folioWindowId?: string | undefined;
+  readonly overridePreviousGuestKeys?: boolean | undefined;
+}
+
+export interface KaleKeySequenceStore {
+  allocateNextSequence(ctx: KaleKeySequenceAllocationContext): Promise<number>;
+}
+
+const KALE_UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function runKaleSequenceAllocationTx(
+  query: KalePgQueryFn,
+  ctx: KaleKeySequenceAllocationContext,
+  defaultTenantId?: string | undefined,
+): Promise<number> {
+  const tenantUuid = (ctx.tenantId ?? defaultTenantId ?? '').trim();
+  const hasTenantUuid = KALE_UUID_REGEX.test(tenantUuid);
+  const hasStayUuid = KALE_UUID_REGEX.test(ctx.stayId.trim());
+  const doorAddr = ctx.primaryDoorAddr.trim();
+
+  if (hasTenantUuid) {
+    await query(`SELECT set_config('app.current_tenant_id', $1, true)`, [tenantUuid]);
+  }
+
+  const lockKey = `kale_key_seq:${hasTenantUuid ? tenantUuid : 'scope'}:${hasStayUuid ? ctx.stayId.trim() : ''}:${doorAddr}`;
+  await query(`SELECT pg_advisory_xact_lock(hashtext($1::text))`, [lockKey]);
+
+  let credMaxSeq = 0;
+  if (hasTenantUuid) {
+    const credRes = await query<{ max_seq: number }>(
+      `SELECT COALESCE(MAX(cmp.kale_key_seq_counter), 0)::int AS max_seq
+         FROM public.credential_media_pass cmp
+         LEFT JOIN public.reservation_stay_occupant rso
+           ON rso.stay_id = cmp.stay_id AND rso.tenant_id = cmp.tenant_id
+         LEFT JOIN public.physical_unit pu
+           ON pu.unit_id = rso.unit_id AND pu.tenant_id = cmp.tenant_id
+        WHERE cmp.tenant_id = $1::uuid
+          AND (
+            ($2::uuid IS NOT NULL AND cmp.stay_id = $2::uuid)
+            OR ($3::text <> '' AND (pu.kale_lock_door_addr = $3 OR pu.unit_number = $3))
+          )`,
+      [tenantUuid, hasStayUuid ? ctx.stayId.trim() : null, doorAddr],
+    );
+    credMaxSeq = Number(credRes.rows[0]?.max_seq ?? 0) || 0;
+  }
+
+  let unitMaxSeq = 0;
+  let matchedUnitId: string | null = null;
+  if (hasTenantUuid && doorAddr.length > 0) {
+    const unitRes = await query<{ unit_id: string; unit_seq: number }>(
+      `SELECT unit_id::text AS unit_id,
+              COALESCE((tapu_ada_parsel_meta->>'kale_key_seq_counter')::int, 0)::int AS unit_seq
+         FROM public.physical_unit
+        WHERE tenant_id = $1::uuid
+          AND (kale_lock_door_addr = $2 OR unit_number = $2)
+        ORDER BY unit_id ASC
+        LIMIT 1
+        FOR UPDATE`,
+      [tenantUuid, doorAddr],
+    );
+    if (unitRes.rows[0]) {
+      matchedUnitId = unitRes.rows[0].unit_id;
+      unitMaxSeq = Number(unitRes.rows[0].unit_seq ?? 0) || 0;
+    }
+  }
+
+  const maxPersistedSeq = Math.max(credMaxSeq, unitMaxSeq);
+  const requested =
+    typeof ctx.requestedCounter === 'number' && Number.isFinite(ctx.requestedCounter)
+      ? Math.trunc(ctx.requestedCounter)
+      : undefined;
+
+  if (requested !== undefined && requested > 0 && maxPersistedSeq > 0 && requested <= maxPersistedSeq) {
+    throw new Error(
+      `Key sequence counter must be strictly increasing on card replacement: requested ${requested}, previously issued ${maxPersistedSeq}`,
+    );
+  }
+
+  const nextSeq =
+    requested !== undefined && requested > maxPersistedSeq ? requested : maxPersistedSeq + 1;
+
+  if (hasTenantUuid && matchedUnitId) {
+    await query(
+      `UPDATE public.physical_unit
+          SET tapu_ada_parsel_meta = jsonb_set(
+                COALESCE(tapu_ada_parsel_meta, '{}'::jsonb),
+                '{kale_key_seq_counter}',
+                to_jsonb($1::int),
+                true
+              )
+        WHERE tenant_id = $2::uuid AND unit_id = $3::uuid`,
+      [nextSeq, tenantUuid, matchedUnitId],
+    );
+  }
+
+  if (hasTenantUuid && hasStayUuid) {
+    const occRes = await query<{
+      stay_id: string;
+      profile_id: string;
+      target_folio_window_id: string | null;
+      board_basis_code: string | null;
+    }>(
+      `SELECT rso.stay_id::text AS stay_id,
+              rso.profile_id::text AS profile_id,
+              rso.target_folio_window_id::text AS target_folio_window_id,
+              rm.board_basis_code
+         FROM public.reservation_stay_occupant rso
+         LEFT JOIN public.reservation_master rm
+           ON rm.reservation_id = rso.reservation_id AND rm.tenant_id = rso.tenant_id
+        WHERE rso.tenant_id = $1::uuid AND rso.stay_id = $2::uuid
+        LIMIT 1`,
+      [tenantUuid, ctx.stayId.trim()],
+    );
+    const occ = occRes.rows[0];
+    if (occ) {
+      if (ctx.overridePreviousGuestKeys !== false) {
+        await query(
+          `UPDATE public.credential_media_pass
+              SET scope_1_door_status = 'REVOKED',
+                  revoked_at = NOW(),
+                  revoked_reason = 'KEY_SEQUENCE_SUPERSEDED'
+            WHERE tenant_id = $1::uuid
+              AND stay_id = $2::uuid
+              AND scope_1_door_status = 'ACTIVE'`,
+          [tenantUuid, occ.stay_id],
+        );
+      }
+      const uidHex = (
+        ctx.cardUidHex?.replace(/[^0-9a-fA-F]/g, '').toUpperCase() ||
+        `04${crypto.randomBytes(6).toString('hex').toUpperCase()}`
+      ).slice(0, 32);
+      const boardCode = (occ.board_basis_code?.trim() || 'BB').slice(0, 16);
+      const targetWindowId =
+        ctx.folioWindowId && KALE_UUID_REGEX.test(ctx.folioWindowId.trim())
+          ? ctx.folioWindowId.trim()
+          : occ.target_folio_window_id;
+      await query(
+        `INSERT INTO public.credential_media_pass (
+           credential_id, tenant_id, stay_id, holder_profile_id, target_folio_window_id,
+           media_type, mifare_uid_hex, kale_key_seq_counter, scope_1_door_status,
+           scope_2_wallet_mode, scope_4_board_code
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+           'MIFARE_DESFIRE_EV3', $6, $7, 'ACTIVE',
+           'POST_TO_FOLIO', $8
+         )`,
+        [
+          crypto.randomUUID(),
+          tenantUuid,
+          occ.stay_id,
+          occ.profile_id,
+          targetWindowId,
+          uidHex,
+          nextSeq,
+          boardCode,
+        ],
+      );
+    }
+  }
+
+  return nextSeq;
+}
+
+export function createPostgresKaleKeySequenceStore(
+  pgSource: KalePgQueryFn | KalePgDriverLike,
+  defaultTenantId?: string | undefined,
+): KaleKeySequenceStore {
+  return {
+    async allocateNextSequence(ctx: KaleKeySequenceAllocationContext): Promise<number> {
+      if (typeof pgSource === 'function') {
+        return runKaleSequenceAllocationTx(pgSource, ctx, defaultTenantId);
+      }
+      const tenantUuid = (ctx.tenantId ?? defaultTenantId ?? '').trim();
+      if (typeof pgSource.withTenantTransaction === 'function' && KALE_UUID_REGEX.test(tenantUuid)) {
+        return pgSource.withTenantTransaction(tenantUuid, async (client) =>
+          runKaleSequenceAllocationTx(client.query.bind(client), ctx, defaultTenantId),
+        );
+      }
+      if (typeof pgSource.transaction === 'function') {
+        return pgSource.transaction(async (client) =>
+          runKaleSequenceAllocationTx(client.query.bind(client), ctx, defaultTenantId),
+        );
+      }
+      return runKaleSequenceAllocationTx(pgSource.query.bind(pgSource), ctx, defaultTenantId);
+    },
+  };
+}
+
+interface LazyPgPoolLike {
+  connect(): Promise<{
+    query: KalePgQueryFn;
+    release(): void;
+  }>;
+  end(): Promise<void>;
+}
+
+const sharedKalePgPools = new Map<string, LazyPgPoolLike>();
+
+function resolveSharedPgPoolForKale(databaseUrl: string): LazyPgPoolLike {
+  const existing = sharedKalePgPools.get(databaseUrl);
+  if (existing) {
+    return existing;
+  }
+  const currentFile = fileURLToPath(import.meta.url);
+  const repoRoot = path.resolve(path.dirname(currentFile), '../../..');
+  const dbPkgJson = path.join(repoRoot, 'packages/db/package.json');
+  const req = fs.existsSync(dbPkgJson)
+    ? createRequire(dbPkgJson)
+    : createRequire(import.meta.url);
+  const pgMod = req('pg') as { Pool: new (cfg: { connectionString: string; max: number }) => LazyPgPoolLike };
+  const pool = new pgMod.Pool({ connectionString: databaseUrl, max: 4 });
+  sharedKalePgPools.set(databaseUrl, pool);
+  return pool;
+}
+
+function createDatabaseUrlKaleKeySequenceStore(
+  databaseUrl: string,
+  defaultTenantId?: string | undefined,
+): KaleKeySequenceStore {
+  return {
+    async allocateNextSequence(ctx: KaleKeySequenceAllocationContext): Promise<number> {
+      const pool = resolveSharedPgPoolForKale(databaseUrl);
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const nextSeq = await runKaleSequenceAllocationTx(
+          client.query.bind(client),
+          ctx,
+          defaultTenantId,
+        );
+        await client.query('COMMIT');
+        return nextSeq;
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+  };
+}
+
 export interface KaleCardEncoderOptions {
   readonly masterKeyHex?: string | Buffer | undefined;
   readonly cardReaderTransport?: PcscSmartCardTransport | undefined;
+  readonly keySequenceStore?: KaleKeySequenceStore | undefined;
+  readonly pgDriver?: KalePgDriverLike | undefined;
+  readonly pgQuery?: KalePgQueryFn | undefined;
+  readonly tenantId?: string | undefined;
+  readonly databaseUrl?: string | undefined;
 }
 
 export class KaleCardEncoder {
@@ -829,10 +1105,22 @@ export class KaleCardEncoder {
   private issuedCardsHistory: Map<string, number> = new Map();
   private readonly masterKeyHex: string | Buffer | undefined;
   private cardReaderTransport: PcscSmartCardTransport;
+  private keySequenceStore: KaleKeySequenceStore | undefined;
+  private readonly defaultTenantId: string | undefined;
+  private readonly explicitDatabaseUrl: string | undefined;
 
   constructor(encoderPort = 'USB_HID_KALE_01', options?: KaleCardEncoderOptions | undefined) {
     this.encoderPort = encoderPort;
     this.masterKeyHex = options?.masterKeyHex;
+    this.defaultTenantId = options?.tenantId;
+    this.explicitDatabaseUrl = options?.databaseUrl;
+    if (options?.keySequenceStore) {
+      this.keySequenceStore = options.keySequenceStore;
+    } else if (options?.pgDriver) {
+      this.keySequenceStore = createPostgresKaleKeySequenceStore(options.pgDriver, options.tenantId);
+    } else if (options?.pgQuery) {
+      this.keySequenceStore = createPostgresKaleKeySequenceStore(options.pgQuery, options.tenantId);
+    }
     this.cardReaderTransport =
       options?.cardReaderTransport ??
       (process.env['PANOPTESH_USB_TRANSPORT_MODE']?.trim().toLowerCase() === 'native'
@@ -852,8 +1140,29 @@ export class KaleCardEncoder {
     this.cardReaderTransport = transport;
   }
 
+  setKeySequenceStore(store: KaleKeySequenceStore): void {
+    this.keySequenceStore = store;
+  }
+
   encodeCard(request: KaleCardEncodeRequest): Promise<KaleEncodedSectorData> {
     return this.encodeGuestCard(request);
+  }
+
+  private resolvePersistentSequenceStore(): KaleKeySequenceStore | undefined {
+    if (this.keySequenceStore) {
+      return this.keySequenceStore;
+    }
+    const dbUrl = (this.explicitDatabaseUrl ?? process.env['DATABASE_URL'] ?? '').trim();
+    if (dbUrl.length > 0) {
+      this.keySequenceStore = createDatabaseUrlKaleKeySequenceStore(dbUrl, this.defaultTenantId);
+      return this.keySequenceStore;
+    }
+    if (process.env['NODE_ENV'] === 'production') {
+      throw new Error(
+        'KALE_KEY_SEQUENCE_STORE_REQUIRED: Persistent PostgreSQL key sequence store (keySequenceStore, pgDriver, or DATABASE_URL) is required in production to prevent lost-key sequence reset.',
+      );
+    }
+    return undefined;
   }
 
   async encodeGuestCard(request: KaleCardEncodeRequest): Promise<KaleEncodedSectorData> {
@@ -865,30 +1174,55 @@ export class KaleCardEncoder {
       throw new CardReaderNotPresentError(`No physical PC/SC card reader present on ${this.encoderPort}`);
     }
 
-    const previousCounter = this.issuedCardsHistory.get(request.stayId) ?? 0;
-    if (request.keySequenceCounter <= previousCounter && previousCounter > 0) {
-      throw new Error(
-        `Key sequence counter must be strictly increasing on card replacement: requested ${request.keySequenceCounter}, previously issued ${previousCounter}`,
-      );
+    const persistentStore = this.resolvePersistentSequenceStore();
+    let effectiveSeqCounter: number;
+    if (persistentStore) {
+      effectiveSeqCounter = await persistentStore.allocateNextSequence({
+        tenantId: request.tenantId ?? this.defaultTenantId,
+        stayId: request.stayId,
+        primaryDoorAddr: request.primaryDoorAddr,
+        requestedCounter: request.keySequenceCounter,
+        cardUidHex: request.cardUidHex,
+        folioWindowId: request.folioWindowId,
+        overridePreviousGuestKeys: request.overridePreviousGuestKeys,
+      });
+    } else {
+      const previousCounter = this.issuedCardsHistory.get(request.stayId) ?? 0;
+      const requested =
+        typeof request.keySequenceCounter === 'number' && Number.isFinite(request.keySequenceCounter)
+          ? Math.trunc(request.keySequenceCounter)
+          : undefined;
+      if (requested !== undefined && requested > 0 && previousCounter > 0 && requested <= previousCounter) {
+        throw new Error(
+          `Key sequence counter must be strictly increasing on card replacement: requested ${requested}, previously issued ${previousCounter}`,
+        );
+      }
+      effectiveSeqCounter =
+        requested !== undefined && requested > previousCounter ? requested : previousCounter + 1;
     }
 
-    const sec1 = `BLK:${request.buildingBlock}|DOOR:${request.primaryDoorAddr}|ACT:${request.doorActivationState}`;
-    const connecting = (request.lockOffConnectingDoors ?? []).join(',');
+    const resolvedRequest: KaleCardEncodeRequest & { keySequenceCounter: number } = {
+      ...request,
+      keySequenceCounter: effectiveSeqCounter,
+    };
+
+    const sec1 = `BLK:${resolvedRequest.buildingBlock}|DOOR:${resolvedRequest.primaryDoorAddr}|ACT:${resolvedRequest.doorActivationState}`;
+    const connecting = (resolvedRequest.lockOffConnectingDoors ?? []).join(',');
     const sec2 = `LOCKOFF:${connecting || 'NONE'}`;
-    const sec3 = `FROM:${request.validFromIso}|UNTIL:${request.validUntilIso}|SEQ:${request.keySequenceCounter}|OVR:${request.overridePreviousGuestKeys ? 1 : 0}`;
+    const sec3 = `FROM:${resolvedRequest.validFromIso}|UNTIL:${resolvedRequest.validUntilIso}|SEQ:${effectiveSeqCounter}|OVR:${resolvedRequest.overridePreviousGuestKeys ? 1 : 0}`;
 
     const rawTrack = `${sec1}###${sec2}###${sec3}`;
     const payloadHex = Buffer.from(rawTrack, 'utf-8').toString('hex');
-    const apduFrames = buildDesfireEv3ApduSequence(request, this.masterKeyHex);
+    const apduFrames = buildDesfireEv3ApduSequence(resolvedRequest, this.masterKeyHex);
 
-    const pcscAck = await this.cardReaderTransport.transmitApduSequence(apduFrames, request);
+    const pcscAck = await this.cardReaderTransport.transmitApduSequence(apduFrames, resolvedRequest);
     if (pcscAck.sw1 !== 0x90 || pcscAck.sw2 !== 0x00) {
       throw new CardReaderNotPresentError(
         `PC/SC card write failed with status ${pcscAck.sw1.toString(16)}/${pcscAck.sw2.toString(16)}`,
       );
     }
 
-    this.issuedCardsHistory.set(request.stayId, request.keySequenceCounter);
+    this.issuedCardsHistory.set(resolvedRequest.stayId, effectiveSeqCounter);
     const writeDurationMs = Date.now() - start;
 
     return {
@@ -897,8 +1231,8 @@ export class KaleCardEncoder {
       sector2LockOffConnecting: sec2,
       sector3TimestampsAndKeySeq: sec3,
       encodedPayloadHex: payloadHex,
-      keySequenceCounter: request.keySequenceCounter,
-      doorActivationState: request.doorActivationState,
+      keySequenceCounter: effectiveSeqCounter,
+      doorActivationState: resolvedRequest.doorActivationState,
       writeSuccess: true,
       writeDurationMs,
       readerName: pcscAck.readerName,
@@ -1215,6 +1549,11 @@ export interface StationUsbBridgeDaemonOptions {
   opticalScannerTransport?: OpticalMrzScannerTransport | undefined;
   serviceAuthToken?: string | undefined;
   tls?: UsbBridgeTlsOptions | undefined;
+  keySequenceStore?: KaleKeySequenceStore | undefined;
+  pgDriver?: KalePgDriverLike | undefined;
+  pgQuery?: KalePgQueryFn | undefined;
+  tenantId?: string | undefined;
+  databaseUrl?: string | undefined;
 }
 
 export interface StationUsbBridgeDaemonHandle {
@@ -1328,6 +1667,11 @@ export async function startStationUsbBridgeDaemon(
   const kaleEncoder = new KaleCardEncoder('USB_HID_KALE_01', {
     masterKeyHex: normalizedOptions.masterKeyHex,
     cardReaderTransport: normalizedOptions.cardReaderTransport,
+    keySequenceStore: normalizedOptions.keySequenceStore,
+    pgDriver: normalizedOptions.pgDriver,
+    pgQuery: normalizedOptions.pgQuery,
+    tenantId: normalizedOptions.tenantId,
+    databaseUrl: normalizedOptions.databaseUrl,
   });
   const opticalScannerTransport = normalizedOptions.opticalScannerTransport;
   const upgradedSockets = new Set<import('node:stream').Duplex>();
@@ -1471,6 +1815,9 @@ export async function startStationUsbBridgeDaemon(
         const encodeReq: KaleCardEncodeRequest = {
           encoderStationId:
             typeof body.encoderStationId === 'string' ? body.encoderStationId : 'FO_RECEPTION_DESK_01',
+          ...(typeof body.tenantId === 'string' && body.tenantId.trim()
+            ? { tenantId: body.tenantId.trim() }
+            : {}),
           stayId: typeof body.stayId === 'string' ? body.stayId : `STAY_${Date.now()}`,
           folioWindowId: typeof body.folioWindowId === 'string' ? body.folioWindowId : 'FOLIO_W1',
           buildingBlock: typeof body.buildingBlock === 'string' ? body.buildingBlock : 'RES_BLOCK_A',
@@ -1485,8 +1832,9 @@ export async function startStationUsbBridgeDaemon(
             typeof body.validFromIso === 'string' ? body.validFromIso : new Date().toISOString(),
           validUntilIso:
             typeof body.validUntilIso === 'string' ? body.validUntilIso : new Date(Date.now() + 3 * 86400000).toISOString(),
-          keySequenceCounter:
-            typeof body.keySequenceCounter === 'number' ? body.keySequenceCounter : 1,
+          ...(typeof body.keySequenceCounter === 'number' && body.keySequenceCounter > 0
+            ? { keySequenceCounter: body.keySequenceCounter }
+            : {}),
           overridePreviousGuestKeys:
             typeof body.overridePreviousGuestKeys === 'boolean' ? body.overridePreviousGuestKeys : true,
           doorActivationState:
