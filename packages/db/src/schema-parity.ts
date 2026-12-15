@@ -11,7 +11,7 @@
 
 import type { DatabaseQueryClient } from './read-replica.js';
 
-export const EXPECTED_MIGRATION_STEP = 53;
+export const EXPECTED_MIGRATION_STEP = 54;
 
 export interface CriticalSchemaCheck {
   readonly schema?: string;
@@ -120,6 +120,25 @@ export const REQUIRED_CRITICAL_SCHEMA_CHECKS: readonly CriticalSchemaCheck[] = [
       'status',
       'started_at',
       'updated_at',
+    ],
+  },
+  {
+    schema: 'public',
+    table: 'hardware_device_registry',
+    columns: [
+      'device_id',
+      'tenant_id',
+      'device_code',
+      'device_kind',
+      'station_code',
+      'transport_kind',
+      'endpoint_host',
+      'endpoint_port',
+      'mtls_cert_fingerprint',
+      'is_active',
+      'health_status',
+      'last_heartbeat_at',
+      'last_error_detail',
     ],
   },
 ];

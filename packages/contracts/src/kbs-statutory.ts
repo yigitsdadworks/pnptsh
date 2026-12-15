@@ -4,7 +4,7 @@ import { z } from 'zod';
 // Canonical Turkish Law 1774 KBS (Kimlik Bildirim Sistemi) Zod Contract & SOAP 1.2
 // =============================================================================
 
-export const KbsEventTypeSchema = z.enum(['GIRIS', 'CIKIS']);
+export const KbsEventTypeSchema = z.enum(['GIRIS', 'CIKIS', 'ODA_DEGISIKLIGI']);
 export type KbsCanonicalEventType = z.infer<typeof KbsEventTypeSchema>;
 
 export const KbsDocumentTypeSchema = z.enum([
@@ -145,18 +145,19 @@ export function normalizeKbsGender(raw: string | null | undefined): 'M' | 'F' | 
   return null;
 }
 
-export function normalizeKbsEventType(raw: unknown): 'GIRIS' | 'CIKIS' | null {
+export function normalizeKbsEventType(raw: unknown): 'GIRIS' | 'CIKIS' | 'ODA_DEGISIKLIGI' | null {
   if (typeof raw !== 'string') return null;
   const up = raw.trim().toUpperCase();
   if (
     up === 'GIRIS' ||
     up === 'KBS_GIRIS' ||
     up === 'KBS_1774_ARRIVAL' ||
-    up === 'GIRIS_BILDIRIMI' ||
-    up === 'KBS_ODA_DEGISIKLIGI' ||
-    up === 'ODA_DEGISIKLIGI'
+    up === 'GIRIS_BILDIRIMI'
   ) {
     return 'GIRIS';
+  }
+  if (up === 'KBS_ODA_DEGISIKLIGI' || up === 'ODA_DEGISIKLIGI' || up === 'ROOM_CHANGE') {
+    return 'ODA_DEGISIKLIGI';
   }
   if (up === 'CIKIS' || up === 'KBS_CIKIS' || up === 'KBS_1774_DEPARTURE' || up === 'CIKIS_BILDIRIMI') {
     return 'CIKIS';
@@ -390,27 +391,92 @@ function escapeKbsXml(raw: string): string {
     .replace(/'/g, '&apos;');
 }
 
+export type KbsAuthorityDialect = 'EGM_KBS_SOAP' | 'JANDARMA_JBS_SOAP';
+
+export interface KbsDialectProfile {
+  readonly dialect: KbsAuthorityDialect;
+  readonly jurisdiction: KbsCanonicalJurisdiction;
+  readonly authorityCode: 'EMNIYET_GENEL_MUDURLUGU' | 'JANDARMA_GENEL_KOMUTANLIGI';
+  readonly endpointUrl: string;
+  readonly xmlNamespace: string;
+  readonly soapEnvelopeNamespace: 'http://www.w3.org/2003/05/soap-envelope';
+  readonly operationName: 'MusteriBildirim' | 'KonaklamaBildirim';
+  readonly defaultSoapAction: string;
+}
+
+export const KBS_DIALECT_PROFILES: Readonly<Record<KbsAuthorityDialect, KbsDialectProfile>> = {
+  EGM_KBS_SOAP: {
+    dialect: 'EGM_KBS_SOAP',
+    jurisdiction: 'EGM_POLIS',
+    authorityCode: 'EMNIYET_GENEL_MUDURLUGU',
+    endpointUrl: 'https://kbs.egm.gov.tr/KBS_Tesis_Servis/BildirimServis.asmx',
+    xmlNamespace: 'https://kbs.egm.gov.tr/KBS_Tesis_Servis',
+    soapEnvelopeNamespace: 'http://www.w3.org/2003/05/soap-envelope',
+    operationName: 'MusteriBildirim',
+    defaultSoapAction: 'https://kbs.egm.gov.tr/KBS_Tesis_Servis/MusteriBildirim',
+  },
+  JANDARMA_JBS_SOAP: {
+    dialect: 'JANDARMA_JBS_SOAP',
+    jurisdiction: 'JANDARMA',
+    authorityCode: 'JANDARMA_GENEL_KOMUTANLIGI',
+    endpointUrl: 'https://jbs.jandarma.gov.tr/JBS_Tesis_Servis/KonaklamaServis.asmx',
+    xmlNamespace: 'https://jbs.jandarma.gov.tr/JBS_Tesis_Servis',
+    soapEnvelopeNamespace: 'http://www.w3.org/2003/05/soap-envelope',
+    operationName: 'KonaklamaBildirim',
+    defaultSoapAction: 'https://jbs.jandarma.gov.tr/JBS_Tesis_Servis/KonaklamaBildirim',
+  },
+};
+
+export const DEFAULT_KBS_SOAP_TIMEOUT_MS = 15_000;
+
+export function resolveKbsAuthorityDialect(
+  jurisdictionOrDialect: KbsCanonicalJurisdiction | KbsAuthorityDialect,
+): KbsAuthorityDialect {
+  if (jurisdictionOrDialect === 'EGM_KBS_SOAP' || jurisdictionOrDialect === 'JANDARMA_JBS_SOAP') {
+    return jurisdictionOrDialect;
+  }
+  return jurisdictionOrDialect === 'JANDARMA' ? 'JANDARMA_JBS_SOAP' : 'EGM_KBS_SOAP';
+}
+
+export function getKbsDialectProfile(
+  dialectOrJurisdiction: KbsAuthorityDialect | KbsCanonicalJurisdiction,
+): KbsDialectProfile {
+  return KBS_DIALECT_PROFILES[resolveKbsAuthorityDialect(dialectOrJurisdiction)];
+}
+
+export interface KbsSoap12PreparedRequest {
+  readonly dialect: KbsAuthorityDialect;
+  readonly jurisdiction: KbsCanonicalJurisdiction;
+  readonly endpointUrl: string;
+  readonly xmlNamespace: string;
+  readonly operationName: string;
+  readonly soapAction: string;
+  readonly headers: {
+    readonly 'Content-Type': string;
+    readonly SOAPAction: string;
+  };
+  readonly envelopeXml: string;
+  readonly timeoutMs: number;
+}
+
 /**
  * Canonical KBS SOAP 1.2 credentialed envelope builder shared by
- * `@panoptesh/connector-tr-statutory` (`HttpKbsSoapTransmitter`) and
- * `@panoptesh/db` (`ExternalIntegrationHubRepository`).
+ * `@panoptesh/connector-tr-statutory` and `@panoptesh/db` (`ExternalIntegrationHubRepository`).
+ * Supports explicit `EGM_KBS_SOAP` (`kbs.egm.gov.tr`) and `JANDARMA_JBS_SOAP` (`jbs.jandarma.gov.tr`) dialects.
  */
 export function buildKbsSoap12EnvelopeXml(params: {
   readonly innerXmlPayload: string;
-  readonly jurisdiction: KbsCanonicalJurisdiction;
+  readonly dialect?: KbsAuthorityDialect;
+  readonly jurisdiction?: KbsCanonicalJurisdiction;
   readonly facilityCode: string;
   readonly operatorTckn: string;
   readonly operatorPassword: string;
 }): string {
   const strippedXml = params.innerXmlPayload.replace(/<\?xml[^?]*\?>\s*/i, '');
-  const isJandarma = params.jurisdiction === 'JANDARMA';
-  const xmlNamespace = isJandarma
-    ? 'https://jbs.jandarma.gov.tr/JBS_Tesis_Servis'
-    : 'https://kbs.egm.gov.tr/KBS_Tesis_Servis';
-  const operationName = isJandarma ? 'KonaklamaBildirim' : 'MusteriBildirim';
+  const profile = getKbsDialectProfile(params.dialect ?? params.jurisdiction ?? 'EGM_POLIS');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<soap12:Envelope xmlns:soap12="http://www.w3.org/2003/05/soap-envelope" xmlns:kbs="${xmlNamespace}">
+<soap12:Envelope xmlns:soap12="${profile.soapEnvelopeNamespace}" xmlns:kbs="${profile.xmlNamespace}">
   <soap12:Header>
     <kbs:FacilityAuthHeader>
       <kbs:KullaniciTCKN>${escapeKbsXml(params.operatorTckn)}</kbs:KullaniciTCKN>
@@ -419,11 +485,59 @@ export function buildKbsSoap12EnvelopeXml(params: {
     </kbs:FacilityAuthHeader>
   </soap12:Header>
   <soap12:Body>
-    <kbs:${operationName}>
+    <kbs:${profile.operationName}>
 ${strippedXml}
-    </kbs:${operationName}>
+    </kbs:${profile.operationName}>
   </soap12:Body>
 </soap12:Envelope>`;
+}
+
+/**
+ * Builds a complete WSDL-aligned SOAP 1.2 HTTP request (URL, SOAPAction header, Content-Type
+ * with action binding, escaped XML envelope, and explicit timeout) for EGM KBS or Jandarma JBS.
+ */
+export function buildKbsSoap12Request(params: {
+  readonly innerXmlPayload: string;
+  readonly dialect?: KbsAuthorityDialect;
+  readonly jurisdiction?: KbsCanonicalJurisdiction;
+  readonly eventType?: 'GIRIS' | 'CIKIS' | 'ODA_DEGISIKLIGI';
+  readonly facilityCode: string;
+  readonly operatorTckn: string;
+  readonly operatorPassword: string;
+  readonly endpointUrlOverride?: string;
+  readonly timeoutMs?: number;
+}): KbsSoap12PreparedRequest {
+  const profile = getKbsDialectProfile(params.dialect ?? params.jurisdiction ?? 'EGM_POLIS');
+  const soapAction = params.eventType
+    ? `${profile.defaultSoapAction}/${params.eventType}`
+    : profile.defaultSoapAction;
+  const timeoutMs =
+    typeof params.timeoutMs === 'number' && Number.isFinite(params.timeoutMs) && params.timeoutMs > 0
+      ? Math.trunc(params.timeoutMs)
+      : DEFAULT_KBS_SOAP_TIMEOUT_MS;
+
+  const envelopeXml = buildKbsSoap12EnvelopeXml({
+    innerXmlPayload: params.innerXmlPayload,
+    dialect: profile.dialect,
+    facilityCode: params.facilityCode,
+    operatorTckn: params.operatorTckn,
+    operatorPassword: params.operatorPassword,
+  });
+
+  return {
+    dialect: profile.dialect,
+    jurisdiction: profile.jurisdiction,
+    endpointUrl: params.endpointUrlOverride?.trim() || profile.endpointUrl,
+    xmlNamespace: profile.xmlNamespace,
+    operationName: profile.operationName,
+    soapAction,
+    headers: {
+      'Content-Type': `application/soap+xml; charset=utf-8; action="${soapAction}"`,
+      SOAPAction: `"${soapAction}"`,
+    },
+    envelopeXml,
+    timeoutMs,
+  };
 }
 
 /**
@@ -469,7 +583,7 @@ export function buildKbsInnerXmlFromPayload(
       <BabaAdi>${escapeKbsXml((g.fatherName ?? '').toUpperCase())}</BabaAdi>
       <AnaAdi>${escapeKbsXml((g.motherName ?? '').toUpperCase())}</AnaAdi>
       <DogumTarihi>${escapeKbsXml(g.birthDate)}</DogumTarihi>
-      <Cinsiyet>${g.gender}</Cinsiyet>
+      <Cinsiyet>${escapeKbsXml(g.gender)}</Cinsiyet>
       <KimlikTuru>${gKimlikTuru}</KimlikTuru>
     </KimlikBilgisi>`;
     })
@@ -479,7 +593,7 @@ export function buildKbsInnerXmlFromPayload(
 <${rootTag} kanun="1774" kbsAuthority="${kbsAuthority}">
   ${idempotencyKey ? `<IdempotencyKey>${escapeKbsXml(idempotencyKey)}</IdempotencyKey>` : ''}
   <TesisKodu>${escapeKbsXml(payload.facilityCode)}</TesisKodu>
-  <IslemTipi>${payload.eventType}</IslemTipi>
+  <IslemTipi>${escapeKbsXml(payload.eventType)}</IslemTipi>
   ${payload.stayId ? `<PanopteshStayId>${escapeKbsXml(payload.stayId)}</PanopteshStayId>` : ''}
   ${payload.pnrCode ? `<PnrKodu>${escapeKbsXml(payload.pnrCode)}</PnrKodu>` : ''}
   <OdaNumarasi>${escapeKbsXml(payload.roomNumber)}</OdaNumarasi>

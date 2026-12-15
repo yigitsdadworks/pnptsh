@@ -1,15 +1,23 @@
 import { Decimal, Money } from '@panoptesh/kernel';
 import crypto from 'node:crypto';
 import {
+  buildKbsInnerXmlFromPayload,
   buildKbsSoap12EnvelopeXml,
+  buildKbsSoap12Request,
   buildMaliMuhurRsa2048AndX509Material,
   buildSignedGibInvoiceXml,
   canonicalizeXmlC14n,
   canonicalizeXmlExcC14n,
+  DEFAULT_KBS_SOAP_TIMEOUT_MS,
   extractPublicKeyFromX509CertBase64,
+  getKbsDialectProfile,
+  KBS_DIALECT_PROFILES,
+  type KbsAuthorityDialect,
+  type KbsDialectProfile,
   KbsIncompleteIdentityError,
   KbsNotificationPayloadSchema,
   type KbsNotificationPayload,
+  type KbsSoap12PreparedRequest,
   type MaliMuhurSigner,
   MaliMuhurSignerError,
   normalizeIsoCountryToIso3,
@@ -20,6 +28,7 @@ import {
   Pkcs11MaliMuhurSigner,
   type Pkcs11BindingLike,
   type Pkcs11MaliMuhurSignerConfig,
+  resolveKbsAuthorityDialect,
   resolveMaliMuhurSigner,
   signGibEAdisyonTicketXml,
   signUblDocumentWithXadesBes,
@@ -32,14 +41,22 @@ import {
 } from '@panoptesh/contracts';
 
 export {
+  buildKbsInnerXmlFromPayload,
   buildKbsSoap12EnvelopeXml,
+  buildKbsSoap12Request,
   buildMaliMuhurRsa2048AndX509Material,
   canonicalizeXmlC14n,
   canonicalizeXmlExcC14n,
+  DEFAULT_KBS_SOAP_TIMEOUT_MS,
   extractPublicKeyFromX509CertBase64,
+  getKbsDialectProfile,
+  KBS_DIALECT_PROFILES,
+  type KbsAuthorityDialect,
+  type KbsDialectProfile,
   KbsIncompleteIdentityError,
   KbsNotificationPayloadSchema,
   type KbsNotificationPayload,
+  type KbsSoap12PreparedRequest,
   type MaliMuhurSigner,
   MaliMuhurSignerError,
   normalizeIsoCountryToIso3,
@@ -50,6 +67,7 @@ export {
   type Pkcs11BindingLike,
   Pkcs11MaliMuhurSigner,
   type Pkcs11MaliMuhurSignerConfig,
+  resolveKbsAuthorityDialect,
   resolveMaliMuhurSigner,
   signGibEAdisyonTicketXml,
   signUblDocumentWithXadesBes,
@@ -182,12 +200,67 @@ export interface KbsWanTransmitter {
   transmitCellular4g(xmlPayload: string): Promise<{ acknowledged: boolean; statusCode: string }>;
 }
 
-export const EGM_KBS_ENDPOINT_URL = 'https://kbs.egm.gov.tr/KBS_Tesis_Servis/BildirimServis.asmx';
-export const JANDARMA_KBS_ENDPOINT_URL =
-  'https://jbs.jandarma.gov.tr/JBS_Tesis_Servis/KonaklamaServis.asmx';
+export const EGM_KBS_ENDPOINT_URL = KBS_DIALECT_PROFILES.EGM_KBS_SOAP.endpointUrl;
+export const JANDARMA_KBS_ENDPOINT_URL = KBS_DIALECT_PROFILES.JANDARMA_JBS_SOAP.endpointUrl;
 
-// Wave-16 Sprint 03 (O-P2-8): Unused no-timeout HttpKbsSoapTransmitter deleted.
-// Live KBS SOAP 1.2 dispatch runs through ExternalIntegrationHubRepository with AbortSignal.timeout.
+export interface KbsSoapDispatchResult {
+  readonly dialect: KbsAuthorityDialect;
+  readonly endpointUrl: string;
+  readonly httpStatus: number;
+  readonly acknowledged: boolean;
+  readonly ackRef: string | null;
+  readonly error: string | null;
+  readonly responseBody: string;
+}
+
+/**
+ * Executes a prepared WSDL-aligned EGM KBS or Jandarma JBS SOAP 1.2 request with
+ * explicit `AbortSignal.timeout(prepared.timeoutMs)` and strict protocol ACK validation.
+ */
+export async function dispatchKbsSoap12Request(
+  prepared: KbsSoap12PreparedRequest,
+  fetchFn: typeof fetch = globalThis.fetch,
+): Promise<KbsSoapDispatchResult> {
+  const response = await fetchFn(prepared.endpointUrl, {
+    method: 'POST',
+    headers: prepared.headers,
+    body: prepared.envelopeXml,
+    signal: AbortSignal.timeout(prepared.timeoutMs),
+  });
+  const responseBody = await response.text();
+  if (!response.ok) {
+    return {
+      dialect: prepared.dialect,
+      endpointUrl: prepared.endpointUrl,
+      httpStatus: response.status,
+      acknowledged: false,
+      ackRef: null,
+      error: `KBS_HTTP_${response.status}: ${responseBody.slice(0, 200)}`,
+      responseBody,
+    };
+  }
+  const ack = validateKbsSoapAckResponse(responseBody, response.headers.get('x-kbs-ack-ref'));
+  if (!ack.ok) {
+    return {
+      dialect: prepared.dialect,
+      endpointUrl: prepared.endpointUrl,
+      httpStatus: response.status,
+      acknowledged: false,
+      ackRef: null,
+      error: ack.error,
+      responseBody,
+    };
+  }
+  return {
+    dialect: prepared.dialect,
+    endpointUrl: prepared.endpointUrl,
+    httpStatus: response.status,
+    acknowledged: true,
+    ackRef: ack.ackRef,
+    error: null,
+    responseBody,
+  };
+}
 
 /**
  * Routes guest check-in/check-out/room-swap identity notifications to correct authority

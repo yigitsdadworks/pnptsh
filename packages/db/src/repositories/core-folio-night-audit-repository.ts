@@ -702,6 +702,8 @@ export interface AdvanceDepositResult {
   readonly remainingDepositBalanceTry: string;
 }
 
+export type NightAuditPreCheckSeverity = 'BLOCKER' | 'WARNING_REQUIRES_COMPLIANCE_ACK';
+
 export interface NightAuditPreCheckBlocker {
   readonly code:
     | 'UNRESOLVED_DUE_INS'
@@ -713,6 +715,7 @@ export interface NightAuditPreCheckBlocker {
     | 'UNRESOLVED_HK_DISCREPANCIES'
     | 'KBS_DELIVERY_FAILURES'
     | 'DEPARTED_OPEN_BALANCES';
+  readonly severity?: NightAuditPreCheckSeverity;
   readonly count: number;
   readonly message: string;
 }
@@ -735,6 +738,7 @@ export interface NightAuditPreCheckReport {
     readonly open_balance_try: string;
   }[];
   readonly blockers: readonly NightAuditPreCheckBlocker[];
+  readonly complianceWarnings: readonly NightAuditPreCheckBlocker[];
   readonly canRollover: boolean;
   readonly canRolloverCleanly: boolean;
 }
@@ -1832,9 +1836,9 @@ export class CoreFolioAndNightAuditRepository {
       if (unresolvedHkDiscrepanciesCount > 0) {
         reasons.push(`unresolvedHkDiscrepanciesCount=${unresolvedHkDiscrepanciesCount}`);
       }
-      if (kbsDeliveryFailuresCount > 0) {
-        reasons.push(`kbsDeliveryFailuresCount=${kbsDeliveryFailuresCount}`);
-      }
+      // Wave-16 Sprint 06 (O-P0-4): KBS_DELIVERY_FAILURES is an audited non-blocking compliance
+      // escalation warning (WARNING_REQUIRES_COMPLIANCE_ACK) so an EGM/Jandarma outage never
+      // deadlocks daily hotel financial close.
       if (departedOpenBalRes.rows.length > 0) {
         reasons.push(
           `departedOpenBalances=${departedOpenBalRes.rows.length} (${departedOpenBalRes.rows
@@ -1943,6 +1947,92 @@ export class CoreFolioAndNightAuditRepository {
               actorUserId,
               crypto.randomUUID(),
               JSON.stringify(diffPayload),
+              prevHash,
+              eventSha,
+            ],
+          );
+        }
+      }
+
+      // Wave-16 Sprint 06 (O-P0-4): Record audited non-blocking KBS compliance escalation in
+      // public.audit_trail_events whenever KBS outbox rows are DEAD_LETTER / UNCERTAIN_DELIVERY.
+      if (kbsDeliveryFailuresCount > 0) {
+        let escalationActorId: string | null = null;
+        const candidateActor = (options?.actorUserId ?? options?.executedByUserId)?.trim() || null;
+        if (candidateActor) {
+          const actorLookup = UUID_REGEX.test(candidateActor)
+            ? await client.query<{ user_id: string }>(
+                `SELECT user_id::text FROM public.iam_staff_user
+                  WHERE tenant_id = $1::uuid AND user_id = $2::uuid
+                  LIMIT 1`,
+                [tenantUuid, candidateActor],
+              )
+            : await client.query<{ user_id: string }>(
+                `SELECT user_id::text FROM public.iam_staff_user
+                  WHERE tenant_id = $1::uuid AND LOWER(username) = LOWER($2)
+                  LIMIT 1`,
+                [tenantUuid, candidateActor],
+              );
+          escalationActorId = actorLookup.rows[0]?.user_id ?? null;
+        }
+        if (!escalationActorId) {
+          const fallbackActor = await client.query<{ user_id: string }>(
+            `SELECT user_id::text FROM public.iam_staff_user
+              WHERE tenant_id = $1::uuid
+              ORDER BY is_active DESC, user_id ASC
+              LIMIT 1`,
+            [tenantUuid],
+          );
+          escalationActorId = fallbackActor.rows[0]?.user_id ?? null;
+        }
+        if (escalationActorId) {
+          await client.query(
+            `SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext('audit_trail_shard_0'))`,
+            [tenantUuid],
+          );
+          const seqRes = await client.query<{ next_seq: string; prev_hash: string | null }>(
+            `SELECT COALESCE(MAX(shard_seq_no), 0) + 1 AS next_seq,
+                    (SELECT event_sha256 FROM public.audit_trail_events
+                      WHERE tenant_id = $1::uuid AND origin_node = 'NIGHT-AUDIT' AND shard_id = 1
+                      ORDER BY shard_seq_no DESC LIMIT 1) AS prev_hash
+               FROM public.audit_trail_events
+              WHERE tenant_id = $1::uuid AND origin_node = 'NIGHT-AUDIT' AND shard_id = 1`,
+            [tenantUuid],
+          );
+          const nextSeq = Number(seqRes.rows[0]?.next_seq ?? 1);
+          const prevHash = seqRes.rows[0]?.prev_hash ?? '0'.repeat(64);
+          const escalationPayload = {
+            closedDate,
+            code: 'KBS_DELIVERY_FAILURES',
+            severity: 'WARNING_REQUIRES_COMPLIANCE_ACK',
+            kbsDeliveryFailuresCount,
+            statutoryCitation: 'Law 1774',
+            nonBlockingFinancialRollover: true,
+          };
+          const eventSha = crypto
+            .createHash('sha256')
+            .update(`${prevHash}:KBS_COMPLIANCE_ESCALATION:${JSON.stringify(escalationPayload)}`)
+            .digest('hex');
+
+          await client.query(
+            `INSERT INTO public.audit_trail_events (
+               tenant_id, origin_node, shard_id, shard_seq_no,
+               business_date, actor_user_id, department_code, screen_code,
+               action_type, aggregate_type, aggregate_id,
+               public_diff_jsonb, reason_code, prev_event_sha256, event_sha256
+             ) VALUES (
+               $1::uuid, 'NIGHT-AUDIT', 1, $2,
+               $3::date, $4::uuid, 'COMP', 'PMS-10',
+               'KBS_COMPLIANCE_ESCALATION', 'NIGHT_AUDIT_RUN', $5::uuid,
+               $6::jsonb, 'KBS_OUTAGE_WARNING_ACK', $7, $8
+             )`,
+            [
+              tenantUuid,
+              nextSeq,
+              closedDate,
+              escalationActorId,
+              crypto.randomUUID(),
+              JSON.stringify(escalationPayload),
               prevHash,
               eventSha,
             ],
@@ -4874,22 +4964,28 @@ export class CoreFolioAndNightAuditRepository {
           message: `${unresolvedHkDiscrepanciesCount} unresolved Housekeeping room discrepancy(ies) (SLEEP_OUT/SKIP/DND) must be cleared.`,
         });
       }
+      const complianceWarnings: NightAuditPreCheckBlocker[] = [];
       if (kbsDeliveryFailuresCount > 0) {
-        blockers.push({
+        const kbsWarning: NightAuditPreCheckBlocker = {
           code: 'KBS_DELIVERY_FAILURES',
+          severity: 'WARNING_REQUIRES_COMPLIANCE_ACK',
           count: kbsDeliveryFailuresCount,
-          message: `${kbsDeliveryFailuresCount} statutory KBS police/jandarma notification(s) are in DEAD_LETTER or UNCERTAIN_DELIVERY status.`,
-        });
+          message: `${kbsDeliveryFailuresCount} statutory KBS police/jandarma notification(s) are in DEAD_LETTER or UNCERTAIN_DELIVERY status (audited non-blocking compliance warning).`,
+        };
+        complianceWarnings.push(kbsWarning);
+        blockers.push(kbsWarning);
       }
       if (departedOpenBalances.length > 0) {
         blockers.push({
           code: 'DEPARTED_OPEN_BALANCES',
+          severity: 'BLOCKER',
           count: departedOpenBalances.length,
           message: `${departedOpenBalances.length} departed (CHECKED_OUT) reservation(s) still carry an open guest ledger balance.`,
         });
       }
 
-      const canRollover = blockers.length === 0;
+      const hardBlockers = blockers.filter((b) => b.severity !== 'WARNING_REQUIRES_COMPLIANCE_ACK');
+      const canRollover = hardBlockers.length === 0;
       return {
         currentBusinessDate,
         unresolvedDueIns: dueIns.rows,
@@ -4902,6 +4998,7 @@ export class CoreFolioAndNightAuditRepository {
         kbsDeliveryFailuresCount,
         departedOpenBalances,
         blockers,
+        complianceWarnings,
         canRollover,
         canRolloverCleanly: canRollover,
       };

@@ -5,8 +5,12 @@
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
+  "bin": {
+    "panoptesh-station-usb-bridge": "./dist/daemon-main.js"
+  },
   "scripts": {
-    "build": "node ../../scripts/build-app-dist.mjs src/index.ts",
+    "build": "node ../../scripts/build-app-dist.mjs src/index.ts dist/index.js && node ../../scripts/build-app-dist.mjs src/daemon-main.ts dist/daemon-main.js",
+    "start": "node ./dist/daemon-main.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

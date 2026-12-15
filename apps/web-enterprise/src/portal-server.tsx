@@ -195,11 +195,44 @@ import {
 import {
   encodeGmp3BinaryTlvFrame,
   computeCrc16Ccitt,
+  detectStaleOrOfflineHardwareDevicesAsync,
+  type HardwareDeviceOfflineAlarm,
 } from '@panoptesh/edge-lan-hardware-service';
 import {
   buildDesfireEv3ApduSequence,
   computeIso14443Crc32,
 } from '@panoptesh/station-usb-bridge';
+
+export interface GodViewHardwareAlarmSnapshot {
+  readonly tenantId: string;
+  readonly alarms: readonly HardwareDeviceOfflineAlarm[];
+  readonly offlineCount: number;
+  readonly staleCount: number;
+  readonly degradedCount: number;
+  readonly checkedAtIso: string;
+}
+
+export async function getGodViewHardwareDeviceAlarmsAsync(
+  driver: PostgresPoolSqlDriver,
+  tenantUuid: string,
+  staleThresholdSeconds: number = 90,
+): Promise<GodViewHardwareAlarmSnapshot> {
+  const alarms = await driver.withTenantTransaction(tenantUuid, async (client) =>
+    detectStaleOrOfflineHardwareDevicesAsync(
+      (sql, params) => client.query<Record<string, unknown>>(sql, params),
+      tenantUuid,
+      staleThresholdSeconds,
+    ),
+  );
+  return {
+    tenantId: tenantUuid,
+    alarms,
+    offlineCount: alarms.filter((a) => a.alarmCode === 'HARDWARE_DEVICE_OFFLINE').length,
+    staleCount: alarms.filter((a) => a.alarmCode === 'HARDWARE_DEVICE_HEARTBEAT_STALE').length,
+    degradedCount: alarms.filter((a) => a.alarmCode === 'HARDWARE_DEVICE_DEGRADED').length,
+    checkedAtIso: new Date().toISOString(),
+  };
+}
 
 let cachedPortalSchemaParity: DatabaseSchemaParityResult | null = null;
 let cachedPortalSchemaParityAtMs = 0;
@@ -8741,6 +8774,44 @@ export function createPanopteshPortalServer(
           ...gwRes.headers,
         });
         res.end(JSON.stringify(gwRes.body));
+        return;
+      }
+
+      // 8E-0. God-View Hardware Device Offline/Stale Heartbeat Alarms (Wave-16 Sprint 06 / O-P0-6)
+      if (
+        req.method === 'GET' &&
+        (pathname === '/api/hardware/alarms' || pathname === '/api/v1/hardware/alarms')
+      ) {
+        const proxyCtx = await buildPortalGatewayProxyContextAsync(req);
+        if (proxyCtx.errorStatus) {
+          res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(proxyCtx.errorBody));
+          return;
+        }
+        const sessionTenantUuid = resolvePortalSessionTenant(
+          res,
+          proxyCtx.reqActor,
+          req.headers['x-tenant-id'],
+          undefined,
+          searchParams.get('tenantId'),
+        );
+        if (!sessionTenantUuid) return;
+        const staleSecsRaw = Number.parseInt(searchParams.get('staleThresholdSeconds') ?? '90', 10);
+        const staleThresholdSeconds =
+          Number.isFinite(staleSecsRaw) && staleSecsRaw > 0 ? staleSecsRaw : 90;
+        const alarmSnapshot = await getGodViewHardwareDeviceAlarmsAsync(
+          pgDriver,
+          sessionTenantUuid,
+          staleThresholdSeconds,
+        );
+        if (alarmSnapshot.alarms.length > 0) {
+          publishPortalTenantSse(sessionTenantUuid, 'god-view-telemetry', 'HARDWARE_DEVICE_ALARM', {
+            type: 'HARDWARE_DEVICE_ALARM',
+            ...alarmSnapshot,
+          });
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, ...alarmSnapshot }));
         return;
       }
 

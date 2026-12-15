@@ -1,0 +1,33 @@
+[Unit]
+Description=Panoptesh Edge LAN Hardware Daemon (ESC/POS, GMP-3 OKC, Modbus Turnstile, ANPR)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=panoptesh
+Group=panoptesh
+WorkingDirectory=/opt/panoptesh/apps/edge-lan-hardware-service
+Environment=NODE_ENV=production
+# Required EnvironmentFile (/etc/panoptesh/edge-lan-daemon.env) keys:
+#   DATABASE_URL=postgres://app_user:***@127.0.0.1:5432/panoptesh_prod?sslmode=require
+#   PANOPTESH_TENANT_UUID=<resort-tenant-uuid>
+#   PANOPTESH_EDGE_LAN_HOST=0.0.0.0
+#   PANOPTESH_EDGE_LAN_PORT=8443
+#   PANOPTESH_HARDWARE_SERVICE_TOKEN=<high-entropy-service-token>
+#   PANOPTESH_DAEMON_TLS_KEY_PATH=/etc/panoptesh/certs/edge-lan.key
+#   PANOPTESH_DAEMON_TLS_CERT_PATH=/etc/panoptesh/certs/edge-lan.crt
+#   PANOPTESH_DAEMON_TLS_CA_PATH=/etc/panoptesh/certs/panoptesh-ca.crt
+#   PANOPTESH_HEARTBEAT_INTERVAL_MS=30000
+EnvironmentFile=/etc/panoptesh/edge-lan-daemon.env
+ExecStart=/usr/bin/node /opt/panoptesh/apps/edge-lan-hardware-service/dist/daemon-main.js
+Restart=always
+RestartSec=5
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadOnlyPaths=/etc/panoptesh/certs
+
+[Install]
+WantedBy=multi-user.target

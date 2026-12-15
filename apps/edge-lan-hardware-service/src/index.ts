@@ -672,21 +672,44 @@ export class Gmp3FiscalDispatcher {
   async hydrateTerminalCountersFromPostgresAsync(
     queryFn: (sql: string, params?: readonly unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>,
   ): Promise<number> {
-    await queryFn(
-      `CREATE SCHEMA IF NOT EXISTS panoptesh_runtime;
-       CREATE TABLE IF NOT EXISTS panoptesh_runtime.edge_hardware_gmp3_state (
-         terminal_id text PRIMARY KEY,
-         ip_addr text NOT NULL,
-         tcp_port int NOT NULL,
-         current_z_number int NOT NULL,
-         last_receipt_number int NOT NULL,
-         updated_at timestamptz NOT NULL DEFAULT now()
-       )`,
-    );
-    const res = await queryFn(
-      `SELECT terminal_id, ip_addr, tcp_port, current_z_number, last_receipt_number
-         FROM panoptesh_runtime.edge_hardware_gmp3_state`,
-    );
+    let res: { rows: Array<Record<string, unknown>> };
+    try {
+      res = await queryFn(
+        `SELECT terminal_id, ip_addr, tcp_port, current_z_number, last_receipt_number
+           FROM panoptesh_runtime.edge_hardware_gmp3_state`,
+      );
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === '42P01' || code === '3F000') {
+        try {
+          await queryFn(
+            `CREATE SCHEMA IF NOT EXISTS panoptesh_runtime;
+             CREATE TABLE IF NOT EXISTS panoptesh_runtime.edge_hardware_gmp3_state (
+               terminal_id text PRIMARY KEY,
+               ip_addr text NOT NULL,
+               tcp_port int NOT NULL,
+               current_z_number int NOT NULL,
+               last_receipt_number int NOT NULL,
+               updated_at timestamptz NOT NULL DEFAULT now()
+             )`,
+          );
+          res = await queryFn(
+            `SELECT terminal_id, ip_addr, tcp_port, current_z_number, last_receipt_number
+               FROM panoptesh_runtime.edge_hardware_gmp3_state`,
+          );
+        } catch (ddlErr) {
+          const ddlCode = (ddlErr as { code?: string })?.code;
+          if (ddlCode === '42501') {
+            return 0;
+          }
+          throw ddlErr;
+        }
+      } else if (code === '42501') {
+        return 0;
+      } else {
+        throw err;
+      }
+    }
     let restored = 0;
     for (const r of res.rows) {
       const id = String(r['terminal_id'] ?? '');
@@ -1852,13 +1875,287 @@ export function decodePc857TurkishBuffer(buf: Buffer): string {
   return out;
 }
 
+export const ESCPOS_MAX_SPOOL_QUEUE_DEPTH = 1000;
+
+export interface HardwareDeviceRegistryRow {
+  readonly device_id: string;
+  readonly tenant_id: string;
+  readonly device_code: string;
+  readonly device_kind: 'ESCPOS_PRINTER' | 'KALE_ENCODER' | 'OKC_GMP3' | 'EFT_POS' | 'MRZ_SCANNER' | 'MODBUS_PLC';
+  readonly station_code: string;
+  readonly transport_kind: 'TCP_RAW' | 'SERIAL_USB' | 'PCSC_NFC' | 'HTTPS_MTLS';
+  readonly endpoint_host: string;
+  readonly endpoint_port: number | null;
+  readonly mtls_cert_fingerprint: string | null;
+  readonly is_active: boolean;
+  readonly health_status: 'ONLINE' | 'DEGRADED' | 'OFFLINE' | 'UNKNOWN';
+  readonly last_heartbeat_at: string | null;
+  readonly last_error_detail: string | null;
+}
+
+export interface HardwareDeviceOfflineAlarm {
+  readonly alarmCode: 'HARDWARE_DEVICE_OFFLINE' | 'HARDWARE_DEVICE_HEARTBEAT_STALE' | 'HARDWARE_DEVICE_DEGRADED';
+  readonly severity: 'CRITICAL' | 'WARNING';
+  readonly deviceId: string;
+  readonly deviceCode: string;
+  readonly deviceKind: string;
+  readonly stationCode: string;
+  readonly endpointHost: string;
+  readonly endpointPort: number | null;
+  readonly healthStatus: string;
+  readonly lastHeartbeatAt: string | null;
+  readonly lastErrorDetail: string | null;
+}
+
+export class EscPosSpoolQueueFullError extends HardwareControllerOfflineError {
+  constructor(maxDepth: number) {
+    super(
+      'ESCPOS_SPOOL_QUEUE_FULL',
+      `ESC/POS spool queue has reached maximum capacity (${maxDepth} jobs); refusing additional print jobs (fail closed).`,
+      503,
+    );
+    this.name = 'EscPosSpoolQueueFullError';
+  }
+}
+
+export class EscPosPrinterNotRegisteredError extends HardwareControllerOfflineError {
+  constructor(requestedDeviceCode?: string) {
+    super(
+      'ESCPOS_PRINTER_NOT_REGISTERED',
+      requestedDeviceCode
+        ? `ESC/POS printer '${requestedDeviceCode}' is not registered or inactive in public.hardware_device_registry.`
+        : 'No active ESCPOS_PRINTER is registered in public.hardware_device_registry for this tenant.',
+      503,
+    );
+    this.name = 'EscPosPrinterNotRegisteredError';
+  }
+}
+
 export interface SpooledEscPosJob {
   jobId: number;
+  deviceCode: string;
+  endpointHost: string;
+  endpointPort: number;
   rawHex: string;
   byteLength: number;
   decodedPc857Text: string;
   hasCutCommand: boolean;
   receivedAtUtc: string;
+}
+
+export interface EscPosRawTcpTransport {
+  send(host: string, port: number, payload: Buffer, timeoutMs?: number): Promise<void>;
+}
+
+export class BoundedEscPosSpoolQueue {
+  private readonly maxDepth: number;
+  private readonly jobs: SpooledEscPosJob[] = [];
+  private nextJobId = 1;
+
+  constructor(maxDepth: number = ESCPOS_MAX_SPOOL_QUEUE_DEPTH) {
+    if (!Number.isInteger(maxDepth) || maxDepth < 1) {
+      throw new Error(`ESCPOS_INVALID_QUEUE_DEPTH: maxDepth must be a positive integer (got ${maxDepth}).`);
+    }
+    this.maxDepth = maxDepth;
+  }
+
+  enqueue(job: Omit<SpooledEscPosJob, 'jobId'>): SpooledEscPosJob {
+    if (this.jobs.length >= this.maxDepth) {
+      throw new EscPosSpoolQueueFullError(this.maxDepth);
+    }
+    const assigned: SpooledEscPosJob = {
+      ...job,
+      jobId: this.nextJobId++,
+    };
+    this.jobs.push(assigned);
+    return assigned;
+  }
+
+  dequeue(): SpooledEscPosJob | undefined {
+    return this.jobs.shift();
+  }
+
+  peek(): SpooledEscPosJob | undefined {
+    return this.jobs[0];
+  }
+
+  size(): number {
+    return this.jobs.length;
+  }
+
+  capacity(): number {
+    return this.maxDepth;
+  }
+
+  snapshot(): readonly SpooledEscPosJob[] {
+    return [...this.jobs];
+  }
+}
+
+export async function loadActiveEscPosPrintersFromRegistryAsync(
+  pgQueryFn: (sql: string, params?: readonly unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>,
+  tenantUuid: string,
+): Promise<readonly HardwareDeviceRegistryRow[]> {
+  const res = await pgQueryFn(
+    `SELECT device_id::text, tenant_id::text, device_code, device_kind, station_code,
+            transport_kind, endpoint_host, endpoint_port, mtls_cert_fingerprint,
+            is_active, health_status, last_heartbeat_at::text, last_error_detail
+       FROM public.hardware_device_registry
+      WHERE tenant_id = $1::uuid
+        AND device_kind = 'ESCPOS_PRINTER'
+        AND is_active = true
+      ORDER BY device_code ASC`,
+    [tenantUuid],
+  );
+  return res.rows.map((r) => ({
+    device_id: String(r['device_id'] ?? ''),
+    tenant_id: String(r['tenant_id'] ?? ''),
+    device_code: String(r['device_code'] ?? ''),
+    device_kind: String(r['device_kind'] ?? 'ESCPOS_PRINTER') as HardwareDeviceRegistryRow['device_kind'],
+    station_code: String(r['station_code'] ?? ''),
+    transport_kind: String(r['transport_kind'] ?? 'TCP_RAW') as HardwareDeviceRegistryRow['transport_kind'],
+    endpoint_host: String(r['endpoint_host'] ?? ''),
+    endpoint_port: r['endpoint_port'] === null || r['endpoint_port'] === undefined ? null : Number(r['endpoint_port']),
+    mtls_cert_fingerprint: r['mtls_cert_fingerprint'] ? String(r['mtls_cert_fingerprint']) : null,
+    is_active: Boolean(r['is_active']),
+    health_status: String(r['health_status'] ?? 'UNKNOWN') as HardwareDeviceRegistryRow['health_status'],
+    last_heartbeat_at: r['last_heartbeat_at'] ? String(r['last_heartbeat_at']) : null,
+    last_error_detail: r['last_error_detail'] ? String(r['last_error_detail']) : null,
+  }));
+}
+
+export async function recordHardwareDeviceHeartbeatAsync(
+  pgQueryFn: (sql: string, params?: readonly unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>,
+  params: {
+    readonly tenantUuid: string;
+    readonly deviceCode: string;
+    readonly healthStatus: 'ONLINE' | 'DEGRADED' | 'OFFLINE';
+    readonly errorDetail?: string | null;
+    readonly heartbeatAtIso?: string;
+  },
+): Promise<{ deviceId: string; deviceCode: string; healthStatus: string; lastHeartbeatAt: string | null } | null> {
+  const res = await pgQueryFn(
+    `UPDATE public.hardware_device_registry
+        SET health_status = $3,
+            last_heartbeat_at = COALESCE($4::timestamptz, NOW()),
+            last_error_detail = $5,
+            updated_at = NOW()
+      WHERE tenant_id = $1::uuid
+        AND device_code = $2
+      RETURNING device_id::text, device_code, health_status, last_heartbeat_at::text`,
+    [
+      params.tenantUuid,
+      params.deviceCode,
+      params.healthStatus,
+      params.heartbeatAtIso ?? null,
+      params.errorDetail ?? null,
+    ],
+  );
+  const row = res.rows[0];
+  if (!row) return null;
+  return {
+    deviceId: String(row['device_id'] ?? ''),
+    deviceCode: String(row['device_code'] ?? ''),
+    healthStatus: String(row['health_status'] ?? ''),
+    lastHeartbeatAt: row['last_heartbeat_at'] ? String(row['last_heartbeat_at']) : null,
+  };
+}
+
+export async function detectStaleOrOfflineHardwareDevicesAsync(
+  pgQueryFn: (sql: string, params?: readonly unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>,
+  tenantUuid: string,
+  staleThresholdSeconds: number = 90,
+): Promise<readonly HardwareDeviceOfflineAlarm[]> {
+  const res = await pgQueryFn(
+    `SELECT device_id::text, device_code, device_kind, station_code,
+            endpoint_host, endpoint_port, health_status,
+            last_heartbeat_at::text, last_error_detail,
+            (last_heartbeat_at IS NULL OR last_heartbeat_at < NOW() - make_interval(secs => $2::int)) AS is_stale
+       FROM public.hardware_device_registry
+      WHERE tenant_id = $1::uuid
+        AND is_active = true
+        AND (
+          health_status IN ('OFFLINE', 'DEGRADED', 'UNKNOWN')
+          OR last_heartbeat_at IS NULL
+          OR last_heartbeat_at < NOW() - make_interval(secs => $2::int)
+        )
+      ORDER BY device_code ASC`,
+    [tenantUuid, Math.max(1, Math.trunc(staleThresholdSeconds))],
+  );
+  return res.rows.map((r) => {
+    const status = String(r['health_status'] ?? 'UNKNOWN');
+    const isStale = Boolean(r['is_stale']);
+    const alarmCode: HardwareDeviceOfflineAlarm['alarmCode'] =
+      status === 'OFFLINE'
+        ? 'HARDWARE_DEVICE_OFFLINE'
+        : status === 'DEGRADED'
+          ? 'HARDWARE_DEVICE_DEGRADED'
+          : isStale || status === 'UNKNOWN'
+            ? 'HARDWARE_DEVICE_HEARTBEAT_STALE'
+            : 'HARDWARE_DEVICE_OFFLINE';
+    const severity: 'CRITICAL' | 'WARNING' =
+      alarmCode === 'HARDWARE_DEVICE_DEGRADED' ? 'WARNING' : 'CRITICAL';
+    return {
+      alarmCode,
+      severity,
+      deviceId: String(r['device_id'] ?? ''),
+      deviceCode: String(r['device_code'] ?? ''),
+      deviceKind: String(r['device_kind'] ?? ''),
+      stationCode: String(r['station_code'] ?? ''),
+      endpointHost: String(r['endpoint_host'] ?? ''),
+      endpointPort: r['endpoint_port'] === null || r['endpoint_port'] === undefined ? null : Number(r['endpoint_port']),
+      healthStatus: status,
+      lastHeartbeatAt: r['last_heartbeat_at'] ? String(r['last_heartbeat_at']) : null,
+      lastErrorDetail: r['last_error_detail'] ? String(r['last_error_detail']) : null,
+    };
+  });
+}
+
+function sendRawTcpEscPosPayload(
+  targetHost: string,
+  targetPort: number,
+  payload: Buffer,
+  timeoutMs: number = 3000,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const client = net.createConnection({ host: targetHost, port: targetPort });
+    let settled = false;
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) {
+        client.destroy();
+        reject(err);
+      } else {
+        resolve();
+      }
+    };
+    const timer = setTimeout(() => {
+      finish(
+        new HardwareControllerOfflineError(
+          'ESCPOS_PRINTER_TIMEOUT',
+          `ESC/POS TCP delivery to ${targetHost}:${targetPort} timed out after ${timeoutMs}ms.`,
+          503,
+        ),
+      );
+    }, timeoutMs);
+    client.once('connect', () => {
+      client.end(payload);
+    });
+    client.once('close', (hadError) => {
+      if (!hadError) finish();
+    });
+    client.once('error', (err) => {
+      finish(
+        new HardwareControllerOfflineError(
+          'ESCPOS_PRINTER_UNREACHABLE',
+          `ESC/POS TCP delivery to ${targetHost}:${targetPort} failed: ${err.message}`,
+          503,
+        ),
+      );
+    });
+  });
 }
 
 export interface EdgeLanHardwareDaemonOptions {
@@ -1868,6 +2165,10 @@ export interface EdgeLanHardwareDaemonOptions {
   gmp3TcpHost?: string | undefined;
   gmp3TcpPort?: number | undefined;
   gmp3Transport?: Gmp3DeviceTransport | undefined;
+  escPosTransport?: EscPosRawTcpTransport | undefined;
+  maxSpoolQueueDepth?: number | undefined;
+  heartbeatIntervalMs?: number | undefined;
+  heartbeatDeviceCodes?: readonly string[] | undefined;
   modbusHost?: string | undefined;
   modbusPort?: number | undefined;
   turnstileTransport?: TurnstileRelayTransport | undefined;
@@ -1882,7 +2183,7 @@ export interface EdgeLanHardwareDaemonOptions {
 
 export interface EdgeLanHardwareDaemonHandle {
   httpServer: http.Server | https.Server;
-  tcpServer: net.Server;
+  tcpServer?: net.Server | undefined;
   httpPort: number;
   tcpPort: number;
   httpUrl: string;
@@ -1890,9 +2191,11 @@ export interface EdgeLanHardwareDaemonHandle {
   coordinator: PatroniFailoverCoordinator;
   gmp3Dispatcher: Gmp3FiscalDispatcher;
   escPosRouter: EscPosPrinterRouter;
+  spoolQueue: BoundedEscPosSpoolQueue;
   turnstileController: TurnstileController;
   anprMatcher: AnprGateMatcher;
   getSpooledJobs(): readonly SpooledEscPosJob[];
+  runHeartbeatOnce(): Promise<number>;
   stop(): Promise<void>;
 }
 
@@ -1968,70 +2271,88 @@ export async function startEdgeLanHardwareDaemon(
       }),
   });
   const anprMatcher = new AnprGateMatcher();
-  const spooledJobs: SpooledEscPosJob[] = [];
+  const spoolQueue = new BoundedEscPosSpoolQueue(
+    normalizedOptions.maxSpoolQueueDepth ?? ESCPOS_MAX_SPOOL_QUEUE_DEPTH,
+  );
+  const escPosTransport: EscPosRawTcpTransport = normalizedOptions.escPosTransport ?? {
+    send: sendRawTcpEscPosPayload,
+  };
+  const registeredPrinterMap = new Map<string, { deviceCode: string; host: string; port: number }>();
 
-  // Hydrate ANPR allowlist from live PostgreSQL on daemon boot when pgQueryFn is wired
+  const hydratePrintersFromRegistryAsync = async (): Promise<void> => {
+    if (!normalizedOptions.pgQueryFn || !normalizedOptions.pgTenantUuid) {
+      return;
+    }
+    const rows = await loadActiveEscPosPrintersFromRegistryAsync(
+      normalizedOptions.pgQueryFn,
+      normalizedOptions.pgTenantUuid,
+    );
+    registeredPrinterMap.clear();
+    for (let idx = 0; idx < rows.length; idx++) {
+      const row = rows[idx]!;
+      const port = row.endpoint_port ?? 9100;
+      const backupRow = rows[(idx + 1) % rows.length];
+      registeredPrinterMap.set(row.device_code, {
+        deviceCode: row.device_code,
+        host: row.endpoint_host,
+        port,
+      });
+      escPosRouter.registerPrinter({
+        printerId: row.device_code,
+        ip: row.endpoint_host,
+        port,
+        backupPrinterId: backupRow && backupRow.device_code !== row.device_code ? backupRow.device_code : undefined,
+        status: row.health_status === 'OFFLINE' ? 'OFFLINE' : 'ONLINE',
+      });
+      if (idx === 0) {
+        escPosRouter.setCategoryPrimary('HOT_KITCHEN', row.device_code);
+      }
+    }
+  };
+
+  // Hydrate ANPR allowlist and DB-registered ESC/POS printers from live PostgreSQL on daemon boot
   if (normalizedOptions.pgQueryFn && normalizedOptions.pgTenantUuid) {
     await anprMatcher.syncFromPostgresAsync(
       normalizedOptions.pgQueryFn,
       normalizedOptions.pgTenantUuid,
     );
+    await hydratePrintersFromRegistryAsync();
   }
 
-  // 1. Start TCP :9100 Raw ESC/POS Printer Spool Server
-  const tcpServer = net.createServer((socket) => {
-    const chunks: Buffer[] = [];
-    socket.on('data', (chunk: Buffer) => {
-      chunks.push(chunk);
-    });
-    socket.on('end', () => {
-      const fullBuf = Buffer.concat(chunks);
-      if (fullBuf.length > 0) {
-        const hex = fullBuf.toString('hex');
-        spooledJobs.push({
-          jobId: spooledJobs.length + 1,
-          rawHex: hex,
-          byteLength: fullBuf.length,
-          decodedPc857Text: decodePc857TurkishBuffer(fullBuf),
-          hasCutCommand: hex.includes('1d5600') || hex.includes('1d5642'),
-          receivedAtUtc: new Date().toISOString(),
-        });
-      }
-    });
-  });
+  const firstPrinter = registeredPrinterMap.values().next().value;
+  const tcpPort = firstPrinter?.port ?? requestedTcpPort;
 
-  await new Promise<void>((resolve, reject) => {
-    tcpServer.once('error', reject);
-    tcpServer.listen(requestedTcpPort, host, () => resolve());
-  });
-
-  const tcpAddr = tcpServer.address();
-  const tcpPort = typeof tcpAddr === 'object' && tcpAddr !== null ? tcpAddr.port : requestedTcpPort;
-
-  escPosRouter.registerPrinter({
-    printerId: 'PRINTER_HOT_01',
-    ip: host,
-    port: tcpPort,
-    backupPrinterId: 'PRINTER_HOT_02',
-    status: 'ONLINE',
-  });
-  escPosRouter.registerPrinter({
-    printerId: 'PRINTER_HOT_02',
-    ip: host,
-    port: tcpPort,
-    backupPrinterId: 'PRINTER_HOT_01',
-    status: 'ONLINE',
-  });
-  escPosRouter.setCategoryPrimary('HOT_KITCHEN', 'PRINTER_HOT_01');
-
-  const spoolBufferToTcpPort = (payload: Buffer): Promise<void> =>
-    new Promise((resolve, reject) => {
-      const client = net.createConnection({ host, port: tcpPort }, () => {
-        client.end(payload);
+  const runHeartbeatOnce = async (): Promise<number> => {
+    if (!normalizedOptions.pgQueryFn || !normalizedOptions.pgTenantUuid) {
+      return 0;
+    }
+    const explicitCodes = normalizedOptions.heartbeatDeviceCodes ?? [];
+    const targetCodes = Array.from(
+      new Set([...explicitCodes, ...Array.from(registeredPrinterMap.keys())]),
+    );
+    let updated = 0;
+    for (const deviceCode of targetCodes) {
+      const row = await recordHardwareDeviceHeartbeatAsync(normalizedOptions.pgQueryFn, {
+        tenantUuid: normalizedOptions.pgTenantUuid,
+        deviceCode,
+        healthStatus: 'ONLINE',
+        errorDetail: null,
       });
-      client.on('close', () => resolve());
-      client.on('error', reject);
-    });
+      if (row) updated++;
+    }
+    return updated;
+  };
+
+  const heartbeatIntervalMs = normalizedOptions.heartbeatIntervalMs ?? 30_000;
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  if (normalizedOptions.pgQueryFn && normalizedOptions.pgTenantUuid && heartbeatIntervalMs > 0) {
+    heartbeatTimer = setInterval(() => {
+      void runHeartbeatOnce().catch((err) => {
+        console.error('[edge-lan-hardware-service] periodic heartbeat failed:', err);
+      });
+    }, heartbeatIntervalMs);
+    heartbeatTimer.unref();
+  }
 
   // 2. HTTP/HTTPS Request Listener (mTLS + Service Auth Token enforced on every route)
   const requestListener: http.RequestListener = async (req, res) => {
@@ -2085,7 +2406,9 @@ export async function startEdgeLanHardwareDaemon(
             tcpPrinterPort: tcpPort,
             gmp3TcpPort: gmp3Port,
             gmp3TlvReady: gmp3Reachable,
-            spooledJobCount: spooledJobs.length,
+            spooledJobCount: spoolQueue.size(),
+            spoolQueueCapacity: spoolQueue.capacity(),
+            registeredPrinterCount: registeredPrinterMap.size,
             mtlsEnabled: Boolean(tlsOptions),
           }),
         );
@@ -2403,6 +2726,24 @@ export async function startEdgeLanHardwareDaemon(
 
       if (method === 'POST' && urlPath === '/api/escpos/spool-tcp') {
         const body = await readJsonBody(req);
+        if (normalizedOptions.pgQueryFn && normalizedOptions.pgTenantUuid && registeredPrinterMap.size === 0) {
+          await hydratePrintersFromRegistryAsync();
+        }
+        const requestedDeviceCode =
+          typeof body.deviceCode === 'string' && body.deviceCode.trim().length > 0
+            ? body.deviceCode.trim()
+            : typeof body.printerId === 'string' && body.printerId.trim().length > 0
+              ? body.printerId.trim()
+              : undefined;
+
+        const targetPrinter = requestedDeviceCode
+          ? registeredPrinterMap.get(requestedDeviceCode)
+          : registeredPrinterMap.values().next().value;
+
+        if (!targetPrinter) {
+          throw new EscPosPrinterNotRegisteredError(requestedDeviceCode);
+        }
+
         const orderNumber = typeof body.orderNumber === 'string' ? body.orderNumber : 'A101';
         const tableOrRoom = typeof body.tableOrRoom === 'string' ? body.tableOrRoom : 'Masa 12';
         const serverName = typeof body.serverName === 'string' ? body.serverName : 'Garson Çağrı';
@@ -2418,17 +2759,53 @@ export async function startEdgeLanHardwareDaemon(
           Buffer.from([0x1d, 0x56, 0x00]),
         ]);
 
-        await spoolBufferToTcpPort(escPosPayload);
+        const hex = escPosPayload.toString('hex');
+        const queuedJob = spoolQueue.enqueue({
+          deviceCode: targetPrinter.deviceCode,
+          endpointHost: targetPrinter.host,
+          endpointPort: targetPrinter.port,
+          rawHex: hex,
+          byteLength: escPosPayload.length,
+          decodedPc857Text: decodePc857TurkishBuffer(escPosPayload),
+          hasCutCommand: hex.includes('1d5600') || hex.includes('1d5642'),
+          receivedAtUtc: new Date().toISOString(),
+        });
+
+        try {
+          await escPosTransport.send(targetPrinter.host, targetPrinter.port, escPosPayload);
+          if (normalizedOptions.pgQueryFn && normalizedOptions.pgTenantUuid) {
+            await recordHardwareDeviceHeartbeatAsync(normalizedOptions.pgQueryFn, {
+              tenantUuid: normalizedOptions.pgTenantUuid,
+              deviceCode: targetPrinter.deviceCode,
+              healthStatus: 'ONLINE',
+              errorDetail: null,
+            });
+          }
+        } catch (dispatchErr) {
+          if (normalizedOptions.pgQueryFn && normalizedOptions.pgTenantUuid) {
+            await recordHardwareDeviceHeartbeatAsync(normalizedOptions.pgQueryFn, {
+              tenantUuid: normalizedOptions.pgTenantUuid,
+              deviceCode: targetPrinter.deviceCode,
+              healthStatus: 'OFFLINE',
+              errorDetail: dispatchErr instanceof Error ? dispatchErr.message : String(dispatchErr),
+            });
+          }
+          throw dispatchErr;
+        }
 
         res.writeHead(200);
         res.end(
           JSON.stringify({
             success: true,
             spooled: true,
-            tcpPort,
+            jobId: queuedJob.jobId,
+            deviceCode: targetPrinter.deviceCode,
+            endpointHost: targetPrinter.host,
+            endpointPort: targetPrinter.port,
             byteLength: escPosPayload.length,
-            escPosHex: escPosPayload.toString('hex'),
-            spooledJobCount: spooledJobs.length,
+            escPosHex: hex,
+            spooledJobCount: spoolQueue.size(),
+            spoolQueueCapacity: spoolQueue.capacity(),
           }),
         );
         return;
@@ -2501,7 +2878,6 @@ export async function startEdgeLanHardwareDaemon(
 
   return {
     httpServer,
-    tcpServer,
     httpPort,
     tcpPort,
     httpUrl,
@@ -2509,12 +2885,17 @@ export async function startEdgeLanHardwareDaemon(
     coordinator,
     gmp3Dispatcher,
     escPosRouter,
+    spoolQueue,
     turnstileController,
     anprMatcher,
-    getSpooledJobs: () => spooledJobs,
+    getSpooledJobs: () => spoolQueue.snapshot(),
+    runHeartbeatOnce,
     stop: async () => {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
       await new Promise<void>((resolve) => httpServer.close(() => resolve()));
-      await new Promise<void>((resolve) => tcpServer.close(() => resolve()));
     },
   };
 }

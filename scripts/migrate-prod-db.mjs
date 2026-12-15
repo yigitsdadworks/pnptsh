@@ -31,7 +31,7 @@ const {
   EXPECTED_MIGRATION_STEP,
 } = dbModule;
 
-export const REQUIRED_MIGRATION_STEP = EXPECTED_MIGRATION_STEP ?? 53;
+export const REQUIRED_MIGRATION_STEP = EXPECTED_MIGRATION_STEP ?? 54;
 
 export function buildForwardOnlyMigrationPlan() {
   const migrations = [
@@ -509,6 +509,15 @@ export function buildForwardOnlyMigrationPlan() {
       statements: [
         readFileSync(
           path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/050_wave16_sprint04_gist_statuses_night_audit_checkpoint_and_tz.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '054_wave16_sprint06_hardware_device_registry_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/051_wave16_sprint06_hardware_device_registry.sql'),
           'utf8',
         ),
       ],

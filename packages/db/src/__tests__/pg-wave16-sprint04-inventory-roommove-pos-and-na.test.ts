@@ -275,7 +275,7 @@ describe('Wave-16 Sprint 04 — Inventory GiST, Room-Move Guard, Multi-KDV POS, 
   });
 
   it('0. Migration step 53 & Force-RLS night_audit_batch_checkpoint parity', async () => {
-    expect(EXPECTED_MIGRATION_STEP).toBe(53);
+    expect(EXPECTED_MIGRATION_STEP).toBeGreaterThanOrEqual(53);
     const parity = await checkDatabaseSchemaParityAsync(driver);
     expect(parity.ok).toBe(true);
     expect(parity.appliedStep).toBeGreaterThanOrEqual(53);

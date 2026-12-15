@@ -5,7 +5,7 @@
  */
 
 import { createRequire } from 'node:module';
-import { existsSync } from 'node:fs';
+import { chmodSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -14,9 +14,11 @@ const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 
 const entryRel = process.argv[2] ?? 'src/index.ts';
+const outRel = process.argv[3] ?? 'dist/index.js';
 const cwd = process.cwd();
 const entryAbs = path.resolve(cwd, entryRel);
-const outAbs = path.resolve(cwd, 'dist/index.js');
+const outAbs = path.resolve(cwd, outRel);
+const isExecutableBin = outRel.endsWith('daemon-main.js');
 
 const rootRequire = createRequire(path.join(REPO_ROOT, 'package.json'));
 const vitestRequire = createRequire(rootRequire.resolve('vitest/package.json'));
@@ -71,7 +73,7 @@ await esbuild.build({
   jsxFactory: 'h',
   jsxFragment: 'Fragment',
   banner: {
-    js: `import { createRequire as __panopteshCreateRequire } from 'node:module';\nconst require = __panopteshCreateRequire(import.meta.url);`,
+    js: `${isExecutableBin ? '#!/usr/bin/env node\n' : ''}import { createRequire as __panopteshCreateRequire } from 'node:module';\nconst require = __panopteshCreateRequire(import.meta.url);`,
   },
   external: [
     'node:*',
@@ -93,5 +95,9 @@ await esbuild.build({
   ],
   plugins: [workspaceResolvePlugin],
 });
+
+if (isExecutableBin) {
+  chmodSync(outAbs, 0o755);
+}
 
 console.log(`Built ${path.relative(REPO_ROOT, outAbs)}`);

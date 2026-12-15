@@ -1,0 +1,34 @@
+[Unit]
+Description=Panoptesh Front-Desk Station USB Bridge (Kale NFC Encoder & Optical MRZ Scanner)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=panoptesh
+Group=panoptesh
+WorkingDirectory=/opt/panoptesh/apps/station-usb-bridge
+Environment=NODE_ENV=production
+# Required EnvironmentFile (/etc/panoptesh/station-usb-bridge.env) keys:
+#   DATABASE_URL=postgres://app_user:***@127.0.0.1:5432/panoptesh_prod?sslmode=require
+#   PANOPTESH_TENANT_UUID=<resort-tenant-uuid>
+#   PANOPTESH_STATION_CODE=FO_RECEPTION_DESK_01
+#   PANOPTESH_USB_BRIDGE_HOST=127.0.0.1
+#   PANOPTESH_USB_BRIDGE_PORT=8444
+#   PANOPTESH_HARDWARE_SERVICE_TOKEN=<high-entropy-service-token>
+#   PANOPTESH_DAEMON_TLS_KEY_PATH=/etc/panoptesh/certs/station-usb.key
+#   PANOPTESH_DAEMON_TLS_CERT_PATH=/etc/panoptesh/certs/station-usb.crt
+#   PANOPTESH_DAEMON_TLS_CA_PATH=/etc/panoptesh/certs/panoptesh-ca.crt
+#   PANOPTESH_HEARTBEAT_INTERVAL_MS=30000
+EnvironmentFile=/etc/panoptesh/station-usb-bridge.env
+ExecStart=/usr/bin/node /opt/panoptesh/apps/station-usb-bridge/dist/daemon-main.js
+Restart=always
+RestartSec=5
+LimitNOFILE=16384
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadOnlyPaths=/etc/panoptesh/certs
+
+[Install]
+WantedBy=multi-user.target
