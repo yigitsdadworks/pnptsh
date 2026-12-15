@@ -4462,8 +4462,11 @@ export function createGuestOwnerSuperAppServer(
             }>(
               `SELECT ts_contract_id::text,
                       buyer_profile_id::text,
-                      (cooling_off_ends_at > NOW()) AS within_cooling_off,
-                      cooling_off_ends_at::text
+                      (
+                        public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) IS NULL
+                        OR public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) > NOW()
+                      ) AS within_cooling_off,
+                      public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at)::text AS cooling_off_ends_at
                  FROM public.timeshare_deed_contract
                 WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
                 LIMIT 1`,
@@ -6390,8 +6393,11 @@ export function createGuestOwnerSuperAppServer(
                   within_cooling_off: boolean;
                   cooling_off_ends_at: string | null;
                 }>(
-                  `SELECT (cooling_off_ends_at > NOW()) AS within_cooling_off,
-                          cooling_off_ends_at::text
+                  `SELECT (
+                            public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) IS NULL
+                            OR public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) > NOW()
+                          ) AS within_cooling_off,
+                          public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at)::text AS cooling_off_ends_at
                      FROM public.timeshare_deed_contract
                     WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
                     LIMIT 1`,

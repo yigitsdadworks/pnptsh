@@ -17,8 +17,29 @@
 
 import crypto from 'node:crypto';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
+import type { DatabaseQueryClient } from '../read-replica.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
+import { resolveSystemAuditActorTx } from '../tenant-context-resolver.js';
 import { ServiceTicketRepository, type TicketActorContext } from './service-ticket-repository.js';
+
+async function requireHkTenantBusinessDateTx(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+): Promise<string> {
+  const bdRes = await client.query<{ bd: string | null }>(
+    `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
+       FROM public.resort_tenant_campus
+      WHERE tenant_id = $1::uuid`,
+    [tenantUuid],
+  );
+  const bd = bdRes.rows[0]?.bd?.trim();
+  if (!bd) {
+    throw new Error(
+      `MISSING_PROPERTY_BUSINESS_DATE: current_business_date is not configured for tenant ${tenantUuid}.`,
+    );
+  }
+  return bd;
+}
 
 export type HkDiscrepancyType = 'NONE' | 'DND' | 'SLEEP_OUT' | 'SKIP';
 export type HkMaidPhysicalOccupancy = 'OCCUPIED' | 'VACANT' | 'DND';
@@ -302,11 +323,7 @@ export class CoreHkAndCmmsRepository {
     let attendantUuid = normalizeOptionalUuid(input.assignedAttendantId);
 
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
-      const bdRes = await client.query<{ bd: string }>(
-        `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid`,
-        [tenantUuid],
-      );
-      const businessDate = bdRes.rows[0]?.bd ?? new Date().toISOString().slice(0, 10);
+      const businessDate = await requireHkTenantBusinessDateTx(client, tenantUuid);
 
       // Credit-based load balancing across active HK attendants when attendant is not explicitly specified
       if (!attendantUuid) {
@@ -808,13 +825,7 @@ export class CoreHkAndCmmsRepository {
       }
 
       // 4. Resolve or create hk_room_cleaning_task for this unit
-      const bdRes = await client.query<{ bd: string }>(
-        `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
-           FROM public.resort_tenant_campus
-          WHERE tenant_id = $1::uuid`,
-        [tenantUuid],
-      );
-      const businessDate = bdRes.rows[0]?.bd ?? new Date().toISOString().slice(0, 10);
+      const businessDate = await requireHkTenantBusinessDateTx(client, tenantUuid);
 
       let targetTaskId = normalizeOptionalUuid(input.hkTaskId);
       if (!targetTaskId) {
@@ -1275,20 +1286,10 @@ export class CoreHkAndCmmsRepository {
         if (overriddenStay && input.forceOccupiedOverride === true) {
           let actorUserId = normalizeOptionalUuid(input.actorUserId);
           if (!actorUserId) {
-            const staffRes = await client.query<{ user_id: string }>(
-              `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid LIMIT 1`,
-              [tenantUuid],
-            );
-            actorUserId = staffRes.rows[0]?.user_id ?? null;
+            actorUserId = await resolveSystemAuditActorTx(client, tenantUuid);
           }
           if (actorUserId) {
-            const bdRes = await client.query<{ bd: string }>(
-              `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
-                 FROM public.resort_tenant_campus
-                WHERE tenant_id = $1::uuid`,
-              [tenantUuid],
-            );
-            const businessDate = bdRes.rows[0]?.bd ?? new Date().toISOString().slice(0, 10);
+            const businessDate = await requireHkTenantBusinessDateTx(client, tenantUuid);
             const seqRes = await client.query<{ next_seq: string; prev_hash: string | null }>(
               `SELECT COALESCE(MAX(shard_seq_no), 0) + 1 AS next_seq,
                       (SELECT event_sha256 FROM public.audit_trail_events
@@ -1401,13 +1402,7 @@ export class CoreHkAndCmmsRepository {
       if (isClosingOrVerifying && cur.unit_id) {
         if (cur.hold_classification === 'OOO') {
           if (!spawnedHkId) {
-            const bdRes = await client.query<{ bd: string }>(
-              `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
-                 FROM public.resort_tenant_campus
-                WHERE tenant_id = $1::uuid`,
-              [tenantUuid],
-            );
-            const businessDate = bdRes.rows[0]?.bd ?? new Date().toISOString().slice(0, 10);
+            const businessDate = await requireHkTenantBusinessDateTx(client, tenantUuid);
             spawnedHkId = crypto.randomUUID();
             await client.query(
               `INSERT INTO public.hk_room_cleaning_task (

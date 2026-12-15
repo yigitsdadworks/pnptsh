@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
-import { resolveHotelOperatorVknIdTx } from '../tenant-context-resolver.js';
+import { resolveHotelOperatorVknIdTx, resolveSystemAuditActorTx } from '../tenant-context-resolver.js';
 
 export interface AuditEventRow {
   readonly event_uuid: string;
@@ -73,12 +73,18 @@ function normalizeTenantUuid(tenantId: string): string {
 }
 
 async function getTenantBusinessDateTx(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
-  const res = await client.query<{ bd: string }>(
+  const res = await client.query<{ bd: string | null }>(
     `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
      FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid`,
     [tenantUuid],
   );
-  return res.rows[0]?.bd ?? new Date().toISOString().slice(0, 10);
+  const bd = res.rows[0]?.bd?.trim();
+  if (!bd) {
+    throw new Error(
+      `MISSING_PROPERTY_BUSINESS_DATE: current_business_date is not configured for tenant ${tenantUuid}.`,
+    );
+  }
+  return bd;
 }
 
 async function ensureDefaultVknIdTx(client: DatabaseQueryClient, tenantUuid: string): Promise<string> {
@@ -164,7 +170,7 @@ export class CorePmsOperationsRepository {
       const businessDate = await getTenantBusinessDateTx(client, tenantUuid);
       const vknId = await ensureDefaultVknIdTx(client, tenantUuid);
 
-      // Resolve a valid actor user UUID (or fallback to first staff user / deterministic system UUID)
+      // Resolve explicit actor user UUID or provisioned system.audit actor (never a human staff row)
       let actorUuid: string | null = null;
       if (input.actorId && uuidRe.test(input.actorId)) {
         actorUuid = input.actorId;
@@ -176,11 +182,7 @@ export class CorePmsOperationsRepository {
         actorUuid = uRes.rows[0]?.user_id ?? null;
       }
       if (!actorUuid) {
-        const anyUser = await client.query<{ user_id: string }>(
-          `SELECT user_id FROM public.iam_staff_user WHERE tenant_id = $1::uuid LIMIT 1`,
-          [tenantUuid],
-        );
-        actorUuid = anyUser.rows[0]?.user_id ?? toDeterministicUuid('system-actor', tenantUuid);
+        actorUuid = await resolveSystemAuditActorTx(client, tenantUuid);
       }
 
       await client.query(

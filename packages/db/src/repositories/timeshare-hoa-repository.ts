@@ -22,7 +22,7 @@ import {
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 import { computeIdentityDocBlindIndex } from '../pii-blind-index.js';
-import { resolveHoaEntityVknTx } from '../tenant-context-resolver.js';
+import { resolveHoaEntityVknTx, resolveSystemAuditActorTx } from '../tenant-context-resolver.js';
 import { normalizeStatutoryKdvPct, resolveOutputKdvGlAccount } from './statutory-tax-rates.js';
 
 export class TimeshareConflictError extends Error {
@@ -382,8 +382,8 @@ export class TimeshareHoaRepository {
            FROM public.timeshare_deed_contract
           WHERE tenant_id = $1::uuid
             AND contract_status NOT IN ('CAYMA_RESCINDED', 'CANCELLED', 'VOIDED')
-            AND cooling_off_ends_at IS NOT NULL
-            AND cooling_off_ends_at <= NOW()
+            AND public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) IS NOT NULL
+            AND public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) <= NOW()
           ORDER BY ts_contract_id ASC`,
         [tenantId],
       );
@@ -1546,14 +1546,10 @@ export class TimeshareHoaRepository {
         [tenantId, input.tsContractId, sellerProfileId, input.buyerProfileId, webtapuRef, gate4FutureStaysMoved],
       );
 
-      // Log TAPU_TRANSFERRED into immutable audit_trail_events if actor user exists
+      // Log TAPU_TRANSFERRED into immutable audit_trail_events using explicit actor or provisioned system.audit
       let actorUserId = input.actorUserId ?? null;
       if (!actorUserId) {
-        const staffRes = await client.query<{ user_id: string }>(
-          `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid LIMIT 1`,
-          [tenantId],
-        );
-        actorUserId = staffRes.rows[0]?.user_id ?? null;
+        actorUserId = await resolveSystemAuditActorTx(client, tenantId);
       }
 
       let auditEventUuid: string | null = null;
@@ -2373,16 +2369,19 @@ export class TimeshareHoaRepository {
     if (grossRefundBase.greaterThan(0) && netRefundDec.greaterThan(0)) {
       journalBatchId = crypto.randomUUID();
       const glRef = `CAYMA-${contract.contract_no}`;
+      const caymaSellerVknId =
+        contract.seller_vkn_id?.trim() || (await resolveHoaEntityVknTx(client, tenantId)).vknId;
       await client.query(
         `INSERT INTO public.hoa_gl_journal_entry (
-           tenant_id, journal_batch_id, ts_contract_id, business_date,
+           tenant_id, seller_vkn_id, journal_batch_id, ts_contract_id, business_date,
            gl_account_code, entry_direction, debit_amount_try, credit_amount_try, description, reference_no
          ) VALUES (
-           $1::uuid, $2::uuid, $3::uuid, $4::date,
-           '610.01.001', 'D', $5::numeric, 0.00, $6, $7
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date,
+           '610.01.001', 'D', $6::numeric, 0.00, $7, $8
          )`,
         [
           tenantId,
+          caymaSellerVknId,
           journalBatchId,
           tsContractId,
           contract.server_notice_date,
@@ -2393,14 +2392,15 @@ export class TimeshareHoaRepository {
       );
       await client.query(
         `INSERT INTO public.hoa_gl_journal_entry (
-           tenant_id, journal_batch_id, ts_contract_id, business_date,
+           tenant_id, seller_vkn_id, journal_batch_id, ts_contract_id, business_date,
            gl_account_code, entry_direction, debit_amount_try, credit_amount_try, description, reference_no
          ) VALUES (
-           $1::uuid, $2::uuid, $3::uuid, $4::date,
-           '326.02.001', 'C', 0.00, $5::numeric, $6, $7
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date,
+           '326.02.001', 'C', 0.00, $6::numeric, $7, $8
          )`,
         [
           tenantId,
+          caymaSellerVknId,
           journalBatchId,
           tsContractId,
           contract.server_notice_date,
@@ -2412,14 +2412,15 @@ export class TimeshareHoaRepository {
       if (penaltyDec.greaterThan(0)) {
         await client.query(
           `INSERT INTO public.hoa_gl_journal_entry (
-             tenant_id, journal_batch_id, ts_contract_id, business_date,
+             tenant_id, seller_vkn_id, journal_batch_id, ts_contract_id, business_date,
              gl_account_code, entry_direction, debit_amount_try, credit_amount_try, description, reference_no
            ) VALUES (
-             $1::uuid, $2::uuid, $3::uuid, $4::date,
-             '649.01.001', 'C', 0.00, $5::numeric, $6, $7
+             $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date,
+             '649.01.001', 'C', 0.00, $6::numeric, $7, $8
            )`,
           [
             tenantId,
+            caymaSellerVknId,
             journalBatchId,
             tsContractId,
             contract.server_notice_date,
@@ -2753,8 +2754,23 @@ export class TimeshareHoaRepository {
                 s.ts_contract_id::text,
                 c.contract_no,
                 c.seller_vkn_id::text,
-                (c.cooling_off_ends_at > NOW()) AS within_cooling_off,
-                c.cooling_off_ends_at::text
+                (
+                  public.effective_tkhk6502_cooling_off_end(
+                    c.cooling_off_ends_at,
+                    c.signed_at,
+                    c.withdrawal_form_delivered_at
+                  ) IS NULL
+                  OR public.effective_tkhk6502_cooling_off_end(
+                    c.cooling_off_ends_at,
+                    c.signed_at,
+                    c.withdrawal_form_delivered_at
+                  ) > NOW()
+                ) AS within_cooling_off,
+                public.effective_tkhk6502_cooling_off_end(
+                  c.cooling_off_ends_at,
+                  c.signed_at,
+                  c.withdrawal_form_delivered_at
+                )::text AS cooling_off_ends_at
            FROM public.promissory_senet_note s
            JOIN public.timeshare_deed_contract c
              ON c.ts_contract_id = s.ts_contract_id
@@ -2767,7 +2783,7 @@ export class TimeshareHoaRepository {
       if (coolRow.within_cooling_off) {
         throw new TimeshareConflictError(
           'TKHK6502_COOLING_OFF_NO_DEBT',
-          `TKHK6502_COOLING_OFF_NO_DEBT: senet cannot be collected before ${coolRow.cooling_off_ends_at ?? ''}`,
+          `TKHK6502_COOLING_OFF_NO_DEBT: senet cannot be collected before ${coolRow.cooling_off_ends_at ?? 'UNSET_COOLING_OFF_WINDOW'}`,
           422,
         );
       }
@@ -2778,12 +2794,20 @@ export class TimeshareHoaRepository {
       }>(
         `UPDATE public.promissory_senet_note
             SET custody_status = 'PAID_SETTLED'
-          WHERE tenant_id = $1::uuid AND senet_id = $2::uuid
+          WHERE tenant_id = $1::uuid
+            AND senet_id = $2::uuid
+            AND custody_status NOT IN ('PAID_SETTLED', 'CANCELLED_CAYMA', 'VOIDED_CAYMA')
           RETURNING senet_id::text, custody_status, amount_try::text`,
         [tenantId, senetId],
       );
       const row = res.rows[0];
-      if (!row) return null;
+      if (!row) {
+        throw new TimeshareConflictError(
+          'SENET_ALREADY_SETTLED_OR_CANCELLED',
+          `SENET_ALREADY_SETTLED_OR_CANCELLED: senet ${senetId} is already settled or cancelled.`,
+          409,
+        );
+      }
 
       const tenderGlAccount =
         options?.tenderGlAccount?.trim() ||
@@ -2792,23 +2816,38 @@ export class TimeshareHoaRepository {
           : options?.paymentMethod === 'CREDIT_CARD'
             ? '108.01.001'
             : '102.01.001');
-      const businessDate =
-        options?.businessDate?.trim() ||
-        (await client.query<{ d: string }>(`SELECT CURRENT_DATE::text AS d`)).rows[0]!.d;
+      let businessDate = options?.businessDate?.trim() || '';
+      if (!businessDate) {
+        const bdRes = await client.query<{ bd: string | null }>(
+          `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
+             FROM public.resort_tenant_campus
+            WHERE tenant_id = $1::uuid`,
+          [tenantId],
+        );
+        businessDate = bdRes.rows[0]?.bd?.trim() || '';
+      }
+      if (!businessDate) {
+        throw new Error(
+          `MISSING_PROPERTY_BUSINESS_DATE: current_business_date is not configured for tenant ${tenantId}.`,
+        );
+      }
+      const senetSellerVknId =
+        coolRow.seller_vkn_id?.trim() || (await resolveHoaEntityVknTx(client, tenantId)).vknId;
       const journalBatchId = crypto.randomUUID();
       const formattedAmount = formatKurus(parseKurus(row.amount_try));
       const refNo = `SENET-${row.senet_id.slice(0, 8).toUpperCase()}`;
 
       await client.query(
         `INSERT INTO public.hoa_gl_journal_entry (
-           tenant_id, journal_batch_id, ts_contract_id, business_date,
+           tenant_id, seller_vkn_id, journal_batch_id, ts_contract_id, business_date,
            gl_account_code, entry_direction, debit_amount_try, credit_amount_try,
            description, reference_no
          ) VALUES
-           ($1::uuid, $2::uuid, $3::uuid, $4::date, $5, 'D', $6::numeric, 0.00, $7, $8),
-           ($1::uuid, $2::uuid, $3::uuid, $4::date, '121.01.001', 'C', 0.00, $6::numeric, $7, $8)`,
+           ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date, $6, 'D', $7::numeric, 0.00, $8, $9),
+           ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date, '121.01.001', 'C', 0.00, $7::numeric, $8, $9)`,
         [
           tenantId,
+          senetSellerVknId,
           journalBatchId,
           coolRow.ts_contract_id,
           businessDate,

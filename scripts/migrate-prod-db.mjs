@@ -31,7 +31,7 @@ const {
   EXPECTED_MIGRATION_STEP,
 } = dbModule;
 
-export const REQUIRED_MIGRATION_STEP = EXPECTED_MIGRATION_STEP ?? 55;
+export const REQUIRED_MIGRATION_STEP = EXPECTED_MIGRATION_STEP ?? 56;
 
 export function buildForwardOnlyMigrationPlan() {
   const migrations = [
@@ -527,6 +527,15 @@ export function buildForwardOnlyMigrationPlan() {
       statements: [
         readFileSync(
           path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/052_wave17_sprint02_night_audit_idempotency_index.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '056_wave17_sprint03_cayma_1yr_triggers_hoa_vkn_kbs_seq_and_lockoff_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/053_wave17_sprint03_cayma_1yr_triggers_hoa_vkn_kbs_seq_and_lockoff.sql'),
           'utf8',
         ),
       ],

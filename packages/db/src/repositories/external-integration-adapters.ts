@@ -1785,7 +1785,7 @@ export class ExternalIntegrationHubRepository {
                    FROM public.hoa_gl_journal_entry
                    WHERE tenant_id = $1::uuid
                      AND business_date = $2::date
-                     AND ($3::uuid IS NULL OR seller_vkn_id = $3::uuid OR seller_vkn_id IS NULL)
+                     AND ($3::uuid IS NULL OR seller_vkn_id = $3::uuid)
                    GROUP BY gl_account_code, entry_direction
                    ORDER BY gl_account_code ASC, entry_direction ASC`,
                   [tenantUuid, bDate, row.seller_vkn_id],
@@ -1803,12 +1803,12 @@ export class ExternalIntegrationHubRepository {
               } else {
                 // Hotel/Spa folio mahsup strictly aggregates folio_ledger_entry for row.seller_vkn_id only (never merges HOA GL)
                 const folioAgg = await client.query<{
-                  logo_gl_account_code: string;
+                  logo_gl_account_code: string | null;
                   entry_direction: string;
                   usali_schedule_code: string;
                   sum_try: string;
                 }>(
-                  `SELECT COALESCE(NULLIF(TRIM(logo_gl_account_code), ''), '399.99.999') AS logo_gl_account_code,
+                  `SELECT NULLIF(TRIM(logo_gl_account_code), '') AS logo_gl_account_code,
                           entry_direction,
                           COALESCE(NULLIF(TRIM(usali_schedule_code), ''), 'SCH-GENERAL') AS usali_schedule_code,
                           SUM(gross_amount_try)::text AS sum_try
@@ -1822,6 +1822,11 @@ export class ExternalIntegrationHubRepository {
                   [tenantUuid, bDate, row.seller_vkn_id],
                 );
                 for (const r of folioAgg.rows) {
+                  if (!r.logo_gl_account_code) {
+                    throw new Error(
+                      `UNMAPPED_GL_ACCOUNT_CODE: Folio ledger entry on ${bDate} (direction=${r.entry_direction}) has NULL/blank logo_gl_account_code.`,
+                    );
+                  }
                   isolatedLines.push({
                     GL_ACCOUNT: r.logo_gl_account_code,
                     ENTRY_DIRECTION: r.entry_direction,

@@ -26,6 +26,7 @@ import {
 import {
   defaultCanonicalWindowPurposeForNumber,
   resolveHotelOperatorVknIdTx,
+  resolveSystemAuditActorTx,
   type CanonicalFolioWindowPurpose,
 } from '../tenant-context-resolver.js';
 
@@ -2632,14 +2633,7 @@ export class CoreFolioAndNightAuditRepository {
           escalationActorId = actorLookup.rows[0]?.user_id ?? null;
         }
         if (!escalationActorId) {
-          const fallbackActor = await client.query<{ user_id: string }>(
-            `SELECT user_id::text FROM public.iam_staff_user
-              WHERE tenant_id = $1::uuid
-              ORDER BY is_active DESC, user_id ASC
-              LIMIT 1`,
-            [tenantUuid],
-          );
-          escalationActorId = fallbackActor.rows[0]?.user_id ?? null;
+          escalationActorId = await resolveSystemAuditActorTx(client, tenantUuid);
         }
         if (escalationActorId) {
           await client.query(
@@ -2842,13 +2836,13 @@ export class CoreFolioAndNightAuditRepository {
       // Aggregate real balanced GL voucher lines from folio_ledger_entry PER seller_vkn_id (O-P0-2, N-P0-1)
       const glLinesRes = await client.query<{
         seller_vkn_id: string;
-        logo_gl_account_code: string;
+        logo_gl_account_code: string | null;
         entry_direction: string;
         usali_schedule_code: string;
         sum_try: string;
       }>(
         `SELECT seller_vkn_id::text AS seller_vkn_id,
-                COALESCE(NULLIF(TRIM(logo_gl_account_code), ''), '399.99.999') AS logo_gl_account_code,
+                NULLIF(TRIM(logo_gl_account_code), '') AS logo_gl_account_code,
                 TRIM(entry_direction) AS entry_direction,
                 COALESCE(NULLIF(TRIM(usali_schedule_code), ''), 'SCH-GENERAL') AS usali_schedule_code,
                 SUM(gross_amount_try)::text AS sum_try
@@ -2891,6 +2885,11 @@ export class CoreFolioAndNightAuditRepository {
         }
       >();
       for (const r of glLinesRes.rows) {
+        if (!r.logo_gl_account_code) {
+          throw new Error(
+            `UNMAPPED_GL_ACCOUNT_CODE: Folio ledger entry on ${closedDate} (seller_vkn_id=${r.seller_vkn_id}, direction=${r.entry_direction}) has NULL/blank logo_gl_account_code.`,
+          );
+        }
         let bucket = linesByVkn.get(r.seller_vkn_id);
         if (!bucket) {
           bucket = { debitDec: new Decimal('0'), creditDec: new Decimal('0'), lines: [] };
@@ -4958,11 +4957,7 @@ export class CoreFolioAndNightAuditRepository {
         actorUuid = uRes.rows[0]?.user_id ?? null;
       }
       if (!actorUuid) {
-        const anyUser = await client.query<{ user_id: string }>(
-          `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid LIMIT 1`,
-          [tenantUuid],
-        );
-        actorUuid = anyUser.rows[0]?.user_id ?? toDeterministicUuid('system-actor', tenantUuid);
+        actorUuid = await resolveSystemAuditActorTx(client, tenantUuid);
       }
 
       const supervisorUuid: string | null =

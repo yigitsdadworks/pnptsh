@@ -235,6 +235,40 @@ export async function resolveTenantWriteContextTx(
 }
 
 /**
+ * Deterministic system audit actor resolver (Wave-17 Sprint 03: O-P1-4).
+ * Replaces non-deterministic `SELECT user_id FROM public.iam_staff_user ... LIMIT 1`
+ * fallbacks so system/background actions are NEVER falsely attributed to a human staff row.
+ * Resolves strictly `LOWER(username) = 'system.audit'` for the tenant, or fails closed
+ * with `SYSTEM_AUDIT_ACTOR_NOT_PROVISIONED`.
+ */
+export async function resolveSystemAuditActorTx(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+): Promise<string> {
+  const cleanTenantUuid = typeof tenantUuid === 'string' ? tenantUuid.trim() : '';
+  if (!UUID_REGEX.test(cleanTenantUuid)) {
+    throw new Error('TENANT_NOT_PROVISIONED: invalid tenant UUID');
+  }
+
+  const res = await client.query<{ user_id: string }>(
+    `SELECT user_id::text
+       FROM public.iam_staff_user
+      WHERE tenant_id = $1::uuid
+        AND LOWER(username) = 'system.audit'
+      LIMIT 1`,
+    [cleanTenantUuid],
+  );
+
+  const actorId = res.rows[0]?.user_id;
+  if (!actorId) {
+    throw new Error(
+      `SYSTEM_AUDIT_ACTOR_NOT_PROVISIONED: Dedicated system audit actor (username = 'system.audit') is not provisioned for tenant ${cleanTenantUuid}.`,
+    );
+  }
+  return actorId;
+}
+
+/**
  * Read-only resolver for a profit center and its seller VKN (SELECT only, never INSERT).
  */
 export async function resolveProfitCenterVknTx(

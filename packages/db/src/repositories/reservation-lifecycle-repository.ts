@@ -35,6 +35,7 @@ import {
 import {
   defaultCanonicalWindowPurposeForNumber,
   resolveHotelOperatorVknIdTx,
+  resolveSystemAuditActorTx,
 } from '../tenant-context-resolver.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -642,16 +643,7 @@ async function recordLifecycleAuditEventTx(
     actorUuid = check.rows[0]?.user_id ?? null;
   }
   if (!actorUuid) {
-    const anyUser = await client.query<{ user_id: string }>(
-      `SELECT user_id FROM public.iam_staff_user WHERE tenant_id = $1::uuid LIMIT 1`,
-      [tenantUuid],
-    );
-    actorUuid = anyUser.rows[0]?.user_id ?? null;
-  }
-  if (!actorUuid) {
-    throw new Error(
-      `CONFIG_MISSING: Active IAM staff actor is not provisioned for tenant ${tenantUuid}.`,
-    );
+    actorUuid = await resolveSystemAuditActorTx(client, tenantUuid);
   }
 
   const prevRes = await client.query<{ event_sha256: string; max_seq: string }>(
@@ -2305,14 +2297,10 @@ export class ReservationLifecycleRepository {
           });
         }
 
-        const odaSeqRes = await client.query<{ next_seq: number }>(
-          `SELECT (COUNT(*)::int + 1) AS next_seq
-             FROM public.integration_transactional_outbox
-            WHERE tenant_id = $1::uuid
-              AND idempotency_key LIKE $2`,
-          [tenantUuid, `KBS-ODA-${reservationId}-${resolvedTargetUnitId}-${businessDate}%`],
+        const odaSeqRes = await client.query<{ next_seq: string }>(
+          `SELECT nextval('public.kbs_event_seq')::text AS next_seq`,
         );
-        const odaEventSeq = odaSeqRes.rows[0]?.next_seq ?? 1;
+        const odaEventSeq = Number(odaSeqRes.rows[0]!.next_seq);
         const primaryMoveGuest = kbsRoomMoveGuests[0];
         const moveTimestampIso = new Date().toISOString();
 
@@ -2833,14 +2821,10 @@ export class ReservationLifecycleRepository {
         //    for PRIMARY + ALL companion occupants in public.reservation_stay_occupant (Law 1774 KBS).
         //    Wave-15 Sprint 04 (O-P1-9): Per-event sequence idempotency keys so reinstated stays re-report to KBS.
         const kbsTarget = inferredJurisdiction === 'JANDARMA' ? 'KBS_JANDARMA' : 'KBS_EGM';
-        const girisSeqRes = await client.query<{ next_seq: number }>(
-          `SELECT (COUNT(*)::int + 1) AS next_seq
-             FROM public.integration_transactional_outbox
-            WHERE tenant_id = $1::uuid
-              AND idempotency_key LIKE $2`,
-          [tenantUuid, `KBS-GIRIS-${reservationId}%`],
+        const girisSeqRes = await client.query<{ next_seq: string }>(
+          `SELECT nextval('public.kbs_event_seq')::text AS next_seq`,
         );
-        const girisEventSeq = girisSeqRes.rows[0]?.next_seq ?? 1;
+        const girisEventSeq = Number(girisSeqRes.rows[0]!.next_seq);
         await client.query(
           `INSERT INTO public.integration_transactional_outbox (
              outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
@@ -3478,14 +3462,10 @@ export class ReservationLifecycleRepository {
         }
 
         // Wave-15 Sprint 04 (O-P1-9): Per-event sequence idempotency keys so reinstated stays re-report KBS_CIKIS
-        const cikisSeqRes = await client.query<{ next_seq: number }>(
-          `SELECT (COUNT(*)::int + 1) AS next_seq
-             FROM public.integration_transactional_outbox
-            WHERE tenant_id = $1::uuid
-              AND idempotency_key LIKE $2`,
-          [tenantUuid, `KBS-CIKIS-${reservationId}%`],
+        const cikisSeqRes = await client.query<{ next_seq: string }>(
+          `SELECT nextval('public.kbs_event_seq')::text AS next_seq`,
         );
-        const cikisEventSeq = cikisSeqRes.rows[0]?.next_seq ?? 1;
+        const cikisEventSeq = Number(cikisSeqRes.rows[0]!.next_seq);
 
         await client.query(
           `INSERT INTO public.integration_transactional_outbox (

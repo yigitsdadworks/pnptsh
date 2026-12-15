@@ -1758,7 +1758,13 @@ export class TransactionalOutboxWorker {
       return replayed;
     }
 
-    const effectiveTenantUuid = toOutboxUuid('tenant', tenantId ?? 'default-tenant');
+    const trimmedTenantId = typeof tenantId === 'string' ? tenantId.trim() : '';
+    if (!trimmedTenantId) {
+      throw new Error(
+        `TENANT_ID_REQUIRED: replayFromDlqAsync requires an explicit tenantId (outboxId=${outboxId}).`,
+      );
+    }
+    const effectiveTenantUuid = toOutboxUuid('tenant', trimmedTenantId);
     const nextIso = new Date(nowMs ?? Date.now()).toISOString();
     const row = await this.driver.withTenantTransaction(effectiveTenantUuid, async (client) => {
       const res = await client.query<OutboxDbRow>(

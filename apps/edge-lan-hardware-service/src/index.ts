@@ -22,6 +22,41 @@ import { Money, Decimal, isInsecureDevBypassAllowed, toClientSafeError } from '@
 // 0. Hardware Daemon Errors & Auth Helpers
 // ============================================================================
 
+export function probeTcpEndpointAsync(
+  host: string,
+  port: number,
+  timeoutMs = 500,
+): Promise<{ readonly reachable: boolean; readonly errorDetail: string | null }> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const socket = net.createConnection({ host, port });
+
+    const finish = (reachable: boolean, errorDetail: string | null): void => {
+      if (settled) return;
+      settled = true;
+      socket.removeAllListeners();
+      try {
+        socket.destroy();
+      } catch {
+        // ignore close race
+      }
+      resolve({ reachable, errorDetail });
+    };
+
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => {
+      finish(true, null);
+    });
+    socket.once('timeout', () => {
+      finish(false, `TCP_PROBE_TIMEOUT: ${host}:${port} did not respond within ${timeoutMs}ms`);
+    });
+    socket.once('error', (err) => {
+      const code = (err as NodeJS.ErrnoException)?.code ?? 'TCP_ERROR';
+      finish(false, `TCP_PROBE_ERROR (${code}): ${host}:${port} — ${err.message}`);
+    });
+  });
+}
+
 export class HardwareControllerOfflineError extends Error {
   readonly code: string;
   readonly statusCode = 503;
@@ -2332,11 +2367,19 @@ export async function startEdgeLanHardwareDaemon(
     );
     let updated = 0;
     for (const deviceCode of targetCodes) {
+      const printer = registeredPrinterMap.get(deviceCode);
+      let healthStatus: 'ONLINE' | 'OFFLINE' = 'ONLINE';
+      let errorDetail: string | null = null;
+      if (printer) {
+        const probe = await probeTcpEndpointAsync(printer.host, printer.port, 500);
+        healthStatus = probe.reachable ? 'ONLINE' : 'OFFLINE';
+        errorDetail = probe.errorDetail;
+      }
       const row = await recordHardwareDeviceHeartbeatAsync(normalizedOptions.pgQueryFn, {
         tenantUuid: normalizedOptions.pgTenantUuid,
         deviceCode,
-        healthStatus: 'ONLINE',
-        errorDetail: null,
+        healthStatus,
+        errorDetail,
       });
       if (row) updated++;
     }

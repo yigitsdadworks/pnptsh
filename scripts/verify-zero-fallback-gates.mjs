@@ -534,6 +534,30 @@ const zeroMatchGates = [
       path.join(REPO_ROOT, 'packages/db/src/repositories/timeshare-hoa-repository.ts'),
     ],
   },
+  // Wave-17 Sprint 03 — Statutory Triggers, Multi-VKN HOA GL, Audit System Actor & Fail-Closed Gates
+  {
+    id: 'W17.S3.1',
+    desc: "Zero invented suspense GL account '399.99.999' across production source (O-P2-2)",
+    pattern: String.raw`399\.99\.999`,
+    roots: ALL_PROD_SRC,
+    excludeTestHelpersDir: true,
+  },
+  {
+    id: 'W17.S3.2',
+    desc: "Zero tenantId ?? 'default-tenant' fallback in DLQ outbox worker / packages/db (O-P2-3)",
+    pattern: String.raw`tenantId\s*\?\?\s*'default-tenant'`,
+    roots: [path.join(REPO_ROOT, 'packages/db/src')],
+    excludeTestHelpersDir: true,
+  },
+  {
+    id: 'W17.S3.3',
+    desc: "Zero 'OR seller_vkn_id IS NULL' HOA GL cross-VKN leakage in external-integration-adapters.ts and zero 'SELECT CURRENT_DATE::text' fallback in timeshare-hoa-repository.ts (N-P0-3, N-P2-2)",
+    pattern: String.raw`OR seller_vkn_id IS NULL|SELECT CURRENT_DATE::text`,
+    roots: [
+      path.join(REPO_ROOT, 'packages/db/src/repositories/external-integration-adapters.ts'),
+      path.join(REPO_ROOT, 'packages/db/src/repositories/timeshare-hoa-repository.ts'),
+    ],
+  },
 ];
 
 const minCountGates = [
