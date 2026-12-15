@@ -164,14 +164,16 @@ function enumerateDateRange(startIso: string, endIso: string, inclusiveEnd: bool
   return dates;
 }
 
-function toCents(numStr: string | number): number {
-  const n = typeof numStr === 'number' ? numStr : Number(numStr);
-  if (!Number.isFinite(n)) return 0;
-  return Math.round(n * 100);
+export function toCents(numStr: string | number): bigint {
+  try {
+    return Money.from(toDecimal(numStr), 'TRY').toKurus();
+  } catch {
+    return 0n;
+  }
 }
 
-function centsToFixed(cents: number): string {
-  return (cents / 100).toFixed(2);
+export function centsToFixed(cents: bigint | number): string {
+  return new Decimal(typeof cents === 'bigint' ? cents.toString() : cents).dividedBy(100).toFixed(2);
 }
 
 function deriveRateMoney(parentAmount: Money, offsetPct: Decimal, offsetFlat: Decimal): Money {
@@ -1349,7 +1351,7 @@ export class RmsRateCalendarRepository {
       }
 
       const adultsCount = Math.max(1, Math.trunc(input.adults || 2));
-      let totalCents = 0;
+      let totalCents = 0n;
       const nightlyBreakdown: { stayDate: string; rateTry: string }[] = [];
 
       for (const d of stayNights) {
@@ -1365,17 +1367,23 @@ export class RmsRateCalendarRepository {
             categoryCode,
           };
         }
-        let nightCents: number;
+        let nightCents: bigint;
         if (adultsCount === 1) {
           nightCents = toCents(row.single_rate);
         } else if (adultsCount === 2) {
           nightCents = toCents(row.double_rate);
         } else {
-          nightCents = toCents(row.double_rate) + (adultsCount - 2) * toCents(row.extra_adult_rate);
+          nightCents = toCents(row.double_rate) + BigInt(adultsCount - 2) * toCents(row.extra_adult_rate);
         }
         totalCents += nightCents;
         nightlyBreakdown.push({ stayDate: d, rateTry: centsToFixed(nightCents) });
       }
+
+      const avgNightlyTry = new Decimal(totalCents.toString())
+        .dividedBy(100)
+        .dividedBy(stayNights.length)
+        .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+        .toFixed(2);
 
       return {
         ok: true,
@@ -1386,7 +1394,7 @@ export class RmsRateCalendarRepository {
         nights: stayNights.length,
         nightlyBreakdown,
         totalBaseRoomTry: centsToFixed(totalCents),
-        averageNightlyTry: centsToFixed(Math.round(totalCents / stayNights.length)),
+        averageNightlyTry: avgNightlyTry,
       };
     });
   }

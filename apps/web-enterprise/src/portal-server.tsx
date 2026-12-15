@@ -4780,16 +4780,16 @@ export function createPanopteshPortalServer(
           : 'SETTLED';
         if (dbStatus === 'POSTED_TO_FOLIO') {
           const posRoomRaw = String(payload['roomNumber'] ?? checkObj['roomNumber'] ?? '').trim();
-          const posAmtNum = Number(grossFormatted);
-          if (posRoomRaw && posAmtNum > 0) {
+          if (posRoomRaw && grossMoney.toKurus() > 0n) {
             const cleanPosUnit = posRoomRaw.replace(/^UNIT-[A-Z0-9]+-/i, '').replace(/^ROOM\s*/i, '').split(/\s+/)[0] || posRoomRaw;
-            // Persist to PostgreSQL FIRST before updating RAM caches (P1-06: zero silent split-brain)
+            // Persist to PostgreSQL FIRST before updating RAM caches (P1-06 + O-P1-4 multi-KDV buckets)
             await getCoreFolioNightAuditRepo().postPosRoomChargeByUnit(eventTenantId, {
               unitNumber: cleanPosUnit,
               trxCode: 'FNB_POS',
-              grossAmountTry: posAmtNum,
+              grossAmountTry: grossFormatted,
               description: `POS Room Charge (${checkId})`,
               referenceNo: checkId,
+              posCheckId: checkId,
             });
             await refreshLivePgSnapshot(eventTenantId, true, 'core-pms');
           }
@@ -14892,7 +14892,7 @@ export function createPanopteshPortalServer(
           if (subpath === 'night-audit/rollover' || subpath === 'night-audit/set-business-date') {
             return ['FIN_AUDIT_VERIFY', 'FIN_REBATE_POST'];
           }
-          if (subpath === 'night-audit/pre-check') return ['FIN_AUDIT_VERIFY', 'FO_FOLIO_POST'];
+          if (subpath === 'night-audit/pre-check' || subpath === 'night-audit/status') return ['FIN_AUDIT_VERIFY', 'FO_FOLIO_POST'];
           if (subpath.startsWith('folio/entries/') && subpath.endsWith('/reverse')) {
             return ['FIN_REBATE_POST', 'FO_FOLIO_POST'];
           }
@@ -18060,6 +18060,27 @@ export function createPanopteshPortalServer(
               }
               rolloverActorId = pinCheck.verifiedActorId;
             }
+            // Wave-16 Sprint 04 (O-P1-11): When running under Vercel serverless (or async=true),
+            // enqueue into public.night_audit_batch_checkpoint for the dedicated background worker
+            // and return 202 QUEUED with live checkpoint polling instead of blocking inside 30s limit.
+            const asyncRequested =
+              Boolean(process.env['VERCEL']) ||
+              body['async'] === true ||
+              body['async'] === 'true';
+            if (asyncRequested) {
+              const checkpoint = await folioRepo.enqueueNightAuditRolloverJob(tenantId);
+              res.writeHead(202, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  jobId: checkpoint.job_id,
+                  status: 'QUEUED',
+                  businessDate: checkpoint.business_date,
+                  checkpoint,
+                }),
+              );
+              return;
+            }
             const result = await folioRepo.executeNightAuditRollover(tenantId, {
               forceRollover,
               overrideReason: overrideReason || null,
@@ -18098,6 +18119,14 @@ export function createPanopteshPortalServer(
             const preCheck = await folioRepo.getNightAuditPreCheck(tenantId);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, preCheck }));
+            return;
+          }
+          if (req.method === 'GET' && subpath === 'night-audit/status') {
+            const folioRepo = getCoreFolioNightAuditRepo();
+            const requestedDate = url.searchParams.get('businessDate') ?? null;
+            const checkpoint = await folioRepo.getNightAuditBatchCheckpoint(tenantId, requestedDate);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, checkpoint }));
             return;
           }
           if (req.method === 'POST' && subpath === 'night-audit/set-business-date') {

@@ -37,7 +37,7 @@ const {
   EXPECTED_MIGRATION_STEP,
 } = dbModule;
 
-export const REQUIRED_MIGRATION_STEP = EXPECTED_MIGRATION_STEP ?? 52;
+export const REQUIRED_MIGRATION_STEP = EXPECTED_MIGRATION_STEP ?? 53;
 
 export function buildForwardOnlyMigrationPlan() {
   const migrations = [
@@ -486,6 +486,15 @@ export function buildForwardOnlyMigrationPlan() {
       statements: [
         readFileSync(
           path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/049_wave16_sprint03_cayma_form_delivery_and_kvkk_sweep.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '053_wave16_sprint04_gist_statuses_night_audit_checkpoint_and_tz_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/050_wave16_sprint04_gist_statuses_night_audit_checkpoint_and_tz.sql'),
           'utf8',
         ),
       ],

@@ -1283,8 +1283,14 @@ export class ReservationLifecycleRepository {
       );
     }
 
-    // Check real PostgreSQL overlap on assigned_unit_id
+    // Check real PostgreSQL overlap on assigned_unit_id after locking the physical_unit row FOR UPDATE (O-P1-3)
     if (resolvedUnitId) {
+      await client.query(
+        `SELECT unit_id FROM public.physical_unit
+         WHERE tenant_id = $1::uuid AND unit_id = $2::uuid
+         FOR UPDATE`,
+        [tenantUuid, resolvedUnitId],
+      );
       const overlap = await client.query<{ pnr_code: string }>(
         `SELECT pnr_code FROM public.reservation_master
          WHERE tenant_id = $1::uuid
@@ -1717,6 +1723,15 @@ export class ReservationLifecycleRepository {
       let nextCategoryId = cur.booked_category_id;
       const unitChanged = Boolean(nextUnit && nextUnit !== cur.assigned_unit_id);
 
+      // Wave-16 Sprint 04 (N-P1-2): Mid-stay room moves on CHECKED_IN stays MUST go through
+      // moveRoomAtomic() so KBS ODA_DEGISIKLIGI, keycard revocation, HK INSPECTED check,
+      // and reservation_stay_segment tracking can never be bypassed.
+      if (unitChanged && cur.reservation_status === 'CHECKED_IN') {
+        throw new Error(
+          `USE_MOVE_ROOM_ATOMIC_FOR_INHOUSE_ROOM_MOVE: In-house reservation ${reservationId} must use moveRoomAtomic() for mid-stay room changes.`,
+        );
+      }
+
       if (unitChanged && nextUnit) {
         const uRes = await client.query<{
           unit_id: string;
@@ -1736,6 +1751,13 @@ export class ReservationLifecycleRepository {
           throw new Error(`UNIT_OUT_OF_ORDER: Target unit ${nextUnit} is OUT_OF_ORDER`);
         }
         nextCategoryId = targetUnit.category_id;
+      } else if (nextUnit) {
+        await client.query(
+          `SELECT unit_id FROM public.physical_unit
+           WHERE tenant_id = $1::uuid AND unit_id = $2::uuid
+           FOR UPDATE`,
+          [tenantUuid, nextUnit],
+        );
       }
 
       if (nextUnit) {
@@ -1755,10 +1777,10 @@ export class ReservationLifecycleRepository {
         }
       }
 
-      // Recalculate agreed_total_try when dates or unit category change
+      // Recalculate agreed_total_try when dates or unit category change (N-P2-1: Decimal/Money exact)
       const datesChanged = nextArr !== cur.arrival_date || nextDep !== cur.departure_date;
       const categoryChanged = nextCategoryId !== cur.booked_category_id;
-      let nextAgreedTotal = Number(cur.agreed_total_try) || 0;
+      let nextAgreedTotalMoney = Money.from(toDecimal(cur.agreed_total_try || '0'), 'TRY');
 
       if (datesChanged || categoryChanged || patch.recalculateRate) {
         const gridTotal = await computeGridTotalForRangeTx(
@@ -1771,8 +1793,8 @@ export class ReservationLifecycleRepository {
           cur.adult_count || 2,
         );
         if (gridTotal !== null && gridTotal > 0) {
-          nextAgreedTotal = gridTotal;
-        } else if (datesChanged && nextAgreedTotal > 0) {
+          nextAgreedTotalMoney = Money.from(toDecimal(gridTotal), 'TRY');
+        } else if (datesChanged && nextAgreedTotalMoney.toKurus() > 0n) {
           const prevNights = Math.max(
             1,
             Math.round((Date.parse(cur.departure_date) - Date.parse(cur.arrival_date)) / 86400000),
@@ -1781,7 +1803,10 @@ export class ReservationLifecycleRepository {
             1,
             Math.round((Date.parse(nextDep) - Date.parse(nextArr)) / 86400000),
           );
-          nextAgreedTotal = Number(((nextAgreedTotal / prevNights) * nextNights).toFixed(2));
+          nextAgreedTotalMoney = Money.from(
+            nextAgreedTotalMoney.amount.dividedBy(prevNights).times(nextNights),
+            'TRY',
+          );
         }
       }
 
@@ -1793,7 +1818,7 @@ export class ReservationLifecycleRepository {
              booked_category_id = $6::uuid,
              agreed_total_try = $7::numeric(18,2)
          WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid`,
-        [tenantUuid, reservationId, nextArr, nextDep, nextUnit, nextCategoryId, nextAgreedTotal.toFixed(2)],
+        [tenantUuid, reservationId, nextArr, nextDep, nextUnit, nextCategoryId, nextAgreedTotalMoney.amount.toFixed(2)],
       );
 
       // Properly transition vacated and target physical_unit states on room move

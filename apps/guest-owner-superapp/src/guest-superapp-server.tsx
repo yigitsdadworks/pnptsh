@@ -125,29 +125,32 @@ export interface GuestOwnerSuperAppServerOptions {
 }
 
 function getCurrentBusinessDate(): string {
-  return new Date().toISOString().slice(0, 10);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Istanbul',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
 }
 
-async function resolveBusinessDateTx(
+export async function resolveBusinessDateTx(
   client: DatabaseQueryClient,
   tenantUuid: string,
 ): Promise<string> {
-  try {
-    const res = await client.query<{ bd: string | null }>(
-      `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
-       FROM public.resort_tenant_campus
-       WHERE tenant_id = $1::uuid
-       LIMIT 1`,
-      [tenantUuid],
-    );
-    const bd = res.rows[0]?.bd;
-    if (bd && /^\d{4}-\d{2}-\d{2}$/.test(bd)) {
-      return bd;
-    }
-  } catch {
-    // Fallback to live UTC date
+  const res = await client.query<{ bd: string | null }>(
+    `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
+     FROM public.resort_tenant_campus
+     WHERE tenant_id = $1::uuid
+     LIMIT 1`,
+    [tenantUuid],
+  );
+  const bd = res.rows[0]?.bd;
+  if (bd && /^\d{4}-\d{2}-\d{2}$/.test(bd)) {
+    return bd;
   }
-  return getCurrentBusinessDate();
+  throw new Error(
+    `MISSING_PROPERTY_BUSINESS_DATE: Property '${tenantUuid}' has no configured current_business_date in public.resort_tenant_campus.`,
+  );
 }
 
 function toShortSuperAppKey(raw: string, maxLen: number): string {

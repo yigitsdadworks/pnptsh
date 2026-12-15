@@ -209,7 +209,7 @@ describe('Wave-16 Sprint 03 — Statutory Docs, Cayma, KVKK Art. 7 & D6/D7 Purge
   });
 
   it('1. Migration 049 schema parity, withdrawal_form_delivered_at & Force-RLS kvkk_periodic_destruction_log', async () => {
-    expect(EXPECTED_MIGRATION_STEP).toBe(52);
+    expect(EXPECTED_MIGRATION_STEP).toBeGreaterThanOrEqual(52);
     const parity = await checkDatabaseSchemaParityAsync(driver);
     expect(parity.ok).toBe(true);
     expect(parity.appliedStep).toBeGreaterThanOrEqual(52);

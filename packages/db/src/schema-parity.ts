@@ -11,7 +11,7 @@
 
 import type { DatabaseQueryClient } from './read-replica.js';
 
-export const EXPECTED_MIGRATION_STEP = 52;
+export const EXPECTED_MIGRATION_STEP = 53;
 
 export interface CriticalSchemaCheck {
   readonly schema?: string;
@@ -105,6 +105,21 @@ export const REQUIRED_CRITICAL_SCHEMA_CHECKS: readonly CriticalSchemaCheck[] = [
       'subjects_shredded',
       'subjects_retained_vuk',
       'attachments_deleted',
+    ],
+  },
+  {
+    schema: 'public',
+    table: 'night_audit_batch_checkpoint',
+    columns: [
+      'tenant_id',
+      'business_date',
+      'job_id',
+      'total_stays',
+      'processed_stays',
+      'last_reservation_id',
+      'status',
+      'started_at',
+      'updated_at',
     ],
   },
 ];

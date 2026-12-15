@@ -115,30 +115,24 @@ export interface StaffPwaServerOptions {
   onCrossAppMutation?: ((event: CrossAppMutationPayload) => void | Promise<void>) | undefined;
 }
 
-function getCurrentBusinessDate(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
-async function resolveBusinessDateTx(
+export async function resolveBusinessDateTx(
   client: DatabaseQueryClient,
   tenantUuid: string,
 ): Promise<string> {
-  try {
-    const res = await client.query<{ bd: string | null }>(
-      `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
-       FROM public.resort_tenant_campus
-       WHERE tenant_id = $1::uuid
-       LIMIT 1`,
-      [tenantUuid],
-    );
-    const bd = res.rows[0]?.bd;
-    if (bd && /^\d{4}-\d{2}-\d{2}$/.test(bd)) {
-      return bd;
-    }
-  } catch {
-    // Fallback to live UTC date
+  const res = await client.query<{ bd: string | null }>(
+    `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd
+     FROM public.resort_tenant_campus
+     WHERE tenant_id = $1::uuid
+     LIMIT 1`,
+    [tenantUuid],
+  );
+  const bd = res.rows[0]?.bd;
+  if (bd && /^\d{4}-\d{2}-\d{2}$/.test(bd)) {
+    return bd;
   }
-  return getCurrentBusinessDate();
+  throw new Error(
+    `MISSING_PROPERTY_BUSINESS_DATE: Property '${tenantUuid}' has no configured current_business_date in public.resort_tenant_campus.`,
+  );
 }
 
 class StaffUnitNotFoundError extends Error {

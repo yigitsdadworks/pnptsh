@@ -94,6 +94,31 @@ export interface NightAuditRolloverResult {
   readonly unpricedStays: readonly { readonly reservationId: string; readonly pnrCode: string }[];
 }
 
+export interface NightAuditBatchCheckpointRow {
+  readonly tenant_id: string;
+  readonly business_date: string;
+  readonly job_id: string;
+  readonly total_stays: number;
+  readonly processed_stays: number;
+  readonly last_reservation_id: string | null;
+  readonly status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED';
+  readonly started_at: string;
+  readonly updated_at: string;
+}
+
+export interface NightAuditChunkedRolloverResult {
+  readonly completed: boolean;
+  readonly jobId: string;
+  readonly closedBusinessDate: string;
+  readonly totalStays: number;
+  readonly processedStays: number;
+  readonly chunksExecuted: number;
+  readonly chunkSize: number;
+  readonly newlyPostedInChunks: number;
+  readonly checkpoint: NightAuditBatchCheckpointRow;
+  readonly rolloverResult: NightAuditRolloverResult | null;
+}
+
 export interface EodNoShowSweepInput {
   readonly actorStaffUserUuid: string;
   readonly applyOneNightPenalty?: boolean | undefined;
@@ -1706,7 +1731,8 @@ export class CoreFolioAndNightAuditRepository {
              AND NOT EXISTS (
                SELECT 1 FROM public.rms_daily_rate_restriction_grid g
                WHERE g.tenant_id = r.tenant_id AND g.stay_date = $2::date
-                 AND (r.rate_plan_id IS NULL OR g.rate_plan_id = r.rate_plan_id)
+                 AND r.rate_plan_id IS NOT NULL
+                 AND g.rate_plan_id = r.rate_plan_id
                  AND (r.booked_category_id IS NULL OR g.category_id = r.booked_category_id)
                  AND COALESCE(g.double_rate, 0) > 0
              )`,
@@ -1979,6 +2005,11 @@ export class CoreFolioAndNightAuditRepository {
       const resolveGridGrossBreakdownTx = async (
         stay: (typeof inHouse.rows)[number],
       ): Promise<ReturnType<typeof computeGrossInclusiveTaxBreakdown> | null> => {
+        // Wave-16 Sprint 04 (O-P1-13): Never borrow an arbitrary rate from another rate plan when
+        // rate_plan_id IS NULL; treat as unpriced so Night Audit pre-check/rollover fails closed.
+        if (!stay.rate_plan_id) {
+          return null;
+        }
         const rateRes = await client.query<{
           single_rate: string | null;
           double_rate: string | null;
@@ -1987,7 +2018,7 @@ export class CoreFolioAndNightAuditRepository {
           `SELECT single_rate::text, double_rate::text, extra_adult_rate::text
            FROM public.rms_daily_rate_restriction_grid
            WHERE tenant_id = $1::uuid AND stay_date = $2::date
-             AND ($3::uuid IS NULL OR rate_plan_id = $3::uuid)
+             AND rate_plan_id = $3::uuid
              AND ($4::uuid IS NULL OR category_id = $4::uuid)
            ORDER BY updated_at DESC LIMIT 1`,
           [tenantUuid, closedDate, stay.rate_plan_id, stay.booked_category_id],
@@ -2841,6 +2872,626 @@ export class CoreFolioAndNightAuditRepository {
         unpricedStays,
       };
     });
+  }
+
+  /**
+   * Wave-16 Sprint 04 (O-P1-11): Read live Night Audit batch checkpoint progress.
+   */
+  public async getNightAuditBatchCheckpoint(
+    tenantId: string,
+    businessDate?: string | null,
+  ): Promise<NightAuditBatchCheckpointRow | null> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const targetDate = businessDate?.trim() || null;
+      const res = targetDate
+        ? await client.query<NightAuditBatchCheckpointRow>(
+            `SELECT tenant_id::text,
+                    TO_CHAR(business_date, 'YYYY-MM-DD') AS business_date,
+                    job_id::text,
+                    total_stays::int,
+                    processed_stays::int,
+                    last_reservation_id::text,
+                    status,
+                    started_at::text,
+                    updated_at::text
+               FROM public.night_audit_batch_checkpoint
+              WHERE tenant_id = $1::uuid AND business_date = $2::date
+              LIMIT 1`,
+            [tenantUuid, targetDate],
+          )
+        : await client.query<NightAuditBatchCheckpointRow>(
+            `SELECT tenant_id::text,
+                    TO_CHAR(business_date, 'YYYY-MM-DD') AS business_date,
+                    job_id::text,
+                    total_stays::int,
+                    processed_stays::int,
+                    last_reservation_id::text,
+                    status,
+                    started_at::text,
+                    updated_at::text
+               FROM public.night_audit_batch_checkpoint
+              WHERE tenant_id = $1::uuid
+              ORDER BY business_date DESC, updated_at DESC
+              LIMIT 1`,
+            [tenantUuid],
+          );
+      return res.rows[0] ?? null;
+    });
+  }
+
+  /**
+   * Wave-16 Sprint 04 (O-P1-11): Enqueue an async Night Audit rollover job in
+   * `public.night_audit_batch_checkpoint` (used by serverless/Vercel endpoints to return 202 QUEUED).
+   */
+  public async enqueueNightAuditRolloverJob(
+    tenantId: string,
+    options?: { readonly businessDate?: string | null; readonly jobId?: string | null },
+  ): Promise<NightAuditBatchCheckpointRow> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const closedDate = options?.businessDate?.trim() || (await getTenantBusinessDate(client, tenantUuid));
+      const existingRun = await client.query<{ audit_run_id: string }>(
+        `SELECT audit_run_id::text FROM public.night_audit_run_log
+          WHERE tenant_id = $1::uuid AND business_date_closed = $2::date
+          LIMIT 1`,
+        [tenantUuid, closedDate],
+      );
+      if (existingRun.rows[0]) {
+        throw new Error(
+          `NIGHT_AUDIT_ALREADY_CLOSED_FOR_DATE: Business date ${closedDate} is already closed in night_audit_run_log.`,
+        );
+      }
+      const existingCp = await client.query<NightAuditBatchCheckpointRow>(
+        `SELECT tenant_id::text,
+                TO_CHAR(business_date, 'YYYY-MM-DD') AS business_date,
+                job_id::text,
+                total_stays::int,
+                processed_stays::int,
+                last_reservation_id::text,
+                status,
+                started_at::text,
+                updated_at::text
+           FROM public.night_audit_batch_checkpoint
+          WHERE tenant_id = $1::uuid AND business_date = $2::date
+          FOR UPDATE`,
+        [tenantUuid, closedDate],
+      );
+      if (existingCp.rows[0] && (existingCp.rows[0].status === 'QUEUED' || existingCp.rows[0].status === 'RUNNING')) {
+        return existingCp.rows[0];
+      }
+      const stayCountRes = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt
+           FROM public.reservation_master
+          WHERE tenant_id = $1::uuid
+            AND reservation_status = 'CHECKED_IN'
+            AND arrival_date <= $2::date`,
+        [tenantUuid, closedDate],
+      );
+      const totalStays = stayCountRes.rows[0]?.cnt ?? 0;
+      const jobId = options?.jobId?.trim() || crypto.randomUUID();
+      const upsertRes = await client.query<NightAuditBatchCheckpointRow>(
+        `INSERT INTO public.night_audit_batch_checkpoint (
+           tenant_id, business_date, job_id, total_stays, processed_stays,
+           last_reservation_id, status, started_at, updated_at
+         ) VALUES ($1::uuid, $2::date, $3::uuid, $4::int, 0, NULL, 'QUEUED', NOW(), NOW())
+         ON CONFLICT (tenant_id, business_date) DO UPDATE
+           SET job_id = EXCLUDED.job_id,
+               total_stays = EXCLUDED.total_stays,
+               processed_stays = 0,
+               last_reservation_id = NULL,
+               status = 'QUEUED',
+               started_at = NOW(),
+               updated_at = NOW()
+         RETURNING tenant_id::text,
+                   TO_CHAR(business_date, 'YYYY-MM-DD') AS business_date,
+                   job_id::text,
+                   total_stays::int,
+                   processed_stays::int,
+                   last_reservation_id::text,
+                   status,
+                   started_at::text,
+                   updated_at::text`,
+        [tenantUuid, closedDate, jobId, totalStays],
+      );
+      return upsertRes.rows[0]!;
+    });
+  }
+
+  /**
+   * Wave-16 Sprint 04 (O-P1-11): Chunked & checkpointed Night Audit rollover.
+   * Processes in-house stays in idempotent chunks (default `chunkSize = 50`), persisting
+   * progress into Force-RLS `public.night_audit_batch_checkpoint` after every chunk so a
+   * worker restart resumes from `last_reservation_id` with zero duplicate folio postings.
+   */
+  public async executeNightAuditRolloverChunked(
+    tenantId: string,
+    options?: {
+      readonly chunkSize?: number | undefined;
+      readonly maxChunks?: number | undefined;
+      readonly jobId?: string | null | undefined;
+      readonly businessDate?: string | null | undefined;
+      readonly forceRollover?: boolean | undefined;
+      readonly overrideReason?: string | null | undefined;
+      readonly actorUserId?: string | null | undefined;
+      readonly actorRoleCode?: string | null | undefined;
+    },
+  ): Promise<NightAuditChunkedRolloverResult> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const chunkSize = Math.max(1, Math.floor(options?.chunkSize ?? 50));
+    const maxChunks =
+      options?.maxChunks !== undefined ? Math.max(1, Math.floor(options.maxChunks)) : Number.POSITIVE_INFINITY;
+
+    // Phase 1: Initialize or resume checkpoint & load ordered remaining stay IDs
+    const initState = await this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const closedDate = options?.businessDate?.trim() || (await getTenantBusinessDate(client, tenantUuid));
+      const existingRun = await client.query<{ audit_run_id: string }>(
+        `SELECT audit_run_id::text FROM public.night_audit_run_log
+          WHERE tenant_id = $1::uuid AND business_date_closed = $2::date
+          LIMIT 1`,
+        [tenantUuid, closedDate],
+      );
+      if (existingRun.rows[0]) {
+        throw new Error(
+          `NIGHT_AUDIT_ALREADY_CLOSED_FOR_DATE: Business date ${closedDate} is already closed in night_audit_run_log.`,
+        );
+      }
+
+      const allStaysRes = await client.query<{ reservation_id: string }>(
+        `SELECT reservation_id::text AS reservation_id
+           FROM public.reservation_master
+          WHERE tenant_id = $1::uuid
+            AND reservation_status = 'CHECKED_IN'
+            AND arrival_date <= $2::date
+          ORDER BY reservation_id ASC`,
+        [tenantUuid, closedDate],
+      );
+      const allStayIds = allStaysRes.rows.map((r) => r.reservation_id);
+
+      const cpRes = await client.query<NightAuditBatchCheckpointRow>(
+        `SELECT tenant_id::text,
+                TO_CHAR(business_date, 'YYYY-MM-DD') AS business_date,
+                job_id::text,
+                total_stays::int,
+                processed_stays::int,
+                last_reservation_id::text,
+                status,
+                started_at::text,
+                updated_at::text
+           FROM public.night_audit_batch_checkpoint
+          WHERE tenant_id = $1::uuid AND business_date = $2::date
+          FOR UPDATE`,
+        [tenantUuid, closedDate],
+      );
+      const existingCp = cpRes.rows[0] ?? null;
+      const resumeCursor =
+        existingCp && existingCp.status !== 'COMPLETED' ? existingCp.last_reservation_id : null;
+      const jobId = existingCp?.job_id ?? options?.jobId?.trim() ?? crypto.randomUUID();
+      const baseProcessed =
+        existingCp && existingCp.status !== 'COMPLETED' ? existingCp.processed_stays : 0;
+
+      const updatedCp = await client.query<NightAuditBatchCheckpointRow>(
+        `INSERT INTO public.night_audit_batch_checkpoint (
+           tenant_id, business_date, job_id, total_stays, processed_stays,
+           last_reservation_id, status, started_at, updated_at
+         ) VALUES ($1::uuid, $2::date, $3::uuid, $4::int, $5::int, $6::uuid, 'RUNNING', NOW(), NOW())
+         ON CONFLICT (tenant_id, business_date) DO UPDATE
+           SET job_id = EXCLUDED.job_id,
+               total_stays = EXCLUDED.total_stays,
+               processed_stays = EXCLUDED.processed_stays,
+               last_reservation_id = EXCLUDED.last_reservation_id,
+               status = 'RUNNING',
+               updated_at = NOW()
+         RETURNING tenant_id::text,
+                   TO_CHAR(business_date, 'YYYY-MM-DD') AS business_date,
+                   job_id::text,
+                   total_stays::int,
+                   processed_stays::int,
+                   last_reservation_id::text,
+                   status,
+                   started_at::text,
+                   updated_at::text`,
+        [tenantUuid, closedDate, jobId, allStayIds.length, baseProcessed, resumeCursor],
+      );
+
+      const remainingStayIds = resumeCursor
+        ? allStayIds.filter((id) => id > resumeCursor)
+        : allStayIds;
+
+      return {
+        closedDate,
+        jobId,
+        totalStays: allStayIds.length,
+        remainingStayIds,
+        checkpoint: updatedCp.rows[0]!,
+      };
+    });
+
+    const { closedDate, jobId, totalStays, remainingStayIds } = initState;
+    let latestCheckpoint = initState.checkpoint;
+    let chunksExecuted = 0;
+    let newlyPostedInChunks = 0;
+    let cursorIdx = 0;
+
+    // Phase 2: Post stays in idempotent chunks, persisting checkpoint after each chunk
+    while (cursorIdx < remainingStayIds.length && chunksExecuted < maxChunks) {
+      const chunkIds = remainingStayIds.slice(cursorIdx, cursorIdx + chunkSize);
+      const lastIdInChunk = chunkIds[chunkIds.length - 1]!;
+      try {
+        const chunkRes = await this.driver.withTenantTransaction(tenantUuid, async (client) => {
+          const { kdvPct, konaklamaPct } = await resolveStatutoryTaxRatesTx(client, tenantUuid, closedDate, true);
+          const kdvGlCode = resolveOutputKdvGlAccount(kdvPct);
+
+          const staysRes = await client.query<{
+            reservation_id: string;
+            pnr_code: string;
+            booked_category_id: string | null;
+            rate_plan_id: string | null;
+            arrival_date: string;
+            departure_date: string;
+            adult_count: number;
+            child_count: number;
+            child_ages_months: number[] | null;
+            agreed_total_try: string;
+            agreed_nightly_breakdown_jsonb: unknown;
+            segment_unit_id: string | null;
+            segment_nightly_rate_try: string | null;
+          }>(
+            `SELECT rm.reservation_id::text, rm.pnr_code,
+                    COALESCE(seg.category_id, rm.booked_category_id)::text AS booked_category_id,
+                    rm.rate_plan_id::text,
+                    TO_CHAR(rm.arrival_date, 'YYYY-MM-DD') AS arrival_date,
+                    TO_CHAR(rm.departure_date, 'YYYY-MM-DD') AS departure_date,
+                    COALESCE(rm.adult_count, 2)::int AS adult_count,
+                    COALESCE(rm.child_count, 0)::int AS child_count,
+                    rm.child_ages_months,
+                    COALESCE(rm.agreed_total_try, 0)::numeric(18,2)::text AS agreed_total_try,
+                    rm.agreed_nightly_breakdown_jsonb,
+                    seg.unit_id::text AS segment_unit_id,
+                    seg.nightly_rate_try::numeric(18,2)::text AS segment_nightly_rate_try
+               FROM public.reservation_master rm
+               LEFT JOIN LATERAL (
+                 SELECT s.unit_id, s.category_id, s.nightly_rate_try
+                   FROM public.reservation_stay_segment s
+                  WHERE s.tenant_id = rm.tenant_id
+                    AND s.reservation_id = rm.reservation_id
+                    AND $2::date >= s.segment_start
+                    AND $2::date < s.segment_end
+                  ORDER BY s.created_at DESC
+                  LIMIT 1
+               ) seg ON TRUE
+              WHERE rm.tenant_id = $1::uuid
+                AND rm.reservation_id = ANY($3::uuid[])
+              ORDER BY rm.reservation_id ASC`,
+            [tenantUuid, closedDate, chunkIds],
+          );
+
+          let chunkPosted = 0;
+          const chunkUnpriced: { readonly reservationId: string; readonly pnrCode: string }[] = [];
+
+          for (const stay of staysRes.rows) {
+            const resolvedWin = await resolveActiveFolioWindowByRoomOrReservation(client, tenantUuid, {
+              reservationId: stay.reservation_id,
+              departmentCode: 'ROOMS',
+              trxCode: 'ROOM_CHARGE',
+              defaultWindowNumber: 1,
+              allowNoPost: true,
+            });
+            const { folioWindowId, sellerVknId } = resolvedWin;
+            const unitId = stay.segment_unit_id ?? resolvedWin.unitId;
+            const naReferenceNo = `NA:${stay.reservation_id}`;
+
+            const dup = await client.query<{ cnt: number }>(
+              `SELECT COUNT(*)::int AS cnt FROM public.folio_ledger_entry
+                WHERE tenant_id = $1::uuid
+                  AND business_date = $2::date
+                  AND transaction_group = 'RECEIVABLE'
+                  AND TRIM(entry_direction) = 'D'
+                  AND reverses_entry_id IS NULL
+                  AND (
+                    reference_no = $3
+                    OR (reference_no IS NULL AND folio_window_id = $4::uuid AND trx_code = 'ROOM_NIGHT_AUDIT')
+                  )`,
+              [tenantUuid, closedDate, naReferenceNo, folioWindowId],
+            );
+            if ((dup.rows[0]?.cnt ?? 0) > 0) continue;
+
+            let breakdown: ReturnType<typeof computeGrossInclusiveTaxBreakdown> | null = null;
+
+            const resolveStrictGridTx = async (): Promise<ReturnType<typeof computeGrossInclusiveTaxBreakdown> | null> => {
+              if (!stay.rate_plan_id) return null;
+              const rateRes = await client.query<{
+                single_rate: string | null;
+                double_rate: string | null;
+                extra_adult_rate: string | null;
+              }>(
+                `SELECT single_rate::text, double_rate::text, extra_adult_rate::text
+                   FROM public.rms_daily_rate_restriction_grid
+                  WHERE tenant_id = $1::uuid AND stay_date = $2::date
+                    AND rate_plan_id = $3::uuid
+                    AND ($4::uuid IS NULL OR category_id = $4::uuid)
+                  ORDER BY updated_at DESC LIMIT 1`,
+                [tenantUuid, closedDate, stay.rate_plan_id, stay.booked_category_id],
+              );
+              const gridRow = rateRes.rows[0];
+              if (!gridRow) return null;
+              const adults = Math.max(1, stay.adult_count || 2);
+              const doubleRate = Money.from(gridRow.double_rate ?? '0.00', 'TRY');
+              const singleRate =
+                gridRow.single_rate && Money.from(gridRow.single_rate, 'TRY').toKurus() > 0n
+                  ? Money.from(gridRow.single_rate, 'TRY')
+                  : doubleRate;
+              const extraAdultRate = Money.from(gridRow.extra_adult_rate ?? '0.00', 'TRY');
+              let grossRate = adults === 1 ? singleRate : doubleRate;
+              if (adults > 2 && extraAdultRate.toKurus() > 0n) {
+                grossRate = grossRate.add(Money.from(extraAdultRate.amount.times(adults - 2), 'TRY'));
+              }
+              if (grossRate.toKurus() <= 0n) return null;
+              return computeGrossInclusiveTaxBreakdown(grossRate, kdvPct, konaklamaPct);
+            };
+
+            const isOverstay = closedDate >= stay.departure_date;
+            if (isOverstay) {
+              breakdown = await resolveStrictGridTx();
+              if (!breakdown) {
+                const agreedTotal = Money.from(stay.agreed_total_try ?? '0.00', 'TRY');
+                if (agreedTotal.toKurus() > 0n) {
+                  const totalNights = computeTotalStayNights(stay.arrival_date, stay.departure_date);
+                  const extNightGross = Money.from(agreedTotal.amount.dividedBy(totalNights), 'TRY');
+                  breakdown = computeGrossInclusiveTaxBreakdown(extNightGross, kdvPct, konaklamaPct);
+                }
+              }
+            } else {
+              if (stay.segment_nightly_rate_try !== null) {
+                const segGross = Money.from(stay.segment_nightly_rate_try, 'TRY');
+                if (segGross.toKurus() > 0n) {
+                  breakdown = computeGrossInclusiveTaxBreakdown(segGross, kdvPct, konaklamaPct);
+                }
+              }
+              if (!breakdown) {
+                const nightlyGrossFromJson = extractNightlyBreakdownAmountTry(
+                  stay.agreed_nightly_breakdown_jsonb,
+                  closedDate,
+                );
+                if (nightlyGrossFromJson && nightlyGrossFromJson.toKurus() > 0n) {
+                  breakdown = computeGrossInclusiveTaxBreakdown(nightlyGrossFromJson, kdvPct, konaklamaPct);
+                }
+              }
+              if (!breakdown) {
+                const agreedTotal = Money.from(stay.agreed_total_try ?? '0.00', 'TRY');
+                if (agreedTotal.toKurus() > 0n) {
+                  const totalNights = computeTotalStayNights(stay.arrival_date, stay.departure_date);
+                  const perNightGross = Money.from(agreedTotal.amount.dividedBy(totalNights), 'TRY');
+                  breakdown = computeGrossInclusiveTaxBreakdown(perNightGross, kdvPct, konaklamaPct);
+                }
+              }
+              if (!breakdown) {
+                breakdown = await resolveStrictGridTx();
+              }
+            }
+
+            if (!breakdown) {
+              chunkUnpriced.push({ reservationId: stay.reservation_id, pnrCode: stay.pnr_code });
+              continue;
+            }
+
+            const batchId = crypto.randomUUID();
+            const netStr = breakdown.netMoney.amount.toFixed(2);
+            const kdvStr = breakdown.kdvMoney.amount.toFixed(2);
+            const konakStr = breakdown.konaklamaMoney.amount.toFixed(2);
+            const grossStr = breakdown.grossMoney.amount.toFixed(2);
+            const naDesc = `Night Audit Room Charge (${closedDate})`;
+
+            await client.query(
+              `INSERT INTO public.folio_ledger_entry (
+                 entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+                 business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+                 net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+                 gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+                 amount_net_try, is_revenue, transaction_group, journal_batch_id,
+                 description, reference_no
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+                 $6::date, 'D', 'ROOM_NIGHT_AUDIT', 'SCH-01-ROOMS', '120.01.001',
+                 $7, $8, $9, $10, $11,
+                 $12, 'TRY', $12, $12, 0.00,
+                 $7, false, 'RECEIVABLE', $13::uuid,
+                 $14, $15
+               )`,
+              [
+                crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId,
+                closedDate, netStr, kdvPct, kdvStr, konaklamaPct, konakStr,
+                grossStr, batchId, naDesc, naReferenceNo,
+              ],
+            );
+            await client.query(
+              `INSERT INTO public.folio_ledger_entry (
+                 entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+                 business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+                 net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+                 gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+                 amount_net_try, is_revenue, transaction_group, journal_batch_id,
+                 description, reference_no
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+                 $6::date, 'C', 'ROOM_NIGHT_AUDIT', 'SCH-01-ROOMS', '600.01.001',
+                 $7, $8, 0.00, $9, 0.00,
+                 $7, 'TRY', $7, 0.00, $7,
+                 $7, true, 'ROOMS', $10::uuid,
+                 $11, $12
+               )`,
+              [
+                crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId,
+                closedDate, netStr, kdvPct, konaklamaPct, batchId, naDesc, naReferenceNo,
+              ],
+            );
+            if (breakdown.kdvMoney.toKurus() > 0n) {
+              await client.query(
+                `INSERT INTO public.folio_ledger_entry (
+                   entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+                   business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+                   net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+                   gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+                   amount_net_try, is_revenue, transaction_group, journal_batch_id,
+                   description, reference_no
+                 ) VALUES (
+                   $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+                   $6::date, 'C', 'ROOM_NIGHT_AUDIT_KDV', 'SCH-TAX-KDV', $7,
+                   0.00, $8, $9, 0.00, 0.00,
+                   $9, 'TRY', $9, 0.00, $9,
+                   0.00, false, 'TAX_LIABILITY', $10::uuid,
+                   $11, $12
+                 )`,
+                [
+                  crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId,
+                  closedDate, kdvGlCode, kdvPct, kdvStr, batchId, naDesc, naReferenceNo,
+                ],
+              );
+            }
+            if (breakdown.konaklamaMoney.toKurus() > 0n) {
+              await client.query(
+                `INSERT INTO public.folio_ledger_entry (
+                   entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+                   business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+                   net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+                   gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+                   amount_net_try, is_revenue, transaction_group, journal_batch_id,
+                   description, reference_no
+                 ) VALUES (
+                   $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+                   $6::date, 'C', 'ROOM_NIGHT_AUDIT_KONAK', 'SCH-TAX-KONAK', '360.02.001',
+                   0.00, 0.00, 0.00, $7, $8,
+                   $8, 'TRY', $8, 0.00, $8,
+                   0.00, false, 'TAX_LIABILITY', $9::uuid,
+                   $10, $11
+                 )`,
+                [
+                  crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId,
+                  closedDate, konaklamaPct, konakStr, batchId, naDesc, naReferenceNo,
+                ],
+              );
+            }
+            chunkPosted += 1;
+          }
+
+          if (chunkUnpriced.length > 0 && !options?.forceRollover) {
+            throw new Error(
+              `NIGHT_AUDIT_UNPRICED_STAYS (${closedDate}): Missing rate-grid rows for ${chunkUnpriced.map((s) => s.pnrCode).join(', ')}`,
+            );
+          }
+
+          const cpUpd = await client.query<NightAuditBatchCheckpointRow>(
+            `UPDATE public.night_audit_batch_checkpoint
+                SET processed_stays = LEAST(total_stays, processed_stays + $3::int),
+                    last_reservation_id = $4::uuid,
+                    status = 'RUNNING',
+                    updated_at = NOW()
+              WHERE tenant_id = $1::uuid AND business_date = $2::date
+              RETURNING tenant_id::text,
+                        TO_CHAR(business_date, 'YYYY-MM-DD') AS business_date,
+                        job_id::text,
+                        total_stays::int,
+                        processed_stays::int,
+                        last_reservation_id::text,
+                        status,
+                        started_at::text,
+                        updated_at::text`,
+            [tenantUuid, closedDate, chunkIds.length, lastIdInChunk],
+          );
+
+          return {
+            chunkPosted,
+            checkpoint: cpUpd.rows[0]!,
+          };
+        });
+
+        newlyPostedInChunks += chunkRes.chunkPosted;
+        latestCheckpoint = chunkRes.checkpoint;
+        cursorIdx += chunkIds.length;
+        chunksExecuted += 1;
+      } catch (err) {
+        await this.driver.withTenantTransaction(tenantUuid, async (client) => {
+          await client.query(
+            `UPDATE public.night_audit_batch_checkpoint
+                SET status = 'FAILED', updated_at = NOW()
+              WHERE tenant_id = $1::uuid AND business_date = $2::date`,
+            [tenantUuid, closedDate],
+          );
+        });
+        throw err;
+      }
+    }
+
+    // If stopped early by maxChunks before finishing all stays, return partial checkpoint state
+    if (cursorIdx < remainingStayIds.length) {
+      return {
+        completed: false,
+        jobId,
+        closedBusinessDate: closedDate,
+        totalStays,
+        processedStays: latestCheckpoint.processed_stays,
+        chunksExecuted,
+        chunkSize,
+        newlyPostedInChunks,
+        checkpoint: latestCheckpoint,
+        rolloverResult: null,
+      };
+    }
+
+    // Phase 3: Finalize rollover (idempotency guard skips already-posted stays; computes GL Mahsup, HK tasks, advances date)
+    let rolloverResult: NightAuditRolloverResult;
+    try {
+      rolloverResult = await this.executeNightAuditRollover(tenantId, {
+        ...(options?.forceRollover !== undefined ? { forceRollover: options.forceRollover } : {}),
+        ...(options?.overrideReason !== undefined ? { overrideReason: options.overrideReason } : {}),
+        ...(options?.actorUserId !== undefined ? { actorUserId: options.actorUserId } : {}),
+        ...(options?.actorRoleCode !== undefined ? { actorRoleCode: options.actorRoleCode } : {}),
+      });
+    } catch (err) {
+      await this.driver.withTenantTransaction(tenantUuid, async (client) => {
+        await client.query(
+          `UPDATE public.night_audit_batch_checkpoint
+              SET status = 'FAILED', updated_at = NOW()
+            WHERE tenant_id = $1::uuid AND business_date = $2::date`,
+          [tenantUuid, closedDate],
+        );
+      });
+      throw err;
+    }
+
+    latestCheckpoint = await this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const finRes = await client.query<NightAuditBatchCheckpointRow>(
+        `UPDATE public.night_audit_batch_checkpoint
+            SET processed_stays = total_stays,
+                status = 'COMPLETED',
+                updated_at = NOW()
+          WHERE tenant_id = $1::uuid AND business_date = $2::date
+          RETURNING tenant_id::text,
+                    TO_CHAR(business_date, 'YYYY-MM-DD') AS business_date,
+                    job_id::text,
+                    total_stays::int,
+                    processed_stays::int,
+                    last_reservation_id::text,
+                    status,
+                    started_at::text,
+                    updated_at::text`,
+        [tenantUuid, closedDate],
+      );
+      return finRes.rows[0]!;
+    });
+
+    return {
+      completed: true,
+      jobId,
+      closedBusinessDate: closedDate,
+      totalStays,
+      processedStays: latestCheckpoint.processed_stays,
+      chunksExecuted,
+      chunkSize,
+      newlyPostedInChunks,
+      checkpoint: latestCheckpoint,
+      rolloverResult,
+    };
   }
 
   /**
@@ -4082,7 +4733,8 @@ export class CoreFolioAndNightAuditRepository {
              AND NOT EXISTS (
                SELECT 1 FROM public.rms_daily_rate_restriction_grid g
                WHERE g.tenant_id = r.tenant_id AND g.stay_date = $2::date
-                 AND (r.rate_plan_id IS NULL OR g.rate_plan_id = r.rate_plan_id)
+                 AND r.rate_plan_id IS NOT NULL
+                 AND g.rate_plan_id = r.rate_plan_id
                  AND (r.booked_category_id IS NULL OR g.category_id = r.booked_category_id)
                  AND COALESCE(g.double_rate, 0) > 0
              )
@@ -4422,9 +5074,14 @@ export class CoreFolioAndNightAuditRepository {
     input: {
       readonly unitNumber: string;
       readonly trxCode?: string;
-      readonly grossAmountTry: number;
+      readonly grossAmountTry: number | string;
       readonly description?: string | null;
       readonly referenceNo?: string | null;
+      readonly posCheckId?: string | null;
+      readonly kdvBuckets?: ReadonlyArray<{
+        readonly kdvRatePct: 0 | 1 | 10 | 20;
+        readonly grossAmountTry: number | string;
+      }>;
     },
   ): Promise<{
     readonly reservationId: string;
@@ -4432,33 +5089,120 @@ export class CoreFolioAndNightAuditRepository {
     readonly windowNumber: number;
     readonly folioWindowId: string;
     readonly entry: FolioLedgerEntryRow;
+    readonly entries: readonly FolioLedgerEntryRow[];
   }> {
     const tenantUuid = normalizeTenantUuid(tenantId);
-    const effectiveTrxCode = (input.trxCode || 'POS_ROOM_CHARGE').trim();
-    const resolved = await this.driver.withTenantTransaction(tenantUuid, async (client) =>
-      resolveActiveFolioWindowByRoomOrReservation(client, tenantUuid, {
+    const effectiveTrxCode = (input.trxCode || 'FNB_POS').trim().toUpperCase();
+    const baseDescription = input.description ?? `POS Room Charge (${input.unitNumber})`;
+    const baseRef = input.referenceNo?.trim() || input.posCheckId?.trim() || null;
+
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const resolved = await resolveActiveFolioWindowByRoomOrReservation(client, tenantUuid, {
         unitNumber: input.unitNumber.trim(),
         departmentCode: 'FNB',
         trxCode: effectiveTrxCode,
         defaultWindowNumber: 1,
-      }),
-    );
-    const entry = await this.postFolioCharge(tenantId, {
-      reservationId: resolved.reservationId,
-      windowNumber: resolved.windowNumber,
-      trxCode: effectiveTrxCode,
-      grossAmountTry: input.grossAmountTry,
-      applyAccommodationTax: false,
-      description: input.description ?? `POS Room Charge (${input.unitNumber})`,
-      referenceNo: input.referenceNo ?? null,
+      });
+
+      // Wave-16 Sprint 04 (O-P1-4): Group POS check lines by statutory KDV bucket in integer kuruş
+      const kurusByRate = new Map<0 | 1 | 10 | 20, bigint>();
+      const addBucketKurus = (rate: 0 | 1 | 10 | 20, kurus: bigint): void => {
+        if (kurus === 0n) return;
+        kurusByRate.set(rate, (kurusByRate.get(rate) ?? 0n) + kurus);
+      };
+
+      if (input.kdvBuckets && input.kdvBuckets.length > 0) {
+        for (const b of input.kdvBuckets) {
+          const rate = normalizeStatutoryKdvPct(b.kdvRatePct);
+          addBucketKurus(rate, Money.from(toDecimal(b.grossAmountTry), 'TRY').toKurus());
+        }
+      } else {
+        const lookupRef = (input.posCheckId ?? input.referenceNo ?? '').trim();
+        if (lookupRef) {
+          const linesRes = await client.query<{
+            net_payable_try: string;
+            tax_type_code: string | null;
+            is_alcoholic_beverage: boolean;
+            alcohol_regulatory_class: string | null;
+          }>(
+            `SELECT l.net_payable_try::text AS net_payable_try,
+                    p.tax_type_code,
+                    COALESCE(p.is_alcoholic_beverage, false) AS is_alcoholic_beverage,
+                    p.alcohol_regulatory_class
+               FROM public.pos_check_header h
+               INNER JOIN public.pos_check_line l
+                 ON l.pos_check_id = h.pos_check_id AND l.tenant_id = h.tenant_id
+               INNER JOIN public.pos_menu_plu_item p
+                 ON p.plu_id = l.plu_id AND p.tenant_id = h.tenant_id
+              WHERE h.tenant_id = $1::uuid
+                AND (h.pos_check_id::text = $2 OR h.check_id::text = $2 OR h.check_code = $2)`,
+            [tenantUuid, lookupRef],
+          );
+          for (const row of linesRes.rows) {
+            const taxCode = String(row.tax_type_code ?? '').trim().toUpperCase();
+            const alcClass = String(row.alcohol_regulatory_class ?? 'NONE').trim().toUpperCase();
+            let rate: 0 | 1 | 10 | 20 = 10;
+            if (
+              row.is_alcoholic_beverage ||
+              (alcClass !== '' && alcClass !== 'NONE') ||
+              /20|ALCOHOL|SPIRIT|WINE|BEER|LIQUOR/.test(taxCode)
+            ) {
+              rate = 20;
+            } else if (/(?:^|_)0(?:$|_)|EXEMPT|ISTISNA/.test(taxCode)) {
+              rate = 0;
+            } else if (/(?:^|_)1(?:$|_)/.test(taxCode)) {
+              rate = 1;
+            }
+            addBucketKurus(rate, Money.from(toDecimal(row.net_payable_try || '0'), 'TRY').toKurus());
+          }
+        }
+      }
+
+      const positiveBuckets = Array.from(kurusByRate.entries())
+        .filter(([, kurus]) => kurus > 0n)
+        .sort(([a], [b]) => a - b);
+
+      const entries: FolioLedgerEntryRow[] = [];
+      if (positiveBuckets.length > 0) {
+        for (const [kdvRatePct, bucketKurus] of positiveBuckets) {
+          const bucketTrxCode = `FNB_POS_${kdvRatePct}`;
+          const bucketRef = baseRef ? `${baseRef}-KDV${kdvRatePct}` : null;
+          const bucketDesc = `${baseDescription} (KDV %${kdvRatePct})`;
+          const bucketGrossStr = new Decimal(bucketKurus.toString()).dividedBy(100).toFixed(2);
+          const posted = await this.postFolioChargeWithClient(client, tenantUuid, {
+            reservationId: resolved.reservationId,
+            windowNumber: resolved.windowNumber,
+            trxCode: bucketTrxCode,
+            grossAmountTry: bucketGrossStr,
+            applyAccommodationTax: false,
+            explicitKdvRatePct: kdvRatePct,
+            description: bucketDesc,
+            referenceNo: bucketRef,
+          });
+          entries.push(posted);
+        }
+      } else {
+        const posted = await this.postFolioChargeWithClient(client, tenantUuid, {
+          reservationId: resolved.reservationId,
+          windowNumber: resolved.windowNumber,
+          trxCode: effectiveTrxCode,
+          grossAmountTry: input.grossAmountTry,
+          applyAccommodationTax: false,
+          description: baseDescription,
+          referenceNo: baseRef,
+        });
+        entries.push(posted);
+      }
+
+      return {
+        reservationId: resolved.reservationId,
+        pnrCode: resolved.pnrCode,
+        windowNumber: resolved.windowNumber,
+        folioWindowId: resolved.folioWindowId,
+        entry: entries[0]!,
+        entries,
+      };
     });
-    return {
-      reservationId: resolved.reservationId,
-      pnrCode: resolved.pnrCode,
-      windowNumber: resolved.windowNumber,
-      folioWindowId: resolved.folioWindowId,
-      entry,
-    };
   }
 
   public async getLiveManagementFlash(tenantId: string): Promise<LiveManagementFlashReport> {

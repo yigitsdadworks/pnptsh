@@ -273,9 +273,18 @@ export async function runBackgroundWorkerCycle(options = {}) {
         slaResults.push({ tenantId, escalatedCount: Number(sla.escalatedCount ?? 0) });
       }
 
-      // 3. Night Audit Rollover (unbounded by Vercel's 30s serverless function limit)
-      if (runNightAudit) {
-        const naRes = await folioRepo.executeNightAuditRollover(tenantId, {
+      // 3. Chunked & Checkpointed Night Audit Rollover (unbounded by Vercel's 30s serverless function limit)
+      //    Executes when explicitly requested (`--run-night-audit`) OR when a QUEUED/RUNNING checkpoint exists.
+      let shouldRunChunkedNa = runNightAudit;
+      if (!shouldRunChunkedNa) {
+        const pendingCp = await folioRepo.getNightAuditBatchCheckpoint(tenantId);
+        if (pendingCp && (pendingCp.status === 'QUEUED' || pendingCp.status === 'RUNNING')) {
+          shouldRunChunkedNa = true;
+        }
+      }
+      if (shouldRunChunkedNa) {
+        const naRes = await folioRepo.executeNightAuditRolloverChunked(tenantId, {
+          chunkSize: Math.max(1, Number(options.nightAuditChunkSize ?? 50)),
           ...(options.businessDate ? { businessDate: options.businessDate } : {}),
           ...(options.actorUserId ? { actorUserId: options.actorUserId } : {}),
           ...(options.actorRoleCode ? { actorRoleCode: options.actorRoleCode } : {}),

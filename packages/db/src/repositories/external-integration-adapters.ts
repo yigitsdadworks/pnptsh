@@ -31,7 +31,7 @@ import {
   type LogoGlTransactionLine,
   type LogoSalesInvoiceInput,
 } from '@panoptesh/connector-logo-rest';
-import { assertSafeOutboundHttpUrl, Decimal, isSafeOutboundHttpUrl, Money } from '@panoptesh/kernel';
+import { assertSafeOutboundHttpUrl, Decimal, isSafeOutboundHttpUrl, Money, toDecimal } from '@panoptesh/kernel';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
@@ -458,21 +458,25 @@ export class ExternalIntegrationHubRepository {
         };
       }
 
-      const agreedTotal = Number(r.agreed_total_try) || 0;
+      const agreedTotalMoney = Money.from(toDecimal(r.agreed_total_try || '0'), 'TRY');
       const nights = Math.max(
         1,
         Math.round((Date.parse(r.departure_date) - Date.parse(r.arrival_date)) / 86400000),
       );
       const pType = pol.late_cancel_penalty_type.toUpperCase();
-      const pVal = Number(pol.late_cancel_penalty_val) || 0;
-      let penalty = 0;
+      const pValDec = toDecimal(pol.late_cancel_penalty_val || '0');
+      let rawPenaltyDec = new Decimal(0);
       if (pType.includes('PERCENT')) {
-        penalty = (agreedTotal * pVal) / 100;
+        rawPenaltyDec = agreedTotalMoney.amount.times(pValDec).dividedBy(100);
       } else if (pType.includes('NIGHT')) {
-        penalty = (agreedTotal / nights) * Math.max(1, pVal);
+        rawPenaltyDec = agreedTotalMoney.amount
+          .dividedBy(nights)
+          .times(Decimal.max(new Decimal(1), pValDec));
       } else {
-        penalty = pVal;
+        rawPenaltyDec = pValDec;
       }
+      const penaltyMoney = Money.from(Decimal.max(new Decimal(0), rawPenaltyDec), 'TRY');
+      const penaltyStr = penaltyMoney.amount.toFixed(2);
 
       return {
         reservationId: r.reservation_id,
@@ -480,8 +484,8 @@ export class ExternalIntegrationHubRepository {
         daysUntilArrival: r.days_until,
         policyCode: pol.policy_code,
         isFreeCancel: false,
-        computedPenaltyTry: Math.max(0, penalty).toFixed(2),
-        reasonSummary: `Late cancellation (${r.days_until}d < ${pol.free_cancel_days_before}d under ${pol.policy_code}): ${pType} ${pVal} -> ${Math.max(0, penalty).toFixed(2)} TRY.`,
+        computedPenaltyTry: penaltyStr,
+        reasonSummary: `Late cancellation (${r.days_until}d < ${pol.free_cancel_days_before}d under ${pol.policy_code}): ${pType} ${pValDec.toString()} -> ${penaltyStr} TRY.`,
       };
     });
   }
