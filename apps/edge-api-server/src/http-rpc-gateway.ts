@@ -172,6 +172,7 @@ import {
   RealtimeOutboxRepository,
   ActorHeaderJtiRepository,
   ExternalIntegrationHubRepository,
+  PostgresSubjectEncryptionKeyRepository,
   resolveHotelOperatorVknIdTx,
   buildTenantScopedSseTopic,
   checkDatabaseSchemaParityAsync,
@@ -188,7 +189,6 @@ import {
   type CanonicalRepositoryBundle,
 } from './persistence/canonical-repository-registry.js';
 import {
-  HttpKbsSoapTransmitter,
   HttpUetdsAndIysClient,
   KamuSmTsaClient,
   KbsIncompleteIdentityError,
@@ -8392,60 +8392,473 @@ export class EdgeHttpRpcGateway {
         }
 
         case 'devremulk-notary-pack': {
-          const fin = rawInput.financials as Record<string, unknown> | undefined;
-          const contractTotalAmount = parseMoneyInput(
-            fin?.contractTotalAmount ?? fin?.totalContractAmount,
-          );
-          const financials = {
-            ...fin,
-            contractTotalAmount,
-            annualMaintenanceFee: parseMoneyInput(fin?.annualMaintenanceFee),
-            ...(fin?.depositAmount ? { depositAmount: parseMoneyInput(fin.depositAmount) } : {}),
-            installmentCount: typeof fin?.installmentCount === 'number' ? fin.installmentCount : undefined,
-            currency: typeof fin?.currency === 'string' ? fin.currency : contractTotalAmount.currency,
-          };
+          const requestedContractId =
+            typeof rawInput.contractId === 'string' && rawInput.contractId.trim().length > 0
+              ? rawInput.contractId.trim()
+              : requestedEntityId?.trim() || '';
+          if (
+            !requestedContractId ||
+            !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedContractId)
+          ) {
+            return {
+              status: 404,
+              headers: { 'content-type': 'application/json; charset=utf-8' },
+              body: {
+                ok: false,
+                error: 'CONTRACT_NOT_FOUND',
+                message: 'A valid tenant-owned timeshare contractId UUID is required for devremulk-notary-pack.',
+              },
+            };
+          }
+
+          const tenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(effectiveTenantId)
+            ? effectiveTenantId.toLowerCase()
+            : toDeterministicUuid('tenant', effectiveTenantId);
+
+          const dbRow = await this.poolDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const cRes = await client.query<{
+              ts_contract_id: string;
+              contract_no: string;
+              seller_vkn_id: string | null;
+              unit_id: string;
+              annual_period_no: number;
+              period_nights: number;
+              period_co_owner_num: number;
+              period_co_owner_den: number;
+              tapu_unit_share_num: number;
+              tapu_unit_share_den: number;
+              buyer_profile_id: string;
+              construction_permit_ok: boolean;
+              notary_yevmiye_no: string | null;
+              tapu_tescil_no: string | null;
+              contract_currency: string;
+              total_contract_price: string;
+              signed_at: string;
+              withdrawal_form_delivered_at: string | null;
+              first_name: string;
+              last_name: string;
+              tckn_or_passport: string | null;
+              tckn_encrypted: string | null;
+              passport_encrypted: string | null;
+              citizenship_country: string | null;
+              mobile_phone_e164: string | null;
+              email_address: string | null;
+              seller_vkn_tax_number: string | null;
+              seller_legal_title: string | null;
+              seller_tax_office: string | null;
+              seller_mersis_no: string | null;
+              unit_number: string | null;
+              campus_name: string | null;
+            }>(
+              `SELECT c.ts_contract_id::text,
+                      c.contract_no,
+                      c.seller_vkn_id::text,
+                      c.unit_id::text,
+                      c.annual_period_no::int,
+                      c.period_nights::int,
+                      c.period_co_owner_num::int,
+                      c.period_co_owner_den::int,
+                      c.tapu_unit_share_num::int,
+                      c.tapu_unit_share_den::int,
+                      c.buyer_profile_id::text,
+                      c.construction_permit_ok,
+                      c.notary_yevmiye_no,
+                      c.tapu_tescil_no,
+                      c.contract_currency,
+                      c.total_contract_price::text,
+                      c.signed_at::text,
+                      c.withdrawal_form_delivered_at::text,
+                      gp.first_name,
+                      gp.last_name,
+                      gp.tckn_or_passport,
+                      gp.tckn_encrypted,
+                      gp.passport_encrypted,
+                      gp.citizenship_country,
+                      gp.mobile_phone_e164,
+                      gp.email_address,
+                      vkn.vkn_tax_number AS seller_vkn_tax_number,
+                      vkn.legal_title AS seller_legal_title,
+                      vkn.tax_office_name AS seller_tax_office,
+                      vkn.mersis_no AS seller_mersis_no,
+                      u.unit_number,
+                      rc.campus_name
+                 FROM public.timeshare_deed_contract c
+                 JOIN public.golden_profile gp
+                   ON gp.profile_id = c.buyer_profile_id AND gp.tenant_id = c.tenant_id
+                 LEFT JOIN public.legal_entity_vkn vkn
+                   ON vkn.vkn_id = c.seller_vkn_id AND vkn.tenant_id = c.tenant_id
+                 LEFT JOIN public.physical_unit u
+                   ON u.unit_id = c.unit_id AND u.tenant_id = c.tenant_id
+                 LEFT JOIN public.resort_tenant_campus rc
+                   ON rc.tenant_id = c.tenant_id
+                WHERE c.tenant_id = $1::uuid
+                  AND c.ts_contract_id = $2::uuid
+                LIMIT 1`,
+              [tenantUuid, requestedContractId],
+            );
+            const contract = cRes.rows[0];
+            if (!contract) return null;
+
+            const senetCountRes = await client.query<{ cnt: number }>(
+              `SELECT COUNT(*)::int AS cnt
+                 FROM public.promissory_senet_note
+                WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid`,
+              [tenantUuid, requestedContractId],
+            );
+            const paidSumRes = await client.query<{ paid_sum: string }>(
+              `SELECT COALESCE(SUM(paid_amount_try), 0.00)::text AS paid_sum
+                 FROM public.hoa_aidat_payment_journal
+                WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid`,
+              [tenantUuid, requestedContractId],
+            );
+            return {
+              contract,
+              installmentCount: Number(senetCountRes.rows[0]?.cnt ?? 0),
+              paidSumTry: String(paidSumRes.rows[0]?.paid_sum ?? '0.00'),
+            };
+          });
+
+          if (!dbRow) {
+            return {
+              status: 404,
+              headers: { 'content-type': 'application/json; charset=utf-8' },
+              body: {
+                ok: false,
+                error: 'CONTRACT_NOT_FOUND',
+                message: `Timeshare contract ${requestedContractId} was not found for tenant.`,
+              },
+            };
+          }
+
+          const { contract, installmentCount, paidSumTry } = dbRow;
+          let buyerIdentity = contract.tckn_or_passport ?? '';
+          const encryptedId = contract.tckn_encrypted ?? contract.passport_encrypted;
+          if (encryptedId) {
+            const keyRepo = new PostgresSubjectEncryptionKeyRepository({ driver: this.poolDriver });
+            buyerIdentity = await keyRepo.decryptFieldForSubjectAsync({
+              profileId: contract.buyer_profile_id,
+              tenantId: tenantUuid,
+              encryptedValue: encryptedId,
+            });
+          }
+
+          const currency = (contract.contract_currency || 'TRY') as 'TRY' | 'EUR' | 'USD' | 'GBP';
+          const contractTotalAmount = Money.from(contract.total_contract_price, currency);
+          const paidDepositMoney = Money.from(paidSumTry, currency);
 
           const docInput: DevremulkNotaryAndCoolingOffPdfPackInput = {
-            ...rawInput as any,
-            financials,
+            contractId: contract.ts_contract_id,
+            contractNumber: contract.contract_no,
+            buyer: {
+              name: `${contract.first_name} ${contract.last_name}`.trim(),
+              tcKimlikOrPassport: buyerIdentity,
+              isTurkishResident: (contract.citizenship_country ?? '').toUpperCase() === 'TR',
+              phone: contract.mobile_phone_e164 ?? '',
+              email: contract.email_address ?? '',
+              address: '',
+            },
+            seller: {
+              vkn: contract.seller_vkn_tax_number ?? '',
+              title: contract.seller_legal_title ?? contract.campus_name ?? '',
+              address: contract.seller_tax_office ?? '',
+              mersisNo: contract.seller_mersis_no ?? '',
+              contactPhone: '',
+            },
+            propertyDetails: {
+              facilityName: contract.campus_name ?? contract.seller_legal_title ?? '',
+              il: '',
+              ilce: '',
+              mahalle: '',
+              ada: '',
+              parsel: contract.tapu_tescil_no ?? '',
+              blok: contract.unit_number ?? '',
+              bagimsizBolumNo: contract.unit_number ?? '',
+              arsaPayiNumerator: BigInt(contract.tapu_unit_share_num),
+              arsaPayiDenominator: BigInt(contract.tapu_unit_share_den),
+              constructionPermitStatus: contract.construction_permit_ok ? 'ISSUED' : 'PENDING',
+              constructionPermitNumber: contract.notary_yevmiye_no ?? undefined,
+            },
+            timesharePeriod: {
+              periodName: `DÖNEM ${contract.annual_period_no}`,
+              periodDays: Math.max(15, Number(contract.period_nights ?? 15)),
+              coOwnerShareFraction: `${contract.period_co_owner_num}/${contract.period_co_owner_den}`,
+            },
+            financials: {
+              contractTotalAmount,
+              ...(paidDepositMoney.amount.greaterThan(0) ? { depositAmount: paidDepositMoney } : {}),
+              installmentCount,
+              currency,
+            },
+            signDate: contract.signed_at,
+            allThreeDocumentsDeliveredDate: contract.withdrawal_form_delivered_at ?? undefined,
           };
           document = generateDevremulkNotaryAndCoolingOffPdfPack(docInput);
           break;
         }
 
         case 'senet-gider-pusulasi-pack': {
-          const contractTotalAmount = parseMoneyInput(rawInput.contractTotalAmount);
-          const notes = Array.isArray(rawInput.notes)
-            ? rawInput.notes.map((n: any) => ({
-                ...n,
-                noteAmount: parseMoneyInput(n.noteAmount, contractTotalAmount.currency),
-              }))
-            : [];
-
-          let accelerationContext = rawInput.accelerationContext as Record<string, unknown> | undefined;
-          if (accelerationContext?.defaultedAmount) {
-            accelerationContext = {
-              ...accelerationContext,
-              defaultedAmount: parseMoneyInput(accelerationContext.defaultedAmount, contractTotalAmount.currency),
+          const requestedContractId =
+            typeof rawInput.contractId === 'string' && rawInput.contractId.trim().length > 0
+              ? rawInput.contractId.trim()
+              : requestedEntityId?.trim() || '';
+          if (
+            !requestedContractId ||
+            !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedContractId)
+          ) {
+            return {
+              status: 404,
+              headers: { 'content-type': 'application/json; charset=utf-8' },
+              body: {
+                ok: false,
+                error: 'CONTRACT_NOT_FOUND',
+                message: 'A valid tenant-owned timeshare contractId UUID is required for senet-gider-pusulasi-pack.',
+              },
             };
           }
 
-          let caymaReversal = rawInput.caymaReversal as Record<string, unknown> | undefined;
-          if (caymaReversal?.paidDownPaymentAmount) {
-            caymaReversal = {
-              ...caymaReversal,
-              paidDownPaymentAmount: parseMoneyInput(caymaReversal.paidDownPaymentAmount, contractTotalAmount.currency),
+          const tenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(effectiveTenantId)
+            ? effectiveTenantId.toLowerCase()
+            : toDeterministicUuid('tenant', effectiveTenantId);
+
+          const dbData = await this.poolDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const cRes = await client.query<{
+              ts_contract_id: string;
+              contract_no: string;
+              seller_vkn_id: string | null;
+              buyer_profile_id: string;
+              contract_currency: string;
+              total_contract_price: string;
+              contract_status: string;
+              signed_at: string;
+              first_name: string;
+              last_name: string;
+              tckn_or_passport: string | null;
+              tckn_encrypted: string | null;
+              passport_encrypted: string | null;
+              mobile_phone_e164: string | null;
+              seller_vkn_tax_number: string | null;
+              seller_legal_title: string | null;
+              seller_tax_office: string | null;
+            }>(
+              `SELECT c.ts_contract_id::text,
+                      c.contract_no,
+                      c.seller_vkn_id::text,
+                      c.buyer_profile_id::text,
+                      c.contract_currency,
+                      c.total_contract_price::text,
+                      c.contract_status,
+                      c.signed_at::text,
+                      gp.first_name,
+                      gp.last_name,
+                      gp.tckn_or_passport,
+                      gp.tckn_encrypted,
+                      gp.passport_encrypted,
+                      gp.mobile_phone_e164,
+                      vkn.vkn_tax_number AS seller_vkn_tax_number,
+                      vkn.legal_title AS seller_legal_title,
+                      vkn.tax_office_name AS seller_tax_office
+                 FROM public.timeshare_deed_contract c
+                 JOIN public.golden_profile gp
+                   ON gp.profile_id = c.buyer_profile_id AND gp.tenant_id = c.tenant_id
+                 LEFT JOIN public.legal_entity_vkn vkn
+                   ON vkn.vkn_id = c.seller_vkn_id AND vkn.tenant_id = c.tenant_id
+                WHERE c.tenant_id = $1::uuid
+                  AND c.ts_contract_id = $2::uuid
+                LIMIT 1`,
+              [tenantUuid, requestedContractId],
+            );
+            const contract = cRes.rows[0];
+            if (!contract) return null;
+
+            const senetsRes = await client.query<{
+              installment_seq_no: number;
+              total_installments: number;
+              due_date: string;
+              amount_try: string;
+              note_legal_form: string;
+              custody_status: string;
+              collection_bank_branch: string | null;
+            }>(
+              `SELECT installment_seq_no::int,
+                      total_installments::int,
+                      due_date::text,
+                      amount_try::text,
+                      note_legal_form,
+                      custody_status,
+                      collection_bank_branch
+                 FROM public.promissory_senet_note
+                WHERE tenant_id = $1::uuid
+                  AND ts_contract_id = $2::uuid
+                ORDER BY installment_seq_no ASC`,
+              [tenantUuid, requestedContractId],
+            );
+
+            const paidPaymentsRes = await client.query<{ paid_sum: string }>(
+              `SELECT COALESCE(SUM(paid_amount_try), 0.00)::text AS paid_sum
+                 FROM public.hoa_aidat_payment_journal
+                WHERE tenant_id = $1::uuid
+                  AND ts_contract_id = $2::uuid`,
+              [tenantUuid, requestedContractId],
+            );
+
+            const refundRes = await client.query<{
+              refund_payable_id: string;
+              refund_amount_try: string;
+              notice_received_server_at: string;
+              notice_dispatched_at: string | null;
+            }>(
+              `SELECT refund_payable_id::text,
+                      refund_amount_try::text,
+                      notice_received_server_at::text,
+                      notice_dispatched_at::text
+                 FROM public.ts_refund_payable
+                WHERE tenant_id = $1::uuid
+                  AND ts_contract_id = $2::uuid
+                ORDER BY created_at DESC
+                LIMIT 1`,
+              [tenantUuid, requestedContractId],
+            );
+
+            return {
+              contract,
+              senets: senetsRes.rows,
+              paidPaymentsTry: String(paidPaymentsRes.rows[0]?.paid_sum ?? '0.00'),
+              refundPayable: refundRes.rows[0] ?? null,
+            };
+          });
+
+          if (!dbData) {
+            return {
+              status: 404,
+              headers: { 'content-type': 'application/json; charset=utf-8' },
+              body: {
+                ok: false,
+                error: 'CONTRACT_NOT_FOUND',
+                message: `Timeshare contract ${requestedContractId} was not found for tenant.`,
+              },
             };
           }
+
+          const { contract, senets, paidPaymentsTry, refundPayable } = dbData;
+          let buyerIdentity = contract.tckn_or_passport ?? '';
+          const encryptedId = contract.tckn_encrypted ?? contract.passport_encrypted;
+          if (encryptedId) {
+            const keyRepo = new PostgresSubjectEncryptionKeyRepository({ driver: this.poolDriver });
+            buyerIdentity = await keyRepo.decryptFieldForSubjectAsync({
+              profileId: contract.buyer_profile_id,
+              tenantId: tenantUuid,
+              encryptedValue: encryptedId,
+            });
+          }
+
+          const currency = (contract.contract_currency || 'TRY') as 'TRY' | 'EUR' | 'USD' | 'GBP';
+          const contractTotalAmount = Money.from(contract.total_contract_price, currency);
+          const dbNotes = senets.map((s) => ({
+            sequenceNumber: s.installment_seq_no,
+            totalSequence: s.total_installments,
+            dueDate: s.due_date,
+            noteAmount: Money.from(s.amount_try, currency),
+            senetType: (s.note_legal_form === 'EMRE_YAZILI' ? 'EMRE_YAZILI' : 'NAMA_YAZILI') as
+              | 'NAMA_YAZILI'
+              | 'EMRE_YAZILI',
+            isCiroEdilemez: s.note_legal_form !== 'EMRE_YAZILI',
+            paymentPlace: s.collection_bank_branch ?? undefined,
+          }));
+
+          const paidSenetTotal = senets
+            .filter((s) => s.custody_status === 'PAID_SETTLED')
+            .reduce((acc, s) => acc.add(Money.from(s.amount_try, currency)), Money.zero(currency));
+          const dbRefundAmount = refundPayable
+            ? Money.from(refundPayable.refund_amount_try, currency)
+            : Money.from(paidPaymentsTry, currency).add(paidSenetTotal);
+
+          const shouldGenerateCaymaGiderPusulasi =
+            contract.contract_status === 'CAYMA_RESCINDED' || refundPayable !== null;
 
           const docInput: NamaYaziliSenetAndCaymaGiderPusulasiInput = {
-            ...rawInput as any,
+            contractId: contract.ts_contract_id,
+            contractNumber: contract.contract_no,
+            debtor: {
+              name: `${contract.first_name} ${contract.last_name}`.trim(),
+              tcKimlikOrPassport: buyerIdentity,
+              address: '',
+              phone: contract.mobile_phone_e164 ?? '',
+            },
+            creditor: {
+              vkn: contract.seller_vkn_tax_number ?? '',
+              title: contract.seller_legal_title ?? '',
+              address: contract.seller_tax_office ?? '',
+              iban: '',
+            },
             contractTotalAmount,
-            notes,
-            ...(accelerationContext ? { accelerationContext: accelerationContext as any } : {}),
-            ...(caymaReversal ? { caymaReversal: caymaReversal as any } : {}),
+            notes: dbNotes,
+            ...(shouldGenerateCaymaGiderPusulasi && dbRefundAmount.amount.greaterThan(0)
+              ? {
+                  caymaReversal: {
+                    rescissionPostmarkDate:
+                      refundPayable?.notice_dispatched_at ??
+                      refundPayable?.notice_received_server_at ??
+                      new Date().toISOString(),
+                    rescissionArrivalDate:
+                      refundPayable?.notice_received_server_at ?? new Date().toISOString(),
+                    paidDownPaymentAmount: dbRefundAmount,
+                    refundIban:
+                      typeof (rawInput.caymaReversal as Record<string, unknown> | undefined)?.refundIban === 'string'
+                        ? String((rawInput.caymaReversal as Record<string, unknown>).refundIban).trim()
+                        : '',
+                  },
+                }
+              : {}),
           };
-          document = generateNamaYaziliSenetAndCaymaGiderPusulasiPack(docInput);
+          const generatedPack = generateNamaYaziliSenetAndCaymaGiderPusulasiPack(docInput);
+
+          let logoOutboxId: string | null = null;
+          if (generatedPack.giderPusulasi) {
+            const gp = generatedPack.giderPusulasi;
+            logoOutboxId = await this.poolDriver.withTenantTransaction(tenantUuid, async (client) => {
+              const resolvedSellerVknId =
+                contract.seller_vkn_id ??
+                (await resolveHotelOperatorVknIdTx(client, tenantUuid));
+              const idempotencyKey = `LOGO_GIDER_PUSULASI:${tenantUuid}:${contract.ts_contract_id}`;
+              const outboxRes = await client.query<{ outbox_id: string }>(
+                `INSERT INTO public.integration_transactional_outbox (
+                   tenant_id, seller_vkn_id, target_system, idempotency_key,
+                   payload_jsonb, delivery_status
+                 ) VALUES (
+                   $1::uuid, $2::uuid, 'LOGO_GIDER_PUSULASI', $3,
+                   $4::jsonb, 'PENDING'
+                 )
+                 ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET
+                   payload_jsonb = EXCLUDED.payload_jsonb
+                 RETURNING outbox_id::text`,
+                [
+                  tenantUuid,
+                  resolvedSellerVknId,
+                  idempotencyKey,
+                  JSON.stringify({
+                    eventType: 'TIMESHARE_CAYMA_GIDER_PUSULASI',
+                    statutoryBasis: '213_VUK_ART_234_6502_TKHK_ART_50',
+                    tsContractId: contract.ts_contract_id,
+                    contractNumber: contract.contract_no,
+                    gider_pusulasi_number: null,
+                    docTrackNr: gp.logoDocTrackNr,
+                    issueDateIso: gp.issueDateIso,
+                    grossRefundAmountTry: gp.grossRefundAmountMoney.amount.toFixed(2),
+                    withholdingTaxTry: gp.withholdingTaxMoney.amount.toFixed(2),
+                    netRefundPayableTry: gp.netRefundPayableMoney.amount.toFixed(2),
+                    refundDeadlineIso: gp.refundDeadlineIso,
+                    voucher: gp.logoRestReversalVoucher,
+                  }),
+                ],
+              );
+              return outboxRes.rows[0]?.outbox_id ?? null;
+            });
+          }
+
+          document = {
+            ...generatedPack,
+            logoGiderPusulasiOutboxId: logoOutboxId,
+          };
           break;
         }
 
@@ -8469,57 +8882,95 @@ export class EdgeHttpRpcGateway {
         }
 
         case 'six-pack-downtime-bundle': {
+          const tenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(effectiveTenantId)
+            ? effectiveTenantId.toLowerCase()
+            : toDeterministicUuid('tenant', effectiveTenantId);
+
+          const dbFacility = await this.poolDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const cRes = await client.query<{ campus_code: string; campus_name: string }>(
+              `SELECT campus_code, campus_name
+                 FROM public.resort_tenant_campus
+                WHERE tenant_id = $1::uuid
+                LIMIT 1`,
+              [tenantUuid],
+            );
+            return cRes.rows[0] ?? null;
+          });
+
           const inHouseGuests = Array.isArray(rawInput.inHouseGuests)
-            ? rawInput.inHouseGuests.map((g: any) => ({
-                ...g,
-                roomNumber: String(g.roomNumber ?? '101'),
-                block: String(g.block ?? 'A1'),
-                primaryGuestName: String(g.primaryGuestName ?? 'Guest'),
-                tcknOrPassportMasked: String(g.tcknOrPassportMasked ?? '123***01'),
-                sharerNames: Array.isArray(g.sharerNames) ? g.sharerNames : [],
-                adultsCount: typeof g.adultsCount === 'number' ? g.adultsCount : 1,
-                childrenCount: typeof g.childrenCount === 'number' ? g.childrenCount : 0,
-                arrivalDateIso: String(g.arrivalDateIso ?? '2026-11-10T14:00:00Z'),
-                departureDateIso: String(g.departureDateIso ?? '2026-11-15T12:00:00Z'),
-                boardType: String(g.boardType ?? 'HALF_BOARD'),
-                folioBalancesByWindow: g.folioBalancesByWindow ?? {},
-                wristbandBalance: parseMoneyInput(g.wristbandBalance),
-              }))
+            ? rawInput.inHouseGuests
+                .filter((g: any) => g && typeof g === 'object' && typeof g.roomNumber === 'string' && g.roomNumber.trim().length > 0)
+                .map((g: any) => ({
+                  ...g,
+                  roomNumber: String(g.roomNumber).trim(),
+                  block: typeof g.block === 'string' ? g.block.trim() : '',
+                  primaryGuestName: typeof g.primaryGuestName === 'string' ? g.primaryGuestName.trim() : '',
+                  tcknOrPassportMasked: typeof g.tcknOrPassportMasked === 'string' ? g.tcknOrPassportMasked.trim() : '',
+                  sharerNames: Array.isArray(g.sharerNames) ? g.sharerNames : [],
+                  adultsCount: typeof g.adultsCount === 'number' ? g.adultsCount : 0,
+                  childrenCount: typeof g.childrenCount === 'number' ? g.childrenCount : 0,
+                  arrivalDateIso: typeof g.arrivalDateIso === 'string' ? g.arrivalDateIso.trim() : '',
+                  departureDateIso: typeof g.departureDateIso === 'string' ? g.departureDateIso.trim() : '',
+                  boardType: typeof g.boardType === 'string' ? g.boardType.trim() : '',
+                  folioBalancesByWindow: g.folioBalancesByWindow ?? {},
+                  wristbandBalance: parseMoneyInput(g.wristbandBalance),
+                }))
             : [];
 
           const todayArrivals = Array.isArray(rawInput.todayArrivals)
-            ? rawInput.todayArrivals.map((a: any) => ({
-                ...a,
-                reservationId: String(a.reservationId ?? 'RES-1'),
-                guestName: String(a.guestName ?? 'Guest'),
-                etaTime: String(a.etaTime ?? a.etaIso ?? '15:00'),
-                partySize: typeof a.partySize === 'number' ? a.partySize : 1,
-                paymentStatus: String(a.paymentStatus ?? 'PAID'),
-              }))
+            ? rawInput.todayArrivals
+                .filter((a: any) => a && typeof a === 'object' && typeof a.reservationId === 'string' && a.reservationId.trim().length > 0)
+                .map((a: any) => ({
+                  ...a,
+                  reservationId: String(a.reservationId).trim(),
+                  guestName: typeof a.guestName === 'string' ? a.guestName.trim() : '',
+                  etaTime: typeof a.etaTime === 'string' ? a.etaTime.trim() : typeof a.etaIso === 'string' ? a.etaIso.trim() : '',
+                  partySize: typeof a.partySize === 'number' ? a.partySize : 0,
+                  paymentStatus: typeof a.paymentStatus === 'string' ? a.paymentStatus.trim() : '',
+                }))
             : [];
 
           const todayDepartures = Array.isArray(rawInput.todayDepartures)
-            ? rawInput.todayDepartures.map((d: any) => ({
-                ...d,
-                roomNumber: String(d.roomNumber ?? '101'),
-                guestName: String(d.guestName ?? 'Guest'),
-                departureTime: String(d.departureTime ?? d.etdIso ?? '11:00'),
-                openBalanceMoney: parseMoneyInput(d.openBalanceMoney ?? d.openFolioBalance),
-                wristbandDepositMoney: parseMoneyInput(d.wristbandDepositMoney),
-                settlementStatus: (d.settlementStatus ?? 'SETTLED') as any,
-              }))
+            ? rawInput.todayDepartures
+                .filter((d: any) => d && typeof d === 'object' && typeof d.roomNumber === 'string' && d.roomNumber.trim().length > 0)
+                .map((d: any) => ({
+                  ...d,
+                  roomNumber: String(d.roomNumber).trim(),
+                  guestName: typeof d.guestName === 'string' ? d.guestName.trim() : '',
+                  departureTime:
+                    typeof d.departureTime === 'string'
+                      ? d.departureTime.trim()
+                      : typeof d.etdIso === 'string'
+                        ? d.etdIso.trim()
+                        : '',
+                  openBalanceMoney: parseMoneyInput(d.openBalanceMoney ?? d.openFolioBalance),
+                  wristbandDepositMoney: parseMoneyInput(d.wristbandDepositMoney),
+                  settlementStatus: (typeof d.settlementStatus === 'string' ? d.settlementStatus.trim() : '') as any,
+                }))
             : [];
 
           const roomConditions = Array.isArray(rawInput.roomConditions) ? rawInput.roomConditions : [];
           const severeAllergies = Array.isArray(rawInput.severeAllergies)
-            ? rawInput.severeAllergies.map((s: any) => ({
-                roomNumber: String(s.roomNumber ?? '101'),
-                guestOrChildName: String(s.guestOrChildName ?? s.guestName ?? 'Guest'),
-                isChild: Boolean(s.isChild ?? false),
-                allergyDiagnosis: String(s.allergyDiagnosis ?? s.allergenName ?? 'Allergy'),
-                hasEpipen: Boolean(s.hasEpipen ?? (s.epipenLocation !== undefined)),
-                currentLocation: (s.currentLocation ?? 'ROOM') as any,
-              }))
+            ? rawInput.severeAllergies
+                .filter((s: any) => s && typeof s === 'object' && typeof s.roomNumber === 'string' && s.roomNumber.trim().length > 0)
+                .map((s: any) => ({
+                  roomNumber: String(s.roomNumber).trim(),
+                  guestOrChildName:
+                    typeof s.guestOrChildName === 'string'
+                      ? s.guestOrChildName.trim()
+                      : typeof s.guestName === 'string'
+                        ? s.guestName.trim()
+                        : '',
+                  isChild: Boolean(s.isChild ?? false),
+                  allergyDiagnosis:
+                    typeof s.allergyDiagnosis === 'string'
+                      ? s.allergyDiagnosis.trim()
+                      : typeof s.allergenName === 'string'
+                        ? s.allergenName.trim()
+                        : '',
+                  hasEpipen: Boolean(s.hasEpipen ?? (s.epipenLocation !== undefined)),
+                  currentLocation: (typeof s.currentLocation === 'string' ? s.currentLocation.trim() : 'ROOM') as any,
+                }))
             : [];
 
           const rawMuster = (rawInput.evacuationMuster as Record<string, unknown>) ?? {};
@@ -8538,10 +8989,19 @@ export class EdgeHttpRpcGateway {
               : [],
           };
 
+          const resolvedFacilityId =
+            (typeof rawInput.facilityId === 'string' && rawInput.facilityId.trim()) ||
+            dbFacility?.campus_code ||
+            tenantUuid;
+          const resolvedFacilityName =
+            (typeof rawInput.facilityName === 'string' && rawInput.facilityName.trim()) ||
+            dbFacility?.campus_name ||
+            '';
+
           const docInput: SixPackOfflineDowntimeReportInput = {
             ...rawInput as any,
-            facilityId: String(rawInput.facilityId ?? 'FAC-01'),
-            facilityName: String(rawInput.facilityName ?? 'Hotel'),
+            facilityId: resolvedFacilityId,
+            facilityName: resolvedFacilityName,
             generatedByActorId: actor.id,
             inHouseGuests,
             todayArrivals,

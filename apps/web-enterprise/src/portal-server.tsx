@@ -183,7 +183,7 @@ import {
   type EncryptedDowntimePack,
 } from '@panoptesh/edge-api-server';
 import {
-  HttpKbsSoapTransmitter,
+  // HttpKbsSoapTransmitter retired in Wave-16 Sprint 03 (O-P2-8)
 } from '@panoptesh/connector-tr-statutory';
 import {
   HttpLogoRestApiClient,
@@ -415,7 +415,7 @@ function parsePortalPosMoney(raw: unknown, fallback = '0.00'): Money {
 export function resolveDedicatedScreenVNode(
   screenId?: string,
   actor: ActorContext = PORTAL_GUEST_READ_ONLY_ACTOR,
-  tenantId: string = 'default-tenant',
+  tenantId: string = '',
 ): VNode {
   const normId = (screenId ?? '').trim().toUpperCase();
   const liveSnapshot = queryLiveScreenStateSnapshot(normId || 'PMS-01', actor, tenantId);
@@ -676,7 +676,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
   pendingOutboxTxCount = 0,
   drawerId,
   entityId,
-  tenantId = 'default-tenant',
+  tenantId = '',
   lang = 'en',
 }) => {
   const activeScreenId = (currentScreenId || 'PMS-01').trim().toUpperCase();
@@ -4324,11 +4324,14 @@ export function createPanopteshPortalServer(
         const postingId = String(postingObj['postingId'] ?? payload['postingId'] ?? `MB-${incoming.eventId}`);
         const roomNumber = String(postingObj['roomNumber'] ?? payload['roomNumber'] ?? '');
         const itemCode = String(
-          postingObj['itemCode'] ?? payload['itemCode'] ?? postingObj['itemName'] ?? payload['itemName'] ?? 'MB-WATER',
-        );
+          postingObj['itemCode'] ?? payload['itemCode'] ?? postingObj['itemName'] ?? payload['itemName'] ?? '',
+        ).trim();
+        if (!itemCode) {
+          break;
+        }
         const itemLabel = String(
           postingObj['itemName'] ?? payload['itemName'] ?? itemCode,
-        );
+        ).trim();
         const amountMoney = parseMoneyAmountSafe(
           postingObj['amountTryFormatted'] ??
             payload['amountTryFormatted'] ??
@@ -4349,10 +4352,7 @@ export function createPanopteshPortalServer(
           });
           await refreshLivePgSnapshot(eventTenantId, true, 'core-pms');
         }
-        const targetFolioId =
-          String(payload['folioId'] ?? '') ||
-          Array.from(synchronizer.state.liveFolios.keys())[0] ||
-          '';
+        const targetFolioId = String(payload['folioId'] ?? '').trim();
 
         const lineRecord: Record<string, unknown> = {
           lineId: postingId,
@@ -8891,7 +8891,7 @@ export function createPanopteshPortalServer(
         pathname.startsWith('/api/v1/outbox/') ||
         pathname.startsWith('/outbox/')
       ) {
-        void HttpKbsSoapTransmitter;
+        // HttpKbsSoapTransmitter retired in Wave-16 Sprint 03 (O-P2-8)
         // Wire connectors (KBS / Logo / OTA) are invoked inside EdgeHttpRpcGateway.handleOutboxRoute.
         void HttpLogoRestApiClient;
         void pushGlMahsupVoucher;

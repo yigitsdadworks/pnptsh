@@ -1242,7 +1242,7 @@ export function renderGuestSuperAppDocumentHtml(options: {
   tenantId?: string | undefined;
   store?: LiveGuestOwnerSuperAppStore | undefined;
 }): string {
-  const tenantId = options.tenantId ?? 'default-tenant';
+  const tenantId = options.tenantId?.trim() ?? '';
   const sessionRole = options.sessionRole ?? 'staff';
   const allowOwnerUi = sessionRole !== 'guest';
   const store = options.store ?? getLiveGuestOwnerSuperAppStore(tenantId);
@@ -1302,7 +1302,7 @@ export function renderGuestSuperAppDocumentHtml(options: {
     activeSubView = 'RCI_EXCHANGE';
   }
 
-  const firstRoomLabel = store.mobileCheckIns[0]?.unitNumber ?? 'Suite 101';
+  const firstRoomLabel = store.mobileCheckIns[0]?.unitNumber ?? '—';
   const guestDisplayName = options.authenticatedDisplayName || 'Valued Guest';
   const isVercelUnified = process.env['VERCEL'] === '1';
   const guestHomeHref = isVercelUnified ? '/guest' : '/';
@@ -2347,7 +2347,7 @@ function validateAllowedBridgeUrl(
 export function createGuestOwnerSuperAppServer(
   options?: GuestOwnerSuperAppServerOptions,
 ): GuestOwnerSuperAppServer {
-  const defaultTenantId = options?.tenantId ?? 'default-tenant';
+  const defaultTenantId = options?.tenantId?.trim() ?? '';
   const initialPortalBridgeUrl: string | undefined = options?.portalBridgeUrl;
   let currentPortalBridgeUrl: string | undefined = options?.portalBridgeUrl;
   const bridgeEventsEmitted: CrossAppMutationPayload[] = [];
@@ -4938,28 +4938,23 @@ export function createGuestOwnerSuperAppServer(
             : typeof body.idDocumentBase64 === 'string' && body.idDocumentBase64.trim()
               ? `data:id-upload;sha256:${createHash('sha256').update(body.idDocumentBase64.trim()).digest('hex')}`
               : null;
+        // Wave-16 Sprint 03 (O-P2-11): Separate mandatory Law 1774 KBS identity processing
+        // (KVKK Art. 5/2-ç statutory legal obligation — informational notice, NEVER gated on
+        // explicit/marketing consent) from optional marketing/commercial explicit consent.
+        const kbsStatutoryLegalBasis = 'KVKK_ART_5_2_C_LAW_1774_KBS' as const;
+        const marketingConsent =
+          body.marketingConsent === true || body.iysMarketingConsent === true;
         const kvkkConsentAccepted =
-          body.kvkkConsent === true || body.kvkkConsentAccepted === true;
+          marketingConsent || body.kvkkConsent === true || body.kvkkConsentAccepted === true;
         const kvkkConsentVersion =
           typeof body.kvkkConsentVersion === 'string' && body.kvkkConsentVersion.trim().length > 0
             ? body.kvkkConsentVersion.trim().slice(0, 64)
-            : 'KVKK-2026-v1';
+            : null;
         const rawSignature = String(body.digitalSignatureData ?? body.regCardSignatureUri ?? '').trim();
         const digitalSignatureHash = rawSignature
           ? createHash('sha256').update(rawSignature).digest('hex')
           : null;
-
-        if (!kvkkConsentAccepted) {
-          res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(
-            JSON.stringify({
-              ok: false,
-              error: 'KVKK_CONSENT_REQUIRED',
-              message: 'Explicit KVKK Law 6698 consent (kvkkConsent: true) is required for mobile pre-check-in.',
-            }),
-          );
-          return;
-        }
+        void kbsStatutoryLegalBasis;
         if (!citizenshipCountry) {
           res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
@@ -5163,17 +5158,8 @@ export function createGuestOwnerSuperAppServer(
           );
           return;
         }
-        if (!kvkkConsentAccepted) {
-          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(
-            JSON.stringify({
-              ok: false,
-              error: 'KVKK_CONSENT_REQUIRED',
-              message: 'Explicit KVKK Law 6698 consent is required for mobile pre-check-in.',
-            }),
-          );
-          return;
-        }
+        // KVKK Art. 5/2-ç: Law 1774 KBS identity reporting is a mandatory statutory obligation
+        // (informational notice only — never blocked by optional marketingConsent).
 
         // Wave-2 Sprint 03 (W2-3.2): Enforce businessDate >= arrivalDate gate!
         // Never flip reservation_status = 'CHECKED_IN' or issue active door keys before arrival_date.

@@ -14,6 +14,7 @@
  */
 
 import crypto from 'node:crypto';
+import { unlink } from 'node:fs/promises';
 import {
   ACTIVE_PRE_ARRIVAL_STATUSES,
   INVENTORY_HOLDING_STATUSES,
@@ -531,8 +532,9 @@ export class PostgresSubjectEncryptionKeyRepository {
     retention: SubjectFiscalRetentionStatus;
     redactedOutboxCount?: number;
     deletedAttachmentCount?: number;
+    deletedAttachmentUris?: string[];
   }> {
-    return this.driver.withTenantTransaction(input.tenantId, async (client) => {
+    const txResult = await this.driver.withTenantTransaction(input.tenantId, async (client) => {
       const retention = await checkSubjectFiscalRetentionTx(
         client,
         input.tenantId,
@@ -622,8 +624,22 @@ export class PostgresSubjectEncryptionKeyRepository {
 
       await client.query(
         `UPDATE public.spa_health_intake_form
-            SET clinical_notes_encrypted = NULL
+            SET clinical_notes_encrypted = NULL,
+                guest_name = '[KVKK_SHREDDED]'
           WHERE guest_profile_id = $1::uuid AND tenant_id = $2::uuid`,
+        [input.profileId, input.tenantId],
+      );
+
+      // Wave-16 Sprint 03 (N-P1-4): Scrub owner_credential PII and deactivate credential on FULL_SHRED
+      await client.query(
+        `UPDATE panoptesh_iam.owner_credential
+            SET full_name = '[KVKK_SHREDDED]',
+                email = NULL,
+                phone_e164 = NULL,
+                identity_doc_blind_index = NULL,
+                is_active = false,
+                password_updated_at = NOW()
+          WHERE profile_id = $1::uuid AND tenant_id = $2::uuid`,
         [input.profileId, input.tenantId],
       );
 
@@ -682,7 +698,7 @@ export class PostgresSubjectEncryptionKeyRepository {
         redactedOutboxCount += 1;
       }
 
-      const delAttachRes = await client.query(
+      const delAttachRes = await client.query<{ storage_uri: string | null }>(
         `DELETE FROM public.guest_document_attachment
           WHERE tenant_id = $1::uuid
             AND (
@@ -692,19 +708,91 @@ export class PostgresSubjectEncryptionKeyRepository {
                   FROM public.reservation_master rm
                  WHERE rm.tenant_id = $1::uuid AND rm.primary_profile_id = $2::uuid
               )
-            )`,
+            )
+          RETURNING storage_uri`,
         [input.tenantId, input.profileId],
       );
-      const deletedAttachmentCount = delAttachRes.rowCount ?? 0;
+      const deletedAttachmentUris = delAttachRes.rows
+        .map((r) => (typeof r.storage_uri === 'string' ? r.storage_uri.trim() : ''))
+        .filter((u) => u.length > 0);
+      const deletedAttachmentCount = delAttachRes.rowCount ?? deletedAttachmentUris.length;
 
       return {
         mode: 'FULL_SHRED' as const,
         retention,
         redactedOutboxCount,
         deletedAttachmentCount,
+        deletedAttachmentUris,
       };
     });
+
+    if (
+      txResult.mode === 'FULL_SHRED' &&
+      Array.isArray(txResult.deletedAttachmentUris) &&
+      txResult.deletedAttachmentUris.length > 0
+    ) {
+      await cleanupDeletedAttachmentStorageUrisAsync(txResult.deletedAttachmentUris);
+    }
+
+    return txResult;
   }
+}
+
+/**
+ * Post-commit physical storage cleanup for deleted `public.guest_document_attachment.storage_uri` rows
+ * (KVKK Art. 7 complete erasure). Unlinks `local://` paths and deletes Vercel Blob objects when configured.
+ */
+export async function cleanupDeletedAttachmentStorageUrisAsync(
+  uris: readonly string[],
+): Promise<{
+  readonly unlinkedLocalCount: number;
+  readonly deletedBlobCount: number;
+  readonly errors: readonly string[];
+}> {
+  let unlinkedLocalCount = 0;
+  let deletedBlobCount = 0;
+  const errors: string[] = [];
+
+  for (const rawUri of uris) {
+    const uri = rawUri.trim();
+    if (!uri) continue;
+    if (uri.startsWith('local://')) {
+      const filePath = uri.slice('local://'.length);
+      if (!filePath) continue;
+      try {
+        await unlink(filePath);
+        unlinkedLocalCount += 1;
+      } catch (err) {
+        const code = (err as { code?: string })?.code;
+        if (code !== 'ENOENT') {
+          errors.push(`unlink(${filePath}): ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    } else if (/^https:\/\/[^/]+\.blob\.vercel-storage\.com\//i.test(uri)) {
+      const blobToken = process.env['BLOB_READ_WRITE_TOKEN']?.trim();
+      if (!blobToken) continue;
+      try {
+        const resp = await fetch('https://blob.vercel-storage.com/delete', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${blobToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ urls: [uri] }),
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (resp.ok) {
+          deletedBlobCount += 1;
+        } else {
+          errors.push(`vercel-blob-delete(${uri}): HTTP ${resp.status}`);
+        }
+      } catch (err) {
+        errors.push(`vercel-blob-delete(${uri}): ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
+  return { unlinkedLocalCount, deletedBlobCount, errors };
 }
 
 const KVKK_REDACT_FIELD_NAMES = new Set<string>([

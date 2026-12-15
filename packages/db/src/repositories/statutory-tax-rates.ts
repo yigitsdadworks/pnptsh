@@ -72,7 +72,6 @@ export async function resolveStatutoryTaxRatesTx(
   const effectiveHint = (taxCategoryHint?.trim() || (isRoom ? 'ROOM' : 'FNB')).toUpperCase();
   let exactKdvPct: 0 | 1 | 10 | 20 | undefined;
   let categoryKdvPct: 0 | 1 | 10 | 20 | undefined;
-  let genericKdvPct: 0 | 1 | 10 | 20 | undefined;
   let konaklamaPct: 0 | 1 | 2 | undefined;
 
   for (const row of taxRes.rows) {
@@ -101,14 +100,16 @@ export async function resolveStatutoryTaxRatesTx(
       exactKdvPct = normalizeStatutoryKdvPct(pct);
     } else if (categoryKdvPct === undefined && isKdvLike && matchesCategoryKdvCode(code, effectiveHint)) {
       categoryKdvPct = normalizeStatutoryKdvPct(pct);
-    } else if (genericKdvPct === undefined && (code.includes('KDV') || code.includes('VAT'))) {
-      genericKdvPct = normalizeStatutoryKdvPct(pct);
     }
   }
 
-  const kdvPct = exactKdvPct ?? categoryKdvPct ?? genericKdvPct;
+  // Wave-16 Sprint 03 (O-P2-1): Fail closed when no category-specific KDV rate is configured
+  // (never silently fall back to an unrelated generic KDV* row).
+  const kdvPct = exactKdvPct ?? categoryKdvPct;
   if (kdvPct === undefined) {
-    throw new Error(`STATUTORY_TAX_RATE_SCHEDULE_MISSING: no KDV rate effective on ${businessDate}`);
+    throw new Error(
+      `TAX_CATEGORY_RATE_NOT_CONFIGURED: no KDV rate configured for category '${effectiveHint}' effective on ${businessDate}`,
+    );
   }
   if (isRoom && konaklamaPct === undefined) {
     throw new Error(

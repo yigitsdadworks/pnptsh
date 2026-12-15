@@ -66,7 +66,7 @@ export interface LogoVoucherPayload {
   readonly DATE: string;
   readonly DOC_DATE: string;
   readonly AUXIL_CODE: string;
-  readonly DOC_NUMBER: string;
+  readonly DOC_NUMBER: string | null;
   readonly DOC_TRACK_NR: string;
   readonly GUID?: string | undefined;
   readonly ARP_CODE?: string | undefined;

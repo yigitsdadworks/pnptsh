@@ -50,7 +50,6 @@ import {
   Quantity,
 } from '@panoptesh/kernel';
 import {
-  normalizePanopteshDocNumber,
   sanitizeLogoAuxilCode,
   LogoVoucherPayload,
 } from '../integrations/logo-gib-kbs-bridge.js';
@@ -1076,7 +1075,11 @@ export interface AccelerationGuardEvaluationResult {
 }
 
 export interface GiderPusulasiResult {
-  readonly giderPusulasiDocNumber: string;
+  readonly giderPusulasiDocNumber: string | null;
+  readonly giderPusulasiNumber: string | null;
+  readonly logoOutboxTargetSystem: 'LOGO_GIDER_PUSULASI';
+  readonly logoDocTrackNr: string;
+  readonly logoSyncStatus: 'PENDING_LOGO_ISSUANCE';
   readonly contractNumber: string;
   readonly issueDateIso: string;
   readonly grossRefundAmountMoney: Money;
@@ -1227,25 +1230,34 @@ export function generateNamaYaziliSenetAndCaymaGiderPusulasiPack(
     const withholdingTaxMoney = Money.zero(grossRefundAmountMoney.currency);
     const netRefundPayableMoney = grossRefundAmountMoney.subtract(withholdingTaxMoney);
 
-    const docSeq = Math.abs(postmarkDate.getTime() % 1_000_000).toString().padStart(6, '0');
-    const giderPusulasiDocNumber = `GP-${input.contractNumber}-${docSeq}`;
+    // Wave-16 Sprint 03 (O-P0-5 / D7): PMS NEVER fabricates GP-* fiscal Gider Pusulası numbers.
+    // Logo ERP is the sole fiscal issuer via public.integration_transactional_outbox
+    // (target_system = 'LOGO_GIDER_PUSULASI'); giderPusulasiDocNumber remains NULL until Logo responds.
+    const giderPusulasiDocNumber: string | null = null;
 
     const statutoryDescription =
       `6502 sayılı TKHK Madde 50 Uyarınca 14 Günlük Yasal Süre İçinde Postaya Verilen Cayma Bildirimi ` +
       `Kapsamında Devremülk Sözleşmesi (${input.contractNumber}) İptali ve Tahsil Edilen Peşinatın İadesi.`;
 
-    // Logo REST API GL Voucher Reversal
-    const panopteshExtRefUid = normalizePanopteshDocNumber(`${input.contractId}-cayma`);
+    // Collision-free SHA-256 DOC_TRACK_NR distinct from contractId UUID
+    const docTrackSha256 = createHash('sha256')
+      .update(
+        `LOGO_GIDER_PUSULASI:${input.contractId}:${input.contractNumber}:${arrivalDate.toISOString().slice(0, 10)}:${netRefundPayableMoney.amount.toFixed(2)}`,
+      )
+      .digest('hex')
+      .slice(0, 20)
+      .toUpperCase();
+    const logoDocTrackNr = `GPTRK-${docTrackSha256}`;
     const arpCode = rev.logoArpCode ?? '120.02.DEVREMULK';
 
     const logoRestReversalVoucher: LogoVoucherPayload = {
-      TYPE: 4, // GL Voucher
+      TYPE: 4, // GL Voucher / Gider Pusulası Handoff
       NUMBER: `GL-${input.contractNumber.slice(-8)}`,
       DATE: arrivalDate.toISOString().slice(0, 10),
       DOC_DATE: arrivalDate.toISOString().slice(0, 10),
       AUXIL_CODE: sanitizeLogoAuxilCode('CAYMA_REV'),
-      DOC_NUMBER: giderPusulasiDocNumber,
-      DOC_TRACK_NR: panopteshExtRefUid,
+      DOC_NUMBER: null,
+      DOC_TRACK_NR: logoDocTrackNr,
       NOTES1: `CAYMA_AFTER_UNLOCK Gider Pusulasi ${input.contractNumber}`,
       ARP_CODE: arpCode,
       TRANSACTIONS: {
@@ -1270,6 +1282,10 @@ export function generateNamaYaziliSenetAndCaymaGiderPusulasiPack(
 
     giderPusulasi = {
       giderPusulasiDocNumber,
+      giderPusulasiNumber: null,
+      logoOutboxTargetSystem: 'LOGO_GIDER_PUSULASI',
+      logoDocTrackNr,
+      logoSyncStatus: 'PENDING_LOGO_ISSUANCE',
       contractNumber: input.contractNumber,
       issueDateIso: arrivalDate.toISOString().slice(0, 10),
       grossRefundAmountMoney,

@@ -499,6 +499,41 @@ const zeroMatchGates = [
       path.join(REPO_ROOT, 'packages/db/src/repositories/reservation-lifecycle-repository.ts'),
     ],
   },
+  // Wave-16 Sprint 03 — Statutory Integrity, D6 Fallback Purge & Dead D7 Code Deletion Gates
+  {
+    id: 'W16.S3.1',
+    desc: "Zero local GP-* Gider Pusulası fabrication or dead D7 self-ETTN/GİB integrator/no-timeout KBS code in prod src (O-P0-5, O-P2-8)",
+    pattern: String.raw`GP-\$\{input\.contractNumber\}|GP-DEV-\$\{input\.contractNumber\}|export function lockImmutableEttn|export function buildFinalCheckoutInvoice|export function generateDevremulkCoolingOffGiderPusulasi|export class HttpGibSpecialIntegratorClient|export class HttpKbsSoapTransmitter`,
+    roots: ALL_PROD_SRC,
+    excludeTestHelpersDir: true,
+  },
+  {
+    id: 'W16.S3.2',
+    desc: "Zero six-pack downtime hardcoded defaults ('101', 'Guest', '123***01', '2026-11-10', 'FAC-01') in http-rpc-gateway.ts (O-P2-2)",
+    pattern: String.raw`roomNumber \?\? '101'|primaryGuestName \?\? 'Guest'|tcknOrPassportMasked \?\? '123\*\*\*01'|arrivalDateIso \?\? '2026-11-10|facilityId \?\? 'FAC-01'`,
+    roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src/http-rpc-gateway.ts')],
+  },
+  {
+    id: 'W16.S3.3',
+    desc: "Zero residual 'default-tenant', 'KVKK-2026-v1', 'Suite 101', 'MB-WATER', or 'Hotel Operator Entity' fallbacks across apps & connector-tr-statutory (O-P2-2, N-P2-2)",
+    pattern: String.raw`'default-tenant'|'KVKK-2026-v1'|'Suite 101'|'MB-WATER'|'Hotel Operator Entity'`,
+    roots: [
+      path.join(REPO_ROOT, 'apps/guest-owner-superapp/src/guest-superapp-server.tsx'),
+      path.join(REPO_ROOT, 'apps/web-enterprise/src/portal-server.tsx'),
+      path.join(REPO_ROOT, 'apps/staff-mobile-pwa/src/staff-pwa-server.tsx'),
+      path.join(REPO_ROOT, 'apps/edge-api-server/src/http-rpc-gateway.ts'),
+      path.join(REPO_ROOT, 'packages/connector-tr-statutory/src/index.ts'),
+    ],
+  },
+  {
+    id: 'W16.S3.4',
+    desc: "Zero generic KDV* fallback in statutory-tax-rates.ts and zero divergent signed_at + 14d NULL cooling_off fallback in timeshare-hoa-repository.ts (O-P2-1, O-P1-7)",
+    pattern: String.raw`genericKdvPct|COALESCE\(cooling_off_ends_at,\s*signed_at \+ INTERVAL '14 days'\)`,
+    roots: [
+      path.join(REPO_ROOT, 'packages/db/src/repositories/statutory-tax-rates.ts'),
+      path.join(REPO_ROOT, 'packages/db/src/repositories/timeshare-hoa-repository.ts'),
+    ],
+  },
 ];
 
 const minCountGates = [

@@ -392,11 +392,21 @@ export interface HydratedStaffRoomTurnover extends LiveRoomTurnover {
   readonly hkTaskId?: string | null;
 }
 
+function resolveRequiredStaffTenantUuid(rawTenantId: string): string {
+  const trimmed = rawTenantId.trim();
+  if (!trimmed) {
+    throw new Error('TENANT_ID_REQUIRED: explicit tenantId is required for Staff Mobile PWA persistence.');
+  }
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed)
+    ? trimmed.toLowerCase()
+    : toDeterministicUuid('tenant', trimmed);
+}
+
 export async function hydrateStaffRoomTurnoversFromPostgres(
   pgDriver: PostgresPoolSqlDriver,
   tenantId: string,
 ): Promise<HydratedStaffRoomTurnover[]> {
-  const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+  const tenantUuid = resolveRequiredStaffTenantUuid(tenantId);
   return pgDriver.withTenantTransaction(tenantUuid, async (client) => {
     const businessDate = await resolveBusinessDateTx(client, tenantUuid);
     const res = await client.query<{
@@ -2345,7 +2355,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
       if (pathname === '/api/staff/live-state' && method === 'GET') {
         const store = getLiveStaffMobileStore(tenantId);
         if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuid = resolveRequiredStaffTenantUuid(tenantId);
           store.completedEffortCredits = await pgDriver.withTenantTransaction(
             tenantUuid,
             async (client) => queryLiveEarnedEffortCreditsTx(client, tenantUuid),
@@ -2363,7 +2373,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
       if (pathname === '/api/staff/tickets' || pathname.startsWith('/api/staff/tickets/')) {
         const driver = pgDriver ?? getSharedPostgresPoolDriver();
         const ticketRepo = new ServiceTicketRepository(driver);
-        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const tenantUuid = resolveRequiredStaffTenantUuid(tenantId);
         if (!authenticatedActor) {
           res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ ok: false, error: 'UNAUTHORIZED' }));
@@ -3109,7 +3119,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             }
           }
           if (pgDriver) {
-            const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+            const tenantUuid = resolveRequiredStaffTenantUuid(tenantId);
             const roomCandidates = extractCanonicalUnitNumberCandidates(roomNumber);
             const pgBlockingWo = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
               const resWo = await client.query<{ wo_id: string; hold_classification: string }>(
@@ -3240,7 +3250,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         };
 
         if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuid = resolveRequiredStaffTenantUuid(tenantId);
           try {
             await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
               const tenantCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
@@ -3507,7 +3517,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         let resolvedMinibarReservationId: string | null = null;
         let resolvedFefoDepletion: FefoSkuDepletionResult | null = null;
         if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuid = resolveRequiredStaffTenantUuid(tenantId);
           try {
             await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
               const tenantCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
@@ -3589,7 +3599,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
 
         if (pgDriver) {
           try {
-            const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+            const tenantUuid = resolveRequiredStaffTenantUuid(tenantId);
             await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
               const tenantCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
                 staffUserUuid: authenticatedActor?.staffUserUuid,
@@ -3690,7 +3700,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
 
         const nextRevision = store.revision + 1;
         if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuid = resolveRequiredStaffTenantUuid(tenantId);
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const tenantCtx = await resolveTenantWriteContextTx(client, tenantUuid, {
               staffUserUuid: authenticatedActor?.staffUserUuid,
@@ -3789,7 +3799,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         let persistedWoId = workOrder.workOrderId;
 
         if (pgDriver) {
-          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const tenantUuid = resolveRequiredStaffTenantUuid(tenantId);
           try {
             const resolvedUnit = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
               await resolveTenantWriteContextTx(client, tenantUuid, {
@@ -3959,7 +3969,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         };
 
         const activePgDriver = pgDriver ?? getSharedPostgresPoolDriver();
-        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const tenantUuid = resolveRequiredStaffTenantUuid(tenantId);
         let pmPersistenceResult: {
           readonly verifiedAssetId: string;
           readonly verifiedAssetCode: string;

@@ -74,12 +74,13 @@ export interface CanonicalCaymaRescissionResult {
   readonly refundPayableId: string | null;
   readonly journalBatchId: string | null;
   readonly glOutboxId: string | null;
+  readonly giderPusulasiOutboxId?: string | null | undefined;
   readonly tsContractId: string;
   readonly contractNo: string;
   readonly signedAt: string;
   readonly noticeDate: string;
   readonly serverNowIso: string;
-  readonly coolingOffEndsAt: string;
+  readonly coolingOffEndsAt: string | null;
   readonly statutoryRefundDeadlineDate: string;
   readonly daysSinceSigning: number;
   readonly withinStatutoryWindow: boolean;
@@ -364,7 +365,7 @@ export class TimeshareHoaRepository {
         }
       }
 
-      // Load all active deeded contracts
+      // Load all active deeded contracts whose statutory cooling-off window has closed (N-P1-5)
       const contractsRes = await client.query<{
         ts_contract_id: string;
         contract_no: string;
@@ -381,6 +382,8 @@ export class TimeshareHoaRepository {
            FROM public.timeshare_deed_contract
           WHERE tenant_id = $1::uuid
             AND contract_status NOT IN ('CAYMA_RESCINDED', 'CANCELLED', 'VOIDED')
+            AND cooling_off_ends_at IS NOT NULL
+            AND cooling_off_ends_at <= NOW()
           ORDER BY ts_contract_id ASC`,
         [tenantId],
       );
@@ -1912,7 +1915,7 @@ export class TimeshareHoaRepository {
       buyer_profile_id: string;
       total_contract_price: string;
       signed_at: string;
-      cooling_off_ends_at: string;
+      cooling_off_ends_at: string | null;
       server_notice_date: string;
       statutory_refund_deadline_date: string;
       server_now_iso: string;
@@ -1926,16 +1929,33 @@ export class TimeshareHoaRepository {
               buyer_profile_id::text,
               total_contract_price::text,
               TO_CHAR(signed_at AT TIME ZONE 'Europe/Istanbul', 'YYYY-MM-DD') AS signed_at,
-              TO_CHAR(COALESCE(cooling_off_ends_at, signed_at + INTERVAL '14 days') AT TIME ZONE 'Europe/Istanbul', 'YYYY-MM-DD') AS cooling_off_ends_at,
+              CASE
+                WHEN cooling_off_ends_at IS NULL THEN NULL
+                WHEN withdrawal_form_delivered_at IS NULL THEN
+                  TO_CHAR(GREATEST(cooling_off_ends_at, signed_at + INTERVAL '1 year' + INTERVAL '14 days') AT TIME ZONE 'Europe/Istanbul', 'YYYY-MM-DD')
+                ELSE
+                  TO_CHAR(cooling_off_ends_at AT TIME ZONE 'Europe/Istanbul', 'YYYY-MM-DD')
+              END AS cooling_off_ends_at,
               TO_CHAR(NOW() AT TIME ZONE 'Europe/Istanbul', 'YYYY-MM-DD') AS server_notice_date,
               TO_CHAR((NOW() + INTERVAL '14 days') AT TIME ZONE 'Europe/Istanbul', 'YYYY-MM-DD') AS statutory_refund_deadline_date,
               NOW()::text AS server_now_iso,
               GREATEST(0, ((NOW() AT TIME ZONE 'Europe/Istanbul')::date - (signed_at AT TIME ZONE 'Europe/Istanbul')::date))::text AS days_since_signing,
               (
-                NOW() <= (
-                  (((COALESCE(cooling_off_ends_at, signed_at + INTERVAL '14 days') AT TIME ZONE 'Europe/Istanbul')::date + INTERVAL '1 day') - INTERVAL '1 millisecond')
-                  AT TIME ZONE 'Europe/Istanbul'
-                )
+                cooling_off_ends_at IS NULL
+                OR NOW() <= (
+                  (
+                    (
+                      (
+                        CASE
+                          WHEN withdrawal_form_delivered_at IS NULL THEN
+                            GREATEST(cooling_off_ends_at, signed_at + INTERVAL '1 year' + INTERVAL '14 days')
+                          ELSE
+                            cooling_off_ends_at
+                        END
+                      ) AT TIME ZONE 'Europe/Istanbul'
+                    )::date + INTERVAL '1 day'
+                  ) - INTERVAL '1 millisecond'
+                ) AT TIME ZONE 'Europe/Istanbul'
               ) AS within_statutory_window,
               contract_status
          FROM public.timeshare_deed_contract
@@ -1975,10 +1995,21 @@ export class TimeshareHoaRepository {
         `SELECT ($1::timestamptz >= signed_at AND $1::timestamptz <= NOW()) AS valid_range,
                 GREATEST(0, (($1::timestamptz AT TIME ZONE 'Europe/Istanbul')::date - (signed_at AT TIME ZONE 'Europe/Istanbul')::date))::text AS dispatch_days_since_signing,
                 (
-                  $1::timestamptz <= (
-                    (((COALESCE(cooling_off_ends_at, signed_at + INTERVAL '14 days') AT TIME ZONE 'Europe/Istanbul')::date + INTERVAL '1 day') - INTERVAL '1 millisecond')
-                    AT TIME ZONE 'Europe/Istanbul'
-                  )
+                  cooling_off_ends_at IS NULL
+                  OR $1::timestamptz <= (
+                    (
+                      (
+                        (
+                          CASE
+                            WHEN withdrawal_form_delivered_at IS NULL THEN
+                              GREATEST(cooling_off_ends_at, signed_at + INTERVAL '1 year' + INTERVAL '14 days')
+                            ELSE
+                              cooling_off_ends_at
+                          END
+                        ) AT TIME ZONE 'Europe/Istanbul'
+                      )::date + INTERVAL '1 day'
+                    ) - INTERVAL '1 millisecond'
+                  ) AT TIME ZONE 'Europe/Istanbul'
                 ) AS dispatch_within_statutory_window
            FROM public.timeshare_deed_contract
           WHERE tenant_id = $2::uuid AND ts_contract_id = $3::uuid`,
@@ -2409,6 +2440,7 @@ export class TimeshareHoaRepository {
     let refundPayableId: string | null = null;
     let noticeReceivedServerAt = contract.server_now_iso;
     let glOutboxId: string | null = null;
+    let giderPusulasiOutboxId: string | null = null;
 
     if (netRefundDec.greaterThan(0)) {
       const payableRes = await client.query<{
@@ -2516,12 +2548,55 @@ export class TimeshareHoaRepository {
         [tenantId, contract.seller_vkn_id, outboxKey, JSON.stringify(glOutboxPayload)],
       );
       glOutboxId = outboxRes.rows[0]?.outbox_id ?? null;
+
+      // Wave-16 Sprint 03 (O-P0-5 / D7): Route Cayma refund Gider Pusulası through Logo ERP outbox
+      // (target_system = 'LOGO_GIDER_PUSULASI'), leaving gider_pusulasi_number = NULL until Logo responds.
+      const gpDocTrackHash = crypto
+        .createHash('sha256')
+        .update(
+          `LOGO_GIDER_PUSULASI:${tenantId}:${tsContractId}:${contract.contract_no}:${netRefundDec.toFixed(2)}`,
+        )
+        .digest('hex')
+        .slice(0, 20)
+        .toUpperCase();
+      const gpDocTrackNr = `GPTRK-${gpDocTrackHash}`;
+      const gpOutboxKey = `LOGO_GIDER_PUSULASI:${tenantId}:${tsContractId}`;
+      const gpOutboxPayload = {
+        eventType: 'TIMESHARE_CAYMA_GIDER_PUSULASI',
+        statutoryBasis: '213_VUK_ART_234_6502_TKHK_ART_50',
+        tenantId,
+        tsContractId: contract.ts_contract_id,
+        contractNo: contract.contract_no,
+        refundPayableId,
+        gider_pusulasi_number: null,
+        DOC_TRACK_NR: gpDocTrackNr,
+        businessDate: contract.server_notice_date,
+        statutoryRefundDeadlineDate: contract.statutory_refund_deadline_date,
+        grossRefundBaseTry: grossRefundBase.toFixed(2),
+        withholdingTaxTry: '0.00',
+        netRefundPayableTry: netRefundDec.toFixed(2),
+      };
+      const gpOutboxRes = await client.query<{ outbox_id: string }>(
+        `INSERT INTO public.integration_transactional_outbox (
+           tenant_id, seller_vkn_id, target_system, idempotency_key,
+           payload_jsonb, delivery_status
+         ) VALUES (
+           $1::uuid, $2::uuid, 'LOGO_GIDER_PUSULASI', $3,
+           $4::jsonb, 'PENDING'
+         )
+         ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET
+           payload_jsonb = EXCLUDED.payload_jsonb
+         RETURNING outbox_id::text`,
+        [tenantId, contract.seller_vkn_id, gpOutboxKey, JSON.stringify(gpOutboxPayload)],
+      );
+      giderPusulasiOutboxId = gpOutboxRes.rows[0]?.outbox_id ?? null;
     }
 
     return {
       refundPayableId,
       journalBatchId,
       glOutboxId,
+      giderPusulasiOutboxId,
       tsContractId: contract.ts_contract_id,
       contractNo: contract.contract_no,
       signedAt: contract.signed_at,

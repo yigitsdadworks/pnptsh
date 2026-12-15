@@ -32,12 +32,138 @@ const {
   ExternalIntegrationHubRepository,
   ServiceTicketRepository,
   CoreFolioAndNightAuditRepository,
+  PostgresSubjectEncryptionKeyRepository,
+  KvkkFiscalRetentionError,
   checkDatabaseSchemaParityAsync,
   toDeterministicUuid,
 } = dbModule;
 
 export const MAX_OUTBOX_POLL_INTERVAL_MS = 60_000;
 export const DEFAULT_OUTBOX_POLL_INTERVAL_MS = 30_000;
+export const DEFAULT_KVKK_DESTRUCTION_INTERVAL_DAYS = 180;
+
+export function resolveKvkkDestructionIntervalDays(rawValue) {
+  const parsed = Number(
+    rawValue ?? process.env['PANOPTESH_KVKK_DESTRUCTION_INTERVAL_DAYS'] ?? DEFAULT_KVKK_DESTRUCTION_INTERVAL_DAYS,
+  );
+  if (!Number.isFinite(parsed) || parsed < 1) {
+    throw new Error(
+      `INVALID_KVKK_DESTRUCTION_INTERVAL_DAYS: interval must be >= 1 day (received '${String(rawValue)}').`,
+    );
+  }
+  return Math.floor(parsed);
+}
+
+/**
+ * Wave-16 Sprint 03 (O-P1-10): Statutory 6-month KVKK Art. 7 periodic destruction sweep.
+ * Evaluates unshredded subjects past VUK 253 / TTK 82 retention, invokes
+ * `shredSubjectEncryptionKeyAndProfile` (which also cleans up deleted attachment storage URIs),
+ * and logs the execution summary into Force-RLS `public.kvkk_periodic_destruction_log`.
+ */
+export async function runKvkkPeriodicDestructionCycle(driver, tenantId, options = {}) {
+  const force = Boolean(options.force);
+  const intervalDays = resolveKvkkDestructionIntervalDays(options.intervalDays);
+  const referenceDateIso = options.referenceDateIso ?? null;
+  const subjectLimit = Math.max(1, Number(options.subjectLimit ?? 500));
+
+  if (!force) {
+    const lastRun = await driver.withTenantTransaction(tenantId, async (client) => {
+      const res = await client.query(
+        `SELECT executed_at::text AS executed_at,
+                (NOW() - executed_at) < ($2::int * INTERVAL '1 day') AS within_interval
+           FROM public.kvkk_periodic_destruction_log
+          WHERE tenant_id = $1::uuid
+          ORDER BY executed_at DESC
+          LIMIT 1`,
+        [tenantId, intervalDays],
+      );
+      return res.rows[0] ?? null;
+    });
+    if (lastRun && lastRun.within_interval) {
+      return {
+        executed: false,
+        skippedReason: 'SCHEDULE_NOT_DUE',
+        lastExecutedAt: lastRun.executed_at,
+        intervalDays,
+        logId: null,
+        subjectsEvaluated: 0,
+        subjectsShredded: 0,
+        subjectsRetainedVuk: 0,
+        attachmentsDeleted: 0,
+      };
+    }
+  }
+
+  const candidateProfileIds = await driver.withTenantTransaction(tenantId, async (client) => {
+    const res = await client.query(
+      `SELECT gp.profile_id::text AS profile_id
+         FROM public.golden_profile gp
+         LEFT JOIN public.subject_encryption_keys sek
+           ON sek.profile_id = gp.profile_id AND sek.tenant_id = gp.tenant_id
+        WHERE gp.tenant_id = $1::uuid
+          AND gp.first_name <> '[KVKK_SHREDDED]'
+          AND sek.shredded_at IS NULL
+        ORDER BY gp.created_at ASC
+        LIMIT $2`,
+      [tenantId, subjectLimit],
+    );
+    return res.rows.map((r) => String(r.profile_id)).filter(Boolean);
+  });
+
+  const keyRepo = new PostgresSubjectEncryptionKeyRepository({ driver });
+  let subjectsEvaluated = 0;
+  let subjectsShredded = 0;
+  let subjectsRetainedVuk = 0;
+  let attachmentsDeleted = 0;
+
+  for (const profileId of candidateProfileIds) {
+    subjectsEvaluated += 1;
+    try {
+      const shredRes = await keyRepo.shredSubjectEncryptionKeyAndProfile({
+        profileId,
+        tenantId,
+        referenceDateIso,
+      });
+      if (shredRes.mode === 'FULL_SHRED') {
+        subjectsShredded += 1;
+        attachmentsDeleted += Number(shredRes.deletedAttachmentCount ?? 0);
+      }
+    } catch (err) {
+      const isVukRetention =
+        (KvkkFiscalRetentionError && err instanceof KvkkFiscalRetentionError) ||
+        (err && typeof err === 'object' && 'code' in err && err.code === 'VUK_253_FISCAL_RETENTION_ACTIVE');
+      if (isVukRetention) {
+        subjectsRetainedVuk += 1;
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  const logged = await driver.withTenantTransaction(tenantId, async (client) => {
+    const res = await client.query(
+      `INSERT INTO public.kvkk_periodic_destruction_log (
+         tenant_id, executed_at, subjects_evaluated, subjects_shredded,
+         subjects_retained_vuk, attachments_deleted
+       ) VALUES ($1::uuid, NOW(), $2::int, $3::int, $4::int, $5::int)
+       RETURNING log_id::text AS log_id, executed_at::text AS executed_at`,
+      [tenantId, subjectsEvaluated, subjectsShredded, subjectsRetainedVuk, attachmentsDeleted],
+    );
+    return res.rows[0];
+  });
+
+  return {
+    executed: true,
+    skippedReason: null,
+    logId: logged?.log_id ?? null,
+    executedAt: logged?.executed_at ?? new Date().toISOString(),
+    intervalDays,
+    subjectsEvaluated,
+    subjectsShredded,
+    subjectsRetainedVuk,
+    attachmentsDeleted,
+  };
+}
 
 function extractFlagValue(argv, flagName) {
   for (let i = 0; i < argv.length; i += 1) {
@@ -78,6 +204,7 @@ export async function runBackgroundWorkerCycle(options = {}) {
 
   const batchLimit = Math.max(1, Number(options.outboxBatchLimit ?? 100));
   const runNightAudit = Boolean(options.runNightAudit);
+  const runKvkkDestruction = Boolean(options.runKvkkDestruction);
   const runSlaEscalations = options.runSlaEscalations !== false;
   const skipSchemaCheck = Boolean(options.skipSchemaCheck);
   const sandboxMode =
@@ -121,6 +248,7 @@ export async function runBackgroundWorkerCycle(options = {}) {
     const outboxResults = [];
     const slaResults = [];
     const nightAuditResults = [];
+    const kvkkDestructionResults = [];
 
     let totalOutboxProcessed = 0;
     let totalOutboxAckConfirmed = 0;
@@ -154,6 +282,16 @@ export async function runBackgroundWorkerCycle(options = {}) {
         });
         nightAuditResults.push({ tenantId, result: naRes });
       }
+
+      // 4. KVKK Art. 7 Statutory 6-Month Periodic Destruction Sweep (O-P1-10)
+      if (runKvkkDestruction || options.checkKvkkDestructionSchedule === true) {
+        const kvkkRes = await runKvkkPeriodicDestructionCycle(driver, tenantId, {
+          force: runKvkkDestruction,
+          intervalDays: options.kvkkDestructionIntervalDays,
+          referenceDateIso: options.kvkkReferenceDateIso,
+        });
+        kvkkDestructionResults.push({ tenantId, result: kvkkRes });
+      }
     }
 
     return {
@@ -174,6 +312,10 @@ export async function runBackgroundWorkerCycle(options = {}) {
       nightAudit: {
         executed: runNightAudit,
         perTenant: nightAuditResults,
+      },
+      kvkkDestruction: {
+        executed: kvkkDestructionResults.some((r) => r.result.executed),
+        perTenant: kvkkDestructionResults,
       },
       durationMs: Date.now() - startedAtMs,
       executedAtIso: new Date().toISOString(),
@@ -238,6 +380,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const argv = process.argv.slice(2);
   const once = argv.includes('--once');
   const runNightAudit = argv.includes('--run-night-audit');
+  const runKvkkDestruction = argv.includes('--run-kvkk-destruction');
   const skipSchemaCheck = argv.includes('--skip-schema-check');
   const tenantId = extractFlagValue(argv, '--tenant-id');
   const businessDate = extractFlagValue(argv, '--business-date');
@@ -252,6 +395,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     actorUserId,
     actorRoleCode,
     runNightAudit,
+    runKvkkDestruction,
+    checkKvkkDestructionSchedule: !once,
     skipSchemaCheck,
     intervalMs: intervalRaw ? Number(intervalRaw) : undefined,
     outboxBatchLimit: batchLimitRaw ? Number(batchLimitRaw) : undefined,
