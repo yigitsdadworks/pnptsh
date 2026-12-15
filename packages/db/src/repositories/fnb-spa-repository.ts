@@ -1018,7 +1018,13 @@ export class CanonicalFnbSpaRepository {
           );
         }
 
-        // Resolve seller VKN (prefer clinicVknId if valid, else cabin.seller_vkn_id, else tenant VKN)
+        // Wave-16 Sprint 01 (O-P1-12): For KDVK 13/l or medical clinic services, fail closed with
+        // CLINIC_SELLER_VKN_REQUIRED if no clinic VKN is configured — never silently fall back to HOTEL_OPERATOR VKN.
+        const isMedicalClinicOr13l =
+          Boolean(ctx13l) ||
+          serviceRow?.service_classification === 'MEDICAL_FTR_CURE' ||
+          requiresMedicalClearance;
+
         let sellerVknId: string | null = null;
         if (ctx13l?.clinicVknId && UUID_REGEX.test(ctx13l.clinicVknId)) {
           const vknCheck = await client.query<{ vkn_id: string }>(
@@ -1029,6 +1035,25 @@ export class CanonicalFnbSpaRepository {
         }
         if (!sellerVknId && cabin.seller_vkn_id) {
           sellerVknId = cabin.seller_vkn_id;
+        }
+        if (!sellerVknId && isMedicalClinicOr13l) {
+          const clinicVknRes = await client.query<{ vkn_id: string }>(
+            `SELECT vkn_id::text
+               FROM public.legal_entity_vkn
+              WHERE tenant_id = $1::uuid
+                AND UPPER(entity_role) IN ('MEDICAL_CLINIC', 'CLINIC', 'SPA_CLINIC', 'HEALTH_TOURISM_CLINIC')
+              ORDER BY created_at ASC
+              LIMIT 1`,
+            [tenantId],
+          );
+          sellerVknId = clinicVknRes.rows[0]?.vkn_id ?? null;
+          if (!sellerVknId) {
+            throw createSpaDomainError(
+              'CLINIC_SELLER_VKN_REQUIRED',
+              `KDVK 13/l and medical clinic services require a configured clinic seller VKN for tenant ${tenantId}; refusing to fall back to HOTEL_OPERATOR VKN.`,
+              422,
+            );
+          }
         }
         if (!sellerVknId) {
           try {

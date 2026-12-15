@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Decimal, Money } from '@panoptesh/kernel';
 
 // =============================================================================
@@ -400,12 +401,46 @@ export interface BankWireAndPosIngestionResult {
 
 /**
  * Normalizes UUID or external identifier to deterministic 32-char lowercase hex string.
+ * Canonical 32-hex UUIDs (with or without hyphens) preserve their exact 32 hex chars.
+ * All other identifiers (e.g. 'INV-2026-0001', composite idempotency keys) are hashed via
+ * SHA-256 so docNumber.slice(0, 16) NEVER collides or zero-pads as "0000000000000000".
  */
 export function normalizePanopteshDocNumber(refUid: string): string {
-  const clean = refUid.replace(/[^0-9a-fA-F]/g, '').toLowerCase();
-  if (clean.length === 32) return clean;
-  if (clean.length > 32) return clean.slice(0, 32);
-  return clean.padStart(32, '0');
+  const trimmed = refUid.trim();
+  const uuidWithoutHyphens = trimmed.replace(/-/g, '');
+  if (/^[0-9a-fA-F]{32}$/.test(uuidWithoutHyphens)) {
+    return uuidWithoutHyphens.toLowerCase();
+  }
+  return crypto.createHash('sha256').update(trimmed).digest('hex').slice(0, 32);
+}
+
+export function isLogoUncertainTimeoutError(err: unknown): boolean {
+  const errName = err instanceof Error ? err.name : '';
+  const errMsg = err instanceof Error ? err.message : String(err);
+  const errCode =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code ?? '')
+      : '';
+  const causeCode =
+    typeof err === 'object' &&
+    err !== null &&
+    'cause' in err &&
+    typeof (err as { cause?: unknown }).cause === 'object' &&
+    (err as { cause?: unknown }).cause !== null &&
+    'code' in ((err as { cause: Record<string, unknown> }).cause)
+      ? String((err as { cause: { code?: unknown } }).cause.code ?? '')
+      : '';
+  const haystack = `${errName} ${errCode} ${causeCode} ${errMsg}`.toUpperCase();
+  return (
+    haystack.includes('504') ||
+    haystack.includes('TIMEOUT') ||
+    haystack.includes('ETIMEDOUT') ||
+    haystack.includes('ABORTERROR') ||
+    haystack.includes('ABORT_ERR') ||
+    haystack.includes('SOCKET HANG UP') ||
+    haystack.includes('ECONNRESET') ||
+    haystack.includes('UND_ERR_SOCKET')
+  );
 }
 
 /**
@@ -514,9 +549,8 @@ export async function pushGlMahsupVoucher(
       message: `Successfully posted GL voucher ${docNumber} to Logo with logicalRef ${response.logicalRef}.`,
     };
   } catch (err: unknown) {
-    const errMsg = err instanceof Error ? err.message : String(err);
-    if (errMsg.includes('504') || errMsg.includes('TIMEOUT')) {
-      // HTTP 504 Timeout: Perform Query-Before-Retry recovery
+    if (isLogoUncertainTimeoutError(err)) {
+      // HTTP 504 / Network Timeout / AbortError / Socket hangup: Perform Query-Before-Retry recovery
       try {
         const retryCheck = await client.getVoucherByDocNumber(docNumber);
         if (retryCheck && retryCheck.logicalRef > 0) {
@@ -527,11 +561,11 @@ export async function pushGlMahsupVoucher(
             isPeriodLocked: false,
             auxilCode,
             payload,
-            message: `HTTP 504 recovery: Voucher was successfully committed on Logo server with logicalRef ${retryCheck.logicalRef}.`,
+            message: `HTTP 504 / timeout recovery: Voucher was successfully committed on Logo server with logicalRef ${retryCheck.logicalRef}.`,
           };
         }
       } catch {
-        // Fall through to failure status
+        // Fall through to uncertain delivery status
       }
       return {
         status: 'FAILED_TIMEOUT_504',
@@ -539,7 +573,7 @@ export async function pushGlMahsupVoucher(
         isPeriodLocked: false,
         auxilCode,
         payload,
-        message: `Logo API 504 Gateway Timeout on docNumber ${docNumber}. Pending Query-Before-Retry recovery.`,
+        message: `Logo API timeout/uncertain delivery on docNumber ${docNumber}. Marked UNCERTAIN_DELIVERY pending Query-Before-Retry reconciliation.`,
       };
     }
     throw err;

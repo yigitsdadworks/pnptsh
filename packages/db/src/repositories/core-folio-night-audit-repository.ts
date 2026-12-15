@@ -88,8 +88,9 @@ export interface NightAuditRolloverResult {
   readonly occupiedUnitsDirtiedCount: number;
   readonly stayoverTasksCreatedCount: number;
   readonly stayoverCleanTasksCreatedCount: number;
-  readonly logoMahsupOutboxId: string;
+  readonly logoMahsupOutboxId: string | null;
   readonly logoMahsupOutboxIds?: readonly string[];
+  readonly logoMahsupStatus?: 'ENQUEUED' | 'ZERO_ACTIVITY_DAY';
   readonly unpricedStays: readonly { readonly reservationId: string; readonly pnrCode: string }[];
 }
 
@@ -904,7 +905,7 @@ async function ensureWindowTx(
   }
 
   const winId = crypto.randomUUID();
-  const purpose = winNo === 1 ? 'ACCOMMODATION' : winNo === 2 ? 'INCIDENTALS' : winNo === 3 ? 'SPA_CLINIC' : 'CORPORATE';
+  const purpose = defaultCanonicalWindowPurposeForNumber(winNo);
   await client.query(
     `INSERT INTO public.folio_window (
        folio_window_id, tenant_id, reservation_id, window_number,
@@ -2053,16 +2054,17 @@ export class CoreFolioAndNightAuditRepository {
 
       const kdvGlCode = resolveOutputKdvGlAccount(kdvPct);
 
-      // Wave-15 Sprint 04 (O-P1-1): Load tenant board_basis_tax_component splits (AI/UAI/FB/HB/BB/RO)
+      // Wave-16 Sprint 01 (O-P1-6): Load effective-dated tenant board_basis_tax_component splits (AI/UAI/FB/HB/BB/RO)
       const boardComponentRows = await client.query<{
         board_basis_code: string;
         component_code: string;
         share_pct: string;
         kdv_rate_pct: string;
-        konaklama_tax_rate_pct: string;
+        konaklama_tax_rate_pct: string | null;
         usali_schedule_code: string;
         logo_gl_account_code: string;
         trx_code: string;
+        effective_from: string;
       }>(
         `SELECT UPPER(TRIM(board_basis_code)) AS board_basis_code,
                 UPPER(TRIM(component_code)) AS component_code,
@@ -2071,15 +2073,25 @@ export class CoreFolioAndNightAuditRepository {
                 konaklama_tax_rate_pct::text,
                 usali_schedule_code,
                 logo_gl_account_code,
-                trx_code
+                trx_code,
+                TO_CHAR(effective_from, 'YYYY-MM-DD') AS effective_from
            FROM public.board_basis_tax_component
           WHERE tenant_id = $1::uuid
             AND is_active = TRUE
-          ORDER BY board_basis_code ASC, share_pct DESC, component_code ASC`,
-        [tenantUuid],
+            AND effective_from <= $2::date
+            AND (effective_to IS NULL OR effective_to >= $2::date)
+          ORDER BY board_basis_code ASC, effective_from DESC, share_pct DESC, component_code ASC`,
+        [tenantUuid, closedDate],
       );
       const boardComponentsByCode = new Map<string, (typeof boardComponentRows.rows)>();
+      const boardLatestEffectiveByCode = new Map<string, string>();
       for (const compRow of boardComponentRows.rows) {
+        const latestEff = boardLatestEffectiveByCode.get(compRow.board_basis_code);
+        if (!latestEff) {
+          boardLatestEffectiveByCode.set(compRow.board_basis_code, compRow.effective_from);
+        } else if (compRow.effective_from !== latestEff) {
+          continue;
+        }
         const list = boardComponentsByCode.get(compRow.board_basis_code) ?? [];
         list.push(compRow);
         boardComponentsByCode.set(compRow.board_basis_code, list);
@@ -2104,11 +2116,12 @@ export class CoreFolioAndNightAuditRepository {
           `SELECT COUNT(*)::int AS cnt FROM public.folio_ledger_entry
            WHERE tenant_id = $1::uuid
              AND business_date = $2::date
-             AND trx_code = 'ROOM_NIGHT_AUDIT'
+             AND transaction_group = 'RECEIVABLE'
+             AND TRIM(entry_direction) = 'D'
              AND reverses_entry_id IS NULL
              AND (
                reference_no = $3
-               OR (reference_no IS NULL AND folio_window_id = $4::uuid)
+               OR (reference_no IS NULL AND folio_window_id = $4::uuid AND trx_code = 'ROOM_NIGHT_AUDIT')
              )`,
           [tenantUuid, closedDate, naReferenceNo, folioWindowId],
         );
@@ -2174,14 +2187,14 @@ export class CoreFolioAndNightAuditRepository {
                         GROUP BY rev_row.reverses_entry_id
                      ) rev ON rev.reverses_entry_id = le.entry_id
                     WHERE le.tenant_id = $1::uuid
-                      AND le.trx_code = 'ROOM_NIGHT_AUDIT'
+                      AND le.transaction_group = 'RECEIVABLE'
                       AND TRIM(le.entry_direction) = 'D'
                       AND le.reverses_entry_id IS NULL
                       AND le.business_date >= $2::date
                       AND le.business_date < $3::date
                       AND (
                         le.reference_no = $4
-                        OR (le.reference_no IS NULL AND le.folio_window_id = $5::uuid)
+                        OR (le.reference_no IS NULL AND le.folio_window_id = $5::uuid AND le.trx_code = 'ROOM_NIGHT_AUDIT')
                       )`,
                   [tenantUuid, stay.arrival_date, closedDate, naReferenceNo, folioWindowId],
                 );
@@ -2252,7 +2265,14 @@ export class CoreFolioAndNightAuditRepository {
             allocatedGrossKurus += compGrossKurus;
 
             const compKdvPct = normalizeStatutoryKdvPct(Number(comp.kdv_rate_pct));
-            const compKonakPct = normalizeStatutoryKonaklamaPct(Number(comp.konaklama_tax_rate_pct));
+            // Wave-16 Sprint 01 (O-P1-6): Package Konaklama Vergisi applies across full package gross by
+            // default when a component does not explicitly override konaklama_tax_rate_pct (D1 non-compounding).
+            const compKonakPct =
+              comp.konaklama_tax_rate_pct !== null &&
+              comp.konaklama_tax_rate_pct !== undefined &&
+              String(comp.konaklama_tax_rate_pct).trim() !== ''
+                ? normalizeStatutoryKonaklamaPct(Number(comp.konaklama_tax_rate_pct))
+                : konaklamaPct;
             const compBreakdown = computeGrossInclusiveTaxBreakdown(
               Money.fromKurus(compGrossKurus, 'TRY'),
               compKdvPct,
@@ -2269,51 +2289,50 @@ export class CoreFolioAndNightAuditRepository {
             });
           }
 
-          let sumNet = Money.zero('TRY');
-          let sumKdv = Money.zero('TRY');
-          let sumKonak = Money.zero('TRY');
+          // 1. Per-component DR 120.01.001 Guest Folio Receivable rows (Wave-16 Sprint 01 N-P0-1)
           for (const c of computedComponents) {
-            sumNet = sumNet.add(c.compBreakdown.netMoney);
-            sumKdv = sumKdv.add(c.compBreakdown.kdvMoney);
-            sumKonak = sumKonak.add(c.compBreakdown.konaklamaMoney);
+            const compNetStr = c.compBreakdown.netMoney.amount.toFixed(2);
+            const compKdvStr = c.compBreakdown.kdvMoney.amount.toFixed(2);
+            const compKonakStr = c.compBreakdown.konaklamaMoney.amount.toFixed(2);
+            const compGrossStr = c.compBreakdown.grossMoney.amount.toFixed(2);
+            const compDesc = `${naDescription} [${stay.board_basis_code}:${c.componentCode}]`;
+            await client.query(
+              `INSERT INTO public.folio_ledger_entry (
+                 entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+                 business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+                 net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+                 gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+                 amount_net_try, is_revenue, transaction_group, journal_batch_id,
+                 description, reference_no
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+                 $6::date, 'D', $7, $8, '120.01.001',
+                 $9, $10, $11, $12, $13,
+                 $14, 'TRY', $14, $14, 0.00,
+                 $9, false, 'RECEIVABLE', $15::uuid,
+                 $16, $17
+               )`,
+              [
+                crypto.randomUUID(),
+                tenantUuid,
+                folioWindowId,
+                sellerVknId,
+                unitId,
+                closedDate,
+                c.trxCode,
+                c.usaliScheduleCode,
+                compNetStr,
+                c.kdvPct,
+                compKdvStr,
+                c.konaklamaPct,
+                compKonakStr,
+                compGrossStr,
+                batchId,
+                compDesc,
+                naReferenceNo,
+              ],
+            );
           }
-          const primaryComp = computedComponents[0]!;
-
-          // 1. DR 120.01.001 Guest Folio Receivable (Total Gross)
-          await client.query(
-            `INSERT INTO public.folio_ledger_entry (
-               entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
-               business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
-               net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
-               gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-               amount_net_try, is_revenue, transaction_group, journal_batch_id,
-               description, reference_no
-             ) VALUES (
-               $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-               $6::date, 'D', 'ROOM_NIGHT_AUDIT', 'ROOMS', '120.01.001',
-               $7, $8, $9, $10, $11,
-               $12, 'TRY', $12, $12, 0.00,
-               $7, false, 'RECEIVABLE', $13::uuid,
-               $14, $15
-             )`,
-            [
-              crypto.randomUUID(),
-              tenantUuid,
-              folioWindowId,
-              sellerVknId,
-              unitId,
-              closedDate,
-              sumNet.amount.toFixed(2),
-              primaryComp.kdvPct,
-              sumKdv.amount.toFixed(2),
-              primaryComp.konaklamaPct,
-              sumKonak.amount.toFixed(2),
-              breakdown.grossMoney.amount.toFixed(2),
-              batchId,
-              `${naDescription} [${stay.board_basis_code}]`,
-              naReferenceNo,
-            ],
-          );
 
           // 2..N. Per-component CR Revenue, CR KDV (per-rate 391.01.xxx), CR Konaklama (360.02.001)
           for (const c of computedComponents) {
@@ -2705,18 +2724,14 @@ export class CoreFolioAndNightAuditRepository {
         });
       }
 
-      // If there were zero ledger entries on closedDate, still emit a balanced zero-line mahsup for the primary HOTEL_OPERATOR VKN
-      if (linesByVkn.size === 0) {
-        linesByVkn.set(defaultVknId, {
-          debitDec: new Decimal('0'),
-          creditDec: new Decimal('0'),
-          lines: [],
-        });
-      }
-
-      // Assert per-VKN double-entry balance (fail closed on any per-VKN imbalance) and enqueue one LOGO_REST outbox row per seller_vkn_id
+      // Wave-16 Sprint 01 (O-P2-3): If a VKN (or the entire day) has zero ledger lines on closedDate,
+      // do NOT enqueue a LOGO_REST outbox row (record ZERO_ACTIVITY_DAY instead of triggering
+      // LOGO_EMPTY_GL_LINES dead-letters).
       const enqueuedOutboxRows: Array<{ outbox_id: string; delivery_status: string }> = [];
       for (const [sellerVknId, bucket] of linesByVkn.entries()) {
+        if (bucket.lines.length === 0) {
+          continue;
+        }
         if (!bucket.debitDec.equals(bucket.creditDec)) {
           throw new Error(
             `NIGHT_AUDIT_VKN_MAHSUP_UNBALANCED: seller_vkn_id=${sellerVknId} business_date=${closedDate} debit=${bucket.debitDec.toFixed(2)} credit=${bucket.creditDec.toFixed(2)}`,
@@ -2816,8 +2831,9 @@ export class CoreFolioAndNightAuditRepository {
         occupiedUnitsDirtiedCount: dirtiedUnitsRes.rows.length + extraStayoverDirtiedCount,
         stayoverTasksCreatedCount,
         stayoverCleanTasksCreatedCount,
-        logoMahsupOutboxId: enqueuedOutboxRows[0]!.outbox_id,
+        logoMahsupOutboxId: enqueuedOutboxRows[0]?.outbox_id ?? null,
         logoMahsupOutboxIds: enqueuedOutboxRows.map((r) => r.outbox_id),
+        logoMahsupStatus: enqueuedOutboxRows.length === 0 ? 'ZERO_ACTIVITY_DAY' : 'ENQUEUED',
         unpricedStays,
       };
     });
@@ -2857,16 +2873,17 @@ export class CoreFolioAndNightAuditRepository {
       );
       const kdvGlCode = resolveOutputKdvGlAccount(kdvPct);
 
-      // Wave-15 Sprint 04 (O-P1-1): Load tenant board_basis_tax_component splits (AI/UAI/FB/HB/BB/RO)
+      // Wave-16 Sprint 01 (O-P1-6): Load effective-dated tenant board_basis_tax_component splits (AI/UAI/FB/HB/BB/RO)
       const boardComponentRows = await client.query<{
         board_basis_code: string;
         component_code: string;
         share_pct: string;
         kdv_rate_pct: string;
-        konaklama_tax_rate_pct: string;
+        konaklama_tax_rate_pct: string | null;
         usali_schedule_code: string;
         logo_gl_account_code: string;
         trx_code: string;
+        effective_from: string;
       }>(
         `SELECT UPPER(TRIM(board_basis_code)) AS board_basis_code,
                 UPPER(TRIM(component_code)) AS component_code,
@@ -2875,15 +2892,25 @@ export class CoreFolioAndNightAuditRepository {
                 konaklama_tax_rate_pct::text,
                 usali_schedule_code,
                 logo_gl_account_code,
-                trx_code
+                trx_code,
+                TO_CHAR(effective_from, 'YYYY-MM-DD') AS effective_from
            FROM public.board_basis_tax_component
           WHERE tenant_id = $1::uuid
             AND is_active = TRUE
-          ORDER BY board_basis_code ASC, share_pct DESC, component_code ASC`,
-        [tenantUuid],
+            AND effective_from <= $2::date
+            AND (effective_to IS NULL OR effective_to >= $2::date)
+          ORDER BY board_basis_code ASC, effective_from DESC, share_pct DESC, component_code ASC`,
+        [tenantUuid, businessDate],
       );
       const boardComponentsByCode = new Map<string, (typeof boardComponentRows.rows)>();
+      const boardLatestEffectiveByCode = new Map<string, string>();
       for (const compRow of boardComponentRows.rows) {
+        const latestEff = boardLatestEffectiveByCode.get(compRow.board_basis_code);
+        if (!latestEff) {
+          boardLatestEffectiveByCode.set(compRow.board_basis_code, compRow.effective_from);
+        } else if (compRow.effective_from !== latestEff) {
+          continue;
+        }
         const list = boardComponentsByCode.get(compRow.board_basis_code) ?? [];
         list.push(compRow);
         boardComponentsByCode.set(compRow.board_basis_code, list);

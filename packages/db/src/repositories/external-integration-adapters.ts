@@ -16,19 +16,22 @@ import {
   KbsIncompleteIdentityError,
   parseAndValidateKbsOutboxPayload,
   validateKbsSoapAckResponse,
-  validateLogoLogicalRefAckResponse,
 } from '@panoptesh/contracts';
 import {
   buildLogoEAdisyonPayload,
   buildLogoSalesInvoicePayload,
   HttpLogoRestApiClient,
+  isLogoUncertainTimeoutError,
   normalizePanopteshDocNumber,
+  pushGlMahsupVoucher,
+  sanitizeLogoAuxilCode,
   type HttpLogoRestApiClientConfig,
   type LogoApiClient,
   type LogoEAdisyonInput,
+  type LogoGlTransactionLine,
   type LogoSalesInvoiceInput,
 } from '@panoptesh/connector-logo-rest';
-import { Decimal } from '@panoptesh/kernel';
+import { Decimal, Money } from '@panoptesh/kernel';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
@@ -1002,17 +1005,38 @@ export class ExternalIntegrationHubRepository {
         );
       }
 
-      const normalizedDocNo = crypto.createHash('md5').update(idempotencyKey).digest('hex').toUpperCase();
-      const auxil = String(payload['auxilCode'] ?? 'HOTEL_VUK').replace(/[^A-Z0-9_]/gi, '').slice(0, 10).toUpperCase();
+      const normalizedDocNo = normalizePanopteshDocNumber(idempotencyKey);
+      const auxil = sanitizeLogoAuxilCode(
+        typeof payload['auxilCode'] === 'string' ? payload['auxilCode'] : 'HOTEL_VUK',
+      );
+      const voucherDateStr = String(
+        payload['businessDate'] ?? payload['businessDateClosed'] ?? new Date().toISOString().slice(0, 10),
+      ).slice(0, 10);
+      const items = rawLines.map((ln) => {
+        const dDec = new Decimal(String(ln['DEBIT'] ?? ln['debitTry'] ?? '0')).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+        const cDec = new Decimal(String(ln['CREDIT'] ?? ln['creditTry'] ?? '0')).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+        const isDebit = dDec.gt(0);
+        return {
+          GL_CODE: String(ln['GL_ACCOUNT'] ?? ln['glAccountCode'] ?? ln['GL_CODE'] ?? '').trim(),
+          SIGN: isDebit ? 0 : 1,
+          DEBIT: isDebit ? dDec.toFixed(2) : '0.00',
+          CREDIT: !isDebit ? cDec.toFixed(2) : '0.00',
+          DESCRIPTION: String(ln['DESCRIPTION'] ?? ln['description'] ?? `GL ${voucherDateStr}`).trim(),
+        };
+      });
       const logoPayload = {
-        voucherType: String(payload['voucherType'] ?? 'GL_VOUCHER'),
+        TYPE: 1,
+        NUMBER: normalizedDocNo.slice(0, 16),
+        DATE: voucherDateStr,
+        DOC_DATE: voucherDateStr,
         DOC_NUMBER: normalizedDocNo,
+        DOC_TRACK_NR: normalizedDocNo,
         AUXIL_CODE: auxil,
-        DATE: String(payload['businessDate'] ?? payload['businessDateClosed'] ?? new Date().toISOString().slice(0, 10)),
         NOTES1: String(payload['notes'] ?? `Panoptes Night Audit / GL Sync ${idempotencyKey}`),
-        TRANSACTIONS: rawLines,
-        TOTAL_DEBIT: debitRounded.toFixed(2),
-        TOTAL_CREDIT: creditRounded.toFixed(2),
+        DEPARTMENT: String(payload['departmentCode'] ?? 'GENEL'),
+        TRANSACTIONS: {
+          items,
+        },
       };
       return { contentType: 'application/json', payloadText: JSON.stringify(logoPayload, null, 2) };
     }
@@ -1328,6 +1352,7 @@ export class ExternalIntegrationHubRepository {
         candidate =
           process.env['PANOPTESH_LOGO_REST_URL']?.trim() ||
           process.env['PANOPTES_LOGO_REST_URL']?.trim() ||
+          process.env['PANOPTESH_LOGO_REST_BASE_URL']?.trim() ||
           null;
       }
       else if (sys.startsWith('KALE')) candidate = process.env['PANOPTES_KALE_BRIDGE_URL']?.trim() || null;
@@ -1354,6 +1379,7 @@ export class ExternalIntegrationHubRepository {
       readonly sellerVknId: string | null;
       readonly logoCompanyNr?: string | undefined;
       readonly logoPeriodNr?: string | undefined;
+      readonly eDefterLockedUntil?: string | undefined;
       readonly targetSystem: string;
       readonly idempotencyKey: string;
       readonly preClaimStatus: string;
@@ -1531,8 +1557,10 @@ export class ExternalIntegrationHubRepository {
         entity_role: string;
         logo_company_nr: number;
         logo_period_nr: number;
+        e_defter_locked_until: string | null;
       }>(
-        `SELECT vkn_id::text, entity_role, logo_company_nr, logo_period_nr
+        `SELECT vkn_id::text, entity_role, logo_company_nr, logo_period_nr,
+                TO_CHAR(e_defter_locked_until, 'YYYY-MM-DD') AS e_defter_locked_until
            FROM public.legal_entity_vkn
           WHERE tenant_id = $1::uuid`,
         [tenantUuid],
@@ -1680,6 +1708,7 @@ export class ExternalIntegrationHubRepository {
           sellerVknId: row.seller_vkn_id,
           logoCompanyNr: resolvedLogoCompanyNr,
           logoPeriodNr: resolvedLogoPeriodNr,
+          eDefterLockedUntil: rowVknMeta?.e_defter_locked_until ?? undefined,
           targetSystem: row.target_system,
           idempotencyKey: row.idempotency_key,
           preClaimStatus: row.delivery_status,
@@ -2073,6 +2102,297 @@ export class ExternalIntegrationHubRepository {
         continue;
       }
 
+      // Wave-16 Sprint 01 (O-P0-1, O-P2-3): Dispatch LOGO_REST / LOGO_REST_GL mahsup vouchers
+      // exclusively via HttpLogoRestApiClient + pushGlMahsupVoucher (OAuth2, per-VKN firmNr/periodNr,
+      // query-before-post on DOC_TRACK_NR, UNCERTAIN_DELIVERY on timeout — never generic HTTP Basic).
+      if (sysKey === 'LOGO_REST' || sysKey === 'LOGO_REST_GL') {
+        const rawPayload = item.enrichedPayload;
+        const rawLines = Array.isArray(rawPayload['lines'])
+          ? (rawPayload['lines'] as Array<Record<string, unknown>>)
+          : [];
+        if (rawLines.length === 0) {
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'DEAD_LETTER',
+            transportMode: 'PENDING_EXTERNAL_TRANSPORT',
+            retryCount: item.retryCount + 1,
+            providerAckRef: null,
+            errorDetail:
+              'LOGO_EMPTY_GL_LINES: Refusing to dispatch Logo REST mahsup voucher with empty TRANSACTIONS: [].',
+            payloadText: null,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+
+        const voucherDateStr = String(
+          rawPayload['businessDate'] ??
+            rawPayload['businessDateClosed'] ??
+            new Date().toISOString().slice(0, 10),
+        ).slice(0, 10);
+        const auxilCode = sanitizeLogoAuxilCode(
+          typeof rawPayload['auxilCode'] === 'string' ? rawPayload['auxilCode'] : 'HOTEL_VUK',
+        );
+        const departmentCode =
+          typeof rawPayload['departmentCode'] === 'string' && rawPayload['departmentCode'].trim().length > 0
+            ? rawPayload['departmentCode'].trim()
+            : 'GENEL';
+        const journalDescription = String(
+          rawPayload['notes'] ?? `Panoptes Night Audit / GL Sync ${item.idempotencyKey}`,
+        );
+
+        let sumDebit = new Decimal('0');
+        let sumCredit = new Decimal('0');
+        const glLines: LogoGlTransactionLine[] = [];
+        let lineParseError: string | null = null;
+        for (const ln of rawLines) {
+          const accountCode = String(
+            ln['GL_ACCOUNT'] ?? ln['glAccountCode'] ?? ln['GL_CODE'] ?? ln['accountCode'] ?? '',
+          ).trim();
+          const dDec = new Decimal(String(ln['DEBIT'] ?? ln['debitTry'] ?? '0')).toDecimalPlaces(
+            2,
+            Decimal.ROUND_HALF_EVEN,
+          );
+          const cDec = new Decimal(String(ln['CREDIT'] ?? ln['creditTry'] ?? '0')).toDecimalPlaces(
+            2,
+            Decimal.ROUND_HALF_EVEN,
+          );
+          if (!accountCode || (dDec.lte(0) && cDec.lte(0)) || (dDec.gt(0) && cDec.gt(0))) {
+            lineParseError = `LOGO_INVALID_GL_LINE: invalid accountCode='${accountCode}' debit=${dDec.toFixed(2)} credit=${cDec.toFixed(2)}`;
+            break;
+          }
+          sumDebit = sumDebit.plus(dDec);
+          sumCredit = sumCredit.plus(cDec);
+          const isDebit = dDec.gt(0);
+          glLines.push({
+            accountCode,
+            sign: isDebit ? 0 : 1,
+            lineMoney: Money.from((isDebit ? dDec : cDec).toFixed(2), 'TRY'),
+            lineDescription: String(
+              ln['DESCRIPTION'] ?? ln['description'] ?? `GL ${accountCode} (${voucherDateStr})`,
+            ).trim(),
+          });
+        }
+
+        const debitRounded = sumDebit.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+        const creditRounded = sumCredit.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+        if (lineParseError || !debitRounded.equals(creditRounded) || debitRounded.lte(0)) {
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'DEAD_LETTER',
+            transportMode: 'PENDING_EXTERNAL_TRANSPORT',
+            retryCount: item.retryCount + 1,
+            providerAckRef: null,
+            errorDetail:
+              lineParseError ??
+              `LOGO_UNBALANCED_GL_VOUCHER: Debit (${debitRounded.toFixed(2)}) and Credit (${creditRounded.toFixed(2)}) must balance and exceed zero.`,
+            payloadText: null,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+
+        const previewDocNumber = normalizePanopteshDocNumber(item.idempotencyKey);
+        const previewPayloadText = JSON.stringify({
+          TYPE: 1,
+          NUMBER: previewDocNumber.slice(0, 16),
+          DATE: voucherDateStr,
+          DOC_DATE: voucherDateStr,
+          DOC_NUMBER: previewDocNumber,
+          DOC_TRACK_NR: previewDocNumber,
+          AUXIL_CODE: auxilCode,
+          NOTES1: journalDescription,
+          DEPARTMENT: departmentCode,
+          TRANSACTIONS: {
+            items: glLines.map((l) => ({
+              GL_CODE: l.accountCode,
+              SIGN: l.sign,
+              DEBIT: l.sign === 0 ? l.lineMoney.amount.toFixed(2) : '0.00',
+              CREDIT: l.sign === 1 ? l.lineMoney.amount.toFixed(2) : '0.00',
+              DESCRIPTION: l.lineDescription,
+            })),
+          },
+        });
+
+        const logoBaseUrl = envEndpointForTarget(item.targetSystem) || cred?.endpointUrl || null;
+        if (!logoBaseUrl && !options?.logoClientFactory) {
+          if (sandboxFlag) {
+            const sandboxAck = `SANDBOX-${sysKey.slice(0, 8)}-${item.outboxId.slice(0, 8).toUpperCase()}`;
+            phase2Outcomes.push({
+              item,
+              deliveryStatus: 'SANDBOX_DISPATCHED',
+              transportMode: 'SANDBOX',
+              retryCount: item.retryCount,
+              providerAckRef: sandboxAck,
+              errorDetail: null,
+              payloadText: previewPayloadText,
+              backoffSeconds: 0,
+            });
+            continue;
+          }
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'PENDING_TRANSPORT',
+            transportMode: 'PENDING_EXTERNAL_TRANSPORT',
+            retryCount: item.retryCount,
+            providerAckRef: null,
+            errorDetail: `No live PANOPTES_LOGO_REST_URL configured for ${item.targetSystem}; mahsup payload staged.`,
+            payloadText: previewPayloadText,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+
+        // Resolve per-VKN firmNr / periodNr strictly from legal_entity_vkn (fail closed if unconfigured; zero '001' fallback)
+        const firmNr = item.logoCompanyNr?.trim() || '';
+        const periodNr = item.logoPeriodNr?.trim() || '';
+        if (!firmNr) {
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'DEAD_LETTER',
+            transportMode: 'LIVE_HTTP',
+            retryCount: item.retryCount + 1,
+            providerAckRef: null,
+            errorDetail: `LOGO_FIRM_NR_NOT_CONFIGURED: legal_entity_vkn.logo_company_nr is not configured for seller_vkn_id=${item.sellerVknId ?? 'NULL'}.`,
+            payloadText: previewPayloadText,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+        if (!periodNr) {
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'DEAD_LETTER',
+            transportMode: 'LIVE_HTTP',
+            retryCount: item.retryCount + 1,
+            providerAckRef: null,
+            errorDetail: `LOGO_PERIOD_NR_NOT_CONFIGURED: legal_entity_vkn.logo_period_nr is not configured for seller_vkn_id=${item.sellerVknId ?? 'NULL'}.`,
+            payloadText: previewPayloadText,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+
+        try {
+          const cfg: HttpLogoRestApiClientConfig = {
+            baseUrl: logoBaseUrl ?? 'https://logo-injected.invalid',
+            username: process.env['PANOPTESH_LOGO_USERNAME'] ?? cred?.accountOrMerchantId ?? undefined,
+            password: process.env['PANOPTESH_LOGO_PASSWORD'] ?? cred?.secretPlaintext ?? undefined,
+            firmNr,
+            periodNr,
+          };
+          const logoClient = options?.logoClientFactory
+            ? options.logoClientFactory(cfg)
+            : new HttpLogoRestApiClient(cfg);
+
+          const voucherDate = new Date(`${voucherDateStr}T00:00:00.000Z`);
+          const companyLockedUntilDate = item.eDefterLockedUntil
+            ? new Date(`${item.eDefterLockedUntil}T00:00:00.000Z`)
+            : undefined;
+
+          const pushResult = await pushGlMahsupVoucher(
+            {
+              panopteshExtRefUid: item.idempotencyKey,
+              voucherDate,
+              journalDescription,
+              departmentCode,
+              auxilCode,
+              companyLockedUntilDate,
+              lines: glLines,
+            },
+            logoClient,
+          );
+
+          const finalPayloadText = pushResult.payload
+            ? JSON.stringify(pushResult.payload)
+            : previewPayloadText;
+
+          if (
+            (pushResult.status === 'ACK_CREATED' || pushResult.status === 'ACK_LOGICALREF_LINKED') &&
+            typeof pushResult.logicalRef === 'number' &&
+            pushResult.logicalRef > 0
+          ) {
+            phase2Outcomes.push({
+              item,
+              deliveryStatus: 'ACK_CONFIRMED',
+              transportMode: 'LIVE_HTTP',
+              retryCount: item.retryCount,
+              providerAckRef: String(pushResult.logicalRef),
+              logoLogicalRef: pushResult.logicalRef,
+              errorDetail: null,
+              payloadText: finalPayloadText,
+              backoffSeconds: 0,
+            });
+          } else if (pushResult.status === 'FAILED_TIMEOUT_504') {
+            phase2Outcomes.push({
+              item,
+              deliveryStatus: 'UNCERTAIN_DELIVERY',
+              transportMode: 'LIVE_HTTP',
+              retryCount: item.retryCount + 1,
+              providerAckRef: null,
+              errorDetail: pushResult.message.slice(0, 1000),
+              payloadText: finalPayloadText,
+              backoffSeconds: 0,
+            });
+          } else if (pushResult.status === 'PRIOR_PERIOD_ADJUSTMENT_ROUTED') {
+            phase2Outcomes.push({
+              item,
+              deliveryStatus: 'DEAD_LETTER',
+              transportMode: 'LIVE_HTTP',
+              retryCount: item.retryCount + 1,
+              providerAckRef: null,
+              errorDetail: `E_DEFTER_PERIOD_LOCKED: ${pushResult.message}`.slice(0, 1000),
+              payloadText: finalPayloadText,
+              backoffSeconds: 0,
+            });
+          } else {
+            const nextRetryCount = item.retryCount + 1;
+            const isDeadLetter = nextRetryCount >= item.maxRetries;
+            phase2Outcomes.push({
+              item,
+              deliveryStatus: isDeadLetter ? 'DEAD_LETTER' : 'FAILED_RETRY',
+              transportMode: 'LIVE_HTTP',
+              retryCount: nextRetryCount,
+              providerAckRef: null,
+              errorDetail: pushResult.message.slice(0, 1000),
+              payloadText: finalPayloadText,
+              backoffSeconds: Math.min(3600, 30 * Math.pow(2, nextRetryCount)),
+            });
+          }
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          const nextRetryCount = item.retryCount + 1;
+          if (isLogoUncertainTimeoutError(err)) {
+            phase2Outcomes.push({
+              item,
+              deliveryStatus: 'UNCERTAIN_DELIVERY',
+              transportMode: 'LIVE_HTTP',
+              retryCount: nextRetryCount,
+              providerAckRef: null,
+              errorDetail: `UNCERTAIN_DELIVERY: ${errMsg}`.slice(0, 1000),
+              payloadText: previewPayloadText,
+              backoffSeconds: 0,
+            });
+          } else {
+            const nonRetryable =
+              errMsg.startsWith('LOGO_FIRM_NR_NOT_CONFIGURED') ||
+              errMsg.startsWith('LOGO_PERIOD_NR_NOT_CONFIGURED');
+            const isDeadLetter = nonRetryable || nextRetryCount >= item.maxRetries;
+            phase2Outcomes.push({
+              item,
+              deliveryStatus: isDeadLetter ? 'DEAD_LETTER' : 'FAILED_RETRY',
+              transportMode: 'LIVE_HTTP',
+              retryCount: nextRetryCount,
+              providerAckRef: null,
+              errorDetail: errMsg.slice(0, 1000),
+              payloadText: previewPayloadText,
+              backoffSeconds: Math.min(3600, 30 * Math.pow(2, nextRetryCount)),
+            });
+          }
+        }
+        continue;
+      }
+
       let wire: {
         contentType: 'application/xml' | 'application/json';
         payloadText: string;
@@ -2171,14 +2491,6 @@ export class ExternalIntegrationHubRepository {
                     ackRef: kbsAck.ackRef || `KBS-0-${item.outboxId.slice(0, 8).toUpperCase()}`,
                   }
                 : { ok: false, error: kbsAck.error, retryable: true };
-            } else if (sysKey.startsWith('LOGO')) {
-              const logoAck = validateLogoLogicalRefAckResponse(
-                bodyText,
-                httpRes.headers.get('x-provider-ack-ref'),
-              );
-              outcome = logoAck.ok
-                ? { ok: true, ackRef: logoAck.ackRef }
-                : { ok: false, error: logoAck.error, retryable: logoAck.retryable };
             } else {
               outcome = {
                 ok: true,

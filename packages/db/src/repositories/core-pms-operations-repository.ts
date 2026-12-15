@@ -269,13 +269,60 @@ export class CorePmsOperationsRepository {
       const businessDate = await getTenantBusinessDateTx(client, tenantUuid);
       const vknId = await ensureDefaultVknIdTx(client, tenantUuid);
 
-      const fwRes = await client.query<{ folio_window_id: string; seller_vkn_id: string }>(
-        `SELECT folio_window_id, seller_vkn_id FROM public.folio_window
-         WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid AND window_number = $3 LIMIT 1`,
+      const fwRes = await client.query<{
+        folio_window_id: string;
+        seller_vkn_id: string | null;
+        e_document_invoice_id: string | null;
+      }>(
+        `SELECT folio_window_id::text, seller_vkn_id::text, e_document_invoice_id::text
+           FROM public.folio_window
+          WHERE tenant_id = $1::uuid
+            AND reservation_id = $2::uuid
+            AND window_number = $3
+          FOR UPDATE`,
         [tenantUuid, input.reservationId, winNo],
       );
-      const folioWindowId = fwRes.rows[0]?.folio_window_id ?? null;
-      const sellerVknId = fwRes.rows[0]?.seller_vkn_id ?? vknId;
+      const lockedWindow = fwRes.rows[0];
+      if (!lockedWindow) {
+        const err = new Error(
+          `FOLIO_WINDOW_NOT_FOUND: No folio_window found for reservation ${input.reservationId} window W${winNo}.`,
+        ) as Error & { code?: string; statusCode?: number };
+        err.code = 'FOLIO_WINDOW_NOT_FOUND';
+        err.statusCode = 404;
+        throw err;
+      }
+
+      const folioWindowId = lockedWindow.folio_window_id;
+      const sellerVknId = lockedWindow.seller_vkn_id ?? vknId;
+
+      if (docType !== 'PROFORMA') {
+        if (lockedWindow.e_document_invoice_id) {
+          const err = new Error(
+            `FOLIO_WINDOW_ALREADY_INVOICED: Folio window ${folioWindowId} (W${winNo}) is already linked to invoice ${lockedWindow.e_document_invoice_id}.`,
+          ) as Error & { code?: string; statusCode?: number };
+          err.code = 'FOLIO_WINDOW_ALREADY_INVOICED';
+          err.statusCode = 409;
+          throw err;
+        }
+        const activeInvRes = await client.query<{ invoice_id: string; logo_sync_status: string }>(
+          `SELECT invoice_id::text, logo_sync_status
+             FROM public.e_document_invoice
+            WHERE tenant_id = $1::uuid
+              AND folio_window_id = $2::uuid
+              AND seller_vkn_id = $3::uuid
+              AND logo_sync_status IN ('QUEUED', 'SENT_TO_LOGO', 'ISSUED')
+            LIMIT 1`,
+          [tenantUuid, folioWindowId, sellerVknId],
+        );
+        if (activeInvRes.rows[0]) {
+          const err = new Error(
+            `FOLIO_WINDOW_ALREADY_INVOICED: Active invoice ${activeInvRes.rows[0].invoice_id} (${activeInvRes.rows[0].logo_sync_status}) already exists for folio window ${folioWindowId} and seller VKN ${sellerVknId}.`,
+          ) as Error & { code?: string; statusCode?: number };
+          err.code = 'FOLIO_WINDOW_ALREADY_INVOICED';
+          err.statusCode = 409;
+          throw err;
+        }
+      }
 
       const invId = crypto.randomUUID();
       const logoSyncStatus = docType === 'PROFORMA' ? 'NOT_APPLICABLE' : 'QUEUED';
@@ -301,6 +348,14 @@ export class CorePmsOperationsRepository {
 
       if (docType !== 'PROFORMA') {
         await client.query(
+          `UPDATE public.folio_window
+              SET e_document_invoice_id = $3::uuid
+            WHERE tenant_id = $1::uuid
+              AND folio_window_id = $2::uuid`,
+          [tenantUuid, folioWindowId, invId],
+        );
+
+        await client.query(
           `INSERT INTO public.integration_transactional_outbox (
              outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
              payload_jsonb, delivery_status
@@ -312,8 +367,8 @@ export class CorePmsOperationsRepository {
             crypto.randomUUID(),
             tenantUuid,
             sellerVknId,
-            `LOGO_INV:${invId}`,
-            JSON.stringify({ invoiceId: invId }),
+            `logo_invoice:${tenantUuid}:${folioWindowId}:${sellerVknId}`,
+            JSON.stringify({ invoiceId: invId, folioWindowId, sellerVknId }),
           ],
         );
       }

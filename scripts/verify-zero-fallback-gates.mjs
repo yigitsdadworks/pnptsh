@@ -1483,7 +1483,7 @@ if (!skipDb) {
               WHERE tenant_id = $1::uuid
                 AND target_system = 'LOGO_SALES_INVOICE'
                 AND idempotency_key = $2`,
-            [baseA.tenantUuid, `LOGO_INV:${inv.invoice_id}`],
+            [baseA.tenantUuid, `logo_invoice:${baseA.tenantUuid}:${bcResWindowId}:${baseA.vknUuid}`],
           );
           const gibOutboxRes = await tx.query(
             `SELECT COUNT(*)::int AS cnt
