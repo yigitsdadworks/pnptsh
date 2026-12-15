@@ -18,11 +18,6 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  buildEnumsDdlFromPrismaSchema,
-  buildBaseTablesDdlFromPrismaSchema,
-  buildIndexesAndForeignKeysDdlFromPrismaSchema,
-} from './rebuild-test-db.mjs';
 
 let dbModule;
 try {
@@ -32,7 +27,6 @@ try {
 }
 const {
   PostgresPoolSqlDriver,
-  buildCanonicalConstraintsSql,
   checkDatabaseSchemaParityAsync,
   EXPECTED_MIGRATION_STEP,
 } = dbModule;
@@ -43,19 +37,39 @@ export function buildForwardOnlyMigrationPlan() {
   const migrations = [
     {
       migrationId: '001_canonical_enums_ddl',
-      statements: [buildEnumsDdlFromPrismaSchema()],
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/base/001_extensions.sql'),
+          'utf8',
+        ),
+      ],
     },
     {
       migrationId: '002_canonical_base_tables_ddl',
-      statements: buildBaseTablesDdlFromPrismaSchema(),
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/base/002_canonical_base_tables.sql'),
+          'utf8',
+        ),
+      ],
     },
     {
       migrationId: '003_canonical_indexes_and_foreign_keys_ddl',
-      statements: buildIndexesAndForeignKeysDdlFromPrismaSchema(),
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/base/003_prisma_indexes.sql'),
+          'utf8',
+        ),
+      ],
     },
     {
       migrationId: '004_canonical_constraints_rls_and_runtime_ddl',
-      statements: buildCanonicalConstraintsSql(),
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/base/004_canonical_constraints_rls.sql'),
+          'utf8',
+        ),
+      ],
     },
     {
       migrationId: '005_dynamic_alpha_extensions_ddl',

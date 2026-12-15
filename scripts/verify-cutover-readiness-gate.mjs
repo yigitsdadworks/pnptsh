@@ -20,6 +20,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { buildForwardOnlyMigrationPlan } from './migrate-prod-db.mjs';
+import { runForwardMigrationLintGate } from './lint-forward-migrations.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -223,7 +224,19 @@ try {
 }
 
 // ---------------------------------------------------------------------------
-// Gate 4: Optional Live Vitest Execution
+// Gate 4: Non-Destructive Forward Migration Lint Gate (O-P2-9, >= 047 & Frozen 001-004)
+// ---------------------------------------------------------------------------
+const migrationLint = runForwardMigrationLintGate(REPO_ROOT, { minMigrationNumber: 47 });
+recordGate(
+  'CUTOVER-09',
+  migrationLint.passed,
+  migrationLint.passed
+    ? `Forward migration lint passed on ${migrationLint.scannedFiles.length} SQL file(s) (>= 047) and frozen static base migrations 001-004.`
+    : `Forward migration lint failed (${migrationLint.violations.length} violation(s)): ${migrationLint.violations[0]}`,
+);
+
+// ---------------------------------------------------------------------------
+// Gate 5: Optional Live Vitest Execution
 // ---------------------------------------------------------------------------
 if (runTests) {
   const vt = spawnSync('pnpm', ['vitest', 'run'], {
@@ -232,7 +245,7 @@ if (runTests) {
     stdio: 'inherit',
   });
   recordGate(
-    'CUTOVER-09',
+    'CUTOVER-10',
     vt.status === 0,
     vt.status === 0 ? 'Full Vitest suite passed 100%.' : `Vitest exited with code ${vt.status}.`,
   );

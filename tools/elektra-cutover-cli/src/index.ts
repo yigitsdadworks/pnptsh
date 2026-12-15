@@ -20,6 +20,7 @@ import {
 import {
   ElektraExportValidationError,
   computeElektraFolioTrialBalanceSummary,
+  parseElektraCsvRecords,
   parseElektraGuestProfilesExport,
   parseElektraOpenFolioBalancesExport,
   parseElektraReservationsExport,
@@ -1573,6 +1574,612 @@ export async function ingestElektraExportsToPostgresAsync(
   }
 }
 
+// =============================================================================
+// Wave-16 Sprint 05 (O-P0-3): Elektra Opening-Balance Migration Importer
+// =============================================================================
+
+export type ElektraOpeningBalanceCategory =
+  | 'IN_HOUSE_FOLIO'
+  | 'ADVANCE_DEPOSIT'
+  | 'CITY_LEDGER'
+  | 'DEVREMULK_SENET';
+
+export const ELEKTRA_OPENING_BALANCE_TRX_CODE = 'OPENING_BALANCE_FORWARD' as const;
+export const ELEKTRA_OPENING_BALANCE_CLEARING_GL = '399.99.001' as const;
+export const ELEKTRA_OPENING_BALANCE_GL_ACCOUNTS = {
+  IN_HOUSE_FOLIO: '120.01.001',
+  ADVANCE_DEPOSIT: '340.01.001',
+  CITY_LEDGER: '120.02.001',
+  DEVREMULK_SENET: '121.01.001',
+  CLEARING: ELEKTRA_OPENING_BALANCE_CLEARING_GL,
+} as const;
+
+export interface ElektraOpeningBalanceRecord {
+  readonly sourceRecordId: string;
+  readonly category: ElektraOpeningBalanceCategory;
+  readonly amountTry: string | number;
+  readonly balanceSide?: 'DEBIT' | 'CREDIT' | undefined;
+  readonly sellerVknId: string;
+  readonly folioWindowId: string;
+  readonly unitId?: string | undefined;
+  readonly description?: string | undefined;
+  readonly currencyCode?: string | undefined;
+  readonly fxAmount?: string | number | undefined;
+  readonly tcmbFxRate?: string | number | undefined;
+}
+
+export interface ElektraOpeningBalanceVknReconciliation {
+  readonly sellerVknId: string;
+  readonly elektraTotalTry: string;
+  readonly pgDebitTotalTry: string;
+  readonly pgCreditTotalTry: string;
+  readonly debitVarianceTry: string;
+  readonly creditVarianceTry: string;
+  readonly doubleEntryImbalanceTry: string;
+  readonly varianceTry: string;
+  readonly ledgerRowCount: number;
+  readonly isBalanced: boolean;
+  readonly categoryTotalsTry: {
+    readonly IN_HOUSE_FOLIO: string;
+    readonly ADVANCE_DEPOSIT: string;
+    readonly CITY_LEDGER: string;
+    readonly DEVREMULK_SENET: string;
+  };
+}
+
+export interface ElektraOpeningBalanceImportInput {
+  readonly tenantId: string;
+  readonly cutoverDate: string;
+  readonly records: readonly ElektraOpeningBalanceRecord[];
+  readonly expectedElektraTotalsByVkn?: Readonly<Record<string, string | number>> | undefined;
+}
+
+export interface ElektraOpeningBalanceImportReport {
+  readonly tenantUuid: string;
+  readonly cutoverDate: string;
+  readonly dryRun: boolean;
+  readonly rolledBack: boolean;
+  readonly recordsProcessed: number;
+  readonly recordsImported: number;
+  readonly recordsSkippedIdempotent: number;
+  readonly recordsSkippedZero: number;
+  readonly ledgerRowsInserted: number;
+  readonly perVknReconciliation: readonly ElektraOpeningBalanceVknReconciliation[];
+  readonly totalElektraTry: string;
+  readonly totalPgDebitTry: string;
+  readonly totalPgCreditTry: string;
+  readonly totalVarianceTry: string;
+  readonly reconciliationPassed: boolean;
+}
+
+class ElektraOpeningBalanceRollbackSentinel extends Error {
+  public readonly report: ElektraOpeningBalanceImportReport;
+
+  public constructor(report: ElektraOpeningBalanceImportReport) {
+    super('ELEKTRA_OPENING_BALANCE_ROLLBACK');
+    this.name = 'ElektraOpeningBalanceRollbackSentinel';
+    this.report = report;
+  }
+}
+
+function isValidStrictIsoDate(raw: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
+  const [yStr, mStr, dStr] = raw.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const d = Number(dStr);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() + 1 === m && dt.getUTCDate() === d;
+}
+
+function resolveOpeningBalanceGlPair(
+  category: ElektraOpeningBalanceCategory,
+  rawAmount: Decimal,
+  balanceSide?: 'DEBIT' | 'CREDIT',
+): { debitGl: string; creditGl: string } {
+  const isCreditSide = balanceSide === 'CREDIT' || rawAmount.isNegative();
+  switch (category) {
+    case 'IN_HOUSE_FOLIO':
+      return isCreditSide
+        ? {
+            debitGl: ELEKTRA_OPENING_BALANCE_CLEARING_GL,
+            creditGl: ELEKTRA_OPENING_BALANCE_GL_ACCOUNTS.IN_HOUSE_FOLIO,
+          }
+        : {
+            debitGl: ELEKTRA_OPENING_BALANCE_GL_ACCOUNTS.IN_HOUSE_FOLIO,
+            creditGl: ELEKTRA_OPENING_BALANCE_CLEARING_GL,
+          };
+    case 'ADVANCE_DEPOSIT':
+      return {
+        debitGl: ELEKTRA_OPENING_BALANCE_CLEARING_GL,
+        creditGl: ELEKTRA_OPENING_BALANCE_GL_ACCOUNTS.ADVANCE_DEPOSIT,
+      };
+    case 'CITY_LEDGER':
+      return isCreditSide
+        ? {
+            debitGl: ELEKTRA_OPENING_BALANCE_CLEARING_GL,
+            creditGl: ELEKTRA_OPENING_BALANCE_GL_ACCOUNTS.CITY_LEDGER,
+          }
+        : {
+            debitGl: ELEKTRA_OPENING_BALANCE_GL_ACCOUNTS.CITY_LEDGER,
+            creditGl: ELEKTRA_OPENING_BALANCE_CLEARING_GL,
+          };
+    case 'DEVREMULK_SENET':
+      return {
+        debitGl: ELEKTRA_OPENING_BALANCE_GL_ACCOUNTS.DEVREMULK_SENET,
+        creditGl: ELEKTRA_OPENING_BALANCE_CLEARING_GL,
+      };
+  }
+}
+
+type SqlQueryTx = {
+  query: <T = unknown>(
+    sql: string,
+    params?: unknown[],
+  ) => Promise<{ rows: T[]; rowCount?: number | null | undefined }>;
+};
+
+/**
+ * Posts idempotent, balanced opening-balance journals (`trx_code = 'OPENING_BALANCE_FORWARD'`,
+ * keyed idempotently on `elektra_ob:${sourceRecordId}`) dated to `cutoverDate` (prior to first
+ * Night Audit) per `seller_vkn_id` and `folio_window`, then runs a live PostgreSQL per-VKN
+ * opening trial-balance reconciliation gate (0.00 TRY variance required).
+ */
+export async function importElektraOpeningBalancesTx(
+  tx: SqlQueryTx,
+  input: ElektraOpeningBalanceImportInput,
+  options: { readonly dryRun?: boolean } = {},
+): Promise<ElektraOpeningBalanceImportReport> {
+  const dryRun = options.dryRun === true;
+  const cutoverDate = input.cutoverDate.trim();
+  if (!isValidStrictIsoDate(cutoverDate)) {
+    throw new Error(
+      `ELEKTRA_OB_INVALID_CUTOVER_DATE: --cutover-date '${input.cutoverDate}' must be a valid YYYY-MM-DD date.`,
+    );
+  }
+  if (!input.records || input.records.length === 0) {
+    throw new Error('ELEKTRA_OB_EMPTY_RECORDS: At least one opening balance record is required.');
+  }
+
+  const tenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+    input.tenantId.trim(),
+  )
+    ? input.tenantId.trim()
+    : toDeterministicUuid('tenant', input.tenantId.trim());
+
+  // Enforce cutoverDate is strictly prior to the first closed Night Audit for this tenant
+  const firstAuditRes = await tx.query<{ first_closed_date: string | null }>(
+    `SELECT MIN(business_date_closed)::text AS first_closed_date
+       FROM public.night_audit_run_log
+      WHERE tenant_id = $1::uuid`,
+    [tenantUuid],
+  );
+  const firstClosedDate = firstAuditRes.rows[0]?.first_closed_date?.slice(0, 10) ?? null;
+  if (firstClosedDate && cutoverDate >= firstClosedDate) {
+    throw new Error(
+      `ELEKTRA_CUTOVER_DATE_NOT_PRIOR_TO_NIGHT_AUDIT: cutoverDate (${cutoverDate}) must be strictly before first closed Night Audit (${firstClosedDate}) for tenant ${tenantUuid}.`,
+    );
+  }
+
+  const seenSourceIds = new Set<string>();
+  const referenceNos: string[] = [];
+  const elektraExpectedByVkn = new Map<string, Decimal>();
+  const categoryTotalsByVkn = new Map<
+    string,
+    {
+      IN_HOUSE_FOLIO: Decimal;
+      ADVANCE_DEPOSIT: Decimal;
+      CITY_LEDGER: Decimal;
+      DEVREMULK_SENET: Decimal;
+    }
+  >();
+
+  let recordsImported = 0;
+  let recordsSkippedIdempotent = 0;
+  let recordsSkippedZero = 0;
+  let ledgerRowsInserted = 0;
+
+  for (const rec of input.records) {
+    const sourceRecordId = rec.sourceRecordId.trim();
+    if (!sourceRecordId) {
+      throw new Error('ELEKTRA_OB_MISSING_SOURCE_RECORD_ID: Every opening balance record requires sourceRecordId.');
+    }
+    if (seenSourceIds.has(sourceRecordId)) {
+      throw new Error(
+        `ELEKTRA_OB_DUPLICATE_SOURCE_RECORD_ID: Duplicate sourceRecordId '${sourceRecordId}' in opening balance batch.`,
+      );
+    }
+    seenSourceIds.add(sourceRecordId);
+
+    const parsedAmount = new Decimal(rec.amountTry);
+    if (!parsedAmount.isFinite()) {
+      throw new Error(
+        `ELEKTRA_OB_INVALID_AMOUNT: Non-finite amount '${String(rec.amountTry)}' on sourceRecordId '${sourceRecordId}'.`,
+      );
+    }
+    const absAmount = parsedAmount.abs().toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+    if (absAmount.eq(0)) {
+      recordsSkippedZero += 1;
+      continue;
+    }
+    const absAmountStr = absAmount.toFixed(2);
+
+    const sellerVknId = rec.sellerVknId.trim();
+    const folioWindowId = rec.folioWindowId.trim();
+
+    // Verify folio_window exists for tenant & matches seller_vkn_id
+    const fwRes = await tx.query<{ seller_vkn_id: string; window_status: string }>(
+      `SELECT seller_vkn_id::text AS seller_vkn_id, window_status
+         FROM public.folio_window
+        WHERE tenant_id = $1::uuid
+          AND folio_window_id = $2::uuid
+        LIMIT 1`,
+      [tenantUuid, folioWindowId],
+    );
+    const fwRow = fwRes.rows[0];
+    if (!fwRow) {
+      throw new Error(
+        `ELEKTRA_OB_FOLIO_WINDOW_NOT_FOUND: folio_window '${folioWindowId}' not found for tenant ${tenantUuid} (sourceRecordId='${sourceRecordId}').`,
+      );
+    }
+    if (fwRow.seller_vkn_id !== sellerVknId) {
+      throw new Error(
+        `ELEKTRA_OB_FOLIO_WINDOW_VKN_MISMATCH: folio_window '${folioWindowId}' belongs to seller_vkn_id '${fwRow.seller_vkn_id}', not '${sellerVknId}' (sourceRecordId='${sourceRecordId}').`,
+      );
+    }
+
+    const { debitGl, creditGl } = resolveOpeningBalanceGlPair(
+      rec.category,
+      parsedAmount,
+      rec.balanceSide,
+    );
+
+    const idempotencyKey = `elektra_ob:${sourceRecordId}`.slice(0, 64);
+    referenceNos.push(idempotencyKey);
+
+    const journalBatchId = toDeterministicUuid(`elektra_ob_batch:${tenantUuid}`, sourceRecordId);
+    const debitEntryId = toDeterministicUuid(`elektra_ob:${tenantUuid}`, `${sourceRecordId}:D`);
+    const creditEntryId = toDeterministicUuid(`elektra_ob:${tenantUuid}`, `${sourceRecordId}:C`);
+
+    const currencyCode = (rec.currencyCode ?? 'TRY').trim().toUpperCase().slice(0, 3);
+    const fxAmountStr =
+      rec.fxAmount !== undefined
+        ? new Decimal(rec.fxAmount).abs().toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2)
+        : absAmountStr;
+    const tcmbFxRateStr =
+      rec.tcmbFxRate !== undefined
+        ? new Decimal(rec.tcmbFxRate).toDecimalPlaces(6, Decimal.ROUND_HALF_EVEN).toFixed(6)
+        : '1.000000';
+    const description =
+      rec.description?.trim() ||
+      `Elektra opening balance forward [${rec.category}] (${sourceRecordId})`;
+
+    const insertLegSql = `
+      INSERT INTO public.folio_ledger_entry (
+        entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+        business_date, entry_direction, trx_code, usali_schedule_code,
+        logo_gl_account_code, is_non_fiscal_passthrough,
+        net_amount_try, kdv_rate_pct, kdv_amount_try,
+        konaklama_tax_rate_pct, konaklama_tax_amt_try, gross_amount_try,
+        fx_currency_code, fx_amount, tcmb_fx_rate,
+        transaction_group, is_revenue, is_operating_expense,
+        debit_amount_try, credit_amount_try, amount_net_try,
+        journal_batch_id, description, reference_no
+      ) VALUES (
+        $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+        $6::date, $7, $8, 'OPENING_BAL',
+        $9, FALSE,
+        $10::numeric(18,2), 0.00, 0.00,
+        0.00, 0.00, $10::numeric(18,2),
+        $11, $12::numeric(18,2), $13::numeric(12,6),
+        'OPENING_BALANCE', FALSE, FALSE,
+        $14::numeric(18,2), $15::numeric(18,2), $10::numeric(18,2),
+        $16::uuid, $17, $18
+      )
+      ON CONFLICT (entry_id) DO NOTHING
+      RETURNING entry_id::text AS entry_id
+    `;
+
+    const drRes = await tx.query<{ entry_id: string }>(insertLegSql, [
+      debitEntryId,
+      tenantUuid,
+      folioWindowId,
+      sellerVknId,
+      rec.unitId ?? null,
+      cutoverDate,
+      'D',
+      ELEKTRA_OPENING_BALANCE_TRX_CODE,
+      debitGl,
+      absAmountStr,
+      currencyCode,
+      fxAmountStr,
+      tcmbFxRateStr,
+      absAmountStr,
+      '0.00',
+      journalBatchId,
+      description,
+      idempotencyKey,
+    ]);
+
+    const crRes = await tx.query<{ entry_id: string }>(insertLegSql, [
+      creditEntryId,
+      tenantUuid,
+      folioWindowId,
+      sellerVknId,
+      rec.unitId ?? null,
+      cutoverDate,
+      'C',
+      ELEKTRA_OPENING_BALANCE_TRX_CODE,
+      creditGl,
+      absAmountStr,
+      currencyCode,
+      fxAmountStr,
+      tcmbFxRateStr,
+      '0.00',
+      absAmountStr,
+      journalBatchId,
+      description,
+      idempotencyKey,
+    ]);
+
+    const insertedCount = drRes.rows.length + crRes.rows.length;
+    ledgerRowsInserted += insertedCount;
+    if (insertedCount === 2) {
+      recordsImported += 1;
+    } else if (insertedCount === 0) {
+      recordsSkippedIdempotent += 1;
+    } else {
+      throw new Error(
+        `ELEKTRA_OB_PARTIAL_JOURNAL_CORRUPTION: Only ${insertedCount} leg inserted for sourceRecordId '${sourceRecordId}'.`,
+      );
+    }
+
+    elektraExpectedByVkn.set(
+      sellerVknId,
+      (elektraExpectedByVkn.get(sellerVknId) ?? new Decimal(0)).plus(absAmount),
+    );
+    const catTotals = categoryTotalsByVkn.get(sellerVknId) ?? {
+      IN_HOUSE_FOLIO: new Decimal(0),
+      ADVANCE_DEPOSIT: new Decimal(0),
+      CITY_LEDGER: new Decimal(0),
+      DEVREMULK_SENET: new Decimal(0),
+    };
+    catTotals[rec.category] = catTotals[rec.category].plus(absAmount);
+    categoryTotalsByVkn.set(sellerVknId, catTotals);
+  }
+
+  // Merge any externally supplied Elektra control totals per VKN
+  const allVknIds = new Set<string>(elektraExpectedByVkn.keys());
+  if (input.expectedElektraTotalsByVkn) {
+    for (const vknId of Object.keys(input.expectedElektraTotalsByVkn)) {
+      allVknIds.add(vknId);
+    }
+  }
+
+  const pgAggRes =
+    referenceNos.length > 0
+      ? await tx.query<{
+          seller_vkn_id: string;
+          ledger_row_count: number;
+          pg_debit_total: string;
+          pg_credit_total: string;
+        }>(
+          `SELECT seller_vkn_id::text AS seller_vkn_id,
+                  COUNT(*)::int AS ledger_row_count,
+                  COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'D'), 0)::numeric(18,2)::text AS pg_debit_total,
+                  COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'C'), 0)::numeric(18,2)::text AS pg_credit_total
+             FROM public.folio_ledger_entry
+            WHERE tenant_id = $1::uuid
+              AND trx_code = $2
+              AND business_date = $3::date
+              AND reference_no = ANY($4::text[])
+            GROUP BY seller_vkn_id`,
+          [tenantUuid, ELEKTRA_OPENING_BALANCE_TRX_CODE, cutoverDate, referenceNos],
+        )
+      : { rows: [] };
+
+  const pgByVkn = new Map(pgAggRes.rows.map((r) => [r.seller_vkn_id, r]));
+  for (const r of pgAggRes.rows) {
+    allVknIds.add(r.seller_vkn_id);
+  }
+
+  const perVknReconciliation: ElektraOpeningBalanceVknReconciliation[] = [];
+  let totalElektra = new Decimal(0);
+  let totalPgDebit = new Decimal(0);
+  let totalPgCredit = new Decimal(0);
+  let totalVariance = new Decimal(0);
+
+  for (const vknId of Array.from(allVknIds).sort()) {
+    const overrideRaw = input.expectedElektraTotalsByVkn?.[vknId];
+    const elektraDec =
+      overrideRaw !== undefined
+        ? new Decimal(overrideRaw).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+        : (elektraExpectedByVkn.get(vknId) ?? new Decimal(0)).toDecimalPlaces(
+            2,
+            Decimal.ROUND_HALF_EVEN,
+          );
+    const pgRow = pgByVkn.get(vknId);
+    const pgDebitDec = new Decimal(pgRow?.pg_debit_total ?? '0.00').toDecimalPlaces(
+      2,
+      Decimal.ROUND_HALF_EVEN,
+    );
+    const pgCreditDec = new Decimal(pgRow?.pg_credit_total ?? '0.00').toDecimalPlaces(
+      2,
+      Decimal.ROUND_HALF_EVEN,
+    );
+
+    const debitVar = pgDebitDec.minus(elektraDec).abs().toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+    const creditVar = pgCreditDec.minus(elektraDec).abs().toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+    const doubleEntryVar = pgDebitDec
+      .minus(pgCreditDec)
+      .abs()
+      .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+    const combinedVar = debitVar
+      .plus(creditVar)
+      .plus(doubleEntryVar)
+      .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+
+    const catTotals = categoryTotalsByVkn.get(vknId) ?? {
+      IN_HOUSE_FOLIO: new Decimal(0),
+      ADVANCE_DEPOSIT: new Decimal(0),
+      CITY_LEDGER: new Decimal(0),
+      DEVREMULK_SENET: new Decimal(0),
+    };
+
+    perVknReconciliation.push({
+      sellerVknId: vknId,
+      elektraTotalTry: elektraDec.toFixed(2),
+      pgDebitTotalTry: pgDebitDec.toFixed(2),
+      pgCreditTotalTry: pgCreditDec.toFixed(2),
+      debitVarianceTry: debitVar.toFixed(2),
+      creditVarianceTry: creditVar.toFixed(2),
+      doubleEntryImbalanceTry: doubleEntryVar.toFixed(2),
+      varianceTry: combinedVar.toFixed(2),
+      ledgerRowCount: Number(pgRow?.ledger_row_count ?? 0),
+      isBalanced: combinedVar.eq(0),
+      categoryTotalsTry: {
+        IN_HOUSE_FOLIO: catTotals.IN_HOUSE_FOLIO.toFixed(2),
+        ADVANCE_DEPOSIT: catTotals.ADVANCE_DEPOSIT.toFixed(2),
+        CITY_LEDGER: catTotals.CITY_LEDGER.toFixed(2),
+        DEVREMULK_SENET: catTotals.DEVREMULK_SENET.toFixed(2),
+      },
+    });
+
+    totalElektra = totalElektra.plus(elektraDec);
+    totalPgDebit = totalPgDebit.plus(pgDebitDec);
+    totalPgCredit = totalPgCredit.plus(pgCreditDec);
+    totalVariance = totalVariance.plus(combinedVar);
+  }
+
+  const reconciliationPassed =
+    totalVariance.eq(0) && perVknReconciliation.every((v) => v.isBalanced);
+
+  return {
+    tenantUuid,
+    cutoverDate,
+    dryRun,
+    rolledBack: dryRun || !reconciliationPassed,
+    recordsProcessed: input.records.length,
+    recordsImported,
+    recordsSkippedIdempotent,
+    recordsSkippedZero,
+    ledgerRowsInserted,
+    perVknReconciliation,
+    totalElektraTry: totalElektra.toFixed(2),
+    totalPgDebitTry: totalPgDebit.toFixed(2),
+    totalPgCreditTry: totalPgCredit.toFixed(2),
+    totalVarianceTry: totalVariance.toFixed(2),
+    reconciliationPassed,
+  };
+}
+
+export async function importElektraOpeningBalancesAsync(
+  driver: ReturnType<typeof getSharedPostgresPoolDriver>,
+  input: ElektraOpeningBalanceImportInput,
+  options: { readonly dryRun?: boolean } = {},
+): Promise<ElektraOpeningBalanceImportReport> {
+  const dryRun = options.dryRun === true;
+  const tenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+    input.tenantId.trim(),
+  )
+    ? input.tenantId.trim()
+    : toDeterministicUuid('tenant', input.tenantId.trim());
+
+  try {
+    return await driver.withTenantTransaction(tenantUuid, async (tx) => {
+      const report = await importElektraOpeningBalancesTx(tx, input, { dryRun });
+      if (dryRun || !report.reconciliationPassed) {
+        throw new ElektraOpeningBalanceRollbackSentinel(report);
+      }
+      return report;
+    });
+  } catch (err) {
+    if (err instanceof ElektraOpeningBalanceRollbackSentinel) {
+      return err.report;
+    }
+    throw err;
+  }
+}
+
+function parseOpeningBalancesFileContent(
+  rawText: string,
+  filePath: string,
+): {
+  records: ElektraOpeningBalanceRecord[];
+  expectedElektraTotalsByVkn?: Record<string, string | number>;
+} {
+  const lower = filePath.toLowerCase();
+  const validCategories = new Set<ElektraOpeningBalanceCategory>([
+    'IN_HOUSE_FOLIO',
+    'ADVANCE_DEPOSIT',
+    'CITY_LEDGER',
+    'DEVREMULK_SENET',
+  ]);
+
+  let rawRows: Array<Record<string, unknown>>;
+  let expectedElektraTotalsByVkn: Record<string, string | number> | undefined;
+
+  if (lower.endsWith('.csv')) {
+    rawRows = parseElektraCsvRecords(rawText);
+  } else {
+    const parsed = JSON.parse(rawText) as unknown;
+    if (Array.isArray(parsed)) {
+      rawRows = parsed as Array<Record<string, unknown>>;
+    } else if (parsed && typeof parsed === 'object') {
+      const obj = parsed as Record<string, unknown>;
+      const list = obj['records'] ?? obj['openingBalances'] ?? obj['rows'];
+      if (!Array.isArray(list)) {
+        throw new Error(
+          'ELEKTRA_OB_INVALID_FILE: JSON file must be an array or object with a records/openingBalances/rows array.',
+        );
+      }
+      rawRows = list as Array<Record<string, unknown>>;
+      if (
+        obj['expectedElektraTotalsByVkn'] &&
+        typeof obj['expectedElektraTotalsByVkn'] === 'object' &&
+        !Array.isArray(obj['expectedElektraTotalsByVkn'])
+      ) {
+        expectedElektraTotalsByVkn = obj['expectedElektraTotalsByVkn'] as Record<
+          string,
+          string | number
+        >;
+      }
+    } else {
+      throw new Error('ELEKTRA_OB_INVALID_FILE: Unsupported opening balances JSON structure.');
+    }
+  }
+
+  const records: ElektraOpeningBalanceRecord[] = rawRows.map((row, idx) => {
+    const category = String(row['category'] ?? '').trim().toUpperCase() as ElektraOpeningBalanceCategory;
+    if (!validCategories.has(category)) {
+      throw new Error(
+        `ELEKTRA_OB_INVALID_CATEGORY: Row ${idx} has invalid category '${String(row['category'])}'.`,
+      );
+    }
+    const rawSide = row['balanceSide'] !== undefined ? String(row['balanceSide']).trim().toUpperCase() : undefined;
+    const balanceSide =
+      rawSide === 'DEBIT' || rawSide === 'CREDIT' ? rawSide : undefined;
+    return {
+      sourceRecordId: String(row['sourceRecordId'] ?? '').trim(),
+      category,
+      amountTry: (row['amountTry'] ?? '') as string | number,
+      ...(balanceSide ? { balanceSide } : {}),
+      sellerVknId: String(row['sellerVknId'] ?? '').trim(),
+      folioWindowId: String(row['folioWindowId'] ?? '').trim(),
+      ...(row['unitId'] ? { unitId: String(row['unitId']).trim() } : {}),
+      ...(row['description'] ? { description: String(row['description']).trim() } : {}),
+      ...(row['currencyCode'] ? { currencyCode: String(row['currencyCode']).trim() } : {}),
+      ...(row['fxAmount'] !== undefined ? { fxAmount: row['fxAmount'] as string | number } : {}),
+      ...(row['tcmbFxRate'] !== undefined ? { tcmbFxRate: row['tcmbFxRate'] as string | number } : {}),
+    };
+  });
+
+  return {
+    records,
+    ...(expectedElektraTotalsByVkn ? { expectedElektraTotalsByVkn } : {}),
+  };
+}
+
 export async function runElektraCutoverCliAsync(argv: readonly string[] = []): Promise<{
   exitCode: number;
   summary: Record<string, unknown>;
@@ -1582,10 +2189,60 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
   const guestsFile = extractCliFlagValue(argv, '--guests-file');
   const reservationsFile = extractCliFlagValue(argv, '--reservations-file');
   const folioBalancesFile = extractCliFlagValue(argv, '--folio-balances-file');
+  const openingBalancesFile = extractCliFlagValue(argv, '--opening-balances-file');
+  const cutoverDateFlag = extractCliFlagValue(argv, '--cutover-date');
   const explicitFormat = extractCliFlagValue(argv, '--elektra-format');
   const fxRatesJsonFlag = extractCliFlagValue(argv, '--fx-rates-json');
   const parseOnly = argv.includes('--parse-only');
   const dryRun = argv.includes('--dry-run');
+
+  if (openingBalancesFile) {
+    const tenantId = extractCliFlagValue(argv, '--tenant-id')?.trim();
+    const cutoverDate = cutoverDateFlag?.trim();
+    if (!tenantId || !cutoverDate) {
+      return {
+        exitCode: 2,
+        summary: {
+          error: 'MISSING_REQUIRED_CLI_FLAGS',
+          message:
+            '--tenant-id and --cutover-date (YYYY-MM-DD, prior to first Night Audit) are required for --opening-balances-file.',
+        },
+      };
+    }
+    if (!fs.existsSync(openingBalancesFile)) {
+      return {
+        exitCode: 2,
+        summary: {
+          error: 'FILE_NOT_FOUND',
+          message: `Opening balances file not found: ${openingBalancesFile}`,
+        },
+      };
+    }
+    const parsedOb = parseOpeningBalancesFileContent(
+      fs.readFileSync(openingBalancesFile, 'utf8'),
+      openingBalancesFile,
+    );
+    const driver = getSharedPostgresPoolDriver();
+    const openingBalancesReport = await importElektraOpeningBalancesAsync(
+      driver,
+      {
+        tenantId,
+        cutoverDate,
+        records: parsedOb.records,
+        expectedElektraTotalsByVkn: parsedOb.expectedElektraTotalsByVkn,
+      },
+      { dryRun },
+    );
+    return {
+      exitCode: openingBalancesReport.reconciliationPassed ? 0 : 1,
+      summary: {
+        mode: dryRun
+          ? 'ELEKTRA_OPENING_BALANCES_DRY_RUN'
+          : 'ELEKTRA_OPENING_BALANCES_IMPORTED',
+        openingBalancesReport,
+      },
+    };
+  }
 
   let fxRatesByCurrency: Record<string, string | number> | undefined;
   if (fxRatesJsonFlag) {

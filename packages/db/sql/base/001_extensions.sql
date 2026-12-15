@@ -1,0 +1,11 @@
+DO $$ BEGIN
+  CREATE TYPE "timeshare_legal_regime_enum" AS ENUM (
+    'KMK_634_DEED_MIN_15D',
+    'TKHK_6502_RIGHT_TO_USE',
+    'DEVREMULK_DEEDED_KMK',
+    'DEVRE_TATIL_CONTRACTUAL_TKHK',
+    'TAPULU_634_KMK',
+    'DEVRETATIL_TKHK_50'
+  );
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;

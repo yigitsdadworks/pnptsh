@@ -2,10 +2,10 @@
 
 ## 1. Neon Cloud PostgreSQL Forward-Only Migration Runbook (`O-P2-8`, `V-01`)
 
-Before promoting a new release to Vercel or starting the long-running worker, verify schema parity against the target PostgreSQL database (currently **49 registered steps**, SQL `002..046`, including `public.folio_tender_gl_account` and all additive columns):
+Before promoting a new release to Vercel or starting the long-running worker, verify schema parity against the target PostgreSQL database (currently **53 registered steps**: frozen static base `001–004` under `packages/db/sql/base/*.sql` + numbered forward-only SQL `002..050`, including `public.folio_tender_gl_account` and all additive columns). All future schema changes MUST be authored strictly as new numbered forward-only SQL migrations (`051+`); steps `001–004` are immutable static snapshots verified by `CUTOVER-09`.
 
 ```bash
-# 1. Pre-flight check (read-only; exits 0 iff all 49 steps, SHA-256 checksums, and critical tables/columns match)
+# 1. Pre-flight check (read-only; exits 0 iff all 53 steps, SHA-256 checksums, and critical tables/columns match)
 DATABASE_URL="<neon-postgres-connection-string>" node scripts/migrate-prod-db.mjs --check-only
 
 # 2. Apply pending forward-only migrations inside a single atomic transaction
@@ -62,3 +62,40 @@ When omitted behind a reverse proxy or Vercel unified routing, all links cleanly
 - `--tenant-id` and `--vkn-id` are **mandatory** (no hardcoded `'narven-resort'` or `'VKN-NARVEN-AS'` defaults).
 - Non-TRY reservation rates require an explicit FX rate via `--fx-rates-json '{"EUR":"38.50","USD":"35.20"}'` (or JSON file path) or a live row in `public.fx_daily_exchange_rate`; missing FX rates abort with `ELEKTRA_MISSING_FX_RATE`.
 - Trial-balance verification independently compares ElektraWeb closing balances against PostgreSQL migrated ledger `SUM(debit)` and `SUM(credit)` and aborts (`NO_GO_ABORT`, exit code `1`) on any discrepancy.
+- Opening-balance cutover (`--opening-balances-file` + `--cutover-date`, strictly prior to first Night Audit) posts balanced double-entry opening journals (`trx_code = 'OPENING_BALANCE_FORWARD'`, keyed idempotently on `elektra_ob:${sourceRecordId}`) per `seller_vkn_id` and `folio_window`:
+  - In-house guest folio balances: `DR 120.01.001` / `CR 399.99.001` (reversed for credit balances)
+  - Advance deposits: `DR 399.99.001` / `CR 340.01.001`
+  - City-ledger agency/corporate receivables: `DR 120.02.001` / `CR 399.99.001`
+  - Devremülk promissory senet opening balances: `DR 121.01.001` / `CR 399.99.001`
+
+```bash
+# 1. Dry-run opening balances inside a rolled-back transaction (0.00 TRY variance gate per VKN)
+DATABASE_URL="<postgres-url>" pnpm --filter @panoptesh/elektra-cutover-cli run cutover:ingest -- \
+  --opening-balances-file=./elektra-opening-balances.json \
+  --tenant-id="<tenant-uuid>" \
+  --cutover-date="2026-06-01" \
+  --dry-run
+
+# 2. Commit idempotent opening balances (re-runnable without duplicating ledger entries)
+DATABASE_URL="<postgres-url>" pnpm --filter @panoptesh/elektra-cutover-cli run cutover:ingest -- \
+  --opening-balances-file=./elektra-opening-balances.json \
+  --tenant-id="<tenant-uuid>" \
+  --cutover-date="2026-06-01"
+```
+
+---
+
+## 5. 7-Day Shadow Night Audit Verification Checklist (`O-P0-3`)
+
+Before switching live property billing from ElektraWeb to Panoptes Resort OS, execute **7 consecutive days of parallel shadow Night Audits** and sign off every gate with **0.00 TRY unexplained variance**:
+
+| Day | Checkpoint | Verification Command / Evidence | Pass Criterion |
+| --- | --- | --- | --- |
+| **Day 0** | Opening-Balance Cutover & Freeze | `--opening-balances-file ... --cutover-date ... --dry-run` then live commit | `reconciliationPassed = true`, `totalVarianceTry = "0.00"` across every `seller_vkn_id` (`120.01.001`, `340.01.001`, `120.02.001`, `121.01.001` vs `399.99.001`) |
+| **Day 1** | Shadow Night Audit #1 — Room, Tax & Folio Rollover | Replay Elektra Day 1 charges, payments & Night Audit via `--pg-source` | `0.00 TRY` variance on Room Revenue, Child Pricing, KDV (10%/20%), Konaklama Vergisi (2%), and GL Debit/Credit |
+| **Day 2** | Shadow Night Audit #2 — Multi-VKN & Window Routing (W1–W8) | Compare Hotel Operator vs Thermal Clinic vs HOA VKN trial balances | Zero cross-VKN folio leakage; every window routed to matching `seller_vkn_id` |
+| **Day 3** | Shadow Night Audit #3 — POS, Minibar & Spa Charge-to-Room | Reconcile POS/Minibar/Spa postings & VAT breakdown against Elektra Z-report | `0.00 TRY` variance; idempotency keys prevent duplicate room charges |
+| **Day 4** | Shadow Night Audit #4 — City Ledger, Advance Deposits & Refunds | Reconcile `120.02.001` agency AR, `340.01.001` deposits, and void/refund reversals | `0.00 TRY` variance; all reversals preserve immutable append-only ledger |
+| **Day 5** | Shadow Night Audit #5 — Devremülk Senet & HOA Aidat | Reconcile `121.01.001` senet balances, 14-day TKHK Art. 50 cooling-off locks, and Aidat receivables | `0.00 TRY` variance; zero premature senet postings inside cooling-off window |
+| **Day 6** | Shadow Night Audit #6 — Statutory Outbox (GİB e-Fatura, Logo REST, KBS) | Verify outbox dispatch payloads, e-Defter period locks, and KBS guest manifest count | 100% payload parity; zero dead-lettered statutory outbox items |
+| **Day 7** | Shadow Night Audit #7 — Final Go/No-Go Sign-Off & Cutover Readiness | Run `node scripts/verify-cutover-readiness-gate.mjs` (9/9) + `--pg-source --verify-otb --verify-kale --verify-gmp3 --verify-logo-kbs` | `decision = "GO"`, `isBetaCutoverUnlocked = true`, Income Auditor & GM sign-off recorded |
