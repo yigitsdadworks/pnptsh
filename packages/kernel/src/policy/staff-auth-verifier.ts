@@ -915,7 +915,7 @@ export function verifySignedSessionToken(
 
 export interface StaffActiveCheckResult {
   readonly active: boolean;
-  readonly reason?: 'STAFF_USER_DEACTIVATED';
+  readonly reason?: 'STAFF_USER_DEACTIVATED' | 'STAFF_USER_NOT_FOUND';
   readonly liveRoleCode?: string;
   readonly liveUserId?: string;
   readonly livePrivilegeTier?: number;
@@ -987,7 +987,7 @@ export async function verifyStaffUserActiveInPostgresAsync(
           : {}),
       };
     }
-    return { active: true };
+    return { active: false, reason: 'STAFF_USER_NOT_FOUND' };
   };
 
   if (typeof driver.withTenantTransaction === 'function') {
@@ -1131,12 +1131,18 @@ export async function verifyCryptographicMakerCheckerAsync(
     input.hmacSecret,
   );
   if (!verified.valid || !verified.payload) {
-    if (verified.reason === 'STAFF_USER_DEACTIVATED') {
+    if (verified.reason === 'STAFF_USER_DEACTIVATED' || verified.reason === 'STAFF_USER_NOT_FOUND') {
       return {
         ok: false,
         status: 403,
-        error: 'APPROVER_STAFF_DEACTIVATED',
-        message: 'Approver staff account is deactivated in PostgreSQL IAM.',
+        error:
+          verified.reason === 'STAFF_USER_NOT_FOUND'
+            ? 'APPROVER_STAFF_NOT_FOUND'
+            : 'APPROVER_STAFF_DEACTIVATED',
+        message:
+          verified.reason === 'STAFF_USER_NOT_FOUND'
+            ? 'Approver staff account does not exist in PostgreSQL IAM.'
+            : 'Approver staff account is deactivated in PostgreSQL IAM.',
       };
     }
     return {
@@ -1176,7 +1182,13 @@ export async function verifyCryptographicMakerCheckerAsync(
   }
 
   const requiredKeys = input.requiredActionKeys ?? ['FIN_AUDIT_VERIFY', 'FIN_REBATE_POST'];
-  const hasPermission = requiredKeys.some((key) => can(approverActor, key).allowed);
+  const hasPermission = requiredKeys.some((key) => {
+    const decision = can(approverActor, key);
+    return (
+      decision.allowed ||
+      (decision.requiresMakerChecker === true && decision.reason === 'REQUIRES_MAKER_CHECKER')
+    );
+  });
   if (!hasPermission) {
     return {
       ok: false,

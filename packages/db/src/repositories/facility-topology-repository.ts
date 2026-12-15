@@ -614,6 +614,65 @@ export class FacilityTopologyRepository {
     });
   }
 
+  /**
+   * Resolves per-staff authorized VKN tax numbers (Wave-17 Sprint 01: O-P2-9).
+   * - If the staff row specifies explicit `allowedVknUuids`, resolves only those `legal_entity_vkn` rows.
+   * - Otherwise, only D01 GM / System Admin / D16 Financial Controller receive the full tenant VKN list.
+   * - All other roles default strictly to the tenant's `HOTEL_OPERATOR` / `OPERATOR_RESORT` VKN(s).
+   */
+  public async listScopedVknNumbers(
+    tenantId: string,
+    options?: {
+      readonly allowedVknUuids?: readonly string[] | null;
+      readonly roleCode?: string | null;
+    },
+  ): Promise<string[]> {
+    const tenantUuid = normalizeTenantUuid(tenantId);
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const explicitUuids = (options?.allowedVknUuids ?? [])
+      .map((id) => String(id).trim().toLowerCase())
+      .filter((id) => uuidRe.test(id));
+    const normRole = (options?.roleCode ?? '').trim().toUpperCase();
+    const isFullVknRole =
+      normRole === 'D01_GENERAL_MANAGER' ||
+      normRole === 'D01_PLATFORM_SYSTEM_ADMINISTRATOR' ||
+      normRole === 'D16_FINANCIAL_CONTROLLER' ||
+      normRole === 'D16_CHIEF_FINANCIAL_OFFICER';
+
+    return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      if (explicitUuids.length > 0) {
+        const res = await client.query<{ vkn_tax_number: string }>(
+          `SELECT vkn_tax_number
+             FROM public.legal_entity_vkn
+            WHERE tenant_id = $1::uuid
+              AND vkn_id = ANY($2::uuid[])
+            ORDER BY created_at ASC`,
+          [tenantUuid, explicitUuids],
+        );
+        return res.rows.map((r) => r.vkn_tax_number);
+      }
+      if (isFullVknRole) {
+        const res = await client.query<{ vkn_tax_number: string }>(
+          `SELECT vkn_tax_number
+             FROM public.legal_entity_vkn
+            WHERE tenant_id = $1::uuid
+            ORDER BY created_at ASC`,
+          [tenantUuid],
+        );
+        return res.rows.map((r) => r.vkn_tax_number);
+      }
+      const res = await client.query<{ vkn_tax_number: string }>(
+        `SELECT vkn_tax_number
+           FROM public.legal_entity_vkn
+          WHERE tenant_id = $1::uuid
+            AND entity_role IN ('HOTEL_OPERATOR', 'OPERATOR_RESORT')
+          ORDER BY created_at ASC`,
+        [tenantUuid],
+      );
+      return res.rows.map((r) => r.vkn_tax_number);
+    });
+  }
+
   public async getFullTopologySnapshot(tenantId: string): Promise<FacilityTopologySnapshot> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     const [buildings, categories, units, lockOffEdges] = await Promise.all([

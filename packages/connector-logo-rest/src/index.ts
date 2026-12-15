@@ -955,6 +955,8 @@ export interface HttpLogoRestApiClientConfig {
   readonly periodNr?: string | undefined;
   readonly staticAccessToken?: string | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
+  /** When true (e.g. endpoint loaded from DB credential row), never fall back to PANOPTESH_LOGO_USERNAME/PASSWORD env vars. */
+  readonly disableEnvCredentialFallback?: boolean | undefined;
 }
 
 /**
@@ -973,8 +975,18 @@ export class HttpLogoRestApiClient implements LogoApiClient {
 
   constructor(config: HttpLogoRestApiClientConfig) {
     this.baseUrl = config.baseUrl.replace(/\/+$/, '');
-    this.username = config.username ?? process.env['PANOPTESH_LOGO_USERNAME'] ?? '';
-    this.password = config.password ?? process.env['PANOPTESH_LOGO_PASSWORD'] ?? '';
+    this.username =
+      config.username !== undefined
+        ? config.username
+        : config.disableEnvCredentialFallback
+          ? ''
+          : (process.env['PANOPTESH_LOGO_USERNAME'] ?? '');
+    this.password =
+      config.password !== undefined
+        ? config.password
+        : config.disableEnvCredentialFallback
+          ? ''
+          : (process.env['PANOPTESH_LOGO_PASSWORD'] ?? '');
     const resolvedFirmNr = (config.firmNr ?? process.env['PANOPTESH_LOGO_FIRM_NR'] ?? '').trim();
     if (!resolvedFirmNr) {
       throw new Error('LOGO_FIRM_NR_NOT_CONFIGURED');

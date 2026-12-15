@@ -6,6 +6,9 @@
  * exact `host:port` is explicitly allowlisted in `PANOPTES_OUTBOUND_ALLOWLIST`.
  */
 
+import { lookup as dnsLookup } from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
 import { isIP } from 'node:net';
 
 export class SsrfBlockedError extends Error {
@@ -20,9 +23,23 @@ export class SsrfBlockedError extends Error {
   }
 }
 
+export type DnsLookupAllFn = (
+  hostname: string,
+  options: { readonly all: true; readonly verbatim?: boolean },
+) => Promise<ReadonlyArray<{ readonly address: string; readonly family: number }>>;
+
 export interface OutboundUrlGuardOptions {
   /** Comma/semicolon-separated `host:port` allowlist or pre-parsed Set. Defaults to `process.env.PANOPTES_OUTBOUND_ALLOWLIST`. */
   readonly allowlist?: string | ReadonlySet<string>;
+  /** Optional DNS lookup override for deterministic testing of private/rebinding resolutions. */
+  readonly lookupFn?: DnsLookupAllFn;
+}
+
+export interface ResolvedSafeOutboundUrl {
+  readonly url: URL;
+  readonly allowlisted: boolean;
+  readonly pinnedAddress: string | null;
+  readonly pinnedFamily: 4 | 6 | null;
 }
 
 const BLOCKED_METADATA_HOSTS = new Set([
@@ -259,4 +276,278 @@ export function isSafeOutboundHttpUrl(
   } catch {
     return false;
   }
+}
+
+/**
+ * Resolves DNS for the outbound hostname and rejects if ANY resolved IPv4 or IPv6 address
+ * falls in loopback, link-local, cloud metadata (169.254.169.254, fd00:ec2::254), or
+ * RFC1918/ULA private ranges (unless exact `host:port` is in `PANOPTES_OUTBOUND_ALLOWLIST`).
+ * Returns the validated URL along with the first safe resolved IP for DNS-pinned connections.
+ */
+export async function resolveAndAssertSafeOutboundUrlAsync(
+  rawUrl: string | null | undefined,
+  options?: OutboundUrlGuardOptions,
+): Promise<ResolvedSafeOutboundUrl> {
+  const parsed = assertSafeOutboundHttpUrl(rawUrl, options);
+  const bareHost = parsed.hostname.toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '');
+
+  const allowlist =
+    options?.allowlist instanceof Set
+      ? options.allowlist
+      : parseOutboundAllowlist(typeof options?.allowlist === 'string' ? options.allowlist : undefined);
+
+  const allowlisted = isAllowlistedHostPort(parsed, allowlist);
+  const ipVersion = isIP(bareHost);
+  if (ipVersion === 4 || ipVersion === 6) {
+    return {
+      url: parsed,
+      allowlisted,
+      pinnedAddress: bareHost,
+      pinnedFamily: ipVersion,
+    };
+  }
+
+  if (allowlisted) {
+    return {
+      url: parsed,
+      allowlisted: true,
+      pinnedAddress: null,
+      pinnedFamily: null,
+    };
+  }
+
+  const lookupFn: DnsLookupAllFn =
+    options?.lookupFn ??
+    ((host, opts) => dnsLookup(host, { all: opts.all, verbatim: opts.verbatim ?? true }));
+
+  let records: ReadonlyArray<{ readonly address: string; readonly family: number }>;
+  try {
+    records = await lookupFn(bareHost, { all: true, verbatim: true });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new SsrfBlockedError(
+      'SSRF_DNS_RESOLUTION_FAILED',
+      `Outbound HTTP target '${parsed.host}' failed DNS resolution: ${msg.slice(0, 160)}`,
+    );
+  }
+
+  if (!Array.isArray(records) || records.length === 0) {
+    throw new SsrfBlockedError(
+      'SSRF_DNS_RESOLUTION_FAILED',
+      `Outbound HTTP target '${parsed.host}' resolved to zero IP addresses.`,
+    );
+  }
+
+  let firstSafe: { address: string; family: 4 | 6 } | null = null;
+  for (const rec of records) {
+    const addr = String(rec.address ?? '').trim();
+    const ver = isIP(addr);
+    if (ver === 4) {
+      if (isBlockedIpv4(addr)) {
+        throw new SsrfBlockedError(
+          'SSRF_BLOCKED_PRIVATE_DNS_RESOLUTION',
+          `Outbound HTTP target '${parsed.host}' resolved to blocked private/loopback/metadata IPv4 '${addr}'.`,
+        );
+      }
+      if (!firstSafe) firstSafe = { address: addr, family: 4 };
+    } else if (ver === 6) {
+      if (isBlockedIpv6(addr)) {
+        throw new SsrfBlockedError(
+          'SSRF_BLOCKED_PRIVATE_DNS_RESOLUTION',
+          `Outbound HTTP target '${parsed.host}' resolved to blocked private/loopback/metadata IPv6 '${addr}'.`,
+        );
+      }
+      if (!firstSafe) firstSafe = { address: addr, family: 6 };
+    } else {
+      throw new SsrfBlockedError(
+        'SSRF_BLOCKED_PRIVATE_DNS_RESOLUTION',
+        `Outbound HTTP target '${parsed.host}' resolved to invalid IP address '${addr}'.`,
+      );
+    }
+  }
+
+  if (!firstSafe) {
+    throw new SsrfBlockedError(
+      'SSRF_DNS_RESOLUTION_FAILED',
+      `Outbound HTTP target '${parsed.host}' resolved to no usable IP addresses.`,
+    );
+  }
+
+  return {
+    url: parsed,
+    allowlisted: false,
+    pinnedAddress: firstSafe.address,
+    pinnedFamily: firstSafe.family,
+  };
+}
+
+/**
+ * Async DNS-resolving SSRF guard (Wave-17 Sprint 01: O-P0-2, N-P2-1).
+ * Validates URL syntax/host rules AND resolves DNS (`dns.lookup(..., { all: true })`),
+ * rejecting if ANY resolved IPv4/IPv6 address is private, loopback, link-local, or cloud metadata.
+ */
+export async function assertSafeOutboundHttpUrlWithDnsAsync(
+  rawUrl: string | null | undefined,
+  options?: OutboundUrlGuardOptions,
+): Promise<URL> {
+  const resolved = await resolveAndAssertSafeOutboundUrlAsync(rawUrl, options);
+  return resolved.url;
+}
+
+function normalizeRequestHeaders(headersInit?: HeadersInit): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!headersInit) return out;
+  if (headersInit instanceof Headers) {
+    headersInit.forEach((v, k) => {
+      out[k] = v;
+    });
+    return out;
+  }
+  if (Array.isArray(headersInit)) {
+    for (const [k, v] of headersInit) {
+      out[k] = v;
+    }
+    return out;
+  }
+  for (const [k, v] of Object.entries(headersInit)) {
+    if (v !== undefined) {
+      out[k] = String(v);
+    }
+  }
+  return out;
+}
+
+async function normalizeRequestBody(body: BodyInit | null | undefined): Promise<Buffer | null> {
+  if (body === null || body === undefined) return null;
+  if (typeof body === 'string') return Buffer.from(body, 'utf8');
+  if (Buffer.isBuffer(body)) return body;
+  if (body instanceof Uint8Array) return Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+  if (body instanceof ArrayBuffer) return Buffer.from(body);
+  if (body instanceof URLSearchParams) return Buffer.from(body.toString(), 'utf8');
+  if (typeof Blob !== 'undefined' && body instanceof Blob) {
+    return Buffer.from(await body.arrayBuffer());
+  }
+  throw new SsrfBlockedError('SSRF_UNSUPPORTED_BODY_TYPE', 'Unsupported outbound fetch body type.');
+}
+
+/**
+ * DNS-pinning outbound HTTP/HTTPS fetch helper (Wave-17 Sprint 01: N-P2-1).
+ *
+ * Resolves and validates all DNS A/AAAA records via `resolveAndAssertSafeOutboundUrlAsync`,
+ * then pins the TCP/TLS connection strictly to the validated resolved IP address while
+ * preserving TLS SNI (`servername`) and the HTTP `Host` header. Prevents TOCTOU DNS rebinding
+ * between SSRF validation and socket connection and does not auto-follow unvalidated redirects.
+ */
+export async function safePinnedOutboundFetchAsync(
+  rawUrl: string,
+  init?: RequestInit,
+  guardOptions?: OutboundUrlGuardOptions,
+): Promise<Response> {
+  const resolved = await resolveAndAssertSafeOutboundUrlAsync(rawUrl, guardOptions);
+  const targetUrl = resolved.url;
+  const bareHost = targetUrl.hostname.replace(/^\[|\]$/g, '');
+  const isHttps = targetUrl.protocol === 'https:';
+  const method = (init?.method ?? 'GET').toUpperCase();
+  const headers = normalizeRequestHeaders(init?.headers);
+  const bodyBuf = await normalizeRequestBody(init?.body ?? null);
+
+  if (bodyBuf && !Object.keys(headers).some((k) => k.toLowerCase() === 'content-length')) {
+    headers['content-length'] = String(bodyBuf.byteLength);
+  }
+  if (!Object.keys(headers).some((k) => k.toLowerCase() === 'host')) {
+    headers['host'] = targetUrl.host;
+  }
+
+  return new Promise<Response>((resolve, reject) => {
+    const signal = init?.signal ?? undefined;
+    if (signal?.aborted) {
+      reject(signal.reason ?? new Error('OUTBOUND_FETCH_ABORTED'));
+      return;
+    }
+
+    const pinnedLookup: http.RequestOptions['lookup'] =
+      resolved.pinnedAddress && resolved.pinnedFamily
+        ? ((_hostname: string, opts: unknown, cb: unknown) => {
+            const callback =
+              typeof opts === 'function'
+                ? (opts as (err: NodeJS.ErrnoException | null, address: unknown, family?: number) => void)
+                : (cb as (err: NodeJS.ErrnoException | null, address: unknown, family?: number) => void);
+            const wantsAll =
+              typeof opts === 'object' && opts !== null && (opts as { all?: boolean }).all === true;
+            if (wantsAll) {
+              callback(null, [{ address: resolved.pinnedAddress!, family: resolved.pinnedFamily! }]);
+            } else {
+              callback(null, resolved.pinnedAddress!, resolved.pinnedFamily!);
+            }
+          }) as http.RequestOptions['lookup']
+        : undefined;
+
+    const requestOptions: https.RequestOptions = {
+      protocol: targetUrl.protocol,
+      hostname: bareHost,
+      port: targetUrl.port ? Number(targetUrl.port) : isHttps ? 443 : 80,
+      path: `${targetUrl.pathname}${targetUrl.search}`,
+      method,
+      headers,
+      ...(pinnedLookup ? { lookup: pinnedLookup } : {}),
+      ...(isHttps && isIP(bareHost) === 0 ? { servername: bareHost } : {}),
+    };
+
+    const req = (isHttps ? https.request : http.request)(requestOptions, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer | string) => {
+        chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+      });
+      res.on('end', () => {
+        if (signal && onAbort) {
+          signal.removeEventListener('abort', onAbort);
+        }
+        const status = res.statusCode ?? 502;
+        const respHeaders = new Headers();
+        for (const [k, v] of Object.entries(res.headers)) {
+          if (v === undefined) continue;
+          if (Array.isArray(v)) {
+            for (const item of v) respHeaders.append(k, item);
+          } else {
+            respHeaders.set(k, v);
+          }
+        }
+        const payload = Buffer.concat(chunks);
+        const nullBodyStatus = status === 101 || status === 204 || status === 205 || status === 304;
+        resolve(
+          new Response(nullBodyStatus ? null : payload, {
+            status,
+            statusText: res.statusMessage ?? '',
+            headers: respHeaders,
+          }),
+        );
+      });
+      res.on('error', (err) => {
+        if (signal && onAbort) {
+          signal.removeEventListener('abort', onAbort);
+        }
+        reject(err);
+      });
+    });
+
+    const onAbort = () => {
+      const abortErr = signal?.reason instanceof Error ? signal.reason : new Error('OUTBOUND_FETCH_ABORTED');
+      req.destroy(abortErr);
+    };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    req.on('error', (err) => {
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+      reject(err);
+    });
+
+    if (bodyBuf && bodyBuf.byteLength > 0) {
+      req.write(bodyBuf);
+    }
+    req.end();
+  });
 }

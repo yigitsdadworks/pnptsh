@@ -58,6 +58,8 @@ import {
   isInsecureDevBypassAllowed,
   toClientSafeError,
   grantServerVerifiedCheckerApproval,
+  assertSafeOutboundHttpUrlWithDnsAsync,
+  SsrfBlockedError,
   type ActorContext,
   type PolicyEvaluationContext,
   type SgkEmploymentStatus,
@@ -108,6 +110,7 @@ import {
   setReservationFolioRoutingRules,
   HkAuthorizationError,
   HkInterlockError,
+  StaffIamPolicyError,
   ReservationConflictError,
   RateRestrictionViolationError,
   RmsPaceForecastError,
@@ -4082,6 +4085,36 @@ self.addEventListener('fetch', (event) => {
  * Dispatches HTML portal documents and forwards /api/healthz, /api/workflows/*,
  * and /api/trpc/* directly to EdgeHttpRpcGateway.
  */
+/**
+ * Proxy-aware client IP resolution for staff PIN rate limiting (Wave-17 Sprint 01: O-P2-10).
+ * Only trusts `x-vercel-forwarded-for` or rightmost `x-forwarded-for` hop when running behind
+ * a trusted reverse proxy (`VERCEL=1` or `PANOPTESH_TRUST_PROXY=true`); otherwise strictly uses
+ * `req.socket?.remoteAddress` so spoofed headers cannot bypass IP rate limits.
+ */
+export function resolveTrustedClientIp(req: IncomingMessage): string {
+  const trustProxy =
+    process.env['VERCEL'] === '1' || process.env['PANOPTESH_TRUST_PROXY'] === 'true';
+  if (trustProxy) {
+    const vercelForwarded = req.headers['x-vercel-forwarded-for'];
+    if (typeof vercelForwarded === 'string' && vercelForwarded.trim().length > 0) {
+      const parts = vercelForwarded
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (parts.length > 0) return parts[parts.length - 1]!;
+    }
+    const xff = req.headers['x-forwarded-for'];
+    if (typeof xff === 'string' && xff.trim().length > 0) {
+      const parts = xff
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (parts.length > 0) return parts[parts.length - 1]!;
+    }
+  }
+  return req.socket?.remoteAddress || 'unknown';
+}
+
 export function createPanopteshPortalServer(
   options: PanopteshPortalServerOptions = {},
 ): PanopteshPortalServer {
@@ -5544,11 +5577,17 @@ export function createPanopteshPortalServer(
     res: ServerResponse,
     actor: ActorContext,
     actionKeys: readonly string[],
+    options?: { readonly deferMakerCheckerToHandler?: boolean },
   ): boolean {
     let lastReason = 'FORBIDDEN';
     for (const key of actionKeys) {
       const decision = can(actor, key);
-      if (decision.allowed) {
+      if (
+        decision.allowed ||
+        (options?.deferMakerCheckerToHandler === true &&
+          decision.requiresMakerChecker === true &&
+          decision.reason === 'REQUIRES_MAKER_CHECKER')
+      ) {
         return true;
       }
       lastReason = decision.reason;
@@ -6689,12 +6728,7 @@ export function createPanopteshPortalServer(
           }
         }
         const effectiveRateLimitTenantUuid = rateLimitTenantUuid ?? UNAUTHENTICATED_TENANT_UUID;
-        const clientIp =
-          (typeof req.headers['x-forwarded-for'] === 'string'
-            ? req.headers['x-forwarded-for'].split(',')[0]?.trim()
-            : '') ||
-          req.socket?.remoteAddress ||
-          'unknown';
+        const clientIp = resolveTrustedClientIp(req);
         const pinActorKey = (requestedBadge || resolvedActorId || 'ANON').trim().toUpperCase();
         const pinRateKeys = [
           `STAFF_PIN:${effectiveRateLimitTenantUuid}:${pinActorKey}`,
@@ -6814,7 +6848,10 @@ export function createPanopteshPortalServer(
             return;
           }
           const tenantVkns = await getFacilityTopologyRepo()
-            .listTenantVknNumbers(verifiedTenantUuid)
+            .listScopedVknNumbers(verifiedTenantUuid, {
+              allowedVknUuids: pgStaffUser.allowed_vkn_ids,
+              roleCode: roleMeta.roleCode,
+            })
             .catch(() => [] as string[]);
           const privilegeTier = resolveRolePrivilegeTier(roleMeta.roleCode);
           const nowMs = Date.now();
@@ -15024,10 +15061,15 @@ export function createPanopteshPortalServer(
           if (subpath === 'audit-events') return ['FIN_AUDIT_VERIFY'];
           if (subpath === 'messages/outbox') return ['FIN_OUTBOX_READ', 'FO_RESERVATION_READ'];
           if (subpath === 'messages/outbox/dispatch') return ['FO_CHECKIN_EXECUTE'];
-          if (subpath === 'integrations/credentials' || subpath === 'staff' || subpath.startsWith('staff/')) {
+          if (subpath === 'integrations/credentials') {
             return req.method === 'GET'
-              ? ['FIN_AUDIT_VERIFY', 'FIN_REBATE_POST']
-              : ['FIN_REBATE_POST', 'RMS_CANCELLATION_POLICY_UPSERT'];
+              ? ['INTEGRATION_CREDENTIAL_ADMIN', 'FIN_AUDIT_VERIFY']
+              : ['INTEGRATION_CREDENTIAL_ADMIN'];
+          }
+          if (subpath === 'staff' || subpath.startsWith('staff/')) {
+            return req.method === 'GET'
+              ? ['IAM_STAFF_ADMIN', 'FIN_AUDIT_VERIFY']
+              : ['IAM_STAFF_ADMIN'];
           }
           if (subpath.startsWith('invoices/') && subpath.endsWith('/ubl-xml')) {
             return ['FIN_AUDIT_VERIFY', 'FO_FOLIO_POST'];
@@ -15074,7 +15116,10 @@ export function createPanopteshPortalServer(
           if (req.method === 'GET') return ['FO_RESERVATION_READ', 'FIN_AUDIT_VERIFY'];
           return ['FO_CHECKIN_EXECUTE'];
         })();
-        if (!enforcePortalAbacAny(res, proxyCtx.reqActor, corePmsActions)) {
+        const deferMakerCheckerToHandler =
+          req.method !== 'GET' &&
+          (subpath === 'integrations/credentials' || subpath === 'staff' || subpath.startsWith('staff/'));
+        if (!enforcePortalAbacAny(res, proxyCtx.reqActor, corePmsActions, { deferMakerCheckerToHandler })) {
           return;
         }
         const body =
@@ -18608,24 +18653,72 @@ export function createPanopteshPortalServer(
             return;
           }
           if (req.method === 'POST' && subpath === 'integrations/credentials') {
+            const integrationCode = String(body['integrationCode'] ?? body['integration_code'] ?? '').trim();
+            const rawEndpointUrl = body['endpointUrl'] ? String(body['endpointUrl']).trim() : null;
+            const rawApproverToken =
+              typeof body['approverSessionToken'] === 'string' && body['approverSessionToken'].trim()
+                ? body['approverSessionToken'].trim()
+                : typeof req.headers['x-approver-session'] === 'string' && req.headers['x-approver-session'].trim()
+                  ? req.headers['x-approver-session'].trim()
+                  : '';
+            const rawApprovalNonce =
+              typeof body['approvalNonce'] === 'string' && body['approvalNonce'].trim()
+                ? body['approvalNonce'].trim()
+                : typeof req.headers['x-approval-nonce'] === 'string' && req.headers['x-approval-nonce'].trim()
+                  ? req.headers['x-approval-nonce'].trim()
+                  : '';
+            const mcResult = await directVerifyCryptographicMakerCheckerAsync({
+              driver: getSharedPostgresPoolDriver(),
+              makerActor: proxyCtx.reqActor,
+              approverSessionToken: rawApproverToken,
+              approvalNonce: rawApprovalNonce,
+              actionScope: 'integration:credential-upsert',
+              requestFingerprint: `${tenantId}|${integrationCode}|${rawEndpointUrl ?? ''}`,
+              requiredActionKeys: ['INTEGRATION_CREDENTIAL_ADMIN'],
+              hmacSecret: resolvePortalHmacSecret() ?? undefined,
+            });
+            if (!mcResult.ok) {
+              res.writeHead(mcResult.status, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: mcResult.error,
+                  message: mcResult.message,
+                }),
+              );
+              return;
+            }
+            if (rawEndpointUrl) {
+              await assertSafeOutboundHttpUrlWithDnsAsync(rawEndpointUrl);
+            }
             const rawMeta =
               (body['metadata'] && typeof body['metadata'] === 'object' ? (body['metadata'] as Record<string, unknown>) : undefined) ??
               (body['metadataJsonb'] && typeof body['metadataJsonb'] === 'object' ? (body['metadataJsonb'] as Record<string, unknown>) : undefined);
-            const cred = await getExternalIntegrationHubRepo().upsertEncryptedCredential(tenantId, {
-              integrationCode: String(body['integrationCode'] ?? body['integration_code'] ?? ''),
-              providerName: String(body['providerName'] ?? body['provider_name'] ?? ''),
-              environmentMode: String(body['environmentMode'] ?? 'SANDBOX').toUpperCase() as 'SANDBOX' | 'PRODUCTION',
-              endpointUrl: body['endpointUrl'] ? String(body['endpointUrl']) : null,
-              accountOrMerchantId: body['accountOrMerchantId'] ? String(body['accountOrMerchantId']) : null,
-              secretPlaintext: body['secretPlaintext'] ? String(body['secretPlaintext']) : null,
-              ...(rawMeta !== undefined ? { metadata: rawMeta } : {}),
-              connectionStatus: body['connectionStatus']
-                ? (String(body['connectionStatus']).toUpperCase() as 'UNCONFIGURED' | 'CONFIGURED' | 'VERIFIED' | 'ERROR')
-                : undefined,
-            });
+            const cred = await getExternalIntegrationHubRepo().upsertEncryptedCredential(
+              tenantId,
+              {
+                integrationCode,
+                providerName: String(body['providerName'] ?? body['provider_name'] ?? ''),
+                environmentMode: String(body['environmentMode'] ?? 'SANDBOX').toUpperCase() as 'SANDBOX' | 'PRODUCTION',
+                endpointUrl: rawEndpointUrl,
+                accountOrMerchantId: body['accountOrMerchantId'] ? String(body['accountOrMerchantId']) : null,
+                secretPlaintext: body['secretPlaintext'] ? String(body['secretPlaintext']) : null,
+                ...(rawMeta !== undefined ? { metadata: rawMeta } : {}),
+                connectionStatus: body['connectionStatus']
+                  ? (String(body['connectionStatus']).toUpperCase() as 'UNCONFIGURED' | 'CONFIGURED' | 'VERIFIED' | 'ERROR')
+                  : undefined,
+              },
+              {
+                actorUserUuid: proxyCtx.reqActor.staffUserUuid,
+                actorId: proxyCtx.reqActor.id,
+                approverUserUuid: mcResult.approverStaffUuid,
+                approverActorId: mcResult.approverActorId,
+                reasonCode: 'CREDENTIAL_UPSERT',
+              },
+            );
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: true, credential: cred }));
+            res.end(JSON.stringify({ ok: true, credential: cred, approverActorId: mcResult.approverActorId }));
             return;
           }
           if (req.method === 'GET' && subpath.startsWith('reservations/') && subpath.endsWith('/reg-card')) {
@@ -19489,29 +19582,226 @@ export function createPanopteshPortalServer(
               );
               return;
             }
-            const user = await staffRepo.upsertStaffUser(tenantId, {
-              username: String(body['username'] ?? ''),
-              fullName: String(body['fullName'] ?? ''),
-              roleCode: String(body['roleCode'] ?? ''),
-              departmentNo: parsedDeptNo,
-              mifareBadgeUidHex: body['mifareBadgeUidHex'] ? String(body['mifareBadgeUidHex']) : null,
-              pinCode: body['pinCode'] ? String(body['pinCode']) : undefined,
-              supervisorOverrideCap: Number(body['supervisorOverrideCap'] ?? 0),
-              isActive: body['isActive'] !== false && body['isActive'] !== 'false',
+            const rawApproverToken =
+              typeof body['approverSessionToken'] === 'string' && body['approverSessionToken'].trim()
+                ? body['approverSessionToken'].trim()
+                : typeof req.headers['x-approver-session'] === 'string' && req.headers['x-approver-session'].trim()
+                  ? req.headers['x-approver-session'].trim()
+                  : '';
+            const rawApprovalNonce =
+              typeof body['approvalNonce'] === 'string' && body['approvalNonce'].trim()
+                ? body['approvalNonce'].trim()
+                : typeof req.headers['x-approval-nonce'] === 'string' && req.headers['x-approval-nonce'].trim()
+                  ? req.headers['x-approval-nonce'].trim()
+                  : '';
+            const reqUsername = String(body['username'] ?? '').trim().toLowerCase();
+            const reqRoleCode = String(body['roleCode'] ?? '').trim().toUpperCase();
+            const mcResult = await directVerifyCryptographicMakerCheckerAsync({
+              driver: getSharedPostgresPoolDriver(),
+              makerActor: proxyCtx.reqActor,
+              approverSessionToken: rawApproverToken,
+              approvalNonce: rawApprovalNonce,
+              actionScope: 'iam:staff-create',
+              requestFingerprint: `${tenantId}|${reqUsername}|${reqRoleCode}`,
+              requiredActionKeys: ['IAM_STAFF_ADMIN'],
+              hmacSecret: resolvePortalHmacSecret() ?? undefined,
             });
+            if (!mcResult.ok) {
+              res.writeHead(mcResult.status, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: mcResult.error,
+                  message: mcResult.message,
+                }),
+              );
+              return;
+            }
+            const user = await staffRepo.createStaffUser(
+              tenantId,
+              {
+                username: reqUsername,
+                fullName: String(body['fullName'] ?? ''),
+                roleCode: reqRoleCode,
+                departmentNo: parsedDeptNo,
+                mifareBadgeUidHex: body['mifareBadgeUidHex'] ? String(body['mifareBadgeUidHex']) : null,
+                pinCode: body['pinCode'] ? String(body['pinCode']) : undefined,
+                supervisorOverrideCap: Number(body['supervisorOverrideCap'] ?? 0),
+                isActive: body['isActive'] !== false && body['isActive'] !== 'false',
+                ...(Array.isArray(body['allowedVknIds'])
+                  ? { allowedVknIds: body['allowedVknIds'].map((v) => String(v)) }
+                  : {}),
+              },
+              {
+                actorUserUuid: proxyCtx.reqActor.staffUserUuid,
+                actorId: proxyCtx.reqActor.id,
+                actorRoleCode: proxyCtx.reqActor.roleCode,
+                actorPrivilegeTier: proxyCtx.reqActor.privilegeTier,
+                approverUserUuid: mcResult.approverStaffUuid,
+                approverActorId: mcResult.approverActorId,
+                reasonCode: 'IAM_STAFF_CREATE',
+              },
+            );
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: true, user }));
+            res.end(JSON.stringify({ ok: true, user, approverActorId: mcResult.approverActorId }));
             return;
           }
           if (req.method === 'POST' && subpath.startsWith('staff/') && subpath.endsWith('/active')) {
             const staffRepo = getCoreStaffIamRepo();
             const userId = decodeURIComponent(subpath.slice('staff/'.length, -'/active'.length));
             const isActive = body['isActive'] === true || body['isActive'] === 'true';
-            const user = await staffRepo.setStaffActive(tenantId, userId, isActive);
+            const rawApproverToken =
+              typeof body['approverSessionToken'] === 'string' && body['approverSessionToken'].trim()
+                ? body['approverSessionToken'].trim()
+                : typeof req.headers['x-approver-session'] === 'string' && req.headers['x-approver-session'].trim()
+                  ? req.headers['x-approver-session'].trim()
+                  : '';
+            const rawApprovalNonce =
+              typeof body['approvalNonce'] === 'string' && body['approvalNonce'].trim()
+                ? body['approvalNonce'].trim()
+                : typeof req.headers['x-approval-nonce'] === 'string' && req.headers['x-approval-nonce'].trim()
+                  ? req.headers['x-approval-nonce'].trim()
+                  : '';
+            const mcResult = await directVerifyCryptographicMakerCheckerAsync({
+              driver: getSharedPostgresPoolDriver(),
+              makerActor: proxyCtx.reqActor,
+              approverSessionToken: rawApproverToken,
+              approvalNonce: rawApprovalNonce,
+              actionScope: 'iam:staff-active',
+              requestFingerprint: `${tenantId}|${userId}|${String(isActive)}`,
+              requiredActionKeys: ['IAM_STAFF_ADMIN'],
+              hmacSecret: resolvePortalHmacSecret() ?? undefined,
+            });
+            if (!mcResult.ok) {
+              res.writeHead(mcResult.status, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: mcResult.error,
+                  message: mcResult.message,
+                }),
+              );
+              return;
+            }
+            const user = await staffRepo.setStaffActive(tenantId, userId, isActive, {
+              actorUserUuid: proxyCtx.reqActor.staffUserUuid,
+              actorId: proxyCtx.reqActor.id,
+              actorRoleCode: proxyCtx.reqActor.roleCode,
+              actorPrivilegeTier: proxyCtx.reqActor.privilegeTier,
+              approverUserUuid: mcResult.approverStaffUuid,
+              approverActorId: mcResult.approverActorId,
+              reasonCode: 'IAM_STAFF_ACTIVE_TOGGLE',
+            });
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: true, user }));
+            res.end(JSON.stringify({ ok: true, user, approverActorId: mcResult.approverActorId }));
+            return;
+          }
+          if (req.method === 'POST' && subpath.startsWith('staff/') && subpath.endsWith('/reset-pin')) {
+            const staffRepo = getCoreStaffIamRepo();
+            const userId = decodeURIComponent(subpath.slice('staff/'.length, -'/reset-pin'.length));
+            const newPinCode = String(body['pinCode'] ?? body['newPinCode'] ?? '');
+            const rawApproverToken =
+              typeof body['approverSessionToken'] === 'string' && body['approverSessionToken'].trim()
+                ? body['approverSessionToken'].trim()
+                : typeof req.headers['x-approver-session'] === 'string' && req.headers['x-approver-session'].trim()
+                  ? req.headers['x-approver-session'].trim()
+                  : '';
+            const rawApprovalNonce =
+              typeof body['approvalNonce'] === 'string' && body['approvalNonce'].trim()
+                ? body['approvalNonce'].trim()
+                : typeof req.headers['x-approval-nonce'] === 'string' && req.headers['x-approval-nonce'].trim()
+                  ? req.headers['x-approval-nonce'].trim()
+                  : '';
+            const mcResult = await directVerifyCryptographicMakerCheckerAsync({
+              driver: getSharedPostgresPoolDriver(),
+              makerActor: proxyCtx.reqActor,
+              approverSessionToken: rawApproverToken,
+              approvalNonce: rawApprovalNonce,
+              actionScope: 'iam:staff-reset-pin',
+              requestFingerprint: `${tenantId}|${userId}|reset-pin`,
+              requiredActionKeys: ['IAM_STAFF_ADMIN'],
+              hmacSecret: resolvePortalHmacSecret() ?? undefined,
+            });
+            if (!mcResult.ok) {
+              res.writeHead(mcResult.status, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: mcResult.error,
+                  message: mcResult.message,
+                }),
+              );
+              return;
+            }
+            const user = await staffRepo.resetStaffPin(tenantId, userId, newPinCode, {
+              actorUserUuid: proxyCtx.reqActor.staffUserUuid,
+              actorId: proxyCtx.reqActor.id,
+              actorRoleCode: proxyCtx.reqActor.roleCode,
+              actorPrivilegeTier: proxyCtx.reqActor.privilegeTier,
+              approverUserUuid: mcResult.approverStaffUuid,
+              approverActorId: mcResult.approverActorId,
+              reasonCode: 'IAM_STAFF_PIN_RESET',
+            });
+            await refreshLivePgSnapshot(tenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, user, approverActorId: mcResult.approverActorId }));
+            return;
+          }
+          if (
+            (req.method === 'PATCH' || req.method === 'POST') &&
+            subpath.startsWith('staff/') &&
+            subpath.endsWith('/role')
+          ) {
+            const staffRepo = getCoreStaffIamRepo();
+            const userId = decodeURIComponent(subpath.slice('staff/'.length, -'/role'.length));
+            const newRoleCode = String(body['roleCode'] ?? body['newRoleCode'] ?? '').trim().toUpperCase();
+            const rawApproverToken =
+              typeof body['approverSessionToken'] === 'string' && body['approverSessionToken'].trim()
+                ? body['approverSessionToken'].trim()
+                : typeof req.headers['x-approver-session'] === 'string' && req.headers['x-approver-session'].trim()
+                  ? req.headers['x-approver-session'].trim()
+                  : '';
+            const rawApprovalNonce =
+              typeof body['approvalNonce'] === 'string' && body['approvalNonce'].trim()
+                ? body['approvalNonce'].trim()
+                : typeof req.headers['x-approval-nonce'] === 'string' && req.headers['x-approval-nonce'].trim()
+                  ? req.headers['x-approval-nonce'].trim()
+                  : '';
+            const mcResult = await directVerifyCryptographicMakerCheckerAsync({
+              driver: getSharedPostgresPoolDriver(),
+              makerActor: proxyCtx.reqActor,
+              approverSessionToken: rawApproverToken,
+              approvalNonce: rawApprovalNonce,
+              actionScope: 'iam:staff-role-change',
+              requestFingerprint: `${tenantId}|${userId}|${newRoleCode}`,
+              requiredActionKeys: ['IAM_STAFF_ADMIN'],
+              hmacSecret: resolvePortalHmacSecret() ?? undefined,
+            });
+            if (!mcResult.ok) {
+              res.writeHead(mcResult.status, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: mcResult.error,
+                  message: mcResult.message,
+                }),
+              );
+              return;
+            }
+            const user = await staffRepo.updateStaffRole(tenantId, userId, newRoleCode, {
+              actorUserUuid: proxyCtx.reqActor.staffUserUuid,
+              actorId: proxyCtx.reqActor.id,
+              actorRoleCode: proxyCtx.reqActor.roleCode,
+              actorPrivilegeTier: proxyCtx.reqActor.privilegeTier,
+              approverUserUuid: mcResult.approverStaffUuid,
+              approverActorId: mcResult.approverActorId,
+              reasonCode: 'IAM_STAFF_ROLE_CHANGE',
+            });
+            await refreshLivePgSnapshot(tenantId, true);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, user, approverActorId: mcResult.approverActorId }));
             return;
           }
           if (req.method === 'GET' && subpath === 'management/flash') {
@@ -19733,6 +20023,18 @@ export function createPanopteshPortalServer(
           res.end(JSON.stringify({ ok: false, error: 'UNKNOWN_CORE_PMS_ROUTE' }));
           return;
         } catch (err) {
+          if (err instanceof StaffIamPolicyError) {
+            const safe = toClientSafeError(err, err.code);
+            res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message }));
+            return;
+          }
+          if (err instanceof SsrfBlockedError) {
+            const safe = toClientSafeError(err, err.code);
+            res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err.code, message: safe.message }));
+            return;
+          }
           if (err instanceof HkAuthorizationError) {
             const safe = toClientSafeError(err, err.code);
             res.writeHead(err.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });

@@ -31,11 +31,21 @@ import {
   type LogoGlTransactionLine,
   type LogoSalesInvoiceInput,
 } from '@panoptesh/connector-logo-rest';
-import { assertSafeOutboundHttpUrl, Decimal, isSafeOutboundHttpUrl, Money, toDecimal } from '@panoptesh/kernel';
+import {
+  assertSafeOutboundHttpUrl,
+  assertSafeOutboundHttpUrlWithDnsAsync,
+  Decimal,
+  isSafeOutboundHttpUrl,
+  Money,
+  safePinnedOutboundFetchAsync,
+  toDecimal,
+} from '@panoptesh/kernel';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
 import { decryptProfileIdentityFieldTx } from '../pii-blind-index.js';
+
+const INTEGRATION_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface MaskedIntegrationCredentialRow {
   readonly credential_id: string;
@@ -269,12 +279,23 @@ export class ExternalIntegrationHubRepository {
       readonly metadata?: Record<string, unknown> | null;
       readonly connectionStatus?: 'UNCONFIGURED' | 'CONFIGURED' | 'VERIFIED' | 'ERROR';
     },
+    auditCtx?: {
+      readonly actorUserUuid?: string | undefined;
+      readonly actorId?: string | undefined;
+      readonly approverUserUuid?: string | undefined;
+      readonly approverActorId?: string | undefined;
+      readonly reasonCode?: string | undefined;
+    },
   ): Promise<MaskedIntegrationCredentialRow> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     const code = input.integrationCode.trim().toUpperCase().slice(0, 32);
     const provider = input.providerName.trim() || code;
     const mode = (input.environmentMode || 'SANDBOX').toUpperCase().slice(0, 16);
     const status = (input.connectionStatus || (input.secretPlaintext ? 'CONFIGURED' : 'UNCONFIGURED')).toUpperCase().slice(0, 24);
+    const cleanedEndpointUrl = input.endpointUrl?.trim() || null;
+    if (cleanedEndpointUrl) {
+      await assertSafeOutboundHttpUrlWithDnsAsync(cleanedEndpointUrl);
+    }
     const encrypted = input.secretPlaintext?.trim() ? encryptIntegrationSecret(input.secretPlaintext.trim()) : null;
     const metadataJsonStr =
       input.metadata !== undefined ? JSON.stringify(input.metadata ?? {}) : null;
@@ -317,7 +338,7 @@ export class ExternalIntegrationHubRepository {
           code,
           provider,
           mode,
-          input.endpointUrl?.trim() || null,
+          cleanedEndpointUrl,
           input.accountOrMerchantId?.trim() || null,
           encrypted,
           metadataJsonStr,
@@ -325,6 +346,95 @@ export class ExternalIntegrationHubRepository {
         ],
       );
       const r = res.rows[0]!;
+
+      // Wave-17 Sprint 01 (O-P0-2): Immutable audit trail event for every credential upsert (secret redacted).
+      let actorUserId: string | null = null;
+      const candActorUuid = auditCtx?.actorUserUuid?.trim().toLowerCase() ?? '';
+      if (INTEGRATION_UUID_RE.test(candActorUuid)) {
+        const chk = await client.query<{ user_id: string }>(
+          `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid AND user_id = $2::uuid LIMIT 1`,
+          [tenantUuid, candActorUuid],
+        );
+        actorUserId = chk.rows[0]?.user_id ?? null;
+      }
+      if (!actorUserId && auditCtx?.actorId?.trim()) {
+        const chk = await client.query<{ user_id: string }>(
+          `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid AND LOWER(username) = LOWER($2) LIMIT 1`,
+          [tenantUuid, auditCtx.actorId.trim()],
+        );
+        actorUserId = chk.rows[0]?.user_id ?? null;
+      }
+      if (!actorUserId) {
+        const fallback = await client.query<{ user_id: string }>(
+          `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid AND is_active = true ORDER BY user_id ASC LIMIT 1`,
+          [tenantUuid],
+        );
+        actorUserId = fallback.rows[0]?.user_id ?? null;
+      }
+      if (actorUserId) {
+        let approverUserId: string | null = null;
+        const candApprover = auditCtx?.approverUserUuid?.trim().toLowerCase() ?? '';
+        if (INTEGRATION_UUID_RE.test(candApprover)) {
+          const chk = await client.query<{ user_id: string }>(
+            `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid AND user_id = $2::uuid LIMIT 1`,
+            [tenantUuid, candApprover],
+          );
+          approverUserId = chk.rows[0]?.user_id ?? null;
+        }
+        await client.query(
+          `SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext('audit_trail_iam_admin_1'))`,
+          [tenantUuid],
+        );
+        const seqRes = await client.query<{ next_seq: string; prev_hash: string | null }>(
+          `SELECT COALESCE(MAX(shard_seq_no), 0) + 1 AS next_seq,
+                  (SELECT event_sha256 FROM public.audit_trail_events
+                    WHERE tenant_id = $1::uuid AND origin_node = 'IAM-ADMIN' AND shard_id = 1
+                    ORDER BY shard_seq_no DESC LIMIT 1) AS prev_hash
+             FROM public.audit_trail_events
+            WHERE tenant_id = $1::uuid AND origin_node = 'IAM-ADMIN' AND shard_id = 1`,
+          [tenantUuid],
+        );
+        const nextSeq = Number(seqRes.rows[0]?.next_seq ?? 1);
+        const prevHash = seqRes.rows[0]?.prev_hash ?? '0'.repeat(64);
+        const diffJson = JSON.stringify({
+          integrationCode: r.integration_code,
+          providerName: r.provider_name,
+          environmentMode: r.environment_mode,
+          endpointUrl: r.endpoint_url,
+          secretUpdated: Boolean(encrypted),
+          ...(auditCtx?.actorId ? { actorId: auditCtx.actorId } : {}),
+          ...(auditCtx?.approverActorId ? { approverActorId: auditCtx.approverActorId } : {}),
+        });
+        const eventSha = crypto
+          .createHash('sha256')
+          .update(`${prevHash}:INTEGRATION_CREDENTIAL_UPSERTED:${r.credential_id}:${diffJson}`)
+          .digest('hex');
+        await client.query(
+          `INSERT INTO public.audit_trail_events (
+             tenant_id, origin_node, shard_id, shard_seq_no,
+             business_date, actor_user_id, supervisor_authorizer,
+             department_code, screen_code, action_type, aggregate_type, aggregate_id,
+             public_diff_jsonb, reason_code, prev_event_sha256, event_sha256
+           ) VALUES (
+             $1::uuid, 'IAM-ADMIN', 1, $2,
+             CURRENT_DATE, $3::uuid, $4::uuid,
+             'EXEC', 'INT-01', 'INTEGRATION_CREDENTIAL_UPSERTED', 'INTEGRATION_CREDENTIAL', $5::uuid,
+             $6::jsonb, $7, $8, $9
+           )`,
+          [
+            tenantUuid,
+            nextSeq,
+            actorUserId,
+            approverUserId,
+            r.credential_id,
+            diffJson,
+            (auditCtx?.reasonCode ?? 'CREDENTIAL_UPSERT').slice(0, 32),
+            prevHash,
+            eventSha,
+          ],
+        );
+      }
+
       return {
         credential_id: r.credential_id,
         integration_code: r.integration_code,
@@ -786,8 +896,8 @@ export class ExternalIntegrationHubRepository {
     if (blobToken) {
       const accessMode = (process.env['BLOB_ACCESS_MODE'] || 'private').trim().toLowerCase();
       const putUrl = `${blobEndpoint}/?pathname=${encodeURIComponent(objectKey)}`;
-      assertSafeOutboundHttpUrl(putUrl);
-      const putRes = await fetch(putUrl, {
+      await assertSafeOutboundHttpUrlWithDnsAsync(putUrl);
+      const putRes = await safePinnedOutboundFetchAsync(putUrl, {
         method: 'PUT',
         headers: {
           authorization: `Bearer ${blobToken}`,
@@ -892,7 +1002,8 @@ export class ExternalIntegrationHubRepository {
         `BLOB_ORIGIN_MISMATCH: Attachment storage_uri origin '${parsedStorageUri.origin}' does not match configured BLOB_ENDPOINT_URL origin '${parsedBlobEndpoint.origin}'.`,
       );
     }
-    const res = await fetch(parsedStorageUri.toString(), {
+    await assertSafeOutboundHttpUrlWithDnsAsync(parsedStorageUri.toString());
+    const res = await safePinnedOutboundFetchAsync(parsedStorageUri.toString(), {
       headers: blobToken ? { authorization: `Bearer ${blobToken}` } : {},
     });
     if (!res.ok) throw new Error(`BLOB_DOWNLOAD_FAILED: HTTP ${res.status}`);
@@ -1889,7 +2000,10 @@ export class ExternalIntegrationHubRepository {
         }
         const payloadText = JSON.stringify(builtPayload);
 
-        const logoBaseUrl = envEndpointForTarget('LOGO_SALES_INVOICE') || cred?.endpointUrl || null;
+        const envLogoBaseUrl = envEndpointForTarget('LOGO_SALES_INVOICE');
+        const dbLogoBaseUrl = cred?.endpointUrl || null;
+        const usingEnvEndpoint = Boolean(envLogoBaseUrl);
+        const logoBaseUrl = envLogoBaseUrl || dbLogoBaseUrl || null;
         if (!logoBaseUrl && !options?.logoClientFactory) {
           phase2Outcomes.push({
             item,
@@ -1905,6 +2019,9 @@ export class ExternalIntegrationHubRepository {
         }
 
         try {
+          if (logoBaseUrl && !options?.logoClientFactory) {
+            await assertSafeOutboundHttpUrlWithDnsAsync(logoBaseUrl);
+          }
           const credFirmNr =
             typeof cred?.metadataJsonb?.['firmNr'] === 'string' &&
             cred.metadataJsonb['firmNr'].trim().length > 0
@@ -1912,12 +2029,25 @@ export class ExternalIntegrationHubRepository {
               : typeof cred?.metadataJsonb?.['firmNr'] === 'number'
                 ? String(cred.metadataJsonb['firmNr'])
                 : undefined;
+          // Wave-17 Sprint 01 (O-P0-2): Strictly bind Logo credentials to their endpoint source.
+          // Env credentials may ONLY be sent to env PANOPTES_LOGO_REST_URL; DB endpoints ONLY use DB credentials.
           const cfg: HttpLogoRestApiClientConfig = {
             baseUrl: logoBaseUrl ?? 'https://logo-injected.invalid',
-            username: process.env['PANOPTESH_LOGO_USERNAME'] ?? cred?.accountOrMerchantId ?? undefined,
-            password: process.env['PANOPTESH_LOGO_PASSWORD'] ?? cred?.secretPlaintext ?? undefined,
+            username: usingEnvEndpoint
+              ? (process.env['PANOPTESH_LOGO_USERNAME'] ?? '')
+              : (cred?.accountOrMerchantId ?? ''),
+            password: usingEnvEndpoint
+              ? (process.env['PANOPTESH_LOGO_PASSWORD'] ?? '')
+              : (cred?.secretPlaintext ?? ''),
+            disableEnvCredentialFallback: !usingEnvEndpoint,
             firmNr: item.logoCompanyNr || process.env['PANOPTESH_LOGO_FIRM_NR']?.trim() || credFirmNr,
             periodNr: item.logoPeriodNr || process.env['PANOPTESH_LOGO_PERIOD_NR']?.trim() || undefined,
+            ...(!options?.logoClientFactory
+              ? {
+                  fetchImpl: (input: string | URL | Request, init?: RequestInit) =>
+                    safePinnedOutboundFetchAsync(String(input), init),
+                }
+              : {}),
           };
           const logoClient = options?.logoClientFactory
             ? options.logoClientFactory(cfg)
@@ -2024,7 +2154,10 @@ export class ExternalIntegrationHubRepository {
         }
         const payloadText = JSON.stringify(builtPayload);
 
-        const logoBaseUrl = envEndpointForTarget('LOGO_EADISYON') || cred?.endpointUrl || null;
+        const envLogoBaseUrl = envEndpointForTarget('LOGO_EADISYON');
+        const dbLogoBaseUrl = cred?.endpointUrl || null;
+        const usingEnvEndpoint = Boolean(envLogoBaseUrl);
+        const logoBaseUrl = envLogoBaseUrl || dbLogoBaseUrl || null;
         if (!eAdisyonPath || (!logoBaseUrl && !options?.logoClientFactory)) {
           phase2Outcomes.push({
             item,
@@ -2042,6 +2175,9 @@ export class ExternalIntegrationHubRepository {
         }
 
         try {
+          if (logoBaseUrl && !options?.logoClientFactory) {
+            await assertSafeOutboundHttpUrlWithDnsAsync(logoBaseUrl);
+          }
           const credFirmNr =
             typeof cred?.metadataJsonb?.['firmNr'] === 'string' &&
             cred.metadataJsonb['firmNr'].trim().length > 0
@@ -2051,10 +2187,21 @@ export class ExternalIntegrationHubRepository {
                 : undefined;
           const cfg: HttpLogoRestApiClientConfig = {
             baseUrl: logoBaseUrl ?? 'https://logo-injected.invalid',
-            username: process.env['PANOPTESH_LOGO_USERNAME'] ?? cred?.accountOrMerchantId ?? undefined,
-            password: process.env['PANOPTESH_LOGO_PASSWORD'] ?? cred?.secretPlaintext ?? undefined,
+            username: usingEnvEndpoint
+              ? (process.env['PANOPTESH_LOGO_USERNAME'] ?? '')
+              : (cred?.accountOrMerchantId ?? ''),
+            password: usingEnvEndpoint
+              ? (process.env['PANOPTESH_LOGO_PASSWORD'] ?? '')
+              : (cred?.secretPlaintext ?? ''),
+            disableEnvCredentialFallback: !usingEnvEndpoint,
             firmNr: item.logoCompanyNr || process.env['PANOPTESH_LOGO_FIRM_NR']?.trim() || credFirmNr,
             periodNr: item.logoPeriodNr || process.env['PANOPTESH_LOGO_PERIOD_NR']?.trim() || undefined,
+            ...(!options?.logoClientFactory
+              ? {
+                  fetchImpl: (input: string | URL | Request, init?: RequestInit) =>
+                    safePinnedOutboundFetchAsync(String(input), init),
+                }
+              : {}),
           };
           const logoClient = options?.logoClientFactory
             ? options.logoClientFactory(cfg)
@@ -2224,7 +2371,10 @@ export class ExternalIntegrationHubRepository {
           },
         });
 
-        const logoBaseUrl = envEndpointForTarget(item.targetSystem) || cred?.endpointUrl || null;
+        const envLogoBaseUrl = envEndpointForTarget(item.targetSystem);
+        const dbLogoBaseUrl = cred?.endpointUrl || null;
+        const usingEnvEndpoint = Boolean(envLogoBaseUrl);
+        const logoBaseUrl = envLogoBaseUrl || dbLogoBaseUrl || null;
         if (!logoBaseUrl && !options?.logoClientFactory) {
           if (sandboxFlag) {
             const sandboxAck = `SANDBOX-${sysKey.slice(0, 8)}-${item.outboxId.slice(0, 8).toUpperCase()}`;
@@ -2284,12 +2434,26 @@ export class ExternalIntegrationHubRepository {
         }
 
         try {
+          if (logoBaseUrl && !options?.logoClientFactory) {
+            await assertSafeOutboundHttpUrlWithDnsAsync(logoBaseUrl);
+          }
           const cfg: HttpLogoRestApiClientConfig = {
             baseUrl: logoBaseUrl ?? 'https://logo-injected.invalid',
-            username: process.env['PANOPTESH_LOGO_USERNAME'] ?? cred?.accountOrMerchantId ?? undefined,
-            password: process.env['PANOPTESH_LOGO_PASSWORD'] ?? cred?.secretPlaintext ?? undefined,
+            username: usingEnvEndpoint
+              ? (process.env['PANOPTESH_LOGO_USERNAME'] ?? '')
+              : (cred?.accountOrMerchantId ?? ''),
+            password: usingEnvEndpoint
+              ? (process.env['PANOPTESH_LOGO_PASSWORD'] ?? '')
+              : (cred?.secretPlaintext ?? ''),
+            disableEnvCredentialFallback: !usingEnvEndpoint,
             firmNr,
             periodNr,
+            ...(!options?.logoClientFactory
+              ? {
+                  fetchImpl: (input: string | URL | Request, init?: RequestInit) =>
+                    safePinnedOutboundFetchAsync(String(input), init),
+                }
+              : {}),
           };
           const logoClient = options?.logoClientFactory
             ? options.logoClientFactory(cfg)
@@ -2477,8 +2641,8 @@ export class ExternalIntegrationHubRepository {
               headers['authorization'] = `Bearer ${cred.secretPlaintext}`;
             }
 
-            const safeOutboundUrl = assertSafeOutboundHttpUrl(endpointUrl!).toString();
-            const httpRes = await fetch(safeOutboundUrl, {
+            const safeOutboundUrl = (await assertSafeOutboundHttpUrlWithDnsAsync(endpointUrl!)).toString();
+            const httpRes = await safePinnedOutboundFetchAsync(safeOutboundUrl, {
               method: 'POST',
               headers,
               body: wire.payloadText,
@@ -3290,12 +3454,12 @@ export class ExternalIntegrationHubRepository {
       };
     });
 
-    const logoBaseUrl =
-      (isLiveHttpEndpointUrl(process.env['PANOPTES_LOGO_REST_URL']?.trim() || null)
-        ? process.env['PANOPTES_LOGO_REST_URL']!.trim()
-        : null) ||
-      cred?.endpointUrl ||
-      null;
+    const envLogoBaseUrl = isLiveHttpEndpointUrl(process.env['PANOPTES_LOGO_REST_URL']?.trim() || null)
+      ? process.env['PANOPTES_LOGO_REST_URL']!.trim()
+      : null;
+    const dbLogoBaseUrl = cred?.endpointUrl || null;
+    const usingEnvEndpoint = Boolean(envLogoBaseUrl);
+    const logoBaseUrl = envLogoBaseUrl || dbLogoBaseUrl || null;
 
     let issuedCount = 0;
     let rejectedCount = 0;
@@ -3327,12 +3491,26 @@ export class ExternalIntegrationHubRepository {
       }
 
       try {
+        if (logoBaseUrl && !options.logoClientFactory) {
+          await assertSafeOutboundHttpUrlWithDnsAsync(logoBaseUrl);
+        }
         const cfg: HttpLogoRestApiClientConfig = {
           baseUrl: logoBaseUrl ?? 'https://logo-injected.invalid',
-          username: process.env['PANOPTESH_LOGO_USERNAME'] ?? cred?.username,
-          password: process.env['PANOPTESH_LOGO_PASSWORD'] ?? cred?.password,
+          username: usingEnvEndpoint
+            ? (process.env['PANOPTESH_LOGO_USERNAME'] ?? '')
+            : (cred?.username ?? ''),
+          password: usingEnvEndpoint
+            ? (process.env['PANOPTESH_LOGO_PASSWORD'] ?? '')
+            : (cred?.password ?? ''),
+          disableEnvCredentialFallback: !usingEnvEndpoint,
           firmNr,
           periodNr,
+          ...(!options.logoClientFactory
+            ? {
+                fetchImpl: (input: string | URL | Request, init?: RequestInit) =>
+                  safePinnedOutboundFetchAsync(String(input), init),
+              }
+            : {}),
         };
         const logoClient = options.logoClientFactory
           ? options.logoClientFactory(cfg)

@@ -519,6 +519,7 @@ async function resolveAuthenticatedOwnerContractsTx(
       `SELECT profile_id::text, identity_doc_blind_index, email, phone_e164
          FROM panoptesh_iam.owner_credential
         WHERE tenant_id = $1::uuid
+          AND is_active = true
           AND (
             LOWER(owner_id) = LOWER($2)
             OR LOWER(COALESCE(email, '')) = LOWER($2)
@@ -528,6 +529,28 @@ async function resolveAuthenticatedOwnerContractsTx(
       [tenantUuid, cleanOwner, cleanBlindIndex],
     );
     const credRow = credRes.rows[0];
+    if (!credRow) {
+      const inactiveCheck = await client.query<{ owner_id: string }>(
+        `SELECT owner_id
+           FROM panoptesh_iam.owner_credential
+          WHERE tenant_id = $1::uuid
+            AND is_active = false
+            AND (
+              LOWER(owner_id) = LOWER($2)
+              OR LOWER(COALESCE(email, '')) = LOWER($2)
+              OR ($3 <> '' AND COALESCE(identity_doc_blind_index, '') = $3)
+            )
+          LIMIT 1`,
+        [tenantUuid, cleanOwner, cleanBlindIndex],
+      );
+      if (inactiveCheck.rows.length > 0) {
+        throw new SuperAppOwnerAuthError(
+          401,
+          'OWNER_ACCOUNT_DEACTIVATED',
+          'Owner account is deactivated or KVKK-shredded.',
+        );
+      }
+    }
     resolvedProfileId = credRow?.profile_id ?? null;
 
     if (!resolvedProfileId) {
@@ -1087,16 +1110,21 @@ export async function verifySubjectTokenRevocationAndFreshnessAsync(
     if (revRes.rows.length > 0) {
       return { valid: false, reason: 'SUBJECT_TOKEN_REVOKED' };
     }
-    if (subjectType === 'owner' && typeof tokenCheck.iatEpochSec === 'number') {
+    if (subjectType === 'owner') {
       const pwRes = await client.query<{ password_updated_at: string | Date | null }>(
         `SELECT password_updated_at
            FROM panoptesh_iam.owner_credential
-          WHERE tenant_id = $1::uuid AND owner_id = $2
+          WHERE tenant_id = $1::uuid
+            AND owner_id = $2
+            AND is_active = true
           LIMIT 1`,
         [tenantUuid, tokenCheck.subjectId],
       );
+      if (pwRes.rows.length === 0) {
+        return { valid: false, reason: 'OWNER_ACCOUNT_DEACTIVATED' };
+      }
       const pwUpdated = pwRes.rows[0]?.password_updated_at;
-      if (pwUpdated) {
+      if (pwUpdated && typeof tokenCheck.iatEpochSec === 'number') {
         const pwUpdatedSec = Math.floor(new Date(pwUpdated).getTime() / 1000);
         if (tokenCheck.iatEpochSec < pwUpdatedSec) {
           return { valid: false, reason: 'OWNER_PASSWORD_UPDATED_TOKEN_INVALIDATED' };
@@ -3051,6 +3079,10 @@ export function createGuestOwnerSuperAppServer(
                  JOIN public.golden_profile gp ON gp.profile_id = rm.primary_profile_id
                 WHERE rm.tenant_id = $1::uuid
                   AND UPPER(rm.pnr_code) = UPPER($2)
+                  AND (
+                    rm.reservation_status IN ('CONFIRMED','GUARANTEED','RESERVED','ASSIGNED','QUEUE_ROOM_HELD','CHECKED_IN')
+                    OR (rm.reservation_status = 'CHECKED_OUT' AND rm.departure_date >= CURRENT_DATE - INTERVAL '7 days')
+                  )
                 LIMIT 1`,
               [tenantUuid, pnrInput],
             ),
@@ -3060,9 +3092,7 @@ export function createGuestOwnerSuperAppServer(
             matchedReservationId = row.pnr_code;
             matchedGuestName = `${row.first_name} ${row.last_name}`.trim();
           }
-        }
-
-        if (!matchedReservationId) {
+        } else if (!matchedReservationId) {
           const storeMatch = store.mobileCheckIns.find((ci) => {
             if (ci.reservationId.toUpperCase() !== pnrInput.toUpperCase()) return false;
             const tokens = ci.guestName.trim().split(/\s+/);
@@ -3175,6 +3205,7 @@ export function createGuestOwnerSuperAppServer(
                     temp_password_expires_at, failed_attempts, locked_until
                FROM panoptesh_iam.owner_credential
               WHERE tenant_id = $1::uuid
+                AND is_active = true
                 AND (
                   LOWER(owner_id) = LOWER($2)
                   OR LOWER(COALESCE(email, '')) = LOWER($2)

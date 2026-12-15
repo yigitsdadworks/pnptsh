@@ -137,13 +137,19 @@ describe('Wave-15 Sprint 01 — Outbox Integrity, Single Dispatcher, RBAC & Supe
            password_argon2_hash, is_active
          ) VALUES
            ($1::uuid, $2::uuid, $3, 'Deactivated Staff', 'D01_GENERAL_MANAGER', 1, 'argon2id$test', true),
-           ($4::uuid, $2::uuid, $5, 'Active Checker', 'D01_PLATFORM_SYSTEM_ADMINISTRATOR', 1, 'argon2id$test', true)`,
+           ($4::uuid, $2::uuid, $5, 'Active Checker', 'D01_PLATFORM_SYSTEM_ADMINISTRATOR', 1, 'argon2id$test', true),
+           ($6::uuid, $2::uuid, $7, 'Active Clerk', 'D05_FRONT_DESK_CASHIER', 5, 'argon2id$test', true),
+           ($8::uuid, $2::uuid, $9, 'Active Admin', 'D01_PLATFORM_SYSTEM_ADMINISTRATOR', 1, 'argon2id$test', true)`,
         [
           deactivatedStaffUuid,
           tenantUuid,
           `deact_${suf}`,
           activeApproverUuid,
           `checker_${suf}`,
+          crypto.randomUUID(),
+          `clerk_${suf}`,
+          crypto.randomUUID(),
+          `admin_${suf}`,
         ],
       );
     });
