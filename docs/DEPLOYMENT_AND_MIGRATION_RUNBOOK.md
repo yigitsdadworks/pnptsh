@@ -2,7 +2,9 @@
 
 ## 1. Neon Cloud PostgreSQL Forward-Only Migration Runbook (`O-P2-8`, `V-01`)
 
-Before promoting a new release to Vercel or starting the long-running worker, verify schema parity against the target PostgreSQL database (currently **53 registered steps**: frozen static base `001–004` under `packages/db/sql/base/*.sql` + numbered forward-only SQL `002..050`, including `public.folio_tender_gl_account` and all additive columns). All future schema changes MUST be authored strictly as new numbered forward-only SQL migrations (`051+`); steps `001–004` are immutable static snapshots verified by `CUTOVER-09`.
+Before promoting a new release to Vercel or starting the long-running worker, verify schema parity against the target PostgreSQL database (currently **56 registered steps**: frozen static base `001–004` under `packages/db/sql/base/*.sql` + numbered forward-only SQL `002..053`, including `public.folio_tender_gl_account`, `public.hardware_device_registry`, and all Wave-17 statutory triggers/indexes). All future schema changes MUST be authored strictly as new numbered forward-only SQL migrations (`054+`); steps `001–004` are immutable static snapshots verified by `CUTOVER-09`.
+
+The migration runner (`scripts/migrate-prod-db.mjs`) acquires a PostgreSQL session advisory lock (`pg_advisory_lock(hashtext('panoptesh_schema_migrations_lock'))`, released in `finally`) and sets `SET LOCAL lock_timeout = '15s'` and `SET LOCAL statement_timeout = '120s'` inside the migration transaction so concurrent CI/Vercel deploys serialize cleanly and fail fast on lock contention.
 
 ```bash
 # 1. Pre-flight check (read-only; exits 0 iff all 53 steps, SHA-256 checksums, and critical tables/columns match)
@@ -99,3 +101,15 @@ Before switching live property billing from ElektraWeb to Panoptes Resort OS, ex
 | **Day 5** | Shadow Night Audit #5 — Devremülk Senet & HOA Aidat | Reconcile `121.01.001` senet balances, 14-day TKHK Art. 50 cooling-off locks, and Aidat receivables | `0.00 TRY` variance; zero premature senet postings inside cooling-off window |
 | **Day 6** | Shadow Night Audit #6 — Statutory Outbox (GİB e-Fatura, Logo REST, KBS) | Verify outbox dispatch payloads, e-Defter period locks, and KBS guest manifest count | 100% payload parity; zero dead-lettered statutory outbox items |
 | **Day 7** | Shadow Night Audit #7 — Final Go/No-Go Sign-Off & Cutover Readiness | Run `node scripts/verify-cutover-readiness-gate.mjs` (9/9) + `--pg-source --verify-otb --verify-kale --verify-gmp3 --verify-logo-kbs` | `decision = "GO"`, `isBetaCutoverUnlocked = true`, Income Auditor & GM sign-off recorded |
+
+---
+
+## 6. Hardware Daemon Database Topology (`O-P2-14`)
+
+Both on-premise hardware daemons (`deploy/hardware-daemons/panoptesh-edge-lan.service` for ESC/POS, GMP-3 OKC, Modbus Turnstile, ANPR and `deploy/hardware-daemons/panoptesh-station-usb.service` for Front-Desk USB NFC/MRZ bridges, plus Windows deployments via `deploy/hardware-daemons/install-windows-services.ps1`) MUST configure an explicit `DATABASE_URL` pointing directly to the property's **shared primary PostgreSQL / Neon Cloud instance** with TLS enforced (`sslmode=require`):
+
+```env
+DATABASE_URL=postgres://app_user:<password>@<primary-or-neon-host>:5432/<db_name>?sslmode=require
+```
+
+Never point hardware daemons at a local loopback PostgreSQL instance (`127.0.0.1` / `localhost`) when the Enterprise Web Portal runs against Neon or a shared primary PostgreSQL cluster — doing so causes `public.hardware_device_registry` heartbeats, TCP probe status transitions, and God-View hardware alarms to split-brain between local and cloud databases.

@@ -32,6 +32,19 @@ const {
 } = dbModule;
 
 export const REQUIRED_MIGRATION_STEP = EXPECTED_MIGRATION_STEP ?? 56;
+export const MIGRATION_ADVISORY_LOCK_KEY = 'panoptesh_schema_migrations_lock';
+export const DEFAULT_MIGRATION_LOCK_TIMEOUT = '15s';
+export const DEFAULT_MIGRATION_STATEMENT_TIMEOUT = '120s';
+
+function validatePgTimeoutLiteral(value, label) {
+  const str = String(value ?? '').trim();
+  if (!/^\d+(?:ms|s|min)$/.test(str)) {
+    throw new Error(
+      `INVALID_MIGRATION_TIMEOUT: ${label} must match /^\\d+(?:ms|s|min)$/ (received '${str}').`,
+    );
+  }
+  return str;
+}
 
 export function buildForwardOnlyMigrationPlan() {
   const migrations = [
@@ -683,7 +696,27 @@ export async function runProdMigration(options = {}) {
       };
     }
 
+    const lockTimeout = validatePgTimeoutLiteral(
+      options.lockTimeout ?? DEFAULT_MIGRATION_LOCK_TIMEOUT,
+      'lockTimeout',
+    );
+    const statementTimeout = validatePgTimeoutLiteral(
+      options.statementTimeout ?? DEFAULT_MIGRATION_STATEMENT_TIMEOUT,
+      'statementTimeout',
+    );
+
     const executeInTx = async (txClient) => {
+      await txClient.query(
+        lockTimeout === '15s'
+          ? `SET LOCAL lock_timeout = '15s'`
+          : `SET LOCAL lock_timeout = '${lockTimeout}'`,
+      );
+      await txClient.query(
+        statementTimeout === '120s'
+          ? `SET LOCAL statement_timeout = '120s'`
+          : `SET LOCAL statement_timeout = '${statementTimeout}'`,
+      );
+
       const dbRes = await txClient.query('SELECT current_database() AS db_name');
       const targetDb = String(dbRes.rows?.[0]?.db_name ?? '');
       if (!targetDb) {
@@ -761,19 +794,32 @@ export async function runProdMigration(options = {}) {
       };
     };
 
-    if (typeof driver.withTransaction === 'function') {
-      return await driver.withTransaction(executeInTx);
+    const runLockedMigration = async (sessionClient) => {
+      await sessionClient.query(
+        `SELECT pg_advisory_lock(hashtext('panoptesh_schema_migrations_lock'))`,
+      );
+      try {
+        await sessionClient.query('BEGIN');
+        try {
+          const outcome = await executeInTx(sessionClient);
+          await sessionClient.query('COMMIT');
+          return outcome;
+        } catch (err) {
+          await sessionClient.query('ROLLBACK').catch(() => undefined);
+          throw err;
+        }
+      } finally {
+        await sessionClient
+          .query(`SELECT pg_advisory_unlock(hashtext('panoptesh_schema_migrations_lock'))`)
+          .catch(() => undefined);
+      }
+    };
+
+    if (typeof driver.withSession === 'function') {
+      return await driver.withSession(runLockedMigration);
     }
 
-    await driver.query('BEGIN');
-    try {
-      const outcome = await executeInTx(driver);
-      await driver.query('COMMIT');
-      return outcome;
-    } catch (err) {
-      await driver.query('ROLLBACK').catch(() => undefined);
-      throw err;
-    }
+    return await runLockedMigration(driver);
   } finally {
     if (shouldCloseDriver && typeof driver.close === 'function') {
       await driver.close();

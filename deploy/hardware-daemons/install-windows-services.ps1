@@ -36,6 +36,15 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# Enforce shared primary / Neon PostgreSQL topology with TLS (O-P2-14):
+# Reject loopback DATABASE_URLs so hardware_device_registry never split-brains from the primary DB.
+if ($DatabaseUrl -match '(?i)@(127\.0\.0\.1|localhost)(:|/)') {
+  throw "DATABASE_URL must point to the property's shared primary PostgreSQL or Neon Cloud instance (not 127.0.0.1/localhost) so hardware_device_registry and God-View alarms never split-brain."
+}
+if ($DatabaseUrl -notmatch '(?i)sslmode=require') {
+  throw "DATABASE_URL must enforce TLS via sslmode=require for shared primary / Neon PostgreSQL connectivity."
+}
+
 $EdgeLanEntry = Join-Path $InstallRoot "apps\edge-lan-hardware-service\dist\daemon-main.js"
 $StationUsbEntry = Join-Path $InstallRoot "apps\station-usb-bridge\dist\daemon-main.js"
 

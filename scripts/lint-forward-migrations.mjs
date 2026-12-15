@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const FROZEN_BASE_SQL_FILES = [
   '001_extensions.sql',
@@ -65,6 +66,26 @@ export function lintForwardMigrationSql(fileName, rawSql) {
         violations.push(
           `${fileName}: Arbitrary SELECT FROM public.legal_entity_vkn ... LIMIT 1 must specify both entity_role filter and deterministic ORDER BY.`,
         );
+      }
+    }
+
+    // Rule 3 (CUTOVER-09 / O-P2-7): Reject silent UPDATE reservation_master SET assigned_unit_id = NULL
+    // in migrations >= 052 unless accompanied by an explicit audit_trail_events INSERT.
+    const migrationNumMatch = fileName.match(/^(\d{3})_/);
+    const migrationNum = migrationNumMatch ? Number(migrationNumMatch[1]) : null;
+    if (migrationNum === null || migrationNum >= 52) {
+      const silentUnassignMatch = stmt.match(
+        /\bUPDATE\s+(?:ONLY\s+)?(?:public\.)?"?reservation_master"?\b[\s\S]*?\bSET\b[\s\S]*?\bassigned_unit_id\s*=\s*NULL\b/i,
+      );
+      if (silentUnassignMatch) {
+        const hasAuditInsert = /\bINSERT\s+INTO\s+(?:public\.)?"?audit_trail_events"?\b/i.test(
+          stripped,
+        );
+        if (!hasAuditInsert) {
+          violations.push(
+            `${fileName}: Silent UPDATE public.reservation_master SET assigned_unit_id = NULL in migrations >= 052 is forbidden without an explicit INSERT INTO public.audit_trail_events audit record.`,
+          );
+        }
       }
     }
   }
@@ -137,4 +158,19 @@ export function runForwardMigrationLintGate(repoRoot, options = {}) {
     scannedFiles,
     violations,
   };
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const result = runForwardMigrationLintGate(repoRoot);
+  if (!result.passed) {
+    for (const violation of result.violations) {
+      console.error(`[CUTOVER-09 FAIL] ${violation}`);
+    }
+    process.exitCode = 1;
+  } else {
+    console.log(
+      `[CUTOVER-09 PASS] Forward migration lint passed (${result.scannedFiles.length} SQL files + frozen base 001-004).`,
+    );
+  }
 }

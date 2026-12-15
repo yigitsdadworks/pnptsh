@@ -1,6 +1,6 @@
 [Unit]
 Description=Panoptesh Edge LAN Hardware Daemon (ESC/POS, GMP-3 OKC, Modbus Turnstile, ANPR)
-After=network-online.target postgresql.service
+After=network-online.target
 Wants=network-online.target
 
 [Service]
@@ -10,7 +10,10 @@ Group=panoptesh
 WorkingDirectory=/opt/panoptesh/apps/edge-lan-hardware-service
 Environment=NODE_ENV=production
 # Required EnvironmentFile (/etc/panoptesh/edge-lan-daemon.env) keys:
-#   DATABASE_URL=postgres://app_user:***@127.0.0.1:5432/panoptesh_prod?sslmode=require
+#   DATABASE_URL MUST point to the property's shared primary PostgreSQL / Neon instance
+#   with TLS required (sslmode=require) — never a local loopback database — so
+#   public.hardware_device_registry heartbeats and God-View alarms never split-brain:
+#   DATABASE_URL=postgres://app_user:<password>@<primary-or-neon-host>:5432/<db_name>?sslmode=require
 #   PANOPTESH_TENANT_UUID=<resort-tenant-uuid>
 #   PANOPTESH_EDGE_LAN_HOST=0.0.0.0
 #   PANOPTESH_EDGE_LAN_PORT=8443

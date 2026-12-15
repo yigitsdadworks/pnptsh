@@ -11,7 +11,7 @@ const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 
 const args = new Set(process.argv.slice(2));
-const skipDb = args.has('--skip-db');
+const skipDb = args.has('--skip-db') || args.has('--static-only');
 
 function listWorkspaceSrcDirs(topDir) {
   const base = path.join(REPO_ROOT, topDir);
@@ -1630,9 +1630,14 @@ if (!skipDb) {
         // BC.10 (N7): Production writer ReservationLifecycleRepository.upsertProfile encrypts TCKN + stores blind index
         const bc10 = await runIsolatedCheck(tx, 'bc10', async () => {
           const prevKvkkKek = process.env['PANOPTESH_KVKK_MASTER_KEK_HEX'];
+          const prevBlindKey = process.env['PANOPTES_PII_BLIND_INDEX_KEY'];
           if (!prevKvkkKek) {
             // Ephemeral rolled-back test KEK strictly for this gate check
-            process.env['PANOPTESH_KVKK_MASTER_KEK_HEX'] = '0123456789abcdef'.repeat(4);
+            process.env['PANOPTESH_KVKK_MASTER_KEK_HEX'] = crypto.randomBytes(32).toString('hex');
+          }
+          if (!prevBlindKey) {
+            // Ephemeral rolled-back blind-index key strictly for this gate check
+            process.env['PANOPTES_PII_BLIND_INDEX_KEY'] = crypto.randomBytes(32).toString('hex');
           }
           try {
             const resRepo = new ReservationLifecycleRepository(txBoundDriver);
@@ -1661,6 +1666,11 @@ if (!skipDb) {
               delete process.env['PANOPTESH_KVKK_MASTER_KEK_HEX'];
             } else {
               process.env['PANOPTESH_KVKK_MASTER_KEK_HEX'] = prevKvkkKek;
+            }
+            if (prevBlindKey === undefined) {
+              delete process.env['PANOPTES_PII_BLIND_INDEX_KEY'];
+            } else {
+              process.env['PANOPTES_PII_BLIND_INDEX_KEY'] = prevBlindKey;
             }
           }
         });

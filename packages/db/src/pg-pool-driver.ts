@@ -211,6 +211,37 @@ export class PostgresPoolSqlDriver implements SqlQueryDriver, DatabaseQueryClien
     }
   }
 
+  public async withSession<R>(
+    fn: (client: DatabaseQueryClient) => Promise<R>,
+  ): Promise<R> {
+    const client = await this.pool.connect();
+    let destroyClient = false;
+    const sessionClient: DatabaseQueryClient = {
+      query: async <T = unknown>(
+        sql: string,
+        params?: unknown[],
+      ): Promise<{ rows: T[]; rowCount: number }> => {
+        const res = await client.query(sql, params ? [...params] : undefined);
+        return {
+          rows: (res.rows ?? []) as T[],
+          rowCount: res.rowCount ?? (res.rows?.length ?? 0),
+        };
+      },
+    };
+    try {
+      return await fn(sessionClient);
+    } catch (error) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        destroyClient = true;
+      }
+      throw error;
+    } finally {
+      client.release(destroyClient || undefined);
+    }
+  }
+
   public async withTenantTransaction<R>(
     tenantUuid: string,
     fn: (client: DatabaseQueryClient) => Promise<R>,
