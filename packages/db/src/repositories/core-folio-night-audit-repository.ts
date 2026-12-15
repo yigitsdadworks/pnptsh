@@ -1869,6 +1869,10 @@ export class CoreFolioAndNightAuditRepository {
         }
         const actorUserId = staffRow.user_id;
         {
+          await client.query(
+            `SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext('audit_trail_shard_0'))`,
+            [tenantUuid],
+          );
           const seqRes = await client.query<{ next_seq: string; prev_hash: string | null }>(
             `SELECT COALESCE(MAX(shard_seq_no), 0) + 1 AS next_seq,
                     (SELECT event_sha256 FROM public.audit_trail_events
@@ -4260,20 +4264,156 @@ export class CoreFolioAndNightAuditRepository {
     return setReservationFolioRoutingRules(this.driver, tenantId, reservationId, rules);
   }
 
-  public async setBusinessDate(tenantId: string, businessDate: string): Promise<string> {
+  public async setBusinessDate(
+    tenantId: string,
+    businessDate: string,
+    auditContext?: {
+      readonly makerActorId?: string;
+      readonly makerUserUuid?: string;
+      readonly approverActorId?: string;
+      readonly approverUserUuid?: string;
+      readonly reasonCode?: string;
+    },
+  ): Promise<string> {
     const tenantUuid = normalizeTenantUuid(tenantId);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(businessDate.trim())) {
+    const targetDate = businessDate.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
       throw new Error('INVALID_BUSINESS_DATE_FORMAT');
     }
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      const campusRes = await client.query<{
+        current_bd: string | null;
+        next_bd: string | null;
+      }>(
+        `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS current_bd,
+                TO_CHAR((current_business_date + INTERVAL '1 day')::date, 'YYYY-MM-DD') AS next_bd
+           FROM public.resort_tenant_campus
+          WHERE tenant_id = $1::uuid
+          FOR UPDATE`,
+        [tenantUuid],
+      );
+      if (campusRes.rows.length === 0) {
+        throw new Error('TENANT_CAMPUS_NOT_FOUND');
+      }
+      const currentBd = campusRes.rows[0]?.current_bd ?? null;
+      const expectedNextBd = campusRes.rows[0]?.next_bd ?? null;
+
+      if (currentBd !== null) {
+        if (targetDate !== expectedNextBd) {
+          throw new Error(
+            `INVALID_BUSINESS_DATE_TRANSITION: Cannot jump/backdate business_date from ${currentBd} to ${targetDate}; only ${expectedNextBd} (currentBusinessDate + 1 day) is permitted.`,
+          );
+        }
+        const closedRes = await client.query<{ audit_run_id: string }>(
+          `SELECT audit_run_id::text
+             FROM public.night_audit_run_log
+            WHERE tenant_id = $1::uuid
+              AND business_date_closed = $2::date
+            LIMIT 1`,
+          [tenantUuid, currentBd],
+        );
+        if (closedRes.rows.length === 0) {
+          throw new Error(
+            `INVALID_BUSINESS_DATE_TRANSITION: Current business_date ${currentBd} is not closed in night_audit_run_log; run Night Audit rollover before advancing.`,
+          );
+        }
+      }
+
       const res = await client.query<{ bd: string }>(
         `UPDATE public.resort_tenant_campus
-         SET current_business_date = $2::date
-         WHERE tenant_id = $1::uuid
-         RETURNING TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd`,
-        [tenantUuid, businessDate.trim()],
+            SET current_business_date = $2::date
+          WHERE tenant_id = $1::uuid
+          RETURNING TO_CHAR(current_business_date, 'YYYY-MM-DD') AS bd`,
+        [tenantUuid, targetDate],
       );
-      return res.rows[0]?.bd ?? businessDate.trim();
+      const updatedBd = res.rows[0]?.bd ?? targetDate;
+
+      // Write serialized immutable audit trail event (O-P1-2, O-P1-9, N-P1-6)
+      let actorUuid: string | null =
+        auditContext?.makerUserUuid &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(auditContext.makerUserUuid)
+          ? auditContext.makerUserUuid.toLowerCase()
+          : null;
+      if (!actorUuid && auditContext?.makerActorId) {
+        const uRes = await client.query<{ user_id: string }>(
+          `SELECT user_id::text FROM public.iam_staff_user
+            WHERE tenant_id = $1::uuid AND (LOWER(username) = LOWER($2) OR user_id::text = $2)
+            LIMIT 1`,
+          [tenantUuid, auditContext.makerActorId],
+        );
+        actorUuid = uRes.rows[0]?.user_id ?? null;
+      }
+      if (!actorUuid) {
+        const anyUser = await client.query<{ user_id: string }>(
+          `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid LIMIT 1`,
+          [tenantUuid],
+        );
+        actorUuid = anyUser.rows[0]?.user_id ?? toDeterministicUuid('system-actor', tenantUuid);
+      }
+
+      const supervisorUuid: string | null =
+        auditContext?.approverUserUuid &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(auditContext.approverUserUuid)
+          ? auditContext.approverUserUuid.toLowerCase()
+          : null;
+
+      await client.query(
+        `SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext('audit_trail_shard_0'))`,
+        [tenantUuid],
+      );
+      const prevRes = await client.query<{ event_sha256: string; max_seq: string }>(
+        `SELECT event_sha256, COALESCE(shard_seq_no, 0)::text AS max_seq
+           FROM public.audit_trail_events
+          WHERE tenant_id = $1::uuid AND shard_id = 0
+          ORDER BY shard_seq_no DESC
+          LIMIT 1`,
+        [tenantUuid],
+      );
+      const prevHash = (prevRes.rows[0]?.event_sha256 ?? '0'.repeat(64))
+        .trim()
+        .padEnd(64, '0')
+        .slice(0, 64);
+      const nextSeq = Number(prevRes.rows[0]?.max_seq ?? '0') + 1;
+      const eventUuid = crypto.randomUUID();
+      const diffPayload = {
+        previousBusinessDate: currentBd,
+        nextBusinessDate: updatedBd,
+        makerActorId: auditContext?.makerActorId ?? null,
+        approverActorId: auditContext?.approverActorId ?? null,
+      };
+      const diffJson = JSON.stringify(diffPayload);
+      const eventHash = crypto
+        .createHash('sha256')
+        .update(`${prevHash}|${eventUuid}|SET_BUSINESS_DATE|${tenantUuid}|${diffJson}`)
+        .digest('hex');
+
+      await client.query(
+        `INSERT INTO public.audit_trail_events (
+           event_uuid, tenant_id, origin_node, shard_id, shard_seq_no,
+           occurred_at, business_date, actor_user_id, supervisor_authorizer,
+           department_code, screen_code, action_type, aggregate_type, aggregate_id,
+           public_diff_jsonb, reason_code, prev_event_sha256, event_sha256
+         ) VALUES (
+           $1::uuid, $2::uuid, 'NIGHT-AUDIT', 0, $3,
+           NOW(), $4::date, $5::uuid, $6::uuid,
+           'FIN', 'PMS-10', 'SET_BUSINESS_DATE', 'RESORT_TENANT_CAMPUS', $2::uuid,
+           $7::jsonb, $8, $9, $10
+         )`,
+        [
+          eventUuid,
+          tenantUuid,
+          nextSeq,
+          updatedBd,
+          actorUuid,
+          supervisorUuid,
+          diffJson,
+          (auditContext?.reasonCode ?? 'DUAL_CONTROL_BD_ADVANCE').slice(0, 32),
+          prevHash,
+          eventHash,
+        ],
+      );
+
+      return updatedBd;
     });
   }
 

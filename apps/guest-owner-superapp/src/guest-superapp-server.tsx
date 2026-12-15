@@ -28,11 +28,14 @@ import {
   isValidTckn,
   verifySignedSessionToken,
   verifyStaffUserActiveInPostgresAsync,
+  hydrateActorWithLiveRole,
+  verifyCryptographicMakerCheckerAsync,
   verifyActorSessionSignature,
   buildActorContextFromSessionPayload,
   getStaffDirectoryMember,
   PostgresStaffSessionStore,
   signBridgeEventPayload,
+  signBridgeEventWithHeaders,
   can,
   toClientSafeError,
   type ActorContext,
@@ -2723,7 +2726,7 @@ export function createGuestOwnerSuperAppServer(
       const bridgeSecret =
         options?.bridgeHmacSecret ?? process.env['PANOPTESH_BRIDGE_HMAC_SECRET'];
       const sigHeaders: Record<string, string> = bridgeSecret
-        ? { 'x-panoptesh-bridge-signature': signBridgeEventPayload(rawPayload, bridgeSecret) }
+        ? { ...signBridgeEventWithHeaders(rawPayload, bridgeSecret) }
         : {};
       await fetch(targetUrl, {
         method: 'POST',
@@ -2831,6 +2834,7 @@ export function createGuestOwnerSuperAppServer(
             const member = actorId ? getStaffDirectoryMember(actorId) : undefined;
             const candidateActor = buildActorContextFromSessionPayload(staffAuth.payload, member);
             let isStaffActive = true;
+            let hydratedActor = candidateActor;
             if (pgDriver) {
               const activeRes = await verifyStaffUserActiveInPostgresAsync(
                 pgDriver,
@@ -2839,9 +2843,12 @@ export function createGuestOwnerSuperAppServer(
                 candidateActor.staffUserUuid,
               );
               isStaffActive = activeRes.active;
+              if (isStaffActive) {
+                hydratedActor = hydrateActorWithLiveRole(candidateActor, activeRes);
+              }
             }
             if (isStaffActive) {
-              staffActor = candidateActor;
+              staffActor = hydratedActor;
               staffAuthValid = true;
             }
           }
@@ -4684,75 +4691,53 @@ export function createGuestOwnerSuperAppServer(
             return;
           }
 
-          // Wave-15 Sprint 01 (O-P1-7): Manual CAPTURED/BANK_CONFIRMED without valid PSP HMAC
-          // requires dual-control Maker-Checker approval (distinct active approverActorId !== actorId).
+          // Wave-16 Sprint 02 (O-P0-2): Manual CAPTURED/BANK_CONFIRMED without valid PSP HMAC
+          // requires cryptographic dual-control Maker-Checker approval (signed approverSessionToken + approvalNonce).
           if (nextStatus === 'CAPTURED' || nextStatus === 'BANK_CONFIRMED') {
+            if (!pgDriver) {
+              res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'POSTGRES_PERSISTENCE_UNAVAILABLE',
+                  message: 'PostgreSQL driver is required for cryptographic Maker-Checker verification.',
+                }),
+              );
+              return;
+            }
             const rawApproverToken =
               typeof body['approverSessionToken'] === 'string' && body['approverSessionToken'].trim()
                 ? body['approverSessionToken'].trim()
                 : typeof req.headers['x-approver-session'] === 'string' && req.headers['x-approver-session'].trim()
                   ? req.headers['x-approver-session'].trim()
                   : '';
-            let approverActorId = '';
-            let approverStaffUuid: string | undefined;
-            if (rawApproverToken) {
-              const verifiedApprover = verifySignedSessionToken(rawApproverToken, sessionSecret);
-              if (!verifiedApprover.valid || !verifiedApprover.payload) {
-                res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
-                res.end(
-                  JSON.stringify({
-                    ok: false,
-                    error: verifiedApprover.reason ?? 'INVALID_APPROVER_SESSION',
-                    message: 'Approver session token failed cryptographic verification.',
-                  }),
-                );
-                return;
-              }
-              approverActorId = String(verifiedApprover.payload['actorId'] ?? '').trim();
-              approverStaffUuid =
-                typeof verifiedApprover.payload['staffUserUuid'] === 'string'
-                  ? verifiedApprover.payload['staffUserUuid'].trim()
-                  : undefined;
-            } else if (typeof body['approverActorId'] === 'string') {
-              approverActorId = body['approverActorId'].trim();
-            } else if (typeof req.headers['x-approver-actor-id'] === 'string') {
-              approverActorId = req.headers['x-approver-actor-id'].trim();
-            }
+            const rawApprovalNonce =
+              typeof body['approvalNonce'] === 'string' && body['approvalNonce'].trim()
+                ? body['approvalNonce'].trim()
+                : typeof req.headers['x-approval-nonce'] === 'string' && req.headers['x-approval-nonce'].trim()
+                  ? req.headers['x-approval-nonce'].trim()
+                  : '';
 
-            if (
-              !approverActorId ||
-              approverActorId.toLowerCase() === staffActor!.id.trim().toLowerCase()
-            ) {
-              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            const mcResult = await verifyCryptographicMakerCheckerAsync({
+              driver: pgDriver,
+              makerActor: staffActor!,
+              approverSessionToken: rawApproverToken,
+              approvalNonce: rawApprovalNonce,
+              actionScope: 'payment:manual-capture',
+              requestFingerprint: `${paymentIntentId}|${nextStatus}|${String(body['bankRrnAuthCode'] ?? '')}`,
+              requiredActionKeys: ['FIN_AUDIT_VERIFY', 'FIN_REBATE_POST'],
+              hmacSecret: sessionSecret,
+            });
+            if (!mcResult.ok) {
+              res.writeHead(mcResult.status, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(
                 JSON.stringify({
                   ok: false,
-                  error: approverActorId ? 'MAKER_CHECKER_SELF_APPROVAL_FORBIDDEN' : 'MAKER_CHECKER_REQUIRED',
-                  message:
-                    'Manual payment CAPTURED without valid PSP webhook signature requires dual-control Maker-Checker approval (approverActorId !== actorId).',
+                  error: mcResult.error,
+                  message: mcResult.message,
                 }),
               );
               return;
-            }
-
-            if (pgDriver) {
-              const approverActive = await verifyStaffUserActiveInPostgresAsync(
-                pgDriver,
-                staffActor!.tenantUuid,
-                approverActorId,
-                approverStaffUuid,
-              );
-              if (!approverActive.active) {
-                res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-                res.end(
-                  JSON.stringify({
-                    ok: false,
-                    error: 'APPROVER_STAFF_DEACTIVATED',
-                    message: 'Approver staff account is deactivated in PostgreSQL IAM.',
-                  }),
-                );
-                return;
-              }
             }
           }
         }

@@ -183,6 +183,11 @@ export class CorePmsOperationsRepository {
         actorUuid = anyUser.rows[0]?.user_id ?? toDeterministicUuid('system-actor', tenantUuid);
       }
 
+      await client.query(
+        `SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext('audit_trail_shard_0'))`,
+        [tenantUuid],
+      );
+
       const prevRes = await client.query<{ event_sha256: string; max_seq: string }>(
         `SELECT event_sha256, COALESCE(shard_seq_no, 0)::text AS max_seq
          FROM public.audit_trail_events

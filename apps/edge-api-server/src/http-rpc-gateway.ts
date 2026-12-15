@@ -13,6 +13,8 @@ import {
   HospitalityWaterfallResult,
   verifySignedSessionToken,
   verifyStaffUserActiveInPostgresAsync,
+  hydrateActorWithLiveRole,
+  verifyCryptographicMakerCheckerAsync,
   verifyStaffBadgeSwitchAsync,
   getStaffDirectoryMember,
   buildActorContextFromSessionPayload,
@@ -1872,6 +1874,7 @@ export class EdgeHttpRpcGateway {
         };
       }
     }
+    let effectiveActor = syncRes.actor;
     if (process.env['DATABASE_URL']?.trim()) {
       const activeCheck = await verifyStaffUserActiveInPostgresAsync(
         this.poolDriver,
@@ -1893,14 +1896,17 @@ export class EdgeHttpRpcGateway {
           },
         };
       }
+      effectiveActor = hydrateActorWithLiveRole(syncRes.actor, activeCheck);
     }
-    return { actor: syncRes.actor };
+    return { actor: effectiveActor };
   }
 
   private async verifyDualControlMakerCheckerAsync(
     actor: ActorContext,
     req: HttpRpcGatewayRequest,
     body: Record<string, unknown>,
+    actionScope: string,
+    requiredActionKeys: readonly string[] = ['FIN_AUDIT_VERIFY', 'FIN_REBATE_POST'],
   ): Promise<{ approverActorId: string; errorResponse?: never } | { approverActorId?: never; errorResponse: HttpRpcGatewayResponse }> {
     const rawApproverToken =
       typeof body['approverSessionToken'] === 'string' && body['approverSessionToken'].trim()
@@ -1911,90 +1917,48 @@ export class EdgeHttpRpcGateway {
             ? req.headers['X-Approver-Session'].trim()
             : '';
 
-    let approverActorId = '';
-    let approverStaffUuid: string | undefined;
+    const rawApprovalNonce =
+      typeof body['approvalNonce'] === 'string' && body['approvalNonce'].trim()
+        ? body['approvalNonce'].trim()
+        : typeof req.headers['x-approval-nonce'] === 'string' && req.headers['x-approval-nonce'].trim()
+          ? req.headers['x-approval-nonce'].trim()
+          : typeof req.headers['X-Approval-Nonce'] === 'string' && req.headers['X-Approval-Nonce'].trim()
+            ? req.headers['X-Approval-Nonce'].trim()
+            : '';
 
-    if (rawApproverToken) {
-      const hmacSecret = this.resolveGatewayHmacSecret();
-      const verified = verifySignedSessionToken(rawApproverToken, hmacSecret ?? undefined);
-      if (!verified.valid || !verified.payload) {
-        return {
-          errorResponse: {
-            status: 401,
-            headers: { 'content-type': 'application/json' },
-            body: {
-              ok: false,
-              error: verified.reason ?? 'INVALID_APPROVER_SESSION',
-              message: 'Approver session token failed cryptographic verification.',
-            },
-          },
-        };
-      }
-      approverActorId = String(verified.payload['actorId'] ?? '').trim();
-      approverStaffUuid =
-        typeof verified.payload['staffUserUuid'] === 'string'
-          ? verified.payload['staffUserUuid'].trim()
-          : undefined;
-    } else {
-      const rawId =
-        body['approverActorId'] ??
-        body['checkerActorId'] ??
-        req.headers['x-approver-actor-id'] ??
-        req.headers['X-Approver-Actor-Id'];
-      approverActorId = typeof rawId === 'string' ? rawId.trim() : '';
-    }
+    const hmacSecret = this.resolveGatewayHmacSecret();
+    const fingerprint = canonicalizeJson({
+      path: req.path,
+      outboxId: body['outboxId'] ?? body['eventId'] ?? body['id'] ?? null,
+      tenantId: body['tenantId'] ?? actor.tenantUuid,
+    });
 
-    if (!approverActorId) {
+    const mcResult = await verifyCryptographicMakerCheckerAsync({
+      driver: this.poolDriver,
+      makerActor: actor,
+      approverSessionToken: rawApproverToken,
+      approvalNonce: rawApprovalNonce,
+      actionScope,
+      requestFingerprint: fingerprint,
+      requiredActionKeys,
+      hmacSecret: hmacSecret ?? undefined,
+    });
+
+    if (!mcResult.ok) {
       return {
         errorResponse: {
-          status: 403,
+          status: mcResult.status,
           headers: { 'content-type': 'application/json' },
           body: {
             ok: false,
-            error: 'MAKER_CHECKER_REQUIRED',
-            message: 'Dual-control approval (approverActorId !== actorId) is required for this privileged operation.',
+            error: mcResult.error,
+            message: mcResult.message,
           },
         },
       };
     }
 
-    if (approverActorId.toLowerCase() === actor.id.trim().toLowerCase()) {
-      return {
-        errorResponse: {
-          status: 403,
-          headers: { 'content-type': 'application/json' },
-          body: {
-            ok: false,
-            error: 'MAKER_CHECKER_SELF_APPROVAL_FORBIDDEN',
-            message: 'Self-approval is forbidden: approverActorId must be distinct from the requesting actorId.',
-          },
-        },
-      };
-    }
-
-    if (process.env['DATABASE_URL']?.trim()) {
-      const approverActive = await verifyStaffUserActiveInPostgresAsync(
-        this.poolDriver,
-        actor.tenantUuid,
-        approverActorId,
-        approverStaffUuid,
-      );
-      if (!approverActive.active) {
-        return {
-          errorResponse: {
-            status: 403,
-            headers: { 'content-type': 'application/json' },
-            body: {
-              ok: false,
-              error: 'APPROVER_STAFF_DEACTIVATED',
-              message: 'Approver staff account is deactivated in PostgreSQL IAM.',
-            },
-          },
-        };
-      }
-    }
-
-    return { approverActorId };
+    return { approverActorId: mcResult.approverActorId };
   }
 
   private resolveSessionTenant(
@@ -6400,7 +6364,12 @@ export class EdgeHttpRpcGateway {
       }
 
       case 'run-elektra-pipeline': {
-        const mcCheck = await this.verifyDualControlMakerCheckerAsync(actor, req, body);
+        const mcCheck = await this.verifyDualControlMakerCheckerAsync(
+          actor,
+          req,
+          body,
+          'hardware:run-elektra-pipeline',
+        );
         if (mcCheck.errorResponse) return mcCheck.errorResponse;
         const rawCrosswalk =
           body['crosswalk'] && typeof body['crosswalk'] === 'object'
@@ -6667,7 +6636,12 @@ export class EdgeHttpRpcGateway {
       }
 
       case 'replay-dlq': {
-        const mcCheck = await this.verifyDualControlMakerCheckerAsync(actor, req, body);
+        const mcCheck = await this.verifyDualControlMakerCheckerAsync(
+          actor,
+          req,
+          body,
+          'outbox:replay-dlq',
+        );
         if (mcCheck.errorResponse) return mcCheck.errorResponse;
         const outboxId = String(body['outboxId'] ?? body['eventId'] ?? body['id'] ?? '').trim();
         if (!outboxId) {

@@ -360,7 +360,7 @@ describe('Wave-15 Sprint 01 — Outbox Integrity, Single Dispatcher, RBAC & Supe
         'x-tenant-id': tenantUuid,
         'content-type': 'application/json',
       },
-      body: { tenantId: tenantUuid, outboxId: 'NON_EXISTENT', approverActorId: `admin_${suf}` },
+      body: { tenantId: tenantUuid, outboxId: 'NON_EXISTENT', approverSessionToken: adminTok, approvalNonce: `nonce-self-${suf}` },
     });
     expect(dlqSelfApprove.status).toBe(403);
     expect((dlqSelfApprove.body as Record<string, unknown>)['error']).toBe('MAKER_CHECKER_SELF_APPROVAL_FORBIDDEN');
@@ -438,7 +438,8 @@ describe('Wave-15 Sprint 01 — Outbox Integrity, Single Dispatcher, RBAC & Supe
         paymentIntentId: crypto.randomUUID(),
         status: 'CAPTURED',
         bankRrnAuthCode: 'RRN-MANUAL-2',
-        approverActorId: `admin_${suf}`,
+        approverSessionToken: adminTok,
+        approvalNonce: `nonce-pay-self-${suf}`,
       }),
     });
     expect(selfCaptureRes.status).toBe(403);

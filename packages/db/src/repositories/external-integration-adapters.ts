@@ -31,7 +31,7 @@ import {
   type LogoGlTransactionLine,
   type LogoSalesInvoiceInput,
 } from '@panoptesh/connector-logo-rest';
-import { Decimal, Money } from '@panoptesh/kernel';
+import { assertSafeOutboundHttpUrl, Decimal, isSafeOutboundHttpUrl, Money } from '@panoptesh/kernel';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
@@ -217,19 +217,7 @@ export function decryptIntegrationSecret(encoded: string, kekOverride?: string):
 }
 
 export function isLiveHttpEndpointUrl(raw: string | null | undefined): boolean {
-  const trimmed = (raw ?? '').trim();
-  if (!trimmed) return false;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-    const host = parsed.hostname.toLowerCase();
-    if (!host) return false;
-    // RFC 2606 reserved unroutable placeholder domains (e.g. *.invalid)
-    if (host.endsWith('.invalid') || host === 'invalid') return false;
-    return true;
-  } catch {
-    return false;
-  }
+  return isSafeOutboundHttpUrl(raw);
 }
 
 export function maskIntegrationSecret(encoded: string | null | undefined): string {
@@ -794,6 +782,7 @@ export class ExternalIntegrationHubRepository {
     if (blobToken) {
       const accessMode = (process.env['BLOB_ACCESS_MODE'] || 'private').trim().toLowerCase();
       const putUrl = `${blobEndpoint}/?pathname=${encodeURIComponent(objectKey)}`;
+      assertSafeOutboundHttpUrl(putUrl);
       const putRes = await fetch(putUrl, {
         method: 'PUT',
         headers: {
@@ -891,7 +880,15 @@ export class ExternalIntegrationHubRepository {
     }
 
     const blobToken = (process.env['BLOB_READ_WRITE_TOKEN'] || process.env['BLOB_API_TOKEN'] || '').trim();
-    const res = await fetch(meta.storage_uri, {
+    const blobEndpoint = (process.env['BLOB_ENDPOINT_URL'] || 'https://blob.vercel-storage.com').replace(/\/+$/, '');
+    const parsedStorageUri = assertSafeOutboundHttpUrl(meta.storage_uri);
+    const parsedBlobEndpoint = new URL(blobEndpoint);
+    if (parsedStorageUri.origin !== parsedBlobEndpoint.origin) {
+      throw new Error(
+        `BLOB_ORIGIN_MISMATCH: Attachment storage_uri origin '${parsedStorageUri.origin}' does not match configured BLOB_ENDPOINT_URL origin '${parsedBlobEndpoint.origin}'.`,
+      );
+    }
+    const res = await fetch(parsedStorageUri.toString(), {
       headers: blobToken ? { authorization: `Bearer ${blobToken}` } : {},
     });
     if (!res.ok) throw new Error(`BLOB_DOWNLOAD_FAILED: HTTP ${res.status}`);
@@ -1794,17 +1791,26 @@ export class ExternalIntegrationHubRepository {
       const sysKey = item.targetSystem.trim().toUpperCase();
       const cred = resolveCredForTarget(sysKey);
       let endpointUrl = cred?.endpointUrl || envEndpointForTarget(sysKey);
-      if (!endpointUrl && sysKey.startsWith('OTA')) {
+      if (sysKey.startsWith('OTA')) {
         const payloadObj = item.enrichedPayload;
-        const payloadEndpoint =
-          typeof payloadObj['endpointUrl'] === 'string'
-            ? payloadObj['endpointUrl']
-            : typeof payloadObj['webhookEndpoint'] === 'string'
-              ? payloadObj['webhookEndpoint']
-              : null;
-        if (isLiveHttpEndpointUrl(payloadEndpoint)) {
-          endpointUrl = payloadEndpoint!.trim();
-        } else {
+        const payloadEndpointOverride =
+          (typeof payloadObj['endpointUrl'] === 'string' && payloadObj['endpointUrl'].trim().length > 0) ||
+          (typeof payloadObj['webhookEndpoint'] === 'string' && payloadObj['webhookEndpoint'].trim().length > 0);
+        if (payloadEndpointOverride) {
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'DEAD_LETTER',
+            transportMode: 'PENDING_EXTERNAL_TRANSPORT',
+            retryCount: item.retryCount,
+            providerAckRef: null,
+            errorDetail:
+              'OTA_PAYLOAD_ENDPOINT_OVERRIDE_FORBIDDEN: Payload-supplied endpointUrl/webhookEndpoint overrides are forbidden; configure endpoint in system_integration_credential or channel_manager_connection.',
+            payloadText: null,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+        if (!endpointUrl) {
           const payloadChanId =
             typeof payloadObj['channelId'] === 'string' ? payloadObj['channelId'].toLowerCase() : '';
           const payloadChanCode =
@@ -2467,7 +2473,8 @@ export class ExternalIntegrationHubRepository {
               headers['authorization'] = `Bearer ${cred.secretPlaintext}`;
             }
 
-            const httpRes = await fetch(endpointUrl!, {
+            const safeOutboundUrl = assertSafeOutboundHttpUrl(endpointUrl!).toString();
+            const httpRes = await fetch(safeOutboundUrl, {
               method: 'POST',
               headers,
               body: wire.payloadText,

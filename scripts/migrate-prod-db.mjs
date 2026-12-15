@@ -37,7 +37,7 @@ const {
   EXPECTED_MIGRATION_STEP,
 } = dbModule;
 
-export const REQUIRED_MIGRATION_STEP = EXPECTED_MIGRATION_STEP ?? 50;
+export const REQUIRED_MIGRATION_STEP = EXPECTED_MIGRATION_STEP ?? 51;
 
 export function buildForwardOnlyMigrationPlan() {
   const migrations = [
@@ -468,6 +468,15 @@ export function buildForwardOnlyMigrationPlan() {
       statements: [
         readFileSync(
           path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/047_wave16_sprint01_fiscal_handoff_and_gl_guards.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '051_wave16_sprint02_audit_immutability_and_bridge_dedup_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/048_wave16_sprint02_audit_immutability_and_bridge_dedup.sql'),
           'utf8',
         ),
       ],

@@ -16,7 +16,7 @@ import {
   mintSignedSessionToken,
   registerStaffDirectoryMember,
   resolveTenantUuidFromIdentifier,
-  signBridgeEventPayload,
+  signBridgeEventWithHeaders,
 } from '../policy/staff-auth-verifier.js';
 
 export const TEST_DEFAULT_TENANT_ID = 'panoptes-vitest-tenant-01';
@@ -510,7 +510,10 @@ export function mintSignedTestBridgeHeaders(
   secret?: string,
 ): Record<string, string> {
   const { bridgeHmacSecret } = ensureTestAuthEnvironment();
+  const signed = signBridgeEventWithHeaders(rawBody, secret ?? bridgeHmacSecret);
   return {
-    'x-panoptesh-bridge-signature': signBridgeEventPayload(rawBody, secret ?? bridgeHmacSecret),
+    'x-panoptesh-bridge-signature': signed['x-panoptesh-bridge-signature'],
+    'x-bridge-timestamp': signed['x-bridge-timestamp'],
+    'x-bridge-nonce': signed['x-bridge-nonce'],
   };
 }

@@ -16,7 +16,7 @@
  *   - PANOPTESH_PAYMENT_WEBHOOK_SECRET (HMAC-SHA256 secret for payment webhook callbacks)
  */
 
-import { randomUUID } from 'node:crypto';
+import { hkdfSync, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -35,7 +35,13 @@ async function getUnifiedServers() {
       ]);
 
       const sessionHmacSecret = process.env.PANOPTESH_SESSION_HMAC_SECRET || undefined;
-      const bridgeHmacSecret = process.env.PANOPTESH_BRIDGE_HMAC_SECRET || sessionHmacSecret;
+      const bridgeHmacSecret =
+        process.env.PANOPTESH_BRIDGE_HMAC_SECRET ||
+        (sessionHmacSecret
+          ? Buffer.from(
+              hkdfSync('sha256', sessionHmacSecret, 'panoptesh', 'bridge-hmac-v1', 32),
+            ).toString('hex')
+          : undefined);
 
       const publicOrigin =
         process.env.PUBLIC_APP_URL ||

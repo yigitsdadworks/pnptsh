@@ -11,7 +11,7 @@
 
 import type { DatabaseQueryClient } from './read-replica.js';
 
-export const EXPECTED_MIGRATION_STEP = 50;
+export const EXPECTED_MIGRATION_STEP = 51;
 
 export interface CriticalSchemaCheck {
   readonly schema?: string;
@@ -78,6 +78,16 @@ export const REQUIRED_CRITICAL_SCHEMA_CHECKS: readonly CriticalSchemaCheck[] = [
     schema: 'public',
     table: 'payment_card_preauth',
     columns: ['gateway_provider', 'gateway_trx_ref'],
+  },
+  {
+    schema: 'public',
+    table: 'bridge_event_dedup',
+    columns: ['tenant_id', 'event_id', 'source_app', 'received_at'],
+  },
+  {
+    schema: 'public',
+    table: 'maker_checker_approval_nonce',
+    columns: ['tenant_id', 'approval_nonce', 'request_sha256', 'maker_actor_id', 'approver_actor_id', 'consumed_at'],
   },
 ];
 

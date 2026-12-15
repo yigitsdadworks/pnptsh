@@ -19,7 +19,7 @@ import {
   scryptSync,
   timingSafeEqual,
 } from 'node:crypto';
-import { type ActorContext, getRoleByCode } from './action-registry.js';
+import { type ActorContext, can, getRoleByCode } from './action-registry.js';
 
 export type SgkEmploymentStatus = 'ACTIVE_SGK_VERIFIED' | 'SUSPENDED' | 'TERMINATED';
 
@@ -298,32 +298,92 @@ export function verifyActorSessionSignature(
   return verifyActorSessionHeader(rawHeader, signature, secret).valid;
 }
 
+export interface SignedBridgeHeaders {
+  readonly 'x-panoptesh-bridge-signature': string;
+  readonly 'x-bridge-timestamp': string;
+  readonly 'x-bridge-nonce': string;
+}
+
+export const BRIDGE_MAX_TIMESTAMP_SKEW_SEC = 300;
+
 /**
  * Computes HMAC-SHA256 hex signature for cross-app bridge notifications (`X-Panoptesh-Bridge-Signature`).
+ * Signs `${timestamp}.${nonce}.${rawBody}` to bind replay-protection headers to the payload.
  */
-export function signBridgeEventPayload(rawBody: string, secret: string): string {
+export function signBridgeEventPayload(
+  rawBody: string,
+  secret: string,
+  timestamp?: string | number,
+  nonce?: string,
+): string {
   if (!secret || secret.trim().length === 0) {
     throw new Error('BRIDGE_HMAC_SECRET_NOT_CONFIGURED: PANOPTESH_BRIDGE_HMAC_SECRET required');
   }
-  return createHmac('sha256', secret.trim()).update(rawBody, 'utf8').digest('hex');
+  const ts = timestamp !== undefined ? String(timestamp).trim() : '';
+  const n = (nonce ?? '').trim();
+  if (!ts || !n) {
+    throw new Error('BRIDGE_TIMESTAMP_AND_NONCE_REQUIRED: timestamp and nonce are mandatory for bridge HMAC signing');
+  }
+  return createHmac('sha256', secret.trim()).update(`${ts}.${n}.${rawBody}`, 'utf8').digest('hex');
 }
 
 /**
- * Verifies cross-app bridge event HMAC-SHA256 signature in constant time.
+ * Produces the full signed bridge header set (`x-panoptesh-bridge-signature`,
+ * `x-bridge-timestamp`, `x-bridge-nonce`) for sister-app bridge emitters.
+ */
+export function signBridgeEventWithHeaders(
+  rawBody: string,
+  secret: string,
+  options?: { readonly timestampSec?: number; readonly nonce?: string },
+): SignedBridgeHeaders {
+  const ts = String(options?.timestampSec ?? Math.floor(Date.now() / 1000));
+  const nonce = (options?.nonce ?? randomUUID()).trim();
+  const sig = signBridgeEventPayload(rawBody, secret, ts, nonce);
+  return {
+    'x-panoptesh-bridge-signature': sig,
+    'x-bridge-timestamp': ts,
+    'x-bridge-nonce': nonce,
+  };
+}
+
+/**
+ * Verifies cross-app bridge event HMAC-SHA256 signature in constant time with
+ * mandatory signed `x-bridge-timestamp` (±300s skew check) and `x-bridge-nonce`.
  */
 export function verifyBridgeEventSignature(
   rawBody: string,
   signatureHex: string,
   secret: string,
+  timestamp?: string,
+  nonce?: string,
+  options?: { readonly nowMs?: number; readonly maxSkewSec?: number },
 ): boolean {
   if (!rawBody || !signatureHex || !secret || secret.trim().length === 0) {
+    return false;
+  }
+  const tsStr = (timestamp ?? '').trim();
+  const nonceStr = (nonce ?? '').trim();
+  if (!tsStr || !nonceStr || nonceStr.length < 8) {
+    return false;
+  }
+  const parsedTsNum = Number(tsStr);
+  if (!Number.isFinite(parsedTsNum) || parsedTsNum <= 0) {
+    return false;
+  }
+  // Support Unix seconds (standard) or Unix ms (>= 1e12)
+  const tsSec = parsedTsNum >= 1e12 ? parsedTsNum / 1000 : parsedTsNum;
+  const nowSec = (options?.nowMs ?? Date.now()) / 1000;
+  const maxSkewSec = options?.maxSkewSec ?? BRIDGE_MAX_TIMESTAMP_SKEW_SEC;
+  if (Math.abs(nowSec - tsSec) > maxSkewSec) {
     return false;
   }
   const clean = signatureHex.trim().replace(/^sha256=/i, '').toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(clean)) {
     return false;
   }
-  const expected = createHmac('sha256', secret.trim()).update(rawBody, 'utf8').digest('hex');
+  const expected = createHmac('sha256', secret.trim())
+    .update(`${tsStr}.${nonceStr}.${rawBody}`, 'utf8')
+    .digest('hex');
   try {
     return timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(clean, 'hex'));
   } catch {
@@ -856,6 +916,10 @@ export function verifySignedSessionToken(
 export interface StaffActiveCheckResult {
   readonly active: boolean;
   readonly reason?: 'STAFF_USER_DEACTIVATED';
+  readonly liveRoleCode?: string;
+  readonly liveUserId?: string;
+  readonly livePrivilegeTier?: number;
+  readonly liveIsDepartmentLead?: boolean;
 }
 
 export type StaffActiveQueryDriver = SqlQueryExecutor & {
@@ -866,8 +930,9 @@ export type StaffActiveQueryDriver = SqlQueryExecutor & {
 };
 
 /**
- * Per-request live `is_active = true` enforcement against `public.iam_staff_user` (O-P2-13).
- * Immediately rejects deactivated staff even when holding an unexpired signed session token.
+ * Per-request live `is_active = true` and `role_code` hydration against `public.iam_staff_user`
+ * (O-P2-13, Wave-16 Sprint 02 O-P2-5). Immediately rejects deactivated staff and applies
+ * role downgrades with zero lag even when holding an unexpired signed session token.
  */
 export async function verifyStaffUserActiveInPostgresAsync(
   driver: StaffActiveQueryDriver,
@@ -889,8 +954,14 @@ export async function verifyStaffUserActiveInPostgresAsync(
   }
 
   const runQuery = async (client: SqlQueryExecutor): Promise<StaffActiveCheckResult> => {
-    const res = await client.query<{ user_id: string; is_active: boolean }>(
-      `SELECT user_id::text, is_active
+    const res = await client.query<{
+      user_id: string;
+      is_active: boolean;
+      role_code: string | null;
+      privilege_tier: number | null;
+      is_department_lead: boolean | null;
+    }>(
+      `SELECT user_id::text, is_active, role_code, privilege_tier, is_department_lead
          FROM public.iam_staff_user
         WHERE tenant_id = $1::uuid
           AND (
@@ -905,6 +976,17 @@ export async function verifyStaffUserActiveInPostgresAsync(
     if (row && row.is_active !== true) {
       return { active: false, reason: 'STAFF_USER_DEACTIVATED' };
     }
+    if (row) {
+      return {
+        active: true,
+        ...(row.role_code ? { liveRoleCode: row.role_code.trim() } : {}),
+        ...(row.user_id ? { liveUserId: row.user_id.trim().toLowerCase() } : {}),
+        ...(typeof row.privilege_tier === 'number' ? { livePrivilegeTier: row.privilege_tier } : {}),
+        ...(typeof row.is_department_lead === 'boolean'
+          ? { liveIsDepartmentLead: row.is_department_lead }
+          : {}),
+      };
+    }
     return { active: true };
   };
 
@@ -915,7 +997,41 @@ export async function verifyStaffUserActiveInPostgresAsync(
 }
 
 /**
- * Verifies a signed staff session token AND checks live `iam_staff_user.is_active = true` in PostgreSQL.
+ * Applies live PostgreSQL `role_code`, `privilege_tier`, and `is_department_lead` to an
+ * `ActorContext` so staff role downgrades take effect immediately without re-login (O-P2-5).
+ */
+export function hydrateActorWithLiveRole(
+  actor: ActorContext,
+  activeCheck: StaffActiveCheckResult,
+): ActorContext {
+  if (
+    !activeCheck.liveRoleCode &&
+    !activeCheck.liveUserId &&
+    activeCheck.livePrivilegeTier === undefined &&
+    activeCheck.liveIsDepartmentLead === undefined
+  ) {
+    return actor;
+  }
+  const liveRoleCode = activeCheck.liveRoleCode;
+  const resolvedRole = liveRoleCode ? getRoleByCode(liveRoleCode) : undefined;
+  const rawPriv = activeCheck.livePrivilegeTier;
+  const privilegeTier =
+    rawPriv === 10 || rawPriv === 20 || rawPriv === 30 || rawPriv === 40 ? rawPriv : undefined;
+  return {
+    ...actor,
+    ...(liveRoleCode ? { roleCode: liveRoleCode } : {}),
+    ...(resolvedRole ? { roleIndex: resolvedRole.roleIndex } : {}),
+    ...(activeCheck.liveUserId ? { staffUserUuid: activeCheck.liveUserId } : {}),
+    ...(privilegeTier !== undefined ? { privilegeTier } : {}),
+    ...(typeof activeCheck.liveIsDepartmentLead === 'boolean'
+      ? { isDepartmentLead: activeCheck.liveIsDepartmentLead }
+      : {}),
+  };
+}
+
+/**
+ * Verifies a signed staff session token, checks live `iam_staff_user.is_active = true`,
+ * and hydrates the current live `role_code` from PostgreSQL.
  */
 export async function verifySignedSessionTokenWithActiveCheckAsync(
   token: string,
@@ -939,7 +1055,194 @@ export async function verifySignedSessionTokenWithActiveCheckAsync(
   if (!activeCheck.active) {
     return { valid: false, reason: activeCheck.reason ?? 'STAFF_USER_DEACTIVATED' };
   }
-  return base;
+  const hydratedPayload: Record<string, unknown> = {
+    ...base.payload,
+    ...(activeCheck.liveRoleCode ? { roleCode: activeCheck.liveRoleCode } : {}),
+    ...(activeCheck.liveUserId ? { staffUserUuid: activeCheck.liveUserId } : {}),
+    ...(typeof activeCheck.livePrivilegeTier === 'number'
+      ? { privilegeTier: activeCheck.livePrivilegeTier }
+      : {}),
+    ...(typeof activeCheck.liveIsDepartmentLead === 'boolean'
+      ? { isDepartmentLead: activeCheck.liveIsDepartmentLead }
+      : {}),
+  };
+  return { valid: true, payload: hydratedPayload };
+}
+
+export interface CryptographicMakerCheckerInput {
+  readonly driver: StaffActiveQueryDriver;
+  readonly makerActor: ActorContext;
+  readonly approverSessionToken: string | undefined;
+  readonly approvalNonce: string | undefined;
+  readonly actionScope: string;
+  readonly requestFingerprint: string;
+  readonly requiredActionKeys?: readonly string[];
+  readonly hmacSecret?: string | undefined;
+}
+
+export type CryptographicMakerCheckerResult =
+  | {
+      readonly ok: true;
+      readonly approverActorId: string;
+      readonly approverStaffUuid: string;
+      readonly approverRoleCode: string;
+      readonly approvalNonce: string;
+      readonly requestSha256: string;
+    }
+  | {
+      readonly ok: false;
+      readonly status: 401 | 403;
+      readonly error: string;
+      readonly message: string;
+    };
+
+function toDeterministicActorUuid(tenantUuid: string, actorId: string): string {
+  const hash = createHash('sha256')
+    .update(`mc-actor:${tenantUuid.toLowerCase()}:${actorId.toLowerCase()}`)
+    .digest('hex');
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+}
+
+/**
+ * Cryptographic dual-control Maker-Checker enforcement (Wave-16 Sprint 02: O-P0-2).
+ *
+ * - Rejects unsigned approver claims (requires signed `approverSessionToken`).
+ * - Verifies approver session signature, live `is_active = true`, and live DB `role_code`.
+ * - Enforces tenant match, `approver.actorId !== maker.actorId`, and required supervisor/finance/admin permission.
+ * - Atomically consumes `(tenant_id, approval_nonce)` in `public.maker_checker_approval_nonce` to block replays.
+ */
+export async function verifyCryptographicMakerCheckerAsync(
+  input: CryptographicMakerCheckerInput,
+): Promise<CryptographicMakerCheckerResult> {
+  const rawToken = (input.approverSessionToken ?? '').trim();
+  if (!rawToken) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'MAKER_CHECKER_REQUIRED',
+      message:
+        'Cryptographic dual-control approval (signed approverSessionToken + approvalNonce) is required for this privileged operation.',
+    };
+  }
+
+  const verified = await verifySignedSessionTokenWithActiveCheckAsync(
+    rawToken,
+    input.driver,
+    input.hmacSecret,
+  );
+  if (!verified.valid || !verified.payload) {
+    if (verified.reason === 'STAFF_USER_DEACTIVATED') {
+      return {
+        ok: false,
+        status: 403,
+        error: 'APPROVER_STAFF_DEACTIVATED',
+        message: 'Approver staff account is deactivated in PostgreSQL IAM.',
+      };
+    }
+    return {
+      ok: false,
+      status: 401,
+      error: verified.reason ?? 'INVALID_APPROVER_SESSION',
+      message: 'Approver session token failed cryptographic verification.',
+    };
+  }
+
+  const approverActor = buildActorContextFromSessionPayload(verified.payload);
+  const makerTenantUuid = input.makerActor.tenantUuid.trim().toLowerCase();
+  const approverTenantUuid = approverActor.tenantUuid.trim().toLowerCase();
+  if (approverTenantUuid !== makerTenantUuid) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'CROSS_TENANT_APPROVER_FORBIDDEN',
+      message: 'Approver session belongs to a different tenant.',
+    };
+  }
+
+  const approverActorId = approverActor.id.trim();
+  const makerActorId = input.makerActor.id.trim();
+  if (
+    approverActorId.toLowerCase() === makerActorId.toLowerCase() ||
+    (approverActor.staffUserUuid &&
+      input.makerActor.staffUserUuid &&
+      approverActor.staffUserUuid.toLowerCase() === input.makerActor.staffUserUuid.toLowerCase())
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'MAKER_CHECKER_SELF_APPROVAL_FORBIDDEN',
+      message: 'Self-approval is forbidden: approver must be distinct from the requesting maker.',
+    };
+  }
+
+  const requiredKeys = input.requiredActionKeys ?? ['FIN_AUDIT_VERIFY', 'FIN_REBATE_POST'];
+  const hasPermission = requiredKeys.some((key) => can(approverActor, key).allowed);
+  if (!hasPermission) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'APPROVER_INSUFFICIENT_ROLE',
+      message: `Approver live role '${approverActor.roleCode}' lacks required supervisor/finance/admin permission (${requiredKeys.join(' | ')}).`,
+    };
+  }
+
+  const approvalNonce = (input.approvalNonce ?? '').trim();
+  if (!approvalNonce || approvalNonce.length < 8) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'APPROVAL_NONCE_REQUIRED',
+      message: 'A unique approvalNonce (>= 8 chars) is required for cryptographic Maker-Checker approval.',
+    };
+  }
+
+  const requestSha256 = createHash('sha256')
+    .update(`${input.actionScope}|${makerTenantUuid}|${input.requestFingerprint}`)
+    .digest('hex');
+
+  const makerActorUuid =
+    input.makerActor.staffUserUuid && STAFF_AUTH_UUID_REGEX.test(input.makerActor.staffUserUuid)
+      ? input.makerActor.staffUserUuid.toLowerCase()
+      : toDeterministicActorUuid(makerTenantUuid, makerActorId);
+  const approverStaffUuid =
+    approverActor.staffUserUuid && STAFF_AUTH_UUID_REGEX.test(approverActor.staffUserUuid)
+      ? approverActor.staffUserUuid.toLowerCase()
+      : toDeterministicActorUuid(makerTenantUuid, approverActorId);
+
+  const consumeNonce = async (client: SqlQueryExecutor): Promise<boolean> => {
+    const ins = await client.query<{ approval_nonce: string }>(
+      `INSERT INTO public.maker_checker_approval_nonce (
+         tenant_id, approval_nonce, request_sha256, maker_actor_id, approver_actor_id
+       ) VALUES ($1::uuid, $2, $3, $4::uuid, $5::uuid)
+       ON CONFLICT (tenant_id, approval_nonce) DO NOTHING
+       RETURNING approval_nonce`,
+      [makerTenantUuid, approvalNonce, requestSha256, makerActorUuid, approverStaffUuid],
+    );
+    return ins.rows.length > 0;
+  };
+
+  const consumed =
+    typeof input.driver.withTenantTransaction === 'function'
+      ? await input.driver.withTenantTransaction(makerTenantUuid, consumeNonce)
+      : await consumeNonce(input.driver);
+
+  if (!consumed) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'APPROVAL_NONCE_REPLAYED',
+      message: `Maker-Checker approval nonce '${approvalNonce}' has already been consumed.`,
+    };
+  }
+
+  return {
+    ok: true,
+    approverActorId,
+    approverStaffUuid,
+    approverRoleCode: approverActor.roleCode,
+    approvalNonce,
+    requestSha256,
+  };
 }
 
 /**

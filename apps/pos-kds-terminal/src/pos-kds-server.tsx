@@ -25,6 +25,7 @@ import {
   buildActorContextFromSessionPayload,
   PostgresStaffSessionStore,
   signBridgeEventPayload,
+  signBridgeEventWithHeaders,
   can,
   toClientSafeError,
   type ActorContext,
@@ -2138,7 +2139,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
       const bridgeSecret =
         options?.bridgeHmacSecret ?? process.env['PANOPTESH_BRIDGE_HMAC_SECRET'];
       const sigHeaders: Record<string, string> = bridgeSecret
-        ? { 'x-panoptesh-bridge-signature': signBridgeEventPayload(rawPayload, bridgeSecret) }
+        ? { ...signBridgeEventWithHeaders(rawPayload, bridgeSecret) }
         : {};
       await fetch(targetUrl, {
         method: 'POST',

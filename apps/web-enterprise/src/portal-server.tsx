@@ -68,6 +68,8 @@ import {
   verifyStaffBadgeSwitchAsync as directVerifyStaffBadgeSwitchAsync,
   verifySignedSessionToken as directVerifySignedSessionToken,
   verifyStaffUserActiveInPostgresAsync as directVerifyStaffUserActiveInPostgresAsync,
+  hydrateActorWithLiveRole as directHydrateActorWithLiveRole,
+  verifyCryptographicMakerCheckerAsync as directVerifyCryptographicMakerCheckerAsync,
   buildActorContextFromSessionPayload as directBuildActorContextFromSessionPayload,
   listRegisteredStaffDirectoryMembers as directListRegisteredStaffDirectoryMembers,
   getStaffDirectoryMember as directGetStaffDirectoryMember,
@@ -5285,6 +5287,7 @@ export function createPanopteshPortalServer(
           authErrorCode: 'INVALID_OR_REVOKED_SESSION',
         };
       }
+      let effectiveActor = cookieResult.actor;
       if (process.env['DATABASE_URL']?.trim()) {
         const activeRes = await directVerifyStaffUserActiveInPostgresAsync(
           getSharedPostgresPoolDriver(),
@@ -5303,9 +5306,11 @@ export function createPanopteshPortalServer(
             authErrorStatus: 401,
           };
         }
+        effectiveActor = directHydrateActorWithLiveRole(cookieResult.actor, activeRes);
       }
       return {
         ...cookieResult,
+        actor: effectiveActor,
         isAuthenticatedSession: true,
       };
     }
@@ -5339,8 +5344,30 @@ export function createPanopteshPortalServer(
             authErrorCode: 'INVALID_OR_REVOKED_SESSION',
           };
         }
+        let effectiveBearerActor = bearerResult.actor;
+        if (process.env['DATABASE_URL']?.trim()) {
+          const activeRes = await directVerifyStaffUserActiveInPostgresAsync(
+            getSharedPostgresPoolDriver(),
+            bearerResult.actor.tenantUuid,
+            bearerResult.actor.id,
+            bearerResult.actor.staffUserUuid,
+          );
+          if (!activeRes.active) {
+            return {
+              actor: PORTAL_GUEST_READ_ONLY_ACTOR,
+              sessionId: bearerResult.sessionId,
+              sessionSignatureVerified: false,
+              isAuthenticatedSession: false,
+              invalidOrRevokedSession: true,
+              authErrorCode: 'STAFF_USER_DEACTIVATED',
+              authErrorStatus: 401,
+            };
+          }
+          effectiveBearerActor = directHydrateActorWithLiveRole(bearerResult.actor, activeRes);
+        }
         return {
           ...bearerResult,
+          actor: effectiveBearerActor,
           isAuthenticatedSession: true,
         };
       }
@@ -6166,7 +6193,15 @@ export function createPanopteshPortalServer(
         const rawBodyText = await readRequestRawText(req);
         const bridgeSecret = resolvePortalBridgeSecret();
         const sigHeader = String(req.headers['x-panoptesh-bridge-signature'] ?? '').trim();
-        if (!bridgeSecret || !sigHeader || !verifyBridgeEventSignature(rawBodyText, sigHeader, bridgeSecret)) {
+        const tsHeader = String(req.headers['x-bridge-timestamp'] ?? '').trim();
+        const nonceHeader = String(req.headers['x-bridge-nonce'] ?? '').trim();
+        if (
+          !bridgeSecret ||
+          !sigHeader ||
+          !tsHeader ||
+          !nonceHeader ||
+          !verifyBridgeEventSignature(rawBodyText, sigHeader, bridgeSecret, tsHeader, nonceHeader)
+        ) {
           res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
             JSON.stringify({
@@ -6175,7 +6210,7 @@ export function createPanopteshPortalServer(
               error: 'INVALID_BRIDGE_SIGNATURE',
               status: 401,
               message:
-                'Cross-app bridge webhooks require a valid HMAC-SHA256 X-Panoptesh-Bridge-Signature signed with PANOPTESH_BRIDGE_HMAC_SECRET.',
+                'Cross-app bridge webhooks require valid x-bridge-timestamp (±300s), x-bridge-nonce, and HMAC-SHA256 X-Panoptesh-Bridge-Signature signed with PANOPTESH_BRIDGE_HMAC_SECRET.',
             }),
           );
           return;
@@ -6198,7 +6233,7 @@ export function createPanopteshPortalServer(
         const eventType = String(body?.['eventType'] || 'CROSS_APP_EVENT');
         const eventId = String(
           body?.['eventId'] || `evt_bridge_${Date.now()}_${crossAppEventJournal.length + 1}`,
-        );
+        ).trim();
         const tenantId = String(body?.['tenantId'] || searchParams.get('tenantId') || '').trim();
         if (!tenantId) {
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -6217,6 +6252,39 @@ export function createPanopteshPortalServer(
           typeof body?.['payload'] === 'object' && body['payload'] !== null
             ? (body['payload'] as Record<string, unknown>)
             : body ?? {};
+
+        // Wave-16 Sprint 02 (O-P1-5): Durable PostgreSQL bridge anti-replay deduplication
+        if (process.env['DATABASE_URL']?.trim()) {
+          const dedupTenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
+            ? tenantId.toLowerCase()
+            : toDeterministicUuid('tenant', tenantId);
+          const inserted = await getSharedPostgresPoolDriver().withTenantTransaction(
+            dedupTenantUuid,
+            async (client) => {
+              const ins = await client.query<{ event_id: string }>(
+                `INSERT INTO public.bridge_event_dedup (tenant_id, event_id, source_app)
+                 VALUES ($1::uuid, $2, $3)
+                 ON CONFLICT (tenant_id, event_id) DO NOTHING
+                 RETURNING event_id`,
+                [dedupTenantUuid, eventId, sourceApp],
+              );
+              return ins.rows.length > 0;
+            },
+          );
+          if (!inserted) {
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                accepted: true,
+                ok: true,
+                deduplicated: true,
+                eventId,
+                tenantId,
+              }),
+            );
+            return;
+          }
+        }
 
         let journalEntry: CrossAppJournalEntry;
         try {
@@ -6619,7 +6687,17 @@ export function createPanopteshPortalServer(
             return;
           }
         } catch {
-          // Proceed if rate-limit probe temporarily unavailable; DB auth still fail-closed
+          res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              authenticated: false,
+              switched: false,
+              error: 'RATE_LIMIT_STORE_UNAVAILABLE',
+              message: 'PIN rate-limit store is unavailable; authentication failed closed.',
+            }),
+          );
+          return;
         }
 
         // 1. SGK Pre-Shift Employment Gate
@@ -18023,12 +18101,74 @@ export function createPanopteshPortalServer(
             return;
           }
           if (req.method === 'POST' && subpath === 'night-audit/set-business-date') {
+            const targetDateStr = String(body['businessDate'] ?? '').trim();
+            const rawApproverToken =
+              typeof body['approverSessionToken'] === 'string' && body['approverSessionToken'].trim()
+                ? body['approverSessionToken'].trim()
+                : typeof req.headers['x-approver-session'] === 'string' && req.headers['x-approver-session'].trim()
+                  ? req.headers['x-approver-session'].trim()
+                  : '';
+            const rawApprovalNonce =
+              typeof body['approvalNonce'] === 'string' && body['approvalNonce'].trim()
+                ? body['approvalNonce'].trim()
+                : typeof req.headers['x-approval-nonce'] === 'string' && req.headers['x-approval-nonce'].trim()
+                  ? req.headers['x-approval-nonce'].trim()
+                  : '';
+
+            const mcResult = await directVerifyCryptographicMakerCheckerAsync({
+              driver: getSharedPostgresPoolDriver(),
+              makerActor: proxyCtx.reqActor,
+              approverSessionToken: rawApproverToken,
+              approvalNonce: rawApprovalNonce,
+              actionScope: 'night-audit:set-business-date',
+              requestFingerprint: `${tenantId}|${targetDateStr}`,
+              requiredActionKeys: ['FIN_AUDIT_VERIFY', 'FIN_REBATE_POST'],
+              hmacSecret: resolvePortalHmacSecret() ?? undefined,
+            });
+            if (!mcResult.ok) {
+              res.writeHead(mcResult.status, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: mcResult.error,
+                  message: mcResult.message,
+                }),
+              );
+              return;
+            }
+
             const folioRepo = getCoreFolioNightAuditRepo();
-            const nextDate = await folioRepo.setBusinessDate(tenantId, String(body['businessDate'] ?? ''));
-            await refreshLivePgSnapshot(tenantId, true, 'core-pms');
-            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: true, businessDate: nextDate }));
-            return;
+            try {
+              const nextDate = await folioRepo.setBusinessDate(tenantId, targetDateStr, {
+                makerActorId: proxyCtx.reqActor.id,
+                makerUserUuid: proxyCtx.reqActor.staffUserUuid,
+                approverActorId: mcResult.approverActorId,
+                approverUserUuid: mcResult.approverStaffUuid,
+              });
+              await refreshLivePgSnapshot(tenantId, true, 'core-pms');
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: true, businessDate: nextDate, approverActorId: mcResult.approverActorId }));
+              return;
+            } catch (bdErr) {
+              const msg = bdErr instanceof Error ? bdErr.message : String(bdErr);
+              if (
+                msg.includes('INVALID_BUSINESS_DATE_TRANSITION') ||
+                msg.includes('INVALID_BUSINESS_DATE_FORMAT')
+              ) {
+                res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: msg.includes('INVALID_BUSINESS_DATE_FORMAT')
+                      ? 'INVALID_BUSINESS_DATE_FORMAT'
+                      : 'INVALID_BUSINESS_DATE_TRANSITION',
+                    message: msg,
+                  }),
+                );
+                return;
+              }
+              throw bdErr;
+            }
           }
           if (req.method === 'POST' && subpath.startsWith('folio/entries/') && subpath.endsWith('/reverse')) {
             const folioRepo = getCoreFolioNightAuditRepo();
