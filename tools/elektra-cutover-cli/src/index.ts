@@ -1747,6 +1747,23 @@ export async function importElektraOpeningBalancesTx(
     ? input.tenantId.trim()
     : toDeterministicUuid('tenant', input.tenantId.trim());
 
+  // Wave-17 Sprint 02 (O-P1-7): Enforce cutoverDate is strictly prior to current_business_date
+  // AND strictly prior to the first closed Night Audit so opening balances already in Logo are never
+  // posted on an active/closed business date.
+  const campusDateRes = await tx.query<{ current_business_date: string | null }>(
+    `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS current_business_date
+       FROM public.resort_tenant_campus
+      WHERE tenant_id = $1::uuid
+      LIMIT 1`,
+    [tenantUuid],
+  );
+  const currentBusinessDate = campusDateRes.rows[0]?.current_business_date?.slice(0, 10) ?? null;
+  if (currentBusinessDate && cutoverDate >= currentBusinessDate) {
+    throw new Error(
+      `ELEKTRA_CUTOVER_DATE_NOT_PRIOR_TO_BUSINESS_DATE: cutoverDate (${cutoverDate}) must be strictly before current_business_date (${currentBusinessDate}) for tenant ${tenantUuid}.`,
+    );
+  }
+
   // Enforce cutoverDate is strictly prior to the first closed Night Audit for this tenant
   const firstAuditRes = await tx.query<{ first_closed_date: string | null }>(
     `SELECT MIN(business_date_closed)::text AS first_closed_date

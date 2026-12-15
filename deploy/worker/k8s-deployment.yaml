@@ -1,0 +1,122 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: panoptesh-background-worker
+  namespace: panoptesh
+  labels:
+    app.kubernetes.io/name: panoptesh-background-worker
+    app.kubernetes.io/component: worker
+    app.kubernetes.io/part-of: panoptesh-hotel
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: panoptesh-background-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: panoptesh-background-worker
+        app.kubernetes.io/component: worker
+    spec:
+      serviceAccountName: panoptesh-worker
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worker
+          image: ghcr.io/panoptesh/panoptes-hotel-worker:latest
+          imagePullPolicy: IfNotPresent
+          command:
+            - node
+            - scripts/run-background-worker.mjs
+            - --interval-ms=30000
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: PANOPTESH_WORKER_HEARTBEAT_PATH
+              value: /tmp/panoptesh-worker.heartbeat
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: panoptesh-worker-secrets
+                  key: DATABASE_URL
+            - name: PANOPTESH_CREDENTIAL_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: panoptesh-worker-secrets
+                  key: PANOPTESH_CREDENTIAL_ENCRYPTION_KEY
+            - name: PANOPTES_LOGO_REST_URL
+              valueFrom:
+                secretKeyRef:
+                  name: panoptesh-worker-secrets
+                  key: PANOPTES_LOGO_REST_URL
+                  optional: true
+            - name: PANOPTESH_LOGO_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: panoptesh-worker-secrets
+                  key: PANOPTESH_LOGO_USERNAME
+                  optional: true
+            - name: PANOPTESH_LOGO_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: panoptesh-worker-secrets
+                  key: PANOPTESH_LOGO_PASSWORD
+                  optional: true
+          resources:
+            requests:
+              cpu: 250m
+              memory: 384Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: worker-tmp
+              mountPath: /tmp
+          livenessProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - |
+                  const fs = require('node:fs');
+                  const p = process.env.PANOPTESH_WORKER_HEARTBEAT_PATH || '/tmp/panoptesh-worker.heartbeat';
+                  const st = fs.statSync(p);
+                  if (Date.now() - st.mtimeMs > 120000) process.exit(1);
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - |
+                  const fs = require('node:fs');
+                  const p = process.env.PANOPTESH_WORKER_HEARTBEAT_PATH || '/tmp/panoptesh-worker.heartbeat';
+                  fs.accessSync(p, fs.constants.R_OK);
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+      volumes:
+        - name: worker-tmp
+          emptyDir: {}

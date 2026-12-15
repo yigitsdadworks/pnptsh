@@ -955,8 +955,171 @@ export interface HttpLogoRestApiClientConfig {
   readonly periodNr?: string | undefined;
   readonly staticAccessToken?: string | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
+  /** Per-request HTTP timeout in milliseconds (default 15_000). Enforced via AbortSignal.timeout(). */
+  readonly timeoutMs?: number | undefined;
   /** When true (e.g. endpoint loaded from DB credential row), never fall back to PANOPTESH_LOGO_USERNAME/PASSWORD env vars. */
   readonly disableEnvCredentialFallback?: boolean | undefined;
+}
+
+export interface LogoGiderPusulasiInput {
+  readonly docTrackNr: string;
+  readonly businessDate: string;
+  readonly documentType: string;
+  readonly statutoryBasis?: string | undefined;
+  readonly muhtasarCode?: string | undefined;
+  readonly contractNumber?: string | undefined;
+  readonly recipientArpCode?: string | undefined;
+  readonly recipientTitle?: string | undefined;
+  readonly recipientTaxOrTckn?: string | undefined;
+  readonly grossAmountTry: string | number;
+  readonly withholdingTaxTry: string | number;
+  readonly netPayableTry: string | number;
+  readonly description?: string | undefined;
+}
+
+export interface LogoGiderPusulasiPushResult {
+  readonly status: 'ACK_CREATED' | 'ACK_LOGICALREF_LINKED' | 'FAILED_TIMEOUT_504' | 'REJECTED';
+  readonly docTrackNr: string;
+  readonly logicalRef?: number | undefined;
+  readonly giderPusulasiNumber?: string | null | undefined;
+  readonly payload: Record<string, unknown>;
+  readonly message: string;
+}
+
+export function buildLogoGiderPusulasiPayload(
+  input: LogoGiderPusulasiInput,
+): Record<string, unknown> {
+  const docTrackNr = String(input.docTrackNr ?? '').trim();
+  if (!docTrackNr) {
+    throw new Error('LOGO_GIDER_PUSULASI_DOC_TRACK_NR_REQUIRED');
+  }
+  const businessDate = String(input.businessDate ?? '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(businessDate)) {
+    throw new Error(`LOGO_GIDER_PUSULASI_INVALID_DATE: '${input.businessDate}'`);
+  }
+  const grossDec = parseStrictNumericField(input.grossAmountTry, 'grossAmountTry');
+  const withholdingDec = parseStrictNumericField(input.withholdingTaxTry, 'withholdingTaxTry');
+  const netDec = parseStrictNumericField(input.netPayableTry, 'netPayableTry');
+  if (grossDec.lte(0) || netDec.lte(0) || withholdingDec.lt(0)) {
+    throw new Error(
+      `LOGO_GIDER_PUSULASI_INVALID_AMOUNTS: gross=${grossDec.toFixed(2)}, withholding=${withholdingDec.toFixed(2)}, net=${netDec.toFixed(2)}`,
+    );
+  }
+  const normalizedDoc = normalizePanopteshDocNumber(docTrackNr);
+  const desc = (
+    input.description?.trim() ||
+    `Gider Pusulası (${input.documentType}${input.contractNumber ? ` / ${input.contractNumber}` : ''})`
+  ).slice(0, 200);
+
+  return {
+    TYPE: 4, // Logo Tiger / Netsis Purchase Invoice Type 4 — Gider Pusulası (VUK Art. 234)
+    NUMBER: normalizedDoc.slice(0, 16),
+    DATE: businessDate,
+    DOC_DATE: businessDate,
+    DOC_NUMBER: docTrackNr.slice(0, 32),
+    DOC_TRACK_NR: docTrackNr.slice(0, 32),
+    DOCUMENT_TYPE: input.documentType || 'GIDER_PUSULASI',
+    ...(input.statutoryBasis ? { STATUTORY_BASIS: input.statutoryBasis } : {}),
+    ...(input.muhtasarCode ? { MUHTASAR_CODE: input.muhtasarCode } : {}),
+    ...(input.recipientArpCode ? { ARP_CODE: input.recipientArpCode } : {}),
+    ...(input.recipientTitle ? { ARP_TITLE: input.recipientTitle } : {}),
+    ...(input.recipientTaxOrTckn ? { TAX_ID: input.recipientTaxOrTckn } : {}),
+    GROSS_TOTAL: Number(grossDec.toFixed(2)),
+    WITHHOLDING_TAX_TOTAL: Number(withholdingDec.toFixed(2)),
+    NET_TOTAL: Number(netDec.toFixed(2)),
+    NOTES1: desc,
+    TRANSACTIONS: {
+      items: [
+        {
+          TYPE: 4, // Service / Expense line
+          MASTER_CODE: input.muhtasarCode === '041' ? 'GP_RENTAL_041' : 'GP_CAYMA_REFUND',
+          QUANTITY: 1,
+          PRICE: Number(grossDec.toFixed(2)),
+          TOTAL: Number(grossDec.toFixed(2)),
+          GROSS_TOTAL: Number(grossDec.toFixed(2)),
+          WITHHOLDING_TAX_AMOUNT: Number(withholdingDec.toFixed(2)),
+          NET_TOTAL: Number(netDec.toFixed(2)),
+          DESCRIPTION: desc,
+        },
+      ],
+    },
+  };
+}
+
+/**
+ * Dispatches a VUK Art. 234 Gider Pusulası voucher to Logo REST `/api/v1/purchaseInvoices`
+ * (TYPE: 4) with `DOC_TRACK_NR` query-before-post idempotency and timeout classification.
+ */
+export async function pushGiderPusulasiVoucher(
+  input: LogoGiderPusulasiInput,
+  client: LogoApiClient,
+): Promise<LogoGiderPusulasiPushResult> {
+  if (!client) {
+    throw new Error('[LOGO_API_CLIENT_REQUIRED] Mandatory LogoApiClient instance is required for pushGiderPusulasiVoucher.');
+  }
+  const payload = buildLogoGiderPusulasiPayload(input);
+  const docTrackNr = String(payload['DOC_TRACK_NR']);
+
+  // 1. Query-before-post idempotency on purchaseInvoices by DOC_TRACK_NR
+  try {
+    const existing = client.getPurchaseInvoiceByDocNumber
+      ? await client.getPurchaseInvoiceByDocNumber(docTrackNr)
+      : client.queryByDocTrackNr
+        ? await client.queryByDocTrackNr(docTrackNr, 'purchaseInvoices')
+        : null;
+    if (existing && existing.logicalRef > 0) {
+      return {
+        status: 'ACK_LOGICALREF_LINKED',
+        docTrackNr,
+        logicalRef: existing.logicalRef,
+        giderPusulasiNumber: existing.docNumber && existing.docNumber !== docTrackNr ? existing.docNumber : existing.docNumber || null,
+        payload,
+        message: `Idempotent match: Gider Pusulası ${docTrackNr} already exists in Logo purchaseInvoices with logicalRef ${existing.logicalRef}.`,
+      };
+    }
+  } catch (qErr) {
+    const qMsg = qErr instanceof Error ? qErr.message : String(qErr);
+    const qName = qErr instanceof Error ? qErr.name : '';
+    if (qName === 'TimeoutError' || qName === 'AbortError' || /timeout|aborted|504/i.test(qMsg)) {
+      return {
+        status: 'FAILED_TIMEOUT_504',
+        docTrackNr,
+        payload,
+        message: `Logo REST purchaseInvoices pre-query timed out for ${docTrackNr}: ${qMsg}`,
+      };
+    }
+    // Non-timeout query error: proceed to POST
+  }
+
+  // 2. POST to /api/v1/purchaseInvoices
+  try {
+    const created = await client.postVoucher('/api/v1/purchaseInvoices', payload);
+    return {
+      status: 'ACK_CREATED',
+      docTrackNr,
+      logicalRef: created.logicalRef,
+      giderPusulasiNumber: created.docNumber || null,
+      payload,
+      message: `Created Gider Pusulası voucher in Logo purchaseInvoices (logicalRef=${created.logicalRef}).`,
+    };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    const errName = err instanceof Error ? err.name : '';
+    if (errName === 'TimeoutError' || errName === 'AbortError' || /timeout|aborted|504/i.test(errMsg)) {
+      return {
+        status: 'FAILED_TIMEOUT_504',
+        docTrackNr,
+        payload,
+        message: `Logo REST POST /api/v1/purchaseInvoices timed out for ${docTrackNr}: ${errMsg}`,
+      };
+    }
+    return {
+      status: 'REJECTED',
+      docTrackNr,
+      payload,
+      message: errMsg,
+    };
+  }
 }
 
 /**
@@ -969,6 +1132,7 @@ export class HttpLogoRestApiClient implements LogoApiClient {
   private readonly password: string;
   private readonly firmNr: string;
   private readonly periodNr: string | undefined;
+  private readonly timeoutMs: number;
   private accessToken: string | undefined;
   private tokenExpiresAtMs = 0;
   private readonly fetchFn: typeof fetch;
@@ -987,13 +1151,28 @@ export class HttpLogoRestApiClient implements LogoApiClient {
         : config.disableEnvCredentialFallback
           ? ''
           : (process.env['PANOPTESH_LOGO_PASSWORD'] ?? '');
-    const resolvedFirmNr = (config.firmNr ?? process.env['PANOPTESH_LOGO_FIRM_NR'] ?? '').trim();
+    const resolvedFirmNr = (
+      config.firmNr !== undefined
+        ? config.firmNr
+        : config.disableEnvCredentialFallback
+          ? ''
+          : (process.env['PANOPTESH_LOGO_FIRM_NR'] ?? '')
+    ).trim();
     if (!resolvedFirmNr) {
       throw new Error('LOGO_FIRM_NR_NOT_CONFIGURED');
     }
     this.firmNr = resolvedFirmNr;
-    const resolvedPeriodNr = (config.periodNr ?? process.env['PANOPTESH_LOGO_PERIOD_NR'] ?? '').trim();
+    const resolvedPeriodNr = (
+      config.periodNr !== undefined
+        ? config.periodNr
+        : config.disableEnvCredentialFallback
+          ? ''
+          : (process.env['PANOPTESH_LOGO_PERIOD_NR'] ?? '')
+    ).trim();
     this.periodNr = resolvedPeriodNr || undefined;
+    const parsedTimeout = Number(config.timeoutMs ?? 15_000);
+    this.timeoutMs =
+      Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? Math.floor(parsedTimeout) : 15_000;
     this.accessToken = config.staticAccessToken;
     if (config.staticAccessToken) {
       this.tokenExpiresAtMs = Date.now() + 3600 * 1000;
@@ -1019,6 +1198,7 @@ export class HttpLogoRestApiClient implements LogoApiClient {
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: `grant_type=password&username=${encodeURIComponent(this.username)}&password=${encodeURIComponent(this.password)}&firmno=${encodeURIComponent(this.firmNr)}${periodParam}`,
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
 
     if (!response.ok) {
@@ -1050,6 +1230,7 @@ export class HttpLogoRestApiClient implements LogoApiClient {
         Accept: 'application/json',
         Authorization: `Bearer ${token}`,
       },
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
 
     if (response.status === 401) {
@@ -1062,6 +1243,7 @@ export class HttpLogoRestApiClient implements LogoApiClient {
           Accept: 'application/json',
           Authorization: `Bearer ${token}`,
         },
+        signal: AbortSignal.timeout(this.timeoutMs),
       });
     }
 
@@ -1130,6 +1312,7 @@ export class HttpLogoRestApiClient implements LogoApiClient {
         Accept: 'application/json',
         Authorization: `Bearer ${token}`,
       },
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
     if (response.status === 401) {
       this.accessToken = undefined;
@@ -1141,6 +1324,7 @@ export class HttpLogoRestApiClient implements LogoApiClient {
           Accept: 'application/json',
           Authorization: `Bearer ${token}`,
         },
+        signal: AbortSignal.timeout(this.timeoutMs),
       });
     }
     if (response.status === 404) return null;
@@ -1208,6 +1392,7 @@ export class HttpLogoRestApiClient implements LogoApiClient {
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
 
     if (response.status === 401) {
@@ -1221,6 +1406,7 @@ export class HttpLogoRestApiClient implements LogoApiClient {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(this.timeoutMs),
       });
     }
 
@@ -1256,5 +1442,11 @@ export class HttpLogoRestApiClient implements LogoApiClient {
       docNumber,
       status: 'CREATED',
     };
+  }
+
+  async pushGiderPusulasiVoucher(
+    input: LogoGiderPusulasiInput,
+  ): Promise<LogoGiderPusulasiPushResult> {
+    return pushGiderPusulasiVoucher(input, this);
   }
 }

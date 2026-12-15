@@ -836,6 +836,662 @@ function computeTotalStayNights(arrivalDate: string, departureDate: string): num
   return Math.max(1, Math.round((dMs - aMs) / 86_400_000));
 }
 
+export interface NightAuditStayRow {
+  readonly reservation_id: string;
+  readonly pnr_code: string;
+  readonly booked_category_id: string | null;
+  readonly rate_plan_id: string | null;
+  readonly arrival_date: string;
+  readonly departure_date: string;
+  readonly adult_count: number | null;
+  readonly child_count: number;
+  readonly child_ages_months: number[] | null;
+  readonly agreed_total_try: string;
+  readonly agreed_nightly_breakdown_jsonb: unknown;
+  readonly segment_unit_id: string | null;
+  readonly segment_nightly_rate_try: string | null;
+  readonly board_basis_code: string;
+}
+
+export interface PostNightAuditStayChargesResult {
+  readonly postedCount: number;
+  readonly totalPostedMoney: Money;
+  readonly unpricedStays: readonly { readonly reservationId: string; readonly pnrCode: string }[];
+}
+
+/**
+ * Shared Night Audit Stay-Posting Engine (Wave-17 Sprint 02: O-P0-3 / N-P0-1 / O-P1-5).
+ * Used identically by both `executeNightAuditRollover` and `executeNightAuditRolloverChunked`
+ * so monolithic and chunked Night Audit runs produce bit-identical `folio_ledger_entry` rows:
+ *  - Effective-dated `public.board_basis_tax_component` package splits (AI/UAI/FB/HB/BB/RO)
+ *  - Child age-bracket pricing (`public.rms_child_age_bracket`)
+ *  - Fail-closed explicit `adult_count` validation (zero `COALESCE(adult_count, 2)` fallback)
+ *  - Final-night exact kuruş residual reconciliation
+ *  - Canonical `trx_code = 'ROOM_NIGHT_AUDIT_REV'` and `usali_schedule_code = 'ROOMS'`
+ */
+export async function postNightAuditStayChargesTx(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+  closedDate: string,
+  stays: readonly NightAuditStayRow[],
+  taxRates: {
+    readonly kdvPct: 0 | 1 | 10 | 20;
+    readonly konaklamaPct: 0 | 1 | 2;
+  },
+): Promise<PostNightAuditStayChargesResult> {
+  const { kdvPct, konaklamaPct } = taxRates;
+  const kdvGlCode = resolveOutputKdvGlAccount(kdvPct);
+
+  let postedCount = 0;
+  let totalPostedMoney = Money.zero('TRY');
+  const unpricedStays: { readonly reservationId: string; readonly pnrCode: string }[] = [];
+
+  if (stays.length === 0) {
+    return { postedCount, totalPostedMoney, unpricedStays };
+  }
+
+  const resolveGridGrossBreakdownTx = async (
+    stay: NightAuditStayRow,
+  ): Promise<ReturnType<typeof computeGrossInclusiveTaxBreakdown> | null> => {
+    // Wave-16 Sprint 04 (O-P1-13): Never borrow an arbitrary rate from another rate plan when
+    // rate_plan_id IS NULL; treat as unpriced so Night Audit pre-check/rollover fails closed.
+    if (!stay.rate_plan_id) {
+      return null;
+    }
+    const rateRes = await client.query<{
+      single_rate: string | null;
+      double_rate: string | null;
+      extra_adult_rate: string | null;
+    }>(
+      `SELECT single_rate::text, double_rate::text, extra_adult_rate::text
+       FROM public.rms_daily_rate_restriction_grid
+       WHERE tenant_id = $1::uuid AND stay_date = $2::date
+         AND rate_plan_id = $3::uuid
+         AND ($4::uuid IS NULL OR category_id = $4::uuid)
+       ORDER BY updated_at DESC LIMIT 1`,
+      [tenantUuid, closedDate, stay.rate_plan_id, stay.booked_category_id],
+    );
+    const gridRow = rateRes.rows[0];
+    if (!gridRow) {
+      return null;
+    }
+    const adults = stay.adult_count!;
+    const doubleRate = Money.from(gridRow.double_rate ?? '0.00', 'TRY');
+    const singleRate =
+      gridRow.single_rate && Money.from(gridRow.single_rate, 'TRY').toKurus() > 0n
+        ? Money.from(gridRow.single_rate, 'TRY')
+        : doubleRate;
+    const extraAdultRate = Money.from(gridRow.extra_adult_rate ?? '0.00', 'TRY');
+
+    let grossRate = adults === 1 ? singleRate : doubleRate;
+    if (adults > 2 && extraAdultRate.toKurus() > 0n) {
+      grossRate = grossRate.add(Money.from(extraAdultRate.amount.times(adults - 2), 'TRY'));
+    }
+
+    // Child-age bracket adjustments from stay.child_ages_months & public.rms_child_age_bracket
+    const childAges = Array.isArray(stay.child_ages_months) ? stay.child_ages_months : [];
+    if (grossRate.toKurus() > 0n && childAges.length > 0) {
+      const bracketsRes = await client.query<{
+        min_months: number;
+        max_months: number;
+        discount_percent: string;
+        first_child_free: boolean;
+      }>(
+        `SELECT min_months::int, max_months::int, discount_percent::text, first_child_free
+         FROM public.rms_child_age_bracket
+         WHERE tenant_id = $1::uuid
+           AND is_active = true
+           AND (rate_plan_id = $2::uuid OR rate_plan_id IS NULL)
+         ORDER BY (CASE WHEN rate_plan_id = $2::uuid THEN 0 ELSE 1 END) ASC, min_months ASC`,
+        [tenantUuid, stay.rate_plan_id],
+      );
+      const childBaseRef =
+        extraAdultRate.toKurus() > 0n
+          ? extraAdultRate
+          : Money.from(doubleRate.amount.dividedBy(2), 'TRY');
+      let firstFreeConsumed = false;
+      for (const ageMonths of childAges) {
+        const matched = bracketsRes.rows.find(
+          (b) => ageMonths >= b.min_months && ageMonths <= b.max_months,
+        );
+        if (!matched) continue;
+        if (matched.first_child_free && !firstFreeConsumed) {
+          firstFreeConsumed = true;
+          continue;
+        }
+        const discountDec = toDecimal(matched.discount_percent);
+        const payablePct = Decimal.max(new Decimal(0), new Decimal(100).minus(discountDec));
+        const childCharge = Money.from(
+          childBaseRef.amount.times(payablePct).dividedBy(100),
+          'TRY',
+        );
+        if (childCharge.toKurus() > 0n) {
+          grossRate = grossRate.add(childCharge);
+        }
+      }
+    }
+
+    if (grossRate.toKurus() > 0n) {
+      // Grid rates are GROSS-inclusive (consistent with quoteAndValidateStayPricing & D1)
+      return computeGrossInclusiveTaxBreakdown(grossRate, kdvPct, konaklamaPct);
+    }
+    return null;
+  };
+
+  // Wave-16 Sprint 01 (O-P1-6): Load effective-dated tenant board_basis_tax_component splits (AI/UAI/FB/HB/BB/RO)
+  const boardComponentRows = await client.query<{
+    board_basis_code: string;
+    component_code: string;
+    share_pct: string;
+    kdv_rate_pct: string;
+    konaklama_tax_rate_pct: string | null;
+    usali_schedule_code: string;
+    logo_gl_account_code: string;
+    trx_code: string;
+    effective_from: string;
+  }>(
+    `SELECT UPPER(TRIM(board_basis_code)) AS board_basis_code,
+            UPPER(TRIM(component_code)) AS component_code,
+            share_pct::text,
+            kdv_rate_pct::text,
+            konaklama_tax_rate_pct::text,
+            usali_schedule_code,
+            logo_gl_account_code,
+            trx_code,
+            TO_CHAR(effective_from, 'YYYY-MM-DD') AS effective_from
+       FROM public.board_basis_tax_component
+      WHERE tenant_id = $1::uuid
+        AND is_active = TRUE
+        AND effective_from <= $2::date
+        AND (effective_to IS NULL OR effective_to >= $2::date)
+      ORDER BY board_basis_code ASC, effective_from DESC, share_pct DESC, component_code ASC`,
+    [tenantUuid, closedDate],
+  );
+  const boardComponentsByCode = new Map<string, (typeof boardComponentRows.rows)>();
+  const boardLatestEffectiveByCode = new Map<string, string>();
+  for (const compRow of boardComponentRows.rows) {
+    const latestEff = boardLatestEffectiveByCode.get(compRow.board_basis_code);
+    if (!latestEff) {
+      boardLatestEffectiveByCode.set(compRow.board_basis_code, compRow.effective_from);
+    } else if (compRow.effective_from !== latestEff) {
+      continue;
+    }
+    const list = boardComponentsByCode.get(compRow.board_basis_code) ?? [];
+    list.push(compRow);
+    boardComponentsByCode.set(compRow.board_basis_code, list);
+  }
+
+  for (const stay of stays) {
+    // Wave-17 Sprint 02 (O-P0-3 / N-P0-1): Fail closed if adult_count is missing or <= 0 (zero COALESCE(..., 2))
+    if (
+      stay.adult_count === null ||
+      stay.adult_count === undefined ||
+      !Number.isInteger(stay.adult_count) ||
+      stay.adult_count <= 0
+    ) {
+      throw new Error(
+        `NIGHT_AUDIT_INVALID_ADULT_COUNT (${closedDate}): Reservation ${stay.pnr_code} (${stay.reservation_id}) has invalid adult_count=${String(stay.adult_count)}; must be a positive integer.`,
+      );
+    }
+
+    const resolvedWin = await resolveActiveFolioWindowByRoomOrReservation(client, tenantUuid, {
+      reservationId: stay.reservation_id,
+      departmentCode: 'ROOMS',
+      trxCode: 'ROOM_CHARGE',
+      defaultWindowNumber: 1,
+      allowNoPost: true,
+    });
+    const { folioWindowId, sellerVknId } = resolvedWin;
+    const unitId = stay.segment_unit_id ?? resolvedWin.unitId;
+    const naReferenceNo = `NA:${stay.reservation_id}`;
+
+    // Idempotency guard keyed by reservation (reference_no = 'NA:<reservation_id>'), falling back
+    // to folio_window_id ONLY for legacy rows with reference_no IS NULL so Group Master Rooms 2..N
+    // routed to a shared master_pm_folio_win_id are NEVER skipped.
+    const dup = await client.query<{ cnt: number }>(
+      `SELECT COUNT(*)::int AS cnt FROM public.folio_ledger_entry
+       WHERE tenant_id = $1::uuid
+         AND business_date = $2::date
+         AND transaction_group = 'RECEIVABLE'
+         AND TRIM(entry_direction) = 'D'
+         AND reverses_entry_id IS NULL
+         AND (
+           reference_no = $3
+           OR (reference_no IS NULL AND folio_window_id = $4::uuid AND trx_code = 'ROOM_NIGHT_AUDIT')
+         )`,
+      [tenantUuid, closedDate, naReferenceNo, folioWindowId],
+    );
+    if ((dup.rows[0]?.cnt ?? 0) > 0) continue;
+
+    const isOverstay = closedDate >= stay.departure_date;
+    let breakdown: ReturnType<typeof computeGrossInclusiveTaxBreakdown> | null = null;
+
+    if (isOverstay) {
+      // Overstay CHECKED_IN guest (business_date >= departure_date):
+      // Bill daily rate-grid extension rate first; fallback to contracted nightly average.
+      breakdown = await resolveGridGrossBreakdownTx(stay);
+      if (!breakdown) {
+        const agreedTotal = Money.from(stay.agreed_total_try ?? '0.00', 'TRY');
+        if (agreedTotal.toKurus() > 0n) {
+          const totalNights = computeTotalStayNights(stay.arrival_date, stay.departure_date);
+          const extNightGross = Money.from(agreedTotal.amount.dividedBy(totalNights), 'TRY');
+          breakdown = computeGrossInclusiveTaxBreakdown(extNightGross, kdvPct, konaklamaPct);
+        }
+      }
+    } else {
+      // Priority (0 — Wave-13 Sprint 02 P0-10): Active reservation_stay_segment nightly_rate_try
+      // for mid-stay room moves ($closedDate >= seg.segment_start AND $closedDate < seg.segment_end)
+      if (stay.segment_nightly_rate_try !== null) {
+        const segmentNightlyGross = Money.from(stay.segment_nightly_rate_try, 'TRY');
+        if (segmentNightlyGross.toKurus() > 0n) {
+          breakdown = computeGrossInclusiveTaxBreakdown(segmentNightlyGross, kdvPct, konaklamaPct);
+        }
+      }
+
+      // Priority (a): agreed_nightly_breakdown_jsonb[closedDate] (GROSS-inclusive)
+      if (!breakdown) {
+        const nightlyGrossFromJson = extractNightlyBreakdownAmountTry(
+          stay.agreed_nightly_breakdown_jsonb,
+          closedDate,
+        );
+        if (nightlyGrossFromJson && nightlyGrossFromJson.toKurus() > 0n) {
+          breakdown = computeGrossInclusiveTaxBreakdown(nightlyGrossFromJson, kdvPct, konaklamaPct);
+        }
+      }
+
+      // Priority (b): agreed_total_try / totalNights with final-night exact kuruş reconciliation
+      if (!breakdown) {
+        const agreedTotal = Money.from(stay.agreed_total_try ?? '0.00', 'TRY');
+        if (agreedTotal.toKurus() > 0n) {
+          const totalNights = computeTotalStayNights(stay.arrival_date, stay.departure_date);
+          const isFinalContractedNight = addIsoDaysLocal(closedDate, 1) === stay.departure_date;
+          let perNightGross = Money.from(agreedTotal.amount.dividedBy(totalNights), 'TRY');
+
+          if (isFinalContractedNight && totalNights > 1) {
+            const priorRes = await client.query<{ posted_gross: string }>(
+              `SELECT COALESCE(SUM(
+                        GREATEST(COALESCE(le.gross_amount_try, 0) - COALESCE(rev.rev_gross, 0), 0)
+                      ), 0)::numeric(18,2)::text AS posted_gross
+                 FROM public.folio_ledger_entry le
+                 LEFT JOIN (
+                   SELECT rev_row.reverses_entry_id,
+                          COALESCE(SUM(COALESCE(rev_row.gross_amount_try, 0)), 0) AS rev_gross
+                     FROM public.folio_ledger_entry rev_row
+                    WHERE rev_row.tenant_id = $1::uuid
+                      AND TRIM(rev_row.entry_direction) = 'C'
+                      AND rev_row.reverses_entry_id IS NOT NULL
+                    GROUP BY rev_row.reverses_entry_id
+                 ) rev ON rev.reverses_entry_id = le.entry_id
+                WHERE le.tenant_id = $1::uuid
+                  AND le.transaction_group = 'RECEIVABLE'
+                  AND TRIM(le.entry_direction) = 'D'
+                  AND le.reverses_entry_id IS NULL
+                  AND le.business_date >= $2::date
+                  AND le.business_date < $3::date
+                  AND (
+                    le.reference_no = $4
+                    OR (le.reference_no IS NULL AND le.folio_window_id = $5::uuid AND le.trx_code = 'ROOM_NIGHT_AUDIT')
+                  )`,
+              [tenantUuid, stay.arrival_date, closedDate, naReferenceNo, folioWindowId],
+            );
+            const alreadyPosted = Money.from(priorRes.rows[0]?.posted_gross ?? '0.00', 'TRY');
+            const remaining = agreedTotal.subtract(alreadyPosted);
+            if (remaining.toKurus() > 0n) {
+              perNightGross = remaining;
+            }
+          }
+
+          breakdown = computeGrossInclusiveTaxBreakdown(perNightGross, kdvPct, konaklamaPct);
+        }
+      }
+
+      // Priority (c): rms_daily_rate_restriction_grid + child-age bracket adjustments (GROSS-inclusive)
+      if (!breakdown) {
+        breakdown = await resolveGridGrossBreakdownTx(stay);
+      }
+    }
+
+    if (!breakdown || breakdown.grossMoney.toKurus() <= 0n) {
+      unpricedStays.push({ reservationId: stay.reservation_id, pnrCode: stay.pnr_code });
+      continue;
+    }
+
+    const batchId = crypto.randomUUID();
+    const naDescription = isOverstay
+      ? `Overstay Night Audit Room Charge (${stay.pnr_code} / ${closedDate})`
+      : `Night Audit Room Charge (${stay.pnr_code} / ${closedDate})`;
+
+    const boardComps = boardComponentsByCode.get(stay.board_basis_code);
+    if (boardComps && boardComps.length > 0) {
+      // Wave-15 Sprint 04 (O-P1-1): Exact integer-kuruş D1 package component tax split
+      const shareSum = boardComps.reduce(
+        (acc, c) => acc.plus(toDecimal(c.share_pct)),
+        new Decimal(0),
+      );
+      if (!shareSum.equals(new Decimal(100))) {
+        throw new Error(
+          `BOARD_BASIS_TAX_COMPONENT_SUM_INVALID: board_basis_code '${stay.board_basis_code}' share_pct sum is ${shareSum.toFixed(2)}, expected 100.00`,
+        );
+      }
+
+      const totalGrossKurus = breakdown.grossMoney.toKurus();
+      let allocatedGrossKurus = 0n;
+      const computedComponents: Array<{
+        readonly componentCode: string;
+        readonly trxCode: string;
+        readonly usaliScheduleCode: string;
+        readonly logoGlAccountCode: string;
+        readonly kdvPct: 0 | 1 | 10 | 20;
+        readonly konaklamaPct: 0 | 1 | 2;
+        readonly compBreakdown: ReturnType<typeof computeGrossInclusiveTaxBreakdown>;
+      }> = [];
+
+      for (let idx = 0; idx < boardComps.length; idx++) {
+        const comp = boardComps[idx]!;
+        const compGrossKurus =
+          idx === boardComps.length - 1
+            ? totalGrossKurus - allocatedGrossKurus
+            : BigInt(
+                new Decimal(totalGrossKurus.toString())
+                  .times(toDecimal(comp.share_pct))
+                  .dividedBy(100)
+                  .toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
+                  .toFixed(0),
+              );
+        allocatedGrossKurus += compGrossKurus;
+
+        const compKdvPct = normalizeStatutoryKdvPct(Number(comp.kdv_rate_pct));
+        // Wave-16 Sprint 01 (O-P1-6): Package Konaklama Vergisi applies across full package gross by
+        // default when a component does not explicitly override konaklama_tax_rate_pct (D1 non-compounding).
+        const compKonakPct =
+          comp.konaklama_tax_rate_pct !== null &&
+          comp.konaklama_tax_rate_pct !== undefined &&
+          String(comp.konaklama_tax_rate_pct).trim() !== ''
+            ? normalizeStatutoryKonaklamaPct(Number(comp.konaklama_tax_rate_pct))
+            : konaklamaPct;
+        const compBreakdown = computeGrossInclusiveTaxBreakdown(
+          Money.fromKurus(compGrossKurus, 'TRY'),
+          compKdvPct,
+          compKonakPct,
+        );
+        computedComponents.push({
+          componentCode: comp.component_code,
+          trxCode: comp.trx_code.slice(0, 24),
+          usaliScheduleCode: comp.usali_schedule_code.slice(0, 16),
+          logoGlAccountCode: comp.logo_gl_account_code.slice(0, 32),
+          kdvPct: compKdvPct,
+          konaklamaPct: compKonakPct,
+          compBreakdown,
+        });
+      }
+
+      // 1. Per-component DR 120.01.001 Guest Folio Receivable rows (Wave-16 Sprint 01 N-P0-1)
+      for (const c of computedComponents) {
+        const compNetStr = c.compBreakdown.netMoney.amount.toFixed(2);
+        const compKdvStr = c.compBreakdown.kdvMoney.amount.toFixed(2);
+        const compKonakStr = c.compBreakdown.konaklamaMoney.amount.toFixed(2);
+        const compGrossStr = c.compBreakdown.grossMoney.amount.toFixed(2);
+        const compDesc = `${naDescription} [${stay.board_basis_code}:${c.componentCode}]`;
+        await client.query(
+          `INSERT INTO public.folio_ledger_entry (
+             entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+             business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+             net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+             gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+             amount_net_try, is_revenue, transaction_group, journal_batch_id,
+             description, reference_no
+           ) VALUES (
+             $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+             $6::date, 'D', $7, $8, '120.01.001',
+             $9, $10, $11, $12, $13,
+             $14, 'TRY', $14, $14, 0.00,
+             $9, false, 'RECEIVABLE', $15::uuid,
+             $16, $17
+           )`,
+          [
+            crypto.randomUUID(),
+            tenantUuid,
+            folioWindowId,
+            sellerVknId,
+            unitId,
+            closedDate,
+            c.trxCode,
+            c.usaliScheduleCode,
+            compNetStr,
+            c.kdvPct,
+            compKdvStr,
+            c.konaklamaPct,
+            compKonakStr,
+            compGrossStr,
+            batchId,
+            compDesc,
+            naReferenceNo,
+          ],
+        );
+      }
+
+      // 2..N. Per-component CR Revenue, CR KDV (per-rate 391.01.xxx), CR Konaklama (360.02.001)
+      for (const c of computedComponents) {
+        const compNetStr = c.compBreakdown.netMoney.amount.toFixed(2);
+        const compKdvStr = c.compBreakdown.kdvMoney.amount.toFixed(2);
+        const compKonakStr = c.compBreakdown.konaklamaMoney.amount.toFixed(2);
+        const compDesc = `${naDescription} [${stay.board_basis_code}:${c.componentCode}]`;
+        const compKdvGl = resolveOutputKdvGlAccount(c.kdvPct);
+
+        await client.query(
+          `INSERT INTO public.folio_ledger_entry (
+             entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+             business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+             net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+             gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+             amount_net_try, is_revenue, transaction_group, journal_batch_id,
+             description, reference_no
+           ) VALUES (
+             $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+             $6::date, 'C', $7, $8, $9,
+             $10, $11, 0.00, $12, 0.00,
+             $10, 'TRY', $10, 0.00, $10,
+             $10, true, $8, $13::uuid,
+             $14, $15
+           )`,
+          [
+            crypto.randomUUID(),
+            tenantUuid,
+            folioWindowId,
+            sellerVknId,
+            unitId,
+            closedDate,
+            c.trxCode,
+            c.usaliScheduleCode,
+            c.logoGlAccountCode,
+            compNetStr,
+            c.kdvPct,
+            c.konaklamaPct,
+            batchId,
+            compDesc,
+            naReferenceNo,
+          ],
+        );
+
+        if (c.compBreakdown.kdvMoney.toKurus() > 0n) {
+          await client.query(
+            `INSERT INTO public.folio_ledger_entry (
+               entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+               business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+               net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+               gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+               amount_net_try, is_revenue, transaction_group, journal_batch_id,
+               description, reference_no
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+               $6::date, 'C', 'ROOM_NIGHT_AUDIT_KDV', 'SCH-TAX-KDV', $7,
+               0.00, $8, $9, 0.00, 0.00,
+               $9, 'TRY', $9, 0.00, $9,
+               0.00, false, 'TAX_LIABILITY', $10::uuid,
+               $11, $12
+             )`,
+            [
+              crypto.randomUUID(),
+              tenantUuid,
+              folioWindowId,
+              sellerVknId,
+              unitId,
+              closedDate,
+              compKdvGl,
+              c.kdvPct,
+              compKdvStr,
+              batchId,
+              compDesc,
+              naReferenceNo,
+            ],
+          );
+        }
+
+        if (c.compBreakdown.konaklamaMoney.toKurus() > 0n) {
+          await client.query(
+            `INSERT INTO public.folio_ledger_entry (
+               entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+               business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+               net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+               gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+               amount_net_try, is_revenue, transaction_group, journal_batch_id,
+               description, reference_no
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+               $6::date, 'C', 'ROOM_NIGHT_AUDIT_KONAK', 'SCH-TAX-KONAK', '360.02.001',
+               0.00, 0.00, 0.00, $7, $8,
+               $8, 'TRY', $8, 0.00, $8,
+               0.00, false, 'TAX_LIABILITY', $9::uuid,
+               $10, $11
+             )`,
+            [
+              crypto.randomUUID(),
+              tenantUuid,
+              folioWindowId,
+              sellerVknId,
+              unitId,
+              closedDate,
+              c.konaklamaPct,
+              compKonakStr,
+              batchId,
+              compDesc,
+              naReferenceNo,
+            ],
+          );
+        }
+      }
+    } else {
+      const netStr = breakdown.netMoney.amount.toFixed(2);
+      const kdvStr = breakdown.kdvMoney.amount.toFixed(2);
+      const konakStr = breakdown.konaklamaMoney.amount.toFixed(2);
+      const grossStr = breakdown.grossMoney.amount.toFixed(2);
+
+      // Balanced 4-Leg Double-Entry Journal Batch (Decimal/Kurus exact):
+      //   1. DR 120.01.001 Guest Folio Receivable (Gross)
+      //   2. CR 600.01.001 Room Revenue (Net) — canonical ROOM_NIGHT_AUDIT_REV / ROOMS
+      //   3. CR 391.01.xxx VAT/KDV Liability
+      //   4. CR 360.02.001 Accommodation Tax / Konaklama Vergisi Liability
+      await client.query(
+        `INSERT INTO public.folio_ledger_entry (
+           entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+           business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+           net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+           gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+           amount_net_try, is_revenue, transaction_group, journal_batch_id,
+           description, reference_no
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+           $6::date, 'D', 'ROOM_NIGHT_AUDIT', 'ROOMS', '120.01.001',
+           $7, $8, $9, $10, $11,
+           $12, 'TRY', $12, $12, 0.00,
+           $7, false, 'RECEIVABLE', $13::uuid,
+           $14, $15
+         )`,
+        [
+          crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId,
+          closedDate, netStr, kdvPct, kdvStr, konaklamaPct, konakStr, grossStr, batchId,
+          naDescription, naReferenceNo,
+        ],
+      );
+      await client.query(
+        `INSERT INTO public.folio_ledger_entry (
+           entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+           business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+           net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+           gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+           amount_net_try, is_revenue, transaction_group, journal_batch_id,
+           description, reference_no
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+           $6::date, 'C', 'ROOM_NIGHT_AUDIT_REV', 'ROOMS', '600.01.001',
+           $7, $8, 0.00, $9, 0.00,
+           $7, 'TRY', $7, 0.00, $7,
+           $7, true, 'ROOMS', $10::uuid,
+           $11, $12
+         )`,
+        [
+          crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId,
+          closedDate, netStr, kdvPct, konaklamaPct, batchId,
+          naDescription, naReferenceNo,
+        ],
+      );
+      if (breakdown.kdvMoney.toKurus() > 0n) {
+        await client.query(
+          `INSERT INTO public.folio_ledger_entry (
+             entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+             business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+             net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+             gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+             amount_net_try, is_revenue, transaction_group, journal_batch_id,
+             description, reference_no
+           ) VALUES (
+             $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+             $6::date, 'C', 'ROOM_NIGHT_AUDIT_KDV', 'SCH-TAX-KDV', $7,
+             0.00, $8, $9, 0.00, 0.00,
+             $9, 'TRY', $9, 0.00, $9,
+             0.00, false, 'TAX_LIABILITY', $10::uuid,
+             $11, $12
+           )`,
+          [
+            crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId,
+            closedDate, kdvGlCode, kdvPct, kdvStr, batchId,
+            naDescription, naReferenceNo,
+          ],
+        );
+      }
+      if (breakdown.konaklamaMoney.toKurus() > 0n) {
+        await client.query(
+          `INSERT INTO public.folio_ledger_entry (
+             entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
+             business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+             net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+             gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
+             amount_net_try, is_revenue, transaction_group, journal_batch_id,
+             description, reference_no
+           ) VALUES (
+             $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+             $6::date, 'C', 'ROOM_NIGHT_AUDIT_KONAK', 'SCH-TAX-KONAK', '360.02.001',
+             0.00, 0.00, 0.00, $7, $8,
+             $8, 'TRY', $8, 0.00, $8,
+             0.00, false, 'TAX_LIABILITY', $9::uuid,
+             $10, $11
+           )`,
+          [
+            crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId,
+            closedDate, konaklamaPct, konakStr, batchId,
+            naDescription, naReferenceNo,
+          ],
+        );
+      }
+    }
+
+    postedCount += 1;
+    totalPostedMoney = totalPostedMoney.add(breakdown.grossMoney);
+  }
+
+  return { postedCount, totalPostedMoney, unpricedStays };
+}
+
 async function resolvePairedRevenueGlTx(
   client: DatabaseQueryClient,
   tenantUuid: string,
@@ -2042,28 +2698,13 @@ export class CoreFolioAndNightAuditRepository {
 
       const { kdvPct, konaklamaPct } = await resolveStatutoryTaxRatesTx(client, tenantUuid, closedDate, true);
 
-      const inHouse = await client.query<{
-        reservation_id: string;
-        pnr_code: string;
-        booked_category_id: string | null;
-        rate_plan_id: string | null;
-        arrival_date: string;
-        departure_date: string;
-        adult_count: number;
-        child_count: number;
-        child_ages_months: number[] | null;
-        agreed_total_try: string;
-        agreed_nightly_breakdown_jsonb: unknown;
-        segment_unit_id: string | null;
-        segment_nightly_rate_try: string | null;
-        board_basis_code: string;
-      }>(
-        `SELECT rm.reservation_id, rm.pnr_code,
-                COALESCE(seg.category_id, rm.booked_category_id) AS booked_category_id,
-                rm.rate_plan_id,
+      const inHouse = await client.query<NightAuditStayRow>(
+        `SELECT rm.reservation_id::text, rm.pnr_code,
+                COALESCE(seg.category_id, rm.booked_category_id)::text AS booked_category_id,
+                rm.rate_plan_id::text,
                 TO_CHAR(rm.arrival_date, 'YYYY-MM-DD') AS arrival_date,
                 TO_CHAR(rm.departure_date, 'YYYY-MM-DD') AS departure_date,
-                COALESCE(rm.adult_count, 2)::int AS adult_count,
+                rm.adult_count::int AS adult_count,
                 COALESCE(rm.child_count, 0)::int AS child_count,
                 rm.child_ages_months,
                 COALESCE(rm.agreed_total_try, 0)::numeric(18,2)::text AS agreed_total_try,
@@ -2084,598 +2725,18 @@ export class CoreFolioAndNightAuditRepository {
          ) seg ON TRUE
          WHERE rm.tenant_id = $1::uuid
            AND rm.reservation_status = 'CHECKED_IN'
-           AND rm.arrival_date <= $2::date`,
+           AND rm.arrival_date <= $2::date
+         ORDER BY rm.reservation_id ASC`,
         [tenantUuid, closedDate],
       );
 
-      let postedCount = 0;
-      let totalPostedMoney = Money.zero('TRY');
-      const unpricedStays: { readonly reservationId: string; readonly pnrCode: string }[] = [];
-
-      const resolveGridGrossBreakdownTx = async (
-        stay: (typeof inHouse.rows)[number],
-      ): Promise<ReturnType<typeof computeGrossInclusiveTaxBreakdown> | null> => {
-        // Wave-16 Sprint 04 (O-P1-13): Never borrow an arbitrary rate from another rate plan when
-        // rate_plan_id IS NULL; treat as unpriced so Night Audit pre-check/rollover fails closed.
-        if (!stay.rate_plan_id) {
-          return null;
-        }
-        const rateRes = await client.query<{
-          single_rate: string | null;
-          double_rate: string | null;
-          extra_adult_rate: string | null;
-        }>(
-          `SELECT single_rate::text, double_rate::text, extra_adult_rate::text
-           FROM public.rms_daily_rate_restriction_grid
-           WHERE tenant_id = $1::uuid AND stay_date = $2::date
-             AND rate_plan_id = $3::uuid
-             AND ($4::uuid IS NULL OR category_id = $4::uuid)
-           ORDER BY updated_at DESC LIMIT 1`,
-          [tenantUuid, closedDate, stay.rate_plan_id, stay.booked_category_id],
-        );
-        const gridRow = rateRes.rows[0];
-        const adults = Math.max(1, stay.adult_count || 2);
-        const doubleRate = Money.from(gridRow?.double_rate ?? '0.00', 'TRY');
-        const singleRate =
-          gridRow?.single_rate && Money.from(gridRow.single_rate, 'TRY').toKurus() > 0n
-            ? Money.from(gridRow.single_rate, 'TRY')
-            : doubleRate;
-        const extraAdultRate = Money.from(gridRow?.extra_adult_rate ?? '0.00', 'TRY');
-
-        let grossRate = adults === 1 ? singleRate : doubleRate;
-        if (adults > 2 && extraAdultRate.toKurus() > 0n) {
-          grossRate = grossRate.add(Money.from(extraAdultRate.amount.times(adults - 2), 'TRY'));
-        }
-
-        // Child-age bracket adjustments from stay.child_ages_months & public.rms_child_age_bracket
-        const childAges = Array.isArray(stay.child_ages_months) ? stay.child_ages_months : [];
-        if (grossRate.toKurus() > 0n && childAges.length > 0) {
-          const bracketsRes = await client.query<{
-            min_months: number;
-            max_months: number;
-            discount_percent: string;
-            first_child_free: boolean;
-          }>(
-            `SELECT min_months::int, max_months::int, discount_percent::text, first_child_free
-             FROM public.rms_child_age_bracket
-             WHERE tenant_id = $1::uuid
-               AND is_active = true
-               AND (rate_plan_id = $2::uuid OR rate_plan_id IS NULL)
-             ORDER BY (CASE WHEN rate_plan_id = $2::uuid THEN 0 ELSE 1 END) ASC, min_months ASC`,
-            [tenantUuid, stay.rate_plan_id],
-          );
-          const childBaseRef =
-            extraAdultRate.toKurus() > 0n
-              ? extraAdultRate
-              : Money.from(doubleRate.amount.dividedBy(2), 'TRY');
-          let firstFreeConsumed = false;
-          for (const ageMonths of childAges) {
-            const matched = bracketsRes.rows.find(
-              (b) => ageMonths >= b.min_months && ageMonths <= b.max_months,
-            );
-            if (!matched) continue;
-            if (matched.first_child_free && !firstFreeConsumed) {
-              firstFreeConsumed = true;
-              continue;
-            }
-            const discountDec = toDecimal(matched.discount_percent);
-            const payablePct = Decimal.max(new Decimal(0), new Decimal(100).minus(discountDec));
-            const childCharge = Money.from(
-              childBaseRef.amount.times(payablePct).dividedBy(100),
-              'TRY',
-            );
-            if (childCharge.toKurus() > 0n) {
-              grossRate = grossRate.add(childCharge);
-            }
-          }
-        }
-
-        if (grossRate.toKurus() > 0n) {
-          // Grid rates are GROSS-inclusive (consistent with quoteAndValidateStayPricing & D1)
-          return computeGrossInclusiveTaxBreakdown(grossRate, kdvPct, konaklamaPct);
-        }
-        return null;
-      };
-
-      const kdvGlCode = resolveOutputKdvGlAccount(kdvPct);
-
-      // Wave-16 Sprint 01 (O-P1-6): Load effective-dated tenant board_basis_tax_component splits (AI/UAI/FB/HB/BB/RO)
-      const boardComponentRows = await client.query<{
-        board_basis_code: string;
-        component_code: string;
-        share_pct: string;
-        kdv_rate_pct: string;
-        konaklama_tax_rate_pct: string | null;
-        usali_schedule_code: string;
-        logo_gl_account_code: string;
-        trx_code: string;
-        effective_from: string;
-      }>(
-        `SELECT UPPER(TRIM(board_basis_code)) AS board_basis_code,
-                UPPER(TRIM(component_code)) AS component_code,
-                share_pct::text,
-                kdv_rate_pct::text,
-                konaklama_tax_rate_pct::text,
-                usali_schedule_code,
-                logo_gl_account_code,
-                trx_code,
-                TO_CHAR(effective_from, 'YYYY-MM-DD') AS effective_from
-           FROM public.board_basis_tax_component
-          WHERE tenant_id = $1::uuid
-            AND is_active = TRUE
-            AND effective_from <= $2::date
-            AND (effective_to IS NULL OR effective_to >= $2::date)
-          ORDER BY board_basis_code ASC, effective_from DESC, share_pct DESC, component_code ASC`,
-        [tenantUuid, closedDate],
+      const { postedCount, totalPostedMoney, unpricedStays } = await postNightAuditStayChargesTx(
+        client,
+        tenantUuid,
+        closedDate,
+        inHouse.rows,
+        { kdvPct, konaklamaPct },
       );
-      const boardComponentsByCode = new Map<string, (typeof boardComponentRows.rows)>();
-      const boardLatestEffectiveByCode = new Map<string, string>();
-      for (const compRow of boardComponentRows.rows) {
-        const latestEff = boardLatestEffectiveByCode.get(compRow.board_basis_code);
-        if (!latestEff) {
-          boardLatestEffectiveByCode.set(compRow.board_basis_code, compRow.effective_from);
-        } else if (compRow.effective_from !== latestEff) {
-          continue;
-        }
-        const list = boardComponentsByCode.get(compRow.board_basis_code) ?? [];
-        list.push(compRow);
-        boardComponentsByCode.set(compRow.board_basis_code, list);
-      }
-
-      for (const stay of inHouse.rows) {
-        const resolvedWin = await resolveActiveFolioWindowByRoomOrReservation(client, tenantUuid, {
-          reservationId: stay.reservation_id,
-          departmentCode: 'ROOMS',
-          trxCode: 'ROOM_CHARGE',
-          defaultWindowNumber: 1,
-          allowNoPost: true,
-        });
-        const { folioWindowId, sellerVknId } = resolvedWin;
-        const unitId = stay.segment_unit_id ?? resolvedWin.unitId;
-        const naReferenceNo = `NA:${stay.reservation_id}`;
-
-        // Idempotency guard keyed by reservation (reference_no = 'NA:<reservation_id>'), falling back
-        // to folio_window_id ONLY for legacy rows with reference_no IS NULL so Group Master Rooms 2..N
-        // routed to a shared master_pm_folio_win_id are NEVER skipped.
-        const dup = await client.query<{ cnt: number }>(
-          `SELECT COUNT(*)::int AS cnt FROM public.folio_ledger_entry
-           WHERE tenant_id = $1::uuid
-             AND business_date = $2::date
-             AND transaction_group = 'RECEIVABLE'
-             AND TRIM(entry_direction) = 'D'
-             AND reverses_entry_id IS NULL
-             AND (
-               reference_no = $3
-               OR (reference_no IS NULL AND folio_window_id = $4::uuid AND trx_code = 'ROOM_NIGHT_AUDIT')
-             )`,
-          [tenantUuid, closedDate, naReferenceNo, folioWindowId],
-        );
-        if ((dup.rows[0]?.cnt ?? 0) > 0) continue;
-
-        const isOverstay = closedDate >= stay.departure_date;
-        let breakdown: ReturnType<typeof computeGrossInclusiveTaxBreakdown> | null = null;
-
-        if (isOverstay) {
-          // Overstay CHECKED_IN guest (business_date >= departure_date):
-          // Bill daily rate-grid extension rate first; fallback to contracted nightly average.
-          breakdown = await resolveGridGrossBreakdownTx(stay);
-          if (!breakdown) {
-            const agreedTotal = Money.from(stay.agreed_total_try ?? '0.00', 'TRY');
-            if (agreedTotal.toKurus() > 0n) {
-              const totalNights = computeTotalStayNights(stay.arrival_date, stay.departure_date);
-              const extNightGross = Money.from(agreedTotal.amount.dividedBy(totalNights), 'TRY');
-              breakdown = computeGrossInclusiveTaxBreakdown(extNightGross, kdvPct, konaklamaPct);
-            }
-          }
-        } else {
-          // Priority (0 — Wave-13 Sprint 02 P0-10): Active reservation_stay_segment nightly_rate_try
-          // for mid-stay room moves ($closedDate >= seg.segment_start AND $closedDate < seg.segment_end)
-          if (stay.segment_nightly_rate_try !== null) {
-            const segmentNightlyGross = Money.from(stay.segment_nightly_rate_try, 'TRY');
-            if (segmentNightlyGross.toKurus() > 0n) {
-              breakdown = computeGrossInclusiveTaxBreakdown(segmentNightlyGross, kdvPct, konaklamaPct);
-            }
-          }
-
-          // Priority (a): agreed_nightly_breakdown_jsonb[closedDate] (GROSS-inclusive)
-          if (!breakdown) {
-            const nightlyGrossFromJson = extractNightlyBreakdownAmountTry(
-              stay.agreed_nightly_breakdown_jsonb,
-              closedDate,
-            );
-            if (nightlyGrossFromJson && nightlyGrossFromJson.toKurus() > 0n) {
-              breakdown = computeGrossInclusiveTaxBreakdown(nightlyGrossFromJson, kdvPct, konaklamaPct);
-            }
-          }
-
-          // Priority (b): agreed_total_try / totalNights with final-night exact kuruş reconciliation
-          if (!breakdown) {
-            const agreedTotal = Money.from(stay.agreed_total_try ?? '0.00', 'TRY');
-            if (agreedTotal.toKurus() > 0n) {
-              const totalNights = computeTotalStayNights(stay.arrival_date, stay.departure_date);
-              const isFinalContractedNight = addIsoDaysLocal(closedDate, 1) === stay.departure_date;
-              let perNightGross = Money.from(agreedTotal.amount.dividedBy(totalNights), 'TRY');
-
-              if (isFinalContractedNight && totalNights > 1) {
-                const priorRes = await client.query<{ posted_gross: string }>(
-                  `SELECT COALESCE(SUM(
-                            GREATEST(COALESCE(le.gross_amount_try, 0) - COALESCE(rev.rev_gross, 0), 0)
-                          ), 0)::numeric(18,2)::text AS posted_gross
-                     FROM public.folio_ledger_entry le
-                     LEFT JOIN (
-                       SELECT rev_row.reverses_entry_id,
-                              COALESCE(SUM(COALESCE(rev_row.gross_amount_try, 0)), 0) AS rev_gross
-                         FROM public.folio_ledger_entry rev_row
-                        WHERE rev_row.tenant_id = $1::uuid
-                          AND TRIM(rev_row.entry_direction) = 'C'
-                          AND rev_row.reverses_entry_id IS NOT NULL
-                        GROUP BY rev_row.reverses_entry_id
-                     ) rev ON rev.reverses_entry_id = le.entry_id
-                    WHERE le.tenant_id = $1::uuid
-                      AND le.transaction_group = 'RECEIVABLE'
-                      AND TRIM(le.entry_direction) = 'D'
-                      AND le.reverses_entry_id IS NULL
-                      AND le.business_date >= $2::date
-                      AND le.business_date < $3::date
-                      AND (
-                        le.reference_no = $4
-                        OR (le.reference_no IS NULL AND le.folio_window_id = $5::uuid AND le.trx_code = 'ROOM_NIGHT_AUDIT')
-                      )`,
-                  [tenantUuid, stay.arrival_date, closedDate, naReferenceNo, folioWindowId],
-                );
-                const alreadyPosted = Money.from(priorRes.rows[0]?.posted_gross ?? '0.00', 'TRY');
-                const remaining = agreedTotal.subtract(alreadyPosted);
-                if (remaining.toKurus() > 0n) {
-                  perNightGross = remaining;
-                }
-              }
-
-              breakdown = computeGrossInclusiveTaxBreakdown(perNightGross, kdvPct, konaklamaPct);
-            }
-          }
-
-          // Priority (c): rms_daily_rate_restriction_grid + child-age bracket adjustments (GROSS-inclusive)
-          if (!breakdown) {
-            breakdown = await resolveGridGrossBreakdownTx(stay);
-          }
-        }
-
-        if (!breakdown || breakdown.grossMoney.toKurus() <= 0n) {
-          unpricedStays.push({ reservationId: stay.reservation_id, pnrCode: stay.pnr_code });
-          continue;
-        }
-
-        const batchId = crypto.randomUUID();
-        const naDescription = isOverstay
-          ? `Overstay Night Audit Room Charge (${stay.pnr_code} / ${closedDate})`
-          : `Night Audit Room Charge (${stay.pnr_code} / ${closedDate})`;
-
-        const boardComps = boardComponentsByCode.get(stay.board_basis_code);
-        if (boardComps && boardComps.length > 0) {
-          // Wave-15 Sprint 04 (O-P1-1): Exact integer-kuruş D1 package component tax split
-          const shareSum = boardComps.reduce(
-            (acc, c) => acc.plus(toDecimal(c.share_pct)),
-            new Decimal(0),
-          );
-          if (!shareSum.equals(new Decimal(100))) {
-            throw new Error(
-              `BOARD_BASIS_TAX_COMPONENT_SUM_INVALID: board_basis_code '${stay.board_basis_code}' share_pct sum is ${shareSum.toFixed(2)}, expected 100.00`,
-            );
-          }
-
-          const totalGrossKurus = breakdown.grossMoney.toKurus();
-          let allocatedGrossKurus = 0n;
-          const computedComponents: Array<{
-            readonly componentCode: string;
-            readonly trxCode: string;
-            readonly usaliScheduleCode: string;
-            readonly logoGlAccountCode: string;
-            readonly kdvPct: 0 | 1 | 10 | 20;
-            readonly konaklamaPct: 0 | 1 | 2;
-            readonly compBreakdown: ReturnType<typeof computeGrossInclusiveTaxBreakdown>;
-          }> = [];
-
-          for (let idx = 0; idx < boardComps.length; idx++) {
-            const comp = boardComps[idx]!;
-            const compGrossKurus =
-              idx === boardComps.length - 1
-                ? totalGrossKurus - allocatedGrossKurus
-                : BigInt(
-                    new Decimal(totalGrossKurus.toString())
-                      .times(toDecimal(comp.share_pct))
-                      .dividedBy(100)
-                      .toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
-                      .toFixed(0),
-                  );
-            allocatedGrossKurus += compGrossKurus;
-
-            const compKdvPct = normalizeStatutoryKdvPct(Number(comp.kdv_rate_pct));
-            // Wave-16 Sprint 01 (O-P1-6): Package Konaklama Vergisi applies across full package gross by
-            // default when a component does not explicitly override konaklama_tax_rate_pct (D1 non-compounding).
-            const compKonakPct =
-              comp.konaklama_tax_rate_pct !== null &&
-              comp.konaklama_tax_rate_pct !== undefined &&
-              String(comp.konaklama_tax_rate_pct).trim() !== ''
-                ? normalizeStatutoryKonaklamaPct(Number(comp.konaklama_tax_rate_pct))
-                : konaklamaPct;
-            const compBreakdown = computeGrossInclusiveTaxBreakdown(
-              Money.fromKurus(compGrossKurus, 'TRY'),
-              compKdvPct,
-              compKonakPct,
-            );
-            computedComponents.push({
-              componentCode: comp.component_code,
-              trxCode: comp.trx_code.slice(0, 24),
-              usaliScheduleCode: comp.usali_schedule_code.slice(0, 16),
-              logoGlAccountCode: comp.logo_gl_account_code.slice(0, 32),
-              kdvPct: compKdvPct,
-              konaklamaPct: compKonakPct,
-              compBreakdown,
-            });
-          }
-
-          // 1. Per-component DR 120.01.001 Guest Folio Receivable rows (Wave-16 Sprint 01 N-P0-1)
-          for (const c of computedComponents) {
-            const compNetStr = c.compBreakdown.netMoney.amount.toFixed(2);
-            const compKdvStr = c.compBreakdown.kdvMoney.amount.toFixed(2);
-            const compKonakStr = c.compBreakdown.konaklamaMoney.amount.toFixed(2);
-            const compGrossStr = c.compBreakdown.grossMoney.amount.toFixed(2);
-            const compDesc = `${naDescription} [${stay.board_basis_code}:${c.componentCode}]`;
-            await client.query(
-              `INSERT INTO public.folio_ledger_entry (
-                 entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
-                 business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
-                 net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
-                 gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-                 amount_net_try, is_revenue, transaction_group, journal_batch_id,
-                 description, reference_no
-               ) VALUES (
-                 $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-                 $6::date, 'D', $7, $8, '120.01.001',
-                 $9, $10, $11, $12, $13,
-                 $14, 'TRY', $14, $14, 0.00,
-                 $9, false, 'RECEIVABLE', $15::uuid,
-                 $16, $17
-               )`,
-              [
-                crypto.randomUUID(),
-                tenantUuid,
-                folioWindowId,
-                sellerVknId,
-                unitId,
-                closedDate,
-                c.trxCode,
-                c.usaliScheduleCode,
-                compNetStr,
-                c.kdvPct,
-                compKdvStr,
-                c.konaklamaPct,
-                compKonakStr,
-                compGrossStr,
-                batchId,
-                compDesc,
-                naReferenceNo,
-              ],
-            );
-          }
-
-          // 2..N. Per-component CR Revenue, CR KDV (per-rate 391.01.xxx), CR Konaklama (360.02.001)
-          for (const c of computedComponents) {
-            const compNetStr = c.compBreakdown.netMoney.amount.toFixed(2);
-            const compKdvStr = c.compBreakdown.kdvMoney.amount.toFixed(2);
-            const compKonakStr = c.compBreakdown.konaklamaMoney.amount.toFixed(2);
-            const compDesc = `${naDescription} [${stay.board_basis_code}:${c.componentCode}]`;
-            const compKdvGl = resolveOutputKdvGlAccount(c.kdvPct);
-
-            await client.query(
-              `INSERT INTO public.folio_ledger_entry (
-                 entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
-                 business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
-                 net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
-                 gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-                 amount_net_try, is_revenue, transaction_group, journal_batch_id,
-                 description, reference_no
-               ) VALUES (
-                 $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-                 $6::date, 'C', $7, $8, $9,
-                 $10, $11, 0.00, $12, 0.00,
-                 $10, 'TRY', $10, 0.00, $10,
-                 $10, true, $8, $13::uuid,
-                 $14, $15
-               )`,
-              [
-                crypto.randomUUID(),
-                tenantUuid,
-                folioWindowId,
-                sellerVknId,
-                unitId,
-                closedDate,
-                c.trxCode,
-                c.usaliScheduleCode,
-                c.logoGlAccountCode,
-                compNetStr,
-                c.kdvPct,
-                c.konaklamaPct,
-                batchId,
-                compDesc,
-                naReferenceNo,
-              ],
-            );
-
-            if (c.compBreakdown.kdvMoney.toKurus() > 0n) {
-              await client.query(
-                `INSERT INTO public.folio_ledger_entry (
-                   entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
-                   business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
-                   net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
-                   gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-                   amount_net_try, is_revenue, transaction_group, journal_batch_id,
-                   description, reference_no
-                 ) VALUES (
-                   $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-                   $6::date, 'C', 'ROOM_NIGHT_AUDIT_KDV', 'SCH-TAX-KDV', $7,
-                   0.00, $8, $9, 0.00, 0.00,
-                   $9, 'TRY', $9, 0.00, $9,
-                   0.00, false, 'TAX_LIABILITY', $10::uuid,
-                   $11, $12
-                 )`,
-                [
-                  crypto.randomUUID(),
-                  tenantUuid,
-                  folioWindowId,
-                  sellerVknId,
-                  unitId,
-                  closedDate,
-                  compKdvGl,
-                  c.kdvPct,
-                  compKdvStr,
-                  batchId,
-                  compDesc,
-                  naReferenceNo,
-                ],
-              );
-            }
-
-            if (c.compBreakdown.konaklamaMoney.toKurus() > 0n) {
-              await client.query(
-                `INSERT INTO public.folio_ledger_entry (
-                   entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
-                   business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
-                   net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
-                   gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-                   amount_net_try, is_revenue, transaction_group, journal_batch_id,
-                   description, reference_no
-                 ) VALUES (
-                   $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-                   $6::date, 'C', 'ROOM_NIGHT_AUDIT_KONAK', 'SCH-TAX-KONAK', '360.02.001',
-                   0.00, 0.00, 0.00, $7, $8,
-                   $8, 'TRY', $8, 0.00, $8,
-                   0.00, false, 'TAX_LIABILITY', $9::uuid,
-                   $10, $11
-                 )`,
-                [
-                  crypto.randomUUID(),
-                  tenantUuid,
-                  folioWindowId,
-                  sellerVknId,
-                  unitId,
-                  closedDate,
-                  c.konaklamaPct,
-                  compKonakStr,
-                  batchId,
-                  compDesc,
-                  naReferenceNo,
-                ],
-              );
-            }
-          }
-        } else {
-        const netStr = breakdown.netMoney.amount.toFixed(2);
-        const kdvStr = breakdown.kdvMoney.amount.toFixed(2);
-        const konakStr = breakdown.konaklamaMoney.amount.toFixed(2);
-        const grossStr = breakdown.grossMoney.amount.toFixed(2);
-
-        // Balanced 4-Leg Double-Entry Journal Batch (Decimal/Kurus exact):
-        //   1. DR 120.01.001 Guest Folio Receivable (Gross)
-        //   2. CR 600.01.001 Room Revenue (Net)
-        //   3. CR 391.01.xxx VAT/KDV Liability
-        //   4. CR 360.02.001 Accommodation Tax / Konaklama Vergisi Liability
-        await client.query(
-          `INSERT INTO public.folio_ledger_entry (
-             entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
-             business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
-             net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
-             gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-             amount_net_try, is_revenue, transaction_group, journal_batch_id,
-             description, reference_no
-           ) VALUES (
-             $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-             $6::date, 'D', 'ROOM_NIGHT_AUDIT', 'ROOMS', '120.01.001',
-             $7, $8, $9, $10, $11,
-             $12, 'TRY', $12, $12, 0.00,
-             $7, false, 'RECEIVABLE', $13::uuid,
-             $14, $15
-           )`,
-          [
-            crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId,
-            closedDate, netStr, kdvPct, kdvStr, konaklamaPct, konakStr, grossStr, batchId,
-            naDescription, naReferenceNo,
-          ],
-        );
-        await client.query(
-          `INSERT INTO public.folio_ledger_entry (
-             entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
-             business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
-             net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
-             gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-             amount_net_try, is_revenue, transaction_group, journal_batch_id,
-             description, reference_no
-           ) VALUES (
-             $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-             $6::date, 'C', 'ROOM_NIGHT_AUDIT_REV', 'ROOMS', '600.01.001',
-             $7, $8, 0.00, $9, 0.00,
-             $7, 'TRY', $7, 0.00, $7,
-             $7, true, 'ROOMS', $10::uuid,
-             $11, $12
-           )`,
-          [
-            crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId,
-            closedDate, netStr, kdvPct, konaklamaPct, batchId,
-            naDescription, naReferenceNo,
-          ],
-        );
-        if (breakdown.kdvMoney.toKurus() > 0n) {
-          await client.query(
-            `INSERT INTO public.folio_ledger_entry (
-               entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
-               business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
-               net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
-               gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-               amount_net_try, is_revenue, transaction_group, journal_batch_id,
-               description, reference_no
-             ) VALUES (
-               $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-               $6::date, 'C', 'ROOM_NIGHT_AUDIT_KDV', 'SCH-TAX-KDV', $7,
-               0.00, $8, $9, 0.00, 0.00,
-               $9, 'TRY', $9, 0.00, $9,
-               0.00, false, 'TAX_LIABILITY', $10::uuid,
-               $11, $12
-             )`,
-            [
-              crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId,
-              closedDate, kdvGlCode, kdvPct, kdvStr, batchId,
-              naDescription, naReferenceNo,
-            ],
-          );
-        }
-        if (breakdown.konaklamaMoney.toKurus() > 0n) {
-          await client.query(
-            `INSERT INTO public.folio_ledger_entry (
-               entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
-               business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
-               net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
-               gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-               amount_net_try, is_revenue, transaction_group, journal_batch_id,
-               description, reference_no
-             ) VALUES (
-               $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-               $6::date, 'C', 'ROOM_NIGHT_AUDIT_KONAK', 'SCH-TAX-KONAK', '360.02.001',
-               0.00, 0.00, 0.00, $7, $8,
-               $8, 'TRY', $8, 0.00, $8,
-               0.00, false, 'TAX_LIABILITY', $9::uuid,
-               $10, $11
-             )`,
-            [
-              crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId,
-              closedDate, konaklamaPct, konakStr, batchId,
-              naDescription, naReferenceNo,
-            ],
-          );
-        }
-        }
-        postedCount += 1;
-        totalPostedMoney = totalPostedMoney.add(breakdown.grossMoney);
-      }
 
       if (unpricedStays.length > 0) {
         if (!options?.forceRollover) {
@@ -2792,7 +2853,9 @@ export class CoreFolioAndNightAuditRepository {
                 COALESCE(NULLIF(TRIM(usali_schedule_code), ''), 'SCH-GENERAL') AS usali_schedule_code,
                 SUM(gross_amount_try)::text AS sum_try
          FROM public.folio_ledger_entry
-         WHERE tenant_id = $1::uuid AND business_date = $2::date
+         WHERE tenant_id = $1::uuid
+           AND business_date = $2::date
+           AND trx_code <> 'OPENING_BALANCE_FORWARD'
          GROUP BY 1, 2, 3, 4
          ORDER BY 1 ASC, 2 ASC, 3 ASC`,
         [tenantUuid, closedDate],
@@ -3209,36 +3272,29 @@ export class CoreFolioAndNightAuditRepository {
       const lastIdInChunk = chunkIds[chunkIds.length - 1]!;
       try {
         const chunkRes = await this.driver.withTenantTransaction(tenantUuid, async (client) => {
-          const { kdvPct, konaklamaPct } = await resolveStatutoryTaxRatesTx(client, tenantUuid, closedDate, true);
-          const kdvGlCode = resolveOutputKdvGlAccount(kdvPct);
+          // Wave-17 Sprint 02 (O-P1-5): Acquire tenant-scoped Night Audit advisory lock per chunk TX
+          // to prevent concurrent workers from double-posting room nights.
+          await client.query(
+            `SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext('night_audit'))`,
+            [tenantUuid],
+          );
 
-          const staysRes = await client.query<{
-            reservation_id: string;
-            pnr_code: string;
-            booked_category_id: string | null;
-            rate_plan_id: string | null;
-            arrival_date: string;
-            departure_date: string;
-            adult_count: number;
-            child_count: number;
-            child_ages_months: number[] | null;
-            agreed_total_try: string;
-            agreed_nightly_breakdown_jsonb: unknown;
-            segment_unit_id: string | null;
-            segment_nightly_rate_try: string | null;
-          }>(
+          const { kdvPct, konaklamaPct } = await resolveStatutoryTaxRatesTx(client, tenantUuid, closedDate, true);
+
+          const staysRes = await client.query<NightAuditStayRow>(
             `SELECT rm.reservation_id::text, rm.pnr_code,
                     COALESCE(seg.category_id, rm.booked_category_id)::text AS booked_category_id,
                     rm.rate_plan_id::text,
                     TO_CHAR(rm.arrival_date, 'YYYY-MM-DD') AS arrival_date,
                     TO_CHAR(rm.departure_date, 'YYYY-MM-DD') AS departure_date,
-                    COALESCE(rm.adult_count, 2)::int AS adult_count,
+                    rm.adult_count::int AS adult_count,
                     COALESCE(rm.child_count, 0)::int AS child_count,
                     rm.child_ages_months,
                     COALESCE(rm.agreed_total_try, 0)::numeric(18,2)::text AS agreed_total_try,
                     rm.agreed_nightly_breakdown_jsonb,
                     seg.unit_id::text AS segment_unit_id,
-                    seg.nightly_rate_try::numeric(18,2)::text AS segment_nightly_rate_try
+                    seg.nightly_rate_try::numeric(18,2)::text AS segment_nightly_rate_try,
+                    UPPER(TRIM(COALESCE(rm.board_basis_code, ''))) AS board_basis_code
                FROM public.reservation_master rm
                LEFT JOIN LATERAL (
                  SELECT s.unit_id, s.category_id, s.nightly_rate_try
@@ -3256,218 +3312,27 @@ export class CoreFolioAndNightAuditRepository {
             [tenantUuid, closedDate, chunkIds],
           );
 
-          let chunkPosted = 0;
-          const chunkUnpriced: { readonly reservationId: string; readonly pnrCode: string }[] = [];
-
-          for (const stay of staysRes.rows) {
-            const resolvedWin = await resolveActiveFolioWindowByRoomOrReservation(client, tenantUuid, {
-              reservationId: stay.reservation_id,
-              departmentCode: 'ROOMS',
-              trxCode: 'ROOM_CHARGE',
-              defaultWindowNumber: 1,
-              allowNoPost: true,
-            });
-            const { folioWindowId, sellerVknId } = resolvedWin;
-            const unitId = stay.segment_unit_id ?? resolvedWin.unitId;
-            const naReferenceNo = `NA:${stay.reservation_id}`;
-
-            const dup = await client.query<{ cnt: number }>(
-              `SELECT COUNT(*)::int AS cnt FROM public.folio_ledger_entry
-                WHERE tenant_id = $1::uuid
-                  AND business_date = $2::date
-                  AND transaction_group = 'RECEIVABLE'
-                  AND TRIM(entry_direction) = 'D'
-                  AND reverses_entry_id IS NULL
-                  AND (
-                    reference_no = $3
-                    OR (reference_no IS NULL AND folio_window_id = $4::uuid AND trx_code = 'ROOM_NIGHT_AUDIT')
-                  )`,
-              [tenantUuid, closedDate, naReferenceNo, folioWindowId],
+          const { postedCount: chunkPosted, unpricedStays: chunkUnpriced } =
+            await postNightAuditStayChargesTx(
+              client,
+              tenantUuid,
+              closedDate,
+              staysRes.rows,
+              { kdvPct, konaklamaPct },
             );
-            if ((dup.rows[0]?.cnt ?? 0) > 0) continue;
 
-            let breakdown: ReturnType<typeof computeGrossInclusiveTaxBreakdown> | null = null;
-
-            const resolveStrictGridTx = async (): Promise<ReturnType<typeof computeGrossInclusiveTaxBreakdown> | null> => {
-              if (!stay.rate_plan_id) return null;
-              const rateRes = await client.query<{
-                single_rate: string | null;
-                double_rate: string | null;
-                extra_adult_rate: string | null;
-              }>(
-                `SELECT single_rate::text, double_rate::text, extra_adult_rate::text
-                   FROM public.rms_daily_rate_restriction_grid
-                  WHERE tenant_id = $1::uuid AND stay_date = $2::date
-                    AND rate_plan_id = $3::uuid
-                    AND ($4::uuid IS NULL OR category_id = $4::uuid)
-                  ORDER BY updated_at DESC LIMIT 1`,
-                [tenantUuid, closedDate, stay.rate_plan_id, stay.booked_category_id],
-              );
-              const gridRow = rateRes.rows[0];
-              if (!gridRow) return null;
-              const adults = Math.max(1, stay.adult_count || 2);
-              const doubleRate = Money.from(gridRow.double_rate ?? '0.00', 'TRY');
-              const singleRate =
-                gridRow.single_rate && Money.from(gridRow.single_rate, 'TRY').toKurus() > 0n
-                  ? Money.from(gridRow.single_rate, 'TRY')
-                  : doubleRate;
-              const extraAdultRate = Money.from(gridRow.extra_adult_rate ?? '0.00', 'TRY');
-              let grossRate = adults === 1 ? singleRate : doubleRate;
-              if (adults > 2 && extraAdultRate.toKurus() > 0n) {
-                grossRate = grossRate.add(Money.from(extraAdultRate.amount.times(adults - 2), 'TRY'));
-              }
-              if (grossRate.toKurus() <= 0n) return null;
-              return computeGrossInclusiveTaxBreakdown(grossRate, kdvPct, konaklamaPct);
-            };
-
-            const isOverstay = closedDate >= stay.departure_date;
-            if (isOverstay) {
-              breakdown = await resolveStrictGridTx();
-              if (!breakdown) {
-                const agreedTotal = Money.from(stay.agreed_total_try ?? '0.00', 'TRY');
-                if (agreedTotal.toKurus() > 0n) {
-                  const totalNights = computeTotalStayNights(stay.arrival_date, stay.departure_date);
-                  const extNightGross = Money.from(agreedTotal.amount.dividedBy(totalNights), 'TRY');
-                  breakdown = computeGrossInclusiveTaxBreakdown(extNightGross, kdvPct, konaklamaPct);
-                }
-              }
-            } else {
-              if (stay.segment_nightly_rate_try !== null) {
-                const segGross = Money.from(stay.segment_nightly_rate_try, 'TRY');
-                if (segGross.toKurus() > 0n) {
-                  breakdown = computeGrossInclusiveTaxBreakdown(segGross, kdvPct, konaklamaPct);
-                }
-              }
-              if (!breakdown) {
-                const nightlyGrossFromJson = extractNightlyBreakdownAmountTry(
-                  stay.agreed_nightly_breakdown_jsonb,
-                  closedDate,
-                );
-                if (nightlyGrossFromJson && nightlyGrossFromJson.toKurus() > 0n) {
-                  breakdown = computeGrossInclusiveTaxBreakdown(nightlyGrossFromJson, kdvPct, konaklamaPct);
-                }
-              }
-              if (!breakdown) {
-                const agreedTotal = Money.from(stay.agreed_total_try ?? '0.00', 'TRY');
-                if (agreedTotal.toKurus() > 0n) {
-                  const totalNights = computeTotalStayNights(stay.arrival_date, stay.departure_date);
-                  const perNightGross = Money.from(agreedTotal.amount.dividedBy(totalNights), 'TRY');
-                  breakdown = computeGrossInclusiveTaxBreakdown(perNightGross, kdvPct, konaklamaPct);
-                }
-              }
-              if (!breakdown) {
-                breakdown = await resolveStrictGridTx();
-              }
-            }
-
-            if (!breakdown) {
-              chunkUnpriced.push({ reservationId: stay.reservation_id, pnrCode: stay.pnr_code });
-              continue;
-            }
-
-            const batchId = crypto.randomUUID();
-            const netStr = breakdown.netMoney.amount.toFixed(2);
-            const kdvStr = breakdown.kdvMoney.amount.toFixed(2);
-            const konakStr = breakdown.konaklamaMoney.amount.toFixed(2);
-            const grossStr = breakdown.grossMoney.amount.toFixed(2);
-            const naDesc = `Night Audit Room Charge (${closedDate})`;
-
-            await client.query(
-              `INSERT INTO public.folio_ledger_entry (
-                 entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
-                 business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
-                 net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
-                 gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-                 amount_net_try, is_revenue, transaction_group, journal_batch_id,
-                 description, reference_no
-               ) VALUES (
-                 $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-                 $6::date, 'D', 'ROOM_NIGHT_AUDIT', 'SCH-01-ROOMS', '120.01.001',
-                 $7, $8, $9, $10, $11,
-                 $12, 'TRY', $12, $12, 0.00,
-                 $7, false, 'RECEIVABLE', $13::uuid,
-                 $14, $15
-               )`,
-              [
-                crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId,
-                closedDate, netStr, kdvPct, kdvStr, konaklamaPct, konakStr,
-                grossStr, batchId, naDesc, naReferenceNo,
-              ],
-            );
-            await client.query(
-              `INSERT INTO public.folio_ledger_entry (
-                 entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
-                 business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
-                 net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
-                 gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-                 amount_net_try, is_revenue, transaction_group, journal_batch_id,
-                 description, reference_no
-               ) VALUES (
-                 $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-                 $6::date, 'C', 'ROOM_NIGHT_AUDIT', 'SCH-01-ROOMS', '600.01.001',
-                 $7, $8, 0.00, $9, 0.00,
-                 $7, 'TRY', $7, 0.00, $7,
-                 $7, true, 'ROOMS', $10::uuid,
-                 $11, $12
-               )`,
-              [
-                crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId,
-                closedDate, netStr, kdvPct, konaklamaPct, batchId, naDesc, naReferenceNo,
-              ],
-            );
-            if (breakdown.kdvMoney.toKurus() > 0n) {
-              await client.query(
-                `INSERT INTO public.folio_ledger_entry (
-                   entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
-                   business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
-                   net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
-                   gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-                   amount_net_try, is_revenue, transaction_group, journal_batch_id,
-                   description, reference_no
-                 ) VALUES (
-                   $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-                   $6::date, 'C', 'ROOM_NIGHT_AUDIT_KDV', 'SCH-TAX-KDV', $7,
-                   0.00, $8, $9, 0.00, 0.00,
-                   $9, 'TRY', $9, 0.00, $9,
-                   0.00, false, 'TAX_LIABILITY', $10::uuid,
-                   $11, $12
-                 )`,
-                [
-                  crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId,
-                  closedDate, kdvGlCode, kdvPct, kdvStr, batchId, naDesc, naReferenceNo,
-                ],
+          if (chunkUnpriced.length > 0) {
+            if (!options?.forceRollover) {
+              throw new Error(
+                `NIGHT_AUDIT_UNPRICED_STAYS (${closedDate}): Missing rate-grid rows for ${chunkUnpriced.map((s) => s.pnrCode).join(', ')}`,
               );
             }
-            if (breakdown.konaklamaMoney.toKurus() > 0n) {
-              await client.query(
-                `INSERT INTO public.folio_ledger_entry (
-                   entry_id, tenant_id, folio_window_id, seller_vkn_id, unit_id,
-                   business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
-                   net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
-                   gross_amount_try, fx_currency_code, fx_amount, debit_amount_try, credit_amount_try,
-                   amount_net_try, is_revenue, transaction_group, journal_batch_id,
-                   description, reference_no
-                 ) VALUES (
-                   $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-                   $6::date, 'C', 'ROOM_NIGHT_AUDIT_KONAK', 'SCH-TAX-KONAK', '360.02.001',
-                   0.00, 0.00, 0.00, $7, $8,
-                   $8, 'TRY', $8, 0.00, $8,
-                   0.00, false, 'TAX_LIABILITY', $9::uuid,
-                   $10, $11
-                 )`,
-                [
-                  crypto.randomUUID(), tenantUuid, folioWindowId, sellerVknId, unitId,
-                  closedDate, konaklamaPct, konakStr, batchId, naDesc, naReferenceNo,
-                ],
+            if (!(options?.overrideReason?.trim())) {
+              throw new NightAuditAuthorizationError(
+                'NIGHT_AUDIT_OVERRIDE_REASON_REQUIRED',
+                `NIGHT_AUDIT_OVERRIDE_REASON_REQUIRED: Skipping unpriced stays (${chunkUnpriced.map((s) => s.pnrCode).join(', ')}) with forceRollover requires a non-empty overrideReason.`,
               );
             }
-            chunkPosted += 1;
-          }
-
-          if (chunkUnpriced.length > 0 && !options?.forceRollover) {
-            throw new Error(
-              `NIGHT_AUDIT_UNPRICED_STAYS (${closedDate}): Missing rate-grid rows for ${chunkUnpriced.map((s) => s.pnrCode).join(', ')}`,
-            );
           }
 
           const cpUpd = await client.query<NightAuditBatchCheckpointRow>(

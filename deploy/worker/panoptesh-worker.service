@@ -1,0 +1,35 @@
+[Unit]
+Description=Panoptesh Dedicated Background Worker (Outbox Dispatch, SLA Escalations, Night Audit & KVKK Sweep)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=panoptesh
+Group=panoptesh
+WorkingDirectory=/opt/panoptesh
+Environment=NODE_ENV=production
+Environment=PANOPTESH_WORKER_HEARTBEAT_PATH=/run/panoptesh-worker/heartbeat
+# Required EnvironmentFile (/etc/panoptesh/worker.env) keys:
+#   DATABASE_URL=postgres://app_user:***@127.0.0.1:5432/panoptesh_prod?sslmode=require
+#   PANOPTES_LOGO_REST_URL=https://logo.internal.example.com
+#   PANOPTESH_LOGO_USERNAME=<logo-api-user>
+#   PANOPTESH_LOGO_PASSWORD=<logo-api-password>
+#   PANOPTESH_CREDENTIAL_ENCRYPTION_KEY=<32-byte-hex-or-base64-key>
+#   PANOPTESH_OUTBOX_POLL_INTERVAL_MS=30000
+EnvironmentFile=/etc/panoptesh/worker.env
+RuntimeDirectory=panoptesh-worker
+RuntimeDirectoryMode=0750
+ExecStart=/usr/bin/node /opt/panoptesh/scripts/run-background-worker.mjs --interval-ms=30000
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=45
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/run/panoptesh-worker
+
+[Install]
+WantedBy=multi-user.target

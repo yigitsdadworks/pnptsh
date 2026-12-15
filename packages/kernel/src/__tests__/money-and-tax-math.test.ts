@@ -234,7 +234,7 @@ describe('@panoptesh/kernel — Money, Decimal/Kuruş Math, Waterfall Allocation
       }),
     ).toThrow(/KDV_RATE_REQUIRED/);
 
-    // 3-date FX split: favorable current year -> 601, prior year -> 646, loss -> 656
+    // 3-date FX split: favorable defaults to Tekdüzen 646.01.001, explicit 601.01.001 override supported, loss -> 656
     const fxGainCurrent = computeThreeDateFxSplit({
       netAmountFx: Money.from('100.00', 'EUR'),
       fxQuoted: '35.00',
@@ -246,7 +246,17 @@ describe('@panoptesh/kernel — Money, Decimal/Kuruş Math, Waterfall Allocation
     expect(fxGainCurrent.accountingKurFarkiGrossTry.format()).toBe('120.00 TRY');
     expect(fxGainCurrent.accountingKurFarkiNetTry.format()).toBe('100.00 TRY');
     expect(fxGainCurrent.accountingKurFarkiKdvTry.format()).toBe('20.00 TRY');
-    expect(fxGainCurrent.logoGlAccountCode).toBe('601');
+    expect(fxGainCurrent.logoGlAccountCode).toBe('646.01.001');
+
+    const fxGainExplicit601 = computeThreeDateFxSplit({
+      netAmountFx: Money.from('100.00', 'EUR'),
+      fxQuoted: '35.00',
+      fxInvoiced: '36.00',
+      fxSettledOrTcmbMark: '37.20',
+      kdvRate: new Decimal('0.20'),
+      gainGlAccountCode: '601.01.001',
+    });
+    expect(fxGainExplicit601.logoGlAccountCode).toBe('601.01.001');
 
     const fxLoss = computeThreeDateFxSplit({
       netAmountFx: Money.from('100.00', 'EUR'),

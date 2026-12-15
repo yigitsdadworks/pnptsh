@@ -31,7 +31,7 @@ const {
   EXPECTED_MIGRATION_STEP,
 } = dbModule;
 
-export const REQUIRED_MIGRATION_STEP = EXPECTED_MIGRATION_STEP ?? 54;
+export const REQUIRED_MIGRATION_STEP = EXPECTED_MIGRATION_STEP ?? 55;
 
 export function buildForwardOnlyMigrationPlan() {
   const migrations = [
@@ -518,6 +518,15 @@ export function buildForwardOnlyMigrationPlan() {
       statements: [
         readFileSync(
           path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/051_wave16_sprint06_hardware_device_registry.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '055_wave17_sprint02_night_audit_idempotency_index_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/052_wave17_sprint02_night_audit_idempotency_index.sql'),
           'utf8',
         ),
       ],

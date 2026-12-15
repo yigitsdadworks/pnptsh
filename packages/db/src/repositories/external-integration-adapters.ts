@@ -19,15 +19,18 @@ import {
 } from '@panoptesh/contracts';
 import {
   buildLogoEAdisyonPayload,
+  buildLogoGiderPusulasiPayload,
   buildLogoSalesInvoicePayload,
   HttpLogoRestApiClient,
   isLogoUncertainTimeoutError,
   normalizePanopteshDocNumber,
+  pushGiderPusulasiVoucher,
   pushGlMahsupVoucher,
   sanitizeLogoAuxilCode,
   type HttpLogoRestApiClientConfig,
   type LogoApiClient,
   type LogoEAdisyonInput,
+  type LogoGiderPusulasiInput,
   type LogoGlTransactionLine,
   type LogoSalesInvoiceInput,
 } from '@panoptesh/connector-logo-rest';
@@ -1505,6 +1508,9 @@ export class ExternalIntegrationHubRepository {
         | { ok: true; invoiceId: string; docNumber: string; input: LogoSalesInvoiceInput }
         | { ok: false; error: string }
         | undefined;
+      readonly giderPusulasiRefundPayableId?: string | undefined;
+      readonly giderPusulasiInvoiceId?: string | undefined;
+      readonly giderPusulasiTsContractId?: string | undefined;
       readonly businessDateToMarkLogoPushed?: string | undefined;
     }
 
@@ -1684,12 +1690,14 @@ export class ExternalIntegrationHubRepository {
         const sysKey = row.target_system.trim().toUpperCase();
         const enriched: Record<string, unknown> = { ...(row.payload_jsonb ?? {}) };
         const rowVknMeta = row.seller_vkn_id ? vknMetaMap.get(row.seller_vkn_id) : undefined;
-        const resolvedLogoCompanyNr = rowVknMeta
-          ? String(rowVknMeta.logo_company_nr).padStart(3, '0')
-          : undefined;
-        const resolvedLogoPeriodNr = rowVknMeta
-          ? String(rowVknMeta.logo_period_nr).padStart(2, '0')
-          : undefined;
+        const resolvedLogoCompanyNr =
+          rowVknMeta && rowVknMeta.logo_company_nr != null && Number(rowVknMeta.logo_company_nr) > 0
+            ? String(rowVknMeta.logo_company_nr).padStart(3, '0')
+            : undefined;
+        const resolvedLogoPeriodNr =
+          rowVknMeta && rowVknMeta.logo_period_nr != null && Number(rowVknMeta.logo_period_nr) > 0
+            ? String(rowVknMeta.logo_period_nr).padStart(2, '0')
+            : undefined;
         if (sysKey.startsWith('LOGO')) {
           if (row.seller_vkn_id && !enriched['sellerVknId']) {
             enriched['sellerVknId'] = row.seller_vkn_id;
@@ -1707,6 +1715,9 @@ export class ExternalIntegrationHubRepository {
           | { ok: true; invoiceId: string; docNumber: string; input: LogoSalesInvoiceInput }
           | { ok: false; error: string }
           | undefined;
+        let giderPusulasiRefundPayableId: string | undefined;
+        let giderPusulasiInvoiceId: string | undefined;
+        let giderPusulasiTsContractId: string | undefined;
         let businessDateToMarkLogoPushed: string | undefined;
 
         if (
@@ -1737,6 +1748,18 @@ export class ExternalIntegrationHubRepository {
           }
         } else if (sysKey === 'LOGO_EADISYON') {
           // Commercial e-Adisyon payload is already stored in payload_jsonb; sent via Logo REST in Phase 2.
+        } else if (sysKey === 'LOGO_GIDER_PUSULASI') {
+          // Wave-17 Sprint 02 (N-P0-2): Dedicated Gider Pusulası pipeline — bypass hotel
+          // folio_ledger_entry GL-line aggregation completely and never mark night_audit_run_log.
+          if (typeof enriched['refundPayableId'] === 'string' && INTEGRATION_UUID_RE.test(enriched['refundPayableId'])) {
+            giderPusulasiRefundPayableId = enriched['refundPayableId'];
+          }
+          if (typeof enriched['invoiceId'] === 'string' && INTEGRATION_UUID_RE.test(enriched['invoiceId'])) {
+            giderPusulasiInvoiceId = enriched['invoiceId'];
+          }
+          if (typeof enriched['tsContractId'] === 'string' && INTEGRATION_UUID_RE.test(enriched['tsContractId'])) {
+            giderPusulasiTsContractId = enriched['tsContractId'];
+          }
         } else if (sysKey.startsWith('LOGO')) {
           const bDate = String(enriched['businessDate'] ?? enriched['businessDateClosed'] ?? '').trim();
           const isHoaVoucher =
@@ -1792,6 +1815,7 @@ export class ExternalIntegrationHubRepository {
                    FROM public.folio_ledger_entry
                    WHERE tenant_id = $1::uuid
                      AND business_date = $2::date
+                     AND trx_code <> 'OPENING_BALANCE_FORWARD'
                      AND ($3::uuid IS NULL OR seller_vkn_id = $3::uuid)
                    GROUP BY 1, 2, 3
                    ORDER BY 1 ASC, 2 ASC`,
@@ -1831,6 +1855,9 @@ export class ExternalIntegrationHubRepository {
           invoiceIdToMarkSent,
           logoSalesInvoiceId,
           logoSalesInvoiceLoad,
+          giderPusulasiRefundPayableId,
+          giderPusulasiInvoiceId,
+          giderPusulasiTsContractId,
           businessDateToMarkLogoPushed,
         });
       }
@@ -1885,6 +1912,7 @@ export class ExternalIntegrationHubRepository {
       readonly retryCount: number;
       readonly providerAckRef: string | null;
       readonly logoLogicalRef?: number | undefined;
+      readonly giderPusulasiNumber?: string | null | undefined;
       readonly errorDetail: string | null;
       readonly payloadText: string | null;
       readonly backoffSeconds: number;
@@ -2018,19 +2046,43 @@ export class ExternalIntegrationHubRepository {
           continue;
         }
 
+        // Wave-17 Sprint 02 (O-P1-2): Strict fail-closed per-VKN firmNr/periodNr from legal_entity_vkn
+        // (zero PANOPTESH_LOGO_FIRM_NR / PANOPTESH_LOGO_PERIOD_NR / credFirmNr cross-VKN fallback).
+        const salesFirmNr = item.logoCompanyNr?.trim() || '';
+        const salesPeriodNr = item.logoPeriodNr?.trim() || '';
+        if (!salesFirmNr) {
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'DEAD_LETTER',
+            transportMode: 'LIVE_HTTP',
+            retryCount: item.retryCount + 1,
+            providerAckRef: null,
+            errorDetail: `LOGO_FIRM_NR_NOT_CONFIGURED: legal_entity_vkn.logo_company_nr is not configured for seller_vkn_id=${item.sellerVknId ?? 'NULL'}.`,
+            payloadText,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+        if (!salesPeriodNr) {
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'DEAD_LETTER',
+            transportMode: 'LIVE_HTTP',
+            retryCount: item.retryCount + 1,
+            providerAckRef: null,
+            errorDetail: `LOGO_PERIOD_NR_NOT_CONFIGURED: legal_entity_vkn.logo_period_nr is not configured for seller_vkn_id=${item.sellerVknId ?? 'NULL'}.`,
+            payloadText,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+
         try {
           if (logoBaseUrl && !options?.logoClientFactory) {
             await assertSafeOutboundHttpUrlWithDnsAsync(logoBaseUrl);
           }
-          const credFirmNr =
-            typeof cred?.metadataJsonb?.['firmNr'] === 'string' &&
-            cred.metadataJsonb['firmNr'].trim().length > 0
-              ? cred.metadataJsonb['firmNr'].trim()
-              : typeof cred?.metadataJsonb?.['firmNr'] === 'number'
-                ? String(cred.metadataJsonb['firmNr'])
-                : undefined;
-          // Wave-17 Sprint 01 (O-P0-2): Strictly bind Logo credentials to their endpoint source.
-          // Env credentials may ONLY be sent to env PANOPTES_LOGO_REST_URL; DB endpoints ONLY use DB credentials.
+          // Wave-17 Sprint 01 (O-P0-2) + Sprint 02 (O-P1-2, N-P1-2): Strictly bind Logo credentials to their
+          // endpoint source, enforce per-VKN firmNr/periodNr, and apply requestTimeoutMs via AbortSignal.timeout.
           const cfg: HttpLogoRestApiClientConfig = {
             baseUrl: logoBaseUrl ?? 'https://logo-injected.invalid',
             username: usingEnvEndpoint
@@ -2040,8 +2092,9 @@ export class ExternalIntegrationHubRepository {
               ? (process.env['PANOPTESH_LOGO_PASSWORD'] ?? '')
               : (cred?.secretPlaintext ?? ''),
             disableEnvCredentialFallback: !usingEnvEndpoint,
-            firmNr: item.logoCompanyNr || process.env['PANOPTESH_LOGO_FIRM_NR']?.trim() || credFirmNr,
-            periodNr: item.logoPeriodNr || process.env['PANOPTESH_LOGO_PERIOD_NR']?.trim() || undefined,
+            firmNr: salesFirmNr,
+            periodNr: salesPeriodNr,
+            timeoutMs: requestTimeoutMs,
             ...(!options?.logoClientFactory
               ? {
                   fetchImpl: (input: string | URL | Request, init?: RequestInit) =>
@@ -2174,17 +2227,41 @@ export class ExternalIntegrationHubRepository {
           continue;
         }
 
+        // Wave-17 Sprint 02 (O-P1-2): Strict fail-closed per-VKN firmNr/periodNr from legal_entity_vkn
+        // (zero PANOPTESH_LOGO_FIRM_NR / PANOPTESH_LOGO_PERIOD_NR / credFirmNr cross-VKN fallback).
+        const eAdisyonFirmNr = item.logoCompanyNr?.trim() || '';
+        const eAdisyonPeriodNr = item.logoPeriodNr?.trim() || '';
+        if (!eAdisyonFirmNr) {
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'DEAD_LETTER',
+            transportMode: 'LIVE_HTTP',
+            retryCount: item.retryCount + 1,
+            providerAckRef: null,
+            errorDetail: `LOGO_FIRM_NR_NOT_CONFIGURED: legal_entity_vkn.logo_company_nr is not configured for seller_vkn_id=${item.sellerVknId ?? 'NULL'}.`,
+            payloadText,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+        if (!eAdisyonPeriodNr) {
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'DEAD_LETTER',
+            transportMode: 'LIVE_HTTP',
+            retryCount: item.retryCount + 1,
+            providerAckRef: null,
+            errorDetail: `LOGO_PERIOD_NR_NOT_CONFIGURED: legal_entity_vkn.logo_period_nr is not configured for seller_vkn_id=${item.sellerVknId ?? 'NULL'}.`,
+            payloadText,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+
         try {
           if (logoBaseUrl && !options?.logoClientFactory) {
             await assertSafeOutboundHttpUrlWithDnsAsync(logoBaseUrl);
           }
-          const credFirmNr =
-            typeof cred?.metadataJsonb?.['firmNr'] === 'string' &&
-            cred.metadataJsonb['firmNr'].trim().length > 0
-              ? cred.metadataJsonb['firmNr'].trim()
-              : typeof cred?.metadataJsonb?.['firmNr'] === 'number'
-                ? String(cred.metadataJsonb['firmNr'])
-                : undefined;
           const cfg: HttpLogoRestApiClientConfig = {
             baseUrl: logoBaseUrl ?? 'https://logo-injected.invalid',
             username: usingEnvEndpoint
@@ -2194,8 +2271,9 @@ export class ExternalIntegrationHubRepository {
               ? (process.env['PANOPTESH_LOGO_PASSWORD'] ?? '')
               : (cred?.secretPlaintext ?? ''),
             disableEnvCredentialFallback: !usingEnvEndpoint,
-            firmNr: item.logoCompanyNr || process.env['PANOPTESH_LOGO_FIRM_NR']?.trim() || credFirmNr,
-            periodNr: item.logoPeriodNr || process.env['PANOPTESH_LOGO_PERIOD_NR']?.trim() || undefined,
+            firmNr: eAdisyonFirmNr,
+            periodNr: eAdisyonPeriodNr,
+            timeoutMs: requestTimeoutMs,
             ...(!options?.logoClientFactory
               ? {
                   fetchImpl: (input: string | URL | Request, init?: RequestInit) =>
@@ -2255,6 +2333,235 @@ export class ExternalIntegrationHubRepository {
             payloadText,
             backoffSeconds: Math.min(3600, 30 * Math.pow(2, nextRetryCount)),
           });
+        }
+        continue;
+      }
+
+      // Wave-17 Sprint 02 (N-P0-2, O-P1-2, N-P1-2): Dedicated OAuth2 LOGO_GIDER_PUSULASI pipeline
+      // Dispatches to Logo REST /api/v1/purchaseInvoices (TYPE: 4) with strict per-VKN firmNr/periodNr,
+      // DOC_TRACK_NR query-before-post, AbortSignal.timeout(requestTimeoutMs), and UNCERTAIN_DELIVERY on timeout.
+      if (sysKey === 'LOGO_GIDER_PUSULASI') {
+        const rawPayload = item.enrichedPayload;
+        const rawDocTrack =
+          (typeof rawPayload['DOC_TRACK_NR'] === 'string' && rawPayload['DOC_TRACK_NR'].trim()) ||
+          (typeof rawPayload['docTrackNr'] === 'string' && rawPayload['docTrackNr'].trim()) ||
+          `GPTRK-${crypto.createHash('sha256').update(item.idempotencyKey).digest('hex').slice(0, 20).toUpperCase()}`;
+        const rawBusinessDate = String(
+          rawPayload['businessDate'] ??
+            rawPayload['issueDateIso'] ??
+            new Date().toISOString().slice(0, 10),
+        ).slice(0, 10);
+        const rawDocType = String(
+          rawPayload['documentType'] ?? rawPayload['eventType'] ?? 'GIDER_PUSULASI',
+        );
+        const grossAmountTry =
+          rawPayload['grossRefundBaseTry'] ??
+          rawPayload['grossRentalShareTry'] ??
+          rawPayload['grossAmountTry'] ??
+          rawPayload['netRefundPayableTry'] ??
+          rawPayload['netAfterTaxTry'];
+        const withholdingTaxTry =
+          rawPayload['withholdingTaxTry'] ??
+          rawPayload['stopajWithholding20PctTry'] ??
+          '0.00';
+        const netPayableTry =
+          rawPayload['netRefundPayableTry'] ??
+          rawPayload['netAfterTaxTry'] ??
+          rawPayload['netPayableTry'] ??
+          grossAmountTry;
+
+        const gpInput: LogoGiderPusulasiInput = {
+          docTrackNr: rawDocTrack,
+          businessDate: rawBusinessDate,
+          documentType: rawDocType,
+          ...(typeof rawPayload['statutoryBasis'] === 'string'
+            ? { statutoryBasis: rawPayload['statutoryBasis'] }
+            : {}),
+          ...(typeof rawPayload['muhtasarCode'] === 'string'
+            ? { muhtasarCode: rawPayload['muhtasarCode'] }
+            : {}),
+          ...(typeof rawPayload['contractNo'] === 'string' || typeof rawPayload['contractNumber'] === 'string'
+            ? { contractNumber: String(rawPayload['contractNo'] ?? rawPayload['contractNumber']) }
+            : {}),
+          ...(typeof rawPayload['recipientArpCode'] === 'string'
+            ? { recipientArpCode: rawPayload['recipientArpCode'] }
+            : {}),
+          ...(typeof rawPayload['recipientTitle'] === 'string'
+            ? { recipientTitle: rawPayload['recipientTitle'] }
+            : {}),
+          ...(typeof rawPayload['recipientTaxOrTckn'] === 'string'
+            ? { recipientTaxOrTckn: rawPayload['recipientTaxOrTckn'] }
+            : {}),
+          grossAmountTry: grossAmountTry as string | number,
+          withholdingTaxTry: withholdingTaxTry as string | number,
+          netPayableTry: netPayableTry as string | number,
+          ...(typeof rawPayload['description'] === 'string'
+            ? { description: rawPayload['description'] }
+            : {}),
+        };
+
+        let builtPayload: Record<string, unknown>;
+        try {
+          builtPayload = buildLogoGiderPusulasiPayload(gpInput);
+        } catch (buildErr) {
+          const errMsg = buildErr instanceof Error ? buildErr.message : String(buildErr);
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'DEAD_LETTER',
+            transportMode: 'PENDING_EXTERNAL_TRANSPORT',
+            retryCount: item.retryCount + 1,
+            providerAckRef: null,
+            errorDetail: errMsg.slice(0, 1000),
+            payloadText: null,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+        const payloadText = JSON.stringify(builtPayload);
+
+        const envLogoBaseUrl = envEndpointForTarget('LOGO_GIDER_PUSULASI');
+        const dbLogoBaseUrl = cred?.endpointUrl || null;
+        const usingEnvEndpoint = Boolean(envLogoBaseUrl);
+        const logoBaseUrl = envLogoBaseUrl || dbLogoBaseUrl || null;
+        if (!logoBaseUrl && !options?.logoClientFactory) {
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'PENDING_TRANSPORT',
+            transportMode: 'PENDING_EXTERNAL_TRANSPORT',
+            retryCount: item.retryCount,
+            providerAckRef: null,
+            errorDetail: 'No live PANOPTES_LOGO_REST_URL configured for LOGO_GIDER_PUSULASI; payload staged.',
+            payloadText,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+
+        const gpFirmNr = item.logoCompanyNr?.trim() || '';
+        const gpPeriodNr = item.logoPeriodNr?.trim() || '';
+        if (!gpFirmNr) {
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'DEAD_LETTER',
+            transportMode: 'LIVE_HTTP',
+            retryCount: item.retryCount + 1,
+            providerAckRef: null,
+            errorDetail: `LOGO_FIRM_NR_NOT_CONFIGURED: legal_entity_vkn.logo_company_nr is not configured for seller_vkn_id=${item.sellerVknId ?? 'NULL'}.`,
+            payloadText,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+        if (!gpPeriodNr) {
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'DEAD_LETTER',
+            transportMode: 'LIVE_HTTP',
+            retryCount: item.retryCount + 1,
+            providerAckRef: null,
+            errorDetail: `LOGO_PERIOD_NR_NOT_CONFIGURED: legal_entity_vkn.logo_period_nr is not configured for seller_vkn_id=${item.sellerVknId ?? 'NULL'}.`,
+            payloadText,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+
+        try {
+          if (logoBaseUrl && !options?.logoClientFactory) {
+            await assertSafeOutboundHttpUrlWithDnsAsync(logoBaseUrl);
+          }
+          const cfg: HttpLogoRestApiClientConfig = {
+            baseUrl: logoBaseUrl ?? 'https://logo-injected.invalid',
+            username: usingEnvEndpoint
+              ? (process.env['PANOPTESH_LOGO_USERNAME'] ?? '')
+              : (cred?.accountOrMerchantId ?? ''),
+            password: usingEnvEndpoint
+              ? (process.env['PANOPTESH_LOGO_PASSWORD'] ?? '')
+              : (cred?.secretPlaintext ?? ''),
+            disableEnvCredentialFallback: !usingEnvEndpoint,
+            firmNr: gpFirmNr,
+            periodNr: gpPeriodNr,
+            timeoutMs: requestTimeoutMs,
+            ...(!options?.logoClientFactory
+              ? {
+                  fetchImpl: (input: string | URL | Request, init?: RequestInit) =>
+                    safePinnedOutboundFetchAsync(String(input), init),
+                }
+              : {}),
+          };
+          const logoClient = options?.logoClientFactory
+            ? options.logoClientFactory(cfg)
+            : new HttpLogoRestApiClient(cfg);
+
+          const gpResult = await pushGiderPusulasiVoucher(gpInput, logoClient);
+          if (gpResult.status === 'ACK_CREATED' || gpResult.status === 'ACK_LOGICALREF_LINKED') {
+            phase2Outcomes.push({
+              item,
+              deliveryStatus: 'ACK_CONFIRMED',
+              transportMode: 'LIVE_HTTP',
+              retryCount: item.retryCount,
+              providerAckRef: String(gpResult.logicalRef ?? gpResult.docTrackNr),
+              logoLogicalRef: gpResult.logicalRef,
+              giderPusulasiNumber: gpResult.giderPusulasiNumber ?? null,
+              errorDetail: null,
+              payloadText,
+              backoffSeconds: 0,
+            });
+          } else if (gpResult.status === 'FAILED_TIMEOUT_504') {
+            phase2Outcomes.push({
+              item,
+              deliveryStatus: 'UNCERTAIN_DELIVERY',
+              transportMode: 'LIVE_HTTP',
+              retryCount: item.retryCount + 1,
+              providerAckRef: null,
+              errorDetail: gpResult.message.slice(0, 1000),
+              payloadText,
+              backoffSeconds: Math.min(3600, 30 * Math.pow(2, item.retryCount + 1)),
+            });
+          } else {
+            const nextRetryCount = item.retryCount + 1;
+            const isDeadLetter = nextRetryCount >= item.maxRetries;
+            phase2Outcomes.push({
+              item,
+              deliveryStatus: isDeadLetter ? 'DEAD_LETTER' : 'FAILED_RETRY',
+              transportMode: 'LIVE_HTTP',
+              retryCount: nextRetryCount,
+              providerAckRef: null,
+              errorDetail: gpResult.message.slice(0, 1000),
+              payloadText,
+              backoffSeconds: Math.min(3600, 30 * Math.pow(2, nextRetryCount)),
+            });
+          }
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          const nextRetryCount = item.retryCount + 1;
+          if (isLogoUncertainTimeoutError(err)) {
+            phase2Outcomes.push({
+              item,
+              deliveryStatus: 'UNCERTAIN_DELIVERY',
+              transportMode: 'LIVE_HTTP',
+              retryCount: nextRetryCount,
+              providerAckRef: null,
+              errorDetail: `LOGO_GIDER_PUSULASI_TIMEOUT: ${errMsg}`.slice(0, 1000),
+              payloadText,
+              backoffSeconds: Math.min(3600, 30 * Math.pow(2, nextRetryCount)),
+            });
+          } else {
+            const nonRetryable =
+              errMsg.startsWith('LOGO_FIRM_NR_NOT_CONFIGURED') ||
+              errMsg.startsWith('LOGO_PERIOD_NR_NOT_CONFIGURED');
+            const isDeadLetter = nonRetryable || nextRetryCount >= item.maxRetries;
+            phase2Outcomes.push({
+              item,
+              deliveryStatus: isDeadLetter ? 'DEAD_LETTER' : 'FAILED_RETRY',
+              transportMode: 'LIVE_HTTP',
+              retryCount: nextRetryCount,
+              providerAckRef: null,
+              errorDetail: errMsg.slice(0, 1000),
+              payloadText,
+              backoffSeconds: Math.min(3600, 30 * Math.pow(2, nextRetryCount)),
+            });
+          }
         }
         continue;
       }
@@ -2448,6 +2755,7 @@ export class ExternalIntegrationHubRepository {
             disableEnvCredentialFallback: !usingEnvEndpoint,
             firmNr,
             periodNr,
+            timeoutMs: requestTimeoutMs,
             ...(!options?.logoClientFactory
               ? {
                   fetchImpl: (input: string | URL | Request, init?: RequestInit) =>
@@ -2797,6 +3105,53 @@ export class ExternalIntegrationHubRepository {
                  WHERE tenant_id = $1::uuid AND invoice_id = $2::uuid`,
                 [tenantUuid, out.item.logoSalesInvoiceId, out.logoLogicalRef],
               );
+            } else if (outTarget === 'LOGO_GIDER_PUSULASI') {
+              // Wave-17 Sprint 02 (N-P0-2): Write back Logo's issued logicalRef and gider_pusulasi_number
+              // to public.ts_refund_payable and/or public.e_document_invoice.
+              const issuedGpNum = out.giderPusulasiNumber?.trim() || null;
+              if (out.item.giderPusulasiRefundPayableId) {
+                await client.query(
+                  `UPDATE public.ts_refund_payable
+                   SET logo_logical_ref = COALESCE($3::int, logo_logical_ref),
+                       gider_pusulasi_number = COALESCE($4::text, gider_pusulasi_number)
+                   WHERE tenant_id = $1::uuid AND refund_payable_id = $2::uuid`,
+                  [
+                    tenantUuid,
+                    out.item.giderPusulasiRefundPayableId,
+                    out.logoLogicalRef ?? null,
+                    issuedGpNum,
+                  ],
+                );
+              } else if (out.item.giderPusulasiTsContractId && !out.item.giderPusulasiInvoiceId) {
+                await client.query(
+                  `UPDATE public.ts_refund_payable
+                   SET logo_logical_ref = COALESCE($3::int, logo_logical_ref),
+                       gider_pusulasi_number = COALESCE($4::text, gider_pusulasi_number)
+                   WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid`,
+                  [
+                    tenantUuid,
+                    out.item.giderPusulasiTsContractId,
+                    out.logoLogicalRef ?? null,
+                    issuedGpNum,
+                  ],
+                );
+              }
+              if (out.item.giderPusulasiInvoiceId) {
+                await client.query(
+                  `UPDATE public.e_document_invoice
+                   SET logo_sync_status = 'SENT_TO_LOGO',
+                       logo_logical_ref = COALESCE($3::int, logo_logical_ref),
+                       gib_invoice_number = COALESCE($4::text, gib_invoice_number),
+                       logo_status_updated_at = NOW()
+                   WHERE tenant_id = $1::uuid AND invoice_id = $2::uuid`,
+                  [
+                    tenantUuid,
+                    out.item.giderPusulasiInvoiceId,
+                    out.logoLogicalRef ?? null,
+                    issuedGpNum,
+                  ],
+                );
+              }
             } else if (out.item.invoiceIdToMarkSent && outTarget !== 'LOGO_SALES_INVOICE') {
               await client.query(
                 `UPDATE public.e_document_invoice

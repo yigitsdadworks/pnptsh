@@ -460,6 +460,12 @@ export interface ThreeDateFxSplitInput {
   fxSettledOrTcmbMark: Decimal | number | string; // FX rate at settlement / TCMB daily mark
   kdvRate?: Decimal | number; // e.g. 0.20 or 0.10 for KDVK Art. 24/c internal extraction
   isPriorYearSettlement?: boolean; // Settlement falls into prior fiscal year
+  /**
+   * Optional accountant-configured Logo GL account code for favorable kur farkı gains.
+   * Defaults to Turkish Tekdüzen standard `'646.01.001'` (Kambiyo Karları);
+   * pass `'601.01.001'` explicitly if the accountant books current-year export FX gains under 601.
+   */
+  gainGlAccountCode?: string;
 }
 
 /**
@@ -472,7 +478,7 @@ export interface ThreeDateFxSplitResult {
   accountingKurFarkiGrossTry: Money; // R_net,FX * (FX_settled - FX_invoiced)
   accountingKurFarkiKdvTry: Money; // Extracted KDV per KDVK Art. 24/c
   accountingKurFarkiNetTry: Money; // Gross - KDV
-  logoGlAccountCode: '601' | '646' | '656'; // Logo GL account routing
+  logoGlAccountCode: string; // Logo GL account routing (default gain: '646.01.001', loss: '656')
   logoGlAccountDescription: string;
 }
 
@@ -508,10 +514,13 @@ export function computeThreeDateFxSplit(input: ThreeDateFxSplitInput): ThreeDate
   const deltaGross = netFx.times(fxSettled.minus(fxInvoiced));
   const accountingKurFarkiGrossTry = Money.from(deltaGross, 'TRY');
 
+  const defaultGainGl = '646.01.001';
+  const configuredGainGl = input.gainGlAccountCode?.trim() || defaultGainGl;
+
   let accountingKurFarkiKdvTry = Money.zero('TRY');
   let accountingKurFarkiNetTry = accountingKurFarkiGrossTry;
-  let logoGlAccountCode: '601' | '646' | '656' = '601';
-  let logoGlAccountDescription = 'Yurtdışı Satışlar / Kur Farkı Gelirleri';
+  let logoGlAccountCode: string = configuredGainGl;
+  let logoGlAccountDescription = 'Kambiyo Karları (Tekdüzen 646)';
 
   if (accountingKurFarkiGrossTry.isPositive()) {
     // Favorable FX Difference (Gain)
@@ -528,11 +537,14 @@ export function computeThreeDateFxSplit(input: ThreeDateFxSplitInput): ThreeDate
     }
 
     if (input.isPriorYearSettlement) {
-      logoGlAccountCode = '646';
+      logoGlAccountCode = input.gainGlAccountCode?.trim() || defaultGainGl;
       logoGlAccountDescription = 'Kambiyo Karları (Önceki Yıl / Dönem Sonu Değerleme)';
     } else {
-      logoGlAccountCode = '601';
-      logoGlAccountDescription = 'Yurtdışı Satışlar / Kur Farkı Gelirleri (Cari Yıl)';
+      logoGlAccountCode = configuredGainGl;
+      logoGlAccountDescription =
+        configuredGainGl.startsWith('601')
+          ? 'Yurtdışı Satışlar / Kur Farkı Gelirleri (Cari Yıl)'
+          : 'Kambiyo Karları (Tekdüzen 646)';
     }
   } else if (accountingKurFarkiGrossTry.isNegative()) {
     // Unfavorable FX Difference (Loss)
@@ -543,7 +555,7 @@ export function computeThreeDateFxSplit(input: ThreeDateFxSplitInput): ThreeDate
     accountingKurFarkiNetTry = accountingKurFarkiGrossTry;
   } else {
     // Exact 0.00 difference
-    logoGlAccountCode = '601';
+    logoGlAccountCode = configuredGainGl;
     logoGlAccountDescription = 'Kur Farkı Bulunmamaktadır (0.00)';
     accountingKurFarkiKdvTry = Money.zero('TRY');
     accountingKurFarkiNetTry = Money.zero('TRY');
@@ -570,8 +582,15 @@ export interface GrossInclusiveTaxBreakdown {
 
 /**
  * Reverse-splits a gross tax-inclusive amount into Net Matrah, Law 7194 Konaklama Vergisi
- * (strictly non-compounding on Net Matrah), and KDV with exact zero-residual kuruş reconciliation:
- * `netMoney + konaklamaMoney + kdvMoney === grossMoney`.
+ * (strictly non-compounding on Net Matrah), and KDV with exact zero-residual kuruş reconciliation.
+ *
+ * **Decision D1 Kuruş Residual Policy (O-P2-5)**:
+ * 1. `netMoney` is rounded to 2 decimal places (`ROUND_HALF_EVEN`) from `gross * 100 / (100 + kdvPct + konaklamaPct)`.
+ * 2. `konaklamaMoney` is rounded to 2 decimal places (`ROUND_HALF_EVEN`) from `netMoney * konaklamaPct / 100`
+ *    (strictly non-compounding per Law 7194; never applied on top of KDV).
+ * 3. `kdvMoney` is computed as the exact residual `grossMoney - netMoney - konaklamaMoney` so that
+ *    any ±0.01 TRY kuruş rounding residual is deterministically absorbed into KDV, guaranteeing the
+ *    double-entry invariant `netMoney + konaklamaMoney + kdvMoney === grossMoney` across all kuruş values.
  */
 export function computeGrossInclusiveTaxBreakdown(
   grossMoney: Money,

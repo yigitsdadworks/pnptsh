@@ -148,7 +148,7 @@ export interface StatefulCityLedgerInvoice {
   invoicedNetTryString: string;
   commercialFxDriftNetTryString: string;
   accountingKurFarkiNetTryString: string;
-  logoGlAccountCode: '601' | '646' | '656';
+  logoGlAccountCode: string;
 }
 
 export interface StatefulRateGridCell {

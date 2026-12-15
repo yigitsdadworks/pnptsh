@@ -17590,15 +17590,26 @@ export function createPanopteshPortalServer(
               parsedWinNum !== undefined && Number.isInteger(parsedWinNum) && parsedWinNum >= 1 && parsedWinNum <= 8
                 ? parsedWinNum
                 : undefined;
+            // Wave-17 Sprint 02 (O-P1-1): Never infer Konaklama Vergisi via a trxCode substring regex
+            // (which falsely taxes ROOM_SERVICE, ROOM_DAMAGE, etc.). Leave `applyAccommodationTax` undefined
+            // so `resolveRevenueGlAccountTx` decides authoritatively, unless a privileged finance/admin actor
+            // supplies an explicit boolean override.
+            const actorRoleUpper = String(proxyCtx.reqActor.role ?? '').trim().toUpperCase();
+            const isPrivilegedKvOverrideActor =
+              actorRoleUpper === 'SUPER_ADMIN' ||
+              actorRoleUpper === 'HOTEL_GM' ||
+              actorRoleUpper === 'FINANCE_CONTROLLER' ||
+              actorRoleUpper === 'SYSTEM_ADMIN';
+            const explicitKvOverride =
+              isPrivilegedKvOverrideActor && body['applyAccommodationTax'] !== undefined && body['applyAccommodationTax'] !== null
+                ? body['applyAccommodationTax'] === true || body['applyAccommodationTax'] === 'true'
+                : undefined;
             const entry = await folioRepo.postFolioCharge(tenantId, {
               reservationId: resolvedResId,
               ...(explicitWindowNumber !== undefined ? { windowNumber: explicitWindowNumber } : {}),
               trxCode,
               grossAmountTry: Number(body['grossAmountTry'] ?? body['amountTry'] ?? 0),
-              applyAccommodationTax:
-                body['applyAccommodationTax'] === true ||
-                body['applyAccommodationTax'] === 'true' ||
-                /ROOM|ACCOM/i.test(trxCode),
+              ...(explicitKvOverride !== undefined ? { applyAccommodationTax: explicitKvOverride } : {}),
               description: body['description'] ? String(body['description']) : null,
               referenceNo: body['referenceNo'] ? String(body['referenceNo']) : null,
             });

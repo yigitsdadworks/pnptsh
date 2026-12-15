@@ -18,6 +18,7 @@
  *   DATABASE_URL="postgres://..." node scripts/run-background-worker.mjs --once --run-night-audit --tenant-id=<uuid>
  */
 
+import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 let dbModule;
@@ -362,6 +363,17 @@ export async function startBackgroundWorkerLoop(options = {}) {
     void stop().then(() => process.exit(0));
   });
 
+  const heartbeatPath =
+    options.heartbeatPath ?? process.env['PANOPTESH_WORKER_HEARTBEAT_PATH'] ?? '/tmp/panoptesh-worker.heartbeat';
+  const writeHeartbeat = () => {
+    if (!heartbeatPath) return;
+    try {
+      writeFileSync(heartbeatPath, `${new Date().toISOString()}\n`, 'utf8');
+    } catch {
+      // Non-fatal if filesystem is read-only without a writable heartbeat mount
+    }
+  };
+
   const runTick = async () => {
     if (stopped) return;
     try {
@@ -369,6 +381,7 @@ export async function startBackgroundWorkerLoop(options = {}) {
         ...options,
         driver,
       });
+      writeHeartbeat();
       console.log(
         `[background-worker] tenants=${summary.tenantsProcessed} outboxProcessed=${summary.outbox.processed} ` +
           `outboxAck=${summary.outbox.ackConfirmed} slaEscalated=${summary.sla.escalatedCount} durationMs=${summary.durationMs}`,
