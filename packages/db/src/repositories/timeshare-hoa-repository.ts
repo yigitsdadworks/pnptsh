@@ -649,8 +649,11 @@ export class TimeshareHoaRepository {
         cooling_off_ends_at: string | null;
       }>(
         `SELECT ts_contract_id::text, buyer_profile_id::text, contract_no,
-                (cooling_off_ends_at > NOW()) AS within_cooling_off,
-                cooling_off_ends_at::text
+                (
+                  public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) IS NULL
+                  OR public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) > NOW()
+                ) AS within_cooling_off,
+                public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at)::text AS cooling_off_ends_at
            FROM public.timeshare_deed_contract
           WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
           FOR UPDATE`,
@@ -1045,8 +1048,11 @@ export class TimeshareHoaRepository {
                 annual_period_no::int,
                 period_nights::int,
                 contract_status,
-                cooling_off_ends_at::text,
-                (cooling_off_ends_at IS NULL OR cooling_off_ends_at > NOW()) AS within_cooling_off
+                public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at)::text AS cooling_off_ends_at,
+                (
+                  public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) IS NULL
+                  OR public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) > NOW()
+                ) AS within_cooling_off
            FROM public.timeshare_deed_contract
           WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
           FOR UPDATE`,
@@ -1150,14 +1156,14 @@ export class TimeshareHoaRepository {
         elected_at: string;
       }>(
         `INSERT INTO public.ts_annual_usage_election (
-           tenant_id, ts_contract_id, usage_year, election_path,
+           tenant_id, ts_contract_id, usage_year, election_path, election_type,
            linked_reservation_id, authorized_guest_name, authorized_guest_tckn,
-           tri_party_mahsup_signed, annual_period_no, rci_spacebank_ref,
+           tri_party_mahsup_signed, annual_period_no, rci_spacebank_ref, rci_deposit_ref,
            rci_trading_power_points, election_status
          ) VALUES (
-           $1::uuid, $2::uuid, $3, $4,
+           $1::uuid, $2::uuid, $3, $4::varchar, $4::varchar,
            $5::uuid, $6, $7,
-           $8, $9, $10,
+           $8, $9, $10::varchar, $10::text,
            $11, 'LOCKED'
          ) RETURNING election_id::text, elected_at::text`,
         [
@@ -1175,14 +1181,9 @@ export class TimeshareHoaRepository {
         ],
       );
 
-      if (input.electionPath === 'DEPOSITED_RCI') {
-        await client.query(
-          `UPDATE public.timeshare_deed_contract
-              SET contract_status = 'DEPOSITED_RCI'
-            WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid`,
-          [tenantId, input.tsContractId],
-        );
-      }
+      // O-P1-7: RCI deposits are recorded strictly as annual usage elections in
+      // public.ts_annual_usage_election (DEPOSITED_RCI) and NEVER overwrite
+      // timeshare_deed_contract.contract_status.
 
       return {
         electionId: insRes.rows[0]!.election_id,
@@ -1232,8 +1233,11 @@ export class TimeshareHoaRepository {
                 buyer_profile_id::text,
                 seller_vkn_id::text,
                 contract_status,
-                cooling_off_ends_at::text,
-                (cooling_off_ends_at IS NULL OR cooling_off_ends_at > NOW()) AS within_cooling_off
+                public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at)::text AS cooling_off_ends_at,
+                (
+                  public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) IS NULL
+                  OR public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) > NOW()
+                ) AS within_cooling_off
            FROM public.timeshare_deed_contract
           WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
           FOR UPDATE`,
@@ -1925,30 +1929,20 @@ export class TimeshareHoaRepository {
               buyer_profile_id::text,
               total_contract_price::text,
               TO_CHAR(signed_at AT TIME ZONE 'Europe/Istanbul', 'YYYY-MM-DD') AS signed_at,
-              CASE
-                WHEN cooling_off_ends_at IS NULL THEN NULL
-                WHEN withdrawal_form_delivered_at IS NULL THEN
-                  TO_CHAR(GREATEST(cooling_off_ends_at, signed_at + INTERVAL '1 year' + INTERVAL '14 days') AT TIME ZONE 'Europe/Istanbul', 'YYYY-MM-DD')
-                ELSE
-                  TO_CHAR(cooling_off_ends_at AT TIME ZONE 'Europe/Istanbul', 'YYYY-MM-DD')
-              END AS cooling_off_ends_at,
+              TO_CHAR(
+                public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) AT TIME ZONE 'Europe/Istanbul',
+                'YYYY-MM-DD'
+              ) AS cooling_off_ends_at,
               TO_CHAR(NOW() AT TIME ZONE 'Europe/Istanbul', 'YYYY-MM-DD') AS server_notice_date,
               TO_CHAR((NOW() + INTERVAL '14 days') AT TIME ZONE 'Europe/Istanbul', 'YYYY-MM-DD') AS statutory_refund_deadline_date,
               NOW()::text AS server_now_iso,
               GREATEST(0, ((NOW() AT TIME ZONE 'Europe/Istanbul')::date - (signed_at AT TIME ZONE 'Europe/Istanbul')::date))::text AS days_since_signing,
               (
-                cooling_off_ends_at IS NULL
+                public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) IS NULL
                 OR NOW() <= (
                   (
                     (
-                      (
-                        CASE
-                          WHEN withdrawal_form_delivered_at IS NULL THEN
-                            GREATEST(cooling_off_ends_at, signed_at + INTERVAL '1 year' + INTERVAL '14 days')
-                          ELSE
-                            cooling_off_ends_at
-                        END
-                      ) AT TIME ZONE 'Europe/Istanbul'
+                      public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) AT TIME ZONE 'Europe/Istanbul'
                     )::date + INTERVAL '1 day'
                   ) - INTERVAL '1 millisecond'
                 ) AT TIME ZONE 'Europe/Istanbul'
@@ -1991,18 +1985,11 @@ export class TimeshareHoaRepository {
         `SELECT ($1::timestamptz >= signed_at AND $1::timestamptz <= NOW()) AS valid_range,
                 GREATEST(0, (($1::timestamptz AT TIME ZONE 'Europe/Istanbul')::date - (signed_at AT TIME ZONE 'Europe/Istanbul')::date))::text AS dispatch_days_since_signing,
                 (
-                  cooling_off_ends_at IS NULL
+                  public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) IS NULL
                   OR $1::timestamptz <= (
                     (
                       (
-                        (
-                          CASE
-                            WHEN withdrawal_form_delivered_at IS NULL THEN
-                              GREATEST(cooling_off_ends_at, signed_at + INTERVAL '1 year' + INTERVAL '14 days')
-                            ELSE
-                              cooling_off_ends_at
-                          END
-                        ) AT TIME ZONE 'Europe/Istanbul'
+                        public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) AT TIME ZONE 'Europe/Istanbul'
                       )::date + INTERVAL '1 day'
                     ) - INTERVAL '1 millisecond'
                   ) AT TIME ZONE 'Europe/Istanbul'
@@ -4318,6 +4305,749 @@ export class TimeshareHoaRepository {
       };
     });
   }
+
+  // ===========================================================================
+  // 15. Wave-18 Sprint 03 (O-P0-2): Canonical Devremülk Origination,
+  //     Withdrawal-Form Delivery & Post-Cooling-Off Senet Schedule
+  // ===========================================================================
+  public async originateTimeshareContractAndSenets(
+    tenantId: string,
+    input: OriginateTimeshareContractInput,
+  ): Promise<OriginateTimeshareContractResult> {
+    return this.driver.withTenantTransaction(tenantId, async (client) =>
+      originateTimeshareContractAndSenetsTx(client, tenantId, input),
+    );
+  }
+
+  public async recordWithdrawalFormDelivery(
+    tenantId: string,
+    input: RecordWithdrawalFormDeliveryInput,
+  ): Promise<RecordWithdrawalFormDeliveryResult> {
+    return this.driver.withTenantTransaction(tenantId, async (client) =>
+      recordWithdrawalFormDeliveryTx(client, tenantId, input),
+    );
+  }
+
+  public async issuePromissorySenetSchedule(
+    tenantId: string,
+    input: IssuePromissorySenetScheduleInput,
+  ): Promise<IssuePromissorySenetScheduleResult> {
+    return this.driver.withTenantTransaction(tenantId, async (client) =>
+      issuePromissorySenetScheduleTx(client, tenantId, input),
+    );
+  }
+}
+
+const TIMESHARE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type TimeshareLegalRegimeCode =
+  | 'KMK_634_DEED_MIN_15D'
+  | 'DEVREMULK_DEEDED_KMK'
+  | 'TAPULU_634_KMK'
+  | 'TKHK_6502_RIGHT_TO_USE'
+  | 'DEVRE_TATIL_CONTRACTUAL_TKHK'
+  | 'DEVRETATIL_TKHK_50';
+
+export interface OriginateTimeshareContractInput {
+  readonly contractNo: string;
+  readonly buyerProfileId: string;
+  readonly unitId: string;
+  readonly sellerVknId: string;
+  readonly annualPeriodNo: number;
+  readonly periodNights: number;
+  readonly agreedPriceTry: Money | string;
+  readonly signedAtIso: string;
+  readonly legalRegime?: TimeshareLegalRegimeCode | undefined;
+  readonly tapuUnitShareNum?: number | undefined;
+  readonly tapuUnitShareDen?: number | undefined;
+  readonly withdrawalFormDeliveredAtIso?: string | null | undefined;
+  readonly preContractInfoDeliveredAtIso?: string | null | undefined;
+  readonly withdrawalFormDeliveryRef?: string | null | undefined;
+  readonly handwrittenAckVerified?: boolean | undefined;
+  readonly makerUserId: string;
+  readonly checkerUserId: string;
+}
+
+export interface OriginateTimeshareContractResult {
+  readonly tsContractId: string;
+  readonly contractNo: string;
+  readonly buyerProfileId: string;
+  readonly unitId: string;
+  readonly sellerVknId: string;
+  readonly annualPeriodNo: number;
+  readonly periodNights: number;
+  readonly agreedPriceTry: string;
+  readonly signedAt: string;
+  readonly coolingOffEndsAt: string;
+  readonly effectiveCoolingOffEndsAt: string;
+  readonly withdrawalFormDeliveredAt: string | null;
+  readonly preContractInfoDeliveredAt: string | null;
+  readonly contractStatus: 'COOLING_OFF_14D';
+  readonly makerUserId: string;
+  readonly checkerUserId: string;
+  readonly auditEventUuid: string;
+}
+
+export interface RecordWithdrawalFormDeliveryInput {
+  readonly tsContractId: string;
+  readonly withdrawalFormDeliveredAtIso: string;
+  readonly preContractInfoDeliveredAtIso?: string | null | undefined;
+  readonly deliveryEvidenceRef: string;
+  readonly actorUserId?: string | null | undefined;
+}
+
+export interface RecordWithdrawalFormDeliveryResult {
+  readonly tsContractId: string;
+  readonly contractNo: string;
+  readonly signedAt: string;
+  readonly withdrawalFormDeliveredAt: string;
+  readonly preContractInfoDeliveredAt: string | null;
+  readonly deliveryEvidenceRef: string;
+  readonly previousCoolingOffEndsAt: string | null;
+  readonly coolingOffEndsAt: string;
+  readonly effectiveCoolingOffEndsAt: string;
+  readonly auditEventUuid: string;
+}
+
+export interface PromissorySenetInstallmentInput {
+  readonly installmentSeqNo: number;
+  readonly dueDate: string;
+  readonly amountTry: Money | string;
+  readonly collectionBankBranch?: string | null | undefined;
+}
+
+export interface IssuePromissorySenetScheduleInput {
+  readonly tsContractId: string;
+  readonly installments: readonly PromissorySenetInstallmentInput[];
+  readonly noteLegalForm?: string | undefined;
+  readonly actorUserId?: string | null | undefined;
+}
+
+export interface IssuedPromissorySenetRow {
+  readonly senetId: string;
+  readonly installmentSeqNo: number;
+  readonly totalInstallments: number;
+  readonly dueDate: string;
+  readonly amountTry: string;
+  readonly custodyStatus: string;
+}
+
+export interface IssuePromissorySenetScheduleResult {
+  readonly tsContractId: string;
+  readonly contractNo: string;
+  readonly effectiveCoolingOffEndsAt: string;
+  readonly senets: readonly IssuedPromissorySenetRow[];
+  readonly auditEventUuid: string;
+}
+
+async function appendTimeshareAuditEventTx(
+  client: DatabaseQueryClient,
+  params: {
+    readonly tenantId: string;
+    readonly sellerVknId: string | null;
+    readonly actorUserId: string;
+    readonly screenCode: string;
+    readonly actionType: string;
+    readonly aggregateId: string;
+    readonly subjectProfileId: string | null;
+    readonly payload: Record<string, unknown>;
+  },
+): Promise<string> {
+  const bdRes = await client.query<{ bd: string }>(
+    `SELECT TO_CHAR(COALESCE(current_business_date, CURRENT_DATE), 'YYYY-MM-DD') AS bd
+       FROM public.resort_tenant_campus
+      WHERE tenant_id = $1::uuid`,
+    [params.tenantId],
+  );
+  const businessDate = bdRes.rows[0]?.bd ?? new Date().toISOString().slice(0, 10);
+
+  const seqRes = await client.query<{ next_seq: string; prev_hash: string | null }>(
+    `SELECT COALESCE(MAX(shard_seq_no), 0) + 1 AS next_seq,
+            (SELECT event_sha256 FROM public.audit_trail_events
+              WHERE tenant_id = $1::uuid AND origin_node = 'TS-ORIGINATION' AND shard_id = 1
+              ORDER BY shard_seq_no DESC LIMIT 1) AS prev_hash
+       FROM public.audit_trail_events
+      WHERE tenant_id = $1::uuid AND origin_node = 'TS-ORIGINATION' AND shard_id = 1`,
+    [params.tenantId],
+  );
+  const nextSeq = Number(seqRes.rows[0]?.next_seq ?? 1);
+  const prevHash = seqRes.rows[0]?.prev_hash ?? '0'.repeat(64);
+  const eventSha = crypto
+    .createHash('sha256')
+    .update(`${prevHash}:${params.actionType}:${JSON.stringify(params.payload)}`)
+    .digest('hex');
+
+  const auditRes = await client.query<{ event_uuid: string }>(
+    `INSERT INTO public.audit_trail_events (
+       tenant_id, seller_vkn_id, origin_node, shard_id, shard_seq_no,
+       business_date, actor_user_id, department_code, screen_code,
+       action_type, aggregate_type, aggregate_id, subject_profile_id,
+       public_diff_jsonb, prev_event_sha256, event_sha256
+     ) VALUES (
+       $1::uuid, $2::uuid, 'TS-ORIGINATION', 1, $3,
+       $4::date, $5::uuid, 'TS', $6,
+       $7, 'TIMESHARE_DEED_CONTRACT', $8::uuid, $9::uuid,
+       $10::jsonb, $11, $12
+     ) RETURNING event_uuid::text`,
+    [
+      params.tenantId,
+      params.sellerVknId,
+      nextSeq,
+      businessDate,
+      params.actorUserId,
+      params.screenCode,
+      params.actionType,
+      params.aggregateId,
+      params.subjectProfileId,
+      JSON.stringify(params.payload),
+      prevHash,
+      eventSha,
+    ],
+  );
+  return auditRes.rows[0]!.event_uuid;
+}
+
+export async function originateTimeshareContractAndSenetsTx(
+  client: DatabaseQueryClient,
+  tenantId: string,
+  input: OriginateTimeshareContractInput,
+): Promise<OriginateTimeshareContractResult> {
+  const contractNo = input.contractNo?.trim();
+  if (!contractNo) {
+    throw new TimeshareConflictError('INVALID_CONTRACT_NO', 'contractNo is required.', 400);
+  }
+  if (!TIMESHARE_UUID_RE.test(input.buyerProfileId)) {
+    throw new TimeshareConflictError('INVALID_BUYER_PROFILE_ID', 'buyerProfileId must be a valid UUID.', 400);
+  }
+  if (!TIMESHARE_UUID_RE.test(input.unitId)) {
+    throw new TimeshareConflictError('INVALID_UNIT_ID', 'unitId must be a valid UUID.', 400);
+  }
+  if (!TIMESHARE_UUID_RE.test(input.sellerVknId)) {
+    throw new TimeshareConflictError('INVALID_SELLER_VKN_ID', 'sellerVknId must be a valid UUID.', 400);
+  }
+  if (!TIMESHARE_UUID_RE.test(input.makerUserId) || !TIMESHARE_UUID_RE.test(input.checkerUserId)) {
+    throw new TimeshareConflictError(
+      'MAKER_CHECKER_REQUIRED',
+      'Explicit makerUserId and checkerUserId UUIDs are required for Devremülk contract origination.',
+      403,
+    );
+  }
+  if (input.makerUserId.toLowerCase() === input.checkerUserId.toLowerCase()) {
+    throw new TimeshareConflictError(
+      'MAKER_CHECKER_SELF_APPROVAL_FORBIDDEN',
+      'Maker and Checker must be distinct staff actors for Devremülk contract origination.',
+      403,
+    );
+  }
+  if (!Number.isInteger(input.periodNights) || input.periodNights < 15) {
+    throw new TimeshareConflictError(
+      'KMK_59_MIN_15_DAYS_VIOLATION',
+      `Law 634 KMK Art. 59 requires period_nights >= 15 (received ${input.periodNights}).`,
+      400,
+    );
+  }
+  if (!Number.isInteger(input.annualPeriodNo) || input.annualPeriodNo < 1 || input.annualPeriodNo > 24) {
+    throw new TimeshareConflictError(
+      'INVALID_ANNUAL_PERIOD_NO',
+      `annualPeriodNo must be between 1 and 24 (received ${input.annualPeriodNo}).`,
+      400,
+    );
+  }
+  if (!input.signedAtIso || Number.isNaN(Date.parse(input.signedAtIso))) {
+    throw new TimeshareConflictError('INVALID_SIGNED_AT', 'signedAtIso must be a valid ISO-8601 timestamp.', 400);
+  }
+
+  const agreedMoney =
+    input.agreedPriceTry instanceof Money
+      ? input.agreedPriceTry
+      : Money.from(String(input.agreedPriceTry), 'TRY');
+  if (agreedMoney.currency !== 'TRY' || agreedMoney.toKurus() <= 0n) {
+    throw new TimeshareConflictError(
+      'INVALID_AGREED_PRICE',
+      'agreedPriceTry must be a strictly positive TRY Money amount.',
+      400,
+    );
+  }
+  const agreedPriceStr = formatKurus(agreedMoney.toKurus());
+
+  const withdrawalDeliveredIso = input.withdrawalFormDeliveredAtIso?.trim() || null;
+  if (withdrawalDeliveredIso && Number.isNaN(Date.parse(withdrawalDeliveredIso))) {
+    throw new TimeshareConflictError(
+      'INVALID_DELIVERY_TIMESTAMP',
+      'withdrawalFormDeliveredAtIso must be a valid ISO-8601 timestamp.',
+      400,
+    );
+  }
+  if (withdrawalDeliveredIso && Date.parse(withdrawalDeliveredIso) < Date.parse(input.signedAtIso)) {
+    throw new TimeshareConflictError(
+      'INVALID_DELIVERY_TIMESTAMP',
+      'withdrawalFormDeliveredAtIso cannot precede signedAtIso.',
+      422,
+    );
+  }
+
+  const preInfoDeliveredIso = input.preContractInfoDeliveredAtIso?.trim() || null;
+  if (preInfoDeliveredIso && Number.isNaN(Date.parse(preInfoDeliveredIso))) {
+    throw new TimeshareConflictError(
+      'INVALID_PRE_INFO_TIMESTAMP',
+      'preContractInfoDeliveredAtIso must be a valid ISO-8601 timestamp.',
+      400,
+    );
+  }
+
+  const [buyerRes, unitRes, vknRes] = await Promise.all([
+    client.query<{ profile_id: string }>(
+      `SELECT profile_id::text FROM public.golden_profile WHERE tenant_id = $1::uuid AND profile_id = $2::uuid`,
+      [tenantId, input.buyerProfileId],
+    ),
+    client.query<{ unit_id: string }>(
+      `SELECT unit_id::text FROM public.physical_unit WHERE tenant_id = $1::uuid AND unit_id = $2::uuid`,
+      [tenantId, input.unitId],
+    ),
+    client.query<{ vkn_id: string }>(
+      `SELECT vkn_id::text FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid AND vkn_id = $2::uuid`,
+      [tenantId, input.sellerVknId],
+    ),
+  ]);
+  if (!buyerRes.rows[0]) {
+    throw new TimeshareConflictError('BUYER_PROFILE_NOT_FOUND', `Buyer profile ${input.buyerProfileId} not found.`, 404);
+  }
+  if (!unitRes.rows[0]) {
+    throw new TimeshareConflictError('UNIT_NOT_FOUND', `Physical unit ${input.unitId} not found.`, 404);
+  }
+  if (!vknRes.rows[0]) {
+    throw new TimeshareConflictError('SELLER_VKN_NOT_FOUND', `Seller VKN ${input.sellerVknId} not found.`, 404);
+  }
+
+  const legalRegime: TimeshareLegalRegimeCode = input.legalRegime ?? 'KMK_634_DEED_MIN_15D';
+  const tapuShareNum = input.tapuUnitShareNum ?? 1;
+  const tapuShareDen = input.tapuUnitShareDen ?? 24;
+
+  const insRes = await client.query<{
+    ts_contract_id: string;
+    contract_no: string;
+    signed_at: string;
+    cooling_off_ends_at: string;
+    effective_cooling_off_ends_at: string;
+    withdrawal_form_delivered_at: string | null;
+    pre_contract_info_delivered_at: string | null;
+    contract_status: string;
+  }>(
+    `INSERT INTO public.timeshare_deed_contract (
+       tenant_id, seller_vkn_id, contract_no, legal_regime,
+       unit_id, annual_period_no, period_nights,
+       tapu_unit_share_num, tapu_unit_share_den,
+       buyer_profile_id, contract_currency, total_contract_price,
+       signed_at, signing_date,
+       cooling_off_ends_at,
+       withdrawal_form_delivered_at, pre_contract_info_delivered_at, withdrawal_form_delivery_ref,
+       handwritten_ack_verified, contract_status
+     ) VALUES (
+       $1::uuid, $2::uuid, $3, $4::timeshare_legal_regime_enum,
+       $5::uuid, $6, $7,
+       $8, $9,
+       $10::uuid, 'TRY', $11::numeric(18,2),
+       $12::timestamptz, ($12::timestamptz AT TIME ZONE 'Europe/Istanbul')::date,
+       CASE
+         WHEN $13::timestamptz IS NULL THEN $12::timestamptz + INTERVAL '14 days'
+         ELSE LEAST(
+           $12::timestamptz + INTERVAL '1 year' + INTERVAL '14 days',
+           GREATEST($12::timestamptz + INTERVAL '14 days', $13::timestamptz + INTERVAL '14 days')
+         )
+       END,
+       $13::timestamptz, $14::timestamptz, $15,
+       $16, 'COOLING_OFF_14D'
+     )
+     RETURNING
+       ts_contract_id::text,
+       contract_no,
+       signed_at::text,
+       cooling_off_ends_at::text,
+       public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at)::text AS effective_cooling_off_ends_at,
+       withdrawal_form_delivered_at::text,
+       pre_contract_info_delivered_at::text,
+       contract_status`,
+    [
+      tenantId,
+      input.sellerVknId,
+      contractNo,
+      legalRegime,
+      input.unitId,
+      input.annualPeriodNo,
+      input.periodNights,
+      tapuShareNum,
+      tapuShareDen,
+      input.buyerProfileId,
+      agreedPriceStr,
+      input.signedAtIso,
+      withdrawalDeliveredIso,
+      preInfoDeliveredIso,
+      input.withdrawalFormDeliveryRef?.trim() || null,
+      Boolean(input.handwrittenAckVerified),
+    ],
+  );
+  const row = insRes.rows[0]!;
+
+  const auditEventUuid = await appendTimeshareAuditEventTx(client, {
+    tenantId,
+    sellerVknId: input.sellerVknId,
+    actorUserId: input.checkerUserId,
+    screenCode: 'TS-02',
+    actionType: 'TS_CONTRACT_ORIGINATED',
+    aggregateId: row.ts_contract_id,
+    subjectProfileId: input.buyerProfileId,
+    payload: {
+      tsContractId: row.ts_contract_id,
+      contractNo: row.contract_no,
+      buyerProfileId: input.buyerProfileId,
+      unitId: input.unitId,
+      sellerVknId: input.sellerVknId,
+      annualPeriodNo: input.annualPeriodNo,
+      periodNights: input.periodNights,
+      agreedPriceTry: agreedPriceStr,
+      signedAt: row.signed_at,
+      coolingOffEndsAt: row.cooling_off_ends_at,
+      effectiveCoolingOffEndsAt: row.effective_cooling_off_ends_at,
+      makerUserId: input.makerUserId,
+      checkerUserId: input.checkerUserId,
+    },
+  });
+
+  return {
+    tsContractId: row.ts_contract_id,
+    contractNo: row.contract_no,
+    buyerProfileId: input.buyerProfileId,
+    unitId: input.unitId,
+    sellerVknId: input.sellerVknId,
+    annualPeriodNo: input.annualPeriodNo,
+    periodNights: input.periodNights,
+    agreedPriceTry: agreedPriceStr,
+    signedAt: row.signed_at,
+    coolingOffEndsAt: row.cooling_off_ends_at,
+    effectiveCoolingOffEndsAt: row.effective_cooling_off_ends_at,
+    withdrawalFormDeliveredAt: row.withdrawal_form_delivered_at,
+    preContractInfoDeliveredAt: row.pre_contract_info_delivered_at,
+    contractStatus: 'COOLING_OFF_14D',
+    makerUserId: input.makerUserId,
+    checkerUserId: input.checkerUserId,
+    auditEventUuid,
+  };
+}
+
+export async function recordWithdrawalFormDeliveryTx(
+  client: DatabaseQueryClient,
+  tenantId: string,
+  input: RecordWithdrawalFormDeliveryInput,
+): Promise<RecordWithdrawalFormDeliveryResult> {
+  if (!TIMESHARE_UUID_RE.test(input.tsContractId)) {
+    throw new TimeshareConflictError('INVALID_CONTRACT_ID', 'tsContractId must be a valid UUID.', 400);
+  }
+  if (!input.withdrawalFormDeliveredAtIso || Number.isNaN(Date.parse(input.withdrawalFormDeliveredAtIso))) {
+    throw new TimeshareConflictError(
+      'INVALID_DELIVERY_TIMESTAMP',
+      'withdrawalFormDeliveredAtIso must be a valid ISO-8601 timestamp.',
+      400,
+    );
+  }
+  const deliveryEvidenceRef = input.deliveryEvidenceRef?.trim();
+  if (!deliveryEvidenceRef) {
+    throw new TimeshareConflictError(
+      'DELIVERY_EVIDENCE_REF_REQUIRED',
+      'deliveryEvidenceRef is required when recording TKHK 6502 Art. 50 withdrawal-form delivery.',
+      400,
+    );
+  }
+  const preInfoDeliveredIso = input.preContractInfoDeliveredAtIso?.trim() || null;
+  if (preInfoDeliveredIso && Number.isNaN(Date.parse(preInfoDeliveredIso))) {
+    throw new TimeshareConflictError(
+      'INVALID_PRE_INFO_TIMESTAMP',
+      'preContractInfoDeliveredAtIso must be a valid ISO-8601 timestamp.',
+      400,
+    );
+  }
+
+  const existingRes = await client.query<{
+    ts_contract_id: string;
+    contract_no: string;
+    seller_vkn_id: string | null;
+    buyer_profile_id: string;
+    contract_status: string;
+    signed_at: string;
+    cooling_off_ends_at: string | null;
+    delivery_before_signing: boolean;
+  }>(
+    `SELECT ts_contract_id::text,
+            contract_no,
+            seller_vkn_id::text,
+            buyer_profile_id::text,
+            contract_status,
+            signed_at::text,
+            cooling_off_ends_at::text,
+            ($3::timestamptz < signed_at) AS delivery_before_signing
+       FROM public.timeshare_deed_contract
+      WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
+      FOR UPDATE`,
+    [tenantId, input.tsContractId, input.withdrawalFormDeliveredAtIso],
+  );
+  const existing = existingRes.rows[0];
+  if (!existing) {
+    throw new TimeshareConflictError(
+      'CONTRACT_NOT_FOUND',
+      `Timeshare deed contract ${input.tsContractId} not found.`,
+      404,
+    );
+  }
+  if (existing.contract_status === 'CAYMA_RESCINDED') {
+    throw new TimeshareConflictError(
+      'CONTRACT_RESCINDED',
+      `Contract ${existing.contract_no} is CAYMA_RESCINDED and cannot record withdrawal-form delivery.`,
+      409,
+    );
+  }
+  if (existing.delivery_before_signing) {
+    throw new TimeshareConflictError(
+      'INVALID_DELIVERY_TIMESTAMP',
+      'withdrawalFormDeliveredAtIso cannot precede contract signed_at.',
+      422,
+    );
+  }
+
+  const updRes = await client.query<{
+    signed_at: string;
+    withdrawal_form_delivered_at: string;
+    pre_contract_info_delivered_at: string | null;
+    cooling_off_ends_at: string;
+    effective_cooling_off_ends_at: string;
+  }>(
+    `UPDATE public.timeshare_deed_contract
+        SET withdrawal_form_delivered_at = $3::timestamptz,
+            pre_contract_info_delivered_at = COALESCE($4::timestamptz, pre_contract_info_delivered_at),
+            withdrawal_form_delivery_ref = $5,
+            cooling_off_ends_at = LEAST(
+              signed_at + INTERVAL '1 year' + INTERVAL '14 days',
+              GREATEST(cooling_off_ends_at, $3::timestamptz + INTERVAL '14 days')
+            )
+      WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
+      RETURNING
+        signed_at::text,
+        withdrawal_form_delivered_at::text,
+        pre_contract_info_delivered_at::text,
+        cooling_off_ends_at::text,
+        public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at)::text AS effective_cooling_off_ends_at`,
+    [
+      tenantId,
+      input.tsContractId,
+      input.withdrawalFormDeliveredAtIso,
+      preInfoDeliveredIso,
+      deliveryEvidenceRef,
+    ],
+  );
+  const updated = updRes.rows[0]!;
+
+  const actorUserId =
+    (input.actorUserId && TIMESHARE_UUID_RE.test(input.actorUserId) ? input.actorUserId : null) ??
+    (await resolveSystemAuditActorTx(client, tenantId));
+
+  const auditEventUuid = await appendTimeshareAuditEventTx(client, {
+    tenantId,
+    sellerVknId: existing.seller_vkn_id,
+    actorUserId,
+    screenCode: 'TS-02',
+    actionType: 'TS_WITHDRAWAL_FORM_DELIVERED',
+    aggregateId: existing.ts_contract_id,
+    subjectProfileId: existing.buyer_profile_id,
+    payload: {
+      tsContractId: existing.ts_contract_id,
+      contractNo: existing.contract_no,
+      previousCoolingOffEndsAt: existing.cooling_off_ends_at,
+      recomputedCoolingOffEndsAt: updated.cooling_off_ends_at,
+      effectiveCoolingOffEndsAt: updated.effective_cooling_off_ends_at,
+      withdrawalFormDeliveredAt: updated.withdrawal_form_delivered_at,
+      preContractInfoDeliveredAt: updated.pre_contract_info_delivered_at,
+      deliveryEvidenceRef,
+    },
+  });
+
+  return {
+    tsContractId: existing.ts_contract_id,
+    contractNo: existing.contract_no,
+    signedAt: updated.signed_at,
+    withdrawalFormDeliveredAt: updated.withdrawal_form_delivered_at,
+    preContractInfoDeliveredAt: updated.pre_contract_info_delivered_at,
+    deliveryEvidenceRef,
+    previousCoolingOffEndsAt: existing.cooling_off_ends_at,
+    coolingOffEndsAt: updated.cooling_off_ends_at,
+    effectiveCoolingOffEndsAt: updated.effective_cooling_off_ends_at,
+    auditEventUuid,
+  };
+}
+
+export async function issuePromissorySenetScheduleTx(
+  client: DatabaseQueryClient,
+  tenantId: string,
+  input: IssuePromissorySenetScheduleInput,
+): Promise<IssuePromissorySenetScheduleResult> {
+  if (!TIMESHARE_UUID_RE.test(input.tsContractId)) {
+    throw new TimeshareConflictError('INVALID_CONTRACT_ID', 'tsContractId must be a valid UUID.', 400);
+  }
+  if (!Array.isArray(input.installments) || input.installments.length === 0) {
+    throw new TimeshareConflictError('EMPTY_SENET_SCHEDULE', 'At least one senet installment is required.', 400);
+  }
+
+  const contractRes = await client.query<{
+    ts_contract_id: string;
+    contract_no: string;
+    seller_vkn_id: string | null;
+    buyer_profile_id: string;
+    contract_status: string;
+    effective_cooling_off_ends_at: string | null;
+    within_cooling_off: boolean;
+  }>(
+    `SELECT ts_contract_id::text,
+            contract_no,
+            seller_vkn_id::text,
+            buyer_profile_id::text,
+            contract_status,
+            public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at)::text AS effective_cooling_off_ends_at,
+            (
+              public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) IS NULL
+              OR public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) > NOW()
+            ) AS within_cooling_off
+       FROM public.timeshare_deed_contract
+      WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
+      FOR UPDATE`,
+    [tenantId, input.tsContractId],
+  );
+  const contract = contractRes.rows[0];
+  if (!contract) {
+    throw new TimeshareConflictError(
+      'CONTRACT_NOT_FOUND',
+      `Timeshare deed contract ${input.tsContractId} not found.`,
+      404,
+    );
+  }
+  if (contract.contract_status === 'CAYMA_RESCINDED') {
+    throw new TimeshareConflictError(
+      'TKHK6502_CONTRACT_RESCINDED',
+      `Senets cannot be issued on rescinded contract ${contract.contract_no}.`,
+      409,
+    );
+  }
+  if (contract.within_cooling_off) {
+    throw new TimeshareConflictError(
+      'TKHK6502_COOLING_OFF_NO_DEBT',
+      `TKHK 6502 Art. 50: Senets cannot be issued before effective cooling-off expires (${contract.effective_cooling_off_ends_at ?? 'UNSET'}).`,
+      409,
+      { effectiveCoolingOffEndsAt: contract.effective_cooling_off_ends_at },
+    );
+  }
+
+  const totalInstallments = input.installments.length;
+  const noteLegalForm = input.noteLegalForm?.trim() || 'NAMA_YAZILI_NON_ENDORS';
+  const insertedSenets: IssuedPromissorySenetRow[] = [];
+
+  for (const inst of input.installments) {
+    if (!Number.isInteger(inst.installmentSeqNo) || inst.installmentSeqNo < 1) {
+      throw new TimeshareConflictError(
+        'INVALID_INSTALLMENT_SEQ',
+        `installmentSeqNo must be a positive integer (received ${inst.installmentSeqNo}).`,
+        400,
+      );
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(inst.dueDate)) {
+      throw new TimeshareConflictError(
+        'INVALID_SENET_DUE_DATE',
+        `Senet dueDate must be YYYY-MM-DD (received '${inst.dueDate}').`,
+        400,
+      );
+    }
+    const amtMoney =
+      inst.amountTry instanceof Money
+        ? inst.amountTry
+        : Money.from(String(inst.amountTry), 'TRY');
+    if (amtMoney.currency !== 'TRY' || amtMoney.toKurus() <= 0n) {
+      throw new TimeshareConflictError(
+        'INVALID_SENET_AMOUNT',
+        `Senet installment ${inst.installmentSeqNo} amountTry must be strictly positive TRY.`,
+        400,
+      );
+    }
+    const amtStr = formatKurus(amtMoney.toKurus());
+
+    const sRes = await client.query<{
+      senet_id: string;
+      installment_seq_no: number;
+      total_installments: number;
+      due_date: string;
+      amount_try: string;
+      custody_status: string;
+    }>(
+      `INSERT INTO public.promissory_senet_note (
+         tenant_id, seller_vkn_id, ts_contract_id,
+         installment_seq_no, total_installments, note_legal_form,
+         due_date, amount_try, collection_bank_branch, custody_status
+       ) VALUES (
+         $1::uuid, $2::uuid, $3::uuid,
+         $4, $5, $6,
+         $7::date, $8::numeric(18,2), $9, 'PRINTED_AWAITING_SIGNATURE'
+       )
+       RETURNING
+         senet_id::text,
+         installment_seq_no::int,
+         total_installments::int,
+         TO_CHAR(due_date, 'YYYY-MM-DD') AS due_date,
+         amount_try::text,
+         custody_status`,
+      [
+        tenantId,
+        contract.seller_vkn_id,
+        contract.ts_contract_id,
+        inst.installmentSeqNo,
+        totalInstallments,
+        noteLegalForm,
+        inst.dueDate,
+        amtStr,
+        inst.collectionBankBranch?.trim() || null,
+      ],
+    );
+    const sRow = sRes.rows[0]!;
+    insertedSenets.push({
+      senetId: sRow.senet_id,
+      installmentSeqNo: sRow.installment_seq_no,
+      totalInstallments: sRow.total_installments,
+      dueDate: sRow.due_date,
+      amountTry: sRow.amount_try,
+      custodyStatus: sRow.custody_status,
+    });
+  }
+
+  const actorUserId =
+    (input.actorUserId && TIMESHARE_UUID_RE.test(input.actorUserId) ? input.actorUserId : null) ??
+    (await resolveSystemAuditActorTx(client, tenantId));
+
+  const auditEventUuid = await appendTimeshareAuditEventTx(client, {
+    tenantId,
+    sellerVknId: contract.seller_vkn_id,
+    actorUserId,
+    screenCode: 'TS-03',
+    actionType: 'TS_SENET_SCHEDULE_ISSUED',
+    aggregateId: contract.ts_contract_id,
+    subjectProfileId: contract.buyer_profile_id,
+    payload: {
+      tsContractId: contract.ts_contract_id,
+      contractNo: contract.contract_no,
+      senetCount: insertedSenets.length,
+      effectiveCoolingOffEndsAt: contract.effective_cooling_off_ends_at,
+    },
+  });
+
+  return {
+    tsContractId: contract.ts_contract_id,
+    contractNo: contract.contract_no,
+    effectiveCoolingOffEndsAt: contract.effective_cooling_off_ends_at ?? '',
+    senets: insertedSenets,
+    auditEventUuid,
+  };
 }
 
 function parseStrictIsoDateUtcMs(value: string): number | null {

@@ -2487,7 +2487,9 @@ export class DynamicDomainTableRepository {
       throw new DomainCrudError(
         'USE_DOMAIN_WORKFLOW_ENDPOINT',
         403,
-        `Table '${def.tableName}' is read-only through generic CRUD; use its dedicated domain workflow endpoint.`,
+        def.tableName === 'timeshare_deed_contract'
+          ? `Table '${def.tableName}' is read-only through generic CRUD; use the canonical Maker-Checker origination endpoint POST /api/timeshare/contracts.`
+          : `Table '${def.tableName}' is read-only through generic CRUD; use its dedicated domain workflow endpoint.`,
       );
     }
     const tenantUuid = normalizeTenantUuid(tenantId);
@@ -2956,7 +2958,7 @@ export class DynamicDomainTableRepository {
         throw new DomainCrudError(
           'USE_DOMAIN_WORKFLOW_ENDPOINT',
           403,
-          'timeshare_deed_contract must be created via canonical timeshare contract workflow.',
+          'timeshare_deed_contract must be created via the canonical Maker-Checker origination endpoint POST /api/timeshare/contracts.',
         );
       } else if (def.fkPreset === 'OWNER_PROFILE') {
         const profileId = await requireExplicitProfileId(client, tenantUuid, payload['owner_profile_id'], 'owner_profile_id');
@@ -3129,7 +3131,9 @@ export class DynamicDomainTableRepository {
       throw new DomainCrudError(
         'USE_DOMAIN_WORKFLOW_ENDPOINT',
         403,
-        `Table '${def.tableName}' is read-only through generic CRUD; use its dedicated domain workflow endpoint.`,
+        def.tableName === 'timeshare_deed_contract'
+          ? `Table '${def.tableName}' is read-only through generic CRUD; use the canonical Maker-Checker origination endpoint POST /api/timeshare/contracts.`
+          : `Table '${def.tableName}' is read-only through generic CRUD; use its dedicated domain workflow endpoint.`,
       );
     }
     if (def.appendOnly) {
@@ -3453,7 +3457,9 @@ export class DynamicDomainTableRepository {
       throw new DomainCrudError(
         'USE_DOMAIN_WORKFLOW_ENDPOINT',
         403,
-        `Table '${def.tableName}' is read-only through generic CRUD; use its dedicated domain workflow endpoint.`,
+        def.tableName === 'timeshare_deed_contract'
+          ? `Table '${def.tableName}' is read-only through generic CRUD; use the canonical Maker-Checker origination endpoint POST /api/timeshare/contracts.`
+          : `Table '${def.tableName}' is read-only through generic CRUD; use its dedicated domain workflow endpoint.`,
       );
     }
     if (def.appendOnly || def.hardDeleteForbidden) {

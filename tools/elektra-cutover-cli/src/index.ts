@@ -70,16 +70,31 @@ export interface LegacyElektraSenetNote {
   readonly protestStatus: 'CLEAN' | 'PROTESTED' | 'RECALLED_FROM_BANK';
 }
 
+export interface LegacyElektraTimeshareAidatBalance {
+  readonly aidatSourceId: string;
+  readonly fiscalYear: number;
+  readonly billingYearMonth?: string | undefined;
+  readonly dueDate: string;
+  readonly principalAmountTry: string | number;
+  readonly paidPrincipalTry?: string | number | undefined;
+  readonly simpleDelayCompTry?: string | number | undefined;
+}
+
 export interface LegacyElektraTimeshareLedger {
   readonly deedContractId: string;
   readonly ownerFullName: string;
   readonly ownerTcknOrVkn: string;
   readonly unitNumber: string;
   readonly annualPeriodNo: number;
+  readonly periodNights?: number | undefined;
+  readonly totalContractPriceTry?: string | number | undefined;
   readonly contractDate: string;
   readonly coolingOffLockedUntil: string; // TKHK Art. 50 14-day cooling-off
   readonly coolingOffStatus: 'LOCKED' | 'UNLOCKED_MATURED' | 'CAYMA_EXERCISED';
+  readonly withdrawalFormDeliveredAt?: string | null | undefined;
+  readonly preContractInfoDeliveredAt?: string | null | undefined;
   readonly senetNotes: readonly LegacyElektraSenetNote[];
+  readonly aidatOpeningBalances?: readonly LegacyElektraTimeshareAidatBalance[] | undefined;
 }
 
 export interface LegacyElektraLogoCrosswalk {
@@ -1009,18 +1024,34 @@ function executeParsedCutoverPayload(
     const rawNotes = Array.isArray(t['senetNotes'])
       ? (t['senetNotes'] as Record<string, unknown>[])
       : [];
+    const rawAidat = Array.isArray(t['aidatOpeningBalances'])
+      ? (t['aidatOpeningBalances'] as Record<string, unknown>[])
+      : [];
     return {
       deedContractId: String(t['deedContractId'] ?? ''),
       ownerFullName: String(t['ownerFullName'] ?? ''),
       ownerTcknOrVkn: String(t['ownerTcknOrVkn'] ?? ''),
       unitNumber: String(t['unitNumber'] ?? ''),
       annualPeriodNo: typeof t['annualPeriodNo'] === 'number' ? t['annualPeriodNo'] : 1,
+      periodNights: typeof t['periodNights'] === 'number' ? t['periodNights'] : 15,
+      totalContractPriceTry:
+        t['totalContractPriceTry'] !== undefined
+          ? String(t['totalContractPriceTry'])
+          : undefined,
       contractDate: String(t['contractDate'] ?? '2026-11-05'),
       coolingOffLockedUntil: String(t['coolingOffLockedUntil'] ?? '2026-11-19T23:59:59Z'),
       coolingOffStatus:
         t['coolingOffStatus'] === 'UNLOCKED_MATURED' || t['coolingOffStatus'] === 'CAYMA_EXERCISED'
           ? t['coolingOffStatus']
           : 'LOCKED',
+      withdrawalFormDeliveredAt:
+        typeof t['withdrawalFormDeliveredAt'] === 'string'
+          ? t['withdrawalFormDeliveredAt']
+          : null,
+      preContractInfoDeliveredAt:
+        typeof t['preContractInfoDeliveredAt'] === 'string'
+          ? t['preContractInfoDeliveredAt']
+          : null,
       senetNotes: rawNotes.map((s) => ({
         senetNumber: String(s['senetNumber'] ?? ''),
         installmentNo: typeof s['installmentNo'] === 'number' ? s['installmentNo'] : 1,
@@ -1030,6 +1061,18 @@ function executeParsedCutoverPayload(
           s['protestStatus'] === 'PROTESTED' || s['protestStatus'] === 'RECALLED_FROM_BANK'
             ? s['protestStatus']
             : 'CLEAN',
+      })),
+      aidatOpeningBalances: rawAidat.map((a, idx) => ({
+        aidatSourceId: String(a['aidatSourceId'] ?? `aidat-${idx + 1}`),
+        fiscalYear: typeof a['fiscalYear'] === 'number' ? a['fiscalYear'] : new Date().getUTCFullYear(),
+        billingYearMonth:
+          typeof a['billingYearMonth'] === 'string' ? a['billingYearMonth'] : undefined,
+        dueDate: String(a['dueDate'] ?? '2026-01-15'),
+        principalAmountTry: String(a['principalAmountTry'] ?? '0.00'),
+        paidPrincipalTry:
+          a['paidPrincipalTry'] !== undefined ? String(a['paidPrincipalTry']) : '0.00',
+        simpleDelayCompTry:
+          a['simpleDelayCompTry'] !== undefined ? String(a['simpleDelayCompTry']) : '0.00',
       })),
     };
   });
@@ -1181,6 +1224,9 @@ function computeStayNights(checkInDate: string, checkOutDate: string): number {
 export interface ElektraPgBulkIngestionInput {
   readonly guests?: readonly ParsedElektraGuestProfile[] | undefined;
   readonly reservations?: readonly ParsedElektraReservation[] | undefined;
+  readonly timeshares?: readonly LegacyElektraTimeshareLedger[] | undefined;
+  readonly sellerVknId?: string | undefined;
+  readonly hoaVknId?: string | undefined;
   readonly dryRun?: boolean | undefined;
   readonly fxRatesByCurrency?: Readonly<Record<string, string | number>> | undefined;
 }
@@ -1194,6 +1240,10 @@ export interface ElektraPgBulkIngestionReport {
   readonly reservationsInserted: number;
   readonly reservationsUpdated: number;
   readonly folioWindowsCreated: number;
+  readonly timesharesInserted: number;
+  readonly timesharesUpdated: number;
+  readonly senetsInserted: number;
+  readonly aidatBalancesInserted: number;
 }
 
 class ElektraDryRunRollbackSentinel extends Error {
@@ -1212,6 +1262,7 @@ export async function ingestElektraExportsToPostgresAsync(
 ): Promise<ElektraPgBulkIngestionReport> {
   const guests = input.guests ?? [];
   const reservations = input.reservations ?? [];
+  const timeshares = input.timeshares ?? [];
   const dryRun = input.dryRun === true;
   const tenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
     tenantId,
@@ -1226,6 +1277,10 @@ export async function ingestElektraExportsToPostgresAsync(
       let reservationsInserted = 0;
       let reservationsUpdated = 0;
       let folioWindowsCreated = 0;
+      let timesharesInserted = 0;
+      let timesharesUpdated = 0;
+      let senetsInserted = 0;
+      let aidatBalancesInserted = 0;
 
       const guestProfileIdByKey = new Map<string, string>();
 
@@ -1551,6 +1606,332 @@ export async function ingestElektraExportsToPostgresAsync(
         }
       }
 
+      // Wave-18 Sprint 03 (O-P0-2): Persist parsed Elektra timeshare deed contracts,
+      // promissory senet schedules, and HOA aidat opening balances idempotently.
+      if (timeshares.length > 0) {
+        const devVknRes = input.sellerVknId
+          ? { rows: [{ vkn_id: input.sellerVknId }] }
+          : await tx.query<{ vkn_id: string }>(
+              `SELECT vkn_id::text AS vkn_id
+                 FROM public.legal_entity_vkn
+                WHERE tenant_id = $1::uuid
+                ORDER BY CASE entity_role
+                  WHEN 'TIMESHARE_DEVELOPER' THEN 1
+                  WHEN 'OPERATOR_RESORT' THEN 2
+                  WHEN 'HOTEL_OPERATOR' THEN 3
+                  ELSE 4
+                END ASC, vkn_id ASC
+                LIMIT 1`,
+              [tenantUuid],
+            );
+        const sellerVknId = devVknRes.rows[0]?.vkn_id;
+        if (!sellerVknId) {
+          throw new Error(
+            `ELEKTRA_TIMESHARE_NO_SELLER_VKN: Tenant '${tenantUuid}' has no legal_entity_vkn row for timeshare import.`,
+          );
+        }
+
+        const hoaVknRes = input.hoaVknId
+          ? { rows: [{ vkn_id: input.hoaVknId }] }
+          : await tx.query<{ vkn_id: string }>(
+              `SELECT vkn_id::text AS vkn_id
+                 FROM public.legal_entity_vkn
+                WHERE tenant_id = $1::uuid
+                ORDER BY CASE entity_role
+                  WHEN 'HOA' THEN 1
+                  WHEN 'TIMESHARE_HOA' THEN 2
+                  WHEN 'HOA_ASSOCIATION' THEN 3
+                  WHEN 'TIMESHARE_DEVELOPER' THEN 4
+                  ELSE 5
+                END ASC, vkn_id ASC
+                LIMIT 1`,
+              [tenantUuid],
+            );
+        const hoaVknId = hoaVknRes.rows[0]?.vkn_id ?? sellerVknId;
+
+        for (const ts of timeshares) {
+          const contractNo = ts.deedContractId.trim().slice(0, 48);
+          if (!contractNo) {
+            throw new Error('ELEKTRA_TIMESHARE_INVALID_CONTRACT_NO: deedContractId is required.');
+          }
+          const periodNights = ts.periodNights ?? 15;
+          if (!Number.isInteger(periodNights) || periodNights < 15) {
+            throw new Error(
+              `ELEKTRA_TIMESHARE_KMK59_VIOLATION: Contract '${contractNo}' has periodNights=${periodNights} (< 15 minimum).`,
+            );
+          }
+
+          const rawOwnerDoc = ts.ownerTcknOrVkn.trim();
+          const ownerBlindIndex = computeIdentityDocBlindIndex(rawOwnerDoc);
+          let buyerProfileId =
+            guestProfileIdByKey.get(rawOwnerDoc) ??
+            guestProfileIdByKey.get(rawOwnerDoc.toUpperCase()) ??
+            guestProfileIdByKey.get(ownerBlindIndex);
+
+          if (!buyerProfileId) {
+            const existingOwner = await tx.query<{ profile_id: string }>(
+              `SELECT profile_id::text AS profile_id
+                 FROM public.golden_profile
+                WHERE tenant_id = $1::uuid AND identity_doc_blind_index = $2
+                LIMIT 1`,
+              [tenantUuid, ownerBlindIndex],
+            );
+            if (existingOwner.rows[0]) {
+              buyerProfileId = existingOwner.rows[0].profile_id;
+            } else {
+              buyerProfileId = toDeterministicUuid(
+                `elektra_ts_owner:${tenantUuid}`,
+                `doc:${ownerBlindIndex}`,
+              );
+              const nameParts = ts.ownerFullName.trim().split(/\s+/).filter(Boolean);
+              const firstName = nameParts[0] || 'TIMESHARE';
+              const lastName = nameParts.slice(1).join(' ') || 'OWNER';
+              const ownerDocType = /^\d{11}$/.test(rawOwnerDoc) ? 'TCKN' : 'PASSPORT';
+              await tx.query(
+                `INSERT INTO public.golden_profile (
+                   profile_id, tenant_id, identity_doc_type, tckn_or_passport,
+                   citizenship_country, first_name, last_name, birth_date, identity_doc_blind_index
+                 ) VALUES (
+                   $1::uuid, $2::uuid, $3, NULL,
+                   'TR', $4, $5, '1980-01-01'::date, $6
+                 )
+                 ON CONFLICT (profile_id) DO UPDATE SET
+                   tckn_or_passport = NULL,
+                   identity_doc_blind_index = EXCLUDED.identity_doc_blind_index`,
+                [buyerProfileId, tenantUuid, ownerDocType, firstName, lastName, ownerBlindIndex],
+              );
+              const enc = await encryptProfileIdentityFieldsTx(driver, tx, {
+                profileId: buyerProfileId,
+                tenantId: tenantUuid,
+                rawDocument: rawOwnerDoc,
+                identityDocType: ownerDocType,
+              });
+              await tx.query(
+                `UPDATE public.golden_profile
+                    SET tckn_or_passport = NULL,
+                        tckn_encrypted = $3,
+                        passport_encrypted = $4,
+                        identity_doc_blind_index = $5,
+                        key_version = $6
+                  WHERE tenant_id = $1::uuid AND profile_id = $2::uuid`,
+                [
+                  tenantUuid,
+                  buyerProfileId,
+                  enc.tcknEncrypted,
+                  enc.passportEncrypted,
+                  enc.identityDocBlindIndex,
+                  enc.keyVersion,
+                ],
+              );
+            }
+            guestProfileIdByKey.set(rawOwnerDoc, buyerProfileId);
+            guestProfileIdByKey.set(ownerBlindIndex, buyerProfileId);
+          }
+
+          const unitRes = await tx.query<{ unit_id: string }>(
+            `SELECT unit_id::text AS unit_id
+               FROM public.physical_unit
+              WHERE tenant_id = $1::uuid AND UPPER(unit_number) = UPPER($2)
+              LIMIT 1`,
+            [tenantUuid, ts.unitNumber.trim()],
+          );
+          const unitId = unitRes.rows[0]?.unit_id;
+          if (!unitId) {
+            throw new Error(
+              `ELEKTRA_TIMESHARE_UNIT_NOT_FOUND: Physical unit '${ts.unitNumber}' not found for contract '${contractNo}'.`,
+            );
+          }
+
+          const signedAtIso = /^\d{4}-\d{2}-\d{2}$/.test(ts.contractDate.trim())
+            ? `${ts.contractDate.trim()}T10:00:00Z`
+            : ts.contractDate.trim();
+          const contractStatus =
+            ts.coolingOffStatus === 'CAYMA_EXERCISED'
+              ? 'CAYMA_RESCINDED'
+              : ts.coolingOffStatus === 'UNLOCKED_MATURED'
+                ? 'ACTIVE'
+                : 'COOLING_OFF_14D';
+
+          let totalPriceDec: Decimal;
+          if (ts.totalContractPriceTry !== undefined) {
+            totalPriceDec = new Decimal(ts.totalContractPriceTry);
+          } else {
+            totalPriceDec = ts.senetNotes.reduce(
+              (acc, s) => acc.plus(s.nominalAmount.amount),
+              new Decimal(0),
+            );
+          }
+          if (!totalPriceDec.isFinite() || totalPriceDec.lte(0)) {
+            throw new Error(
+              `ELEKTRA_TIMESHARE_INVALID_PRICE: Contract '${contractNo}' requires a strictly positive totalContractPriceTry or senet schedule.`,
+            );
+          }
+          const totalPriceStr = totalPriceDec
+            .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+            .toFixed(2);
+
+          const tsContractIdSeed = toDeterministicUuid(
+            `elektra_ts_contract:${tenantUuid}`,
+            contractNo,
+          );
+          const tsUpsert = await tx.query<{ ts_contract_id: string; inserted: boolean }>(
+            `INSERT INTO public.timeshare_deed_contract (
+               ts_contract_id, tenant_id, seller_vkn_id, contract_no,
+               legal_regime, unit_id, annual_period_no, period_nights,
+               buyer_profile_id, contract_currency, total_contract_price,
+               signed_at, signing_date, cooling_off_ends_at,
+               withdrawal_form_delivered_at, pre_contract_info_delivered_at,
+               contract_status
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, $4,
+               'KMK_634_DEED_MIN_15D'::timeshare_legal_regime_enum, $5::uuid, $6, $7,
+               $8::uuid, 'TRY', $9::numeric(18,2),
+               $10::timestamptz, ($10::timestamptz AT TIME ZONE 'Europe/Istanbul')::date, $11::timestamptz,
+               $12::timestamptz, $13::timestamptz,
+               $14
+             )
+             ON CONFLICT (tenant_id, contract_no) DO UPDATE SET
+               cooling_off_ends_at = EXCLUDED.cooling_off_ends_at,
+               withdrawal_form_delivered_at = COALESCE(EXCLUDED.withdrawal_form_delivered_at, public.timeshare_deed_contract.withdrawal_form_delivered_at),
+               pre_contract_info_delivered_at = COALESCE(EXCLUDED.pre_contract_info_delivered_at, public.timeshare_deed_contract.pre_contract_info_delivered_at),
+               contract_status = EXCLUDED.contract_status
+             RETURNING ts_contract_id::text AS ts_contract_id, (xmax = 0) AS inserted`,
+            [
+              tsContractIdSeed,
+              tenantUuid,
+              sellerVknId,
+              contractNo,
+              unitId,
+              ts.annualPeriodNo,
+              periodNights,
+              buyerProfileId,
+              totalPriceStr,
+              signedAtIso,
+              ts.coolingOffLockedUntil,
+              ts.withdrawalFormDeliveredAt ?? null,
+              ts.preContractInfoDeliveredAt ?? null,
+              contractStatus,
+            ],
+          );
+          const persistedContract = tsUpsert.rows[0]!;
+          if (persistedContract.inserted) {
+            timesharesInserted += 1;
+          } else {
+            timesharesUpdated += 1;
+          }
+
+          const totalSenets = ts.senetNotes.length;
+          for (const senet of ts.senetNotes) {
+            const senetId = toDeterministicUuid(
+              `elektra_senet:${tenantUuid}`,
+              `${contractNo}:${senet.senetNumber.trim() || String(senet.installmentNo)}`,
+            );
+            const custodyStatus =
+              senet.protestStatus === 'PROTESTED'
+                ? 'PROTESTED'
+                : senet.protestStatus === 'RECALLED_FROM_BANK'
+                  ? 'RECALLED_FROM_BANK'
+                  : 'VAULT_HELD';
+            const senetRes = await tx.query<{ senet_id: string }>(
+              `INSERT INTO public.promissory_senet_note (
+                 senet_id, tenant_id, seller_vkn_id, ts_contract_id,
+                 installment_seq_no, total_installments, note_legal_form,
+                 due_date, amount_try, custody_status
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+                 $5, $6, 'NAMA_YAZILI_NON_ENDORS',
+                 $7::date, $8::numeric(18,2), $9
+               )
+               ON CONFLICT (ts_contract_id, installment_seq_no) DO NOTHING
+               RETURNING senet_id::text AS senet_id`,
+              [
+                senetId,
+                tenantUuid,
+                sellerVknId,
+                persistedContract.ts_contract_id,
+                senet.installmentNo,
+                totalSenets,
+                senet.dueDate,
+                senet.nominalAmount.amount.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2),
+                custodyStatus,
+              ],
+            );
+            if (senetRes.rows.length > 0) {
+              senetsInserted += 1;
+            }
+          }
+
+          for (const aidat of ts.aidatOpeningBalances ?? []) {
+            const budgetProjectId = toDeterministicUuid(
+              `elektra_hoa_budget:${tenantUuid}`,
+              String(aidat.fiscalYear),
+            );
+            await tx.query(
+              `INSERT INTO public.hoa_annual_budget_project (
+                 budget_project_id, tenant_id, hoa_vkn_id, fiscal_year,
+                 equal_share_pool_try, arsa_payi_pool_try,
+                 notified_owners_at, objection_window_ends, project_status
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4::smallint,
+                 0.00, 0.00,
+                 make_date($4::int, 1, 1), make_date($4::int, 1, 15), 'FINALIZED_BINDING'
+               )
+               ON CONFLICT (budget_project_id) DO NOTHING`,
+              [budgetProjectId, tenantUuid, hoaVknId, aidat.fiscalYear],
+            );
+
+            const aidatId = toDeterministicUuid(
+              `elektra_aidat:${tenantUuid}`,
+              `${contractNo}:${aidat.aidatSourceId.trim()}`,
+            );
+            const principalStr = new Decimal(aidat.principalAmountTry)
+              .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+              .toFixed(2);
+            const paidPrincipalStr = new Decimal(aidat.paidPrincipalTry ?? 0)
+              .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+              .toFixed(2);
+            const delayCompStr = new Decimal(aidat.simpleDelayCompTry ?? 0)
+              .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+              .toFixed(2);
+            const accrualStatus = new Decimal(paidPrincipalStr).gte(principalStr)
+              ? 'PAID_FULL'
+              : new Decimal(paidPrincipalStr).gt(0)
+                ? 'PARTIALLY_PAID'
+                : 'UNPAID';
+
+            const aidatRes = await tx.query<{ aidat_id: string }>(
+              `INSERT INTO public.hoa_aidat_installment_accrual (
+                 aidat_id, tenant_id, seller_vkn_id, budget_project_id, ts_contract_id,
+                 due_date, principal_amount_try, paid_principal_try, simple_delay_comp_try,
+                 settlement_source, billing_year_month, accrual_status
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+                 $6::date, $7::numeric(18,2), $8::numeric(18,2), $9::numeric(18,2),
+                 'OPENING_BALANCE_FORWARD', $10, $11
+               )
+               ON CONFLICT (aidat_id) DO NOTHING
+               RETURNING aidat_id::text AS aidat_id`,
+              [
+                aidatId,
+                tenantUuid,
+                hoaVknId,
+                budgetProjectId,
+                persistedContract.ts_contract_id,
+                aidat.dueDate,
+                principalStr,
+                paidPrincipalStr,
+                delayCompStr,
+                aidat.billingYearMonth ?? aidat.dueDate.slice(0, 7),
+                accrualStatus,
+              ],
+            );
+            if (aidatRes.rows.length > 0) {
+              aidatBalancesInserted += 1;
+            }
+          }
+        }
+      }
+
       const report: ElektraPgBulkIngestionReport = {
         tenantUuid,
         dryRun,
@@ -1560,6 +1941,10 @@ export async function ingestElektraExportsToPostgresAsync(
         reservationsInserted,
         reservationsUpdated,
         folioWindowsCreated,
+        timesharesInserted,
+        timesharesUpdated,
+        senetsInserted,
+        aidatBalancesInserted,
       };
       if (dryRun) {
         throw new ElektraDryRunRollbackSentinel(report);

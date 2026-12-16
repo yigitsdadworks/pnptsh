@@ -125,17 +125,6 @@ export interface SpaAppointmentSlotInput {
   readonly guestId: string;
 }
 
-export interface DevremulkContractAndSenetInput {
-  readonly contractId: string;
-  readonly deedUnitId: string;
-  readonly periodNo: number;
-  readonly buyerProfileId: string;
-  readonly signedAtIso: string;
-  readonly coolingOffLockedUntilIso: string;
-  readonly status: string;
-  readonly senetCount: number;
-}
-
 export interface OutboxEventInput {
   readonly eventId: string;
   readonly channel: OutboxChannel;
@@ -696,50 +685,6 @@ export class PanopteshOperationalRepository {
 
     return {
       appointmentId: input.appointmentId,
-    };
-  }
-
-  public async upsertDevremulkContractAndSenet(
-    ctx: TenantRlsTransactionContext,
-    input: DevremulkContractAndSenetInput
-  ): Promise<{ contractId: string; senetGenerated: number }> {
-    await this.client.query(
-      `INSERT INTO timeshare_deed_contract (
-        tenant_id, ts_contract_id, contract_id, contract_no, legal_regime, unit_id, annual_period_no, period_nights, buyer_profile_id, total_contract_price, signed_at, cooling_off_ends_at, contract_status
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-      ON CONFLICT (ts_contract_id) DO UPDATE SET
-        contract_status = EXCLUDED.contract_status,
-        cooling_off_ends_at = EXCLUDED.cooling_off_ends_at;`,
-      [
-        ctx.tenantId,
-        input.contractId,
-        input.contractId,
-        input.contractId.slice(0, 24),
-        'KMK_634_DEED_MIN_15D',
-        input.deedUnitId,
-        input.periodNo,
-        7,
-        input.buyerProfileId,
-        '250000.00',
-        input.signedAtIso,
-        input.coolingOffLockedUntilIso,
-        input.status,
-      ]
-    );
-
-    for (let i = 1; i <= input.senetCount; i++) {
-      const senetId = `${input.contractId}_senet_${i}`;
-      await this.client.query(
-        `INSERT INTO promissory_senet_note (
-          tenant_id, senet_id, ts_contract_id, installment_seq_no, total_installments, due_date, amount_try, custody_status
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8);`,
-        [ctx.tenantId, senetId, input.contractId, i, input.senetCount, '2027-01-15', '15000.00', 'ACTIVE']
-      );
-    }
-
-    return {
-      contractId: input.contractId,
-      senetGenerated: input.senetCount,
     };
   }
 
