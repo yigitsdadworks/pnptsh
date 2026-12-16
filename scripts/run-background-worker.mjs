@@ -35,6 +35,7 @@ const {
   CoreFolioAndNightAuditRepository,
   PostgresSubjectEncryptionKeyRepository,
   KvkkFiscalRetentionError,
+  KVKK_ACTIVE_RESERVATION_STATUSES,
   checkDatabaseSchemaParityAsync,
   toDeterministicUuid,
 } = dbModule;
@@ -42,6 +43,7 @@ const {
 export const MAX_OUTBOX_POLL_INTERVAL_MS = 60_000;
 export const DEFAULT_OUTBOX_POLL_INTERVAL_MS = 30_000;
 export const DEFAULT_KVKK_DESTRUCTION_INTERVAL_DAYS = 180;
+export const DEFAULT_KVKK_RETENTION_INACTIVITY_DAYS = 1825; // 5 years
 
 export function resolveKvkkDestructionIntervalDays(rawValue) {
   const parsed = Number(
@@ -50,6 +52,18 @@ export function resolveKvkkDestructionIntervalDays(rawValue) {
   if (!Number.isFinite(parsed) || parsed < 1) {
     throw new Error(
       `INVALID_KVKK_DESTRUCTION_INTERVAL_DAYS: interval must be >= 1 day (received '${String(rawValue)}').`,
+    );
+  }
+  return Math.floor(parsed);
+}
+
+export function resolveKvkkRetentionInactivityDays(rawValue) {
+  const parsed = Number(
+    rawValue ?? process.env['PANOPTESH_KVKK_RETENTION_INACTIVITY_DAYS'] ?? DEFAULT_KVKK_RETENTION_INACTIVITY_DAYS,
+  );
+  if (!Number.isFinite(parsed) || parsed < 1) {
+    throw new Error(
+      `INVALID_KVKK_RETENTION_INACTIVITY_DAYS: inactivity window must be >= 1 day (received '${String(rawValue)}').`,
     );
   }
   return Math.floor(parsed);
@@ -67,13 +81,29 @@ export async function runKvkkPeriodicDestructionCycle(driver, tenantId, options 
   const referenceDateIso = options.referenceDateIso ?? null;
   const subjectLimit = Math.max(1, Number(options.subjectLimit ?? 500));
 
-  if (!force) {
+  // Wave-19 Sprint 04 (P0-4): irreversible destruction requires an explicit DPO approval reference.
+  // dryRun defaults to true unless a dpoApprovalRef is supplied; dryRun === false without a ref fails closed.
+  const dpoApprovalRef =
+    typeof options.dpoApprovalRef === 'string' && options.dpoApprovalRef.trim().length > 0
+      ? options.dpoApprovalRef.trim()
+      : null;
+  const dryRun = options.dryRun === undefined || options.dryRun === null ? dpoApprovalRef === null : Boolean(options.dryRun);
+  if (!dryRun && dpoApprovalRef === null) {
+    throw new Error(
+      'KVKK_DPO_APPROVAL_REQUIRED: destructive KVKK periodic destruction requires a non-empty dpoApprovalRef (use dryRun to preview eligible profiles).',
+    );
+  }
+  const retentionInactivityDays = resolveKvkkRetentionInactivityDays(options.retentionInactivityDays);
+
+  // Dry runs are previews: never gated by (and never advance) the destructive-sweep schedule.
+  if (!force && !dryRun) {
     const lastRun = await driver.withTenantTransaction(tenantId, async (client) => {
       const res = await client.query(
         `SELECT executed_at::text AS executed_at,
                 (NOW() - executed_at) < ($2::int * INTERVAL '1 day') AS within_interval
            FROM public.kvkk_periodic_destruction_log
           WHERE tenant_id = $1::uuid
+            AND dry_run = false
           ORDER BY executed_at DESC
           LIMIT 1`,
         [tenantId, intervalDays],
@@ -91,6 +121,9 @@ export async function runKvkkPeriodicDestructionCycle(driver, tenantId, options 
         subjectsShredded: 0,
         subjectsRetainedVuk: 0,
         attachmentsDeleted: 0,
+        dryRun,
+        dpoApprovalRef,
+        eligibleProfileIds: [],
       };
     }
   }
@@ -104,9 +137,30 @@ export async function runKvkkPeriodicDestructionCycle(driver, tenantId, options 
         WHERE gp.tenant_id = $1::uuid
           AND gp.first_name <> '[KVKK_SHREDDED]'
           AND sek.shredded_at IS NULL
+          AND gp.updated_at < ($2::timestamptz - ($3::int * INTERVAL '1 day'))
+          AND NOT EXISTS (
+            SELECT 1 FROM public.reservation_master rm
+             WHERE rm.tenant_id = gp.tenant_id
+               AND rm.primary_profile_id = gp.profile_id
+               AND rm.reservation_status = ANY($5::text[])
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM public.reservation_stay_occupant rso
+              INNER JOIN public.reservation_master rm2
+                ON rm2.reservation_id = rso.reservation_id AND rm2.tenant_id = rso.tenant_id
+             WHERE rso.tenant_id = gp.tenant_id
+               AND rso.profile_id = gp.profile_id
+               AND rm2.reservation_status = ANY($5::text[])
+          )
         ORDER BY gp.created_at ASC
-        LIMIT $2`,
-      [tenantId, subjectLimit],
+        LIMIT $4`,
+      [
+        tenantId,
+        referenceDateIso ?? new Date().toISOString(),
+        retentionInactivityDays,
+        subjectLimit,
+        [...KVKK_ACTIVE_RESERVATION_STATUSES],
+      ],
     );
     return res.rows.map((r) => String(r.profile_id)).filter(Boolean);
   });
@@ -116,9 +170,20 @@ export async function runKvkkPeriodicDestructionCycle(driver, tenantId, options 
   let subjectsShredded = 0;
   let subjectsRetainedVuk = 0;
   let attachmentsDeleted = 0;
+  const eligibleProfileIds = [];
 
   for (const profileId of candidateProfileIds) {
     subjectsEvaluated += 1;
+    if (dryRun) {
+      // Preview only: report profiles that pass eligibility AND the statutory retention gate; shred nothing.
+      const retention = await keyRepo.checkSubjectFiscalRetention(profileId, tenantId, referenceDateIso);
+      if (retention.blocked) {
+        subjectsRetainedVuk += 1;
+      } else {
+        eligibleProfileIds.push(profileId);
+      }
+      continue;
+    }
     try {
       const shredRes = await keyRepo.shredSubjectEncryptionKeyAndProfile({
         profileId,
@@ -145,10 +210,10 @@ export async function runKvkkPeriodicDestructionCycle(driver, tenantId, options 
     const res = await client.query(
       `INSERT INTO public.kvkk_periodic_destruction_log (
          tenant_id, executed_at, subjects_evaluated, subjects_shredded,
-         subjects_retained_vuk, attachments_deleted
-       ) VALUES ($1::uuid, NOW(), $2::int, $3::int, $4::int, $5::int)
+         subjects_retained_vuk, attachments_deleted, dry_run, dpo_approval_ref
+       ) VALUES ($1::uuid, NOW(), $2::int, $3::int, $4::int, $5::int, $6::boolean, $7::text)
        RETURNING log_id::text AS log_id, executed_at::text AS executed_at`,
-      [tenantId, subjectsEvaluated, subjectsShredded, subjectsRetainedVuk, attachmentsDeleted],
+      [tenantId, subjectsEvaluated, subjectsShredded, subjectsRetainedVuk, attachmentsDeleted, dryRun, dpoApprovalRef],
     );
     return res.rows[0];
   });
@@ -163,6 +228,10 @@ export async function runKvkkPeriodicDestructionCycle(driver, tenantId, options 
     subjectsShredded,
     subjectsRetainedVuk,
     attachmentsDeleted,
+    dryRun,
+    dpoApprovalRef,
+    eligibleCount: eligibleProfileIds.length,
+    eligibleProfileIds,
   };
 }
 
@@ -311,6 +380,9 @@ export async function runBackgroundWorkerCycle(options = {}) {
           force: runKvkkDestruction,
           intervalDays: options.kvkkDestructionIntervalDays,
           referenceDateIso: options.kvkkReferenceDateIso,
+          retentionInactivityDays: options.kvkkRetentionInactivityDays,
+          dryRun: options.kvkkDryRun,
+          dpoApprovalRef: options.kvkkDpoApprovalRef,
         });
         kvkkDestructionResults.push({ tenantId, result: kvkkRes });
       }
@@ -410,31 +482,35 @@ export async function startBackgroundWorkerLoop(options = {}) {
   return { stop, intervalMs };
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const argv = process.argv.slice(2);
+/**
+ * Resolves worker CLI options from argv/env. Exported so the opt-in KVKK auto-sweep gate is testable.
+ * Wave-19 Sprint 04 (P0-4): unattended KVKK sweep runs only when PANOPTESH_KVKK_AUTO_SWEEP_ENABLED === 'true'.
+ */
+export function resolveWorkerCliOptions(argv, env = process.env) {
   const once = argv.includes('--once');
-  const runNightAudit = argv.includes('--run-night-audit');
-  const runKvkkDestruction = argv.includes('--run-kvkk-destruction');
-  const skipSchemaCheck = argv.includes('--skip-schema-check');
-  const tenantId = extractFlagValue(argv, '--tenant-id');
-  const businessDate = extractFlagValue(argv, '--business-date');
-  const actorUserId = extractFlagValue(argv, '--actor-user-id');
-  const actorRoleCode = extractFlagValue(argv, '--actor-role');
   const intervalRaw = extractFlagValue(argv, '--interval-ms');
   const batchLimitRaw = extractFlagValue(argv, '--outbox-batch-limit');
-
-  const opts = {
-    tenantId,
-    businessDate,
-    actorUserId,
-    actorRoleCode,
-    runNightAudit,
-    runKvkkDestruction,
-    checkKvkkDestructionSchedule: !once,
-    skipSchemaCheck,
-    intervalMs: intervalRaw ? Number(intervalRaw) : undefined,
-    outboxBatchLimit: batchLimitRaw ? Number(batchLimitRaw) : undefined,
+  return {
+    once,
+    opts: {
+      tenantId: extractFlagValue(argv, '--tenant-id'),
+      businessDate: extractFlagValue(argv, '--business-date'),
+      actorUserId: extractFlagValue(argv, '--actor-user-id'),
+      actorRoleCode: extractFlagValue(argv, '--actor-role'),
+      runNightAudit: argv.includes('--run-night-audit'),
+      runKvkkDestruction: argv.includes('--run-kvkk-destruction'),
+      checkKvkkDestructionSchedule: !once && env['PANOPTESH_KVKK_AUTO_SWEEP_ENABLED'] === 'true',
+      kvkkDpoApprovalRef: extractFlagValue(argv, '--dpo-approval-ref') ?? env['PANOPTESH_KVKK_DPO_APPROVAL_REF'],
+      kvkkDryRun: argv.includes('--kvkk-dry-run') ? true : undefined,
+      skipSchemaCheck: argv.includes('--skip-schema-check'),
+      intervalMs: intervalRaw ? Number(intervalRaw) : undefined,
+      outboxBatchLimit: batchLimitRaw ? Number(batchLimitRaw) : undefined,
+    },
   };
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const { once, opts } = resolveWorkerCliOptions(process.argv.slice(2));
 
   if (once) {
     const result = await runBackgroundWorkerCycle(opts);

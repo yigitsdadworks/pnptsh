@@ -21,7 +21,7 @@ import {
 } from '@panoptesh/contracts';
 import type { SqlQueryDriver } from './pg-pool-driver.js';
 
-const KVKK_ACTIVE_RESERVATION_STATUSES: readonly string[] = Array.from(
+export const KVKK_ACTIVE_RESERVATION_STATUSES: readonly string[] = Array.from(
   new Set<string>([...ACTIVE_PRE_ARRIVAL_STATUSES, ...INVENTORY_HOLDING_STATUSES]),
 );
 import type { DatabaseQueryClient } from './read-replica.js';
@@ -34,6 +34,10 @@ export interface SubjectFiscalRetentionStatus {
   readonly activeReservationCount: number;
   readonly recentFolioEntryCount: number;
   readonly activeTimeshareDeedCount: number;
+  /** Wave-19 S4 (P0-4): reservations where the subject is a stay occupant (companion/sharer) that are active/in-house/upcoming. */
+  readonly activeOccupantStayCount: number;
+  /** Wave-19 S4 (P0-4): stays (as occupant or primary guest) departing within the 5-year Law 1774 KBS register / VUK 253 window. */
+  readonly recentStayRegisterCount: number;
   readonly latestFiscalDate: string | null;
 }
 
@@ -45,7 +49,7 @@ export class KvkkFiscalRetentionError extends Error {
   constructor(retention: SubjectFiscalRetentionStatus, message?: string) {
     super(
       message ??
-        `VUK_253_FISCAL_RETENTION_ACTIVE: Cannot destroy subject DEK or taxpayer identity under TTK Art. 82 (10-year commercial book retention) & VUK Art. 253 (5-year tax record retention) (invoices=${retention.recentInvoiceCount}, activeReservations=${retention.activeReservationCount}, folioEntries=${retention.recentFolioEntryCount}, activeTimeshareDeeds=${retention.activeTimeshareDeedCount}).`,
+        `VUK_253_FISCAL_RETENTION_ACTIVE: Cannot destroy subject DEK or taxpayer identity under TTK Art. 82 (10-year commercial book retention) & VUK Art. 253 (5-year tax record retention) (invoices=${retention.recentInvoiceCount}, activeReservations=${retention.activeReservationCount}, folioEntries=${retention.recentFolioEntryCount}, activeTimeshareDeeds=${retention.activeTimeshareDeedCount}, activeOccupantStays=${retention.activeOccupantStayCount}, recentStayRegister=${retention.recentStayRegisterCount}).`,
     );
     this.name = 'KvkkFiscalRetentionError';
     this.retention = retention;
@@ -71,7 +75,7 @@ export async function checkSubjectFiscalRetentionTx(
       ? new Date(referenceDateIso).toISOString()
       : new Date().toISOString();
 
-  const [invRes, resRes, folioRes, deedRes] = await Promise.all([
+  const [invRes, resRes, folioRes, deedRes, occupantRes, stayRegisterRes] = await Promise.all([
     client.query<{ cnt: number; latest_ts: string | null }>(
       `SELECT COUNT(*)::int AS cnt, MAX(edi.fiscal_document_ts)::text AS latest_ts
          FROM public.e_document_invoice edi
@@ -116,12 +120,46 @@ export async function checkSubjectFiscalRetentionTx(
           AND contract_status NOT IN ('CAYMA_RESCINDED', 'CANCELLED', 'TERMINATED')`,
       [tenantId, profileId],
     ),
+    // Wave-19 S4 (P0-4): companions/sharers on an active, in-house or upcoming stay.
+    client.query<{ cnt: number }>(
+      `SELECT COUNT(DISTINCT rso.stay_id)::int AS cnt
+         FROM public.reservation_stay_occupant rso
+         INNER JOIN public.reservation_master rm
+           ON rm.reservation_id = rso.reservation_id
+          AND rm.tenant_id = rso.tenant_id
+        WHERE rso.tenant_id = $1::uuid
+          AND rso.profile_id = $2::uuid
+          AND rm.reservation_status = ANY($3::text[])`,
+      [tenantId, profileId, KVKK_ACTIVE_RESERVATION_STATUSES],
+    ),
+    // Wave-19 S4 (P0-4): Law 1774 KBS stay register / VUK Art. 253 5-year window for occupants AND primary guests
+    // (even when no invoice was ever issued).
+    client.query<{ cnt: number }>(
+      `SELECT (
+                (SELECT COUNT(*)
+                   FROM public.reservation_stay_occupant rso
+                   INNER JOIN public.reservation_master rm
+                     ON rm.reservation_id = rso.reservation_id
+                    AND rm.tenant_id = rso.tenant_id
+                  WHERE rso.tenant_id = $1::uuid
+                    AND rso.profile_id = $2::uuid
+                    AND rm.departure_date >= ($3::date - INTERVAL '5 years'))
+              + (SELECT COUNT(*)
+                   FROM public.reservation_master rm
+                  WHERE rm.tenant_id = $1::uuid
+                    AND rm.primary_profile_id = $2::uuid
+                    AND rm.departure_date >= ($3::date - INTERVAL '5 years'))
+              )::int AS cnt`,
+      [tenantId, profileId, refTs],
+    ),
   ]);
 
   const recentInvoiceCount = Number(invRes.rows[0]?.cnt ?? 0);
   const activeReservationCount = Number(resRes.rows[0]?.cnt ?? 0);
   const recentFolioEntryCount = Number(folioRes.rows[0]?.cnt ?? 0);
   const activeTimeshareDeedCount = Number(deedRes.rows[0]?.cnt ?? 0);
+  const activeOccupantStayCount = Number(occupantRes.rows[0]?.cnt ?? 0);
+  const recentStayRegisterCount = Number(stayRegisterRes.rows[0]?.cnt ?? 0);
 
   const candidates = [
     invRes.rows[0]?.latest_ts ?? null,
@@ -135,7 +173,9 @@ export async function checkSubjectFiscalRetentionTx(
     recentInvoiceCount > 0 ||
     activeReservationCount > 0 ||
     recentFolioEntryCount > 0 ||
-    activeTimeshareDeedCount > 0;
+    activeTimeshareDeedCount > 0 ||
+    activeOccupantStayCount > 0 ||
+    recentStayRegisterCount > 0;
 
   return {
     blocked,
@@ -144,6 +184,8 @@ export async function checkSubjectFiscalRetentionTx(
     activeReservationCount,
     recentFolioEntryCount,
     activeTimeshareDeedCount,
+    activeOccupantStayCount,
+    recentStayRegisterCount,
     latestFiscalDate,
   };
 }
