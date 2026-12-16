@@ -4224,6 +4224,14 @@ export function resolveTrustedClientIp(req: IncomingMessage): string {
   return req.socket?.remoteAddress || 'unknown';
 }
 
+/**
+ * Wave-18 Sprint 04 (O-P2-12): Explicit serverless memory bounds for process-local
+ * SSE client registry & offline/bridge event buffers. Multi-instance state sync is
+ * backed by PostgreSQL `public.tenant_revision_event` polling when `DATABASE_URL` is active.
+ */
+export const MAX_SSE_CLIENTS = 250;
+export const MAX_OFFLINE_QUEUE = 500;
+
 export function createPanopteshPortalServer(
   options: PanopteshPortalServerOptions = {},
 ): PanopteshPortalServer {
@@ -4238,7 +4246,31 @@ export function createPanopteshPortalServer(
         : undefined,
     );
   const defaultActor = options.defaultActor ?? PORTAL_GUEST_READ_ONLY_ACTOR;
-  const realtimeOutboxRepo = new RealtimeOutboxRepository(getSharedPostgresPoolDriver());
+  const pgDriver = getSharedPostgresPoolDriver();
+  const realtimeOutboxRepo = new RealtimeOutboxRepository(pgDriver);
+
+  async function persistTenantRevisionEventAsync(
+    tenantIdOrUuid: string | null | undefined,
+  ): Promise<number | null> {
+    if (!process.env['DATABASE_URL']) return null;
+    if (!tenantIdOrUuid || tenantIdOrUuid === UNAUTHENTICATED_TENANT_UUID) return null;
+    const tenantUuid = resolveTenantUuidFromIdentifier(tenantIdOrUuid);
+    if (!tenantUuid || tenantUuid === UNAUTHENTICATED_TENANT_UUID) return null;
+    try {
+      return await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+        const ins = await client.query<{ rev_id: string }>(
+          `INSERT INTO public.tenant_revision_event (tenant_id)
+           VALUES ($1::uuid)
+           RETURNING rev_id::bigint::text AS rev_id`,
+          [tenantUuid],
+        );
+        const parsed = Number(ins.rows[0]?.rev_id ?? 0);
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+      });
+    } catch {
+      return null;
+    }
+  }
   const portalPosPreFlightValidator = new TouchPosTerminalController('PORTAL-POS-PREFLIGHT', {
     hmacSecret: options.sessionHmacSecret,
   });
@@ -5273,7 +5305,11 @@ export function createPanopteshPortalServer(
       appliedToPortalAtIso,
       portalRevision: nextRevision,
     };
+    if (crossAppEventJournal.length >= MAX_OFFLINE_QUEUE) {
+      crossAppEventJournal.splice(0, crossAppEventJournal.length - MAX_OFFLINE_QUEUE + 1);
+    }
     crossAppEventJournal.push(journalEntry);
+    await persistTenantRevisionEventAsync(eventTenantId);
 
     const seqId = wsSeqCounter++;
     const crossAppSsePayload = {
@@ -6662,6 +6698,16 @@ export function createPanopteshPortalServer(
         }
 
         const clientEntry = { res, topic: scopedTopic, rawTopic: topic, tenantUuid };
+        while (sseClients.size >= MAX_SSE_CLIENTS) {
+          const oldestClient = sseClients.values().next().value;
+          if (!oldestClient) break;
+          sseClients.delete(oldestClient);
+          try {
+            oldestClient.res.end();
+          } catch {
+            // ignore already-closed socket
+          }
+        }
         sseClients.add(clientEntry);
 
         const unsubscribe = gateway.sseHub.subscribeForTenant(
@@ -6684,6 +6730,7 @@ export function createPanopteshPortalServer(
         );
 
         let outboxSeqWatermark = 0;
+        let revisionEventWatermark = 0;
         let outboxPollInFlight = false;
         let streamClosed = false;
         if (process.env['DATABASE_URL']) {
@@ -6700,25 +6747,64 @@ export function createPanopteshPortalServer(
               writeUniqueFrame(row.event_id, row.event_name, row.payload_jsonb);
             }
           }
+          revisionEventWatermark = await pgDriver
+            .withTenantTransaction(tenantUuid, async (client) => {
+              const revRes = await client.query<{ latest_rev: string }>(
+                `SELECT COALESCE(MAX(rev_id), 0)::bigint::text AS latest_rev
+                   FROM public.tenant_revision_event
+                  WHERE tenant_id = $1::uuid`,
+                [tenantUuid],
+              );
+              return Number(revRes.rows[0]?.latest_rev ?? 0);
+            })
+            .catch(() => 0);
         }
 
         const outboxPoller = process.env['DATABASE_URL']
           ? setInterval(() => {
               if (streamClosed || outboxPollInFlight) return;
               outboxPollInFlight = true;
-              void realtimeOutboxRepo
-                .pollEventsSince(tenantUuid, {
-                  topic,
-                  afterSeqId: outboxSeqWatermark,
-                  limit: 50,
-                })
-                .then(({ rows, latestSeqId }) => {
+              void Promise.all([
+                realtimeOutboxRepo
+                  .pollEventsSince(tenantUuid, {
+                    topic,
+                    afterSeqId: outboxSeqWatermark,
+                    limit: 50,
+                  })
+                  .catch(() => ({ rows: [], latestSeqId: outboxSeqWatermark })),
+                pgDriver
+                  .withTenantTransaction(tenantUuid, async (client) => {
+                    const revRows = await client.query<{ rev_id: string; created_at: string }>(
+                      `SELECT rev_id::bigint::text AS rev_id, created_at::text AS created_at
+                         FROM public.tenant_revision_event
+                        WHERE tenant_id = $1::uuid
+                          AND rev_id > $2::bigint
+                        ORDER BY rev_id ASC
+                        LIMIT 50`,
+                      [tenantUuid, revisionEventWatermark],
+                    );
+                    return revRows.rows;
+                  })
+                  .catch(() => [] as Array<{ rev_id: string; created_at: string }>),
+              ])
+                .then(([{ rows, latestSeqId }, revRows]) => {
                   if (streamClosed) return;
                   if (latestSeqId > outboxSeqWatermark) {
                     outboxSeqWatermark = latestSeqId;
                   }
                   for (const row of rows) {
                     writeUniqueFrame(row.event_id, row.event_name, row.payload_jsonb);
+                  }
+                  for (const revRow of revRows) {
+                    const nextRevId = Number(revRow.rev_id);
+                    if (Number.isFinite(nextRevId) && nextRevId > revisionEventWatermark) {
+                      revisionEventWatermark = nextRevId;
+                    }
+                    writeUniqueFrame(`rev_${revRow.rev_id}`, 'TENANT_REVISION', {
+                      tenantUuid,
+                      revId: nextRevId,
+                      createdAtIso: revRow.created_at,
+                    });
                   }
                 })
                 .catch(() => {})
@@ -8758,8 +8844,16 @@ export function createPanopteshPortalServer(
           queuedAtIso: new Date().toISOString(),
         };
 
+        if (offlineQueue.length >= MAX_OFFLINE_QUEUE) {
+          offlineQueue.splice(0, offlineQueue.length - MAX_OFFLINE_QUEUE + 1);
+        }
         offlineQueue.push(queuedItem);
         syncRevision += 1;
+        const offlineTenantHint =
+          (typeof body?.['tenantId'] === 'string' && body['tenantId'].trim()) ||
+          proxyCtx.reqActor?.tenantId ||
+          (typeof req.headers['x-tenant-id'] === 'string' ? req.headers['x-tenant-id'].trim() : null);
+        const persistedRevId = await persistTenantRevisionEventAsync(offlineTenantHint);
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(
@@ -8768,6 +8862,7 @@ export function createPanopteshPortalServer(
             queuedItem,
             queuedOfflineMutationsCount: offlineQueue.length,
             syncRevision,
+            ...(persistedRevId !== null ? { tenantRevisionEventId: persistedRevId } : {}),
           }),
         );
         return;

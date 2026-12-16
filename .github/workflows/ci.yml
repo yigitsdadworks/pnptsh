@@ -61,6 +61,8 @@ jobs:
           --health-retries 5
     env:
       DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/panoptesh_test
+      PANOPTES_PII_BLIND_INDEX_KEY: ci-ephemeral-pii-blind-index-key-0123456789abcdef0123456789abcdef
+      PANOPTES_KVKK_KMS_MASTER_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -89,5 +91,13 @@ jobs:
       - name: Run full zero-fallback gates against PostgreSQL 17
         run: node scripts/verify-zero-fallback-gates.mjs
 
-      - name: Run cutover readiness gate
-        run: node scripts/verify-cutover-readiness-gate.mjs
+      - name: Run PostgreSQL 17 Vitest integration suites (Wave-15/16/17/18 + Core)
+        run: >-
+          pnpm exec vitest run
+          packages/db/src/__tests__/pg-wave15-*.test.ts
+          packages/db/src/__tests__/pg-wave16-*.test.ts
+          packages/db/src/__tests__/pg-wave17-*.test.ts
+          packages/db/src/__tests__/pg-wave18-*.test.ts
+
+      - name: Run cutover readiness gate (with full PG Vitest suite)
+        run: node scripts/verify-cutover-readiness-gate.mjs --run-tests

@@ -18,10 +18,6 @@
   ],
   "crons": [
     {
-      "path": "/api/cron/tick",
-      "schedule": "*/5 * * * *"
-    },
-    {
       "path": "/api/cron/sla-escalations",
       "schedule": "0 2 * * *"
     },

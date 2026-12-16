@@ -30,6 +30,13 @@ import {
   type CanonicalFolioWindowPurpose,
 } from '../tenant-context-resolver.js';
 
+/**
+ * Unified PostgreSQL transaction advisory lock key for BOTH monolithic
+ * (`executeNightAuditRollover`) and chunked (`executeNightAuditRolloverChunked`)
+ * Night Audit execution paths (Wave-18 Sprint 04: O-P2-5).
+ */
+export const NIGHT_AUDIT_ADVISORY_LOCK_KEY = 'night_audit' as const;
+
 export interface FolioSummaryRow {
   readonly folio_window_id: string;
   readonly reservation_id: string;
@@ -2339,8 +2346,8 @@ export class CoreFolioAndNightAuditRepository {
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       // Serialize concurrent Night Audit rollovers per tenant & lock resort_tenant_campus row exclusively
       await client.query(
-        `SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext('night_audit_rollover'))`,
-        [tenantUuid],
+        `SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext($2::text))`,
+        [tenantUuid, NIGHT_AUDIT_ADVISORY_LOCK_KEY],
       );
       const nextOpenDateRes = await client.query<{ bd: string }>(
         `SELECT TO_CHAR(
@@ -3271,11 +3278,11 @@ export class CoreFolioAndNightAuditRepository {
       const lastIdInChunk = chunkIds[chunkIds.length - 1]!;
       try {
         const chunkRes = await this.driver.withTenantTransaction(tenantUuid, async (client) => {
-          // Wave-17 Sprint 02 (O-P1-5): Acquire tenant-scoped Night Audit advisory lock per chunk TX
-          // to prevent concurrent workers from double-posting room nights.
+          // Wave-17 Sprint 02 (O-P1-5) & Wave-18 Sprint 04 (O-P2-5): Acquire unified tenant-scoped
+          // Night Audit advisory lock per chunk TX so monolithic and chunked paths serialize cleanly.
           await client.query(
-            `SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext('night_audit'))`,
-            [tenantUuid],
+            `SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext($2::text))`,
+            [tenantUuid, NIGHT_AUDIT_ADVISORY_LOCK_KEY],
           );
 
           const { kdvPct, konaklamaPct } = await resolveStatutoryTaxRatesTx(client, tenantUuid, closedDate, true);

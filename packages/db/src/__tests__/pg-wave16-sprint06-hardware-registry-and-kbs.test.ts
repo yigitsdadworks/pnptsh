@@ -99,7 +99,7 @@ describe('Wave-16 Sprint 06 — Hardware Daemon Packaging, DB Device Registry & 
   });
 
   it('1. Migration 051 (step 54) enforces Force-RLS, CHECK constraints, app_user grants, tenant_revision triggers & God-View alarms', async () => {
-    expect(EXPECTED_MIGRATION_STEP).toBe(54);
+    expect(EXPECTED_MIGRATION_STEP).toBeGreaterThanOrEqual(54);
     const parity = await checkDatabaseSchemaParityAsync(driver);
     expect(parity.ok).toBe(true);
     expect(parity.appliedStep).toBeGreaterThanOrEqual(54);

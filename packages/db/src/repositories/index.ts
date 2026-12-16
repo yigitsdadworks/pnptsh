@@ -19,6 +19,7 @@ export * from './statutory-tax-rates.js';
 export * from './reservation-lifecycle-repository.js';
 export {
   CoreFolioAndNightAuditRepository,
+  NIGHT_AUDIT_ADVISORY_LOCK_KEY,
   FolioResolutionError,
   NightAuditPrecheckError,
   NightAuditAuthorizationError,
