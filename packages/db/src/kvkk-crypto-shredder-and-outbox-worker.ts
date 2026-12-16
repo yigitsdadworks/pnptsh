@@ -1,10 +1,10 @@
 /**
  * @panoptesh/db - Wave 35 (Plan 10 Priority P2/P3: REM-08 & REM-10)
  *
- * 1. KvkkSubjectCryptoShredder (Law 6698 KVKK Art. 7 & VUK Art. 253 10-Year Tax Retention Interlock - REM-10):
+ * 1. KvkkSubjectCryptoShredder (Law 6698 KVKK Art. 7 & TTK Art. 82 (10-year commercial book retention) & VUK Art. 253 (5-year tax record retention) Interlock - REM-10):
  *    - Per-subject envelope DEKs (AES-256-GCM) with 32-byte cryptographic random entropy.
  *    - PII encryption/decryption with authenticated tag verification.
- *    - Statutory Retention Gate: 213 VUK Art. 253 (10-year fiscal retention) and 6102 TTK Art. 82.
+ *    - Statutory Retention Gate: TTK Art. 82 (10-year commercial book retention) & VUK Art. 253 (5-year tax record retention).
  *    - Irreversible in-memory zeroization (dek.fill(0)) and key deletion upon statutory erasure eligibility.
  *
  * 2. TransactionalOutboxWorker (REM-08 Reliable Outbox Consumer with Exponential Backoff & DLQ):
@@ -45,7 +45,7 @@ export class KvkkFiscalRetentionError extends Error {
   constructor(retention: SubjectFiscalRetentionStatus, message?: string) {
     super(
       message ??
-        `VUK_253_FISCAL_RETENTION_ACTIVE: Cannot destroy subject DEK or taxpayer identity under 213 VUK Art. 253 / 6102 TTK Art. 82 10-year retention (invoices=${retention.recentInvoiceCount}, activeReservations=${retention.activeReservationCount}, folioEntries=${retention.recentFolioEntryCount}, activeTimeshareDeeds=${retention.activeTimeshareDeedCount}).`,
+        `VUK_253_FISCAL_RETENTION_ACTIVE: Cannot destroy subject DEK or taxpayer identity under TTK Art. 82 (10-year commercial book retention) & VUK Art. 253 (5-year tax record retention) (invoices=${retention.recentInvoiceCount}, activeReservations=${retention.activeReservationCount}, folioEntries=${retention.recentFolioEntryCount}, activeTimeshareDeeds=${retention.activeTimeshareDeedCount}).`,
     );
     this.name = 'KvkkFiscalRetentionError';
     this.retention = retention;
@@ -53,8 +53,8 @@ export class KvkkFiscalRetentionError extends Error {
 }
 
 /**
- * Queries live PostgreSQL inside an active tenant transaction for 213 VUK Art. 253 / 6102 TTK Art. 82
- * 10-year statutory fiscal retention obligations:
+ * Queries live PostgreSQL inside an active tenant transaction for TTK Art. 82 (10-year commercial book retention)
+ * & VUK Art. 253 (5-year tax record retention) statutory obligations (enforcing the conservative 10-year window):
  *  - Any e_document_invoice within 10 years
  *  - Any active reservation_master
  *  - Any open/recent folio_ledger_entry within 10 years
@@ -514,9 +514,9 @@ export class PostgresSubjectEncryptionKeyRepository {
   }
 
   /**
-   * Evaluates 213 VUK Art. 253 / 6102 TTK Art. 82 10-year statutory retention inside the PostgreSQL
-   * transaction before shredding `public.subject_encryption_keys.encrypted_dek` and taxpayer identity
-   * fields on `public.golden_profile`. If under statutory retention:
+   * Evaluates TTK Art. 82 (10-year commercial book retention) & VUK Art. 253 (5-year tax record retention)
+   * statutory obligations inside the PostgreSQL transaction before shredding `public.subject_encryption_keys.encrypted_dek`
+   * and taxpayer identity fields on `public.golden_profile`. If under statutory retention:
    *  - Full DEK destruction is rejected with `VUK_253_FISCAL_RETENTION_ACTIVE` (409).
    *  - When `partialNonFiscalOnly: true`, only marketing/clinical fields are scrubbed while preserving
    *    the DEK and taxpayer identity columns.
@@ -1161,15 +1161,16 @@ export class KvkkSubjectCryptoShredder {
   }
 
   /**
-   * Evaluates statutory retention (213 VUK Art. 253 10-year rule) and irreversibly shreds the DEK
-   * if eligible, zeroizing memory with Buffer.fill(0) and updating PostgreSQL when attached.
+   * Evaluates statutory retention — TTK Art. 82 (10-year commercial book retention) &
+   * VUK Art. 253 (5-year tax record retention) — enforcing the conservative 10-year window and
+   * irreversibly shredding the DEK if eligible, zeroizing memory with Buffer.fill(0) and updating PostgreSQL when attached.
    */
   public executeRightToErasureShred(
     input: RightToErasureInput & { dsarId?: string | null },
   ): RightToErasureOutput {
     const meta = this.subjects.get(input.guestSubjectId);
 
-    // Evaluate 10-Year Statutory Fiscal Retention Gate under 213 VUK Art. 253 & 6102 TTK Art. 82
+    // Evaluate Statutory Fiscal Retention Gate: TTK Art. 82 (10-year commercial book retention) & VUK Art. 253 (5-year tax record retention)
     let isWithin10FiscalYears = false;
     if (meta?.latestFiscalInvoiceDate) {
       const invoiceDate = new Date(meta.latestFiscalInvoiceDate);
@@ -1203,7 +1204,7 @@ export class KvkkSubjectCryptoShredder {
         };
       }
 
-      // Partial non-fiscal/marketing scrubbing ONLY — DO NOT destroy DEK while under VUK 253 retention!
+      // Partial non-fiscal/marketing scrubbing ONLY — DO NOT destroy DEK while under TTK Art. 82 (10-year) & VUK Art. 253 (5-year) retention!
       if (this.keyRepository) {
         this.trackDbWrite(
           this.keyRepository

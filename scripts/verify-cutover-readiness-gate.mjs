@@ -109,12 +109,12 @@ recordGate(
 );
 
 // ---------------------------------------------------------------------------
-// Gate 2: All SQL Migrations 002..056 Present & Registered
+// Gate 2: All SQL Migrations 002..057 Present & Registered
 // ---------------------------------------------------------------------------
 const sqlDir = path.join(REPO_ROOT, 'packages/db/sql');
 const sqlFiles = fs.readdirSync(sqlDir).filter((f) => f.endsWith('.sql')).sort();
 const expectedPrefixes = [];
-for (let i = 2; i <= 56; i++) {
+for (let i = 2; i <= 57; i++) {
   expectedPrefixes.push(String(i).padStart(3, '0') + '_');
 }
 const missingPrefixes = expectedPrefixes.filter(
@@ -123,9 +123,9 @@ const missingPrefixes = expectedPrefixes.filter(
 const migrationPlan = buildForwardOnlyMigrationPlan();
 recordGate(
   'CUTOVER-05',
-  missingPrefixes.length === 0 && sqlFiles.length >= 55 && migrationPlan.length >= 59,
-  missingPrefixes.length === 0 && sqlFiles.length >= 55 && migrationPlan.length >= 59
-    ? `All SQL migrations 002..056 present (${sqlFiles.length} files) and ${migrationPlan.length} steps registered in migrate-prod-db.mjs.`
+  missingPrefixes.length === 0 && sqlFiles.length >= 56 && migrationPlan.length >= 60,
+  missingPrefixes.length === 0 && sqlFiles.length >= 56 && migrationPlan.length >= 60
+    ? `All SQL migrations 002..057 present (${sqlFiles.length} files) and ${migrationPlan.length} steps registered in migrate-prod-db.mjs.`
     : `Missing SQL prefixes: [${missingPrefixes.join(', ')}], sqlFiles: ${sqlFiles.length}, plan length: ${migrationPlan.length}`,
 );
 
@@ -195,12 +195,26 @@ try {
   const hasSpaBufferGist = gistRes.rows.some(
     (r) => String(r.tbl).includes('spa_appointment_booking'),
   );
+  const hasStaySegmentGist = gistRes.rows.some(
+    (r) => String(r.tbl).includes('reservation_stay_segment'),
+  );
+  const hasBoardBasisPeriodGist = gistRes.rows.some(
+    (r) => String(r.tbl).includes('board_basis_tax_component'),
+  );
   recordGate(
     'CUTOVER-07',
-    !hasBrokenSharerGist && hasUnitOverlapGist && hasSpaBufferGist,
-    !hasBrokenSharerGist && hasUnitOverlapGist && hasSpaBufferGist
-      ? `GiST constraints verified (${gistRes.rows.length} active; sharer blocker removed, unit-overlap & Spa 25m buffer active).`
-      : `GiST mismatch: brokenSharer=${hasBrokenSharerGist}, unitOverlap=${hasUnitOverlapGist}, spaBuffer=${hasSpaBufferGist}`,
+    !hasBrokenSharerGist &&
+      hasUnitOverlapGist &&
+      hasSpaBufferGist &&
+      hasStaySegmentGist &&
+      hasBoardBasisPeriodGist,
+    !hasBrokenSharerGist &&
+      hasUnitOverlapGist &&
+      hasSpaBufferGist &&
+      hasStaySegmentGist &&
+      hasBoardBasisPeriodGist
+      ? `GiST constraints verified (${gistRes.rows.length} active; sharer blocker removed, unit-overlap, Spa 25m buffer, stay-segment & board-basis period exclusions active).`
+      : `GiST mismatch: brokenSharer=${hasBrokenSharerGist}, unitOverlap=${hasUnitOverlapGist}, spaBuffer=${hasSpaBufferGist}, staySegment=${hasStaySegmentGist}, boardBasisPeriod=${hasBoardBasisPeriodGist}`,
   );
 
   // 3c. Sprint 10 schema columns present

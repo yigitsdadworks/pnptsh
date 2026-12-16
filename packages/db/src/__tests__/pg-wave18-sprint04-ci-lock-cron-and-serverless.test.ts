@@ -184,7 +184,7 @@ describe('Wave-18 Sprint 04 — CI PG Suite, Unified NA Lock, Single Cron & Serv
   });
 
   it('1. Migration 056 (step 59) widens uq_folio_ledger_entry_night_audit_stay_comp for AI components while blocking identical duplicates', async () => {
-    expect(EXPECTED_MIGRATION_STEP).toBe(59);
+    expect(EXPECTED_MIGRATION_STEP).toBeGreaterThanOrEqual(59);
     const parity = await checkDatabaseSchemaParityAsync(driver);
     expect(parity.ok).toBe(true);
     expect(parity.appliedStep).toBeGreaterThanOrEqual(59);

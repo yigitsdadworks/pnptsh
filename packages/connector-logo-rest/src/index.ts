@@ -18,7 +18,29 @@ export type LogoOutboxStatus =
   | 'ACK_LOGICALREF_LINKED'
   | 'PRIOR_PERIOD_ADJUSTMENT_ROUTED'
   | 'FAILED_TIMEOUT_504'
+  | 'UNCERTAIN'
   | 'REJECTED';
+
+/**
+ * Resolves whether Logo Tiger/Netsis auto-numbering (`NUMBER: '~'`) should be emitted.
+ * Controlled by explicit option or `PANOPTESH_LOGO_AUTO_NUMBER` (default `true` so Logo
+ * assigns legal sequential fiche/document numbers while `DOC_TRACK_NR` carries the
+ * deterministic idempotency key; explicit `false` preserves PMS-derived 16-char `NUMBER`).
+ */
+export function resolveUseLogoAutoNumber(explicit?: boolean): boolean {
+  if (typeof explicit === 'boolean') {
+    return explicit;
+  }
+  const raw = (process.env['PANOPTESH_LOGO_AUTO_NUMBER'] ?? '').trim().toLowerCase();
+  if (raw === 'false' || raw === '0' || raw === 'no' || raw === 'off') {
+    return false;
+  }
+  return true;
+}
+
+export function resolveLogoPayloadNumber(docNumber: string, useLogoAutoNumber?: boolean): string {
+  return resolveUseLogoAutoNumber(useLogoAutoNumber) ? '~' : docNumber.slice(0, 16);
+}
 
 export interface LogoRestVoucherResponse {
   readonly logicalRef: number;
@@ -99,6 +121,7 @@ export interface LogoSalesInvoiceInput {
   readonly docNumber: string;
   readonly invoiceDate: string;
   readonly documentType: string;
+  readonly useLogoAutoNumber?: boolean | undefined;
   readonly buyer: {
     readonly arpCode: string;
     readonly taxIdOrTckn: string | null;
@@ -121,6 +144,7 @@ export interface LogoEAdisyonInput {
   readonly checkId: string;
   readonly businessDate: string;
   readonly tableNumber: string | null;
+  readonly useLogoAutoNumber?: boolean | undefined;
   readonly lines: readonly LogoEAdisyonLineInput[];
 }
 
@@ -215,7 +239,7 @@ export function buildLogoSalesInvoicePayload(input: LogoSalesInvoiceInput): Reco
 
   const payload: Record<string, unknown> = {
     [F.TYPE]: 8,
-    [F.NUMBER]: docNumber.slice(0, 16),
+    [F.NUMBER]: resolveLogoPayloadNumber(docNumber, input.useLogoAutoNumber),
     [F.DATE]: input.invoiceDate.slice(0, 10),
     [F.DOC_DATE]: input.invoiceDate.slice(0, 10),
     [F.DOC_NUMBER]: docNumber,
@@ -267,7 +291,7 @@ export function buildLogoEAdisyonPayload(input: LogoEAdisyonInput): Record<strin
   });
 
   return {
-    [F.NUMBER]: docNumber.slice(0, 16),
+    [F.NUMBER]: resolveLogoPayloadNumber(docNumber, input.useLogoAutoNumber),
     [F.DATE]: input.businessDate.slice(0, 10),
     [F.DOC_NUMBER]: docNumber,
     [F.DOC_TRACK_NR]: docNumber,
@@ -293,6 +317,7 @@ export interface PushGlMahsupVoucherInput {
   readonly departmentCode?: string | undefined;
   readonly auxilCode?: string | undefined; // Logo SPECODE (Max 10 chars)
   readonly companyLockedUntilDate?: Date | undefined; // e-Defter locked date
+  readonly useLogoAutoNumber?: boolean | undefined;
   readonly lines: readonly LogoGlTransactionLine[];
 }
 
@@ -317,6 +342,7 @@ export interface PushSalesInvoiceWithKonaklamaTaxInput {
   readonly invoiceDescription: string;
   readonly auxilCode?: string | undefined;
   readonly konaklamaTaxGlCode?: string | undefined;
+  readonly useLogoAutoNumber?: boolean | undefined;
 }
 
 export interface PushSalesInvoiceResult {
@@ -338,6 +364,7 @@ export interface PushForeignOtaKdv2ReverseChargeInput {
   readonly commissionBaseMoney: Money;
   readonly statutoryKdv2RateDecimal: Decimal;
   readonly auxilCode?: string | undefined;
+  readonly useLogoAutoNumber?: boolean | undefined;
 }
 
 export interface PushForeignOtaKdv2Result {
@@ -503,8 +530,26 @@ export async function pushGlMahsupVoucher(
         message: `Idempotent match: Voucher ${docNumber} already registered in Logo with logicalRef ${existing.logicalRef}.`,
       };
     }
-  } catch {
-    // If query check throws network error, proceed to post or bubble up
+  } catch (qErr: unknown) {
+    const qMsg = qErr instanceof Error ? qErr.message : String(qErr);
+    const qName = qErr instanceof Error ? qErr.name : '';
+    if (qName === 'TimeoutError' || qName === 'AbortError' || /timeout|aborted|504/i.test(qMsg)) {
+      return {
+        status: 'FAILED_TIMEOUT_504',
+        docNumber,
+        isPeriodLocked: false,
+        auxilCode,
+        message: `Logo REST glVouchers pre-query timed out for ${docNumber}: ${qMsg}`,
+      };
+    }
+    // O-P2-2: Zero blind POST after ANY non-404 pre-check failure (network, 5xx, auth, malformed).
+    return {
+      status: 'UNCERTAIN',
+      docNumber,
+      isPeriodLocked: false,
+      auxilCode,
+      message: `Logo REST glVouchers pre-query failed for ${docNumber} (zero blind POST): ${qMsg}`,
+    };
   }
 
   // 3. Assemble Logo glVoucher Payload
@@ -523,7 +568,7 @@ export async function pushGlMahsupVoucher(
 
   const payload: Record<string, unknown> = {
     TYPE: 1, // Mahsup Fişi (Standard GL Journal Voucher)
-    NUMBER: docNumber.slice(0, 16),
+    NUMBER: resolveLogoPayloadNumber(docNumber, input.useLogoAutoNumber),
     DATE: input.voucherDate.toISOString().slice(0, 10),
     DOC_DATE: input.voucherDate.toISOString().slice(0, 10),
     DOC_NUMBER: docNumber,
@@ -612,7 +657,7 @@ export function pushSalesInvoiceWithKonaklamaTax(
 
   const payload: Record<string, unknown> = {
     TYPE: 8, // Toptan / Perakende Satış Faturası
-    NUMBER: docNumber.slice(0, 16),
+    NUMBER: resolveLogoPayloadNumber(docNumber, input.useLogoAutoNumber),
     DATE: input.invoiceDate.toISOString().slice(0, 10),
     DOC_DATE: input.invoiceDate.toISOString().slice(0, 10),
     DOC_NUMBER: docNumber,
@@ -720,7 +765,7 @@ export function pushForeignOtaKdv2ReverseCharge(
 
   const payload: Record<string, unknown> = {
     TYPE: 4, // Hizmet Alış Faturası (Service Purchase Invoice)
-    NUMBER: docNumber.slice(0, 16),
+    NUMBER: resolveLogoPayloadNumber(docNumber, input.useLogoAutoNumber),
     DATE: input.invoiceDate.toISOString().slice(0, 10),
     DOC_DATE: input.invoiceDate.toISOString().slice(0, 10),
     DOC_NUMBER: docNumber,
@@ -975,10 +1020,11 @@ export interface LogoGiderPusulasiInput {
   readonly withholdingTaxTry: string | number;
   readonly netPayableTry: string | number;
   readonly description?: string | undefined;
+  readonly useLogoAutoNumber?: boolean | undefined;
 }
 
 export interface LogoGiderPusulasiPushResult {
-  readonly status: 'ACK_CREATED' | 'ACK_LOGICALREF_LINKED' | 'FAILED_TIMEOUT_504' | 'REJECTED';
+  readonly status: 'ACK_CREATED' | 'ACK_LOGICALREF_LINKED' | 'FAILED_TIMEOUT_504' | 'UNCERTAIN' | 'REJECTED';
   readonly docTrackNr: string;
   readonly logicalRef?: number | undefined;
   readonly giderPusulasiNumber?: string | null | undefined;
@@ -1013,7 +1059,7 @@ export function buildLogoGiderPusulasiPayload(
 
   return {
     TYPE: 4, // Logo Tiger / Netsis Purchase Invoice Type 4 — Gider Pusulası (VUK Art. 234)
-    NUMBER: normalizedDoc.slice(0, 16),
+    NUMBER: resolveLogoPayloadNumber(normalizedDoc, input.useLogoAutoNumber),
     DATE: businessDate,
     DOC_DATE: businessDate,
     DOC_NUMBER: docTrackNr.slice(0, 32),
@@ -1092,7 +1138,14 @@ export async function pushGiderPusulasiVoucher(
         message: `Logo REST purchaseInvoices pre-query timed out for ${docTrackNr}: ${qMsg}`,
       };
     }
-    // Non-timeout query error: proceed to POST
+    // O-P2-2: Zero blind POST after ANY non-404 pre-check failure (network, 5xx, auth, malformed).
+    // Return UNCERTAIN so the outbox transitions to UNCERTAIN_DELIVERY for manual reconciliation.
+    return {
+      status: 'UNCERTAIN',
+      docTrackNr,
+      payload,
+      message: `Logo REST purchaseInvoices pre-query failed for ${docTrackNr} (zero blind POST): ${qMsg}`,
+    };
   }
 
   // 2. POST to /api/v1/purchaseInvoices

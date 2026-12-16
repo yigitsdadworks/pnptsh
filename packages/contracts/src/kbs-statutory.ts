@@ -393,6 +393,8 @@ function escapeKbsXml(raw: string): string {
 
 export type KbsAuthorityDialect = 'EGM_KBS_SOAP' | 'JANDARMA_JBS_SOAP';
 
+export type KbsEndpointSource = 'EXPLICIT_OVERRIDE' | 'ENV_OVERRIDE' | 'UNVERIFIED_WSDL_DEFAULT';
+
 export interface KbsDialectProfile {
   readonly dialect: KbsAuthorityDialect;
   readonly jurisdiction: KbsCanonicalJurisdiction;
@@ -402,8 +404,18 @@ export interface KbsDialectProfile {
   readonly soapEnvelopeNamespace: 'http://www.w3.org/2003/05/soap-envelope';
   readonly operationName: 'MusteriBildirim' | 'KonaklamaBildirim';
   readonly defaultSoapAction: string;
+  readonly endpointSource: KbsEndpointSource;
+  readonly soapActionSource: KbsEndpointSource;
 }
 
+/**
+ * Default EGM KBS / Jandarma JBS SOAP 1.2 dialect profiles.
+ * Default URLs and SOAPAction URIs are flagged `UNVERIFIED_WSDL_DEFAULT` pending
+ * `docs/KBS_CERTIFICATION_CHECKLIST.md` sign-off and may be overridden via
+ * `system_integration_credential` (`endpointUrlOverride` / `soapActionOverride`) or
+ * `PANOPTESH_KBS_EGM_SOAP_URL`, `PANOPTESH_KBS_EGM_SOAP_ACTION`,
+ * `PANOPTESH_KBS_JBS_SOAP_URL`, `PANOPTESH_KBS_JBS_SOAP_ACTION`.
+ */
 export const KBS_DIALECT_PROFILES: Readonly<Record<KbsAuthorityDialect, KbsDialectProfile>> = {
   EGM_KBS_SOAP: {
     dialect: 'EGM_KBS_SOAP',
@@ -414,6 +426,8 @@ export const KBS_DIALECT_PROFILES: Readonly<Record<KbsAuthorityDialect, KbsDiale
     soapEnvelopeNamespace: 'http://www.w3.org/2003/05/soap-envelope',
     operationName: 'MusteriBildirim',
     defaultSoapAction: 'https://kbs.egm.gov.tr/KBS_Tesis_Servis/MusteriBildirim',
+    endpointSource: 'UNVERIFIED_WSDL_DEFAULT',
+    soapActionSource: 'UNVERIFIED_WSDL_DEFAULT',
   },
   JANDARMA_JBS_SOAP: {
     dialect: 'JANDARMA_JBS_SOAP',
@@ -424,6 +438,8 @@ export const KBS_DIALECT_PROFILES: Readonly<Record<KbsAuthorityDialect, KbsDiale
     soapEnvelopeNamespace: 'http://www.w3.org/2003/05/soap-envelope',
     operationName: 'KonaklamaBildirim',
     defaultSoapAction: 'https://jbs.jandarma.gov.tr/JBS_Tesis_Servis/KonaklamaBildirim',
+    endpointSource: 'UNVERIFIED_WSDL_DEFAULT',
+    soapActionSource: 'UNVERIFIED_WSDL_DEFAULT',
   },
 };
 
@@ -438,19 +454,69 @@ export function resolveKbsAuthorityDialect(
   return jurisdictionOrDialect === 'JANDARMA' ? 'JANDARMA_JBS_SOAP' : 'EGM_KBS_SOAP';
 }
 
+export interface KbsDialectProfileOverrides {
+  readonly endpointUrl?: string | undefined;
+  readonly soapAction?: string | undefined;
+}
+
 export function getKbsDialectProfile(
   dialectOrJurisdiction: KbsAuthorityDialect | KbsCanonicalJurisdiction,
+  overrides?: KbsDialectProfileOverrides,
 ): KbsDialectProfile {
-  return KBS_DIALECT_PROFILES[resolveKbsAuthorityDialect(dialectOrJurisdiction)];
+  const dialect = resolveKbsAuthorityDialect(dialectOrJurisdiction);
+  const base = KBS_DIALECT_PROFILES[dialect];
+  const envUrlKey =
+    dialect === 'JANDARMA_JBS_SOAP' ? 'PANOPTESH_KBS_JBS_SOAP_URL' : 'PANOPTESH_KBS_EGM_SOAP_URL';
+  const envActionKey =
+    dialect === 'JANDARMA_JBS_SOAP'
+      ? 'PANOPTESH_KBS_JBS_SOAP_ACTION'
+      : 'PANOPTESH_KBS_EGM_SOAP_ACTION';
+
+  const explicitUrl = overrides?.endpointUrl?.trim() || '';
+  const envUrl = process.env[envUrlKey]?.trim() || '';
+  const endpointUrl = explicitUrl || envUrl || base.endpointUrl;
+  const endpointSource: KbsEndpointSource = explicitUrl
+    ? 'EXPLICIT_OVERRIDE'
+    : envUrl
+      ? 'ENV_OVERRIDE'
+      : 'UNVERIFIED_WSDL_DEFAULT';
+
+  const explicitAction = overrides?.soapAction?.trim() || '';
+  const envAction = process.env[envActionKey]?.trim() || '';
+  const defaultSoapAction = explicitAction || envAction || base.defaultSoapAction;
+  const soapActionSource: KbsEndpointSource = explicitAction
+    ? 'EXPLICIT_OVERRIDE'
+    : envAction
+      ? 'ENV_OVERRIDE'
+      : 'UNVERIFIED_WSDL_DEFAULT';
+
+  if (
+    endpointUrl === base.endpointUrl &&
+    endpointSource === base.endpointSource &&
+    defaultSoapAction === base.defaultSoapAction &&
+    soapActionSource === base.soapActionSource
+  ) {
+    return base;
+  }
+
+  return {
+    ...base,
+    endpointUrl,
+    defaultSoapAction,
+    endpointSource,
+    soapActionSource,
+  };
 }
 
 export interface KbsSoap12PreparedRequest {
   readonly dialect: KbsAuthorityDialect;
   readonly jurisdiction: KbsCanonicalJurisdiction;
   readonly endpointUrl: string;
+  readonly endpointSource: KbsEndpointSource;
   readonly xmlNamespace: string;
   readonly operationName: string;
   readonly soapAction: string;
+  readonly soapActionSource: KbsEndpointSource;
   readonly headers: {
     readonly 'Content-Type': string;
     readonly SOAPAction: string;
@@ -505,12 +571,17 @@ export function buildKbsSoap12Request(params: {
   readonly operatorTckn: string;
   readonly operatorPassword: string;
   readonly endpointUrlOverride?: string;
+  readonly soapActionOverride?: string;
   readonly timeoutMs?: number;
 }): KbsSoap12PreparedRequest {
-  const profile = getKbsDialectProfile(params.dialect ?? params.jurisdiction ?? 'EGM_POLIS');
-  const soapAction = params.eventType
-    ? `${profile.defaultSoapAction}/${params.eventType}`
-    : profile.defaultSoapAction;
+  const profile = getKbsDialectProfile(params.dialect ?? params.jurisdiction ?? 'EGM_POLIS', {
+    endpointUrl: params.endpointUrlOverride,
+    soapAction: params.soapActionOverride,
+  });
+  const soapAction =
+    profile.soapActionSource === 'UNVERIFIED_WSDL_DEFAULT' && params.eventType
+      ? `${profile.defaultSoapAction}/${params.eventType}`
+      : profile.defaultSoapAction;
   const timeoutMs =
     typeof params.timeoutMs === 'number' && Number.isFinite(params.timeoutMs) && params.timeoutMs > 0
       ? Math.trunc(params.timeoutMs)
@@ -527,10 +598,12 @@ export function buildKbsSoap12Request(params: {
   return {
     dialect: profile.dialect,
     jurisdiction: profile.jurisdiction,
-    endpointUrl: params.endpointUrlOverride?.trim() || profile.endpointUrl,
+    endpointUrl: profile.endpointUrl,
+    endpointSource: profile.endpointSource,
     xmlNamespace: profile.xmlNamespace,
     operationName: profile.operationName,
     soapAction,
+    soapActionSource: profile.soapActionSource,
     headers: {
       'Content-Type': `application/soap+xml; charset=utf-8; action="${soapAction}"`,
       SOAPAction: `"${soapAction}"`,

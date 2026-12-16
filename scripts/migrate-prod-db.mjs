@@ -31,7 +31,7 @@ const {
   EXPECTED_MIGRATION_STEP,
 } = dbModule;
 
-export const REQUIRED_MIGRATION_STEP = EXPECTED_MIGRATION_STEP ?? 59;
+export const REQUIRED_MIGRATION_STEP = EXPECTED_MIGRATION_STEP ?? 60;
 export const MIGRATION_ADVISORY_LOCK_KEY = 'panoptesh_schema_migrations_lock';
 export const DEFAULT_MIGRATION_LOCK_TIMEOUT = '15s';
 export const DEFAULT_MIGRATION_STATEMENT_TIMEOUT = '120s';
@@ -576,6 +576,15 @@ export function buildForwardOnlyMigrationPlan() {
       statements: [
         readFileSync(
           path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/056_wave18_sprint04_na_unique_index_component_safe.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '060_wave18_sprint05_segment_and_board_basis_gist_exclusions_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/057_wave18_sprint05_segment_and_board_basis_gist_exclusions.sql'),
           'utf8',
         ),
       ],

@@ -26,6 +26,7 @@ import {
   normalizePanopteshDocNumber,
   pushGiderPusulasiVoucher,
   pushGlMahsupVoucher,
+  resolveLogoPayloadNumber,
   sanitizeLogoAuxilCode,
   type HttpLogoRestApiClientConfig,
   type LogoApiClient,
@@ -1141,7 +1142,7 @@ export class ExternalIntegrationHubRepository {
       });
       const logoPayload = {
         TYPE: 1,
-        NUMBER: normalizedDocNo.slice(0, 16),
+        NUMBER: resolveLogoPayloadNumber(normalizedDocNo),
         DATE: voucherDateStr,
         DOC_DATE: voucherDateStr,
         DOC_NUMBER: normalizedDocNo,
@@ -2514,7 +2515,7 @@ export class ExternalIntegrationHubRepository {
               payloadText,
               backoffSeconds: 0,
             });
-          } else if (gpResult.status === 'FAILED_TIMEOUT_504') {
+          } else if (gpResult.status === 'FAILED_TIMEOUT_504' || gpResult.status === 'UNCERTAIN') {
             phase2Outcomes.push({
               item,
               deliveryStatus: 'UNCERTAIN_DELIVERY',
@@ -2812,7 +2813,7 @@ export class ExternalIntegrationHubRepository {
               payloadText: finalPayloadText,
               backoffSeconds: 0,
             });
-          } else if (pushResult.status === 'FAILED_TIMEOUT_504') {
+          } else if (pushResult.status === 'FAILED_TIMEOUT_504' || pushResult.status === 'UNCERTAIN') {
             phase2Outcomes.push({
               item,
               deliveryStatus: 'UNCERTAIN_DELIVERY',

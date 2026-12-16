@@ -1996,6 +1996,15 @@ export class ReservationLifecycleRepository {
         throw new Error('DEPARTURE_MUST_BE_AFTER_ARRIVAL');
       }
 
+      const businessDate = await getTenantBusinessDateTx(client, tenantUuid);
+      const splitDate = businessDate > nextArrivalDate && businessDate < nextDepartureDate
+        ? businessDate
+        : nextArrivalDate;
+
+      // O-P2-6: Verify segment-scoped availability on [splitDate, nextDepartureDate)
+      // against both reservation_master (using COALESCE(unit_assigned_from_date, arrival_date))
+      // and reservation_stay_segment so moving into a room vacated on splitDate never triggers
+      // a false whole-stay overlap conflict.
       const overlapCheck = await client.query<{ pnr_code: string }>(
         `SELECT pnr_code FROM public.reservation_master
          WHERE tenant_id = $1::uuid
@@ -2003,18 +2012,30 @@ export class ReservationLifecycleRepository {
            AND reservation_id <> $3::uuid
            AND reservation_status = ANY($6::text[])
            AND departure_date > $4::date
-           AND arrival_date < $5::date
+           AND COALESCE(unit_assigned_from_date, arrival_date) < $5::date
          LIMIT 1`,
-        [tenantUuid, resolvedTargetUnitId, reservationId, nextArrivalDate, nextDepartureDate, [...INVENTORY_HOLDING_STATUSES]],
+        [tenantUuid, resolvedTargetUnitId, reservationId, splitDate, nextDepartureDate, [...INVENTORY_HOLDING_STATUSES]],
       );
       if (overlapCheck.rows[0]) {
         throw new Error(`UNIT_OVERLAP_CONFLICT: Overlaps with ${overlapCheck.rows[0].pnr_code}`);
       }
 
-      const businessDate = await getTenantBusinessDateTx(client, tenantUuid);
-      const splitDate = businessDate > nextArrivalDate && businessDate < nextDepartureDate
-        ? businessDate
-        : nextArrivalDate;
+      const segmentOverlapCheck = await client.query<{ segment_id: string; pnr_code: string | null }>(
+        `SELECT s.segment_id::text, r.pnr_code
+           FROM public.reservation_stay_segment s
+           LEFT JOIN public.reservation_master r
+             ON r.tenant_id = s.tenant_id AND r.reservation_id = s.reservation_id
+          WHERE s.tenant_id = $1::uuid
+            AND s.unit_id = $2::uuid
+            AND s.reservation_id <> $3::uuid
+            AND daterange(s.segment_start, s.segment_end, '[)') && daterange($4::date, $5::date, '[)')
+          LIMIT 1`,
+        [tenantUuid, resolvedTargetUnitId, reservationId, splitDate, nextDepartureDate],
+      );
+      if (segmentOverlapCheck.rows[0]) {
+        const conflictRef = segmentOverlapCheck.rows[0].pnr_code ?? segmentOverlapCheck.rows[0].segment_id;
+        throw new Error(`UNIT_OVERLAP_CONFLICT: Target unit segment overlaps with ${conflictRef}`);
+      }
 
       // Release old unit -> VACANT + DIRTY (if occupied) + spawn ROOM_MOVE_CLEAN HK task
       let hkTaskId: string | null = null;
@@ -2128,14 +2149,16 @@ export class ReservationLifecycleRepository {
               'TRY',
             );
 
-      // Update reservation_master (DB GiST + Lock-Off trigger enforce non-overlap atomically)
+      // Update reservation_master (segment-scoped DB GiST + Lock-Off trigger enforce non-overlap atomically)
+      const nextUnitAssignedFromDate = splitDate > nextArrivalDate ? splitDate : null;
       await client.query(
         `UPDATE public.reservation_master
          SET assigned_unit_id = $3::uuid,
              booked_category_id = $4::uuid,
              arrival_date = $5::date,
              departure_date = $6::date,
-             agreed_total_try = $7::numeric(18,2)
+             unit_assigned_from_date = $7::date,
+             agreed_total_try = $8::numeric(18,2)
          WHERE tenant_id = $1::uuid AND reservation_id = $2::uuid`,
         [
           tenantUuid,
@@ -2144,6 +2167,7 @@ export class ReservationLifecycleRepository {
           targetUnit.category_id,
           nextArrivalDate,
           nextDepartureDate,
+          nextUnitAssignedFromDate,
           nextAgreedTotalMoney.amount.toFixed(2),
         ],
       );
@@ -2339,8 +2363,36 @@ export class ReservationLifecycleRepository {
         );
       }
 
-      // Record split-night stay segments with actual Decimal nightly_rate_try
-      if (cur.assigned_unit_id && splitDate > nextArrivalDate) {
+      // O-P2-6: Record non-overlapping split-night stay segments with actual Decimal nightly_rate_try.
+      // Remove any future segments for this reservation starting on/after splitDate and truncate any
+      // active segment spanning splitDate so repeated mid-stay moves stay 100% GiST-compliant.
+      await client.query(
+        `DELETE FROM public.reservation_stay_segment
+          WHERE tenant_id = $1::uuid
+            AND reservation_id = $2::uuid
+            AND segment_start >= $3::date`,
+        [tenantUuid, reservationId, splitDate],
+      );
+      await client.query(
+        `UPDATE public.reservation_stay_segment
+            SET segment_end = $3::date
+          WHERE tenant_id = $1::uuid
+            AND reservation_id = $2::uuid
+            AND segment_start < $3::date
+            AND segment_end > $3::date`,
+        [tenantUuid, reservationId, splitDate],
+      );
+
+      const priorSegCountRes = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt
+           FROM public.reservation_stay_segment
+          WHERE tenant_id = $1::uuid
+            AND reservation_id = $2::uuid`,
+        [tenantUuid, reservationId],
+      );
+      const hasPriorSegments = Number(priorSegCountRes.rows[0]?.cnt ?? 0) > 0;
+
+      if (!hasPriorSegments && cur.assigned_unit_id && splitDate > nextArrivalDate) {
         await client.query(
           `INSERT INTO public.reservation_stay_segment (
              tenant_id, reservation_id, unit_id, category_id, segment_start, segment_end, nightly_rate_try, move_reason
