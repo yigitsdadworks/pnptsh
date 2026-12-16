@@ -6098,7 +6098,7 @@ export class EdgeHttpRpcGateway {
             daemons: {
               edgeLanHardwareService: {
                 service: '@panoptesh/edge-lan-hardware-service',
-                vip: '10.10.0.10',
+                vip: process.env['PANOPTESH_EDGE_VIP']?.trim() || null,
                 gmp3TlvReady,
                 crc16Hex: sampleGmp3Frame.crc16Hex,
                 httpUrl: edgeLanProbe.url,

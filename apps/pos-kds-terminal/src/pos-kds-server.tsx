@@ -5331,12 +5331,16 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
         // P0-08: Dispatch ÖKC GMP-3 & mutate RAM state strictly AFTER PostgreSQL settlement transaction commits
         const settlementResult = await activeTouchPosController.settleCheck(settlementRequest);
-        fiscalSyncStatus = settlementResult.fiscalSyncStatus ?? 'SYNCED';
+        fiscalSyncStatus = settlementResult.fiscalSyncStatus ?? 'FISCAL_PENDING';
         settlementSummary.settlementMode = settlementResult.settlementMode;
         settlementSummary.fiscalSyncStatus = fiscalSyncStatus;
         settlementSummary.settledAtUtc = settlementResult.settledAtUtc;
-        if (settlementResult.fiscalReceipt?.fiscalSlipUid) {
-          settlementSummary.fiscalReceiptNumber = String(settlementResult.fiscalReceipt.fiscalSlipUid).slice(0, 32);
+        const authoritativeOkcNo =
+          fiscalSyncStatus === 'SYNCED'
+            ? (settlementResult.fiscalReceipt?.okcReceiptNo ?? settlementResult.fiscalReceipt?.fiscalSlipUid ?? null)
+            : null;
+        if (authoritativeOkcNo) {
+          settlementSummary.fiscalReceiptNumber = String(authoritativeOkcNo).slice(0, 32);
         }
 
         if (pgDriver && committedPosCheckUuid && committedVknUuid) {

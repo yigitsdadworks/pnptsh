@@ -1,7 +1,7 @@
 /**
  * @panoptesh/edge-lan-hardware-service
  *
- * VLAN 10 Active/Active LAN Hardware Daemon running on VIP 10.10.0.10:
+ * VLAN 10 Active/Active LAN Hardware Daemon (configured via PANOPTESH_EDGE_VIP):
  * - Dual-Node Active/Active Patroni REST orchestrator (handlePatroniVipFailover < 3,000 ms zero-re-pair handoff).
  * - Networked TCP/IP GMP-3 YN ÖKC fiscal dispatcher over node:net STX/TLV/ETX + CRC-16/CCITT + 0x06 ACK / 0x15 NAK.
  * - Online thermal/pool turnstile controller over Modbus TCP / Wiegand relay transport (GX-04 with Fire Alarm Maker-Checker Fail-Open).
@@ -152,6 +152,7 @@ export interface FailoverResult {
 }
 
 export interface PatroniClusterEndpoints {
+  readonly vip?: string | undefined;
   readonly nodeAUrl?: string | undefined;
   readonly nodeBUrl?: string | undefined;
   readonly patroniToken?: string | undefined;
@@ -159,7 +160,7 @@ export interface PatroniClusterEndpoints {
 }
 
 export class PatroniFailoverCoordinator {
-  readonly vip: string = '10.10.0.10';
+  readonly vip: string;
   private primaryNode: EdgeNodeId = 'NODE_A';
   private standbyNode: EdgeNodeId = 'NODE_B';
   private isFailingOver = false;
@@ -174,6 +175,7 @@ export class PatroniFailoverCoordinator {
     initialPrimary: EdgeNodeId = 'NODE_A',
     endpoints?: PatroniClusterEndpoints | undefined,
   ) {
+    this.vip = endpoints?.vip?.trim() || process.env['PANOPTESH_EDGE_VIP']?.trim() || '127.0.0.1';
     this.primaryNode = initialPrimary;
     this.standbyNode = initialPrimary === 'NODE_A' ? 'NODE_B' : 'NODE_A';
     this.nodeAUrl = endpoints?.nodeAUrl ?? process.env['PANOPTESH_PATRONI_NODE_A_URL']?.trim();
@@ -493,13 +495,153 @@ export function encodeGmp3ZReportTlvFrame(terminalId: string, zNumber: number): 
   };
 }
 
+export interface Gmp3DeviceFiscalFields {
+  readonly fiscalReceiptNo: string | null;
+  readonly zReportNo: number | null;
+  readonly receiptNumber: number | null;
+  readonly ekuuHash: string | null;
+  readonly gibQrPayload: string | null;
+}
+
+export interface Gmp3DeviceAckResult {
+  readonly acked: boolean;
+  readonly rawResponseHex: string;
+  readonly fiscalReceiptNo?: string | null | undefined;
+  readonly zReportNo?: number | null | undefined;
+  readonly receiptNumber?: number | null | undefined;
+  readonly ekuuHash?: string | null | undefined;
+  readonly gibQrPayload?: string | null | undefined;
+}
+
 export interface Gmp3DeviceTransport {
   sendTlvFrameAndAwaitAck(
     host: string,
     port: number,
     frame: Buffer,
     timeoutMs?: number,
-  ): Promise<{ acked: boolean; rawResponseHex: string }>;
+  ): Promise<Gmp3DeviceAckResult>;
+}
+
+/**
+ * Encodes a GMP-3 device-returned fiscal response TLV payload (prefixed with 0x06 ACK).
+ * Tags:
+ * - 0xdf21: fiscalReceiptNo (UTF-8)
+ * - 0xdf22: zReportNo (UInt32BE)
+ * - 0xdf23: ekuuHash (UTF-8)
+ * - 0xdf24: gibQrPayload (UTF-8)
+ * - 0xdf25: receiptNumber (UInt32BE)
+ */
+export function encodeGmp3DeviceFiscalResponseTlv(fields: {
+  fiscalReceiptNo?: string | null | undefined;
+  zReportNo?: number | null | undefined;
+  receiptNumber?: number | null | undefined;
+  ekuuHash?: string | null | undefined;
+  gibQrPayload?: string | null | undefined;
+}): Buffer {
+  const parts: Buffer[] = [];
+  if (fields.fiscalReceiptNo && fields.fiscalReceiptNo.trim().length > 0) {
+    parts.push(encodeTlvField(0xdf21, Buffer.from(fields.fiscalReceiptNo.trim(), 'utf-8')));
+  }
+  if (typeof fields.zReportNo === 'number' && Number.isInteger(fields.zReportNo) && fields.zReportNo > 0) {
+    const zBuf = Buffer.alloc(4);
+    zBuf.writeUInt32BE(fields.zReportNo >>> 0, 0);
+    parts.push(encodeTlvField(0xdf22, zBuf));
+  }
+  if (fields.ekuuHash && fields.ekuuHash.trim().length > 0) {
+    parts.push(encodeTlvField(0xdf23, Buffer.from(fields.ekuuHash.trim(), 'utf-8')));
+  }
+  if (fields.gibQrPayload && fields.gibQrPayload.trim().length > 0) {
+    parts.push(encodeTlvField(0xdf24, Buffer.from(fields.gibQrPayload.trim(), 'utf-8')));
+  }
+  if (
+    typeof fields.receiptNumber === 'number' &&
+    Number.isInteger(fields.receiptNumber) &&
+    fields.receiptNumber > 0
+  ) {
+    const rBuf = Buffer.alloc(4);
+    rBuf.writeUInt32BE(fields.receiptNumber >>> 0, 0);
+    parts.push(encodeTlvField(0xdf25, rBuf));
+  }
+  const bodyWithFraming = Buffer.concat([
+    Buffer.from([0x02]),
+    ...parts,
+    Buffer.from([0x03]),
+  ]);
+  const crc16 = computeCrc16Ccitt(bodyWithFraming);
+  const crcBuf = Buffer.alloc(2);
+  crcBuf.writeUInt16BE(crc16, 0);
+  return Buffer.concat([Buffer.from([0x06]), bodyWithFraming, crcBuf]);
+}
+
+/**
+ * Parses real GMP-3 device-returned fiscal response TLV fields from rawResponseHex.
+ * Returns null for every field not explicitly returned by the physical ÖKC device.
+ */
+export function parseGmp3DeviceFiscalResponse(rawResponseHex: string): Gmp3DeviceFiscalFields {
+  const empty: Gmp3DeviceFiscalFields = {
+    fiscalReceiptNo: null,
+    zReportNo: null,
+    receiptNumber: null,
+    ekuuHash: null,
+    gibQrPayload: null,
+  };
+  if (!rawResponseHex || rawResponseHex.length < 10) {
+    return empty;
+  }
+  const raw = Buffer.from(rawResponseHex, 'hex');
+  const stxOffset = raw[0] === 0x06 ? 1 : 0;
+  if (raw.length < stxOffset + 4 || raw[stxOffset] !== 0x02) {
+    return empty;
+  }
+  const etxIdx = raw.length - 3;
+  if (etxIdx <= stxOffset || raw[etxIdx] !== 0x03) {
+    return empty;
+  }
+  const expectedCrc = computeCrc16Ccitt(raw.subarray(stxOffset, etxIdx + 1));
+  const actualCrc = raw.readUInt16BE(etxIdx + 1);
+  if (expectedCrc !== actualCrc) {
+    return empty;
+  }
+
+  let fiscalReceiptNo: string | null = null;
+  let zReportNo: number | null = null;
+  let receiptNumber: number | null = null;
+  let ekuuHash: string | null = null;
+  let gibQrPayload: string | null = null;
+
+  let cursor = stxOffset + 1;
+  while (cursor + 3 <= etxIdx) {
+    const tag = raw.readUInt16BE(cursor);
+    const len = raw.readUInt8(cursor + 2);
+    cursor += 3;
+    if (cursor + len > etxIdx) break;
+    const val = raw.subarray(cursor, cursor + len);
+    cursor += len;
+    if (tag === 0xdf21) {
+      const s = val.toString('utf-8').trim();
+      if (s.length > 0) fiscalReceiptNo = s;
+    } else if (tag === 0xdf22) {
+      const n = val.length === 4 ? val.readUInt32BE(0) : Number.parseInt(val.toString('utf-8').trim(), 10);
+      if (Number.isInteger(n) && n > 0) zReportNo = n;
+    } else if (tag === 0xdf23) {
+      const s = val.toString('utf-8').trim();
+      if (s.length > 0) ekuuHash = s;
+    } else if (tag === 0xdf24) {
+      const s = val.toString('utf-8').trim();
+      if (s.length > 0) gibQrPayload = s;
+    } else if (tag === 0xdf25) {
+      const n = val.length === 4 ? val.readUInt32BE(0) : Number.parseInt(val.toString('utf-8').trim(), 10);
+      if (Number.isInteger(n) && n > 0) receiptNumber = n;
+    }
+  }
+
+  return {
+    fiscalReceiptNo,
+    zReportNo,
+    receiptNumber,
+    ekuuHash,
+    gibQrPayload,
+  };
 }
 
 export class TcpGmp3DeviceTransport implements Gmp3DeviceTransport {
@@ -508,7 +650,7 @@ export class TcpGmp3DeviceTransport implements Gmp3DeviceTransport {
     port: number,
     frame: Buffer,
     timeoutMs = 2000,
-  ): Promise<{ acked: boolean; rawResponseHex: string }> {
+  ): Promise<Gmp3DeviceAckResult> {
     return new Promise((resolve, reject) => {
       if (!host || !port || port <= 0) {
         reject(new HardwareControllerOfflineError('GMP3_DEVICE_OFFLINE', `Invalid GMP-3 endpoint ${host}:${port}`));
@@ -526,6 +668,23 @@ export class TcpGmp3DeviceTransport implements Gmp3DeviceTransport {
         reject(err);
       };
 
+      const finishAck = (full: Buffer) => {
+        if (settled) return;
+        settled = true;
+        socket.end();
+        const rawResponseHex = full.toString('hex');
+        const parsed = parseGmp3DeviceFiscalResponse(rawResponseHex);
+        resolve({
+          acked: true,
+          rawResponseHex,
+          fiscalReceiptNo: parsed.fiscalReceiptNo,
+          zReportNo: parsed.zReportNo,
+          receiptNumber: parsed.receiptNumber,
+          ekuuHash: parsed.ekuuHash,
+          gibQrPayload: parsed.gibQrPayload,
+        });
+      };
+
       socket.on('connect', () => {
         socket.write(frame);
       });
@@ -535,10 +694,16 @@ export class TcpGmp3DeviceTransport implements Gmp3DeviceTransport {
         const full = Buffer.concat(chunks);
         const firstByte = full[0];
         if (firstByte === 0x06) {
-          if (settled) return;
-          settled = true;
-          socket.end();
-          resolve({ acked: true, rawResponseHex: full.toString('hex') });
+          if (full.length === 1) {
+            finishAck(full);
+          } else if (full[1] === 0x02) {
+            // Wait until STX..ETX+2-byte CRC frame completes
+            if (full.length >= 6 && full[full.length - 3] === 0x03) {
+              finishAck(full);
+            }
+          } else {
+            finishAck(full);
+          }
         } else if (firstByte === 0x15) {
           finishError(new Error(`GMP3_NAK_REJECTED: Fiscal terminal at ${host}:${port} returned 0x15 NAK`));
         }
@@ -548,8 +713,7 @@ export class TcpGmp3DeviceTransport implements Gmp3DeviceTransport {
         if (settled) return;
         const full = Buffer.concat(chunks);
         if (full.length > 0 && full[0] === 0x06) {
-          settled = true;
-          resolve({ acked: true, rawResponseHex: full.toString('hex') });
+          finishAck(full);
         } else if (full.length > 0 && full[0] === 0x15) {
           finishError(new Error(`GMP3_NAK_REJECTED: Fiscal terminal at ${host}:${port} returned 0x15 NAK`));
         } else {
@@ -583,16 +747,23 @@ export class TcpGmp3DeviceTransport implements Gmp3DeviceTransport {
   }
 }
 
+export type Gmp3FiscalStatus = 'SYNCED' | 'FISCAL_PENDING';
+
 export interface Gmp3ReceiptResponse {
   success: boolean;
+  fiscalStatus: Gmp3FiscalStatus;
   terminalId: string;
-  receiptNumber: number;
-  zReportNumber: number;
-  fiscalSlipUid: string;
+  receiptNumber: number | null;
+  zReportNumber: number | null;
+  zReportNo: number | null;
+  okcReceiptNo: string | null;
+  fiscalSlipUid: string | null;
   fiscalTotal: Money;
   kdvTotal: Money;
-  qrCodeData: string;
-  ejArchiveHash: string;
+  qrCodeData: string | null;
+  gibQrUrl: string | null;
+  ejArchiveHash: string | null;
+  ejHash: string | null;
   timestampUtc: string;
   rawFrameHex: string;
   tlvBinaryFrameHex: string;
@@ -602,8 +773,9 @@ export interface Gmp3ReceiptResponse {
 
 export interface Gmp3DailyZReportResponse {
   success: boolean;
+  fiscalStatus: Gmp3FiscalStatus;
   terminalId: string;
-  zNumber: number;
+  zNumber: number | null;
   totalGrossRevenue: Money;
   totalKdv: Money;
   receiptCount: number;
@@ -619,8 +791,8 @@ export class Gmp3FiscalDispatcher {
     {
       ip: string;
       port: number;
-      currentZNumber: number;
-      lastReceiptNumber: number;
+      currentZNumber: number | null;
+      lastReceiptNumber: number | null;
       isOnline: boolean;
       paperStatus: 'OK' | 'LOW' | 'OUT';
       fiscalTotalToday: Money;
@@ -652,11 +824,15 @@ export class Gmp3FiscalDispatcher {
   }
 
   registerTerminal(terminalId: string, ip: string, port = 4444): void {
+    const cleanIp = ip.trim();
+    if (!cleanIp) {
+      throw new Error(`GMP3_TERMINAL_ENDPOINT_REQUIRED: Explicit ÖKC terminal host/IP is required for '${terminalId}'.`);
+    }
     this.terminalStates.set(terminalId, {
-      ip,
+      ip: cleanIp,
       port,
-      currentZNumber: 1,
-      lastReceiptNumber: 0,
+      currentZNumber: null,
+      lastReceiptNumber: null,
       isOnline: true,
       paperStatus: 'OK',
       fiscalTotalToday: Money.zero('TRY'),
@@ -680,7 +856,7 @@ export class Gmp3FiscalDispatcher {
     terminalId: string,
   ): Promise<void> {
     const term = this.terminalStates.get(terminalId);
-    if (!term) return;
+    if (!term || term.currentZNumber === null || term.lastReceiptNumber === null) return;
     await queryFn(
       `CREATE SCHEMA IF NOT EXISTS panoptesh_runtime;
        CREATE TABLE IF NOT EXISTS panoptesh_runtime.edge_hardware_gmp3_state (
@@ -747,18 +923,23 @@ export class Gmp3FiscalDispatcher {
     }
     let restored = 0;
     for (const r of res.rows) {
-      const id = String(r['terminal_id'] ?? '');
-      if (!id) continue;
+      const id = String(r['terminal_id'] ?? '').trim();
+      const ipAddr = String(r['ip_addr'] ?? '').trim();
+      if (!id || !ipAddr) continue;
+      const parsedZ = Number(r['current_z_number']);
+      const parsedRec = Number(r['last_receipt_number']);
+      const hydratedZ = Number.isInteger(parsedZ) && parsedZ > 0 ? parsedZ : null;
+      const hydratedRec = Number.isInteger(parsedRec) && parsedRec > 0 ? parsedRec : null;
       const existing = this.terminalStates.get(id);
       if (existing) {
-        existing.currentZNumber = Number(r['current_z_number'] ?? existing.currentZNumber);
-        existing.lastReceiptNumber = Number(r['last_receipt_number'] ?? existing.lastReceiptNumber);
+        if (hydratedZ !== null) existing.currentZNumber = hydratedZ;
+        if (hydratedRec !== null) existing.lastReceiptNumber = hydratedRec;
       } else {
         this.terminalStates.set(id, {
-          ip: String(r['ip_addr'] ?? '10.10.0.10'),
+          ip: ipAddr,
           port: Number(r['tcp_port'] ?? 4444),
-          currentZNumber: Number(r['current_z_number'] ?? 1),
-          lastReceiptNumber: Number(r['last_receipt_number'] ?? 0),
+          currentZNumber: hydratedZ,
+          lastReceiptNumber: hydratedRec,
           isOnline: true,
           paperStatus: 'OK',
           fiscalTotalToday: Money.zero('TRY'),
@@ -816,12 +997,17 @@ export class Gmp3FiscalDispatcher {
       );
     }
 
-    const nextSeqNo = term.lastReceiptNumber + 1;
+    const wireSeqNo =
+      typeof request.receiptNumber === 'number' &&
+      Number.isInteger(request.receiptNumber) &&
+      request.receiptNumber > 0
+        ? request.receiptNumber
+        : 0;
     const matrahKurus = computedTotal.subtract(computedKdv).toKurus();
     const kdvKurus = computedKdv.toKurus();
     const binaryTlv = encodeGmp3BinaryTlvFrame({
       terminalId: request.terminalId,
-      sequenceNo: nextSeqNo,
+      sequenceNo: wireSeqNo,
       matrahKurus,
       kdvKurus,
       tipKurus: (request.tipLiability ?? Money.zero('TRY')).toKurus(),
@@ -840,27 +1026,66 @@ export class Gmp3FiscalDispatcher {
       );
     }
 
-    term.lastReceiptNumber = nextSeqNo;
-    term.receiptCountToday += 1;
-    term.fiscalTotalToday = term.fiscalTotalToday.add(computedTotal);
-    term.kdvTotalToday = term.kdvTotalToday.add(computedKdv);
+    // D7/D6: Parse ONLY real device-returned fiscal TLV identifiers.
+    // Never fabricate Z numbers, slip IDs, GİB QR URLs, or EJ hashes locally.
+    const parsedTlv = parseGmp3DeviceFiscalResponse(hwAck.rawResponseHex);
+    const deviceOkcReceiptNo =
+      (typeof hwAck.fiscalReceiptNo === 'string' && hwAck.fiscalReceiptNo.trim().length > 0
+        ? hwAck.fiscalReceiptNo.trim()
+        : parsedTlv.fiscalReceiptNo) ?? null;
+    const deviceZReportNo =
+      (typeof hwAck.zReportNo === 'number' && Number.isInteger(hwAck.zReportNo) && hwAck.zReportNo > 0
+        ? hwAck.zReportNo
+        : parsedTlv.zReportNo) ?? null;
+    const deviceReceiptNo =
+      (typeof hwAck.receiptNumber === 'number' &&
+      Number.isInteger(hwAck.receiptNumber) &&
+      hwAck.receiptNumber > 0
+        ? hwAck.receiptNumber
+        : parsedTlv.receiptNumber) ?? null;
+    const deviceEjHash =
+      (typeof hwAck.ekuuHash === 'string' && hwAck.ekuuHash.trim().length > 0
+        ? hwAck.ekuuHash.trim()
+        : parsedTlv.ekuuHash) ?? null;
+    const deviceGibQrUrl =
+      (typeof hwAck.gibQrPayload === 'string' && hwAck.gibQrPayload.trim().length > 0
+        ? hwAck.gibQrPayload.trim()
+        : parsedTlv.gibQrPayload) ?? null;
 
-    const slipUid = `GMP3-TR-${term.currentZNumber.toString().padStart(4, '0')}-${term.lastReceiptNumber.toString().padStart(6, '0')}`;
+    const hasAuthoritativeDeviceFiscalIds =
+      deviceOkcReceiptNo !== null && deviceZReportNo !== null && deviceZReportNo > 0;
+    const fiscalStatus: Gmp3FiscalStatus = hasAuthoritativeDeviceFiscalIds
+      ? 'SYNCED'
+      : 'FISCAL_PENDING';
 
-    if (this.pgQueryFn) {
-      await this.persistTerminalCountersToPostgresAsync(this.pgQueryFn, request.terminalId);
+    if (hasAuthoritativeDeviceFiscalIds) {
+      term.currentZNumber = deviceZReportNo;
+      if (deviceReceiptNo !== null) {
+        term.lastReceiptNumber = deviceReceiptNo;
+      }
+      term.receiptCountToday += 1;
+      term.fiscalTotalToday = term.fiscalTotalToday.add(computedTotal);
+      term.kdvTotalToday = term.kdvTotalToday.add(computedKdv);
+      if (this.pgQueryFn) {
+        await this.persistTerminalCountersToPostgresAsync(this.pgQueryFn, request.terminalId);
+      }
     }
 
     return {
       success: true,
+      fiscalStatus,
       terminalId: request.terminalId,
-      receiptNumber: term.lastReceiptNumber,
-      zReportNumber: term.currentZNumber,
-      fiscalSlipUid: slipUid,
+      receiptNumber: hasAuthoritativeDeviceFiscalIds ? deviceReceiptNo : null,
+      zReportNumber: hasAuthoritativeDeviceFiscalIds ? deviceZReportNo : null,
+      zReportNo: hasAuthoritativeDeviceFiscalIds ? deviceZReportNo : null,
+      okcReceiptNo: hasAuthoritativeDeviceFiscalIds ? deviceOkcReceiptNo : null,
+      fiscalSlipUid: hasAuthoritativeDeviceFiscalIds ? deviceOkcReceiptNo : null,
       fiscalTotal: computedTotal,
       kdvTotal: computedKdv,
-      qrCodeData: `https://gib.gov.tr/okc/qr?z=${term.currentZNumber}&f=${term.lastReceiptNumber}&tot=${computedTotal.amount.toString()}`,
-      ejArchiveHash: `EJ_${Date.now()}_${slipUid}`,
+      qrCodeData: hasAuthoritativeDeviceFiscalIds ? deviceGibQrUrl : null,
+      gibQrUrl: hasAuthoritativeDeviceFiscalIds ? deviceGibQrUrl : null,
+      ejArchiveHash: hasAuthoritativeDeviceFiscalIds ? deviceEjHash : null,
+      ejHash: hasAuthoritativeDeviceFiscalIds ? deviceEjHash : null,
       timestampUtc: new Date().toISOString(),
       rawFrameHex: binaryTlv.frameHex,
       tlvBinaryFrameHex: binaryTlv.frameHex,
@@ -881,7 +1106,7 @@ export class Gmp3FiscalDispatcher {
       );
     }
 
-    const zFrame = encodeGmp3ZReportTlvFrame(terminalId, term.currentZNumber);
+    const zFrame = encodeGmp3ZReportTlvFrame(terminalId, term.currentZNumber ?? 0);
     const hwAck = await this.transport.sendTlvFrameAndAwaitAck(
       term.ip,
       term.port,
@@ -894,26 +1119,36 @@ export class Gmp3FiscalDispatcher {
       );
     }
 
+    const parsedTlv = parseGmp3DeviceFiscalResponse(hwAck.rawResponseHex);
+    const deviceZNo =
+      (typeof hwAck.zReportNo === 'number' && Number.isInteger(hwAck.zReportNo) && hwAck.zReportNo > 0
+        ? hwAck.zReportNo
+        : parsedTlv.zReportNo) ?? null;
+    const fiscalStatus: Gmp3FiscalStatus = deviceZNo !== null ? 'SYNCED' : 'FISCAL_PENDING';
+
     const response: Gmp3DailyZReportResponse = {
       success: true,
+      fiscalStatus,
       terminalId,
-      zNumber: term.currentZNumber,
+      zNumber: deviceZNo,
       totalGrossRevenue: term.fiscalTotalToday,
       totalKdv: term.kdvTotalToday,
       receiptCount: term.receiptCountToday,
       timestampUtc: new Date().toISOString(),
-      clearedFromAccumulator: true,
+      clearedFromAccumulator: deviceZNo !== null,
       hardwareAckHex: hwAck.rawResponseHex,
     };
 
-    term.currentZNumber += 1;
-    term.lastReceiptNumber = 0;
-    term.receiptCountToday = 0;
-    term.fiscalTotalToday = Money.zero('TRY');
-    term.kdvTotalToday = Money.zero('TRY');
+    if (deviceZNo !== null) {
+      term.currentZNumber = deviceZNo;
+      term.lastReceiptNumber = 0;
+      term.receiptCountToday = 0;
+      term.fiscalTotalToday = Money.zero('TRY');
+      term.kdvTotalToday = Money.zero('TRY');
 
-    if (this.pgQueryFn) {
-      await this.persistTerminalCountersToPostgresAsync(this.pgQueryFn, terminalId);
+      if (this.pgQueryFn) {
+        await this.persistTerminalCountersToPostgresAsync(this.pgQueryFn, terminalId);
+      }
     }
 
     return response;
@@ -2281,7 +2516,9 @@ export async function startEdgeLanHardwareDaemon(
 
   const coordinator = new PatroniFailoverCoordinator('NODE_A', normalizedOptions.patroniConfig);
   const gmp3Host =
-    normalizedOptions.gmp3TcpHost ?? process.env['PANOPTESH_GMP3_TCP_HOST']?.trim() ?? host;
+    normalizedOptions.gmp3TcpHost?.trim() ||
+    process.env['PANOPTESH_GMP3_TCP_HOST']?.trim() ||
+    (normalizedOptions.gmp3Transport ? 'transport-bound' : '');
   const envGmp3Port = process.env['PANOPTESH_GMP3_TCP_PORT']
     ? Number.parseInt(process.env['PANOPTESH_GMP3_TCP_PORT'], 10)
     : 0;
@@ -2291,7 +2528,9 @@ export async function startEdgeLanHardwareDaemon(
     transport: normalizedOptions.gmp3Transport,
     pgQueryFn: normalizedOptions.pgQueryFn,
   });
-  gmp3Dispatcher.registerTerminal('OKC_FRONT_DESK_01', gmp3Host, gmp3Port);
+  if (gmp3Host) {
+    gmp3Dispatcher.registerTerminal('OKC_FRONT_DESK_01', gmp3Host, gmp3Port);
+  }
   if (normalizedOptions.pgQueryFn) {
     await gmp3Dispatcher.hydrateTerminalCountersFromPostgresAsync(normalizedOptions.pgQueryFn);
   }
@@ -2423,6 +2662,10 @@ export async function startEdgeLanHardwareDaemon(
             resolve(true);
             return;
           }
+          if (!gmp3Host) {
+            resolve(false);
+            return;
+          }
           const sock = net.createConnection({ host: gmp3Host, port: gmp3Port });
           const timer = setTimeout(() => {
             sock.destroy();
@@ -2460,40 +2703,78 @@ export async function startEdgeLanHardwareDaemon(
 
       if (method === 'POST' && urlPath === '/api/gmp3/pair-and-print') {
         const body = await readJsonBody(req);
-        const terminalId = typeof body.terminalId === 'string' ? body.terminalId : 'OKC_FRONT_DESK_01';
-        const cashierId = typeof body.cashierId === 'string' ? body.cashierId : 'STAFF_01';
-        const receiptNumber = typeof body.receiptNumber === 'number' ? body.receiptNumber : 1;
+        const terminalId = typeof body.terminalId === 'string' && body.terminalId.trim() ? body.terminalId.trim() : 'OKC_FRONT_DESK_01';
+        const cashierId = typeof body.cashierId === 'string' && body.cashierId.trim() ? body.cashierId.trim() : 'STAFF_01';
+        const receiptNumber = typeof body.receiptNumber === 'number' ? body.receiptNumber : 0;
+        const requestedHost =
+          typeof body.terminalHost === 'string' && body.terminalHost.trim().length > 0
+            ? body.terminalHost.trim()
+            : gmp3Host;
 
         if (!gmp3Dispatcher.hasTerminal(terminalId)) {
-          gmp3Dispatcher.registerTerminal(terminalId, gmp3Host, gmp3Port);
+          if (!requestedHost) {
+            res.writeHead(400);
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'GMP3_DEVICE_ENDPOINT_REQUIRED',
+                message: 'A registered ÖKC terminal endpoint (PANOPTESH_GMP3_TCP_HOST or terminalHost) is required.',
+              }),
+            );
+            return;
+          }
+          gmp3Dispatcher.registerTerminal(terminalId, requestedHost, gmp3Port);
         }
 
         const rawItems = Array.isArray(body.items) ? body.items : null;
         let items: Gmp3ReceiptItem[];
         if (rawItems && rawItems.length > 0) {
-          items = rawItems.map((it: Record<string, unknown>, idx: number) => {
-            if (typeof it.unitAmount !== 'string' && typeof it.unitAmount !== 'number') {
-              throw new Error(`RECEIPT_ITEM_AMOUNT_REQUIRED: items[${idx}].unitAmount is required.`);
-            }
-            if (typeof it.kdvPercent !== 'number') {
-              throw new Error(`RECEIPT_ITEM_KDV_REQUIRED: items[${idx}].kdvPercent is required.`);
-            }
-            return {
-              departmentCode: typeof it.departmentCode === 'number' ? it.departmentCode : 2,
-              name: typeof it.name === 'string' && it.name.trim() ? it.name.trim() : `Item ${idx + 1}`,
-              unitAmount: Money.from(String(it.unitAmount), 'TRY'),
-              unitQty: typeof it.unitQty === 'number' ? it.unitQty : 1,
-              kdvPercent: it.kdvPercent,
-            };
-          });
+          try {
+            items = rawItems.map((it: Record<string, unknown>, idx: number) => {
+              if (typeof it.unitAmount !== 'string' && typeof it.unitAmount !== 'number') {
+                throw new Error(`RECEIPT_ITEM_AMOUNT_REQUIRED: items[${idx}].unitAmount is required.`);
+              }
+              if (typeof it.kdvPercent !== 'number' || !Number.isFinite(it.kdvPercent) || it.kdvPercent < 0) {
+                throw new Error(`RECEIPT_ITEM_KDV_REQUIRED: items[${idx}].kdvPercent is required.`);
+              }
+              return {
+                departmentCode: typeof it.departmentCode === 'number' ? it.departmentCode : 2,
+                name: typeof it.name === 'string' && it.name.trim() ? it.name.trim() : `Item ${idx + 1}`,
+                unitAmount: Money.from(String(it.unitAmount), 'TRY'),
+                unitQty: typeof it.unitQty === 'number' ? it.unitQty : 1,
+                kdvPercent: it.kdvPercent,
+              };
+            });
+          } catch (itemErr) {
+            res.writeHead(400);
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'RECEIPT_ITEM_INVALID',
+                message: itemErr instanceof Error ? itemErr.message : String(itemErr),
+              }),
+            );
+            return;
+          }
         } else if (typeof body.amountTry === 'string' && body.amountTry.trim().length > 0) {
+          if (typeof body.kdvPercent !== 'number' || !Number.isFinite(body.kdvPercent) || body.kdvPercent < 0) {
+            res.writeHead(400);
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'RECEIPT_KDV_PERCENT_REQUIRED',
+                message: 'Explicit numeric kdvPercent is required when printing with amountTry.',
+              }),
+            );
+            return;
+          }
           items = [
             {
               departmentCode: typeof body.departmentCode === 'number' ? body.departmentCode : 2,
               name: typeof body.description === 'string' && body.description.trim() ? body.description.trim() : 'Konaklama Bedeli',
               unitAmount: Money.from(body.amountTry.trim(), 'TRY'),
               unitQty: 1,
-              kdvPercent: typeof body.kdvPercent === 'number' ? body.kdvPercent : 10,
+              kdvPercent: body.kdvPercent,
             },
           ];
         } else {
@@ -2513,30 +2794,54 @@ export async function startEdgeLanHardwareDaemon(
           totalMoney = totalMoney.add(item.unitAmount.multiply(item.unitQty));
         }
 
+        const isValidGmp3TenderType = (v: unknown): v is Gmp3TenderType =>
+          v === 'CASH' || v === 'CREDIT_CARD' || v === 'ROOM_FOLIO_CARI' || v === 'WRISTBAND';
+
         const rawTenders = Array.isArray(body.tenders) ? body.tenders : null;
-        const tenders: { tenderType: Gmp3TenderType; amount: Money }[] =
-          rawTenders && rawTenders.length > 0
-            ? rawTenders.map((t: Record<string, unknown>) => {
-                const rawType = typeof t.tenderType === 'string' ? t.tenderType : 'CREDIT_CARD';
-                const tenderType: Gmp3TenderType =
-                  rawType === 'CASH' ||
-                  rawType === 'CREDIT_CARD' ||
-                  rawType === 'ROOM_FOLIO_CARI' ||
-                  rawType === 'WRISTBAND'
-                    ? rawType
-                    : 'CREDIT_CARD';
-                const rawAmt =
-                  typeof t.amount === 'string' || typeof t.amount === 'number'
-                    ? String(t.amount)
-                    : typeof t.amountTry === 'string' || typeof t.amountTry === 'number'
-                      ? String(t.amountTry)
-                      : totalMoney.amount.toFixed(2);
-                return {
-                  tenderType,
-                  amount: Money.from(rawAmt, 'TRY'),
-                };
-              })
-            : [{ tenderType: 'CREDIT_CARD', amount: totalMoney }];
+        let tenders: { tenderType: Gmp3TenderType; amount: Money }[];
+        if (rawTenders && rawTenders.length > 0) {
+          try {
+            tenders = rawTenders.map((t: Record<string, unknown>, idx: number) => {
+              if (!isValidGmp3TenderType(t.tenderType)) {
+                throw new Error(
+                  `RECEIPT_TENDER_TYPE_REQUIRED: tenders[${idx}].tenderType must be one of CASH, CREDIT_CARD, ROOM_FOLIO_CARI, WRISTBAND.`,
+                );
+              }
+              const rawAmt =
+                typeof t.amount === 'string' || typeof t.amount === 'number'
+                  ? String(t.amount)
+                  : typeof t.amountTry === 'string' || typeof t.amountTry === 'number'
+                    ? String(t.amountTry)
+                    : totalMoney.amount.toFixed(2);
+              return {
+                tenderType: t.tenderType,
+                amount: Money.from(rawAmt, 'TRY'),
+              };
+            });
+          } catch (tenderErr) {
+            res.writeHead(400);
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'RECEIPT_TENDER_TYPE_REQUIRED',
+                message: tenderErr instanceof Error ? tenderErr.message : String(tenderErr),
+              }),
+            );
+            return;
+          }
+        } else if (isValidGmp3TenderType(body.tenderType)) {
+          tenders = [{ tenderType: body.tenderType, amount: totalMoney }];
+        } else {
+          res.writeHead(400);
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'RECEIPT_TENDER_TYPE_REQUIRED',
+              message: 'Explicit tenders[] or tenderType (CASH, CREDIT_CARD, ROOM_FOLIO_CARI, WRISTBAND) is required.',
+            }),
+          );
+          return;
+        }
 
         const tipLiability =
           typeof body.tipTry === 'string' || typeof body.tipTry === 'number'
@@ -2556,13 +2861,19 @@ export async function startEdgeLanHardwareDaemon(
         res.end(
           JSON.stringify({
             success: receiptRes.success,
+            fiscalStatus: receiptRes.fiscalStatus,
             terminalId: receiptRes.terminalId,
             receiptNumber: receiptRes.receiptNumber,
             zReportNumber: receiptRes.zReportNumber,
+            zReportNo: receiptRes.zReportNo,
+            okcReceiptNo: receiptRes.okcReceiptNo,
             fiscalSlipUid: receiptRes.fiscalSlipUid,
             fiscalTotal: receiptRes.fiscalTotal.format(),
             kdvTotal: receiptRes.kdvTotal.format(),
             qrCodeData: receiptRes.qrCodeData,
+            gibQrUrl: receiptRes.gibQrUrl,
+            ejArchiveHash: receiptRes.ejArchiveHash,
+            ejHash: receiptRes.ejHash,
             tlvBinaryFrameHex: receiptRes.tlvBinaryFrameHex,
             crc16CcittHex: receiptRes.crc16CcittHex,
             rawFrameHex: receiptRes.rawFrameHex,
@@ -2576,15 +2887,31 @@ export async function startEdgeLanHardwareDaemon(
       if (method === 'POST' && urlPath === '/api/gmp3/z-report') {
         const body = await readJsonBody(req);
         const terminalId =
-          typeof body.terminalId === 'string' ? body.terminalId : 'OKC_FRONT_DESK_01';
+          typeof body.terminalId === 'string' && body.terminalId.trim() ? body.terminalId.trim() : 'OKC_FRONT_DESK_01';
+        const requestedHost =
+          typeof body.terminalHost === 'string' && body.terminalHost.trim().length > 0
+            ? body.terminalHost.trim()
+            : gmp3Host;
         if (!gmp3Dispatcher.hasTerminal(terminalId)) {
-          gmp3Dispatcher.registerTerminal(terminalId, gmp3Host, gmp3Port);
+          if (!requestedHost) {
+            res.writeHead(400);
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'GMP3_DEVICE_ENDPOINT_REQUIRED',
+                message: 'A registered ÖKC terminal endpoint (PANOPTESH_GMP3_TCP_HOST or terminalHost) is required.',
+              }),
+            );
+            return;
+          }
+          gmp3Dispatcher.registerTerminal(terminalId, requestedHost, gmp3Port);
         }
         const zRes = await gmp3Dispatcher.triggerDailyZReport(terminalId);
         res.writeHead(200);
         res.end(
           JSON.stringify({
             success: zRes.success,
+            fiscalStatus: zRes.fiscalStatus,
             terminalId: zRes.terminalId,
             zNumber: zRes.zNumber,
             totalGrossRevenue: zRes.totalGrossRevenue.format(),

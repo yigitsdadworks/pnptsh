@@ -585,7 +585,7 @@ export interface Gmp3FiscalSplitTenderInput {
   readonly folioId: string;
   readonly guestId: string;
   readonly sellerVknId: string;
-  readonly terminalIp?: string | undefined; // Default: '10.10.0.10'
+  readonly terminalIp?: string | undefined;
   readonly terminalPort?: number | undefined; // Default: 8000
   readonly terminalId?: string | undefined; // Default: 'GMP3-TER-01'
   readonly tenders: readonly Gmp3SplitTenderLine[];
@@ -598,12 +598,13 @@ export interface Gmp3FiscalSplitTenderResult {
   readonly success: boolean;
   readonly sagaId: string;
   readonly sagaStatus: SagaStatus;
+  readonly fiscalStatus?: 'SYNCED' | 'FISCAL_PENDING' | undefined;
   readonly folioId: string;
   readonly totalAmountTry: string;
-  readonly fiscalSlipUid?: string | undefined;
-  readonly zReportNumber?: number | undefined;
-  readonly receiptNumber?: number | undefined;
-  readonly qrCodeData?: string | undefined;
+  readonly fiscalSlipUid?: string | null | undefined;
+  readonly zReportNumber?: number | null | undefined;
+  readonly receiptNumber?: number | null | undefined;
+  readonly qrCodeData?: string | null | undefined;
   readonly voidedAuthCode?: string | undefined;
   readonly orphanedLedgerEntriesCount: number;
   readonly error?: string | undefined;
@@ -757,7 +758,8 @@ export class DurableHospitalitySagaOrchestrator {
     const sagaId = `saga_gmp3_${Date.now()}_${randomUUID().slice(0, 8)}`;
     const steps: SagaStepExecution[] = [];
     const compensations: SagaCompensationAction[] = [];
-    const terminalIp = input.terminalIp ?? '10.10.0.10';
+    const terminalIp =
+      input.terminalIp?.trim() || process.env['PANOPTESH_GMP3_TCP_HOST']?.trim() || '';
 
     // Verify tenders balance against totalAmount
     let tenderSum = Money.zero(input.totalAmount.currency);
@@ -849,11 +851,36 @@ export class DurableHospitalitySagaOrchestrator {
       }
 
       const edgeLanUrl = process.env['PANOPTESH_EDGE_LAN_URL']?.trim();
-      let zNumber: number;
-      let receiptNumber: number;
-      let slipUid: string;
-      let qrCode: string;
+      let fiscalStatus: 'SYNCED' | 'FISCAL_PENDING' = 'FISCAL_PENDING';
+      let zNumber: number | null = null;
+      let receiptNumber: number | null = null;
+      let slipUid: string | null = null;
+      let qrCode: string | null = null;
       if (edgeLanUrl) {
+        const gmp3Items =
+          Array.isArray(input.fiscalItems) && input.fiscalItems.length > 0
+            ? input.fiscalItems.map((it) => ({
+                name: it.name,
+                unitQty: it.quantity,
+                unitAmount: it.unitPrice.amount.toFixed(2),
+                kdvPercent: it.vatRatePercent,
+              }))
+            : undefined;
+        const gmp3Tenders = input.tenders.map((t) => ({
+          tenderType:
+            t.tenderType === 'CASH'
+              ? 'CASH'
+              : t.tenderType === 'CREDIT_CARD' ||
+                  t.tenderType === 'DEBIT_CARD' ||
+                  t.tenderType === 'POS_CARD' ||
+                  t.tenderType === 'CARD_1' ||
+                  t.tenderType === 'CARD_2'
+                ? 'CREDIT_CARD'
+                : t.tenderType === 'WRISTBAND'
+                  ? 'WRISTBAND'
+                  : 'ROOM_FOLIO_CARI',
+          amountTry: t.amount.amount.toFixed(2),
+        }));
         const gmp3Res = await fetch(`${edgeLanUrl.replace(/\/+$/, '')}/api/gmp3/pair-and-print`, {
           method: 'POST',
           headers: {
@@ -863,33 +890,75 @@ export class DurableHospitalitySagaOrchestrator {
               : {}),
           },
           body: JSON.stringify({
-            terminalId: `OKC_${terminalIp.replace(/\./g, '_')}`,
-            cashierId: input.tenantId,
-            totalAmountTry: input.totalAmount.amount.toFixed(2),
+            terminalId:
+              input.terminalId ??
+              (terminalIp ? `OKC_${terminalIp.replace(/\./g, '_')}` : 'OKC_FRONT_DESK_01'),
+            ...(terminalIp ? { terminalHost: terminalIp } : {}),
+            cashierId: input.actor.id,
+            amountTry: input.totalAmount.amount.toFixed(2),
+            ...(gmp3Items ? { items: gmp3Items } : {}),
+            tenders: gmp3Tenders,
           }),
         });
         if (!gmp3Res.ok) {
           throw new Error(`GMP-3 YN ÖKC daemon rejected print command: HTTP ${gmp3Res.status}`);
         }
         const gmp3Body = (await gmp3Res.json()) as {
-          zReportNumber?: number;
-          receiptNumber?: number;
-          fiscalSlipUid?: string;
-          qrCodeData?: string;
+          fiscalStatus?: string;
+          zReportNo?: number | null;
+          zReportNumber?: number | null;
+          receiptNumber?: number | null;
+          okcReceiptNo?: string | null;
+          fiscalSlipUid?: string | null;
+          gibQrUrl?: string | null;
+          qrCodeData?: string | null;
         };
-        zNumber = Number(gmp3Body.zReportNumber ?? 1);
-        receiptNumber = Number(gmp3Body.receiptNumber ?? 1);
-        slipUid = gmp3Body.fiscalSlipUid ?? `GMP3-TR-${zNumber.toString().padStart(4, '0')}-${receiptNumber.toString().padStart(6, '0')}`;
-        qrCode = gmp3Body.qrCodeData ?? `https://gib.gov.tr/okc/qr?z=${zNumber}&f=${receiptNumber}&tot=${input.totalAmount.amount.toString()}`;
-      } else if (process.env['VITEST'] === 'true') {
-        zNumber = 1;
-        receiptNumber = Math.max(1, steps.length);
-        slipUid = `GMP3-TEST-${zNumber.toString().padStart(4, '0')}-${receiptNumber.toString().padStart(6, '0')}`;
-        qrCode = `https://gib.gov.tr/okc/qr?z=${zNumber}&f=${receiptNumber}&tot=${input.totalAmount.amount.toString()}`;
+        const rawZ =
+          typeof gmp3Body.zReportNo === 'number' && Number.isInteger(gmp3Body.zReportNo) && gmp3Body.zReportNo > 0
+            ? gmp3Body.zReportNo
+            : typeof gmp3Body.zReportNumber === 'number' &&
+                Number.isInteger(gmp3Body.zReportNumber) &&
+                gmp3Body.zReportNumber > 0
+              ? gmp3Body.zReportNumber
+              : null;
+        const rawRec =
+          typeof gmp3Body.receiptNumber === 'number' &&
+          Number.isInteger(gmp3Body.receiptNumber) &&
+          gmp3Body.receiptNumber > 0
+            ? gmp3Body.receiptNumber
+            : null;
+        const rawSlip =
+          (typeof gmp3Body.okcReceiptNo === 'string' && gmp3Body.okcReceiptNo.trim().length > 0
+            ? gmp3Body.okcReceiptNo.trim()
+            : typeof gmp3Body.fiscalSlipUid === 'string' && gmp3Body.fiscalSlipUid.trim().length > 0
+              ? gmp3Body.fiscalSlipUid.trim()
+              : null) ?? null;
+        const rawQr =
+          (typeof gmp3Body.gibQrUrl === 'string' && gmp3Body.gibQrUrl.trim().length > 0
+            ? gmp3Body.gibQrUrl.trim()
+            : typeof gmp3Body.qrCodeData === 'string' && gmp3Body.qrCodeData.trim().length > 0
+              ? gmp3Body.qrCodeData.trim()
+              : null) ?? null;
+        if (gmp3Body.fiscalStatus === 'SYNCED' && rawSlip && rawZ !== null) {
+          fiscalStatus = 'SYNCED';
+          zNumber = rawZ;
+          receiptNumber = rawRec;
+          slipUid = rawSlip;
+          qrCode = rawQr;
+        } else {
+          fiscalStatus = 'FISCAL_PENDING';
+          zNumber = null;
+          receiptNumber = null;
+          slipUid = null;
+          qrCode = null;
+        }
       } else {
-        throw new Error(
-          'SAGA_GMP3_DAEMON_NOT_CONFIGURED: PANOPTESH_EDGE_LAN_URL is required for real GMP-3 YN ÖKC fiscal printing.',
-        );
+        // D7: No edge-LAN daemon URL configured -> mark FISCAL_PENDING with NULL identifiers; NEVER fabricate local slip/Z/QR.
+        fiscalStatus = 'FISCAL_PENDING';
+        zNumber = null;
+        receiptNumber = null;
+        slipUid = null;
+        qrCode = null;
       }
 
       steps.push({
@@ -897,7 +966,8 @@ export class DurableHospitalitySagaOrchestrator {
         timestamp: new Date().toISOString(),
         status: 'SUCCESS',
         payload: {
-          terminalIp,
+          terminalIp: terminalIp || null,
+          fiscalStatus,
           fiscalSlipUid: slipUid,
           zReportNumber: zNumber,
           receiptNumber,
@@ -950,8 +1020,9 @@ export class DurableHospitalitySagaOrchestrator {
               );
             }
             const batchId = randomUUID();
-            const desc = `GMP-3 Split-Tender Settlement (${slipUid})`;
-            const refNo = slipUid.slice(0, 64);
+            const desc = `GMP-3 Split-Tender Settlement (${slipUid ?? 'FISCAL_PENDING'})`;
+            const okcReceiptRef = slipUid ? slipUid.slice(0, 64) : null;
+            const ledgerRefNo = slipUid ? slipUid.slice(0, 64) : sagaId.slice(0, 64);
 
             let totalTenderKurus = 0n;
             for (const tender of input.tenders) {
@@ -992,9 +1063,9 @@ export class DurableHospitalitySagaOrchestrator {
                   `PAY_${resolvedTender.tenderCode.slice(0, 20)}_DR`,
                   resolvedTender.glAccountCode,
                   tenderAmtStr,
-                  refNo,
+                  okcReceiptRef,
                   `${desc} (${resolvedTender.tenderCode}) [${batchId}]`,
-                  refNo,
+                  ledgerRefNo,
                 ],
               );
               logoGlLines.push({
@@ -1022,7 +1093,7 @@ export class DurableHospitalitySagaOrchestrator {
                  $6, 'TRY', $6, 0.00, $6,
                  $6, false, 'PAYMENT', $7, $8, $9
                )`,
-              [randomUUID(), tenantUuid, resolvedWin.folio_window_id, resolvedWin.seller_vkn_id, businessDate, totalCreditStr, refNo, `${desc} [${batchId}]`, refNo],
+              [randomUUID(), tenantUuid, resolvedWin.folio_window_id, resolvedWin.seller_vkn_id, businessDate, totalCreditStr, okcReceiptRef, `${desc} [${batchId}]`, ledgerRefNo],
             );
             logoGlLines.push({
               GL_ACCOUNT: '120.01.001',
@@ -1094,6 +1165,7 @@ export class DurableHospitalitySagaOrchestrator {
       sagaRecord.currentStep = 'COMPLETED';
       sagaRecord.sagaResult = {
         folioId: input.folioId,
+        fiscalStatus,
         fiscalSlipUid: slipUid,
         zReportNumber: zNumber,
         receiptNumber,
@@ -1125,6 +1197,7 @@ export class DurableHospitalitySagaOrchestrator {
         success: true,
         sagaId,
         sagaStatus: 'COMPLETED_SUCCESS',
+        fiscalStatus,
         folioId: input.folioId,
         totalAmountTry: input.totalAmount.format(),
         fiscalSlipUid: slipUid,

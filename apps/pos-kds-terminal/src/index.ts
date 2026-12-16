@@ -139,6 +139,9 @@ export interface PosCheckSettlementResult {
 
 export interface TouchPosControllerOptions {
   readonly hmacSecret?: string | undefined;
+  readonly edgeLanUrl?: string | undefined;
+  readonly hardwareServiceToken?: string | undefined;
+  readonly fetchFn?: typeof fetch | undefined;
   readonly gmp3Host?: string | undefined;
   readonly gmp3Port?: number | undefined;
   readonly gmp3Transport?: Gmp3DeviceTransport | undefined;
@@ -147,10 +150,13 @@ export interface TouchPosControllerOptions {
 export class TouchPosTerminalController {
   private readonly terminalId: string;
   private readonly gmp3Dispatcher: Gmp3FiscalDispatcher;
+  private readonly edgeLanUrl: string;
+  private readonly hardwareServiceToken: string;
+  private readonly fetchFn: typeof fetch;
+  private readonly hasDirectTransportOverride: boolean;
   private readonly explicitHmacSecret: string | undefined;
   private waiterRegistry: Map<string, { employeeId: string; name: string; pinHash: string; pinSalt: string }> = new Map();
   private activeWaiterSession: { employeeId: string; name: string; authenticatedAtUtc: string } | null = null;
-  private receiptSequenceCounter = 0;
 
   constructor(
     terminalId = 'POS-TER-FNB-01',
@@ -162,13 +168,20 @@ export class TouchPosTerminalController {
         ? { hmacSecret: secretOrOptions }
         : (secretOrOptions ?? {});
     this.explicitHmacSecret = opts.hmacSecret;
-    const gmp3Host = opts.gmp3Host ?? process.env['PANOPTESH_GMP3_TCP_HOST']?.trim() ?? '10.10.0.10';
+    this.edgeLanUrl = opts.edgeLanUrl?.trim() || process.env['PANOPTESH_EDGE_LAN_URL']?.trim() || '';
+    this.hardwareServiceToken =
+      opts.hardwareServiceToken?.trim() || process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN']?.trim() || '';
+    this.fetchFn = opts.fetchFn ?? globalThis.fetch;
+    this.hasDirectTransportOverride = Boolean(opts.gmp3Transport);
+    const gmp3Host = opts.gmp3Host?.trim() || process.env['PANOPTESH_GMP3_TCP_HOST']?.trim() || '';
     const envPort = process.env['PANOPTESH_GMP3_TCP_PORT']
       ? Number.parseInt(process.env['PANOPTESH_GMP3_TCP_PORT'], 10)
       : 0;
     const gmp3Port = opts.gmp3Port ?? (envPort > 0 ? envPort : 4444);
     this.gmp3Dispatcher = new Gmp3FiscalDispatcher({ transport: opts.gmp3Transport });
-    this.gmp3Dispatcher.registerTerminal(terminalId, gmp3Host, gmp3Port);
+    if (gmp3Host || opts.gmp3Transport) {
+      this.gmp3Dispatcher.registerTerminal(terminalId, gmp3Host || 'transport-bound', gmp3Port);
+    }
   }
 
   registerWaiter(waiter: { badgeUid: string; employeeId: string; name: string; pin: string }): void {
@@ -594,7 +607,7 @@ export class TouchPosTerminalController {
       return { tenderType: gmpType, amount: t.amount };
     });
 
-    const wireSeqNo = request.receiptSequenceNumber ?? ++this.receiptSequenceCounter;
+    const wireSeqNo = request.receiptSequenceNumber ?? 0;
     const gmp3Req: Gmp3ReceiptRequest = {
       terminalId: this.terminalId,
       cashierId: request.waiterEmployeeId,
@@ -608,33 +621,164 @@ export class TouchPosTerminalController {
     const isPureRoomCharge =
       request.tenders.length > 0 && request.tenders.every((t) => t.tenderType === 'ROOM_CHARGE');
     let fiscalReceipt: Gmp3ReceiptResponse | null = null;
-    let fiscalSyncStatus: 'SYNCED' | 'FISCAL_PENDING' | 'NON_FISCAL_ROOM_TRANSFER' = 'SYNCED';
+    let fiscalSyncStatus: 'SYNCED' | 'FISCAL_PENDING' | 'NON_FISCAL_ROOM_TRANSFER' = isPureRoomCharge
+      ? 'NON_FISCAL_ROOM_TRANSFER'
+      : 'FISCAL_PENDING';
     let queuedGmp3Payload: Gmp3ReceiptRequest | undefined;
     let fiscalOfflineError: string | undefined;
-    try {
-      fiscalReceipt = await this.gmp3Dispatcher.dispatchFiscalReceipt(gmp3Req);
-    } catch (gmpErr: unknown) {
-      const msg = gmpErr instanceof Error ? gmpErr.message : String(gmpErr);
-      const isGmp3Unreachable =
-        msg.includes('GMP3_DEVICE_OFFLINE') ||
-        msg.includes('GMP3_NAK_REJECTED') ||
-        msg.includes('ECONNREFUSED') ||
-        msg.includes('ETIMEDOUT') ||
-        msg.includes('EHOSTUNREACH') ||
-        msg.includes('socket');
-      if (isPureRoomCharge && isGmp3Unreachable) {
-        // D7: Room Folio transfer (Odaya At) is non-fiscal at POS; never synthesize fake receipt numbers.
-        fiscalSyncStatus = 'NON_FISCAL_ROOM_TRANSFER';
-        fiscalReceipt = null;
-      } else if (isGmp3Unreachable) {
-        // D7: Mark FISCAL_PENDING and enqueue PENDING GMP3_FISCAL_RECEIPT outbox row; never fabricate receipt numbers.
-        fiscalSyncStatus = 'FISCAL_PENDING';
-        queuedGmp3Payload = gmp3Req;
-        fiscalOfflineError = msg;
-        fiscalReceipt = null;
-      } else {
-        throw gmpErr;
+
+    if (this.edgeLanUrl && !this.hasDirectTransportOverride) {
+      try {
+        const daemonRes = await this.fetchFn(
+          `${this.edgeLanUrl.replace(/\/+$/, '')}/api/gmp3/pair-and-print`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(this.hardwareServiceToken
+                ? { 'x-hardware-service-token': this.hardwareServiceToken }
+                : {}),
+            },
+            body: JSON.stringify({
+              terminalId: this.terminalId,
+              cashierId: request.waiterEmployeeId,
+              receiptNumber: wireSeqNo,
+              items: receiptItems.map((it) => ({
+                departmentCode: it.departmentCode,
+                name: it.name,
+                unitAmount: it.unitAmount.amount.toFixed(2),
+                unitQty: it.unitQty,
+                kdvPercent: it.kdvPercent,
+              })),
+              tenders: gmp3Tenders.map((t) => ({
+                tenderType: t.tenderType,
+                amountTry: t.amount.amount.toFixed(2),
+              })),
+              ...(tipLiability.amount.greaterThan(0)
+                ? { tipTry: tipLiability.amount.toFixed(2) }
+                : {}),
+            }),
+          },
+        );
+        if (!daemonRes.ok) {
+          throw new Error(`GMP3_EDGE_DAEMON_HTTP_${daemonRes.status}`);
+        }
+        const body = (await daemonRes.json()) as {
+          fiscalStatus?: string;
+          okcReceiptNo?: string | null;
+          fiscalSlipUid?: string | null;
+          zReportNo?: number | null;
+          zReportNumber?: number | null;
+          receiptNumber?: number | null;
+          gibQrUrl?: string | null;
+          qrCodeData?: string | null;
+          ejHash?: string | null;
+          ejArchiveHash?: string | null;
+          tlvBinaryFrameHex?: string;
+          crc16CcittHex?: string;
+          rawFrameHex?: string;
+          hardwareAckHex?: string;
+          timestampUtc?: string;
+        };
+        const realOkcNo =
+          (typeof body.okcReceiptNo === 'string' && body.okcReceiptNo.trim()
+            ? body.okcReceiptNo.trim()
+            : typeof body.fiscalSlipUid === 'string' && body.fiscalSlipUid.trim()
+              ? body.fiscalSlipUid.trim()
+              : null) ?? null;
+        const realZNo =
+          typeof body.zReportNo === 'number' && Number.isInteger(body.zReportNo) && body.zReportNo > 0
+            ? body.zReportNo
+            : typeof body.zReportNumber === 'number' &&
+                Number.isInteger(body.zReportNumber) &&
+                body.zReportNumber > 0
+              ? body.zReportNumber
+              : null;
+        if (body.fiscalStatus === 'SYNCED' && realOkcNo && realZNo !== null) {
+          fiscalSyncStatus = 'SYNCED';
+          fiscalReceipt = {
+            success: true,
+            fiscalStatus: 'SYNCED',
+            terminalId: this.terminalId,
+            receiptNumber: typeof body.receiptNumber === 'number' ? body.receiptNumber : null,
+            zReportNumber: realZNo,
+            zReportNo: realZNo,
+            okcReceiptNo: realOkcNo,
+            fiscalSlipUid: realOkcNo,
+            fiscalTotal: totalTaxableGross,
+            kdvTotal: totalKdv,
+            qrCodeData: body.gibQrUrl ?? body.qrCodeData ?? null,
+            gibQrUrl: body.gibQrUrl ?? body.qrCodeData ?? null,
+            ejArchiveHash: body.ejHash ?? body.ejArchiveHash ?? null,
+            ejHash: body.ejHash ?? body.ejArchiveHash ?? null,
+            timestampUtc: body.timestampUtc ?? nowUtc,
+            rawFrameHex: body.rawFrameHex ?? '',
+            tlvBinaryFrameHex: body.tlvBinaryFrameHex ?? '',
+            crc16CcittHex: body.crc16CcittHex ?? '',
+            hardwareAckHex: body.hardwareAckHex ?? '',
+          };
+        } else if (!isPureRoomCharge) {
+          fiscalSyncStatus = 'FISCAL_PENDING';
+          queuedGmp3Payload = gmp3Req;
+          fiscalOfflineError = 'GMP3_FISCAL_IDENTIFIERS_ABSENT';
+          fiscalReceipt = null;
+        }
+      } catch (daemonErr: unknown) {
+        const msg = daemonErr instanceof Error ? daemonErr.message : String(daemonErr);
+        if (isPureRoomCharge) {
+          fiscalSyncStatus = 'NON_FISCAL_ROOM_TRANSFER';
+          fiscalReceipt = null;
+        } else {
+          fiscalSyncStatus = 'FISCAL_PENDING';
+          queuedGmp3Payload = gmp3Req;
+          fiscalOfflineError = msg;
+          fiscalReceipt = null;
+        }
       }
+    } else if (this.gmp3Dispatcher.hasTerminal(this.terminalId)) {
+      try {
+        const dispatched = await this.gmp3Dispatcher.dispatchFiscalReceipt(gmp3Req);
+        if (dispatched.fiscalStatus === 'SYNCED' && dispatched.okcReceiptNo) {
+          fiscalReceipt = dispatched;
+          fiscalSyncStatus = 'SYNCED';
+        } else if (isPureRoomCharge) {
+          fiscalSyncStatus = 'NON_FISCAL_ROOM_TRANSFER';
+          fiscalReceipt = null;
+        } else {
+          fiscalSyncStatus = 'FISCAL_PENDING';
+          queuedGmp3Payload = gmp3Req;
+          fiscalOfflineError = 'GMP3_FISCAL_IDENTIFIERS_ABSENT';
+          fiscalReceipt = dispatched;
+        }
+      } catch (gmpErr: unknown) {
+        const msg = gmpErr instanceof Error ? gmpErr.message : String(gmpErr);
+        const isGmp3Unreachable =
+          msg.includes('GMP3_DEVICE_OFFLINE') ||
+          msg.includes('GMP3_NAK_REJECTED') ||
+          msg.includes('ECONNREFUSED') ||
+          msg.includes('ETIMEDOUT') ||
+          msg.includes('EHOSTUNREACH') ||
+          msg.includes('socket');
+        if (isPureRoomCharge && isGmp3Unreachable) {
+          // D7: Room Folio transfer (Odaya At) is non-fiscal at POS; never synthesize fake receipt numbers.
+          fiscalSyncStatus = 'NON_FISCAL_ROOM_TRANSFER';
+          fiscalReceipt = null;
+        } else if (isGmp3Unreachable) {
+          // D7: Mark FISCAL_PENDING and enqueue PENDING GMP3_FISCAL_RECEIPT outbox row; never fabricate receipt numbers.
+          fiscalSyncStatus = 'FISCAL_PENDING';
+          queuedGmp3Payload = gmp3Req;
+          fiscalOfflineError = msg;
+          fiscalReceipt = null;
+        } else {
+          throw gmpErr;
+        }
+      }
+    } else if (!isPureRoomCharge) {
+      // D7: No configured edge-LAN daemon URL or ÖKC endpoint -> fail closed to FISCAL_PENDING.
+      fiscalSyncStatus = 'FISCAL_PENDING';
+      queuedGmp3Payload = gmp3Req;
+      fiscalOfflineError = 'GMP3_EDGE_DAEMON_NOT_CONFIGURED';
+      fiscalReceipt = null;
     }
 
     return {

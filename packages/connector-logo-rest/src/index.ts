@@ -22,7 +22,7 @@ export type LogoOutboxStatus =
 
 export interface LogoRestVoucherResponse {
   readonly logicalRef: number;
-  readonly docNumber: string;
+  readonly docNumber: string | null;
   readonly status: 'CREATED' | 'FOUND_EXISTING' | 'ERROR';
   readonly errorMessage?: string | undefined;
 }
@@ -1059,6 +1059,10 @@ export async function pushGiderPusulasiVoucher(
   }
   const payload = buildLogoGiderPusulasiPayload(input);
   const docTrackNr = String(payload['DOC_TRACK_NR']);
+  const normalizeLogoAssignedDocNumber = (raw: string | null | undefined): string | null => {
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    return trimmed.length > 0 && trimmed !== docTrackNr ? trimmed : null;
+  };
 
   // 1. Query-before-post idempotency on purchaseInvoices by DOC_TRACK_NR
   try {
@@ -1072,7 +1076,7 @@ export async function pushGiderPusulasiVoucher(
         status: 'ACK_LOGICALREF_LINKED',
         docTrackNr,
         logicalRef: existing.logicalRef,
-        giderPusulasiNumber: existing.docNumber && existing.docNumber !== docTrackNr ? existing.docNumber : existing.docNumber || null,
+        giderPusulasiNumber: normalizeLogoAssignedDocNumber(existing.docNumber),
         payload,
         message: `Idempotent match: Gider Pusulası ${docTrackNr} already exists in Logo purchaseInvoices with logicalRef ${existing.logicalRef}.`,
       };
@@ -1098,7 +1102,7 @@ export async function pushGiderPusulasiVoucher(
       status: 'ACK_CREATED',
       docTrackNr,
       logicalRef: created.logicalRef,
-      giderPusulasiNumber: created.docNumber || null,
+      giderPusulasiNumber: normalizeLogoAssignedDocNumber(created.docNumber),
       payload,
       message: `Created Gider Pusulası voucher in Logo purchaseInvoices (logicalRef=${created.logicalRef}).`,
     };
@@ -1255,19 +1259,27 @@ export class HttpLogoRestApiClient implements LogoApiClient {
     }
 
     const body = (await response.json()) as {
-      items?: Array<{ INTERNAL_REFERENCE?: number; LOGICALREF?: number; DOC_NUMBER?: string }>;
+      items?: Array<{ INTERNAL_REFERENCE?: number; LOGICALREF?: number; DOC_NUMBER?: string; docNumber?: string }>;
       INTERNAL_REFERENCE?: number;
       LOGICALREF?: number;
       logicalRef?: number;
+      DOC_NUMBER?: string;
+      docNumber?: string;
     };
 
     if (Array.isArray(body.items) && body.items.length > 0) {
       const first = body.items[0]!;
       const ref = first.INTERNAL_REFERENCE ?? first.LOGICALREF ?? 0;
       if (ref > 0) {
+        const rawFirstDoc =
+          typeof first.DOC_NUMBER === 'string'
+            ? first.DOC_NUMBER.trim()
+            : typeof first.docNumber === 'string'
+              ? first.docNumber.trim()
+              : '';
         return {
           logicalRef: ref,
-          docNumber: first.DOC_NUMBER ?? docTrackNr,
+          docNumber: rawFirstDoc.length > 0 && rawFirstDoc !== docTrackNr ? rawFirstDoc : null,
           status: 'FOUND_EXISTING',
         };
       }
@@ -1276,9 +1288,15 @@ export class HttpLogoRestApiClient implements LogoApiClient {
 
     const directRef = body.logicalRef ?? body.INTERNAL_REFERENCE ?? body.LOGICALREF ?? 0;
     if (directRef > 0) {
+      const rawDirectDoc =
+        typeof body.DOC_NUMBER === 'string'
+          ? body.DOC_NUMBER.trim()
+          : typeof body.docNumber === 'string'
+            ? body.docNumber.trim()
+            : '';
       return {
         logicalRef: directRef,
-        docNumber: docTrackNr,
+        docNumber: rawDirectDoc.length > 0 && rawDirectDoc !== docTrackNr ? rawDirectDoc : null,
         status: 'FOUND_EXISTING',
       };
     }
@@ -1432,10 +1450,14 @@ export class HttpLogoRestApiClient implements LogoApiClient {
         `[LOGO_MISSING_LOGICAL_REF] Logo REST POST ${normalizedEndpoint} response missing positive logicalRef / INTERNAL_REFERENCE.`,
       );
     }
-    const docNumber =
-      body.docNumber ??
-      body.DOC_NUMBER ??
-      (typeof payload['DOC_NUMBER'] === 'string' ? payload['DOC_NUMBER'] : '');
+    const rawDocNum =
+      typeof body.docNumber === 'string' && body.docNumber.trim().length > 0
+        ? body.docNumber.trim()
+        : typeof body.DOC_NUMBER === 'string' && body.DOC_NUMBER.trim().length > 0
+          ? body.DOC_NUMBER.trim()
+          : null;
+    const payloadTrackNr = typeof payload['DOC_TRACK_NR'] === 'string' ? payload['DOC_TRACK_NR'].trim() : '';
+    const docNumber = rawDocNum && rawDocNum !== payloadTrackNr ? rawDocNum : null;
 
     return {
       logicalRef,

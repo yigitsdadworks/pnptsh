@@ -1918,6 +1918,7 @@ export class ExternalIntegrationHubRepository {
       readonly providerAckRef: string | null;
       readonly logoLogicalRef?: number | undefined;
       readonly giderPusulasiNumber?: string | null | undefined;
+      readonly giderPusulasiDocTrackNr?: string | null | undefined;
       readonly errorDetail: string | null;
       readonly payloadText: string | null;
       readonly backoffSeconds: number;
@@ -2508,6 +2509,7 @@ export class ExternalIntegrationHubRepository {
               providerAckRef: String(gpResult.logicalRef ?? gpResult.docTrackNr),
               logoLogicalRef: gpResult.logicalRef,
               giderPusulasiNumber: gpResult.giderPusulasiNumber ?? null,
+              giderPusulasiDocTrackNr: gpResult.docTrackNr,
               errorDetail: null,
               payloadText,
               backoffSeconds: 0,
@@ -3111,9 +3113,13 @@ export class ExternalIntegrationHubRepository {
                 [tenantUuid, out.item.logoSalesInvoiceId, out.logoLogicalRef],
               );
             } else if (outTarget === 'LOGO_GIDER_PUSULASI') {
-              // Wave-17 Sprint 02 (N-P0-2): Write back Logo's issued logicalRef and gider_pusulasi_number
-              // to public.ts_refund_payable and/or public.e_document_invoice.
-              const issuedGpNum = out.giderPusulasiNumber?.trim() || null;
+              // Wave-17 Sprint 02 (N-P0-2) + Wave-18 Sprint 01 (O-P1-2):
+              // Write back Logo's issued logicalRef and gider_pusulasi_number ONLY when Logo assigned
+              // a non-empty value distinct from the PMS docTrackNr.
+              const rawGpNum = out.giderPusulasiNumber?.trim() || null;
+              const docTrackNrRef = out.giderPusulasiDocTrackNr?.trim() || null;
+              const issuedGpNum =
+                rawGpNum && (!docTrackNrRef || rawGpNum !== docTrackNrRef) ? rawGpNum : null;
               if (out.item.giderPusulasiRefundPayableId) {
                 await client.query(
                   `UPDATE public.ts_refund_payable

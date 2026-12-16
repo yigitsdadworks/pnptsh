@@ -1660,7 +1660,7 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
       { column: 'legal_regime', label: 'Legal Regime', type: 'select', required: true, defaultValue: 'KMK_634_DEED_MIN_15D', options: ['KMK_634_DEED_MIN_15D', 'TKHK_6502_RIGHT_TO_USE', 'DEVREMULK_DEEDED_KMK', 'DEVRE_TATIL_CONTRACTUAL_TKHK'] },
       { column: 'annual_period_no', label: 'Period No (1-24)', type: 'number', required: true, defaultValue: '1' },
       { column: 'period_nights', label: 'Period Nights (>=15 KMK)', type: 'number', required: true, defaultValue: '15' },
-      { column: 'total_contract_price', label: 'Contract Price', type: 'number', required: true, defaultValue: '450000' },
+      { column: 'total_contract_price', label: 'Contract Price', type: 'number', required: true },
       { column: 'contract_currency', label: 'Currency', type: 'select', defaultValue: 'TRY', options: ['TRY', 'EUR', 'USD'] },
       { column: 'contract_status', label: 'Status', type: 'select', defaultValue: 'COOLING_OFF_LOCKED', options: ['COOLING_OFF_LOCKED', 'ACTIVE_DEEDED', 'RESCINDED_CAYMA', 'TRANSFERRED'] },
       { column: 'notary_yevmiye_no', label: 'Notary Yevmiye No', type: 'text' },
@@ -1677,7 +1677,7 @@ export const DYNAMIC_DOMAIN_TABLE_REGISTRY: Readonly<Record<string, DomainTableD
     readPermission: 'TS_INVENTORY_READ',
     writePermission: 'TS_DOMAIN_WRITE',
     fields: [
-      { column: 'usage_year', label: 'Usage Year', type: 'number', required: true, defaultValue: '2026' },
+      { column: 'usage_year', label: 'Usage Year', type: 'number', required: true },
       { column: 'election_path', label: 'Election Path', type: 'select', required: true, defaultValue: 'SELF_STAY', options: ['SELF_STAY', 'GUEST_CERTIFICATE', 'RENTAL_POOL', 'CLUB_POINTS_DEPOSIT', 'RCI_EXCHANGE'] },
       { column: 'authorized_guest_name', label: 'Authorized Guest', type: 'text' },
       { column: 'authorized_guest_tckn', label: 'Guest TCKN / Passport', type: 'text' },

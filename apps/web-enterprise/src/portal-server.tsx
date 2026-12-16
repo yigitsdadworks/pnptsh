@@ -4130,6 +4130,9 @@ export function createPanopteshPortalServer(
     );
   const defaultActor = options.defaultActor ?? PORTAL_GUEST_READ_ONLY_ACTOR;
   const realtimeOutboxRepo = new RealtimeOutboxRepository(getSharedPostgresPoolDriver());
+  const portalPosPreFlightValidator = new TouchPosTerminalController('PORTAL-POS-PREFLIGHT', {
+    hmacSecret: options.sessionHmacSecret,
+  });
   const resolvePortalHmacSecret = (): string | null => {
     const raw = gateway.sessionHmacSecret ?? process.env['PANOPTESH_SESSION_HMAC_SECRET'];
     return raw && raw.trim().length > 0 ? raw.trim() : null;
@@ -13371,8 +13374,7 @@ export function createPanopteshPortalServer(
                 tenders: [{ tenderType: gmpTender, amount: grandTotalMoney }],
                 isNetworkOnline: true,
               };
-              const controller = new TouchPosTerminalController('PORTAL-POS-01', { hmacSecret: options.sessionHmacSecret });
-              const preFlight = controller.validateSettlementPreFlight(portalSettlementRequest);
+              const preFlight = portalPosPreFlightValidator.validateSettlementPreFlight(portalSettlementRequest);
               const initialFiscalStatus = gmpTender === 'ROOM_CHARGE' ? 'NON_FISCAL_ROOM_TRANSFER' : 'FISCAL_PENDING';
 
               let parentCheckClosed = !subCheckId;
@@ -13587,26 +13589,108 @@ export function createPanopteshPortalServer(
                 grandTotalPaidTry: preFlight.grandTotalPaid.amount.toFixed(2),
                 folioWindowId: resolvedFolio?.folioWindowId ?? null,
                 reservationId: resolvedFolio?.reservationId ?? null,
-                controller,
+                gmpTender,
                 portalSettlementRequest,
               };
             });
 
-            // Dispatch ÖKC strictly AFTER PostgreSQL settlement transaction commits
-            const ctrlRes = await settleOut.controller.settleCheck(settleOut.portalSettlementRequest);
-            const postFiscalStatus = ctrlRes.fiscalSyncStatus ?? 'SYNCED';
-            const postReceiptNo = ctrlRes.fiscalReceipt?.fiscalSlipUid
-              ? String(ctrlRes.fiscalReceipt.fiscalSlipUid).slice(0, 32)
-              : null;
+            // Dispatch ÖKC strictly AFTER PostgreSQL settlement transaction commits.
+            // Delegate exclusively to the configured on-prem edge-LAN daemon endpoint (never private LAN TCP from Vercel).
+            let postFiscalStatus: 'SYNCED' | 'FISCAL_PENDING' | 'NON_FISCAL_ROOM_TRANSFER' =
+              settleOut.gmpTender === 'ROOM_CHARGE' ? 'NON_FISCAL_ROOM_TRANSFER' : 'FISCAL_PENDING';
+            let postReceiptNo: string | null = null;
+            let fiscalOfflineError: string | null = null;
+            let queuedEdgePayload: Record<string, unknown> | null = null;
+
+            if (settleOut.gmpTender !== 'ROOM_CHARGE') {
+              const reqItems = settleOut.portalSettlementRequest.lines.map((l) => {
+                const undiscountedGross = l.plu.unitPrice.multiply(l.quantity);
+                const isDiscountedOrCustomGross = !l.lineGross.equals(undiscountedGross);
+                return {
+                  departmentCode: l.plu.departmentCode,
+                  name: l.plu.name,
+                  unitAmount: (isDiscountedOrCustomGross ? l.lineGross : l.plu.unitPrice).amount.toFixed(2),
+                  unitQty: isDiscountedOrCustomGross ? 1 : l.quantity,
+                  kdvPercent: l.plu.kdvPercent,
+                };
+              });
+              const reqTenders = settleOut.portalSettlementRequest.tenders.map((t) => ({
+                tenderType:
+                  t.tenderType === 'CASH'
+                    ? 'CASH'
+                    : t.tenderType === 'CREDIT_CARD' || t.tenderType === 'WRISTBAND'
+                      ? 'CREDIT_CARD'
+                      : 'ROOM_FOLIO_CARI',
+                amountTry: t.amount.amount.toFixed(2),
+              }));
+              const edgeDispatchPayload: Record<string, unknown> = {
+                terminalId: 'PORTAL-POS-01',
+                cashierId: settleOut.portalSettlementRequest.waiterEmployeeId,
+                items: reqItems,
+                tenders: reqTenders,
+                ...(Number(settleOut.tipLiabilityTry) > 0 ? { tipTry: settleOut.tipLiabilityTry } : {}),
+              };
+              const configuredEdgeLanUrl = process.env['PANOPTESH_EDGE_LAN_URL']?.trim() || '';
+              if (!configuredEdgeLanUrl) {
+                postFiscalStatus = 'FISCAL_PENDING';
+                postReceiptNo = null;
+                fiscalOfflineError = 'EDGE_LAN_DAEMON_NOT_CONFIGURED';
+                queuedEdgePayload = edgeDispatchPayload;
+              } else {
+                try {
+                  const edgeResp = await fetch(
+                    `${configuredEdgeLanUrl.replace(/\/+$/, '')}/api/gmp3/pair-and-print`,
+                    {
+                      method: 'POST',
+                      headers: {
+                        'Content-Type': 'application/json',
+                        ...(process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN']?.trim()
+                          ? { 'x-hardware-service-token': process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN'].trim() }
+                          : {}),
+                      },
+                      body: JSON.stringify(edgeDispatchPayload),
+                    },
+                  );
+                  if (!edgeResp.ok) {
+                    throw new Error(`EDGE_LAN_GMP3_HTTP_${edgeResp.status}`);
+                  }
+                  const edgeJson = (await edgeResp.json()) as {
+                    fiscalStatus?: string;
+                    okcReceiptNo?: string | null;
+                    fiscalSlipUid?: string | null;
+                  };
+                  const realDeviceReceiptNo =
+                    (typeof edgeJson.okcReceiptNo === 'string' && edgeJson.okcReceiptNo.trim().length > 0
+                      ? edgeJson.okcReceiptNo.trim()
+                      : typeof edgeJson.fiscalSlipUid === 'string' && edgeJson.fiscalSlipUid.trim().length > 0
+                        ? edgeJson.fiscalSlipUid.trim()
+                        : null) ?? null;
+                  if (edgeJson.fiscalStatus === 'SYNCED' && realDeviceReceiptNo) {
+                    postFiscalStatus = 'SYNCED';
+                    postReceiptNo = realDeviceReceiptNo.slice(0, 32);
+                  } else {
+                    postFiscalStatus = 'FISCAL_PENDING';
+                    postReceiptNo = null;
+                    fiscalOfflineError = 'GMP3_FISCAL_IDENTIFIERS_ABSENT';
+                    queuedEdgePayload = edgeDispatchPayload;
+                  }
+                } catch (edgeErr) {
+                  postFiscalStatus = 'FISCAL_PENDING';
+                  postReceiptNo = null;
+                  fiscalOfflineError = edgeErr instanceof Error ? edgeErr.message : String(edgeErr);
+                  queuedEdgePayload = edgeDispatchPayload;
+                }
+              }
+            }
             await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
               await client.query(
                 `UPDATE public.pos_check_header
-                    SET gmp3_okc_receipt_no = COALESCE($2, gmp3_okc_receipt_no),
+                    SET gmp3_okc_receipt_no = CASE WHEN $2::text IS NOT NULL THEN $2::text ELSE gmp3_okc_receipt_no END,
                         fiscal_sync_status = $3
                   WHERE tenant_id = $1::uuid AND pos_check_id = $4::uuid`,
                 [embedTenantUuid, postReceiptNo, postFiscalStatus, settleOut.posCheckUuid],
               );
-              if (postFiscalStatus === 'FISCAL_PENDING' || postFiscalStatus === 'QUEUED_OFFLINE_RETRY') {
+              if (postFiscalStatus === 'FISCAL_PENDING') {
                 await client.query(
                   `INSERT INTO public.integration_transactional_outbox (
                      outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key, payload_jsonb, delivery_status, last_error_detail
@@ -13623,9 +13707,9 @@ export function createPanopteshPortalServer(
                       ...(subCheckId ? { subCheckId } : {}),
                       fiscalSyncStatus: postFiscalStatus,
                       grandTotalPaidTry: settleOut.grandTotalPaidTry,
-                      gmp3Request: ctrlRes.queuedGmp3Payload ?? null,
+                      gmp3Request: queuedEdgePayload,
                     }),
-                    ctrlRes.fiscalOfflineError ?? 'GMP3_DEVICE_OFFLINE',
+                    fiscalOfflineError ?? 'GMP3_DEVICE_OFFLINE',
                   ],
                 );
               }

@@ -558,6 +558,30 @@ const zeroMatchGates = [
       path.join(REPO_ROOT, 'packages/db/src/repositories/timeshare-hoa-repository.ts'),
     ],
   },
+  // Wave-18 Sprint 01 — ÖKC / GMP-3 Zero-Fabrication Fiscal Integrity, Gider Pusulası DOC_NUMBER & D6 Purge
+  {
+    id: 'W18.S1.1',
+    desc: 'Zero fabricated ÖKC/GMP-3 identifiers (GMP3-TR-, GMP3-TEST-, gib.gov.tr/okc/qr, EJ_${Date.now() across prod src (O-P0-1)',
+    pattern: String.raw`GMP3-TR-|GMP3-TEST-|gib\.gov\.tr/okc/qr|EJ_\$\{Date\.now\(`,
+    roots: ALL_PROD_SRC,
+    excludeTestHelpersDir: true,
+  },
+  {
+    id: 'W18.S1.2',
+    desc: "Zero hardcoded '10.10.0.10' or ?? 'SYNCED' fiscal status defaults across prod src (O-P0-1, O-P2-7)",
+    pattern: String.raw`'10\.10\.0\.10'|\?\?\s*'SYNCED'`,
+    roots: ALL_PROD_SRC,
+    excludeTestHelpersDir: true,
+  },
+  {
+    id: 'W18.S1.3',
+    desc: "Zero DOC_NUMBER ?? docTrackNr fallback in connector-logo-rest and zero hardcoded '450000' price / '2026' usage_year defaults in dynamic-domain-table-repository.ts (O-P1-2, O-P2-7)",
+    pattern: String.raw`DOC_NUMBER\s*\?\?\s*docTrackNr|defaultValue:\s*'450000'|column:\s*'usage_year'[^}\n]*defaultValue:\s*'2026'`,
+    roots: [
+      path.join(REPO_ROOT, 'packages/connector-logo-rest/src'),
+      path.join(REPO_ROOT, 'packages/db/src/repositories/dynamic-domain-table-repository.ts'),
+    ],
+  },
 ];
 
 const minCountGates = [

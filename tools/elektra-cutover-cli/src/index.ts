@@ -1863,10 +1863,22 @@ export async function importElektraOpeningBalancesTx(
       rec.fxAmount !== undefined
         ? new Decimal(rec.fxAmount).abs().toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2)
         : absAmountStr;
-    const tcmbFxRateStr =
-      rec.tcmbFxRate !== undefined
-        ? new Decimal(rec.tcmbFxRate).toDecimalPlaces(6, Decimal.ROUND_HALF_EVEN).toFixed(6)
-        : '1.000000';
+    let tcmbFxRateStr: string;
+    if (rec.tcmbFxRate !== undefined) {
+      const rateDec = new Decimal(rec.tcmbFxRate);
+      if (!rateDec.isFinite() || rateDec.lte(0)) {
+        throw new Error(
+          `ELEKTRA_INVALID_FX_RATE: Opening balance record '${sourceRecordId}' has invalid tcmbFxRate '${String(rec.tcmbFxRate)}'.`,
+        );
+      }
+      tcmbFxRateStr = rateDec.toDecimalPlaces(6, Decimal.ROUND_HALF_EVEN).toFixed(6);
+    } else if (currencyCode === 'TRY') {
+      tcmbFxRateStr = '1.000000';
+    } else {
+      throw new Error(
+        `ELEKTRA_MISSING_FX_RATE: Non-TRY opening balance record '${sourceRecordId}' (${currencyCode}) requires an explicit tcmbFxRate.`,
+      );
+    }
     const description =
       rec.description?.trim() ||
       `Elektra opening balance forward [${rec.category}] (${sourceRecordId})`;
