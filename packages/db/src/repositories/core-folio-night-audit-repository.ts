@@ -7488,39 +7488,6 @@ export async function resolveActiveFolioWindowByRoomOrReservation(
   };
 }
 
-/**
- * Reads live statutory tax rate percentage from public.statutory_tax_rate_schedule
- * for a given tax_type_code and business_date.
- */
-export async function resolveStatutoryTaxRateTx(
-  tx: DatabaseQueryClient,
-  tenantId: string,
-  taxTypeCode: string,
-  businessDate: string,
-  fallbackRatePct: number,
-): Promise<number> {
-  const tenantUuid = UUID_REGEX.test(tenantId.trim())
-    ? tenantId.trim()
-    : toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
-
-  const res = await tx.query<{ rate_percent: string }>(
-    `SELECT rate_percent::text
-       FROM public.statutory_tax_rate_schedule
-      WHERE tenant_id = $1::uuid
-        AND tax_type_code = $2
-        AND effective_from <= $3::date
-        AND (effective_to IS NULL OR effective_to >= $3::date)
-      ORDER BY effective_from DESC
-      LIMIT 1`,
-    [tenantUuid, taxTypeCode, businessDate],
-  );
-  const raw = res.rows[0]?.rate_percent;
-  if (raw !== undefined && Number.isFinite(Number(raw))) {
-    return Number(raw);
-  }
-  return fallbackRatePct;
-}
-
 export const CANONICAL_FOLIO_WINDOW_PURPOSES: Readonly<Record<number, CanonicalFolioWindowPurpose>> = {
   1: 'ACCOMMODATION',
   2: 'INCIDENTALS',

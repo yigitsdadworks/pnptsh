@@ -12,7 +12,7 @@
  */
 
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { URL } from 'node:url';
 import {
   Money,
@@ -25,7 +25,10 @@ import {
   buildActorContextFromSessionPayload,
   PostgresStaffSessionStore,
   signBridgeEventPayload,
-  signBridgeEventWithHeaders,
+  buildCrossAppEventId,
+  startCrossAppEventDelivery,
+  assertBridgeSecretConfigured,
+  isExplicitRamTestMode,
   can,
   toClientSafeError,
   type ActorContext,
@@ -1391,10 +1394,33 @@ function renderPosDocumentHtml(
 </html>`;
 }
 
+/**
+ * Wave-19 P0-2: deterministic per-bucket, per-sub-check POS room-charge reference
+ * `<checkId>[:<subCheckId>]-KDV<rate>`. Over 64 chars the tail is replaced by a hash of the
+ * full base (never blind truncation), so distinct checks/sub-checks never collide.
+ */
+export function buildPosRoomChargeReference(
+  checkId: string,
+  subCheckId: string | null | undefined,
+  kdvPercent: number,
+): string {
+  const base = subCheckId ? `${checkId}:${subCheckId}` : checkId;
+  const suffix = `-KDV${kdvPercent}`;
+  const full = `${base}${suffix}`;
+  if (full.length <= 64) return full;
+  const digest = createHash('sha256').update(base, 'utf8').digest('hex').slice(0, 16);
+  const keep = Math.max(0, 64 - suffix.length - 1 - digest.length);
+  return `${base.slice(0, keep)}~${digest}${suffix}`;
+}
+
 export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKdsTerminalServer {
   const tenantId = options?.tenantId ?? 'default';
   const initialPortalBridgeUrl: string | undefined = options?.portalBridgeUrl;
   let currentPortalBridgeUrl: string | undefined = initialPortalBridgeUrl;
+  assertBridgeSecretConfigured(
+    initialPortalBridgeUrl,
+    options?.bridgeHmacSecret ?? process.env['PANOPTESH_BRIDGE_HMAC_SECRET'],
+  );
   const bridgeEventsEmitted: CrossAppMutationPayload[] = [];
   const configuredTerminalId =
     options?.terminalId?.trim() || process.env['PANOPTESH_POS_TERMINAL_ID']?.trim() || '';
@@ -2120,7 +2146,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
     activeTenantId: string = tenantId,
   ): Promise<void> {
     const event: CrossAppMutationPayload = {
-      eventId: `EVT-POS-${Date.now().toString(36).toUpperCase()}-${bridgeEventsEmitted.length + 1}`,
+      eventId: buildCrossAppEventId('pos-kds-terminal', eventType, payload),
       sourceApp: 'pos-kds-terminal',
       eventType,
       tenantId: activeTenantId,
@@ -2134,21 +2160,23 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
     }
 
     if (currentPortalBridgeUrl) {
-      const targetUrl = `${currentPortalBridgeUrl.replace(/\/+$/, '')}/api/bridge/cross-app-event`;
-      const rawPayload = JSON.stringify(event);
-      const bridgeSecret =
-        options?.bridgeHmacSecret ?? process.env['PANOPTESH_BRIDGE_HMAC_SECRET'];
-      const sigHeaders: Record<string, string> = bridgeSecret
-        ? { ...signBridgeEventWithHeaders(rawPayload, bridgeSecret) }
-        : {};
-      await fetch(targetUrl, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          ...sigHeaders,
-        },
-        body: rawPayload,
-      }).catch(() => {});
+      const bridgeSecret = options?.bridgeHmacSecret ?? process.env['PANOPTESH_BRIDGE_HMAC_SECRET'];
+      try {
+        const delivery = startCrossAppEventDelivery(event, {
+          bridgeUrl: currentPortalBridgeUrl,
+          secret: bridgeSecret,
+        });
+        await delivery.first;
+        void delivery.done.catch(() => {});
+      } catch (cfgErr: unknown) {
+        console.error(
+          JSON.stringify({
+            event: 'BRIDGE_SECRET_REQUIRED',
+            eventId: event.eventId,
+            message: cfgErr instanceof Error ? cfgErr.message : String(cfgErr),
+          }),
+        );
+      }
     }
   }
 
@@ -2317,6 +2345,17 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 ok: false,
                 error: urlValidation.reason,
                 message: `Bridge URL rejected by SSRF allowlist: ${urlValidation.reason}.`,
+              }),
+            );
+            return;
+          }
+          if (!(options?.bridgeHmacSecret ?? process.env['PANOPTESH_BRIDGE_HMAC_SECRET'])?.trim()) {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'BRIDGE_SECRET_REQUIRED',
+                message: 'PANOPTESH_BRIDGE_HMAC_SECRET is required before a portal bridge URL can be configured.',
               }),
             );
             return;
@@ -3857,6 +3896,17 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
       // 6. POS Settle Check API (Sprint 05: Sub-Check Tendering + Real PG BOM/FEFO + Offline GMP-3 Outbox + Tip GL 335.02.001)
       if (pathname === '/api/pos/settle-check' && method === 'POST') {
         const body = await parseRequestBody(req);
+        if (!pgDriver && !isExplicitRamTestMode()) {
+          res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'PERSISTENCE_REQUIRED',
+              message: 'POS settlement posts to the folio ledger and requires PostgreSQL persistence; RAM-only success is disabled.',
+            }),
+          );
+          return;
+        }
         const store = getLivePosKdsStore(tenantId);
         const checkId = String(body['checkId'] || store.openChecks[0]?.checkId || '');
         const subCheckId =
@@ -4999,15 +5049,17 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                    net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
                    gross_amount_try, fx_currency_code, fx_amount, tcmb_fx_rate, prior_okc_receipt_ref, unit_id,
                    transaction_group, is_revenue, is_operating_expense, debit_amount_try, credit_amount_try, amount_net_try,
-                   posted_by_user_id, reference_no
+                   posted_by_user_id, reference_no, source_app, source_ref
                  ) VALUES (
                    $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, $7::char(1),
                    $8, $9, $10, false,
                    $11::numeric(18,2), $12::numeric(5,2), $13::numeric(18,2), 0.00, 0.00,
                    $14::numeric(18,2), 'TRY', $14::numeric(18,2), 1.000000, NULL, $15::uuid,
                    $16, $17::boolean, false, $18::numeric(18,2), $19::numeric(18,2), $11::numeric(18,2),
-                   $20::uuid, $21
+                   $20::uuid, $21, $22, $23
                  )`;
+                // P0-2: deterministic per-bucket, per-sub-check reference (<checkId>[:<subCheckId>]-KDV<rate>)
+                const legRef = buildPosRoomChargeReference(candidateChk.checkId, subCheckId, b.kdvPercent);
                 // 1. Debit AR Guest (120.01.001) = Gross
                 await client.query(legInsertSql, [
                   randomUUID(),
@@ -5030,7 +5082,9 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   bGross.toFixed(2),
                   '0.00',
                   tenantCtx.actorStaffUserUuid,
-                  candidateChk.checkId.slice(0, 64),
+                  legRef,
+                  'POS',
+                  legRef,
                 ]);
                 // 2. Credit F&B Revenue (600.02.001) = Net
                 if (bNet.gt(0)) {
@@ -5055,7 +5109,9 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                     '0.00',
                     bNet.toFixed(2),
                     tenantCtx.actorStaffUserUuid,
-                    candidateChk.checkId.slice(0, 64),
+                    legRef,
+                    null,
+                    null,
                   ]);
                 }
                 // 3. Credit Statutory Output VAT (391.01.001 / 391.01.010 / 391.01.020) = KDV
@@ -5081,7 +5137,9 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                     '0.00',
                     bKdv.toFixed(2),
                     tenantCtx.actorStaffUserUuid,
-                    candidateChk.checkId.slice(0, 64),
+                    legRef,
+                    null,
+                    null,
                   ]);
                 }
               }
@@ -5325,6 +5383,22 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               );
               return;
             }
+            const pgErrObj = txErr as { code?: unknown; constraint?: unknown };
+            if (
+              pgErrObj?.code === '23505' &&
+              (pgErrObj.constraint === 'uq_folio_ledger_entry_pos_minibar_ref' ||
+                pgErrObj.constraint === 'uq_folio_ledger_entry_source_debit')
+            ) {
+              res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'ALREADY_SETTLED',
+                  message: `Check ${checkId}${subCheckId ? ` / sub-check ${subCheckId}` : ''} has already been posted to the folio.`,
+                }),
+              );
+              return;
+            }
             throw txErr;
           }
         }
@@ -5401,6 +5475,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
         await emitCrossAppBridgeEvent('POS_CHECK_SETTLED', {
           checkId: chk.checkId,
+          ...(subCheckId ? { subCheckId } : {}),
+          settlementType: newStatus,
           tenderType,
           wristbandId,
           roomNumber,

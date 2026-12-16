@@ -5,6 +5,7 @@ import {
   FolioResolutionError,
   PostgresPoolSqlDriver,
   insertBalancedFolioDoubleEntryTx,
+  insertTaxedRevenuePostingTx,
   resolveActiveFolioWindowByRoomOrReservation,
   toDeterministicUuid,
 } from '../index.js';
@@ -249,7 +250,7 @@ describe('Sprint 02 — Live PostgreSQL 17.11 Canonical Folio Resolution & DB Gu
     await expect(
       driver.withTenantTransaction(tenantId, async (tx) => {
         const baseline = await seedSisterAppBaselineFixtureTx(tx, tenantKey, businessDate);
-        await insertBalancedFolioDoubleEntryTx(tx, baseline, {
+        await insertTaxedRevenuePostingTx(tx, baseline, {
           folioWindowId: closedWinId,
           sellerVknId: vknId,
           businessDate,
@@ -257,6 +258,9 @@ describe('Sprint 02 — Live PostgreSQL 17.11 Canonical Folio Resolution & DB Gu
           kdvRatePct: 10,
           kdvAmountTry: '10.00',
           grossAmountTry: '110.00',
+          referenceNo: 'W19-GUARD-REF',
+          sourceApp: 'TEST_GUARD',
+          sourceRef: `W19-GUARD-${crypto.randomUUID()}`,
           debitLeg: {
             trxCode: 'POS_ROOM_CHARGE',
             usaliScheduleCode: 'SCH-AR-GUEST',
@@ -264,7 +268,7 @@ describe('Sprint 02 — Live PostgreSQL 17.11 Canonical Folio Resolution & DB Gu
             transactionGroup: 'RECEIVABLE',
             isRevenue: false,
           },
-          creditLeg: {
+          revenueLeg: {
             trxCode: 'FNB_POS_REV',
             usaliScheduleCode: 'SCH-02-FNB',
             logoGlAccountCode: '600.02.001',
@@ -288,7 +292,7 @@ describe('Sprint 02 — Live PostgreSQL 17.11 Canonical Folio Resolution & DB Gu
     await expect(
       driver.withTenantTransaction(tenantId, async (tx) => {
         const baseline = await seedSisterAppBaselineFixtureTx(tx, tenantKey, businessDate);
-        await insertBalancedFolioDoubleEntryTx(tx, baseline, {
+        await insertTaxedRevenuePostingTx(tx, baseline, {
           folioWindowId: res103WinId,
           sellerVknId: vknId,
           businessDate,
@@ -296,6 +300,9 @@ describe('Sprint 02 — Live PostgreSQL 17.11 Canonical Folio Resolution & DB Gu
           kdvRatePct: 10,
           kdvAmountTry: '10.00',
           grossAmountTry: '110.00',
+          referenceNo: 'W19-GUARD-REF',
+          sourceApp: 'TEST_GUARD',
+          sourceRef: `W19-GUARD-${crypto.randomUUID()}`,
           debitLeg: {
             trxCode: 'POS_ROOM_CHARGE',
             usaliScheduleCode: 'SCH-AR-GUEST',
@@ -303,7 +310,7 @@ describe('Sprint 02 — Live PostgreSQL 17.11 Canonical Folio Resolution & DB Gu
             transactionGroup: 'RECEIVABLE',
             isRevenue: false,
           },
-          creditLeg: {
+          revenueLeg: {
             trxCode: 'FNB_POS_REV',
             usaliScheduleCode: 'SCH-02-FNB',
             logoGlAccountCode: '600.02.001',

@@ -7348,7 +7348,7 @@ export function createGuestOwnerSuperAppServer(
           res.end(
             JSON.stringify({
               ok: false,
-              error: 'DATABASE_UNAVAILABLE',
+              error: 'PERSISTENCE_REQUIRED',
               message: 'Thermal bath booking requires live PostgreSQL persistence.',
             }),
           );
@@ -8079,7 +8079,7 @@ export function createGuestOwnerSuperAppServer(
           res.end(
             JSON.stringify({
               ok: false,
-              error: 'POSTGRES_PERSISTENCE_UNAVAILABLE',
+              error: 'PERSISTENCE_REQUIRED',
               message: 'Express checkout requires live PostgreSQL folio balance & stay lifecycle persistence.',
             }),
           );
@@ -9787,7 +9787,13 @@ export function createGuestOwnerSuperAppServer(
         }
         if (!pgDriver) {
           res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: 'POSTGRES_PERSISTENCE_UNAVAILABLE' }));
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'PERSISTENCE_REQUIRED',
+              message: 'In-room dining orders post to the folio ledger and require PostgreSQL persistence.',
+            }),
+          );
           return;
         }
 

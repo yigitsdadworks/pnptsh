@@ -3,6 +3,7 @@ import { Decimal } from '@panoptesh/kernel';
 import type { DatabaseQueryClient } from './read-replica.js';
 import type { SqlQueryDriver } from './pg-pool-driver.js';
 import { toDeterministicUuid } from './live-postgres-write-through-adapter.js';
+import { resolveOutputKdvGlAccount, normalizeStatutoryKdvPct } from './repositories/statutory-tax-rates.js';
 
 let auditSeqCounter = 1;
 
@@ -362,6 +363,10 @@ export interface BalancedFolioDoubleEntryParams {
   readonly stayId?: string | null;
   readonly debitLeg: BalancedFolioLedgerLegSpec;
   readonly creditLeg: BalancedFolioLedgerLegSpec;
+  /** Optional cross-app dedup/reference keys (Wave-19 S1). */
+  readonly referenceNo?: string | null;
+  readonly sourceApp?: string | null;
+  readonly sourceRef?: string | null;
 }
 
 export interface BalancedFolioLedgerContext {
@@ -372,8 +377,10 @@ export interface BalancedFolioLedgerContext {
 }
 
 /**
+ * KDV-FREE TRANSFERS ONLY (tips, clearing, passthrough).
  * Inserts a strictly balanced double-entry ('D' + 'C') pair into public.folio_ledger_entry
  * inside an active tenant RLS transaction so PG Night Audit Trial Balance sums stay balanced.
+ * A revenue credit leg carrying KDV/KV is rejected: use insertTaxedRevenuePostingTx instead.
  *
  * Requires an explicit resolved reservation folioWindowId — NEVER falls back to FOL-DEFAULT-W1.
  */
@@ -411,20 +418,13 @@ export async function insertBalancedFolioDoubleEntryTx(
     throw new Error('SELLER_VKN_ID_REQUIRED: Balanced folio ledger entries require a resolved seller_vkn_id.');
   }
   const unitId = params.unitId ?? null;
+  if (params.creditLeg.isRevenue && (kdvDec.gt(zero) || kvDec.gt(zero))) {
+    throw new Error(
+      'REVENUE_LEG_REQUIRES_TAX_SPLIT: a revenue credit leg with KDV/KV > 0 must be posted through insertTaxedRevenuePostingTx (3-leg KDV split), never the 2-leg helper.',
+    );
+  }
 
-  const insertSql = `INSERT INTO public.folio_ledger_entry (
-     entry_id, tenant_id, folio_window_id, seller_vkn_id, stay_id, business_date, entry_direction,
-     trx_code, usali_schedule_code, logo_gl_account_code, is_non_fiscal_passthrough,
-     net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
-     gross_amount_try, fx_currency_code, fx_amount, tcmb_fx_rate, prior_okc_receipt_ref, unit_id,
-     transaction_group, is_revenue, is_operating_expense, debit_amount_try, credit_amount_try, amount_net_try
-   ) VALUES (
-     $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, $7::char(1),
-     $8, $9, $10, $11::boolean,
-     $12::numeric(18,2), $13::numeric(5,2), $14::numeric(18,2), $15::numeric(5,2), $16::numeric(18,2),
-     $17::numeric(18,2), 'TRY', $17::numeric(18,2), 1.000000, $18, $19::uuid,
-     $20, $21::boolean, false, $22::numeric(18,2), $23::numeric(18,2), $12::numeric(18,2)
-   )`;
+  const insertSql = FOLIO_LEG_INSERT_SQL;
 
   const grossFixed = grossDec.toFixed(2);
   const legs: Array<{ dir: 'D' | 'C'; spec: BalancedFolioLedgerLegSpec; dr: string; cr: string }> = [
@@ -457,6 +457,202 @@ export async function insertBalancedFolioDoubleEntryTx(
       leg.spec.isRevenue,
       leg.dr,
       leg.cr,
+      params.referenceNo ? params.referenceNo.slice(0, 64) : null,
+      params.sourceApp ?? null,
+      params.sourceRef ?? null,
+    ]);
+  }
+}
+
+const FOLIO_LEG_INSERT_SQL = `INSERT INTO public.folio_ledger_entry (
+     entry_id, tenant_id, folio_window_id, seller_vkn_id, stay_id, business_date, entry_direction,
+     trx_code, usali_schedule_code, logo_gl_account_code, is_non_fiscal_passthrough,
+     net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+     gross_amount_try, fx_currency_code, fx_amount, tcmb_fx_rate, prior_okc_receipt_ref, unit_id,
+     transaction_group, is_revenue, is_operating_expense, debit_amount_try, credit_amount_try, amount_net_try,
+     reference_no, source_app, source_ref
+   ) VALUES (
+     $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, $7::char(1),
+     $8, $9, $10, $11::boolean,
+     $12::numeric(18,2), $13::numeric(5,2), $14::numeric(18,2), $15::numeric(5,2), $16::numeric(18,2),
+     $17::numeric(18,2), 'TRY', $17::numeric(18,2), 1.000000, $18, $19::uuid,
+     $20, $21::boolean, false, $22::numeric(18,2), $23::numeric(18,2), $12::numeric(18,2),
+     $24, $25, $26
+   )`;
+
+export interface TaxedRevenuePostingParams {
+  readonly businessDate: string;
+  readonly grossAmountTry: string | number;
+  readonly netAmountTry: string | number;
+  readonly kdvRatePct: number;
+  readonly kdvAmountTry: string | number;
+  readonly konaklamaRatePct?: 0 | 1 | 2;
+  readonly konaklamaAmountTry?: string | number;
+  readonly folioWindowId: string;
+  readonly sellerVknId?: string;
+  readonly stayId?: string | null;
+  readonly unitId?: string | null;
+  readonly debitLeg: BalancedFolioLedgerLegSpec;
+  readonly revenueLeg: BalancedFolioLedgerLegSpec;
+  /** Required: carried on every leg. */
+  readonly referenceNo: string;
+  /** Required cross-app dedup key (uq_folio_ledger_entry_source_debit on the receivable debit leg). */
+  readonly sourceApp: string;
+  readonly sourceRef: string;
+}
+
+/**
+ * Taxed sister-app revenue writer (Wave-19 S1 / P1-1).
+ *   D  120.01.001            = gross
+ *   C  600.x (revenue)       = net
+ *   C  391.01.0xx (KDV)      = kdv
+ *   C  360.02.001 (KV)       = kv (only if kv > 0)
+ * Asserts sum(credits) === debit to the kuruş before writing anything.
+ */
+export async function insertTaxedRevenuePostingTx(
+  client: DatabaseQueryClient,
+  baseline: BalancedFolioLedgerContext,
+  params: TaxedRevenuePostingParams,
+): Promise<void> {
+  const forbiddenDefaultFw =
+    baseline.folioWindowUuid ?? toDeterministicUuid(`folio_win:${baseline.tenantUuid}`, 'FOL-DEFAULT-W1');
+  if (!params.folioWindowId || params.folioWindowId === forbiddenDefaultFw) {
+    throw new Error(
+      'FOLIO_WINDOW_ID_REQUIRED: Taxed revenue postings must target a resolved guest folio_window_id.',
+    );
+  }
+  if (!params.referenceNo?.trim() || !params.sourceApp?.trim() || !params.sourceRef?.trim()) {
+    throw new Error('TAXED_POSTING_SOURCE_KEYS_REQUIRED: referenceNo, sourceApp and sourceRef are mandatory.');
+  }
+  const sellerVknId = params.sellerVknId ?? baseline.operatorVknUuid ?? baseline.vknUuid;
+  if (!sellerVknId) {
+    throw new Error('SELLER_VKN_ID_REQUIRED: Taxed revenue postings require a resolved seller_vkn_id.');
+  }
+  const toDec = (v: string | number | undefined, label: string): Decimal => {
+    const d = new Decimal(String(v ?? '0').trim() || '0');
+    if (!d.isFinite() || d.lt(0)) throw new Error(`TAXED_POSTING_INVALID_AMOUNT: ${label}`);
+    return d;
+  };
+  const gross = toDec(params.grossAmountTry, 'gross');
+  const net = toDec(params.netAmountTry, 'net');
+  const kdv = toDec(params.kdvAmountTry, 'kdv');
+  const kv = toDec(params.konaklamaAmountTry, 'kv');
+  if (gross.lte(0)) throw new Error('TAXED_POSTING_INVALID_AMOUNT: gross must be positive');
+  const kuruş = (d: Decimal): string => d.times(100).toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN).toFixed(0);
+  if (kuruş(net.plus(kdv).plus(kv)) !== kuruş(gross)) {
+    throw new Error(
+      `TAXED_POSTING_UNBALANCED: net ${net.toFixed(2)} + kdv ${kdv.toFixed(2)} + kv ${kv.toFixed(2)} != gross ${gross.toFixed(2)}`,
+    );
+  }
+  const kdvPct = normalizeStatutoryKdvPct(params.kdvRatePct);
+  const kvPct = params.konaklamaRatePct ?? 0;
+  const kdvGl = resolveOutputKdvGlAccount(kdvPct);
+  const ref = params.referenceNo.trim().slice(0, 64);
+
+  type Leg = {
+    dir: 'D' | 'C';
+    trx: string;
+    usali: string;
+    gl: string;
+    group: string;
+    isRevenue: boolean;
+    net: Decimal;
+    kdv: Decimal;
+    kv: Decimal;
+    gross: Decimal;
+    withSource: boolean;
+  };
+  const legs: Leg[] = [
+    {
+      dir: 'D',
+      trx: params.debitLeg.trxCode,
+      usali: params.debitLeg.usaliScheduleCode,
+      gl: params.debitLeg.logoGlAccountCode,
+      group: params.debitLeg.transactionGroup,
+      isRevenue: false,
+      net,
+      kdv,
+      kv,
+      gross,
+      withSource: true,
+    },
+    {
+      dir: 'C',
+      trx: params.revenueLeg.trxCode,
+      usali: params.revenueLeg.usaliScheduleCode,
+      gl: params.revenueLeg.logoGlAccountCode,
+      group: params.revenueLeg.transactionGroup,
+      isRevenue: true,
+      net,
+      kdv: new Decimal(0),
+      kv: new Decimal(0),
+      gross: net,
+      withSource: false,
+    },
+  ];
+  if (kdv.gt(0)) {
+    legs.push({
+      dir: 'C',
+      trx: `${params.revenueLeg.trxCode}_KDV`,
+      usali: 'SCH-TAX-KDV',
+      gl: kdvGl,
+      group: 'TAX_LIABILITY',
+      isRevenue: false,
+      net: new Decimal(0),
+      kdv,
+      kv: new Decimal(0),
+      gross: kdv,
+      withSource: false,
+    });
+  }
+  if (kv.gt(0)) {
+    legs.push({
+      dir: 'C',
+      trx: `${params.revenueLeg.trxCode}_KONAK`,
+      usali: 'SCH-TAX-KONAK',
+      gl: '360.02.001',
+      group: 'TAX_LIABILITY',
+      isRevenue: false,
+      net: new Decimal(0),
+      kdv: new Decimal(0),
+      kv,
+      gross: kv,
+      withSource: false,
+    });
+  }
+  const creditSum = legs.filter((l) => l.dir === 'C').reduce((a, l) => a.plus(l.gross), new Decimal(0));
+  if (kuruş(creditSum) !== kuruş(gross)) {
+    throw new Error('TAXED_POSTING_UNBALANCED: sum(credit legs) != debit leg');
+  }
+
+  for (const leg of legs) {
+    await client.query(FOLIO_LEG_INSERT_SQL, [
+      randomUUID(),
+      baseline.tenantUuid,
+      params.folioWindowId,
+      sellerVknId,
+      params.stayId ?? null,
+      params.businessDate,
+      leg.dir,
+      leg.trx.slice(0, 24),
+      leg.usali.slice(0, 16),
+      leg.gl.slice(0, 32),
+      false,
+      leg.net.toFixed(2),
+      kdvPct.toFixed(2),
+      leg.kdv.toFixed(2),
+      kvPct.toFixed(2),
+      leg.kv.toFixed(2),
+      leg.gross.toFixed(2),
+      null,
+      params.unitId ?? null,
+      leg.group.slice(0, 32),
+      leg.isRevenue,
+      leg.dir === 'D' ? leg.gross.toFixed(2) : '0.00',
+      leg.dir === 'C' ? leg.gross.toFixed(2) : '0.00',
+      ref,
+      leg.withSource ? params.sourceApp.trim() : null,
+      leg.withSource ? params.sourceRef.trim() : null,
     ]);
   }
 }

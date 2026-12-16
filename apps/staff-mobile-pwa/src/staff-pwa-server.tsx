@@ -23,7 +23,10 @@ import {
   getStaffDirectoryMember,
   PostgresStaffSessionStore,
   signBridgeEventPayload,
-  signBridgeEventWithHeaders,
+  buildCrossAppEventId,
+  startCrossAppEventDelivery,
+  assertBridgeSecretConfigured,
+  isExplicitRamTestMode,
   can,
   toClientSafeError,
   type ActorContext,
@@ -45,9 +48,9 @@ import {
   resolveTenantWriteContextTx,
   resolveTenantContextErrorHttpStatus,
   loadStaffPwaCanonicalStateAsync,
-  insertBalancedFolioDoubleEntryTx,
   resolveActiveFolioWindowByRoomOrReservation,
-  resolveStatutoryTaxRateTx,
+  insertTaxedRevenuePostingTx,
+  resolveStatutoryTaxRatesTx,
   FolioResolutionError,
   isPgConnectivityError,
   type DatabaseQueryClient,
@@ -561,60 +564,54 @@ async function persistMinibarPostTx(
     [tenantCtx.tenantUuid, lookupKey],
   );
 
-  let unitPriceDec: Decimal | null = null;
-  let taxTypeCode = 'KDV_ROOM_FNB';
-  let fallbackKdvPct = 10;
-  let canonicalSkuCode = lookupKey.slice(0, 32);
-
+  // Fail closed (D6): price and tax class come ONLY from the configured PLU row.
   const pluRow = pluRes.rows[0];
-  if (pluRow) {
-    unitPriceDec = new Decimal(pluRow.sale_price_try);
-    taxTypeCode = pluRow.tax_type_code || (pluRow.is_alcoholic_beverage ? 'KDV_ALCOHOL_GENERAL' : 'KDV_ROOM_FNB');
-    fallbackKdvPct = pluRow.is_alcoholic_beverage ? 20 : 10;
-    canonicalSkuCode = pluRow.plu_code.slice(0, 32);
-  } else {
-    const wmsSkuLookup = await client.query<{
-      sku_code: string;
-      moving_weighted_avg_try: string;
-    }>(
-      `SELECT sku_code, moving_weighted_avg_try::text
-         FROM public.wms_sku_master
-        WHERE tenant_id = $1::uuid
-          AND (UPPER(sku_code) = UPPER($2) OR LOWER(sku_name_tr) = LOWER($2))
-        LIMIT 1`,
-      [tenantCtx.tenantUuid, lookupKey],
-    );
-    const wmsRow = wmsSkuLookup.rows[0];
-    if (wmsRow) {
-      unitPriceDec = new Decimal(wmsRow.moving_weighted_avg_try);
-      canonicalSkuCode = wmsRow.sku_code.slice(0, 32);
-      const isNonAlc = /water|su|soda|juice|tea/i.test(canonicalSkuCode);
-      taxTypeCode = isNonAlc ? 'KDV_ROOM_FNB' : 'KDV_ALCOHOL_GENERAL';
-      fallbackKdvPct = isNonAlc ? 10 : 20;
-    }
-  }
-
-  if (!unitPriceDec || unitPriceDec.lte(0)) {
+  if (!pluRow) {
     throw new FolioResolutionError(
       422,
-      'MINIBAR_SKU_NOT_FOUND',
-      `Minibar SKU '${lookupKey}' not found with a positive catalog price in pos_menu_plu_item or wms_sku_master.`,
+      'MINIBAR_PRICE_NOT_CONFIGURED',
+      `Minibar SKU '${lookupKey}' has no pos_menu_plu_item row; a configured sale price is required.`,
     );
   }
+  const unitPriceDec = new Decimal(pluRow.sale_price_try);
+  if (!unitPriceDec.isFinite() || unitPriceDec.lte(0)) {
+    throw new FolioResolutionError(
+      422,
+      'MINIBAR_PRICE_NOT_CONFIGURED',
+      `Minibar SKU '${lookupKey}' has no positive configured sale price.`,
+    );
+  }
+  const taxTypeCode = String(pluRow.tax_type_code ?? '').trim();
+  if (!taxTypeCode) {
+    throw new FolioResolutionError(
+      422,
+      'MINIBAR_TAX_CLASS_NOT_CONFIGURED',
+      `Minibar SKU '${lookupKey}' has no tax_type_code configured on its PLU row.`,
+    );
+  }
+  const canonicalSkuCode = pluRow.plu_code.slice(0, 32);
 
   const cleanGrossDec = unitPriceDec.times(safeQty).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
-  const kdvRatePct = await resolveStatutoryTaxRateTx(
-    client,
-    tenantCtx.tenantUuid,
-    taxTypeCode,
-    businessDate,
-    fallbackKdvPct,
-  );
+  let kdvRatePct: 0 | 1 | 10 | 20;
+  try {
+    kdvRatePct = (await resolveStatutoryTaxRatesTx(client, tenantCtx.tenantUuid, businessDate, false, taxTypeCode))
+      .kdvPct;
+  } catch (taxErr: unknown) {
+    const msg = taxErr instanceof Error ? taxErr.message : String(taxErr);
+    if (msg.startsWith('TAX_CATEGORY_RATE_NOT_CONFIGURED') || msg.startsWith('UNSUPPORTED_STATUTORY_KDV_RATE')) {
+      throw new FolioResolutionError(
+        422,
+        'STATUTORY_TAX_RATE_NOT_CONFIGURED',
+        `No statutory KDV rate configured for '${taxTypeCode}' on ${businessDate}.`,
+      );
+    }
+    throw taxErr;
+  }
   const kdvDivisor = new Decimal(1).plus(new Decimal(kdvRatePct).div(100));
   const netDec = Decimal.max(new Decimal(0), cleanGrossDec.div(kdvDivisor).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN));
   const kdvDec = Decimal.max(new Decimal(0), cleanGrossDec.minus(netDec).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN));
 
-  await insertBalancedFolioDoubleEntryTx(client, tenantCtx, {
+  await insertTaxedRevenuePostingTx(client, tenantCtx, {
     folioWindowId: resolvedFolio.folioWindowId,
     sellerVknId: resolvedFolio.sellerVknId,
     stayId: resolvedFolio.stayId,
@@ -624,6 +621,9 @@ async function persistMinibarPostTx(
     kdvRatePct,
     kdvAmountTry: kdvDec.toFixed(2),
     grossAmountTry: cleanGrossDec.toFixed(2),
+    referenceNo: posting.postingId,
+    sourceApp: 'PWA_MINIBAR',
+    sourceRef: posting.postingId,
     debitLeg: {
       trxCode: 'MINIBAR_AR',
       usaliScheduleCode: 'SCH-AR-GUEST',
@@ -631,7 +631,7 @@ async function persistMinibarPostTx(
       transactionGroup: 'RECEIVABLE',
       isRevenue: false,
     },
-    creditLeg: {
+    revenueLeg: {
       trxCode: 'MINIBAR',
       usaliScheduleCode: 'SCH-02-MINIBAR',
       logoGlAccountCode: '600.02.002',
@@ -1754,6 +1754,10 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
   const tenantId = options?.tenantId ?? 'default';
   const initialPortalBridgeUrl: string | undefined = options?.portalBridgeUrl;
   let currentPortalBridgeUrl: string | undefined = initialPortalBridgeUrl;
+  assertBridgeSecretConfigured(
+    initialPortalBridgeUrl,
+    options?.bridgeHmacSecret ?? process.env['PANOPTESH_BRIDGE_HMAC_SECRET'],
+  );
   const bridgeEventsEmitted: CrossAppMutationPayload[] = [];
   const pwaOutbox = new OfflinePwaMutationOutbox(true);
   const cmmsController = new CmmsAndLegionellaFieldController();
@@ -2029,7 +2033,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
     activeTenantId: string = tenantId,
   ): Promise<void> {
     const event: CrossAppMutationPayload = {
-      eventId: `EVT-STAFF-${Date.now().toString(36).toUpperCase()}-${bridgeEventsEmitted.length + 1}`,
+      eventId: buildCrossAppEventId('staff-mobile-pwa', eventType, payload),
       sourceApp: 'staff-mobile-pwa',
       eventType,
       tenantId: activeTenantId,
@@ -2043,21 +2047,23 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
     }
 
     if (currentPortalBridgeUrl) {
-      const targetUrl = `${currentPortalBridgeUrl.replace(/\/+$/, '')}/api/bridge/cross-app-event`;
-      const rawPayload = JSON.stringify(event);
-      const bridgeSecret =
-        options?.bridgeHmacSecret ?? process.env['PANOPTESH_BRIDGE_HMAC_SECRET'];
-      const sigHeaders: Record<string, string> = bridgeSecret
-        ? { ...signBridgeEventWithHeaders(rawPayload, bridgeSecret) }
-        : {};
-      await fetch(targetUrl, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          ...sigHeaders,
-        },
-        body: rawPayload,
-      }).catch(() => {});
+      const bridgeSecret = options?.bridgeHmacSecret ?? process.env['PANOPTESH_BRIDGE_HMAC_SECRET'];
+      try {
+        const delivery = startCrossAppEventDelivery(event, {
+          bridgeUrl: currentPortalBridgeUrl,
+          secret: bridgeSecret,
+        });
+        await delivery.first;
+        void delivery.done.catch(() => {});
+      } catch (cfgErr: unknown) {
+        console.error(
+          JSON.stringify({
+            event: 'BRIDGE_SECRET_REQUIRED',
+            eventId: event.eventId,
+            message: cfgErr instanceof Error ? cfgErr.message : String(cfgErr),
+          }),
+        );
+      }
     }
   }
 
@@ -2289,6 +2295,18 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
                 configured: false,
                 error: urlValidation.reason,
                 message: 'portalBridgeUrl rejected by SSRF/allowlist validation.',
+              }),
+            );
+            return;
+          }
+          if (!(options?.bridgeHmacSecret ?? process.env['PANOPTESH_BRIDGE_HMAC_SECRET'])?.trim()) {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                configured: false,
+                error: 'BRIDGE_SECRET_REQUIRED',
+                message: 'PANOPTESH_BRIDGE_HMAC_SECRET is required before a portal bridge URL can be configured.',
               }),
             );
             return;
@@ -2691,6 +2709,18 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
               },
             });
             return { success: true };
+          }
+
+          if (
+            !pgDriver &&
+            !isExplicitRamTestMode() &&
+            (mType === 'MINIBAR_CONSUMPTION' ||
+              mType === 'MINIBAR_CHARGE' ||
+              mType === 'CMMS_WORK_ORDER_STATUS' ||
+              mType === 'CMMS_DEFECT' ||
+              mType === 'DEMIRBAS_DISCREPANCY')
+          ) {
+            return { success: false, message: 'PERSISTENCE_REQUIRED' };
           }
 
           if (mType === 'MINIBAR_CONSUMPTION' || mType === 'MINIBAR_CHARGE') {
@@ -3540,9 +3570,32 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
               );
               return;
             }
+            const pgDupErr = txErr as { code?: unknown; constraint?: unknown };
+            if (
+              pgDupErr?.code === '23505' &&
+              (pgDupErr.constraint === 'uq_folio_ledger_entry_pos_minibar_ref' ||
+                pgDupErr.constraint === 'uq_folio_ledger_entry_source_debit')
+            ) {
+              // Replay of an already-posted postingId: the original receivable leg exists (the unique
+              // index fired), so this is an idempotent no-op, never a second charge and never a 500.
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: true, deduplicated: true, postingId }));
+              return;
+            }
             throw txErr;
           }
         } else {
+          if (!isExplicitRamTestMode()) {
+            res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'PERSISTENCE_REQUIRED',
+                message: 'Minibar ledger postings require PostgreSQL persistence; RAM-only success is disabled.',
+              }),
+            );
+            return;
+          }
           store.minibarPostings.push(posting);
           store.revision = nextRevision;
         }
@@ -3873,6 +3926,17 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             throw cmmsErr;
           }
         } else {
+          if (!isExplicitRamTestMode()) {
+            res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'PERSISTENCE_REQUIRED',
+                message: 'CMMS work orders require PostgreSQL persistence; RAM-only success is disabled.',
+              }),
+            );
+            return;
+          }
           if (!Array.isArray(store.cmmsWorkOrders)) {
             store.cmmsWorkOrders = [];
           }

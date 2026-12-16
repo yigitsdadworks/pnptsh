@@ -11,7 +11,7 @@
 
 import type { DatabaseQueryClient } from './read-replica.js';
 
-export const EXPECTED_MIGRATION_STEP = 60;
+export const EXPECTED_MIGRATION_STEP = 61;
 
 export interface CriticalSchemaCheck {
   readonly schema?: string;

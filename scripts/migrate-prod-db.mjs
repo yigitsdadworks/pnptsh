@@ -31,7 +31,7 @@ const {
   EXPECTED_MIGRATION_STEP,
 } = dbModule;
 
-export const REQUIRED_MIGRATION_STEP = EXPECTED_MIGRATION_STEP ?? 60;
+export const REQUIRED_MIGRATION_STEP = EXPECTED_MIGRATION_STEP ?? 61;
 export const MIGRATION_ADVISORY_LOCK_KEY = 'panoptesh_schema_migrations_lock';
 export const DEFAULT_MIGRATION_LOCK_TIMEOUT = '15s';
 export const DEFAULT_MIGRATION_STATEMENT_TIMEOUT = '120s';
@@ -585,6 +585,15 @@ export function buildForwardOnlyMigrationPlan() {
       statements: [
         readFileSync(
           path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/057_wave18_sprint05_segment_and_board_basis_gist_exclusions.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '061_wave19_sprint01_folio_source_dedup_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/058_wave19_sprint01_folio_source_dedup.sql'),
           'utf8',
         ),
       ],

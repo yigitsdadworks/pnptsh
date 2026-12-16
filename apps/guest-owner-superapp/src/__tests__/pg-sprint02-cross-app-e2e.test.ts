@@ -360,12 +360,14 @@ describe('Sprint 02 — Cross-App Live HTTP + PostgreSQL 17.11 Folio Integrity E
       tx.query<{ logo_gl_account_code: string; entry_direction: string; gross_amount_try: string }>(
         `SELECT logo_gl_account_code, entry_direction, gross_amount_try::text
            FROM public.folio_ledger_entry
-          WHERE tenant_id = $1::uuid AND trx_code IN ('MINIBAR_AR', 'MINIBAR')`,
+          WHERE tenant_id = $1::uuid AND trx_code IN ('MINIBAR_AR', 'MINIBAR', 'MINIBAR_KDV')`,
         [tenantUuid],
       ),
     );
     expect(mbLedger.rows.some((r) => r.logo_gl_account_code === '120.01.001' && r.entry_direction === 'D' && r.gross_amount_try === '370.00')).toBe(true);
-    expect(mbLedger.rows.some((r) => r.logo_gl_account_code === '600.02.002' && r.entry_direction === 'C' && r.gross_amount_try === '370.00')).toBe(true);
+    // Wave-19 P1-1: 370.00 gross @ 10% KDV splits into 600.02.002 net 336.36 + 391.01.010 KDV 33.64 (never gross to 600)
+    expect(mbLedger.rows.some((r) => r.logo_gl_account_code === '600.02.002' && r.entry_direction === 'C' && r.gross_amount_try === '336.36')).toBe(true);
+    expect(mbLedger.rows.some((r) => r.logo_gl_account_code === '391.01.010' && r.entry_direction === 'C' && r.gross_amount_try === '33.64')).toBe(true);
     expect(mbLedger.rows.some((r) => r.logo_gl_account_code === '120.01.010')).toBe(false);
 
     // VACANT Room 102 -> HTTP 422

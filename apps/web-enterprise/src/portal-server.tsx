@@ -56,6 +56,7 @@ import {
   UNAUTHENTICATED_TENANT_UUID,
   resolveTenantUuidFromIdentifier,
   isInsecureDevBypassAllowed,
+  isExplicitRamTestMode,
   toClientSafeError,
   grantServerVerifiedCheckerApproval,
   assertSafeOutboundHttpUrlWithDnsAsync,
@@ -4423,14 +4424,10 @@ export function createPanopteshPortalServer(
             u.unit_number.toUpperCase() === rawRoomNumber.toUpperCase() ||
             u.unit_number.toUpperCase() === roomDigits.toUpperCase(),
         );
-        if (matchedPgUnit) {
-          await getReservationLifecycleRepo().updateUnitHousekeepingStatus(
-            eventTenantId,
-            matchedPgUnit.unit_id,
-            hkNorm,
-          );
-          await refreshLivePgSnapshot(eventTenantId, true, 'hk-cmms');
-        }
+        // Wave-19 P0-1: projection-only. The staff PWA already persisted HK status (persistHkTurnoverTx).
+        void matchedPgUnit;
+        void hkNorm;
+        await refreshLivePgSnapshot(eventTenantId, true, 'hk-cmms');
 
         // Update any matching existing unit in synchronizer.state.units
         let matchedSyncUnit = false;
@@ -4527,131 +4524,10 @@ export function createPanopteshPortalServer(
       }
 
       case 'STAFF_MINIBAR_POSTED': {
-        const postingObj =
-          typeof payload['posting'] === 'object' && payload['posting'] !== null
-            ? (payload['posting'] as Record<string, unknown>)
-            : payload;
-        const postingId = String(postingObj['postingId'] ?? payload['postingId'] ?? `MB-${incoming.eventId}`);
-        const roomNumber = String(postingObj['roomNumber'] ?? payload['roomNumber'] ?? '');
-        const itemCode = String(
-          postingObj['itemCode'] ?? payload['itemCode'] ?? postingObj['itemName'] ?? payload['itemName'] ?? '',
-        ).trim();
-        if (!itemCode) {
-          break;
-        }
-        const itemLabel = String(
-          postingObj['itemName'] ?? payload['itemName'] ?? itemCode,
-        ).trim();
-        const amountMoney = parseMoneyAmountSafe(
-          postingObj['amountTryFormatted'] ??
-            payload['amountTryFormatted'] ??
-            payload['totalTryFormatted'] ??
-            payload['amountTry'] ??
-            '0.00',
-        );
-        const amountFormatted = amountMoney.amount.toFixed(2);
-        const minibarAmtNum = Number(amountFormatted);
-        if (minibarAmtNum > 0) {
-          const cleanRoom = roomNumber.replace(/^UNIT-[A-Z0-9]+-/i, '').replace(/^ROOM\s*/i, '').split(/\s+/)[0] || roomNumber;
-          await getCoreFolioNightAuditRepo().postPosRoomChargeByUnit(eventTenantId, {
-            unitNumber: cleanRoom,
-            trxCode: 'MINIBAR',
-            grossAmountTry: minibarAmtNum,
-            description: itemLabel,
-            referenceNo: postingId,
-          });
-          await refreshLivePgSnapshot(eventTenantId, true, 'core-pms');
-        }
-        const targetFolioId = String(payload['folioId'] ?? '').trim();
-
-        const lineRecord: Record<string, unknown> = {
-          lineId: postingId,
-          entryId: postingId,
-          code: itemCode,
-          postingId,
-          folioId: targetFolioId,
-          windowNumber: 2,
-          postingDate: synchronizer.state.businessDate,
-          departmentCode: 'MINIBAR',
-          description: `Minibar ${itemLabel} (${roomNumber})`,
-          roomNumber,
-          itemCode,
-          grossTryString: amountFormatted,
-          amountTry: amountFormatted,
-          amountMoney,
-        };
-        synchronizer.state.livePostedLineItems.push(lineRecord);
-
-        const existingFolio =
-          synchronizer.state.liveFolios.get(targetFolioId) ??
-          synchronizer.state.liveFolios.get('');
-        if (existingFolio) {
-          existingFolio.lineItems.push(lineRecord);
-          existingFolio.totalBalanceMoney = existingFolio.totalBalanceMoney.add(amountMoney);
-          const win2 = existingFolio.windows.find((w) => w.windowNumber === 2) ?? existingFolio.windows[0];
-          if (win2) {
-            win2.balanceTry = parseMoneyAmountSafe(win2.balanceTry).add(amountMoney).amount.toFixed(2);
-            if (!Array.isArray(win2.lineItems)) win2.lineItems = [];
-            win2.lineItems.push({
-              entryId: postingId,
-              code: itemCode,
-              description: `Minibar ${itemLabel} (${roomNumber})`,
-              amountTry: amountFormatted,
-              taxRate: '20% KDV',
-            });
-          }
-        } else {
-          synchronizer.state.liveFolios.set(targetFolioId, {
-            folioId: targetFolioId,
-            windows: [
-              {
-                windowNumber: 2,
-                purpose: 'W2_PERSONAL_EXTRAS',
-                sellerVkn: '',
-                balanceTry: amountFormatted,
-                lineItems: [
-                  {
-                    entryId: postingId,
-                    code: itemCode,
-                    description: `Minibar ${itemLabel} (${roomNumber})`,
-                    amountTry: amountFormatted,
-                    taxRate: '20% KDV',
-                  },
-                ],
-              },
-            ],
-            totalBalanceMoney: amountMoney,
-            lineItems: [lineRecord],
-          });
-        }
-
-        const existingDbFolio = resortDb.folioWindows.get(targetFolioId);
-        if (existingDbFolio) {
-          existingDbFolio.lineItems.push({
-            lineId: postingId,
-            postingDate: synchronizer.state.businessDate,
-            departmentCode: 'MINIBAR',
-            description: `Minibar ${itemCode} (${roomNumber})`,
-            grossTryString: amountFormatted,
-          });
-        }
-
-        resortDb.outboxEvents.push({
-          eventId: incoming.eventId,
-          channel: 'LOGO_REST_GL',
-          referenceId: postingId,
-          status: 'QUEUED',
-          payloadSummary: `MINIBAR_POST:${roomNumber}:${itemCode}:${amountFormatted}`,
-          createdAt: occurredAtIso,
-        });
-        synchronizer.state.liveOutboxItems.push({
-          eventId: incoming.eventId,
-          channel: 'LOGO_REST_GL',
-          referenceId: postingId,
-          status: 'QUEUED',
-          payloadSummary: `MINIBAR_POST:${roomNumber}:${itemCode}:${amountFormatted}`,
-          createdAt: occurredAtIso,
-        });
+        // Wave-19 P0-1: projection-only. The staff PWA is the sole authoritative writer
+        // (D 120.01.001 / C 600.02.002 / C 391.01.0xx, source_app = PWA_MINIBAR). The portal
+        // never posts, never fabricates RAM folio lines; views read the PG snapshot.
+        await refreshLivePgSnapshot(eventTenantId, true, 'core-pms');
         break;
       }
 
@@ -4865,118 +4741,34 @@ export function createPanopteshPortalServer(
       }
 
       case 'STAFF_CMMS_WORK_ORDER_CREATED': {
-        const workOrderId = String(payload['workOrderId'] ?? `WO-CMMS-${incoming.eventId}`);
-        const rawUnit = String(payload['roomNumber'] ?? payload['unitId'] ?? '');
-        const unitShort = rawUnit.replace(/^UNIT-[A-Z0-9]+-/i, '').replace(/^ROOM\s*/i, '').trim();
-        const severity = String(payload['severity'] ?? 'URGENT').toUpperCase();
-        const description = String(payload['description'] ?? 'Mobile CMMS work order');
-        const pgSnapCmms = getCachedLivePgSnapshot(eventTenantId);
-        const matchedCmmsUnit = pgSnapCmms?.facilityTopology.units.find(
-          (u) =>
-            u.unit_id === rawUnit ||
-            u.unit_number.toUpperCase() === unitShort.toUpperCase() ||
-            u.unit_number.toUpperCase() === rawUnit.toUpperCase(),
-        );
-        // Persist to PostgreSQL FIRST before updating RAM caches (P1-06: zero silent split-brain)
-        await getCoreHkCmmsRepo().createWorkOrder(eventTenantId, {
-          unitId: matchedCmmsUnit?.unit_id ?? null,
-          assetQrCode: String(payload['defectCategory'] ?? 'MOBILE_CMMS'),
-          woPriority: severity === 'OOO_BLOCKING' || severity === 'EMERGENCY' ? 'EMERGENCY' : 'HIGH',
-          holdClassification: severity === 'OOO_BLOCKING' ? 'OOO' : 'OOS',
-          issueDescription: description,
-        });
+        // Wave-19 P0-1: projection-only. The staff PWA persisted the work order through
+        // CoreHkAndCmmsRepository.createWorkOrder; the portal never creates a second one and
+        // never invents severity / temperature / issue-type / reporter values (D6).
         await refreshLivePgSnapshot(eventTenantId, true, 'hk-cmms');
-
-        const woRecord = {
-          workOrderId,
-          unitId: unitShort || rawUnit,
-          loopId: unitShort || rawUnit,
-          roomNumber: unitShort || rawUnit,
-          returnTempCelsius: 55,
-          issueType: String(payload['defectCategory'] ?? 'HVAC_GEOTHERMAL'),
-          severity,
-          description,
-          status: (severity === 'OOO_BLOCKING' ? 'OOO_INTERLOCK_ACTIVE' : 'OPEN') as 'OPEN',
-          oooHoldApplied: severity === 'OOO_BLOCKING',
-          reportedByStaffId: String(payload['reportedByStaffId'] ?? 'STAFF-MOBILE'),
-          createdAtIso: occurredAtIso,
-        };
-        resortDb.cmmsWorkOrders.set(workOrderId, woRecord);
-        synchronizer.state.liveWorkOrders.unshift(woRecord);
-        if (severity === 'OOO_BLOCKING') {
-          for (const u of synchronizer.state.units.values()) {
-            const uNum = String(u.unitNumber || u.unitId).replace(/^UNIT-[A-Z0-9]+-/i, '').trim();
-            if (uNum === unitShort || u.unitId === rawUnit) {
-              u.foOccupancyStatus = 'OUT_OF_ORDER';
-              u.hkConditionStatus = 'OUT_OF_ORDER';
-            }
-          }
-        }
         break;
       }
 
       case 'SUPERAPP_THERMAL_BATH_BOOKED': {
-        const bookingId = String(payload['bookingId'] ?? `SPA-${incoming.eventId}`);
-        const suiteName = String(payload['suiteName'] ?? payload['bathSuiteId'] ?? 'Thermal Bath');
-        const slotWindow = String(payload['slotWindow'] ?? '14:00-15:00');
-        const chargedMoney = parseMoneyAmountSafe(payload['chargedTry'] ?? '0.00');
-        const chargedFormatted = chargedMoney.amount.toFixed(2);
-        synchronizer.state.liveSpaBookings.unshift({
-          bookingId,
-          cabinId: String(payload['bathSuiteId'] ?? suiteName),
-          suiteName,
-          slotTime: slotWindow,
-          guestName: String(payload['guestName'] ?? 'SuperApp Guest'),
-          roomNumber: String(payload['roomNumber'] ?? ''),
-          amountTry: chargedFormatted,
-          status: 'BOOKED',
-          createdAtIso: occurredAtIso,
-        });
-        const spaLine: Record<string, unknown> = {
-          lineId: bookingId,
-          entryId: bookingId,
-          code: 'SPA-BATH',
-          folioId: '',
-          windowNumber: 2,
-          postingDate: synchronizer.state.businessDate,
-          departmentCode: 'THERMAL_SPA',
-          description: `Thermal Spa: ${suiteName} (${slotWindow}) [20% KDV]`,
-          grossTryString: chargedFormatted,
-          amountTry: chargedFormatted,
-          amountMoney: chargedMoney,
-        };
-        synchronizer.state.livePostedLineItems.push(spaLine);
-        const primaryFolio =
-          synchronizer.state.liveFolios.get('') ??
-          synchronizer.state.liveFolios.get('FOLIO-1001');
-        if (primaryFolio) {
-          primaryFolio.lineItems.push(spaLine);
-          primaryFolio.totalBalanceMoney = primaryFolio.totalBalanceMoney.add(chargedMoney);
-          const win2 = primaryFolio.windows.find((w) => w.windowNumber === 2) ?? primaryFolio.windows[0];
-          if (win2) {
-            win2.balanceTry = parseMoneyAmountSafe(win2.balanceTry).add(chargedMoney).amount.toFixed(2);
-            if (!Array.isArray(win2.lineItems)) win2.lineItems = [];
-            win2.lineItems.push({
-              entryId: bookingId,
-              code: 'SPA-BATH',
-              description: `Thermal Spa: ${suiteName} (${slotWindow})`,
-              amountTry: chargedFormatted,
-              taxRate: '20% KDV',
-            });
-          }
-        }
+        // Wave-19 P0-1 / P1-2: spa bookings and folio lines are PG-backed (written by the SuperApp);
+        // no RAM-only projection built from event payload defaults.
+        await refreshLivePgSnapshot(eventTenantId, true, 'core-pms');
         break;
       }
 
       case 'POS_CHECK_SETTLED': {
+        // Wave-19 P0-1: projection-only. POS wrote the folio legs inside the settlement
+        // transaction; the portal never re-posts. settlementType comes from the POS payload only;
+        // a missing value is UNKNOWN, never assumed to be a room charge.
         const checkObj =
           typeof payload['check'] === 'object' && payload['check'] !== null
             ? (payload['check'] as Record<string, unknown>)
             : payload;
         const checkId = String(checkObj['checkId'] ?? payload['checkId'] ?? '');
-        const settlementType = String(
-          payload['settlementType'] ?? checkObj['status'] ?? payload['status'] ?? 'SETTLED_ROOM_CHARGE',
-        );
+        const rawSettlementType = payload['settlementType'] ?? checkObj['status'] ?? payload['status'];
+        const settlementType =
+          typeof rawSettlementType === 'string' && rawSettlementType.trim()
+            ? rawSettlementType.trim()
+            : 'UNKNOWN';
         const existingDbCheck = resortDb.posChecks.get(checkId);
         const grossMoney = parseMoneyAmountSafe(
           payload['settledTryFormatted'] ??
@@ -4988,22 +4780,7 @@ export function createPanopteshPortalServer(
         const dbStatus = settlementType.toUpperCase().includes('ROOM')
           ? 'POSTED_TO_FOLIO'
           : 'SETTLED';
-        if (dbStatus === 'POSTED_TO_FOLIO') {
-          const posRoomRaw = String(payload['roomNumber'] ?? checkObj['roomNumber'] ?? '').trim();
-          if (posRoomRaw && grossMoney.toKurus() > 0n) {
-            const cleanPosUnit = posRoomRaw.replace(/^UNIT-[A-Z0-9]+-/i, '').replace(/^ROOM\s*/i, '').split(/\s+/)[0] || posRoomRaw;
-            // Persist to PostgreSQL FIRST before updating RAM caches (P1-06 + O-P1-4 multi-KDV buckets)
-            await getCoreFolioNightAuditRepo().postPosRoomChargeByUnit(eventTenantId, {
-              unitNumber: cleanPosUnit,
-              trxCode: 'FNB_POS',
-              grossAmountTry: grossFormatted,
-              description: `POS Room Charge (${checkId})`,
-              referenceNo: checkId,
-              posCheckId: checkId,
-            });
-            await refreshLivePgSnapshot(eventTenantId, true, 'core-pms');
-          }
-        }
+        await refreshLivePgSnapshot(eventTenantId, true, 'core-pms');
         resortDb.posChecks.set(checkId, {
           checkId,
           outletId: existingDbCheck?.outletId ?? '',
@@ -5021,44 +4798,6 @@ export function createPanopteshPortalServer(
           dbStatus,
           settledAtIso: occurredAtIso,
         });
-        if (dbStatus === 'POSTED_TO_FOLIO') {
-          const targetFolioId = String(payload['folioId'] ?? '');
-          const targetFolio =
-            synchronizer.state.liveFolios.get(targetFolioId) ??
-            synchronizer.state.liveFolios.get('') ??
-            synchronizer.state.liveFolios.get('FOLIO-1001');
-          const posLineId = `POS-${checkId}-${incoming.eventId.slice(-6)}`;
-          const posLine: Record<string, unknown> = {
-            lineId: posLineId,
-            entryId: posLineId,
-            code: 'FNB-POS',
-            folioId: targetFolio?.folioId ?? targetFolioId,
-            windowNumber: 2,
-            postingDate: synchronizer.state.businessDate,
-            departmentCode: 'FNB_RESTAURANT',
-            description: `F&B Check ${checkId} (${String(payload['outletCode'] ?? 'Panorama Restaurant')})`,
-            grossTryString: grossFormatted,
-            amountTry: grossFormatted,
-            amountMoney: grossMoney,
-          };
-          synchronizer.state.livePostedLineItems.push(posLine);
-          if (targetFolio) {
-            targetFolio.lineItems.push(posLine);
-            targetFolio.totalBalanceMoney = targetFolio.totalBalanceMoney.add(grossMoney);
-            const win2 = targetFolio.windows.find((w) => w.windowNumber === 2) ?? targetFolio.windows[0];
-            if (win2) {
-              win2.balanceTry = parseMoneyAmountSafe(win2.balanceTry).add(grossMoney).amount.toFixed(2);
-              if (!Array.isArray(win2.lineItems)) win2.lineItems = [];
-              win2.lineItems.push({
-                entryId: posLineId,
-                code: 'FNB-POS',
-                description: `F&B Check ${checkId} Room Transfer`,
-                amountTry: grossFormatted,
-                taxRate: '10%/20% KDV',
-              });
-            }
-          }
-        }
         break;
       }
 
@@ -6473,25 +6212,38 @@ export function createPanopteshPortalServer(
             ? (body['payload'] as Record<string, unknown>)
             : body ?? {};
 
-        // Wave-16 Sprint 02 (O-P1-5): Durable PostgreSQL bridge anti-replay deduplication
-        if (process.env['DATABASE_URL']?.trim()) {
-          const dedupTenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
-            ? tenantId.toLowerCase()
-            : toDeterministicUuid('tenant', tenantId);
-          const inserted = await getSharedPostgresPoolDriver().withTenantTransaction(
+        // Wave-19 P1-2: dedup is recorded only AFTER a successful apply (idempotent delivery, not
+        // at-most-once). Without PostgreSQL there is no durable dedup, so the bridge fails closed.
+        if (!process.env['DATABASE_URL']?.trim() && !isExplicitRamTestMode()) {
+          res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              accepted: false,
+              ok: false,
+              error: 'PERSISTENCE_REQUIRED',
+              message: 'Cross-app bridge dedup requires PostgreSQL (DATABASE_URL).',
+            }),
+          );
+          return;
+        }
+        const dedupEnabled = Boolean(process.env['DATABASE_URL']?.trim());
+        const dedupTenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
+          ? tenantId.toLowerCase()
+          : toDeterministicUuid('tenant', tenantId);
+        if (dedupEnabled) {
+          const alreadyApplied = await getSharedPostgresPoolDriver().withTenantTransaction(
             dedupTenantUuid,
             async (client) => {
-              const ins = await client.query<{ event_id: string }>(
-                `INSERT INTO public.bridge_event_dedup (tenant_id, event_id, source_app)
-                 VALUES ($1::uuid, $2, $3)
-                 ON CONFLICT (tenant_id, event_id) DO NOTHING
-                 RETURNING event_id`,
-                [dedupTenantUuid, eventId, sourceApp],
+              const sel = await client.query<{ event_id: string }>(
+                `SELECT event_id FROM public.bridge_event_dedup
+                  WHERE tenant_id = $1::uuid AND event_id = $2
+                  LIMIT 1`,
+                [dedupTenantUuid, eventId],
               );
-              return ins.rows.length > 0;
+              return sel.rows.length > 0;
             },
           );
-          if (!inserted) {
+          if (alreadyApplied) {
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(
               JSON.stringify({
@@ -6529,6 +6281,17 @@ export function createPanopteshPortalServer(
             }),
           );
           return;
+        }
+
+        if (dedupEnabled) {
+          await getSharedPostgresPoolDriver().withTenantTransaction(dedupTenantUuid, async (client) => {
+            await client.query(
+              `INSERT INTO public.bridge_event_dedup (tenant_id, event_id, source_app)
+               VALUES ($1::uuid, $2, $3)
+               ON CONFLICT (tenant_id, event_id) DO NOTHING`,
+              [dedupTenantUuid, eventId, sourceApp],
+            );
+          });
         }
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });

@@ -26,7 +26,6 @@ export {
   CANONICAL_FOLIO_WINDOW_PURPOSES,
   setReservationFolioRoutingRules,
   resolveActiveFolioWindowByRoomOrReservation,
-  resolveStatutoryTaxRateTx,
   resolveTenderGlAccountTx,
   resolveRevenueGlAccountTx,
   resolvePosOutletRevenueGlAccountTx,

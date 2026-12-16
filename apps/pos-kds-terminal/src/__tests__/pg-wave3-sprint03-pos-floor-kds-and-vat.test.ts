@@ -190,7 +190,7 @@ describe('Wave-3 Sprint 03 — :4101 POS Floor Plan, NFC Room Charge, Sub-Check 
         `INSERT INTO public.folio_window (
            folio_window_id, tenant_id, reservation_id, window_number, window_purpose,
            seller_vkn_id, payer_profile_id, window_status
-         ) VALUES ($1::uuid, $2::uuid, $3::uuid, 1, 'GUEST_EXTRAS', $4::uuid, $5::uuid, 'OPEN')
+         ) VALUES ($1::uuid, $2::uuid, $3::uuid, 1, 'INCIDENTALS', $4::uuid, $5::uuid, 'OPEN')
          ON CONFLICT (folio_window_id) DO NOTHING`,
         [fwUuid, baseline.tenantUuid, resUuid, baseline.vknUuid, profileUuid],
       );
@@ -231,6 +231,7 @@ describe('Wave-3 Sprint 03 — :4101 POS Floor Plan, NFC Room Charge, Sub-Check 
 
     posServer = createPosKdsTerminalServer({
       tenantId,
+      terminalId: 'POS-W3S03',
       sessionHmacSecret: SESSION_HMAC_SECRET,
       pgDriver: driver,
       enablePostgresWriteThrough: true,

@@ -582,6 +582,25 @@ const zeroMatchGates = [
       path.join(REPO_ROOT, 'packages/db/src/repositories/dynamic-domain-table-repository.ts'),
     ],
   },
+  // Wave-19 Sprint 01 — Ledger integrity, projection-only bridge, minibar 391 split
+  {
+    id: 'W19.S1.2',
+    desc: 'resolveStatutoryTaxRateTx (fallbackRatePct resolver) deleted; minibar WMS cost-as-price branch and /water|su|soda/ regex removed (P1-1 / P2-1)',
+    pattern: String.raw`resolveStatutoryTaxRateTx|moving_weighted_avg_try|water\|su\|soda`,
+    roots: [
+      path.join(REPO_ROOT, 'packages/db/src/repositories/core-folio-night-audit-repository.ts'),
+      path.join(REPO_ROOT, 'packages/db/src/repositories/index.ts'),
+      path.join(REPO_ROOT, 'packages/db/src/sister-app-pg-helper.ts'),
+      path.join(REPO_ROOT, 'apps/staff-mobile-pwa/src'),
+    ],
+    excludeTestHelpersDir: true,
+  },
+  {
+    id: 'W19.S1.3',
+    desc: "Portal bridge: zero 'SETTLED_ROOM_CHARGE' settlementType fallback, zero fabricated CMMS/spa defaults (WO-CMMS-, STAFF-MOBILE, FOLIO-1001, SuperApp Guest)",
+    pattern: String.raw`\?\?\s*'SETTLED_ROOM_CHARGE'|WO-CMMS-\$|'STAFF-MOBILE'|'SuperApp Guest'|returnTempCelsius:\s*55`,
+    roots: [path.join(REPO_ROOT, 'apps/web-enterprise/src/portal-server.tsx')],
+  },
 ];
 
 const minCountGates = [
@@ -1093,6 +1112,28 @@ for (const gate of minCountGates) {
     for (const v of sg10Violations.slice(0, 20)) console.error(`       ${v}`);
   } else {
     console.log('[PASS] SG.10: Zero GIB outbox inserts, frozen UBL signers unused, Logo fields confined, 0 Math.random in db repos.');
+  }
+}
+
+// W19.S1.1 — Portal cross-app bridge is projection-only: applyCrossAppMutationToPortal has zero repo write calls
+{
+  const portalSrc = fs.readFileSync(path.join(REPO_ROOT, 'apps/web-enterprise/src/portal-server.tsx'), 'utf8');
+  const startIdx = portalSrc.indexOf('async function applyCrossAppMutationToPortal(');
+  const endIdx = portalSrc.indexOf('\n  async function ', startIdx + 10);
+  const body = startIdx >= 0 ? portalSrc.slice(startIdx, endIdx > startIdx ? endIdx : undefined) : '';
+  const forbidden = body.match(
+    /postPosRoomChargeByUnit|\.createWorkOrder\(|updateUnitHousekeepingStatus|getCoreFolioNightAuditRepo\(\)|getCoreHkCmmsRepo\(\)|getReservationLifecycleRepo\(\)|liveSpaBookings|livePostedLineItems/g,
+  );
+  const taxResolverGone = !/resolveStatutoryTaxRateTx/.test(
+    fs.readFileSync(path.join(REPO_ROOT, 'packages/db/src/repositories/core-folio-night-audit-repository.ts'), 'utf8'),
+  );
+  if (!body || (forbidden && forbidden.length > 0) || !taxResolverGone) {
+    failed = true;
+    console.error(
+      `[FAIL] W19.S1.1: portal bridge must be projection-only (found: ${forbidden ? [...new Set(forbidden)].join(', ') : body ? 'none' : 'applyCrossAppMutationToPortal not found'}; resolveStatutoryTaxRateTx deleted=${taxResolverGone})`,
+    );
+  } else {
+    console.log('[PASS] W19.S1.1: applyCrossAppMutationToPortal has zero repository write calls; resolveStatutoryTaxRateTx deleted.');
   }
 }
 
