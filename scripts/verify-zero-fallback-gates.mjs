@@ -647,6 +647,23 @@ const zeroMatchGates = [
       path.join(REPO_ROOT, 'apps/web-enterprise/src/portal-server.tsx'),
     ],
   },
+  // Wave-19 Sprint 03 — FORCE RLS tenant enumeration, credential KEK & plaintext rejection
+  {
+    id: 'W19.S3.1',
+    desc: 'Worker/cron/SLA/outbox tenant enumeration uses list_active_tenants(); zero bare SELECT tenant_id FROM public.resort_tenant_campus (P0-5)',
+    pattern: String.raw`SELECT tenant_id::text( AS tenant_id)? FROM public\.resort_tenant_campus( ORDER BY (tenant_id|created_at) ASC)?[\x27\x60]`,
+    roots: [
+      path.join(REPO_ROOT, 'scripts/run-background-worker.mjs'),
+      path.join(REPO_ROOT, 'apps/web-enterprise/src/portal-server.tsx'),
+      path.join(REPO_ROOT, 'packages/db/src/kvkk-crypto-shredder-and-outbox-worker.ts'),
+    ],
+  },
+  {
+    id: 'W19.S3.2',
+    desc: 'Integration credentials: legacy PCI_VAULT_KEK_REQUIRED code, plaintext passthrough and swallowed decrypt-to-null/undefined removed (P1-6 / P2-8)',
+    pattern: String.raw`PANOPTES_PCI_VAULT_KEK_REQUIRED|: c\.secret_encrypted;|secretPlaintext = (null|undefined);\s*$`,
+    roots: [path.join(REPO_ROOT, 'packages/db/src/repositories/external-integration-adapters.ts')],
+  },
 ];
 
 const minCountGates = [

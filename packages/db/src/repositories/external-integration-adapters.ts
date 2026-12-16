@@ -208,12 +208,19 @@ function normalizeTenantUuid(tenantId: string): string {
 }
 
 function deriveAes256Key(kekOverride?: string): Buffer {
-  const configuredKek = (kekOverride ?? process.env['PANOPTES_PCI_VAULT_KEK'] ?? '').trim();
+  // Wave-19 Sprint 03 (P1-6): PANOPTESH_CREDENTIAL_ENCRYPTION_KEY is canonical (supplied by
+  // deploy/worker manifests); PANOPTES_PCI_VAULT_KEK is honored only as a backward-compatible alias.
+  const configuredKek = (
+    kekOverride ??
+    process.env['PANOPTESH_CREDENTIAL_ENCRYPTION_KEY'] ??
+    process.env['PANOPTES_PCI_VAULT_KEK'] ??
+    ''
+  ).trim();
   if (configuredKek.length > 0) {
     return crypto.createHash('sha256').update(configuredKek, 'utf8').digest();
   }
   throw new Error(
-    'PANOPTES_PCI_VAULT_KEK_REQUIRED: PANOPTES_PCI_VAULT_KEK must be configured to encrypt or decrypt integration credentials.',
+    'PANOPTESH_CREDENTIAL_ENCRYPTION_KEY_REQUIRED: PANOPTESH_CREDENTIAL_ENCRYPTION_KEY must be configured to encrypt or decrypt integration credentials.',
   );
 }
 
@@ -228,17 +235,25 @@ export function encryptIntegrationSecret(plaintext: string, kekOverride?: string
 
 export function decryptIntegrationSecret(encoded: string, kekOverride?: string): string {
   if (!encoded.startsWith('enc:v1:')) {
-    throw new Error('INVALID_ENCRYPTED_SECRET_FORMAT');
+    throw new Error(
+      'PLAINTEXT_CREDENTIAL_REJECTED: integration secrets must be stored as enc:v1: AES-256-GCM ciphertext.',
+    );
   }
-  const parts = encoded.split(':');
-  if (parts.length !== 5) throw new Error('MALFORMED_ENCRYPTED_SECRET');
-  const iv = Buffer.from(parts[2]!, 'hex');
-  const tag = Buffer.from(parts[3]!, 'hex');
-  const cipherText = Buffer.from(parts[4]!, 'hex');
   const key = deriveAes256Key(kekOverride);
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(cipherText), decipher.final()]).toString('utf8');
+  try {
+    const parts = encoded.split(':');
+    if (parts.length !== 5) throw new Error('MALFORMED_ENCRYPTED_SECRET');
+    const iv = Buffer.from(parts[2]!, 'hex');
+    const tag = Buffer.from(parts[3]!, 'hex');
+    const cipherText = Buffer.from(parts[4]!, 'hex');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(cipherText), decipher.final()]).toString('utf8');
+  } catch (err) {
+    throw new Error(
+      `CREDENTIAL_DECRYPT_FAILED: ${err instanceof Error ? err.message : 'unable to decrypt integration secret'}`,
+    );
+  }
 }
 
 export function isLiveHttpEndpointUrl(raw: string | null | undefined): boolean {
@@ -258,9 +273,7 @@ export function verifyOtaWebhookHmac(
   kekOverride?: string,
 ): boolean {
   try {
-    const secret = encryptedSecret.startsWith('enc:v1:')
-      ? decryptIntegrationSecret(encryptedSecret, kekOverride)
-      : encryptedSecret;
+    const secret = decryptIntegrationSecret(encryptedSecret, kekOverride);
     const expected = crypto.createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex');
     const provided = signatureHeaderHex.replace(/^sha256=/i, '').trim().toLowerCase();
     if (expected.length !== provided.length) return false;
@@ -1570,6 +1583,8 @@ export class ExternalIntegrationHubRepository {
       readonly envMode: 'SANDBOX' | 'PRODUCTION';
       readonly accountOrMerchantId: string | null;
       readonly secretPlaintext: string | null;
+      /** Non-null when the stored secret could not be loaded; dispatch fails closed (never `null` secret). */
+      readonly decryptError: string | null;
       readonly metadataJsonb: Record<string, unknown>;
     }
 
@@ -1624,13 +1639,26 @@ export class ExternalIntegrationHubRepository {
       for (const c of credRes.rows) {
         const trimmedUrl = c.endpoint_url?.trim() || null;
         let secretPlaintext: string | null = null;
+        let decryptError: string | null = null;
         if (c.secret_encrypted) {
           try {
-            secretPlaintext = c.secret_encrypted.startsWith('enc:v1:')
-              ? decryptIntegrationSecret(c.secret_encrypted)
-              : c.secret_encrypted;
-          } catch {
-            secretPlaintext = null;
+            // decryptIntegrationSecret rejects any non-`enc:v1:` value (PLAINTEXT_CREDENTIAL_REJECTED, P2-8).
+            secretPlaintext = decryptIntegrationSecret(c.secret_encrypted);
+          } catch (err) {
+            decryptError = err instanceof Error ? err.message : String(err);
+            if (!decryptError.startsWith('PLAINTEXT_CREDENTIAL_REJECTED')) {
+              decryptError = decryptError.startsWith('CREDENTIAL_DECRYPT_FAILED')
+                ? decryptError
+                : `CREDENTIAL_DECRYPT_FAILED: ${decryptError}`;
+            }
+            console.error(
+              JSON.stringify({
+                level: 'error',
+                event: 'integration_credential_load_failed',
+                integrationCode: c.integration_code.trim().toUpperCase(),
+                error: decryptError.slice(0, 200),
+              }),
+            );
           }
         }
         credMap.set(c.integration_code.trim().toUpperCase(), {
@@ -1640,6 +1668,7 @@ export class ExternalIntegrationHubRepository {
           envMode: c.environment_mode.toUpperCase() === 'PRODUCTION' ? 'PRODUCTION' : 'SANDBOX',
           accountOrMerchantId: c.account_or_merchant_id?.trim() || null,
           secretPlaintext,
+          decryptError,
           metadataJsonb: c.metadata_jsonb ?? {},
         });
       }
@@ -2097,6 +2126,21 @@ export class ExternalIntegrationHubRepository {
         }
       }
       const cred = sysKey.startsWith('KBS') ? kbsFacilityCred : resolveCredForTarget(sysKey);
+      if (cred?.decryptError) {
+        phase2Outcomes.push({
+          item,
+          deliveryStatus: 'DEAD_LETTER',
+          transportMode: 'PENDING_EXTERNAL_TRANSPORT',
+          retryCount: item.retryCount + 1,
+          providerAckRef: null,
+          errorDetail: cred.decryptError.startsWith('PLAINTEXT_CREDENTIAL_REJECTED')
+            ? cred.decryptError.slice(0, 500)
+            : `CREDENTIAL_DECRYPT_FAILED:${cred.integrationCode}: ${cred.decryptError.replace(/^CREDENTIAL_DECRYPT_FAILED:\s*/, '')}`.slice(0, 500),
+          payloadText: null,
+          backoffSeconds: 0,
+        });
+        continue;
+      }
       let endpointUrl = cred?.endpointUrl || envEndpointForTarget(sysKey);
       if (sysKey.startsWith('OTA')) {
         const payloadObj = item.enrichedPayload;
@@ -3963,13 +4007,8 @@ export class ExternalIntegrationHubRepository {
       const c = credRes.rows[0];
       let secretPlaintext: string | undefined;
       if (c?.secret_encrypted) {
-        try {
-          secretPlaintext = c.secret_encrypted.startsWith('enc:v1:')
-            ? decryptIntegrationSecret(c.secret_encrypted)
-            : c.secret_encrypted;
-        } catch {
-          secretPlaintext = undefined;
-        }
+        // Fail closed: PLAINTEXT_CREDENTIAL_REJECTED / CREDENTIAL_DECRYPT_FAILED propagate to the caller.
+        secretPlaintext = decryptIntegrationSecret(c.secret_encrypted);
       }
       return {
         docs: docRes.rows,

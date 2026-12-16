@@ -5758,9 +5758,18 @@ export function createPanopteshPortalServer(
               ? requestedTenant.toLowerCase()
               : toDeterministicUuid('tenant', requestedTenant),
           ];
+        } else if (process.env['PANOPTESH_TENANT_UUID']?.trim()) {
+          // Wave-19 Sprint 03 (P0-5): single-tenant deployments pin the tenant explicitly.
+          const envTenant = process.env['PANOPTESH_TENANT_UUID'].trim();
+          tenantIds = [
+            /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(envTenant)
+              ? envTenant.toLowerCase()
+              : toDeterministicUuid('tenant', envTenant),
+          ];
         } else {
+          // SECURITY DEFINER lookup: a bare SELECT returns 0 rows under app_user + FORCE RLS.
           const tenantRes = await pgDriver.query<{ tenant_id: string }>(
-            'SELECT tenant_id::text FROM public.resort_tenant_campus ORDER BY tenant_id ASC',
+            'SELECT tenant_id::text FROM public.list_active_tenants()',
           );
           tenantIds = tenantRes.rows.map((r) => r.tenant_id).filter(Boolean);
         }
@@ -5903,6 +5912,29 @@ export function createPanopteshPortalServer(
         // GET/POST /api/cron/tick — Combined high-frequency sweep (SLA escalations + Statutory Outbox)
         const sla = await runSlaSweep();
         const ob = await runOutboxSweep();
+        // Wave-19 Sprint 03 (P0-5 / P2-10): Vercel-only deployments have no background worker, so the
+        // tick drains QUEUED/RUNNING Night Audit checkpoints in bounded chunks within the time budget.
+        const nightAuditDrain: Array<{ tenantId: string; completed: boolean; processedStays: number; totalStays: number }> = [];
+        {
+          const naRepo = getCoreFolioNightAuditRepo();
+          for (const tId of tenantIds) {
+            const remainingMs = cronStartedAtMs + 25_000 - Date.now();
+            if (remainingMs < 3_000) break;
+            const cp = await naRepo.getNightAuditBatchCheckpoint(tId);
+            if (!cp || (cp.status !== 'QUEUED' && cp.status !== 'RUNNING')) continue;
+            const naRes = await naRepo.executeNightAuditRolloverChunked(tId, {
+              chunkSize: 25,
+              maxChunks: Math.max(1, Math.floor(remainingMs / 3_000)),
+              businessDate: cp.business_date,
+            });
+            nightAuditDrain.push({
+              tenantId: tId,
+              completed: naRes.completed,
+              processedStays: naRes.processedStays,
+              totalStays: naRes.totalStays,
+            });
+          }
+        }
         const prunedActorHeaderJtis = await new ActorHeaderJtiRepository(pgDriver).pruneExpired();
         let prunedTenantRevisionEvents = 0;
         for (const tId of tenantIds) {
@@ -5937,6 +5969,7 @@ export function createPanopteshPortalServer(
             escalated: sla.totalEscalated,
             prunedActorHeaderJtis,
             prunedTenantRevisionEvents,
+            nightAudit: nightAuditDrain,
             durationMs,
             sla: {
               escalated: sla.totalEscalated,
@@ -18584,7 +18617,11 @@ export function createPanopteshPortalServer(
               body['async'] === true ||
               body['async'] === 'true';
             if (asyncRequested) {
-              const checkpoint = await folioRepo.enqueueNightAuditRolloverJob(tenantId);
+              const checkpoint = await folioRepo.enqueueNightAuditRolloverJob(tenantId, {
+                forceRollover,
+                overrideReason: overrideReason || null,
+                actorUserId: rolloverActorId,
+              });
               res.writeHead(202, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(
                 JSON.stringify({
@@ -20767,9 +20804,20 @@ export function createPanopteshPortalServer(
       void (async () => {
         try {
           const pgDriver = getSharedPostgresPoolDriver();
-          const tenantRes = await pgDriver.query<{ tenant_id: string }>(
-            'SELECT tenant_id::text FROM public.resort_tenant_campus',
-          );
+          const envTenant = process.env['PANOPTESH_TENANT_UUID']?.trim();
+          const tenantRes = envTenant
+            ? {
+                rows: [
+                  {
+                    tenant_id: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(envTenant)
+                      ? envTenant.toLowerCase()
+                      : toDeterministicUuid('tenant', envTenant),
+                  },
+                ],
+              }
+            : await pgDriver.query<{ tenant_id: string }>(
+                'SELECT tenant_id::text FROM public.list_active_tenants()',
+              );
           const ticketRepo = new ServiceTicketRepository(pgDriver);
           for (const row of tenantRes.rows) {
             if (row.tenant_id) {

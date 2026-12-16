@@ -4,7 +4,7 @@
  * Verifies:
  * 1. public.pci_vault_token_store table has been dropped (`to_regclass('public.pci_vault_token_store') IS NULL`).
  * 2. public.reservation_master no longer has a `vcc_vault_token` column.
- * 3. encryptIntegrationSecret throws PANOPTES_PCI_VAULT_KEK_REQUIRED when PANOPTES_PCI_VAULT_KEK
+ * 3. encryptIntegrationSecret throws PANOPTESH_CREDENTIAL_ENCRYPTION_KEY_REQUIRED when PANOPTES_PCI_VAULT_KEK
  *    is unset, including when NODE_ENV === 'development'.
  */
 import { afterAll, describe, expect, it } from 'vitest';
@@ -39,23 +39,27 @@ describe('Wave-7 Sprint 08 — Card Vault Storage Dropped & Integration KEK Hard
     expect(res.rows).toHaveLength(0);
   });
 
-  it('3. encryptIntegrationSecret fails closed with PANOPTES_PCI_VAULT_KEK_REQUIRED when KEK is unset (even in development)', () => {
+  it('3. encryptIntegrationSecret fails closed with PANOPTESH_CREDENTIAL_ENCRYPTION_KEY_REQUIRED when KEK is unset (even in development)', () => {
     const prevKek = process.env['PANOPTES_PCI_VAULT_KEK'];
+    const prevCanonicalKek = process.env['PANOPTESH_CREDENTIAL_ENCRYPTION_KEY'];
     const prevNodeEnv = process.env['NODE_ENV'];
     try {
       delete process.env['PANOPTES_PCI_VAULT_KEK'];
+      delete process.env['PANOPTESH_CREDENTIAL_ENCRYPTION_KEY'];
       process.env['NODE_ENV'] = 'development';
       expect(() => encryptIntegrationSecret('secret-logo-password')).toThrow(
-        /PANOPTES_PCI_VAULT_KEK_REQUIRED/,
+        /PANOPTESH_CREDENTIAL_ENCRYPTION_KEY_REQUIRED/,
       );
 
       process.env['PANOPTES_PCI_VAULT_KEK'] = '   ';
       expect(() => encryptIntegrationSecret('secret-logo-password')).toThrow(
-        /PANOPTES_PCI_VAULT_KEK_REQUIRED/,
+        /PANOPTESH_CREDENTIAL_ENCRYPTION_KEY_REQUIRED/,
       );
     } finally {
       if (prevKek === undefined) delete process.env['PANOPTES_PCI_VAULT_KEK'];
       else process.env['PANOPTES_PCI_VAULT_KEK'] = prevKek;
+      if (prevCanonicalKek === undefined) delete process.env['PANOPTESH_CREDENTIAL_ENCRYPTION_KEY'];
+      else process.env['PANOPTESH_CREDENTIAL_ENCRYPTION_KEY'] = prevCanonicalKek;
       if (prevNodeEnv === undefined) delete process.env['NODE_ENV'];
       else process.env['NODE_ENV'] = prevNodeEnv;
     }

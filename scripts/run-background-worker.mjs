@@ -230,16 +230,28 @@ export async function runBackgroundWorkerCycle(options = {}) {
       }
     }
 
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const normalizeTenantRef = (raw) => {
+      const trimmed = String(raw).trim();
+      return UUID_RE.test(trimmed) ? trimmed.toLowerCase() : toDeterministicUuid('tenant', trimmed);
+    };
+    // Wave-19 Sprint 03 (P0-5): options.tenantId -> PANOPTESH_TENANT_UUID -> SECURITY DEFINER
+    // public.list_active_tenants() (a bare SELECT on resort_tenant_campus returns 0 rows under
+    // app_user + FORCE RLS).
     let tenantIds;
+    const envTenant = process.env['PANOPTESH_TENANT_UUID']?.trim();
     if (options.tenantId) {
-      const trimmed = String(options.tenantId).trim();
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed);
-      tenantIds = [isUuid ? trimmed.toLowerCase() : toDeterministicUuid('tenant', trimmed)];
+      tenantIds = [normalizeTenantRef(options.tenantId)];
+    } else if (envTenant) {
+      tenantIds = [normalizeTenantRef(envTenant)];
     } else {
-      const tenantRes = await driver.query(
-        'SELECT tenant_id::text AS tenant_id FROM public.resort_tenant_campus ORDER BY tenant_id ASC',
-      );
+      const tenantRes = await driver.query('SELECT tenant_id::text AS tenant_id FROM public.list_active_tenants()');
       tenantIds = tenantRes.rows.map((r) => String(r.tenant_id)).filter(Boolean);
+    }
+    if (tenantIds.length === 0) {
+      throw new Error(
+        'WORKER_ZERO_TENANTS_DISCOVERED: list_active_tenants() returned 0 tenants; refusing to report a healthy cycle (heartbeat not written).',
+      );
     }
 
     const hubRepo = new ExternalIntegrationHubRepository(driver);

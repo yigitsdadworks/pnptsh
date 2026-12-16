@@ -713,8 +713,11 @@ export class CoreStaffIamRepository {
       return { status: 'INVALID_CREDENTIALS' };
     }
 
-    if (input.explicitTenantId && input.explicitTenantId.trim().length > 0) {
-      const explicitTenantUuid = normalizeTenantUuid(input.explicitTenantId.trim());
+    // Wave-19 Sprint 03 (P0-5): single-tenant deployments pin the tenant via PANOPTESH_TENANT_UUID.
+    const pinnedTenantRaw =
+      input.explicitTenantId?.trim() || process.env['PANOPTESH_TENANT_UUID']?.trim() || '';
+    if (pinnedTenantRaw.length > 0) {
+      const explicitTenantUuid = normalizeTenantUuid(pinnedTenantRaw);
       const user = await this.authenticateStaff(explicitTenantUuid, {
         ...(cleanUsername ? { username: cleanUsername } : {}),
         ...(cleanBadge ? { badgeUidHex: cleanBadge } : {}),
@@ -732,14 +735,9 @@ export class CoreStaffIamRepository {
     }
 
     // Discover candidate tenant UUIDs only (never read PIN hashes or staff PII outside withTenantTransaction)
+    // SECURITY DEFINER lookup (tenant UUIDs only) — a bare SELECT returns 0 rows under app_user + FORCE RLS.
     const candidateRes = await this.driver.query<{ tenant_id: string }>(
-      `SELECT DISTINCT tenant_id::text
-         FROM public.iam_staff_user
-        WHERE is_active = true
-          AND ($1::text IS NOT NULL OR $2::text IS NOT NULL)
-          AND ($1::text IS NULL OR LOWER(username) = LOWER($1::text))
-          AND ($2::text IS NULL OR UPPER(mifare_badge_uid_hex) = UPPER($2::text))
-        LIMIT 10`,
+      `SELECT tenant_id::text AS tenant_id FROM public.discover_staff_login_tenants($1::text, $2::text)`,
       [cleanUsername, cleanBadge],
     );
     if (candidateRes.rows.length === 0) {
@@ -788,8 +786,10 @@ export class CoreStaffIamRepository {
     const cleanUsername = input.username?.trim() || null;
     const cleanBadge = input.badgeUidHex?.trim() || null;
     if (!cleanUsername && !cleanBadge) return null;
-    if (input.explicitTenantId && input.explicitTenantId.trim().length > 0) {
-      const tenantUuid = normalizeTenantUuid(input.explicitTenantId.trim());
+    const pinnedTenantRaw =
+      input.explicitTenantId?.trim() || process.env['PANOPTESH_TENANT_UUID']?.trim() || '';
+    if (pinnedTenantRaw.length > 0) {
+      const tenantUuid = normalizeTenantUuid(pinnedTenantRaw);
       return this.driver.withTenantTransaction(tenantUuid, async (client) => {
         const res = await client.query<{ tenant_id: string }>(
           `SELECT DISTINCT tenant_id::text
@@ -804,11 +804,7 @@ export class CoreStaffIamRepository {
       });
     }
     const res = await this.driver.query<{ tenant_id: string }>(
-      `SELECT DISTINCT tenant_id::text
-         FROM public.iam_staff_user
-        WHERE ($1::text IS NULL OR LOWER(username) = LOWER($1::text))
-          AND ($2::text IS NULL OR UPPER(mifare_badge_uid_hex) = UPPER($2::text))
-        LIMIT 2`,
+      `SELECT tenant_id::text AS tenant_id FROM public.discover_staff_login_tenants($1::text, $2::text)`,
       [cleanUsername, cleanBadge],
     );
     if (res.rows.length === 1 && res.rows[0]?.tenant_id) {

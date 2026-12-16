@@ -112,6 +112,10 @@ export interface NightAuditBatchCheckpointRow {
   readonly status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED';
   readonly started_at: string;
   readonly updated_at: string;
+  /** Wave-19 Sprint 03 (P2-10): persisted supervisor override context for queued rollovers. */
+  readonly force_rollover?: boolean;
+  readonly override_reason?: string | null;
+  readonly requested_by_actor_id?: string | null;
 }
 
 export interface NightAuditChunkedRolloverResult {
@@ -3054,7 +3058,10 @@ export class CoreFolioAndNightAuditRepository {
                     last_reservation_id::text,
                     status,
                     started_at::text,
-                    updated_at::text
+                    updated_at::text,
+                    force_rollover,
+                    override_reason,
+                    requested_by_actor_id::text
                FROM public.night_audit_batch_checkpoint
               WHERE tenant_id = $1::uuid AND business_date = $2::date
               LIMIT 1`,
@@ -3069,7 +3076,10 @@ export class CoreFolioAndNightAuditRepository {
                     last_reservation_id::text,
                     status,
                     started_at::text,
-                    updated_at::text
+                    updated_at::text,
+                    force_rollover,
+                    override_reason,
+                    requested_by_actor_id::text
                FROM public.night_audit_batch_checkpoint
               WHERE tenant_id = $1::uuid
               ORDER BY business_date DESC, updated_at DESC
@@ -3086,7 +3096,14 @@ export class CoreFolioAndNightAuditRepository {
    */
   public async enqueueNightAuditRolloverJob(
     tenantId: string,
-    options?: { readonly businessDate?: string | null; readonly jobId?: string | null },
+    options?: {
+      readonly businessDate?: string | null;
+      readonly jobId?: string | null;
+      /** Wave-19 Sprint 03 (P2-10): supervisor override context persisted on the checkpoint row. */
+      readonly forceRollover?: boolean | undefined;
+      readonly overrideReason?: string | null | undefined;
+      readonly actorUserId?: string | null | undefined;
+    },
   ): Promise<NightAuditBatchCheckpointRow> {
     const tenantUuid = normalizeTenantUuid(tenantId);
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
@@ -3111,7 +3128,10 @@ export class CoreFolioAndNightAuditRepository {
                 last_reservation_id::text,
                 status,
                 started_at::text,
-                updated_at::text
+                updated_at::text,
+                force_rollover,
+                override_reason,
+                requested_by_actor_id::text
            FROM public.night_audit_batch_checkpoint
           WHERE tenant_id = $1::uuid AND business_date = $2::date
           FOR UPDATE`,
@@ -3133,8 +3153,10 @@ export class CoreFolioAndNightAuditRepository {
       const upsertRes = await client.query<NightAuditBatchCheckpointRow>(
         `INSERT INTO public.night_audit_batch_checkpoint (
            tenant_id, business_date, job_id, total_stays, processed_stays,
-           last_reservation_id, status, started_at, updated_at
-         ) VALUES ($1::uuid, $2::date, $3::uuid, $4::int, 0, NULL, 'QUEUED', NOW(), NOW())
+           last_reservation_id, status, started_at, updated_at,
+           force_rollover, override_reason, requested_by_actor_id
+         ) VALUES ($1::uuid, $2::date, $3::uuid, $4::int, 0, NULL, 'QUEUED', NOW(), NOW(),
+                   $5::boolean, $6::text, $7::uuid)
          ON CONFLICT (tenant_id, business_date) DO UPDATE
            SET job_id = EXCLUDED.job_id,
                total_stays = EXCLUDED.total_stays,
@@ -3142,7 +3164,10 @@ export class CoreFolioAndNightAuditRepository {
                last_reservation_id = NULL,
                status = 'QUEUED',
                started_at = NOW(),
-               updated_at = NOW()
+               updated_at = NOW(),
+               force_rollover = EXCLUDED.force_rollover,
+               override_reason = EXCLUDED.override_reason,
+               requested_by_actor_id = EXCLUDED.requested_by_actor_id
          RETURNING tenant_id::text,
                    TO_CHAR(business_date, 'YYYY-MM-DD') AS business_date,
                    job_id::text,
@@ -3151,8 +3176,19 @@ export class CoreFolioAndNightAuditRepository {
                    last_reservation_id::text,
                    status,
                    started_at::text,
-                   updated_at::text`,
-        [tenantUuid, closedDate, jobId, totalStays],
+                   updated_at::text,
+                   force_rollover,
+                   override_reason,
+                   requested_by_actor_id::text`,
+        [
+          tenantUuid,
+          closedDate,
+          jobId,
+          totalStays,
+          options?.forceRollover === true,
+          options?.overrideReason?.trim() || null,
+          options?.actorUserId?.trim() || null,
+        ],
       );
       return upsertRes.rows[0]!;
     });
@@ -3217,7 +3253,10 @@ export class CoreFolioAndNightAuditRepository {
                 last_reservation_id::text,
                 status,
                 started_at::text,
-                updated_at::text
+                updated_at::text,
+                force_rollover,
+                override_reason,
+                requested_by_actor_id::text
            FROM public.night_audit_batch_checkpoint
           WHERE tenant_id = $1::uuid AND business_date = $2::date
           FOR UPDATE`,
@@ -3230,18 +3269,30 @@ export class CoreFolioAndNightAuditRepository {
       const baseProcessed =
         existingCp && existingCp.status !== 'COMPLETED' ? existingCp.processed_stays : 0;
 
+      // Wave-19 Sprint 03 (P2-10): explicit options win; otherwise honor the override context
+      // persisted by enqueueNightAuditRolloverJob on the checkpoint row.
+      const resumeFromCp = existingCp && existingCp.status !== 'COMPLETED' ? existingCp : null;
+      const effForceRollover = options?.forceRollover ?? resumeFromCp?.force_rollover ?? false;
+      const effOverrideReason = options?.overrideReason?.trim() || resumeFromCp?.override_reason?.trim() || null;
+      const effActorUserId = options?.actorUserId?.trim() || resumeFromCp?.requested_by_actor_id?.trim() || null;
+
       const updatedCp = await client.query<NightAuditBatchCheckpointRow>(
         `INSERT INTO public.night_audit_batch_checkpoint (
            tenant_id, business_date, job_id, total_stays, processed_stays,
-           last_reservation_id, status, started_at, updated_at
-         ) VALUES ($1::uuid, $2::date, $3::uuid, $4::int, $5::int, $6::uuid, 'RUNNING', NOW(), NOW())
+           last_reservation_id, status, started_at, updated_at,
+           force_rollover, override_reason, requested_by_actor_id
+         ) VALUES ($1::uuid, $2::date, $3::uuid, $4::int, $5::int, $6::uuid, 'RUNNING', NOW(), NOW(),
+                   $7::boolean, $8::text, $9::uuid)
          ON CONFLICT (tenant_id, business_date) DO UPDATE
            SET job_id = EXCLUDED.job_id,
                total_stays = EXCLUDED.total_stays,
                processed_stays = EXCLUDED.processed_stays,
                last_reservation_id = EXCLUDED.last_reservation_id,
                status = 'RUNNING',
-               updated_at = NOW()
+               updated_at = NOW(),
+               force_rollover = EXCLUDED.force_rollover,
+               override_reason = EXCLUDED.override_reason,
+               requested_by_actor_id = EXCLUDED.requested_by_actor_id
          RETURNING tenant_id::text,
                    TO_CHAR(business_date, 'YYYY-MM-DD') AS business_date,
                    job_id::text,
@@ -3250,8 +3301,21 @@ export class CoreFolioAndNightAuditRepository {
                    last_reservation_id::text,
                    status,
                    started_at::text,
-                   updated_at::text`,
-        [tenantUuid, closedDate, jobId, allStayIds.length, baseProcessed, resumeCursor],
+                   updated_at::text,
+                   force_rollover,
+                   override_reason,
+                   requested_by_actor_id::text`,
+        [
+          tenantUuid,
+          closedDate,
+          jobId,
+          allStayIds.length,
+          baseProcessed,
+          resumeCursor,
+          effForceRollover,
+          effOverrideReason,
+          effActorUserId,
+        ],
       );
 
       const remainingStayIds = resumeCursor
@@ -3264,10 +3328,14 @@ export class CoreFolioAndNightAuditRepository {
         totalStays: allStayIds.length,
         remainingStayIds,
         checkpoint: updatedCp.rows[0]!,
+        effForceRollover,
+        effOverrideReason,
+        effActorUserId,
       };
     });
 
-    const { closedDate, jobId, totalStays, remainingStayIds } = initState;
+    const { closedDate, jobId, totalStays, remainingStayIds, effForceRollover, effOverrideReason, effActorUserId } =
+      initState;
     let latestCheckpoint = initState.checkpoint;
     let chunksExecuted = 0;
     let newlyPostedInChunks = 0;
@@ -3329,12 +3397,12 @@ export class CoreFolioAndNightAuditRepository {
             );
 
           if (chunkUnpriced.length > 0) {
-            if (!options?.forceRollover) {
+            if (!effForceRollover) {
               throw new Error(
                 `NIGHT_AUDIT_UNPRICED_STAYS (${closedDate}): Missing rate-grid rows for ${chunkUnpriced.map((s) => s.pnrCode).join(', ')}`,
               );
             }
-            if (!(options?.overrideReason?.trim())) {
+            if (!effOverrideReason) {
               throw new NightAuditAuthorizationError(
                 'NIGHT_AUDIT_OVERRIDE_REASON_REQUIRED',
                 `NIGHT_AUDIT_OVERRIDE_REASON_REQUIRED: Skipping unpriced stays (${chunkUnpriced.map((s) => s.pnrCode).join(', ')}) with forceRollover requires a non-empty overrideReason.`,
@@ -3357,7 +3425,10 @@ export class CoreFolioAndNightAuditRepository {
                         last_reservation_id::text,
                         status,
                         started_at::text,
-                        updated_at::text`,
+                        updated_at::text,
+                        force_rollover,
+                        override_reason,
+                        requested_by_actor_id::text`,
             [tenantUuid, closedDate, chunkIds.length, lastIdInChunk],
           );
 
@@ -3404,9 +3475,9 @@ export class CoreFolioAndNightAuditRepository {
     let rolloverResult: NightAuditRolloverResult;
     try {
       rolloverResult = await this.executeNightAuditRollover(tenantId, {
-        ...(options?.forceRollover !== undefined ? { forceRollover: options.forceRollover } : {}),
-        ...(options?.overrideReason !== undefined ? { overrideReason: options.overrideReason } : {}),
-        ...(options?.actorUserId !== undefined ? { actorUserId: options.actorUserId } : {}),
+        forceRollover: effForceRollover,
+        ...(effOverrideReason ? { overrideReason: effOverrideReason } : {}),
+        ...(effActorUserId ? { actorUserId: effActorUserId } : {}),
         ...(options?.actorRoleCode !== undefined ? { actorRoleCode: options.actorRoleCode } : {}),
       });
     } catch (err) {
@@ -3436,7 +3507,10 @@ export class CoreFolioAndNightAuditRepository {
                     last_reservation_id::text,
                     status,
                     started_at::text,
-                    updated_at::text`,
+                    updated_at::text,
+                    force_rollover,
+                    override_reason,
+                    requested_by_actor_id::text`,
         [tenantUuid, closedDate],
       );
       return finRes.rows[0]!;

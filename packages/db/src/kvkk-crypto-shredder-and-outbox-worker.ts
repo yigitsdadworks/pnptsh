@@ -1667,7 +1667,7 @@ export class TransactionalOutboxWorker {
       tenantUuids = [toOutboxUuid('tenant', tenantId)];
     } else {
       const tenantRes = await this.driver.query<{ tenant_id: string }>(
-        `SELECT tenant_id::text FROM public.resort_tenant_campus ORDER BY created_at ASC`,
+        `SELECT tenant_id::text FROM public.list_active_tenants()`,
       );
       tenantUuids = tenantRes.rows.map((r) => r.tenant_id).filter(Boolean);
     }

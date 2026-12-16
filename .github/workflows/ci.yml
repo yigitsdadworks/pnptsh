@@ -60,7 +60,12 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
+      # Superuser connection: used strictly for migrations / schema parity / static+DB gates.
       DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/panoptesh_test
+      MIGRATION_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/panoptesh_test
+      # Least-privileged FORCE-RLS role: used by Wave-19+ PG Vitest suites (P2-13).
+      APP_USER_DATABASE_URL: postgres://app_user:app_user_ci_pass@127.0.0.1:5432/panoptesh_test
+      PANOPTESH_CREDENTIAL_ENCRYPTION_KEY: ci-ephemeral-credential-kek-0123456789abcdef0123456789abcdef
       PANOPTES_PII_BLIND_INDEX_KEY: ci-ephemeral-pii-blind-index-key-0123456789abcdef0123456789abcdef
       PANOPTES_KVKK_KMS_MASTER_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     steps:
@@ -88,6 +93,12 @@ jobs:
       - name: Verify schema parity (--check-only)
         run: node scripts/migrate-prod-db.mjs --check-only
 
+      - name: Configure app_user password (FORCE RLS runtime role)
+        run: >-
+          PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -d panoptesh_test
+          -v ON_ERROR_STOP=1
+          -c "ALTER ROLE app_user WITH LOGIN PASSWORD 'app_user_ci_pass'"
+
       - name: Run full zero-fallback gates against PostgreSQL 17
         run: node scripts/verify-zero-fallback-gates.mjs
 
@@ -98,6 +109,17 @@ jobs:
           packages/db/src/__tests__/pg-wave16-*.test.ts
           packages/db/src/__tests__/pg-wave17-*.test.ts
           packages/db/src/__tests__/pg-wave18-*.test.ts
+
+      - name: Run Wave-19+ and POS/KDS PG Vitest suites as app_user (FORCE RLS end-to-end)
+        env:
+          DATABASE_URL: postgres://app_user:app_user_ci_pass@127.0.0.1:5432/panoptesh_test
+        run: >-
+          pnpm exec vitest run
+          packages/db/src/__tests__/pg-wave19-*.test.ts
+          apps/pos-kds-terminal/src/__tests__/pg-*.test.ts
+
+      - name: Validate worker Dockerfile builds
+        run: docker build -f deploy/worker/Dockerfile -t panoptes-hotel-worker:ci .
 
       - name: Run cutover readiness gate (with full PG Vitest suite)
         run: node scripts/verify-cutover-readiness-gate.mjs --run-tests
