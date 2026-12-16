@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Installs Panoptesh Edge LAN Hardware Daemon and Front-Desk Station USB Bridge
   as Windows Services using NSSM (preferred) or native sc.exe.
@@ -36,13 +36,17 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# Enforce shared primary / Neon PostgreSQL topology with TLS (O-P2-14):
-# Reject loopback DATABASE_URLs so hardware_device_registry never split-brains from the primary DB.
+# Enforce shared primary / Neon PostgreSQL topology with TLS (O-P2-14) and least-privilege hw_daemon role (O-P1-6):
+# Reject loopback DATABASE_URLs so hardware_device_registry never split-brains from the primary DB,
+# and reject privileged app_user/migrator/postgres credentials on workstation hardware daemons.
 if ($DatabaseUrl -match '(?i)@(127\.0\.0\.1|localhost)(:|/)') {
   throw "DATABASE_URL must point to the property's shared primary PostgreSQL or Neon Cloud instance (not 127.0.0.1/localhost) so hardware_device_registry and God-View alarms never split-brain."
 }
 if ($DatabaseUrl -notmatch '(?i)sslmode=require') {
   throw "DATABASE_URL must enforce TLS via sslmode=require for shared primary / Neon PostgreSQL connectivity."
+}
+if ($DatabaseUrl -match '(?i)://(app_user|migrator|postgres|neondb_owner):') {
+  throw "DATABASE_URL for hardware daemons MUST use a dedicated login user provisioned with 'CREATE USER <hw_user> WITH LOGIN PASSWORD ... IN ROLE hw_daemon;' — never app_user, migrator, or superuser credentials."
 }
 
 $EdgeLanEntry = Join-Path $InstallRoot "apps\edge-lan-hardware-service\dist\daemon-main.js"

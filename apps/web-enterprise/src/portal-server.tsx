@@ -100,6 +100,8 @@ import {
   resolveTenantContextErrorHttpStatus,
   insertBalancedFolioDoubleEntryTx,
   resolveActiveFolioWindowByRoomOrReservation,
+  resolvePosOutletRevenueGlAccountTx,
+  CoreStaffIamRepository,
   resolveStatutoryTaxRatesTx,
   resolveBusinessDateTx,
   resolvePosBomRecipeIngredientsTx,
@@ -400,32 +402,139 @@ export const PORTAL_POS_SUPERVISOR_ROLES = new Set([
   'D16_CHIEF_FINANCIAL_OFFICER',
 ]);
 
-async function verifyPortalPosSupervisorPinAsync(
+export interface VerifyPortalSupervisorPinResult {
+  readonly authorized: boolean;
+  readonly verifiedActorId?: string;
+  readonly errorCode?:
+    | 'SUPERVISOR_PIN_REQUIRED'
+    | 'SELF_APPROVAL_FORBIDDEN'
+    | 'TOO_MANY_ATTEMPTS'
+    | 'STAFF_DIRECTORY_UNAVAILABLE'
+    | 'RATE_LIMIT_STORE_UNAVAILABLE'
+    | 'INVALID_SUPERVISOR_PIN';
+  readonly httpStatus?: number;
+  readonly retryAfterSec?: number;
+  readonly message?: string;
+}
+
+export async function verifyPortalPosSupervisorPinAsync(
   pgDriver: ReturnType<typeof getSharedPostgresPoolDriver>,
   tenantUuid: string,
   candidatePin: string,
   supervisorActorId: string,
-): Promise<{ authorized: boolean; verifiedActorId?: string }> {
+  requesterActorId?: string,
+): Promise<VerifyPortalSupervisorPinResult> {
   const trimmedPin = candidatePin.trim();
   const trimmedActorId = supervisorActorId.trim();
+  const trimmedRequesterId = (requesterActorId ?? '').trim();
+
   if (!trimmedPin || !trimmedActorId) {
-    return { authorized: false };
+    return {
+      authorized: false,
+      errorCode: 'SUPERVISOR_PIN_REQUIRED',
+      httpStatus: 403,
+      message: 'Explicit supervisorActorId and supervisorPin are required.',
+    };
   }
+
+  // Wave-18 Sprint 02 (O-P1-4): Enforce strict maker-checker different-approver rule.
+  if (trimmedRequesterId && trimmedActorId.toLowerCase() === trimmedRequesterId.toLowerCase()) {
+    return {
+      authorized: false,
+      errorCode: 'SELF_APPROVAL_FORBIDDEN',
+      httpStatus: 403,
+      message: 'Maker-checker violation: supervisorActorId must differ from requesterActorId.',
+    };
+  }
+
+  const normalizedTenantUuid = tenantUuid.trim().toLowerCase();
+  const staffIamRepo = new CoreStaffIamRepository(pgDriver);
+  const pinRateKeys = [`STAFF_PIN:${normalizedTenantUuid}:${trimmedActorId.toUpperCase()}`];
+
+  // Wave-18 Sprint 02 (O-P1-4): Enforce PostgreSQL-backed PIN lockout bucket before verification.
+  let lockoutCheck: { readonly locked: boolean; readonly retryAfterSec?: number };
   try {
-    await loadStaffDirectoryFromPostgres(pgDriver, tenantUuid);
+    lockoutCheck = await staffIamRepo.isStaffPinLockedOut(normalizedTenantUuid, pinRateKeys);
   } catch {
-    // Best-effort PG staff load
+    return {
+      authorized: false,
+      errorCode: 'RATE_LIMIT_STORE_UNAVAILABLE',
+      httpStatus: 503,
+      message: 'PIN rate-limit store is unavailable; supervisor verification failed closed.',
+    };
   }
+  if (lockoutCheck.locked) {
+    return {
+      authorized: false,
+      errorCode: 'TOO_MANY_ATTEMPTS',
+      httpStatus: 429,
+      retryAfterSec: lockoutCheck.retryAfterSec ?? 900,
+      message: `Too many failed supervisor PIN attempts. Retry after ${lockoutCheck.retryAfterSec ?? 900} seconds.`,
+    };
+  }
+
+  // Wave-18 Sprint 02 (O-P1-4): Fail closed if PostgreSQL staff directory load fails.
+  try {
+    await loadStaffDirectoryFromPostgres(pgDriver, normalizedTenantUuid);
+  } catch {
+    return {
+      authorized: false,
+      errorCode: 'STAFF_DIRECTORY_UNAVAILABLE',
+      httpStatus: 503,
+      message: 'Staff directory could not be loaded from PostgreSQL; supervisor verification failed closed.',
+    };
+  }
+
   const member = getStaffDirectoryMember(trimmedActorId);
+  if (
+    member &&
+    trimmedRequesterId &&
+    member.actorId.trim().toLowerCase() === trimmedRequesterId.toLowerCase()
+  ) {
+    return {
+      authorized: false,
+      errorCode: 'SELF_APPROVAL_FORBIDDEN',
+      httpStatus: 403,
+      message: 'Maker-checker violation: verified supervisor cannot be the requester.',
+    };
+  }
+
   if (
     member &&
     member.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED' &&
     PORTAL_POS_SUPERVISOR_ROLES.has(member.roleCode) &&
     (await StaffIamAuthenticator.verifyPinHashConstantTimeAsync(trimmedPin, member.pinSalt, member.pinHashHex))
   ) {
+    await staffIamRepo.clearStaffPinFailures(normalizedTenantUuid, pinRateKeys).catch(() => {});
     return { authorized: true, verifiedActorId: member.actorId };
   }
-  return { authorized: false };
+
+  try {
+    const failRes = await staffIamRepo.recordStaffPinFailure(normalizedTenantUuid, pinRateKeys);
+    if (failRes.locked) {
+      return {
+        authorized: false,
+        errorCode: 'TOO_MANY_ATTEMPTS',
+        httpStatus: 429,
+        retryAfterSec: failRes.retryAfterSec ?? 900,
+        message: `Too many failed supervisor PIN attempts. Retry after ${failRes.retryAfterSec ?? 900} seconds.`,
+      };
+    }
+  } catch {
+    return {
+      authorized: false,
+      errorCode: 'RATE_LIMIT_STORE_UNAVAILABLE',
+      httpStatus: 503,
+      message: 'PIN rate-limit store is unavailable; supervisor verification failed closed.',
+    };
+  }
+
+  return {
+    authorized: false,
+    errorCode: 'INVALID_SUPERVISOR_PIN',
+    httpStatus: 403,
+    message: 'Invalid supervisor PIN or insufficient supervisor role.',
+  };
 }
 
 function parsePortalPosMoney(raw: unknown, fallback = '0.00'): Money {
@@ -9766,20 +9875,26 @@ export function createPanopteshPortalServer(
                   return;
                 }
                 const supervisorPin = String(body['supervisorPin'] ?? body['pinCode'] ?? '').trim();
-                const supervisorActorId = String(body['supervisorActorId'] ?? reqActor.id).trim();
+                const supervisorActorId = String(body['supervisorActorId'] ?? '').trim();
                 const pinCheck = await verifyPortalPosSupervisorPinAsync(
                   getSharedPostgresPoolDriver(),
                   pmsTenantUuid,
                   supervisorPin,
                   supervisorActorId,
+                  reqActor.id,
                 );
                 if (!pinCheck.authorized || !pinCheck.verifiedActorId) {
-                  res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+                  const hdrs: Record<string, string> = { 'Content-Type': 'application/json; charset=utf-8' };
+                  if (pinCheck.retryAfterSec) hdrs['Retry-After'] = String(pinCheck.retryAfterSec);
+                  res.writeHead(pinCheck.httpStatus ?? 403, hdrs);
                   res.end(
                     JSON.stringify({
                       ok: false,
-                      error: 'SUPERVISOR_PIN_REQUIRED',
-                      message: 'Forced Night Audit rollover requires live Supervisor PIN verification.',
+                      error: pinCheck.errorCode ?? 'SUPERVISOR_PIN_REQUIRED',
+                      ...(pinCheck.retryAfterSec ? { retryAfterSec: pinCheck.retryAfterSec } : {}),
+                      message:
+                        pinCheck.message ??
+                        'Forced Night Audit rollover requires live Supervisor PIN verification from a different approver.',
                     }),
                   );
                   return;
@@ -12377,25 +12492,28 @@ export function createPanopteshPortalServer(
           try {
             const pgDriver = getSharedPostgresPoolDriver();
             const managerPin = String(body['managerPin'] ?? '').trim();
-            const hasExplicitSupKeyVoid =
-              Object.prototype.hasOwnProperty.call(body, 'supervisorActorId') ||
-              Object.prototype.hasOwnProperty.call(body, 'managerActorId') ||
-              Object.prototype.hasOwnProperty.call(body, 'managerBadgeUid');
             const rawSupActorVoid = String(
               body['supervisorActorId'] ?? body['managerActorId'] ?? body['managerBadgeUid'] ?? '',
             ).trim();
-            const supActorIdVoid = hasExplicitSupKeyVoid
-              ? rawSupActorVoid
-              : proxyCtx.reqActor.id.trim();
             const pinCheckVoid = await verifyPortalPosSupervisorPinAsync(
               pgDriver,
               embedTenantUuid,
               managerPin,
-              supActorIdVoid,
+              rawSupActorVoid,
+              proxyCtx.reqActor.id,
             );
             if (!pinCheckVoid.authorized) {
-              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-              res.end(JSON.stringify({ ok: false, error: 'INVALID_SUPERVISOR_PIN' }));
+              const hdrs: Record<string, string> = { 'Content-Type': 'application/json; charset=utf-8' };
+              if (pinCheckVoid.retryAfterSec) hdrs['Retry-After'] = String(pinCheckVoid.retryAfterSec);
+              res.writeHead(pinCheckVoid.httpStatus ?? 403, hdrs);
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: pinCheckVoid.errorCode ?? 'INVALID_SUPERVISOR_PIN',
+                  ...(pinCheckVoid.retryAfterSec ? { retryAfterSec: pinCheckVoid.retryAfterSec } : {}),
+                  ...(pinCheckVoid.message ? { message: pinCheckVoid.message } : {}),
+                }),
+              );
               return;
             }
             const checkId = String(body['checkId'] ?? '').trim();
@@ -12588,9 +12706,6 @@ export function createPanopteshPortalServer(
             const rawSupActorDisc = String(
               body['supervisorActorId'] ?? body['managerActorId'] ?? body['managerBadgeUid'] ?? '',
             ).trim();
-            const supActorIdDisc = hasExplicitSupKeyDisc
-              ? rawSupActorDisc
-              : proxyCtx.reqActor.id.trim();
             const needsPin = (discountType === 'PERCENT' && discountValueDec.gt(10)) || (discountType === 'FIXED_TRY' && discountValueDec.gt(250));
             let authorizedBy: string | null = null;
             if (needsPin || managerPin || hasExplicitSupKeyDisc) {
@@ -12598,11 +12713,21 @@ export function createPanopteshPortalServer(
                 pgDriver,
                 embedTenantUuid,
                 managerPin,
-                supActorIdDisc,
+                rawSupActorDisc,
+                proxyCtx.reqActor.id,
               );
               if (!pinCheckDisc.authorized) {
-                res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-                res.end(JSON.stringify({ ok: false, error: 'SUPERVISOR_PIN_REQUIRED' }));
+                const hdrs: Record<string, string> = { 'Content-Type': 'application/json; charset=utf-8' };
+                if (pinCheckDisc.retryAfterSec) hdrs['Retry-After'] = String(pinCheckDisc.retryAfterSec);
+                res.writeHead(pinCheckDisc.httpStatus ?? 403, hdrs);
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: pinCheckDisc.errorCode ?? 'SUPERVISOR_PIN_REQUIRED',
+                    ...(pinCheckDisc.retryAfterSec ? { retryAfterSec: pinCheckDisc.retryAfterSec } : {}),
+                    ...(pinCheckDisc.message ? { message: pinCheckDisc.message } : {}),
+                  }),
+                );
                 return;
               }
               authorizedBy = pinCheckDisc.verifiedActorId ?? null;
@@ -13459,43 +13584,75 @@ export function createPanopteshPortalServer(
               }
 
               if (newStatus === 'SETTLED_ROOM_CHARGE' && resolvedFolio) {
-                for (const [kPct, vals] of kdvBuckets.entries()) {
-                  if (!vals.gross.gt(0)) continue;
-                  const vatGl = kPct === 1 ? '391.01.001' : kPct === 20 ? '391.01.020' : '391.01.010';
-                  const legSql = `INSERT INTO public.folio_ledger_entry (
-                    entry_id, tenant_id, folio_window_id, seller_vkn_id, stay_id, business_date, entry_direction,
-                    trx_code, usali_schedule_code, logo_gl_account_code, is_non_fiscal_passthrough,
-                    net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
-                    gross_amount_try, fx_currency_code, fx_amount, tcmb_fx_rate, prior_okc_receipt_ref, unit_id,
-                    transaction_group, is_revenue, is_operating_expense, debit_amount_try, credit_amount_try, amount_net_try
-                  ) VALUES (
-                    $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, $7::char(1),
-                    $8, $9, $10, false,
-                    $11::numeric(18,2), $12::numeric(5,2), $13::numeric(18,2), 0.00, 0.00,
-                    $14::numeric(18,2), 'TRY', $14::numeric(18,2), 1.000000, NULL, $15::uuid,
-                    $16, $17::boolean, false, $18::numeric(18,2), $19::numeric(18,2), $11::numeric(18,2)
-                  )`;
+                // Wave-18 Sprint 02 (O-P2-4): Resolve outlet revenue GL strictly from DB config
+                // and stamp deterministic journal_batch_id + reference_no (POS_RC:${checkId})
+                // so uq_folio_ledger_entry_pos_minibar_ref blocks duplicate room charges.
+                const resolvedOutletRevGl = await resolvePosOutletRevenueGlAccountTx(
+                  client,
+                  tenantCtx.tenantUuid,
+                  pc.profitCenterUuid,
+                );
+                const posRcRefKey = subCheckId ? `${checkId}:${subCheckId}` : checkId;
+                const posRcReferenceNo = `POS_RC:${posRcRefKey}`.slice(0, 64);
+                const posRcJournalBatchId = toDeterministicUuid(
+                  `pos_rc_journal_batch:${tenantCtx.tenantUuid}`,
+                  posRcRefKey,
+                );
+                const legSql = `INSERT INTO public.folio_ledger_entry (
+                  entry_id, tenant_id, folio_window_id, seller_vkn_id, stay_id, business_date, entry_direction,
+                  trx_code, usali_schedule_code, logo_gl_account_code, is_non_fiscal_passthrough,
+                  net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+                  gross_amount_try, fx_currency_code, fx_amount, tcmb_fx_rate, prior_okc_receipt_ref, unit_id,
+                  transaction_group, is_revenue, is_operating_expense, debit_amount_try, credit_amount_try, amount_net_try,
+                  journal_batch_id, reference_no, posted_by_user_id
+                ) VALUES (
+                  $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, $7::char(1),
+                  $8, $9, $10, false,
+                  $11::numeric(18,2), $12::numeric(5,2), $13::numeric(18,2), 0.00, 0.00,
+                  $14::numeric(18,2), 'TRY', $14::numeric(18,2), 1.000000, NULL, $15::uuid,
+                  $16, $17::boolean, false, $18::numeric(18,2), $19::numeric(18,2), $11::numeric(18,2),
+                  $20::uuid, $21, $22::uuid
+                )`;
+                const activeBuckets = Array.from(kdvBuckets.entries()).filter(([, v]) => v.gross.gt(0));
+                if (activeBuckets.length > 0) {
+                  let totalRcNet = new Decimal(0);
+                  let totalRcKdv = new Decimal(0);
+                  let totalRcGross = new Decimal(0);
+                  for (const [, vals] of activeBuckets) {
+                    totalRcNet = totalRcNet.plus(vals.net);
+                    totalRcKdv = totalRcKdv.plus(vals.kdv);
+                    totalRcGross = totalRcGross.plus(vals.gross);
+                  }
+                  const primaryKdvPct = activeBuckets.length === 1 ? activeBuckets[0]![0] : 0;
+                  // 1. Consolidated Debit AR Guest (120.01.001) = Total Gross (idempotent on reference_no)
                   await client.query(legSql, [
                     crypto.randomUUID(), tenantCtx.tenantUuid, resolvedFolio.folioWindowId, resolvedFolio.sellerVknId, resolvedFolio.stayId ?? null,
                     businessDate, 'D', 'POS_ROOM_CHARGE', 'SCH-AR-GUEST', '120.01.001',
-                    vals.net.toFixed(2), kPct.toFixed(2), vals.kdv.toFixed(2), vals.gross.toFixed(2), resolvedFolio.unitId ?? null,
-                    'RECEIVABLE', false, vals.gross.toFixed(2), '0.00',
+                    totalRcNet.toFixed(2), primaryKdvPct.toFixed(2), totalRcKdv.toFixed(2), totalRcGross.toFixed(2), resolvedFolio.unitId ?? null,
+                    'RECEIVABLE', false, totalRcGross.toFixed(2), '0.00',
+                    posRcJournalBatchId, posRcReferenceNo, tenantCtx.actorStaffUserUuid,
                   ]);
-                  if (vals.net.gt(0)) {
-                    await client.query(legSql, [
-                      crypto.randomUUID(), tenantCtx.tenantUuid, resolvedFolio.folioWindowId, resolvedFolio.sellerVknId, resolvedFolio.stayId ?? null,
-                      businessDate, 'C', 'FNB_POS_REV', 'SCH-02-FNB', '600.02.001',
-                      vals.net.toFixed(2), kPct.toFixed(2), '0.00', vals.net.toFixed(2), resolvedFolio.unitId ?? null,
-                      'FNB_REVENUE', true, '0.00', vals.net.toFixed(2),
-                    ]);
-                  }
-                  if (vals.kdv.gt(0)) {
-                    await client.query(legSql, [
-                      crypto.randomUUID(), tenantCtx.tenantUuid, resolvedFolio.folioWindowId, resolvedFolio.sellerVknId, resolvedFolio.stayId ?? null,
-                      businessDate, 'C', `POS_KDV_${kPct}`, 'SCH-TAX-KDV', vatGl,
-                      '0.00', kPct.toFixed(2), vals.kdv.toFixed(2), vals.kdv.toFixed(2), resolvedFolio.unitId ?? null,
-                      'TAX_LIABILITY', false, '0.00', vals.kdv.toFixed(2),
-                    ]);
+                  // 2. Per-KDV-bucket Credit Revenue (DB-configured outlet GL) + Credit Output VAT
+                  for (const [kPct, vals] of activeBuckets) {
+                    const vatGl = kPct === 1 ? '391.01.001' : kPct === 20 ? '391.01.020' : '391.01.010';
+                    if (vals.net.gt(0)) {
+                      await client.query(legSql, [
+                        crypto.randomUUID(), tenantCtx.tenantUuid, resolvedFolio.folioWindowId, resolvedFolio.sellerVknId, resolvedFolio.stayId ?? null,
+                        businessDate, 'C', 'FNB_POS_REV', resolvedOutletRevGl.usaliScheduleCode, resolvedOutletRevGl.glAccountCode,
+                        vals.net.toFixed(2), kPct.toFixed(2), '0.00', vals.net.toFixed(2), resolvedFolio.unitId ?? null,
+                        'FNB_REVENUE', true, '0.00', vals.net.toFixed(2),
+                        posRcJournalBatchId, posRcReferenceNo, tenantCtx.actorStaffUserUuid,
+                      ]);
+                    }
+                    if (vals.kdv.gt(0)) {
+                      await client.query(legSql, [
+                        crypto.randomUUID(), tenantCtx.tenantUuid, resolvedFolio.folioWindowId, resolvedFolio.sellerVknId, resolvedFolio.stayId ?? null,
+                        businessDate, 'C', `POS_KDV_${kPct}`, 'SCH-TAX-KDV', vatGl,
+                        '0.00', kPct.toFixed(2), vals.kdv.toFixed(2), vals.kdv.toFixed(2), resolvedFolio.unitId ?? null,
+                        'TAX_LIABILITY', false, '0.00', vals.kdv.toFixed(2),
+                        posRcJournalBatchId, posRcReferenceNo, tenantCtx.actorStaffUserUuid,
+                      ]);
+                    }
                   }
                 }
               }
@@ -18251,20 +18408,26 @@ export function createPanopteshPortalServer(
                 ? tenantId.toLowerCase()
                 : toDeterministicUuid('tenant', tenantId);
               const supervisorPin = String(body['supervisorPin'] ?? body['pinCode'] ?? '').trim();
-              const supervisorActorId = String(body['supervisorActorId'] ?? proxyCtx.reqActor.id).trim();
+              const supervisorActorId = String(body['supervisorActorId'] ?? '').trim();
               const pinCheck = await verifyPortalPosSupervisorPinAsync(
                 getSharedPostgresPoolDriver(),
                 naTenantUuid,
                 supervisorPin,
                 supervisorActorId,
+                proxyCtx.reqActor.id,
               );
               if (!pinCheck.authorized || !pinCheck.verifiedActorId) {
-                res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+                const hdrs: Record<string, string> = { 'Content-Type': 'application/json; charset=utf-8' };
+                if (pinCheck.retryAfterSec) hdrs['Retry-After'] = String(pinCheck.retryAfterSec);
+                res.writeHead(pinCheck.httpStatus ?? 403, hdrs);
                 res.end(
                   JSON.stringify({
                     ok: false,
-                    error: 'SUPERVISOR_PIN_REQUIRED',
-                    message: 'Forced Night Audit rollover requires live Supervisor PIN verification.',
+                    error: pinCheck.errorCode ?? 'SUPERVISOR_PIN_REQUIRED',
+                    ...(pinCheck.retryAfterSec ? { retryAfterSec: pinCheck.retryAfterSec } : {}),
+                    message:
+                      pinCheck.message ??
+                      'Forced Night Audit rollover requires live Supervisor PIN verification from a different approver.',
                   }),
                 );
                 return;

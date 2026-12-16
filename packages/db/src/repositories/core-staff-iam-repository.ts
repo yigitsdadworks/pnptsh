@@ -852,6 +852,21 @@ export class CoreStaffIamRepository {
   }
 
   /**
+   * Convenience wrapper around `checkStaffPinRateLimit` returning `{ locked, retryAfterSec }`
+   * for supervisor PIN and staff terminal lockout enforcement (Wave-18 Sprint 02: O-P1-4).
+   */
+  public async isStaffPinLockedOut(
+    tenantUuidOrSlug: string,
+    bucketKeys: readonly string[],
+  ): Promise<{ readonly locked: boolean; readonly retryAfterSec?: number }> {
+    const res = await this.checkStaffPinRateLimit(tenantUuidOrSlug, bucketKeys);
+    if (!res.allowed) {
+      return { locked: true, retryAfterSec: res.retryAfterSec };
+    }
+    return { locked: false };
+  }
+
+  /**
    * Atomically increments failed PIN attempt counters in `public.superapp_rate_limit_bucket`
    * and triggers time-bounded lockout on reaching `maxAttempts`.
    */

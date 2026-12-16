@@ -2,7 +2,7 @@
 
 ## 1. Neon Cloud PostgreSQL Forward-Only Migration Runbook (`O-P2-8`, `V-01`)
 
-Before promoting a new release to Vercel or starting the long-running worker, verify schema parity against the target PostgreSQL database (currently **56 registered steps**: frozen static base `001–004` under `packages/db/sql/base/*.sql` + numbered forward-only SQL `002..053`, including `public.folio_tender_gl_account`, `public.hardware_device_registry`, and all Wave-17 statutory triggers/indexes). All future schema changes MUST be authored strictly as new numbered forward-only SQL migrations (`054+`); steps `001–004` are immutable static snapshots verified by `CUTOVER-09`.
+Before promoting a new release to Vercel or starting the long-running worker, verify schema parity against the target PostgreSQL database (currently **57 registered steps**: frozen static base `001–004` under `packages/db/sql/base/*.sql` + numbered forward-only SQL `002..054`, including `public.folio_tender_gl_account`, `public.hardware_device_registry`, immutable `public.night_audit_run_log`, strict D8 tender GL prefixes, and the least-privilege `hw_daemon` role). All future schema changes MUST be authored strictly as new numbered forward-only SQL migrations (`055+`); steps `001–004` are immutable static snapshots verified by `CUTOVER-09`.
 
 The migration runner (`scripts/migrate-prod-db.mjs`) acquires a PostgreSQL session advisory lock (`pg_advisory_lock(hashtext('panoptesh_schema_migrations_lock'))`, released in `finally`) and sets `SET LOCAL lock_timeout = '15s'` and `SET LOCAL statement_timeout = '120s'` inside the migration transaction so concurrent CI/Vercel deploys serialize cleanly and fail fast on lock contention.
 
@@ -104,12 +104,27 @@ Before switching live property billing from ElektraWeb to Panoptes Resort OS, ex
 
 ---
 
-## 6. Hardware Daemon Database Topology (`O-P2-14`)
+## 6. Hardware Daemon Database Topology & 3-Role Least-Privilege Model (`O-P2-14`, `O-P1-6`)
 
-Both on-premise hardware daemons (`deploy/hardware-daemons/panoptesh-edge-lan.service` for ESC/POS, GMP-3 OKC, Modbus Turnstile, ANPR and `deploy/hardware-daemons/panoptesh-station-usb.service` for Front-Desk USB NFC/MRZ bridges, plus Windows deployments via `deploy/hardware-daemons/install-windows-services.ps1`) MUST configure an explicit `DATABASE_URL` pointing directly to the property's **shared primary PostgreSQL / Neon Cloud instance** with TLS enforced (`sslmode=require`):
+Production PostgreSQL enforces a **3-role least-privilege model**:
+
+| Role | Purpose | Privileges | Forbidden Operations |
+| --- | --- | --- | --- |
+| **`migrator`** (DDL owner) | CI/CD & release execution of `scripts/migrate-prod-db.mjs` | Schema DDL ownership (`CREATE`/`ALTER`/`GRANT`) | Never configured in web portal, worker, or hardware daemon runtime env |
+| **`app_user`** (runtime DML) | Enterprise Web Portal (`api/index.mjs`) & Background Worker (`scripts/run-background-worker.mjs`) | Tenant-scoped DML under **Force-RLS** | `UPDATE`/`DELETE` revoked on `public.folio_ledger_entry`, `public.audit_trail_events`, and `public.night_audit_run_log`; zero DDL |
+| **`hw_daemon`** (hardware registry only) | On-prem `panoptesh-edge-lan.service` & `panoptesh-station-usb.service` / Windows services | `SELECT, INSERT, UPDATE` ONLY on `public.hardware_device_registry` (+ `SELECT` on `public.resort_tenant_campus`, `INSERT` on `public.tenant_revision_event`) under Force-RLS | **ZERO grants** on `public.folio_ledger_entry`, `public.golden_profile`, `public.iam_staff_user`, `public.audit_trail_events`, or any financial/PII table |
+
+Provision dedicated login users inheriting `hw_daemon` before deploying on-premise hardware daemons:
+
+```sql
+CREATE USER edge_lan_svc WITH LOGIN PASSWORD '<strong-random-password>' IN ROLE hw_daemon;
+CREATE USER station_usb_svc WITH LOGIN PASSWORD '<strong-random-password>' IN ROLE hw_daemon;
+```
+
+Both on-premise hardware daemons (`deploy/hardware-daemons/panoptesh-edge-lan.service` for ESC/POS, GMP-3 OKC, Modbus Turnstile, ANPR and `deploy/hardware-daemons/panoptesh-station-usb.service` for Front-Desk USB NFC/MRZ bridges, plus Windows deployments via `deploy/hardware-daemons/install-windows-services.ps1`) MUST configure an explicit `DATABASE_URL` authenticating as a `hw_daemon` login user (never `app_user` or `migrator`) and pointing directly to the property's **shared primary PostgreSQL / Neon Cloud instance** with TLS enforced (`sslmode=require`):
 
 ```env
-DATABASE_URL=postgres://app_user:<password>@<primary-or-neon-host>:5432/<db_name>?sslmode=require
+DATABASE_URL=postgres://edge_lan_svc:<password>@<primary-or-neon-host>:5432/<db_name>?sslmode=require
 ```
 
 Never point hardware daemons at a local loopback PostgreSQL instance (`127.0.0.1` / `localhost`) when the Enterprise Web Portal runs against Neon or a shared primary PostgreSQL cluster — doing so causes `public.hardware_device_registry` heartbeats, TCP probe status transitions, and God-View hardware alarms to split-brain between local and cloud databases.

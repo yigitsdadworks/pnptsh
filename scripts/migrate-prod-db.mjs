@@ -31,7 +31,7 @@ const {
   EXPECTED_MIGRATION_STEP,
 } = dbModule;
 
-export const REQUIRED_MIGRATION_STEP = EXPECTED_MIGRATION_STEP ?? 56;
+export const REQUIRED_MIGRATION_STEP = EXPECTED_MIGRATION_STEP ?? 57;
 export const MIGRATION_ADVISORY_LOCK_KEY = 'panoptesh_schema_migrations_lock';
 export const DEFAULT_MIGRATION_LOCK_TIMEOUT = '15s';
 export const DEFAULT_MIGRATION_STATEMENT_TIMEOUT = '120s';
@@ -549,6 +549,15 @@ export function buildForwardOnlyMigrationPlan() {
       statements: [
         readFileSync(
           path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/053_wave17_sprint03_cayma_1yr_triggers_hoa_vkn_kbs_seq_and_lockoff.sql'),
+          'utf8',
+        ),
+      ],
+    },
+    {
+      migrationId: '057_wave18_sprint02_na_log_immutable_d8_strict_and_hw_daemon_role_ddl',
+      statements: [
+        readFileSync(
+          path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/db/sql/054_wave18_sprint02_na_log_immutable_d8_strict_and_hw_daemon_role.sql'),
           'utf8',
         ),
       ],

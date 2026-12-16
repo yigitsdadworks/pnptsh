@@ -10,10 +10,13 @@ Group=panoptesh
 WorkingDirectory=/opt/panoptesh/apps/station-usb-bridge
 Environment=NODE_ENV=production
 # Required EnvironmentFile (/etc/panoptesh/station-usb-bridge.env) keys:
-#   DATABASE_URL MUST point to the property's shared primary PostgreSQL / Neon instance
-#   with TLS required (sslmode=require) — never a local loopback database — so
-#   public.hardware_device_registry heartbeats and God-View alarms never split-brain:
-#   DATABASE_URL=postgres://app_user:<password>@<primary-or-neon-host>:5432/<db_name>?sslmode=require
+#   DATABASE_URL MUST authenticate as a least-privilege login user in role `hw_daemon`
+#   (NEVER `app_user` or `migrator` — `hw_daemon` has access ONLY to hardware_device_registry
+#   + SELECT on resort_tenant_campus + INSERT on tenant_revision_event) and point to the
+#   property's shared primary PostgreSQL / Neon instance with TLS required (sslmode=require):
+#   Provisioning SQL:
+#     CREATE USER station_usb_svc WITH LOGIN PASSWORD '<strong-password>' IN ROLE hw_daemon;
+#   DATABASE_URL=postgres://station_usb_svc:<password>@<primary-or-neon-host>:5432/<db_name>?sslmode=require
 #   PANOPTESH_TENANT_UUID=<resort-tenant-uuid>
 #   PANOPTESH_STATION_CODE=FO_RECEPTION_DESK_01
 #   PANOPTESH_USB_BRIDGE_HOST=127.0.0.1
