@@ -23,6 +23,7 @@ import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 import { computeIdentityDocBlindIndex } from '../pii-blind-index.js';
 import { resolveHoaEntityVknTx, resolveSystemAuditActorTx } from '../tenant-context-resolver.js';
+import { resolveSystemActorTx } from '../system-actors.js';
 import { normalizeStatutoryKdvPct, resolveOutputKdvGlAccount } from './statutory-tax-rates.js';
 
 export class TimeshareConflictError extends Error {
@@ -64,7 +65,6 @@ export interface CaymaReversalOptions {
   readonly supervisorApproved?: boolean | undefined;
   readonly supervisorUserId?: string | undefined;
   readonly penaltyAmountTry?: string | number | undefined;
-  readonly cashDownpaymentTry?: string | number | undefined;
   readonly noticeDispatchedAtIso?: string | undefined;
   readonly noticeEvidenceRef?: string | undefined;
   readonly checkerContext?: PolicyEvaluationContext | undefined;
@@ -2163,15 +2163,11 @@ export class TimeshareHoaRepository {
       };
     }
 
-    const requestedMode: CaymaTerminationMode =
-      options.terminationMode === 'CONTRACTUAL_PENALTY'
-        ? 'CONTRACTUAL_PENALTY'
-        : 'STATUTORY_14D_PENALTY_FREE';
-
-    if (!withinStatutoryWindow && requestedMode !== 'CONTRACTUAL_PENALTY') {
+    // W19 P1-4: the mode is derived server-side; the client cannot choose a penalty path for cayma.
+    if (!withinStatutoryWindow) {
       throw new TimeshareConflictError(
         'CAYMA_STATUTORY_WINDOW_EXPIRED',
-        `TKHK 6502 Art. 50 14-day statutory withdrawal window expired (${Math.floor(daysSinceSigning)} days since contract signed_at=${contract.signed_at}). Penalty-free rescission rejected; use CONTRACTUAL_PENALTY with supervisor approval.`,
+        `TKHK 6502 Art. 50 14-day statutory withdrawal window expired (${Math.floor(daysSinceSigning)} days since contract signed_at=${contract.signed_at}). Use the contractual termination route (DEVREMULK_CONTRACT_TERMINATE).`,
         422,
         {
           tsContractId: contract.ts_contract_id,
@@ -2181,50 +2177,23 @@ export class TimeshareHoaRepository {
         },
       );
     }
-
-    let verifiedSupervisorId: string | null = null;
-    if (requestedMode === 'CONTRACTUAL_PENALTY') {
-      const supId = options.supervisorUserId?.trim() ?? '';
-      if (options.supervisorApproved !== true || !supId) {
-        throw new TimeshareConflictError(
-          'SUPERVISOR_APPROVAL_REQUIRED',
-          'CONTRACTUAL_PENALTY termination requires explicit supervisorApproved=true and active supervisorUserId.',
-          422,
-        );
-      }
-      const supCheck = await client.query<{ user_id: string }>(
-        `SELECT user_id::text
-           FROM public.iam_staff_user
-          WHERE tenant_id = $1::uuid
-            AND user_id = $2::uuid
-            AND is_active = true
-            AND (
-              privilege_tier >= 20
-              OR UPPER(role_code) IN (
-                'GENERAL_MANAGER',
-                'RESORT_GM',
-                'TIMESHARE_MGR',
-                'FINANCE_DIR',
-                'FRONT_OFFICE_MGR',
-                'ADMIN',
-                'OWNER',
-                'SUPERVISOR'
-              )
-            )
-          LIMIT 1`,
-        [tenantId, supId],
+    const requestedPenaltyNonZero =
+      options.penaltyAmountTry !== undefined &&
+      options.penaltyAmountTry !== null &&
+      String(options.penaltyAmountTry).trim() !== '' &&
+      !new Decimal(String(options.penaltyAmountTry)).isZero();
+    if (options.terminationMode === 'CONTRACTUAL_PENALTY' || requestedPenaltyNonZero) {
+      throw new TimeshareConflictError(
+        'CAYMA_PENALTY_FORBIDDEN_IN_WINDOW',
+        'TKHK 6502 Art. 50: no penalty may be applied to a cayma exercised inside the statutory window.',
+        422,
+        { tsContractId: contract.ts_contract_id },
       );
-      if (!supCheck.rows[0]) {
-        throw new TimeshareConflictError(
-          'SUPERVISOR_APPROVAL_REQUIRED',
-          `Supervisor user ${supId} lacks active supervisory privilege for CONTRACTUAL_PENALTY termination.`,
-          422,
-        );
-      }
-      verifiedSupervisorId = supCheck.rows[0].user_id;
     }
+    const requestedMode: CaymaTerminationMode = 'STATUTORY_14D_PENALTY_FREE';
+    const verifiedSupervisorId: string | null = null;
 
-    const penaltyFree = requestedMode === 'STATUTORY_14D_PENALTY_FREE';
+    const penaltyFree = true;
 
     const paidSenetRes = await client.query<{ paid_sum_try: string }>(
       `SELECT COALESCE(SUM(amount_try), 0.00)::text AS paid_sum_try
@@ -2234,56 +2203,15 @@ export class TimeshareHoaRepository {
           AND custody_status = 'PAID_SETTLED'`,
       [tenantId, tsContractId],
     );
-    const paidCashWireRes = await client.query<{ cash_wire_sum_try: string }>(
-      `SELECT COALESCE(SUM(paid_amount_try), 0.00)::text AS cash_wire_sum_try
-         FROM public.hoa_aidat_payment_journal
-        WHERE tenant_id = $1::uuid
-          AND ts_contract_id = $2::uuid`,
-      [tenantId, tsContractId],
-    );
+    // W19 P1-4: refund base = PAID_SETTLED senets only. HOA aidat is a separate obligation and is excluded.
     const paidSenetDec = new Decimal(paidSenetRes.rows[0]?.paid_sum_try ?? '0.00').toDecimalPlaces(
       2,
       Decimal.ROUND_HALF_UP,
     );
-    const paidCashWireDec = new Decimal(paidCashWireRes.rows[0]?.cash_wire_sum_try ?? '0.00').toDecimalPlaces(
-      2,
-      Decimal.ROUND_HALF_UP,
-    );
-    const explicitDownpaymentDec =
-      options.cashDownpaymentTry !== undefined && options.cashDownpaymentTry !== null
-        ? new Decimal(String(options.cashDownpaymentTry)).toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
-        : new Decimal('0.00');
-    if (!explicitDownpaymentDec.isFinite() || explicitDownpaymentDec.lt(0)) {
-      throw new TimeshareConflictError(
-        'INVALID_CASH_DOWNPAYMENT_AMOUNT',
-        'cashDownpaymentTry must be a non-negative TRY amount.',
-        422,
-      );
-    }
-    const cashDownpaymentCollectedDec = paidCashWireDec
-      .plus(explicitDownpaymentDec)
-      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-    const totalCollectedDec = paidSenetDec
-      .plus(cashDownpaymentCollectedDec)
-      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    const cashDownpaymentCollectedDec = new Decimal('0.00');
     // Wave-13 P0-04: NEVER fall back to total_contract_price when 0.00 TRY was collected during cooling-off!
-    const grossRefundBase = totalCollectedDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-
-    let penaltyDec = new Decimal('0.00');
-    if (!penaltyFree && grossRefundBase.greaterThan(0)) {
-      const requestedPenalty =
-        options.penaltyAmountTry !== undefined && options.penaltyAmountTry !== null
-          ? new Decimal(String(options.penaltyAmountTry))
-          : grossRefundBase.mul(new Decimal('0.10'));
-      if (!requestedPenalty.isFinite() || requestedPenalty.lte(0) || requestedPenalty.gt(grossRefundBase)) {
-        throw new TimeshareConflictError(
-          'INVALID_CONTRACTUAL_PENALTY_AMOUNT',
-          `Contractual penalty must be > 0 and <= ${grossRefundBase.toFixed(2)} TRY.`,
-          422,
-        );
-      }
-      penaltyDec = requestedPenalty.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-    }
+    const grossRefundBase = paidSenetDec;
+    const penaltyDec = new Decimal('0.00');
     const netRefundDec = grossRefundBase.minus(penaltyDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 
     await client.query(
@@ -2440,13 +2368,15 @@ export class TimeshareHoaRepository {
            refund_amount_try, penalty_amount_try, termination_mode, penalty_free,
            statutory_window_verified, supervisor_approved_by,
            voided_senet_count, clawed_back_commission_count, payable_status,
-           notice_dispatched_at, notice_evidence_ref, checker_actor_id
+           notice_dispatched_at, notice_evidence_ref, checker_actor_id,
+           within_statutory_window
          ) VALUES (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid,
            $5::numeric, $6::numeric, $7, $8,
            $9, $10::uuid,
            $11::int, $12::int, 'ACCRUED',
-           $13::timestamptz, $14, $15
+           $13::timestamptz, $14, $15,
+           $16
          ) RETURNING refund_payable_id::text, notice_received_server_at::text`,
         [
           tenantId,
@@ -2464,10 +2394,28 @@ export class TimeshareHoaRepository {
           noticeDispatchedAtPersist,
           noticeEvidenceRefPersist,
           checkerActorIdPersist,
+          withinStatutoryWindow,
         ],
       );
       refundPayableId = payableRes.rows[0]!.refund_payable_id;
       noticeReceivedServerAt = payableRes.rows[0]!.notice_received_server_at;
+
+      // W19 P1-4: any collected amount inside the cayma window is unexpected (cooling-off collection is
+      // restricted); refund it in full and leave an immutable audit trail.
+      await appendTimeshareAuditEventTx(client, {
+        tenantId,
+        sellerVknId: contract.seller_vkn_id,
+        actorUserId: await resolveSystemActorTx(client, tenantId, 'SYSTEM_BRIDGE'),
+        screenCode: 'TS-CAYMA',
+        actionType: 'CAYMA_UNEXPECTED_COLLECTION',
+        aggregateId: contract.ts_contract_id,
+        subjectProfileId: contract.buyer_profile_id,
+        payload: {
+          refundPayableId,
+          refundedInFullTry: netRefundDec.toFixed(2),
+          paidSenetTry: paidSenetDec.toFixed(2),
+        },
+      });
 
       const glOutboxLines: Array<{
         readonly accountCode: string;
@@ -2608,6 +2556,222 @@ export class TimeshareHoaRepository {
     };
   }
 
+  /**
+   * W19 P1-4: contractual (post-window) termination. Penalty comes ONLY from the contract's
+   * `termination_penalty_terms_jsonb`; there is no default percentage. Requires an active supervisor.
+   */
+  public async terminateContractContractualTx(
+    client: DatabaseQueryClient,
+    tenantId: string,
+    tsContractId: string,
+    options: { readonly supervisorUserId?: string | undefined; readonly supervisorApproved?: boolean | undefined },
+  ): Promise<{
+    readonly tsContractId: string;
+    readonly contractStatus: 'TERMINATED_CONTRACTUAL';
+    readonly refundPayableId: string | null;
+    readonly journalBatchId: string | null;
+    readonly refundAmountTry: string;
+    readonly penaltyAmountTry: string;
+    readonly cancelledSenetCount: number;
+    readonly clawedBackCommissionCount: number;
+    readonly withinStatutoryWindow: false;
+  }> {
+    const cRes = await client.query<{
+      ts_contract_id: string;
+      seller_vkn_id: string | null;
+      contract_no: string;
+      buyer_profile_id: string;
+      contract_status: string;
+      terms: Record<string, unknown> | null;
+      within_statutory_window: boolean;
+      server_notice_date: string;
+    }>(
+      `SELECT ts_contract_id::text, seller_vkn_id::text, contract_no, buyer_profile_id::text, contract_status,
+              termination_penalty_terms_jsonb AS terms,
+              (
+                public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) IS NULL
+                OR NOW() <= (
+                  (
+                    (public.effective_tkhk6502_cooling_off_end(cooling_off_ends_at, signed_at, withdrawal_form_delivered_at) AT TIME ZONE 'Europe/Istanbul')::date
+                    + INTERVAL '1 day'
+                  ) - INTERVAL '1 millisecond'
+                ) AT TIME ZONE 'Europe/Istanbul'
+              ) AS within_statutory_window,
+              TO_CHAR(NOW() AT TIME ZONE 'Europe/Istanbul', 'YYYY-MM-DD') AS server_notice_date
+         FROM public.timeshare_deed_contract
+        WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
+        FOR UPDATE`,
+      [tenantId, tsContractId],
+    );
+    const contract = cRes.rows[0];
+    if (!contract) {
+      throw new TimeshareConflictError('CONTRACT_NOT_FOUND', `Contract ${tsContractId} not found.`, 404);
+    }
+    if (contract.within_statutory_window) {
+      throw new TimeshareConflictError(
+        'CAYMA_PENALTY_FORBIDDEN_IN_WINDOW',
+        'Contract is still inside the TKHK 6502 statutory window; use the cayma route (no penalty).',
+        422,
+      );
+    }
+    if (['CAYMA_RESCINDED', 'TERMINATED_CONTRACTUAL'].includes(contract.contract_status)) {
+      throw new TimeshareConflictError(
+        'CONTRACT_ALREADY_TERMINATED',
+        `Contract is already ${contract.contract_status}.`,
+        409,
+      );
+    }
+    const terms = contract.terms;
+    if (!terms || typeof terms.clauseRef !== 'string') {
+      throw new TimeshareConflictError(
+        'CONTRACT_PENALTY_TERMS_MISSING',
+        'Contract has no termination_penalty_terms_jsonb; contractual termination cannot compute a penalty.',
+        422,
+      );
+    }
+    const supId = options.supervisorUserId?.trim() ?? '';
+    if (options.supervisorApproved !== true || !supId) {
+      throw new TimeshareConflictError(
+        'SUPERVISOR_APPROVAL_REQUIRED',
+        'Contractual termination requires supervisorApproved=true and an active supervisorUserId.',
+        422,
+      );
+    }
+    const supCheck = await client.query<{ user_id: string }>(
+      `SELECT user_id::text FROM public.iam_staff_user
+        WHERE tenant_id = $1::uuid AND user_id = $2::uuid AND is_active = true AND is_system_actor = false
+          AND privilege_tier >= 20`,
+      [tenantId, supId],
+    );
+    if (!supCheck.rows[0]) {
+      throw new TimeshareConflictError(
+        'SUPERVISOR_APPROVAL_REQUIRED',
+        `Supervisor ${supId} lacks active supervisory privilege.`,
+        422,
+      );
+    }
+
+    const paidRes = await client.query<{ paid: string }>(
+      `SELECT COALESCE(SUM(amount_try), 0.00)::text AS paid
+         FROM public.promissory_senet_note
+        WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid AND custody_status = 'PAID_SETTLED'`,
+      [tenantId, tsContractId],
+    );
+    const base = new Decimal(paidRes.rows[0]?.paid ?? '0.00').toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    let penalty = new Decimal('0.00');
+    if (terms.penaltyPct !== undefined) {
+      const pct = new Decimal(String(terms.penaltyPct));
+      if (!pct.isFinite() || pct.lt(0) || pct.gt(100)) {
+        throw new TimeshareConflictError('CONTRACT_PENALTY_TERMS_MISSING', 'penaltyPct out of range.', 422);
+      }
+      penalty = base.mul(pct).div(100);
+    } else if (terms.penaltyFixedTry !== undefined) {
+      penalty = new Decimal(String(terms.penaltyFixedTry));
+      if (!penalty.isFinite() || penalty.lt(0)) {
+        throw new TimeshareConflictError('CONTRACT_PENALTY_TERMS_MISSING', 'penaltyFixedTry invalid.', 422);
+      }
+    } else {
+      throw new TimeshareConflictError('CONTRACT_PENALTY_TERMS_MISSING', 'No penaltyPct/penaltyFixedTry.', 422);
+    }
+    penalty = Decimal.min(penalty, base).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    const net = base.minus(penalty).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+
+    await client.query(
+      `UPDATE public.timeshare_deed_contract SET contract_status = 'TERMINATED_CONTRACTUAL'
+        WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid`,
+      [tenantId, tsContractId],
+    );
+    const voidRes = await client.query<{ senet_id: string }>(
+      `UPDATE public.promissory_senet_note SET custody_status = 'CANCELLED_TERMINATION'
+        WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
+          AND custody_status NOT IN ('PAID_SETTLED', 'CANCELLED_CAYMA', 'VOIDED_CAYMA', 'CANCELLED_TERMINATION')
+        RETURNING senet_id::text`,
+      [tenantId, tsContractId],
+    );
+    const comm = await client.query<{
+      recipient_user_id: string;
+      recipient_role: string;
+      commission_amount_try: string;
+      qa_officer_user_id: string | null;
+    }>(
+      `SELECT recipient_user_id::text, recipient_role, commission_amount_try::text, qa_officer_user_id::text
+         FROM public.ts_qa_and_commission_ledger
+        WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid
+          AND commission_state NOT IN ('CLAWED_BACK', 'CLAWED_BACK_CAYMA', 'CLAWED_BACK_TERMINATION')
+          AND commission_amount_try > 0`,
+      [tenantId, tsContractId],
+    );
+    for (const c of comm.rows) {
+      await client.query(
+        `INSERT INTO public.ts_qa_and_commission_ledger (
+           tenant_id, ts_contract_id, qa_officer_user_id, qa_10pt_script_passed,
+           recipient_user_id, recipient_role, commission_amount_try, commission_state
+         ) VALUES ($1::uuid, $2::uuid, $3::uuid, false, $4::uuid, $5, $6::numeric, 'CLAWED_BACK_TERMINATION')`,
+        [tenantId, tsContractId, c.qa_officer_user_id, c.recipient_user_id, c.recipient_role,
+         new Decimal(c.commission_amount_try).negated().toFixed(2)],
+      );
+    }
+
+    let journalBatchId: string | null = null;
+    let refundPayableId: string | null = null;
+    if (base.greaterThan(0)) {
+      journalBatchId = crypto.randomUUID();
+      const sellerVknId = contract.seller_vkn_id?.trim() || (await resolveHoaEntityVknTx(client, tenantId)).vknId;
+      const ref = `TERM-${contract.contract_no}`;
+      const lines: Array<[string, 'D' | 'C', string, string]> = [
+        ['610.01.001', 'D', base.toFixed(2), 'Contractual termination reversal'],
+      ];
+      if (net.greaterThan(0)) lines.push(['326.02.001', 'C', net.toFixed(2), 'Termination refund payable']);
+      if (penalty.greaterThan(0)) lines.push(['649.01.001', 'C', penalty.toFixed(2), 'Contractual termination penalty income']);
+      for (const [acct, dir, amt, desc] of lines) {
+        await client.query(
+          `INSERT INTO public.hoa_gl_journal_entry (
+             tenant_id, seller_vkn_id, journal_batch_id, ts_contract_id, business_date,
+             gl_account_code, entry_direction, debit_amount_try, credit_amount_try, description, reference_no
+           ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date, $6, $7, $8::numeric, $9::numeric, $10, $11)`,
+          [tenantId, sellerVknId, journalBatchId, tsContractId, contract.server_notice_date, acct, dir,
+           dir === 'D' ? amt : '0.00', dir === 'C' ? amt : '0.00', `${desc} - ${contract.contract_no}`, ref],
+        );
+      }
+      if (net.greaterThan(0)) {
+        const pr = await client.query<{ refund_payable_id: string }>(
+          `INSERT INTO public.ts_refund_payable (
+             tenant_id, ts_contract_id, buyer_profile_id, journal_batch_id,
+             refund_amount_try, penalty_amount_try, termination_mode, penalty_free,
+             statutory_window_verified, supervisor_approved_by,
+             voided_senet_count, clawed_back_commission_count, payable_status, within_statutory_window
+           ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::numeric, $6::numeric,
+                     'CONTRACTUAL_PENALTY', $7, false, $8::uuid, $9::int, $10::int, 'ACCRUED', false)
+           RETURNING refund_payable_id::text`,
+          [tenantId, tsContractId, contract.buyer_profile_id, journalBatchId, net.toFixed(2),
+           penalty.toFixed(2), penalty.isZero(), supCheck.rows[0].user_id, voidRes.rows.length, comm.rows.length],
+        );
+        refundPayableId = pr.rows[0]!.refund_payable_id;
+      }
+    }
+    return {
+      tsContractId,
+      contractStatus: 'TERMINATED_CONTRACTUAL',
+      refundPayableId,
+      journalBatchId,
+      refundAmountTry: net.toFixed(2),
+      penaltyAmountTry: penalty.toFixed(2),
+      cancelledSenetCount: voidRes.rows.length,
+      clawedBackCommissionCount: comm.rows.length,
+      withinStatutoryWindow: false,
+    };
+  }
+
+  public async terminateContractContractual(
+    tenantId: string,
+    tsContractId: string,
+    options: { readonly supervisorUserId?: string | undefined; readonly supervisorApproved?: boolean | undefined },
+  ) {
+    return this.driver.withTenantTransaction(tenantId, async (client) =>
+      this.terminateContractContractualTx(client, tenantId, tsContractId, options),
+    );
+  }
+
   public async executeContractCaymaReversal(
     tenantId: string,
     tsContractId: string,
@@ -2636,7 +2800,6 @@ export class TimeshareHoaRepository {
       readonly supervisorApproved?: boolean | undefined;
       readonly supervisorUserId?: string | undefined;
       readonly penaltyAmountTry?: string | number | undefined;
-      readonly cashDownpaymentTry?: string | number | undefined;
     },
   ): Promise<CanonicalCaymaRescissionResult> {
     const tsContractId = input.tsContractId.trim();
@@ -2646,7 +2809,6 @@ export class TimeshareHoaRepository {
         supervisorApproved: input.supervisorApproved,
         supervisorUserId: input.supervisorUserId,
         penaltyAmountTry: input.penaltyAmountTry,
-        cashDownpaymentTry: input.cashDownpaymentTry,
         noticeDispatchedAtIso: input.noticeDispatchedAtIso,
         noticeEvidenceRef: input.noticeEvidenceRef,
         checkerContext: input.checkerContext,

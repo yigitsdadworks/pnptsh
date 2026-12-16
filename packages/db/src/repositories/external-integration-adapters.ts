@@ -13,8 +13,11 @@ import path from 'node:path';
 import {
   buildKbsInnerXmlFromPayload,
   buildKbsSoap12EnvelopeXml,
+  buildOkcTahsilatWirePayload,
   KbsIncompleteIdentityError,
+  OkcTahsilatPayloadInvalidError,
   parseAndValidateKbsOutboxPayload,
+  parseOkcTahsilatRequestV1,
   validateKbsSoapAckResponse,
 } from '@panoptesh/contracts';
 import {
@@ -46,8 +49,16 @@ import {
 } from '@panoptesh/kernel';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
+import { resolveSystemActorTx } from '../system-actors.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
 import { decryptProfileIdentityFieldTx } from '../pii-blind-index.js';
+
+/**
+ * Wave-19 Sprint 02 (P0-3): outbox targets whose RECEIVER dedupes by idempotency key and may therefore be
+ * safely re-claimed after a lease expiry. STARTS EMPTY: every target (GMP3_*, LOGO_*, KBS*, KALE_*, ...) goes to
+ * UNCERTAIN_DELIVERY on stale lease. Add a target only with proof that the receiver is idempotent.
+ */
+export const RECEIVER_IDEMPOTENT_TARGETS: readonly string[] = [];
 
 const INTEGRATION_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -369,11 +380,7 @@ export class ExternalIntegrationHubRepository {
         actorUserId = chk.rows[0]?.user_id ?? null;
       }
       if (!actorUserId) {
-        const fallback = await client.query<{ user_id: string }>(
-          `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid AND is_active = true ORDER BY user_id ASC LIMIT 1`,
-          [tenantUuid],
-        );
-        actorUserId = fallback.rows[0]?.user_id ?? null;
+        actorUserId = await resolveSystemActorTx(client, tenantUuid, 'SYSTEM_BRIDGE');
       }
       if (actorUserId) {
         let approverUserId: string | null = null;
@@ -1028,7 +1035,6 @@ export class ExternalIntegrationHubRepository {
     opts?: {
       readonly requireSignature?: boolean | undefined;
       readonly requireKbsCredentials?: boolean | undefined;
-      readonly fallbackFacilityCode?: string | undefined;
       readonly kbsCredentials?: {
         readonly username?: string | undefined;
         readonly password?: string | undefined;
@@ -1053,30 +1059,21 @@ export class ExternalIntegrationHubRepository {
     }
 
     if (sys.startsWith('KBS')) {
-      // Wave-15 Sprint 04 (O-P1-13): Configured KBS credential facilityCode ALWAYS takes
-      // precedence over building-block or campus_code fallbacks.
+      // Wave-19 Sprint 02 (P1-7): the facility (tesis) code comes ONLY from the payload (the guest's own block).
+      // A credential may never override it, and there is no campus/first-block/env/'' fallback.
+      const kbsValidated = parseAndValidateKbsOutboxPayload(payload, sys);
+      const resolvedFacilityCode = kbsValidated.facilityCode;
       const configuredCredFacilityCode = opts?.kbsCredentials?.facilityCode?.trim() || undefined;
-      const effectiveFallbackFacilityCode =
-        configuredCredFacilityCode ?? opts?.fallbackFacilityCode?.trim() ?? undefined;
-      const kbsValidated = parseAndValidateKbsOutboxPayload(
-        payload,
-        sys,
-        effectiveFallbackFacilityCode,
-      );
-      const resolvedFacilityCode = configuredCredFacilityCode || kbsValidated.facilityCode;
-      const operatorTckn = (
-        opts?.kbsCredentials?.username ??
-        process.env['PANOPTES_KBS_USERNAME'] ??
-        ''
-      ).trim();
-      const operatorPassword = (
-        opts?.kbsCredentials?.password ??
-        process.env['PANOPTES_KBS_PASSWORD'] ??
-        ''
-      ).trim();
+      if (configuredCredFacilityCode && configuredCredFacilityCode !== resolvedFacilityCode) {
+        throw new Error(
+          `KBS_FACILITY_CREDENTIAL_MISMATCH: credential facility '${configuredCredFacilityCode}' differs from payload facility '${resolvedFacilityCode}'.`,
+        );
+      }
+      const operatorTckn = (opts?.kbsCredentials?.username ?? '').trim();
+      const operatorPassword = (opts?.kbsCredentials?.password ?? '').trim();
       if (opts?.requireKbsCredentials && (!operatorTckn || !operatorPassword)) {
         throw new Error(
-          'KBS_CREDENTIALS_REQUIRED: Live KBS 1774 dispatch requires username/TCKN and password from system_integration_credential or PANOPTES_KBS_USERNAME/PASSWORD.',
+          'KBS_CREDENTIALS_REQUIRED: Live KBS 1774 dispatch requires username/TCKN and password from the per-facility system_integration_credential row.',
         );
       }
       const jurisdiction =
@@ -1122,12 +1119,16 @@ export class ExternalIntegrationHubRepository {
       }
 
       const normalizedDocNo = normalizePanopteshDocNumber(idempotencyKey);
-      const auxil = sanitizeLogoAuxilCode(
-        typeof payload['auxilCode'] === 'string' ? payload['auxilCode'] : 'HOTEL_VUK',
-      );
-      const voucherDateStr = String(
-        payload['businessDate'] ?? payload['businessDateClosed'] ?? new Date().toISOString().slice(0, 10),
-      ).slice(0, 10);
+      const wireAuxilRaw = payload['auxilCode'];
+      if (typeof wireAuxilRaw !== 'string' || wireAuxilRaw.trim().length === 0) {
+        throw new Error('LOGO_AUXIL_CODE_NOT_CONFIGURED: legal_entity_vkn.logo_auxil_code is required for Logo vouchers.');
+      }
+      const auxil = sanitizeLogoAuxilCode(wireAuxilRaw);
+      const wireDateRaw = payload['businessDate'] ?? payload['businessDateClosed'];
+      if (typeof wireDateRaw !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(wireDateRaw.trim())) {
+        throw new Error('LOGO_VOUCHER_DATE_MISSING: an explicit businessDate / businessDateClosed is required.');
+      }
+      const voucherDateStr = wireDateRaw.trim().slice(0, 10);
       const items = rawLines.map((ln) => {
         const dDec = new Decimal(String(ln['DEBIT'] ?? ln['debitTry'] ?? '0')).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
         const cDec = new Decimal(String(ln['CREDIT'] ?? ln['creditTry'] ?? '0')).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
@@ -1170,18 +1171,100 @@ export class ExternalIntegrationHubRepository {
     }
 
     if (sys.startsWith('GMP3')) {
-      const gmp3Payload = {
-        fiscalProtocol: 'GMP-3',
-        idempotencyKey,
-        checkId: payload['checkId'] ?? null,
-        totalTry: payload['totalTry'] ?? payload['amountTry'] ?? '0.00',
-        tenderType: payload['tenderType'] ?? 'CASH_TRY',
-        items: Array.isArray(payload['items']) ? payload['items'] : [],
+      // Wave-19 Sprint 02 (P0-3 / L-21, VUK 598): payment-only Tahsilat Belgesi. The payload MUST be a valid
+      // OkcTahsilatRequestV1; there are zero `??` defaults and a mismatch throws GMP3_PAYLOAD_INVALID:<field>.
+      const tahsilat = parseOkcTahsilatRequestV1(payload);
+      return {
+        contentType: 'application/json',
+        payloadText: JSON.stringify(buildOkcTahsilatWirePayload(tahsilat, idempotencyKey), null, 2),
       };
-      return { contentType: 'application/json', payloadText: JSON.stringify(gmp3Payload, null, 2) };
     }
 
     return { contentType: 'application/json', payloadText: JSON.stringify(payload, null, 2) };
+  }
+
+  /**
+   * Wave-19 Sprint 02 (P0-3): dispatch-time re-verification of a queued Tahsilat against PostgreSQL.
+   * Returns a DEAD_LETTER detail string (`GMP3_PAYLOAD_INVALID:<field>...`) or undefined when the payload is sound.
+   * Checks: strict OkcTahsilatRequestV1 shape + sum(tenders)==totalTry; the POS check exists, is settled and still
+   * awaiting its fiscal document; totalTry never exceeds what PG shows as collected for that check (+ tip);
+   * CARD evidence rows never exceed the CARD tender total.
+   */
+  private async verifyGmp3TahsilatAgainstPgTx(
+    client: DatabaseQueryClient,
+    tenantUuid: string,
+    payload: Record<string, unknown>,
+  ): Promise<string | undefined> {
+    let tahsilat: ReturnType<typeof parseOkcTahsilatRequestV1>;
+    try {
+      tahsilat = parseOkcTahsilatRequestV1(payload);
+    } catch (err) {
+      return err instanceof OkcTahsilatPayloadInvalidError
+        ? err.message
+        : `GMP3_PAYLOAD_INVALID:payload:${err instanceof Error ? err.message : String(err)}`;
+    }
+    const eAdisyonCheckId = tahsilat.eAdisyonRef.slice('LOGO_ADS:'.length);
+    let subCheckId: string | null = null;
+    if (tahsilat.externalRef !== eAdisyonCheckId) {
+      if (!tahsilat.externalRef.startsWith(`${eAdisyonCheckId}:`)) {
+        return 'GMP3_PAYLOAD_INVALID:externalRef:externalRef must be <checkId>[:<subCheckId>] matching eAdisyonRef';
+      }
+      subCheckId = tahsilat.externalRef.slice(eAdisyonCheckId.length + 1);
+    }
+    const posCheckUuid = INTEGRATION_UUID_RE.test(eAdisyonCheckId)
+      ? eAdisyonCheckId.toLowerCase()
+      : toDeterministicUuid(`pos_check:${tenantUuid}`, eAdisyonCheckId);
+    const hdrRes = await client.query<{
+      check_status: string | null;
+      fiscal_sync_status: string;
+      tip_try: string;
+    }>(
+      `SELECT check_status, fiscal_sync_status, COALESCE(voluntary_tip_amt_try, 0)::numeric(18,2)::text AS tip_try
+         FROM public.pos_check_header
+        WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid`,
+      [tenantUuid, posCheckUuid],
+    );
+    const hdr = hdrRes.rows[0];
+    if (!hdr) return 'GMP3_PAYLOAD_INVALID:posCheck:no committed POS check backs this Tahsilat';
+    const status = String(hdr.check_status ?? '').toUpperCase();
+    if (!(status.startsWith('SETTLED') || status === 'PARTIALLY_SETTLED' || status === 'CLOSED')) {
+      return `GMP3_PAYLOAD_INVALID:checkStatus:POS check is ${status || 'UNKNOWN'}, not settled`;
+    }
+    if (!['FISCAL_PENDING', 'QUEUED_OFFLINE_RETRY', 'OKC_ARIZA_MANUAL'].includes(hdr.fiscal_sync_status)) {
+      return `GMP3_PAYLOAD_INVALID:fiscalSyncStatus:POS check fiscal status is ${hdr.fiscal_sync_status}; no Tahsilat may be sent`;
+    }
+    const authRes = await client.query<{ host_refs: string[] | null; auth_sum: string }>(
+      `SELECT ARRAY_AGG(host_ref) AS host_refs, COALESCE(SUM(amount_try), 0)::numeric(18,2)::text AS auth_sum
+         FROM public.pos_tender_authorization
+        WHERE tenant_id = $1::uuid AND pos_check_id = $2::uuid
+          AND (($3::text IS NULL AND sub_check_code IS NULL) OR sub_check_code = $3::text)`,
+      [tenantUuid, posCheckUuid, subCheckId],
+    );
+    const cardTenderSum = tahsilat.tenders
+      .filter((t) => t.tenderType === 'CARD')
+      .reduce((acc, t) => acc.plus(t.amountTry), new Decimal(0));
+    if (new Decimal(authRes.rows[0]?.auth_sum ?? '0').gt(cardTenderSum)) {
+      return 'GMP3_PAYLOAD_INVALID:tenders:card authorization evidence exceeds the CARD tender total';
+    }
+    const hostRefs = authRes.rows[0]?.host_refs ?? [];
+    const ledgerRes = await client.query<{ collected_try: string }>(
+      `SELECT COALESCE(SUM(gross_amount_try), 0)::numeric(18,2)::text AS collected_try
+         FROM public.folio_ledger_entry
+        WHERE tenant_id = $1::uuid
+          AND TRIM(entry_direction) = 'D'
+          AND (
+            reference_no = $2
+            OR reference_no LIKE $2 || ':%'
+            OR reference_no LIKE $2 || '-KDV%'
+            OR reference_no = ANY($3::text[])
+          )`,
+      [tenantUuid, eAdisyonCheckId.slice(0, 64), hostRefs],
+    );
+    const upperBound = new Decimal(ledgerRes.rows[0]?.collected_try ?? '0').plus(hdr.tip_try);
+    if (new Decimal(tahsilat.totalTry).gt(upperBound)) {
+      return `GMP3_PAYLOAD_INVALID:totalTry:payload ${tahsilat.totalTry} exceeds the PG-committed amount ${upperBound.toFixed(2)} for check ${eAdisyonCheckId}`;
+    }
+    return undefined;
   }
 
   private async loadInvoiceForLogoTx(
@@ -1502,7 +1585,8 @@ export class ExternalIntegrationHubRepository {
       readonly retryCount: number;
       readonly maxRetries: number;
       readonly enrichedPayload: Record<string, unknown>;
-      readonly fallbackFacilityCode?: string | undefined;
+      /** Phase-1 fail-closed verdict: Phase 2 transitions the row straight to DEAD_LETTER with this detail. */
+      readonly deadLetterReason?: string | undefined;
       readonly invoiceIdToMarkSent?: string | undefined;
       readonly logoSalesInvoiceId?: string | undefined;
       readonly logoSalesInvoiceLoad?:
@@ -1580,14 +1664,14 @@ export class ExternalIntegrationHubRepository {
 
       const targetFilter = options?.targetSystems?.map((s) => s.trim().toUpperCase()).filter(Boolean) ?? [];
 
-      // W7-06.2: Stale-lease reclaim guard for statutory targets without query-before-post
-      // (KBS* and LOGO_REST / LOGO_REST_GL). Transition expired IN_FLIGHT leases to UNCERTAIN_DELIVERY
-      // so they are never blindly re-dispatched.
-      const staleParams: unknown[] = [tenantUuid];
+      // Wave-19 Sprint 02 (P0-3): INVERTED stale-lease policy. EVERY target whose lease expired while IN_FLIGHT
+      // becomes UNCERTAIN_DELIVERY (a human resolves it) unless it is in the explicit RECEIVER_IDEMPOTENT_TARGETS
+      // allowlist (empty). No legal / fiscal target is ever re-claimed blindly.
+      const staleParams: unknown[] = [tenantUuid, [...RECEIVER_IDEMPOTENT_TARGETS]];
       let staleTargetClause = '';
       if (targetFilter.length > 0) {
         staleParams.push(targetFilter);
-        staleTargetClause = `AND UPPER(target_system) = ANY($2::text[])`;
+        staleTargetClause = `AND UPPER(target_system) = ANY($3::text[])`;
       }
       await client.query(
         `UPDATE public.integration_transactional_outbox
@@ -1599,19 +1683,16 @@ export class ExternalIntegrationHubRepository {
             AND delivery_status = 'IN_FLIGHT'
             AND locked_at IS NOT NULL
             AND locked_at < NOW() - INTERVAL '5 minutes'
-            AND (
-              UPPER(target_system) LIKE 'KBS%'
-              OR UPPER(target_system) IN ('LOGO_REST', 'LOGO_REST_GL')
-            )
+            AND NOT (UPPER(target_system) = ANY($2::text[]))
             ${staleTargetClause}`,
         staleParams,
       );
 
-      const pollParams: unknown[] = [tenantUuid, limit];
+      const pollParams: unknown[] = [tenantUuid, limit, [...RECEIVER_IDEMPOTENT_TARGETS]];
       let targetClause = '';
       if (targetFilter.length > 0) {
         pollParams.push(targetFilter);
-        targetClause = `AND UPPER(target_system) = ANY($3::text[])`;
+        targetClause = `AND UPPER(target_system) = ANY($4::text[])`;
       }
       const retryTimeClause = options?.ignoreNextRetryAt ? '' : `AND next_retry_at <= NOW()`;
 
@@ -1631,7 +1712,12 @@ export class ExternalIntegrationHubRepository {
          WHERE tenant_id = $1::uuid
            AND (
              (delivery_status IN ('PENDING', 'FAILED_RETRY') ${retryTimeClause})
-             OR (delivery_status = 'IN_FLIGHT' AND locked_at IS NOT NULL AND locked_at < NOW() - INTERVAL '5 minutes')
+             OR (
+               delivery_status = 'IN_FLIGHT'
+               AND locked_at IS NOT NULL
+               AND locked_at < NOW() - INTERVAL '5 minutes'
+               AND UPPER(target_system) = ANY($3::text[])
+             )
            )
            ${targetClause}
          ORDER BY created_at ASC
@@ -1656,19 +1742,13 @@ export class ExternalIntegrationHubRepository {
         [tenantUuid, claimedIds, claimToken],
       );
 
-      // Tenant campus / primary VKN defaults for real PG enrichment
-      const campusRes = await client.query<{ campus_code: string }>(
-        `SELECT campus_code FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid LIMIT 1`,
+      // Wave-19 Sprint 02 (P1-7): NO campus_code / first-block KBS facility fallback exists any more.
+      const tenantBizRes = await client.query<{ current_business_date: string | null }>(
+        `SELECT TO_CHAR(current_business_date, 'YYYY-MM-DD') AS current_business_date
+           FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid`,
         [tenantUuid],
       );
-      const blockRes = await client.query<{ kbs_tesis_kodu: string | null }>(
-        `SELECT kbs_tesis_kodu FROM public.campus_building_block
-         WHERE tenant_id = $1::uuid AND NULLIF(TRIM(kbs_tesis_kodu), '') IS NOT NULL
-         ORDER BY block_code ASC LIMIT 1`,
-        [tenantUuid],
-      );
-      const pgFallbackFacilityCode =
-        blockRes.rows[0]?.kbs_tesis_kodu?.trim() || campusRes.rows[0]?.campus_code?.trim() || undefined;
+      const tenantBusinessDate = tenantBizRes.rows[0]?.current_business_date ?? null;
 
       // Wave-15 Sprint 02 (O-P0-2, N-P0-1): Load per-VKN Logo company/period routing metadata
       const vknMetaRes = await client.query<{
@@ -1677,9 +1757,11 @@ export class ExternalIntegrationHubRepository {
         logo_company_nr: number;
         logo_period_nr: number;
         e_defter_locked_until: string | null;
+        logo_auxil_code: string | null;
       }>(
         `SELECT vkn_id::text, entity_role, logo_company_nr, logo_period_nr,
-                TO_CHAR(e_defter_locked_until, 'YYYY-MM-DD') AS e_defter_locked_until
+                TO_CHAR(e_defter_locked_until, 'YYYY-MM-DD') AS e_defter_locked_until,
+                logo_auxil_code
            FROM public.legal_entity_vkn
           WHERE tenant_id = $1::uuid`,
         [tenantUuid],
@@ -1720,8 +1802,11 @@ export class ExternalIntegrationHubRepository {
         let giderPusulasiInvoiceId: string | undefined;
         let giderPusulasiTsContractId: string | undefined;
         let businessDateToMarkLogoPushed: string | undefined;
+        let deadLetterReason: string | undefined;
 
-        if (
+        if (sysKey.startsWith('GMP3')) {
+          deadLetterReason = await this.verifyGmp3TahsilatAgainstPgTx(client, tenantUuid, enriched);
+        } else if (
           sysKey === 'GIB_EFATURA' ||
           sysKey === 'GIB_EARSIV' ||
           sysKey === 'GIB_UBL_TR' ||
@@ -1763,6 +1848,19 @@ export class ExternalIntegrationHubRepository {
           }
         } else if (sysKey.startsWith('LOGO')) {
           const bDate = String(enriched['businessDate'] ?? enriched['businessDateClosed'] ?? '').trim();
+          // Wave-19 Sprint 02 (P2-4): explicit voucher date, no period-lock re-dating, auxil from legal_entity_vkn.
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(bDate)) {
+            deadLetterReason = 'LOGO_VOUCHER_DATE_MISSING: an explicit ISO businessDate / businessDateClosed is required.';
+          } else if (tenantBusinessDate && bDate > tenantBusinessDate) {
+            deadLetterReason = `LOGO_VOUCHER_DATE_MISSING: voucher date ${bDate} is after the tenant business date ${tenantBusinessDate}.`;
+          } else if (rowVknMeta?.e_defter_locked_until && rowVknMeta.e_defter_locked_until >= bDate) {
+            deadLetterReason = `LOGO_PERIOD_LOCKED: voucher date ${bDate} is inside the locked e-Defter period (locked until ${rowVknMeta.e_defter_locked_until}).`;
+          }
+          const configuredAuxil = rowVknMeta?.logo_auxil_code?.trim() ?? '';
+          if (!deadLetterReason && !configuredAuxil) {
+            deadLetterReason = 'LOGO_AUXIL_CODE_NOT_CONFIGURED: legal_entity_vkn.logo_auxil_code is not configured for this seller VKN.';
+          }
+          if (configuredAuxil) enriched['auxilCode'] = configuredAuxil;
           const isHoaVoucher =
             String(enriched['voucherType'] ?? '').toUpperCase().startsWith('HOA_') ||
             row.idempotency_key.toUpperCase().startsWith('HOA_') ||
@@ -1857,7 +1955,7 @@ export class ExternalIntegrationHubRepository {
           retryCount: row.retry_count,
           maxRetries: row.max_retries,
           enrichedPayload: enriched,
-          fallbackFacilityCode: pgFallbackFacilityCode,
+          deadLetterReason,
           invoiceIdToMarkSent,
           logoSalesInvoiceId,
           logoSalesInvoiceLoad,
@@ -1939,7 +2037,66 @@ export class ExternalIntegrationHubRepository {
         break;
       }
       const sysKey = item.targetSystem.trim().toUpperCase();
-      const cred = resolveCredForTarget(sysKey);
+      if (item.deadLetterReason) {
+        // Wave-19 Sprint 02: fail-closed verdict from Phase 1 (GMP3_PAYLOAD_INVALID, LOGO_VOUCHER_DATE_MISSING,
+        // LOGO_PERIOD_LOCKED, LOGO_AUXIL_CODE_NOT_CONFIGURED, ...). Nothing is built, signed or sent.
+        phase2Outcomes.push({
+          item,
+          deliveryStatus: 'DEAD_LETTER',
+          transportMode: 'PENDING_EXTERNAL_TRANSPORT',
+          retryCount: item.retryCount + 1,
+          providerAckRef: null,
+          errorDetail: item.deadLetterReason.slice(0, 1000),
+          payloadText: null,
+          backoffSeconds: 0,
+        });
+        continue;
+      }
+      // Wave-19 Sprint 02 (P1-7): KBS credentials are resolved per (tenant, target_system, facilityCode) — the
+      // credential row whose metadata.facilityCode equals the payload's facility. Never a single shared credential.
+      let kbsFacilityCred: LoadedCredential | null = null;
+      if (sysKey.startsWith('KBS')) {
+        const payloadFacility = String(
+          item.enrichedPayload['facilityCode'] ?? item.enrichedPayload['tesisKodu'] ?? '',
+        ).trim();
+        if (!payloadFacility) {
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'DEAD_LETTER',
+            transportMode: 'PENDING_EXTERNAL_TRANSPORT',
+            retryCount: item.retryCount + 1,
+            providerAckRef: null,
+            errorDetail: 'KBS_TESIS_KODU_NOT_CONFIGURED: the payload carries no facility (tesis) code.',
+            payloadText: null,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+        for (const candidate of phase1.credMap.values()) {
+          const metaFacility =
+            typeof candidate.metadataJsonb['facilityCode'] === 'string'
+              ? String(candidate.metadataJsonb['facilityCode']).trim()
+              : '';
+          if (candidate.integrationCode.startsWith('KBS') && metaFacility === payloadFacility) {
+            kbsFacilityCred = candidate;
+            break;
+          }
+        }
+        if (!kbsFacilityCred) {
+          phase2Outcomes.push({
+            item,
+            deliveryStatus: 'DEAD_LETTER',
+            transportMode: 'PENDING_EXTERNAL_TRANSPORT',
+            retryCount: item.retryCount + 1,
+            providerAckRef: null,
+            errorDetail: `KBS_FACILITY_CREDENTIAL_MISSING:${payloadFacility}`,
+            payloadText: null,
+            backoffSeconds: 0,
+          });
+          continue;
+        }
+      }
+      const cred = sysKey.startsWith('KBS') ? kbsFacilityCred : resolveCredForTarget(sysKey);
       let endpointUrl = cred?.endpointUrl || envEndpointForTarget(sysKey);
       if (sysKey.startsWith('OTA')) {
         const payloadObj = item.enrichedPayload;
@@ -2597,14 +2754,17 @@ export class ExternalIntegrationHubRepository {
           continue;
         }
 
-        const voucherDateStr = String(
-          rawPayload['businessDate'] ??
-            rawPayload['businessDateClosed'] ??
-            new Date().toISOString().slice(0, 10),
-        ).slice(0, 10);
-        const auxilCode = sanitizeLogoAuxilCode(
-          typeof rawPayload['auxilCode'] === 'string' ? rawPayload['auxilCode'] : 'HOTEL_VUK',
-        );
+        // Wave-19 Sprint 02 (P2-4): Phase 1 already dead-lettered a missing date / locked period / missing auxil;
+        // these asserts keep the invariant local (never `new Date()`, never a hard-coded VUK literal).
+        const voucherDateRaw = rawPayload['businessDate'] ?? rawPayload['businessDateClosed'];
+        if (typeof voucherDateRaw !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(voucherDateRaw.trim())) {
+          throw new Error('LOGO_VOUCHER_DATE_MISSING: an explicit businessDate / businessDateClosed is required.');
+        }
+        const voucherDateStr = voucherDateRaw.trim().slice(0, 10);
+        if (typeof rawPayload['auxilCode'] !== 'string' || rawPayload['auxilCode'].trim().length === 0) {
+          throw new Error('LOGO_AUXIL_CODE_NOT_CONFIGURED: legal_entity_vkn.logo_auxil_code is required.');
+        }
+        const auxilCode = sanitizeLogoAuxilCode(rawPayload['auxilCode']);
         const departmentCode =
           typeof rawPayload['departmentCode'] === 'string' && rawPayload['departmentCode'].trim().length > 0
             ? rawPayload['departmentCode'].trim()
@@ -2896,7 +3056,6 @@ export class ExternalIntegrationHubRepository {
           {
             requireSignature: isLiveHttpAttempt,
             requireKbsCredentials: isLiveHttpAttempt,
-            fallbackFacilityCode: item.fallbackFacilityCode,
             kbsCredentials: {
               username: cred?.accountOrMerchantId ?? undefined,
               password: cred?.secretPlaintext ?? undefined,
@@ -2913,6 +3072,11 @@ export class ExternalIntegrationHubRepository {
         const nonRetryable =
           buildErr instanceof KbsIncompleteIdentityError ||
           errMsg.startsWith('KBS_INCOMPLETE_IDENTITY_DATA') ||
+          buildErr instanceof OkcTahsilatPayloadInvalidError ||
+          errMsg.startsWith('GMP3_PAYLOAD_INVALID') ||
+          errMsg.startsWith('KBS_FACILITY_CREDENTIAL_MISMATCH') ||
+          errMsg.startsWith('LOGO_VOUCHER_DATE_MISSING') ||
+          errMsg.startsWith('LOGO_AUXIL_CODE_NOT_CONFIGURED') ||
           errMsg.startsWith('GIB_DIRECT_ISSUANCE_RETIRED') ||
           errMsg.startsWith('LOGO_EMPTY_GL_LINES') ||
           errMsg.startsWith('LOGO_UNBALANCED_GL_VOUCHER');

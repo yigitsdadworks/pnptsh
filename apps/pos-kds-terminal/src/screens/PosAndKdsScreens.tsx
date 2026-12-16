@@ -163,7 +163,13 @@ export interface LivePosCheck {
   voidCompEntries?: LivePosVoidCompEntry[];
   lastSettlement?: {
     settlementMode: 'ONLINE_GMP3' | 'OFFLINE_ESCROW_FALLBACK';
-    fiscalSyncStatus?: 'SYNCED' | 'FISCAL_PENDING' | 'QUEUED_OFFLINE_RETRY' | 'NON_FISCAL_ROOM_TRANSFER';
+    fiscalSyncStatus?:
+      | 'SYNCED'
+      | 'FISCAL_PENDING'
+      | 'QUEUED_OFFLINE_RETRY'
+      | 'NON_FISCAL_ROOM_TRANSFER'
+      | 'OKC_ARIZA_MANUAL'
+      | 'FISCAL_REJECTED';
     totalTaxableGrossTry: string;
     totalKdvTry: string;
     tipLiabilityTry: string;
@@ -256,7 +262,7 @@ export interface PosMenuItemTile {
   readonly name: string;
   readonly category: 'Anatolian Grill' | 'Thermal Detox & Spa' | 'Desserts & Tea';
   readonly priceTry: string;
-  readonly kdvPercent: 1 | 10 | 20;
+  readonly kdvPercent: 0 | 1 | 10 | 20;
   readonly courseNumber: 1 | 2 | 3;
   readonly station: string;
   readonly isAlcoholic?: boolean;

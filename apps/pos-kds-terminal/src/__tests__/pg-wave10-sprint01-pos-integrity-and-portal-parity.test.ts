@@ -27,6 +27,7 @@ import { StaffIamAuthenticator, Money } from '@panoptesh/kernel';
 import { PostgresPoolSqlDriver, toDeterministicUuid } from '@panoptesh/db';
 import { seedSisterAppBaselineFixtureTx } from '@panoptesh/db/testing';
 import { createPanopteshPortalServer } from '../../../web-enterprise/src/portal-server.js';
+import { cardAuthEvidence, startOkcDaemonDouble, type OkcDaemonDouble } from './helpers/okc-daemon-double.js';
 import { createPosKdsTerminalServer } from '../pos-kds-server.js';
 import { TouchPosTerminalController } from '../index.js';
 import { resetLivePosKdsStore } from '../screens/PosAndKdsScreens.js';
@@ -84,7 +85,11 @@ describe('Wave-10 Sprint 01 — POS Integrity & Portal Parity (P0-07..P0-10)', (
     return { status: res.status, json };
   }
 
+  let okcDouble: OkcDaemonDouble;
+
   beforeAll(async () => {
+    okcDouble = await startOkcDaemonDouble();
+    process.env['PANOPTESH_EDGE_LAN_URL'] = okcDouble.url;
     resetLivePosKdsStore(tenantId);
     driver = new PostgresPoolSqlDriver({ connectionString: DATABASE_URL });
     const today = new Date().toISOString().slice(0, 10);
@@ -206,6 +211,8 @@ describe('Wave-10 Sprint 01 — POS Integrity & Portal Parity (P0-07..P0-10)', (
   }, 30000);
 
   afterAll(async () => {
+    await okcDouble?.close();
+    delete process.env['PANOPTESH_EDGE_LAN_URL'];
     if (posServer) {
       await new Promise<void>((resolve) => posServer.close(() => resolve()));
     }
@@ -292,6 +299,7 @@ describe('Wave-10 Sprint 01 — POS Integrity & Portal Parity (P0-07..P0-10)', (
     const settleRes = await postPosJson('/api/pos/settle-check', {
       checkId,
       tenderType: 'CREDIT_CARD',
+      cardAuthorization: cardAuthEvidence('300.00'),
     });
     expect(settleRes.status).toBe(200);
 
@@ -363,6 +371,7 @@ describe('Wave-10 Sprint 01 — POS Integrity & Portal Parity (P0-07..P0-10)', (
     const settleRes = await postPosJson('/api/pos/settle-check', {
       checkId,
       tenderType: 'CREDIT_CARD',
+      cardAuthorization: cardAuthEvidence('500.00'),
     });
     expect(settleRes.status).toBe(200);
     const settledChk = settleRes.json['check'] as Record<string, unknown>;
@@ -373,6 +382,7 @@ describe('Wave-10 Sprint 01 — POS Integrity & Portal Parity (P0-07..P0-10)', (
     const indexSrc = fs.readFileSync(path.resolve(__dirname, '../index.ts'), 'utf8');
     expect(indexSrc.includes('Math.random')).toBe(false);
 
+    delete process.env['PANOPTESH_EDGE_LAN_URL'];
     const controller = new TouchPosTerminalController('POS-W10-TEST', {
       hmacSecret: SESSION_HMAC_SECRET,
       gmp3Host: '127.0.0.1',
@@ -505,6 +515,7 @@ describe('Wave-10 Sprint 01 — POS Integrity & Portal Parity (P0-07..P0-10)', (
       checkId,
       subCheckId: String(firstSubs[0]!['subCheckId']),
       tenderType: 'CREDIT_CARD',
+      cardAuthorization: cardAuthEvidence('200.00'),
     });
     expect(settleSub1.status).toBe(200);
 
@@ -701,6 +712,7 @@ describe('Wave-10 Sprint 01 — POS Integrity & Portal Parity (P0-07..P0-10)', (
       checkId,
       subCheckId: sub1Code,
       tenderType: 'CREDIT_CARD',
+      cardAuthorization: cardAuthEvidence('300.00'),
     });
     expect(portalSettle1.status).toBe(200);
     const settlement = portalSettle1.json['settlement'] as Record<string, unknown>;
@@ -732,6 +744,7 @@ describe('Wave-10 Sprint 01 — POS Integrity & Portal Parity (P0-07..P0-10)', (
       checkId,
       subCheckId: sub1Code,
       tenderType: 'CREDIT_CARD',
+      cardAuthorization: cardAuthEvidence('300.00'),
     });
     expect(dupSettle.status).toBe(409);
     expect(dupSettle.json['error']).toBe('SUBCHECK_ALREADY_SETTLED');

@@ -71,6 +71,7 @@ import {
   loadSuperAppCanonicalStateAsync,
   resolveActiveFolioWindowByRoomOrReservation,
   resolveTenderGlAccountTx,
+  resolveSystemActorTx,
   FolioResolutionError,
   isPgConnectivityError,
   PostgresSubjectEncryptionKeyRepository,
@@ -9838,15 +9839,11 @@ export function createGuestOwnerSuperAppServer(
               defaultWindowNumber: requestedWindow,
             });
 
-            const waiterRes = await client.query<{ user_id: string }>(
-              `SELECT user_id::text FROM public.iam_staff_user
-                WHERE tenant_id = $1::uuid AND is_active = true
-                ORDER BY user_id ASC LIMIT 1`,
-              [tenantUuid],
-            );
-            const waiterUserId = waiterRes.rows[0]?.user_id;
-            if (!waiterUserId) {
-              throw new FolioResolutionError(422, 'POS_OPERATOR_NOT_CONFIGURED', 'No active staff operator configured for POS dispatch.');
+            let waiterUserId: string;
+            try {
+              waiterUserId = await resolveSystemActorTx(client, tenantUuid, 'GUEST_SELF_SERVICE');
+            } catch {
+              throw new FolioResolutionError(422, 'POS_OPERATOR_NOT_CONFIGURED', 'GUEST_SELF_SERVICE system actor is not provisioned.');
             }
 
             const stayRes = await client.query<{ stay_id: string }>(

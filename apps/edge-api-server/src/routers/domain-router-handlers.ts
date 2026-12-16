@@ -4585,14 +4585,21 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         const grnLines = parseLineItems(grnRow.received_lines_jsonb);
         let invoiceLines = parseLineItems(input['invoiceLines'] ?? input['eFaturaLines']);
         if (invoiceLines.length === 0 && (input['invoiceQty'] !== undefined || input['invoiceTotalTry'] !== undefined || input['invoiceUnitPriceTry'] !== undefined)) {
-          const invQtySingle = new Decimal(String(input['invoiceQty'] ?? poLines.reduce((acc, l) => acc.plus(l.qty), new Decimal(0)).toString()));
+          // W19 P1-8: no 'ITEM' placeholder and no PO-derived quantity; a single-line invoice must be explicit.
+          if (input['invoiceQty'] === undefined) {
+            throw new Error('SUPPLIER_INVOICE_QTY_REQUIRED: invoiceQty is required for a single-line supplier invoice.');
+          }
+          if (poLines.length !== 1) {
+            throw new Error('SUPPLIER_INVOICE_LINES_REQUIRED: multi-line POs require explicit invoiceLines (sku per line).');
+          }
+          const invQtySingle = new Decimal(String(input['invoiceQty']));
           const invUnitSingle = input['invoiceUnitPriceTry'] !== undefined ? new Decimal(String(input['invoiceUnitPriceTry'])) : null;
           const invTotSingle = input['invoiceTotalTry'] !== undefined
             ? new Decimal(String(input['invoiceTotalTry']))
             : invUnitSingle !== null
               ? invQtySingle.times(invUnitSingle).toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
               : null;
-          invoiceLines = [{ sku: poLines[0]?.sku ?? 'ITEM', qty: invQtySingle, unitPriceTry: invUnitSingle, totalTry: invTotSingle }];
+          invoiceLines = [{ sku: poLines[0]!.sku, qty: invQtySingle, unitPriceTry: invUnitSingle, totalTry: invTotSingle }];
         }
         if (invoiceLines.length === 0) {
           throw new Error('SUPPLIER_INVOICE_REQUIRED: confirmBlindReceivingGoods requires supplier invoiceLines or invoiceQty/invoiceUnitPriceTry/invoiceTotalTry.');
@@ -4690,23 +4697,37 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         const isMatched = qtyMatched && priceMatched;
         const matchStatus: 'MATCHED' | 'VARIANCE_HOLD' = isMatched ? 'MATCHED' : 'VARIANCE_HOLD';
 
+        // W19 P1-8 / W19-N1: the supplier invoice identity is a real document identifier, never synthesised.
+        const invoiceDocType = String(input['invoiceDocumentType'] ?? 'E_FATURA').trim().toUpperCase();
+        if (!['E_FATURA', 'E_ARSIV', 'PAPER'].includes(invoiceDocType)) {
+          throw new Error('SUPPLIER_INVOICE_DOC_TYPE_INVALID: invoiceDocumentType must be E_FATURA, E_ARSIV or PAPER.');
+        }
         const rawEttn = String(input['supplierEFaturaEttn'] ?? input['supplier_e_fatura_ettn'] ?? input['eFaturaEttn'] ?? '').trim();
-        const supplierEFaturaEttn = uuidRe.test(rawEttn)
-          ? rawEttn.toLowerCase()
-          : toDeterministicUuid(`wms_efatura:${tenantUuid}`, `${poRow.po_id}:${grnRow.receiving_id}:${eIrsaliyeNumber || rawEttn || 'INV'}`);
-        const matchId = toDeterministicUuid(`wms_3way:${tenantUuid}`, `${poRow.po_id}:${grnRow.receiving_id}:${supplierEFaturaEttn}`);
+        const paperDocRef = String(input['supplierInvoiceDocRef'] ?? '').trim();
+        const paperScanRef = String(input['supplierInvoiceScanRef'] ?? '').trim();
+        let supplierEFaturaEttn: string | null = null;
+        if (invoiceDocType === 'PAPER') {
+          if (!paperDocRef || !paperScanRef) {
+            throw new Error('SUPPLIER_INVOICE_PAPER_REF_REQUIRED: PAPER invoices require supplierInvoiceDocRef and supplierInvoiceScanRef.');
+          }
+        } else {
+          if (!uuidRe.test(rawEttn)) {
+            throw new Error('SUPPLIER_EFATURA_ETTN_REQUIRED: a real supplier e-Fatura/e-Arşiv ETTN (UUID) is required.');
+          }
+          supplierEFaturaEttn = rawEttn.toLowerCase();
+        }
+        const invoiceKey = supplierEFaturaEttn ?? `PAPER:${paperDocRef}`;
+        const matchId = toDeterministicUuid(`wms_3way:${tenantUuid}`, `${poRow.po_id}:${grnRow.receiving_id}:${invoiceKey}`);
+        const invoiceSource = input['invoiceSource'] === 'LOGO_INBOUND' ? 'LOGO_INBOUND' : 'MANUAL_ENTRY';
 
-        await client.query(
+        const insRes = await client.query<{ match_id: string }>(
           `INSERT INTO public.wms_three_way_match_voucher (
              match_id, tenant_id, po_id, receiving_id, supplier_e_fatura_ettn,
-             qty_variance_pct, price_variance_try, match_status
-           ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::numeric(6,2), $7::numeric(18,2), $8)
-           ON CONFLICT (tenant_id, supplier_e_fatura_ettn) DO UPDATE SET
-             po_id = EXCLUDED.po_id,
-             receiving_id = EXCLUDED.receiving_id,
-             qty_variance_pct = EXCLUDED.qty_variance_pct,
-             price_variance_try = EXCLUDED.price_variance_try,
-             match_status = EXCLUDED.match_status`,
+             qty_variance_pct, price_variance_try, match_status,
+             supplier_invoice_doc_type, supplier_invoice_doc_ref, invoice_source
+           ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::numeric(6,2), $7::numeric(18,2), $8, $9, $10, $11)
+           ON CONFLICT DO NOTHING
+           RETURNING match_id::text`,
           [
             matchId,
             tenantUuid,
@@ -4716,8 +4737,47 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
             finalQtyVariancePct.toFixed(2),
             finalPriceVarianceTry.toFixed(2),
             matchStatus,
+            invoiceDocType,
+            invoiceDocType === 'PAPER' ? paperDocRef : null,
+            invoiceSource,
           ],
         );
+        if (!insRes.rows[0]) {
+          const existing = await client.query<{
+            match_id: string; po_id: string; receiving_id: string; match_status: string;
+            qty_variance_pct: string; price_variance_try: string;
+          }>(
+            `SELECT match_id::text, po_id::text, receiving_id::text, match_status,
+                    qty_variance_pct::text, price_variance_try::text
+               FROM public.wms_three_way_match_voucher
+              WHERE tenant_id = $1::uuid
+                AND (($2::uuid IS NOT NULL AND supplier_e_fatura_ettn = $2::uuid)
+                  OR ($3::text <> '' AND supplier_invoice_doc_type = 'PAPER' AND supplier_invoice_doc_ref = $3))
+              LIMIT 1`,
+            [tenantUuid, supplierEFaturaEttn, invoiceDocType === 'PAPER' ? paperDocRef : ''],
+          );
+          const ex = existing.rows[0];
+          if (!ex || ex.po_id !== poRow.po_id || ex.receiving_id !== grnRow.receiving_id) {
+            throw new Error('SUPPLIER_INVOICE_ALREADY_MATCHED: this supplier invoice is already matched to a different PO/GRN.');
+          }
+          return {
+            matchId: ex.match_id,
+            poId: poRow.po_id,
+            poNumber: poRow.po_number,
+            receivingId: grnRow.receiving_id,
+            supplierEFaturaEttn,
+            matchStatus: ex.match_status as 'MATCHED' | 'VARIANCE_HOLD',
+            qtyMatched,
+            priceMatched,
+            isMatched: ex.match_status === 'MATCHED',
+            qtyVariancePct: Number(ex.qty_variance_pct).toFixed(2),
+            priceVarianceTry: Number(ex.price_variance_try).toFixed(2),
+            poTotalTry: totalPoValue.toFixed(2),
+            invoiceTotalTry: totalInvValue.toFixed(2),
+            totalGrnQty: totalGrnQty.toFixed(3),
+            idempotentReplay: true,
+          };
+        }
 
         await client.query(
           `UPDATE public.wms_purchase_order
@@ -4727,15 +4787,15 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         );
 
         const operatorVknId = await resolveHotelOperatorVknIdTx(client, tenantUuid);
-        const actorRes = await client.query<{ user_id: string }>(
-          `SELECT user_id::text FROM public.iam_staff_user WHERE tenant_id = $1::uuid LIMIT 1`,
-          [tenantUuid],
-        );
-        if (operatorVknId && actorRes.rows[0]?.user_id) {
+        const matchActorId = ctx.actor?.id ?? '';
+        if (!uuidRe.test(matchActorId)) {
+          throw new Error('UNAUTHENTICATED_ACTOR_REQUIRED: a verified staff actor is required to confirm a 3-way match.');
+        }
+        if (operatorVknId) {
           await recordAuditTrailEventTx(client, {
             tenantUuid,
             vknUuid: operatorVknId,
-            actorUserUuid: actorRes.rows[0].user_id,
+            actorUserUuid: matchActorId,
             departmentCode: 'WMS',
             screenCode: 'WMS-03',
             actionType: 'WMS_THREE_WAY_MATCH',

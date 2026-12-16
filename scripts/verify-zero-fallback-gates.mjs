@@ -601,6 +601,52 @@ const zeroMatchGates = [
     pattern: String.raw`\?\?\s*'SETTLED_ROOM_CHARGE'|WO-CMMS-\$|'STAFF-MOBILE'|'SuperApp Guest'|returnTempCelsius:\s*55`,
     roots: [path.join(REPO_ROOT, 'apps/web-enterprise/src/portal-server.tsx')],
   },
+  // Wave-19 Sprint 02 — ÖKC Tahsilat, TKHK, KBS, WMS, system actors
+  {
+    id: 'W19.S2.1',
+    desc: "POS/portal: zero substring 'rak' tax guess, zero Adisyon fallback description, zero covers: 2, zero receiptSequenceNumber ?? 0",
+    pattern: String.raw`includes\('rak'\)|Adisyon \$\{|covers:\s*2\b|receiptSequenceNumber \?\? 0`,
+    roots: [
+      path.join(REPO_ROOT, 'apps/pos-kds-terminal/src'),
+      path.join(REPO_ROOT, 'apps/web-enterprise/src/portal-server.tsx'),
+    ],
+  },
+  {
+    id: 'W19.S2.2',
+    desc: 'WMS 3-way match: zero synthetic wms_efatura ETTN derivation',
+    pattern: String.raw`wms_efatura`,
+    roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src')],
+  },
+  {
+    id: 'W19.S2.3',
+    desc: 'KBS: zero campus/first-block/credential facility-code fallbacks; zero HOTEL_VUK Logo voucher default',
+    pattern: String.raw`campusFacilityFallback|pgFallbackFacilityCode|pgFallbackFallbackFacilityCode|fallbackFacilityCode|HOTEL_VUK`,
+    roots: [
+      path.join(REPO_ROOT, 'packages/db/src/repositories'),
+      path.join(REPO_ROOT, 'packages/contracts/src'),
+    ],
+  },
+  {
+    id: 'W19.S2.4',
+    desc: 'TKHK: cashDownpaymentTry deleted from cayma flow',
+    pattern: String.raw`cashDownpaymentTry`,
+    roots: [
+      path.join(REPO_ROOT, 'packages/db/src/repositories'),
+      path.join(REPO_ROOT, 'apps/web-enterprise/src/portal-server.tsx'),
+      path.join(REPO_ROOT, 'apps/edge-api-server/src'),
+    ],
+  },
+  {
+    id: 'W19.S2.5',
+    desc: 'System actors: zero unkeyed iam_staff_user first-row picks (ORDER BY user_id ASC LIMIT 1 / privilege_tier DESC LIMIT 1 / tenant-only LIMIT 1)',
+    pattern: String.raw`iam_staff_user WHERE tenant_id = \$1::uuid LIMIT 1|is_active = true ORDER BY user_id ASC LIMIT 1|ORDER BY privilege_tier DESC`,
+    roots: [
+      path.join(REPO_ROOT, 'packages/db/src/repositories'),
+      path.join(REPO_ROOT, 'apps/edge-api-server/src'),
+      path.join(REPO_ROOT, 'apps/guest-owner-superapp/src'),
+      path.join(REPO_ROOT, 'apps/web-enterprise/src/portal-server.tsx'),
+    ],
+  },
 ];
 
 const minCountGates = [

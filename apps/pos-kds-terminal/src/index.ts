@@ -28,19 +28,27 @@ import {
 } from '@panoptesh/kernel';
 import {
   Gmp3FiscalDispatcher,
+  OkcRejectedError,
+  OkcUnreachableError,
   type Gmp3DeviceTransport,
-  type Gmp3ReceiptItem,
-  type Gmp3ReceiptRequest,
   type Gmp3ReceiptResponse,
-  type Gmp3TenderType,
 } from '@panoptesh/edge-lan-hardware-service';
+import {
+  parseOkcTahsilatRequestV1,
+  type OkcTahsilatRequestV1,
+} from '@panoptesh/contracts';
 import { resolveEscrowHmacSecret } from '@panoptesh/station-usb-bridge';
 
 // ============================================================================
 // 1. TouchPosTerminalController (FNB-01 & FNB-03)
 // ============================================================================
 
-export type PluTaxCategory = 'STAPLE_RETAIL_1' | 'FOOD_NON_ALCOHOLIC_10' | 'ALCOHOLIC_BEVERAGE_20' | 'SPA_PREMIUM_20';
+export type PluTaxCategory =
+  | 'EXEMPT_0'
+  | 'STAPLE_RETAIL_1'
+  | 'FOOD_NON_ALCOHOLIC_10'
+  | 'ALCOHOLIC_BEVERAGE_20'
+  | 'SPA_PREMIUM_20';
 
 export interface PosPluItem {
   readonly pluId: string;
@@ -48,7 +56,7 @@ export interface PosPluItem {
   readonly name: string;
   readonly unitPrice: Money;
   readonly taxCategory: PluTaxCategory;
-  readonly kdvPercent: 1 | 10 | 20;
+  readonly kdvPercent: 0 | 1 | 10 | 20;
   readonly isAlcoholic: boolean;
   readonly sellerVkn: string;
   readonly departmentCode: number;
@@ -100,7 +108,7 @@ export interface SignedOfflineEscrowPayload {
 }
 
 export interface RoomChargeKdvSplitBucket {
-  readonly kdvPercent: 1 | 10 | 20;
+  readonly kdvPercent: 0 | 1 | 10 | 20;
   readonly gross: Money;
   readonly net: Money;
   readonly kdv: Money;
@@ -117,7 +125,10 @@ export interface PosCheckSettlementRequest {
   readonly tenders: readonly SplitTenderItem[];
   readonly isNetworkOnline?: boolean | undefined;
   readonly offlineEscrowPayload?: SignedOfflineEscrowPayload | undefined;
-  readonly receiptSequenceNumber?: number | undefined;
+  /** Sub-check code when settling one share of a split check (distinct Tahsilat externalRef per sub-check). */
+  readonly subCheckId?: string | undefined;
+  /** ÖKC arıza manual path: the device is not called; the Tahsilat row is replayed later. */
+  readonly skipFiscalDispatch?: boolean | undefined;
 }
 
 export interface PosCheckSettlementResult {
@@ -131,9 +142,18 @@ export interface PosCheckSettlementResult {
   readonly roomChargeWaterfall?: HospitalityWaterfallResult | undefined;
   readonly roomChargeKdvBreakdown?: readonly RoomChargeKdvSplitBucket[] | undefined;
   readonly settlementMode: 'ONLINE_GMP3' | 'OFFLINE_ESCROW_FALLBACK';
-  readonly fiscalSyncStatus?: 'SYNCED' | 'FISCAL_PENDING' | 'QUEUED_OFFLINE_RETRY' | 'NON_FISCAL_ROOM_TRANSFER' | undefined;
-  readonly queuedGmp3Payload?: Gmp3ReceiptRequest | undefined;
+  readonly fiscalSyncStatus?:
+    | 'SYNCED'
+    | 'FISCAL_PENDING'
+    | 'QUEUED_OFFLINE_RETRY'
+    | 'NON_FISCAL_ROOM_TRANSFER'
+    | 'FISCAL_REJECTED'
+    | undefined;
+  /** VUK 598 payment-only Tahsilat request (null when the check carries no CASH/CARD tender). */
+  readonly tahsilatRequest?: OkcTahsilatRequestV1 | undefined;
   readonly fiscalOfflineError?: string | undefined;
+  /** Set when the device REFUSED the frame (typed OkcRejectedError) — never replayed. */
+  readonly fiscalRejectedError?: string | undefined;
   readonly settledAtUtc: string;
 }
 
@@ -314,6 +334,9 @@ export class TouchPosTerminalController {
     outlet: PosOutletContext,
   ): PosOrderLine {
     // 1. Statutory KDV assignment verification
+    if (plu.taxCategory === 'EXEMPT_0' && plu.kdvPercent !== 0) {
+      throw new Error(`Statutory KDV Mismatch: EXEMPT_0 must be exactly 0% KDV, got ${plu.kdvPercent}%`);
+    }
     if (plu.taxCategory === 'STAPLE_RETAIL_1' && plu.kdvPercent !== 1) {
       throw new Error(`Statutory KDV Mismatch: STAPLE_RETAIL_1 must be exactly 1% KDV, got ${plu.kdvPercent}%`);
     }
@@ -448,10 +471,9 @@ export class TouchPosTerminalController {
         );
       }
 
-      const bucketGrossMap = new Map<1 | 10 | 20, Decimal>();
+      const bucketGrossMap = new Map<0 | 1 | 10 | 20, Decimal>();
       for (const line of request.lines) {
-        const pct: 1 | 10 | 20 =
-          line.plu.kdvPercent === 1 ? 1 : line.plu.kdvPercent === 20 ? 20 : 10;
+        const pct = line.plu.kdvPercent;
         const prev = bucketGrossMap.get(pct) ?? new Decimal(0);
         bucketGrossMap.set(pct, prev.plus(line.lineGross.amount));
       }
@@ -573,95 +595,84 @@ export class TouchPosTerminalController {
       };
     }
 
-    // 6. Online GMP-3 Fiscal Receipt Dispatch
-    const receiptItems: Gmp3ReceiptItem[] = request.lines.map((l) => {
-      const undiscountedGross = l.plu.unitPrice.multiply(l.quantity);
-      const isDiscountedOrCustomGross = !l.lineGross.equals(undiscountedGross);
-      return {
-        departmentCode: l.plu.departmentCode,
-        name: l.plu.name,
-        unitAmount: isDiscountedOrCustomGross ? l.lineGross : l.plu.unitPrice,
-        unitQty: isDiscountedOrCustomGross ? 1 : l.quantity,
-        kdvPercent: l.plu.kdvPercent,
-      };
-    });
-
-    // If tip liability is present, add non-taxable tip line (Dept 0, 0% KDV)
-    if (tipLiability.amount.greaterThan(0)) {
-      receiptItems.push({
-        departmentCode: 0,
-        name: 'BAHSIŞ / TIP LIABILITY (NON-TAXABLE)',
-        unitAmount: tipLiability,
-        unitQty: 1,
-        kdvPercent: 0,
-      });
-    }
-
-    const gmp3Tenders = request.tenders.map((t) => {
-      let gmpType: Gmp3TenderType = 'CASH';
-      if (t.tenderType === 'CREDIT_CARD' || t.tenderType === 'WRISTBAND') {
-        gmpType = 'CREDIT_CARD';
-      } else if (t.tenderType === 'ROOM_CHARGE') {
-        gmpType = 'ROOM_FOLIO_CARI';
-      }
-      return { tenderType: gmpType, amount: t.amount };
-    });
-
-    const wireSeqNo = request.receiptSequenceNumber ?? 0;
-    const gmp3Req: Gmp3ReceiptRequest = {
-      terminalId: this.terminalId,
-      cashierId: request.waiterEmployeeId,
-      receiptNumber: wireSeqNo,
-      ...(request.customer.stayId ? { stayId: request.customer.stayId } : {}),
-      ...(request.customer.assignedFolioWindowId != null ? { folioWindowId: String(request.customer.assignedFolioWindowId) } : {}),
-      items: receiptItems,
-      tenders: gmp3Tenders,
-    };
-
+    // 6. Online VUK 598 payment-only Tahsilat dispatch (L-21). Never itemised, never a mali fiş.
     const isPureRoomCharge =
       request.tenders.length > 0 && request.tenders.every((t) => t.tenderType === 'ROOM_CHARGE');
+    const tahsilat = this.buildTahsilatRequest(request);
+    if (request.skipFiscalDispatch && tahsilat) {
+      return {
+        success: true,
+        checkId: request.checkId,
+        totalTaxableGross,
+        totalKdv,
+        tipLiability,
+        grandTotalPaid,
+        fiscalReceipt: null,
+        roomChargeWaterfall,
+        roomChargeKdvBreakdown,
+        settlementMode: 'ONLINE_GMP3',
+        fiscalSyncStatus: 'FISCAL_PENDING',
+        tahsilatRequest: tahsilat,
+        settledAtUtc: nowUtc,
+      };
+    }
     let fiscalReceipt: Gmp3ReceiptResponse | null = null;
-    let fiscalSyncStatus: 'SYNCED' | 'FISCAL_PENDING' | 'NON_FISCAL_ROOM_TRANSFER' = isPureRoomCharge
-      ? 'NON_FISCAL_ROOM_TRANSFER'
-      : 'FISCAL_PENDING';
-    let queuedGmp3Payload: Gmp3ReceiptRequest | undefined;
+    let fiscalSyncStatus: 'SYNCED' | 'FISCAL_PENDING' | 'NON_FISCAL_ROOM_TRANSFER' | 'FISCAL_REJECTED' =
+      isPureRoomCharge ? 'NON_FISCAL_ROOM_TRANSFER' : 'FISCAL_PENDING';
     let fiscalOfflineError: string | undefined;
+    let fiscalRejectedError: string | undefined;
 
-    if (this.edgeLanUrl && !this.hasDirectTransportOverride) {
-      try {
-        const daemonRes = await this.fetchFn(
-          `${this.edgeLanUrl.replace(/\/+$/, '')}/api/gmp3/pair-and-print`,
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(this.hardwareServiceToken
-                ? { 'x-hardware-service-token': this.hardwareServiceToken }
-                : {}),
-            },
-            body: JSON.stringify({
-              terminalId: this.terminalId,
-              cashierId: request.waiterEmployeeId,
-              receiptNumber: wireSeqNo,
-              items: receiptItems.map((it) => ({
-                departmentCode: it.departmentCode,
-                name: it.name,
-                unitAmount: it.unitAmount.amount.toFixed(2),
-                unitQty: it.unitQty,
-                kdvPercent: it.kdvPercent,
-              })),
-              tenders: gmp3Tenders.map((t) => ({
-                tenderType: t.tenderType,
-                amountTry: t.amount.amount.toFixed(2),
-              })),
-              ...(tipLiability.amount.greaterThan(0)
-                ? { tipTry: tipLiability.amount.toFixed(2) }
-                : {}),
-            }),
+    if (!tahsilat) {
+      // No CASH/CARD/WRISTBAND payment leg: nothing for the ÖKC to record.
+      return {
+        success: true,
+        checkId: request.checkId,
+        totalTaxableGross,
+        totalKdv,
+        tipLiability,
+        grandTotalPaid,
+        fiscalReceipt: null,
+        roomChargeWaterfall,
+        roomChargeKdvBreakdown,
+        settlementMode: 'ONLINE_GMP3',
+        fiscalSyncStatus: 'NON_FISCAL_ROOM_TRANSFER',
+        settledAtUtc: nowUtc,
+      };
+    }
+
+    const applyDeviceReceipt = (receipt: Gmp3ReceiptResponse): void => {
+      if (receipt.fiscalStatus === 'SYNCED' && receipt.okcReceiptNo) {
+        fiscalReceipt = receipt;
+        fiscalSyncStatus = 'SYNCED';
+      } else {
+        fiscalSyncStatus = 'FISCAL_PENDING';
+        fiscalOfflineError = 'GMP3_FISCAL_IDENTIFIERS_ABSENT';
+        fiscalReceipt = null;
+      }
+    };
+
+    try {
+      if (this.edgeLanUrl && !this.hasDirectTransportOverride) {
+        const daemonRes = await this.fetchFn(`${this.edgeLanUrl.replace(/\/+$/, '')}/api/gmp3/tahsilat`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(this.hardwareServiceToken ? { 'x-hardware-service-token': this.hardwareServiceToken } : {}),
           },
-        );
+          body: JSON.stringify({
+            terminalId: tahsilat.terminalId,
+            externalRef: tahsilat.externalRef,
+            totalTry: tahsilat.totalTry,
+            tenders: tahsilat.tenders,
+            tahsilatBelgesi: true,
+          }),
+        });
+        if (daemonRes.status === 422) {
+          const rej = (await daemonRes.json().catch(() => ({}))) as { message?: string };
+          throw new OkcRejectedError(rej.message ?? 'Device rejected Tahsilat');
+        }
         if (!daemonRes.ok) {
-          throw new Error(`GMP3_EDGE_DAEMON_HTTP_${daemonRes.status}`);
+          throw new OkcUnreachableError(`GMP3_EDGE_DAEMON_HTTP_${daemonRes.status}`);
         }
         const body = (await daemonRes.json()) as {
           fiscalStatus?: string;
@@ -670,15 +681,8 @@ export class TouchPosTerminalController {
           zReportNo?: number | null;
           zReportNumber?: number | null;
           receiptNumber?: number | null;
-          gibQrUrl?: string | null;
-          qrCodeData?: string | null;
-          ejHash?: string | null;
-          ejArchiveHash?: string | null;
-          tlvBinaryFrameHex?: string;
-          crc16CcittHex?: string;
-          rawFrameHex?: string;
-          hardwareAckHex?: string;
           timestampUtc?: string;
+          hardwareAckHex?: string;
         };
         const realOkcNo =
           (typeof body.okcReceiptNo === 'string' && body.okcReceiptNo.trim()
@@ -689,9 +693,7 @@ export class TouchPosTerminalController {
         const realZNo =
           typeof body.zReportNo === 'number' && Number.isInteger(body.zReportNo) && body.zReportNo > 0
             ? body.zReportNo
-            : typeof body.zReportNumber === 'number' &&
-                Number.isInteger(body.zReportNumber) &&
-                body.zReportNumber > 0
+            : typeof body.zReportNumber === 'number' && Number.isInteger(body.zReportNumber) && body.zReportNumber > 0
               ? body.zReportNumber
               : null;
         if (body.fiscalStatus === 'SYNCED' && realOkcNo && realZNo !== null) {
@@ -705,80 +707,49 @@ export class TouchPosTerminalController {
             zReportNo: realZNo,
             okcReceiptNo: realOkcNo,
             fiscalSlipUid: realOkcNo,
-            fiscalTotal: totalTaxableGross,
-            kdvTotal: totalKdv,
-            qrCodeData: body.gibQrUrl ?? body.qrCodeData ?? null,
-            gibQrUrl: body.gibQrUrl ?? body.qrCodeData ?? null,
-            ejArchiveHash: body.ejHash ?? body.ejArchiveHash ?? null,
-            ejHash: body.ejHash ?? body.ejArchiveHash ?? null,
+            fiscalTotal: Money.from(tahsilat.totalTry, 'TRY'),
+            kdvTotal: Money.zero('TRY'),
+            qrCodeData: null,
+            gibQrUrl: null,
+            ejArchiveHash: null,
+            ejHash: null,
             timestampUtc: body.timestampUtc ?? nowUtc,
-            rawFrameHex: body.rawFrameHex ?? '',
-            tlvBinaryFrameHex: body.tlvBinaryFrameHex ?? '',
-            crc16CcittHex: body.crc16CcittHex ?? '',
+            rawFrameHex: '',
+            tlvBinaryFrameHex: '',
+            crc16CcittHex: '',
             hardwareAckHex: body.hardwareAckHex ?? '',
           };
-        } else if (!isPureRoomCharge) {
+        } else {
           fiscalSyncStatus = 'FISCAL_PENDING';
-          queuedGmp3Payload = gmp3Req;
           fiscalOfflineError = 'GMP3_FISCAL_IDENTIFIERS_ABSENT';
-          fiscalReceipt = null;
         }
-      } catch (daemonErr: unknown) {
-        const msg = daemonErr instanceof Error ? daemonErr.message : String(daemonErr);
-        if (isPureRoomCharge) {
-          fiscalSyncStatus = 'NON_FISCAL_ROOM_TRANSFER';
-          fiscalReceipt = null;
-        } else {
-          fiscalSyncStatus = 'FISCAL_PENDING';
-          queuedGmp3Payload = gmp3Req;
-          fiscalOfflineError = msg;
-          fiscalReceipt = null;
-        }
+      } else if (this.gmp3Dispatcher.hasTerminal(tahsilat.terminalId)) {
+        applyDeviceReceipt(
+          await this.gmp3Dispatcher.dispatchTahsilat({
+            terminalId: tahsilat.terminalId,
+            externalRef: tahsilat.externalRef,
+            totalTry: tahsilat.totalTry,
+            tenders: tahsilat.tenders,
+          }),
+        );
+      } else {
+        // D7: no configured edge-LAN daemon URL or ÖKC endpoint -> never fabricate a receipt.
+        fiscalSyncStatus = 'FISCAL_PENDING';
+        fiscalOfflineError = 'GMP3_EDGE_DAEMON_NOT_CONFIGURED';
       }
-    } else if (this.gmp3Dispatcher.hasTerminal(this.terminalId)) {
-      try {
-        const dispatched = await this.gmp3Dispatcher.dispatchFiscalReceipt(gmp3Req);
-        if (dispatched.fiscalStatus === 'SYNCED' && dispatched.okcReceiptNo) {
-          fiscalReceipt = dispatched;
-          fiscalSyncStatus = 'SYNCED';
-        } else if (isPureRoomCharge) {
-          fiscalSyncStatus = 'NON_FISCAL_ROOM_TRANSFER';
-          fiscalReceipt = null;
-        } else {
-          fiscalSyncStatus = 'FISCAL_PENDING';
-          queuedGmp3Payload = gmp3Req;
-          fiscalOfflineError = 'GMP3_FISCAL_IDENTIFIERS_ABSENT';
-          fiscalReceipt = dispatched;
-        }
-      } catch (gmpErr: unknown) {
-        const msg = gmpErr instanceof Error ? gmpErr.message : String(gmpErr);
-        const isGmp3Unreachable =
-          msg.includes('GMP3_DEVICE_OFFLINE') ||
-          msg.includes('GMP3_NAK_REJECTED') ||
-          msg.includes('ECONNREFUSED') ||
-          msg.includes('ETIMEDOUT') ||
-          msg.includes('EHOSTUNREACH') ||
-          msg.includes('socket');
-        if (isPureRoomCharge && isGmp3Unreachable) {
-          // D7: Room Folio transfer (Odaya At) is non-fiscal at POS; never synthesize fake receipt numbers.
-          fiscalSyncStatus = 'NON_FISCAL_ROOM_TRANSFER';
-          fiscalReceipt = null;
-        } else if (isGmp3Unreachable) {
-          // D7: Mark FISCAL_PENDING and enqueue PENDING GMP3_FISCAL_RECEIPT outbox row; never fabricate receipt numbers.
-          fiscalSyncStatus = 'FISCAL_PENDING';
-          queuedGmp3Payload = gmp3Req;
-          fiscalOfflineError = msg;
-          fiscalReceipt = null;
-        } else {
-          throw gmpErr;
-        }
+    } catch (gmpErr: unknown) {
+      // P1-9: classification by TYPE (never message substrings).
+      if (gmpErr instanceof OkcRejectedError) {
+        fiscalSyncStatus = 'FISCAL_REJECTED';
+        fiscalRejectedError = gmpErr.message;
+        fiscalReceipt = null;
+      } else if (gmpErr instanceof OkcUnreachableError) {
+        fiscalSyncStatus = 'FISCAL_PENDING';
+        fiscalOfflineError = gmpErr.message;
+        fiscalReceipt = null;
+      } else {
+        throw gmpErr;
       }
-    } else if (!isPureRoomCharge) {
-      // D7: No configured edge-LAN daemon URL or ÖKC endpoint -> fail closed to FISCAL_PENDING.
-      fiscalSyncStatus = 'FISCAL_PENDING';
-      queuedGmp3Payload = gmp3Req;
-      fiscalOfflineError = 'GMP3_EDGE_DAEMON_NOT_CONFIGURED';
-      fiscalReceipt = null;
     }
 
     return {
@@ -793,10 +764,71 @@ export class TouchPosTerminalController {
       roomChargeKdvBreakdown,
       settlementMode: 'ONLINE_GMP3',
       fiscalSyncStatus,
-      ...(queuedGmp3Payload ? { queuedGmp3Payload } : {}),
+      tahsilatRequest: tahsilat,
       ...(fiscalOfflineError ? { fiscalOfflineError } : {}),
+      ...(fiscalRejectedError ? { fiscalRejectedError } : {}),
       settledAtUtc: nowUtc,
     };
+  }
+
+  /**
+   * Wave-19 Sprint 02 (P0-3 / L-21): build the single VUK 598 Tahsilat request for a settlement.
+   * Pure (no I/O). Returns null when the check carries no CASH/CARD/WRISTBAND payment leg
+   * (pure room charge). Zero defaults: a missing cashier identity or terminal id throws.
+   */
+  buildTahsilatRequest(request: PosCheckSettlementRequest): OkcTahsilatRequestV1 | null {
+    const payTenders = request.tenders.filter((t) => t.tenderType !== 'ROOM_CHARGE');
+    if (payTenders.length === 0) return null;
+    const cashierId = request.waiterEmployeeId?.trim();
+    if (!cashierId || cashierId === 'UNASSIGNED') {
+      throw new Error('GMP3_PAYLOAD_INVALID:cashierId: an authenticated cashier is required for a Tahsilat Belgesi');
+    }
+    const tenders = payTenders.map((t) => ({
+      tenderType: (t.tenderType === 'CASH' ? 'CASH' : 'CARD') as 'CASH' | 'CARD',
+      amountTry: t.amount.amount.toFixed(2),
+    }));
+    const total = payTenders.reduce((acc, t) => acc.plus(t.amount.amount), new Decimal(0));
+    return parseOkcTahsilatRequestV1({
+      schemaVersion: 1,
+      externalRef: `${request.checkId}${request.subCheckId ? `:${request.subCheckId}` : ''}`,
+      eAdisyonRef: `LOGO_ADS:${request.checkId}`,
+      currency: 'TRY',
+      tenders,
+      totalTry: total.toFixed(2),
+      tahsilatBelgesi: true,
+      terminalId: this.terminalId,
+      cashierId,
+    });
+  }
+
+  /**
+   * Wave-19 Sprint 02 (P1-9): pre-flight ÖKC health (1.5 s bound). Not configured => unhealthy (fail closed).
+   */
+  async okcHealth(): Promise<{ healthy: boolean; reason: string; terminalId: string }> {
+    const terminalId = this.terminalId;
+    if (this.edgeLanUrl && !this.hasDirectTransportOverride) {
+      try {
+        const res = await this.fetchFn(`${this.edgeLanUrl.replace(/\/+$/, '')}/api/gmp3/health`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(this.hardwareServiceToken ? { 'x-hardware-service-token': this.hardwareServiceToken } : {}),
+          },
+          body: JSON.stringify({ terminalId }),
+          signal: AbortSignal.timeout(1500),
+        });
+        if (!res.ok) return { healthy: false, reason: `GMP3_EDGE_DAEMON_HTTP_${res.status}`, terminalId };
+        const body = (await res.json()) as { healthy?: boolean; reason?: string };
+        return { healthy: body.healthy === true, reason: body.reason ?? 'UNKNOWN', terminalId };
+      } catch (err) {
+        return { healthy: false, reason: err instanceof Error ? err.message : String(err), terminalId };
+      }
+    }
+    if (this.gmp3Dispatcher.hasTerminal(terminalId)) {
+      const h = this.gmp3Dispatcher.checkOkcHealth(terminalId);
+      return { healthy: h.healthy, reason: h.reason, terminalId };
+    }
+    return { healthy: false, reason: 'GMP3_EDGE_DAEMON_NOT_CONFIGURED', terminalId };
   }
 
   private verifyOfflineEscrowSignature(payload: SignedOfflineEscrowPayload): boolean {

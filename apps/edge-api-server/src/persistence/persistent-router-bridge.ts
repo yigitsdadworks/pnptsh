@@ -2217,15 +2217,13 @@ export class DurableHospitalitySagaOrchestrator {
             [tenantUuid, tsContractId],
           );
           if (commUpd.rowCount === 0) {
+            if (!UUID_REGEX.test(input.salesAgentId)) {
+              throw new Error('SALES_AGENT_REQUIRED: commission clawback needs the contract sales agent user UUID.');
+            }
             const staffRes = await client.query<{ user_id: string }>(
-              UUID_REGEX.test(input.salesAgentId)
-                ? `SELECT user_id::text FROM public.iam_staff_user
-                   WHERE tenant_id = $1::uuid AND user_id = $2::uuid LIMIT 1`
-                : `SELECT user_id::text FROM public.iam_staff_user
-                   WHERE tenant_id = $1::uuid LIMIT 1`,
-              UUID_REGEX.test(input.salesAgentId)
-                ? [tenantUuid, input.salesAgentId]
-                : [tenantUuid],
+              `SELECT user_id::text FROM public.iam_staff_user
+                WHERE tenant_id = $1::uuid AND user_id = $2::uuid`,
+              [tenantUuid, input.salesAgentId],
             );
             const recipientUserId = staffRes.rows[0]?.user_id ?? null;
             if (recipientUserId) {

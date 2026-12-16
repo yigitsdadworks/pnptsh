@@ -68,6 +68,28 @@ export class HardwareControllerOfflineError extends Error {
   }
 }
 
+/**
+ * Wave-19 Sprint 02 (P1-9): typed ÖKC device errors. Classification is by type, never by message substring.
+ * - OkcUnreachableError: connection / timeout / no ACK / device marked offline -> safe to queue & replay.
+ * - OkcRejectedError: the device REFUSED the frame (0x15 NAK) -> never replay; FISCAL_REJECTED.
+ */
+export class OkcUnreachableError extends HardwareControllerOfflineError {
+  constructor(message: string) {
+    super('GMP3_DEVICE_OFFLINE', message);
+    this.name = 'OkcUnreachableError';
+  }
+}
+
+export class OkcRejectedError extends Error {
+  readonly code = 'GMP3_NAK_REJECTED';
+  readonly deviceCode: string | null;
+  constructor(message: string, deviceCode: string | null = null) {
+    super(message.startsWith('GMP3_NAK_REJECTED') ? message : `GMP3_NAK_REJECTED: ${message}`);
+    this.name = 'OkcRejectedError';
+    this.deviceCode = deviceCode;
+  }
+}
+
 export interface DaemonTlsOptions {
   readonly key: string | Buffer;
   readonly cert: string | Buffer;
@@ -653,7 +675,7 @@ export class TcpGmp3DeviceTransport implements Gmp3DeviceTransport {
   ): Promise<Gmp3DeviceAckResult> {
     return new Promise((resolve, reject) => {
       if (!host || !port || port <= 0) {
-        reject(new HardwareControllerOfflineError('GMP3_DEVICE_OFFLINE', `Invalid GMP-3 endpoint ${host}:${port}`));
+        reject(new OkcUnreachableError(`Invalid GMP-3 endpoint ${host}:${port}`));
         return;
       }
       const chunks: Buffer[] = [];
@@ -705,7 +727,7 @@ export class TcpGmp3DeviceTransport implements Gmp3DeviceTransport {
             finishAck(full);
           }
         } else if (firstByte === 0x15) {
-          finishError(new Error(`GMP3_NAK_REJECTED: Fiscal terminal at ${host}:${port} returned 0x15 NAK`));
+          finishError(new OkcRejectedError(`Fiscal terminal at ${host}:${port} returned 0x15 NAK`, 'NAK_0x15'));
         }
       });
 
@@ -715,32 +737,23 @@ export class TcpGmp3DeviceTransport implements Gmp3DeviceTransport {
         if (full.length > 0 && full[0] === 0x06) {
           finishAck(full);
         } else if (full.length > 0 && full[0] === 0x15) {
-          finishError(new Error(`GMP3_NAK_REJECTED: Fiscal terminal at ${host}:${port} returned 0x15 NAK`));
+          finishError(new OkcRejectedError(`Fiscal terminal at ${host}:${port} returned 0x15 NAK`, 'NAK_0x15'));
         } else {
           finishError(
-            new HardwareControllerOfflineError(
-              'GMP3_DEVICE_OFFLINE',
-              `GMP-3 device at ${host}:${port} closed TCP connection without 0x06 ACK`,
-            ),
+            new OkcUnreachableError(`GMP-3 device at ${host}:${port} closed TCP connection without 0x06 ACK`),
           );
         }
       });
 
       socket.on('timeout', () => {
         finishError(
-          new HardwareControllerOfflineError(
-            'GMP3_DEVICE_OFFLINE',
-            `GMP-3 device at ${host}:${port} timed out after ${timeoutMs}ms waiting for 0x06 ACK`,
-          ),
+          new OkcUnreachableError(`GMP-3 device at ${host}:${port} timed out after ${timeoutMs}ms waiting for 0x06 ACK`),
         );
       });
 
       socket.on('error', (err: Error) => {
         finishError(
-          new HardwareControllerOfflineError(
-            'GMP3_DEVICE_OFFLINE',
-            `GMP-3 TCP connection failed (${host}:${port}): ${err.message}`,
-          ),
+          new OkcUnreachableError(`GMP-3 TCP connection failed (${host}:${port}): ${err.message}`),
         );
       });
     });
@@ -958,10 +971,7 @@ export class Gmp3FiscalDispatcher {
       throw new Error(`GMP-3 Terminal ${request.terminalId} not registered`);
     }
     if (!term.isOnline) {
-      throw new HardwareControllerOfflineError(
-        'GMP3_DEVICE_OFFLINE',
-        `GMP-3 Terminal ${request.terminalId} is OFFLINE`,
-      );
+      throw new OkcUnreachableError(`GMP-3 Terminal ${request.terminalId} is OFFLINE`);
     }
     if (term.paperStatus === 'OUT') {
       throw new Error(`GMP-3 Terminal ${request.terminalId} error: PAPER_OUT`);
@@ -1020,12 +1030,20 @@ export class Gmp3FiscalDispatcher {
       Buffer.from(binaryTlv.frameHex, 'hex'),
     );
     if (!hwAck.acked) {
-      throw new HardwareControllerOfflineError(
-        'GMP3_DEVICE_OFFLINE',
-        `GMP-3 Terminal ${request.terminalId} at ${term.ip}:${term.port} did not acknowledge frame`,
-      );
+      throw new OkcUnreachableError(`GMP-3 Terminal ${request.terminalId} at ${term.ip}:${term.port} did not acknowledge frame`);
     }
 
+    return this.buildReceiptResponseFromAck(term, request.terminalId, hwAck, binaryTlv, computedTotal, computedKdv);
+  }
+
+  private async buildReceiptResponseFromAck(
+    term: { currentZNumber: number | null; lastReceiptNumber: number | null; receiptCountToday: number; fiscalTotalToday: Money; kdvTotalToday: Money },
+    terminalId: string,
+    hwAck: Gmp3DeviceAckResult,
+    binaryTlv: Gmp3BinaryTlvFrameResult,
+    computedTotal: Money,
+    computedKdv: Money,
+  ): Promise<Gmp3ReceiptResponse> {
     // D7/D6: Parse ONLY real device-returned fiscal TLV identifiers.
     // Never fabricate Z numbers, slip IDs, GİB QR URLs, or EJ hashes locally.
     const parsedTlv = parseGmp3DeviceFiscalResponse(hwAck.rawResponseHex);
@@ -1067,14 +1085,14 @@ export class Gmp3FiscalDispatcher {
       term.fiscalTotalToday = term.fiscalTotalToday.add(computedTotal);
       term.kdvTotalToday = term.kdvTotalToday.add(computedKdv);
       if (this.pgQueryFn) {
-        await this.persistTerminalCountersToPostgresAsync(this.pgQueryFn, request.terminalId);
+        await this.persistTerminalCountersToPostgresAsync(this.pgQueryFn, terminalId);
       }
     }
 
     return {
       success: true,
       fiscalStatus,
-      terminalId: request.terminalId,
+      terminalId: terminalId,
       receiptNumber: hasAuthoritativeDeviceFiscalIds ? deviceReceiptNo : null,
       zReportNumber: hasAuthoritativeDeviceFiscalIds ? deviceZReportNo : null,
       zReportNo: hasAuthoritativeDeviceFiscalIds ? deviceZReportNo : null,
@@ -1092,6 +1110,67 @@ export class Gmp3FiscalDispatcher {
       crc16CcittHex: binaryTlv.crc16Hex,
       hardwareAckHex: hwAck.rawResponseHex,
     };
+  }
+
+  /**
+   * Wave-19 Sprint 02 (P1-9): cheap pre-flight health probe (no frame sent). The caller bounds it with its own timeout.
+   */
+  checkOkcHealth(terminalId: string): { healthy: boolean; reason: string } {
+    const term = this.terminalStates.get(terminalId);
+    if (!term) return { healthy: false, reason: 'OKC_TERMINAL_NOT_REGISTERED' };
+    if (!term.isOnline) return { healthy: false, reason: 'GMP3_DEVICE_OFFLINE' };
+    if (term.paperStatus === 'OUT') return { healthy: false, reason: 'PAPER_OUT' };
+    return { healthy: true, reason: 'OK' };
+  }
+
+  /**
+   * Wave-19 Sprint 02 (P0-3 / L-21, VUK 598): payment-only Tahsilat Belgesi. No items, no departmentCode,
+   * no locally invented receipt sequence (the device assigns it). tenders[] must sum to totalTry.
+   */
+  async dispatchTahsilat(request: {
+    terminalId: string;
+    externalRef: string;
+    totalTry: string;
+    tenders: ReadonlyArray<{ tenderType: 'CASH' | 'CARD'; amountTry: string }>;
+  }): Promise<Gmp3ReceiptResponse> {
+    const term = this.terminalStates.get(request.terminalId);
+    if (!term) {
+      throw new OkcUnreachableError(`GMP-3 Terminal ${request.terminalId} not registered`);
+    }
+    if (!term.isOnline) {
+      throw new OkcUnreachableError(`GMP-3 Terminal ${request.terminalId} is OFFLINE`);
+    }
+    if (term.paperStatus === 'OUT') {
+      throw new OkcUnreachableError(`GMP-3 Terminal ${request.terminalId} error: PAPER_OUT`);
+    }
+    if (request.tenders.length === 0) {
+      throw new Error('TAHSILAT_TENDERS_REQUIRED');
+    }
+    const total = Money.from(request.totalTry, 'TRY');
+    let tenderTotal = Money.zero('TRY');
+    for (const t of request.tenders) tenderTotal = tenderTotal.add(Money.from(t.amountTry, 'TRY'));
+    if (!total.equals(tenderTotal) || !total.amount.gt(0)) {
+      throw new Error(`Tender sum (${tenderTotal.format()}) does not match Tahsilat total (${total.format()})`);
+    }
+    const kdvZero = Money.zero('TRY');
+    const binaryTlv = encodeGmp3BinaryTlvFrame({
+      terminalId: request.terminalId,
+      sequenceNo: 0,
+      matrahKurus: total.toKurus(),
+      kdvKurus: kdvZero.toKurus(),
+      tipKurus: Money.zero('TRY').toKurus(),
+    });
+    const hwAck = await this.transport.sendTlvFrameAndAwaitAck(
+      term.ip,
+      term.port,
+      Buffer.from(binaryTlv.frameHex, 'hex'),
+    );
+    if (!hwAck.acked) {
+      throw new OkcUnreachableError(
+        `GMP-3 Terminal ${request.terminalId} at ${term.ip}:${term.port} did not acknowledge Tahsilat frame (externalRef=${request.externalRef})`,
+      );
+    }
+    return this.buildReceiptResponseFromAck(term, request.terminalId, hwAck, binaryTlv, total, kdvZero);
   }
 
   async triggerDailyZReport(terminalId: string): Promise<Gmp3DailyZReportResponse> {
@@ -2881,6 +2960,104 @@ export async function startEdgeLanHardwareDaemon(
             timestampUtc: receiptRes.timestampUtc,
           }),
         );
+        return;
+      }
+
+      // Wave-19 Sprint 02 (P1-9): ÖKC pre-flight health probe (no frame sent, zero defaults).
+      if (method === 'POST' && urlPath === '/api/gmp3/health') {
+        const body = await readJsonBody(req);
+        const terminalId = typeof body.terminalId === 'string' ? body.terminalId.trim() : '';
+        if (!terminalId) {
+          res.writeHead(400);
+          res.end(JSON.stringify({ ok: false, error: 'GMP3_TERMINAL_ID_REQUIRED' }));
+          return;
+        }
+        const requestedHost =
+          typeof body.terminalHost === 'string' && body.terminalHost.trim().length > 0
+            ? body.terminalHost.trim()
+            : gmp3Host;
+        if (!gmp3Dispatcher.hasTerminal(terminalId) && requestedHost) {
+          gmp3Dispatcher.registerTerminal(terminalId, requestedHost, gmp3Port);
+        }
+        const health = gmp3Dispatcher.checkOkcHealth(terminalId);
+        res.writeHead(200);
+        res.end(JSON.stringify({ ok: true, healthy: health.healthy, reason: health.reason, terminalId }));
+        return;
+      }
+
+      // Wave-19 Sprint 02 (P0-3 / L-21): VUK 598 payment-only Tahsilat Belgesi (no items, no departmentCode).
+      if (method === 'POST' && urlPath === '/api/gmp3/tahsilat') {
+        const body = await readJsonBody(req);
+        const terminalId = typeof body.terminalId === 'string' ? body.terminalId.trim() : '';
+        const externalRef = typeof body.externalRef === 'string' ? body.externalRef.trim() : '';
+        const totalTry = typeof body.totalTry === 'string' ? body.totalTry.trim() : '';
+        const rawTenders = Array.isArray(body.tenders) ? (body.tenders as Array<Record<string, unknown>>) : [];
+        const tendersOk =
+          rawTenders.length > 0 &&
+          rawTenders.every(
+            (t) => (t.tenderType === 'CASH' || t.tenderType === 'CARD') && typeof t.amountTry === 'string',
+          );
+        if (!terminalId || !externalRef || !totalTry || !tendersOk || body.tahsilatBelgesi !== true || 'items' in body) {
+          res.writeHead(400);
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'TAHSILAT_REQUEST_INVALID',
+              message: 'terminalId, externalRef, totalTry, tenders[] (CASH|CARD) and tahsilatBelgesi:true are required; items are forbidden (VUK 598).',
+            }),
+          );
+          return;
+        }
+        const requestedHost =
+          typeof body.terminalHost === 'string' && body.terminalHost.trim().length > 0
+            ? body.terminalHost.trim()
+            : gmp3Host;
+        if (!gmp3Dispatcher.hasTerminal(terminalId)) {
+          if (!requestedHost) {
+            res.writeHead(503);
+            res.end(JSON.stringify({ ok: false, error: 'OKC_UNREACHABLE', message: 'No ÖKC terminal endpoint configured.' }));
+            return;
+          }
+          gmp3Dispatcher.registerTerminal(terminalId, requestedHost, gmp3Port);
+        }
+        try {
+          const r = await gmp3Dispatcher.dispatchTahsilat({
+            terminalId,
+            externalRef,
+            totalTry,
+            tenders: rawTenders.map((t) => ({
+              tenderType: t.tenderType as 'CASH' | 'CARD',
+              amountTry: String(t.amountTry),
+            })),
+          });
+          res.writeHead(200);
+          res.end(
+            JSON.stringify({
+              success: r.success,
+              fiscalStatus: r.fiscalStatus,
+              terminalId: r.terminalId,
+              receiptNumber: r.receiptNumber,
+              zReportNumber: r.zReportNumber,
+              zReportNo: r.zReportNo,
+              okcReceiptNo: r.okcReceiptNo,
+              fiscalSlipUid: r.fiscalSlipUid,
+              timestampUtc: r.timestampUtc,
+              hardwareAckHex: r.hardwareAckHex,
+            }),
+          );
+        } catch (tahsilatErr) {
+          if (tahsilatErr instanceof OkcRejectedError) {
+            res.writeHead(422);
+            res.end(
+              JSON.stringify({ ok: false, error: 'OKC_REJECTED', deviceCode: tahsilatErr.deviceCode, message: tahsilatErr.message }),
+            );
+          } else if (tahsilatErr instanceof HardwareControllerOfflineError) {
+            res.writeHead(503);
+            res.end(JSON.stringify({ ok: false, error: 'OKC_UNREACHABLE', message: tahsilatErr.message }));
+          } else {
+            throw tahsilatErr;
+          }
+        }
         return;
       }
 

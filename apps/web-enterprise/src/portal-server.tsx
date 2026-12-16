@@ -110,6 +110,10 @@ import {
   FolioResolutionError,
   recordAuditTrailEventTx,
   ExternalIntegrationHubRepository,
+  parsePosCardAuthEvidence,
+  enqueueTahsilatOutboxTx,
+  insertPosCardAuthEvidenceTx,
+  finalizeTahsilatAttemptTx,
   setReservationFolioRoutingRules,
   HkAuthorizationError,
   HkInterlockError,
@@ -4273,6 +4277,10 @@ export function createPanopteshPortalServer(
     }
   }
   const portalPosPreFlightValidator = new TouchPosTerminalController('PORTAL-POS-PREFLIGHT', {
+    hmacSecret: options.sessionHmacSecret,
+  });
+  // Wave-19 Sprint 02 (P0-3 / P1-9): the portal-embedded POS shares the VUK 598 Tahsilat contract and health gate.
+  const portalPosOkcController = new TouchPosTerminalController('PORTAL-POS-01', {
     hmacSecret: options.sessionHmacSecret,
   });
   const resolvePortalHmacSecret = (): string | null => {
@@ -13402,6 +13410,24 @@ export function createPanopteshPortalServer(
                 ? parsePortalPosMoney(body['tipAmountTry'] ?? body['tipLiabilityTry'] ?? body['tipTry'], '0.00')
                 : Money.zero('TRY');
 
+            // Wave-19 Sprint 02 (P1-9): ÖKC pre-flight BEFORE the settlement commits (fail closed).
+            if (parsedPortalTender !== 'ROOM_CHARGE') {
+              const portalOkcHealth = await portalPosOkcController.okcHealth();
+              if (!portalOkcHealth.healthy) {
+                res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    error: 'OKC_UNAVAILABLE',
+                    message: `ÖKC terminal ${portalOkcHealth.terminalId} is unavailable (${portalOkcHealth.reason}); the sale was NOT committed.`,
+                    reason: portalOkcHealth.reason,
+                    options: ['ALTERNATE_TERMINAL', 'ORCHESTRATOR_LINK', 'ROOM_CHARGE'],
+                  }),
+                );
+                return;
+              }
+            }
+
             const settleOut = await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
               const tenantCtx = await resolveTenantWriteContextTx(client, embedTenantUuid, {
                 staffUserUuid: proxyCtx.reqActor.staffUserUuid,
@@ -13663,8 +13689,30 @@ export function createPanopteshPortalServer(
                 ...(tipMoney.amount.gt(0) ? { tipLiabilityAmount: tipMoney } : {}),
                 tenders: [{ tenderType: gmpTender, amount: grandTotalMoney }],
                 isNetworkOnline: true,
+                ...(subCheckId ? { subCheckId } : {}),
               };
               const preFlight = portalPosPreFlightValidator.validateSettlementPreFlight(portalSettlementRequest);
+              // Wave-19 Sprint 02 (P0-3 / P1-9): VUK 598 Tahsilat + D3-safe card evidence (portal has no supervisor path).
+              let portalTahsilat: ReturnType<typeof portalPosOkcController.buildTahsilatRequest> = null;
+              try {
+                portalTahsilat = portalPosOkcController.buildTahsilatRequest(portalSettlementRequest);
+              } catch (tahsilatErr) {
+                throw new FolioResolutionError(
+                  422,
+                  'GMP3_PAYLOAD_INVALID',
+                  tahsilatErr instanceof Error ? tahsilatErr.message : String(tahsilatErr),
+                );
+              }
+              let portalCardEvidence: Awaited<ReturnType<typeof parsePosCardAuthEvidence>> | null = null;
+              if (gmpTender === 'CREDIT_CARD') {
+                portalCardEvidence = await parsePosCardAuthEvidence(body, grandTotalMoney.amount.toFixed(2), {
+                  existingSupervisorActorId: null,
+                  resolveSupervisor: async () => null,
+                });
+                if (!portalCardEvidence.ok) {
+                  throw new FolioResolutionError(portalCardEvidence.status, portalCardEvidence.error, portalCardEvidence.message);
+                }
+              }
               const initialFiscalStatus = gmpTender === 'ROOM_CHARGE' ? 'NON_FISCAL_ROOM_TRANSFER' : 'FISCAL_PENDING';
 
               let parentCheckClosed = !subCheckId;
@@ -13746,6 +13794,27 @@ export function createPanopteshPortalServer(
                     posCheckUuid,
                   ],
                 );
+              }
+
+              let portalTahsilatOutboxId: string | null = null;
+              if (portalTahsilat) {
+                portalTahsilatOutboxId = await enqueueTahsilatOutboxTx(client, {
+                  tenantUuid: tenantCtx.tenantUuid,
+                  sellerVknId: pc.vknUuid,
+                  checkId,
+                  subCheckId,
+                  tahsilat: portalTahsilat,
+                });
+              }
+              if (portalCardEvidence && portalCardEvidence.ok) {
+                await insertPosCardAuthEvidenceTx(client, {
+                  tenantUuid: tenantCtx.tenantUuid,
+                  posCheckId: posCheckUuid,
+                  subCheckId,
+                  capturedBy: tenantCtx.actorStaffUserUuid,
+                  supervisorUuid: null,
+                  evidence: portalCardEvidence.evidence,
+                });
               }
 
               if (newStatus === 'SETTLED_ROOM_CHARGE' && resolvedFolio) {
@@ -13913,128 +13982,30 @@ export function createPanopteshPortalServer(
                 reservationId: resolvedFolio?.reservationId ?? null,
                 gmpTender,
                 portalSettlementRequest,
+                portalTahsilatOutboxId,
               };
             });
 
-            // Dispatch ÖKC strictly AFTER PostgreSQL settlement transaction commits.
-            // Delegate exclusively to the configured on-prem edge-LAN daemon endpoint (never private LAN TCP from Vercel).
-            let postFiscalStatus: 'SYNCED' | 'FISCAL_PENDING' | 'NON_FISCAL_ROOM_TRANSFER' =
-              settleOut.gmpTender === 'ROOM_CHARGE' ? 'NON_FISCAL_ROOM_TRANSFER' : 'FISCAL_PENDING';
-            let postReceiptNo: string | null = null;
-            let fiscalOfflineError: string | null = null;
-            let queuedEdgePayload: Record<string, unknown> | null = null;
-
-            if (settleOut.gmpTender !== 'ROOM_CHARGE') {
-              const reqItems = settleOut.portalSettlementRequest.lines.map((l) => {
-                const undiscountedGross = l.plu.unitPrice.multiply(l.quantity);
-                const isDiscountedOrCustomGross = !l.lineGross.equals(undiscountedGross);
-                return {
-                  departmentCode: l.plu.departmentCode,
-                  name: l.plu.name,
-                  unitAmount: (isDiscountedOrCustomGross ? l.lineGross : l.plu.unitPrice).amount.toFixed(2),
-                  unitQty: isDiscountedOrCustomGross ? 1 : l.quantity,
-                  kdvPercent: l.plu.kdvPercent,
-                };
-              });
-              const reqTenders = settleOut.portalSettlementRequest.tenders.map((t) => ({
-                tenderType:
-                  t.tenderType === 'CASH'
-                    ? 'CASH'
-                    : t.tenderType === 'CREDIT_CARD' || t.tenderType === 'WRISTBAND'
-                      ? 'CREDIT_CARD'
-                      : 'ROOM_FOLIO_CARI',
-                amountTry: t.amount.amount.toFixed(2),
-              }));
-              const edgeDispatchPayload: Record<string, unknown> = {
-                terminalId: 'PORTAL-POS-01',
-                cashierId: settleOut.portalSettlementRequest.waiterEmployeeId,
-                items: reqItems,
-                tenders: reqTenders,
-                ...(Number(settleOut.tipLiabilityTry) > 0 ? { tipTry: settleOut.tipLiabilityTry } : {}),
-              };
-              const configuredEdgeLanUrl = process.env['PANOPTESH_EDGE_LAN_URL']?.trim() || '';
-              if (!configuredEdgeLanUrl) {
-                postFiscalStatus = 'FISCAL_PENDING';
-                postReceiptNo = null;
-                fiscalOfflineError = 'EDGE_LAN_DAEMON_NOT_CONFIGURED';
-                queuedEdgePayload = edgeDispatchPayload;
-              } else {
-                try {
-                  const edgeResp = await fetch(
-                    `${configuredEdgeLanUrl.replace(/\/+$/, '')}/api/gmp3/pair-and-print`,
-                    {
-                      method: 'POST',
-                      headers: {
-                        'Content-Type': 'application/json',
-                        ...(process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN']?.trim()
-                          ? { 'x-hardware-service-token': process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN'].trim() }
-                          : {}),
-                      },
-                      body: JSON.stringify(edgeDispatchPayload),
-                    },
-                  );
-                  if (!edgeResp.ok) {
-                    throw new Error(`EDGE_LAN_GMP3_HTTP_${edgeResp.status}`);
-                  }
-                  const edgeJson = (await edgeResp.json()) as {
-                    fiscalStatus?: string;
-                    okcReceiptNo?: string | null;
-                    fiscalSlipUid?: string | null;
-                  };
-                  const realDeviceReceiptNo =
-                    (typeof edgeJson.okcReceiptNo === 'string' && edgeJson.okcReceiptNo.trim().length > 0
-                      ? edgeJson.okcReceiptNo.trim()
-                      : typeof edgeJson.fiscalSlipUid === 'string' && edgeJson.fiscalSlipUid.trim().length > 0
-                        ? edgeJson.fiscalSlipUid.trim()
-                        : null) ?? null;
-                  if (edgeJson.fiscalStatus === 'SYNCED' && realDeviceReceiptNo) {
-                    postFiscalStatus = 'SYNCED';
-                    postReceiptNo = realDeviceReceiptNo.slice(0, 32);
-                  } else {
-                    postFiscalStatus = 'FISCAL_PENDING';
-                    postReceiptNo = null;
-                    fiscalOfflineError = 'GMP3_FISCAL_IDENTIFIERS_ABSENT';
-                    queuedEdgePayload = edgeDispatchPayload;
-                  }
-                } catch (edgeErr) {
-                  postFiscalStatus = 'FISCAL_PENDING';
-                  postReceiptNo = null;
-                  fiscalOfflineError = edgeErr instanceof Error ? edgeErr.message : String(edgeErr);
-                  queuedEdgePayload = edgeDispatchPayload;
-                }
-              }
-            }
+            // Dispatch the ÖKC Tahsilat strictly AFTER the PostgreSQL settlement transaction commits. The outbox row
+            // was written atomically with the sale, so a crash here leaves a PENDING row (replayed after the hold window).
+            const portalDeviceResult = await portalPosOkcController.settleCheck(settleOut.portalSettlementRequest);
+            const postFiscalStatus =
+              portalDeviceResult.fiscalSyncStatus ??
+              (settleOut.gmpTender === 'ROOM_CHARGE' ? 'NON_FISCAL_ROOM_TRANSFER' : 'FISCAL_PENDING');
+            const postReceiptNo =
+              postFiscalStatus === 'SYNCED'
+                ? (portalDeviceResult.fiscalReceipt?.okcReceiptNo ?? portalDeviceResult.fiscalReceipt?.fiscalSlipUid ?? null)
+                : null;
             await pgDriver.withTenantTransaction(embedTenantUuid, async (client) => {
-              await client.query(
-                `UPDATE public.pos_check_header
-                    SET gmp3_okc_receipt_no = CASE WHEN $2::text IS NOT NULL THEN $2::text ELSE gmp3_okc_receipt_no END,
-                        fiscal_sync_status = $3
-                  WHERE tenant_id = $1::uuid AND pos_check_id = $4::uuid`,
-                [embedTenantUuid, postReceiptNo, postFiscalStatus, settleOut.posCheckUuid],
-              );
-              if (postFiscalStatus === 'FISCAL_PENDING') {
-                await client.query(
-                  `INSERT INTO public.integration_transactional_outbox (
-                     outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key, payload_jsonb, delivery_status, last_error_detail
-                   ) VALUES ($1::uuid, $2::uuid, $3::uuid, 'GMP3_FISCAL_RECEIPT', $4, $5::jsonb, 'PENDING', $6)
-                   ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
-                  [
-                    toDeterministicUuid(`gmp3_fiscal_outbox:${embedTenantUuid}`, `${checkId}:${subCheckId ?? 'FULL'}`),
-                    embedTenantUuid,
-                    settleOut.vknUuid,
-                    `gmp3_receipt:${checkId}${subCheckId ? `:${subCheckId}` : ''}`,
-                    JSON.stringify({
-                      posCheckId: settleOut.posCheckUuid,
-                      checkId,
-                      ...(subCheckId ? { subCheckId } : {}),
-                      fiscalSyncStatus: postFiscalStatus,
-                      grandTotalPaidTry: settleOut.grandTotalPaidTry,
-                      gmp3Request: queuedEdgePayload,
-                    }),
-                    fiscalOfflineError ?? 'GMP3_DEVICE_OFFLINE',
-                  ],
-                );
-              }
+              await finalizeTahsilatAttemptTx(client, {
+                tenantUuid: embedTenantUuid,
+                posCheckId: settleOut.posCheckUuid,
+                outboxId: settleOut.portalTahsilatOutboxId,
+                fiscalSyncStatus: postFiscalStatus,
+                okcReceiptNo: postReceiptNo ? String(postReceiptNo).slice(0, 32) : null,
+                offlineError: portalDeviceResult.fiscalOfflineError,
+                rejectedError: portalDeviceResult.fiscalRejectedError,
+              });
             });
 
             if (settleOut.parentCheckClosed) {
@@ -14623,10 +14594,14 @@ export function createPanopteshPortalServer(
             }>(
               `SELECT user_id, department_no, privilege_tier, supervised_dept_nos, is_readonly_ymm_auditor
                  FROM public.iam_staff_user
-                WHERE tenant_id = $1::uuid AND (username = $2 OR user_id::text = $2)
-                LIMIT 1`,
+                WHERE tenant_id = $1::uuid
+                  AND ((($2::text ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') AND user_id::text = LOWER($2))
+                    OR (NOT ($2::text ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') AND username = $2))`,
               [tenantUuid, reqActor.id],
             );
+            if (found.rows.length > 1) {
+              throw Object.assign(new Error('AMBIGUOUS_STAFF_REFERENCE'), { statusCode: 409 });
+            }
             if (found.rows[0]) return found.rows[0];
             const inserted = await client.query<{
               user_id: string;
@@ -18018,6 +17993,8 @@ export function createPanopteshPortalServer(
               ...(explicitKvOverride !== undefined ? { applyAccommodationTax: explicitKvOverride } : {}),
               description: body['description'] ? String(body['description']) : null,
               referenceNo: body['referenceNo'] ? String(body['referenceNo']) : null,
+              taxTypeCode: body['taxTypeCode'] ? String(body['taxTypeCode']) : null,
+              posCheckId: body['posCheckId'] ? String(body['posCheckId']) : null,
             });
             await refreshLivePgSnapshot(tenantId, true, 'core-pms');
             res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -19702,6 +19679,46 @@ export function createPanopteshPortalServer(
             await refreshLivePgSnapshot(tenantId, true);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true, ...caymaResult }));
+            return;
+          }
+          if (req.method === 'POST' && subpath === 'timeshare/terminate-contract') {
+            // W19 P1-4: contractual (post-cayma-window) termination; action key DEVREMULK_CONTRACT_TERMINATE.
+            const tsContractId = String(body['tsContractId'] ?? '').trim();
+            const supervisorUserId =
+              typeof body['supervisorUserId'] === 'string' ? body['supervisorUserId'].trim() : '';
+            if (!tsContractId || !supervisorUserId || body['supervisorApproved'] !== true) {
+              res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: 'SUPERVISOR_APPROVAL_REQUIRED',
+                  actionKey: 'DEVREMULK_CONTRACT_TERMINATE',
+                }),
+              );
+              return;
+            }
+            if (supervisorUserId === proxyCtx.reqActor.staffUserUuid || supervisorUserId === proxyCtx.reqActor.id) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'SELF_APPROVAL_FORBIDDEN' }));
+              return;
+            }
+            const tsTenantUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)
+              ? tenantId
+              : toDeterministicUuid('tenant', tenantId);
+            try {
+              const tsRepo = new TimeshareHoaRepository(getSharedPostgresPoolDriver());
+              const result = await tsRepo.terminateContractContractual(tsTenantUuid, tsContractId, {
+                supervisorApproved: true,
+                supervisorUserId,
+              });
+              await refreshLivePgSnapshot(tenantId, true);
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: true, actionKey: 'DEVREMULK_CONTRACT_TERMINATE', ...result }));
+            } catch (err) {
+              const e = err as { code?: string; statusCode?: number; message?: string };
+              res.writeHead(e.statusCode ?? 500, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: e.code ?? 'TERMINATION_FAILED' }));
+            }
             return;
           }
           if (req.method === 'GET' && subpath === 'timeshare/owner-statement') {

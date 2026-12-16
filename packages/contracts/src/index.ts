@@ -15,3 +15,4 @@ export * from './structural-allowlist.js';
 export * from './department-directory.js';
 export * from './kbs-statutory.js';
 export * from './ubl-tr-xmldsig.js';
+export * from './okc-tahsilat.js';

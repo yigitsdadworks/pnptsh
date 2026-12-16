@@ -204,7 +204,6 @@ export class KbsIncompleteIdentityError extends Error {
 export function parseAndValidateKbsOutboxPayload(
   raw: Record<string, unknown>,
   targetSystemHint?: string,
-  fallbackFacilityCode?: string,
 ): KbsNotificationPayload {
   const guestsRaw = Array.isArray(raw['guests'])
     ? (raw['guests'] as unknown[]).filter(
@@ -276,7 +275,7 @@ export function parseAndValidateKbsOutboxPayload(
   ).trim();
 
   const facilityCode = String(
-    raw['facilityCode'] ?? raw['tesisKodu'] ?? fallbackFacilityCode ?? '',
+    raw['facilityCode'] ?? raw['tesisKodu'] ?? '',
   ).trim();
 
   const rawJurisdiction = String(raw['jurisdiction'] ?? targetSystemHint ?? '').toUpperCase();

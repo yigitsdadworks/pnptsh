@@ -722,6 +722,7 @@ export interface NightAuditPreCheckBlocker {
     | 'UNBATCHED_EFT_POS'
     | 'UNRESOLVED_HK_DISCREPANCIES'
     | 'KBS_DELIVERY_FAILURES'
+    | 'NA_FISCAL_OPEN_ITEMS'
     | 'DEPARTED_OPEN_BALANCES';
   readonly severity?: NightAuditPreCheckSeverity;
   readonly count: number;
@@ -4835,6 +4836,29 @@ export class CoreFolioAndNightAuditRepository {
           message: `${unresolvedHkDiscrepanciesCount} unresolved Housekeeping room discrepancy(ies) (SLEEP_OUT/SKIP/DND) must be cleared.`,
         });
       }
+      // W19 P1-9: settled POS checks whose ÖKC fiscal state is unresolved up to the current business date.
+      const fiscalOpenRes = await client.query<{ fiscal_sync_status: string; cnt: number }>(
+        `SELECT fiscal_sync_status, COUNT(*)::int AS cnt
+           FROM public.pos_check_header
+          WHERE tenant_id = $1::uuid
+            AND business_date <= $2::date
+            AND (closed_at IS NOT NULL OR check_status IN ('SETTLED', 'CLOSED'))
+            AND fiscal_sync_status IN ('FISCAL_UNSET', 'FISCAL_REJECTED', 'FISCAL_PENDING', 'OKC_ARIZA_MANUAL')
+          GROUP BY fiscal_sync_status`,
+        [tenantUuid, currentBusinessDate],
+      );
+      const fiscalCount = (st: string): number =>
+        fiscalOpenRes.rows.find((r) => r.fiscal_sync_status === st)?.cnt ?? 0;
+      const fiscalHard = fiscalCount('FISCAL_UNSET') + fiscalCount('FISCAL_REJECTED');
+      const fiscalSoft = fiscalCount('FISCAL_PENDING') + fiscalCount('OKC_ARIZA_MANUAL');
+      if (fiscalHard > 0) {
+        blockers.push({
+          code: 'NA_FISCAL_OPEN_ITEMS',
+          severity: 'BLOCKER',
+          count: fiscalHard,
+          message: `${fiscalHard} settled POS check(s) are FISCAL_UNSET or FISCAL_REJECTED and must be resolved before Night Audit.`,
+        });
+      }
       const complianceWarnings: NightAuditPreCheckBlocker[] = [];
       if (kbsDeliveryFailuresCount > 0) {
         const kbsWarning: NightAuditPreCheckBlocker = {
@@ -4845,6 +4869,16 @@ export class CoreFolioAndNightAuditRepository {
         };
         complianceWarnings.push(kbsWarning);
         blockers.push(kbsWarning);
+      }
+      if (fiscalSoft > 0) {
+        const fiscalWarning: NightAuditPreCheckBlocker = {
+          code: 'NA_FISCAL_OPEN_ITEMS',
+          severity: 'WARNING_REQUIRES_COMPLIANCE_ACK',
+          count: fiscalSoft,
+          message: `${fiscalSoft} settled POS check(s) are FISCAL_PENDING or OKC_ARIZA_MANUAL (supervisor acknowledgement required).`,
+        };
+        complianceWarnings.push(fiscalWarning);
+        blockers.push(fiscalWarning);
       }
       if (departedOpenBalances.length > 0) {
         blockers.push({
@@ -5042,6 +5076,7 @@ export class CoreFolioAndNightAuditRepository {
       readonly description?: string | null;
       readonly referenceNo?: string | null;
       readonly posCheckId?: string | null;
+      readonly taxTypeCode?: string | null;
       readonly kdvBuckets?: ReadonlyArray<{
         readonly kdvRatePct: 0 | 1 | 10 | 20;
         readonly grossAmountTry: number | string;
@@ -5058,7 +5093,7 @@ export class CoreFolioAndNightAuditRepository {
     const tenantUuid = normalizeTenantUuid(tenantId);
     const effectiveTrxCode = (input.trxCode || 'FNB_POS').trim().toUpperCase();
     const baseDescription = input.description ?? `POS Room Charge (${input.unitNumber})`;
-    const baseRef = input.referenceNo?.trim() || input.posCheckId?.trim() || null;
+    const baseRef = input.referenceNo?.trim() || null;
 
     return this.driver.withTenantTransaction(tenantUuid, async (client) => {
       const resolved = await resolveActiveFolioWindowByRoomOrReservation(client, tenantUuid, {
@@ -5075,51 +5110,69 @@ export class CoreFolioAndNightAuditRepository {
         kurusByRate.set(rate, (kurusByRate.get(rate) ?? 0n) + kurus);
       };
 
+      const businessDate = await getTenantBusinessDate(client, tenantUuid);
+      const resolveRateStrict = async (taxCode: string): Promise<0 | 1 | 10 | 20> => {
+        const code = taxCode.trim().toUpperCase();
+        if (!code) {
+          throw new Error('POS_LINE_TAX_CLASS_NOT_CONFIGURED: POS line has no tax_type_code.');
+        }
+        try {
+          return (await resolveStatutoryTaxRatesTx(client, tenantUuid, businessDate, false, code)).kdvPct;
+        } catch (err) {
+          throw new Error(
+            `POS_LINE_TAX_CLASS_NOT_CONFIGURED: no statutory_tax_rate_schedule row for '${code}' on ${businessDate} (${(err as Error).message}).`,
+          );
+        }
+      };
+      const requestedGrossKurus = Money.from(toDecimal(input.grossAmountTry), 'TRY').toKurus();
+
       if (input.kdvBuckets && input.kdvBuckets.length > 0) {
         for (const b of input.kdvBuckets) {
           const rate = normalizeStatutoryKdvPct(b.kdvRatePct);
           addBucketKurus(rate, Money.from(toDecimal(b.grossAmountTry), 'TRY').toKurus());
         }
-      } else {
-        const lookupRef = (input.posCheckId ?? input.referenceNo ?? '').trim();
-        if (lookupRef) {
-          const linesRes = await client.query<{
-            net_payable_try: string;
-            tax_type_code: string | null;
-            is_alcoholic_beverage: boolean;
-            alcohol_regulatory_class: string | null;
-          }>(
-            `SELECT l.net_payable_try::text AS net_payable_try,
-                    p.tax_type_code,
-                    COALESCE(p.is_alcoholic_beverage, false) AS is_alcoholic_beverage,
-                    p.alcohol_regulatory_class
-               FROM public.pos_check_header h
-               INNER JOIN public.pos_check_line l
-                 ON l.pos_check_id = h.pos_check_id AND l.tenant_id = h.tenant_id
-               INNER JOIN public.pos_menu_plu_item p
-                 ON p.plu_id = l.plu_id AND p.tenant_id = h.tenant_id
-              WHERE h.tenant_id = $1::uuid
-                AND (h.pos_check_id::text = $2 OR h.check_id::text = $2 OR h.check_code = $2)`,
-            [tenantUuid, lookupRef],
-          );
-          for (const row of linesRes.rows) {
-            const taxCode = String(row.tax_type_code ?? '').trim().toUpperCase();
-            const alcClass = String(row.alcohol_regulatory_class ?? 'NONE').trim().toUpperCase();
-            let rate: 0 | 1 | 10 | 20 = 10;
-            if (
-              row.is_alcoholic_beverage ||
-              (alcClass !== '' && alcClass !== 'NONE') ||
-              /20|ALCOHOL|SPIRIT|WINE|BEER|LIQUOR/.test(taxCode)
-            ) {
-              rate = 20;
-            } else if (/(?:^|_)0(?:$|_)|EXEMPT|ISTISNA/.test(taxCode)) {
-              rate = 0;
-            } else if (/(?:^|_)1(?:$|_)/.test(taxCode)) {
-              rate = 1;
-            }
-            addBucketKurus(rate, Money.from(toDecimal(row.net_payable_try || '0'), 'TRY').toKurus());
-          }
+      } else if (input.posCheckId?.trim()) {
+        // W19 P2-2: posCheckId is used ONLY for the POS lookup; referenceNo is a pure reference.
+        const lookupRef = input.posCheckId.trim();
+        const linesRes = await client.query<{ net_payable_try: string; tax_type_code: string | null }>(
+          `SELECT l.net_payable_try::text AS net_payable_try, p.tax_type_code
+             FROM public.pos_check_header h
+             INNER JOIN public.pos_check_line l
+               ON l.pos_check_id = h.pos_check_id AND l.tenant_id = h.tenant_id
+             INNER JOIN public.pos_menu_plu_item p
+               ON p.plu_id = l.plu_id AND p.tenant_id = h.tenant_id
+            WHERE h.tenant_id = $1::uuid
+              AND (h.pos_check_id::text = $2 OR h.check_id::text = $2 OR h.check_code = $2)`,
+          [tenantUuid, lookupRef],
+        );
+        if (linesRes.rows.length === 0) {
+          throw new Error(`POS_CHECK_NOT_FOUND: no POS check lines for '${lookupRef}'.`);
         }
+        const rateCache = new Map<string, 0 | 1 | 10 | 20>();
+        for (const row of linesRes.rows) {
+          const code = String(row.tax_type_code ?? '').trim().toUpperCase();
+          let rate = rateCache.get(code);
+          if (rate === undefined) {
+            rate = await resolveRateStrict(code);
+            rateCache.set(code, rate);
+          }
+          addBucketKurus(rate, Money.from(toDecimal(row.net_payable_try || '0'), 'TRY').toKurus());
+        }
+      } else {
+        // Manual FO charge: an explicit taxTypeCode is mandatory (no default rate).
+        const rate = await resolveRateStrict(input.taxTypeCode ?? '');
+        addBucketKurus(rate, requestedGrossKurus);
+      }
+
+      let bucketSumKurus = 0n;
+      for (const k of kurusByRate.values()) bucketSumKurus += k;
+      if (bucketSumKurus !== requestedGrossKurus) {
+        const err = new Error(
+          `POS_ROOM_CHARGE_TOTAL_MISMATCH: requested gross ${requestedGrossKurus} kuruş != POS lines ${bucketSumKurus} kuruş.`,
+        ) as Error & { code?: string; statusCode?: number };
+        err.code = 'POS_ROOM_CHARGE_TOTAL_MISMATCH';
+        err.statusCode = 409;
+        throw err;
       }
 
       const positiveBuckets = Array.from(kurusByRate.entries())
@@ -5146,16 +5199,7 @@ export class CoreFolioAndNightAuditRepository {
           entries.push(posted);
         }
       } else {
-        const posted = await this.postFolioChargeWithClient(client, tenantUuid, {
-          reservationId: resolved.reservationId,
-          windowNumber: resolved.windowNumber,
-          trxCode: effectiveTrxCode,
-          grossAmountTry: input.grossAmountTry,
-          applyAccommodationTax: false,
-          description: baseDescription,
-          referenceNo: baseRef,
-        });
-        entries.push(posted);
+        throw new Error('POS_ROOM_CHARGE_AMOUNT_INVALID: gross amount must be positive.');
       }
 
       return {

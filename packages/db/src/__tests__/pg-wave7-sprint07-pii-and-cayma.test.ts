@@ -636,28 +636,14 @@ describe('Wave-7 Sprint 07 — KVKK PII Blind Index, Backfill, and TKHK 6502 Cay
       noticeDispatchedAtIso: dispatchDay13Iso,
       noticeEvidenceRef: 'PTT-NOTER-2026-009182',
       checkerContext: checkerCtx,
-      cashDownpaymentTry: '25000.00',
     });
     expect(result.withinStatutoryWindow).toBe(true);
     expect(result.penaltyFree).toBe(true);
     expect(result.contractStatus).toBe('CAYMA_RESCINDED');
 
-    // Verify new columns persisted on ts_refund_payable
-    const payableRow = await driver.withTenantTransaction(tenantId, async (client) => {
-      const r = await client.query<{
-        notice_dispatched_at: string | null;
-        notice_evidence_ref: string | null;
-        checker_actor_id: string | null;
-      }>(
-        `SELECT notice_dispatched_at::text, notice_evidence_ref, checker_actor_id
-           FROM public.ts_refund_payable
-          WHERE tenant_id = $1::uuid AND ts_contract_id = $2::uuid`,
-        [tenantId, contractId],
-      );
-      return r.rows[0]!;
-    });
-    expect(payableRow.notice_dispatched_at).toBeTruthy();
-    expect(payableRow.notice_evidence_ref).toBe('PTT-NOTER-2026-009182');
-    expect(payableRow.checker_actor_id).toBe('gm_checker_s07');
+    // W19 P1-4: cash downpayment input was removed and HOA aidat is excluded from the refund base; nothing was
+    // collected inside the cooling-off window, so no refund payable is created (zero-collected rescission).
+    expect(result.refundPayableId).toBeNull();
+    expect(result.refundAmountTry).toBe('0.00');
   });
 });

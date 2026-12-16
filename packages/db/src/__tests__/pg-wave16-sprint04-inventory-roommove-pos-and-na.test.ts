@@ -145,7 +145,9 @@ describe('Wave-16 Sprint 04 — Inventory GiST, Room-Move Guard, Multi-KDV POS, 
          VALUES
            ($1::uuid, 'KDV_ROOM', 10.00, '2024-01-01'),
            ($1::uuid, 'KONAKLAMA', 2.00, '2024-01-01'),
-           ($1::uuid, 'KDV_FNB', 10.00, '2024-01-01')`,
+           ($1::uuid, 'KDV_FNB', 10.00, '2024-01-01'),
+           ($1::uuid, 'KDV_10', 10.00, '2024-01-01'),
+           ($1::uuid, 'KDV_20', 20.00, '2024-01-01')`,
         [tenantUuid],
       );
       for (const [pid, first, last] of [

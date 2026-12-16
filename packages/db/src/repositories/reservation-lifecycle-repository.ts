@@ -728,6 +728,19 @@ async function computeGridTotalForRangeTx(
   return Number(total.toFixed(2));
 }
 
+/**
+ * Wave-19 Sprint 02 (P1-7 / L-24): the KBS facility (tesis) code is a statutory identifier that must come from the
+ * guest's own block (`campus_building_block.kbs_tesis_kodu`). There is NO campus_code / first-block fallback.
+ * When it is not configured the guest is still checked in (people must get a room) and the KBS outbox row is written
+ * as DEAD_LETTER `KBS_TESIS_KODU_NOT_CONFIGURED:<block>` so FO / IT see it immediately.
+ */
+function kbsSchemaForFacility(facilityCode: string) {
+  return facilityCode ? KbsNotificationPayloadSchema : KbsNotificationPayloadSchema.omit({ facilityCode: true });
+}
+function kbsMissingFacilityDetail(facilityCode: string, blockCode: string | null | undefined): string | null {
+  return facilityCode ? null : `KBS_TESIS_KODU_NOT_CONFIGURED:${blockCode?.trim() || 'UNKNOWN_BLOCK'}`;
+}
+
 export class ReservationLifecycleRepository {
   constructor(private readonly driver: SqlQueryDriver) {}
 
@@ -2352,7 +2365,9 @@ export class ReservationLifecycleRepository {
               toUnitNumber: targetUnit.unit_number,
               roomNumber: targetUnit.unit_number,
               eventTimestampIso: moveTimestampIso,
-              facilityCode: targetBlockRes.rows[0]?.kbs_tesis_kodu ?? null,
+              ...(targetBlockRes.rows[0]?.kbs_tesis_kodu?.trim()
+                ? { facilityCode: targetBlockRes.rows[0].kbs_tesis_kodu.trim() }
+                : {}),
               jurisdiction: kbsTarget === 'KBS_JANDARMA' ? 'JANDARMA' : 'EGM_POLIS',
               businessDate,
               reason: opts?.reason ?? null,
@@ -2674,12 +2689,6 @@ export class ReservationLifecycleRepository {
         }
       }
 
-      const campusRes = await client.query<{ campus_code: string }>(
-        `SELECT campus_code FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid LIMIT 1`,
-        [tenantUuid],
-      );
-      const campusFacilityFallback = campusRes.rows[0]?.campus_code?.trim() || '';
-
       if (nextStatus === 'CHECKED_IN') {
         if (!cur.assigned_unit_id) {
           throw new Error('UNIT_ASSIGNMENT_REQUIRED_FOR_CHECKIN: Reservation must have an assigned physical unit.');
@@ -2692,9 +2701,10 @@ export class ReservationLifecycleRepository {
           hk_condition_status: string;
           kbs_tesis_kodu: string | null;
           kbs_authority_type: string | null;
+          block_code: string | null;
         }>(
           `SELECT u.unit_number, u.fo_occupancy_status, u.hk_condition_status,
-                  b.kbs_tesis_kodu, b.kbs_authority_type
+                  b.kbs_tesis_kodu, b.kbs_authority_type, b.block_code
            FROM public.physical_unit u
            LEFT JOIN public.campus_building_block b ON b.block_id = u.block_id
            WHERE u.tenant_id = $1::uuid AND u.unit_id = $2::uuid
@@ -2785,7 +2795,8 @@ export class ReservationLifecycleRepository {
         }
 
         const effectiveNationalityIso3 = normalizeIsoCountryToIso3(effectiveCountry);
-        const effectiveFacilityCode = unit.kbs_tesis_kodu?.trim() || campusFacilityFallback;
+        const effectiveFacilityCode = unit.kbs_tesis_kodu?.trim() ?? '';
+        const girisFacilityDeadLetter = kbsMissingFacilityDetail(effectiveFacilityCode, unit.block_code);
         const effectiveDocType =
           effectiveNationalityIso3 === 'TUR' && /^[1-9]\d{10}$/.test(effectiveId)
             ? 'TC_KIMLIK_KARTI'
@@ -2801,14 +2812,13 @@ export class ReservationLifecycleRepository {
         if (!effectiveId) missingKbsFields.push('tckn_or_passport');
         if (!effectiveBirthDate) missingKbsFields.push('birth_date');
         if (!effectiveGender) missingKbsFields.push('gender');
-        if (!effectiveFacilityCode) missingKbsFields.push('facility_code');
         if (missingKbsFields.length > 0) {
           throw new KbsIncompleteIdentityError([
             `KBS_1774_REQUIRED_FIELDS_MISSING: Missing mandatory KBS 1774 fields: ${missingKbsFields.join(', ')}`,
           ]);
         }
 
-        const kbsGirisCheck = KbsNotificationPayloadSchema.safeParse({
+        const kbsGirisCheck = kbsSchemaForFacility(effectiveFacilityCode).safeParse({
           eventType: 'GIRIS',
           identityNumber: effectiveId,
           documentType: effectiveDocType,
@@ -2880,9 +2890,10 @@ export class ReservationLifecycleRepository {
         await client.query(
           `INSERT INTO public.integration_transactional_outbox (
              outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
-             payload_jsonb, delivery_status
+             payload_jsonb, delivery_status, last_error_detail
            ) VALUES (
-             $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb, 'PENDING'
+             $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb,
+             CASE WHEN $7::text IS NULL THEN 'PENDING' ELSE 'DEAD_LETTER' END, $7::text
            )
            ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
           [
@@ -2907,6 +2918,7 @@ export class ReservationLifecycleRepository {
                 motherName: effectiveMother,
               },
             }),
+            girisFacilityDeadLetter,
           ],
         );
 
@@ -2986,7 +2998,7 @@ export class ReservationLifecycleRepository {
                 `KBS_1774_COMPANION_REQUIRED_FIELDS_MISSING(${comp.profile_id}): ${compMissing.join(', ')}`,
               ]);
             }
-            const compKbsCheck = KbsNotificationPayloadSchema.safeParse({
+            const compKbsCheck = kbsSchemaForFacility(effectiveFacilityCode).safeParse({
               eventType: 'GIRIS',
               identityNumber: compId,
               documentType: compDocType,
@@ -3016,9 +3028,10 @@ export class ReservationLifecycleRepository {
             await client.query(
               `INSERT INTO public.integration_transactional_outbox (
                  outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
-                 payload_jsonb, delivery_status
+                 payload_jsonb, delivery_status, last_error_detail
                ) VALUES (
-                 $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb, 'PENDING'
+                 $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb,
+                 CASE WHEN $7::text IS NULL THEN 'PENDING' ELSE 'DEAD_LETTER' END, $7::text
                )
                ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
               [
@@ -3043,6 +3056,7 @@ export class ReservationLifecycleRepository {
                     motherName: comp.mother_name ?? null,
                   },
                 }),
+                girisFacilityDeadLetter,
               ],
             );
           }
@@ -3459,8 +3473,9 @@ export class ReservationLifecycleRepository {
               unit_number: string;
               kbs_tesis_kodu: string | null;
               kbs_authority_type: string | null;
+              block_code: string | null;
             }>(
-              `SELECT u.unit_number, b.kbs_tesis_kodu, b.kbs_authority_type
+              `SELECT u.unit_number, b.kbs_tesis_kodu, b.kbs_authority_type, b.block_code
                FROM public.physical_unit u
                LEFT JOIN public.campus_building_block b ON b.block_id = u.block_id
                WHERE u.tenant_id = $1::uuid AND u.unit_id = $2::uuid
@@ -3469,7 +3484,8 @@ export class ReservationLifecycleRepository {
             )
           : { rows: [] };
         const coUnit = coUnitRes.rows[0];
-        const coFacilityCode = coUnit?.kbs_tesis_kodu?.trim() || campusFacilityFallback;
+        const coFacilityCode = coUnit?.kbs_tesis_kodu?.trim() ?? '';
+        const cikisFacilityDeadLetter = kbsMissingFacilityDetail(coFacilityCode, coUnit?.block_code);
         const coIdentity = (opts?.tcknOrPassport?.trim() || curDecryptedId?.trim() || '').trim();
         const coCountry = (opts?.citizenshipCountry?.trim() || cur.citizenship_country || '').trim();
         const coNatIso3 = normalizeIsoCountryToIso3(coCountry);
@@ -3487,7 +3503,7 @@ export class ReservationLifecycleRepository {
             ? 'JANDARMA'
             : 'EGM_POLIS');
 
-        const kbsCikisCheck = KbsNotificationPayloadSchema.safeParse({
+        const kbsCikisCheck = kbsSchemaForFacility(coFacilityCode).safeParse({
           eventType: 'CIKIS',
           identityNumber: coIdentity,
           documentType: coDocType,
@@ -3522,9 +3538,10 @@ export class ReservationLifecycleRepository {
         await client.query(
           `INSERT INTO public.integration_transactional_outbox (
              outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
-             payload_jsonb, delivery_status
+             payload_jsonb, delivery_status, last_error_detail
            ) VALUES (
-             $1::uuid, $2::uuid, $3::uuid, 'KBS_CIKIS', $4, $5::jsonb, 'PENDING'
+             $1::uuid, $2::uuid, $3::uuid, 'KBS_CIKIS', $4, $5::jsonb,
+             CASE WHEN $6::text IS NULL THEN 'PENDING' ELSE 'DEAD_LETTER' END, $6::text
            )
            ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
           [
@@ -3538,6 +3555,7 @@ export class ReservationLifecycleRepository {
               unitNumber: kbsCikisCheck.data.roomNumber,
               checkedOutAt: kbsCikisCheck.data.eventTimestampIso,
             }),
+            cikisFacilityDeadLetter,
           ],
         );
 
@@ -3558,7 +3576,7 @@ export class ReservationLifecycleRepository {
             compNatIso3 === 'TUR' && /^[1-9]\d{10}$/.test(compId)
               ? 'TC_KIMLIK_KARTI'
               : 'YABANCI_PASAPORT';
-          const compCikisCheck = KbsNotificationPayloadSchema.safeParse({
+          const compCikisCheck = kbsSchemaForFacility(coFacilityCode).safeParse({
             eventType: 'CIKIS',
             identityNumber: compId,
             documentType: compDocType,
@@ -3586,9 +3604,10 @@ export class ReservationLifecycleRepository {
           await client.query(
             `INSERT INTO public.integration_transactional_outbox (
                outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
-               payload_jsonb, delivery_status
+               payload_jsonb, delivery_status, last_error_detail
              ) VALUES (
-               $1::uuid, $2::uuid, $3::uuid, 'KBS_CIKIS', $4, $5::jsonb, 'PENDING'
+               $1::uuid, $2::uuid, $3::uuid, 'KBS_CIKIS', $4, $5::jsonb,
+               CASE WHEN $6::text IS NULL THEN 'PENDING' ELSE 'DEAD_LETTER' END, $6::text
              )
              ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
             [
@@ -3603,6 +3622,7 @@ export class ReservationLifecycleRepository {
                 occupantProfileId: comp.profile_id,
                 checkedOutAt: compCikisCheck.data.eventTimestampIso,
               }),
+              cikisFacilityDeadLetter,
             ],
           );
         }
@@ -4659,8 +4679,9 @@ export class ReservationLifecycleRepository {
           unit_number: string;
           kbs_tesis_kodu: string | null;
           kbs_authority_type: string | null;
+          block_code: string | null;
         }>(
-          `SELECT u.unit_number, b.kbs_tesis_kodu, b.kbs_authority_type
+          `SELECT u.unit_number, b.kbs_tesis_kodu, b.kbs_authority_type, b.block_code
              FROM public.physical_unit u
              LEFT JOIN public.campus_building_block b ON b.block_id = u.block_id
             WHERE u.tenant_id = $1::uuid AND u.unit_id = $2::uuid
@@ -4674,9 +4695,10 @@ export class ReservationLifecycleRepository {
         await client.query(
           `INSERT INTO public.integration_transactional_outbox (
              outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
-             payload_jsonb, delivery_status
+             payload_jsonb, delivery_status, last_error_detail
            ) VALUES (
-             $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb, 'PENDING'
+             $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb,
+             CASE WHEN $7::text IS NULL THEN 'PENDING' ELSE 'DEAD_LETTER' END, $7::text
            )
            ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
           [
@@ -4692,7 +4714,7 @@ export class ReservationLifecycleRepository {
               stayId,
               unitId: r.assigned_unit_id,
               unitNumber: unitBlock?.unit_number ?? null,
-              facilityCode: unitBlock?.kbs_tesis_kodu ?? null,
+              ...(unitBlock?.kbs_tesis_kodu?.trim() ? { facilityCode: unitBlock.kbs_tesis_kodu.trim() } : {}),
               jurisdiction: kbsTarget === 'KBS_JANDARMA' ? 'JANDARMA' : 'EGM_POLIS',
               businessDate,
               occupant: {
@@ -4705,6 +4727,7 @@ export class ReservationLifecycleRepository {
                 gender: profile.gender,
               },
             }),
+            kbsMissingFacilityDetail(unitBlock?.kbs_tesis_kodu?.trim() ?? '', unitBlock?.block_code),
           ],
         );
       }

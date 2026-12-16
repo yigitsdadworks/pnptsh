@@ -11,7 +11,7 @@
 
 import type { DatabaseQueryClient } from './read-replica.js';
 
-export const EXPECTED_MIGRATION_STEP = 61;
+export const EXPECTED_MIGRATION_STEP = 62;
 
 export interface CriticalSchemaCheck {
   readonly schema?: string;
@@ -48,6 +48,41 @@ export const REQUIRED_CRITICAL_SCHEMA_CHECKS: readonly CriticalSchemaCheck[] = [
     schema: 'public',
     table: 'folio_window',
     columns: ['window_purpose', 'seller_vkn_id'],
+  },
+  {
+    schema: 'public',
+    table: 'pos_okc_ariza_register',
+    columns: ['register_id', 'tenant_id', 'event_type', 'pos_check_id', 'supervisor_user_id', 'reason_code'],
+  },
+  {
+    schema: 'public',
+    table: 'pos_tender_authorization',
+    columns: ['authorization_id', 'tenant_id', 'pos_check_id', 'bank_auth_code', 'host_ref', 'card_mask', 'source'],
+  },
+  {
+    schema: 'public',
+    table: 'ts_refund_payable',
+    columns: ['within_statutory_window'],
+  },
+  {
+    schema: 'public',
+    table: 'timeshare_deed_contract',
+    columns: ['termination_penalty_terms_jsonb'],
+  },
+  {
+    schema: 'public',
+    table: 'wms_three_way_match_voucher',
+    columns: ['supplier_invoice_doc_type', 'supplier_invoice_doc_ref', 'invoice_source'],
+  },
+  {
+    schema: 'public',
+    table: 'iam_staff_user',
+    columns: ['is_system_actor'],
+  },
+  {
+    schema: 'public',
+    table: 'legal_entity_vkn',
+    columns: ['logo_auxil_code'],
   },
   {
     schema: 'public',

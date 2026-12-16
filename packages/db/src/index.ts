@@ -22,6 +22,8 @@ export * from './live-postgres-write-through-adapter.js';
 export * from './pg-pool-driver.js';
 export * from './live-report-sql-hydrator.js';
 export * from './sister-app-pg-helper.js';
+export * from './pos-okc-tahsilat.js';
+export * from './system-actors.js';
 export * from './tenant-context-resolver.js';
 export * from './repositories/index.js';
 export * from './repositories/actor-header-jti-repository.js';

@@ -25,6 +25,7 @@ import {
   toDeterministicUuid,
 } from '@panoptesh/db';
 import { seedSisterAppBaselineFixtureTx } from '@panoptesh/db/testing';
+import { cardAuthEvidence, startOkcDaemonDouble, type OkcDaemonDouble } from './helpers/okc-daemon-double.js';
 import { createPosKdsTerminalServer } from '../pos-kds-server.js';
 import { resetLivePosKdsStore } from '../screens/PosAndKdsScreens.js';
 
@@ -69,7 +70,11 @@ describe('Wave-3 Sprint 03 — :4101 POS Floor Plan, NFC Room Charge, Sub-Check 
   let posBaseUrl: string;
   let authToken = '';
 
+  let okcDouble: OkcDaemonDouble;
+
   beforeAll(async () => {
+    okcDouble = await startOkcDaemonDouble();
+    process.env['PANOPTESH_EDGE_LAN_URL'] = okcDouble.url;
     resetLivePosKdsStore(tenantId);
     driver = new PostgresPoolSqlDriver({ connectionString: DATABASE_URL });
 
@@ -244,6 +249,8 @@ describe('Wave-3 Sprint 03 — :4101 POS Floor Plan, NFC Room Charge, Sub-Check 
   });
 
   afterAll(async () => {
+    await okcDouble?.close();
+    delete process.env['PANOPTESH_EDGE_LAN_URL'];
     if (posServer) {
       await new Promise<void>((resolve) => posServer.close(() => resolve()));
     }
@@ -417,6 +424,7 @@ describe('Wave-3 Sprint 03 — :4101 POS Floor Plan, NFC Room Charge, Sub-Check 
         checkId,
         subCheckId: sc1Id,
         paymentMethod: 'CARD',
+        cardAuthorization: cardAuthEvidence('520.00'),
       },
       authToken,
     );

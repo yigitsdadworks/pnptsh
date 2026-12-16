@@ -65,6 +65,13 @@ import {
   recordAuditTrailEventTx,
   isPgConnectivityError,
   kdvPercentForPluTaxTypeCode,
+  normalizeStatutoryKdvPct,
+  resolveOutputKdvGlAccount,
+  parsePosCardAuthEvidence,
+  enqueueTahsilatOutboxTx,
+  insertPosCardAuthEvidenceTx,
+  finalizeTahsilatAttemptTx,
+  type PosCardAuthEvidence,
   type PostgresPoolSqlDriver,
 } from '@panoptesh/db';
 import {
@@ -92,6 +99,7 @@ import {
   type KdsTicketStatus,
   type PosLineFireStatus,
 } from './screens/PosAndKdsScreens.js';
+import { type OkcTahsilatRequestV1 } from '@panoptesh/contracts';
 import {
   TouchPosTerminalController,
   type PosPluItem,
@@ -2734,7 +2742,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             String(body['unitPriceTry'] || '0.00')
               .replace(/[^0-9.-]/g, '')
               .trim() || '0.00';
-          const effectiveKdv = (isNaN(parsedKdv) ? (isAlcoholic ? 20 : 10) : parsedKdv) as 1 | 10 | 20;
+          const effectiveKdv = (isNaN(parsedKdv) ? (isAlcoholic ? 20 : 10) : parsedKdv) as 0 | 1 | 10 | 20;
           const taxCat = (body['taxCategory'] ||
             (isAlcoholic || effectiveKdv === 20
               ? 'ALCOHOLIC_BEVERAGE_20'
@@ -3217,7 +3225,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
             const resolvedPersistedItems = new Map<
               string,
-              { unitPriceTry: string; grossTry: string; kdsStationCode: string; kdvPercent: 1 | 10 | 20 }
+              { unitPriceTry: string; grossTry: string; kdsStationCode: string; kdvPercent: 0 | 1 | 10 | 20 }
             >();
 
             for (let idx = 0; idx < itemsToPersist.length; idx++) {
@@ -4077,6 +4085,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           kdvTry?: string;
         };
         let pgHeaderFound = false;
+        let pgGuestCoverCount: number | null = null;
         let candidateItems: SettleDiscountedItem[] = [];
         let pgTotalAfterDiscountTry: string | undefined;
         let pgSubtotalAfterDiscountTry: string | undefined;
@@ -4095,8 +4104,9 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               pos_check_id: string;
               check_status: string | null;
               closed_at: Date | string | null;
+              guest_cover_count: number | null;
             }>(
-              `SELECT pos_check_id::text, check_status, closed_at
+              `SELECT pos_check_id::text, check_status, closed_at, guest_cover_count
                  FROM public.pos_check_header
                 WHERE tenant_id = $1::uuid
                   AND pos_check_id = $2::uuid
@@ -4183,6 +4193,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
           if (pgCheckState.header) {
             pgHeaderFound = true;
+            pgGuestCoverCount =
+              typeof pgCheckState.header.guest_cover_count === 'number' ? pgCheckState.header.guest_cover_count : null;
             const hdrStatus = String(pgCheckState.header.check_status || 'OPEN').toUpperCase();
             if (
               !subCheckId &&
@@ -4282,7 +4294,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         if (subCheckId && targetSubCheckAmountTry) {
           const subGross = parseCleanMoneyAmount(targetSubCheckAmountTry, '0.00');
           // W2-4.1: Compute exact item-weighted pro-rata statutory VAT breakdown (1% / 10% / 20%) across active check lines
-          const kdvBuckets = new Map<1 | 10 | 20, Decimal>([
+          const kdvBuckets = new Map<0 | 1 | 10 | 20, Decimal>([
+            [0, new Decimal(0)],
             [1, new Decimal(0)],
             [10, new Decimal(0)],
             [20, new Decimal(0)],
@@ -4293,15 +4306,11 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               ? parseCleanMoneyAmount(it.grossTry, '0.00').amount
               : parseCleanMoneyAmount(it.unitPriceTry, '0.00').amount.times(qtyDec);
             if (!itemGross.gt(0)) continue;
-            const rate: 1 | 10 | 20 =
-              it.kdvPercent === 1
-                ? 1
-                : it.kdvPercent === 20 || it.name.toLowerCase().includes('rak')
-                  ? 20
-                  : 10;
+            // P2-3: the rate is authoritative PG/PLU data; never guessed from the item name.
+            const rate = normalizeStatutoryKdvPct(it.kdvPercent);
             kdvBuckets.set(rate, (kdvBuckets.get(rate) ?? new Decimal(0)).plus(itemGross));
           }
-          const nonZeroBuckets = ([1, 10, 20] as const)
+          const nonZeroBuckets = ([0, 1, 10, 20] as const)
             .map((rate) => ({ rate, weight: kdvBuckets.get(rate) ?? new Decimal(0) }))
             .filter((b) => b.weight.gt(0));
 
@@ -4319,11 +4328,13 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               const bucketKdv = Money.from(bucketGross.amount.minus(baseDec), 'TRY');
               const isAlc = bucket.rate === 20;
               const taxCat: PosPluItem['taxCategory'] =
-                bucket.rate === 1
-                  ? 'STAPLE_RETAIL_1'
-                  : isAlc
-                    ? 'ALCOHOLIC_BEVERAGE_20'
-                    : 'FOOD_NON_ALCOHOLIC_10';
+                bucket.rate === 0
+                  ? 'EXEMPT_0'
+                  : bucket.rate === 1
+                    ? 'STAPLE_RETAIL_1'
+                    : isAlc
+                      ? 'ALCOHOLIC_BEVERAGE_20'
+                      : 'FOOD_NON_ALCOHOLIC_10';
               orderLines.push({
                 lineId: `LINE-SUB-${subCheckId}-KDV${bucket.rate}`,
                 plu: {
@@ -4335,7 +4346,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   kdvPercent: bucket.rate,
                   isAlcoholic: isAlc,
                   sellerVkn,
-                  departmentCode: isAlc ? 3 : bucket.rate === 1 ? 1 : 2,
+                  departmentCode: isAlc ? 3 : bucket.rate === 1 ? 1 : bucket.rate === 0 ? 0 : 2,
                 },
                 quantity: 1,
                 lineGross: bucketGross,
@@ -4374,19 +4385,20 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               it.unitPriceTry || lineGross.amount.dividedBy(qty).toFixed(2),
               '250.00',
             );
-            const kdvPercent: 1 | 10 | 20 =
-              it.kdvPercent === 1 ? 1 : it.kdvPercent === 20 ? 20 : 10;
+            const kdvPercent = normalizeStatutoryKdvPct(it.kdvPercent);
             const lineKdv =
               it.kdvTry !== undefined
                 ? Money.from(it.kdvTry, 'TRY')
                 : Money.from(computeNetAndKdvFromGross(lineGross.amount, kdvPercent).kdv.toFixed(2), 'TRY');
-            const isAlc = kdvPercent === 20 || it.name.toLowerCase().includes('rak');
+            const isAlc = kdvPercent === 20;
             const taxCat: PosPluItem['taxCategory'] =
-              kdvPercent === 1
-                ? 'STAPLE_RETAIL_1'
-                : isAlc
-                  ? 'ALCOHOLIC_BEVERAGE_20'
-                  : 'FOOD_NON_ALCOHOLIC_10';
+              kdvPercent === 0
+                ? 'EXEMPT_0'
+                : kdvPercent === 1
+                  ? 'STAPLE_RETAIL_1'
+                  : isAlc
+                    ? 'ALCOHOLIC_BEVERAGE_20'
+                    : 'FOOD_NON_ALCOHOLIC_10';
             orderLines.push({
               lineId: it.lineId || `LINE-STL-${idx + 1}`,
               plu: {
@@ -4398,7 +4410,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 kdvPercent,
                 isAlcoholic: isAlc,
                 sellerVkn,
-                departmentCode: isAlc ? 3 : 2,
+                departmentCode: isAlc ? 3 : kdvPercent === 0 ? 0 : 2,
               },
               quantity: qty,
               lineGross,
@@ -4406,39 +4418,17 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             });
           }
         } else {
-          const fallbackGross = parseCleanMoneyAmount(
-            body['settledTryFormatted'] || body['amountTry'] || existingChk?.totalTryFormatted || '0.00',
-            '0.00',
+          // P2-11: unreachable (the PG guard above returns 422 EMPTY_CHECK_CANNOT_SETTLE for line-less checks);
+          // never synthesize an 'Adisyon' line or read an amount from the request body.
+          res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'POS_CHECK_HAS_NO_LINES',
+              message: `Check ${checkId || '(none)'} has no active lines to settle.`,
+            }),
           );
-          if (!fallbackGross.amount.gt(0)) {
-            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(
-              JSON.stringify({
-                ok: false,
-                error: 'EMPTY_CHECK_CANNOT_SETTLE',
-                message: `Check ${checkId || '(none)'} has no active lines or positive settlement amount.`,
-              }),
-            );
-            return;
-          }
-          const { kdv: fallbackKdvDec } = computeNetAndKdvFromGross(fallbackGross.amount, 10);
-          orderLines.push({
-            lineId: `LINE-STL-${checkId}`,
-            plu: {
-              pluId: `PLU-${checkId}`,
-              code: 'PLU-STL-01',
-              name: String(body['itemName'] || `Adisyon ${checkId}`),
-              unitPrice: fallbackGross,
-              taxCategory: 'FOOD_NON_ALCOHOLIC_10',
-              kdvPercent: 10,
-              isAlcoholic: false,
-              sellerVkn,
-              departmentCode: 2,
-            },
-            quantity: 1,
-            lineGross: fallbackGross,
-            lineKdv: Money.from(fallbackKdvDec.toFixed(2), 'TRY'),
-          });
+          return;
         }
 
         const tipLiabilityAmount =
@@ -4583,6 +4573,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           tenders: splitTenders,
           isNetworkOnline,
           ...(offlineEscrowPayload ? { offlineEscrowPayload } : {}),
+          ...(subCheckId ? { subCheckId } : {}),
         };
 
         // P0-08: Pure pre-flight validation BEFORE PG transaction (ZERO ÖKC hardware dispatch, ZERO RAM mutation)
@@ -4611,11 +4602,149 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
         const isPureRoomCharge =
           splitTenders.length > 0 && splitTenders.every((t) => t.tenderType === 'ROOM_CHARGE');
+        // ====================================================================================
+        // Wave-19 Sprint 02 (P0-3 / P1-9, VUK 598): Tahsilat build, card evidence, ÖKC pre-flight
+        // gate and supervisor-gated arıza path. ALL of this runs BEFORE the settlement transaction
+        // so a refused sale leaves no header, ledger or outbox row behind.
+        // ====================================================================================
+        const sendSettleJson = (status: number, payload: Record<string, unknown>): void => {
+          res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(payload));
+        };
+        const hasOkcPaymentTender = splitTenders.some((t) => t.tenderType !== 'ROOM_CHARGE');
+        let okcTahsilat: OkcTahsilatRequestV1 | null = null;
+        if (hasOkcPaymentTender) {
+          try {
+            okcTahsilat = activeTouchPosController.buildTahsilatRequest(settlementRequest);
+          } catch (tahsilatErr: unknown) {
+            sendSettleJson(422, {
+              ok: false,
+              error: 'GMP3_PAYLOAD_INVALID',
+              message: tahsilatErr instanceof Error ? tahsilatErr.message : String(tahsilatErr),
+            });
+            return;
+          }
+        }
+        const verifySettlementSupervisor = async (rawActor: unknown, rawPin: unknown): Promise<string | null> => {
+          const supActorId = String(rawActor ?? '').trim();
+          const supPin = String(rawPin ?? '').trim();
+          if (!supActorId || !supPin) return null;
+          if (pgDriver) {
+            try {
+              await StaffIamAuthenticator.loadStaffDirectoryFromPostgres(pgDriver, toDeterministicUuid('tenant', tenantId));
+            } catch {
+              // Best-effort directory hydration before PIN verification
+            }
+          }
+          const supCheck = await verifyPosSupervisorPinAsync(supPin, supActorId);
+          return supCheck.authorized ? (supCheck.verifiedActorId ?? null) : null;
+        };
+
+        // --- ÖKC arıza (device fault) manual path: supervisor + reason code + note required ---
+        const OKC_ARIZA_REASON_CODES = new Set(['DEVICE_FAULT', 'POWER', 'NETWORK', 'SERVICE_VISIT']);
+        const rawOkcAriza =
+          body['okcAriza'] && typeof body['okcAriza'] === 'object' && !Array.isArray(body['okcAriza'])
+            ? (body['okcAriza'] as Record<string, unknown>)
+            : null;
+        let okcArizaSupervisorActorId: string | null = null;
+        let okcArizaReasonCode = '';
+        let okcArizaNote = '';
+        let okcArizaServiceTicketNo: string | null = null;
+        if (rawOkcAriza) {
+          if (!hasOkcPaymentTender || !okcTahsilat) {
+            sendSettleJson(422, {
+              ok: false,
+              error: 'OKC_ARIZA_NOT_APPLICABLE',
+              message: 'okcAriza applies only to checks with a CASH/CARD/WRISTBAND tender.',
+            });
+            return;
+          }
+          okcArizaReasonCode = String(rawOkcAriza['reasonCode'] ?? '').trim().toUpperCase();
+          okcArizaNote = String(rawOkcAriza['note'] ?? '').trim();
+          if (!OKC_ARIZA_REASON_CODES.has(okcArizaReasonCode) || !okcArizaNote) {
+            sendSettleJson(422, {
+              ok: false,
+              error: 'OKC_ARIZA_REASON_REQUIRED',
+              message: 'okcAriza requires reasonCode (DEVICE_FAULT|POWER|NETWORK|SERVICE_VISIT) and a free-text note.',
+            });
+            return;
+          }
+          const rawTicketNo = String(rawOkcAriza['serviceTicketNo'] ?? '').trim();
+          okcArizaServiceTicketNo = rawTicketNo || null;
+          okcArizaSupervisorActorId = await verifySettlementSupervisor(
+            rawOkcAriza['supervisorActorId'],
+            rawOkcAriza['supervisorPin'],
+          );
+          if (!okcArizaSupervisorActorId) {
+            sendSettleJson(403, {
+              ok: false,
+              error: 'SUPERVISOR_PIN_REQUIRED',
+              message: 'The ÖKC arıza manual path requires a valid supervisor actor ID and PIN.',
+            });
+            return;
+          }
+        }
+
+        // --- D3-safe card authorization evidence (no PAN) ---
+        let cardAuthEvidence: readonly PosCardAuthEvidence[] = [];
+        const cardTenderRows = splitTenders.filter((t) => t.tenderType === 'CREDIT_CARD');
+        if (cardTenderRows.length > 0) {
+          const cardTenderSum = cardTenderRows.reduce((acc, t) => acc.plus(t.amount.amount), new Decimal(0));
+          const parsedEvidence = await parsePosCardAuthEvidence(body, cardTenderSum.toFixed(2), {
+            existingSupervisorActorId: okcArizaSupervisorActorId,
+            resolveSupervisor: (a) => verifySettlementSupervisor(a['supervisorActorId'], a['supervisorPin']),
+          });
+          if (!parsedEvidence.ok) {
+            sendSettleJson(parsedEvidence.status, {
+              ok: false,
+              error: parsedEvidence.error,
+              message: parsedEvidence.message,
+            });
+            return;
+          }
+          cardAuthEvidence = parsedEvidence.evidence;
+          okcArizaSupervisorActorId = parsedEvidence.supervisorActorId;
+        }
+
+        // --- Pre-flight ÖKC health BEFORE commit (fail closed: offline OR not configured) ---
+        if (hasOkcPaymentTender && preFlightResult.isOnline && !rawOkcAriza) {
+          const okcHealthResult = await activeTouchPosController.okcHealth();
+          if (!okcHealthResult.healthy) {
+            const hasRoomContext = Boolean(
+              (typeof body['roomNumber'] === 'string' && body['roomNumber'].trim()) ||
+                (typeof body['reservationId'] === 'string' && body['reservationId'].trim()) ||
+                (typeof body['wristbandId'] === 'string' && body['wristbandId'].trim()),
+            );
+            sendSettleJson(409, {
+              ok: false,
+              error: 'OKC_UNAVAILABLE',
+              message: `ÖKC terminal ${okcHealthResult.terminalId} is unavailable (${okcHealthResult.reason}); the sale was NOT committed.`,
+              reason: okcHealthResult.reason,
+              options: [
+                'ALTERNATE_TERMINAL',
+                'ORCHESTRATOR_LINK',
+                ...(hasRoomContext ? ['ROOM_CHARGE'] : []),
+                'OKC_ARIZA_MANUAL',
+              ],
+            });
+            return;
+          }
+        }
+
         const settledAtUtc = new Date().toISOString();
         const settledTryFormatted = preFlightResult.grandTotalPaid.format();
-        let fiscalSyncStatus: 'SYNCED' | 'FISCAL_PENDING' | 'QUEUED_OFFLINE_RETRY' | 'NON_FISCAL_ROOM_TRANSFER' =
-          isPureRoomCharge ? 'NON_FISCAL_ROOM_TRANSFER' : 'FISCAL_PENDING';
-        const kdvBreakdownMap = new Map<1 | 10 | 20, { gross: Decimal; kdv: Decimal }>();
+        let fiscalSyncStatus:
+          | 'SYNCED'
+          | 'FISCAL_PENDING'
+          | 'QUEUED_OFFLINE_RETRY'
+          | 'NON_FISCAL_ROOM_TRANSFER'
+          | 'OKC_ARIZA_MANUAL'
+          | 'FISCAL_REJECTED' = isPureRoomCharge
+          ? 'NON_FISCAL_ROOM_TRANSFER'
+          : rawOkcAriza
+            ? 'OKC_ARIZA_MANUAL'
+            : 'FISCAL_PENDING';
+        const kdvBreakdownMap = new Map<0 | 1 | 10 | 20, { gross: Decimal; kdv: Decimal }>();
         for (const l of orderLines) {
           const r = l.plu.kdvPercent;
           const prev = kdvBreakdownMap.get(r) ?? { gross: new Decimal(0), kdv: new Decimal(0) };
@@ -4636,12 +4765,18 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               netTry: netDec.toFixed(2),
               kdvTry: kdvDec.toFixed(2),
               vatGlAccountCode:
-                kdvPercent === 1 ? '391.01.001' : kdvPercent === 20 ? '391.01.020' : '391.01.010',
+                resolveOutputKdvGlAccount(kdvPercent),
             };
           });
         const settlementSummary: {
           settlementMode: 'ONLINE_GMP3' | 'OFFLINE_ESCROW_FALLBACK';
-          fiscalSyncStatus: 'SYNCED' | 'FISCAL_PENDING' | 'QUEUED_OFFLINE_RETRY' | 'NON_FISCAL_ROOM_TRANSFER';
+          fiscalSyncStatus:
+            | 'SYNCED'
+            | 'FISCAL_PENDING'
+            | 'QUEUED_OFFLINE_RETRY'
+            | 'NON_FISCAL_ROOM_TRANSFER'
+            | 'OKC_ARIZA_MANUAL'
+            | 'FISCAL_REJECTED';
           totalTaxableGrossTry: string;
           totalKdvTry: string;
           tipLiabilityTry: string;
@@ -4662,9 +4797,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
         const lotQuantityUpdates = new Map<string, string>();
         const bomDepleted: LivePosBomDepletionRecord[] = [];
-        const itemsForBom = candidateItems.length > 0
-          ? candidateItems
-          : [{ lineId: `L-${checkId}`, name: String(body['itemName'] || `Adisyon ${checkId}`), quantity: 1, unitPriceTry: settlementSummary.totalTaxableGrossTry, grossTry: settledTryFormatted, kdvPercent: 10 }];
+        const itemsForBom = candidateItems;
 
         let parentCheckClosed = !subCheckId;
         let remainingCheckBalanceTry = '0.00';
@@ -4672,10 +4805,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const effectiveCheckTotalTry =
           pgTotalAfterDiscountTry ??
           (!subCheckId ? preFlightResult.totalTaxableGross.amount.toFixed(2) : existingChk?.totalTry ?? preFlightResult.totalTaxableGross.amount.toFixed(2));
-        const nextTotalTryFormatted =
-          !pgHeaderFound && body['settledTryFormatted']
-            ? String(body['settledTryFormatted'])
-            : `${effectiveCheckTotalTry} TRY`;
+        const nextTotalTryFormatted = `${effectiveCheckTotalTry} TRY`;
         const candidateChk: LivePosCheck = existingChk
           ? {
               ...existingChk,
@@ -4695,7 +4825,11 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               tableCode,
               outletCode,
               sellerVkn,
-              covers: 2,
+              covers:
+                pgGuestCoverCount ??
+                (() => {
+                  throw new Error(`POS_CHECK_STATE_INVARIANT: check ${checkId} has neither a RAM state nor a PG guest_cover_count.`);
+                })(),
               status: parentCheckClosed ? newStatus : 'PARTIALLY_SETTLED',
               totalTry: effectiveCheckTotalTry,
               totalTryFormatted: nextTotalTryFormatted,
@@ -4927,6 +5061,74 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                      fiscal_sync_status = $3
                  WHERE pos_check_id = $1::uuid`,
                 [posCheckUuid, settlementSummary.tipLiabilityTry, fiscalSyncStatus],
+              );
+            }
+
+            // Wave-19 Sprint 02 (P0-3 / P1-9): the VUK 598 Tahsilat outbox row, the D3-safe card evidence and
+            // the arıza register row are written INSIDE the settlement transaction (atomic with the sale).
+            if (okcTahsilat) {
+              gmp3OutboxId = await enqueueTahsilatOutboxTx(client, {
+                tenantUuid: tenantCtx.tenantUuid,
+                sellerVknId: pc.vknUuid,
+                checkId: candidateChk.checkId,
+                subCheckId,
+                tahsilat: okcTahsilat,
+              });
+            }
+            const posUuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            let evidenceSupervisorUuid: string | null = null;
+            if (okcArizaSupervisorActorId) {
+              if (!posUuidRe.test(okcArizaSupervisorActorId)) {
+                throw new FolioResolutionError(
+                  422,
+                  'SUPERVISOR_ACTOR_NOT_RESOLVABLE',
+                  `Supervisor actor '${okcArizaSupervisorActorId}' is not a staff user UUID.`,
+                );
+              }
+              const supRes = await client.query<{ user_id: string }>(
+                `SELECT user_id::text FROM public.iam_staff_user
+                  WHERE tenant_id = $1::uuid AND user_id = $2::uuid AND is_active = true`,
+                [tenantCtx.tenantUuid, okcArizaSupervisorActorId],
+              );
+              if (!supRes.rows[0]) {
+                throw new FolioResolutionError(
+                  422,
+                  'SUPERVISOR_ACTOR_NOT_RESOLVABLE',
+                  `Supervisor ${okcArizaSupervisorActorId} is not an active staff user of this tenant.`,
+                );
+              }
+              evidenceSupervisorUuid = supRes.rows[0].user_id;
+            }
+            await insertPosCardAuthEvidenceTx(client, {
+              tenantUuid: tenantCtx.tenantUuid,
+              posCheckId: posCheckUuid,
+              subCheckId,
+              capturedBy: tenantCtx.actorStaffUserUuid,
+              supervisorUuid: evidenceSupervisorUuid,
+              evidence: cardAuthEvidence,
+            });
+            if (rawOkcAriza && okcTahsilat && evidenceSupervisorUuid) {
+              await client.query(
+                `INSERT INTO public.pos_okc_ariza_register (
+                   tenant_id, event_type, seller_vkn_id, outlet_code, terminal_id, pos_check_id, sub_check_code,
+                   tenders_jsonb, amount_try, supervisor_user_id, reason_code, reason_note, service_ticket_no, business_date
+                 ) VALUES ($1::uuid, 'ARIZA_OPENED', $2::uuid, $3, $4, $5::uuid, $6, $7::jsonb, $8::numeric(18,2),
+                           $9::uuid, $10, $11, $12, $13::date)`,
+                [
+                  tenantCtx.tenantUuid,
+                  pc.vknUuid,
+                  outletCode,
+                  okcTahsilat.terminalId,
+                  posCheckUuid,
+                  subCheckId ?? null,
+                  JSON.stringify(okcTahsilat.tenders),
+                  okcTahsilat.totalTry,
+                  evidenceSupervisorUuid,
+                  okcArizaReasonCode,
+                  okcArizaNote,
+                  okcArizaServiceTicketNo,
+                  businessDate,
+                ],
               );
             }
 
@@ -5257,7 +5459,10 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   bGross.toFixed(2),
                   '0.00',
                   directJournalBatchId,
-                  candidateChk.checkId.slice(0, 64),
+                  // P1-9 (D8): the card (108) clearing leg carries the bank host_ref for reconciliation.
+                  resolvedTenderGl.tenderKind !== 'CASH' && cardAuthEvidence.length === 1
+                    ? cardAuthEvidence[0]!.hostRef.slice(0, 64)
+                    : candidateChk.checkId.slice(0, 64),
                   tenantCtx.actorStaffUserUuid,
                   cashierShiftSessionId,
                 ]);
@@ -5403,9 +5608,16 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           }
         }
 
-        // P0-08: Dispatch ÖKC GMP-3 & mutate RAM state strictly AFTER PostgreSQL settlement transaction commits
-        const settlementResult = await activeTouchPosController.settleCheck(settlementRequest);
-        fiscalSyncStatus = settlementResult.fiscalSyncStatus ?? 'FISCAL_PENDING';
+        // P0-08: Dispatch the ÖKC Tahsilat & mutate RAM state strictly AFTER the PostgreSQL settlement transaction
+        // commits. The outbox row already exists (written atomically in the settlement transaction): a crash here
+        // leaves a PENDING row that the worker replays after the 2-minute hold window.
+        const settlementResult = await activeTouchPosController.settleCheck({
+          ...settlementRequest,
+          ...(rawOkcAriza ? { skipFiscalDispatch: true } : {}),
+        });
+        fiscalSyncStatus = rawOkcAriza
+          ? 'OKC_ARIZA_MANUAL'
+          : (settlementResult.fiscalSyncStatus ?? (isPureRoomCharge ? 'NON_FISCAL_ROOM_TRANSFER' : 'FISCAL_PENDING'));
         settlementSummary.settlementMode = settlementResult.settlementMode;
         settlementSummary.fiscalSyncStatus = fiscalSyncStatus;
         settlementSummary.settledAtUtc = settlementResult.settledAtUtc;
@@ -5423,42 +5635,15 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             ? settlementSummary.fiscalReceiptNumber.slice(0, 32)
             : null;
           await pgDriver.withTenantTransaction(tenantUuidPost, async (client) => {
-            await client.query(
-              `UPDATE public.pos_check_header
-                  SET gmp3_okc_receipt_no = COALESCE($2, gmp3_okc_receipt_no),
-                      fiscal_sync_status = $3
-                WHERE tenant_id = $1::uuid AND pos_check_id = $4::uuid`,
-              [tenantUuidPost, okcReceiptNoPost, fiscalSyncStatus, committedPosCheckUuid],
-            );
-            if (fiscalSyncStatus === 'FISCAL_PENDING' || fiscalSyncStatus === 'QUEUED_OFFLINE_RETRY') {
-              const gmp3OutboxUuid = toDeterministicUuid(
-                `gmp3_fiscal_outbox:${tenantUuidPost}`,
-                `${candidateChk.checkId}:${subCheckId ?? 'FULL'}`,
-              );
-              gmp3OutboxId = gmp3OutboxUuid;
-              await client.query(
-                `INSERT INTO public.integration_transactional_outbox (
-                   outbox_id, tenant_id, seller_vkn_id, target_system,
-                   idempotency_key, payload_jsonb, delivery_status, last_error_detail
-                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, 'GMP3_FISCAL_RECEIPT', $4, $5::jsonb, 'PENDING', $6)
-                 ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
-                [
-                  gmp3OutboxUuid,
-                  tenantUuidPost,
-                  committedVknUuid,
-                  `gmp3_receipt:${candidateChk.checkId}${subCheckId ? `:${subCheckId}` : ''}`,
-                  JSON.stringify({
-                    posCheckId: committedPosCheckUuid,
-                    checkId: candidateChk.checkId,
-                    ...(subCheckId ? { subCheckId } : {}),
-                    fiscalSyncStatus,
-                    grandTotalPaidTry: settlementSummary.grandTotalPaidTry,
-                    gmp3Request: settlementResult.queuedGmp3Payload ?? null,
-                  }),
-                  settlementResult.fiscalOfflineError ?? 'GMP3_DEVICE_OFFLINE',
-                ],
-              );
-            }
+            await finalizeTahsilatAttemptTx(client, {
+              tenantUuid: tenantUuidPost,
+              posCheckId: committedPosCheckUuid!,
+              outboxId: gmp3OutboxId,
+              fiscalSyncStatus,
+              okcReceiptNo: okcReceiptNoPost,
+              offlineError: settlementResult.fiscalOfflineError,
+              rejectedError: settlementResult.fiscalRejectedError,
+            });
           });
         }
 
@@ -9091,7 +9276,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             m.is_alcoholic_beverage === true ||
             taxCode === 'KDV_ALCOHOL_GENERAL' ||
             taxCode === 'KDV_20';
-          const resolvedKdvPercent: 1 | 10 | 20 = isAlcoholTile
+          const resolvedKdvPercent: 0 | 1 | 10 | 20 = isAlcoholTile
             ? 20
             : taxCode === 'KDV_STAPLE_1' || taxCode === 'KDV_1'
               ? 1

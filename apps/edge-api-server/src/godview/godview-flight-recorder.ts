@@ -6,6 +6,7 @@ import {
   toDeterministicUuid,
   type DatabaseQueryClient,
   type SqlQueryDriver,
+  resolveSystemActorTx,
 } from '@panoptesh/db';
 import { getRouterStateSynchronizer } from '../state/router-state-synchronizer.js';
 
@@ -835,20 +836,7 @@ export async function executeGodViewEntityActionAsync(
       [tenantUuid, campusCode, `Panoptes Campus (${tenantId})`],
     );
 
-    const defaultStaffUuid = toFlightRecorderUuid(`staff:${tenantUuid}`, 'sys_operator');
-    await client.query(
-      `INSERT INTO public.iam_staff_user (
-         user_id, tenant_id, username, full_name, role_code, department_no
-       ) VALUES ($1::uuid, $2::uuid, 'sys_operator', 'System Operational Actor', 'GENERAL_MANAGER', 1)
-       ON CONFLICT (tenant_id, username) DO NOTHING`,
-      [defaultStaffUuid, tenantUuid],
-    );
-    const staffRes = await client.query<{ user_id: string }>(
-      `SELECT user_id::text FROM public.iam_staff_user
-       WHERE tenant_id = $1::uuid AND username = 'sys_operator' LIMIT 1`,
-      [tenantUuid],
-    );
-    const actorUserUuid = staffRes.rows[0]?.user_id ?? defaultStaffUuid;
+    const actorUserUuid = await resolveSystemActorTx(client, tenantUuid, 'SYSTEM_GODVIEW');
 
     switch (request.actionType) {
       case 'COLLABORATION_MENTION': {

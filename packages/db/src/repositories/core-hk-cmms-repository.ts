@@ -19,6 +19,7 @@ import crypto from 'node:crypto';
 import type { SqlQueryDriver } from '../pg-pool-driver.js';
 import type { DatabaseQueryClient } from '../read-replica.js';
 import { toDeterministicUuid } from '../live-postgres-write-through-adapter.js';
+import { resolveSystemActorTx } from '../system-actors.js';
 import { resolveSystemAuditActorTx } from '../tenant-context-resolver.js';
 import { ServiceTicketRepository, type TicketActorContext } from './service-ticket-repository.js';
 
@@ -889,14 +890,7 @@ export class CoreHkAndCmmsRepository {
       // Resolve a valid staff user UUID for service_ticket RLS if actorUserUuid is absent
       let effectiveStaffUserId = actorUserUuid;
       if (!effectiveStaffUserId) {
-        const fallbackStaff = await client.query<{ user_id: string }>(
-          `SELECT user_id::text FROM public.iam_staff_user
-            WHERE tenant_id = $1::uuid AND is_active = true
-            ORDER BY privilege_tier DESC
-            LIMIT 1`,
-          [tenantUuid],
-        );
-        effectiveStaffUserId = fallbackStaff.rows[0]?.user_id ?? null;
+        effectiveStaffUserId = await resolveSystemActorTx(client, tenantUuid, 'SYSTEM_CRON');
       }
 
       const taskRes = await client.query<HkCleaningTaskRow>(
