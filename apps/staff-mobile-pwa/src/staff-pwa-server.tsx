@@ -30,6 +30,8 @@ import {
   can,
   toClientSafeError,
   type ActorContext,
+  applySecurityHeaders,
+  resolveAllowedCorsOriginStrict,
 } from '@panoptesh/kernel';
 import {
   LivePostgresWriteThroughAdapter,
@@ -2068,33 +2070,11 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
   }
 
   const pgSessionStore = new PostgresStaffSessionStore(pgDriver ?? getSharedPostgresPoolDriver());
-  const resolveAllowedCorsOrigin = (req: IncomingMessage): string | null => {
-    const origin = req.headers.origin;
-    if (!origin || typeof origin !== 'string') return null;
-    const configured = process.env['PANOPTESH_ALLOWED_ORIGINS']
-      ?.split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const allowed = new Set<string>(
-      configured && configured.length > 0
-        ? configured
-        : [
-            'http://127.0.0.1:4100',
-            'http://127.0.0.1:4101',
-            'http://127.0.0.1:4102',
-            'http://127.0.0.1:4103',
-            'http://localhost:4100',
-            'http://localhost:4101',
-            'http://localhost:4102',
-            'http://localhost:4103',
-          ],
+  const resolveAllowedCorsOrigin = (req: IncomingMessage): string | null =>
+    resolveAllowedCorsOriginStrict(
+      typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+      req.headers.host,
     );
-    if (req.headers.host) {
-      allowed.add(`http://${req.headers.host}`);
-      allowed.add(`https://${req.headers.host}`);
-    }
-    return allowed.has(origin) ? origin : null;
-  };
 
   const evaluateStaffRouteAbac = (
     actor: ActorContext,
@@ -2185,6 +2165,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
   };
 
   const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    applySecurityHeaders(res);
     try {
       const corsOrigin = resolveAllowedCorsOrigin(req);
       if (corsOrigin) {

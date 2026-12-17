@@ -617,7 +617,15 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     },
 
     fetchReservation: (input, ctx) => {
-      const reservationId = (input['reservationId'] as string) ?? 'RES-CRS-1001';
+      const reservationId =
+        typeof input['reservationId'] === 'string' && input['reservationId'].trim() !== ''
+          ? input['reservationId'].trim()
+          : typeof input['pnrCode'] === 'string' && input['pnrCode'].trim() !== ''
+            ? input['pnrCode'].trim()
+            : '';
+      if (!reservationId) {
+        throw new Error('VALIDATION_ERROR: reservationId or pnrCode is strictly required to fetch a reservation');
+      }
       const tenantId = resolveTenantId(ctx, input);
       const liveState = getTenantRouterState(tenantId);
       const resortDb = getLinkedStatefulResortDb(tenantId);
@@ -625,11 +633,14 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const liveRes =
         liveState.liveReservations.get(reservationId) ??
         (resortDb.reservations.get(reservationId) as Record<string, unknown> | undefined);
+      if (!liveRes) {
+        throw new Error(`RESERVATION_NOT_FOUND: Reservation ${reservationId} does not exist for this tenant`);
+      }
 
       const pnr =
         (input['pnr'] as string) ??
-        (liveRes?.['pnr'] as string | undefined) ??
-        `PNR-${reservationId.slice(-6).toUpperCase()}`;
+        (liveRes['pnr'] as string | undefined) ??
+        '';
 
       const guestFullName = String(
         liveRes?.['guestFullName'] ??
@@ -639,23 +650,23 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const checkInDate = String(
         liveRes?.['checkInDate'] ??
           liveRes?.['arrivalDate'] ??
-          new Date().toISOString().slice(0, 10),
+          '',
       );
       const checkOutDate = String(
         liveRes?.['checkOutDate'] ??
           liveRes?.['departureDate'] ??
-          new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
+          '',
       );
       const status = String(
         liveRes?.['status'] ??
           liveRes?.['reservationStatus'] ??
-          'CONFIRMED',
+          '',
       );
       const roomCategoryCode = String(
         liveRes?.['roomCategoryCode'] ??
           liveRes?.['categoryCode'] ??
           liveRes?.['roomCategory'] ??
-          'STD_ROOM_A',
+          '',
       );
       const wfStep5 = (liveRes?.['waterfall'] as Record<string, unknown> | undefined)?.['step5NetAccommodationBase'];
       const netAccommodationAmount = String(
@@ -669,7 +680,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const guaranteeStatus = String(
         liveRes?.['guaranteeStatus'] ??
           liveRes?.['guaranteeMode'] ??
-          'UNVERIFIED_PENDING',
+          '',
       );
 
       const domainResult: Record<string, unknown> = {
@@ -678,7 +689,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         guestFullName,
         guestName: guestFullName,
         guestProfile: {
-          guestId: (liveRes?.['guestId'] as string) ?? 'GST-9901',
+          guestId: (liveRes?.['guestId'] as string | undefined) ?? null,
           fullName: guestFullName,
           phone: (liveRes?.['phone'] as string) ?? '',
           ...(liveRes?.['tcknOrPassport'] ? { tcknOrPassport: liveRes['tcknOrPassport'] } : {}),
@@ -689,13 +700,13 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         checkInDate,
         departureDate: checkOutDate,
         checkOutDate,
-        adultCount: (liveRes?.['adultCount'] as number) ?? 2,
+        adultCount: (liveRes?.['adultCount'] as number | undefined) ?? null,
         childrenCount: (liveRes?.['childrenCount'] as number) ?? 0,
         evaluatedChildrenAgeMonths: (liveRes?.['evaluatedChildrenAgeMonths'] as number[]) ?? [],
         guaranteeStatus,
         reservationStatus: status,
         status,
-        ratePlanCode: (liveRes?.['ratePlanCode'] as string) ?? 'BAR_DIRECT',
+        ratePlanCode: (liveRes?.['ratePlanCode'] as string | undefined) ?? null,
         netAccommodationAmount,
         ...(liveRes?.['assignedUnitId'] ? { assignedUnitId: liveRes['assignedUnitId'] } : {}),
         ...(liveRes?.['tcknOrPassport'] ? { tcknOrPassport: liveRes['tcknOrPassport'] } : {}),

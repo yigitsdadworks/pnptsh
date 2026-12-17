@@ -664,6 +664,36 @@ const zeroMatchGates = [
     pattern: String.raw`PANOPTES_PCI_VAULT_KEK_REQUIRED|: c\.secret_encrypted;|secretPlaintext = (null|undefined);\s*$`,
     roots: [path.join(REPO_ROOT, 'packages/db/src/repositories/external-integration-adapters.ts')],
   },
+  // Wave-19 Sprint 05 — read-model correctness, security headers, fail-closed auth & D6 hardening
+  {
+    id: 'W19.S5.1',
+    desc: 'Deterministic staff PIN salt removed from staff-auth-verifier (P2-7)',
+    pattern: String.raw`salt_staff_`,
+    roots: [path.join(REPO_ROOT, 'packages/kernel/src')],
+  },
+  {
+    id: 'W19.S5.2',
+    desc: 'Fabricated RAM fixtures/labels purged from portal, gateway, domain router handlers and PG read-through (P1-5 / P2-12)',
+    pattern: String.raw`Panorama Restaurant|STD_ROOM_A|20% KDV|RES-CRS-1001|GST-9901`,
+    roots: [
+      path.join(REPO_ROOT, 'apps/web-enterprise/src/portal-server.tsx'),
+      path.join(REPO_ROOT, 'apps/edge-api-server/src/http-rpc-gateway.ts'),
+      path.join(REPO_ROOT, 'apps/edge-api-server/src/routers/domain-router-handlers.ts'),
+      path.join(REPO_ROOT, 'apps/edge-api-server/src/persistence/persistent-router-bridge.ts'),
+    ],
+  },
+  {
+    id: 'W19.S5.3',
+    desc: "Bridge HK handler has no 'UNIT-101' default and PIN rate limiter has no swallowed { locked: false } catch (P1-3 / P2-6)",
+    pattern: String.raw`'UNIT-101'|checkStaffPinRateLimit\([^)]*\)\.catch`,
+    roots: [path.join(REPO_ROOT, 'apps/web-enterprise/src/portal-server.tsx')],
+  },
+  {
+    id: 'W19.S5.4',
+    desc: "PG read-through has no 'default-tenant' fallback and no swallowed catch-to-RAM (P1-5)",
+    pattern: String.raw`'default-tenant'|Non-blocking fallback when PG table is empty`,
+    roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src/persistence/persistent-router-bridge.ts')],
+  },
 ];
 
 const minCountGates = [
@@ -1197,6 +1227,44 @@ for (const gate of minCountGates) {
     );
   } else {
     console.log('[PASS] W19.S1.1: applyCrossAppMutationToPortal has zero repository write calls; resolveStatutoryTaxRateTx deleted.');
+  }
+}
+
+// W19.S5.5 — Security headers on every HTTP surface + required-behaviour presence checks
+{
+  const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+  const problems = [];
+  const hdr = read('packages/kernel/src/http/security-headers.ts');
+  for (const needle of ['X-Frame-Options', 'X-Content-Type-Options', 'Referrer-Policy', 'Content-Security-Policy']) {
+    if (!hdr.includes(needle)) problems.push(`security-headers.ts missing ${needle}`);
+  }
+  for (const rel of [
+    'apps/web-enterprise/src/portal-server.tsx',
+    'apps/staff-mobile-pwa/src/staff-pwa-server.tsx',
+    'apps/pos-kds-terminal/src/pos-kds-server.tsx',
+    'apps/guest-owner-superapp/src/guest-superapp-server.tsx',
+  ]) {
+    if (!read(rel).includes('applySecurityHeaders(res)')) problems.push(`${rel} does not call applySecurityHeaders(res)`);
+  }
+  const portal = read('apps/web-enterprise/src/portal-server.tsx');
+  if (!portal.includes('INVALID_BRIDGE_HK_PAYLOAD')) problems.push('portal missing INVALID_BRIDGE_HK_PAYLOAD');
+  if (!portal.includes('RATE_LIMIT_STORE_UNAVAILABLE') && !portal.includes('AUTH_RATE_LIMIT_UNAVAILABLE')) {
+    problems.push('portal PIN rate limiter is not fail-closed');
+  }
+  if (!/FROM public\.bridge_event_dedup[\s\S]{0,400}source_app = \$2/.test(portal)) {
+    problems.push('GET /api/bridge/events is not PG-backed by bridge_event_dedup');
+  }
+  if (!read('packages/kernel/src/policy/staff-auth-verifier.ts').includes('STAFF_PIN_SALT_REQUIRED')) {
+    problems.push('staff-auth-verifier missing STAFF_PIN_SALT_REQUIRED');
+  }
+  if (!read('apps/edge-api-server/src/persistence/persistent-router-bridge.ts').includes('PG_READ_FAILED')) {
+    problems.push('persistent-router-bridge missing PG_READ_FAILED');
+  }
+  if (problems.length > 0) {
+    failed = true;
+    console.error(`[FAIL] W19.S5.5: ${problems.join('; ')}`);
+  } else {
+    console.log('[PASS] W19.S5.5: Security headers on all 4 servers; HK payload validation, fail-closed PIN limiter, PG-backed bridge journal, salt guard & PG_READ_FAILED present.');
   }
 }
 

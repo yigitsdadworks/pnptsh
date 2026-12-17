@@ -14,6 +14,7 @@ import {
   createHmac,
   pbkdf2,
   pbkdf2Sync,
+  randomBytes,
   randomUUID,
   scrypt,
   scryptSync,
@@ -564,7 +565,12 @@ export function registerStaffDirectoryMember(
       `STAFF_PIN_CREDENTIAL_REQUIRED: member '${resolvedActorId}' must provide pinHashHex or plainPinCode`,
     );
   }
-  const resolvedSalt = member.pinSalt || `salt_staff_${resolvedActorId}`;
+  if (member.pinHashHex && !member.pinSalt) {
+    throw new Error(
+      `STAFF_PIN_SALT_REQUIRED: member '${resolvedActorId}' supplied pinHashHex without pinSalt`,
+    );
+  }
+  const resolvedSalt = member.pinSalt || randomBytes(16).toString('hex');
   const resolvedHash = member.pinHashHex ?? hashStaffPinScrypt(member.plainPinCode!, resolvedSalt);
 
   const normalized: StaffDirectoryMember = {

@@ -64,6 +64,8 @@ import {
   type ActorContext,
   type PolicyEvaluationContext,
   type SgkEmploymentStatus,
+  applySecurityHeaders,
+  resolveAllowedCorsOriginStrict,
 } from '@panoptesh/kernel';
 import { evaluateKmkArt31ProxyLimit } from '@panoptesh/domain';
 import {
@@ -4393,24 +4395,45 @@ export function createPanopteshPortalServer(
           typeof payload['room'] === 'object' && payload['room'] !== null
             ? (payload['room'] as Record<string, unknown>)
             : {};
-        const newCondition = String(
-          payload['newCondition'] ??
-            payload['hkCondition'] ??
-            payload['condition'] ??
-            roomObj['hkCondition'] ??
-            roomObj['newCondition'] ??
-            'INSPECTED',
+        const BRIDGE_HK_CONDITIONS = new Set([
+          'DIRTY',
+          'CLEAN',
+          'INSPECTED',
+          'OUT_OF_ORDER',
+          'OUT_OF_SERVICE',
+        ]);
+        const pickNonEmpty = (...candidates: unknown[]): string => {
+          for (const c of candidates) {
+            if (typeof c === 'string' && c.trim() !== '') return c.trim();
+            if (typeof c === 'number' && Number.isFinite(c)) return String(c);
+          }
+          return '';
+        };
+        const rawCondition = pickNonEmpty(
+          payload['newCondition'],
+          payload['hkCondition'],
+          payload['condition'],
+          roomObj['hkCondition'],
+          roomObj['newCondition'],
+        ).toUpperCase();
+        const rawUnitId = pickNonEmpty(
+          payload['unitId'],
+          payload['roomNumber'],
+          payload['unitCode'],
+          roomObj['roomNumber'],
+          roomObj['unitId'],
         );
-        const rawUnitId = String(
-          payload['unitId'] ??
-            payload['roomNumber'] ??
-            payload['unitCode'] ??
-            roomObj['roomNumber'] ??
-            roomObj['unitId'] ??
-            'UNIT-101',
-        );
-        const rawRoomNumber = String(
-          payload['roomNumber'] ?? roomObj['roomNumber'] ?? payload['unitNumber'] ?? rawUnitId,
+        if (!rawUnitId || !BRIDGE_HK_CONDITIONS.has(rawCondition)) {
+          throw new Error(
+            'INVALID_BRIDGE_HK_PAYLOAD: STAFF_HK_ROOM_STATUS_CHANGED requires an explicit unitId/roomNumber and a condition in {DIRTY,CLEAN,INSPECTED,OUT_OF_ORDER,OUT_OF_SERVICE}.',
+          );
+        }
+        const newCondition = rawCondition;
+        const rawRoomNumber = pickNonEmpty(
+          payload['roomNumber'],
+          roomObj['roomNumber'],
+          payload['unitNumber'],
+          rawUnitId,
         );
         const digitMatch = rawRoomNumber.match(/\d+[A-Z]?/i) ?? rawUnitId.match(/\d+[A-Z]?/i);
         const roomDigits = digitMatch ? digitMatch[0] : rawRoomNumber;
@@ -4418,13 +4441,7 @@ export function createPanopteshPortalServer(
           ? rawUnitId
           : `UNIT-${roomDigits}`;
 
-        const hkNorm = newCondition.toUpperCase().includes('OOO')
-          ? 'OUT_OF_ORDER'
-          : newCondition.toUpperCase().includes('DIRTY')
-            ? 'DIRTY'
-            : newCondition.toUpperCase().includes('CLEAN') && !newCondition.toUpperCase().includes('INSPECT')
-              ? 'CLEAN'
-              : 'INSPECTED';
+        const hkNorm = newCondition;
         const pgSnapHk = getCachedLivePgSnapshot(eventTenantId);
         const matchedPgUnit = pgSnapHk?.facilityTopology.units.find(
           (u) =>
@@ -4454,23 +4471,8 @@ export function createPanopteshPortalServer(
             matchedSyncUnit = true;
           }
         }
-        const syncUnitRecord = synchronizer.state.units.get(canonicalUnitId) ??
-          synchronizer.state.units.get(`UNIT-STD-${roomDigits}`) ?? {
-            unitId: canonicalUnitId,
-            unitNumber: roomDigits,
-            categoryCode: 'STD_ROOM_A',
-            role: 'STANDALONE_UNIT' as const,
-            foOccupancyStatus: 'VACANT',
-            hkConditionStatus: newCondition,
-            lockOffCoupled: false,
-            isOutOfOrder: false,
-          };
-        syncUnitRecord.hkConditionStatus = newCondition;
-        synchronizer.state.units.set(canonicalUnitId, syncUnitRecord);
-        synchronizer.state.units.set(rawUnitId, syncUnitRecord);
-        if (!matchedSyncUnit) {
-          synchronizer.state.units.set(roomDigits, syncUnitRecord);
-        }
+        void matchedSyncUnit;
+        // Wave-19 P1-3/P2-12: never fabricate a unit record; PG snapshot is authoritative.
 
         // Update any matching existing unit in resortDb.physicalUnits
         for (const [key, dbUnit] of resortDb.physicalUnits.entries()) {
@@ -4487,24 +4489,6 @@ export function createPanopteshPortalServer(
             dbUnit.hkConditionStatus = newCondition as typeof dbUnit.hkConditionStatus;
           }
         }
-        const existingDbUnit =
-          resortDb.physicalUnits.get(canonicalUnitId) ??
-          resortDb.physicalUnits.get(`UNIT-STD-${roomDigits}`);
-        const dbUnitRecord = existingDbUnit
-          ? {
-              ...existingDbUnit,
-              hkConditionStatus: newCondition as typeof existingDbUnit.hkConditionStatus,
-            }
-          : {
-              unitId: canonicalUnitId,
-              unitNumber: roomDigits,
-              categoryCode: 'STD_ROOM',
-              role: 'STANDALONE' as const,
-              foOccupancyStatus: 'VACANT' as const,
-              hkConditionStatus: newCondition as 'INSPECTED' | 'CLEAN' | 'DIRTY' | 'TOUCH_UP' | 'OUT_OF_ORDER',
-            };
-        resortDb.physicalUnits.set(canonicalUnitId, dbUnitRecord);
-        resortDb.physicalUnits.set(rawUnitId, dbUnitRecord);
 
         // Also update HK task board
         const taskId = `HK-TASK-${roomDigits}`;
@@ -5185,31 +5169,10 @@ export function createPanopteshPortalServer(
   }
 
   function resolveAllowedCorsOrigin(req: IncomingMessage): string | null {
-    const origin = req.headers.origin;
-    if (!origin || typeof origin !== 'string') return null;
-    const envOrigins = process.env['PANOPTESH_ALLOWED_ORIGINS']
-      ?.split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const allowed = new Set<string>(
-      envOrigins && envOrigins.length > 0
-        ? envOrigins
-        : [
-            'http://127.0.0.1:4100',
-            'http://127.0.0.1:4101',
-            'http://127.0.0.1:4102',
-            'http://127.0.0.1:4103',
-            'http://localhost:4100',
-            'http://localhost:4101',
-            'http://localhost:4102',
-            'http://localhost:4103',
-          ],
+    return resolveAllowedCorsOriginStrict(
+      typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+      req.headers.host,
     );
-    if (req.headers.host) {
-      allowed.add(`http://${req.headers.host}`);
-      allowed.add(`https://${req.headers.host}`);
-    }
-    return allowed.has(origin) ? origin : null;
   }
 
   async function resolveRequestActorAsync(req: IncomingMessage): Promise<{
@@ -5617,6 +5580,7 @@ export function createPanopteshPortalServer(
   }
 
   const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    applySecurityHeaders(res);
     // 1. Strict Origin-Allowlisted CORS Headers
     const allowedCorsOrigin = resolveAllowedCorsOrigin(req);
     if (allowedCorsOrigin) {
@@ -6370,6 +6334,60 @@ export function createPanopteshPortalServer(
         if (!tenantFilter) return;
         const sourceAppFilter = searchParams.get('sourceApp');
         const eventTypeFilter = searchParams.get('eventType');
+
+        // Wave-19 P2-9: PG-backed journal (bridge_event_dedup + tenant_revision_event) when DATABASE_URL is set.
+        if (process.env['DATABASE_URL']?.trim()) {
+          try {
+            const pgJournal = await getSharedPostgresPoolDriver().withTenantTransaction(
+              tenantFilter,
+              async (client) => {
+                const ev = await client.query<{ event_id: string; source_app: string; received_at: string }>(
+                  `SELECT event_id, source_app, received_at::text AS received_at
+                     FROM public.bridge_event_dedup
+                    WHERE tenant_id = $1::uuid
+                      AND ($2::text IS NULL OR source_app = $2::text)
+                    ORDER BY received_at DESC
+                    LIMIT 500`,
+                  [tenantFilter, sourceAppFilter],
+                );
+                const rev = await client.query<{ latest_rev: string }>(
+                  `SELECT COALESCE(MAX(rev_id), 0)::bigint::text AS latest_rev
+                     FROM public.tenant_revision_event
+                    WHERE tenant_id = $1::uuid`,
+                  [tenantFilter],
+                );
+                return { events: ev.rows, latestRev: Number(rev.rows[0]?.latest_rev ?? 0) };
+              },
+            );
+            const pgEvents = pgJournal.events.map((r) => ({
+              eventId: r.event_id,
+              sourceApp: r.source_app,
+              tenantId: tenantFilter,
+              receivedAtIso: r.received_at,
+            }));
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: true,
+                source: 'postgres',
+                totalEvents: pgEvents.length,
+                portalRevision: pgJournal.latestRev,
+                events: pgEvents,
+              }),
+            );
+          } catch (journalErr) {
+            console.error('[/api/bridge/events GET]', journalErr);
+            res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'PG_READ_FAILED',
+                message: 'Bridge event journal is unavailable.',
+              }),
+            );
+          }
+          return;
+        }
 
         const filteredEvents = crossAppEventJournal.filter((entry) => {
           if (resolveTenantUuidFromIdentifier(entry.tenantId) !== tenantFilter) {
@@ -8753,10 +8771,17 @@ export function createPanopteshPortalServer(
                 existingUnit.foOccupancyStatus =
                   (mut.payload['foOccupancyStatus'] as string) || 'RESERVED';
               } else {
+                const lockCategoryCode =
+                  typeof mut.payload['categoryCode'] === 'string' ? mut.payload['categoryCode'].trim() : '';
+                if (!lockCategoryCode) {
+                  throw new Error(
+                    'OFFLINE_INVENTORY_LOCK_CATEGORY_REQUIRED: categoryCode is required to materialize an unknown unit (no fabricated default category).',
+                  );
+                }
                 synchronizer.state.units.set(unitId, {
                   unitId,
                   unitNumber: unitId.replace(/^UNIT-[A-Z]+-/, ''),
-                  categoryCode: (mut.payload['categoryCode'] as string) || 'STD_ROOM_A',
+                  categoryCode: lockCategoryCode,
                   role: 'STANDALONE_UNIT',
                   foOccupancyStatus: (mut.payload['foOccupancyStatus'] as string) || 'RESERVED',
                   hkConditionStatus: 'INSPECTED',

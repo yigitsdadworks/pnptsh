@@ -2473,6 +2473,7 @@ export async function executePersistentRouterRpc<
   }
 
   // 3b. Live PostgreSQL read-through for canonical operational QUERY procedures
+  // Wave-19 P1-5: fail closed — PG errors are never swallowed into RAM fallbacks.
   if (request.callType === 'QUERY') {
     const pgDriver = getSagaPgDriver();
     if (pgDriver) {
@@ -2482,12 +2483,35 @@ export async function executePersistentRouterRpc<
           request.tenantId,
           request.procedure,
           (rawResponse.data as Record<string, unknown>) ?? {},
+          (request.input as Record<string, unknown> | undefined) ?? {},
         );
         if (hydrated) {
           (rawResponse as { data: unknown }).data = hydrated;
         }
-      } catch {
-        // Non-blocking fallback when PG table is empty or offline
+      } catch (pgErr) {
+        if (pgErr instanceof PgReadThroughError) {
+          return {
+            success: false,
+            rpcId,
+            router: request.router,
+            procedure: request.procedure,
+            callType: request.callType,
+            error: pgErr.code,
+            message: pgErr.message,
+            persistenceMeta: { persisted: false, outboxEventsEmitted: [], tenantId: request.tenantId },
+          } as PersistentEdgeRpcResponse<TData>;
+        }
+        console.error('[persistent-router-bridge] PG_READ_FAILED', request.procedure, pgErr);
+        return {
+          success: false,
+          rpcId,
+          router: request.router,
+          procedure: request.procedure,
+          callType: request.callType,
+          error: 'PG_READ_FAILED',
+          message: `Live PostgreSQL read for '${request.procedure}' failed; refusing to serve unverified RAM data`,
+          persistenceMeta: { persisted: false, outboxEventsEmitted: [], tenantId: request.tenantId },
+        } as PersistentEdgeRpcResponse<TData>;
       }
     }
   }
@@ -2654,15 +2678,54 @@ export interface PosOrderKdsFefoSagaInput {
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Typed, client-safe read-through failure (fail-closed; Wave-19 P1-5). */
+export class PgReadThroughError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'PgReadThroughError';
+  }
+}
+
+function readTrimmedString(input: Record<string, unknown>, ...keys: string[]): string {
+  for (const k of keys) {
+    const v = input[k];
+    if (typeof v === 'string' && v.trim() !== '') return v.trim();
+  }
+  return '';
+}
+
+function readBoundedInt(
+  input: Record<string, unknown>,
+  key: string,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  const raw = input[key];
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isInteger(n) || n < min || n > max) {
+    throw new PgReadThroughError('INVALID_QUERY_INPUT', `'${key}' must be an integer between ${min} and ${max}`);
+  }
+  return n;
+}
+
 async function hydrateLivePostgresQueryResponseAsync(
   pgDriver: PostgresPoolSqlDriver,
   tenantId: string,
   procedure: string,
   baseData: Record<string, unknown>,
+  input: Record<string, unknown> = {},
 ): Promise<Record<string, unknown> | null> {
-  const tenantUuid = UUID_REGEX.test(tenantId)
-    ? tenantId
-    : toDeterministicUuid('tenant', tenantId || 'default-tenant');
+  if (!UUID_REGEX.test(tenantId)) {
+    throw new PgReadThroughError('TENANT_UUID_REQUIRED', 'A valid tenant UUID is required for live PostgreSQL reads');
+  }
+  const tenantUuid = tenantId;
 
   const wrap = (domainPatch: Record<string, unknown>, topPatch: Record<string, unknown> = {}) => {
     const existingDomain =
@@ -2682,11 +2745,17 @@ async function hydrateLivePostgresQueryResponseAsync(
 
   // 1. pmsTapeChart.getTapeChartGrid
   if (procedure === 'getTapeChartGrid') {
+    const limit = readBoundedInt(input, 'limit', 1000, 1, 5000);
+    const offset = readBoundedInt(input, 'offset', 0, 0, 10_000_000);
+    const blockCode = readTrimmedString(input, 'blockCode');
     const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
       const r = await c.query<{ unit_id: string; unit_number: string; fo_occupancy_status: string; hk_condition_status: string }>(
-        `SELECT unit_id::text, unit_number, fo_occupancy_status, hk_condition_status
-         FROM public.physical_unit WHERE tenant_id = $1::uuid ORDER BY unit_number ASC LIMIT 200`,
-        [tenantUuid],
+        `SELECT u.unit_id::text, u.unit_number, u.fo_occupancy_status, u.hk_condition_status
+         FROM public.physical_unit u
+         LEFT JOIN public.campus_building_block b ON b.block_id = u.block_id
+         WHERE u.tenant_id = $1::uuid AND ($4::text = '' OR b.block_code = $4::text)
+         ORDER BY u.unit_number ASC LIMIT $2::int OFFSET $3::int`,
+        [tenantUuid, limit, offset, blockCode],
       );
       return r.rows;
     });
@@ -2701,6 +2770,11 @@ async function hydrateLivePostgresQueryResponseAsync(
 
   // 2. reservationCrs.fetchReservation
   if (procedure === 'fetchReservation') {
+    const reservationRef = readTrimmedString(input, 'reservationId', 'pnrCode', 'pnr');
+    if (!reservationRef) {
+      throw new PgReadThroughError('INVALID_QUERY_INPUT', 'reservationId or pnrCode is required');
+    }
+    const refIsUuid = UUID_REGEX.test(reservationRef);
     const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
       const r = await c.query<{
         reservation_id: string; pnr_code: string; arrival_date: string; departure_date: string;
@@ -2711,26 +2785,54 @@ async function hydrateLivePostgresQueryResponseAsync(
                 COALESCE(g.first_name,'') AS first_name, COALESCE(g.last_name,'') AS last_name
          FROM public.reservation_master r
          LEFT JOIN public.golden_profile g ON g.profile_id = r.primary_profile_id
-         WHERE r.tenant_id = $1::uuid ORDER BY r.created_at DESC LIMIT 20`,
-        [tenantUuid],
+         WHERE r.tenant_id = $1::uuid
+           AND (r.pnr_code = $2::text OR r.reservation_id = $3::uuid)
+         LIMIT 1`,
+        [tenantUuid, reservationRef, refIsUuid ? reservationRef : null],
       );
       return r.rows;
     });
     const first = rows[0];
-    return wrap({
-      reservations: rows,
-      reservationId: first?.pnr_code ?? '',
-      guestName: first ? `${first.first_name} ${first.last_name}`.trim() : '',
-      arrivalDate: first?.arrival_date ?? '',
-      departureDate: first?.departure_date ?? '',
-      totalAmountTry: first?.agreed_total_try ?? '0.00',
-      status: first?.reservation_status ?? '',
-    });
+    if (!first) {
+      throw new PgReadThroughError('RESERVATION_NOT_FOUND', `Reservation '${reservationRef}' not found for this tenant`);
+    }
+    return {
+      ...baseData,
+      pgHydrated: true,
+      domainResult: {
+        reservations: rows,
+        reservationId: first.pnr_code,
+        pnr: first.pnr_code,
+        guestName: `${first.first_name} ${first.last_name}`.trim(),
+        arrivalDate: first.arrival_date,
+        departureDate: first.departure_date,
+        totalAmountTry: first.agreed_total_try ?? '0.00',
+        status: first.reservation_status,
+      },
+    };
   }
 
   // 3. frontDeskCheckIn.getArrivingGuests
   if (procedure === 'getArrivingGuests') {
+    const requestedDate = readTrimmedString(input, 'arrivalDate', 'businessDate', 'date');
+    if (requestedDate && !ISO_DATE_REGEX.test(requestedDate)) {
+      throw new PgReadThroughError('INVALID_QUERY_INPUT', "arrival date must be formatted 'YYYY-MM-DD'");
+    }
     const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
+      let arrivalDate = requestedDate;
+      if (!arrivalDate) {
+        const bd = await c.query<{ d: string | null }>(
+          `SELECT current_business_date::text AS d FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid`,
+          [tenantUuid],
+        );
+        arrivalDate = bd.rows[0]?.d ?? '';
+        if (!arrivalDate) {
+          throw new PgReadThroughError(
+            'BUSINESS_DATE_UNCONFIGURED',
+            'No arrival date supplied and tenant current_business_date is not configured',
+          );
+        }
+      }
       const r = await c.query<{
         pnr_code: string; first_name: string; last_name: string; unit_number: string | null;
         hk_condition_status: string | null; reservation_status: string; arrival_date: string;
@@ -2741,8 +2843,9 @@ async function hydrateLivePostgresQueryResponseAsync(
          LEFT JOIN public.golden_profile g ON g.profile_id = r.primary_profile_id
          LEFT JOIN public.physical_unit u ON u.unit_id = r.assigned_unit_id
          WHERE r.tenant_id = $1::uuid AND r.reservation_status IN ('CONFIRMED','CHECKED_IN')
+           AND r.arrival_date = $2::date
          ORDER BY r.arrival_date ASC LIMIT 100`,
-        [tenantUuid],
+        [tenantUuid, arrivalDate],
       );
       return r.rows;
     });
@@ -2787,6 +2890,15 @@ async function hydrateLivePostgresQueryResponseAsync(
 
   // 5. folioBilling.getGuestFolioBalance
   if (procedure === 'getGuestFolioBalance') {
+    const folioWindowId = readTrimmedString(input, 'folioWindowId');
+    const reservationRef = readTrimmedString(input, 'reservationId', 'pnrCode');
+    if (!folioWindowId && !reservationRef) {
+      throw new PgReadThroughError('INVALID_QUERY_INPUT', 'reservationId or folioWindowId is required');
+    }
+    if (folioWindowId && !UUID_REGEX.test(folioWindowId)) {
+      throw new PgReadThroughError('INVALID_QUERY_INPUT', 'folioWindowId must be a UUID');
+    }
+    const refIsUuid = UUID_REGEX.test(reservationRef);
     const rows = await pgDriver.withTenantTransaction(tenantUuid, async (c) => {
       const r = await c.query<{
         window_number: number; window_purpose: string; window_status: string; net_balance_try: string;
@@ -2795,10 +2907,13 @@ async function hydrateLivePostgresQueryResponseAsync(
                 COALESCE(SUM(CASE WHEN fle.entry_direction = 'D' THEN fle.gross_amount_try ELSE -fle.gross_amount_try END), 0)::text AS net_balance_try
          FROM public.folio_window fw
          LEFT JOIN public.folio_ledger_entry fle ON fle.folio_window_id = fw.folio_window_id
+         LEFT JOIN public.reservation_master rm ON rm.reservation_id = fw.reservation_id
          WHERE fw.tenant_id = $1::uuid
+           AND ($2::uuid IS NULL OR fw.folio_window_id = $2::uuid)
+           AND ($3::text = '' OR rm.pnr_code = $3::text OR fw.reservation_id = $4::uuid)
          GROUP BY fw.folio_window_id, fw.window_number, fw.window_purpose, fw.window_status
          ORDER BY fw.window_number ASC LIMIT 20`,
-        [tenantUuid],
+        [tenantUuid, folioWindowId || null, reservationRef, refIsUuid ? reservationRef : null],
       );
       return r.rows;
     });

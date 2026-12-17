@@ -6,3 +6,4 @@ export * from './integrity/index.js';
 export * from './http/client-safe-error.js';
 export * from './security/ssrf-guard.js';
 export * from './bridge/emit-cross-app-event.js';
+export * from './http/security-headers.js';
